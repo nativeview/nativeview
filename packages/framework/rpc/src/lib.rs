@@ -71,6 +71,9 @@
 #![warn(missing_docs)]
 
 pub mod cbor;
+/// Opt-in RPC DevTools transport wrapper, call recorder, fault simulator, and NativeView plugin.
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod form;
 pub mod procedure;
 pub mod protocol_json;
@@ -80,6 +83,10 @@ pub mod transport;
 
 pub use bytes::Bytes;
 pub use cbor::{validate_cbor, CborCodec, CborLimits, CodecFormat, RpcCodec, CONTENT_TYPE_CBOR};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    rpc_devtools_plugin, DevToolsRpcTransport, RpcDevToolsRecorder, RpcFaultConfig, RpcTraceEntry,
+};
 pub use form::{
     decode_form_urlencoded_limited, FieldError, FieldErrors, FormDecode, FormPairs,
     CONTENT_TYPE_FORM_URLENCODED, DEFAULT_MAX_FORM_FIELDS,

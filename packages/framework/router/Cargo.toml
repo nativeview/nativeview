@@ -19,11 +19,14 @@ default = ["web-dom"]
 # Browser History API (`web-sys` / `wasm-bindgen`) integration on `wasm32`.
 # Disable (`default-features = false`) for non-browser WASM guests.
 web-dom = ["dep:wasm-bindgen", "dep:web-sys"]
+# Opt-in navigation telemetry ring buffer and runtime DevTools plugin (`nv.router`).
+devtools = ["dep:nativeview-engine", "nativeview-engine/devtools", "nativeview-view/devtools"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-app = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-linking = { workspace = true }

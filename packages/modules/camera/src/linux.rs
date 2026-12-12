@@ -10,7 +10,8 @@ use std::sync::{Arc, Weak};
 
 use nativeview_abi::{NvDirectEventSink, NvModStatus, OwnedHostOps, SurfaceToken};
 
-pub use crate::native::{CameraBarcodeConfigHandler, CameraFrameHandler, CameraSessionClosedHandler};
+pub(crate) use crate::native::CameraBarcodeConfigHandler;
+pub use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
 use crate::native::bridge::{
     NativeFrameBridge, RawBarcodeConfigCallback, RawFrameCallback, RawSessionClosedCallback,
 };

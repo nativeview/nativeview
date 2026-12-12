@@ -34,6 +34,8 @@ pub struct TabItem<T> {
     pub label: String,
     /// Trailing count or short badge.
     pub badge: Option<String>,
+    /// Optional DOM `id` of the `role="tabpanel"` controlled by this tab (`aria-controls`).
+    pub controls: Option<String>,
 }
 
 impl<T> TabItem<T> {
@@ -43,6 +45,7 @@ impl<T> TabItem<T> {
             value,
             label: label.into(),
             badge: None,
+            controls: None,
         }
     }
 
@@ -50,6 +53,13 @@ impl<T> TabItem<T> {
     #[must_use]
     pub fn badge(mut self, badge: impl Into<String>) -> Self {
         self.badge = Some(badge.into());
+        self
+    }
+
+    /// Associates this tab with an external `tabpanel` DOM id via `aria-controls`.
+    #[must_use]
+    pub fn controls(mut self, panel_id: impl Into<String>) -> Self {
+        self.controls = Some(panel_id.into());
         self
     }
 }
@@ -161,10 +171,13 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
         let aria = AriaProps::new()
             .role(AriaRole::Tab)
             .label(item.label.clone());
-        let aria = if self.panel.is_some() {
-            aria.controls(self.panel_id())
-        } else {
-            aria
+        let controls = item
+            .controls
+            .clone()
+            .or_else(|| self.panel.is_some().then(|| self.panel_id()));
+        let aria = match controls {
+            Some(ctrl) => aria.controls(ctrl),
+            None => aria,
         };
         let values: Rc<[T]> = self.items.iter().map(|i| i.value.clone()).collect();
         let value = item.value.clone();

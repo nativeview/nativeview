@@ -248,7 +248,8 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
             "Spring Physics & FLIP",
             MODULE_MOTION_SOURCE,
         )
-        .with_default_height(400),
+        .with_default_height(400)
+        .with_demo_id("motion"),
         MotionStageDemo::new,
     );
 }

@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use nativeview_abi::ColorScheme;
+
 pub(crate) const DEFAULT_WS_URL: &str = "ws://127.0.0.1:8089";
 pub(crate) const DEFAULT_COLS: u16 = 80;
 pub(crate) const DEFAULT_ROWS: u16 = 24;
@@ -13,14 +15,17 @@ Usage:
   nativeview-tui-shell <dylib_path> [OPTIONS]
 
 Options:
-  --demo                 Run the built-in interactive NodeStore + nativeview-ui TUI demo
-  --dylib <path>         Path to a compiled NV app cdylib (alternative to positional arg)
-  --ws <url>             Connect to nv dev WebSocket hot-reload server (client_kind \"tui\")
-  --no-ws                Disable WebSocket hot-reload client
-  --width <cols>         Headless terminal width in cells (default: 80)
-  --height <rows>        Headless terminal height in cells (default: 24)
-  --screenshot <path>    Render headlessly to a UTF-8 cell-grid text file (`-` for stdout) and exit
-  -h, --help             Show this help message";
+  --demo [<slug>]         Run built-in TUI demo (no arg), or forward set_props(\"demo\", slug)
+  --dylib <path>          Path to a compiled NV app cdylib (alternative to positional arg)
+  --prop <key=value>      Forward a string launch prop via set_props (repeatable)
+  --theme <dark|light>    Override ColorScheme & forward set_props(\"theme\", ...)
+  --chrome <full|minimal> Forward shell chrome mode via set_props(\"chrome\", ...)
+  --ws <url>              Connect to nv dev WebSocket hot-reload server (client_kind \"tui\")
+  --no-ws                 Disable WebSocket hot-reload client
+  --width <cols>          Headless terminal width in cells (default: 80)
+  --height <rows>         Headless terminal height in cells (default: 24)
+  --screenshot <path>     Render headlessly to a UTF-8 cell-grid text file (`-` for stdout) and exit
+  -h, --help              Show this help message";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LaunchTarget {
@@ -35,6 +40,58 @@ pub(crate) struct CliConfig {
     pub(crate) width: u16,
     pub(crate) height: u16,
     pub(crate) screenshot_path: Option<PathBuf>,
+    pub(crate) theme: Option<ColorScheme>,
+    pub(crate) props: Vec<(String, String)>,
+}
+
+pub(crate) fn parse_theme_str(raw: &str) -> Result<(ColorScheme, &'static str), String> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("dark") {
+        Ok((ColorScheme::Dark, "dark"))
+    } else if s.eq_ignore_ascii_case("light") {
+        Ok((ColorScheme::Light, "light"))
+    } else {
+        Err(format!("invalid --theme '{s}' (expected 'dark' or 'light')"))
+    }
+}
+
+fn parse_chrome_str(raw: &str) -> Result<&'static str, String> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("full") {
+        Ok("full")
+    } else if s.eq_ignore_ascii_case("minimal") {
+        Ok("minimal")
+    } else {
+        Err(format!("invalid --chrome '{s}' (expected 'full' or 'minimal')"))
+    }
+}
+
+fn upsert_prop(props: &mut Vec<(String, String)>, key: &str, value: String) {
+    if let Some((_, existing)) = props.iter_mut().find(|(k, _)| k == key) {
+        *existing = value;
+    } else {
+        props.push((key.to_owned(), value));
+    }
+}
+
+fn apply_prop_kv(
+    props: &mut Vec<(String, String)>,
+    theme: &mut Option<ColorScheme>,
+    raw: &str,
+) -> Result<(), String> {
+    let Some((key, val)) = raw.split_once('=') else {
+        return Err(format!("invalid --prop '{raw}' (expected key=value)"));
+    };
+    if key.is_empty() {
+        return Err(format!("invalid --prop '{raw}' (key cannot be empty)"));
+    }
+    upsert_prop(props, key, val.to_owned());
+    if key == "theme"
+        && let Ok((scheme, _)) = parse_theme_str(val)
+    {
+        *theme = Some(scheme);
+    }
+    Ok(())
 }
 
 fn parse_pos_u16<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<u16, String> {
@@ -54,18 +111,65 @@ pub(crate) fn parse_args<I>(args: I) -> Result<Option<CliConfig>, String>
 where
     I: IntoIterator<Item = String>,
 {
-    let mut iter = args.into_iter();
+    let mut iter = args.into_iter().peekable();
     let mut dylib: Option<PathBuf> = None;
     let mut ws_url: Option<String> = None;
     let mut disable_ws = false;
     let mut width = DEFAULT_COLS;
     let mut height = DEFAULT_ROWS;
     let mut screenshot_path: Option<PathBuf> = None;
+    let mut theme: Option<ColorScheme> = None;
+    let mut props: Vec<(String, String)> = Vec::new();
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
-            "--demo" => dylib = None,
+            "--demo" => {
+                if iter.peek().is_some_and(|next| !next.starts_with('-')) {
+                    let raw = iter.next().unwrap_or_default();
+                    let slug = raw.trim();
+                    if slug.is_empty() {
+                        return Err("--demo requires a non-empty slug argument".to_owned());
+                    }
+                    upsert_prop(&mut props, "demo", slug.to_owned());
+                } else {
+                    dylib = None;
+                }
+            }
+            arg if arg.starts_with("--demo=") => {
+                let slug = arg["--demo=".len()..].trim();
+                if slug.is_empty() {
+                    return Err("--demo requires a non-empty slug argument".to_owned());
+                }
+                upsert_prop(&mut props, "demo", slug.to_owned());
+            }
+            "--theme" => {
+                let raw = iter.next().ok_or("--theme requires 'dark' or 'light'")?;
+                let (scheme, canonical) = parse_theme_str(&raw)?;
+                theme = Some(scheme);
+                upsert_prop(&mut props, "theme", canonical.to_owned());
+            }
+            arg if arg.starts_with("--theme=") => {
+                let (scheme, canonical) = parse_theme_str(&arg["--theme=".len()..])?;
+                theme = Some(scheme);
+                upsert_prop(&mut props, "theme", canonical.to_owned());
+            }
+            "--chrome" => {
+                let raw = iter.next().ok_or("--chrome requires 'full' or 'minimal'")?;
+                let canonical = parse_chrome_str(&raw)?;
+                upsert_prop(&mut props, "chrome", canonical.to_owned());
+            }
+            arg if arg.starts_with("--chrome=") => {
+                let canonical = parse_chrome_str(&arg["--chrome=".len()..])?;
+                upsert_prop(&mut props, "chrome", canonical.to_owned());
+            }
+            "--prop" => {
+                let raw = iter.next().ok_or("--prop requires a key=value argument")?;
+                apply_prop_kv(&mut props, &mut theme, &raw)?;
+            }
+            arg if arg.starts_with("--prop=") => {
+                apply_prop_kv(&mut props, &mut theme, &arg["--prop=".len()..])?;
+            }
             "--dylib" => {
                 dylib = Some(PathBuf::from(
                     iter.next().ok_or("--dylib requires a path argument")?,
@@ -116,6 +220,8 @@ where
         width,
         height,
         screenshot_path,
+        theme,
+        props,
     }))
 }
 
@@ -152,5 +258,97 @@ mod tests {
         .expect("some");
         assert_eq!(dylib_cfg.target, LaunchTarget::Dylib(PathBuf::from("/tmp/app.dylib")));
         assert_eq!(dylib_cfg.ws_url.as_deref(), Some("ws://127.0.0.1:9000"));
+        assert_eq!(dylib_cfg.theme, None);
+        assert!(dylib_cfg.props.is_empty());
+
+        let with_props = parse_args([
+            "--dylib".into(),
+            "/tmp/ks.dylib".into(),
+            "--demo".into(),
+            "forms".into(),
+            "--theme".into(),
+            "Light".into(),
+            "--chrome".into(),
+            "minimal".into(),
+            "--prop".into(),
+            "extra=1".into(),
+        ])
+        .expect("parse")
+        .expect("some");
+        assert_eq!(with_props.target, LaunchTarget::Dylib(PathBuf::from("/tmp/ks.dylib")));
+        assert_eq!(with_props.theme, Some(ColorScheme::Light));
+        assert_eq!(
+            with_props.props,
+            vec![
+                ("demo".into(), "forms".into()),
+                ("theme".into(), "light".into()),
+                ("chrome".into(), "minimal".into()),
+                ("extra".into(), "1".into()),
+            ]
+        );
+
+        let eq = parse_args([
+            "/tmp/ks.dylib".into(),
+            "--demo=canvas".into(),
+            "--theme=DARK".into(),
+            "--chrome=FULL".into(),
+            "--prop=k=v".into(),
+        ])
+        .expect("parse")
+        .expect("some");
+        assert_eq!(eq.theme, Some(ColorScheme::Dark));
+        assert_eq!(
+            eq.props,
+            vec![
+                ("demo".into(), "canvas".into()),
+                ("theme".into(), "dark".into()),
+                ("chrome".into(), "full".into()),
+                ("k".into(), "v".into()),
+            ]
+        );
+
+        let dup = parse_args([
+            "/tmp/ks.dylib".into(),
+            "--theme".into(),
+            "dark".into(),
+            "--prop".into(),
+            "theme=light".into(),
+            "--prop".into(),
+            "k=1".into(),
+            "--prop".into(),
+            "k=2".into(),
+        ])
+        .expect("parse")
+        .expect("some");
+        assert_eq!(dup.theme, Some(ColorScheme::Light));
+        assert_eq!(
+            dup.props,
+            vec![("theme".into(), "light".into()), ("k".into(), "2".into())]
+        );
+
+        let rev = parse_args([
+            "/tmp/ks.dylib".into(),
+            "--prop".into(),
+            "theme=light".into(),
+            "--theme".into(),
+            "dark".into(),
+        ])
+        .expect("parse")
+        .expect("some");
+        assert_eq!(rev.theme, Some(ColorScheme::Dark));
+        assert_eq!(rev.props, vec![("theme".into(), "dark".into())]);
+
+        for bad in [
+            vec!["--theme", "sepia"],
+            vec!["--chrome", "compact"],
+            vec!["--demo="],
+            vec!["--prop", "noeq"],
+            vec!["--prop", "=val"],
+        ] {
+            assert!(
+                parse_args(bad.iter().map(|s| (*s).to_owned())).is_err(),
+                "expected error for {bad:?}"
+            );
+        }
     }
 }

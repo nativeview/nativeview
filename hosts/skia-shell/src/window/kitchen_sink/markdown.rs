@@ -99,7 +99,9 @@ fn kitchen_sink_skia_markdown_view_links_tasks_and_qa_pngs() {
     let mut s = session(1280.0, 2400.0);
     let _ = ensure_visible_in_viewport(&mut s, "ks-md-view");
     save_png(&mut s, "wave4-skia-kitchen-sink-md.png");
+    click_test_id(&mut s, "ks-workbench-toggle");
     click_test_id(&mut s, "ks-theme-toggle");
+    click_test_id(&mut s, "ks-workbench-toggle");
     save_png(&mut s, "wave4-skia-kitchen-sink-md-light.png");
 
     // An inline link is a span inside its paragraph: the topmost hit at its center is the link.

@@ -101,6 +101,11 @@ void nv_system_env_win_get_theme(
     if (sys_dpi > 0u) dpi = sys_dpi;
   }
   out_theme->scale_factor_x100 = nv_system_env_win_dpi_to_scale_x100((uint32_t)dpi);
+
+  uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override();
+  if (env_scheme != 0u) {
+    out_theme->color_scheme = env_scheme;
+  }
 }
 
 void nv_system_env_win_get_locale(nv_system_env_win_locale_cb cb, void* ctx) {
@@ -157,6 +162,11 @@ void nv_system_env_win_get_theme(
   out_theme->accent_rgba = kNvDefaultWinAccentRgba;
   out_theme->font_scale_x1000 = 1000u;
   out_theme->scale_factor_x100 = nv_system_env_win_dpi_to_scale_x100(fallback_dpi);
+
+  uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override();
+  if (env_scheme != 0u) {
+    out_theme->color_scheme = env_scheme;
+  }
 }
 
 void nv_system_env_win_get_locale(nv_system_env_win_locale_cb cb, void* ctx) {

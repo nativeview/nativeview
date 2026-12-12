@@ -78,6 +78,8 @@
 
 pub mod channel;
 pub mod deeplink;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod drain;
 pub mod gesture;
 pub mod guard;
@@ -98,6 +100,14 @@ pub use channel::{
     NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_MIN_BYTES, NAV_PACKET_VERSION,
 };
 pub use deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    router_devtools_plugin, router_devtools_plugin_with_deeplink, track_router_node,
+    untrack_router_node, HistoryEntrySnapshot, IntoRouterHandle, ModalEntrySnapshot,
+    ReactiveRouterHandle, RouteDetails, RouterDevToolsHandle, RouterDevToolsPlugin,
+    RouterEventKind, RouterEventLog, RouterHistoryEvent, RouterNodeKind, RouterNodeMeta,
+    RouterSnapshotData, TabInfoSnapshot, DEFAULT_EVENT_LOG_CAPACITY, ROUTER_PLUGIN_ID,
+};
 pub use gesture::{
     EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
 };
@@ -141,6 +151,12 @@ pub use web::{
 pub mod prelude {
     pub use crate::channel::{NavPacket, RouterChannelBridge};
     pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+    #[cfg(feature = "devtools")]
+    pub use crate::devtools::{
+        router_devtools_plugin, router_devtools_plugin_with_deeplink, ReactiveRouterHandle,
+        RouterDevToolsHandle, RouterDevToolsPlugin, RouterEventKind, RouterEventLog,
+        RouterHistoryEvent, RouterNodeKind, ROUTER_PLUGIN_ID,
+    };
     pub use crate::gesture::{
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };

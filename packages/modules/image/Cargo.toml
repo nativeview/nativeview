@@ -23,6 +23,14 @@ c-api = []
 layout = ["dep:nativeview-layout"]
 # Opt-in synchronous rustls TLS support for `https://` in `StdHttpTransport`.
 https = ["nativeview-http/https"]
+# Opt-in runtime `nv.image` DevTools plugin (`image_devtools_plugin`, `ImageDevToolsRecorder`).
+devtools = [
+    "nativeview-engine/devtools",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "dep:nativeview-view",
+    "nativeview-view/devtools",
+]
 
 [dependencies]
 base64 = { workspace = true }
@@ -32,8 +40,11 @@ nativeview-codec = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-media-fit = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-http = { workspace = true }

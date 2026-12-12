@@ -22,11 +22,17 @@ spec = []
 # wrapper (`NativeSystemEnv`). Leave disabled on pure-spec clients and dynamically loaded app
 # dylibs so only the host process links the OS core.
 native = []
+# Opt-in DevTools plugin bridge wiring `MemorySystemEnv` + `TypedEventBus` to `"nv.theme_env"`
+# (excluded from release builds).
+devtools = ["dep:nativeview-engine", "dep:nativeview-interop", "dep:nativeview-view"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
+nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"], optional = true }
+nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
 
 [build-dependencies]
 nativeview-module-build = { workspace = true }
@@ -40,7 +46,10 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
+nativeview-reactive = { workspace = true }
+nativeview-store = { workspace = true }
 nativeview-system-env = { path = ".", features = ["native"] }
+nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

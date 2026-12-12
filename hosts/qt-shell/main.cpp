@@ -122,6 +122,7 @@ int run_screenshot(LaunchOptions& o, NvQtDirectModules& direct_modules,
     if (!nv::host::attach_launch_app(item->host(), o, shared_mod, "nv-qt-shell")) return 1;
     nv::host::pump_until_paired_ready(item->host(), !o.pair_uri.empty());
     nv::host::apply_launch_state(item->host(), o, true, "nv-qt-shell");
+    (void)nv::host::apply_launch_props(item->host(), o, "nv-qt-shell");
     ok = nv::qt::render_quick_item_to_png(*item, win, control, o.width, o.height, o.scale, o.screenshot_path, &err);
   } else
 #endif
@@ -131,6 +132,7 @@ int run_screenshot(LaunchOptions& o, NvQtDirectModules& direct_modules,
     if (!nv::host::attach_launch_app(widget.host(), o, shared_mod, "nv-qt-shell")) return 1;
     nv::host::pump_until_paired_ready(widget.host(), !o.pair_uri.empty());
     nv::host::apply_launch_state(widget.host(), o, true, "nv-qt-shell");
+    (void)nv::host::apply_launch_props(widget.host(), o, "nv-qt-shell");
     ok = nv::qt::render_widget_to_png(widget, o.width, o.height, o.scale, o.screenshot_path, &err);
   }
   if (!ok) {
@@ -218,6 +220,7 @@ int run_shell(QApplication& qapp, LaunchOptions& o, NvQtDirectModules& direct_mo
     (void)wm.setTitle(1u, QString::fromUtf8(base_title) + QStringLiteral(" (paired: ") + QString::fromStdString(o.pair_uri) + QStringLiteral(")"));
   }
   nv::host::apply_launch_state(*root_host, o, loaded, "nv-qt-shell");
+  if (loaded) (void)nv::host::apply_launch_props(*root_host, o, "nv-qt-shell");
 
   close_target->installEventFilter(&persister);
   auto hr_alive = std::make_shared<std::atomic<bool>>(true);
@@ -281,6 +284,7 @@ int main(int argc, char* argv[]) {
     case nv::host::LaunchParse::Run:
       break;
   }
+  nv::host::apply_launch_theme_env(o);
   nv::host::resolve_launch_state(o, "nv-qt-shell-builtin");
 #ifndef NV_QT_HAS_QUICK
   if (o.quick) {

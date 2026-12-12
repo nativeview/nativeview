@@ -412,6 +412,7 @@ fn render_component(node: &ComponentNode, ctx: &dyn RenderContext) -> String {
             .into_iter(),
         ),
         "ModuleBento" => ctx.bento(str_prop(node, "id").unwrap_or_default()),
+        "PlatformShowcase" => String::new(),
         "Kbd" | "Badge" => render_inline_component(node, ctx),
         _ => children(),
     }

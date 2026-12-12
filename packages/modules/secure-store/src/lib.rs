@@ -25,9 +25,18 @@
 pub mod spec;
 #[cfg(feature = "native")]
 pub mod native;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    register_secure_store_devtools_plugin, secure_store_devtools_plugin, AuditedSecureStore,
+    SecureStoreAuditEntry, SecureStoreInspector, SecureStoreOp, TrackedCredential,
+    SECURE_STORE_DEVTOOLS_PLUGIN_ID,
+};
 
 pub use spec::{
     box_secure_store_host_ops, DirectSecureStoreClient, NvModSecureStoreHostOps,
@@ -116,6 +125,15 @@ pub struct MemorySecureStore {
 impl MemorySecureStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn snapshot_key_sizes(&self) -> Vec<(String, String, usize)> {
+        let secrets = self.secrets.lock().unwrap_or_else(|e| e.into_inner());
+        secrets
+            .iter()
+            .map(|((svc, acc), val)| (svc.clone(), acc.clone(), val.len()))
+            .collect()
     }
 }
 

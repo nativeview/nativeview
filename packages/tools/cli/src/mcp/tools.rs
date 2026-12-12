@@ -169,14 +169,29 @@ pub(crate) fn tool_definitions() -> Value {
                     "host": { "type": "string" }
                 }
             }
+        },
+        {
+            "name": "nv_export_bundle",
+            "description": "Export a unified JSON diagnostic bundle combining tree, layout warnings, reactivity graph, a11y audit, timeline, and snapshots from every registered DevTools plugin.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "out": { "type": "string", "description": "Optional file path to write the diagnostic bundle JSON." },
+                    "host": { "type": "string" }
+                }
+            }
         }
     ])
 }
 
-/// Decoded MCP tool invocation mapped onto either `ListHosts` or a [`DevToolsRequest`].
+/// Decoded MCP tool invocation mapped onto either `ListHosts`, `ExportBundle`, or a [`DevToolsRequest`].
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DecodedToolCall {
     ListHosts,
+    ExportBundle {
+        host: Option<String>,
+        out: Option<std::path::PathBuf>,
+    },
     Debug {
         host: Option<String>,
         request: DevToolsRequest,
@@ -192,6 +207,13 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
 
     if name == "nv_list_hosts" {
         return Ok(DecodedToolCall::ListHosts);
+    }
+    if name == "nv_export_bundle" {
+        let out = args
+            .get("out")
+            .and_then(Value::as_str)
+            .map(std::path::PathBuf::from);
+        return Ok(DecodedToolCall::ExportBundle { host, out });
     }
 
     let request = match name {

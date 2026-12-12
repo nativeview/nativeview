@@ -17,6 +17,11 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
         None
     }
 
+    /// Optional static route pattern (e.g. `"/issues/:id"`) for route parameter inspection.
+    fn route_pattern(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Convenience helper parsing a full relative URI (`"/issues/42?tab=comments#top"`).
     fn parse_uri(uri: &str) -> Option<Self> {
         let (path, query) = QueryParams::from_uri(uri).ok()?;
@@ -80,6 +85,11 @@ pub mod __private {
                 .iter()
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| v.as_str())
+        }
+
+        #[inline]
+        pub fn params(&self) -> &[(&'static str, String)] {
+            &self.params
         }
     }
 

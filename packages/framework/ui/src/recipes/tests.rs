@@ -46,13 +46,13 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
 
     #[cfg(feature = "overlays")]
     {
-        // 2. Select trigger: 1 row tall (min-h-4 = 16pt), py-0, border-0, inset focus outline.
+        // 2. Select trigger: 1 row tall at any probed CSI 16t cell height (min-h-0), py-0, border-0, inset focus outline.
         let sel_idle = (rt.select)(&SelectRecipeProps::default());
         let trigger = resolve(&sel_idle.trigger, &tv);
         assert_eq!(
             trigger.layout().min_height,
-            Dimension::Points(16.0),
-            "terminal select trigger min-h-4"
+            Dimension::Points(0.0),
+            "terminal select trigger min-h-0"
         );
         assert_eq!(trigger.layout().padding.top, 0.0, "terminal select trigger py-0");
         assert_eq!(trigger.layout().padding.bottom, 0.0, "terminal select trigger py-0");
@@ -81,7 +81,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         // 4. Select option: 1 row tall, border-0 in both idle & highlighted, solid accent highlight
         //    with high-contrast label & indicator.
         let opt_idle = resolve(&sel_idle.option, &tv);
-        assert_eq!(opt_idle.layout().min_height, Dimension::Points(16.0));
+        assert_eq!(opt_idle.layout().min_height, Dimension::Points(0.0));
         assert_eq!(opt_idle.style().border_width, 0.0);
         assert_eq!(opt_idle.layout().padding.top, 0.0);
 
@@ -105,7 +105,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         });
         assert_eq!(resolve(&cb.popover, &tv).layout().gap, 0.0);
         assert_eq!(resolve(&cb.option, &tv).style().border_width, 0.0);
-        assert_eq!(resolve(&cb.option, &tv).layout().min_height, Dimension::Points(16.0));
+        assert_eq!(resolve(&cb.option, &tv).layout().min_height, Dimension::Points(0.0));
         assert_eq!(
             resolve(&cb.option_label, &tv).style().text_color,
             tv.color(SemanticColor::AccentForeground)
@@ -117,7 +117,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         });
         assert_eq!(resolve(&dd.content, &tv).layout().gap, 0.0);
         assert_eq!(resolve(&dd.item, &tv).style().border_width, 0.0);
-        assert_eq!(resolve(&dd.item, &tv).layout().min_height, Dimension::Points(16.0));
+        assert_eq!(resolve(&dd.item, &tv).layout().min_height, Dimension::Points(0.0));
         assert_eq!(
             resolve(&dd.item_label, &tv).style().text_color,
             tv.color(SemanticColor::AccentForeground)
@@ -140,7 +140,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         });
         assert_eq!(resolve(&cm.content, &tv).layout().gap, 0.0);
         assert_eq!(resolve(&cm.item, &tv).style().border_width, 0.0);
-        assert_eq!(resolve(&cm.item, &tv).layout().min_height, Dimension::Points(16.0));
+        assert_eq!(resolve(&cm.item, &tv).layout().min_height, Dimension::Points(0.0));
         assert_eq!(
             resolve(&cm.item_label, &tv).style().text_color,
             tv.color(SemanticColor::AccentForeground)

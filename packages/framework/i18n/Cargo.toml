@@ -24,6 +24,14 @@ builtin-fallback = []
 # Browser `Intl.*` bridge via `wasm-bindgen` on `wasm32`. Disable for non-browser WASM guests
 # to compile with zero `wasm-bindgen` dependencies.
 web-dom = ["dep:wasm-bindgen"]
+# Opt-in DevTools plugin tab for inspecting locales, catalogs, pseudo-localization, missing keys,
+# and live formatting previews (excluded from release builds).
+devtools = ["dep:nativeview-engine", "dep:nativeview-view", "dep:nativeview-reactive"]
+
+[dependencies]
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
+nativeview-reactive = { version = "0.1.0", path = "../../core/reactive", default-features = false, features = ["devtools"], optional = true }
+nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }
@@ -40,6 +48,9 @@ name = "perf"
 harness = false
 
 [dev-dependencies]
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

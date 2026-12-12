@@ -1,14 +1,15 @@
-//! Flagship NV Kitchen Sink Component Gallery authored in `nativeview-view` (`view!`) +
-//! `nativeview-ui`.
+//! NV Kitchen Sink Component Gallery authored in `nativeview-view` (`view!`) + `nativeview-ui`.
 //!
-//! Showcases every `nativeview-ui` component and NV engine primitive interactively with live Dark/Light
-//! theming, `Compact`/`Comfortable`/`Spacious` `UiDensity`, live `nativeview-i18n` locale & RTL
-//! switching (`en-US`, `de-DE`, `ar-EG`, `ja-JP`, `PseudoLocalizer`), `ReducedMotion`,
-//! Canvas draw-list rendering, subtree `UiErrorBoundary` recovery, and versioned
-//! `NV_KITCHEN_SINK` binary state snapshots for 0ms web restore and Tier-2 hot-swapping.
+//! Showcases `nativeview-ui` components and NV engine primitives interactively with live Dark/Light
+//! theming, `PlatformLook` and OKLCH `Accent` presets, `Compact`/`Comfortable`/`Spacious`
+//! `UiDensity`, live `nativeview-i18n` locale & RTL switching (`en-US`, `de-DE`, `ar-EG`, `ja-JP`,
+//! `PseudoLocalizer`), `ReducedMotion`, Canvas draw-list rendering, subtree `UiErrorBoundary`
+//! recovery, `NV_DEMO` / `NV_THEME` / `NV_CHROME` bootstrap, and versioned `NV_KITCHEN_SINK`
+//! binary state snapshots for 0ms web restore and Tier-2 hot-swapping.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 mod i18n_copy;
+mod icons;
 mod sections;
 mod shell;
 mod sidebar;
@@ -16,6 +17,7 @@ pub mod state;
 mod toolbar;
 #[cfg(all(target_arch = "wasm32", feature = "tv-web"))]
 pub mod tv_web;
+mod workbench;
 
 /// The Kitchen Sink's web table plugins (HTML, accessibility, linking, media, text input, motion,
 /// and all 11 native OS controls), shared by every web host and prerenderer. Side-effect free:
@@ -48,7 +50,10 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
 /// elements under `root`, the live browser mount of the Kitchen Sink.
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub fn play_motion_values_under(root: &web_sys::Element) {
-    nativeview_motion_web::waapi_value::install_motion_value_driver(nativeview_motion::MotionValues::global(), Some(root.clone()));
+    nativeview_motion_web::waapi_value::install_motion_value_driver(
+        nativeview_motion::MotionValues::global(),
+        Some(root.clone()),
+    );
 }
 
 use std::sync::{Arc, Mutex};
@@ -75,16 +80,31 @@ use nativeview_ui::Appearance;
 use nativeview_view::ReactiveSurface;
 
 pub use sections::desktop_menu_card::{KS_MENU_INCREMENT, KS_MENU_RESET};
+pub use sections::{demo_stage_style, DemoStage, SectionHeader};
 pub use shell::KitchenSinkApp;
 pub use state::{
-    decode_kitchen_sink_state, encode_kitchen_sink_state, DensityPreset, GallerySection,
-    KitchenSinkState, LocalePreset, SharedKitchenSinkStore, SpringPreset, TextScalePreset,
-    ThemeMode, KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION,
+    decode_kitchen_sink_state, encode_kitchen_sink_state, AccentPreset, ChromeMode, DensityPreset,
+    GalleryGroup, GallerySection, KitchenSinkState, LocalePreset, SharedKitchenSinkStore,
+    SpringPreset, TextScalePreset, ThemeMode, KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION,
 };
 
-/// Creates a standalone [`ReactiveRuntimeApp`] rendering [`KitchenSinkApp`] with default state.
+/// Creates a standalone [`ReactiveRuntimeApp`] rendering [`KitchenSinkApp`] with env-bootstrapped
+/// default state (`NV_DEMO`, `NV_THEME`, `NV_CHROME`).
 pub fn create_surface(surface_id: SurfaceId) -> ReactiveRuntimeApp {
     ReactiveRuntimeApp::from_view(surface_id, KitchenSinkApp::new)
+}
+
+/// Creates a standalone [`ReactiveRuntimeApp`] rendering [`KitchenSinkApp`] with an explicit
+/// [`nativeview_motion::MotionValues`] arena (isolating bindings and ticks per surface when one
+/// process hosts several surfaces concurrently).
+pub fn create_surface_with_motion_values(
+    surface_id: SurfaceId,
+    values: nativeview_motion::MotionValues,
+) -> ReactiveRuntimeApp {
+    ReactiveRuntimeApp::from_view(surface_id, move || {
+        nativeview_motion::value::provide_motion_values(values);
+        KitchenSinkApp::new()
+    })
 }
 
 /// Creates a [`ReactiveRuntimeApp`] bound to an explicit shared [`KitchenSinkState`] store.
@@ -199,10 +219,11 @@ impl KitchenSinkModule {
             return false;
         };
         if let Ok(mut guard) = self.store.lock() {
-            // Host environment (OS appearance, interactive text scale override, and desktop menu
-            // caps) is live runtime state, not snapshot state.
+            // Host environment (OS appearance, chrome mode, interactive text scale override, and
+            // desktop menu caps) is live runtime state, not snapshot state.
             *guard = KitchenSinkState {
                 os: guard.os,
+                chrome_mode: guard.chrome_mode,
                 text_scale_override: guard.text_scale_override,
                 desktop_menu_caps: guard.desktop_menu_caps,
                 desktop_menu_installed: guard.desktop_menu_installed,
@@ -294,7 +315,7 @@ impl KitchenSinkModule {
 
 impl NvApp for KitchenSinkModule {
     fn create(surface_id: SurfaceId) -> Self {
-        let initial = KitchenSinkState::default();
+        let initial = KitchenSinkState::from_env();
         let last_state_buf = encode_kitchen_sink_state(&initial);
         Self {
             surface_id,
@@ -346,7 +367,8 @@ impl NvApp for KitchenSinkModule {
     fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
         // Transitions, keyframes, presence, shared elements, and the animation card's motion
         // values (`MotionValues::global()`) run from this image on native hosts.
-        let _ = nativeview_motion::install_tick_hooks(hooks, nativeview_motion::MotionValues::global());
+        let _ =
+            nativeview_motion::install_tick_hooks(hooks, nativeview_motion::MotionValues::global());
     }
 
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
@@ -448,20 +470,40 @@ impl NvApp for KitchenSinkModule {
         NvGestureDisposition::Claim
     }
 
-    /// Props: `section` (a [`GallerySection::id`], deep-links the gallery in place) and
-    /// `initialCount` (reseeds the Overview counter and remounts).
+    /// Props:
+    /// - `demo` / `section` (a [`GallerySection::from_id`] slug or alias, deep-links in place)
+    /// - `theme` (`auto` | `system` | `light` | `dark`)
+    /// - `chrome` (`full` | `minimal`)
+    /// - `initialCount` (reseeds the Overview counter and remounts)
     fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
-        let section_changed = props
-            .get("section")
+        let demo = props
+            .get("demo")
+            .or_else(|| props.get("section"))
             .and_then(|v| v.as_str())
-            .and_then(GallerySection::from_id)
-            .is_some_and(|section| {
-                self.update_state(|st| {
-                    let changed = st.active_section != section;
-                    st.active_section = section;
-                    changed
-                })
-            });
+            .map(str::to_owned);
+        let theme = props
+            .get("theme")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        let chrome = props
+            .get("chrome")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+
+        let bootstrap_changed = self.update_state(|st| {
+            let mut changed = false;
+            if let Some(ref d) = demo {
+                changed |= st.apply_bootstrap_option("demo", d);
+            }
+            if let Some(ref t) = theme {
+                changed |= st.apply_bootstrap_option("theme", t);
+            }
+            if let Some(ref c) = chrome {
+                changed |= st.apply_bootstrap_option("chrome", c);
+            }
+            changed
+        });
+
         if let Some(c) = props
             .get("initialCount")
             .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
@@ -472,7 +514,7 @@ impl NvApp for KitchenSinkModule {
             self.rebuild_app_preserving_host_state();
             return true;
         }
-        section_changed
+        bootstrap_changed
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {

@@ -23,7 +23,7 @@ use nativeview_view::ReactiveStore;
 use crate::config::DocsSiteConfig;
 use crate::registry::{CustomPageRenderer, PlaygroundEntry};
 use crate::route::DocsRoute;
-use crate::state::{DocsAppState, DocsLanguage, DocsViewport, SearchIndexSource};
+use crate::state::{DemoManifest, DocsAppState, DocsLanguage, DocsViewport, SearchIndexSource};
 use crate::theme::docs_theme;
 
 pub use follow_os::use_follow_os_appearance;
@@ -434,6 +434,11 @@ impl DocsState {
     /// Clone static site config without tracking.
     pub fn config(&self) -> DocsSiteConfig {
         self.with_untracked(|s| s.config.clone())
+    }
+
+    /// Return the configured [`DemoManifest`] without tracking.
+    pub fn demo_manifest(&self) -> Arc<DemoManifest> {
+        self.with_untracked(|s| Arc::clone(&s.config.demo_manifest))
     }
 
     /// Look up a registered live playground by id without tracking.

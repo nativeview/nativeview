@@ -11,13 +11,12 @@ use nativeview_desktop_menu::{
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_ui::{
-    use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
-    ToastOptions, ToastVariant,
+    use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ToastOptions, ToastVariant,
 };
-use nativeview_view::{component, view, View};
+use nativeview_view::{component, use_node_rect, use_node_ref, view, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::tv_focus_group;
+use crate::sections::{tv_focus_group, DemoStage};
 use crate::shell::AppHandle;
 
 pub const KS_MENU_INCREMENT: u32 = 1001;
@@ -66,6 +65,8 @@ fn cap_variant(ok: bool) -> BadgeVariant {
 pub fn DesktopMenuDemoCard(handle: AppHandle) -> impl View {
     let toast = use_toast();
     let ctx_req_seq = LocalSignal::new(1u64);
+    let context_anchor_ref = use_node_ref();
+    let context_anchor_rect = use_node_rect(context_anchor_ref);
     let direct_host = use_direct_host();
     let install_host = direct_host.clone();
     let context_host = direct_host.clone();
@@ -74,57 +75,49 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> impl View {
     let pseudo = move || handle.read_state().pseudo_locale;
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-desktop-menu-card",
-            variant: CardVariant::Outlined,
-            class: "p-4 gap-3",
+            title: move || Some(copy("Native Desktop Menu, Context Menu & System Tray", pseudo())),
+            description: "Native OS menu bars, non-blocking context menus, and system tray icons on desktop hosts; reports unavailable capabilities on Web and mobile.",
         ) {
             Node(class: "flex-row flex-wrap items-center justify-between gap-2") {
-                Text(
-                    move || copy("Native Desktop Menu, Context Menu & System Tray", pseudo()),
-                    class: "text-lg font-bold text-foreground",
-                )
+                Node(
+                    test_id: "ks-desktop-menu-caps",
+                    class: "flex-row flex-wrap gap-1.5",
+                ) {
+                    Badge(
+                        label: move || {
+                            let on = handle.read_state().desktop_menu_caps.has_app_menu_bar;
+                            format!("App Menu: {}", if on { "On" } else { "Off" })
+                        },
+                        variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_app_menu_bar),
+                    )
+                    Badge(
+                        label: move || {
+                            let on = handle.read_state().desktop_menu_caps.has_window_menu_bar;
+                            format!("Window Menu: {}", if on { "On" } else { "Off" })
+                        },
+                        variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_window_menu_bar),
+                    )
+                    Badge(
+                        label: move || {
+                            let on = handle.read_state().desktop_menu_caps.has_native_context_menu;
+                            format!("Context Menu: {}", if on { "On" } else { "Off" })
+                        },
+                        variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_native_context_menu),
+                    )
+                    Badge(
+                        label: move || {
+                            let on = handle.read_state().desktop_menu_caps.has_system_tray;
+                            format!("System Tray: {}", if on { "On" } else { "Off" })
+                        },
+                        variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_system_tray),
+                    )
+                }
                 Badge(
                     test_id: "ks-desktop-menu-last-event",
                     label: move || format!("Last Event: {}", handle.read_state().desktop_menu_last_event),
                     variant: BadgeVariant::Neutral,
-                )
-            }
-            Text(
-                "Direct-FFI `nativeview-desktop-menu` (`0x0017`): native OS menu bars, non-blocking context menus, and tray icons on desktop; honest all-Off fallback on Web/mobile.",
-                class: "text-sm text-muted-foreground",
-            )
-            Node(
-                test_id: "ks-desktop-menu-caps",
-                class: "flex-row flex-wrap gap-1.5",
-            ) {
-                Badge(
-                    label: move || {
-                        let on = handle.read_state().desktop_menu_caps.has_app_menu_bar;
-                        format!("App Menu: {}", if on { "On" } else { "Off" })
-                    },
-                    variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_app_menu_bar),
-                )
-                Badge(
-                    label: move || {
-                        let on = handle.read_state().desktop_menu_caps.has_window_menu_bar;
-                        format!("Window Menu: {}", if on { "On" } else { "Off" })
-                    },
-                    variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_window_menu_bar),
-                )
-                Badge(
-                    label: move || {
-                        let on = handle.read_state().desktop_menu_caps.has_native_context_menu;
-                        format!("Context Menu: {}", if on { "On" } else { "Off" })
-                    },
-                    variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_native_context_menu),
-                )
-                Badge(
-                    label: move || {
-                        let on = handle.read_state().desktop_menu_caps.has_system_tray;
-                        format!("System Tray: {}", if on { "On" } else { "Off" })
-                    },
-                    variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_system_tray),
                 )
             }
             Node(
@@ -196,50 +189,56 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> impl View {
                         }
                     })
                 }
-                Button(
-                    test_id: "ks-desktop-menu-context",
-                    variant: ButtonVariant::Secondary,
-                    size: ButtonSize::Sm,
-                    on_press: move |()| {
-                        let req_id = ctx_req_seq.peek();
-                        ctx_req_seq.set(req_id.saturating_add(1));
-                        let live_caps = handle.peek_state().desktop_menu_caps;
-                        if live_caps.has_native_context_menu
-                            && let Some(env) = context_host.peek_env()
-                        {
-                            // SAFETY: `env` stays alive while bound by the active host.
-                            let client = unsafe {
-                                DirectDesktopMenuClient::from_env(
-                                    env,
-                                    std::sync::Arc::clone(context_host.local_async()),
-                                )
-                            };
-                            if let Some(client) = client
-                                && client
-                                    .show_context_menu(ContextMenuRequest {
-                                        request_id: req_id,
-                                        surface_id: 1,
-                                        x: 160.0,
-                                        y: 120.0,
-                                        items: MenuBuilder::new()
-                                            .action(KS_MENU_INCREMENT, "Increment Counter", "")
-                                            .action(KS_MENU_RESET, "Reset Counter", "")
-                                            .build_items()
-                                            .unwrap_or_default(),
-                                    })
-                                    .is_ok()
+                Node(node_ref: context_anchor_ref) {
+                    Button(
+                        test_id: "ks-desktop-menu-context",
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        on_press: move |()| {
+                            let req_id = ctx_req_seq.peek();
+                            ctx_req_seq.set(req_id.saturating_add(1));
+                            let live_caps = handle.peek_state().desktop_menu_caps;
+                            let (anchor_x, anchor_y) = context_anchor_rect
+                                .peek()
+                                .filter(|r| r.width > 0.0 && r.height > 0.0)
+                                .map_or((160.0, 120.0), |r| (r.x, r.y + r.height + 4.0));
+                            if live_caps.has_native_context_menu
+                                && let Some(env) = context_host.peek_env()
                             {
-                                return;
+                                // SAFETY: `env` stays alive while bound by the active host.
+                                let client = unsafe {
+                                    DirectDesktopMenuClient::from_env(
+                                        env,
+                                        std::sync::Arc::clone(context_host.local_async()),
+                                    )
+                                };
+                                if let Some(client) = client
+                                    && client
+                                        .show_context_menu(ContextMenuRequest {
+                                            request_id: req_id,
+                                            surface_id: 1,
+                                            x: anchor_x,
+                                            y: anchor_y,
+                                            items: MenuBuilder::new()
+                                                .action(KS_MENU_INCREMENT, "Increment Counter", "")
+                                                .action(KS_MENU_RESET, "Reset Counter", "")
+                                                .build_items()
+                                                .unwrap_or_default(),
+                                        })
+                                        .is_ok()
+                                {
+                                    return;
+                                }
                             }
-                        }
-                        toast.push(
-                            ToastOptions::new("In-Window Context Fallback")
-                                .with_description("Host has no native context menu; use nativeview-ui DropdownMenu above.")
-                                .with_variant(ToastVariant::Info),
-                        );
-                    },
-                ) {
-                    Text(move || copy("Open Context Menu", pseudo()))
+                            toast.push(
+                                ToastOptions::new("In-Window Context Fallback")
+                                    .with_description("Host has no native context menu; use the DropdownMenu above.")
+                                    .with_variant(ToastVariant::Info),
+                            );
+                        },
+                    ) {
+                        Text(move || copy("Open Context Menu", pseudo()))
+                    }
                 }
                 Button(
                     test_id: "ks-desktop-menu-tray",

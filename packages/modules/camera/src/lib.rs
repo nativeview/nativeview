@@ -99,6 +99,8 @@ pub mod negotiate;
 pub mod orientation;
 pub mod policy;
 pub mod table;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 
 use std::mem::size_of;
 
@@ -164,6 +166,8 @@ pub use contract::CameraRules;
 pub use hub::{camera_session_texture_id, CameraFrameHub, CAMERA_TEXTURE_ID_TAG};
 pub use policy::CAMERA_POLICY;
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
+#[cfg(feature = "devtools")]
+pub use devtools::{CAMERA_PLUGIN_ID, camera_devtools_plugin, register_camera_devtools};
 #[cfg(feature = "native")]
 pub use native::{CameraFrameHandler, CameraSessionClosedHandler, NativeCamera};
 pub use negotiate::{

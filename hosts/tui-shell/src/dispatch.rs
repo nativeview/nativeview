@@ -2,8 +2,8 @@
 //! from [`TerminalInput`] into [`AppHost`].
 
 use nativeview_abi::{
-    ColorRgba, EventBatchBuf, EventFlags, InteractionEvent, KeyEventInput, KeyOutcome, NodeId,
-    RawPointerInput, SurfaceId, TimestampUs, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE,
+    ColorRgba, ColorScheme, EventBatchBuf, EventFlags, InteractionEvent, KeyEventInput, KeyOutcome,
+    NodeId, RawPointerInput, SurfaceId, TimestampUs, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE,
 };
 use nativeview_backend_tui::terminal::input::{
     KeyMods, KeyPhase, MouseKind, ProbeReply, TerminalInput,
@@ -49,6 +49,7 @@ pub(crate) fn handle_terminal_input<T: Osc52Transport>(
     raw_batch: &mut EventBatchBuf,
     clipboard: &mut Osc52TextExchange<T>,
     sys_env: &TuiSystemEnv,
+    pinned_theme: Option<ColorScheme>,
     mode_2031_active: &mut bool,
     saved_focus: &mut Option<NodeId>,
 ) -> InputOutcome {
@@ -421,6 +422,9 @@ pub(crate) fn handle_terminal_input<T: Osc52Transport>(
         }
         TerminalInput::ColorScheme(scheme) => {
             *mode_2031_active = true;
+            if pinned_theme.is_some() {
+                return InputOutcome::default();
+            }
             if color_scheme_from_bg(host.backend().grid().default_bg()) != scheme {
                 host.backend_mut().set_default_bg(if scheme.is_dark() {
                     ColorRgba::BLACK
@@ -441,6 +445,9 @@ pub(crate) fn handle_terminal_input<T: Osc52Transport>(
             g,
             b,
         }) => {
+            if pinned_theme.is_some() {
+                return InputOutcome::default();
+            }
             let bg = ColorRgba::rgb(r, g, b);
             let bg_changed = host.backend().grid().default_bg() != bg;
             host.backend_mut().set_default_bg(bg);

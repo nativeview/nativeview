@@ -9,12 +9,12 @@ use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{DragAcceptMask, DropEffect};
 use nativeview_ui::{
-    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
-    Draggable, DropZone,
+    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Draggable, DropZone,
 };
 use nativeview_view::{component, view, EventCx, EventListener, Prop, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::DemoStage;
 
 const INITIAL_ITEMS: [&str; 3] = ["Alpha", "Beta", "Gamma"];
 
@@ -84,35 +84,28 @@ pub fn DragDropShowcase(pseudo: Prop<bool>) -> impl View {
     });
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-drag-drop-card",
-            variant: CardVariant::Outlined,
-            class: "p-4 gap-3",
+            title: move || Some(copy("Drag & Drop (Internal Reorder + OS Files)", pseudo.get())),
         ) {
             Node(class: "w-full flex-row flex-wrap items-center justify-between gap-2") {
-                Text(
-                    move || copy("Drag & Drop (Internal Reorder + OS Files)", pseudo.get()),
-                    class: "text-lg font-bold text-foreground",
+                Badge(
+                    label: move || format!("Order: {}", order.with(|o| o.join(", "))),
+                    variant: BadgeVariant::Neutral,
                 )
-                Node(class: "flex-row flex-wrap items-center gap-1.5") {
-                    Badge(
-                        label: move || format!("Order: {}", order.with(|o| o.join(", "))),
-                        variant: BadgeVariant::Neutral,
-                    )
-                    Button(
-                        test_id: "ks-drag-reset",
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Sm,
-                        on_press: move |()| {
-                            order.set(INITIAL_ITEMS.map(str::to_owned).to_vec());
-                            last_drop_summary.set("Drop an item or OS files here".to_owned());
-                            dropped_handles.set(String::new());
-                            drag_leave_count.set(0);
-                            last_source_kind.set("none".to_owned());
-                        },
-                    ) {
-                        Text(move || copy("Reset", pseudo.get()))
-                    }
+                Button(
+                    test_id: "ks-drag-reset",
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Sm,
+                    on_press: move |()| {
+                        order.set(INITIAL_ITEMS.map(str::to_owned).to_vec());
+                        last_drop_summary.set("Drop an item or OS files here".to_owned());
+                        dropped_handles.set(String::new());
+                        drag_leave_count.set(0);
+                        last_source_kind.set("none".to_owned());
+                    },
+                ) {
+                    Text(move || copy("Reset", pseudo.get()))
                 }
             }
 
@@ -164,10 +157,12 @@ pub fn DragDropShowcase(pseudo: Prop<bool>) -> impl View {
                             drag_data: entry.peek().1,
                             drop_effect: DropEffect::Move,
                             nv_style: move || {
+                                let theme = use_theme();
                                 TypedStyle::new()
                                     .padding_xy(14.0, 10.0)
                                     .radius(8.0)
-                                    .border(1.0, use_theme().border.default)
+                                    .bg(theme.surface.base)
+                                    .border(1.0, theme.border.subtle)
                                     .gap(2.0)
                             },
                         ) {

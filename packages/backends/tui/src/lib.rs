@@ -612,6 +612,11 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.buffer.curr().to_plain_text()
     }
 
+    /// Renders the currently painted cell grid as a self-contained truecolor SVG snapshot.
+    pub fn snapshot_svg(&self) -> String {
+        self.buffer.curr().to_svg(self.media_env().dark_mode)
+    }
+
     /// Hit-tests terminal cell `(col, row)` at its logical-point center.
     pub fn hit_test_cell(&self, store: &NodeStore, col: u16, row: u16) -> Option<NodeId> {
         let (x, y) = self.metrics.cell_center_points(col, row);

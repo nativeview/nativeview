@@ -5,7 +5,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{ColorScheme, ContrastLevel, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
 use nativeview_backend_web::WebBackend;
 use nativeview_backend_web_runtime::{
     active_shell_count_raw, active_surface_ids_raw, start_surface_app_with_mode, MountHook,
@@ -171,6 +171,54 @@ impl WebAppController {
     pub fn tv_action_log(&self) -> String { self.tv.as_ref().map_or_else(String::new, |tv| tv.action_log()) }
     pub fn tv_clear_action_log(&self) { if let Some(tv) = self.tv.as_ref() { tv.clear_action_log(); } }
     pub fn tv_controller_released(&self) -> bool { self.tv.as_ref().is_none_or(|tv| tv.controller_released()) }
+    pub fn set_prop(&self, key: &str, value: &str) -> Result<bool, JsValue> {
+        let mut s = self.inner.session().borrow_mut();
+        let props = [(key.to_owned(), value.to_owned())];
+        let changed = apply_props_to_session(&mut s, &props);
+        if changed {
+            s.render_and_submit()
+                .map_err(|e| JsValue::from_str(&format!("set_prop render failed: {e}")))?;
+        }
+        Ok(changed)
+    }
+}
+
+fn apply_props_to_session(session: &mut WebAppSession, props: &[(String, String)]) -> bool {
+    if props.is_empty() {
+        return false;
+    }
+    let entries: Vec<NvMapEntry> = props
+        .iter()
+        .map(|(k, v)| NvMapEntry {
+            key: NvStrSlice::from_str(k),
+            value: NvValue::from_str(v),
+        })
+        .collect();
+    // SAFETY: `entries` and all borrowed string slices in `props` live for the duration of `set_props`.
+    let props_ref = unsafe { NvPropsRef::from_raw_parts(entries.as_ptr(), entries.len() as u32) };
+    session.set_props(props_ref)
+}
+
+fn pinned_theme_from_props(props: &[(String, String)]) -> Option<ColorScheme> {
+    props.iter().rev().find_map(|(k, v)| {
+        if k != "theme" {
+            return None;
+        }
+        if v.eq_ignore_ascii_case("dark") {
+            Some(ColorScheme::Dark)
+        } else if v.eq_ignore_ascii_case("light") {
+            Some(ColorScheme::Light)
+        } else {
+            None
+        }
+    })
+}
+
+fn browser_search_launch_props() -> Vec<(String, String)> {
+    let Some(search) = web_sys::window().and_then(|w| w.location().search().ok()) else {
+        return Vec::new();
+    };
+    nativeview_island::IslandConfig::parse(&search).launch_props()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -185,8 +233,11 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     mount_hook: Option<MountHook>,
     attach_tv: Option<AttachTvExtensionFn>,
     on_live_mount: Option<crate::registry::LiveMountFn>,
+    initial_props: Vec<(String, String)>,
 ) -> Result<WebAppController, JsValue> {
-    let host_theme_override: HostThemeOverride = Rc::new(Cell::new(None));
+    let pinned_theme = pinned_theme_from_props(&initial_props);
+    let host_theme_override: HostThemeOverride =
+        Rc::new(Cell::new(pinned_theme.map(|scheme| (Some(scheme), ContrastLevel::Standard))));
     #[cfg(feature = "web-host-services")]
     let web_host = WebHostServices::new_for_surface(nativeview_abi::SurfaceToken::new(
         surface_id,
@@ -200,12 +251,16 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     let host_guard_slot: Rc<RefCell<Option<SurfaceHostGuard>>> = Rc::default();
     let tv_slot: Rc<RefCell<Option<Rc<dyn WebTvExtension>>>> = Rc::default();
 
+    let pre_boot_props = initial_props.clone();
     #[cfg(feature = "web-host-services")]
     let web_host_pre = std::sync::Arc::clone(&web_host);
-    let on_pre_boot_session = Box::new(move |session: &mut WebAppSession, _should_hydrate: bool| {
+    let on_pre_boot_session = Box::new(move |session: &mut WebAppSession, should_hydrate: bool| {
         session.set_on_unbind(Some(Box::new(|b: &mut WebBackend| b.set_inspector_flags(InspectorFlags::NONE))));
         #[cfg(feature = "web-host-services")]
-        if !_should_hydrate { session.bind_web_host_services(std::sync::Arc::clone(&web_host_pre)); }
+        if !should_hydrate { session.bind_web_host_services(std::sync::Arc::clone(&web_host_pre)); }
+        if !should_hydrate {
+            let _ = apply_props_to_session(session, &pre_boot_props);
+        }
     });
 
     #[cfg(feature = "web-host-services")]
@@ -223,12 +278,19 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     #[cfg(feature = "web-host-services")]
     let wh_b = std::sync::Arc::clone(&web_host);
     let env_boot = std::sync::Arc::clone(&system_env);
-    let on_boot_ready = Box::new(move |guard: &mut WebAppSession, _window: &web_sys::Window, _should_hydrate: bool| {
+    let on_boot_ready = Box::new(move |guard: &mut WebAppSession, _window: &web_sys::Window, should_hydrate: bool| {
         #[cfg(feature = "web-host-services")]
-        if _should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&wh_b)) {
+        if should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&wh_b)) {
             guard.render_initial().map_err(|e| JsValue::from_str(&format!("post-hydration host render failed: {e}")))?;
         }
-        dispatch_appearance(guard, live_theme(&env_boot));
+        if should_hydrate && apply_props_to_session(guard, &initial_props) {
+            guard.render_and_submit().map_err(|e| JsValue::from_str(&format!("post-hydration set_props render failed: {e}")))?;
+        }
+        let mut theme = live_theme(&env_boot);
+        if let Some(scheme) = pinned_theme {
+            theme.color_scheme = Some(scheme);
+        }
+        dispatch_appearance(guard, theme);
         #[cfg(feature = "web-host-services")]
         {
             let _ = nativeview_splash_web::notify_first_frame();
@@ -283,7 +345,8 @@ fn resolve_app(slug: &str) -> Result<crate::registry::WebAppDescriptor, JsValue>
 
 fn boot_web_app(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>, hydrate: bool) -> Result<WebAppController, JsValue> {
     let app = resolve_app(slug)?;
-    start_shell_surface(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv, app.on_live_mount)
+    let launch_props = browser_search_launch_props();
+    start_shell_surface(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv, app.on_live_mount, launch_props)
 }
 
 fn render_ssr_session(slug: &str, kind: &str) -> Result<WebAppSession, JsValue> {

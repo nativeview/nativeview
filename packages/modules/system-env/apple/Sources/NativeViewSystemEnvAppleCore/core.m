@@ -136,6 +136,10 @@ static void nv_read_live_theme_impl(NvSystemEnvAppleTheme* out) {
     out->color_scheme = 0u;
     out->scale_factor_x100 = 100u;
 #endif
+    uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override();
+    if (env_scheme != 0u) {
+      out->color_scheme = env_scheme;
+    }
   }
 }
 

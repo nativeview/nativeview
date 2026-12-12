@@ -8,6 +8,7 @@
 
 #include <nv/apple/demo_app.hpp>
 #include <nv/host/runtime_session.hpp>
+#include <nv/system_env/theme_helpers_c.h>
 
 #include <chrono>
 #include <cstdio>
@@ -15,6 +16,18 @@
 #include <string>
 
 namespace nv::macos_shell {
+
+void apply_launch_appearance(const nv::host::LaunchOptions &opts) {
+  NSAppearanceName name = nil;
+  if (!opts.theme.empty()) {
+    name = (opts.theme == "dark") ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+  } else if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
+    name = env_scheme == 2u ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+  }
+  if (name != nil) {
+    [[NSApplication sharedApplication] setAppearance:[NSAppearance appearanceNamed:name]];
+  }
+}
 
 int run_headless_screenshot(const nv::host::LaunchOptions &opts,
                             NSDictionary<NSString *, id> *launchProps) {
@@ -27,6 +40,7 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
 
   NSApplication *app = [NSApplication sharedApplication];
   [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
+  apply_launch_appearance(opts);
 
   const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   auto osModules = std::make_unique<nv::macos::DirectOsModules>();

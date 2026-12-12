@@ -1,6 +1,7 @@
 //! `nv debug` — live element/component inspection, hit-testing, overlay control, and ephemeral
 //! style/field overrides against any host connected to a running `nv dev` daemon.
 
+pub(crate) mod export;
 pub(crate) mod print_s3;
 pub(crate) mod proxy;
 pub(crate) mod rpc;
@@ -114,6 +115,12 @@ pub(crate) enum DebugAction {
         #[command(subcommand)]
         action: PluginCliAction,
     },
+    /// Export a unified JSON diagnostic bundle (tree, warnings, reactivity, a11y, timeline, and all plugin snapshots).
+    Export {
+        /// Optional output file path (writes to stdout when omitted).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Launch the detached Mode A Elements & Styles DevTools desktop window (`nv-devtools`).
     Ui {
         /// Initial window width in logical pixels.
@@ -212,6 +219,19 @@ pub(crate) fn cmd_debug(opts: DebugOptions) {
         return;
     }
 
+    if let DebugAction::Export { out } = &opts.action {
+        if let Err(err) = export::run_debug_export(
+            &session,
+            opts.host.as_deref(),
+            opts.timeout_ms,
+            out.as_deref(),
+            opts.json,
+        ) {
+            fail_cli(opts.json, &err, 1);
+        }
+        return;
+    }
+
     let request = match build_request(&opts.action) {
         Ok(r) => r,
         Err(err) => fail_cli(opts.json, &err, 1),
@@ -302,7 +322,10 @@ fn fail_cli(json: bool, msg: &str, code: i32) -> ! {
 
 fn build_request(action: &DebugAction) -> Result<DevToolsRequest, String> {
     Ok(match action {
-        DebugAction::Hosts | DebugAction::Ui { .. } | DebugAction::Proxy => unreachable!(),
+        DebugAction::Hosts
+        | DebugAction::Export { .. }
+        | DebugAction::Ui { .. }
+        | DebugAction::Proxy => unreachable!(),
         DebugAction::Tree { root, depth } => DevToolsRequest::GetTree {
             root: *root,
             max_depth: *depth,

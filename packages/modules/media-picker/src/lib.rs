@@ -76,6 +76,9 @@ pub mod memory;
 pub mod policy;
 /// Slim presentation table (`nv.media_picker`) for Tier 2 embedded inline pickers.
 pub mod table;
+/// Opt-in NativeView DevTools media-picker simulator plugin (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 
 use core::mem::{align_of, size_of};
 
@@ -103,6 +106,10 @@ pub use spec::{
     NV_MOD_MEDIA_PICKER_SERVICE_ID,
 };
 pub use table::MediaPicker;
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    MEDIA_PICKER_PLUGIN_ID, media_picker_devtools_plugin, register_media_picker_devtools,
+};
 
 /// Exact C-ABI POD size in bytes of [`MediaPickerCapabilities`].
 pub const MEDIA_PICKER_CAPABILITIES_REPR_C_LEN: usize = 8;

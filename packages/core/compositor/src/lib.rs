@@ -76,7 +76,7 @@
 pub mod chunks;
 pub mod damage;
 #[cfg(feature = "devtools")]
-mod devtools;
+pub mod devtools;
 pub mod emit;
 pub mod frame_hook;
 pub mod hooks;
@@ -90,6 +90,11 @@ pub mod table_registry;
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 pub use damage::{DamageHistory, DamageRegion, DAMAGE_HISTORY_LEN, MAX_DAMAGE_RECTS};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    compositor_devtools_plugin, CompositorDebugFlags, CompositorDevToolsCollector,
+    CompositorStatsSnapshot, COMPOSITOR_HISTORY_CAPACITY, COMPOSITOR_PLUGIN_ID,
+};
 pub use emit::{
     compute_inherit_hash, resolve_border_shape, resolve_clip_shape,
     resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,

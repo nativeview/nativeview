@@ -27,6 +27,8 @@ fn binary_state_codec_roundtrips_all_fields_and_rejects_corruption() {
         active_section: GallerySection::Motion,
         theme_mode: ThemeMode::Light,
         os: nativeview_ui::Appearance::DARK,
+        platform_look: nativeview_ui::PlatformLook::Fluent,
+        accent: nativeview_example_kitchen_sink_app::AccentPreset::Violet,
         text_scale_override: None,
         density: DensityPreset::Spacious,
         locale: LocalePreset::ArEg,
@@ -166,47 +168,49 @@ fn gallery_navigates_all_sections_switches_controls_and_recovers_error_boundary(
         .render_ascii_tree(app.surface().store())
         .contains("Overview & Primitives"));
 
-    // Toggle theme, density, locale, pseudo, and reduced motion.
-    press_test_id(&mut app, &mut headless, "ks-theme-toggle", 2);
+    // Open Workbench popover to toggle theme, density, locale, and reduced motion.
+    press_test_id(&mut app, &mut headless, "ks-workbench-toggle", 2);
+    press_test_id(&mut app, &mut headless, "ks-theme-toggle", 3);
     assert!(headless
         .render_ascii_tree(app.surface().store())
         .contains("Theme: Light"));
-    press_test_id(&mut app, &mut headless, "ks-density-spacious", 3);
-    press_test_id(&mut app, &mut headless, "ks-locale-de-DE", 4);
-    press_test_id(&mut app, &mut headless, "ks-reduced-motion-toggle", 5);
+    press_test_id(&mut app, &mut headless, "ks-density-spacious", 4);
+    press_test_id(&mut app, &mut headless, "ks-locale-de-DE", 5);
+    press_test_id(&mut app, &mut headless, "ks-reduced-motion-toggle", 6);
+    press_test_id(&mut app, &mut headless, "ks-workbench-toggle", 7);
 
     // Navigate through Forms, Selection, Overlays, Layout, Motion.
-    press_test_id(&mut app, &mut headless, "ks-nav-forms", 6);
+    press_test_id(&mut app, &mut headless, "ks-nav-forms", 8);
     assert!(headless
         .render_ascii_tree(app.surface().store())
         .contains("FormState Validation"));
-    press_test_id(&mut app, &mut headless, "ks-nav-selection", 7);
+    press_test_id(&mut app, &mut headless, "ks-nav-selection", 9);
     assert!(headless
         .render_ascii_tree(app.surface().store())
         .contains("Locale-Aware DatePicker"));
     assert!(headless.render_ascii_tree(app.surface().store()).contains("Monday"));
-    press_test_id(&mut app, &mut headless, "ks-nav-overlays", 8);
+    press_test_id(&mut app, &mut headless, "ks-nav-overlays", 10);
     assert!(headless
         .render_ascii_tree(app.surface().store())
         .contains("ToastProvider"));
-    press_test_id(&mut app, &mut headless, "ks-toast-success", 9);
+    press_test_id(&mut app, &mut headless, "ks-toast-success", 11);
     assert!(headless
         .render_ascii_tree(app.surface().store())
         .contains("Build Verified"));
 
-    press_test_id(&mut app, &mut headless, "ks-nav-layout", 10);
+    press_test_id(&mut app, &mut headless, "ks-nav-layout", 12);
     assert!(headless
         .render_ascii_tree(app.surface().store())
         .contains("1,000 Variable-Height Rows"));
-    press_test_id(&mut app, &mut headless, "ks-vl-jump-500", 11);
+    press_test_id(&mut app, &mut headless, "ks-vl-jump-500", 13);
     assert!(headless.render_ascii_tree(app.surface().store()).contains("Row #500"));
 
     // Motion + Canvas + ErrorBoundary trigger & Retry recovery!
-    press_test_id(&mut app, &mut headless, "ks-nav-motion", 12);
+    press_test_id(&mut app, &mut headless, "ks-nav-motion", 14);
     assert!(headless
         .render_ascii_tree(app.surface().store())
         .contains("UiErrorBoundary Subtree Isolation"));
-    press_test_id(&mut app, &mut headless, "ks-trigger-error", 13);
+    press_test_id(&mut app, &mut headless, "ks-trigger-error", 15);
     let err_tree = headless.render_ascii_tree(app.surface().store());
     assert!(
         err_tree.contains("Subtree Error Caught"),
@@ -216,7 +220,7 @@ fn gallery_navigates_all_sections_switches_controls_and_recovers_error_boundary(
     // Sibling gallery chrome stayed alive.
     assert!(err_tree.contains("NV Kitchen Sink"));
 
-    press_test_id(&mut app, &mut headless, "ks-error-boundary-retry", 14);
+    press_test_id(&mut app, &mut headless, "ks-error-boundary-retry", 16);
     let recovered_tree = headless.render_ascii_tree(app.surface().store());
     assert!(recovered_tree.contains("Protected subtree is mounted and operational."));
     assert!(recovered_tree.contains("Recoveries: 1"));
@@ -423,9 +427,11 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
         "KeyboardAvoidingView padding_bottom must track live C ABI KeyboardInsets"
     );
     let tree_after = rep2.backend().render_ascii_tree(rep2.store());
+    // `KeyboardAvoidingView` consumes `SafeAreaEdges::BOTTOM` for its children (`B=0`) while
+    // `T=48` and `KB: 300dp` flow straight through from the live `SERVICE_WINDOW` inset pushes.
     assert!(
         tree_after.contains("KB: 300dp")
-            && tree_after.contains("SafeArea: T=48 R=0 B=34 L=0")
+            && tree_after.contains("SafeArea: T=48 R=0 B=0 L=0")
             && tree_after.contains("Effective bottom: 300dp"),
         "expected live C ABI inset readout in tree:\n{tree_after}"
     );

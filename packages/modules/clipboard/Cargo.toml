@@ -22,12 +22,23 @@ spec = []
 # wrappers (`NativeClipboard`, `NativeDisplayHandle`, `NativeDisplayGuard`). Leave disabled on
 # pure-spec clients and dynamically loaded app dylibs so only the host process links the OS core.
 native = ["dep:libc", "dep:wayland-backend", "dep:wayland-client", "dep:x11rb"]
+# Opt-in NativeView DevTools clipboard inspector/simulator plugin (`ViewDevToolsPlugin` + `NV02`).
+devtools = [
+    "dep:nativeview-engine",
+    "nativeview-engine/devtools",
+    "dep:nativeview-view",
+    "nativeview-view/devtools",
+    "dep:nativeview-reactive",
+]
 
 [dependencies]
 base64 = { workspace = true }
 nativeview-abi = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true, optional = true }
@@ -48,6 +59,7 @@ harness = false
 
 [dev-dependencies]
 nativeview-clipboard = { path = ".", features = ["native"] }
+nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

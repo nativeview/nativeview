@@ -1,0 +1,35 @@
+[workspace]
+
+[package]
+name = "nativeview-example-motion-showcase-cdylib"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "nativeview_motion_showcase_cdylib"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+nativeview-abi = { path = "../../../../core/abi" }
+nativeview-app = { path = "../../../../core/app" }
+nativeview-engine = { path = "../../../../core/engine" }
+nativeview-motion = { path = "../..", features = ["style", "view", "gestures", "compositor"] }
+nativeview-example-motion-showcase = { path = ".." }
+nativeview-view = { path = "../../../../core/view" }
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

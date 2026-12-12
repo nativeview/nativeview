@@ -312,8 +312,12 @@ fn skia_renders_distinct_frames_across_theme_polarities_sections_and_dynamic_typ
         "at 100% ScaledRow must be inline horizontal (lbl={lbl_100:?}, val={val_100:?})"
     );
 
-    dispatch_press(module.runtime_app_mut(), &headless, "ks-text-scale-200", 4);
-    let buf_200 = render_both(&mut module, &mut headless, &mut skia, 4);
+    dispatch_press(module.runtime_app_mut(), &headless, "ks-workbench-toggle", 4);
+    let _ = render_both(&mut module, &mut headless, &mut skia, 4);
+    dispatch_press(module.runtime_app_mut(), &headless, "ks-text-scale-200", 5);
+    let _ = render_both(&mut module, &mut headless, &mut skia, 5);
+    dispatch_press(module.runtime_app_mut(), &headless, "ks-workbench-toggle", 6);
+    let buf_200 = render_both(&mut module, &mut headless, &mut skia, 6);
     assert_ne!(buf_200.pixels(), buf_hc.pixels());
     let lbl_200 = skia.layout_of(lbl_id).expect("label rect 200%");
     let val_200 = skia.layout_of(val_id).expect("value rect 200%");
@@ -323,12 +327,12 @@ fn skia_renders_distinct_frames_across_theme_polarities_sections_and_dynamic_typ
     );
 
     // Switching gallery section produces a distinct rendered Skia frame as well.
-    dispatch_press(module.runtime_app_mut(), &headless, "ks-nav-forms", 5);
-    let buf_forms = render_both(&mut module, &mut headless, &mut skia, 5);
+    dispatch_press(module.runtime_app_mut(), &headless, "ks-nav-forms", 7);
+    let buf_forms = render_both(&mut module, &mut headless, &mut skia, 7);
     assert_ne!(buf_forms.pixels(), buf_200.pixels(), "Forms section must render a distinct Skia frame");
 
-    dispatch_press(module.runtime_app_mut(), &headless, "ks-nav-overlays", 6);
-    let buf_overlays = render_both(&mut module, &mut headless, &mut skia, 6);
+    dispatch_press(module.runtime_app_mut(), &headless, "ks-nav-overlays", 8);
+    let buf_overlays = render_both(&mut module, &mut headless, &mut skia, 8);
     assert_ne!(buf_overlays.pixels(), buf_forms.pixels(), "Overlays section must render a distinct Skia frame");
 }
 
@@ -346,17 +350,32 @@ fn accessibility_labels_navigation_and_dialog_close_lifecycle() {
     );
     app.commit_to(FrameId(1), &mut headless).unwrap();
 
-    let store = app.surface().store();
-    for (tid, expected_label) in [
-        ("ks-search-input", "Filter gallery components"),
-        ("ks-inspector-toggle", "Toggle visual layout inspector"),
-    ] {
-        let id = store.get_by_test_id(tid).expect("labeled control mounted");
-        let a11y = store
-            .try_row::<Accessibility>(id)
+    {
+        let store = app.surface().store();
+        let search_id = store
+            .get_by_test_id("ks-search-input")
+            .expect("ks-search-input mounted");
+        let search_a11y = store
+            .try_row::<Accessibility>(search_id)
             .expect("accessibility row");
-        assert_eq!(a11y.label(), expected_label, "a11y label mismatch for {tid}");
+        assert_eq!(search_a11y.label(), "Filter gallery components");
     }
+
+    // Inspector switch lives inside the Workbench popover with its accessible label intact.
+    press_test_id(&mut app, &mut headless, "ks-workbench-toggle", 2);
+    {
+        let store = app.surface().store();
+        let insp_id = store
+            .get_by_test_id("ks-inspector-toggle")
+            .expect("ks-inspector-toggle mounted in Workbench");
+        let insp_a11y = store
+            .try_row::<Accessibility>(insp_id)
+            .expect("accessibility row");
+        assert_eq!(insp_a11y.label(), "Toggle visual layout inspector");
+    }
+    press_test_id(&mut app, &mut headless, "ks-workbench-toggle", 3);
+
+    let store = app.surface().store();
 
     // Desktop sidebar nav items sit inside a Navigation landmark container with valid WAI-ARIA 1.2
     // `role="button"` + `aria-current="page"` on the active item (leaving ArrowDown/ArrowRight
@@ -378,7 +397,7 @@ fn accessibility_labels_navigation_and_dialog_close_lifecycle() {
     assert_eq!(forms_a11y.current(), None);
 
     // Chat composer in Layout carries an explicit accessible label, and active aria-current moves.
-    press_test_id(&mut app, &mut headless, "ks-nav-layout", 2);
+    press_test_id(&mut app, &mut headless, "ks-nav-layout", 4);
     let nav_layout = app.surface().store().get_by_test_id("ks-nav-layout").expect("ks-nav-layout");
     assert_eq!(
         app.surface().store().try_row::<Accessibility>(nav_layout).and_then(|a| a.current()),
@@ -403,26 +422,26 @@ fn accessibility_labels_navigation_and_dialog_close_lifecycle() {
 
     // Overlays: open Dialog, Modal & BottomSheet, verify return_focus_id opener wiring, and close
     // cleanly via their close buttons.
-    press_test_id(&mut app, &mut headless, "ks-nav-overlays", 3);
-    press_test_id(&mut app, &mut headless, "ks-open-dialog", 4);
+    press_test_id(&mut app, &mut headless, "ks-nav-overlays", 5);
+    press_test_id(&mut app, &mut headless, "ks-open-dialog", 6);
     let dlg_id = app.surface().store().get_by_test_id("ks-dialog").expect("ks-dialog open");
     assert_eq!(
         app.surface().store().try_row::<Overlay>(dlg_id).map(|o| o.return_focus_id()),
         Some("ks-open-dialog")
     );
-    press_test_id(&mut app, &mut headless, "ks-dialog-close", 5);
+    press_test_id(&mut app, &mut headless, "ks-dialog-close", 7);
     assert!(app.surface().store().get_by_test_id("ks-dialog").is_err());
 
-    press_test_id(&mut app, &mut headless, "ks-open-modal", 6);
+    press_test_id(&mut app, &mut headless, "ks-open-modal", 8);
     let modal_id = app.surface().store().get_by_test_id("ks-modal").expect("ks-modal open");
     assert_eq!(
         app.surface().store().try_row::<Overlay>(modal_id).map(|o| o.return_focus_id()),
         Some("ks-open-modal")
     );
-    press_test_id(&mut app, &mut headless, "ks-modal-close", 7);
+    press_test_id(&mut app, &mut headless, "ks-modal-close", 9);
     assert!(app.surface().store().get_by_test_id("ks-modal").is_err());
 
-    for (frame, opener) in [(8, "ks-sheet-peek"), (10, "ks-sheet-half"), (12, "ks-sheet-full")] {
+    for (frame, opener) in [(10, "ks-sheet-peek"), (12, "ks-sheet-half"), (14, "ks-sheet-full")] {
         press_test_id(&mut app, &mut headless, opener, frame);
         let sheet_id = app
             .surface()

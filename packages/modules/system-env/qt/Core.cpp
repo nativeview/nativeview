@@ -2,6 +2,7 @@
 
 #include <nv/os_modules/ui_dispatch_qt.hpp>
 #include <nv/system_env/locale_parser.hpp>
+#include <nv/system_env/theme_helpers_c.h>
 
 #include <QByteArray>
 #include <QColor>
@@ -199,8 +200,18 @@ nv::hybrid::RawThemeSnapshot QtSystemEnvHost::sample_theme_on_ui_thread() const 
   snap.fontScaleX1000 = 1000u;
   snap.scaleFactorX100 = 100u;
 
+  const auto apply_env_override = [&snap]() noexcept {
+    if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
+      snap.colorScheme = env_scheme == 2u ? nv::hybrid::RawColorScheme::Dark
+                                          : nv::hybrid::RawColorScheme::Light;
+    }
+  };
+
   auto* gui_app = qobject_cast<QGuiApplication*>(QCoreApplication::instance());
-  if (gui_app == nullptr) return snap;
+  if (gui_app == nullptr) {
+    apply_env_override();
+    return snap;
+  }
 
   if (const QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
@@ -244,6 +255,7 @@ nv::hybrid::RawThemeSnapshot QtSystemEnvHost::sample_theme_on_ui_thread() const 
   if (const QScreen* screen = QGuiApplication::primaryScreen(); screen != nullptr) {
     snap.scaleFactorX100 = nv::system_env_cxx::clamp_scale_factor_x100(screen->devicePixelRatio());
   }
+  apply_env_override();
   return snap;
 }
 

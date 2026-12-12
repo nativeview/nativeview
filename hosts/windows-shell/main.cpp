@@ -94,6 +94,7 @@ int screenshot(nv::host::LaunchOptions& o) {
     } else {
       nv::host::pump_until_paired_ready(*host, !o.pair_uri.empty());
       nv::host::apply_launch_state(*host, o, true, "nv-windows-shell");
+      (void)nv::host::apply_launch_props(*host, o, "nv-windows-shell");
       const bool is_bmp =
           o.screenshot_path.size() >= 4u &&
           nv::host::ascii_iequals(std::string_view(o.screenshot_path).substr(o.screenshot_path.size() - 4u), ".bmp");
@@ -219,6 +220,7 @@ int run_window(nv::host::LaunchOptions& o) {
           o.presence == 1u ? "main" : "controller");
       if (!loaded) (void)root_host->attach_interface(&CounterApp::get_interface);
       nv::host::apply_launch_state(*root_host, o, loaded, "nv-windows-shell");
+      if (loaded) (void)nv::host::apply_launch_props(*root_host, o, "nv-windows-shell");
       if (auto* w1 = wm.window_for_surface(1u); w1 != nullptr) {
         if (root_host->is_paired()) {
           w1->set_title("NV Windows Host Shell (paired: " + o.pair_uri + ")");
@@ -304,6 +306,7 @@ int wmain(int argc, wchar_t* argv[]) {
     case nv::host::LaunchParse::Run:
       break;
   }
+  nv::host::apply_launch_theme_env(o);
   nv::host::resolve_launch_state(o, "nv-windows-shell-builtin");
   ::SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   return o.screenshot_path.empty() ? run_window(o) : screenshot(o);

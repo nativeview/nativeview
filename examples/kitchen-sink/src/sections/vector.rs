@@ -14,14 +14,14 @@ use nativeview_svg_macros::svg_picture;
 use nativeview_tables::tables::AriaRole;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Theme,
+    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Theme,
 };
 use nativeview_view::{
     component, table_value, view, AriaProps, OptProp, OptTextProp, TextProp, View,
 };
 
 use crate::i18n_copy::copy;
-use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
+use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
 use crate::state::GallerySection;
 
@@ -161,11 +161,11 @@ fn SvgTile(
     let caption = caption.into_copy();
 
     view! {
-        Node(class: "flex-col items-center gap-1.5 min-w-0") {
+        Node(class: "flex-col items-center gap-1.5 min-w-0 max-w-full") {
             Node(class: if framed {
-                nativeview_style::tw!("shrink-0 border border-border bg-subtle rounded-md")
+                nativeview_style::tw!("shrink-0 max-w-full border border-border bg-surface rounded-md")
             } else {
-                nativeview_style::tw!("shrink-0")
+                nativeview_style::tw!("shrink-0 max-w-full")
             }) {
                 Node(
                     test_id: test_id,
@@ -175,7 +175,10 @@ fn SvgTile(
                         tint: tint.get().map(Into::into),
                         mirror_directional: false,
                     }),
-                    style: TypedStyle::new().width_px(width).height_px(height),
+                    style: TypedStyle::new()
+                        .width_px(width)
+                        .max_width_pct(100.0)
+                        .height_px(height),
                 )
             }
             if let Some(cap) = caption.get() {
@@ -186,17 +189,10 @@ fn SvgTile(
 }
 
 #[component]
-fn Blurb(text: TextProp) -> impl View {
+fn StageMeta(badge: TextProp, blurb: TextProp) -> impl View {
     view! {
-        Text(text, class: "text-sm text-muted-foreground")
-    }
-}
-
-#[component]
-fn CardTitle(title: TextProp, badge: TextProp) -> impl View {
-    view! {
-        Node(class: "flex-row flex-wrap items-center justify-between gap-1.5") {
-            Text(title, class: "text-lg font-bold text-foreground")
+        Node(class: "flex-row flex-wrap items-center justify-between gap-2") {
+            Text(blurb, class: "text-xs text-muted-foreground min-w-0")
             Badge(label: badge, variant: BadgeVariant::Neutral)
         }
     }
@@ -236,30 +232,27 @@ pub fn VectorSection(handle: AppHandle) -> impl View {
 
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-svg-icons-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("Icon Set from SVG Files", pseudo())),
                     ) {
-                        CardTitle(
-                            title: move || copy("Icon Set from SVG Files", pseudo()),
+                        StageMeta(
                             badge: "Lucide",
-                        )
-                        Blurb(
-                            text: move || copy(
-                                "Upstream icon files (stroke=currentColor) baked at compile time with svg_picture!; the tint follows the selected theme tone and flips with Dark/Light.",
+                            blurb: move || copy(
+                                "Compile-time Lucide icons (stroke=currentColor) following the active theme tone.",
                                 pseudo(),
                             ),
                         )
                         Node(style: row_style().gap(6.0)) {
                             for icon in icons_list key |(name, _)| *name {
                                 Node(style: move || {
+                                    let theme = use_theme();
                                     TypedStyle::new()
                                         .width_px(38.0)
                                         .height_px(38.0)
                                         .radius(8.0)
-                                        .bg(use_theme().surface.subtle)
+                                        .bg(theme.surface.base)
+                                        .border(1.0, theme.border.subtle)
                                         .align_items(FlexAlign::Center)
                                         .justify_content(FlexJustify::Center)
                                 }) {
@@ -296,19 +289,14 @@ pub fn VectorSection(handle: AppHandle) -> impl View {
                 }
 
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-svg-tint-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("currentColor vs Fixed Colors", pseudo())),
                     ) {
-                        CardTitle(
-                            title: move || copy("currentColor vs Fixed Colors", pseudo()),
+                        StageMeta(
                             badge: "tint",
-                        )
-                        Blurb(
-                            text: move || copy(
-                                "A tint is the CSS color of the picture: only paints authored as currentColor take it, keeping their opacity. Fixed colors stay, like the red badge, and a picture without currentColor ignores the tint entirely.",
+                            blurb: move || copy(
+                                "Only paints authored as currentColor take the tint; fixed colors stay untouched.",
                                 pseudo(),
                             ),
                         )
@@ -363,19 +351,14 @@ pub fn VectorSection(handle: AppHandle) -> impl View {
 
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-svg-fill-rule-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("Fill Rules", pseudo())),
                     ) {
-                        CardTitle(
-                            title: move || copy("Fill Rules", pseudo()),
+                        StageMeta(
                             badge: "nonzero · evenodd",
-                        )
-                        Blurb(
-                            text: move || copy(
-                                "The same self-intersecting star and two same-direction circles: nonzero fills every enclosed region, evenodd leaves regions enclosed an even number of times empty.",
+                            blurb: move || copy(
+                                "Nonzero fills every enclosed region; evenodd leaves doubly enclosed regions empty.",
                                 pseudo(),
                             ),
                         )
@@ -415,19 +398,14 @@ pub fn VectorSection(handle: AppHandle) -> impl View {
                 }
 
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-svg-curves-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("Strokes & Curves", pseudo())),
                     ) {
-                        CardTitle(
-                            title: move || copy("Strokes & Curves", pseudo()),
+                        StageMeta(
                             badge: "Q · C",
-                        )
-                        Blurb(
-                            text: move || copy(
-                                "Open paths stay open and strokes scale with the picture. Grey lines are the Bézier control polygons: Q has one control point, C has two, and the true curves never touch them.",
+                            blurb: move || copy(
+                                "Open paths with round caps and quadratic (Q) / cubic (C) Bézier curves.",
                                 pseudo(),
                             ),
                         )
@@ -447,19 +425,14 @@ pub fn VectorSection(handle: AppHandle) -> impl View {
                 }
             }
 
-            Card(
+            DemoStage(
                 test_id: "ks-svg-sizes-card",
-                variant: CardVariant::Outlined,
-                padding: 16.0,
-                gap: 12.0,
+                title: move || Some(copy("Sizes & viewBox meet", pseudo())),
             ) {
-                CardTitle(
-                    title: move || copy("Sizes & viewBox meet", pseudo()),
+                StageMeta(
                     badge: "xMidYMid meet",
-                )
-                Blurb(
-                    text: move || copy(
-                        "One picture at any size stays crisp; in a box of another aspect ratio it scales uniformly to fit and centers (framed boxes show the letterboxing).",
+                    blurb: move || copy(
+                        "One picture scales uniformly at any size and aspect ratio with centered letterboxing.",
                         pseudo(),
                     ),
                 )

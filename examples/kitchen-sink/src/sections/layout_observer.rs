@@ -5,15 +5,13 @@ use nativeview_abi::{FlexAlign, FlexJustify, ValidatedEvent};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::FlexWrap;
-use nativeview_ui::{
-    use_theme, Button, ButtonSize, ButtonVariant, Card, CardVariant,
-};
+use nativeview_ui::{use_theme, Button, ButtonSize, ButtonVariant};
 use nativeview_view::{
     component, use_node_rect, use_node_ref, view, EventCx, Prop, View,
 };
 
 use crate::i18n_copy::copy;
-use crate::sections::{caption_muted_style, title_text_style, ui_text_style};
+use crate::sections::{caption_muted_style, ui_text_style, DemoStage};
 
 #[component]
 pub fn LayoutObserverShowcase(pseudo: Prop<bool>) -> impl View {
@@ -27,11 +25,9 @@ pub fn LayoutObserverShowcase(pseudo: Prop<bool>) -> impl View {
     let rect_sig = use_node_rect(target_ref);
 
     view! {
-        Card(
+        DemoStage(
             test_id: "ks-layout-observer-card",
-            variant: CardVariant::Outlined,
-            padding: 16.0,
-            gap: 10.0,
+            title: move || Some(copy("Layout Observer (use_node_rect & on_layout)", pseudo.get())),
         ) {
             Node(
                 style: TypedStyle::new()
@@ -42,8 +38,19 @@ pub fn LayoutObserverShowcase(pseudo: Prop<bool>) -> impl View {
                     .gap(8.0),
             ) {
                 Text(
-                    move || copy("Layout Observer (use_node_rect & on_layout)", pseudo.get()),
-                    style: title_text_style,
+                    move || {
+                        let rect_str = match rect_sig.get() {
+                            Some(r) => format!("rect={:.1}x{:.1}@{:.0},{:.0}", r.width, r.height, r.x, r.y),
+                            None => "rect=none".to_owned(),
+                        };
+                        let cb_str = match last_on_layout.get() {
+                            Some((w, h)) => format!("on_layout={w:.1}x{h:.1}"),
+                            None => "on_layout=none".to_owned(),
+                        };
+                        format!("{rect_str} · {cb_str} · events={}", on_layout_count.get())
+                    },
+                    test_id: "ks-lo-readout",
+                    style: caption_muted_style,
                 )
                 Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
                     Button(
@@ -64,21 +71,6 @@ pub fn LayoutObserverShowcase(pseudo: Prop<bool>) -> impl View {
                     }
                 }
             }
-            Text(
-                move || {
-                    let rect_str = match rect_sig.get() {
-                        Some(r) => format!("rect={:.1}x{:.1}@{:.0},{:.0}", r.width, r.height, r.x, r.y),
-                        None => "rect=none".to_owned(),
-                    };
-                    let cb_str = match last_on_layout.get() {
-                        Some((w, h)) => format!("on_layout={w:.1}x{h:.1}"),
-                        None => "on_layout=none".to_owned(),
-                    };
-                    format!("{rect_str} · {cb_str} · events={}", on_layout_count.get())
-                },
-                test_id: "ks-lo-readout",
-                style: caption_muted_style,
-            )
             if mounted.get() {
                 Node(
                     test_id: "ks-lo-target",
@@ -92,10 +84,11 @@ pub fn LayoutObserverShowcase(pseudo: Prop<bool>) -> impl View {
                         let theme = use_theme();
                         TypedStyle::new()
                             .width_px(240.0)
+                            .max_width_pct(100.0)
                             .padding(10.0)
                             .radius(8.0)
-                            .border(1.0, theme.border.default)
-                            .bg(theme.surface.subtle)
+                            .border(1.0, theme.border.subtle)
+                            .bg(theme.surface.base)
                             .flex_col()
                             .gap(6.0)
                     },

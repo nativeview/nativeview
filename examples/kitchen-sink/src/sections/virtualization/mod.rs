@@ -12,14 +12,14 @@ use nativeview_reactive::{untrack, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::{FlexWrap, OverscrollBehavior};
 use nativeview_ui::{
-    use_theme, AriaConfig, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, ItemKey, OverscanConfig, Px16, ScrollAlign, VirtualList, VirtualListController,
+    use_theme, AriaConfig, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ItemKey,
+    OverscanConfig, Px16, ScrollAlign, VirtualList, VirtualListController,
     VirtualListControllerConfig,
 };
 use nativeview_view::{component, view, AnyView, Match, Prop, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::{title_text_style, ui_muted_style};
+use crate::sections::{ui_muted_style, DemoStage};
 use data_grid_demo::DataGridDemo;
 use demos::{
     AutoMeasuredFeedDemo, HorizontalCarouselDemo, MasonryWaterfallDemo, Recycled100kDemo,
@@ -108,11 +108,9 @@ pub fn VirtualizationShowcase(pseudo: Prop<bool>) -> impl View {
     view! {
         Node(style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0)) {
             // 1,000 Variable-Height Rows VirtualList (FenwickSizeTree + MVCP Prepend)
-            Card(
+            DemoStage(
                 test_id: "ks-virtual-list-card",
-                variant: CardVariant::Elevated,
-                padding: 16.0,
-                gap: 12.0,
+                title: move || Some(copy("VirtualList — 1,000 Variable-Height Rows", pseudo.get())),
             ) {
                 Node(
                     style: TypedStyle::new()
@@ -123,8 +121,8 @@ pub fn VirtualizationShowcase(pseudo: Prop<bool>) -> impl View {
                         .gap(8.0),
                 ) {
                     Text(
-                        move || copy("VirtualList — 1,000 Variable-Height Rows", pseudo.get()),
-                        style: title_text_style,
+                        "FenwickSizeTree variable-height indexing with prepend anchor preservation.",
+                        style: ui_muted_style,
                     )
                     Badge(
                         label: move || {
@@ -281,11 +279,9 @@ pub fn VirtualizationShowcase(pseudo: Prop<bool>) -> impl View {
             }
 
             // Interactive Virtualization Modes Showcase
-            Card(
+            DemoStage(
                 test_id: "ks-vlist-demos-card",
-                variant: CardVariant::Outlined,
-                padding: 16.0,
-                gap: 12.0,
+                title: "Virtualization Modes — nativeview-virtual-list",
             ) {
                 Node(
                     style: TypedStyle::new()
@@ -295,34 +291,30 @@ pub fn VirtualizationShowcase(pseudo: Prop<bool>) -> impl View {
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                 ) {
-                    Text(
-                        "Virtualization Modes — nativeview-virtual-list",
-                        style: title_text_style,
-                    )
-                    Badge(label: "7 Engine Modes", variant: BadgeVariant::Accent)
-                }
-                Node(
-                    style: TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(6.0),
-                ) {
-                    for tab_sig in DemoTab::ALL key |&(t, _, _)| t as u8 {
-                        Button(
-                            test_id: format!("ks-vl-demo-{}", tab_sig.peek().1),
-                            variant: move || {
-                                if active_demo.get() == tab_sig.peek().0 {
-                                    ButtonVariant::Primary
-                                } else {
-                                    ButtonVariant::Outline
-                                }
-                            },
-                            size: ButtonSize::Sm,
-                            on_press: move |()| active_demo.set(tab_sig.peek().0),
-                        ) {
-                            Text(tab_sig.peek().2)
+                    Node(
+                        style: TypedStyle::new()
+                            .flex_row()
+                            .flex_wrap(FlexWrap::Wrap)
+                            .gap(6.0),
+                    ) {
+                        for tab_sig in DemoTab::ALL key |&(t, _, _)| t as u8 {
+                            Button(
+                                test_id: format!("ks-vl-demo-{}", tab_sig.peek().1),
+                                variant: move || {
+                                    if active_demo.get() == tab_sig.peek().0 {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Outline
+                                    }
+                                },
+                                size: ButtonSize::Sm,
+                                on_press: move |()| active_demo.set(tab_sig.peek().0),
+                            ) {
+                                Text(tab_sig.peek().2)
+                            }
                         }
                     }
+                    Badge(label: "7 Engine Modes", variant: BadgeVariant::Accent)
                 }
                 {demo_panel}
             }

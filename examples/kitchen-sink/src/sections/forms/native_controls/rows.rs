@@ -10,7 +10,8 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction, Overflow, TextAlign, Typography};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, ColorHex, ListOption, NativeColorPicker, NativeSegmentedControl, Pressable, Theme,
+    use_theme, ColorHex, ListOption, NativeColorPicker, NativeSegmentedControl, Pressable,
+    Separator, Theme,
 };
 use nativeview_view::{
     component, table_fn, view, AnyView, AriaProps, ModifierList, Node, Prop, Text, TextProp,
@@ -107,18 +108,15 @@ pub(super) fn ComparisonRow(
         .child(native_cell)
         .child(styled_cell);
     Node::new()
-        .style(move || {
-            let theme = use_theme();
+        .style(
             TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
                 .flex_col()
-                .gap(8.0)
-                .padding(12.0)
-                .radius(10.0)
-                .bg(theme.surface.subtle)
-                .border(1.0, theme.border.default)
-        })
+                .gap(10.0)
+                .padding_top(4.0),
+        )
+        .child(Separator::new().margin(0.0))
         .child(header)
         .child(cols)
 }

@@ -77,8 +77,14 @@ export async function runInspectorBehavioralSuite({
     throw new Error(`Expected inspector disabled before toggle, got ${JSON.stringify(before)}`);
   }
 
-  // 2. Toggle ON via Kitchen Sink topbar button (SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR).
-  await clickElement(cdp, findByTestId("ks-inspector-toggle"), "Toggle Inspector ON from Kitchen Sink toolbar");
+  // 2. Toggle ON via Kitchen Sink Workbench popover switch (SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR).
+  await clickElement(cdp, findByTestId("ks-workbench-toggle"), "Open Workbench popover for Inspector toggle");
+  await waitForCondition(
+    cdp,
+    "Workbench popover open",
+    () => Boolean(document.querySelector('[data-testid="ks-workbench-panel"]'))
+  );
+  await clickElement(cdp, findByTestId("ks-inspector-toggle"), "Toggle Inspector ON from Kitchen Sink Workbench");
   await waitForCondition(
     cdp,
     "Inspector ShadowRoot mounted outside #app with non-zero flags",

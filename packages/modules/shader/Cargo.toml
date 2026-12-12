@@ -19,15 +19,28 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = []
 # Opt-in `nativeview-view` node builder extension (`NodeShaderExt`, `shader_modifier`).
 view = ["dep:nativeview-view"]
+# Opt-in runtime `nv.shader` DevTools plugin (`shader_devtools_plugin`, `ShaderDevToolsController`).
+devtools = [
+    "view",
+    "dep:nativeview-engine",
+    "nativeview-engine/devtools",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "nativeview-view/devtools",
+]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-hash = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-reactive = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

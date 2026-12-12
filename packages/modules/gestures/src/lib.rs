@@ -41,6 +41,9 @@
 mod compose;
 mod config;
 mod custom;
+#[cfg(feature = "devtools")]
+#[cfg_attr(docsrs, doc(cfg(feature = "devtools")))]
+pub mod devtools;
 mod engine;
 mod events;
 mod graph;
@@ -62,6 +65,11 @@ pub use custom::{
     CUSTOM_INSTANCES_PER_KIND, CustomGesturePayload, EdgeSwipeRecognizer, GestureAction,
     GestureRecognizer, MAX_CUSTOM_KINDS, RecognizerCx, RecognizerFactory, RecognizerRegistry,
     RegistryError, ScreenEdge, TwoFingerTapRecognizer,
+};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    DEFAULT_GESTURE_LOG_CAPACITY, GestureDevToolsRecorder, GestureLogState, GestureNodeSnapshot,
+    GestureTransitionEntry, gestures_devtools_plugin, inspect_gesture_node, inspect_gesture_nodes,
 };
 pub use engine::{
     CommandAction, GestureCommand, GestureCommandQueue, GestureEngineState, GestureHost,

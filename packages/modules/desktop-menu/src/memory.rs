@@ -142,6 +142,28 @@ impl MemoryDesktopMenu {
             .len()
     }
 
+    /// Returns a cloned snapshot of all registered per-window menus `(surface_id, items)`.
+    pub fn window_menus(&self) -> Vec<(u32, Vec<MenuItemSpec>)> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .window_menus
+            .iter()
+            .map(|(&sid, items)| (sid, items.clone()))
+            .collect()
+    }
+
+    /// Returns a cloned snapshot of all registered tray icons in `tray_id` order.
+    pub fn tray_icons(&self) -> Vec<TrayIconSpec> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tray_icons
+            .values()
+            .cloned()
+            .collect()
+    }
+
     /// Overrides the simulated [`TrayAnchorRect`] returned by `get_tray_anchor_rect` for `tray_id`.
     pub fn set_tray_anchor_rect(&self, tray_id: u32, anchor: TrayAnchorRect) {
         self.state

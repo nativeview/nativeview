@@ -13,8 +13,8 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, AutofillHint, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, Checkbox, CheckboxState, FormState, Input, InputMode, Separator, Switch,
+    use_theme, AutofillHint, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Checkbox,
+    CheckboxState, FormState, Input, InputMode, Separator, Switch,
 };
 use nativeview_view::{component, view, AriaProps, View};
 
@@ -22,7 +22,7 @@ use self::core_controls_card::CoreControlsCard;
 use self::extras::{MobileAutofillSelectionCard, UndoRedoHistoryCard};
 use self::native_controls::NativeControlsCard;
 use crate::i18n_copy::copy;
-use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
+use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
 use crate::state::GallerySection;
 
@@ -134,12 +134,10 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
 
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
                 // Left Column: Live FormState Validation + UndoRedoStack + Mobile Autofill
-                Node(style: move || responsive_two_col_cell(use_theme().text_scale).flex_col().gap(14.0)) {
-                    Card(
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale).flex_col().gap(16.0)) {
+                    DemoStage(
                         test_id: "ks-form-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        title: move || Some(copy("FormState Validation", pseudo())),
                     ) {
                         Node(
                             style: TypedStyle::new()
@@ -150,15 +148,8 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                                 .gap(8.0),
                         ) {
                             Text(
-                                move || copy("FormState Validation", pseudo()),
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.title.size)
-                                        .line_height_ratio(theme.typography.title.line_height)
-                                        .font_weight(700)
-                                        .color(theme.text.primary)
-                                },
+                                move || copy("Sync + cross-field validation with dirty/touched tracking.", pseudo()),
+                                class: "text-xs text-muted-foreground",
                             )
                             Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
                                 Badge(
@@ -367,24 +358,11 @@ pub fn FormsSection(handle: AppHandle) -> impl View {
                 }
 
                 // Right Column: Checkbox + Switch + CoreControls
-                Node(style: move || responsive_two_col_cell(use_theme().text_scale).flex_col().gap(14.0)) {
-                    Card(
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale).flex_col().gap(16.0)) {
+                    DemoStage(
                         test_id: "ks-toggles-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 10.0,
+                        title: move || Some(copy("Checkbox & Switch", pseudo())),
                     ) {
-                        Text(
-                            move || copy("Checkbox & Switch", pseudo()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.title.size)
-                                    .line_height_ratio(theme.typography.title.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
-                        )
                         Checkbox(
                             test_id: "ks-checkbox-terms",
                             checked: move || CheckboxState::from(handle.read_state().checkbox_terms),

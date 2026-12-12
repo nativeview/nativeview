@@ -93,6 +93,9 @@ pub mod builder;
 pub mod c_abi;
 /// Shared notification validation policy (`NOTIFICATIONS_POLICY`) and Direct-FFI contract.
 pub mod contract;
+/// Opt-in NativeView DevTools notifications simulator plugin (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 mod memory;
 /// Native OS notification backends (Apple, Linux GIO D-Bus, Windows).
 #[cfg(feature = "native")]
@@ -128,6 +131,10 @@ pub use contract::{
     validate_push_register_config_if_unchecked,
 };
 pub use memory::MemoryNotifications;
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    NOTIFICATIONS_PLUGIN_ID, notifications_devtools_plugin, register_notifications_devtools,
+};
 #[cfg(feature = "native")]
 pub use native::NativeNotifications;
 #[cfg(all(feature = "native", target_os = "windows"))]

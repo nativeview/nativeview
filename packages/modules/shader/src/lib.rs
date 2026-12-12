@@ -48,6 +48,8 @@
 #![warn(missing_docs)]
 
 mod cpu;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 mod lower;
 pub mod policy;
 mod presets;
@@ -79,6 +81,12 @@ pub use uniforms::{
     MAX_SHADER_UNIFORMS, MAX_UNIFORM_NAME_BYTES, ShaderUniformEntry, ShaderUniformRef,
     ShaderUniformValue, ShaderUniforms, ShaderUniformsIter, ShaderUniformsView, UniformNameHash,
     color_to_f32, is_valid_uniform_name, sanitize_f32,
+};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    shader_devtools_plugin, ShaderDevToolsController, ShaderDevToolsPlugin, ShaderDiagnostic,
+    ShaderDiagnosticSeverity, ShaderNodeInfo, ShaderUniformInfo, SHADER_DIAGNOSTIC_CAPACITY,
+    SHADER_PLUGIN_ID,
 };
 #[cfg(feature = "view")]
 pub use view_ext::{NodeShaderExt, ShaderModifier, shader_modifier};

@@ -205,15 +205,16 @@ pub fn dt_section(
 
 /// Interactive pill chip / toggle button matching DevTools toolbar styling.
 pub fn dt_chip(
-    test_id: &'static str,
+    test_id: impl Into<String>,
     label: impl Into<String>,
     active: impl Fn() -> bool + 'static,
     pal: impl Fn() -> DtPalette + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> AnyView {
+    let tid = test_id.into();
     let text = label.into();
     Node::new()
-        .test_id(test_id)
+        .test_id(tid)
         .style(move || {
             let p = pal();
             let on = active();
@@ -237,7 +238,7 @@ pub fn dt_chip(
 
 /// Clickable action button with a fixed non-toggle label.
 pub fn dt_button(
-    test_id: &'static str,
+    test_id: impl Into<String>,
     label: impl Into<String>,
     pal: impl Fn() -> DtPalette + Copy + 'static,
     on_press: impl Fn() + 'static,
@@ -321,5 +322,96 @@ pub fn dt_empty(
                 .font_size(11.0)
         })
         .child(Text(msg))
+        .into_any_view()
+}
+
+/// Compact wrapping horizontal row grouping interactive chips, badges, or controls.
+pub fn dt_row(children: Vec<AnyView>) -> AnyView {
+    let mut node = Node::new().style(
+        TypedStyle::new()
+            .flex_row()
+            .flex_wrap(FlexWrap::Wrap)
+            .align_items(FlexAlign::Center)
+            .gap(6.0),
+    );
+    for child in children {
+        node = node.child(child);
+    }
+    node.into_any_view()
+}
+
+/// Reactive two-column key/value readout row (static key on the left, live value on the right).
+pub fn dt_kv_reactive(
+    key: impl Into<String>,
+    value: impl Fn() -> String + 'static,
+    pal: impl Fn() -> DtPalette + Copy + 'static,
+) -> AnyView {
+    let k = key.into();
+    Node::new()
+        .style(
+            TypedStyle::new()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .justify_content(FlexJustify::SpaceBetween)
+                .gap(8.0)
+                .padding_xy(4.0, 2.0),
+        )
+        .child(
+            Node::new()
+                .style(move || {
+                    let p = pal();
+                    TypedStyle::new()
+                        .text_color(p.tag)
+                        .font_size(11.0)
+                        .font_weight(500)
+                })
+                .child(Text(k)),
+        )
+        .child(
+            Node::new()
+                .style(move || {
+                    let p = pal();
+                    TypedStyle::new().text_color(p.text).font_size(11.0)
+                })
+                .child(Text(value)),
+        )
+        .into_any_view()
+}
+
+/// Reactive colored status badge pill whose text and `(fg, bg)` colors update live.
+pub fn dt_badge_reactive(
+    label: impl Fn() -> String + 'static,
+    colors: impl Fn() -> (ColorRgba, ColorRgba) + 'static,
+) -> AnyView {
+    Node::new()
+        .style(move || {
+            let (fg, bg) = colors();
+            TypedStyle::new()
+                .flex_shrink(0.0)
+                .padding_xy(6.0, 2.0)
+                .border_radius(4.0)
+                .bg(bg)
+                .text_color(fg)
+                .font_size(10.0)
+                .font_weight(600)
+        })
+        .child(Text(label))
+        .into_any_view()
+}
+
+/// Compact reactive muted label line for secondary status readouts inside a section.
+pub fn dt_label(
+    text: impl Fn() -> String + 'static,
+    pal: impl Fn() -> DtPalette + Copy + 'static,
+) -> AnyView {
+    Node::new()
+        .style(move || {
+            let p = pal();
+            TypedStyle::new()
+                .padding_xy(4.0, 2.0)
+                .text_color(p.text_muted)
+                .font_size(10.0)
+        })
+        .child(Text(text))
         .into_any_view()
 }

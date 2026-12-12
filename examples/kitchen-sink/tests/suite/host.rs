@@ -130,7 +130,7 @@ fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_
     module.commit_to(FrameId(1), &mut headless).expect("frame 1");
     assert!(headless
         .render_ascii_tree(module.surface().store())
-        .contains("Theme: Auto"));
+        .contains("Auto · Comfortable"));
     let dark = root_bg(&module);
     press_test_id(module.runtime_app_mut(), &mut headless, "ks-counter-inc", 2);
 
@@ -203,8 +203,12 @@ fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_
         NV_DIRECT_EVENT_FLAG_RETAINED,
         &light_raw,
     ));
-    press_test_id(module.runtime_app_mut(), &mut headless, "ks-theme-toggle", 5);
+    press_test_id(module.runtime_app_mut(), &mut headless, "ks-workbench-toggle", 5);
+    assert!(headless
+        .render_ascii_tree(module.surface().store())
+        .contains("Theme: Auto"));
     press_test_id(module.runtime_app_mut(), &mut headless, "ks-theme-toggle", 6);
+    press_test_id(module.runtime_app_mut(), &mut headless, "ks-theme-toggle", 7);
     assert!(headless
         .render_ascii_tree(module.surface().store())
         .contains("Theme: Dark"));

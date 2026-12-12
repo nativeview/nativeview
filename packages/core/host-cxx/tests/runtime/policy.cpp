@@ -105,11 +105,50 @@ void test_launch_args() {
                 pr, &error) == LaunchParse::Run);
     CHECK(pr.props.size() == 3u && pr.props[0].first == "theme" && pr.props[0].second == "dark" &&
           pr.props[1].first == "empty" && pr.props[1].second.empty() && pr.props[2].first == "eq" &&
-          pr.props[2].second == "a=b");
+          pr.props[2].second == "a=b" && pr.theme == "dark");
+  }
+  // `--demo`, `--theme`, `--chrome` flags (both space and `=` forms) populate typed fields and `o.props`.
+  {
+    LaunchOptions dtc;
+    CHECK(parse({"--dylib", "app.dylib", "--demo", "forms", "--theme", "LIGHT", "--chrome", "Minimal"},
+                dtc, &error) == LaunchParse::Run);
+    CHECK(dtc.demo == "forms" && dtc.theme == "light" && dtc.chrome == "minimal");
+    CHECK(dtc.props.size() == 3u && dtc.props[0].first == "demo" && dtc.props[0].second == "forms" &&
+          dtc.props[1].first == "theme" && dtc.props[1].second == "light" &&
+          dtc.props[2].first == "chrome" && dtc.props[2].second == "minimal");
+    // `=` forms and last-wins upsert override.
+    LaunchOptions dtc_eq;
+    CHECK(parse({"--demo=overview", "--demo=canvas", "--theme=Dark", "--chrome=FULL", "--prop=extra=1"},
+                dtc_eq, &error) == LaunchParse::Run);
+    CHECK(dtc_eq.demo == "canvas" && dtc_eq.theme == "dark" && dtc_eq.chrome == "full");
+    CHECK(dtc_eq.props.size() == 4u && dtc_eq.props[0].first == "demo" && dtc_eq.props[0].second == "canvas" &&
+          dtc_eq.props[1].first == "theme" && dtc_eq.props[1].second == "dark" &&
+          dtc_eq.props[2].first == "chrome" && dtc_eq.props[2].second == "full" &&
+          dtc_eq.props[3].first == "extra" && dtc_eq.props[3].second == "1");
+    // `--prop` uses last-wins upsert so `--theme dark --prop theme=light` and repeated `--prop` stay consistent.
+    LaunchOptions dup_prop;
+    CHECK(parse({"--theme", "dark", "--prop", "theme=light", "--prop", "k=1", "--prop", "k=2"},
+                dup_prop, &error) == LaunchParse::Run);
+    CHECK(dup_prop.theme == "light");
+    CHECK(dup_prop.props.size() == 2u && dup_prop.props[0].first == "theme" && dup_prop.props[0].second == "light" &&
+          dup_prop.props[1].first == "k" && dup_prop.props[1].second == "2");
+    LaunchOptions prop_then_flag;
+    CHECK(parse({"--prop", "theme=light", "--theme", "dark"}, prop_then_flag, &error) == LaunchParse::Run);
+    CHECK(prop_then_flag.theme == "dark");
+    CHECK(prop_then_flag.props.size() == 1u && prop_then_flag.props[0].first == "theme" &&
+          prop_then_flag.props[0].second == "dark");
+    set_env("NV_COLOR_SCHEME", nullptr);
+    apply_launch_theme_env(dtc);
+    const char* env_theme = std::getenv("NV_COLOR_SCHEME");
+    CHECK(env_theme != nullptr && std::string_view(env_theme) == "light");
+    set_env("NV_COLOR_SCHEME", nullptr);
   }
   for (const std::vector<const char*>& bad_opt : std::vector<std::vector<const char*>>{
-           {"--prop"}, {"--prop", "noequals"}, {"--prop", "=missingkey"}, {"--presence=bogus"},
-           {"--pair-transport=bogus"}, {"--dylib", "a", "--pair-connect", "nv://x"}}) {
+           {"--prop"}, {"--prop", "noequals"}, {"--prop", "=missingkey"}, {"--prop="}, {"--prop==v"},
+           {"--demo"}, {"--demo", ""}, {"--demo="}, {"--demo", "   "},
+           {"--theme"}, {"--theme", ""}, {"--theme="}, {"--theme", "sepia"}, {"--theme=auto"},
+           {"--chrome"}, {"--chrome", ""}, {"--chrome="}, {"--chrome", "compact"}, {"--chrome=none"},
+           {"--presence=bogus"}, {"--pair-transport=bogus"}, {"--dylib", "a", "--pair-connect", "nv://x"}}) {
     LaunchOptions e;
     error.clear();
     CHECK(parse(bad_opt, e, &error) == LaunchParse::Error && !error.empty());

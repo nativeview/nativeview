@@ -602,6 +602,11 @@ void nv_system_env_linux_get_theme(double scale_factor, NvSystemEnvLinuxTheme* o
   if (portal.has_contrast) out_theme->contrast = portal.contrast;
   if (portal.has_accent) out_theme->accent_rgba = portal.accent_rgba;
 #endif
+
+  uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override();
+  if (env_scheme != 0u) {
+    out_theme->color_scheme = env_scheme;
+  }
 }
 
 void nv_system_env_linux_get_locale(nv_system_env_linux_locale_cb cb, void* ctx) {

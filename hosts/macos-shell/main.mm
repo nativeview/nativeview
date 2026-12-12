@@ -436,11 +436,7 @@ int main(int argc, const char *argv[]) {
 
     NSString *initialTitle = nil;
     nv::macos::apply_main_bundle_defaults(opts, &initialTitle);
-
-    if (!opts.props.empty() && opts.dylib_path.empty()) {
-      std::fprintf(stderr, "error: --prop applies to the app loaded with --dylib\n");
-      return 2;
-    }
+    nv::host::apply_launch_theme_env(opts);
 
     NSMutableDictionary<NSString *, id> *launchProps = [NSMutableDictionary dictionary];
     for (const auto &[k, v] : opts.props) {
@@ -464,6 +460,7 @@ int main(int argc, const char *argv[]) {
     const bool regularPolicy =
         !opts.pair_uri.empty() || (presence == nv::hybrid::AppPresence::Standard);
     NSApplication *app = [NSApplication sharedApplication];
+    nv::macos_shell::apply_launch_appearance(opts);
     [app setActivationPolicy:regularPolicy ? NSApplicationActivationPolicyRegular
                                            : NSApplicationActivationPolicyAccessory];
     NvMacAppDelegate *delegate = [[NvMacAppDelegate alloc] init];

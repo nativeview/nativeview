@@ -1,7 +1,7 @@
 //! Skia `DesktopSession` dogfooding of the Kitchen Sink Motion section's animation card: the
 //! `Presence` card exits and re-enters, the tab pill (one in-place shared element) flies between
 //! tabs, and the `MotionValue` spring puck and `Timeline` bars play through the shell's
-//! `MotionValueHook` on `MotionValues::global()`. Set `NV_KS_QA_DIR=<dir>` to also write
+//! `MotionValueHook` on an isolated `MotionValues` arena. Set `NV_KS_QA_DIR=<dir>` to also write
 //! PNGs of the card for visual review.
 
 use nativeview_abi::{ColorRgba, NodeId, SurfaceId};
@@ -17,7 +17,13 @@ type Session = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
 const DT: f32 = 1.0 / 60.0;
 
 fn session() -> Session {
-    let app = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
+    // Isolate this test's `MotionValues` arena from parallel `skia-shell` tests whose
+    // `MotionValueHook::after_commit` / `tick_animations` also touch `MotionValues::global()`.
+    let motion_values = nativeview_motion::MotionValues::new();
+    let app = nativeview_example_kitchen_sink_app::create_surface_with_motion_values(
+        SurfaceId::ROOT,
+        motion_values,
+    );
     let mut session = DesktopSession::new(
         RuntimeAppDesktopBridge::new(app),
         SurfaceId::ROOT,
@@ -25,7 +31,7 @@ fn session() -> Session {
         ColorRgba::BLACK,
         false,
     );
-    session.attach_shell_capabilities();
+    session.attach_shell_capabilities_with_motion(motion_values);
     session.render_and_rasterize().expect("initial rasterize");
     click_test_id(&mut session, "ks-nav-motion");
     let _ = ensure_visible_in_viewport(&mut session, "ks-animation-card");

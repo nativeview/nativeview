@@ -50,6 +50,8 @@ mod mdx_doctests {
 
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 mod font;
 mod source;
 mod status;
@@ -61,6 +63,13 @@ pub use font::{
 pub use source::{bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME};
 pub use status::{asset_status_result, NV_ASSET_STATUS_NAMES};
 pub use web::{asset_web_url, WEB_ASSET_BASE};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    assets_devtools_plugin, register_assets_devtools_plugin, AssetKind, AssetLoadEvent,
+    AssetLoadSample, AssetRecord, AssetsDevToolsRecorder, AssetsDevToolsStats,
+    InstrumentedAssetSource, InstrumentedFontSource, ASSETS_DEVTOOLS_PLUGIN_ID,
+    DEFAULT_ASSETS_LOG_CAPACITY,
+};
 
 /// The bundled-resource URI scheme (matched ASCII case-insensitively).
 pub const ASSET_SCHEME: &str = "asset://";

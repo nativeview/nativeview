@@ -6,6 +6,16 @@ license.workspace = true
 description = "Cross-platform home-screen, lock-screen, and Live Activity widgets core: timelines, interactive actions, crash-safe outbox state, and scene publishing"
 publish = false
 
+[features]
+default = []
+# Opt-in NativeView DevTools widget timelines inspector plugin (`ViewDevToolsPlugin` + `NV02`).
+devtools = [
+    "nativeview-engine/devtools",
+    "dep:nativeview-view",
+    "nativeview-view/devtools",
+    "dep:nativeview-reactive",
+]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-adaptive-paint = { workspace = true }
@@ -14,9 +24,11 @@ nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-fea
 nativeview-hash = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-rpc = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-view = { workspace = true, optional = true }
 nativeview-widgets-macros = { workspace = true }
 
 [dev-dependencies]

@@ -86,6 +86,8 @@ pub mod router;
 pub mod spec;
 pub mod store;
 pub mod tables;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod worker;
 
@@ -158,6 +160,11 @@ pub use tables::{
     WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_MONOSPACED_DIGIT,
     WIDGET_STYLE_PRIVACY_SENSITIVE,
+};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    WIDGETS_PLUGIN_ID, WidgetTimelineSnapshot, WidgetsDevToolsState, register_widgets_devtools,
+    widgets_devtools_plugin,
 };
 
 #[cfg(doctest)]

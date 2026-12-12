@@ -331,6 +331,15 @@ mod platform {
     }
 
     pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
+        let env_scheme = std::env::var("NV_COLOR_SCHEME").ok().and_then(|v| {
+            if v.eq_ignore_ascii_case("dark") {
+                Some(ColorScheme::Dark)
+            } else if v.eq_ignore_ascii_case("light") {
+                Some(ColorScheme::Light)
+            } else {
+                None
+            }
+        });
         let dark_hint = std::env::var("GTK_THEME").ok().is_some_and(|v| {
             v.as_bytes()
                 .windows(4)
@@ -345,11 +354,11 @@ mod platform {
                 parse_linux_text_scale(None, None, settings_ini.as_deref())
             });
         Ok(ThemeSnapshot {
-            color_scheme: Some(if dark_hint {
+            color_scheme: Some(env_scheme.unwrap_or(if dark_hint {
                 ColorScheme::Dark
             } else {
                 ColorScheme::Light
-            }),
+            })),
             contrast: ContrastLevel::Standard,
             reduced_motion: false,
             reduced_transparency: false,

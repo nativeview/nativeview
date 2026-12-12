@@ -17,6 +17,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace nv::host {
 
@@ -53,6 +54,34 @@ inline bool attach_launch_app(
   }
   if (!o.dylib_path.empty()) return false;
   return host.attach_interface(&demo::CounterApp::get_interface);
+}
+
+/// Forwards `o.props` (`--prop`, `--demo`, `--theme`, `--chrome`) into the attached app via
+/// `host.apply_props(...)` (or `host.session().set_props(...)`).
+template <class HostLike>
+inline bool apply_launch_props(HostLike& host, const LaunchOptions& o, std::string_view tag) {
+  if (o.props.empty() || !o.pair_uri.empty()) return true;
+  std::vector<NvMapEntry> entries;
+  entries.reserve(o.props.size());
+  for (const auto& [k, v] : o.props) {
+    NvMapEntry e{};
+    e.key = NvStrSlice{reinterpret_cast<const uint8_t*>(k.data()), k.size()};
+    e.value.tag = NV_VAL_STR;
+    e.value.data.str_val = NvStrSlice{reinterpret_cast<const uint8_t*>(v.data()), v.size()};
+    entries.push_back(e);
+  }
+  const std::span<const NvMapEntry> span(entries.data(), entries.size());
+  const bool ok = [&]() {
+    if constexpr (requires { host.apply_props(span); }) {
+      return host.apply_props(span);
+    } else {
+      return host.session().set_props(span);
+    }
+  }();
+  if (!ok) {
+    std::cerr << "[" << tag << "] app rejected launch props\n";
+  }
+  return ok;
 }
 
 /// Applies post-load state clear or restore on `host` according to `LaunchOptions`.

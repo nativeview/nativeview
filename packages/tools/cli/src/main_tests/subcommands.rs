@@ -602,7 +602,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         Commands::Add(args) => {
             assert!(args.list);
             assert!(args.components.is_empty());
-            assert_eq!(args.dir, PathBuf::from("src/ui"));
+            assert_eq!(args.dir, None);
             assert!(!args.force);
             assert!(!args.dry_run);
         }
@@ -624,11 +624,23 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         Commands::Add(args) => {
             assert!(!args.list);
             assert_eq!(args.components, vec!["button", "card"]);
-            assert_eq!(args.dir, PathBuf::from("crates/app/src/ui"));
+            assert_eq!(args.dir, Some(PathBuf::from("crates/app/src/ui")));
             assert!(args.force);
             assert!(args.dry_run);
         }
         _ => panic!("expected Add with components and flags"),
+    }
+
+    // `nv debug export` subcommand
+    match Cli::try_parse_from(["nv", "debug", "export", "--out", "diag.json"])
+        .unwrap()
+        .command
+    {
+        Commands::Debug {
+            action: crate::debug::DebugAction::Export { out },
+            ..
+        } => assert_eq!(out, Some(PathBuf::from("diag.json"))),
+        _ => panic!("expected Debug Export"),
     }
 
     // `nv theme import` subcommand

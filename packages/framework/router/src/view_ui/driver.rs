@@ -4,9 +4,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(feature = "devtools")]
+use crate::devtools::RouterHistoryEvent;
 use crate::guard::{GuardDecision, NavigationContext, NavigationGuard};
 use crate::route::Routable;
 use crate::stack::{NavigationError, NavigationTransition, RouterState};
+#[cfg(feature = "devtools")]
+use crate::stack::RouteEntry;
 use crate::tabs::TabRouterState;
 use crate::web::{HistoryBackend, WebHistoryAdapter};
 
@@ -73,6 +77,33 @@ pub trait NavDriver<R: Routable> {
 
     /// Releases any platform listeners (e.g. `wasm32` `window` `"popstate"`) on router scope dispose.
     fn teardown(&mut self) {}
+
+    /// Returns a cloned snapshot of history entries for DevTools inspection (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    fn devtools_entries(&self) -> Vec<RouteEntry<R>>;
+
+    /// Returns the active history cursor index for DevTools inspection (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    fn devtools_cursor(&self) -> usize;
+
+    /// Returns a cloned snapshot of open modal entries for DevTools inspection (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    fn devtools_modals(&self) -> Vec<RouteEntry<R>>;
+
+    /// Returns a cloned snapshot of the bounded navigation event log (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    fn devtools_event_log_snapshot(&self) -> Vec<RouterHistoryEvent>;
+
+    /// Clears the bounded navigation event log (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    fn devtools_clear_event_log(&mut self);
+
+    /// Returns optional `(active_tab_index, active_tab_id, tab_count)` for tabbed drivers
+    /// (`devtools` feature).
+    #[cfg(feature = "devtools")]
+    fn devtools_tab_info(&self) -> Option<(usize, String, usize)> {
+        None
+    }
 }
 
 impl<R: Routable> NavDriver<R> for RouterState<R> {
@@ -129,6 +160,26 @@ impl<R: Routable> NavDriver<R> for RouterState<R> {
     }
     fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) {
         self.add_guard(BoxedGuard(guard));
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_entries(&self) -> Vec<RouteEntry<R>> {
+        self.entries().to_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_cursor(&self) -> usize {
+        self.cursor()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_modals(&self) -> Vec<RouteEntry<R>> {
+        self.modals().to_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_event_log_snapshot(&self) -> Vec<RouterHistoryEvent> {
+        self.event_log().snapshot_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_clear_event_log(&mut self) {
+        self.clear_event_log();
     }
 }
 
@@ -254,6 +305,26 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
             f(&mut self.adapter);
         }
     }
+    #[cfg(feature = "devtools")]
+    fn devtools_entries(&self) -> Vec<RouteEntry<R>> {
+        self.router.entries().to_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_cursor(&self) -> usize {
+        self.router.cursor()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_modals(&self) -> Vec<RouteEntry<R>> {
+        self.router.modals().to_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_event_log_snapshot(&self) -> Vec<RouterHistoryEvent> {
+        self.router.event_log().snapshot_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_clear_event_log(&mut self) {
+        self.router.clear_event_log();
+    }
 }
 
 pub(crate) struct SharedTabDriver<T: Copy + Eq + Ord + 'static, R: Routable>(
@@ -314,6 +385,31 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver
     }
     fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) {
         self.0.borrow_mut().add_guard(BoxedGuard(guard));
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_entries(&self) -> Vec<RouteEntry<R>> {
+        self.0.borrow().active_stack().entries().to_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_cursor(&self) -> usize {
+        self.0.borrow().active_stack().cursor()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_modals(&self) -> Vec<RouteEntry<R>> {
+        self.0.borrow().modals().to_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_event_log_snapshot(&self) -> Vec<RouterHistoryEvent> {
+        self.0.borrow().event_log().snapshot_vec()
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_clear_event_log(&mut self) {
+        self.0.borrow_mut().clear_event_log();
+    }
+    #[cfg(feature = "devtools")]
+    fn devtools_tab_info(&self) -> Option<(usize, String, usize)> {
+        let r = self.0.borrow();
+        Some((r.active_tab_index(), r.active_tab_id().to_owned(), r.tab_count()))
     }
 }
 

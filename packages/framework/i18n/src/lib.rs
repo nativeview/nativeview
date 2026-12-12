@@ -88,6 +88,8 @@
 
 pub mod backend;
 pub mod catalog;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod error;
 pub mod format;
 pub mod locale;
@@ -103,6 +105,8 @@ pub use backend::android_icu::{
 };
 pub use backend::{I18nBackend, NativeI18nBackend, system_locale};
 pub use catalog::{MessageCatalog, Translator};
+#[cfg(feature = "devtools")]
+pub use devtools::{i18n_devtools_plugin, i18n_devtools_plugin_with_callback};
 pub use error::{I18nError, MissingKeyDiagnostic};
 #[cfg(feature = "builtin-fallback")]
 pub use format::{

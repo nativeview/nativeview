@@ -249,4 +249,20 @@ impl ShortcutRegistry {
     pub fn is_empty(&self) -> bool {
         self.bindings.is_empty()
     }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn raw_scopes(&self) -> Vec<(ShortcutScopeId, i16, u32, bool, bool)> {
+        self.scopes
+            .iter()
+            .map(|s| (s.id, s.priority, s.order, s.active, s.blocks_lower_scopes))
+            .collect()
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn raw_bindings(&self) -> Vec<(ShortcutId, ShortcutScopeId, PackedShortcutRule)> {
+        self.bindings
+            .iter()
+            .map(|b| (b.id, b.scope, b.rule))
+            .collect()
+    }
 }

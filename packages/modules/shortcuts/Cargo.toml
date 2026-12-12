@@ -18,12 +18,25 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 runtime = ["dep:nativeview-engine", "dep:nativeview-runtime"]
+devtools = [
+    "dep:nativeview-engine",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
+    "nativeview-engine/devtools",
+    "nativeview-view/devtools",
+]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-engine = { workspace = true, optional = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false, optional = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

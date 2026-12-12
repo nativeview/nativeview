@@ -54,6 +54,7 @@ macro_rules! impl_module_web_app {
             fn bind_direct_host(&mut self, e: Option<nativeview_abi::NvDirectHostEnv>) -> bool { self.0.bind_direct_host_sync(e) }
             fn dispatch_direct_completion(&mut self, id: u64, st: i32, p: &[u8]) -> bool { self.0.dispatch_direct_completion(id, st, p) }
             fn dispatch_direct_event(&mut self, sid: nativeview_abi::HostServiceId, eid: u32, f: u32, p: &[u8]) -> bool { self.0.dispatch_direct_event(sid, eid, f, p) }
+            fn set_props(&mut self, props: nativeview_abi::NvPropsRef<'_>) -> bool { nativeview_engine::NvApp::set_props(&mut self.0, props) }
             fn snapshot_state(&mut self) -> Option<Vec<u8>> { Some(self.0.snapshot_state().to_vec()) }
             fn try_restore_state(&mut self, b: &[u8]) -> bool { self.0.try_restore_state(b) }
             fn build_canonical_for_state(&self, $sid_c: nativeview_abi::SurfaceId, $vp_c: nativeview_engine::Viewport, $bytes: &[u8]) -> Option<Box<dyn nativeview_backend_web_runtime::WebSessionApp>> { $canon }

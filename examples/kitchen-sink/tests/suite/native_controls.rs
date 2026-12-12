@@ -529,6 +529,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
             Some(AriaRole::Group)
         );
     }
+    press_test_id(&mut app, &mut headless, "ks-workbench-toggle", 275);
     press_test_id(&mut app, &mut headless, "ks-pseudo-toggle", 276);
     {
         let store = app.surface().store();
@@ -538,6 +539,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
         assert_eq!(opts.get(0).unwrap().label, subtree_text(&app, "ks-styled-segmented-day"));
     }
     press_test_id(&mut app, &mut headless, "ks-pseudo-toggle", 277);
+    press_test_id(&mut app, &mut headless, "ks-workbench-toggle", 278);
 
     // 9. ColorPicker: initial Theme::LIGHT accent, Change + Commit -> styled hex readout, and styled swatch -> NativeColorPicker.
     let cp_id = app

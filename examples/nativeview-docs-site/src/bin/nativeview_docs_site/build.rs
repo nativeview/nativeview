@@ -14,7 +14,7 @@ use nativeview_abi::{EventBatchBuf, FrameId, ROOT_NODE_ID, SurfaceId, TimestampU
 #[cfg(feature = "island-frame0")]
 use nativeview_backend_web::{ReplayScope, pre_hydration_replay_script_tag};
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
-use nativeview_docs::DocsViewport;
+use nativeview_docs::{DemoManifest, DocsViewport};
 #[cfg(feature = "island-frame0")]
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_island_web::IslandFrame0;
@@ -25,6 +25,7 @@ use crate::api_pages::{
     load_optional_api_index, remove_api_pages,
 };
 use crate::check::validate_content_dir;
+use crate::demos::stage_demos;
 use crate::document::{
     build_sitemap_xml, canonical_url_for, docs_head_chrome, hydration_bootstrap_script,
 };
@@ -47,6 +48,7 @@ pub(crate) struct BuildOptions {
     pub with_examples: bool,
     pub target_dir: Option<PathBuf>,
     pub api_index: Option<PathBuf>,
+    pub demos_dir: Option<PathBuf>,
 }
 
 /// Metrics returned after a successful static + optional WASM build.
@@ -101,6 +103,20 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     nativeview_docs_site::set_island_module_srcs(examples.island_srcs.clone());
     let encoded_island_srcs = nativeview_docs_site::encode_island_srcs(&examples.island_srcs);
 
+    // 0b. Stage optional per-platform demo captures (`--demos-dir`) and emit `manifest.json`
+    // before SSR so pages and `window.__NV_DEMOS_MANIFEST__` stay in lockstep.
+    let (demo_manifest, demo_files_copied) = stage_demos(opts.demos_dir.as_deref(), &opts.out)?;
+    if demo_files_copied > 0 {
+        println!(
+            "  Demos: {} file(s) across {} demo(s) -> assets/docs/demos/",
+            demo_files_copied,
+            demo_manifest.len()
+        );
+    }
+    let demos_manifest_json = demo_manifest.to_json();
+    let demo_manifest_arc = (!demo_manifest.is_empty()).then(|| Arc::new(demo_manifest));
+    let demo_manifest_ref = demo_manifest_arc.as_ref();
+
     let (wasm_raw_bytes, wasm_gzip_bytes) = if opts.skip_wasm {
         (None, None)
     } else {
@@ -132,6 +148,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         base_path: &base_path,
         site_url: &opts.site_url,
         island_srcs: &encoded_island_srcs,
+        demos_manifest: &demos_manifest_json,
         has_wasm,
         nav: &site.nav,
     });
@@ -177,7 +194,8 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut total_html_bytes = 0usize;
     let mut total_css_bytes = 0usize;
     let mut pages_emitted = 0usize;
-    let body_scripts = has_wasm.then(|| hydration_bootstrap_script(&base_path, &encoded_island_srcs));
+    let body_scripts = has_wasm
+        .then(|| hydration_bootstrap_script(&base_path, &encoded_island_srcs, &demos_manifest_json));
 
     let t_docs = Instant::now();
     let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend(Some(island_frame0));
@@ -186,6 +204,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &custom_backend,
             &site,
             api_ref,
+            demo_manifest_ref,
             &opts.out,
             meta.route,
             &base_path,
@@ -213,6 +232,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &docs_backend,
             &site,
             api_ref,
+            demo_manifest_ref,
             &opts.out,
             public_route.as_str(),
             &base_path,
@@ -242,6 +262,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     worker_backend,
                     &site,
                     api_ref,
+                    demo_manifest_ref,
                     &opts.out,
                     public_route,
                     &base_path,
@@ -279,8 +300,15 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     );
 
     // 6. Emit 404.html fallback (hydrates client-side for GitHub Pages SPA routes).
-    let not_found_html =
-        render_404_page(&docs_backend, &site, &base_path, &site_root, &head_chrome, body_scripts.as_deref())?;
+    let not_found_html = render_404_page(
+        &docs_backend,
+        &site,
+        demo_manifest_ref,
+        &base_path,
+        &site_root,
+        &head_chrome,
+        body_scripts.as_deref(),
+    )?;
     fs::write(opts.out.join("404.html"), &not_found_html)
         .map_err(|e| format!("failed to write 404.html: {e}"))?;
 
@@ -385,6 +413,7 @@ fn emit_ssr_page(
     backend: &WebBackend,
     site: &Arc<CompiledSite>,
     api_index: Option<&Arc<ApiIndex>>,
+    demo_manifest: Option<&Arc<DemoManifest>>,
     out_dir: &Path,
     public_route: &str,
     base_path: &str,
@@ -398,6 +427,7 @@ fn emit_ssr_page(
         backend,
         site,
         api_index,
+        demo_manifest,
         public_route,
         base_path,
         DocsViewport::desktop_default(),
@@ -488,9 +518,11 @@ fn stage_history_data(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_404_page(
     backend: &WebBackend,
     site: &Arc<CompiledSite>,
+    demo_manifest: Option<&Arc<DemoManifest>>,
     base_path: &str,
     site_root: &str,
     head_chrome: &str,
@@ -500,6 +532,7 @@ fn render_404_page(
         backend,
         site,
         None,
+        demo_manifest,
         "/",
         base_path,
         DocsViewport::desktop_default(),

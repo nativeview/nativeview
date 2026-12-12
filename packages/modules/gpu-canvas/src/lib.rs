@@ -64,6 +64,9 @@
 pub mod atlas;
 pub mod bridge;
 pub mod camera;
+/// Opt-in runtime `nv.gpu_canvas` DevTools plugin and draw/pass telemetry recorder (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod font;
 #[cfg(feature = "cosmic-text")]
 pub mod glyph_rasterizer;
@@ -79,6 +82,12 @@ pub mod surface;
 pub use atlas::{GlyphAtlas, GlyphMetrics};
 pub use bridge::Scene2DTarget;
 pub use camera::{Camera2D, CameraUniform};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    gpu_canvas_devtools_plugin, inspect_gpu_surface_node, inspect_gpu_surface_nodes,
+    GpuCanvasDevToolsPlugin, GpuCanvasDevToolsRecorder, GpuCanvasPassEvent, GpuCanvasSurfaceStats,
+    GpuCanvasTelemetrySnapshot, GpuSurfaceNodeInfo, GPU_CANVAS_LOG_CAPACITY, GPU_CANVAS_PLUGIN_ID,
+};
 pub use font::{compute_sdf_r8, BuiltinSdfFont, GlyphRasterizer, RasterizedGlyph};
 #[cfg(feature = "cosmic-text")]
 pub use glyph_rasterizer::{

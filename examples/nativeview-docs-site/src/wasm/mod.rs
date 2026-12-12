@@ -24,7 +24,7 @@ use std::task::Waker;
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{HydrationReport, WebBackend};
-use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport, SearchIndexSource};
+use nativeview_docs::{DemoManifest, DocsLanguage, DocsRoute, DocsViewport, SearchIndexSource};
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_mdx::ApiIndex;
 use nativeview_interop::traits::reactive::use_trait_store;
@@ -381,16 +381,36 @@ fn decode_api_index(bytes: Option<Vec<u8>>) -> Option<Arc<ApiIndex>> {
     }
 }
 
+fn decode_demo_manifest(raw: Option<String>) -> Option<Arc<DemoManifest>> {
+    let json = raw?;
+    let trimmed = json.trim();
+    if trimmed.is_empty() || trimmed == "{}" {
+        return None;
+    }
+    match DemoManifest::from_json(trimmed) {
+        Ok(manifest) if !manifest.is_empty() => Some(Arc::new(manifest)),
+        Ok(_) => None,
+        Err(err) => {
+            web_sys::console::warn_1(&JsValue::from_str(&format!(
+                "[nativeview-docs-site] demos manifest: {err}"
+            )));
+            None
+        }
+    }
+}
+
 /// Progressively hydrate the SSR-rendered `nativeview-docs-site` DOM inside `#<container_id>`.
 ///
 /// `api_index` is the site's `api.nv-api` (`undefined` when it has none): SSR rendered API links
-/// from it, so Frame 0 must mount with the same index to adopt them.
+/// from it, so Frame 0 must mount with the same index to adopt them. `demos_manifest` is the
+/// inline JSON from `window.__NV_DEMOS_MANIFEST__` (when built with `--demos-dir`).
 #[wasm_bindgen]
 pub fn hydrate_docs_app(
     container_id: &str,
     base_path: &str,
     island_srcs: Option<String>,
     api_index: Option<Vec<u8>>,
+    demos_manifest: Option<String>,
 ) -> Result<DocsWebController, JsValue> {
     install_panic_hook();
     if let Some(ref srcs) = island_srcs {
@@ -436,6 +456,9 @@ pub fn hydrate_docs_app(
     let mut host = DocsHost::web(ThemeMode::System, true);
     if let Some(index) = decode_api_index(api_index) {
         host = host.with_api_index(index);
+    }
+    if let Some(manifest) = decode_demo_manifest(demos_manifest) {
+        host = host.with_demo_manifest(manifest);
     }
     let host = Rc::new(host);
     let (app, direct) = mount_app(&host, initial_route.as_str(), base_path, actual_vp);

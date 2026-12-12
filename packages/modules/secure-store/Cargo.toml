@@ -13,11 +13,26 @@ spec = []
 # (`NativeSecureStore`). Leave disabled on pure-spec clients and dynamically loaded app dylibs so
 # only the host process links the OS core.
 native = []
+# Opt-in runtime NativeView DevTools plugin (`secure_store_devtools_plugin`, zero release bloat when off).
+devtools = [
+    "dep:nativeview-engine",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
+    "nativeview-engine/devtools",
+    "nativeview-view/devtools",
+]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [build-dependencies]
 nativeview-module-build = { workspace = true }
@@ -32,6 +47,7 @@ harness = false
 
 [dev-dependencies]
 nativeview-secure-store = { workspace = true, features = ["native"] }
+nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

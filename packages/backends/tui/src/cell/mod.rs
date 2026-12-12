@@ -3,6 +3,7 @@
 pub mod arena;
 pub mod diff;
 pub mod grid;
+pub mod svg;
 
 pub use arena::{GlyphRef, GraphemeArena, UriTable, INLINE_GLYPH_MAX_BYTES};
 pub use diff::{CellDiffIter, CellUpdate};

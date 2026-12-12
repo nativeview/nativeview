@@ -75,6 +75,8 @@
 
 pub mod client;
 pub mod clock;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod doc;
 pub mod error;
 pub mod handles;
@@ -88,6 +90,11 @@ pub mod wire;
 pub use presence::state as presence_state;
 
 pub use client::{RejectedOp, RoomStatus, SyncClient};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    register_sync_devtools_plugin, sync_devtools_plugin, sync_devtools_plugin_with_log,
+    SyncDevToolsLog, SyncDevToolsTarget, SyncLogEntry, SyncLogKind, SYNC_DEVTOOLS_PLUGIN_ID,
+};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use clock::SystemSyncClock;
 pub use clock::{default_sync_clock, ManualSyncClock, SyncClock};

@@ -7,13 +7,13 @@ use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, Badge, BadgeVariant, Card, CardVariant, Combobox, ComboboxOption, DatePicker,
-    DateRange, DateRangePicker, Separator,
+    use_theme, Badge, BadgeVariant, Combobox, ComboboxOption, DatePicker, DateRange,
+    DateRangePicker, Separator,
 };
 use nativeview_view::{component, view, TextProp, View};
 
 use crate::i18n_copy::{compute_locale_readout, copy};
-use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
+use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
 use crate::state::SHOWCASE_DATE;
 
@@ -67,23 +67,10 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
             // Combobox Single + Multi
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-combobox-single-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 10.0,
+                        title: move || Some(copy("Single-Select Combobox", pseudo())),
                     ) {
-                        Text(
-                            move || copy("Single-Select Combobox", pseudo()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.title.size)
-                                    .line_height_ratio(theme.typography.title.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
-                        )
                         Combobox(
                             test_id: "ks-combobox-single",
                             options: runtime_options(),
@@ -118,23 +105,10 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
                 }
 
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-combobox-multi-card",
-                        variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 10.0,
+                        title: move || Some(copy("Multi-Select Combobox (Tags)", pseudo())),
                     ) {
-                        Text(
-                            move || copy("Multi-Select Combobox (Tags)", pseudo()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.title.size)
-                                    .line_height_ratio(theme.typography.title.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
-                        )
                         Combobox(
                             test_id: "ks-combobox-multi",
                             options: engine_module_options(),
@@ -161,33 +135,11 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
             // Locale-Aware DatePicker + DateRangePicker
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-datepicker-card",
-                        variant: CardVariant::Elevated,
-                        padding: 16.0,
-                        gap: 10.0,
+                        title: move || Some(copy("Locale-Aware DatePicker", pseudo())),
+                        description: move || Some(handle.read_state().locale.week_note().to_owned()),
                     ) {
-                        Text(
-                            move || copy("Locale-Aware DatePicker", pseudo()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.title.size)
-                                    .line_height_ratio(theme.typography.title.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
-                        )
-                        Text(
-                            move || handle.read_state().locale.week_note(),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .color(theme.text.tertiary)
-                            },
-                        )
                         DatePicker(
                             test_id: "ks-date-picker",
                             value: move || handle.read_state().selected_date,
@@ -202,33 +154,11 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
                 }
 
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                    Card(
+                    DemoStage(
                         test_id: "ks-daterange-card",
-                        variant: CardVariant::Elevated,
-                        padding: 16.0,
-                        gap: 10.0,
+                        title: move || Some(copy("Locale-Aware DateRangePicker", pseudo())),
+                        description: "Automatically flips week start & direction per locale",
                     ) {
-                        Text(
-                            move || copy("Locale-Aware DateRangePicker", pseudo()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.title.size)
-                                    .line_height_ratio(theme.typography.title.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
-                        )
-                        Text(
-                            "Automatically flips week start & direction per locale",
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .color(theme.text.tertiary)
-                            },
-                        )
                         DateRangePicker(
                             test_id: "ks-date-range-picker",
                             value: move || handle.read_state().selected_range,
@@ -244,11 +174,9 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
             }
 
             // Live nativeview-i18n ICU Readout
-            Card(
+            DemoStage(
                 test_id: "ks-i18n-readout",
-                variant: CardVariant::Subtle,
-                padding: 16.0,
-                gap: 10.0,
+                title: move || Some(copy("Live nativeview-i18n ICU Readout", pseudo())),
             ) {
                 Node(
                     style: TypedStyle::new()
@@ -259,15 +187,8 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
                         .gap(8.0),
                 ) {
                     Text(
-                        move || copy("Live nativeview-i18n ICU Readout", pseudo()),
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.title.size)
-                                .line_height_ratio(theme.typography.title.line_height)
-                                .font_weight(700)
-                                .color(theme.text.primary)
-                        },
+                        move || copy("Switch Locale in the Workbench popover to inspect ICU formatting.", pseudo()),
+                        class: "text-xs text-muted-foreground",
                     )
                     Badge(
                         label: move || {
@@ -276,7 +197,7 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
                         variant: BadgeVariant::Accent,
                     )
                 }
-                Separator()
+                Separator(margin: 0.0)
                 Node(
                     style: TypedStyle::new()
                         .flex_row()
@@ -332,8 +253,8 @@ fn ReadoutTile(label: &'static str, value: TextProp) -> impl View {
                 .min_width_px(0.0)
                 .padding(10.0)
                 .radius(8.0)
-                .bg(theme.surface.subtle)
-                .border(1.0, theme.border.default)
+                .bg(theme.surface.base)
+                .border(1.0, theme.border.subtle)
                 .gap(4.0)
         }) {
             Text(

@@ -244,9 +244,11 @@ fn build_terminal_recipe_theme() -> RecipeTheme {
         .extend_select(|props, slots| {
             slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
             slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!(
-                "min-h-4 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle \
+                "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none \
                  focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
             ));
+            slots.value = core::mem::take(&mut slots.value).merge(tw!("leading-none"));
+            slots.option_label = core::mem::take(&mut slots.option_label).merge(tw!("leading-none"));
             if props.open {
                 slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!("bg-accent"));
             }
@@ -256,7 +258,7 @@ fn build_terminal_recipe_theme() -> RecipeTheme {
                 "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
             ));
             slots.option = core::mem::take(&mut slots.option).merge(tw!(
-                "min-h-4 py-0 px-2 border-0 rounded-none"
+                "min-h-0 py-0 px-2 border-0 rounded-none leading-none"
             ));
             if props.highlighted {
                 slots.option = core::mem::take(&mut slots.option).merge(tw!("bg-accent border-0"));
@@ -269,14 +271,14 @@ fn build_terminal_recipe_theme() -> RecipeTheme {
         .extend_combobox(|props, slots| {
             slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
             slots.input = core::mem::take(&mut slots.input).merge(tw!(
-                "min-h-4 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle \
+                "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none \
                  focus:ring-1 focus:-outline-offset-1 focus-visible:ring-1 focus-visible:-outline-offset-1"
             ));
             slots.popover = core::mem::take(&mut slots.popover).merge(tw!(
                 "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
             ));
             slots.option = core::mem::take(&mut slots.option).merge(tw!(
-                "min-h-4 py-0 px-2 border-0 rounded-none"
+                "min-h-0 py-0 px-2 border-0 rounded-none leading-none"
             ));
             slots.empty = core::mem::take(&mut slots.empty).merge(tw!("py-0 px-2"));
             if props.highlighted {
@@ -288,7 +290,7 @@ fn build_terminal_recipe_theme() -> RecipeTheme {
         .extend_dropdown_menu(|props, slots| {
             slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
             slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!(
-                "min-h-4 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle \
+                "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none \
                  focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
             ));
             if props.open {
@@ -298,7 +300,7 @@ fn build_terminal_recipe_theme() -> RecipeTheme {
                 "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
             ));
             slots.item = core::mem::take(&mut slots.item).merge(tw!(
-                "min-h-4 py-0 px-2 border-0 rounded-none \
+                "min-h-0 py-0 px-2 border-0 rounded-none leading-none \
                  focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
             ));
             if props.active {
@@ -314,7 +316,7 @@ fn build_terminal_recipe_theme() -> RecipeTheme {
                 "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
             ));
             slots.item = core::mem::take(&mut slots.item).merge(tw!(
-                "min-h-4 py-0 px-2 border-0 rounded-none \
+                "min-h-0 py-0 px-2 border-0 rounded-none leading-none \
                  focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
             ));
             if props.active {

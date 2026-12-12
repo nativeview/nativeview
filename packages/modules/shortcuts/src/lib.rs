@@ -59,6 +59,9 @@
 #![warn(missing_docs)]
 
 pub mod bindings;
+#[cfg(feature = "devtools")]
+#[cfg_attr(docsrs, doc(cfg(feature = "devtools")))]
+pub mod devtools;
 pub mod keys;
 pub mod registry;
 #[cfg(feature = "runtime")]
@@ -66,6 +69,12 @@ pub mod runtime_interceptor;
 
 pub use bindings::{
     ShortcutBindings, ShortcutBindingsIter, ShortcutBindingsView, MAX_SHORTCUT_BINDINGS,
+};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    detect_shortcut_conflicts, inspect_shortcuts_store, shortcuts_devtools_plugin,
+    ShortcutBindingInfo, ShortcutConflict, ShortcutRegistryAccess, ShortcutScopeInfo,
+    ShortcutStoreNodeInfo, SimulatedKeyResult,
 };
 pub use keys::{
     KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ResolvedMods,
