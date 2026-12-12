@@ -117,6 +117,24 @@ impl<S: SecureStoreBackend> KeychainVault<S> {
         self.store
     }
 
+    /// Borrow the underlying [`SecureStoreBackend`] (for inspection or DevTools wiring).
+    #[must_use]
+    pub fn store(&self) -> &S {
+        &self.store
+    }
+
+    /// Returns the OS keychain service identifier anchoring this vault's master key.
+    #[must_use]
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+
+    /// Returns the OS keychain account identifier anchoring this vault's master key.
+    #[must_use]
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+
     /// Borrow the active master key (e.g. for custom domain sealing).
     #[must_use]
     pub fn master_key(&self) -> &MasterKey {

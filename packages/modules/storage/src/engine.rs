@@ -330,6 +330,26 @@ impl KvStore {
         })
     }
 
+    #[cfg(feature = "devtools")]
+    pub(crate) fn entries_map(&self) -> &BTreeMap<Vec<u8>, Vec<u8>> {
+        &self.entries
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn clear_all(&mut self) -> Result<usize, StorageError> {
+        let keys: Vec<Vec<u8>> = self.entries.keys().cloned().collect();
+        let total = keys.len();
+        for chunk in keys.chunks(MAX_BATCH_OPS.max(1)) {
+            let ops: Vec<StorageWriteOp> = chunk
+                .iter()
+                .cloned()
+                .map(|key| StorageWriteOp::Delete { key })
+                .collect();
+            self.commit_batch(&ops)?;
+        }
+        Ok(total)
+    }
+
     fn append_frame(&mut self, frame: &[u8]) -> Result<(), StorageError> {
         match &mut self.backend {
             LogBackend::Memory(buf) => {
@@ -423,6 +443,16 @@ impl KvStoreManager {
         }
         let _ = namespace;
         Ok(KvStore::in_memory())
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn stores_map(&self) -> &BTreeMap<String, KvStore> {
+        &self.stores
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn stores_map_mut(&mut self) -> &mut BTreeMap<String, KvStore> {
+        &mut self.stores
     }
 }
 

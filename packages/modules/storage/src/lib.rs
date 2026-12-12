@@ -34,6 +34,8 @@
 pub mod spec;
 
 pub mod backend;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod direct;
 pub mod engine;
 mod wal;
@@ -43,6 +45,11 @@ use core::fmt;
 use nativeview_codec::{CodecError, DEFAULT_MAX_ITEMS};
 
 pub use backend::{MemoryStorage, NativeStorage, StorageBackend};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    register_storage_devtools_plugin, storage_devtools_plugin, StorageDevToolsTarget,
+    STORAGE_DEVTOOLS_PLUGIN_ID,
+};
 pub use direct::{storage_error_to_status, DirectStorageEngine};
 pub use engine::{KvStore, KvStoreManager};
 pub use spec::{
