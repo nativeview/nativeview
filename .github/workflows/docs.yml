@@ -217,7 +217,7 @@ jobs:
             ./scripts/capture-demo-screenshots.sh \
               --platform "$plat" \
               --out dist/demos-out \
-              --demos studio,camera,motion,kitchen-sink \
+              --demos studio,kitchen-sink,camera,motion,forms,selection,overlays,layout,markdown,virtualization,drag-drop,vector,charts,gauge \
               --themes dark,light
           done
 

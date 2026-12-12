@@ -261,13 +261,105 @@ impl DemoManifest {
         }
     }
 
-    /// Returns the sorted platform capture entries for `demo_id` (empty slice when none exist).
+    /// Returns the fallback Kitchen Sink v2 section demo ID for UI control and framework module
+    /// slugs that do not ship a dedicated standalone capture.
+    ///
+    /// Exact standalone captures in [`DemoManifest`] always take precedence via
+    /// [`Self::resolve_demo_id`].
     #[must_use]
-    pub fn entries_for(&self, demo_id: &str) -> &[DemoCaptureEntry] {
-        self.demos.get(demo_id).map_or(&[], Vec::as_slice)
+    pub fn fallback_demo_id(slug: &str) -> Option<&'static str> {
+        let trimmed = slug.trim();
+        let normalized = trimmed
+            .strip_prefix("nativeview-")
+            .unwrap_or(trimmed);
+        if normalized.is_empty() {
+            return None;
+        }
+        const ALIASES: [(&str, &str); 21] = [
+            ("button", "forms"),
+            ("checkbox", "forms"),
+            ("toggle", "forms"),
+            ("slider", "forms"),
+            ("stepper", "forms"),
+            ("progress", "forms"),
+            ("text-input", "forms"),
+            ("color-picker", "forms"),
+            ("date-picker", "forms"),
+            ("time-picker", "forms"),
+            ("segmented-control", "forms"),
+            ("select", "selection"),
+            ("context-menu", "overlays"),
+            ("desktop-menu", "overlays"),
+            ("layout-yoga", "layout"),
+            ("markdown", "markdown"),
+            ("virtual-list", "virtualization"),
+            ("gestures", "drag-drop"),
+            ("svg", "vector"),
+            ("canvas", "vector"),
+            ("icons", "vector"),
+        ];
+        ALIASES
+            .iter()
+            .find_map(|&(module_slug, demo_id)| {
+                normalized.eq_ignore_ascii_case(module_slug).then_some(demo_id)
+            })
     }
 
-    /// Returns `true` when `demo_id` has at least one captured platform.
+    /// Resolves a demo or module slug to the canonical key present in this manifest.
+    ///
+    /// Precedence:
+    /// 1. Exact key match (after trimming whitespace, or after stripping a `nativeview-` prefix).
+    /// 2. Kitchen Sink v2 fallback mapping via [`Self::fallback_demo_id`] if that section exists in
+    ///    this manifest.
+    #[must_use]
+    pub fn resolve_demo_id<'a>(&'a self, slug: &'a str) -> Option<&'a str> {
+        let trimmed = slug.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some((key, _)) = self.demos.get_key_value(trimmed) {
+            return Some(key.as_str());
+        }
+        if let Some(stripped) = trimmed.strip_prefix("nativeview-")
+            && let Some((key, _)) = self.demos.get_key_value(stripped)
+        {
+            return Some(key.as_str());
+        }
+        if let Some(fallback) = Self::fallback_demo_id(trimmed)
+            && let Some((key, _)) = self.demos.get_key_value(fallback)
+        {
+            return Some(key.as_str());
+        }
+        None
+    }
+
+    /// Returns the sorted platform capture entries for an exact `demo_id` key without applying
+    /// module fallback aliases.
+    #[must_use]
+    pub fn entries_for_exact(&self, demo_id: &str) -> &[DemoCaptureEntry] {
+        self.demos.get(demo_id.trim()).map_or(&[], Vec::as_slice)
+    }
+
+    /// Returns the sorted platform capture entries for a module or demo `slug`, preferring an
+    /// exact capture key and falling back to [`Self::fallback_demo_id`] when available.
+    #[must_use]
+    pub fn entries_for_module(&self, slug: &str) -> &[DemoCaptureEntry] {
+        self.resolve_demo_id(slug)
+            .and_then(|id| self.demos.get(id))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Returns the sorted platform capture entries for `demo_id` (empty slice when none exist).
+    ///
+    /// Applies [`Self::resolve_demo_id`] so module slugs without standalone captures seamlessly
+    /// resolve to their Kitchen Sink v2 section capture when present.
+    #[must_use]
+    pub fn entries_for(&self, demo_id: &str) -> &[DemoCaptureEntry] {
+        self.entries_for_module(demo_id)
+    }
+
+    /// Returns `true` when `demo_id` (or its resolved module fallback) has at least one captured
+    /// platform.
     #[inline]
     #[must_use]
     pub fn has_captures(&self, demo_id: &str) -> bool {
@@ -296,117 +388,4 @@ impl DemoManifest {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn platform_metadata_and_roundtrip_parsing() {
-        for platform in DemoPlatform::ALL {
-            assert_eq!(DemoPlatform::parse(platform.slug()), Some(platform));
-            assert_eq!(
-                DemoPlatform::parse(&platform.slug().to_ascii_uppercase()),
-                Some(platform)
-            );
-            assert!(!platform.label().is_empty());
-            assert!(!platform.engine_subtitle().is_empty());
-        }
-        assert_eq!(DemoPlatform::parse("unknown"), None);
-    }
-
-    #[test]
-    fn manifest_json_roundtrip_and_shorthand_support() {
-        let mut manifest = DemoManifest::new();
-        manifest.add_capture(
-            "camera",
-            DemoCaptureEntry::from_convention("camera", DemoPlatform::Skia, "webp", true, false, 1280, 800),
-        );
-        manifest.add_capture(
-            "camera",
-            DemoCaptureEntry::from_convention("camera", DemoPlatform::MacOs, "webp", true, true, 1440, 900),
-        );
-
-        let entries = manifest.entries_for("camera");
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].platform, DemoPlatform::MacOs);
-        assert_eq!(entries[1].platform, DemoPlatform::Skia);
-
-        let raw_json = manifest.to_json();
-        let parsed = DemoManifest::from_json(&raw_json).expect("round-trip parse");
-        assert_eq!(parsed, manifest);
-
-        let shorthand = r#"{
-            "demos": {
-                "motion": [
-                    {"platform": "ios", "ext": "png", "has_dark": true, "has_light": true, "width": 390, "height": 844},
-                    {"platform": "android", "has_dark": true, "has_light": false}
-                ]
-            }
-        }"#;
-        let parsed_short = DemoManifest::from_json(shorthand).expect("shorthand parse");
-        let motion = parsed_short.entries_for("motion");
-        assert_eq!(motion.len(), 2);
-        assert_eq!(
-            motion[0].dark.as_deref(),
-            Some("/assets/docs/demos/motion/ios-dark.png")
-        );
-        assert_eq!(
-            motion[0].light.as_deref(),
-            Some("/assets/docs/demos/motion/ios-light.png")
-        );
-        assert_eq!(
-            motion[1].dark.as_deref(),
-            Some("/assets/docs/demos/motion/android-dark.webp")
-        );
-        assert_eq!(motion[1].light, None);
-    }
-
-    #[test]
-    fn theme_path_fallback_and_base_path_resolution() {
-        let dark_only = DemoCaptureEntry::from_convention(
-            "studio",
-            DemoPlatform::MacOs,
-            "webp",
-            true,
-            false,
-            1280,
-            800,
-        );
-        let root_cfg = DocsSiteConfig::new("NV");
-        let prefixed_cfg = DocsSiteConfig::new("NV").with_base_path("/nativeview");
-
-        assert_eq!(
-            dark_only.resolve_href(&root_cfg, true).as_deref(),
-            Some("/assets/docs/demos/studio/macos-dark.webp")
-        );
-        assert_eq!(
-            dark_only.resolve_href(&root_cfg, false).as_deref(),
-            Some("/assets/docs/demos/studio/macos-dark.webp")
-        );
-        assert_eq!(
-            dark_only.resolve_href(&prefixed_cfg, true).as_deref(),
-            Some("/nativeview/assets/docs/demos/studio/macos-dark.webp")
-        );
-    }
-
-    #[test]
-    fn json_parser_rejects_excessive_nesting_depth() {
-        let deep_arrays = format!("{}{}", "[".repeat(64), "]".repeat(64));
-        let err = DemoManifest::from_json(&deep_arrays).expect_err("deep arrays must fail");
-        assert!(err.contains("nesting depth"), "unexpected error: {err}");
-
-        let deep_objects = format!("{}{}{}", "{\"a\":".repeat(64), "1", "}".repeat(64));
-        let err = DemoManifest::from_json(&deep_objects).expect_err("deep objects must fail");
-        assert!(err.contains("nesting depth"), "unexpected error: {err}");
-
-        // Wide sibling entries (> 32 demos) must still succeed since depth resets per container.
-        let mut wide = DemoManifest::new();
-        for i in 0..40 {
-            wide.add_capture(
-                format!("demo-{i:02}"),
-                DemoCaptureEntry::from_convention("x", DemoPlatform::MacOs, "webp", true, false, 100, 100),
-            );
-        }
-        let reparsed = DemoManifest::from_json(&wide.to_json()).expect("wide manifest ok");
-        assert_eq!(reparsed.len(), 40);
-    }
-}
+mod tests;

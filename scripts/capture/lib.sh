@@ -11,6 +11,9 @@ BUILT_CDYLIBS=()
 BUILT_DYLIB_PATH=""
 BUILT_SHELL_BIN=""
 
+# shellcheck source=scripts/capture/demos.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/demos.sh"
+
 log() { printf '[capture] %s\n' "$*"; }
 warn() { printf '[capture] WARN: %s\n' "$*" >&2; }
 
@@ -333,63 +336,6 @@ finalize_capture() {
   cp "$png_path" "${base}.png"
   rm -f "${base}.webp"
   log "  wrote ${base}.png ($(du -h "${base}.png" | awk '{print $1}'))"
-}
-
-# ---------------------------------------------------------------------------
-# Demo cdylib builder (runs in parent shell; returns path via BUILT_DYLIB_PATH)
-# ---------------------------------------------------------------------------
-build_demo_cdylib() {
-  local demo="$1"
-  BUILT_DYLIB_PATH=""
-  local entry key val
-  for entry in ${BUILT_CDYLIBS[@]+"${BUILT_CDYLIBS[@]}"}; do
-    key="${entry%%=*}"
-    val="${entry#*=}"
-    if [ "$key" = "$demo" ] && [ -f "$val" ]; then
-      BUILT_DYLIB_PATH="$val"
-      return 0
-    fi
-  done
-
-  local dylib_path=""
-  case "$demo" in
-    studio)
-      log "Building studio cdylib (nativeview-studio-workspace, $PROFILE)..."
-      nv_cargo build --locked -p nativeview-studio-workspace ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$CARGO_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_studio_workspace.${DYLIB_EXT}"
-      ;;
-    kitchen-sink)
-      log "Building kitchen-sink cdylib (nativeview-example-kitchen-sink, $PROFILE)..."
-      nv_cargo build --locked -p nativeview-example-kitchen-sink ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$CARGO_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_example_kitchen_sink.${DYLIB_EXT}"
-      ;;
-    camera)
-      log "Building camera demo cdylib (packages/modules/camera/example, $PROFILE)..."
-      seed_standalone_lock "$ROOT/packages/modules/camera/example"
-      nv_cargo build --manifest-path "$ROOT/packages/modules/camera/example/Cargo.toml" \
-        --lib --target-dir "$MODULE_EXAMPLES_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$MODULE_EXAMPLES_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_camera_demo.${DYLIB_EXT}"
-      ;;
-    motion)
-      log "Building motion showcase cdylib (packages/modules/motion/example/cdylib, $PROFILE)..."
-      seed_standalone_lock "$ROOT/packages/modules/motion/example/cdylib"
-      nv_cargo build --manifest-path "$ROOT/packages/modules/motion/example/cdylib/Cargo.toml" \
-        --lib --target-dir "$MODULE_EXAMPLES_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-      dylib_path="$MODULE_EXAMPLES_TARGET/$PROFILE_SUBDIR/${DYLIB_PREFIX}nativeview_motion_showcase_cdylib.${DYLIB_EXT}"
-      ;;
-    *)
-      echo "error: no cdylib recipe for demo '$demo'" >&2
-      return 1
-      ;;
-  esac
-
-  if [ ! -f "$dylib_path" ]; then
-    echo "error: expected cdylib not found at $dylib_path" >&2
-    return 1
-  fi
-  BUILT_CDYLIBS+=("${demo}=${dylib_path}")
-  # shellcheck disable=SC2034
-  BUILT_DYLIB_PATH="$dylib_path"
 }
 
 # ---------------------------------------------------------------------------
