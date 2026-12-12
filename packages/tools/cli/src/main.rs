@@ -43,6 +43,7 @@ use crate::build::{AppBuildOptions, AppRunOptions, SigningCliArgs, XcframeworkOp
 use crate::cache::CacheAction;
 use crate::cargo_env::sdk::CLI_VERSION;
 use crate::codegen::CodegenAction;
+pub(crate) use crate::dev::wait::DevAction;
 use crate::dev::DevOptions;
 use crate::docs::DocsAction;
 use crate::icons::IconsAction;
@@ -176,6 +177,15 @@ pub(crate) enum Commands {
         /// Skip launching a desktop preview window (omit Simulator GUI for `--target ios-sim`, or emit headless cell-grid snapshots to `tui-screenshot.txt` for `--target tui`).
         #[arg(long, default_value_t = false)]
         headless: bool,
+        /// Launch an already-installed Native View Companion Shell directly with the live `nv://pair?...` URI (zero host compilation).
+        #[arg(long, default_value_t = false)]
+        companion: bool,
+        /// Target platform for `--companion` / `[c]` shortcut (`macos`, `ios-sim`, `android`, `windows`, `linux`; defaults to host OS).
+        #[arg(long, value_name = "TARGET")]
+        companion_target: Option<String>,
+        /// Disable LAN mDNS / Bonjour `_nativeview-dev._udp.local` discovery advertisement.
+        #[arg(long, default_value_t = false)]
+        no_mdns: bool,
     },
     /// Live element/component inspection, hit-testing, and ephemeral overrides against `nv dev`.
     Debug {
@@ -406,39 +416,6 @@ pub(crate) enum Commands {
     },
 }
 
-#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DevAction {
-    /// Block until `nv dev` processes recent edits and connected hosts acknowledge the new frame.
-    Wait {
-        /// Optional edited file path(s) to verify against watched roots and force-scan immediately.
-        paths: Vec<PathBuf>,
-        /// Target a specific package session when multiple `nv dev` daemons run in this worktree.
-        #[arg(long, short = 'p')]
-        package: Option<String>,
-        /// Maximum time to wait in milliseconds before returning exit code 2.
-        #[arg(long, default_value_t = 30_000)]
-        timeout_ms: u64,
-        /// Settlement condition: `auto` (wait for connected hosts, else build), `build`, or `ack`.
-        #[arg(long, value_enum, default_value_t = dev::control::WaitForMode::Auto)]
-        wait_for: dev::control::WaitForMode,
-        /// Fail fast with exit code 2 if zero hosts are connected.
-        #[arg(long, default_value_t = false)]
-        require_host: bool,
-        /// Emit machine-readable JSON output.
-        #[arg(long, default_value_t = false)]
-        json: bool,
-    },
-    /// Show the live worktree-scoped `nv dev` session endpoints, pair URI, and connected hosts.
-    Status {
-        /// Target a specific package session when multiple `nv dev` daemons run in this worktree.
-        #[arg(long, short = 'p')]
-        package: Option<String>,
-        /// Emit machine-readable JSON output.
-        #[arg(long, default_value_t = false)]
-        json: bool,
-    },
-}
-
 fn main() {
     let cli = Cli::parse();
     match cli.command {
@@ -488,30 +465,38 @@ fn main() {
             device,
             team,
             headless,
+            companion,
+            companion_target,
+            no_mdns,
         } => {
+            let opts = DevOptions {
+                app_path,
+                package,
+                sdk_root,
+                watch,
+                host,
+                port,
+                web,
+                web_port,
+                no_web,
+                skia,
+                shell,
+                pair,
+                no_pair,
+                pair_udp_port,
+                pair_ws_port,
+                pair_token,
+                auto_ports,
+                target,
+                device,
+                team,
+                headless,
+                companion,
+                companion_target,
+                no_mdns,
+            };
             if let Some(ref act) = action
-                && let Err(err) = dev::wait::validate_dev_subcommand_flags(
-                    act,
-                    sdk_root.as_ref(),
-                    &watch,
-                    &host,
-                    port,
-                    web,
-                    web_port,
-                    no_web,
-                    skia,
-                    shell.as_deref(),
-                    pair,
-                    no_pair,
-                    pair_udp_port,
-                    pair_ws_port,
-                    pair_token.as_deref(),
-                    auto_ports,
-                    target.as_deref(),
-                    device.as_deref(),
-                    team.as_deref(),
-                    headless,
-                )
+                && let Err(err) = dev::wait::validate_dev_subcommand_flags(act, &opts)
             {
                 eprintln!("error: {err}");
                 std::process::exit(2);
@@ -525,9 +510,11 @@ fn main() {
                     require_host,
                     json,
                 }) => {
-                    let (repo_root, target_dir) =
-                        dev::wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &paths);
-                    let eff_pkg = wait_pkg.as_deref().or(package.as_deref());
+                    let (repo_root, target_dir) = dev::wait::resolve_dev_client_workspace_dirs(
+                        opts.app_path.as_deref(),
+                        &paths,
+                    );
+                    let eff_pkg = wait_pkg.as_deref().or(opts.package.as_deref());
                     let code = dev::wait::run_dev_wait(
                         &target_dir,
                         &repo_root,
@@ -547,36 +534,14 @@ fn main() {
                     json,
                 }) => {
                     let (repo_root, target_dir) =
-                        dev::wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &[]);
-                    let eff_pkg = status_pkg.as_deref().or(package.as_deref());
+                        dev::wait::resolve_dev_client_workspace_dirs(opts.app_path.as_deref(), &[]);
+                    let eff_pkg = status_pkg.as_deref().or(opts.package.as_deref());
                     let code = dev::wait::run_dev_status(&target_dir, &repo_root, eff_pkg, json);
                     if code != 0 {
                         std::process::exit(code);
                     }
                 }
-                None => dev::cmd_dev(DevOptions {
-                    app_path,
-                    package,
-                    sdk_root,
-                    watch,
-                    host,
-                    port,
-                    web,
-                    web_port,
-                    no_web,
-                    skia,
-                    shell,
-                    pair,
-                    no_pair,
-                    pair_udp_port,
-                    pair_ws_port,
-                    pair_token,
-                    auto_ports,
-                    target,
-                    device,
-                    team,
-                    headless,
-                }),
+                None => dev::cmd_dev(opts),
             }
         }
         Commands::Debug {

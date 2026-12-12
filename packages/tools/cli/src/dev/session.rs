@@ -195,6 +195,7 @@ pub(crate) fn print_dev_banner(
     desktop_shell: Option<crate::build::host_cache::HostShell>,
     pair_ports: Option<(u16, u16)>,
     target_label: Option<&str>,
+    companion_label: Option<&str>,
 ) {
     println!("nv dev — 2-Tier Hot Reload Daemon");
     println!("  package: {package_name} ({})", manifest_dir.display());
@@ -217,6 +218,9 @@ pub(crate) fn print_dev_banner(
     }
     if let Some(label) = target_label {
         println!("  target:  {label} (will launch automatically after initial build)");
+    }
+    if let Some(label) = companion_label {
+        println!("  companion: {label} (opens installed Companion Shell via nv://pair)");
     }
     println!();
 }

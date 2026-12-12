@@ -185,13 +185,45 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             target,
             shell,
             device,
+            companion,
+            companion_target,
+            no_mdns,
             ..
         } => {
             assert_eq!(target.as_deref(), Some("android"));
             assert_eq!(shell.as_deref(), Some("compose"));
             assert_eq!(device.as_deref(), Some("emulator-5554"));
+            assert!(!companion);
+            assert!(companion_target.is_none());
+            assert!(!no_mdns);
         }
         _ => panic!("expected Dev with -t android --shell compose"),
+    }
+
+    match Cli::try_parse_from([
+        "nv",
+        "dev",
+        "--companion",
+        "--companion-target",
+        "ios-sim",
+        "--no-mdns",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Dev {
+            companion,
+            companion_target,
+            no_mdns,
+            no_pair,
+            ..
+        } => {
+            assert!(companion);
+            assert_eq!(companion_target.as_deref(), Some("ios-sim"));
+            assert!(no_mdns);
+            assert!(!no_pair);
+        }
+        _ => panic!("expected Dev with --companion --companion-target ios-sim --no-mdns"),
     }
 
     match Cli::try_parse_from([
