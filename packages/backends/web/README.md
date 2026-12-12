@@ -33,12 +33,12 @@ crate with `features = ["web"]` or `features = ["ssr"]` (re-exported as `nativev
 
 ## Quick Start
 
-Commit a [`NodeStore`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=NodeStore) transaction to [`WebBackend`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebBackend) and emit Semantic HTML5 + deduplicated
-CSS (works on both native servers and `wasm32`):
+Render a subtree with [`WebStoreRenderer::render_ssr`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebStoreRenderer%3A%3Arender_ssr) on native servers or `wasm32`.
+The default `ssr` feature also provides standalone documents with generated CSS.
 
 ```rust
 use nativeview_abi::SurfaceId;
-use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
+use nativeview_backend_web::WebBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{Layout, TextContent};
@@ -61,9 +61,10 @@ backend.set_viewport(
 );
 backend.commit(&store, &changes).expect("commit");
 
-let ssr = backend.render_ssr(&store);
-assert!(ssr.html.contains("Hello from WebBackend"));
-let doc = backend.render_ssr_document(&store, &SsrDocumentOptions {
+let fragment = backend.renderer().render_ssr(&store, NodeId::ROOT);
+assert!(fragment.contains("Hello from WebBackend"));
+
+let doc = backend.render_ssr_document(&store, &nativeview_backend_web::SsrDocumentOptions {
     title: "NativeView Web".into(),
     ..Default::default()
 });

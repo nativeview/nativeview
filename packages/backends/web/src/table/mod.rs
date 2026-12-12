@@ -33,7 +33,7 @@ mod slot_store;
 mod ssr;
 use ssr::write_transform_css;
 
-#[cfg(any(feature = "ssr", test))]
+#[cfg(feature = "ssr")]
 pub(crate) use ctx::INNER_HTML_HASH_ATTR;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use ctx::needs_connected_sync_on_place;

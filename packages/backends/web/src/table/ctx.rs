@@ -10,7 +10,7 @@ use super::slot_store::{DenseNodeSlotStore, NodeSlotAttrs, OwnedAttr};
 
 /// SSR attribute carrying the 16-hex XXH64 digest of plugin-owned inner HTML so the first
 /// hydrated commit skips clobbering matching server-rendered DOM subtrees.
-#[cfg(any(target_arch = "wasm32", feature = "ssr", test))]
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nv-html-hash";
 
 /// Whether `set_inner_html` must write to the live DOM element: skips when non-retagged and

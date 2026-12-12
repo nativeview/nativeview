@@ -108,6 +108,7 @@ fn box_shadows_format_lists_and_none() {
     assert_eq!(out, "0 4px 12px rgba(0,0,0,0.251), inset 1px 0 0 -2px #ffffff");
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
     use nativeview_engine::StoreBackend;
@@ -143,6 +144,7 @@ fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
     assert!(BoxShadows::new(vec![sanitized]).write_words(&mut Vec::new()));
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
     use nativeview_engine::StoreBackend;

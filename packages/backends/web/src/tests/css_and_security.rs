@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(feature = "ssr")]
 #[test]
 fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     let mut store = NodeStore::new();
@@ -210,7 +211,7 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
 }
 
 #[test]
-fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
+fn web_security_sanitizers_block_unsafe_tags_attributes_and_urls() {
     use crate::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
     // URL scheme & control-char smuggling vectors
@@ -340,6 +341,27 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         );
     }
 
+    // Plain relative paths, query paths, data: srcset, multi-URL ping, data-nv-* prefix,
+    // whitespace-padded tags/attrs and raw-text tags.
+    assert!(is_safe_web_url("img.png"));
+    assert!(is_safe_web_url("docs/guide"));
+    assert!(is_safe_web_url("?q=foo:bar"));
+    assert!(is_safe_web_attr("srcset", "data:image/png;base64,iVBORw0KGgo= 1x, img.png 2x"));
+    assert!(!is_safe_web_attr("srcset", "data:image/png;base64,iVBORw0KGgo=, javascript:alert(1)"));
+    assert!(is_safe_web_attr("ping", "https://a.example/p /b/p"));
+    assert!(!is_safe_web_attr("ping", "https://a.example/p javascript:alert(1)"));
+    assert!(!is_safe_web_attr("ping", "   "));
+    assert!(!is_safe_web_attr("data-nv-internal-future", "1"));
+    assert!(!is_safe_web_attr(" href", "https://example.com"));
+    assert!(!is_safe_web_attr("href ", "https://example.com"));
+    for bad in [" div", "div ", "plaintext", "xmp", "textarea", "title"] {
+        assert!(!is_safe_custom_tag(bad), "tag {bad:?} must be rejected");
+    }
+}
+
+#[cfg(feature = "ssr")]
+#[test]
+fn ssr_sanitizes_font_family_and_clamps_lines() {
     // SSR: font-family CSS injection, </style> breakout, and max_lines clamping
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -381,23 +403,6 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         "max_lines(1) + WhiteSpace::NoWrap must emit single-line ellipsis CSS: {doc}"
     );
 
-    // Plain relative paths, query paths, data: srcset, multi-URL ping, data-nv-* prefix,
-    // whitespace-padded tags/attrs, raw-text tags, font-family comments/quotes, and non-finite flex.
-    assert!(is_safe_web_url("img.png"));
-    assert!(is_safe_web_url("docs/guide"));
-    assert!(is_safe_web_url("?q=foo:bar"));
-    assert!(is_safe_web_attr("srcset", "data:image/png;base64,iVBORw0KGgo= 1x, img.png 2x"));
-    assert!(!is_safe_web_attr("srcset", "data:image/png;base64,iVBORw0KGgo=, javascript:alert(1)"));
-    assert!(is_safe_web_attr("ping", "https://a.example/p /b/p"));
-    assert!(!is_safe_web_attr("ping", "https://a.example/p javascript:alert(1)"));
-    assert!(!is_safe_web_attr("ping", "   "));
-    assert!(!is_safe_web_attr("data-nv-internal-future", "1"));
-    assert!(!is_safe_web_attr(" href", "https://example.com"));
-    assert!(!is_safe_web_attr("href ", "https://example.com"));
-    for bad in [" div", "div ", "plaintext", "xmp", "textarea", "title"] {
-        assert!(!is_safe_custom_tag(bad), "tag {bad:?} must be rejected");
-    }
-
     // Font-family comments / unbalanced quotes + non-finite flex_grow.
     let mut store2 = NodeStore::new();
     let mut changes2 = ChangeSet::default();
@@ -425,6 +430,7 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     assert!(!css3.contains("Unclosed"), "unbalanced quote in font_family leaked: {css3}");
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn web_typography_explicit_default_color_and_empty_font_family_reset_emit_css() {
     let mut store = NodeStore::new();
@@ -512,6 +518,7 @@ fn plugin_table_detach_automatically_clears_owned_attrs_and_inner_html() {
     assert!(web.renderer().plugin_inner_html(n).is_none());
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn css_visibility_emits_visible_hidden_and_omits_inherit() {
     use nativeview_tables::tables::{Visibility, Visual};
