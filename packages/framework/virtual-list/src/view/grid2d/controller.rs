@@ -5,6 +5,7 @@ use core::ops::Range;
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
 use nativeview_view::PostDispatchHookId;
 
+use crate::anchor::UserScrollState;
 use crate::layout::{
     CellCoord, CellPin, Grid2DConfig, Grid2DLayout, InlineDirection, NavDirection, PlacedCell,
     ScrollAlign,
@@ -216,8 +217,7 @@ impl VirtualGrid2DController {
             };
             eng.scroll_x_px16 = tx;
             eng.scroll_y_px16 = ty;
-            eng.prepared_window_x = None;
-            eng.prepared_window_y = None;
+            eng.clear_prepared_windows();
             eng.sync(self.signals, true, true);
         });
     }
@@ -227,8 +227,7 @@ impl VirtualGrid2DController {
         self.engine.with_mut(|eng| {
             eng.scroll_x_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(x));
             eng.scroll_y_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(y));
-            eng.prepared_window_x = None;
-            eng.prepared_window_y = None;
+            eng.clear_prepared_windows();
             eng.sync(self.signals, true, true);
         });
     }
@@ -260,6 +259,7 @@ impl VirtualGrid2DController {
     pub fn update_layout(self, f: impl FnOnce(&mut Grid2DLayout) -> bool) {
         self.engine.with_mut(|eng| {
             if f(&mut eng.layout) {
+                eng.clear_prepared_windows();
                 eng.sync(self.signals, false, true);
             }
         });
@@ -267,16 +267,10 @@ impl VirtualGrid2DController {
 
     /// Sets the height of `row` in logical pixels in O(log R).
     pub fn set_row_height(self, row: usize, height_px: f32) {
-        if !height_px.is_finite() || height_px <= 0.0 {
-            return;
-        }
+        if !height_px.is_finite() || height_px <= 0.0 { return; }
         self.engine.with_mut(|eng| {
-            if eng
-                .layout
-                .set_row_height(row, Px16::from_f32_item(height_px))
-                .is_some()
-                && !eng.pending_measurement
-            {
+            if eng.layout.set_row_height(row, Px16::from_f32_item(height_px)).is_some() && !eng.pending_measurement {
+                eng.clear_prepared_windows();
                 eng.sync(self.signals, false, true);
             }
         });
@@ -286,6 +280,7 @@ impl VirtualGrid2DController {
     pub fn clear_row_height(self, row: usize) {
         self.engine.with_mut(|eng| {
             if eng.layout.clear_row_height(row) {
+                eng.clear_prepared_windows();
                 eng.sync(self.signals, false, true);
             }
         });
@@ -293,15 +288,10 @@ impl VirtualGrid2DController {
 
     /// Sets the width of `col` in logical pixels in O(log C).
     pub fn set_col_width(self, col: usize, width_px: f32) {
-        if !width_px.is_finite() || width_px <= 0.0 {
-            return;
-        }
+        if !width_px.is_finite() || width_px <= 0.0 { return; }
         self.engine.with_mut(|eng| {
-            if eng
-                .layout
-                .set_col_width(col, Px16::from_f32_item(width_px))
-                .is_some()
-            {
+            if eng.layout.set_col_width(col, Px16::from_f32_item(width_px)).is_some() {
+                eng.clear_prepared_windows();
                 eng.sync(self.signals, false, true);
             }
         });
@@ -311,6 +301,7 @@ impl VirtualGrid2DController {
     pub fn clear_col_width(self, col: usize) {
         self.engine.with_mut(|eng| {
             if eng.layout.clear_col_width(col) {
+                eng.clear_prepared_windows();
                 eng.sync(self.signals, false, true);
             }
         });
@@ -337,8 +328,7 @@ impl VirtualGrid2DController {
                 changed = true;
             }
             if changed {
-                eng.prepared_window_x = None;
-                eng.prepared_window_y = None;
+                eng.clear_prepared_windows();
                 eng.sync(self.signals, false, true);
             }
         });
@@ -362,6 +352,7 @@ impl VirtualGrid2DController {
             let cfg = eng.layout.config();
             if cfg.frozen_rows != frozen_rows || cfg.frozen_cols != frozen_cols {
                 eng.layout.set_frozen(frozen_rows, frozen_cols);
+                eng.clear_prepared_windows();
                 eng.sync(self.signals, false, true);
             }
         });
@@ -486,32 +477,31 @@ impl VirtualGrid2DController {
         })
     }
 
-    pub(crate) fn on_host_scroll(self, x: f64, y: f64) -> Option<(f64, f64)> {
-        self.engine.with_mut(|eng| {
-            let nx = Px16Sum::from_f64(sanitize_nonneg_f64(x));
-            let ny = Px16Sum::from_f64(sanitize_nonneg_f64(y));
-            if let Some((ex, ey)) = eng.last_emitted_scroll {
-                let tol = u64::from(Px16::from_px_u32(1).raw());
-                if nx.abs_diff(ex).raw() <= tol && ny.abs_diff(ey).raw() <= tol {
-                    eng.last_emitted_scroll = None;
-                    return None;
-                }
-            }
-            eng.last_emitted_scroll = None;
-            if nx == eng.scroll_x_px16 && ny == eng.scroll_y_px16 {
-                return None;
-            }
-            eng.scroll_x_px16 = nx;
-            eng.scroll_y_px16 = ny;
-            eng.sync(self.signals, false, false);
-            Some((eng.scroll_x_px16.to_f64(), eng.scroll_y_px16.to_f64()))
-        })
+    /// Sets the active [`UserScrollState`]; returning to `Idle` clears speculative prepare overscan.
+    pub fn set_user_scroll_state(self, state: UserScrollState) {
+        self.engine
+            .with_mut(|eng| eng.set_user_scroll_state(self.signals, state));
+    }
+
+    /// Returns the active [`UserScrollState`].
+    pub fn user_scroll_state(self) -> UserScrollState {
+        self.engine.with(|eng| eng.user_state)
+    }
+
+    /// Advances idle TTL expiration for speculative `ScrollEvent::Prepare` windows.
+    pub fn tick(self, now_ms: u64) {
+        self.engine.with_mut(|eng| eng.tick(self.signals, now_ms));
+    }
+
+    pub(crate) fn on_host_scroll(self, x: f64, y: f64, now_ms: u64) -> Option<(f64, f64)> {
+        self.engine
+            .with_mut(|eng| eng.on_host_scroll(self.signals, x, y, now_ms))
     }
 
     /// Expands speculative row/column overscan for `ScrollEvent::Prepare` without moving scroll.
-    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32) {
+    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
         self.engine
-            .with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height));
+            .with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height, now_ms));
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

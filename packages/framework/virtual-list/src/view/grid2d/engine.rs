@@ -5,11 +5,14 @@ use core::ops::Range;
 use nativeview_reactive::{LocalSignal, batch, untrack};
 use nativeview_view::PostDispatchHookId;
 
+use crate::anchor::UserScrollState;
 use crate::layout::{
-    CellCoord, CellPin, InlineDirection, Grid2DLayout, PlacedCell, Viewport2D, VisibleWindow2D,
+    CellCoord, CellPin, Grid2DLayout, InlineDirection, PlacedCell, Viewport2D, VisibleWindow2D,
 };
 use crate::px::{Px16, Px16Sum};
-use crate::view::engine::types::{ScrollCommand, advance_scroll_seq};
+use crate::view::engine::types::{
+    PreparedWindow, ScrollCommand, advance_scroll_seq, sanitize_nonneg_f64, step_clock,
+};
 use crate::view::grid2d::controller::Grid2DControllerConfig;
 use crate::view::sync_signal_vec;
 
@@ -71,6 +74,8 @@ pub(crate) struct Grid2DEngine {
     pub viewport_height_px16: Px16,
     pub scroll_x_px16: Px16Sum,
     pub scroll_y_px16: Px16Sum,
+    pub user_state: UserScrollState,
+    pub synthetic_ms: u64,
     pub last_emitted_scroll: Option<(Px16Sum, Px16Sum)>,
     pub req_seq: u32,
     pub body_buf: Vec<PlacedCell>,
@@ -83,8 +88,8 @@ pub(crate) struct Grid2DEngine {
     pub last_window: VisibleWindow2D,
     pub pending_measurement: bool,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
-    pub prepared_window_x: Option<(Px16Sum, Px16Sum)>,
-    pub prepared_window_y: Option<(Px16Sum, Px16Sum)>,
+    pub prepared_window_x: PreparedWindow,
+    pub prepared_window_y: PreparedWindow,
     pub sync_count: u64,
 }
 
@@ -103,6 +108,8 @@ impl Grid2DEngine {
             viewport_height_px16: Px16::ZERO,
             scroll_x_px16: Px16Sum::ZERO,
             scroll_y_px16: Px16Sum::ZERO,
+            user_state: UserScrollState::Idle,
+            synthetic_ms: 0,
             last_emitted_scroll: None,
             req_seq: 0,
             body_buf: Vec::with_capacity(128),
@@ -115,8 +122,8 @@ impl Grid2DEngine {
             last_window: VisibleWindow2D::default(),
             pending_measurement: false,
             post_dispatch_hook: None,
-            prepared_window_x: None,
-            prepared_window_y: None,
+            prepared_window_x: PreparedWindow::default(),
+            prepared_window_y: PreparedWindow::default(),
             sync_count: 0,
         }
     }
@@ -163,6 +170,83 @@ impl Grid2DEngine {
             .copied()
     }
 
+    #[inline]
+    pub(crate) fn clear_prepared_windows(&mut self) -> bool {
+        let had_x = self.prepared_window_x.clear();
+        let had_y = self.prepared_window_y.clear();
+        had_x || had_y
+    }
+
+    pub(crate) fn set_user_scroll_state(
+        &mut self,
+        signals: Grid2DSignals,
+        state: UserScrollState,
+    ) {
+        self.user_state = state;
+        if state == UserScrollState::Idle
+            && self.clear_prepared_windows()
+            && self.viewport_width_px16.raw() > 0
+            && self.viewport_height_px16.raw() > 0
+        {
+            self.sync(signals, false, false);
+        }
+    }
+
+    pub(crate) fn tick(&mut self, signals: Grid2DSignals, now_ms: u64) {
+        let now = step_clock(&mut self.synthetic_ms, now_ms);
+        let idle = self.user_state == UserScrollState::Idle;
+        let exp_x = self.prepared_window_x.expire_if_idle(idle, now);
+        let exp_y = self.prepared_window_y.expire_if_idle(idle, now);
+        if (exp_x || exp_y)
+            && self.viewport_width_px16.raw() > 0
+            && self.viewport_height_px16.raw() > 0
+        {
+            self.sync(signals, false, false);
+        }
+    }
+
+    pub(crate) fn on_host_scroll(
+        &mut self,
+        signals: Grid2DSignals,
+        x: f64,
+        y: f64,
+        now_ms: u64,
+    ) -> Option<(f64, f64)> {
+        let now = step_clock(&mut self.synthetic_ms, now_ms);
+        let idle = self.user_state == UserScrollState::Idle;
+        let expired = self.prepared_window_x.expire_if_idle(idle, now)
+            | self.prepared_window_y.expire_if_idle(idle, now);
+        let nx = Px16Sum::from_f64(sanitize_nonneg_f64(x));
+        let ny = Px16Sum::from_f64(sanitize_nonneg_f64(y));
+        if let Some((ex, ey)) = self.last_emitted_scroll {
+            let tol = u64::from(Px16::from_px_u32(1).raw());
+            if nx.abs_diff(ex).raw() <= tol && ny.abs_diff(ey).raw() <= tol {
+                self.last_emitted_scroll = None;
+                if expired
+                    && self.viewport_width_px16.raw() > 0
+                    && self.viewport_height_px16.raw() > 0
+                {
+                    self.sync(signals, false, false);
+                }
+                return None;
+            }
+        }
+        self.last_emitted_scroll = None;
+        if nx == self.scroll_x_px16 && ny == self.scroll_y_px16 {
+            if expired
+                && self.viewport_width_px16.raw() > 0
+                && self.viewport_height_px16.raw() > 0
+            {
+                self.sync(signals, false, false);
+            }
+            return None;
+        }
+        self.scroll_x_px16 = nx;
+        self.scroll_y_px16 = ny;
+        self.sync(signals, false, false);
+        Some((self.scroll_x_px16.to_f64(), self.scroll_y_px16.to_f64()))
+    }
+
     pub(crate) fn on_prepare_rect(
         &mut self,
         signals: Grid2DSignals,
@@ -170,7 +254,9 @@ impl Grid2DEngine {
         y: f32,
         width: f32,
         height: f32,
+        now_ms: u64,
     ) {
+        let now = step_clock(&mut self.synthetic_ms, now_ms);
         let dir = self.layout.config().direction;
         let next_x = crate::view::engine::types::extract_prepare_main_visual_range(
             crate::layout::Axis::Horizontal,
@@ -190,39 +276,34 @@ impl Grid2DEngine {
             height,
         )
         .map(|(s, e)| (Px16Sum::from_f64(s), Px16Sum::from_f64(e)));
-        if self.prepared_window_x == next_x && self.prepared_window_y == next_y {
-            return;
-        }
-        self.prepared_window_x = next_x;
-        self.prepared_window_y = next_y;
-        if self.viewport_width_px16.raw() > 0 && self.viewport_height_px16.raw() > 0 {
+        let changed_x = self.prepared_window_x.set(next_x, now);
+        let changed_y = self.prepared_window_y.set(next_y, now);
+        if (changed_x || changed_y)
+            && self.viewport_width_px16.raw() > 0
+            && self.viewport_height_px16.raw() > 0
+        {
             self.sync(signals, false, false);
         }
     }
 
-    fn effective_overscan_tracks(
+    fn effective_extra_overscan_px(
         scroll: Px16Sum,
         viewport: Px16,
-        base_tracks: usize,
-        default_track_px16: Px16,
-        prepared: &mut Option<(Px16Sum, Px16Sum)>,
-    ) -> usize {
+        prepared: &mut PreparedWindow,
+    ) -> (Px16, Px16) {
         let (ov_b, ov_a, keep) =
             crate::view::engine::types::expand_overscan_with_prepared_window(
                 scroll,
                 viewport,
                 Px16::ZERO,
                 Px16::ZERO,
-                *prepared,
+                prepared.range,
             );
         if !keep {
-            *prepared = None;
-            return base_tracks;
+            prepared.clear();
+            return (Px16::ZERO, Px16::ZERO);
         }
-        let extra_px = ov_b.max(ov_a).raw();
-        let step = default_track_px16.raw().max(Px16::MIN_ITEM.raw());
-        let extra_tracks = (extra_px.saturating_add(step - 1) / step) as usize;
-        base_tracks.max(extra_tracks)
+        (ov_b, ov_a)
     }
 
     pub(crate) fn sync(
@@ -240,19 +321,14 @@ impl Grid2DEngine {
             && self.viewport_width_px16.raw() > 0
             && self.viewport_height_px16.raw() > 0
             && (self.scroll_x_px16 != prev_x || self.scroll_y_px16 != prev_y);
-        let cfg = self.layout.config();
-        let eff_ov_rows = Self::effective_overscan_tracks(
+        let (ov_rows_before, ov_rows_after) = Self::effective_extra_overscan_px(
             self.scroll_y_px16,
             self.viewport_height_px16,
-            self.overscan_rows,
-            cfg.default_row_height_px16,
             &mut self.prepared_window_y,
         );
-        let eff_ov_cols = Self::effective_overscan_tracks(
+        let (ov_cols_before, ov_cols_after) = Self::effective_extra_overscan_px(
             self.scroll_x_px16,
             self.viewport_width_px16,
-            self.overscan_cols,
-            cfg.default_col_width_px16,
             &mut self.prepared_window_x,
         );
         let vp = Viewport2D::new(
@@ -260,9 +336,10 @@ impl Grid2DEngine {
             self.scroll_y_px16,
             self.viewport_width_px16,
             self.viewport_height_px16,
-            eff_ov_rows,
-            eff_ov_cols,
-        );
+            self.overscan_rows,
+            self.overscan_cols,
+        )
+        .with_extra_overscan_px(ov_rows_before, ov_rows_after, ov_cols_before, ov_cols_after);
         self.last_window =
             self.layout
                 .compute_visible(&vp, &mut self.body_buf, &mut self.frozen_buf);

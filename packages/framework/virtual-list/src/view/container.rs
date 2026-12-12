@@ -342,9 +342,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         })
         .on_scroll_snap(move |cx| {
             let now_ms = cx.event().timestamp().0 / 1_000;
-            if ctrl.user_scroll_state() != UserScrollState::Idle {
-                ctrl.set_user_scroll_state(UserScrollState::Idle);
-            }
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
             ctrl.tick(now_ms);
         })
         .on_scroll_prepare(move |cx| {

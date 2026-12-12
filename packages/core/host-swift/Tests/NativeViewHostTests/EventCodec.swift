@@ -46,10 +46,11 @@ final class EventCodecTests: XCTestCase {
         b.pushLayout(surface: 1, node: 17, timestamp: 113, x: 10, y: 20, width: 300, height: 80)
         b.pushCustom(surface: 1, node: 18, timestamp: 114, name: "my.event", data: [0x00, 0xFF, 0xFE, 0x01])
         b.pushCustom(surface: 1, node: 19, timestamp: 115, name: "close", data: [UInt8](), flags: [.noBubble, .utf8Bytes])
+        b.pushScrollPrepare(surface: 1, node: 16, timestamp: 116, x: 0, y: 400, width: 320, height: 600)
 
-        XCTAssertEqual(b.count, 17)
+        XCTAssertEqual(b.count, 18)
         let wire = b.toWireBytes()
-        XCTAssertEqual(wire.count, EventWire.headerSize + 17 * 64 + b.bytes.count)
+        XCTAssertEqual(wire.count, EventWire.headerSize + 18 * 64 + b.bytes.count)
         // Verify NV0V v2 header bytes verbatim.
         XCTAssertEqual(Array(wire[0..<6]), [0x4E, 0x56, 0x30, 0x56, 0x02, 0x00])
 
@@ -57,7 +58,7 @@ final class EventCodecTests: XCTestCase {
         XCTAssertEqual(decoded.toWireBytes(), wire)
 
         try EventBatchReader.withValidatedWire(wire) { r in
-            XCTAssertEqual(r.count, 17)
+            XCTAssertEqual(r.count, 18)
             let e0 = try XCTUnwrap(r.record(at: 0))
             XCTAssertEqual(e0.interaction, .press)
             XCTAssertEqual(e0.x, 12.5)
@@ -126,6 +127,10 @@ final class EventCodecTests: XCTestCase {
             XCTAssertEqual(e16.flags, [.noBubble, .customNamed])
             XCTAssertEqual(r.customName(at: 16), "close")
             XCTAssertTrue(r.customData(at: 16).isEmpty)
+
+            let e17 = try XCTUnwrap(r.record(at: 17))
+            XCTAssertEqual(e17.scrollEvent, .prepare)
+            XCTAssertEqual([e17.x, e17.y, e17.width, e17.height], [0, 400, 320, 600])
         }
     }
 

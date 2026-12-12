@@ -21,7 +21,8 @@ use crate::sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickySpec};
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine::types::{
     CallbackCatalog, CallbackSpanProvider, ControllerCallbacks, ControllerSignals,
-    DeferredCallbacks, PendingMeasurement, ScrollCommand, advance_scroll_seq, resolve_key_index,
+    DeferredCallbacks, PendingMeasurement, PreparedWindow, ScrollCommand, advance_scroll_seq,
+    resolve_key_index, step_clock,
 };
 use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
 
@@ -64,7 +65,7 @@ pub(crate) struct ControllerEngine {
     pub last_window: VisibleWindow,
     pub pending_measurement: Option<PendingMeasurement>,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
-    pub prepared_window: Option<(Px16Sum, Px16Sum)>,
+    pub prepared_window: PreparedWindow,
     pub reconcile_count: u64,
 }
 
@@ -134,7 +135,7 @@ impl ControllerEngine {
             last_window: VisibleWindow::default(),
             pending_measurement: None,
             post_dispatch_hook: None,
-            prepared_window: None,
+            prepared_window: PreparedWindow::default(),
             reconcile_count: 0,
         }
     }
@@ -161,13 +162,7 @@ impl ControllerEngine {
 
     #[inline]
     pub(crate) fn now_or_step(&mut self, now_ms: u64) -> u64 {
-        if now_ms > 0 {
-            self.synthetic_ms = self.synthetic_ms.max(now_ms);
-            now_ms
-        } else {
-            self.synthetic_ms = self.synthetic_ms.saturating_add(16);
-            self.synthetic_ms
-        }
+        step_clock(&mut self.synthetic_ms, now_ms)
     }
 
     #[inline]
@@ -350,8 +345,12 @@ impl ControllerEngine {
             self.anchor.set_user_state(UserScrollState::Idle);
             self.velocity.reset();
             self.velocity.seed_offset(self.anchor.session().scroll_clamped());
-            self.prepared_window = None;
+            self.prepared_window.clear();
         }
+        self.prepared_window.expire_if_idle(
+            self.anchor.session().user_state == UserScrollState::Idle,
+            now_ms,
+        );
 
         if matches!(
             trigger,
@@ -448,10 +447,14 @@ impl ControllerEngine {
         let (base_before, base_after) = self.velocity.overscan_px16(&self.config.overscan);
         let (ov_before, ov_after, keep_prepared) =
             crate::view::engine::types::expand_overscan_with_prepared_window(
-                logical_scroll, self.viewport_main_px16, base_before, base_after, self.prepared_window,
+                logical_scroll,
+                self.viewport_main_px16,
+                base_before,
+                base_after,
+                self.prepared_window.range,
             );
         if !keep_prepared {
-            self.prepared_window = None;
+            self.prepared_window.clear();
         }
         let vp_geom = ViewportGeometry::new(
             logical_scroll,

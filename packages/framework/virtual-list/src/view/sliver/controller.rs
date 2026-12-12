@@ -148,7 +148,7 @@ impl SliverController {
                 return;
             };
             eng.scroll_px16 = target;
-            eng.prepared_window = None;
+            eng.prepared_window.clear();
             eng.sync(self.signals, true, true);
         });
     }
@@ -178,7 +178,7 @@ impl SliverController {
                 return;
             };
             eng.scroll_px16 = target;
-            eng.prepared_window = None;
+            eng.prepared_window.clear();
             eng.sync(self.signals, true, true);
         });
     }
@@ -193,7 +193,7 @@ impl SliverController {
                 .total_extent()
                 .saturating_sub_px16(eng.viewport_main_px16);
             eng.scroll_px16 = Px16Sum::from_f64(clamped).min(max);
-            eng.prepared_window = None;
+            eng.prepared_window.clear();
             eng.sync(self.signals, true, true);
         });
     }
@@ -240,9 +240,22 @@ impl SliverController {
         untrack(|| self.signals.scroll_cmd.get().seq)
     }
 
-    /// Sets the active [`UserScrollState`].
+    /// Sets the active [`UserScrollState`]; returning to `Idle` clears speculative prepare overscan.
     pub fn set_user_scroll_state(self, state: UserScrollState) {
-        self.engine.with_mut(|eng| eng.user_state = state);
+        self.engine.with_mut(|eng| {
+            eng.user_state = state;
+            if state == UserScrollState::Idle
+                && eng.prepared_window.clear()
+                && eng.viewport_main_px16.raw() > 0
+            {
+                eng.sync(self.signals, false, false);
+            }
+        });
+    }
+
+    /// Advances idle TTL expiration for speculative `ScrollEvent::Prepare` windows.
+    pub fn tick(self, now_ms: u64) {
+        self.engine.with_mut(|eng| eng.tick(self.signals, now_ms));
     }
 
     /// Returns the active [`UserScrollState`].
@@ -266,7 +279,7 @@ impl SliverController {
             let coord_cfg = eng.coordinator.config();
             eng.coordinator = SliverCoordinator::new(coord_cfg);
             eng.specs.clear();
-            eng.prepared_window = None;
+            eng.prepared_window.clear();
             for s in slivers {
                 let (key, kind, section_cnt, render) = s.into_kind_and_meta(axis, direction, cross);
                 let idx = eng.coordinator.push_sliver(key, kind);
@@ -284,29 +297,15 @@ impl SliverController {
             .with_mut(|eng| eng.on_viewport_layout(self.signals, width, height));
     }
 
-    pub(crate) fn on_host_scroll(self, offset_px: f64) {
-        self.engine.with_mut(|eng| {
-            let next = Px16Sum::from_f64(sanitize_nonneg_f64(offset_px));
-            if eng.user_state == UserScrollState::Idle
-                && let Some(emitted) = eng.last_emitted_scroll
-                && next.abs_diff(emitted).raw() <= u64::from(Px16::from_px_u32(1).raw())
-            {
-                eng.last_emitted_scroll = None;
-                return;
-            }
-            eng.last_emitted_scroll = None;
-            if next == eng.scroll_px16 {
-                return;
-            }
-            eng.scroll_px16 = next;
-            eng.sync(self.signals, false, false);
-        });
+    pub(crate) fn on_host_scroll(self, offset_px: f64, now_ms: u64) {
+        self.engine
+            .with_mut(|eng| eng.on_host_scroll(self.signals, offset_px, now_ms));
     }
 
     /// Expands speculative overscan for `ScrollEvent::Prepare` without mutating scroll offset.
-    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32) {
+    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
         self.engine
-            .with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height));
+            .with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height, now_ms));
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

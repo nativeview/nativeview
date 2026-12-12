@@ -2,7 +2,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, ScrollPrepareEventInput, SurfaceId, TimestampUs};
+use nativeview_abi::{
+    ColorRgba, EventBatchBuf, EventFlags, InteractionEvent, PointerEventInput, ScrollEventInput,
+    ScrollPrepareEventInput, SurfaceId, TimestampUs,
+};
 use nativeview_backend_skia_desktop::{DesktopSession, ReactiveSkiaApp};
 use nativeview_engine::Viewport;
 use nativeview_reactive::untrack;
@@ -10,9 +13,10 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{IntoAnyView, Node, Text};
 use nativeview_virtual_list::{
-    Axis, Grid2DControllerConfig, ItemKey, OverscanConfig, PositioningMode, Px16, Sliver,
-    SliverController, SliverControllerConfig, SliverScrollView, VirtualGrid2D,
-    VirtualGrid2DController, VirtualList, VirtualListController, VirtualListControllerConfig,
+    Axis, Grid2DControllerConfig, ItemKey, OverscanConfig, PositioningMode, Px16, ScrollAlign,
+    Sliver, SliverController, SliverControllerConfig, SliverScrollView, UserScrollState,
+    VirtualGrid2D, VirtualGrid2DController, VirtualList, VirtualListController,
+    VirtualListControllerConfig,
 };
 use nv_runtime::RuntimeBuilder;
 
@@ -94,9 +98,31 @@ fn overestimated_5x_dynamic_height_jump_zero_blanking_runtime_and_skia_pixels() 
         "480px viewport filled with 32px rows must have >= 15 rows on Frame 0, got {covered_rows}"
     );
 
-    // Part B: Real SkiaDesktop pixel-rendered verification!
-    // Uses zero overscan + uniform 32px real height vs 160px initial estimate (pure 5x
-    // overestimate) AND tests both initial mount and unmeasured jump to offset 5,000px!
+    // Part B: Real SkiaDesktop pixel-rendered verification (default overscan + zero overscan).
+    // Items 0..100 measure 160px (matching initial estimate so running estimate stays 160px), and
+    // items 100..10_000 measure 32px (5x overestimate). Jumping directly to offset 24,000px must
+    // fill 100% of the 480px viewport with 15 alternating 32px green/blue rows (14 transitions)
+    // and 0 blank pixels on Frame 0!
+    assert_skia_5x_dynamic_jump(OverscanConfig::default(), true, "default-overscan", settle_us);
+    assert_skia_5x_dynamic_jump(
+        OverscanConfig {
+            base_px16: Px16::ZERO,
+            trailing_px16: Px16::ZERO,
+            max_leading_px16: Px16::ZERO,
+            lookahead_secs: 0.0,
+        },
+        false,
+        "zero-overscan",
+        settle_us,
+    );
+}
+
+fn assert_skia_5x_dynamic_jump(
+    overscan: OverscanConfig,
+    pre_mount_tall_prefix: bool,
+    label: &str,
+    runtime_settle_us: u128,
+) {
     let skia_ctrl: Rc<Cell<Option<VirtualListController>>> = Rc::new(Cell::new(None));
     let skia_cap = Rc::clone(&skia_ctrl);
     let skia_app = ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, move || {
@@ -104,15 +130,19 @@ fn overestimated_5x_dynamic_height_jump_zero_blanking_runtime_and_skia_pixels() 
             item_count: 10_000,
             item_size_estimate: 160.0,
             positioning: PositioningMode::PositionedCanvas,
+            overscan,
             ..VirtualListControllerConfig::default()
         });
+        if !pre_mount_tall_prefix {
+            ctrl.scroll_to_offset(32_000.0);
+        }
         skia_cap.set(Some(ctrl));
         VirtualList::builder()
             .controller(ctrl)
             .viewport_override(480.0)
             .test_id("skia-dyn5x")
-            .render_item(|idx: usize| {
-                let h = if idx < 100 { 160.0 } else { 32.0 };
+            .render_item(move |idx: usize| {
+                let h = if pre_mount_tall_prefix && idx < 100 { 160.0 } else { 32.0 };
                 let bg = if idx.is_multiple_of(2) {
                     ColorRgba::rgb(34, 197, 94)
                 } else {
@@ -127,6 +157,8 @@ fn overestimated_5x_dynamic_height_jump_zero_blanking_runtime_and_skia_pixels() 
 
     let sentinel_clear = ColorRgba::rgb(255, 0, 255);
     let sentinel_rgb: u32 = 0x00FF_00FF;
+    const GREEN_RGB: u32 = 0x0022_C55E;
+    const BLUE_RGB: u32 = 0x003B_82F6;
     let mut session = DesktopSession::new(
         skia_app,
         SurfaceId::ROOT,
@@ -139,21 +171,22 @@ fn overestimated_5x_dynamic_height_jump_zero_blanking_runtime_and_skia_pixels() 
         false,
     );
 
-    let pb0 = session.render_and_rasterize().expect("initial skia render");
-    assert_eq!((pb0.width(), pb0.height()), (400, 480));
-
-    // Jump programmatically into the unmeasured 5x-overestimated 32px region (offset 24,000px).
-    let ctrl = skia_ctrl.get().expect("skia controller");
-    session
-        .app_mut()
-        .app_mut()
-        .surface_mut()
-        .in_root_scope(|| {
-            ctrl.scroll_to_offset(24_000.0);
-        });
+    if pre_mount_tall_prefix {
+        let pb0 = session.render_and_rasterize().expect("initial skia render");
+        assert_eq!((pb0.width(), pb0.height()), (400, 480));
+        let ctrl = skia_ctrl.get().expect("skia controller");
+        session
+            .app_mut()
+            .app_mut()
+            .surface_mut()
+            .in_root_scope(|| {
+                ctrl.scroll_to_offset(24_000.0);
+            });
+    }
     let pb_after = session
         .render_and_rasterize()
         .expect("single-frame skia jump render");
+    let ctrl = skia_ctrl.get().expect("skia controller");
     let pixels = pb_after.pixels();
     let w = pb_after.width() as usize;
     let h = pb_after.height() as usize;
@@ -161,30 +194,55 @@ fn overestimated_5x_dynamic_height_jump_zero_blanking_runtime_and_skia_pixels() 
     let mut blank_pixels = 0usize;
     let mut green_pixels = 0usize;
     let mut blue_pixels = 0usize;
-    for &x in &[50usize, 200, 350] {
+    let mut col_transitions = [0usize; 3];
+    for (ci, &x) in [50usize, 200, 350].iter().enumerate() {
+        let mut prev_band: Option<u32> = None;
         for y in 0..h {
             let px = pixels[y * w + x] & 0x00FF_FFFF;
             if px == sentinel_rgb {
                 blank_pixels += 1;
-            } else if px == 0x0022_C55E {
+            } else if px == GREEN_RGB {
                 green_pixels += 1;
-            } else if px == 0x003B_82F6 {
+            } else if px == BLUE_RGB {
                 blue_pixels += 1;
             }
+            if let Some(prev) = prev_band
+                && prev != px
+            {
+                col_transitions[ci] += 1;
+            }
+            prev_band = Some(px);
         }
     }
+    let jumped_scroll = session
+        .app_mut()
+        .app_mut()
+        .surface_mut()
+        .in_root_scope(|| untrack(|| ctrl.scroll_offset().get()));
+    assert!(
+        jumped_scroll >= 5_000.0,
+        "{label}: expected jump into 32px region, got scroll_offset={jumped_scroll}"
+    );
     eprintln!(
-        "[slice1-skia] 5x dynamic-height jump Frame 0: runtime_settle={settle_us}µs skia_blank_px={blank_pixels}/{} green_px={green_pixels} blue_px={blue_pixels}",
+        "[slice1-skia] 5x dynamic-height jump ({label}) Frame 0: runtime_settle={runtime_settle_us}µs scroll={jumped_scroll:.1} skia_blank_px={blank_pixels}/{} green_px={green_pixels} blue_px={blue_pixels} transitions={col_transitions:?}",
         h * 3
     );
     assert_eq!(
         blank_pixels, 0,
-        "SkiaDesktop Frame 0 after 5x dynamic-height jump MUST expose 0 magenta blank pixels"
+        "{label}: SkiaDesktop Frame 0 after 5x dynamic-height jump MUST expose 0 magenta blank pixels"
     );
-    assert!(
-        green_pixels > 0 && blue_pixels > 0,
-        "expected alternating 32px green and blue rows rendered across viewport (green={green_pixels}, blue={blue_pixels})"
+    assert_eq!(
+        green_pixels + blue_pixels,
+        h * 3,
+        "{label}: 100% of sampled pixels must be alternating green/blue rows (green={green_pixels}, blue={blue_pixels}, total={})",
+        h * 3
     );
+    for (ci, &t) in col_transitions.iter().enumerate() {
+        assert_eq!(
+            t, 14,
+            "{label}: column {ci} must show 14 green<->blue transitions (15 x 32px rows filling 480px viewport), got {t}"
+        );
+    }
 }
 
 #[test]
@@ -410,4 +468,127 @@ fn scroll_event_prepare_premounts_without_scroll_mutation_and_clamps_hostile_rec
         0..10,
         "invalid Prepare rect must restore base visible range"
     );
+
+    // 4. Prepared-window lifecycle: clears on Idle, Snap, PointerUp, mutations, and 500ms idle TTL
+    //    across VirtualList, SliverScrollView, and VirtualGrid2D.
+    let prepare_all = |rt: &mut nv_runtime::SurfaceRuntime, ts_ms: u64| {
+        let mut b = EventBatchBuf::with_capacity(3, 0);
+        for node in [list_scroller, sliver_scroller, grid_scroller] {
+            b.push_scroll_prepare(ScrollPrepareEventInput {
+                surface: SurfaceId::ROOT, node, timestamp: TimestampUs(ts_ms * 1_000),
+                x: 0.0, y: 400.0, width: 400.0, height: 600.0,
+            });
+        }
+        let _ = rt.dispatch_events(b.as_validated()).expect("prepare");
+        let _ = rt.tick_ex(1.0 / 60.0, ts_ms).expect("prepare tick");
+    };
+
+    // 4a. Idle TTL expiry (499ms keeps prepared; 500ms expires across all 3 controllers).
+    prepare_all(&mut rt, 1_000);
+    let tick_all = |rt: &mut nv_runtime::SurfaceRuntime, ms: u64| {
+        run_on_surface(rt, &tasks, ms, move |s| {
+            s.in_root_scope(|| {
+                ctrl.tick(ms);
+                s_ctrl.tick(ms);
+                g_ctrl.tick(ms);
+                (untrack(|| ctrl.visible_range().get()), s_ctrl.visible_items().len(), untrack(|| g_ctrl.visible_rows().get()))
+            })
+        })
+    };
+    assert_eq!(tick_all(&mut rt, 1_499), (0..25, 25, 0..25));
+    assert_eq!(tick_all(&mut rt, 1_500), (0..10, 10, 0..10), "500ms idle TTL must expire prepared_window across all 3 controllers");
+
+    // 4b. set_user_scroll_state(Idle) and ScrollEvent::Snap clear prepared_window.
+    prepare_all(&mut rt, 2_000);
+    let after_idle = run_on_surface(&mut rt, &tasks, 2_016, move |s| {
+        s.in_root_scope(|| {
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
+            s_ctrl.set_user_scroll_state(UserScrollState::Idle);
+            g_ctrl.set_user_scroll_state(UserScrollState::Idle);
+            (untrack(|| ctrl.visible_range().get()), s_ctrl.visible_items().len(), untrack(|| g_ctrl.visible_rows().get()))
+        })
+    });
+    assert_eq!(after_idle, (0..10, 10, 0..10));
+
+    prepare_all(&mut rt, 2_100);
+    let mut snap_buf = EventBatchBuf::with_capacity(3, 0);
+    for node in [list_scroller, sliver_scroller, grid_scroller] {
+        snap_buf.push_scroll_snap(ScrollEventInput {
+            surface: SurfaceId::ROOT, node, timestamp: TimestampUs(2_116_000),
+            x: 0.0, y: 0.0, content_width: 400.0, content_height: 40_000.0,
+        });
+    }
+    let _ = rt.dispatch_events(snap_buf.as_validated()).expect("snap");
+    let _ = rt.tick_ex(1.0 / 60.0, 2_116).expect("snap tick");
+    let after_snap = run_on_surface(&mut rt, &tasks, 2_120, move |s| {
+        s.in_root_scope(|| (untrack(|| ctrl.visible_range().get()), s_ctrl.visible_items().len(), untrack(|| g_ctrl.visible_rows().get())))
+    });
+    assert_eq!(after_snap, (0..10, 10, 0..10), "ScrollEvent::Snap must clear prepared_window");
+
+    // 4c. PointerUp clears prepared_window on SliverScrollView and VirtualGrid2D.
+    prepare_all(&mut rt, 2_200);
+    let mut ptr_buf = EventBatchBuf::with_capacity(2, 0);
+    for node in [sliver_scroller, grid_scroller] {
+        ptr_buf.push_pointer(PointerEventInput {
+            surface: SurfaceId::ROOT, node, timestamp: TimestampUs(2_216_000),
+            event: InteractionEvent::PointerUp, x: 10.0, y: 10.0, pointer_id: 1,
+            flags: EventFlags::EMPTY, buttons: 0, pointer_type: 0, primary: true, norm: None,
+        });
+    }
+    let _ = rt.dispatch_events(ptr_buf.as_validated()).expect("ptr up");
+    let _ = rt.tick_ex(1.0 / 60.0, 2_216).expect("ptr tick");
+    let after_ptr = run_on_surface(&mut rt, &tasks, 2_220, move |s| {
+        s.in_root_scope(|| (s_ctrl.visible_items().len(), untrack(|| g_ctrl.visible_rows().get())))
+    });
+    assert_eq!(after_ptr, (10, 0..10), "PointerUp must clear prepared_window");
+
+    // 4d. VirtualList mutations (prepend, append, insert_at, remove_at, set_count, scroll_to_index)
+    //     all clear prepared_window.
+    for op in 0..6 {
+        prepare_all(&mut rt, 3_000 + op * 100);
+        let after = run_on_surface(&mut rt, &tasks, 3_016 + op * 100, move |s| {
+            s.in_root_scope(|| {
+                match op {
+                    0 => ctrl.prepend(1),
+                    1 => ctrl.append(1),
+                    2 => ctrl.insert_at(5, 1),
+                    3 => ctrl.remove_at(5, 1),
+                    4 => ctrl.set_count(9_999),
+                    _ => ctrl.scroll_to_index(0, ScrollAlign::Start),
+                }
+                untrack(|| ctrl.visible_range().get())
+            })
+        });
+        assert!(after.len() <= 11, "mutation op={op} must clear prepared_window (got {after:?})");
+    }
+
+    // 5. VirtualGrid2D directional/asymmetric Prepare overscan: preparing ahead along Y must NOT
+    //    expand rows upward or columns; preparing ahead along X must NOT expand cols leftward or rows!
+    let (base_r, base_c) = run_on_surface(&mut rt, &tasks, 4_000, move |s| {
+        s.in_root_scope(|| {
+            g_ctrl.scroll_to_offset(1_000.0, 1_000.0);
+            (untrack(|| g_ctrl.visible_rows().get()), untrack(|| g_ctrl.visible_cols().get()))
+        })
+    });
+    assert_eq!((base_r, base_c), (25..35, 10..14));
+
+    let grid_prepare = |rt: &mut nv_runtime::SurfaceRuntime, ms: u64, x: f32, y: f32, w: f32, h: f32| {
+        run_on_surface(rt, &tasks, ms, move |s| {
+            s.in_root_scope(|| {
+                g_ctrl.on_prepare_rect(x, y, w, h, ms);
+                (untrack(|| g_ctrl.visible_rows().get()), untrack(|| g_ctrl.visible_cols().get()))
+            })
+        })
+    };
+    assert_eq!(grid_prepare(&mut rt, 4_016, 1_000.0, 1_400.0, 400.0, 400.0), (25..45, 10..14), "Y-ahead only");
+    assert_eq!(grid_prepare(&mut rt, 4_032, 1_400.0, 1_000.0, 400.0, 400.0), (25..35, 10..18), "X-ahead only");
+    assert_eq!(grid_prepare(&mut rt, 4_048, 1_000.0, 600.0, 400.0, 400.0), (15..35, 10..14), "Y-behind only");
+
+    let after_mut_r = run_on_surface(&mut rt, &tasks, 4_064, move |s| {
+        s.in_root_scope(|| {
+            g_ctrl.set_row_height(0, 44.0);
+            untrack(|| g_ctrl.visible_rows().get())
+        })
+    });
+    assert!(after_mut_r.len() <= 11, "VirtualGrid2D mutation must clear prepared_window (got {after_mut_r:?})");
 }

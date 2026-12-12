@@ -21,6 +21,7 @@ use nativeview_view::{
     on_dispatch_batch_end, table_effect,
 };
 
+use crate::anchor::UserScrollState;
 use crate::layout::{Axis, CellCoord, CellPin, InlineDirection, NavDirection, ScrollAlign};
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
@@ -335,19 +336,35 @@ pub fn VirtualGrid2D(
         })
         .on_scroll(move |cx| {
             let ev = cx.event();
+            let now_ms = ev.timestamp().0 / 1_000;
             let x = match eff_dir {
                 InlineDirection::Ltr => f64::from(ev.x()),
                 InlineDirection::Rtl => -f64::from(ev.x()),
             };
-            if let Some(offset) = ctrl.on_host_scroll(x, f64::from(ev.y()))
+            if let Some(offset) = ctrl.on_host_scroll(x, f64::from(ev.y()), now_ms)
                 && let Some(cb) = on_scroll
             {
                 let _ = cb.try_call(offset);
             }
         })
+        .on_scroll_snap(move |cx| {
+            let now_ms = cx.event().timestamp().0 / 1_000;
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
+            ctrl.tick(now_ms);
+        })
         .on_scroll_prepare(move |cx| {
             let ev = cx.event();
-            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height());
+            let now_ms = ev.timestamp().0 / 1_000;
+            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
+        })
+        .on_pointer(InteractionEvent::PointerDown, move |_| {
+            ctrl.set_user_scroll_state(UserScrollState::Dragging);
+        })
+        .on_pointer(InteractionEvent::PointerUp, move |_| {
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
+        })
+        .on_pointer(InteractionEvent::PointerCancel, move |_| {
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
         });
     if keyboard_navigation {
         scroll_node = scroll_node.on_key(InteractionEvent::KeyDown, move |cx| {

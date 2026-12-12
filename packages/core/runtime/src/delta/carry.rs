@@ -116,7 +116,10 @@ impl SceneDelta {
             // Only emit a box-to-inline removal when the node is still live and inline; removed
             // nodes are already in `changes.removed`, and nodes reverted to box are live boxes.
             if store.is_live(id) && store.is_inline(id) {
-                self.removed.push(id.raw());
+                let raw = id.raw();
+                if !self.removed.contains(&raw) {
+                    self.removed.push(raw);
+                }
             }
         }
     }

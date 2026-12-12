@@ -122,7 +122,7 @@ impl VirtualListController {
                 let now = eng.now_or_step(0);
                 eng.anchor.set_user_state(UserScrollState::Idle);
                 eng.velocity.reset();
-                eng.prepared_window = None;
+                eng.prepared_window.clear();
                 eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
             }
         });
@@ -197,8 +197,9 @@ impl VirtualListController {
 
     /// Expands speculative overscan to cover host-requested content rect `(x, y, width, height)`
     /// (`ScrollEvent::Prepare`) without mutating scroll offset, anchor, edge latch, or scroll commands.
-    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, _now_ms: u64) {
+    pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
         self.engine.with_mut(|eng| {
+            let now = eng.now_or_step(now_ms);
             let next = crate::view::engine::types::extract_prepare_main_visual_range(
                 eng.layout.axis(),
                 eng.layout.direction(),
@@ -220,11 +221,9 @@ impl VirtualListController {
                     .visual_pos_to_logical_readonly(Px16Sum::from_f64(vis_end));
                 (log_end > log_start).then_some((log_start, log_end))
             });
-            if eng.prepared_window == next {
-                return;
+            if eng.prepared_window.set(next, now) {
+                eng.sync_for_prepared_window(self.signals);
             }
-            eng.prepared_window = next;
-            eng.sync_for_prepared_window(self.signals);
         });
     }
 

@@ -235,6 +235,7 @@ pub fn SliverScrollView(
         })
         .on_scroll(move |cx| {
             let ev = cx.event();
+            let now_ms = ev.timestamp().0 / 1_000;
             let offset = match eff_axis {
                 Axis::Vertical => f64::from(ev.y()),
                 Axis::Horizontal => match eff_dir {
@@ -242,24 +243,26 @@ pub fn SliverScrollView(
                     InlineDirection::Rtl => -f64::from(ev.x()),
                 },
             };
-            ctrl.on_host_scroll(offset);
+            ctrl.on_host_scroll(offset, now_ms);
+        })
+        .on_scroll_snap(move |cx| {
+            let now_ms = cx.event().timestamp().0 / 1_000;
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
+            ctrl.tick(now_ms);
         })
         .on_scroll_prepare(move |cx| {
             let ev = cx.event();
-            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height());
+            let now_ms = ev.timestamp().0 / 1_000;
+            ctrl.on_prepare_rect(ev.x(), ev.y(), ev.width(), ev.height(), now_ms);
         })
         .on_pointer(InteractionEvent::PointerDown, move |_| {
             ctrl.set_user_scroll_state(UserScrollState::Dragging);
         })
         .on_pointer(InteractionEvent::PointerUp, move |_| {
-            if ctrl.user_scroll_state() == UserScrollState::Dragging {
-                ctrl.set_user_scroll_state(UserScrollState::Idle);
-            }
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
         })
         .on_pointer(InteractionEvent::PointerCancel, move |_| {
-            if ctrl.user_scroll_state() == UserScrollState::Dragging {
-                ctrl.set_user_scroll_state(UserScrollState::Idle);
-            }
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
         })
         .child(canvas);
 

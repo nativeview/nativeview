@@ -28,10 +28,10 @@ impl ControllerEngine {
                 self.viewport_main_px16,
                 base_before,
                 base_after,
-                self.prepared_window,
+                self.prepared_window.range,
             );
         if !keep {
-            self.prepared_window = None;
+            self.prepared_window.clear();
         }
         let catalog = self.catalog();
         let vp_geom = crate::layout::ViewportGeometry::new(
@@ -402,6 +402,14 @@ impl ControllerEngine {
         align_end_px16: Px16Sum,
     ) -> SpacerSnapshot {
         let visual_extent = self.coord_mapper.visual_extent();
+        let visual_total_with_align = visual_extent.saturating_add(align_end_px16);
+        if self.layout.positioning() == PositioningMode::PositionedCanvas {
+            return SpacerSnapshot {
+                leading_px: 0.0,
+                trailing_px: 0.0,
+                visual_total_px: visual_total_with_align.to_f32(),
+            };
+        }
         let (visual_leading, visual_trailing) = if self.coord_mapper.is_compressed() {
             let raw_lead = self
                 .coord_mapper
@@ -419,13 +427,10 @@ impl ControllerEngine {
                 window.trailing_spacer_px16,
             )
         };
-        let visual_total_with_align = visual_extent.saturating_add(align_end_px16);
         SpacerSnapshot {
             leading_px: visual_leading.to_f32(),
             trailing_px: visual_trailing.to_f32(),
             visual_total_px: visual_total_with_align.to_f32(),
-            rendered_px: window.rendered_extent_px16.to_f32(),
-            align_end_px: align_end_px16.to_f32(),
         }
     }
 

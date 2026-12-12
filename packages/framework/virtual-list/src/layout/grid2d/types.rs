@@ -73,7 +73,7 @@ impl PlacedCell {
     }
 }
 
-/// Dual-axis viewport and count-based overscan parameters for [`super::Grid2DLayout::compute_visible`].
+/// Dual-axis viewport and overscan parameters for [`super::Grid2DLayout::compute_visible`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Viewport2D {
     /// Logical horizontal scroll offset in `px16`.
@@ -88,10 +88,19 @@ pub struct Viewport2D {
     pub overscan_rows: usize,
     /// Extra scrollable columns to include before and after the visible column band.
     pub overscan_cols: usize,
+    /// Optional directional pixel overscan before the visible row band.
+    pub extra_rows_before_px16: Px16,
+    /// Optional directional pixel overscan after the visible row band.
+    pub extra_rows_after_px16: Px16,
+    /// Optional directional pixel overscan before the visible column band.
+    pub extra_cols_before_px16: Px16,
+    /// Optional directional pixel overscan after the visible column band.
+    pub extra_cols_after_px16: Px16,
 }
 
 impl Viewport2D {
-    /// Constructs a [`Viewport2D`].
+    /// Constructs a [`Viewport2D`] with symmetric track-count overscan and zero directional pixel
+    /// overscan.
     #[inline(always)]
     pub const fn new(
         scroll_x_px16: Px16Sum,
@@ -108,7 +117,28 @@ impl Viewport2D {
             viewport_height_px16,
             overscan_rows,
             overscan_cols,
+            extra_rows_before_px16: Px16::ZERO,
+            extra_rows_after_px16: Px16::ZERO,
+            extra_cols_before_px16: Px16::ZERO,
+            extra_cols_after_px16: Px16::ZERO,
         }
+    }
+
+    /// Attaches directional pixel overscan margins `(rows_before, rows_after, cols_before, cols_after)`
+    /// without expanding the opposite direction on either axis.
+    #[inline(always)]
+    pub const fn with_extra_overscan_px(
+        mut self,
+        rows_before: Px16,
+        rows_after: Px16,
+        cols_before: Px16,
+        cols_after: Px16,
+    ) -> Self {
+        self.extra_rows_before_px16 = rows_before;
+        self.extra_rows_after_px16 = rows_after;
+        self.extra_cols_before_px16 = cols_before;
+        self.extra_cols_after_px16 = cols_after;
+        self
     }
 }
 

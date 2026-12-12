@@ -505,16 +505,36 @@ impl RuntimeInner {
         let gesture_dirtied =
             self.tick_gesture_events(surface_id, now_ms, stepped_scroll_physics);
         if gesture_dirtied && self.state.needs_render && self.app.is_some() {
-            let post_physics_changes = self.pump_app_renders(next_frame, &mut has_changes)?;
-            if post_physics_changes {
-                let (store, _, state) = self.split_store_and_state();
-                state
-                    .tick_hooks
-                    .refresh_active_with_store(store, &state.merged_changes, now_ms);
-                if state.tick_hooks.take_publish_dirty() {
-                    state.needs_publish = true;
+            let mut post_changes = std::mem::take(&mut self.state.pass1_changes);
+            post_changes.copy_from(&self.state.empty_changes);
+            let prev_merged = std::mem::replace(&mut self.state.merged_changes, post_changes);
+            let mut post_has_changes = false;
+            let render_res = self.pump_app_renders(next_frame, &mut post_has_changes);
+            let post_changes = std::mem::replace(&mut self.state.merged_changes, prev_merged);
+            let post_physics_changes = match render_res {
+                Ok(produced) => produced,
+                Err(err) => {
+                    self.state.pass1_changes = post_changes;
+                    return Err(err);
                 }
+            };
+            if post_physics_changes && post_has_changes {
+                {
+                    let (store, _, state) = self.split_store_and_state();
+                    state
+                        .tick_hooks
+                        .refresh_active_with_store(store, &post_changes, now_ms);
+                    if state.tick_hooks.take_publish_dirty() {
+                        state.needs_publish = true;
+                    }
+                }
+                Self::record_changes(
+                    &mut self.state.merged_changes,
+                    &mut has_changes,
+                    &post_changes,
+                );
             }
+            self.state.pass1_changes = post_changes;
             remaining_work = (self.state.needs_render && self.app.is_some())
                 || pair_follow_up
                 || host_follow_up;

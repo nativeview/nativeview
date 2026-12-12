@@ -371,6 +371,8 @@ pub enum ScrollEvent {
     /// Scroll container settled onto a scroll-snap target.
     Snap = 1,
     /// Speculative content rect `(x, y, width, height)` to pre-mount without moving scroll offset.
+    /// Vertical/LTR spans `[0, +∞)` → `(origin.max(0), (origin + extent).max(0))` (`end > start`).
+    /// RTL matches [`Self::Scroll`]: negative `origin < 0` spans `(-∞, 0]` → `((-(origin + extent)).max(0), (-origin).max(0))`; `origin >= 0` maps to `(origin, origin + extent)`.
     Prepare = 2,
 }
 
