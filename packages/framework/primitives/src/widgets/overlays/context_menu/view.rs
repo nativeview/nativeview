@@ -1,5 +1,5 @@
-//! Core structural compound components (`Root`, `Trigger`, `Content`, `Preview`,
-//! `AuxiliaryPreview`, `Deferred`) wired to `nv.context_menu` + `PresentationPolicy`.
+//! Core structural compound components (`Root`, `Trigger`, `Content`) wired to
+//! `nv.context_menu` + `PresentationPolicy`.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -8,31 +8,29 @@ use std::rc::Rc;
 use nativeview_abi::InteractionEvent;
 use nativeview_context_menu::{
     decode_context_menu_event, ContextMenu as ContextMenuTable, ContextMenuDeferred,
-    ContextMenuEvent, ContextMenuEventData, ContextMenuItem, ContextMenuSpec, ContextMenuValue,
-    PreviewConfig,
+    ContextMenuEvent, ContextMenuEventData, ContextMenuSpec, ContextMenuValue, PreviewConfig,
 };
 use nativeview_reactive::{
     create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, CopyProp,
     LocalSignal,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, Display, Interaction, OverlayLayer};
+use nativeview_tables::tables::{AriaRole, Interaction, Overlay, OverlayLayer};
 use nativeview_view::{
     component, table_effect, table_fn, use_controlled_signal, use_node_ref, AnyModifier, AnyView,
     AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
     TypedEventModifier, View, WhenModifier, WhenTableModifier,
 };
 
+use crate::focus::notify_focus_scope;
 use crate::id::use_instance_id;
 use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close};
 #[cfg(feature = "overlays")]
 use crate::positioning::{compute_overlay_position, Placement, PositionOptions, Rect, Size, Viewport};
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationPolicy,
-};
+use crate::presentation::{use_presentation_mode, PresentationCaps, PresentationPolicy};
 
 use super::state::{
-    handle_menu_keydown, ContextMenuContext, DeferredState, MenuLevelContext,
+    capture_focus_scope, handle_menu_keydown, ContextMenuContext, MenuLevelContext,
 };
 
 #[cfg(feature = "web-html")]
@@ -60,6 +58,25 @@ pub(super) fn data_attrs_modifier(
 pub(super) fn data_attrs_modifier(
     _pairs: impl Fn() -> Vec<(String, String)> + 'static,
 ) -> ModifierList {
+    ModifierList::new()
+}
+
+#[cfg(feature = "web-html")]
+fn popover_semantics_modifier(open: CopyProp<bool>) -> ModifierList {
+    use nativeview_web_html::{HtmlSemantics, PopoverMode};
+    ModifierList::new().with(table_effect(
+        Prop::Derived(Box::new(move || open.get())),
+        |tx, node, is_open: &bool| {
+            tx.edit::<HtmlSemantics>(node)
+                .popover(Some(PopoverMode::Auto))
+                .data_nv_open(*is_open);
+        },
+    ))
+}
+
+#[cfg(not(feature = "web-html"))]
+#[inline]
+fn popover_semantics_modifier(_open: CopyProp<bool>) -> ModifierList {
     ModifierList::new()
 }
 
@@ -119,6 +136,9 @@ pub fn Root(
         preview_node: use_node_ref(),
         aux_preview_node: use_node_ref(),
         content_id: format!("{base}-content"),
+        trigger_id: LocalSignal::new(format!("{base}-trigger")),
+        return_focus_id: LocalSignal::new(None),
+        focus_scope: capture_focus_scope(),
         label: accessibility_label.into_copy(),
         on_action,
         on_deferred_request,
@@ -133,7 +153,7 @@ pub fn Root(
 }
 
 /// Target region that binds `nv.context_menu` (when resolved to `Native` / `NativePopup`) or
-/// opens the custom `OverlayLayer` menu on right-click / secondary-press (when `Custom`).
+/// opens the custom `OverlayLayer::Menu` on right-click / secondary-press (when `Custom`).
 #[component]
 pub fn Trigger(
     #[prop(default = false)] disabled: Prop<bool>,
@@ -148,6 +168,13 @@ pub fn Trigger(
     let dis_copy = disabled.into_copy();
     let nv_copy = nv_style.into_copy();
 
+    let resolved_trigger_id = untrack(|| id.get())
+        .or_else(|| untrack(|| test_id.get()))
+        .map(Cow::into_owned);
+    if let (Some(c), Some(tid)) = (ctx.as_ref(), resolved_trigger_id.as_ref()) {
+        let _ = c.trigger_id.try_set(tid.clone());
+    }
+
     let mut mods = ModifierList::new();
     if let Some(c) = ctx {
         let is_native = Prop::Derived(Box::new({
@@ -159,7 +186,6 @@ pub fn Trigger(
             move || !c.is_native()
         }));
 
-        // Native / NativePopup path: attach `nv.context_menu` row + all 7 `ContextMenuEvent`s.
         let c_native = c.clone();
         mods.push(WhenTableModifier::<ContextMenuTable, _, _>::new(
             is_native,
@@ -214,7 +240,6 @@ pub fn Trigger(
             },
         ));
 
-        // Custom path: capture pointer (x, y) on `InteractionEvent::ContextMenu` and open overlay.
         mods.push(WhenModifier::new(is_custom, move || {
             let c_open = c.clone();
             TypedEventModifier::<Interaction> {
@@ -247,81 +272,6 @@ pub fn Trigger(
     node.child(children)
 }
 
-/// Custom lifted preview slot rendered while the context menu is open (custom mode) or mounted
-/// hidden and bound into [`ContextMenuSpec::preview`] (`custom_node_id`) in native mode.
-#[component]
-pub fn Preview(
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    children: ChildrenFn,
-) -> impl View {
-    let ctx = try_use_context::<ContextMenuContext>();
-    let class_copy = class.into_copy();
-    let nv_copy = nv_style.into_copy();
-    let should_mount = Prop::Derived(Box::new({
-        let ctx = ctx.clone();
-        move || ctx.as_ref().is_some_and(|c| c.is_native() || c.open.get())
-    }));
-    Show::new(should_mount, move || {
-        let ctx_inner = ctx.clone();
-        let ctx_style = ctx.clone();
-        let mut node = Node::new()
-            .data_slot("context-menu-preview")
-            .class(move || class_copy.get())
-            .on_press(move |_| {
-                if let Some(c) = ctx_inner.as_ref() {
-                    c.dispatch_preview_commit();
-                    c.set_open(false);
-                }
-            });
-        if let Some(c) = ctx.as_ref() {
-            node = node.node_ref(c.preview_node);
-        }
-        node = node.style(move || {
-            let mut st = nv_copy.get().unwrap_or_default();
-            if ctx_style.as_ref().is_some_and(ContextMenuContext::is_native) {
-                st = st.display(Display::None);
-            }
-            st
-        });
-        node.child(children.call())
-    })
-}
-
-/// Companion reaction bar / quick-action slot rendered alongside [`Preview`] while open (custom
-/// mode) or bound into [`ContextMenuSpec::auxiliary_preview_node_id`] in native mode.
-#[component]
-pub fn AuxiliaryPreview(
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    children: ChildrenFn,
-) -> impl View {
-    let ctx = try_use_context::<ContextMenuContext>();
-    let class_copy = class.into_copy();
-    let nv_copy = nv_style.into_copy();
-    let should_mount = Prop::Derived(Box::new({
-        let ctx = ctx.clone();
-        move || ctx.as_ref().is_some_and(|c| c.is_native() || c.open.get())
-    }));
-    Show::new(should_mount, move || {
-        let ctx_style = ctx.clone();
-        let mut node = Node::new()
-            .data_slot("context-menu-auxiliary-preview")
-            .class(move || class_copy.get());
-        if let Some(c) = ctx.as_ref() {
-            node = node.node_ref(c.aux_preview_node);
-        }
-        node = node.style(move || {
-            let mut st = nv_copy.get().unwrap_or_default();
-            if ctx_style.as_ref().is_some_and(ContextMenuContext::is_native) {
-                st = st.display(Display::None);
-            }
-            st
-        });
-        node.child(children.call())
-    })
-}
-
 type ComputePosFn = Rc<dyn Fn(f32, f32) -> (f32, f32, Option<f32>, Option<f32>)>;
 
 #[allow(clippy::too_many_arguments)]
@@ -333,20 +283,19 @@ fn build_content(
     nv_style: OptProp<TypedStyle>,
     with: ModifierList,
     children: ChildrenFn,
-) -> impl View {
+) -> AnyView {
     let ctx = try_use_context::<ContextMenuContext>();
     let id_copy = id.into_copy();
     let class_copy = class.into_copy();
     let nv_copy = nv_style.into_copy();
     let tid_copy = test_id.into_copy();
-    let extra_with = Rc::new(RefCell::new(Some(with)));
 
     let is_open = Prop::Derived(Box::new({
         let ctx = ctx.clone();
         move || ctx.as_ref().is_some_and(|c| !c.is_native() && c.open.get())
     }));
 
-    Show::new(is_open, move || {
+    let show_view = Show::new(is_open, move || {
         let level = MenuLevelContext::new(None);
         provide_context(level.clone());
 
@@ -373,13 +322,23 @@ fn build_content(
                 CopyProp::from_static(true),
                 CopyProp::from_static(true),
             ));
+            mods.extend_list(popover_semantics_modifier(open_copy));
 
-            let c_key = c.clone();
+            let c_ret = c.clone();
+            mods.push(table_effect(
+                Prop::Derived(Box::new(move || {
+                    c_ret.return_focus_id.get().unwrap_or_default()
+                })),
+                |tx, node, target: &String| {
+                    tx.edit::<Overlay>(node).return_focus_id(target);
+                },
+            ));
+
             let lvl_key = level.clone();
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::KeyDown,
                 listener: Rc::new(move |cx| {
-                    handle_menu_keydown(cx, &c_key, &lvl_key, None);
+                    handle_menu_keydown(cx, &lvl_key, None);
                 }),
             }));
 
@@ -397,15 +356,36 @@ fn build_content(
                 }
             }));
 
-            cid = Some(
-                untrack(|| id_copy.get())
-                    .map(Cow::into_owned)
-                    .unwrap_or_else(|| c.content_id.clone()),
-            );
+            let resolved_cid = untrack(|| id_copy.get())
+                .map(Cow::into_owned)
+                .unwrap_or_else(|| c.content_id.clone());
+
+            // Focus active menu item (or menu surface) while open, and restore focus if unmounted.
+            let lvl_focus = level.clone();
+            let focus_cid = resolved_cid.clone();
+            let focus_scope = c.focus_scope;
+            create_effect(move || {
+                let target = lvl_focus
+                    .roving
+                    .with(|r| r.active_id().map(str::to_owned))
+                    .unwrap_or_else(|| focus_cid.clone());
+                if let Some(scope_sig) = focus_scope {
+                    let _ = scope_sig.try_write(|scope| {
+                        scope.register(&target);
+                        let _ = scope.focus(&target);
+                    });
+                }
+                notify_focus_scope(&target);
+            });
+            let c_cleanup = c.clone();
+            on_cleanup(move || {
+                if untrack(|| !c_cleanup.open.get()) {
+                    c_cleanup.restore_focus();
+                }
+            });
+
+            cid = Some(resolved_cid);
             close_hook = Some((open_copy, on_close));
-        }
-        if let Some(w) = extra_with.borrow_mut().take() {
-            mods.extend_list(w);
         }
 
         let ctx_style = ctx.clone();
@@ -441,12 +421,26 @@ fn build_content(
             node = with_overlay_close(node, open_copy, on_close);
         }
         node.child(children.call())
-    })
+    });
+
+    if with.is_empty() {
+        AnyView::new(show_view)
+    } else {
+        // Mount caller `with` modifiers on a persistent out-of-flow wrapper so close/reopen cycles
+        // never drop caller-attached listeners or tables.
+        AnyView::new(
+            Node::new()
+                .data_slot("context-menu-content-host")
+                .style(TypedStyle::new().position_absolute())
+                .with(with)
+                .child(show_view),
+        )
+    }
 }
 
 /// Popup context menu surface mounted in `OverlayLayer::Menu` while open in `Custom` mode
-/// (`role="menu"`), with pointer `(x, y)` anchoring, roving focus (`ArrowUp`/`ArrowDown`/`Home`/
-/// `End`/`Escape`), and submenu coordination.
+/// (`role="menu"`), with Web `popover="auto"` top-layer semantics, pointer `(x, y)` anchoring,
+/// roving focus (`ArrowUp`/`ArrowDown`/`Home`/`End`), and submenu coordination.
 #[cfg(feature = "overlays")]
 #[component]
 #[allow(clippy::too_many_arguments)]
@@ -470,7 +464,7 @@ pub fn Content(
                 PositionOptions::new(Placement::BottomStart).with_offset(0.0)
             });
             let sz = overlay_size.get().unwrap_or_else(|| Size::new(200.0, 160.0));
-            let pos = compute_overlay_position(Rect::new(x, y, 1.0, 1.0), sz, vp, &opts);
+            let pos = compute_overlay_position(Rect::new(x, y, 0.0, 0.0), sz, vp, &opts);
             (pos.x, pos.y, pos.max_width, pos.max_height)
         } else {
             (x, y, None, None)
@@ -480,8 +474,8 @@ pub fn Content(
 }
 
 /// Popup context menu surface mounted in `OverlayLayer::Menu` while open in `Custom` mode
-/// (`role="menu"`), with pointer `(x, y)` anchoring, roving focus (`ArrowUp`/`ArrowDown`/`Home`/
-/// `End`/`Escape`), and submenu coordination.
+/// (`role="menu"`), with Web `popover="auto"` top-layer semantics, pointer `(x, y)` anchoring,
+/// roving focus (`ArrowUp`/`ArrowDown`/`Home`/`End`), and submenu coordination.
 #[cfg(not(feature = "overlays"))]
 #[component]
 #[allow(clippy::too_many_arguments)]
@@ -495,63 +489,4 @@ pub fn Content(
 ) -> impl View {
     let compute_pos: ComputePosFn = Rc::new(|x, y| (x, y, None, None));
     build_content(id, test_id, compute_pos, class, nv_style, with, children)
-}
-
-/// Deferred async menu element (`UIDeferredMenuElement` equivalent):
-/// - In `Native` / `NativePopup` mode: registers `on_request` against `deferred_id` so incoming
-///   `ContextMenuEvent::DeferredRequest` triggers the loader, and publishes `resolved_items`
-///   reactively into `nv.res.context_menu_deferred`.
-/// - In `Custom` mode: invokes `on_request` lazily on mount when `state == DeferredState::Idle`,
-///   showing `loading` while loading and `children` once `state == DeferredState::Ready`.
-#[component]
-pub fn Deferred(
-    #[prop(default = 0)] deferred_id: u32,
-    state: Prop<DeferredState>,
-    #[prop(default)] resolved_items: OptProp<Vec<ContextMenuItem>>,
-    #[prop(optional, strip_option, into)] on_request: Option<Callback<()>>,
-    loading: ChildrenFn,
-    children: ChildrenFn,
-) -> impl View {
-    let ctx = try_use_context::<ContextMenuContext>();
-    let state_copy = state.into_copy();
-    let resolved_copy = resolved_items.into_copy();
-
-    if let Some(c) = ctx.as_ref() {
-        if let Some(cb) = on_request {
-            c.register_deferred_handler(deferred_id, cb);
-            let c_clean = c.clone();
-            on_cleanup(move || {
-                c_clean.unregister_deferred_handler(deferred_id);
-            });
-        }
-        let c_res = c.clone();
-        create_effect(move || {
-            if let Some(items) = resolved_copy.get() {
-                c_res.resolve_deferred(deferred_id, items);
-            }
-        });
-    }
-
-    if untrack(|| ctx.as_ref().is_none_or(|c| !c.is_native()))
-        && untrack(|| state_copy.get()) == DeferredState::Idle
-        && let Some(cb) = on_request
-    {
-        let _ = cb.try_call(());
-    }
-
-    let is_ready = Prop::Derived(Box::new({
-        let ctx = ctx.clone();
-        move || {
-            ctx.as_ref().is_none_or(|c| !c.is_native()) && state_copy.get() == DeferredState::Ready
-        }
-    }));
-    let is_loading = Prop::Derived(Box::new(move || {
-        ctx.as_ref().is_none_or(|c| !c.is_native())
-            && matches!(state_copy.get(), DeferredState::Idle | DeferredState::Loading)
-    }));
-
-    Node::new()
-        .data_slot("context-menu-deferred")
-        .child(Show::new(is_loading, move || loading.call()))
-        .child(Show::new(is_ready, move || children.call()))
 }

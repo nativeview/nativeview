@@ -4,18 +4,21 @@
 //! Presentation mode is driven by [`PresentationPolicy`] (or an enclosing
 //! [`nativeview_primitives::PresentationPolicyProvider`]):
 //! - `Native` / `NativePopup`: binds `nv.context_menu` (`ContextMenuSpec` + `ContextMenuEvent`)
-//!   directly onto the trigger node so the host OS menu (AppKit `NSMenu`, iOS
-//!   `UIContextMenuInteraction`, GTK4 `GMenu`, Qt6 `QMenu`, Win32 `HMENU`, Web/Skia/Compose/
-//!   Flutter leaves) presents natively and reports actions & lifecycle directly.
-//! - `Custom`: renders a styled `OverlayLayer::Menu` anchored at the pointer `(x, y)` coordinates
-//!   with roving keyboard focus, disabled skipping, destructive styling, and `Escape`/light-dismiss.
+//!   directly onto the trigger node with stable non-recycled action IDs so reordering or filtering
+//!   `items` while open never dispatches the wrong `on_select` item.
+//! - `Custom`: renders a styled `OverlayLayer::Menu` (`popover="auto"` on Web) anchored at the
+//!   pointer `(x, y)` coordinates with roving keyboard focus, in-place reactive item attributes,
+//!   disabled skipping, destructive styling, and canonical close-request dismissal.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use nativeview_context_menu::{ContextMenuItem, ContextMenuSpec, MenuAction, MenuActionAttributes};
 use nativeview_primitives::context_menu as cm;
 use nativeview_primitives::PresentationPolicy;
-use nativeview_reactive::{untrack, Callback, ReadSignal};
+use nativeview_reactive::{untrack, Callback, LocalSignal, ReadSignal};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_view::{
     component, AnyView, ChildrenFn, For, ModifierList, Node, OptProp, OptTextProp, Prop, Text, View,
@@ -29,6 +32,51 @@ use crate::recipes::{
     ContextMenuSlots,
 };
 use crate::theme::Layer;
+
+/// Stable monotonic `u32` action-ID table mapping `MenuItem::id` <-> native `u32` action IDs.
+///
+/// IDs are never recycled to a different `MenuItem::id`, so reordering or filtering `items` while
+/// a native OS menu is open can never dispatch an action to the wrong item.
+#[derive(Default)]
+struct StableActionIds {
+    next_id: u32,
+    str_to_num: HashMap<String, u32>,
+    num_to_entry: HashMap<u32, (String, bool)>,
+}
+
+impl StableActionIds {
+    fn sync_and_build_spec(&mut self, list: &[MenuItem]) -> ContextMenuSpec {
+        let mut actions = Vec::with_capacity(list.len());
+        for it in list {
+            let num = match self.str_to_num.get(&it.id).copied() {
+                Some(existing) => existing,
+                None => {
+                    self.next_id = self.next_id.wrapping_add(1).max(1);
+                    let fresh = self.next_id;
+                    self.str_to_num.insert(it.id.clone(), fresh);
+                    fresh
+                }
+            };
+            self.num_to_entry.insert(num, (it.id.clone(), it.disabled));
+            let mut action = MenuAction::new(num, it.label.clone());
+            if it.disabled {
+                action = action.disabled();
+            }
+            if it.destructive {
+                action = action.destructive();
+            }
+            actions.push(ContextMenuItem::Action(action));
+        }
+        ContextMenuSpec::new(actions)
+    }
+
+    fn resolve_enabled(&self, native_item_id: u32) -> Option<String> {
+        self.num_to_entry
+            .get(&native_item_id)
+            .filter(|(_, disabled)| !*disabled)
+            .map(|(id, _)| id.clone())
+    }
+}
 
 /// Accessible styled context-menu trigger wrapper backed by [`nativeview_primitives::context_menu`]
 /// and `nv.context_menu`.
@@ -83,41 +131,31 @@ pub fn ContextMenu(
     let trigger_id = format!("{base_id}-trigger");
     let menu_id = format!("{base_id}-menu");
 
+    let action_ids = Rc::new(RefCell::new(StableActionIds::default()));
+    let action_ids_spec = Rc::clone(&action_ids);
     let spec_prop = OptProp::Derived(Box::new(move || {
-        Some(items_copy.with(|list| {
-            let entries = list
-                .iter()
-                .enumerate()
-                .map(|(idx, it)| {
-                    let mut action = MenuAction::new((idx + 1) as u32, it.label.clone());
-                    if it.disabled {
-                        action = action.disabled();
-                    }
-                    if it.destructive {
-                        action = action.destructive();
-                    }
-                    ContextMenuItem::Action(action)
-                })
-                .collect();
-            ContextMenuSpec::new(entries)
-        }))
+        Some(items_copy.with(|list| action_ids_spec.borrow_mut().sync_and_build_spec(list)))
     }));
 
+    let action_ids_cb = Rc::clone(&action_ids);
     let on_action = Callback::new(move |native_item_id: u32| {
-        let Some(idx) = native_item_id.checked_sub(1).map(|i| i as usize) else {
-            return;
-        };
-        let selected = untrack(|| {
-            items_copy.with(|list| {
-                list.get(idx)
-                    .filter(|it| !it.disabled)
-                    .map(|it| it.id.clone())
-            })
-        });
+        let selected = action_ids_cb.borrow().resolve_enabled(native_item_id);
         if let Some(id) = selected
             && let Some(cb) = on_select
         {
             let _ = cb.try_call(id);
+        }
+    });
+
+    // Guard against opening an empty popup in Custom mode while forwarding all other transitions.
+    let open_sig = LocalSignal::new(false);
+    let handle_open_change = Callback::new(move |next: bool| {
+        if next && untrack(|| items_copy.with(Vec::is_empty)) {
+            return;
+        }
+        let _ = open_sig.try_set(next);
+        if let Some(cb) = on_open_change {
+            let _ = cb.try_call(next);
         }
     });
 
@@ -133,7 +171,7 @@ pub fn ContextMenu(
         .test_id(trigger_id)
         .disabled(Prop::Derived(Box::new(move || disabled_copy.get())))
         .class(Prop::Derived(Box::new(move || {
-            resolve_cm(false, false, false)
+            resolve_cm(false, false, disabled_copy.get())
                 .trigger
                 .merge(slot_trigger.clone())
         })))
@@ -158,20 +196,22 @@ pub fn ContextMenu(
             let sil = slot_item_label.clone();
             AnyView::new(For::new(
                 Prop::Derived(Box::new(move || items_copy.get())),
-                |it: &MenuItem| (it.id.clone(), it.disabled, it.destructive),
+                |it: &MenuItem| it.id.clone(),
                 move |row: ReadSignal<MenuItem>| {
-                    let snap = row.peek();
-                    let item_id = snap.id;
+                    let item_id = row.peek().id;
                     let item_test_id = format!("{b_id}-item-{item_id}");
-                    let mut attrs = MenuActionAttributes::NONE;
-                    if snap.disabled {
-                        attrs |= MenuActionAttributes::DISABLED;
-                    }
-                    if snap.destructive {
-                        attrs |= MenuActionAttributes::DESTRUCTIVE;
-                    }
-                    let is_disabled = snap.disabled;
-                    let is_destructive = snap.destructive;
+                    let attrs_prop = Prop::Derived(Box::new(move || {
+                        row.with(|it| {
+                            let mut attrs = MenuActionAttributes::NONE;
+                            if it.disabled {
+                                attrs |= MenuActionAttributes::DISABLED;
+                            }
+                            if it.destructive {
+                                attrs |= MenuActionAttributes::DESTRUCTIVE;
+                            }
+                            attrs
+                        })
+                    }));
 
                     let active_id_item = item_test_id.clone();
                     let active_id_label = item_test_id.clone();
@@ -182,9 +222,10 @@ pub fn ContextMenu(
                     let label_view = Text(move || row.with(|it| it.label.clone()))
                         .data_slot("context-menu-item-label")
                         .class(move || {
+                            let (is_dis, is_dest) = row.with(|it| (it.disabled, it.destructive));
                             let is_active =
-                                !is_disabled && cm::use_context_menu_item_active(&active_id_label);
-                            resolve_cm(is_active, is_destructive, is_disabled)
+                                !is_dis && cm::use_context_menu_item_active(&active_id_label);
+                            resolve_cm(is_active, is_dest, is_dis)
                                 .item_label
                                 .merge(sil_row.clone())
                         });
@@ -192,11 +233,12 @@ pub fn ContextMenu(
                     let mut item_builder = cm::Item::builder()
                         .id(item_test_id.clone())
                         .test_id(item_test_id)
-                        .attributes(attrs)
+                        .attributes(attrs_prop)
                         .class(Prop::Derived(Box::new(move || {
+                            let (is_dis, is_dest) = row.with(|it| (it.disabled, it.destructive));
                             let is_active =
-                                !is_disabled && cm::use_context_menu_item_active(&active_id_item);
-                            resolve_cm(is_active, is_destructive, is_disabled)
+                                !is_dis && cm::use_context_menu_item_active(&active_id_item);
+                            resolve_cm(is_active, is_dest, is_dis)
                                 .item
                                 .merge(si_row.clone())
                         })))
@@ -218,7 +260,7 @@ pub fn ContextMenu(
         .with(with)
         .class(move || {
             merge_slot_and_class(
-                resolve_cm(false, false, false).root,
+                resolve_cm(false, false, disabled_copy.get()).root,
                 slot_root.clone(),
                 class_copy.get(),
             )
@@ -227,15 +269,56 @@ pub fn ContextMenu(
         .child(trigger_view)
         .child(content_view);
 
-    let mut root_builder = cm::Root::builder()
+    cm::Root::builder()
         .id(base_id)
+        .open(open_sig)
         .disabled(Prop::Derived(Box::new(move || disabled_copy.get())))
         .presentation(presentation)
         .spec(spec_prop)
         .on_action(on_action)
-        .children(AnyView::new(outer));
-    if let Some(cb) = on_open_change {
-        root_builder = root_builder.on_open_change(cb);
+        .on_open_change(handle_open_change)
+        .children(AnyView::new(outer))
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_action_ids_survive_reordering_and_filtering() {
+        let mut ids = StableActionIds::default();
+        let initial = vec![
+            MenuItem::new("copy", "Copy"),
+            MenuItem::new("paste", "Paste").disabled(true),
+            MenuItem::new("delete", "Delete").destructive(true),
+        ];
+        let spec1 = ids.sync_and_build_spec(&initial);
+        assert_eq!(spec1.items.len(), 3);
+        assert_eq!(ids.resolve_enabled(1).as_deref(), Some("copy"));
+        assert_eq!(ids.resolve_enabled(2), None);
+        assert_eq!(ids.resolve_enabled(3).as_deref(), Some("delete"));
+
+        // Reorder and drop "copy" while open: "delete" keeps ID 3 and ID 1 is never recycled.
+        let reordered = vec![
+            MenuItem::new("delete", "Delete").destructive(true),
+            MenuItem::new("share", "Share"),
+        ];
+        let spec2 = ids.sync_and_build_spec(&reordered);
+        assert_eq!(spec2.items.len(), 2);
+        match &spec2.items[0] {
+            ContextMenuItem::Action(a) => {
+                assert_eq!(a.id, 3, "delete must retain its stable native ID");
+            }
+            other => panic!("expected action, got {other:?}"),
+        }
+        match &spec2.items[1] {
+            ContextMenuItem::Action(a) => {
+                assert_eq!(a.id, 4, "new item must get a fresh non-recycled ID");
+            }
+            other => panic!("expected action, got {other:?}"),
+        }
+        assert_eq!(ids.resolve_enabled(3).as_deref(), Some("delete"));
+        assert_eq!(ids.resolve_enabled(4).as_deref(), Some("share"));
     }
-    root_builder.build()
 }

@@ -14,6 +14,7 @@
 //!   `ArrowRight`/`ArrowLeft`, `data-destructive`, `HIDDEN` filtering, and tri-state
 //!   `CheckboxItem` (`aria-checked`).
 
+mod extras;
 mod items;
 mod state;
 #[cfg(test)]
@@ -28,9 +29,10 @@ pub use nativeview_context_menu::{
     MenuSubmenu, MenuSubmenuOptions, PreviewCommitStyle, PreviewConfig,
 };
 
+pub use extras::{AuxiliaryPreview, Deferred, Preview};
 pub use items::{CheckboxItem, Group, Item, Label, Separator, Sub, SubContent, SubTrigger};
 pub use state::{
     resolve_context_menu_deferred, use_context_menu_item_active, use_context_menu_presentation,
     use_context_menu_preview_config, DeferredState,
 };
-pub use view::{AuxiliaryPreview, Content, Deferred, Preview, Root, Trigger};
+pub use view::{Content, Root, Trigger};
