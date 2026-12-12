@@ -173,24 +173,36 @@ using nv::apple::NodeView;
       !(rect.size.width > 0.0) || !(rect.size.height > 0.0)) {
     return;
   }
+  const NSRect bounds = self.bounds;
+  if (!std::isfinite(bounds.origin.x) || !std::isfinite(bounds.origin.y) ||
+      !std::isfinite(bounds.size.width) || !std::isfinite(bounds.size.height) ||
+      !(bounds.size.width > 0.0) || !(bounds.size.height > 0.0)) {
+    return;
+  }
+  const NSRect clamped = NSIntersectionRect(rect, bounds);
+  if (!std::isfinite(clamped.origin.x) || !std::isfinite(clamped.origin.y) ||
+      !std::isfinite(clamped.size.width) || !std::isfinite(clamped.size.height) ||
+      !(clamped.size.width > 0.0) || !(clamped.size.height > 0.0)) {
+    return;
+  }
   NvAppleComponentHost *host = surface.nvHost;
   if (host == nil) return;
   const uint32_t nodeId = scroll.nvNodeId != 0u ? scroll.nvNodeId : [host nodeIdForNativeView:scroll];
-  if (nodeId == 0u) return;
+  if (nodeId == 0u || surface->_disabledNodes.contains(nodeId) || [host isSubtreeDisabledForNodeId:nodeId]) return;
   if (_hasLastPreparedRect &&
-      std::abs(rect.origin.x - _lastPreparedRect.origin.x) <= 0.5 &&
-      std::abs(rect.origin.y - _lastPreparedRect.origin.y) <= 0.5 &&
-      std::abs(rect.size.width - _lastPreparedRect.size.width) <= 0.5 &&
-      std::abs(rect.size.height - _lastPreparedRect.size.height) <= 0.5) {
+      std::abs(clamped.origin.x - _lastPreparedRect.origin.x) <= 0.5 &&
+      std::abs(clamped.origin.y - _lastPreparedRect.origin.y) <= 0.5 &&
+      std::abs(clamped.size.width - _lastPreparedRect.size.width) <= 0.5 &&
+      std::abs(clamped.size.height - _lastPreparedRect.size.height) <= 0.5) {
     return;
   }
   _hasLastPreparedRect = YES;
-  _lastPreparedRect = rect;
+  _lastPreparedRect = clamped;
   [host dispatchScrollPrepareOnNodeId:nodeId
-                                    x:static_cast<float>(rect.origin.x)
-                                    y:static_cast<float>(rect.origin.y)
-                                width:static_cast<float>(rect.size.width)
-                               height:static_cast<float>(rect.size.height)];
+                                    x:static_cast<float>(clamped.origin.x)
+                                    y:static_cast<float>(clamped.origin.y)
+                                width:static_cast<float>(clamped.size.width)
+                               height:static_cast<float>(clamped.size.height)];
 }
 
 @end

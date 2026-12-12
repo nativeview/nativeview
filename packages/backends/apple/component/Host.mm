@@ -86,6 +86,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 - (void)teardownSession {
   _tornDown = YES;
   _pendingScrollEvents.clear();
+  _drainScrollScratch.clear();
+  _drainScrollBatch.clear();
   [self _cancelTickPacing];
   [self _removeMemoryPressureObservers];
   [self _removeTopLayerInput];
@@ -261,11 +263,13 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     }
   }
   const CFTimeInterval now = CACurrentMediaTime();
-  _lastFrameStartNs = nv::host::steady_now_ns();
-  _lastFrameEndNs = 0u;
+  if (_renderFrameDepth == 0u) {
+    _lastFrameStartNs = nv::host::steady_now_ns();
+    _lastFrameEndNs = 0u;
+  }
   const float dt = _lastTick == 0.0 ? 0.0f : nv::host::clamp_dt_s(static_cast<float>(now - _lastTick));
   const uint64_t nowMs = static_cast<uint64_t>(std::max(0.0, now) * 1000.0);
-  _inRenderFrame = YES;
+  ++_renderFrameDepth;
   _hasCurrentTickOutcome = NO;
   NvTickOutcome outcome{};
   if (_session.tick_ex(dt, nowMs, &outcome) == NV_RUNTIME_OK) {
@@ -273,15 +277,15 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     _currentTickOutcome = outcome;
     _hasCurrentTickOutcome = YES;
     if (outcome.changed != 0u) [self syncNativeViewsFromHost];
+  } else {
+    _lastTick = 0.0;
+  }
+  --_renderFrameDepth;
+  if (_renderFrameDepth == 0u) {
     if (_hasCurrentTickOutcome) [self _syncTickPacing:_currentTickOutcome];
     else [self _cancelTickPacing];
     [self drainEmittedEvents];
-  } else {
-    _lastTick = 0.0;
-    [self _cancelTickPacing];
-    [self drainEmittedEvents];
   }
-  _inRenderFrame = NO;
   if (_tornDown) return;
   if (!_inFrameHook) {
     void (^afterFrame)(void) = _onAfterFrame;
@@ -292,7 +296,9 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
       if (_tornDown) return;
     }
   }
-  _lastFrameEndNs = nv::host::steady_now_ns();
+  if (_renderFrameDepth == 0u) {
+    _lastFrameEndNs = nv::host::steady_now_ns();
+  }
 }
 
 - (void)drainEmittedEvents {
@@ -354,6 +360,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   [self _disarmIdlePreallocObserver];
   const BOOL prev = _reconciling; _reconciling = YES;
   [_reconciler clearNativeNodeViews];
+  _pendingScrollEvents.clear();
   _reconciling = prev;
 }
 
@@ -385,20 +392,18 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   NvTickOutcome outcome{};
   if (_session.tick_ex(0.0f, nowMs, &outcome) == NV_RUNTIME_OK) {
     _lastTick = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? now : 0.0;
-    if (_inRenderFrame) {
-      _currentTickOutcome = outcome;
-      _hasCurrentTickOutcome = YES;
-    }
+    _currentTickOutcome = outcome;
+    _hasCurrentTickOutcome = YES;
     if (outcome.changed != 0u) [self syncNativeViewsFromHost];
-    if (!_inRenderFrame) {
-      [self _syncTickPacing:outcome];
+    if (_renderFrameDepth == 0u) {
+      if (_hasCurrentTickOutcome) [self _syncTickPacing:_currentTickOutcome];
+      else [self _cancelTickPacing];
       [self drainEmittedEvents];
     }
   } else {
     _lastTick = 0.0;
-    if (_inRenderFrame) {
-      _hasCurrentTickOutcome = NO;
-    } else {
+    _hasCurrentTickOutcome = NO;
+    if (_renderFrameDepth == 0u) {
       [self _cancelTickPacing];
       [self drainEmittedEvents];
     }

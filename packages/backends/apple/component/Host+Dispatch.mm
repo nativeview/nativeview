@@ -200,11 +200,15 @@
     for (const auto &ev : queued) [self _enqueuePendingScroll:ev];
     return;
   }
-  nv::host::OwnedEvents batch;
+  nv::host::OwnedEvents local;
+  local.swap(_drainScrollBatch);
+  local.clear();
   for (const auto &ev : queued) {
-    if (const auto built = [self _prepareValidatedScrollEvent:ev]) (void)batch.push_raw(*built);
+    if (const auto built = [self _prepareValidatedScrollEvent:ev]) (void)local.push_raw(*built);
   }
-  if (!batch.empty()) [self _dispatchBatch:batch.batch()];
+  if (!local.empty()) [self _dispatchBatch:local.batch()];
+  local.clear();
+  if (_drainScrollBatch.empty()) _drainScrollBatch.swap(local);
 }
 
 - (void)_drainPendingScrollEvents {
@@ -212,14 +216,16 @@
   _drainingPendingScrolls = YES;
   constexpr uint32_t kMaxInlineDrainIterations = 2u;
   for (uint32_t iter = 0u; iter < kMaxInlineDrainIterations && !_tornDown && !_pendingScrollEvents.empty(); ++iter) {
-    std::vector<nv::apple::PendingScrollEvent> queued;
-    queued.swap(_pendingScrollEvents);
-    nv::host::OwnedEvents batch;
-    for (const auto &ev : queued) {
-      if (const auto built = [self _prepareValidatedScrollEvent:ev]) (void)batch.push_raw(*built);
+    _drainScrollScratch.clear();
+    _drainScrollScratch.swap(_pendingScrollEvents);
+    _drainScrollBatch.clear();
+    for (const auto &ev : _drainScrollScratch) {
+      if (const auto built = [self _prepareValidatedScrollEvent:ev]) (void)_drainScrollBatch.push_raw(*built);
     }
-    if (batch.empty()) continue;
-    (void)_session.dispatch_events_ex(batch.batch(), nullptr, nullptr);
+    _drainScrollScratch.clear();
+    if (_drainScrollBatch.empty()) continue;
+    (void)_session.dispatch_events_ex(_drainScrollBatch.batch(), nullptr, nullptr);
+    _drainScrollBatch.clear();
     [self _pumpInlineAfterScrollDrain];
   }
   if (!_tornDown && !_pendingScrollEvents.empty()) {

@@ -76,8 +76,11 @@ NS_ASSUME_NONNULL_BEGIN
   BOOL _reconciling;
   /// Coalesced scroll / prepare / snap events queued during `_reconciling == YES` (per `(kind, nodeId)`).
   std::vector<nv::apple::PendingScrollEvent> _pendingScrollEvents;
+  /// Reused scratch buffers for `_drainPendingScrollEvents` (capacity retained across drains).
+  std::vector<nv::apple::PendingScrollEvent> _drainScrollScratch;
+  nv::host::OwnedEvents _drainScrollBatch;
   BOOL _drainingPendingScrolls;
-  BOOL _inRenderFrame;
+  uint32_t _renderFrameDepth;
   BOOL _hasCurrentTickOutcome;
   NvTickOutcome _currentTickOutcome;
   /// Monotonic counter incremented on every completed `syncNativeViewsFromHost` pass.
