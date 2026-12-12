@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use base64::Engine as _;
@@ -283,8 +284,11 @@ impl WasmCache {
                 fs::create_dir_all(&dir)
                     .map_err(|e| ManifestError::CacheIo(e.to_string()))?;
                 atomic_write_file(&dir.join(format!("{key}.json")), body)?;
+                let etag_path = dir.join(format!("{key}.etag"));
                 if let Some(tag) = etag {
-                    atomic_write_file(&dir.join(format!("{key}.etag")), tag.as_bytes())?;
+                    atomic_write_file(&etag_path, tag.as_bytes())?;
+                } else {
+                    let _ = fs::remove_file(&etag_path);
                 }
                 Ok(())
             }
@@ -296,10 +300,14 @@ fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+static TMP_FILE_NONCE: AtomicU64 = AtomicU64::new(0);
+
 fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<(), ManifestError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    let seq = TMP_FILE_NONCE.fetch_add(1, Ordering::Relaxed);
     let tmp = parent.join(format!(
-        ".{}.tmp",
+        ".{}.{pid}.{seq}.tmp",
         path.file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("nv")

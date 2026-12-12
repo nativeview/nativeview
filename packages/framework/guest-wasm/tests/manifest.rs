@@ -56,6 +56,7 @@ impl TestHttpServer {
                 let (status, headers, body) = handler(path, &req_text);
                 let reason = match status {
                     200 => "OK",
+                    302 => "Found",
                     304 => "Not Modified",
                     404 => "Not Found",
                     _ => "Error",
@@ -364,4 +365,138 @@ fn ed25519_signature_verification_valid_and_invalid() {
         Err(ManifestError::SignatureInvalid(_))
     ));
     let _ = handle.join();
+}
+
+#[test]
+fn p0_8_p1_7_p2_cross_origin_wasm_redirects_size_overflow_cache_and_utf8_html() {
+    use nativeview_guest_wasm::manifest::{
+        extract_manifest_link_href, WasmCache, MAX_HTML_DISCOVERY_BYTES,
+    };
+
+    let wasm_payload = b"\x00asm\x01\x00\x00\x00cross-origin-test".to_vec();
+    let wasm_sha = sha256_hex(&wasm_payload);
+    let wasm_len = wasm_payload.len();
+
+    // Secondary server representing a different origin (different port).
+    let wasm_other = wasm_payload.clone();
+    let wasm_sha_other = wasm_sha.clone();
+    let other_srv = TestHttpServer::start(4, move |path, _| match path {
+        "/evil.json" => (
+            200,
+            vec![("Content-Type".into(), "application/json".into())],
+            format!(
+                r#"{{"schema_version":1,"app_id":"evil","name":"Evil","guest_abi_version":1,"routes":[{{"prefix":"/","wasm":{{"url":"/app.wasm","sha256":"{wasm_sha_other}","size_bytes":{wasm_len}}}}}]}}"#
+            )
+            .into_bytes(),
+        ),
+        "/app.wasm" => (200, vec![], wasm_other.clone()),
+        _ => (404, vec![], Vec::new()),
+    });
+
+    // Primary server:
+    // - /fake-sig -> manifest with garbage ed25519_sig pointing to cross-origin .wasm (must fail!)
+    // - /redir-wasm -> manifest whose /redir.wasm 302-redirects to other_srv (must fail!)
+    // - /redir-manifest -> /.well-known/nativeview.json 302-redirects to other_srv (must fail!)
+    // - /huge-size -> manifest declaring size_bytes > u32::MAX (must fail with WasmTooLarge!)
+    let other_addr = other_srv.addr.clone();
+    let other_wasm_url = format!("{other_addr}/app.wasm");
+    let fake_sig_manifest = format!(
+        r#"{{"schema_version":1,"app_id":"org.test","name":"T","guest_abi_version":1,"routes":[{{"prefix":"/","wasm":{{"url":"{other_wasm_url}","sha256":"{wasm_sha}","size_bytes":{wasm_len},"ed25519_sig":"not-a-real-sig"}}}}]}}"#
+    );
+    let redir_wasm_manifest = format!(
+        r#"{{"schema_version":1,"app_id":"org.test","name":"T","guest_abi_version":1,"routes":[{{"prefix":"/","wasm":{{"url":"/redir.wasm","sha256":"{wasm_sha}","size_bytes":{wasm_len}}}}}]}}"#
+    );
+    let huge_size_manifest = format!(
+        r#"{{"schema_version":1,"app_id":"org.test","name":"T","guest_abi_version":1,"routes":[{{"prefix":"/","wasm":{{"url":"/app.wasm","sha256":"{wasm_sha}","size_bytes":4294967300}}}}]}}"#
+    );
+
+    let srv = TestHttpServer::start(10, move |path, _| match path {
+        "/.well-known/nativeview.json" => (404, vec![], Vec::new()),
+        "/fake-sig" => (
+            200,
+            vec![],
+            b"<html><head><link rel=\"nativeview-manifest\" href=\"/m-fake.json\"></head></html>".to_vec(),
+        ),
+        "/m-fake.json" => (200, vec![], fake_sig_manifest.as_bytes().to_vec()),
+        "/redir-wasm" => (
+            200,
+            vec![],
+            b"<html><head><link rel=\"nativeview-manifest\" href=\"/m-redir.json\"></head></html>".to_vec(),
+        ),
+        "/m-redir.json" => (200, vec![], redir_wasm_manifest.as_bytes().to_vec()),
+        "/redir.wasm" => (302, vec![("Location".into(), other_wasm_url.clone())], Vec::new()),
+        "/huge" => (
+            200,
+            vec![],
+            b"<html><head><link rel=\"nativeview-manifest\" href=\"/m-huge.json\"></head></html>".to_vec(),
+        ),
+        "/m-huge.json" => (200, vec![], huge_size_manifest.as_bytes().to_vec()),
+        _ => (404, vec![], Vec::new()),
+    });
+
+    let loader = ManifestLoader::new(ManifestLoaderConfig {
+        allow_local_dev: true,
+        ..ManifestLoaderConfig::default()
+    });
+
+    // 1. Unverified cross-origin .wasm with dummy ed25519_sig MUST be rejected.
+    let err1 = loader
+        .load_for_url(&format!("{}/fake-sig", srv.addr))
+        .expect_err("unverified cross-origin wasm must fail");
+    assert!(matches!(err1, ManifestError::InvalidUrl(_)), "got {err1:?}");
+
+    // 2. Unverified cross-origin 302 redirect on .wasm MUST be rejected.
+    let err2 = loader
+        .load_for_url(&format!("{}/redir-wasm", srv.addr))
+        .expect_err("cross-origin wasm 302 must fail");
+    assert!(matches!(err2, ManifestError::InvalidUrl(_)), "got {err2:?}");
+
+    // 3. size_bytes > u32::MAX (would truncate to 4 on 32-bit!) MUST fail with WasmTooLarge.
+    let err3 = loader
+        .load_for_url(&format!("{}/huge", srv.addr))
+        .expect_err("huge size_bytes must fail");
+    assert!(matches!(err3, ManifestError::WasmTooLarge { .. }), "got {err3:?}");
+
+    // 4. Cross-origin 302 redirect on /.well-known/nativeview.json MUST be rejected.
+    let other_manifest_url = format!("{other_addr}/evil.json");
+    let redir_srv = TestHttpServer::start(2, move |_, _| {
+        (302, vec![("Location".into(), other_manifest_url.clone())], Vec::new())
+    });
+    let err4 = loader
+        .load_for_url(&format!("{}/", redir_srv.addr))
+        .expect_err("cross-origin manifest 302 must fail");
+    assert!(matches!(err4, ManifestError::InvalidUrl(_)), "got {err4:?}");
+
+    // 5. Disk cache: put_manifest(None) removes stale .etag & concurrent put_wasm avoids tmp races.
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = WasmCache::on_disk(tmp.path());
+    cache.put_manifest("https://a.example/m.json", b"{}", Some("\"v1\"")).unwrap();
+    assert_eq!(cache.get_manifest("https://a.example/m.json").unwrap().etag.as_deref(), Some("\"v1\""));
+    cache.put_manifest("https://a.example/m.json", b"{}", None).unwrap();
+    assert_eq!(cache.get_manifest("https://a.example/m.json").unwrap().etag, None);
+
+    let cache = Arc::new(cache);
+    let mut joins = Vec::new();
+    for _ in 0..8 {
+        let c = Arc::clone(&cache);
+        let s = wasm_sha.clone();
+        let b = wasm_payload.clone();
+        joins.push(thread::spawn(move || {
+            c.put_wasm(&s, &b).unwrap();
+        }));
+    }
+    for j in joins {
+        j.join().unwrap();
+    }
+    assert_eq!(cache.get_wasm(&wasm_sha).unwrap(), wasm_payload);
+
+    // 6. P2: HTML truncation at MAX_HTML_DISCOVERY_BYTES splitting a multi-byte UTF-8 char still parses!
+    let mut html = b"<html><head><link rel=\"nativeview-manifest\" href=\"/nv.json\"></head><body>".to_vec();
+    while html.len() < MAX_HTML_DISCOVERY_BYTES - 1 {
+        html.push(b'a');
+    }
+    // Append a 4-byte UTF-8 emoji straddling MAX_HTML_DISCOVERY_BYTES.
+    html.extend_from_slice("🚀".as_bytes());
+    assert!(html.len() > MAX_HTML_DISCOVERY_BYTES);
+    assert_eq!(extract_manifest_link_href(&html).as_deref(), Some("/nv.json"));
 }

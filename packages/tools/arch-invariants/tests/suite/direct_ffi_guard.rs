@@ -238,7 +238,7 @@ fn origin_proxy_guard_rejects_missing_module_and_missing_wildcard_deny() {
     let idx = base.overlaid(
         [
             (policy_rel.to_owned(), policy_missing_http),
-            (rewrite_rel.to_owned(), rewrite_no_deny),
+            (rewrite_rel.to_owned(), rewrite_no_deny.clone()),
         ],
         &scratch_dir("origin-proxy-neg"),
     );
@@ -255,5 +255,22 @@ fn origin_proxy_guard_rejects_missing_module_and_missing_wildcard_deny() {
             .iter()
             .any(|v| v.reason.contains("deny-by-default")),
         "expected missing deny-by-default violation: {violations:#?}"
+    );
+
+    // A wildcard deny in another helper function must NOT satisfy the evaluate_call guard!
+    let rewrite_decoy = format!(
+        "{rewrite_no_deny}\nfn decoy_helper(x: u32) -> ProxyAction<'static> {{ match x {{ _ => ProxyAction::Deny(NvModStatus::PermissionDenied) }} }}\n"
+    );
+    let idx_decoy = base.overlaid(
+        [(rewrite_rel.to_owned(), rewrite_decoy)],
+        &scratch_dir("origin-proxy-decoy"),
+    );
+    let decoy_violations =
+        nativeview_arch_invariants::native::origin_proxy::check_origin_proxy_covers_all_direct_modules(&idx_decoy);
+    assert!(
+        decoy_violations
+            .iter()
+            .any(|v| v.reason.contains("deny-by-default")),
+        "decoy wildcard arm outside evaluate_call must still fail guard: {decoy_violations:#?}"
     );
 }

@@ -489,12 +489,19 @@ fn parse_permissions_object(
 /// `<link rel="nativeview-manifest" href="...">` inside `<head>`.
 #[must_use]
 pub fn extract_manifest_link_href(html_bytes: &[u8]) -> Option<String> {
-    let capped = if html_bytes.len() > MAX_HTML_DISCOVERY_BYTES {
+    let was_truncated = html_bytes.len() > MAX_HTML_DISCOVERY_BYTES;
+    let capped = if was_truncated {
         &html_bytes[..MAX_HTML_DISCOVERY_BYTES]
     } else {
         html_bytes
     };
-    let text = core::str::from_utf8(capped).ok()?;
+    let text = match core::str::from_utf8(capped) {
+        Ok(s) => s,
+        Err(err) if was_truncated && err.error_len().is_none() => {
+            core::str::from_utf8(&capped[..err.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
     #[expect(
         clippy::disallowed_methods,
         reason = "cold HTML manifest-link discovery path bounded to 256 KiB"

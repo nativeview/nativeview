@@ -1,255 +1,86 @@
-//! Per-origin sandboxing and session ownership rules for `camera`, `video`, `media-picker`,
-//! and `share` Direct-FFI modules.
+//! Per-origin sandboxing, session ownership, and `file://` / `asset://` path rules for `video`,
+//! `media-picker`, `share`, and shared media/attachment helpers.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use nativeview_abi::NvModStatus;
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
 
+use crate::sanitize::{
+    percent_decode_strict, starts_with_ascii_ci, validate_asset_rel, validate_http_or_https,
+};
+
 use super::events::read_u32_head;
-use super::store::Capability;
 use super::web_net::is_allowed_linking_url;
 use super::{OriginPolicyProxy, PostReplyAction, ProxyAction};
 
 impl OriginPolicyProxy {
-    pub(crate) fn handle_camera<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
-        if method_id == 1 {
-            return ProxyAction::Forward {
-                req: Cow::Borrowed(req),
-                post_reply: PostReplyAction::None,
-            };
-        }
-        if let Err(st) = self.require_capability(Capability::Camera) {
-            return ProxyAction::Deny(st);
-        }
-        match method_id {
-            2 | 3 => {
-                let mut r = ByteReader::new(req);
-                if let Ok(include_audio) = r.read_bool()
-                    && include_audio
-                    && let Err(st) = self.require_capability(Capability::Microphone)
-                {
-                    return ProxyAction::Deny(st);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
-            }
-            4 | 5 | 30 => ProxyAction::Forward {
-                req: Cow::Borrowed(req),
-                post_reply: PostReplyAction::None,
-            },
-            6 => ProxyAction::Forward {
-                req: Cow::Borrowed(req),
-                post_reply: PostReplyAction::RecordCameraSession,
-            },
-            9 => {
-                let Some(sid) = read_u32_head(req) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if !self.owns_camera_session(sid) {
-                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
-                }
-                self.remove_camera_session(sid);
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
-            }
-            19 => self.rewrite_camera_photo(req),
-            20 => self.rewrite_camera_snapshot(req),
-            21 => self.rewrite_camera_recording(req),
-            28 => {
-                let mut r = ByteReader::new(req);
-                let Ok(sid) = r.read_u32() else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if !self.owns_camera_session(sid) {
-                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
-                }
-                let Ok(url_opt) = Option::<String>::decode(&mut r) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if let Some(ref u) = url_opt
-                    && !self.is_allowed_media_url(u)
-                {
-                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
-            }
-            7 | 8 | 10..=18 | 22..=27 | 29 => {
-                let Some(sid) = read_u32_head(req) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if !self.owns_camera_session(sid) {
-                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
-            }
-            _ => ProxyAction::Deny(NvModStatus::InvalidArg),
-        }
-    }
-
-    fn rewrite_camera_photo<'a>(&self, req: &'a [u8]) -> ProxyAction<'a> {
-        let mut r = ByteReader::new(req);
-        let Ok(sid) = r.read_u32() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        if !self.owns_camera_session(sid) {
-            return ProxyAction::Deny(NvModStatus::PermissionDenied);
-        }
-        let Ok(flash) = r.read_u8() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(quality) = r.read_u8() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(hdr) = r.read_bool() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(shutter) = r.read_bool() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(out_path) = Option::<String>::decode(&mut r) else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(format) = r.read_u8() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(exif) = r.read_bool() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        if r.finish().is_err() {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        }
-        let Ok(sandboxed) = self.sandbox_tmp_output_path(out_path.as_deref(), "photo.jpg") else {
-            return ProxyAction::Deny(NvModStatus::PermissionDenied);
-        };
-        let mut w = ByteWriter::with_capacity(req.len() + 64);
-        let enc = w
-            .put_u32(sid)
-            .and_then(|()| w.put_u8(flash))
-            .and_then(|()| w.put_u8(quality))
-            .and_then(|()| w.put_bool(hdr))
-            .and_then(|()| w.put_bool(shutter))
-            .and_then(|()| Some(sandboxed).encode(&mut w))
-            .and_then(|()| w.put_u8(format))
-            .and_then(|()| w.put_bool(exif));
-        match enc {
-            Ok(()) => ProxyAction::Forward {
-                req: Cow::Owned(w.into_bytes()),
-                post_reply: PostReplyAction::None,
-            },
-            Err(_) => ProxyAction::Deny(NvModStatus::Codec),
-        }
-    }
-
-    fn rewrite_camera_snapshot<'a>(&self, req: &'a [u8]) -> ProxyAction<'a> {
-        let mut r = ByteReader::new(req);
-        let Ok(sid) = r.read_u32() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        if !self.owns_camera_session(sid) {
-            return ProxyAction::Deny(NvModStatus::PermissionDenied);
-        }
-        let Ok(quality) = r.read_u8() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(out_path) = Option::<String>::decode(&mut r) else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(format) = r.read_u8() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        if r.finish().is_err() {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        }
-        let Ok(sandboxed) = self.sandbox_tmp_output_path(out_path.as_deref(), "snapshot.jpg")
-        else {
-            return ProxyAction::Deny(NvModStatus::PermissionDenied);
-        };
-        let mut w = ByteWriter::with_capacity(req.len() + 64);
-        let enc = w
-            .put_u32(sid)
-            .and_then(|()| w.put_u8(quality))
-            .and_then(|()| Some(sandboxed).encode(&mut w))
-            .and_then(|()| w.put_u8(format));
-        match enc {
-            Ok(()) => ProxyAction::Forward {
-                req: Cow::Owned(w.into_bytes()),
-                post_reply: PostReplyAction::None,
-            },
-            Err(_) => ProxyAction::Deny(NvModStatus::Codec),
-        }
-    }
-
-    fn rewrite_camera_recording<'a>(&self, req: &'a [u8]) -> ProxyAction<'a> {
-        let mut r = ByteReader::new(req);
-        let Ok(sid) = r.read_u32() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        if !self.owns_camera_session(sid) {
-            return ProxyAction::Deny(NvModStatus::PermissionDenied);
-        }
-        let Ok(out_path) = r.read_str(DEFAULT_MAX_BYTES) else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(enable_audio) = r.read_bool() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(max_dur) = r.read_u64() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(max_size) = r.read_u64() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        let Ok(bitrate) = r.read_u32() else {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        };
-        if r.finish().is_err() {
-            return ProxyAction::Deny(NvModStatus::Codec);
-        }
-        if enable_audio && let Err(st) = self.require_capability(Capability::Microphone) {
-            return ProxyAction::Deny(st);
-        }
-        let Ok(sandboxed) = self.sandbox_tmp_output_path(Some(out_path), "clip.mp4") else {
-            return ProxyAction::Deny(NvModStatus::PermissionDenied);
-        };
-        let mut w = ByteWriter::with_capacity(req.len() + 64);
-        let enc = w
-            .put_u32(sid)
-            .and_then(|()| w.put_str(&sandboxed))
-            .and_then(|()| w.put_bool(enable_audio))
-            .and_then(|()| w.put_u64(max_dur))
-            .and_then(|()| w.put_u64(max_size))
-            .and_then(|()| w.put_u32(bitrate));
-        match enc {
-            Ok(()) => ProxyAction::Forward {
-                req: Cow::Owned(w.into_bytes()),
-                post_reply: PostReplyAction::None,
-            },
-            Err(_) => ProxyAction::Deny(NvModStatus::Codec),
-        }
-    }
-
     pub(crate) fn handle_video<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
         match method_id {
             1 => ProxyAction::Forward {
                 req: Cow::Borrowed(req),
                 post_reply: PostReplyAction::None,
             },
-            2 => ProxyAction::Forward {
-                req: Cow::Borrowed(req),
-                post_reply: PostReplyAction::RecordVideoSession,
-            },
+            // 2 = create_session(config: VideoPlayerConfig)
+            2 => {
+                let mut r = ByteReader::new(req);
+                let Ok(source_uri) = r.read_str(DEFAULT_MAX_BYTES) else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let rest_start = r.pos();
+                let Ok(_autoplay) = r.read_bool() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_muted) = r.read_bool() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_looping) = r.read_bool() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_allow_bg_audio) = r.read_bool() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_volume) = r.read_f32() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_rate) = r.read_f32() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_progress_ms) = r.read_u32() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if source_uri.is_empty() {
+                    return ProxyAction::Forward {
+                        req: Cow::Borrowed(req),
+                        post_reply: PostReplyAction::RecordVideoSession,
+                    };
+                }
+                let Ok(clean) = self.sanitize_media_url(source_uri) else {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                };
+                match clean {
+                    Cow::Borrowed(_) => ProxyAction::Forward {
+                        req: Cow::Borrowed(req),
+                        post_reply: PostReplyAction::RecordVideoSession,
+                    },
+                    Cow::Owned(canon_uri) => {
+                        let mut w = ByteWriter::with_capacity(req.len() + 32);
+                        if w.put_str(&canon_uri).is_err() {
+                            return ProxyAction::Deny(NvModStatus::Codec);
+                        }
+                        w.write_raw(&req[rest_start..]);
+                        ProxyAction::Forward {
+                            req: Cow::Owned(w.into_bytes()),
+                            post_reply: PostReplyAction::RecordVideoSession,
+                        }
+                    }
+                }
+            }
             3 => {
                 let Some(sid) = read_u32_head(req) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
@@ -274,12 +105,27 @@ impl OriginPolicyProxy {
                 if r.finish().is_err() {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 }
-                if !self.owns_video_session(sid) || !self.is_allowed_media_url(uri) {
+                if !self.owns_video_session(sid) {
                     return ProxyAction::Deny(NvModStatus::PermissionDenied);
                 }
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
+                let Ok(clean) = self.sanitize_media_url(uri) else {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                };
+                match clean {
+                    Cow::Borrowed(_) => ProxyAction::Forward {
+                        req: Cow::Borrowed(req),
+                        post_reply: PostReplyAction::None,
+                    },
+                    Cow::Owned(canon_uri) => {
+                        let mut w = ByteWriter::with_capacity(8 + canon_uri.len());
+                        match w.put_u32(sid).and_then(|()| w.put_str(&canon_uri)) {
+                            Ok(()) => ProxyAction::Forward {
+                                req: Cow::Owned(w.into_bytes()),
+                                post_reply: PostReplyAction::None,
+                            },
+                            Err(_) => ProxyAction::Deny(NvModStatus::Codec),
+                        }
+                    }
                 }
             }
             5..=14 => {
@@ -411,66 +257,130 @@ impl OriginPolicyProxy {
         }
     }
 
-    pub(crate) fn is_allowed_media_url(&self, raw_url: &str) -> bool {
+    pub(crate) fn sanitize_media_url<'a>(&self, raw_url: &'a str) -> Result<Cow<'a, str>, NvModStatus> {
         if self.is_allowed_http_url(raw_url) {
-            return true;
+            return Ok(Cow::Borrowed(raw_url));
         }
-        if let Some(path_str) = raw_url.strip_prefix("file://") {
-            return self.validate_origin_sandbox_path(path_str).is_ok();
+        if starts_with_ascii_ci(raw_url, "file://") {
+            return self.validate_file_uri(raw_url).map(Cow::Owned);
         }
-        false
+        Err(NvModStatus::PermissionDenied)
     }
 
-    pub(crate) fn is_allowed_attachment_uri(&self, uri: &str) -> bool {
-        if uri.starts_with("https://") {
-            return self.is_allowed_http_url(uri);
+    pub(crate) fn sanitize_attachment_uri<'a>(&self, uri: &'a str) -> Result<Cow<'a, str>, NvModStatus> {
+        if starts_with_ascii_ci(uri, "asset://") {
+            let rel = &uri[8..];
+            let clean_rel = validate_asset_rel("notifications.attachment", rel)
+                .map_err(|_| NvModStatus::PermissionDenied)?;
+            let Some(base) = self.normalized_asset_base.as_deref() else {
+                return Err(NvModStatus::PermissionDenied);
+            };
+            let rewritten = format!("{base}{clean_rel}");
+            validate_http_or_https("notifications.attachment", &rewritten, self.allow_local_dev)
+                .map_err(|_| NvModStatus::PermissionDenied)?;
+            return Ok(Cow::Owned(rewritten));
         }
-        if let Some(rel) = uri.strip_prefix("asset://") {
-            return crate::sanitize::validate_asset_rel("notifications.attachment", rel).is_ok();
+        if starts_with_ascii_ci(uri, "https://")
+            || (self.allow_local_dev && starts_with_ascii_ci(uri, "http://"))
+        {
+            if self.is_allowed_http_url(uri) {
+                return Ok(Cow::Borrowed(uri));
+            }
+            return Err(NvModStatus::PermissionDenied);
         }
-        if let Some(path_str) = uri.strip_prefix("file://") {
-            return self.validate_origin_sandbox_path(path_str).is_ok();
+        if starts_with_ascii_ci(uri, "file://") {
+            return self.validate_file_uri(uri).map(Cow::Owned);
         }
-        false
+        Err(NvModStatus::PermissionDenied)
     }
 
-    fn sandbox_tmp_output_path(
+    pub(crate) fn sandbox_tmp_output_path(
         &self,
         requested: Option<&str>,
         default_name: &str,
     ) -> Result<String, NvModStatus> {
-        let base_tmp = self
-            .permissions
-            .origin_tmp_dir(&self.origin_id)
-            .unwrap_or_else(|| PathBuf::from(format!("origins/{}/tmp", self.origin_id.as_hex())));
+        // Deny file-output paths when `PermissionStore::in_memory()` has no configured `data_root`
+        // rather than writing to a relative path in the host's CWD.
+        let Some(base_tmp) = self.permissions.origin_tmp_dir(&self.origin_id) else {
+            return Err(NvModStatus::PermissionDenied);
+        };
         let leaf = match requested {
             None | Some("") => default_name,
             Some(p) => {
-                if p.contains('\0') || p.contains("..") {
+                if p.contains('\0') || p.contains("..") || p.contains('\\') {
                     return Err(NvModStatus::PermissionDenied);
                 }
                 Path::new(p)
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+                    .filter(|n| !n.is_empty() && *n != "." && *n != ".." && !n.contains('\\'))
                     .ok_or(NvModStatus::PermissionDenied)?
             }
         };
         Ok(base_tmp.join(leaf).to_string_lossy().into_owned())
     }
 
-    pub(crate) fn validate_origin_sandbox_path(&self, raw_path: &str) -> Result<String, NvModStatus> {
-        if raw_path.is_empty() || raw_path.contains('\0') || raw_path.contains("..") {
+    fn validate_file_uri(&self, raw_url: &str) -> Result<String, NvModStatus> {
+        if !starts_with_ascii_ci(raw_url, "file://") {
             return Err(NvModStatus::PermissionDenied);
         }
-        let Some(root) = self.permissions.data_root() else {
+        let after_scheme = &raw_url[7..];
+        // Require empty authority (`file:///...`) so remote UNC/host authorities are blocked.
+        if !after_scheme.starts_with('/') {
+            return Err(NvModStatus::PermissionDenied);
+        }
+        let decoded = percent_decode_strict(after_scheme).ok_or(NvModStatus::PermissionDenied)?;
+        let canon = self.validate_origin_sandbox_path(&decoded)?;
+        Ok(format!("file://{canon}"))
+    }
+
+    /// Validates and canonicalizes a filesystem path strictly inside `<data_root>/origins/<id>/tmp/`,
+    /// rejecting `..`, NUL, backslashes, and symlinks escaping the origin's `tmp/` directory.
+    pub(crate) fn validate_origin_sandbox_path(&self, raw_path: &str) -> Result<String, NvModStatus> {
+        if raw_path.is_empty() || raw_path.contains('\0') || raw_path.contains('\\') {
+            return Err(NvModStatus::PermissionDenied);
+        }
+        let p = Path::new(raw_path);
+        if !p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+        {
+            return Err(NvModStatus::PermissionDenied);
+        }
+        let Some(tmp_root) = self.permissions.origin_tmp_dir(&self.origin_id) else {
             return Err(NvModStatus::PermissionDenied);
         };
-        let origin_root = root.join("origins").join(self.origin_id.as_hex());
-        let p = Path::new(raw_path);
-        if p.is_absolute() && p.starts_with(&origin_root) {
-            return Ok(p.to_string_lossy().into_owned());
+        let canon_root = canonicalize_possibly_missing(&tmp_root)?;
+        let canon_target = if p.symlink_metadata().is_ok() {
+            fs::canonicalize(p).map_err(|_| NvModStatus::PermissionDenied)?
+        } else {
+            canonicalize_possibly_missing(p)?
+        };
+        if canon_target.starts_with(&canon_root) && canon_target != canon_root {
+            return Ok(canon_target.to_string_lossy().into_owned());
         }
         Err(NvModStatus::PermissionDenied)
     }
+}
+
+fn canonicalize_possibly_missing(path: &Path) -> Result<PathBuf, NvModStatus> {
+    let mut existing = path.to_path_buf();
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        if existing.symlink_metadata().is_ok() {
+            return Err(NvModStatus::PermissionDenied);
+        }
+        let Some(name) = existing.file_name() else {
+            return Err(NvModStatus::PermissionDenied);
+        };
+        tail.push(name.to_os_string());
+        if !existing.pop() {
+            return Err(NvModStatus::PermissionDenied);
+        }
+    }
+    let mut resolved = fs::canonicalize(&existing).map_err(|_| NvModStatus::PermissionDenied)?;
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
 }

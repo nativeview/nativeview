@@ -298,9 +298,9 @@ impl ManifestLoader {
 
         let trust_tier = self.verify_signature(&target, &manifest, &route)?;
 
-        if route.wasm.size_bytes as usize > MAX_WASM_DECOMPRESSED_BYTES {
+        if route.wasm.size_bytes > MAX_WASM_DECOMPRESSED_BYTES as u64 {
             return Err(ManifestError::WasmTooLarge {
-                actual: route.wasm.size_bytes as usize,
+                actual: usize::try_from(route.wasm.size_bytes).unwrap_or(usize::MAX),
                 limit: MAX_WASM_DECOMPRESSED_BYTES,
             });
         }
@@ -316,12 +316,20 @@ impl ManifestLoader {
         } else {
             let wasm_url = resolve_href_against(&manifest_url, &route.wasm.url)?;
             let wasm_target = NormalizedTargetUrl::parse(&wasm_url, self.allow_local_dev)?;
-            if wasm_target.canonical_origin != target.canonical_origin && route.wasm.ed25519_sig.is_none() {
+            if wasm_target.canonical_origin != target.canonical_origin
+                && trust_tier != TrustTier::VerifiedOfficial
+            {
                 return Err(ManifestError::InvalidUrl(
-                    "cross-origin .wasm URL requires an Ed25519 signature".into(),
+                    "cross-origin .wasm URL requires TrustTier::VerifiedOfficial (pinned Ed25519 signature)"
+                        .into(),
                 ));
             }
-            let bytes = self.fetch_and_verify_wasm(&wasm_url, &route.wasm)?;
+            let bytes = self.fetch_and_verify_wasm(
+                &wasm_url,
+                &route.wasm,
+                &target.canonical_origin,
+                trust_tier,
+            )?;
             self.cache.put_wasm(&route.wasm.sha256, &bytes)?;
             (bytes, false)
         };
@@ -343,7 +351,7 @@ impl ManifestLoader {
         target: &NormalizedTargetUrl,
     ) -> Result<(String, Vec<u8>), ManifestError> {
         let well_known_url = target.well_known_manifest_url();
-        if let Some(bytes) = self.fetch_manifest_url(&well_known_url)? {
+        if let Some(bytes) = self.fetch_manifest_url(&well_known_url, &target.canonical_origin)? {
             return Ok((well_known_url, bytes));
         }
 
@@ -356,6 +364,13 @@ impl ManifestLoader {
             value: "text/html".into(),
         });
         let html_resp = self.client.send(&html_req)?;
+        let html_final = NormalizedTargetUrl::parse(&html_resp.final_url, self.allow_local_dev)?;
+        if html_final.canonical_origin != target.canonical_origin {
+            return Err(ManifestError::InvalidUrl(format!(
+                "HTML manifest discovery redirected cross-origin to {}",
+                html_final.canonical_origin
+            )));
+        }
         if !(200..300).contains(&html_resp.status) {
             return Err(ManifestError::NotFound(format!(
                 "HTTP {} fetching HTML for manifest discovery at {}",
@@ -376,12 +391,16 @@ impl ManifestLoader {
             ));
         }
         let bytes = self
-            .fetch_manifest_url(&link_url)?
+            .fetch_manifest_url(&link_url, &target.canonical_origin)?
             .ok_or_else(|| ManifestError::NotFound(format!("HTTP 404 at {link_url}")))?;
         Ok((link_url, bytes))
     }
 
-    fn fetch_manifest_url(&self, url: &str) -> Result<Option<Vec<u8>>, ManifestError> {
+    fn fetch_manifest_url(
+        &self,
+        url: &str,
+        expected_origin: &str,
+    ) -> Result<Option<Vec<u8>>, ManifestError> {
         let mut req = HttpRequest::get(url);
         req.max_response_bytes = MAX_MANIFEST_BYTES as u32;
         req.headers.push(HttpHeader {
@@ -398,6 +417,13 @@ impl ManifestLoader {
             });
         }
         let resp = self.client.send(&req)?;
+        let final_target = NormalizedTargetUrl::parse(&resp.final_url, self.allow_local_dev)?;
+        if final_target.canonical_origin != expected_origin {
+            return Err(ManifestError::InvalidUrl(format!(
+                "manifest fetch redirected cross-origin to {}",
+                final_target.canonical_origin
+            )));
+        }
         if resp.status == 304
             && let Some(entry) = cached
         {
@@ -421,6 +447,8 @@ impl ManifestLoader {
         &self,
         wasm_url: &str,
         spec: &WasmAssetSpec,
+        expected_origin: &str,
+        trust_tier: TrustTier,
     ) -> Result<Vec<u8>, ManifestError> {
         let mut req = HttpRequest::get(wasm_url);
         req.max_response_bytes = MAX_WASM_DECOMPRESSED_BYTES as u32;
@@ -429,6 +457,15 @@ impl ManifestLoader {
             value: "br, gzip".into(),
         });
         let resp = self.raw_client.send(&req)?;
+        let final_target = NormalizedTargetUrl::parse(&resp.final_url, self.allow_local_dev)?;
+        if trust_tier != TrustTier::VerifiedOfficial
+            && final_target.canonical_origin != expected_origin
+        {
+            return Err(ManifestError::InvalidUrl(format!(
+                "unverified cross-origin .wasm redirect to {}",
+                final_target.canonical_origin
+            )));
+        }
         if !(200..300).contains(&resp.status) {
             return Err(ManifestError::Http(format!(
                 "HTTP {} fetching wasm {}",

@@ -5,13 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use nativeview_abi::{
-    NvGuestAbiInfo, SurfaceId, SurfaceToken, MAX_HOST_RPC_PAYLOAD_BYTES, NV_GUEST_ABI_INFO_BYTES,
-    NV_GUEST_ABI_VERSION,
+    DirectHostRegistry, NvGuestAbiInfo, SurfaceId, SurfaceToken, MAX_HOST_RPC_PAYLOAD_BYTES,
+    NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
 };
 use nativeview_tables::tables::core_tables_schema_hash;
-use nv_runtime::direct::wire_dispatch::{
-    DirectCallPolicy, DirectWireDispatchConfig, DirectWireDispatcher,
-};
+use nv_runtime::direct::wire_dispatch::{DirectWireDispatchConfig, DirectWireDispatcher};
 use wasmi::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder};
 
 use crate::error::{GuestLoadError, GuestLogBuffer};
@@ -19,7 +17,8 @@ use crate::policy::OriginPolicyProxy;
 use crate::sanitize::Nv02Sanitizer;
 
 use super::calls::{read_linear_mem, GuestExports, GuestVm, OverrideSyncState};
-use super::imports::{register_nv_host_imports, GuestAsyncQueues, GuestWireSink, HostState};
+use super::imports::{register_nv_host_imports, HostState};
+use super::queues::{GuestAsyncQueues, GuestWireSink};
 use super::WasmGuestLimits;
 
 impl GuestVm {
@@ -53,13 +52,25 @@ impl GuestVm {
         let surface_token = SurfaceToken::new(surface_id, reload_gen as u32);
 
         let sink = Arc::new(GuestWireSink::new(Arc::clone(&proxy), Arc::clone(&queues)));
+        // Pass `None` for `DirectCallPolicy` because `handle_nv_host_call` already evaluates and
+        // rewrites every Direct-FFI call through `OriginPolicyProxy::evaluate_call` once.
         let dispatcher = Arc::new(DirectWireDispatcher::new(
             surface_token,
             sink,
-            Some(Arc::clone(&proxy) as Arc<dyn DirectCallPolicy>),
+            None,
             DirectWireDispatchConfig::new(MAX_HOST_RPC_PAYLOAD_BYTES),
         ));
         dispatcher.observe_events(reload_gen);
+
+        // Ensures any init failure (before `GuestVm` takes ownership) tears down host event
+        // observers, advances `reload_gen`, clears queues, and notifies `DirectHostRegistry`.
+        let mut init_guard = InitTeardownGuard {
+            armed: true,
+            surface_token,
+            proxy: Arc::clone(&proxy),
+            dispatcher: Arc::clone(&dispatcher),
+            queues: Arc::clone(&queues),
+        };
 
         let store_limits = StoreLimitsBuilder::new()
             .memory_size(limits.max_memory_bytes)
@@ -77,6 +88,7 @@ impl GuestVm {
             stashed_reply: None,
             host_callbacks: None,
             memory: None,
+            abi_validated: false,
         };
         let mut store = Store::new(&engine, host_state);
         store.limiter(|state| &mut state.limits);
@@ -157,11 +169,14 @@ impl GuestVm {
             emitted_buf: Vec::new(),
             ev_wire_buf: Vec::new(),
         };
+        init_guard.armed = false;
 
         if let Err(err) = vm.validate_abi_handshake() {
             vm.teardown_host_resources();
             return Err(err);
         }
+        // Only unlock `nv_host_call` / `nv_host_take_reply` after `nv_guest_abi_info` succeeds.
+        vm.store.data_mut().abi_validated = true;
 
         vm.set_fuel(vm.limits.create_fuel);
         let handle = match vm.exports.create.call(
@@ -210,10 +225,10 @@ impl GuestVm {
             .map(<[u8; NV_GUEST_ABI_INFO_BYTES]>::try_from)
             .and_then(Result::ok);
 
-        let _ = self
-            .exports
+        self.exports
             .free
-            .call(&mut self.store, (ptr, NV_GUEST_ABI_INFO_BYTES as u32));
+            .call(&mut self.store, (ptr, NV_GUEST_ABI_INFO_BYTES as u32))
+            .map_err(|e| GuestLoadError::AbiHandshakeFailed(e.to_string()))?;
 
         if written != NV_GUEST_ABI_INFO_BYTES as u32 {
             return Err(GuestLoadError::AbiHandshakeFailed(format!(
@@ -238,5 +253,24 @@ impl GuestVm {
             });
         }
         Ok(())
+    }
+}
+
+struct InitTeardownGuard {
+    armed: bool,
+    surface_token: SurfaceToken,
+    proxy: Arc<OriginPolicyProxy>,
+    dispatcher: Arc<DirectWireDispatcher>,
+    queues: Arc<GuestAsyncQueues>,
+}
+
+impl Drop for InitTeardownGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.proxy.advance_reload_gen();
+            self.dispatcher.shutdown();
+            self.queues.clear_all();
+            DirectHostRegistry::global().notify_surface_teardown(self.surface_token);
+        }
     }
 }

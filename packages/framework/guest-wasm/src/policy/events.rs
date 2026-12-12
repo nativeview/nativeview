@@ -12,6 +12,12 @@ use super::{
     SVC_MEDIA_PICKER, SVC_NOTIFICATIONS, SVC_SYSTEM_ENV, SVC_VIDEO, SVC_WEBVIEW, SVC_WIDGETS,
 };
 
+/// Encoded empty `Vec<T>` (`u32` count = 0) returned fail-closed on notification filter errors.
+const EMPTY_VEC_WIRE: [u8; 4] = [0, 0, 0, 0];
+
+/// `NotificationEventKind::Dismissed` discriminant (`2`).
+const NOTIFICATION_EVENT_DISMISSED: u8 = 2;
+
 impl OriginPolicyProxy {
     /// Applies [`PostReplyAction`] to a successful forwarded reply payload.
     pub fn apply_post_reply<'a>(
@@ -56,11 +62,12 @@ impl OriginPolicyProxy {
     }
 
     fn filter_notification_reply<'a>(&self, method_id: u32, payload: &'a [u8]) -> Cow<'a, [u8]> {
+        let fail_closed = || Cow::Owned(EMPTY_VEC_WIRE.to_vec());
         match method_id {
             // 8 = list_delivered -> Vec<String>
             8 => {
                 let Ok(os_ids) = Vec::<String>::decode_exact(payload) else {
-                    return Cow::Borrowed(payload);
+                    return fail_closed();
                 };
                 let filtered: Vec<String> = os_ids
                     .into_iter()
@@ -68,40 +75,43 @@ impl OriginPolicyProxy {
                     .collect();
                 match filtered.encode_to_vec() {
                     Ok(bytes) => Cow::Owned(bytes),
-                    Err(_) => Cow::Borrowed(payload),
+                    Err(_) => fail_closed(),
                 }
             }
             // 7 = list_pending -> Vec<PendingNotificationInfo>
             7 => {
                 let mut r = ByteReader::new(payload);
                 let Ok(count) = r.read_u32() else {
-                    return Cow::Borrowed(payload);
+                    return fail_closed();
                 };
                 let mut kept = Vec::new();
                 for _ in 0..count {
                     let Ok(os_id) = r.read_str(DEFAULT_MAX_BYTES) else {
-                        return Cow::Borrowed(payload);
+                        return fail_closed();
                     };
                     let Ok(title) = r.read_str(DEFAULT_MAX_BYTES) else {
-                        return Cow::Borrowed(payload);
+                        return fail_closed();
                     };
                     let Ok(ch) = Option::<String>::decode(&mut r) else {
-                        return Cow::Borrowed(payload);
+                        return fail_closed();
                     };
                     let Ok(fire) = Option::<i64>::decode(&mut r) else {
-                        return Cow::Borrowed(payload);
+                        return fail_closed();
                     };
                     let Ok(repeats) = r.read_bool() else {
-                        return Cow::Borrowed(payload);
+                        return fail_closed();
                     };
                     if let Some(guest_id) = self.lookup_guest_notification_id(os_id) {
                         let guest_ch = ch.and_then(|c| self.lookup_guest_channel_id(&c));
                         kept.push((guest_id, title.to_owned(), guest_ch, fire, repeats));
                     }
                 }
+                if r.finish().is_err() {
+                    return fail_closed();
+                }
                 let mut w = ByteWriter::new();
                 if w.put_u32(kept.len() as u32).is_err() {
-                    return Cow::Borrowed(payload);
+                    return fail_closed();
                 }
                 for (id, title, ch, fire, repeats) in kept {
                     if w.put_str(&id).is_err()
@@ -110,12 +120,13 @@ impl OriginPolicyProxy {
                         || fire.encode(&mut w).is_err()
                         || w.put_bool(repeats).is_err()
                     {
-                        return Cow::Borrowed(payload);
+                        return fail_closed();
                     }
                 }
                 Cow::Owned(w.into_bytes())
             }
-            _ => Cow::Borrowed(payload),
+            // Fail closed on any unexpected method (including 16, which is served locally).
+            _ => fail_closed(),
         }
     }
 
@@ -142,20 +153,31 @@ impl OriginPolicyProxy {
                 _ => None,
             },
 
-            // Notifications: deny remote push events (3, 4); map opaque OS ID -> guest ID on (1, 2).
+            // Notifications: deny remote push events (3, 4); map opaque OS ID -> guest ID on (1, 2)
+            // and populate this origin's isolated `poll_events` queue.
             SVC_NOTIFICATIONS => {
                 if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
                     return None;
                 }
                 match event_id {
-                    1 => self.filter_notification_clicked(payload).map(Cow::Owned),
-                    2 => self.filter_notification_dismissed(payload).map(Cow::Owned),
+                    1 => {
+                        let translated = self.filter_notification_clicked(payload)?;
+                        self.push_polled_notification_event(translated.clone());
+                        Some(Cow::Owned(translated))
+                    }
+                    2 => {
+                        let (translated, guest_id) = self.filter_notification_dismissed(payload)?;
+                        if let Some(rec) = encode_dismissed_event_record(&guest_id) {
+                            self.push_polled_notification_event(rec);
+                        }
+                        Some(Cow::Owned(translated))
+                    }
                     _ => None,
                 }
             }
 
-            // Camera: event 1 = device_list_changed (requires camera grant);
-            // events 2..=8 carry leading `session_id: u32`.
+            // Camera: event 1 = device_list_changed, event 4 = thermal_state_changed (1-byte),
+            // events 2, 3, 5..=8 carry leading `session_id: u32`.
             SVC_CAMERA => {
                 if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
                     return None;
@@ -167,7 +189,8 @@ impl OriginPolicyProxy {
                 }
                 match event_id {
                     1 => Some(Cow::Borrowed(payload)),
-                    2..=8 => {
+                    4 if payload.len() == 1 => Some(Cow::Borrowed(payload)),
+                    2 | 3 | 5..=8 => {
                         let sid = read_u32_head(payload)?;
                         self.owns_camera_session(sid).then_some(Cow::Borrowed(payload))
                     }
@@ -231,15 +254,29 @@ impl OriginPolicyProxy {
         Some(w.into_bytes())
     }
 
-    fn filter_notification_dismissed(&self, payload: &[u8]) -> Option<Vec<u8>> {
+    fn filter_notification_dismissed(&self, payload: &[u8]) -> Option<(Vec<u8>, String)> {
         let mut r = ByteReader::new(payload);
         let os_id = r.read_str(DEFAULT_MAX_BYTES).ok()?;
         r.finish().ok()?;
         let guest_id = self.lookup_guest_notification_id(os_id)?;
         let mut w = ByteWriter::with_capacity(4 + guest_id.len());
         w.put_str(&guest_id).ok()?;
-        Some(w.into_bytes())
+        Some((w.into_bytes(), guest_id))
     }
+}
+
+fn encode_dismissed_event_record(guest_id: &str) -> Option<Vec<u8>> {
+    let mut w = ByteWriter::with_capacity(24 + guest_id.len());
+    w.put_u8(NOTIFICATION_EVENT_DISMISSED).ok()?;
+    w.put_str(guest_id).ok()?;
+    Option::<String>::None.encode(&mut w).ok()?;
+    Option::<u32>::None.encode(&mut w).ok()?;
+    Option::<String>::None.encode(&mut w).ok()?;
+    Option::<String>::None.encode(&mut w).ok()?;
+    w.put_u32(0).ok()?; // empty data Vec
+    w.put_bool(false).ok()?; // is_remote
+    w.put_bool(false).ok()?; // foreground
+    Some(w.into_bytes())
 }
 
 #[inline]

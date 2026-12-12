@@ -6,16 +6,18 @@ mod calls;
 mod hooks;
 mod imports;
 mod loader;
+mod queues;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    encode_bin_value, BinWriter, ColorScheme, EventBatchBuf, FrameId, HostServiceId, KeyOutcome,
-    NvDirectHostEnv, NvHostCallbacks, NvPropsRef, NvTickHookRegistrar, SurfaceId, ValidatedEvents,
-    NV_GUEST_DIRECT_MSG_COMPLETION, NV_GUEST_DIRECT_MSG_EVENT, NV_GUEST_DIRECT_MSG_HOST_BATCH,
-    NV_GUEST_PROPS_BIN_MAP, NV_GUEST_PROPS_COLOR_SCHEME, NV_GUEST_PROPS_RESTORE_STATE,
-    NV_GUEST_TICK_PHASE_FRAME, NV_GUEST_TICK_PHASE_POLL_ASYNC,
+    encode_bin_value, BinWriter, ColorScheme, EventBatchBuf, FrameId, HostServiceId,
+    InteractionEvent, KeyOutcome, NvDirectHostEnv, NvHostCallbacks, NvPropsRef,
+    NvTickHookRegistrar, SurfaceId, ValidatedEvents, NV_GUEST_DIRECT_MSG_COMPLETION,
+    NV_GUEST_DIRECT_MSG_EVENT, NV_GUEST_DIRECT_MSG_HOST_BATCH, NV_GUEST_PROPS_BIN_MAP,
+    NV_GUEST_PROPS_COLOR_SCHEME, NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_TICK_PHASE_FRAME,
+    NV_GUEST_TICK_PHASE_POLL_ASYNC,
 };
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::tracker::PointerCaptureRequest;
@@ -30,7 +32,7 @@ use crate::sanitize::{Nv02Sanitizer, Nv02SanitizerConfig};
 
 use calls::{CachedTickDemand, GuestVm, OverrideSyncState};
 use hooks::GuestOverridesTickHook;
-use imports::GuestAsyncQueues;
+use queues::GuestAsyncQueues;
 
 /// Default `wasmi` fuel budget for `nv_guest_create` (250M ops).
 pub const DEFAULT_CREATE_FUEL: u64 = 250_000_000;
@@ -131,6 +133,9 @@ impl WasmGuestConfig {
             asset_base: Some(origin.clone()),
             ..Nv02SanitizerConfig::default()
         };
+        let mut policy = OriginPolicyConfig::new(origin);
+        policy.surface_id = Some(surface_id);
+        policy.asset_base = sanitizer.asset_base.clone();
         Self {
             surface_id,
             platform_os: PlatformOs::current(),
@@ -139,7 +144,7 @@ impl WasmGuestConfig {
             dpr: 1.0,
             limits: WasmGuestLimits::default(),
             sanitizer,
-            policy: OriginPolicyConfig::new(origin),
+            policy,
             permissions,
         }
     }
@@ -156,7 +161,7 @@ pub struct WasmGuestApp {
     last_snapshot: Vec<u8>,
     last_emitted_batch: EventBatchBuf,
     cached_demand: CachedTickDemand,
-    last_now_ms: u64,
+    last_now_ms: Option<u64>,
     close_request: bool,
     key_outcome: KeyOutcome,
     needs_poll_async: bool,
@@ -165,10 +170,14 @@ pub struct WasmGuestApp {
 impl WasmGuestApp {
     /// Compiles, validates `nv_guest_abi_info`, and instantiates `wasm_bytes` inside a
     /// fuel- and memory-bounded `wasmi` sandbox.
-    pub fn load(wasm_bytes: &[u8], config: WasmGuestConfig) -> Result<Self, GuestLoadError> {
-        let sanitizer = Nv02Sanitizer::new(config.sanitizer)
-            .map_err(|e| GuestLoadError::InvalidConfig(e.to_string()))?;
+    pub fn load(wasm_bytes: &[u8], mut config: WasmGuestConfig) -> Result<Self, GuestLoadError> {
+        if config.policy.surface_id.is_none() {
+            config.policy.surface_id = Some(config.surface_id);
+        }
         let proxy = Arc::new(OriginPolicyProxy::new(config.policy, config.permissions));
+        let sanitizer = Nv02Sanitizer::new(config.sanitizer)
+            .map_err(|e| GuestLoadError::InvalidConfig(e.to_string()))?
+            .with_policy_proxy(Arc::clone(&proxy));
         let queues = Arc::new(GuestAsyncQueues::new());
         let logs = Arc::new(Mutex::new(GuestLogBuffer::new()));
         let override_sync = Arc::new(OverrideSyncState::new());
@@ -198,7 +207,7 @@ impl WasmGuestApp {
             last_snapshot: Vec::new(),
             last_emitted_batch: EventBatchBuf::new(),
             cached_demand: CachedTickDemand::Idle,
-            last_now_ms: 0,
+            last_now_ms: None,
             close_request: false,
             key_outcome: KeyOutcome::Consumed,
             needs_poll_async: true,
@@ -263,8 +272,8 @@ impl WasmGuestApp {
             .fuel_remaining()
     }
 
-    fn refresh_demand(cached: &mut CachedTickDemand, now_ms: u64, vm: &mut GuestVm) {
-        if let Some(res) = vm.tick(now_ms, 0) {
+    fn refresh_demand(cached: &mut CachedTickDemand, now_ms: Option<u64>, vm: &mut GuestVm) {
+        if let Some(res) = vm.tick(now_ms.unwrap_or(0), 0) {
             *cached = CachedTickDemand::from_guest(res.demand, now_ms);
         } else {
             *cached = CachedTickDemand::Idle;
@@ -313,12 +322,23 @@ impl RuntimeApp for WasmGuestApp {
         if vm.is_trapped() {
             return false;
         }
-        let had_events = !events.is_empty();
-        if had_events {
+        // Grant user-gesture activation ONLY for explicit user-activation events (never passive
+        // PointerMove, Focus, Blur, or Resize/Viewport events).
+        let has_user_activation = events.iter().any(|ev| {
+            matches!(
+                ev.interaction(),
+                Some(
+                    InteractionEvent::Press
+                        | InteractionEvent::PointerDown
+                        | InteractionEvent::KeyDown
+                )
+            )
+        });
+        if has_user_activation {
             self.proxy.set_user_gesture(true);
         }
         let res = vm.dispatch_events(events);
-        if had_events {
+        if has_user_activation {
             self.proxy.set_user_gesture(false);
         }
         self.close_request = res.is_close_request();
@@ -364,7 +384,7 @@ impl RuntimeApp for WasmGuestApp {
     }
 
     fn tick(&mut self, now_ms: u64) -> bool {
-        self.last_now_ms = now_ms;
+        self.last_now_ms = Some(now_ms);
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         if vm.is_trapped() {
             self.cached_demand = CachedTickDemand::Idle;
@@ -374,7 +394,7 @@ impl RuntimeApp for WasmGuestApp {
             self.cached_demand = CachedTickDemand::Idle;
             return false;
         };
-        self.cached_demand = CachedTickDemand::from_guest(res.demand, now_ms);
+        self.cached_demand = CachedTickDemand::from_guest(res.demand, Some(now_ms));
         res.dirty
     }
 
@@ -439,7 +459,7 @@ impl RuntimeApp for WasmGuestApp {
         }
 
         let now_ms = self.last_now_ms;
-        if let Some(res) = vm.tick(now_ms, NV_GUEST_TICK_PHASE_POLL_ASYNC) {
+        if let Some(res) = vm.tick(now_ms.unwrap_or(0), NV_GUEST_TICK_PHASE_POLL_ASYNC) {
             self.cached_demand = CachedTickDemand::from_guest(res.demand, now_ms);
             dirty |= res.dirty;
         } else {

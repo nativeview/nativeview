@@ -230,4 +230,213 @@ fn local_dev_mode_permits_loopback_http_only() {
 
     let bad_remote_http = encode_frame_with_image_src(TestImageSrc::url("http://example.com/a.png"));
     assert!(san.sanitize_frame(&bad_remote_http).is_err());
+
+    // Private-LAN / cloud metadata IPs stay blocked even in local dev mode!
+    let bad_meta = encode_frame_with_image_src(TestImageSrc::url("https://169.254.169.254/meta.png"));
+    assert!(san.sanitize_frame(&bad_meta).is_err());
+    let bad_lan = encode_frame_with_image_src(TestImageSrc::url("https://10.0.0.1/internal.png"));
+    assert!(san.sanitize_frame(&bad_lan).is_err());
+}
+
+#[allow(dead_code)]
+#[derive(NvTable)]
+#[nv_table(name = "nv.video_player", storage = "sparse", flags = "publish", priority = 120)]
+struct TestVideoPlayer {
+    #[effect(realize, paint)]
+    #[default(0u32)]
+    session_id: u32,
+    #[effect(paint)]
+    poster_uri: nativeview_store::Str,
+    #[effect(realize, paint)]
+    initial_src: nativeview_store::Str,
+}
+
+#[allow(dead_code)]
+#[derive(NvTable)]
+#[nv_table(name = "nv.web_view", storage = "sparse", flags = "publish", priority = 120)]
+struct TestWebView {
+    #[effect(realize, paint)]
+    #[default(0u32)]
+    session_id: u32,
+    #[effect(realize, paint)]
+    initial_url: nativeview_store::Str,
+}
+
+#[allow(dead_code)]
+#[derive(NvTable)]
+#[nv_table(name = "nv.link", storage = "sparse", flags = "publish")]
+struct TestLink {
+    #[effect(realize, semantics)]
+    href: nativeview_store::Str,
+}
+
+#[allow(dead_code)]
+#[derive(NvTable)]
+#[nv_table(name = "nv.gpu_surface", storage = "sparse", flags = "publish", priority = 120)]
+struct TestGpuSurface {
+    #[effect(realize, paint)]
+    #[default(0u32)]
+    surface_id: u32,
+    #[effect(paint)]
+    #[default(0u32)]
+    frame_rev: u32,
+}
+
+#[test]
+fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
+    use std::sync::Arc;
+    use nativeview_abi::SurfaceId;
+    use nativeview_guest_wasm::policy::{OriginPolicyConfig, OriginPolicyProxy, PermissionStore, PostReplyAction};
+
+    let perms = Arc::new(PermissionStore::in_memory());
+    let mut pcfg = OriginPolicyConfig::new("https://nativeview.org");
+    pcfg.surface_id = Some(SurfaceId::new(5, 0));
+    let proxy = Arc::new(OriginPolicyProxy::new(pcfg, perms));
+    let _ = proxy.apply_post_reply(&PostReplyAction::RecordVideoSession, 0, &42u32.to_le_bytes());
+
+    let mut san = default_sanitizer().with_policy_proxy(Arc::clone(&proxy));
+
+    // 1. data:image/svg+xml rejected.
+    let svg_wire = encode_frame_with_image_src(TestImageSrc::url(
+        "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
+    ));
+    assert!(san.sanitize_frame(&svg_wire).is_err());
+
+    // 2. SSRF IPs & localhost rejected in non-dev mode.
+    for bad_ssrf in [
+        "https://127.0.0.1/secret.png",
+        "https://169.254.169.254/latest/meta-data",
+        "https://10.0.0.5/internal.png",
+        "https://192.168.1.1/router.png",
+        "https://[::1]/local.png",
+        "https://localhost/local.png",
+    ] {
+        let w = encode_frame_with_image_src(TestImageSrc::url(bad_ssrf));
+        assert!(san.sanitize_frame(&w).is_err(), "expected SSRF rejection for {bad_ssrf}");
+    }
+
+    // 3. Hardened font_family across comma-separated CSS fallback lists & relative paths.
+    assert!(matches!(
+        san.sanitize_frame(&encode_frame_with_font_family("Inter, -apple-system, sans-serif")).unwrap(),
+        Cow::Borrowed(_)
+    ));
+    for bad_font in [
+        "Inter, file:///etc/passwd",
+        "Inter, ./local.ttf",
+        "  ../escape.ttf",
+        "Inter, '/System/Library/Fonts/Secret.ttf'",
+        "Inter, url(file:///etc/passwd)",
+    ] {
+        assert!(
+            san.sanitize_frame(&encode_frame_with_font_family(bad_font)).is_err(),
+            "expected font_family rejection for `{bad_font}`"
+        );
+    }
+    let multi_asset = encode_frame_with_font_family("Inter, asset://fonts/body.woff2");
+    let rewritten = san.sanitize_frame(&multi_asset).expect("rewritten comma asset font");
+    assert!(matches!(rewritten, Cow::Owned(_)));
+    let expected = b"Inter, https://nativeview.org/docs/fonts/body.woff2";
+    assert!(rewritten.windows(expected.len()).any(|w| w == expected));
+
+    // 4. SetStrings on nv.video_player, nv.web_view, and nv.link.
+    let encode_video = |sid: u32, poster: &str, src: &str| {
+        let mut s = NodeStore::new();
+        let mut ch = ChangeSet::default();
+        let mut tx = s.tx();
+        let n = tx.create();
+        tx.edit::<TestVideoPlayer>(n).session_id(sid).poster_uri(poster).initial_src(src);
+        tx.commit_into(&mut ch);
+        let mut enc = WireEncoder::default();
+        let mut wire = Vec::new();
+        enc.encode(&s, &ch, &mut wire);
+        wire
+    };
+    assert!(san.sanitize_frame(&encode_video(42, "file:///etc/passwd", "")).is_err());
+    assert!(san.sanitize_frame(&encode_video(42, "", "https://127.0.0.1/v.mp4")).is_err());
+    let ok_vid = encode_video(42, "asset://thumbs/p.jpg", "https://cdn.example.com/v.mp4");
+    let out_vid = san.sanitize_frame(&ok_vid).expect("valid video rewritten");
+    assert!(out_vid.windows(38).any(|w| w == b"https://nativeview.org/docs/thumbs/p.j"));
+
+    // Foreign session_id (99) on nv.video_player is zeroed to 0; owned (42) stays 42!
+    let foreign_vid = encode_video(99, "", "https://cdn.example.com/v.mp4");
+    let zeroed_vid = san.sanitize_frame(&foreign_vid).expect("foreign session_id zeroed");
+    assert!(matches!(zeroed_vid, Cow::Owned(_)));
+    let mut rep = NodeStore::replica();
+    let mut ch = ChangeSet::default();
+    let mut dec = WireDecoder::default();
+    let mut tx = rep.tx();
+    dec.apply(&mut tx, &zeroed_vid).expect("decode zeroed video frame");
+    tx.commit_into(&mut ch);
+    let n = rep.live_nodes().last().unwrap();
+    assert_eq!(rep.try_row::<TestVideoPlayer>(n).unwrap().session_id(), 0);
+
+    // Owned GpuSurface surface_id passes zero-copy; foreign surface_id is zeroed.
+    let encode_gpu = |sid: u32| {
+        let mut s = NodeStore::new();
+        let mut ch = ChangeSet::default();
+        let mut tx = s.tx();
+        let n = tx.create();
+        tx.edit::<TestGpuSurface>(n).surface_id(sid).frame_rev(1);
+        tx.commit_into(&mut ch);
+        let mut enc = WireEncoder::default();
+        let mut wire = Vec::new();
+        enc.encode(&s, &ch, &mut wire);
+        wire
+    };
+    let gpu_own_wire = encode_gpu(SurfaceId::new(5, 0).raw());
+    assert!(matches!(
+        san.sanitize_frame(&gpu_own_wire).unwrap(),
+        Cow::Borrowed(_)
+    ));
+    let gpu_foreign_wire = encode_gpu(SurfaceId::new(99, 0).raw());
+    let zeroed_gpu = san.sanitize_frame(&gpu_foreign_wire).unwrap();
+    assert!(matches!(zeroed_gpu, Cow::Owned(_)));
+    let mut rep2 = NodeStore::replica();
+    let mut ch2 = ChangeSet::default();
+    let mut dec2 = WireDecoder::default();
+    let mut tx2 = rep2.tx();
+    dec2.apply(&mut tx2, &zeroed_gpu).unwrap();
+    tx2.commit_into(&mut ch2);
+    let n2 = rep2.live_nodes().last().unwrap();
+    assert_eq!(rep2.try_row::<TestGpuSurface>(n2).unwrap().surface_id(), 0);
+
+    // nv.web_view initial_url blocks javascript:, file://, SSRF.
+    let encode_wv = |url: &str| {
+        let mut s = NodeStore::new();
+        let mut ch = ChangeSet::default();
+        let mut tx = s.tx();
+        let n = tx.create();
+        tx.edit::<TestWebView>(n).initial_url(url);
+        tx.commit_into(&mut ch);
+        let mut enc = WireEncoder::default();
+        let mut wire = Vec::new();
+        enc.encode(&s, &ch, &mut wire);
+        wire
+    };
+    assert!(san.sanitize_frame(&encode_wv("https://example.com/embed")).is_ok());
+    assert!(san.sanitize_frame(&encode_wv("about:blank")).is_ok());
+    assert!(san.sanitize_frame(&encode_wv("javascript:alert(1)")).is_err());
+    assert!(san.sanitize_frame(&encode_wv("file:///etc/passwd")).is_err());
+    assert!(san.sanitize_frame(&encode_wv("https://169.254.169.254/")).is_err());
+
+    // nv.link href allows https/mailto/tel, blocks nv://, file://, javascript:, custom://.
+    let encode_link = |href: &str| {
+        let mut s = NodeStore::new();
+        let mut ch = ChangeSet::default();
+        let mut tx = s.tx();
+        let n = tx.create();
+        tx.edit::<TestLink>(n).href(href);
+        tx.commit_into(&mut ch);
+        let mut enc = WireEncoder::default();
+        let mut wire = Vec::new();
+        enc.encode(&s, &ch, &mut wire);
+        wire
+    };
+    assert!(san.sanitize_frame(&encode_link("https://nativeview.org")).is_ok());
+    assert!(san.sanitize_frame(&encode_link("mailto:hello@nativeview.org")).is_ok());
+    assert!(san.sanitize_frame(&encode_link("tel:+15551234567")).is_ok());
+    assert!(san.sanitize_frame(&encode_link("nv://pair?host=127.0.0.1")).is_err());
+    assert!(san.sanitize_frame(&encode_link("file:///etc/passwd")).is_err());
+    assert!(san.sanitize_frame(&encode_link("javascript:alert(1)")).is_err());
+    assert!(san.sanitize_frame(&encode_link("myapp://evil")).is_err());
 }

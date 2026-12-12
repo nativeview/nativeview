@@ -1,24 +1,20 @@
-//! Real end-to-end test compiling a real `wasm32-unknown-unknown` `export_nv_wasm_app!` guest
-//! crate and running it inside `WasmGuestApp` on `SurfaceRuntime`:
-//! - `nv_guest_abi_info` handshake + `IncompatibleAbi` rejection
-//! - `NV02` render into `SurfaceRuntime`
-//! - `NV0V` event dispatch, close-request, and `nv_guest_drain_captures`
-//! - `set_props`, `set_color_scheme`, `snapshot_state` / `restore_state`
-//! - `NVHB` v1 `SERVICE_WINDOW` (`SafeAreaInsets` / `KeyboardInsets`) delivery
-//! - `AppTickHook` publish overrides (`nv_guest_collect_overrides` via `GuestOverridesTickHook`)
-//! - Direct-FFI call (`storage` `0x0018`) via `WasmHostTransport` + `nv_host_log` + `nv_host_clock_ms`
-//! - Infinite-loop fuel-exhaustion trap recovery (`GuestTrapKind::FuelExhausted`)
+//! Real end-to-end tests compiling a real `wasm32-unknown-unknown` `export_nv_wasm_app!` guest
+//! crate and running it inside `WasmGuestApp` on `SurfaceRuntime`, plus forwarded Direct-FFI
+//! `DirectWireDispatcher` round-trips and `NV_GUEST_STATUS_BUFFER_TOO_SMALL` + `nv_host_take_reply`.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, OnceLock};
+mod e2e_fixture;
+
+use core::ffi::c_void;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_abi::{
-    ColorScheme, EventBatchBuf, EventFlags, KeyEventInput, NodeId, NvHostEventBatchBuilder,
-    NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId, TimestampUs,
-    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_GUEST_ABI_VERSION,
-    SERVICE_WINDOW,
+    ColorScheme, DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, EventBatchBuf,
+    EventFlags, InterfaceId, KeyEventInput, NodeId, NvAsyncBytesDone, NvDirectWireBridgeFn,
+    NvHostEventBatchBuilder, NvMapEntry, NvModStatus, NvPropsRef, NvStrSlice, NvSurfaceToken,
+    NvValue, SurfaceId, TimestampUs, NV_DIRECT_ABI_VERSION, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_GUEST_ABI_VERSION, SERVICE_WINDOW,
 };
+use nativeview_codec::{ByteReader, DEFAULT_MAX_BYTES};
 use nativeview_engine::{RuntimeApp, Viewport};
 use nativeview_guest_wasm::{
     GuestLoadError, GuestTrapKind, PermissionStore, WasmGuestApp, WasmGuestConfig, WasmGuestLimits,
@@ -26,486 +22,20 @@ use nativeview_guest_wasm::{
 use nativeview_tables::tables::core_tables_schema_hash;
 use nv_runtime::SurfaceRuntime;
 
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .expect("workspace root")
-        .to_path_buf()
-}
-
-fn compile_real_guest_wasm() -> &'static [u8] {
-    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
-    BYTES.get_or_init(|| {
-        let root = workspace_root();
-        let fixture_dir = root.join("target/guest-wasm-e2e-fixture");
-        let target_dir = root.join("target/guest-wasm-e2e-target");
-        let src_dir = fixture_dir.join("src");
-        std::fs::create_dir_all(&src_dir).expect("mkdir fixture src");
-
-        let abi_path = root.join("packages/core/abi");
-        let codec_path = root.join("packages/core/codec");
-        let engine_path = root.join("packages/core/engine");
-        let store_path = root.join("packages/core/store");
-        let tables_path = root.join("packages/core/tables");
-
-        let cargo_toml = format!(
-            r#"[workspace]
-
-[package]
-name = "nv-e2e-guest-fixture"
-version = "0.1.0"
-edition = "2024"
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-nativeview-abi = {{ path = "{}", features = ["wire"] }}
-nativeview-codec = {{ path = "{}" }}
-nativeview-engine = {{ path = "{}", default-features = false }}
-nativeview-store = {{ path = "{}" }}
-nativeview-tables = {{ path = "{}" }}
-"#,
-            abi_path.display(),
-            codec_path.display(),
-            engine_path.display(),
-            store_path.display(),
-            tables_path.display(),
-        );
-
-        let lib_rs = r#"use std::sync::{Arc, Mutex};
-
-use nativeview_abi::codec::ByteTransport;
-use nativeview_abi::{
-    ColorScheme, FrameId, HostServiceId, NodeId, NvHostEventBatchRef, NvHostEventKind, NvPropsRef,
-    SurfaceId, ValidatedEvents, WasmHostTransport, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_HOST_CLOCK_MONOTONIC, NV_HOST_LOG_INFO, SERVICE_WINDOW,
+use e2e_fixture::{
+    compile_real_guest_wasm, read_root_opacity, read_root_text, SyntheticGuestSpec,
 };
-use nativeview_codec::{ByteReader, ByteSink, ByteWriter, DEFAULT_MAX_BYTES};
-use nativeview_engine::ext::frame::{NodePublishOverride, TickDemand, TickPriority, OVERRIDE_OPACITY};
-use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey, PointerType};
-use nativeview_engine::{export_nv_wasm_app, AppTickHook, NvApp, PublishOverrideSink, TickHookRegistrar};
-use nativeview_store::wire::WireEncoder;
-use nativeview_store::{ChangeSet, Length, NodeStore};
-use nativeview_tables::tables::{Layout, TextContent, Visual};
-
-struct PulseState {
-    active: bool,
-    target: NodeId,
-}
-
-struct GuestPulseHook {
-    state: Arc<Mutex<PulseState>>,
-}
-
-impl AppTickHook for GuestPulseHook {
-    const PRIORITY: TickPriority = TickPriority::MOTION;
-
-    fn demand(&self) -> TickDemand {
-        if self.state.lock().unwrap().active {
-            TickDemand::NextFrame
-        } else {
-            TickDemand::Idle
-        }
-    }
-
-    fn tick(&mut self, _dt_s: f32, _now_ms: u64) -> TickDemand {
-        self.demand()
-    }
-
-    fn has_publish_overrides(&self) -> bool {
-        self.state.lock().unwrap().active
-    }
-
-    fn collect_publish_overrides(&mut self, out: &mut PublishOverrideSink<'_>) {
-        let st = self.state.lock().unwrap();
-        if st.active && !st.target.is_null() {
-            let mut ov = NodePublishOverride::new(st.target);
-            ov.mask = OVERRIDE_OPACITY;
-            ov.opacity = 0.42;
-            out.emit(&ov);
-        }
-    }
-}
-
-pub struct E2eGuestApp {
-    store: NodeStore,
-    encoder: WireEncoder,
-    wire_buf: Vec<u8>,
-    root: NodeId,
-    route: String,
-    scheme: &'static str,
-    clicks: u32,
-    safe_top: i32,
-    kb_bottom: i32,
-    storage_val: String,
-    dirty: bool,
-    has_rendered_keyframe: bool,
-    close_request: bool,
-    pending_captures: Vec<PointerCaptureRequest>,
-    snapshot_buf: Vec<u8>,
-    pulse: Arc<Mutex<PulseState>>,
-}
-
-impl E2eGuestApp {
-    fn summary_text(&self) -> String {
-        format!(
-            "route={}|scheme={}|clicks={}|insets={},{}|storage={}",
-            self.route, self.scheme, self.clicks, self.safe_top, self.kb_bottom, self.storage_val
-        )
-    }
-}
-
-impl NvApp for E2eGuestApp {
-    fn create(_surface_id: SurfaceId) -> Self {
-        let host = WasmHostTransport::global();
-        let _now = host.clock_ms(NV_HOST_CLOCK_MONOTONIC);
-        host.log(NV_HOST_LOG_INFO, "guest_created");
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let root = {
-            let mut tx = store.tx();
-            let root = tx.create();
-            tx.set_children(NodeId::ROOT, &[root]);
-            tx.edit::<Layout>(root).width(Length::points(200.0)).height(Length::points(40.0));
-            tx.edit::<Visual>(root).opacity(1.0);
-            tx.edit::<TextContent>(root).text("route=/|scheme=light|clicks=0|insets=0,0|storage=");
-            tx.commit_into(&mut changes);
-            root
-        };
-        Self {
-            store,
-            encoder: WireEncoder::default(),
-            wire_buf: Vec::new(),
-            root,
-            route: "/".into(),
-            scheme: "light",
-            clicks: 0,
-            safe_top: 0,
-            kb_bottom: 0,
-            storage_val: String::new(),
-            dirty: true,
-            has_rendered_keyframe: false,
-            close_request: false,
-            pending_captures: Vec::new(),
-            snapshot_buf: Vec::new(),
-            pulse: Arc::new(Mutex::new(PulseState {
-                active: false,
-                target: root,
-            })),
-        }
-    }
-
-    fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
-        let _ = hooks.add(Box::new(GuestPulseHook {
-            state: Arc::clone(&self.pulse),
-        }));
-    }
-
-    fn render(&mut self, _frame_id: FrameId) -> &[u8] {
-        if !self.dirty {
-            self.wire_buf.clear();
-            return &[];
-        }
-        self.dirty = false;
-        let text = self.summary_text();
-        self.wire_buf.clear();
-        let mut changes = ChangeSet::default();
-        {
-            let mut tx = self.store.tx();
-            tx.edit::<TextContent>(self.root).text(&text);
-            tx.commit_into(&mut changes);
-        }
-        if !self.has_rendered_keyframe {
-            self.has_rendered_keyframe = true;
-            self.encoder.encode_full(&self.store, &mut self.wire_buf);
-        } else {
-            self.encoder.encode(&self.store, &changes, &mut self.wire_buf);
-        }
-        &self.wire_buf
-    }
-
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        let mut changed = false;
-        for ev in events.iter() {
-            if ev.key() == "Escape" {
-                self.close_request = true;
-            } else if ev.interaction() == Some(nativeview_abi::InteractionEvent::Press) {
-                self.clicks += 1;
-                self.pending_captures.push(PointerCaptureRequest {
-                    key: PointerKey::new(PointerType::Mouse, 7),
-                    node: self.root,
-                    capture: true,
-                });
-                changed = true;
-            }
-        }
-        if changed {
-            self.dirty = true;
-        }
-        changed
-    }
-
-    fn take_close_request(&mut self) -> bool {
-        core::mem::take(&mut self.close_request)
-    }
-
-    fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
-        for req in self.pending_captures.drain(..) {
-            sink(req);
-        }
-    }
-
-    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
-        let mut changed = false;
-        if let Some(s) = props.get("route").and_then(|v| v.as_str()) {
-            self.route = s.to_owned();
-            WasmHostTransport::global().log(NV_HOST_LOG_INFO, &format!("route:{s}"));
-            changed = true;
-        }
-        if let Some(b) = props.get("pulse").and_then(|v| v.as_bool()) {
-            self.pulse.lock().unwrap().active = b;
-            changed = true;
-        }
-        if let Some(val) = props.get("storage_test").and_then(|v| v.as_str()) {
-            let transport = WasmHostTransport::global();
-            // Direct-FFI storage (0x0018): method 2 = put(ns, key, value)
-            let mut put_w = ByteWriter::new();
-            let _ = put_w.put_str("e2e");
-            let _ = put_w.put_bytes(b"k");
-            let _ = put_w.put_bytes(val.as_bytes());
-            let _ = transport.call_sync(0x0018, 2, put_w.as_slice(), &mut |_| {});
-
-            // method 1 = get(ns, key) -> Option<Vec<u8>>
-            let mut get_w = ByteWriter::new();
-            let _ = get_w.put_str("e2e");
-            let _ = get_w.put_bytes(b"k");
-            let mut got = String::new();
-            let _ = transport.call_sync(0x0018, 1, get_w.as_slice(), &mut |reply| {
-                let mut r = ByteReader::new(reply);
-                if r.read_bool().unwrap_or(false)
-                    && let Ok(b) = r.read_bytes(DEFAULT_MAX_BYTES)
-                {
-                    got = String::from_utf8_lossy(b).into_owned();
-                }
-            });
-            self.storage_val = got;
-            changed = true;
-        }
-        if props.get("spin").and_then(|v| v.as_bool()) == Some(true) {
-            let mut acc = 0u64;
-            loop {
-                acc = acc.wrapping_add(1);
-                core::hint::black_box(acc);
-            }
-        }
-        if changed {
-            self.dirty = true;
-        }
-        changed
-    }
-
-    fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
-        self.scheme = match scheme {
-            ColorScheme::Light => "light",
-            ColorScheme::Dark => "dark",
-        };
-        self.dirty = true;
-        true
-    }
-
-    fn snapshot_state(&mut self) -> &[u8] {
-        self.snapshot_buf.clear();
-        self.snapshot_buf.extend_from_slice(&self.clicks.to_le_bytes());
-        self.snapshot_buf.extend_from_slice(self.route.as_bytes());
-        &self.snapshot_buf
-    }
-
-    fn restore_state(&mut self, state: &[u8]) {
-        if state.len() >= 4 {
-            self.clicks = u32::from_le_bytes([state[0], state[1], state[2], state[3]]);
-            if let Ok(r) = core::str::from_utf8(&state[4..]) {
-                self.route = r.to_owned();
-            }
-            self.dirty = true;
-        }
-    }
-
-    fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        let Ok(parsed) = NvHostEventBatchRef::parse(batch) else {
-            return false;
-        };
-        let mut changed = false;
-        for ev in parsed.iter() {
-            if ev.kind == NvHostEventKind::Push && ev.service_id == HostServiceId(SERVICE_WINDOW) {
-                if ev.method_or_event_or_channel == NV_EVENT_WINDOW_SAFE_AREA_INSETS
-                    && ev.payload.len() >= 16
-                {
-                    let top = f32::from_le_bytes([
-                        ev.payload[0],
-                        ev.payload[1],
-                        ev.payload[2],
-                        ev.payload[3],
-                    ]);
-                    self.safe_top = top as i32;
-                    changed = true;
-                } else if ev.method_or_event_or_channel == NV_EVENT_WINDOW_KEYBOARD_INSETS
-                    && ev.payload.len() >= 4
-                {
-                    let kb = f32::from_le_bytes([
-                        ev.payload[0],
-                        ev.payload[1],
-                        ev.payload[2],
-                        ev.payload[3],
-                    ]);
-                    self.kb_bottom = kb as i32;
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            self.dirty = true;
-        }
-        changed
-    }
-}
-
-export_nv_wasm_app!(E2eGuestApp);
-"#;
-
-        std::fs::write(fixture_dir.join("Cargo.toml"), cargo_toml).expect("write fixture Cargo.toml");
-        std::fs::write(src_dir.join("lib.rs"), lib_rs).expect("write fixture src/lib.rs");
-
-        let status = Command::new("cargo")
-            .args([
-                "build",
-                "--target",
-                "wasm32-unknown-unknown",
-                "--manifest-path",
-            ])
-            .arg(fixture_dir.join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(&target_dir)
-            .status()
-            .expect("invoke cargo build for wasm32 guest");
-        assert!(status.success(), "wasm32 guest fixture build failed");
-
-        let wasm_path = target_dir.join("wasm32-unknown-unknown/debug/nv_e2e_guest_fixture.wasm");
-        std::fs::read(&wasm_path).expect("read compiled wasm fixture")
-    })
-}
-
-fn read_root_text(rt: &SurfaceRuntime) -> String {
-    let guard = rt.acquire_scene().expect("acquire_scene");
-    let view = guard.view();
-    assert!(view.node_capacity > 1, "expected rendered nodes in NvSceneView");
-    // SAFETY: `guard` holds the scene reader lock; text_slab is valid UTF-8.
-    let strings = unsafe { core::slice::from_raw_parts(view.text_slab, view.text_slab_len as usize) };
-    String::from_utf8_lossy(strings).into_owned()
-}
-
-fn read_root_opacity(rt: &SurfaceRuntime) -> f32 {
-    let guard = rt.acquire_scene().expect("acquire_scene");
-    let view = guard.view();
-    let vis_key = nativeview_abi::Key64::of("nv.visual").0;
-    // SAFETY: `guard` holds the scene reader lock for the table descriptors & word slab.
-    let tables = unsafe { core::slice::from_raw_parts(view.tables, view.table_count as usize) };
-    for t in tables {
-        let key = (t.key_lo as u64) | ((t.key_hi as u64) << 32);
-        if key == vis_key && t.row_count > 0 {
-            // SAFETY: `guard` holds the scene reader lock; `rows` has `row_count * words` valid words.
-            let words = unsafe {
-                core::slice::from_raw_parts(t.rows, (t.row_count * t.words) as usize)
-            };
-            let target_bits = 0.42f32.to_bits();
-            if words.contains(&target_bits) {
-                return 0.42;
-            }
-            return f32::from_bits(words[0]);
-        }
-    }
-    1.0
-}
 
 #[test]
 fn incompatible_abi_is_rejected_before_guest_create() {
-    fn leb_u32(mut v: u32, out: &mut Vec<u8>) {
-        loop {
-            let mut b = (v & 0x7F) as u8;
-            v >>= 7;
-            if v != 0 { b |= 0x80; }
-            out.push(b);
-            if v == 0 { break; }
-        }
-    }
-    fn leb_i64(mut v: i64, out: &mut Vec<u8>) {
-        loop {
-            let byte = (v & 0x7F) as u8;
-            v >>= 7;
-            let done = (v == 0 && (byte & 0x40) == 0) || (v == -1 && (byte & 0x40) != 0);
-            out.push(if done { byte } else { byte | 0x80 });
-            if done { break; }
-        }
-    }
-    fn sec(id: u8, body: &[u8], out: &mut Vec<u8>) {
-        out.push(id);
-        leb_u32(body.len() as u32, out);
-        out.extend_from_slice(body);
-    }
-    let mut wasm = vec![0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00];
-    let types: &[(&[u8], &[u8])] = &[
-        (&[0x7F], &[0x7F]), (&[0x7F, 0x7F], &[]), (&[0x7F, 0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
-        (&[0x7F], &[]), (&[0x7F, 0x7E], &[0x7E]), (&[0x7F, 0x7F, 0x7F], &[0x7F]),
-        (&[0x7F], &[0x7E]), (&[0x7F, 0x7E, 0x7F], &[0x7E]), (&[0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
-        (&[0x7F, 0x7F, 0x7E, 0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
-    ];
-    let mut ts = Vec::new();
-    leb_u32(types.len() as u32, &mut ts);
-    for (p, r) in types {
-        ts.push(0x60);
-        leb_u32(p.len() as u32, &mut ts); ts.extend_from_slice(p);
-        leb_u32(r.len() as u32, &mut ts); ts.extend_from_slice(r);
-    }
-    sec(1, &ts, &mut wasm);
-    let fs = [13u8, 0, 0, 1, 2, 3, 4, 5, 6, 7, 4, 8, 6, 9];
-    sec(3, &fs, &mut wasm);
-    sec(5, &[0x01, 0x00, 0x01], &mut wasm);
-    let exports: &[(&str, u8, u32)] = &[
-        ("memory", 2, 0), ("nv_guest_abi_info", 0, 0), ("nv_hybrid_alloc", 0, 1),
-        ("nv_hybrid_free", 0, 2), ("nv_guest_create", 0, 3), ("nv_guest_destroy", 0, 4),
-        ("nv_guest_render", 0, 5), ("nv_guest_dispatch", 0, 6), ("nv_guest_drain_captures", 0, 7),
-        ("nv_guest_tick", 0, 8), ("nv_guest_collect_overrides", 0, 9),
-        ("nv_guest_set_props", 0, 10), ("nv_guest_snapshot", 0, 11), ("nv_guest_direct_msg", 0, 12),
-    ];
-    let mut es = Vec::new();
-    leb_u32(exports.len() as u32, &mut es);
-    for &(name, kind, idx) in exports {
-        leb_u32(name.len() as u32, &mut es); es.extend_from_slice(name.as_bytes());
-        es.push(kind); leb_u32(idx, &mut es);
-    }
-    sec(7, &es, &mut wasm);
-    let mut b0 = vec![0x00, 0x20, 0x00, 0x41];
-    leb_i64(999, &mut b0);
-    b0.extend_from_slice(&[0x36, 0x00, 0x00, 0x20, 0x00, 0x41, 0x00, 0x36, 0x00, 0x04, 0x20, 0x00, 0x42]);
-    leb_i64(0xDEAD_BEEFu64 as i64, &mut b0);
-    b0.extend_from_slice(&[0x37, 0x00, 0x08, 0x41, 0x10, 0x0B]);
-    let mut b1 = vec![0x00, 0x41];
-    leb_i64(1024, &mut b1);
-    b1.push(0x0B);
-    // nv_guest_create executes `unreachable` so if handshake didn't reject first, we'd get a trap.
-    let bodies = vec![
-        b0, b1, vec![0, 0x0B], vec![0, 0x00, 0x0B], vec![0, 0x0B], vec![0, 0x42, 0, 0x0B],
-        vec![0, 0x41, 0, 0x0B], vec![0, 0x42, 0, 0x0B], vec![0, 0x42, 0, 0x0B],
-        vec![0, 0x42, 0, 0x0B], vec![0, 0x41, 0, 0x0B], vec![0, 0x42, 0, 0x0B],
-        vec![0, 0x41, 0, 0x0B],
-    ];
-    let mut cs = Vec::new();
-    leb_u32(bodies.len() as u32, &mut cs);
-    for b in bodies { leb_u32(b.len() as u32, &mut cs); cs.extend_from_slice(&b); }
-    sec(10, &cs, &mut wasm);
-    let _ = fs.len();
+    let spec = SyntheticGuestSpec {
+        abi_version: 999,
+        schema_hash: 0xDEAD_BEEF,
+        // `unreachable` proves `nv_guest_create` is never invoked when handshake rejects.
+        create_body: vec![0x00, 0x00, 0x0B],
+        ..SyntheticGuestSpec::default()
+    };
+    let wasm = spec.build();
 
     let perms = Arc::new(PermissionStore::in_memory());
     let cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
@@ -530,7 +60,6 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
     let perms = Arc::new(PermissionStore::in_memory());
     let cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
     let mut trap_cfg = cfg.clone();
-    // Modest call fuel so the infinite-loop trap trips quickly.
     trap_cfg.limits = WasmGuestLimits {
         call_fuel: 2_000_000,
         ..WasmGuestLimits::default()
@@ -542,7 +71,7 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
         "expected guest_created in nv_host_log ring buffer"
     );
 
-    // 1. Direct RuntimeApp test: NV0V dispatch + pointer capture + close request + snapshot/restore.
+    // 1. Direct RuntimeApp test: NV0V dispatch + pointer capture + close request.
     let mut ev_buf = EventBatchBuf::new();
     ev_buf.push_press(SurfaceId::new(1, 0), NodeId::NULL, TimestampUs(10_000), 10.0, 10.0);
     ev_buf.push_key_down(KeyEventInput {
@@ -561,7 +90,7 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
     assert_eq!(captures.len(), 1);
     assert_eq!(captures[0].key.id, 7);
 
-    // 2. Color scheme + snapshot/restore + Direct-FFI storage round-trip + NVHB insets.
+    // 2. Color scheme + route + storage + 8 KiB BUFFER_TOO_SMALL/nv_host_take_reply + NVHB insets.
     assert!(app.set_color_scheme(ColorScheme::Dark));
 
     let route_entry = [NvMapEntry {
@@ -578,6 +107,19 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
     }];
     // SAFETY: entries hold valid UTF-8 string slices live for this call.
     assert!(app.set_props(unsafe { NvPropsRef::from_slice(&storage_entry) }).expect("storage Direct-FFI"));
+
+    // 8 KiB storage reply exercises NV_GUEST_STATUS_BUFFER_TOO_SMALL + nv_host_take_reply!
+    let big_entry = [NvMapEntry {
+        key: NvStrSlice::from_str("large_reply_test"),
+        value: NvValue::bool(true),
+    }];
+    // SAFETY: entries hold valid UTF-8 string slices live for this call.
+    let _ = app.set_props(unsafe { NvPropsRef::from_slice(&big_entry) }).expect("large reply test");
+    assert!(
+        app.log_records().iter().any(|r| r.message == "big_reply:8192:true"),
+        "expected NV_GUEST_STATUS_BUFFER_TOO_SMALL + nv_host_take_reply round-trip, logs: {:?}",
+        app.log_records()
+    );
 
     let mut hb = NvHostEventBatchBuilder::new();
     let mut safe_payload = [0u8; 16];
@@ -600,7 +142,6 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
     }];
     // SAFETY: entries hold valid UTF-8 string slices live for this call.
     assert!(app.set_props(unsafe { NvPropsRef::from_slice(&pulse_entry) }).expect("arm pulse"));
-
     assert!(app.trap_state().is_none(), "trap before attach: {:?}", app.trap_state());
 
     // 4. Attach to a real SurfaceRuntime and verify NV02 scene + GuestOverridesTickHook!
@@ -628,7 +169,7 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
         "expected GuestOverridesTickHook to apply 0.42 publish-time opacity override"
     );
 
-    // 5. Fuel-exhaustion trap recovery: load a fresh instance, trigger infinite loop, verify trap!
+    // 5. Fuel-exhaustion trap recovery.
     let mut trap_app = WasmGuestApp::load(wasm, trap_cfg).expect("load trap guest");
     trap_app.restore_state(&snap).expect("restore snapshot");
     let spin_entry = [NvMapEntry {
@@ -651,4 +192,150 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
     let rec_out = rt.tick_ex(1.0 / 60.0, 64).expect("tick recovered guest");
     assert!(rec_out.changed);
     assert!(read_root_text(&rt).contains("route=/|scheme=light|clicks=0"));
+}
+
+#[repr(C)]
+struct MockHostOps {
+    hdr: DirectOpsHeader,
+}
+
+static RECORDED_SECURE_SERVICES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+static RECORDED_VIDEO_CLOSED: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
+
+unsafe extern "C" fn mock_secure_store_bridge(
+    _ops: *const c_void,
+    _surface: NvSurfaceToken,
+    call_id: u64,
+    method_id: u32,
+    req_ptr: *const u8,
+    req_len: usize,
+    on_done: NvAsyncBytesDone,
+    done_ctx: *mut c_void,
+) -> i32 {
+    // SAFETY: `req_ptr..req_ptr+req_len` is valid for this synchronous bridge call.
+    let req = if req_len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(req_ptr, req_len) } };
+    if method_id == 2 {
+        let mut r = ByteReader::new(req);
+        if let Ok(svc) = r.read_str(DEFAULT_MAX_BYTES) {
+            RECORDED_SECURE_SERVICES
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .expect("lock secure services")
+                .push(svc.to_owned());
+        }
+    }
+    // SAFETY: calling dispatcher completion callback.
+    unsafe { on_done(done_ctx, call_id, 0, core::ptr::null(), 0) };
+    0
+}
+
+unsafe extern "C" fn mock_video_bridge(
+    _ops: *const c_void,
+    _surface: NvSurfaceToken,
+    call_id: u64,
+    method_id: u32,
+    req_ptr: *const u8,
+    req_len: usize,
+    on_done: NvAsyncBytesDone,
+    done_ctx: *mut c_void,
+) -> i32 {
+    // SAFETY: `req_ptr..req_ptr+req_len` is valid for this synchronous bridge call.
+    let req = if req_len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(req_ptr, req_len) } };
+    match method_id {
+        2 => {
+            let sid = 77u32.to_le_bytes();
+            // SAFETY: calling dispatcher completion callback with 4-byte session_id.
+            unsafe { on_done(done_ctx, call_id, 0, sid.as_ptr(), sid.len()) };
+            0
+        }
+        3 => {
+            if let Some(b) = req.get(0..4) {
+                let sid = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                RECORDED_VIDEO_CLOSED
+                    .get_or_init(|| Mutex::new(Vec::new()))
+                    .lock()
+                    .expect("lock closed video")
+                    .push(sid);
+            }
+            // SAFETY: calling dispatcher completion callback.
+            unsafe { on_done(done_ctx, call_id, 0, core::ptr::null(), 0) };
+            0
+        }
+        _ => NvModStatus::Unsupported.as_i32(),
+    }
+}
+
+fn register_mock_service(
+    iface: u32,
+    bridge: NvDirectWireBridgeFn,
+) {
+    let iid = InterfaceId(iface);
+    let schema = 0x1111_2222_3333_4444u64 ^ u64::from(iface);
+    let ops: &'static MockHostOps = Box::leak(Box::new(MockHostOps {
+        hdr: DirectOpsHeader {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: size_of::<MockHostOps>() as u32,
+            interface_id: iid,
+            reserved: 0,
+            schema_hash: schema,
+        },
+    }));
+    // SAFETY: `ops` is leaked and valid for the lifetime of the test process.
+    let _ = unsafe {
+        DirectHostRegistry::global().register(
+            iid,
+            schema,
+            core::ptr::from_ref(ops).cast(),
+            size_of::<MockHostOps>(),
+        )
+    };
+    let _ = DirectWireBridgeRegistry::global().register_wire_bridge(iid, schema, bridge);
+}
+
+#[test]
+fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher() {
+    register_mock_service(0x0012, mock_secure_store_bridge);
+    register_mock_service(0x001C, mock_video_bridge);
+
+    let wasm = compile_real_guest_wasm();
+    let perms = Arc::new(PermissionStore::in_memory());
+    let cfg = WasmGuestConfig::new(SurfaceId::new(2, 0), "https://nativeview.org", Arc::clone(&perms));
+    let mut app = WasmGuestApp::load(wasm, cfg).expect("load guest");
+
+    let entry = [NvMapEntry {
+        key: NvStrSlice::from_str("direct_forward_test"),
+        value: NvValue::bool(true),
+    }];
+    // SAFETY: entries hold valid UTF-8 strings for this call.
+    let _ = app
+        .set_props(unsafe { NvPropsRef::from_slice(&entry) })
+        .expect("direct_forward_test");
+
+    let logs: Vec<String> = app.log_records().into_iter().map(|r| r.message).collect();
+    assert!(
+        logs.iter().any(|m| m == "ss_set:Ok(())"),
+        "secure-store::set must succeed through DirectWireDispatcher; logs={logs:?}"
+    );
+    assert!(
+        logs.iter().any(|m| m == "video:Ok(()):77:Ok(())"),
+        "video::create_session + close_session must succeed without double-evaluation; logs={logs:?}"
+    );
+
+    // Verify secure-store service was single-prefixed (NEVER double-prefixed!).
+    let expected_prefix = format!("nv-guest:{}:e2e_svc", app.origin_id().as_hex());
+    let recorded = RECORDED_SECURE_SERVICES.get().unwrap().lock().unwrap().clone();
+    assert!(
+        recorded.iter().any(|s| s == &expected_prefix),
+        "expected single-prefixed `{expected_prefix}`, got {recorded:?}"
+    );
+    assert!(
+        recorded.iter().all(|s| !s.starts_with("nv-guest:") || s.matches("nv-guest:").count() == 1),
+        "service name must NEVER be double-prefixed: {recorded:?}"
+    );
+    // Verify PermissionStore tracked exactly 1 key (not double-recorded!).
+    assert_eq!(perms.tracked_secure_keys(app.origin_id()).len(), 1);
+
+    // Verify video::close_session reached the mock host bridge with session_id 77!
+    let closed = RECORDED_VIDEO_CLOSED.get().unwrap().lock().unwrap().clone();
+    assert!(closed.contains(&77), "expected video session 77 closed, got {closed:?}");
 }

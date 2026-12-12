@@ -231,19 +231,63 @@ fn has_deny_by_default_arm(src: &str) -> bool {
     let Ok(ast) = syn::parse_file(src) else {
         return false;
     };
-    struct Scan(bool);
-    impl<'ast> Visit<'ast> for Scan {
-        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
-            if matches!(arm.pat, syn::Pat::Wild(_)) {
-                let body = quote::ToTokens::to_token_stream(&arm.body).to_string();
-                if body.contains("Deny") && body.contains("PermissionDenied") {
-                    self.0 = true;
+
+    fn is_origin_policy_proxy_impl(imp: &syn::ItemImpl) -> bool {
+        if imp.trait_.is_some() {
+            return false;
+        }
+        let syn::Type::Path(tp) = &*imp.self_ty else {
+            return false;
+        };
+        tp.path
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == "OriginPolicyProxy")
+    }
+
+    fn is_service_id_expr(expr: &syn::Expr) -> bool {
+        let syn::Expr::Path(ep) = expr else {
+            return false;
+        };
+        ep.qself.is_none() && ep.path.is_ident("service_id")
+    }
+
+    struct MatchScan(bool);
+    impl<'ast> Visit<'ast> for MatchScan {
+        fn visit_expr_match(&mut self, node: &'ast syn::ExprMatch) {
+            if is_service_id_expr(&node.expr) {
+                for arm in &node.arms {
+                    if matches!(arm.pat, syn::Pat::Wild(_)) && arm.guard.is_none() {
+                        let body = quote::ToTokens::to_token_stream(&arm.body).to_string();
+                        if body.contains("Deny") && body.contains("PermissionDenied") {
+                            self.0 = true;
+                        }
+                    }
                 }
             }
-            visit::visit_arm(self, arm);
+            visit::visit_expr_match(self, node);
         }
     }
-    let mut scan = Scan(false);
-    scan.visit_file(&ast);
-    scan.0
+
+    for item in &ast.items {
+        let syn::Item::Impl(imp) = item else {
+            continue;
+        };
+        if !is_origin_policy_proxy_impl(imp) {
+            continue;
+        }
+        for impl_item in &imp.items {
+            let syn::ImplItem::Fn(func) = impl_item else {
+                continue;
+            };
+            if func.sig.ident == "evaluate_call" {
+                let mut scan = MatchScan(false);
+                scan.visit_block(&func.block);
+                if scan.0 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }

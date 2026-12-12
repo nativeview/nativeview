@@ -4,10 +4,10 @@ use std::borrow::Cow;
 
 use nativeview_abi::NvModStatus;
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
-use nativeview_http::{parse_url, HttpRequest, SsrfPolicy};
+use nativeview_http::{parse_url, HttpRequest};
 
 use crate::manifest::parse::canonical_origin_from_parsed;
-use crate::sanitize::is_loopback_host;
+use crate::sanitize::{check_host_ssrf, is_loopback_host, starts_with_ascii_ci};
 
 use super::events::read_u32_head;
 use super::store::Capability;
@@ -18,10 +18,31 @@ const MAX_URL_BYTES: usize = 8 * 1024;
 impl OriginPolicyProxy {
     pub(crate) fn handle_app_scene<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
         match method_id {
-            1 | 9 | 14 => ProxyAction::Forward {
+            // 1 = capabilities(), 14 = list_displays()
+            1 | 14 => ProxyAction::Forward {
                 req: Cow::Borrowed(req),
                 post_reply: PostReplyAction::None,
             },
+            // 9 = set_surface_title(surface_id: u32, title: String)
+            9 => {
+                let mut r = ByteReader::new(req);
+                let Ok(sid) = r.read_u32() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                let Ok(_title) = r.read_str(DEFAULT_MAX_BYTES) else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if !self.owns_surface_id(sid) {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                ProxyAction::Forward {
+                    req: Cow::Borrowed(req),
+                    post_reply: PostReplyAction::None,
+                }
+            }
             2..=8 | 10..=13 => ProxyAction::Deny(NvModStatus::PermissionDenied),
             _ => ProxyAction::Deny(NvModStatus::InvalidArg),
         }
@@ -145,18 +166,9 @@ impl OriginPolicyProxy {
                     post_reply: PostReplyAction::None,
                 }
             }
-            14 => {
-                let Some(sid) = read_u32_head(req) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if !self.webview_is_same_origin(sid) {
-                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
-            }
+            // 14 = evaluate_script: always denied for untrusted guests to prevent TOCTOU
+            // cross-origin JavaScript injection after client-side redirects/navigations.
+            14 => ProxyAction::Deny(NvModStatus::PermissionDenied),
             6..=13 => {
                 let Some(sid) = read_u32_head(req) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
@@ -230,15 +242,21 @@ impl OriginPolicyProxy {
         if method_id != 1 {
             return ProxyAction::Deny(NvModStatus::InvalidArg);
         }
-        let Ok(http_req) = HttpRequest::decode_exact(req) else {
+        let Ok(mut http_req) = HttpRequest::decode_exact(req) else {
             return ProxyAction::Deny(NvModStatus::Codec);
         };
         if !self.is_allowed_http_url(&http_req.url) {
             return ProxyAction::Deny(NvModStatus::PermissionDenied);
         }
-        ProxyAction::Forward {
-            req: Cow::Borrowed(req),
-            post_reply: PostReplyAction::None,
+        // Force `follow_redirects = false` so an allowed origin cannot 3xx-redirect to a
+        // disallowed cross-origin host or internal IP without proxy validation.
+        http_req.follow_redirects = false;
+        match http_req.encode_to_vec() {
+            Ok(rewritten) => ProxyAction::Forward {
+                req: Cow::Owned(rewritten),
+                post_reply: PostReplyAction::None,
+            },
+            Err(_) => ProxyAction::Deny(NvModStatus::Codec),
         }
     }
 
@@ -256,26 +274,15 @@ impl OriginPolicyProxy {
         if !parsed.is_https && (!self.allow_local_dev || !is_loopback_host(&parsed.host)) {
             return false;
         }
-        if let Ok(ip) = parsed
-            .host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<std::net::IpAddr>()
-        {
-            let ssrf = if self.allow_local_dev {
-                SsrfPolicy::AllowLoopback
-            } else {
-                SsrfPolicy::BlockNonGlobal
-            };
-            if !nativeview_http::is_ip_allowed(ip, ssrf) {
-                return false;
-            }
+        if !check_host_ssrf(&parsed.host, self.allow_local_dev) {
+            return false;
         }
         let origin = canonical_origin_from_parsed(&parsed);
         if origin == self.canonical_origin {
             return true;
         }
         self.allowed_http_origins.iter().any(|o| o == &origin)
+            && self.require_capability(Capability::HttpCrossOrigin).is_ok()
     }
 
     pub(crate) fn is_allowed_webview_url(&self, raw_url: &str, allow_empty: bool) -> bool {
@@ -291,7 +298,7 @@ impl OriginPolicyProxy {
         if !parsed.is_https && (!self.allow_local_dev || !is_loopback_host(&parsed.host)) {
             return false;
         }
-        true
+        check_host_ssrf(&parsed.host, self.allow_local_dev)
     }
 }
 
@@ -305,25 +312,14 @@ pub(crate) fn is_allowed_linking_url(raw: &str) -> bool {
     {
         return false;
     }
-    let lower: String = trimmed
-        .bytes()
-        .take(10)
-        .map(|b| (b as char).to_ascii_lowercase())
-        .collect();
-    if lower.starts_with("https://") || lower.starts_with("http://") {
+    if starts_with_ascii_ci(trimmed, "https://") || starts_with_ascii_ci(trimmed, "http://") {
         return parse_url(trimmed, MAX_URL_BYTES).is_ok();
     }
-    if let Some(rest) = trimmed
-        .strip_prefix("mailto:")
-        .or_else(|| trimmed.strip_prefix("MAILTO:"))
-    {
-        return !rest.is_empty();
+    if starts_with_ascii_ci(trimmed, "mailto:") {
+        return trimmed.len() > 7;
     }
-    if let Some(rest) = trimmed
-        .strip_prefix("tel:")
-        .or_else(|| trimmed.strip_prefix("TEL:"))
-    {
-        return !rest.is_empty();
+    if starts_with_ascii_ci(trimmed, "tel:") {
+        return trimmed.len() > 4;
     }
     false
 }

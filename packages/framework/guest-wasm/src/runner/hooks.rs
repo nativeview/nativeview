@@ -12,6 +12,8 @@ use nativeview_engine::{
 };
 use nativeview_tables::Transform2D;
 
+use crate::error::GuestTrapKind;
+
 use super::calls::{GuestVm, OverrideSyncState};
 
 /// [`AppTickHook`] registered automatically by [`super::WasmGuestApp::install_tick_hooks`].
@@ -87,13 +89,19 @@ impl AppTickHook for GuestOverridesTickHook {
             if bytes.is_empty() {
                 return;
             }
-            if decode_publish_overrides_with(
+            if let Err(err) = decode_publish_overrides_with(
                 bytes,
                 |raw| self.overrides_scratch.push(raw),
                 |node, mask| self.settled_scratch.push((node, mask)),
-            )
-            .is_err()
-            {
+            ) {
+                self.overrides_scratch.clear();
+                self.settled_scratch.clear();
+                self.sync.has_overrides.store(false, Ordering::Release);
+                vm.record_custom_trap(
+                    GuestTrapKind::InvalidAbiOutput,
+                    "nv_guest_collect_overrides",
+                    format!("corrupt publish override payload: {err}"),
+                );
                 return;
             }
         }

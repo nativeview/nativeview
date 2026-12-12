@@ -44,15 +44,19 @@ pub(crate) enum CachedTickDemand {
     Idle,
     NextFrame,
     AtDeadline(u64),
+    RelativeAfterMs(u32),
 }
 
 impl CachedTickDemand {
     #[inline]
-    pub(crate) fn from_guest(demand: GuestTickDemand, now_ms: u64) -> Self {
+    pub(crate) fn from_guest(demand: GuestTickDemand, now_ms: Option<u64>) -> Self {
         match demand.normalize() {
             GuestTickDemand::Idle => Self::Idle,
             GuestTickDemand::NextFrame => Self::NextFrame,
-            GuestTickDemand::AfterMs(ms) => Self::AtDeadline(now_ms.saturating_add(u64::from(ms))),
+            GuestTickDemand::AfterMs(ms) => match now_ms {
+                Some(now) => Self::AtDeadline(now.saturating_add(u64::from(ms))),
+                None => Self::RelativeAfterMs(ms),
+            },
         }
     }
 
@@ -61,6 +65,7 @@ impl CachedTickDemand {
         match self {
             Self::Idle => TickDemand::Idle,
             Self::NextFrame => TickDemand::NextFrame,
+            Self::RelativeAfterMs(ms) => TickDemand::AfterMs(ms),
             Self::AtDeadline(deadline) => {
                 if now_ms >= deadline {
                     TickDemand::NextFrame
@@ -189,10 +194,15 @@ impl GuestVm {
         Some((ptr, len))
     }
 
-    fn free_in_guest(&mut self, ptr: u32, len: u32) {
-        if ptr != 0 && len != 0 && !self.is_trapped() {
-            let _ = self.exports.free.call(&mut self.store, (ptr, len));
+    fn free_in_guest(&mut self, ptr: u32, len: u32) -> bool {
+        if ptr == 0 || len == 0 || self.is_trapped() {
+            return !self.is_trapped();
         }
+        if let Err(e) = self.exports.free.call(&mut self.store, (ptr, len)) {
+            self.record_wasmi_trap("nv_hybrid_free", &e);
+            return false;
+        }
+        true
     }
 
     /// Calls `nv_guest_render`, sanitizes the `NV02` delta, and copies sanitized bytes into
@@ -265,9 +275,13 @@ impl GuestVm {
             .exports
             .dispatch
             .call(&mut self.store, (self.handle, ptr, len));
-        self.free_in_guest(ptr, len);
         match res {
-            Ok(bits) => DispatchResult::from_bits_truncate(bits),
+            Ok(bits) => {
+                if !self.free_in_guest(ptr, len) {
+                    return DispatchResult::empty();
+                }
+                DispatchResult::from_bits_truncate(bits)
+            }
             Err(e) => {
                 self.record_wasmi_trap("nv_guest_dispatch", &e);
                 DispatchResult::empty()
@@ -396,11 +410,13 @@ impl GuestVm {
             .exports
             .set_props
             .call(&mut self.store, (self.handle, kind, ptr, len));
-        if allocated {
-            self.free_in_guest(ptr, len);
-        }
         match res {
-            Ok(v) => v != 0,
+            Ok(v) => {
+                if allocated && !self.free_in_guest(ptr, len) {
+                    return false;
+                }
+                v != 0
+            }
             Err(e) => {
                 self.record_wasmi_trap("nv_guest_set_props", &e);
                 false
@@ -456,9 +472,13 @@ impl GuestVm {
             &mut self.store,
             (self.handle, msg_kind, id_or_service, status_or_event, flags, ptr, len),
         );
-        self.free_in_guest(ptr, len);
         match res {
-            Ok(v) => v != 0,
+            Ok(v) => {
+                if !self.free_in_guest(ptr, len) {
+                    return false;
+                }
+                v != 0
+            }
             Err(e) => {
                 self.record_wasmi_trap("nv_guest_direct_msg", &e);
                 false

@@ -1,175 +1,23 @@
 //! The 5 strictly non-re-entrant `nv_host` WASM imports (`nv_host_call`, `nv_host_take_reply`,
 //! `nv_host_wake`, `nv_host_clock_ms`, `nv_host_log`) and `wasmi` [`HostState`].
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{
-    HostServiceId, InterfaceId, NvBufferSlice, NvHostCallbacks, NvHostStatus, NvModStatus,
+    InterfaceId, NvBufferSlice, NvHostCallbacks, NvHostStatus, NvModStatus,
     MAX_HOST_RPC_PAYLOAD_BYTES, METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR,
     NV_GUEST_STATUS_BUFFER_TOO_SMALL, NV_HOST_CLOCK_MONOTONIC, NV_HOST_CLOCK_WALL_UTC,
     SERVICE_WINDOW,
 };
 use nativeview_codec::{ByteSink, ByteWriter};
-use nativeview_engine::WakeBridge;
-use nv_runtime::direct::wire_dispatch::{
-    DirectCallTag, DirectWireDispatcher, DirectWireSink,
-};
+use nv_runtime::direct::wire_dispatch::{DirectCallTag, DirectWireDispatcher};
 use wasmi::{Caller, Linker, Memory, StoreLimits};
 
 use crate::error::{GuestLoadError, GuestLogBuffer, GuestLogLevel, MAX_LOG_MESSAGE_BYTES};
-use crate::policy::{OriginPolicyProxy, PostReplyAction, ProxyAction, SVC_NOTIFICATIONS};
+use crate::policy::{OriginPolicyProxy, ProxyAction, SVC_NOTIFICATIONS};
 
-/// Pending async completion delivered back to the guest on the owner thread.
-pub(crate) struct PendingCompletion {
-    pub(crate) req_id: u64,
-    pub(crate) status: i32,
-    pub(crate) payload: Vec<u8>,
-}
-
-/// Pending filtered `DirectEventHub` event delivered back to the guest on the owner thread.
-pub(crate) struct PendingEvent {
-    pub(crate) service_id: HostServiceId,
-    pub(crate) event_id: u32,
-    pub(crate) flags: u32,
-    pub(crate) payload: Vec<u8>,
-}
-
-/// Thread-safe inbound completion & event queue bridging [`DirectWireSink`] onto the owner thread.
-pub(crate) struct GuestAsyncQueues {
-    pub(crate) has_pending: AtomicBool,
-    pub(crate) wake_pending: AtomicBool,
-    pub(crate) wake_bridge: Mutex<Option<Arc<WakeBridge>>>,
-    pub(crate) completions: Mutex<VecDeque<PendingCompletion>>,
-    pub(crate) events: Mutex<VecDeque<PendingEvent>>,
-    pub(crate) pending_post_replies: Mutex<HashMap<u64, PostReplyAction>>,
-}
-
-impl GuestAsyncQueues {
-    pub(crate) fn new() -> Self {
-        Self {
-            has_pending: AtomicBool::new(false),
-            wake_pending: AtomicBool::new(false),
-            wake_bridge: Mutex::new(None),
-            completions: Mutex::new(VecDeque::new()),
-            events: Mutex::new(VecDeque::new()),
-            pending_post_replies: Mutex::new(HashMap::new()),
-        }
-    }
-
-    pub(crate) fn trigger_wake(&self) {
-        self.wake_pending.store(true, Ordering::Release);
-        let bridge = self
-            .wake_bridge
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if let Some(b) = bridge {
-            b.trigger();
-        }
-    }
-
-    pub(crate) fn push_completion(&self, req_id: u64, status: i32, payload: Vec<u8>) {
-        self.completions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(PendingCompletion {
-                req_id,
-                status,
-                payload,
-            });
-        self.has_pending.store(true, Ordering::Release);
-        self.trigger_wake();
-    }
-
-    pub(crate) fn push_event(
-        &self,
-        service_id: HostServiceId,
-        event_id: u32,
-        flags: u32,
-        payload: Vec<u8>,
-    ) {
-        self.events
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(PendingEvent {
-                service_id,
-                event_id,
-                flags,
-                payload,
-            });
-        self.has_pending.store(true, Ordering::Release);
-        self.trigger_wake();
-    }
-
-    pub(crate) fn clear_all(&self) {
-        self.completions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-        self.events.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.pending_post_replies
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-        self.has_pending.store(false, Ordering::Release);
-        self.wake_pending.store(false, Ordering::Release);
-    }
-}
-
-/// [`DirectWireSink`] enforcing `(origin_id, reload_gen)` fencing and `OriginPolicyProxy::filter_event`.
-pub(crate) struct GuestWireSink {
-    proxy: Arc<OriginPolicyProxy>,
-    queues: Arc<GuestAsyncQueues>,
-}
-
-impl GuestWireSink {
-    pub(crate) fn new(proxy: Arc<OriginPolicyProxy>, queues: Arc<GuestAsyncQueues>) -> Self {
-        Self { proxy, queues }
-    }
-}
-
-impl DirectWireSink for GuestWireSink {
-    fn on_reply(&self, tag: DirectCallTag, status: i32, payload: &[u8]) {
-        // Drop late async completions whenever the `(origin_id, reload_gen)` fence has moved.
-        if tag.group != self.proxy.reload_gen() {
-            return;
-        }
-        let post = self
-            .queues
-            .pending_post_replies
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&tag.call_id)
-            .unwrap_or(PostReplyAction::None);
-        let filtered = self.proxy.apply_post_reply(&post, status, payload);
-        self.queues
-            .push_completion(tag.call_id, status, filtered.into_owned());
-    }
-
-    fn on_event(
-        &self,
-        group: u64,
-        service_id: HostServiceId,
-        event_id: u32,
-        flags: u32,
-        payload: &[u8],
-    ) {
-        if group != self.proxy.reload_gen() {
-            return;
-        }
-        let Some(filtered) = self
-            .proxy
-            .filter_event(service_id, event_id, flags, payload)
-        else {
-            return;
-        };
-        self.queues
-            .push_event(service_id, event_id, flags, filtered.into_owned());
-    }
-}
+use super::queues::{GuestAsyncQueues, PendingAsyncCall, MAX_PENDING_ASYNC_CALLS};
 
 /// Mutable host state owned by the `wasmi::Store<HostState>`.
 pub(crate) struct HostState {
@@ -182,6 +30,7 @@ pub(crate) struct HostState {
     pub(crate) stashed_reply: Option<Vec<u8>>,
     pub(crate) host_callbacks: Option<NvHostCallbacks>,
     pub(crate) memory: Option<Memory>,
+    pub(crate) abi_validated: bool,
 }
 
 // SAFETY: `NvHostCallbacks` is a plain C function-pointer table whose `host_ctx` is only
@@ -288,6 +137,11 @@ fn handle_nv_host_call(
     // Clearing any forgotten stashed sync reply prevents stale replies from leaking across calls.
     caller.data_mut().stashed_reply = None;
 
+    // Reject any host call attempted during WASM `start` or before `nv_guest_abi_info` passes.
+    if !caller.data().abi_validated {
+        return NvModStatus::PermissionDenied.as_i32();
+    }
+
     if (req_len as usize) > MAX_HOST_RPC_PAYLOAD_BYTES {
         return NvModStatus::InvalidArg.as_i32();
     }
@@ -312,16 +166,29 @@ fn handle_nv_host_call(
     }
 
     // Async cancel sentinel (`method_id == 0`).
+    // Never drop `PostReplyAction` for an in-flight call until `cancel_call` confirms cancellation
+    // (meaning `on_reply` will never fire) or `on_reply` consumes it on completion.
     if method_id == 0 {
         if async_req_id != 0 {
             let dispatcher = Arc::clone(&caller.data().dispatcher);
             let queues = Arc::clone(&caller.data().queues);
-            queues
-                .pending_post_replies
+            let matching_ids: Vec<u64> = queues
+                .pending_calls
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .remove(&async_req_id);
-            let _ = dispatcher.cancel_call(async_req_id);
+                .iter()
+                .filter(|(_, entry)| entry.guest_req_id == async_req_id)
+                .map(|(&internal_id, _)| internal_id)
+                .collect();
+            for internal_id in matching_ids {
+                if dispatcher.cancel_call(internal_id) > 0 {
+                    queues
+                        .pending_calls
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&internal_id);
+                }
+            }
         }
         return NvModStatus::Ok.as_i32();
     }
@@ -375,16 +242,23 @@ fn handle_nv_host_call(
                 );
                 write_sync_reply(caller, status, &reply_owned, resp_ptr, resp_cap, resp_len_out)
             } else {
-                if post_reply != PostReplyAction::None {
-                    queues
-                        .pending_post_replies
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(async_req_id, post_reply);
+                let internal_call_id = queues.next_call_id();
+                {
+                    let mut map = queues.pending_calls.lock().unwrap_or_else(|e| e.into_inner());
+                    if map.len() >= MAX_PENDING_ASYNC_CALLS {
+                        return NvModStatus::IoError.as_i32();
+                    }
+                    map.insert(
+                        internal_call_id,
+                        PendingAsyncCall {
+                            guest_req_id: async_req_id,
+                            post_reply,
+                        },
+                    );
                 }
                 let tag = DirectCallTag {
                     group: proxy.reload_gen(),
-                    call_id: async_req_id,
+                    call_id: internal_call_id,
                 };
                 dispatcher.call(tag, InterfaceId(service_id), expected_schema, method_id, &req);
                 NvModStatus::Ok.as_i32()
@@ -407,9 +281,28 @@ fn handle_service_window(
         let _ = write_u32_to_guest(caller, resp_len_out, 0);
         return NvModStatus::Ok.as_i32();
     }
-    // Only allow safe policy-checked window methods (`METHOD_WINDOW_SET_INSPECTOR`).
+    // `METHOD_WINDOW_SET_INSPECTOR` is restricted to explicit local dev mode.
     if method_id != METHOD_WINDOW_SET_INSPECTOR {
         return NvModStatus::PermissionDenied.as_i32();
+    }
+    if !caller.data().proxy.allow_local_dev() {
+        return NvModStatus::PermissionDenied.as_i32();
+    }
+    // Validate guest response buffer range BEFORE allocating any host scratch buffer.
+    let cap = resp_cap as usize;
+    if cap > MAX_HOST_RPC_PAYLOAD_BYTES {
+        return NvModStatus::InvalidArg.as_i32();
+    }
+    if cap > 0 {
+        let Some(mem) = caller.data().memory else {
+            return NvModStatus::InternalError.as_i32();
+        };
+        let Some(end) = (resp_ptr as usize).checked_add(cap) else {
+            return NvModStatus::InvalidArg.as_i32();
+        };
+        if end > mem.data(&*caller).len() {
+            return NvModStatus::InvalidArg.as_i32();
+        }
     }
     let Some(cb) = caller.data().host_callbacks else {
         return NvModStatus::Unsupported.as_i32();
@@ -417,7 +310,6 @@ fn handle_service_window(
     let Some(invoke) = cb.invoke else {
         return NvModStatus::Unsupported.as_i32();
     };
-    let cap = (resp_cap as usize).min(MAX_HOST_RPC_PAYLOAD_BYTES);
     let mut out_buf = vec![0u8; cap];
     let mut out_len: usize = 0;
     // SAFETY: `cb` was bound by `SurfaceRuntime` for the lifetime of this app on the owner thread.
@@ -456,6 +348,9 @@ fn handle_nv_host_take_reply(
     resp_ptr: u32,
     resp_len: u32,
 ) -> i32 {
+    if !caller.data().abi_validated {
+        return NvModStatus::PermissionDenied.as_i32();
+    }
     // Always clear stash immediately even if caller passes a mismatched length.
     let Some(stashed) = caller.data_mut().stashed_reply.take() else {
         return NvModStatus::InvalidArg.as_i32();
@@ -504,7 +399,6 @@ fn write_sync_reply(
         return NvModStatus::InvalidArg.as_i32();
     }
     if payload.len() > (resp_cap as usize) {
-        // Only stash positive/Ok replies exceeding scratch cap; errors still report length 0 if oversized.
         if status == NvModStatus::Ok.as_i32() {
             caller.data_mut().stashed_reply = Some(payload.to_vec());
             if write_u32_to_guest(caller, resp_len_out, payload.len() as u32).is_err() {

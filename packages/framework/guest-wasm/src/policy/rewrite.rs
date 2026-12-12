@@ -1,15 +1,17 @@
-//! Core Direct-FFI policy dispatch (`OriginPolicyProxy::evaluate_call`) plus `storage`,
-//! `secure-store`, `linking`, `clipboard`, and `notifications` isolation/rewriting.
+//! Core Direct-FFI policy dispatch (`OriginPolicyProxy::evaluate_call`) plus `gpu-canvas`,
+//! `storage`, `secure-store`, `linking`, and `clipboard` isolation/rewriting.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use nativeview_abi::{BatchError, NvModStatus, NV_DIRECT_METHOD_SUBMIT_BATCH};
-use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteSink, ByteWriter, DEFAULT_MAX_BYTES};
 use nativeview_storage::spec::{
     StorageBatchIter, StorageBatchOpRef, StorageHybrid, NV_MOD_STORAGE_METHOD_DELETE,
     NV_MOD_STORAGE_METHOD_GET, NV_MOD_STORAGE_METHOD_PUT,
 };
 
+use super::events::read_u32_head;
 use super::store::Capability;
 use super::web_net::is_allowed_linking_url;
 use super::{
@@ -18,6 +20,9 @@ use super::{
     SVC_MEDIA_PICKER, SVC_NOTIFICATIONS, SVC_SECURE_STORE, SVC_SHARE, SVC_SPLASH, SVC_STORAGE,
     SVC_SYSTEM_ENV, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
 };
+
+/// Wire byte length of `CpuFrameDescriptor` (`#[nv_hybrid_struct(size = 32)]`).
+const CPU_FRAME_DESCRIPTOR_BYTES: usize = 32;
 
 impl OriginPolicyProxy {
     /// Evaluates policy for `(service_id, method_id, req)` and returns whether to deny, serve
@@ -29,10 +34,11 @@ impl OriginPolicyProxy {
         req: &'a [u8],
     ) -> ProxyAction<'a> {
         match service_id {
-            SVC_HAPTICS | SVC_SPLASH | SVC_GPU_CANVAS | SVC_SYSTEM_ENV => ProxyAction::Forward {
+            SVC_HAPTICS | SVC_SPLASH | SVC_SYSTEM_ENV => ProxyAction::Forward {
                 req: Cow::Borrowed(req),
                 post_reply: PostReplyAction::None,
             },
+            SVC_GPU_CANVAS => self.handle_gpu_canvas(method_id, req),
             SVC_FILESYSTEM => ProxyAction::Deny(NvModStatus::Unsupported),
             SVC_DESKTOP_MENU | SVC_WIDGETS => ProxyAction::Deny(NvModStatus::PermissionDenied),
             SVC_STORAGE => self.handle_storage(method_id, req),
@@ -50,6 +56,53 @@ impl OriginPolicyProxy {
             SVC_HTTP => self.handle_http(method_id, req),
             // Deny-by-default for any unknown service_id.
             _ => ProxyAction::Deny(NvModStatus::PermissionDenied),
+        }
+    }
+
+    fn handle_gpu_canvas<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
+        match method_id {
+            // 1 = capabilities()
+            1 => ProxyAction::Forward {
+                req: Cow::Borrowed(req),
+                post_reply: PostReplyAction::None,
+            },
+            // 2 = publish_gpu_frame: raw OS GPU handles (IOSurface/DMA-BUF/D3D11/AHB) are strictly
+            // forbidden for untrusted WASM guests.
+            2 => ProxyAction::Deny(NvModStatus::PermissionDenied),
+            // 3 = publish_cpu_frame(frame: CpuFrameDescriptor, pixels: Vec<u8>)
+            3 => {
+                if req.len() < CPU_FRAME_DESCRIPTOR_BYTES {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                let Some(sid) = read_u32_head(req) else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if !self.owns_surface_id(sid) {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                ProxyAction::Forward {
+                    req: Cow::Borrowed(req),
+                    post_reply: PostReplyAction::None,
+                }
+            }
+            // 4 = remove_surface(surface_id: u32)
+            4 => {
+                let mut r = ByteReader::new(req);
+                let Ok(sid) = r.read_u32() else {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                };
+                if r.finish().is_err() {
+                    return ProxyAction::Deny(NvModStatus::Codec);
+                }
+                if !self.owns_surface_id(sid) {
+                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
+                }
+                ProxyAction::Forward {
+                    req: Cow::Borrowed(req),
+                    post_reply: PostReplyAction::None,
+                }
+            }
+            _ => ProxyAction::Deny(NvModStatus::InvalidArg),
         }
     }
 
@@ -161,18 +214,39 @@ impl OriginPolicyProxy {
                 let Ok(mut iter) = StorageBatchIter::parse(req) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
-                let mut delta_add = 0usize;
+                let mut projected = *quota;
+                let mut staged: HashMap<(&str, &[u8]), usize> = HashMap::new();
                 for item in &mut iter {
                     match item {
-                        Ok((_, StorageBatchOpRef::Put { key, value, .. })) => {
-                            delta_add = delta_add
-                                .saturating_add(key.len())
-                                .saturating_add(value.len());
-                            if quota.saturating_add(delta_add) > max_bytes {
+                        Ok((_, StorageBatchOpRef::Put { namespace, key, value })) => {
+                            let prev = match staged.get(&(namespace, key)) {
+                                Some(&sz) => sz,
+                                None => engine
+                                    .get(namespace, key)
+                                    .ok()
+                                    .flatten()
+                                    .map_or(0, |v| key.len().saturating_add(v.len())),
+                            };
+                            let new_sz = key.len().saturating_add(value.len());
+                            projected = projected.saturating_sub(prev).saturating_add(new_sz);
+                            if projected > max_bytes {
                                 return ProxyAction::Deny(NvModStatus::IoError);
                             }
+                            staged.insert((namespace, key), new_sz);
                         }
-                        Ok(_) => {}
+                        Ok((_, StorageBatchOpRef::Delete { namespace, key })) => {
+                            let prev = match staged.get(&(namespace, key)) {
+                                Some(&sz) => sz,
+                                None => engine
+                                    .get(namespace, key)
+                                    .ok()
+                                    .flatten()
+                                    .map_or(0, |v| key.len().saturating_add(v.len())),
+                            };
+                            projected = projected.saturating_sub(prev);
+                            staged.insert((namespace, key), 0);
+                        }
+                        Ok((_, StorageBatchOpRef::Get { .. })) => {}
                         Err((_, st)) => return ProxyAction::Deny(st),
                     }
                 }
@@ -181,7 +255,7 @@ impl OriginPolicyProxy {
                     reply.extend_from_slice(bytes);
                 }) {
                     Ok(()) => {
-                        *quota = quota.saturating_add(delta_add);
+                        *quota = projected;
                         ProxyAction::LocalReply {
                             status: NvModStatus::Ok,
                             payload: reply,
@@ -319,209 +393,5 @@ impl OriginPolicyProxy {
             },
             _ => ProxyAction::Deny(NvModStatus::InvalidArg),
         }
-    }
-
-    fn handle_notifications<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
-        match method_id {
-            11..=15 | 17 => ProxyAction::Deny(NvModStatus::PermissionDenied),
-            1 | 2 => ProxyAction::Forward {
-                req: Cow::Borrowed(req),
-                post_reply: PostReplyAction::None,
-            },
-            3 => {
-                if let Err(st) = self.require_capability(Capability::Notifications) {
-                    return ProxyAction::Deny(st);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
-            }
-            4 => {
-                if let Err(st) = self.require_capability(Capability::Notifications) {
-                    return ProxyAction::Deny(st);
-                }
-                match self.rewrite_notification_schedule(req) {
-                    Ok(rewritten) => ProxyAction::Forward {
-                        req: Cow::Owned(rewritten),
-                        post_reply: PostReplyAction::None,
-                    },
-                    Err(st) => ProxyAction::Deny(st),
-                }
-            }
-            5 => {
-                if let Err(st) = self.require_capability(Capability::Notifications) {
-                    return ProxyAction::Deny(st);
-                }
-                let mut r = ByteReader::new(req);
-                let Ok(guest_id) = r.read_str(DEFAULT_MAX_BYTES) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if r.finish().is_err() {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                }
-                let Some(os_id) = self.lookup_os_notification_id(guest_id) else {
-                    return ProxyAction::LocalReply {
-                        status: NvModStatus::Ok,
-                        payload: Vec::new(),
-                    };
-                };
-                let mut w = ByteWriter::new();
-                if w.put_str(&os_id).is_err() {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Owned(w.into_bytes()),
-                    post_reply: PostReplyAction::None,
-                }
-            }
-            6 => {
-                if let Err(st) = self.require_capability(Capability::Notifications) {
-                    return ProxyAction::Deny(st);
-                }
-                ProxyAction::CancelNotifications {
-                    os_ids: self.take_all_os_notification_ids(),
-                }
-            }
-            7 | 8 | 16 => {
-                if let Err(st) = self.require_capability(Capability::Notifications) {
-                    return ProxyAction::Deny(st);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::FilterNotifications { method_id },
-                }
-            }
-            9 => {
-                if let Err(st) = self.require_capability(Capability::Notifications) {
-                    return ProxyAction::Deny(st);
-                }
-                match self.rewrite_notification_channel(req) {
-                    Ok(rewritten) => ProxyAction::Forward {
-                        req: Cow::Owned(rewritten),
-                        post_reply: PostReplyAction::None,
-                    },
-                    Err(st) => ProxyAction::Deny(st),
-                }
-            }
-            10 => {
-                if let Err(st) = self.require_capability(Capability::Notifications) {
-                    return ProxyAction::Deny(st);
-                }
-                let mut r = ByteReader::new(req);
-                let Ok(guest_ch) = r.read_str(DEFAULT_MAX_BYTES) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if r.finish().is_err() {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                }
-                let Some(os_ch) = self.lookup_os_channel_id(guest_ch) else {
-                    return ProxyAction::LocalReply {
-                        status: NvModStatus::Ok,
-                        payload: Vec::new(),
-                    };
-                };
-                let mut w = ByteWriter::new();
-                if w.put_str(&os_ch).is_err() {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Owned(w.into_bytes()),
-                    post_reply: PostReplyAction::None,
-                }
-            }
-            _ => ProxyAction::Deny(NvModStatus::InvalidArg),
-        }
-    }
-
-    fn rewrite_notification_schedule(&self, req: &[u8]) -> Result<Vec<u8>, NvModStatus> {
-        let mut r = ByteReader::new(req);
-        let guest_id = r.read_str(DEFAULT_MAX_BYTES).map_err(|_| NvModStatus::Codec)?;
-        let title = r.read_str(DEFAULT_MAX_BYTES).map_err(|_| NvModStatus::Codec)?;
-        let body = r.read_str(DEFAULT_MAX_BYTES).map_err(|_| NvModStatus::Codec)?;
-        let subtitle = Option::<String>::decode(&mut r).map_err(|_| NvModStatus::Codec)?;
-        let tag = Option::<String>::decode(&mut r).map_err(|_| NvModStatus::Codec)?;
-        let channel_id = Option::<String>::decode(&mut r).map_err(|_| NvModStatus::Codec)?;
-        let urgency = r.read_u8().map_err(|_| NvModStatus::Codec)?;
-        let silent = r.read_bool().map_err(|_| NvModStatus::Codec)?;
-        let _badge = Option::<u32>::decode(&mut r).map_err(|_| NvModStatus::Codec)?;
-        let url = Option::<String>::decode(&mut r).map_err(|_| NvModStatus::Codec)?;
-        if let Some(ref u) = url
-            && !is_allowed_linking_url(u)
-        {
-            return Err(NvModStatus::PermissionDenied);
-        }
-        let has_trigger = r.read_bool().map_err(|_| NvModStatus::Codec)?;
-        let trigger_raw = if has_trigger {
-            let start = r.pos();
-            let _ = r.read_u8().map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_i64().map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_u8().map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_u8().map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_u8().map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_bool().map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_bool().map_err(|_| NvModStatus::Codec)?;
-            Some(&req[start..r.pos()])
-        } else {
-            None
-        };
-        let actions_start = r.pos();
-        let action_count = r.read_u32().map_err(|_| NvModStatus::Codec)? as usize;
-        for _ in 0..action_count {
-            let _ = r.read_str(DEFAULT_MAX_BYTES).map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_str(DEFAULT_MAX_BYTES).map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_u8().map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_bool().map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_bool().map_err(|_| NvModStatus::Codec)?;
-            let _ = Option::<String>::decode(&mut r).map_err(|_| NvModStatus::Codec)?;
-            let _ = Option::<String>::decode(&mut r).map_err(|_| NvModStatus::Codec)?;
-        }
-        let actions_slice = &req[actions_start..r.pos()];
-        let attach_start = r.pos();
-        let attach_count = r.read_u32().map_err(|_| NvModStatus::Codec)? as usize;
-        for _ in 0..attach_count {
-            let uri = r.read_str(DEFAULT_MAX_BYTES).map_err(|_| NvModStatus::Codec)?;
-            let _ = r.read_u8().map_err(|_| NvModStatus::Codec)?;
-            let _ = Option::<String>::decode(&mut r).map_err(|_| NvModStatus::Codec)?;
-            if !self.is_allowed_attachment_uri(uri) {
-                return Err(NvModStatus::PermissionDenied);
-            }
-        }
-        let attach_slice = &req[attach_start..r.pos()];
-        let data_slice = &req[r.pos()..];
-
-        let os_id = self.get_or_create_os_notification_id(guest_id);
-        let os_channel = channel_id.map(|ch| self.get_or_create_os_channel_id(&ch));
-
-        let mut w = ByteWriter::with_capacity(req.len() + 64);
-        w.put_str(&os_id).map_err(|_| NvModStatus::Codec)?;
-        w.put_str(title).map_err(|_| NvModStatus::Codec)?;
-        w.put_str(body).map_err(|_| NvModStatus::Codec)?;
-        subtitle.encode(&mut w).map_err(|_| NvModStatus::Codec)?;
-        tag.encode(&mut w).map_err(|_| NvModStatus::Codec)?;
-        os_channel.encode(&mut w).map_err(|_| NvModStatus::Codec)?;
-        w.put_u8(urgency).map_err(|_| NvModStatus::Codec)?;
-        w.put_bool(silent).map_err(|_| NvModStatus::Codec)?;
-        Option::<u32>::None.encode(&mut w).map_err(|_| NvModStatus::Codec)?;
-        url.encode(&mut w).map_err(|_| NvModStatus::Codec)?;
-        w.put_bool(has_trigger).map_err(|_| NvModStatus::Codec)?;
-        if let Some(tr) = trigger_raw {
-            w.write_raw(tr);
-        }
-        w.write_raw(actions_slice);
-        w.write_raw(attach_slice);
-        w.write_raw(data_slice);
-        Ok(w.into_bytes())
-    }
-
-    fn rewrite_notification_channel(&self, req: &[u8]) -> Result<Vec<u8>, NvModStatus> {
-        let mut r = ByteReader::new(req);
-        let guest_ch = r.read_str(DEFAULT_MAX_BYTES).map_err(|_| NvModStatus::Codec)?;
-        let rest = &req[r.pos()..];
-        let os_ch = self.get_or_create_os_channel_id(guest_ch);
-        let mut w = ByteWriter::with_capacity(req.len() + 32);
-        w.put_str(&os_ch).map_err(|_| NvModStatus::Codec)?;
-        w.write_raw(rest);
-        Ok(w.into_bytes())
     }
 }
