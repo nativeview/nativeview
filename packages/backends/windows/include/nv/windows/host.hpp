@@ -259,10 +259,11 @@ class NvWinHost {
     draining_pending_scrolls_ = true;
     const auto alive = alive_;
     for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains && !pending_scrolls_.empty(); ++drain) {
-      auto queued = pending_scrolls_.take();
-      for (const host::PendingScroll& s : queued) {
+      pending_scrolls_.take_into(pending_scroll_scratch_);
+      for (const host::PendingScroll& s : pending_scroll_scratch_) {
         if (!alive->load(std::memory_order_acquire)) return;
-        if (tree_.find(s.node_id) == nullptr) continue;
+        const WinNodeVisual* v = tree_.find(s.node_id);
+        if (v == nullptr || !v->scrollable() || is_node_disabled(s.node_id)) continue;
         (void)dispatch_scroll(s.node_id, s.x, s.y);
       }
     }
@@ -303,6 +304,9 @@ class NvWinHost {
   std::string active_drag_text_;
   host::TrackpadPinch wheel_pinch_;  // the Ctrl+wheel pinch burst in progress
   host::PendingScrollQueue pending_scrolls_;
+  std::vector<host::PendingScroll> pending_scroll_scratch_;
+  uint64_t last_notified_revision_ = 0u;
+  uint64_t sync_post_count_ = 0u;
   bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
   /// False once destruction began: a pump / dispatch whose event sink destroyed the host stops

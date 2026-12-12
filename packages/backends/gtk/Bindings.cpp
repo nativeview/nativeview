@@ -115,8 +115,12 @@ void NvGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
       next_content.width != v.content_box.width || next_content.height != v.content_box.height;
   v.content_box = next_content;
   if (content_changed && v.active_paint.any() && w != nullptr) gtk_widget_queue_draw(w);
-  gtk_widget_set_size_request(w, px(node.rect.width) > 0 ? px(node.rect.width) : -1,
-                              px(node.rect.height) > 0 ? px(node.rect.height) : -1);
+  {
+    host::ScopedBoolFlag guard(v.scrolling_programmatically,
+                               v.kind == WidgetKind::Scrolled || v.scrolling_programmatically);
+    gtk_widget_set_size_request(w, px(node.rect.width) > 0 ? px(node.rect.width) : -1,
+                                px(node.rect.height) > 0 ? px(node.rect.height) : -1);
+  }
   GtkWidget* parent = gtk_widget_get_parent(w);
   if (parent != nullptr && parent == top_layer_fixed_) {
     // An open overlay root sits at its viewport-space top-layer origin; `set_top_layers` only
@@ -163,9 +167,10 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
                                                                                : GTK_POLICY_AUTOMATIC;
   const bool h = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
   const bool vert = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
-  const bool prev_prog = std::exchange(v.scrolling_programmatically, true);
-  gtk_scrolled_window_set_policy(sw, h ? shown : GTK_POLICY_NEVER, vert ? shown : GTK_POLICY_NEVER);
-  v.scrolling_programmatically = prev_prog;
+  {
+    host::ScopedBoolFlag guard(v.scrolling_programmatically);
+    gtk_scrolled_window_set_policy(sw, h ? shown : GTK_POLICY_NEVER, vert ? shown : GTK_POLICY_NEVER);
+  }
   // Keep kinetic scrolling strictly bound to `bounce` (never conflate with `overscroll-behavior`).
   gtk_scrolled_window_set_kinetic_scrolling(sw, node.scroll.bounce ? TRUE : FALSE);
   v.scroll_axes = axes;
@@ -186,6 +191,7 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
     v.last_requested_seq = node.scroll.requested_seq;
     v.pending_requested_x = node.scroll.requested_x;
     v.pending_requested_y = node.scroll.requested_y;
+    pending_scrolls_.erase(v.id);
     gtk_internal::cancel_scroll_settle(v);
     if (!v.request_pending) {
       v.request_pending = true;
@@ -208,9 +214,8 @@ void NvGtkHost::update_scroll_extents() {
         h = std::max(h, child->local.y + child->local.height);
       }
     }
-    const bool prev_prog = std::exchange(v->scrolling_programmatically, true);
+    host::ScopedBoolFlag guard(v->scrolling_programmatically);
     gtk_widget_set_size_request(v->content, px(w), px(h));
-    v->scrolling_programmatically = prev_prog;
   }
   dirty_scroll_extents_.clear();
 }

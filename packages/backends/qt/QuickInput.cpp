@@ -284,17 +284,34 @@ bool NvQtQuickItem::Impl::wheel(QPointF pos, QPointF delta, uint64_t timestamp_u
   QuickNodeView* hit = pick(pos);
   if (hit == nullptr || hit == &root_) return false;
   std::vector<PagingBefore> paging_before;
+  std::vector<uint32_t> prepare_candidates;
   for (const QuickNodeView* cur = hit; cur != nullptr && cur != &root_; cur = cur->parent) {
-    if (cur->scrollable && cur->scroll_paging && !is_subtree_disabled(*cur)) {
-      paging_before.push_back(PagingBefore{cur->id, cur->scroll, cur->last_requested_seq});
+    if (cur->scrollable && !is_subtree_disabled(*cur)) {
+      if (cur->scroll_paging) paging_before.push_back(PagingBefore{cur->id, cur->scroll, cur->last_requested_seq});
+      if (cur->wants_scroll_prepare) prepare_candidates.push_back(cur->id);
     }
     if (cur->top_layer) break;
   }
+  const float scroll_dx = static_cast<float>(-delta.x());
+  const float scroll_dy = static_cast<float>(-delta.y());
   const auto alive = alive_token();
-  const bool consumed =
-      dispatch_wheel(hit->id, static_cast<float>(-delta.x()), static_cast<float>(-delta.y()), 0u, timestamp_us);
+  const bool consumed = dispatch_wheel(hit->id, scroll_dx, scroll_dy, 0u, timestamp_us);
   if (!alive->load(std::memory_order_acquire)) return consumed;
   if (consumed) {
+    for (const uint32_t pid : prepare_candidates) {
+      const QuickNodeView* cur = find(pid);
+      if (cur == nullptr || !cur->scrollable || !cur->wants_scroll_prepare || is_subtree_disabled(*cur)) continue;
+      const QSizeF content = scroll_content_size(*cur);
+      host::ScrollPrepareRect prep{};
+      if (host::scroll_prepare_rect(cur->scroll_axes, static_cast<float>(cur->scroll.x()),
+                                    static_cast<float>(cur->scroll.y()), static_cast<float>(cur->local.width()),
+                                    static_cast<float>(cur->local.height()), static_cast<float>(content.width()),
+                                    static_cast<float>(content.height()), scroll_dx, scroll_dy, prep)) {
+        (void)dispatch_scroll_prepare(pid, prep.x, prep.y, prep.width, prep.height);
+        if (!alive->load(std::memory_order_acquire)) return consumed;
+        break;
+      }
+    }
     for (const PagingBefore& pb : paging_before) {
       if (const QuickNodeView* cur = find(pb.id);
           cur != nullptr && cur->scroll_paging && !is_subtree_disabled(*cur) &&

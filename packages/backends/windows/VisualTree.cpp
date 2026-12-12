@@ -113,7 +113,7 @@ bool NvWinVisualTree::tick_live_paint() noexcept {
   return components_.has_live_paint();
 }
 
-size_t NvWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
+size_t NvWinVisualTree::sync(const host::RuntimeSceneGuard& scene, host::PendingScrollQueue* pending_scrolls) {
   scroll_seq_changed_.clear();
   scene_ = &scene;
   const size_t n = tree_.sync(scene.reader(), tables_, adapter_);
@@ -121,7 +121,10 @@ size_t NvWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
     focusable_facts_.resize(nc);
     for (uint32_t i = 0u; i < nc; ++i) focusable_facts_[i] = scene.reader().facts().focusable_at(i);
   }
-  apply_scroll_offsets(scene.reader());
+  if (pending_scrolls != nullptr) {
+    for (const uint32_t id : scroll_seq_changed_) pending_scrolls->erase(id);
+  }
+  apply_scroll_offsets(scene.reader(), pending_scrolls);
   scene_ = nullptr;
   for (const uint32_t parent : resort_) {
     if (parent == root_id_) {
@@ -180,9 +183,11 @@ void NvWinVisualTree::resort(std::vector<uint32_t>& paint_order, std::span<const
   }
 }
 
-void NvWinVisualTree::apply_scroll_offsets(const host::SceneReader& scene) {
+void NvWinVisualTree::apply_scroll_offsets(const host::SceneReader& scene,
+                                           const host::PendingScrollQueue* pending_scrolls) {
   bool changed = false;
   const auto apply = [&](WinNodeVisual& v, const NvScrollOffset& s) {
+    if (pending_scrolls != nullptr && pending_scrolls->contains(v.id)) return;
     const float x = std::isfinite(s.x) ? s.x : 0.0f, y = std::isfinite(s.y) ? s.y : 0.0f;
     if (v.scroll_x == x && v.scroll_y == y) return;
     v.scroll_x = x;

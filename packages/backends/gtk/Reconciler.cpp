@@ -36,6 +36,27 @@ gboolean on_scroll_contain(GtkEventControllerScroll*, gdouble dx, gdouble dy, gp
     return (delta < 0.0 && val > 0.5) || (delta > 0.0 && val < max_v - 0.5);
   };
   if ((allow_x && can_scroll(hadj, dx)) || (allow_y && can_scroll(vadj, dy))) {
+    if (v->wants_scroll_prepare && v->host != nullptr && !v->host->is_subtree_disabled(v)) {
+      const float cur_x = hadj != nullptr ? static_cast<float>(gtk_adjustment_get_value(hadj)) : 0.0f;
+      const float cur_y = vadj != nullptr ? static_cast<float>(gtk_adjustment_get_value(vadj)) : 0.0f;
+      const float vp_w = hadj != nullptr && gtk_adjustment_get_page_size(hadj) > 0.0
+                             ? static_cast<float>(gtk_adjustment_get_page_size(hadj))
+                             : v->local.width;
+      const float vp_h = vadj != nullptr && gtk_adjustment_get_page_size(vadj) > 0.0
+                             ? static_cast<float>(gtk_adjustment_get_page_size(vadj))
+                             : v->local.height;
+      const float cw = std::max(vp_w, hadj != nullptr && gtk_adjustment_get_upper(hadj) > 0.0
+                                          ? static_cast<float>(gtk_adjustment_get_upper(hadj))
+                                          : v->content_width());
+      const float ch = std::max(vp_h, vadj != nullptr && gtk_adjustment_get_upper(vadj) > 0.0
+                                          ? static_cast<float>(gtk_adjustment_get_upper(vadj))
+                                          : v->content_height());
+      host::ScrollPrepareRect prep{};
+      if (host::scroll_prepare_rect(v->scroll_axes, cur_x, cur_y, vp_w, vp_h, cw, ch,
+                                    static_cast<float>(dx) * 48.0f, static_cast<float>(dy) * 48.0f, prep)) {
+        (void)v->host->dispatch_scroll_prepare(v->id, prep.x, prep.y, prep.width, prep.height);
+      }
+    }
     return FALSE;
   }
   const auto at_edge = [](GtkAdjustment* adj, double delta) {

@@ -178,6 +178,7 @@ size_t NvQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   }
   // Scroll offsets change without dirtying their node: read them every frame.
   for (QuickNodeView* v : scrollers_) {
+    if (has_pending_scroll(v->id)) continue;
     const NvScrollOffset off = scene.reader().scroll_offset(v->id);
     const QPointF now(off.x, off.y);
     if (now != v->scroll) {
@@ -200,6 +201,7 @@ void NvQtQuickItem::Impl::after_sync() {
   for (QuickNodeView* v : scrollers_) {
     if (!v->request_pending) continue;
     v->request_pending = false;
+    erase_pending_scroll(v->id);
     requests.emplace_back(v->id, QPointF(std::isnan(v->requested_x) ? v->scroll.x() : v->requested_x,
                                          std::isnan(v->requested_y) ? v->scroll.y() : v->requested_y));
   }
@@ -389,6 +391,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
       v.requested_x = node.scroll.requested_x;
       v.requested_y = node.scroll.requested_y;
       v.request_pending = true;
+      erase_pending_scroll(v.id);
     }
   } else {
     cancel_scroll_snap(v.id);

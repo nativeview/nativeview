@@ -260,7 +260,7 @@ class NvWinVisualTree {
   bool tick_live_paint() noexcept;
 
   /// Mirrors `scene` (resources are copied while its guard is held). Returns views created or updated.
-  size_t sync(const host::RuntimeSceneGuard& scene);
+  size_t sync(const host::RuntimeSceneGuard& scene, host::PendingScrollQueue* pending_scrolls = nullptr);
   /// Destroys every view.
   void clear();
 
@@ -393,7 +393,7 @@ class NvWinVisualTree {
     return !v.synced || !tree_.resource_unchanged(scene_->reader(), id, prev);
   }
   void invalidate_node_paint(uint32_t node_id) noexcept;
-  void apply_scroll_offsets(const host::SceneReader& scene);
+  void apply_scroll_offsets(const host::SceneReader& scene, const host::PendingScrollQueue* pending_scrolls);
   void resort(std::vector<uint32_t>& paint_order, std::span<const uint32_t> children) const;
   void settle_damage();
   /// `v`'s bounds are recomputed (old and new areas damaged) by `settle_damage`; once per pass.

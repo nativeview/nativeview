@@ -72,6 +72,24 @@ class NvQtOverscrollFilter final : public QObject {
       return (delta > 0.0 && bar->value() > bar->minimum()) || (delta < 0.0 && bar->value() < bar->maximum());
     };
     if ((allow_x && can_scroll(hbar, d.x())) || (allow_y && can_scroll(vbar, d.y()))) {
+      if (view_->wants_scroll_prepare && view_->host != nullptr) {
+        const QWidget* vp = view_->scroll->viewport();
+        const QWidget* inner = view_->scroll->widget();
+        const float vp_w = vp != nullptr && vp->width() > 0 ? static_cast<float>(vp->width()) : view_->local.width;
+        const float vp_h = vp != nullptr && vp->height() > 0 ? static_cast<float>(vp->height()) : view_->local.height;
+        const float cw = std::max(vp_w, inner != nullptr ? static_cast<float>(inner->width()) : vp_w);
+        const float ch = std::max(vp_h, inner != nullptr ? static_cast<float>(inner->height()) : vp_h);
+        const float cur_x = hbar != nullptr ? static_cast<float>(hbar->value()) : 0.0f;
+        const float cur_y = vbar != nullptr ? static_cast<float>(vbar->value()) : 0.0f;
+        const float px_dx = !we->pixelDelta().isNull() ? static_cast<float>(-we->pixelDelta().x())
+                                                       : static_cast<float>(-we->angleDelta().x()) * (48.0f / 120.0f);
+        const float px_dy = !we->pixelDelta().isNull() ? static_cast<float>(-we->pixelDelta().y())
+                                                       : static_cast<float>(-we->angleDelta().y()) * (48.0f / 120.0f);
+        host::ScrollPrepareRect prep{};
+        if (host::scroll_prepare_rect(view_->axes, cur_x, cur_y, vp_w, vp_h, cw, ch, px_dx, px_dy, prep)) {
+          (void)view_->host->dispatch_scroll_prepare(view_->id, prep.x, prep.y, prep.width, prep.height);
+        }
+      }
       return false;
     }
     const auto at_edge = [](QScrollBar* bar, qreal delta) {
@@ -229,10 +247,11 @@ void NvQtWidget::Impl::on_scroll_settled(uint32_t node_id) {
   const host::PagingSnapTarget snap = host::paging_snap_target(v->axes, cur_x, cur_y, vp_w, vp_h, cw, ch);
   const auto alive = alive_token();
   if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
-    v->scrolling_programmatically = true;
-    hbar->setValue(static_cast<int>(std::lround(std::clamp(snap.x, 0.0f, float(hbar->maximum())))));
-    vbar->setValue(static_cast<int>(std::lround(std::clamp(snap.y, 0.0f, float(vbar->maximum())))));
-    v->scrolling_programmatically = false;
+    {
+      host::ScopedBoolFlag guard(v->scrolling_programmatically);
+      hbar->setValue(static_cast<int>(std::lround(std::clamp(snap.x, 0.0f, float(hbar->maximum())))));
+      vbar->setValue(static_cast<int>(std::lround(std::clamp(snap.y, 0.0f, float(vbar->maximum())))));
+    }
     (void)dispatch_scroll(node_id, snap.x, snap.y, cw, ch);
     if (!alive->load(std::memory_order_acquire)) return;
     v = find(node_id);
@@ -398,9 +417,8 @@ void NvQtWidget::Impl::place(QtNodeView& v, const host::NodeGeometry& node) {
   if (!v.top_layer) {
     v.widget->setGeometry(pixel_rect(node.local));
     if (v.scroll != nullptr) {
-      const bool prev_prog = std::exchange(v.scrolling_programmatically, true);
+      host::ScopedBoolFlag guard(v.scrolling_programmatically);
       v.scroll->setGeometry(0, 0, v.widget->width(), v.widget->height());
-      v.scrolling_programmatically = prev_prog;
     }
   }
 }
@@ -486,10 +504,11 @@ void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) 
                                                                                      : Qt::ScrollBarAsNeeded;
   const bool h = v.axes == NV_SCROLL_AXES_HORIZONTAL || v.axes == NV_SCROLL_AXES_BOTH;
   const bool vert = v.axes == NV_SCROLL_AXES_VERTICAL || v.axes == NV_SCROLL_AXES_BOTH;
-  const bool prev_prog = std::exchange(v.scrolling_programmatically, true);
-  v.scroll->setHorizontalScrollBarPolicy(h ? shown : Qt::ScrollBarAlwaysOff);
-  v.scroll->setVerticalScrollBarPolicy(vert ? shown : Qt::ScrollBarAlwaysOff);
-  v.scrolling_programmatically = prev_prog;
+  {
+    host::ScopedBoolFlag guard(v.scrolling_programmatically);
+    v.scroll->setHorizontalScrollBarPolicy(h ? shown : Qt::ScrollBarAlwaysOff);
+    v.scroll->setVerticalScrollBarPolicy(vert ? shown : Qt::ScrollBarAlwaysOff);
+  }
   v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
   v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
   v.scroll_paging = node.scroll.paging;
@@ -517,6 +536,7 @@ void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) 
     v.requested_x = node.scroll.requested_x;
     v.requested_y = node.scroll.requested_y;
     v.request_pending = true;
+    erase_pending_scroll(v.id);
     if (v.scroll_settle_timer != nullptr) v.scroll_settle_timer->stop();
   }
 }
@@ -608,9 +628,8 @@ void NvQtWidget::Impl::update_scroll_extents(QtNodeView& v) {
   const bool vertical = v.axes == NV_SCROLL_AXES_VERTICAL || v.axes == NV_SCROLL_AXES_BOTH;
   const int cw = horizontal ? std::max(viewport.width(), static_cast<int>(std::ceil(w))) : viewport.width();
   const int ch = vertical ? std::max(viewport.height(), static_cast<int>(std::ceil(h))) : viewport.height();
-  v.scrolling_programmatically = true;  // a shrinking extent clamps the bars
+  host::ScopedBoolFlag guard(v.scrolling_programmatically);  // a shrinking extent clamps the bars
   v.content->resize(cw, ch);
-  v.scrolling_programmatically = false;
 }
 
 }  // namespace nv::qt

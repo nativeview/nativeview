@@ -316,12 +316,15 @@ class NvQtWidget::Impl final : public QtHost {
   }
   [[nodiscard]] QScreen* host_screen() const noexcept override;
   [[nodiscard]] bool wants_scroll_prepare(uint32_t node_id) const noexcept override {
+    if (root_sem_.disabled) return false;
     const QtNodeView* v = const_cast<Impl*>(this)->find(node_id);
     return v != nullptr && v->scroll != nullptr && v->wants_scroll_prepare && !v->sem.disabled &&
            v->widget != nullptr && v->widget->isEnabled();
   }
   [[nodiscard]] bool has_scroll_node(uint32_t node_id) const noexcept override {
-    return const_cast<Impl*>(this)->find(node_id) != nullptr;
+    if (root_sem_.disabled) return false;
+    const QtNodeView* v = const_cast<Impl*>(this)->find(node_id);
+    return v != nullptr && v->scroll != nullptr && !v->sem.disabled && v->widget != nullptr && v->widget->isEnabled();
   }
 
  private:

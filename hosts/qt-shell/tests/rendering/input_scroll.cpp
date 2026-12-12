@@ -378,6 +378,37 @@ void test_scroll_views() {
   NV_CHECK(approx(h::event_payload_f32(app.last(NV_SCROLL_EVENT_SCROLL)->ev, 1u), 85.0, 0.5));
   NV_CHECK(approx(host.scroll_by(kScroll, 0.0f, 0.0f)->y(), 85.0, 0.5));
 
+  // Disabled target & disabled root suppress dispatch_scroll_prepare.
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 180.0f, 320.0f, 100.0f));
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 180.0f, 320.0f, 100.0f));
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+
+  // Wheel lookahead on QScrollArea viewport emits NV_SCROLL_EVENT_PREPARE via scroll_prepare_rect.
+  const size_t preps_before_wheel = app.count(NV_SCROLL_EVENT_PREPARE, kScroll);
+  QWheelEvent we(QPointF(20.0, 20.0), area->viewport()->mapToGlobal(QPointF(20.0, 20.0)), QPoint(0, -40),
+                 QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+  QApplication::sendEvent(area->viewport(), &we);
+  NV_CHECK(app.count(NV_SCROLL_EVENT_PREPARE, kScroll) == preps_before_wheel + 1u);
+
+  // Programmatic requested_scroll_seq seek during sync erases stale mid-sync pending_scrolls_.
+  mid_filter.fired = false;
+  tall_w->installEventFilter(&mid_filter);
+  const size_t scrolls_before_seek = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
+  w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(460.0f));
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, 150.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 9u);
+  flush(host);
+  tall_w->removeEventFilter(&mid_filter);
+  NV_CHECK(mid_filter.fired);
+  NV_CHECK(bar->value() == 150);
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_seek);
+
   // Shrinking clamps the bar without reporting a user scroll.
   const size_t scrolls_before_shrink = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
   w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(50.0f));

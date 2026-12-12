@@ -92,6 +92,61 @@ struct PagingSnapTarget {
   };
 }
 
+/// RAII save-restore guard for a boolean flag (e.g. `scrolling_programmatically`).
+struct ScopedBoolFlag {
+  bool& flag;
+  bool prev;
+  explicit ScopedBoolFlag(bool& f, bool next = true) noexcept : flag(f), prev(std::exchange(f, next)) {}
+  ~ScopedBoolFlag() noexcept { flag = prev; }
+  ScopedBoolFlag(const ScopedBoolFlag&) = delete;
+  ScopedBoolFlag& operator=(const ScopedBoolFlag&) = delete;
+};
+
+/// Speculative lookahead rectangle emitted via `NV_SCROLL_EVENT_PREPARE`.
+struct ScrollPrepareRect {
+  float x = 0.0f;
+  float y = 0.0f;
+  float width = 0.0f;
+  float height = 0.0f;
+};
+
+/// Computes a bounded speculative lookahead rect `[x, y, width, height]` ahead of a wheel/scroll
+/// delta `(delta_x, delta_y)` (positive advances toward larger scroll offset) along allowed
+/// `axes` (`NV_SCROLL_AXES_*`), extending 1-2 viewport extents per active axis and clamped to
+/// `[0, content]`. Returns `false` for non-finite/degenerate viewports or when the projected rect
+/// does not extend beyond the current viewport.
+[[nodiscard]] inline bool scroll_prepare_rect(uint8_t axes, float offset_x, float offset_y, float viewport_w,
+                                              float viewport_h, float content_w, float content_h, float delta_x,
+                                              float delta_y, ScrollPrepareRect& out) noexcept {
+  if (!std::isfinite(viewport_w) || !std::isfinite(viewport_h) || !(viewport_w > 0.0f) || !(viewport_h > 0.0f)) {
+    return false;
+  }
+  const bool allow_x = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
+  const bool allow_y = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
+  const float cw = std::isfinite(content_w) ? std::max(viewport_w, content_w) : viewport_w;
+  const float ch = std::isfinite(content_h) ? std::max(viewport_h, content_h) : viewport_h;
+  const float max_x = std::max(0.0f, cw - viewport_w);
+  const float max_y = std::max(0.0f, ch - viewport_h);
+  const float ox = std::isfinite(offset_x) ? std::clamp(offset_x, 0.0f, max_x) : 0.0f;
+  const float oy = std::isfinite(offset_y) ? std::clamp(offset_y, 0.0f, max_y) : 0.0f;
+  const float dx = allow_x && std::isfinite(delta_x) ? delta_x : 0.0f;
+  const float dy = allow_y && std::isfinite(delta_y) ? delta_y : 0.0f;
+  const float lx = dx != 0.0f ? std::clamp(std::abs(dx) * 3.0f, viewport_w, 2.0f * viewport_w) : 0.0f;
+  const float ly = dy != 0.0f ? std::clamp(std::abs(dy) * 3.0f, viewport_h, 2.0f * viewport_h) : 0.0f;
+  const float rx0 = dx < 0.0f ? std::max(0.0f, ox - lx) : ox;
+  const float rx1 = dx > 0.0f ? std::min(cw, ox + viewport_w + lx) : std::min(cw, ox + viewport_w);
+  const float ry0 = dy < 0.0f ? std::max(0.0f, oy - ly) : oy;
+  const float ry1 = dy > 0.0f ? std::min(ch, oy + viewport_h + ly) : std::min(ch, oy + viewport_h);
+  const float rw = rx1 - rx0;
+  const float rh = ry1 - ry0;
+  if (!(rw > 0.0f) || !(rh > 0.0f)) return false;
+  const bool extends =
+      (ox - rx0) > 0.5f || (rx1 - (ox + viewport_w)) > 0.5f || (oy - ry0) > 0.5f || (ry1 - (oy + viewport_h)) > 0.5f;
+  if (!extends) return false;
+  out = ScrollPrepareRect{rx0, ry0, rw, rh};
+  return true;
+}
+
 /// Coalesced user scroll captured while a host is mid-`sync_views()` / `sync()`.
 struct PendingScroll {
   uint32_t node_id = 0u;
@@ -99,7 +154,6 @@ struct PendingScroll {
   float y = 0.0f;
   float content_width = 0.0f;
   float content_height = 0.0f;
-  bool has_content_size = false;
 };
 
 /// Bounded coalescing queue for non-programmatic user scrolls arriving while a host is syncing
@@ -124,8 +178,19 @@ class PendingScrollQueue {
     std::erase_if(entries_, [node_id](const PendingScroll& s) { return s.node_id == node_id; });
   }
 
+  [[nodiscard]] bool contains(uint32_t node_id) const noexcept {
+    for (const PendingScroll& s : entries_) {
+      if (s.node_id == node_id) return true;
+    }
+    return false;
+  }
+
   void clear() noexcept { entries_.clear(); }
   [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
+  void take_into(std::vector<PendingScroll>& out) noexcept {
+    out.clear();
+    out.swap(entries_);
+  }
   [[nodiscard]] std::vector<PendingScroll> take() noexcept { return std::exchange(entries_, {}); }
 
  private:

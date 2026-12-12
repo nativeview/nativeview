@@ -428,7 +428,7 @@ bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, f
                              float content_height) {
   if (node_id == 0u || !std::isfinite(offset_x) || !std::isfinite(offset_y)) return false;
   if (syncing_) {
-    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, content_width, content_height, true});
+    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, content_width, content_height});
     return true;
   }
   (void)set_scroll_offset(node_id, offset_x, offset_y);

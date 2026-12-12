@@ -348,7 +348,10 @@ void NvQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEnt
     }
     v->top_layer_box = NvLayoutRect{ov.x, ov.y, ov.width, ov.height};
     v->widget->setGeometry(pixel_rect(v->top_layer_box));
-    if (v->scroll != nullptr) v->scroll->setGeometry(0, 0, v->widget->width(), v->widget->height());
+    if (v->scroll != nullptr) {
+      host::ScopedBoolFlag guard(v->scrolling_programmatically);
+      v->scroll->setGeometry(0, 0, v->widget->width(), v->widget->height());
+    }
     v->widget->setVisible(v->visible);
     if (v->shadow != nullptr) {
       v->shadow->set_shadow(v->visual, QRectF(ov.x, ov.y, ov.width, ov.height));

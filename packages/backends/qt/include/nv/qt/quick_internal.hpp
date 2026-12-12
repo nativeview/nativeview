@@ -273,7 +273,8 @@ class NvQtQuickItem::Impl final : public QtHost {
     return v != nullptr && v->scrollable && v->wants_scroll_prepare && !is_subtree_disabled(*v);
   }
   [[nodiscard]] bool has_scroll_node(uint32_t node_id) const noexcept override {
-    return find(node_id) != nullptr;
+    const QuickNodeView* v = find(node_id);
+    return v != nullptr && v->scrollable && !is_subtree_disabled(*v);
   }
 
  private:

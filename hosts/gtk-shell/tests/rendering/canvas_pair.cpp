@@ -368,6 +368,38 @@ void test_scroll_views() {
   NV_CHECK(host.session().runtime().scroll_by(kScroll, 0.0f, 0.0f, &after_px, &after_py) == NV_RUNTIME_OK);
   NV_CHECK(approx(after_py, 95.0, 0.5));
 
+  // Disabled-subtree guard rejects dispatch_scroll_prepare for disabled target and disabled root.
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 220.0f, 320.0f, 100.0f));
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 220.0f, 320.0f, 100.0f));
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+
+  // Programmatic requested_scroll_seq seek during sync erases stale mid-sync pending_scrolls_.
+  mid_ctx.fired = false;
+  const gulong seek_sig = g_signal_connect(
+      tall_w, "notify::opacity",
+      G_CALLBACK(+[](GObject*, GParamSpec*, gpointer data) {
+        auto* c = static_cast<MidSyncScrollCtx*>(data);
+        if (c->fired || !c->host->is_syncing()) return;
+        c->fired = true;
+        gtk_adjustment_set_value(c->vadj, 40.0);
+      }),
+      &mid_ctx);
+  const size_t scrolls_before_seek = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
+  w.set_f32(kTall, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 0.9f);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, 180.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 9u);
+  flush(host);
+  g_signal_handler_disconnect(tall_w, seek_sig);
+  NV_CHECK(mid_ctx.fired);
+  NV_CHECK(approx(gtk_adjustment_get_value(vadj), 180.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_seek);
+
   gtk_window_destroy(GTK_WINDOW(window));
   spin();
 }

@@ -3,7 +3,10 @@
 // scoped to the runtime's `topmost_modal` fact (plus the overlays above it).
 #include <nv/windows/host.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
+#include <vector>
 
 namespace nv::win {
 
@@ -120,6 +123,50 @@ KeyResult NvWinHost::handle_key(bool pressed, std::string_view key, std::string_
   }
   r.focused_node = focused_;
   return r;
+}
+
+bool NvWinHost::scroll_into_view(uint32_t node_id) {
+  if (syncing_ || node_id == 0u || tree_.find(node_id) == nullptr) return false;
+  const auto alive = alive_;
+  std::vector<uint32_t> ancestors;
+  for (const WinNodeVisual* cur = tree_.find(node_id); cur != nullptr; cur = tree_.parent_in_layer(cur)) {
+    if (const WinNodeVisual* p = tree_.parent_in_layer(cur); p != nullptr && p->scrollable()) {
+      ancestors.push_back(p->id);
+    }
+  }
+  bool any_scrolled = false;
+  for (const uint32_t sc_id : ancestors) {
+    if (!alive->load(std::memory_order_acquire)) return any_scrolled;
+    const WinNodeVisual* sc = tree_.find(sc_id);
+    const auto sc_frame = tree_.frame_of(sc_id);
+    const auto tgt_frame = tree_.frame_of(node_id);
+    if (sc == nullptr || !sc_frame || !tgt_frame) continue;
+    const Rect& vp = sc_frame->rect;
+    const Rect& tr = tgt_frame->rect;
+    float dx = 0.0f, dy = 0.0f;
+    if (tr.x < vp.x) {
+      dx = tr.x - vp.x;
+    } else if (tr.right() > vp.right()) {
+      dx = std::min(tr.right() - vp.right(), tr.x - vp.x);
+    }
+    if (tr.y < vp.y) {
+      dy = tr.y - vp.y;
+    } else if (tr.bottom() > vp.bottom()) {
+      dy = std::min(tr.bottom() - vp.bottom(), tr.y - vp.y);
+    }
+    if (std::abs(dx) > 1e-3f || std::abs(dy) > 1e-3f) {
+      const float prev_x = sc->scroll_x, prev_y = sc->scroll_y;
+      if (dispatch_scroll(sc_id, prev_x + dx, prev_y + dy)) {
+        if (!alive->load(std::memory_order_acquire)) return true;
+        if (const WinNodeVisual* after = tree_.find(sc_id);
+            after != nullptr &&
+            (std::abs(after->scroll_x - prev_x) > 1e-4f || std::abs(after->scroll_y - prev_y) > 1e-4f)) {
+          any_scrolled = true;
+        }
+      }
+    }
+  }
+  return any_scrolled;
 }
 
 }  // namespace nv::win

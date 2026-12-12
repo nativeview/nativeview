@@ -290,6 +290,7 @@ class QtHost {
   }
   void clear_pending_scrolls() noexcept { pending_scrolls_.clear(); }
   void erase_pending_scroll(uint32_t node_id) { pending_scrolls_.erase(node_id); }
+  [[nodiscard]] bool has_pending_scroll(uint32_t node_id) const noexcept { return pending_scrolls_.contains(node_id); }
 
   using ResourceUnchangedFn = bool (*)(const void*, const host::SceneReader&, uint32_t, uint32_t) noexcept;
 
@@ -337,8 +338,8 @@ class QtHost {
     draining_pending_scrolls_ = true;
     const auto alive = alive_;
     for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains && !pending_scrolls_.empty(); ++drain) {
-      auto queued = pending_scrolls_.take();
-      for (const host::PendingScroll& s : queued) {
+      pending_scrolls_.take_into(pending_scroll_scratch_);
+      for (const host::PendingScroll& s : pending_scroll_scratch_) {
         if (!alive->load(std::memory_order_acquire)) return;
         if (!has_scroll_node(s.node_id)) continue;
         (void)dispatch_scroll(s.node_id, s.x, s.y, s.content_width, s.content_height);
@@ -372,6 +373,7 @@ class QtHost {
   QObject* motion_filter_ = nullptr;
   host::TrackpadPinch native_pinch_;  // the native gesture stream in progress
   host::PendingScrollQueue pending_scrolls_;
+  std::vector<host::PendingScroll> pending_scroll_scratch_;
   bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);

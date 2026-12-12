@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -471,7 +472,7 @@ bool NvGtkHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y
                                  float content_height) {
   if (node_id == 0u || !std::isfinite(offset_x) || !std::isfinite(offset_y)) return false;
   if (syncing_) {
-    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, content_width, content_height, true});
+    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, content_width, content_height});
     return true;
   }
   // Keep the runtime's scroll offset (hit testing, programmatic scroll clamping) in step with GTK.
@@ -484,10 +485,12 @@ void NvGtkHost::drain_pending_scrolls() {
   draining_pending_scrolls_ = true;
   const auto alive = alive_;
   for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains && !pending_scrolls_.empty(); ++drain) {
-    auto queued = pending_scrolls_.take();
-    for (const host::PendingScroll& s : queued) {
+    pending_scrolls_.take_into(pending_scroll_scratch_);
+    for (const host::PendingScroll& s : pending_scroll_scratch_) {
       if (!alive->load(std::memory_order_acquire)) return;
-      if (tree_.find(s.node_id) == nullptr) continue;
+      GtkNodeView* const* found = tree_.find(s.node_id);
+      GtkNodeView* v = found != nullptr ? *found : nullptr;
+      if (v == nullptr || v->kind != WidgetKind::Scrolled || is_subtree_disabled(v)) continue;
       (void)dispatch_scroll(s.node_id, s.x, s.y, s.content_width, s.content_height);
     }
   }
@@ -559,10 +562,11 @@ void NvGtkHost::settle_scroll_snap(uint32_t node_id) {
       host::paging_snap_target(v->scroll_axes, cur_x, cur_y, vp_w, vp_h, cw, ch);
   const auto alive = alive_;
   if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
-    const bool prev = std::exchange(v->scrolling_programmatically, true);
-    if (hadj != nullptr) gtk_adjustment_set_value(hadj, static_cast<double>(snap.x));
-    if (vadj != nullptr) gtk_adjustment_set_value(vadj, static_cast<double>(snap.y));
-    v->scrolling_programmatically = prev;
+    {
+      host::ScopedBoolFlag guard(v->scrolling_programmatically);
+      if (hadj != nullptr) gtk_adjustment_set_value(hadj, static_cast<double>(snap.x));
+      if (vadj != nullptr) gtk_adjustment_set_value(vadj, static_cast<double>(snap.y));
+    }
     (void)dispatch_scroll(node_id, snap.x, snap.y, cw, ch);
     if (!alive->load(std::memory_order_acquire)) return;
     v = find_view(node_id);

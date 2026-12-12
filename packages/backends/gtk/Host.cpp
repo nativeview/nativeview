@@ -440,13 +440,13 @@ void NvGtkHost::sync_views() {
     if (std::isnan(target) || adj == nullptr) return;
     const double upper = std::max(0.0, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
     const double clamped = std::clamp(static_cast<double>(target), 0.0, upper);
-    const bool prev = std::exchange(v.scrolling_programmatically, true);
+    host::ScopedBoolFlag guard(v.scrolling_programmatically);
     gtk_adjustment_set_value(adj, clamped);
-    v.scrolling_programmatically = prev;
   };
   for (GtkNodeView* v : pending_scroll_requests_) {
     if (v == nullptr || !v->request_pending || v->kind != WidgetKind::Scrolled) continue;
     v->request_pending = false;
+    pending_scrolls_.erase(v->id);
     gtk_internal::cancel_scroll_settle(*v);
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
     apply_adj(*v, gtk_scrolled_window_get_hadjustment(sw), v->pending_requested_x);
@@ -454,6 +454,7 @@ void NvGtkHost::sync_views() {
   }
   pending_scroll_requests_.clear();
   for (const NvScrollOffset& off : published_scrolls) {
+    if (pending_scrolls_.contains(off.node_id)) continue;
     GtkNodeView* const* found = tree_.find(off.node_id);
     GtkNodeView* v = found != nullptr ? *found : nullptr;
     if (v == nullptr || v->kind != WidgetKind::Scrolled) continue;

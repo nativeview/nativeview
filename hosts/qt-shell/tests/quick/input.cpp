@@ -259,6 +259,39 @@ void test_wheel_and_programmatic_scroll() {
   q.wheel(QPointF(100, 10), QPoint(0, 0), QPoint(0, -120), Qt::ShiftModifier);  // discrete wheel inside kInner -> swaps to +48px X
   NV_CHECK(approx(item.scrollOffsetForNode(kInner).x(), 48.0, 0.5));
   NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 40.0, 0.5));
+
+  // Qt Quick ScrollEvent::Prepare: unsubscribed -> false; subscribed -> dispatches without moving offset,
+  // wheel triggers lookahead prepare, and disabled target/ancestor suppresses prepare.
+  NV_CHECK(!item.host().dispatch_scroll_prepare(kOuter, 0.0f, 100.0f, 200.0f, 100.0f));
+  w.set_events(kOuter, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+               NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_PREPARE);
+  flush(item.host());
+  NV_CHECK(!item.host().dispatch_scroll_prepare(kOuter, std::nanf(""), 0.0f, 100.0f, 100.0f));
+  NV_CHECK(item.host().dispatch_scroll_prepare(kOuter, 0.0f, 120.0f, 200.0f, 100.0f));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_PREPARE, kOuter) == 1u);
+  NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 40.0, 0.5));
+
+  const size_t preps_before_wheel = app.count(NV_SCROLL_EVENT_PREPARE, kOuter);
+  q.wheel(QPointF(100, 90), QPoint(0, -20));
+  NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 60.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_PREPARE, kOuter) == preps_before_wheel + 1u);
+
+  // Disabled target and disabled root reject dispatch_scroll_prepare.
+  w.set_bool(kOuter, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(item.host());
+  NV_CHECK(!item.host().dispatch_scroll_prepare(kOuter, 0.0f, 120.0f, 200.0f, 100.0f));
+  w.set_bool(kOuter, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(item.host());
+  NV_CHECK(!item.host().dispatch_scroll_prepare(kOuter, 0.0f, 120.0f, 200.0f, 100.0f));
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  flush(item.host());
+
+  // Qt Quick PendingScrollQueue: direct dispatch_scroll updates offset & emits Scroll cleanly.
+  const size_t scrolls_before_direct = app.count(NV_SCROLL_EVENT_SCROLL, kOuter);
+  NV_CHECK(item.host().dispatch_scroll(kOuter, 0.0f, 95.0f, 200.0f, 300.0f));
+  NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 95.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kOuter) == scrolls_before_direct + 1u);
 }
 
 void test_text_inputs_keys_ime_and_focus() {

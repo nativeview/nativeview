@@ -152,8 +152,9 @@ void NvWinHost::sync_views() {
       auto guard = session_->runtime().acquire_scene();
       if (guard) {
         had_scene = true;
-        (void)tree_.sync(*guard);
+        (void)tree_.sync(*guard, &pending_scrolls_);
         for (const uint32_t id : tree_.scroll_seq_changed()) {
+          pending_scrolls_.erase(id);
           if (pending_snap_node_ == id) pending_snap_node_ = 0u;
           if (drag_snap_node_ == id) drag_snap_node_ = 0u;
         }
@@ -169,6 +170,7 @@ void NvWinHost::sync_views() {
         modal_focus_.update(tree_.top_layer(), focused_);
         synced = true;
         if (on_scene_sync_) on_scene_sync_(*guard);
+        for (const uint32_t id : tree_.scroll_seq_changed()) pending_scrolls_.erase(id);
       }
     }
     if (pass == 0 && had_scene && tree_.drain_leaf_measure_dirty(leaf_measurers_, session_->runtime()) &&
@@ -179,15 +181,23 @@ void NvWinHost::sync_views() {
   }
   syncing_ = false;
   const auto alive = alive_;  // the change callback may destroy this host
+  const uint64_t post_before = sync_post_count_;
   drain_pending_scrolls();
   if (!alive->load(std::memory_order_acquire)) return;
   notify_if_changed(before);
-  if (alive->load(std::memory_order_acquire) && on_post_sync_) on_post_sync_();
+  if (alive->load(std::memory_order_acquire) && sync_post_count_ == post_before) {
+    ++sync_post_count_;
+    if (on_post_sync_) on_post_sync_();
+  }
   if (synced && alive->load(std::memory_order_acquire)) settle_overlay_focus();
 }
 
 void NvWinHost::notify_if_changed(uint64_t before) {
-  if (tree_.revision() != before && on_change_) on_change_();
+  const uint64_t cur = tree_.revision();
+  if (cur != before && cur != last_notified_revision_) {
+    last_notified_revision_ = cur;
+    if (on_change_) on_change_();
+  }
 }
 
 // --- Input -------------------------------------------------------------------------------------
@@ -297,50 +307,6 @@ std::optional<uint32_t> NvWinHost::focus_target(float x, float y) const {
   return target;
 }
 
-bool NvWinHost::scroll_into_view(uint32_t node_id) {
-  if (syncing_ || node_id == 0u || tree_.find(node_id) == nullptr) return false;
-  const auto alive = alive_;
-  std::vector<uint32_t> ancestors;
-  for (const WinNodeVisual* cur = tree_.find(node_id); cur != nullptr; cur = tree_.parent_in_layer(cur)) {
-    if (const WinNodeVisual* p = tree_.parent_in_layer(cur); p != nullptr && p->scrollable()) {
-      ancestors.push_back(p->id);
-    }
-  }
-  bool any_scrolled = false;
-  for (const uint32_t sc_id : ancestors) {
-    if (!alive->load(std::memory_order_acquire)) return any_scrolled;
-    const WinNodeVisual* sc = tree_.find(sc_id);
-    const auto sc_frame = tree_.frame_of(sc_id);
-    const auto tgt_frame = tree_.frame_of(node_id);
-    if (sc == nullptr || !sc_frame || !tgt_frame) continue;
-    const Rect& vp = sc_frame->rect;
-    const Rect& tr = tgt_frame->rect;
-    float dx = 0.0f, dy = 0.0f;
-    if (tr.x < vp.x) {
-      dx = tr.x - vp.x;
-    } else if (tr.right() > vp.right()) {
-      dx = std::min(tr.right() - vp.right(), tr.x - vp.x);
-    }
-    if (tr.y < vp.y) {
-      dy = tr.y - vp.y;
-    } else if (tr.bottom() > vp.bottom()) {
-      dy = std::min(tr.bottom() - vp.bottom(), tr.y - vp.y);
-    }
-    if (std::abs(dx) > 1e-3f || std::abs(dy) > 1e-3f) {
-      const float prev_x = sc->scroll_x, prev_y = sc->scroll_y;
-      if (dispatch_scroll(sc_id, prev_x + dx, prev_y + dy)) {
-        if (!alive->load(std::memory_order_acquire)) return true;
-        if (const WinNodeVisual* after = tree_.find(sc_id);
-            after != nullptr &&
-            (std::abs(after->scroll_x - prev_x) > 1e-4f || std::abs(after->scroll_y - prev_y) > 1e-4f)) {
-          any_scrolled = true;
-        }
-      }
-    }
-  }
-  return any_scrolled;
-}
-
 bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
   const uint32_t id = node.id;
   const auto [cw, ch] = tree_.content_size(node);
@@ -389,9 +355,13 @@ bool NvWinHost::wheel_at(float x, float y, float dx, float dy, uint64_t timestam
     uint32_t requested_seq;
   };
   std::vector<WheelPagingBefore> paging_before;
+  std::vector<uint32_t> prepare_candidates;
   for (const WinNodeVisual* v = hit; v != nullptr; v = tree_.parent_in_layer(v)) {
-    if (v->scrollable() && v->scroll.paging && !is_node_disabled(v->id)) {
-      paging_before.push_back(WheelPagingBefore{v->id, v->scroll_x, v->scroll_y, v->scroll.requested_seq});
+    if (v->scrollable() && !is_node_disabled(v->id)) {
+      if (v->scroll.paging) {
+        paging_before.push_back(WheelPagingBefore{v->id, v->scroll_x, v->scroll_y, v->scroll.requested_seq});
+      }
+      if (v->wants(NV_SCROLL_EVENT_PREPARE)) prepare_candidates.push_back(v->id);
     }
   }
   const auto alive = alive_;
@@ -399,6 +369,18 @@ bool NvWinHost::wheel_at(float x, float y, float dx, float dy, uint64_t timestam
   if (!alive->load(std::memory_order_acquire)) return (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u;
   sync_views();
   if (alive->load(std::memory_order_acquire) && (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u) {
+    for (const uint32_t pid : prepare_candidates) {
+      const WinNodeVisual* v = tree_.find(pid);
+      if (v == nullptr || !v->scrollable() || !v->wants(NV_SCROLL_EVENT_PREPARE) || is_node_disabled(pid)) continue;
+      const auto [cw, ch] = tree_.content_size(*v);
+      host::ScrollPrepareRect prep{};
+      if (host::scroll_prepare_rect(v->scroll.axes, v->scroll_x, v->scroll_y, v->local.width, v->local.height,
+                                    cw, ch, dx, dy, prep)) {
+        (void)dispatch_scroll_prepare(pid, prep.x, prep.y, prep.width, prep.height);
+        if (!alive->load(std::memory_order_acquire)) return true;
+        break;
+      }
+    }
     for (const WheelPagingBefore& pb : paging_before) {
       if (const WinNodeVisual* v = tree_.find(pb.id);
           v != nullptr && v->scrollable() && v->scroll.paging && !is_node_disabled(pb.id) &&
@@ -446,7 +428,7 @@ bool NvWinHost::settle_scroll_snap(uint32_t node_id) {
 bool NvWinHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y) {
   if (node_id == 0u || !std::isfinite(offset_x) || !std::isfinite(offset_y)) return false;
   if (syncing_) {
-    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, 0.0f, 0.0f, false});
+    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, 0.0f, 0.0f});
     return true;
   }
   const WinNodeVisual* node = tree_.find(node_id);

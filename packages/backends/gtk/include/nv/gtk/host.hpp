@@ -396,6 +396,7 @@ class NvGtkHost {
   std::vector<GtkNodeView*> dirty_scroll_extents_;  // each once (`GtkNodeView::extents_dirty`)
   std::vector<GtkNodeView*> pending_scroll_requests_;
   host::PendingScrollQueue pending_scrolls_;
+  std::vector<host::PendingScroll> pending_scroll_scratch_;
   bool draining_pending_scrolls_ = false;
   std::unordered_map<uint32_t, std::string> css_rules_;
   std::string active_css_;
