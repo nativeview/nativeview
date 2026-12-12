@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{DragDropEvent, DragFileEntry};
 use nativeview_reactive::{
-    provide_context, try_use_context, untrack, Callback, CopyProp, LocalSignal,
+    create_effect, provide_context, try_use_context, untrack, Callback, CopyProp, LocalSignal,
 };
 use nativeview_style::{PendingStylePatch, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, DragAcceptMask, DragDrop, DropEffect, Interaction};
@@ -107,15 +107,30 @@ fn matches_accept(file: &DropzoneFile, accept: &[String]) -> bool {
         return true;
     }
     let name_lower = file.name.to_ascii_lowercase();
-    let mime_lower = file.mime_type.to_ascii_lowercase();
+    let mime_base = file
+        .mime_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     accept.iter().any(|rule| {
-        let r = rule.trim().to_ascii_lowercase();
-        if r.starts_with('.') {
+        let r = rule
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if r.is_empty() {
+            false
+        } else if r == "*/*" {
+            true
+        } else if r.starts_with('.') {
             name_lower.ends_with(&r)
         } else if let Some(prefix) = r.strip_suffix("/*") {
-            mime_lower.starts_with(&format!("{prefix}/"))
+            mime_base.starts_with(&format!("{prefix}/"))
         } else {
-            mime_lower == r
+            mime_base == r
         }
     })
 }
@@ -200,6 +215,12 @@ pub fn Root(
         }
     });
     let active = CopyProp::from_derived(move || !effective_accept.get().is_empty());
+
+    create_effect(move || {
+        if !active.get() {
+            is_drag_active.set_if_changed(false);
+        }
+    });
 
     provide_context(DropzoneContext {
         is_drag_active,
@@ -378,6 +399,37 @@ mod tests {
         assert_eq!(bad[0].1, DropzoneRejectReason::InvalidType);
         assert_eq!(bad[1].1, DropzoneRejectReason::TooLarge);
         assert_eq!(bad[2].1, DropzoneRejectReason::TooManyFiles);
+
+        // `*/*` matches all MIME types and MIME parameters (`; charset=utf-8`) are stripped.
+        let any_cfg = DropzoneConfig {
+            accept: vec!["*/*".into()],
+            ..DropzoneConfig::default()
+        };
+        let (ok_any, bad_any) = validate_dropzone_files(
+            vec![DropzoneFile {
+                name: "data.bin".into(),
+                mime_type: "application/octet-stream".into(),
+                size_bytes: 16,
+            }],
+            &any_cfg,
+        );
+        assert_eq!(ok_any.len(), 1);
+        assert!(bad_any.is_empty());
+
+        let param_cfg = DropzoneConfig {
+            accept: vec!["text/plain".into()],
+            ..DropzoneConfig::default()
+        };
+        let (ok_p, bad_p) = validate_dropzone_files(
+            vec![DropzoneFile {
+                name: "note.txt".into(),
+                mime_type: "text/plain; charset=utf-8".into(),
+                size_bytes: 12,
+            }],
+            &param_cfg,
+        );
+        assert_eq!(ok_p.len(), 1);
+        assert!(bad_p.is_empty());
     }
 
     #[test]
@@ -505,5 +557,63 @@ mod tests {
         assert_eq!(rejected_log.borrow().len(), 2);
         assert_eq!(rejected_log.borrow()[0].1, DropzoneRejectReason::InvalidType);
         assert_eq!(rejected_log.borrow()[1].1, DropzoneRejectReason::TooLarge);
+    }
+
+    #[test]
+    fn dropzone_disabling_mid_drag_resets_is_drag_active() {
+        use std::cell::Cell;
+        use nativeview_reactive::Signal;
+
+        let dis_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+        let dis_cap = Rc::clone(&dis_slot);
+
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let dis = Signal::new(false);
+            dis_cap.set(Some(dis));
+            Root::builder()
+                .test_id("dz-dis")
+                .disabled(dis)
+                .children(AnyView::new(Text(move || {
+                    if use_dropzone().is_some_and(|dz| dz.is_drag_active()) {
+                        "active"
+                    } else {
+                        "idle"
+                    }
+                })))
+                .build()
+        });
+
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+        let dz_node = surface.store().get_by_test_id("dz-dis").unwrap();
+        let dis = dis_slot.get().unwrap();
+        let read_label = |s: &ReactiveSurface| -> String {
+            let child = s.store().children(dz_node)[0];
+            s.store()
+                .try_row::<nativeview_tables::tables::TextContent>(child)
+                .map(|t| t.text().to_owned())
+                .unwrap_or_default()
+        };
+
+        let input = DragEventInput {
+            surface: SurfaceId::ROOT,
+            node: dz_node,
+            timestamp: TimestampUs(1),
+            x: 4.0,
+            y: 4.0,
+            flags: EventFlags::EMPTY,
+            meta: DragEventMeta::default(),
+        };
+        let mut batch = EventBatchBuf::new();
+        batch.push_drag_enter(input, &[]);
+        surface.dispatch_events(batch.as_validated());
+        surface.commit_to(FrameId(2), &mut headless).unwrap();
+        assert_eq!(read_label(&surface), "active");
+
+        // Disabling mid-drag immediately resets is_drag_active to false.
+        surface.run_in_runtime(|| dis.set(true));
+        surface.commit_to(FrameId(3), &mut headless).unwrap();
+        assert_eq!(read_label(&surface), "idle");
     }
 }

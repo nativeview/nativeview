@@ -88,6 +88,7 @@ pub struct ComboboxState {
     highlighted: Option<usize>,
     composing: bool,
     loading: bool,
+    filtering_active: bool,
 }
 
 impl ComboboxState {
@@ -107,6 +108,7 @@ impl ComboboxState {
             highlighted,
             composing: false,
             loading: false,
+            filtering_active: true,
         }
     }
 
@@ -194,6 +196,21 @@ impl ComboboxState {
     /// Updates the query text without changing `open`, and re-runs [`default_combobox_filter`].
     pub fn set_query_only(&mut self, query: impl Into<String>) {
         self.query = query.into();
+        self.apply_filter(default_combobox_filter);
+    }
+
+    /// Returns `true` when option filtering against [`Self::query`] is active.
+    #[inline]
+    pub fn is_filtering_active(&self) -> bool {
+        self.filtering_active
+    }
+
+    /// Enables or disables query filtering and refreshes [`Self::filtered_indices`].
+    ///
+    /// Disabling filtering after a single-select choice lets reopening the popup show all options
+    /// while displaying the selected item's label until the user types a new query.
+    pub fn set_filtering_active(&mut self, active: bool) {
+        self.filtering_active = active;
         self.apply_filter(default_combobox_filter);
     }
 
@@ -324,6 +341,7 @@ impl ComboboxState {
     {
         self.query = query.into();
         self.open = true;
+        self.filtering_active = true;
         self.apply_filter(filter);
     }
 
@@ -332,6 +350,7 @@ impl ComboboxState {
     where
         F: Fn(&ComboboxOption, &str) -> bool,
     {
+        self.filtering_active = true;
         self.apply_filter(filter);
     }
 
@@ -340,13 +359,16 @@ impl ComboboxState {
         F: Fn(&ComboboxOption, &str) -> bool,
     {
         let prev_value = self.highlighted_option().map(|o| o.value.clone());
-        self.filtered_indices = self
-            .options
-            .iter()
-            .enumerate()
-            .filter(|(_, opt)| filter(opt, &self.query))
-            .map(|(idx, _)| idx)
-            .collect();
+        self.filtered_indices = if self.filtering_active {
+            self.options
+                .iter()
+                .enumerate()
+                .filter(|(_, opt)| filter(opt, &self.query))
+                .map(|(idx, _)| idx)
+                .collect()
+        } else {
+            (0..self.options.len()).collect()
+        };
         self.highlighted = prev_value
             .as_deref()
             .and_then(|val| {
@@ -420,6 +442,7 @@ impl ComboboxState {
             self.selected.push(opt.value.clone());
             self.query = opt.label;
             self.open = false;
+            self.filtering_active = false;
             self.apply_filter(default_combobox_filter);
             ComboboxAction::Selected(opt.value)
         }

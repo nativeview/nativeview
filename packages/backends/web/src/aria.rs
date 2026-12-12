@@ -1,4 +1,4 @@
-//! Single canonical 23-field WAI-ARIA emitter shared identically by SSR
+//! Single canonical 26-field (29-attribute) WAI-ARIA emitter shared identically by SSR
 //! (`write_core_ssr_attrs`) and the live `wasm32` DOM (`wasm/element.rs`) so
 //! server-rendered markup and hydrated/live DOM attributes can never drift.
 
@@ -22,8 +22,8 @@ pub const ALL_ACCESSIBILITY_ATTRS: [&str; 29] = [
     "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant",
 ];
 
-/// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 23 fields,
-/// including all 4 [`AriaRelations`] ID-ref attributes) in canonical order.
+/// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 26 fields /
+/// 29 HTML attributes, including all 4 [`AriaRelations`] ID-ref attributes) in canonical order.
 pub fn visit_accessibility_attrs(
     store: &NodeStore,
     id: NodeId,

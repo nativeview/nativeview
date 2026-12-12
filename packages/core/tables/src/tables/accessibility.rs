@@ -459,9 +459,9 @@ pub struct Accessibility {
 }
 
 const _: () = {
-    // `has_popup` (3 bits), `current` (3 bits), `multiline` (1 bit), and `read_only` (1 bit)
-    // pack into the existing `semantics` bitfield word alongside the other ARIA flags/enums and
-    // `Option<f32>` presence bits (29 <= 32 bits) — 0 extra words (12 words total).
+    // `has_popup` (3 bits), `current` (3 bits), `multiline` (1 bit), `read_only` (1 bit), and
+    // `required` (1 bit) pack into the existing `semantics` bitfield word alongside the other ARIA
+    // flags/enums and `Option<f32>` presence bits (30 <= 32 bits) — 0 extra words (12 words total).
     assert!(Accessibility::DESC.defaults.len() == 12);
 };
 

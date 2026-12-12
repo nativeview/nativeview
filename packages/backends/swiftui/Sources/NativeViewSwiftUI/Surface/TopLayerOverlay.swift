@@ -187,7 +187,8 @@ public extension NvSceneStore {
                 out.append(NvSceneAccessibilityElement(
                     id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
                     role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true,
-                    current: a11y?.current, isSelected: a11y?.selected == .true_ || a11y?.current != nil))
+                    current: a11y?.current, isSelected: a11y?.selected == .true_ || a11y?.current != nil,
+                    isRequired: a11y?.required == true))
                 if interactive { return }  // A control's subtree is its label.
             }
         }
@@ -205,7 +206,7 @@ public extension NvSceneStore {
 
     private static func isEffectivePresentation(
         _ t: NvRuntimeTables, _ i: Int,
-        a11y: (role: NvAriaRole?, level: Int, label: String?, hint: String?, value: String?, hidden: Bool, current: NvAriaCurrent?, selected: NvAriaTriState?)?
+        a11y: (role: NvAriaRole?, level: Int, label: String?, hint: String?, value: String?, hidden: Bool, required: Bool, current: NvAriaCurrent?, selected: NvAriaTriState?)?
     ) -> Bool {
         guard a11y?.role == .presentation else { return false }
         if t.scene.facts.focusableAt(UInt32(i)) != 0 { return false }

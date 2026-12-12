@@ -28,7 +28,7 @@ Fields set on `Accessibility` project directly to AccessKit node properties and 
 - **Toggle & disclosure states**: `checked` or `pressed` (`AriaTriState`) maps to `Toggled::{False, True, Mixed}`; `selected` maps to `selected(bool)`; `expanded` sets `expanded(bool)` and automatically advertises `Action::Expand` or `Action::Collapse`.
 - **Numeric ranges**: `value_now`, `value_min`, and `value_max` project finite floats; `Role::Slider` automatically advertises `Increment`, `Decrement`, and `SetValue`.
 - **Live regions**: `AriaLive::Off`, `AriaLive::Polite`, and `AriaLive::Assertive` map to `accesskit::Live::{Off, Polite, Assertive}`. Update the live node's text or label to trigger screen-reader announcements without moving focus.
-- **Additional flags**: `invalid`, `busy`, `read_only`, `multiselectable`, `modal`, `orientation` (`AriaOrientation`), `autocomplete` (`AriaAutoComplete`), `has_popup` (`AriaHasPopup`), and `current` (`AriaCurrent`).
+- **Additional flags**: `invalid`, `busy`, `read_only`, `required`, `multiselectable`, `modal`, `orientation` (`AriaOrientation`), `autocomplete` (`AriaAutoComplete`), `has_popup` (`AriaHasPopup`), and `current` (`AriaCurrent`).
 
 ## Relations and Hidden-IDREF Fallback
 

@@ -2,9 +2,10 @@
 //! ScrubArea, NumberFieldConfig, use_number_field_presentation, use_number_field_value}`).
 //!
 //! Provides an editable `nv.text_input` control with clamped/step-snapped numeric parsing on
-//! change/blur/Enter, keyboard stepping (`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End`),
-//! pointer drag scrubbing ([`ScrubArea`]), optional [`PresentationPolicy`] resolution, and WAI-ARIA
-//! range attributes (`aria-valuenow`, `aria-valuemin`, `aria-valuemax`, `aria-valuetext`).
+//! blur, submit, and `Enter`, keyboard stepping (`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/
+//! `Home`/`End`), pointer drag scrubbing ([`ScrubArea`]), optional [`PresentationPolicy`]
+//! resolution, and WAI-ARIA range attributes (`aria-valuenow`, `aria-valuemin`, `aria-valuemax`,
+//! `aria-valuetext`).
 //!
 //! Note: [`AriaRole`] does not currently define a `SpinButton` variant, so [`Input`] emits
 //! [`AriaRole::TextBox`] paired with `aria-valuenow`/`aria-valuemin`/`aria-valuemax`/`aria-valuetext`.
@@ -152,7 +153,12 @@ impl NumberFieldContext {
     }
 
     fn step_by(&self, delta: f64) {
-        if untrack(|| self.disabled.get()) {
+        if untrack(|| self.disabled.get())
+            || self.config.step <= 0.0
+            || !self.config.step.is_finite()
+            || delta == 0.0
+            || !delta.is_finite()
+        {
             return;
         }
         let cur = untrack(|| self.value.get());
@@ -172,11 +178,11 @@ impl NumberFieldContext {
                 self.step_by(-self.config.step);
                 true
             }
-            "PageUp" => {
+            "PageUp" if self.config.large_step > 0.0 && self.config.large_step.is_finite() => {
                 self.step_by(self.config.large_step);
                 true
             }
-            "PageDown" => {
+            "PageDown" if self.config.large_step > 0.0 && self.config.large_step.is_finite() => {
                 self.step_by(-self.config.large_step);
                 true
             }
@@ -277,7 +283,7 @@ pub fn Root(
 }
 
 /// Editable native text input (`nv.text_input`) parsing and committing typed numeric edits on
-/// change, blur, and `Enter`, emitting `aria-valuenow`, `aria-valuemin`, `aria-valuemax`, and
+/// blur, submit, and `Enter`, emitting `aria-valuenow`, `aria-valuemin`, `aria-valuemax`, and
 /// `aria-valuetext`.
 #[component]
 pub fn Input(
@@ -370,10 +376,7 @@ pub fn Input(
                     return;
                 }
                 let raw = cx.event().text().to_owned();
-                c_change.draft.set(Some(raw.clone()));
-                if let Some(parsed) = c_change.config.parse(&raw) {
-                    c_change.set_clamped(parsed);
-                }
+                c_change.draft.set(Some(raw));
             })
             .on_event::<TextInputTable>(TextInputEvent::Submit, move |cx| {
                 if untrack(|| c_submit.disabled.get()) {
@@ -432,7 +435,7 @@ pub fn ScrubArea(
     } else {
         1.0
     };
-    let scrub_origin: Rc<Cell<Option<(f32, f64)>>> = Rc::new(Cell::new(None));
+    let scrub_origin: Rc<Cell<Option<(f32, f64, i64)>>> = Rc::new(Cell::new(None));
 
     let mut mods = ModifierList::new();
     let dis_prop = Prop::Derived(Box::new({
@@ -474,7 +477,11 @@ pub fn ScrubArea(
 
         node = node
             .on_pointer(InteractionEvent::PointerDown, move |cx| {
-                if untrack(|| c_down.disabled.get()) {
+                if untrack(|| c_down.disabled.get())
+                    || cx.event().pointer_button() != 0
+                    || c_down.config.step <= 0.0
+                    || !c_down.config.step.is_finite()
+                {
                     return;
                 }
                 let coord = match direction {
@@ -482,14 +489,14 @@ pub fn ScrubArea(
                     Orientation::Vertical => cx.event().y(),
                 };
                 let start_val = untrack(|| c_down.value.get());
-                origin_down.set(Some((coord, start_val)));
+                origin_down.set(Some((coord, start_val, 0)));
                 let _ = cx.set_pointer_capture(cx.current_target());
             })
             .on_pointer(InteractionEvent::PointerMove, move |cx| {
                 if untrack(|| c_move.disabled.get()) {
                     return;
                 }
-                if let Some((start_coord, start_val)) = origin_move.get() {
+                if let Some((start_coord, start_val, last_steps)) = origin_move.get() {
                     let cur = match direction {
                         Orientation::Horizontal => cx.event().x(),
                         Orientation::Vertical => cx.event().y(),
@@ -498,8 +505,13 @@ pub fn ScrubArea(
                         Orientation::Horizontal => f64::from(cur - start_coord),
                         Orientation::Vertical => f64::from(start_coord - cur),
                     };
-                    let steps = (delta_px / pps).trunc();
-                    c_move.set_clamped_and_sync(start_val + steps * c_move.config.step);
+                    let steps = (delta_px / pps).trunc() as i64;
+                    if steps != last_steps {
+                        origin_move.set(Some((start_coord, start_val, steps)));
+                        c_move.set_clamped_and_sync(
+                            start_val + (steps as f64) * c_move.config.step,
+                        );
+                    }
                 }
             })
             .on_pointer(InteractionEvent::PointerUp, move |cx| {

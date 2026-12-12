@@ -2,18 +2,22 @@
 //! Item, Empty, ComboboxState, ComboboxOption, ComboboxAction, ListOption,
 //! default_combobox_filter, use_combobox_query, use_combobox_state}`).
 
+mod items;
 mod state;
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{
-    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, CopyProp,
-    LocalSignal, StoredValue,
+    create_effect, provide_context, try_use_context, untrack, Callback, CopyProp, LocalSignal,
+    StoredValue,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
-    AriaAutoComplete, AriaHasPopup, AriaLive, AriaRole, AriaTriState, Interaction, OverlayLayer,
+    AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, Interaction, OverlayLayer,
 };
 use nativeview_text_input::{TextInput as TextInputTable, TextInputEvent, TextInputValue};
 use nativeview_view::{
@@ -24,25 +28,33 @@ use nativeview_view::{
 
 use crate::id::use_instance_id;
 use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close, CloseLatch};
-use crate::pressable::{PressActivationKeys, Pressable};
+use crate::pressable::Pressable;
 
+pub use items::{Empty, Item};
 pub use state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState, ListOption,
 };
 
 #[derive(Clone)]
-struct ComboboxContext {
-    state: LocalSignal<ComboboxState>,
-    value: ControlledSignal<Option<String>>,
+pub(super) struct ComboboxContext {
+    pub(super) state: LocalSignal<ComboboxState>,
+    value_gen: LocalSignal<u32>,
+    pub(super) label_cache: Rc<RefCell<BTreeMap<String, String>>>,
+    pub(super) value: ControlledSignal<Option<String>>,
     open: ControlledSignal<bool>,
     latch: CloseLatch,
-    disabled: CopyProp<bool>,
-    base_id: String,
+    pub(super) disabled: CopyProp<bool>,
+    pub(super) base_id: String,
     content_id: String,
     highlight_last_on_open: StoredValue<bool>,
 }
 
 impl ComboboxContext {
+    fn bump_value_gen(&self) {
+        let next = untrack(|| self.value_gen.get()).wrapping_add(1);
+        self.value_gen.set(next);
+    }
+
     fn set_open(&self, next: bool) {
         if next {
             self.state.with_mut(ComboboxState::open);
@@ -57,16 +69,23 @@ impl ComboboxContext {
         }
     }
 
-    fn select(&self, val: String, label: Option<String>) {
+    pub(super) fn select(&self, val: String, label: Option<String>) {
+        if let Some(ref lbl) = label {
+            self.label_cache.borrow_mut().insert(val.clone(), lbl.clone());
+        }
         let act = self.state.with_mut(|s| s.select_value(&val));
         if matches!(act, ComboboxAction::None) {
-            let display = label.unwrap_or_else(|| val.clone());
+            let display = label
+                .or_else(|| self.label_cache.borrow().get(&val).cloned())
+                .unwrap_or_else(|| val.clone());
             self.state.with_mut(|s| {
                 s.set_selected(vec![val.clone()]);
+                s.set_filtering_active(false);
                 s.set_query_only(display);
                 s.close();
             });
         }
+        self.bump_value_gen();
         self.value.set(Some(val));
         self.set_open(false);
     }
@@ -115,15 +134,19 @@ pub fn Root(
         initial_state = initial_state
             .with_selected(vec![v.clone()])
             .with_initial_query(v.clone());
+        initial_state.set_filtering_active(false);
     }
     if initial_open {
         initial_state.open();
     }
 
     let state = LocalSignal::new(initial_state);
+    let value_gen = LocalSignal::new(0u32);
+    let label_cache: Rc<RefCell<BTreeMap<String, String>>> = Rc::new(RefCell::new(BTreeMap::new()));
     let last_val = StoredValue::new(initial_val);
     let last_open = StoredValue::new(initial_open);
 
+    let cache_eff = Rc::clone(&label_cache);
     create_effect(move || {
         let next_val = val_sig.get();
         if last_val.with(|prev| *prev != next_val) {
@@ -135,14 +158,19 @@ pub fn Root(
                         .iter()
                         .find(|o| o.value == *v)
                         .map(|o| o.label.clone())
+                        .or_else(|| cache_eff.borrow().get(v).cloned())
                         .unwrap_or_else(|| v.clone());
                     s.set_selected(vec![v.clone()]);
+                    s.set_filtering_active(false);
                     s.set_query_only(display);
                 } else {
                     s.set_selected(Vec::new());
+                    s.set_filtering_active(true);
                     s.set_query_only(String::new());
                 }
             });
+            let next_gen = untrack(|| value_gen.get()).wrapping_add(1);
+            value_gen.set(next_gen);
         }
     });
 
@@ -162,6 +190,8 @@ pub fn Root(
 
     provide_context(ComboboxContext {
         state,
+        value_gen,
+        label_cache,
         value: val_sig,
         open: open_sig,
         latch,
@@ -193,6 +223,7 @@ pub fn Input(
             let mut row = TextInputValue::default();
             if let Some(c) = ctx.as_ref() {
                 row.value = c.state.with(|s| s.query().to_owned());
+                row.value_gen = c.value_gen.get();
                 row.read_only = c.disabled.get();
             }
             if let Some(ph) = placeholder_copy.get() {
@@ -298,6 +329,7 @@ pub fn Input(
                         c_key.set_open(false);
                     }
                     ComboboxAction::Selected(val) => {
+                        c_key.bump_value_gen();
                         c_key.value.set(Some(val));
                         c_key.set_open(false);
                     }
@@ -329,21 +361,45 @@ pub fn Trigger(
         let ctx = ctx.clone();
         move || ctx.as_ref().is_some_and(|c| c.disabled.get())
     }));
+    let aria_expanded = ctx.as_ref().map(|c| {
+        let s_open = c.open;
+        OptProp::Derived(Box::new(move || {
+            Some(if s_open.get() {
+                AriaTriState::True
+            } else {
+                AriaTriState::False
+            })
+        }))
+    });
+    let aria_controls = ctx
+        .as_ref()
+        .map(|c| OptTextProp::Static(Some(Cow::Owned(c.content_id.clone()))))
+        .unwrap_or_default();
     let on_press = ctx.map(|c| {
         Callback::new(move |()| {
             let cur = untrack(|| c.open.get());
             c.set_open(!cur);
         })
     });
+    let mut mods = ModifierList::new();
+    mods.push(AnyModifier::new(table_fn(|tx, node| {
+        tx.edit::<Interaction>(node).keep_focus_on_press(true);
+    })));
+    mods.extend_list(with);
+
     let mut b = Pressable::builder()
         .disabled(disabled)
         .test_id(test_id)
         .data_slot("combobox-trigger")
         .accessibility_label(accessibility_label)
+        .aria_controls(aria_controls)
         .class(class)
         .nv_style(nv_style)
-        .with(with)
+        .with(mods)
         .children(children);
+    if let Some(exp) = aria_expanded {
+        b = b.aria_expanded(exp);
+    }
     if let Some(cb) = on_press {
         b = b.on_press(cb);
     }
@@ -404,190 +460,20 @@ pub fn Content(
         if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
             node = node.style(move || nv_copy.get().unwrap_or_default());
         }
-        node.child(children.call())
-    })
-}
-
-#[cfg(feature = "web-html")]
-fn highlighted_data_attr(highlighted: Prop<bool>) -> ModifierList {
-    use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
-    ModifierList::new().with(table_effect(highlighted, |tx, node, active: &bool| {
-        if *active {
-            let list = DataAttrList::from_pairs(vec![("highlighted".to_owned(), "true".to_owned())]);
-            tx.edit::<HtmlDataAttrs>(node).entries(Some(&list));
-        } else if tx.store().has::<HtmlDataAttrs>(node) {
-            tx.detach::<HtmlDataAttrs>(node);
-        }
-    }))
-}
-
-#[cfg(not(feature = "web-html"))]
-#[inline]
-fn highlighted_data_attr(_highlighted: Prop<bool>) -> ModifierList {
-    ModifierList::new()
-}
-
-/// Selectable option inside [`Content`], filtered dynamically against the enclosing [`Root`]
-/// query and tracked for keyboard navigation and `aria-activedescendant`.
-#[component]
-pub fn Item(
-    #[prop(into)] value: String,
-    #[prop(default)] label: OptTextProp,
-    #[prop(default = false)] disabled: Prop<bool>,
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    children: ChildrenFn,
-) -> impl View {
-    let ctx = try_use_context::<ComboboxContext>();
-    let label_copy = label.into_copy();
-    let disabled_copy = disabled.into_copy();
-    let tid_copy = test_id.into_copy();
-    let class_copy = class.into_copy();
-    let nv_copy = nv_style.into_copy();
-
-    if let Some(c) = ctx.as_ref() {
-        let initial_label = untrack(|| label_copy.get())
-            .map(Cow::into_owned)
-            .unwrap_or_else(|| value.clone());
-        let initial_disabled = untrack(|| disabled_copy.get());
-        c.state.with_mut(|s| {
-            s.register_option(ComboboxOption {
-                value: value.clone(),
-                label: initial_label,
-                disabled: initial_disabled,
-            });
-            if c.highlight_last_on_open.get() {
-                s.highlight_last();
-            }
-        });
-
-        if disabled_copy.is_reactive() || label_copy.is_reactive() {
-            let state_eff = c.state;
-            let val_eff = value.clone();
-            create_effect(move || {
-                let lbl = label_copy
-                    .get()
-                    .map(Cow::into_owned)
-                    .unwrap_or_else(|| val_eff.clone());
-                let dis = disabled_copy.get();
-                state_eff.with_mut(|s| {
-                    s.register_option(ComboboxOption {
-                        value: val_eff.clone(),
-                        label: lbl,
-                        disabled: dis,
-                    });
-                });
-            });
-        }
-
-        let state_drop = c.state;
-        let val_drop = value.clone();
-        on_cleanup(move || {
-            if state_drop.is_alive() {
-                state_drop.with_mut(|s| s.unregister_option(&val_drop));
-            }
-        });
-    }
-
-    let visible = Prop::Derived(Box::new({
-        let ctx = ctx.clone();
-        let val_vis = value.clone();
-        move || {
-            ctx.as_ref()
-                .map_or(true, |c| c.state.with(|s| s.is_value_visible(&val_vis)))
-        }
-    }));
-
-    Show::new(visible, move || {
-        let val = value.clone();
-        let selected = ctx.as_ref().map(|c| {
-            let s = c.value;
-            let v = val.clone();
-            OptProp::Derived(Box::new(move || {
-                Some(if s.get().as_deref() == Some(v.as_str()) {
-                    AriaTriState::True
-                } else {
-                    AriaTriState::False
-                })
-            }))
-        });
-        let option_id = ctx
-            .as_ref()
-            .map(|c| OptTextProp::Static(Some(Cow::Owned(ComboboxState::option_id(&c.base_id, &val)))))
-            .unwrap_or_default();
-        let mut mods = ModifierList::new();
-        mods.push(AnyModifier::new(table_fn(|tx, node| {
-            tx.edit::<Interaction>(node).keep_focus_on_press(true);
-        })));
+        let rendered_children = children.call();
         if let Some(c) = ctx.as_ref() {
-            let state_hl = c.state;
-            let v_hl = val.clone();
-            let is_hl = Prop::Derived(Box::new(move || {
-                !disabled_copy.get()
-                    && state_hl.with(|s| s.highlighted_option().is_some_and(|o| o.value == v_hl))
-            }));
-            mods.extend_list(highlighted_data_attr(is_hl));
-        }
-
-        let on_press = ctx.as_ref().map(|c| {
-            let c = c.clone();
-            let v = val.clone();
-            Callback::new(move |()| {
-                if !untrack(|| disabled_copy.get() || c.disabled.get()) {
-                    let lbl = untrack(|| label_copy.get()).map(Cow::into_owned);
-                    c.select(v.clone(), lbl);
+            let c_hl = c.clone();
+            create_effect(move || {
+                if c_hl.highlight_last_on_open.get() {
+                    let has_opts = c_hl.state.with(|s| !s.options().is_empty());
+                    if has_opts {
+                        c_hl.highlight_last_on_open.set(false);
+                        c_hl.state.with_mut(ComboboxState::highlight_last);
+                    }
                 }
-            })
-        });
-
-        let mut b = Pressable::builder()
-            .disabled(disabled_copy)
-            .role(AriaRole::Option)
-            .activation_keys(PressActivationKeys::None)
-            .id(option_id)
-            .test_id(move || tid_copy.get())
-            .data_slot("combobox-item")
-            .class(move || class_copy.get())
-            .nv_style(OptProp::Derived(Box::new(move || nv_copy.get())))
-            .with(mods)
-            .children(children.call());
-        if let Some(sel) = selected {
-            b = b.aria_selected(sel);
+            });
         }
-        if let Some(cb) = on_press {
-            b = b.on_press(cb);
-        }
-        b.build()
-    })
-}
-
-/// Empty-state slot inside [`Content`], mounted only when zero [`Item`]s match the active query.
-#[component]
-pub fn Empty(
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    children: ChildrenFn,
-) -> impl View {
-    let ctx = try_use_context::<ComboboxContext>();
-    let tid_copy = test_id.into_copy();
-    let class_copy = class.into_copy();
-    let nv_copy = nv_style.into_copy();
-    let is_empty = Prop::Derived(Box::new({
-        let ctx = ctx.clone();
-        move || ctx.as_ref().is_some_and(|c| c.state.with(ComboboxState::is_empty))
-    }));
-    Show::new(is_empty, move || {
-        let mut node = Node::new()
-            .test_id(move || tid_copy.get())
-            .data_slot("combobox-empty")
-            .aria(AriaProps::new().live(AriaLive::Polite))
-            .class(move || class_copy.get());
-        if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-            node = node.style(move || nv_copy.get().unwrap_or_default());
-        }
-        node.child(children.call())
+        node.child(rendered_children)
     })
 }
 

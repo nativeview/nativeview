@@ -19,7 +19,8 @@ bool operator==(const NodeSemantics& a, const NodeSemantics& b) noexcept {
          a.current == b.current && a.expanded == b.expanded && a.pressed == b.pressed && same(a.value_now, b.value_now) &&
          same(a.value_min, b.value_min) && same(a.value_max, b.value_max) && a.disabled == b.disabled &&
          a.hidden == b.hidden && a.focusable == b.focusable && a.activatable == b.activatable &&
-         a.secure == b.secure && a.multiline == b.multiline && a.read_only == b.read_only && a.search == b.search &&
+         a.secure == b.secure && a.multiline == b.multiline && a.read_only == b.read_only &&
+         a.required == b.required && a.search == b.search &&
          a.modal == b.modal && a.live == b.live && a.invalid == b.invalid && a.busy == b.busy &&
          a.multiselectable == b.multiselectable && a.orientation == b.orientation &&
          a.autocomplete == b.autocomplete && a.controls == b.controls && a.labelled_by == b.labelled_by &&
@@ -249,7 +250,7 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.modal = a.modal;
   s.live = a.live;
   s.invalid = a.invalid;
-  s.busy = a.busy; s.multiline = a.multiline; s.read_only = a.read_only;
+  s.busy = a.busy; s.multiline = a.multiline; s.read_only = a.read_only; s.required = a.required;
   s.multiselectable = a.multiselectable;
   s.orientation = a.orientation;
   s.autocomplete = a.autocomplete;

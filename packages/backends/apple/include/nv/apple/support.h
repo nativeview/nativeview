@@ -86,6 +86,7 @@ struct NodeSemantics {
   bool keep_focus_on_press{false};
   bool hidden{false};
   bool modal{false};
+  bool required{false};
   std::optional<uint8_t> current;
   std::optional<uint8_t> selected;
   std::optional<uint8_t> checked;

@@ -1,9 +1,9 @@
 //! Unstyled compound PinInput / OTP primitive (`pin_input::{Root, Slot, PinInputState}`).
 //!
-//! Backed by a focusable sr-only native `nv.text_input` so mobile soft keyboards, SMS OTP
-//! autofill (`AutofillHint::OneTimeCode`), and multi-character clipboard paste splitting reach
-//! [`PinInputState::insert_text`]. Clicking any [`Slot`] updates `data-active` and routes focus
-//! to the backing input.
+//! Backed by a single focusable native `nv.text_input` overlaying the visual slots with
+//! `opacity: 0` so native taps summon mobile soft keyboards, SMS OTP autofill
+//! (`AutofillHint::OneTimeCode`), and multi-character clipboard paste splitting reach
+//! [`PinInputState::insert_text`] directly without duplicate Tab stops.
 
 use std::borrow::Cow;
 
@@ -55,7 +55,7 @@ impl PinInputState {
         self.slots.iter().all(Option::is_none)
     }
 
-    /// Returns the currently focused slot index.
+    /// Returns the currently active slot index.
     #[inline]
     pub fn active_index(&self) -> usize {
         self.active_index
@@ -190,40 +190,48 @@ impl PinInputContext {
         }
     }
 
-    fn handle_key(&self, key: &str) -> (bool, bool) {
+    fn handle_nav_key(&self, key: &str) -> bool {
         match key {
-            "Backspace" => (true, self.state.with_mut(PinInputState::backspace)),
+            "Backspace" => self.state.with_mut(PinInputState::backspace),
             "ArrowLeft" => {
                 self.state.with_mut(|s| s.move_by(-1));
-                (true, false)
+                false
             }
             "ArrowRight" => {
                 self.state.with_mut(|s| s.move_by(1));
-                (true, false)
+                false
             }
             "Home" => {
                 self.state.with_mut(|s| s.focus(0));
-                (true, false)
+                false
             }
             "End" => {
                 self.state.with_mut(|s| {
                     let last = s.len().saturating_sub(1);
                     s.focus(last);
                 });
-                (true, false)
+                false
             }
-            k if k.chars().count() == 1 => (true, self.state.with_mut(|s| s.insert_text(k))),
-            _ => (false, false),
+            _ => false,
         }
     }
 }
 
 #[cfg(feature = "web-html")]
-fn slot_data_attrs(state: LocalSignal<PinInputState>, index: usize) -> ModifierList {
+fn slot_data_attrs(
+    state: LocalSignal<PinInputState>,
+    focused: LocalSignal<bool>,
+    index: usize,
+) -> ModifierList {
     use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
     let pairs = Prop::Derived(Box::new(move || {
+        let is_focused = focused.get();
         state.with(|s| {
-            let active = if s.active_index() == index { "true" } else { "false" };
+            let active = if is_focused && s.active_index() == index {
+                "true"
+            } else {
+                "false"
+            };
             let filled = if s.slot(index).is_some() { "true" } else { "false" };
             vec![
                 ("active".to_owned(), active.to_owned()),
@@ -239,12 +247,17 @@ fn slot_data_attrs(state: LocalSignal<PinInputState>, index: usize) -> ModifierL
 
 #[cfg(not(feature = "web-html"))]
 #[inline]
-fn slot_data_attrs(_state: LocalSignal<PinInputState>, _index: usize) -> ModifierList {
+fn slot_data_attrs(
+    _state: LocalSignal<PinInputState>,
+    _focused: LocalSignal<bool>,
+    _index: usize,
+) -> ModifierList {
     ModifierList::new()
 }
 
-/// Root provider managing OTP / PIN slots, a focusable sr-only `nv.text_input` for soft
-/// keyboards and clipboard paste, and keyboard navigation.
+/// Root provider managing OTP / PIN slots and a single focusable `nv.text_input` covering the
+/// visual slots (`opacity: 0`, `inset: 0`) so native taps summon soft keyboards and paste
+/// splitting reaches [`PinInputState::insert_text`] directly.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Root(
@@ -317,7 +330,7 @@ pub fn Root(
     input_mods.push(table_value::<TextInputValue, _>(input_row));
 
     let ctx_change = ctx.clone();
-    let ctx_in_key = ctx.clone();
+    let ctx_in_key = ctx;
     let hidden_input = LeafNode::new()
         .node_ref(input_ref)
         .debug_id(input_id)
@@ -331,8 +344,10 @@ pub fn Root(
         .style(
             TypedStyle::new()
                 .position_absolute()
-                .width_px(1.0)
-                .height_px(1.0)
+                .inset_top_px(0.0)
+                .inset_right_px(0.0)
+                .inset_bottom_px(0.0)
+                .inset_left_px(0.0)
                 .opacity(0.0)
                 .overflow(Overflow::Hidden),
         )
@@ -363,14 +378,11 @@ pub fn Root(
                 return;
             }
             let key = cx.event().key();
-            if matches!(key, "Backspace" | "ArrowLeft" | "ArrowRight" | "Home" | "End") {
-                let (handled, changed) = ctx_in_key.handle_key(key);
-                if handled {
-                    cx.stop_propagation();
-                }
-                if changed {
-                    ctx_in_key.notify();
-                }
+            if !matches!(key, "Tab" | "Escape") {
+                cx.stop_propagation();
+            }
+            if ctx_in_key.handle_nav_key(key) {
+                ctx_in_key.notify();
             }
         });
 
@@ -379,13 +391,12 @@ pub fn Root(
     mods.push(AnyModifier::new(table_effect(
         dis_prop,
         move |tx, node, d: &bool| {
-            tx.edit::<Interaction>(node).focusable(!*d).disabled(*d);
+            tx.edit::<Interaction>(node).disabled(*d);
         },
     )));
     mods.extend_list(with);
 
-    let ctx_root_key = ctx;
-    let mut node = Node::new()
+    Node::new()
         .test_id(move || tid_copy.get())
         .data_slot("pin-input-root")
         .aria(
@@ -394,29 +405,21 @@ pub fn Root(
                 .label(OptTextProp::Derived(Box::new(move || a11y_copy.get()))),
         )
         .class(class)
+        .style(move || {
+            TypedStyle::new()
+                .position_relative()
+                .merge_opt(nv_copy.get().as_ref())
+        })
         .with(mods)
-        .on_key(InteractionEvent::KeyDown, move |cx| {
-            if untrack(|| ctx_root_key.disabled.get()) {
-                return;
-            }
-            let (handled, changed) = ctx_root_key.handle_key(cx.event().key());
-            if handled {
-                cx.stop_propagation();
-            }
-            if changed {
-                ctx_root_key.notify();
-            }
-        });
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node.child(hidden_input).child(children)
+        .child(children)
+        .child(hidden_input)
 }
 
 /// Individual character slot at `index` inside a [`Root`] PinInput.
 ///
-/// Emits `data-active="true|false"` and `data-filled="true|false"` (when `web-html` is enabled),
-/// preserves input focus on press, and routes focus to the backing `nv.text_input` when clicked.
+/// Emits `data-active="true|false"` (active only while the backing input is focused) and
+/// `data-filled="true|false"` (when `web-html` is enabled), preserves input focus on press, and
+/// routes focus to the backing `nv.text_input` when pressed directly.
 #[component]
 pub fn Slot(
     index: usize,
@@ -434,7 +437,7 @@ pub fn Slot(
         tx.edit::<Interaction>(node).keep_focus_on_press(true);
     })));
     if let Some(c) = ctx.as_ref() {
-        mods.extend_list(slot_data_attrs(c.state, index));
+        mods.extend_list(slot_data_attrs(c.state, c.focused, index));
     }
     mods.extend_list(with);
 
@@ -474,106 +477,4 @@ pub fn Slot(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-    use nativeview_backend_headless::HeadlessBackend;
-    use nativeview_tables::TestIdExt;
-    use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
-    use nativeview_view::ReactiveSurface;
-
-    use super::*;
-
-    #[test]
-    fn pin_input_paste_split_numeric_filter_and_backspace() {
-        let mut s = PinInputState::new(4, true);
-        assert!(s.insert_text("12-a34"));
-        assert_eq!(s.value(), "1234");
-        assert!(s.is_complete());
-        assert!(s.backspace());
-        assert_eq!(s.value(), "123");
-        assert!(!s.is_complete());
-    }
-
-    #[test]
-    fn pin_input_headless_backing_text_input_paste_splitting_slot_click_and_data_active() {
-        let completed: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-        let comp_cb = Rc::clone(&completed);
-
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-            let comp = Rc::clone(&comp_cb);
-            Root::builder()
-                .length(4)
-                .numeric_only(true)
-                .test_id("otp")
-                .on_complete(move |code| *comp.borrow_mut() = Some(code))
-                .children(AnyView::new((
-                    Slot::builder().index(0).test_id("otp-0").build(),
-                    Slot::builder().index(1).test_id("otp-1").build(),
-                    Slot::builder().index(2).test_id("otp-2").build(),
-                    Slot::builder().index(3).test_id("otp-3").build(),
-                )))
-                .build()
-        });
-
-        let mut headless = HeadlessBackend::new();
-        surface.commit_to(FrameId(1), &mut headless).unwrap();
-
-        let input_node = surface.store().get_by_test_id("otp-input").unwrap();
-        let ti = surface.store().try_row::<TextInputTable>(input_node).unwrap();
-        assert_eq!(ti.input_mode(), InputMode::Numeric);
-        assert_eq!(ti.autofill(), Some(AutofillHint::OneTimeCode));
-
-        // Slot 0 starts active (`data-active="true"`), slot 2 is inactive.
-        #[cfg(feature = "web-html")]
-        {
-            use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
-            let read_active = |s: &ReactiveSurface, tid: &str| -> String {
-                let n = s.store().get_by_test_id(tid).unwrap();
-                let res = s.store().try_row::<HtmlDataAttrs>(n).unwrap().entries();
-                s.store()
-                    .resource::<DataAttrList>(res)
-                    .unwrap()
-                    .iter()
-                    .find(|(k, _)| *k == "active")
-                    .map(|(_, v)| v.to_owned())
-                    .unwrap_or_default()
-            };
-            assert_eq!(read_active(&surface, "otp-0"), "true");
-            assert_eq!(read_active(&surface, "otp-2"), "false");
-
-            // Clicking slot 2 switches `data-active` to slot 2 and routes focus to hidden input.
-            let slot2 = surface.store().get_by_test_id("otp-2").unwrap();
-            let mut batch = EventBatchBuf::new();
-            batch.push_press(SurfaceId::ROOT, slot2, TimestampUs(1), 0.0, 0.0);
-            surface.dispatch_events(batch.as_validated());
-            surface.commit_to(FrameId(2), &mut headless).unwrap();
-            assert_eq!(read_active(&surface, "otp-0"), "false");
-            assert_eq!(read_active(&surface, "otp-2"), "true");
-        }
-
-        // Reset focus to slot 0 and paste a formatted OTP string into the backing `nv.text_input`.
-        let slot0 = surface.store().get_by_test_id("otp-0").unwrap();
-        let mut batch = EventBatchBuf::new();
-        batch.push_press(SurfaceId::ROOT, slot0, TimestampUs(2), 0.0, 0.0);
-        batch.push_text_change(SurfaceId::ROOT, input_node, TimestampUs(3), "48-29");
-        surface.dispatch_events(batch.as_validated());
-        surface.commit_to(FrameId(3), &mut headless).unwrap();
-
-        assert_eq!(completed.borrow().as_deref(), Some("4829"));
-        let slot_text = |s: &ReactiveSurface, tid: &str| -> String {
-            let n = s.store().get_by_test_id(tid).unwrap();
-            let child = s.store().children(n)[0];
-            s.store()
-                .try_row::<nativeview_tables::tables::TextContent>(child)
-                .map(|t| t.text().to_owned())
-                .unwrap_or_default()
-        };
-        assert_eq!(slot_text(&surface, "otp-0"), "4");
-        assert_eq!(slot_text(&surface, "otp-1"), "8");
-        assert_eq!(slot_text(&surface, "otp-2"), "2");
-        assert_eq!(slot_text(&surface, "otp-3"), "9");
-    }
-}
+mod tests;

@@ -638,13 +638,11 @@ void NvGtkHost::flush_css() {
   if (!css_dirty_) return;
   std::vector<uint32_t> ids;
   ids.reserve(css_rules_.size());
-  for (const auto& [id, rule] : css_rules_) ids.push_back(id);
+  for (const auto& [id, _] : css_rules_) ids.push_back(id);
   std::sort(ids.begin(), ids.end());
-  std::string css;
-  for (const uint32_t id : ids) css += css_rules_[id];
-  active_css_ = std::move(css);
+  active_css_.clear();
+  for (const uint32_t id : ids) active_css_ += css_rules_[id];
   gtk_internal::load_css(css_provider_, active_css_);
   css_dirty_ = false;
 }
-
 }  // namespace nv::gtk

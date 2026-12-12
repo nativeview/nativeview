@@ -238,6 +238,9 @@ fn walk_a11y(
                 if a.read_only() {
                     states.push("readonly".to_owned());
                 }
+                if a.required() {
+                    states.push("required".to_owned());
+                }
                 match a.checked() {
                     Some(AriaTriState::True) => states.push("checked".to_owned()),
                     Some(AriaTriState::Mixed) => states.push("mixed".to_owned()),

@@ -1,9 +1,10 @@
 //! Unstyled compound Field primitive (`field::{Root, Label, Control, Description, Error,
 //! FieldContext, use_field_context}`).
 //!
-//! Automatically wires `id`, `aria-labelledby`, `aria-describedby` (including `description_id`
-//! only when [`Description`] is actually mounted and `error_id` only when `invalid` is `true`),
-//! `aria-invalid`, `aria-required`, and `Interaction::disabled` across arbitrary form controls.
+//! Automatically wires `id`, `aria-labelledby` (only when [`Label`] is mounted),
+//! `aria-describedby` (including `description_id` only when [`Description`] is mounted and
+//! `error_id` only when [`Error`] is mounted), `aria-invalid`, `aria-required`, and
+//! `Interaction::disabled` across arbitrary form controls.
 
 use std::borrow::Cow;
 
@@ -36,22 +37,42 @@ pub struct FieldContext {
     pub required: CopyProp<bool>,
     /// Reactive disabled state.
     pub disabled: CopyProp<bool>,
+    label_count: LocalSignal<u32>,
     description_count: LocalSignal<u32>,
+    error_count: LocalSignal<u32>,
 }
 
 impl FieldContext {
+    /// Returns `true` while at least one [`Label`] is mounted inside this field.
+    #[inline]
+    pub fn has_label(&self) -> bool {
+        self.label_count.get() > 0
+    }
+
     /// Returns `true` while at least one [`Description`] is mounted inside this field.
     #[inline]
     pub fn has_description(&self) -> bool {
         self.description_count.get() > 0
     }
 
+    /// Returns `true` while at least one [`Error`] is mounted inside this field.
+    #[inline]
+    pub fn has_error(&self) -> bool {
+        self.error_count.get() > 0
+    }
+
+    /// Returns `label_id` for `aria-labelledby` only while a [`Label`] is actually mounted.
+    #[must_use]
+    pub fn labelled_by(&self) -> Option<String> {
+        self.has_label().then(|| self.label_id.clone())
+    }
+
     /// Builds the space-separated `aria-describedby` token list, including `description_id` only
-    /// when a [`Description`] is mounted and `error_id` only when `invalid` is `true`.
+    /// when a [`Description`] is mounted and `error_id` only when an [`Error`] is mounted.
     #[must_use]
     pub fn described_by(&self) -> Option<String> {
         let has_desc = self.has_description();
-        let has_err = self.invalid.get();
+        let has_err = self.has_error();
         match (has_desc, has_err) {
             (true, true) => Some(format!("{} {}", self.description_id, self.error_id)),
             (true, false) => Some(self.description_id.clone()),
@@ -92,7 +113,9 @@ pub fn Root(
         invalid: invalid.into_copy(),
         required: required.into_copy(),
         disabled: disabled.into_copy(),
+        label_count: LocalSignal::new(0),
         description_count: LocalSignal::new(0),
+        error_count: LocalSignal::new(0),
     });
 
     let mut node = Node::new()
@@ -123,6 +146,14 @@ pub fn Label(
         .class(class)
         .with(with);
     if let Some(c) = ctx {
+        let count = c.label_count;
+        let next = untrack(|| count.get()).saturating_add(1);
+        count.set(next);
+        on_cleanup(move || {
+            if count.is_alive() {
+                count.with_mut(|n| *n = n.saturating_sub(1));
+            }
+        });
         node = node.debug_id(c.label_id);
     }
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
@@ -148,12 +179,13 @@ pub fn Control(
     let mut mods = ModifierList::new();
     if let Some(c) = ctx {
         cid = Some(c.control_id.clone());
+        let c_lbl = c.clone();
         let c_desc = c.clone();
         let inv = c.invalid;
         let req = c.required;
         let dis = c.disabled;
         aria = aria
-            .labelled_by(c.label_id)
+            .labelled_by(move || c_lbl.labelled_by().map(Cow::Owned))
             .described_by(move || c_desc.described_by().map(Cow::Owned))
             .invalid(move || inv.get())
             .required(move || req.get());
@@ -240,6 +272,14 @@ pub fn Error(
             .aria(AriaProps::new().role(AriaRole::Alert).live(AriaLive::Assertive))
             .class(move || class_copy.get());
         if let Some(c) = ctx.as_ref() {
+            let count = c.error_count;
+            let next = untrack(|| count.get()).saturating_add(1);
+            count.set(next);
+            on_cleanup(move || {
+                if count.is_alive() {
+                    count.with_mut(|n| *n = n.saturating_sub(1));
+                }
+            });
             node = node.debug_id(c.error_id.clone());
         }
         if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
@@ -269,6 +309,14 @@ mod tests {
         let rel = surface.store().resource::<AriaRelations>(a11y.relations())?;
         let d = rel.described_by();
         (!d.is_empty()).then(|| d.to_owned())
+    }
+
+    fn labelled_by_of(surface: &ReactiveSurface, test_id: &str) -> Option<String> {
+        let node = surface.store().get_by_test_id(test_id).ok()?;
+        let a11y = surface.store().try_row::<Accessibility>(node)?;
+        let rel = surface.store().resource::<AriaRelations>(a11y.relations())?;
+        let l = rel.labelled_by();
+        (!l.is_empty()).then(|| l.to_owned())
     }
 
     #[test]
@@ -378,5 +426,29 @@ mod tests {
         surface.commit_to(FrameId(5), &mut headless).unwrap();
         assert!(surface.store().get_by_test_id("f-err").is_err());
         assert_eq!(described_by_of(&surface, "f-ctrl"), None);
+        assert_eq!(labelled_by_of(&surface, "f-ctrl").as_deref(), Some("email-label"));
+    }
+
+    #[test]
+    fn field_omits_dangling_idrefs_when_label_or_error_not_mounted() {
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+            Root::builder()
+                .id("bare")
+                .invalid(true)
+                .children(AnyView::new(
+                    Control::builder()
+                        .test_id("bare-ctrl")
+                        .children(AnyView::new(Text("input")))
+                        .build(),
+                ))
+                .build()
+        });
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+        let ctrl = surface.store().get_by_test_id("bare-ctrl").unwrap();
+        assert!(surface.store().try_row::<Accessibility>(ctrl).unwrap().invalid());
+        assert_eq!(labelled_by_of(&surface, "bare-ctrl"), None);
+        assert_eq!(described_by_of(&surface, "bare-ctrl"), None);
     }
 }

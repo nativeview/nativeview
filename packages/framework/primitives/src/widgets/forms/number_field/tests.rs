@@ -88,17 +88,23 @@ fn number_field_editable_input_aria_and_scrub_drag_in_headless() {
     assert_eq!(a11y.value_max(), Some(20.0));
     assert_eq!(a11y.value_text(), "4.0");
 
-    // Typing a valid edit updates live value; Enter formats & commits cleanly.
+    // Typing a partial/uncommitted edit updates draft ONLY (does NOT clamp/emit on_value_change
+    // mid-typing); Enter parses, clamps, formats, and commits cleanly.
     let mut batch = EventBatchBuf::new();
     batch.push_text_change(SurfaceId::ROOT, input_node, TimestampUs(1), "12.4");
     surface.dispatch_events(batch.as_validated());
     surface.commit_to(FrameId(2), &mut headless).unwrap();
-    assert_eq!(latest.get(), 12.5);
+    assert_eq!(latest.get(), 0.0, "Change must not commit mid-typing");
+    assert_eq!(
+        surface.store().try_row::<TextInputTable>(input_node).unwrap().value(),
+        "12.4"
+    );
 
     batch.clear();
     batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(2), "Enter"));
     surface.dispatch_events(batch.as_validated());
     surface.commit_to(FrameId(3), &mut headless).unwrap();
+    assert_eq!(latest.get(), 12.5);
     assert_eq!(
         surface.store().try_row::<TextInputTable>(input_node).unwrap().value(),
         "12.5"
@@ -115,31 +121,96 @@ fn number_field_editable_input_aria_and_scrub_drag_in_headless() {
         "12.5"
     );
 
-    // Pointer scrub drag: +20px at 5px/step = +4 steps = +2.0 -> 14.5.
+    // Non-primary pointer button (right-click, button=2) must NOT start scrubbing.
     let scrub_node = surface.store().get_by_test_id("nf-scrub").unwrap();
-    let ptr = |ev: InteractionEvent, ts: u64, x: f32, buttons: u16| PointerEventInput {
-        surface: SurfaceId::ROOT,
-        node: scrub_node,
-        timestamp: TimestampUs(ts),
-        event: ev,
-        x,
-        y: 10.0,
-        pointer_id: 1,
-        buttons,
-        pointer_type: 0,
-        primary: true,
-        flags: EventFlags::EMPTY,
-        norm: None,
+    let ptr = |ev: InteractionEvent, ts: u64, x: f32, buttons: u16, flags: EventFlags| {
+        PointerEventInput {
+            surface: SurfaceId::ROOT,
+            node: scrub_node,
+            timestamp: TimestampUs(ts),
+            event: ev,
+            x,
+            y: 10.0,
+            pointer_id: 1,
+            buttons,
+            pointer_type: 0,
+            primary: true,
+            flags,
+            norm: None,
+        }
     };
     batch.clear();
-    batch.push_pointer(ptr(InteractionEvent::PointerDown, 5, 100.0, 1));
-    batch.push_pointer(ptr(InteractionEvent::PointerMove, 6, 120.0, 1));
-    batch.push_pointer(ptr(InteractionEvent::PointerUp, 7, 120.0, 0));
+    batch.push_pointer(ptr(
+        InteractionEvent::PointerDown,
+        5,
+        100.0,
+        2,
+        EventFlags::EMPTY.with_pointer_button(2),
+    ));
+    batch.push_pointer(ptr(
+        InteractionEvent::PointerMove,
+        6,
+        130.0,
+        2,
+        EventFlags::EMPTY.with_pointer_button(2),
+    ));
+    batch.push_pointer(ptr(InteractionEvent::PointerUp, 7, 130.0, 0, EventFlags::EMPTY));
     surface.dispatch_events(batch.as_validated());
     surface.commit_to(FrameId(5), &mut headless).unwrap();
+    assert_eq!(latest.get(), 12.5);
+
+    // Primary pointer scrub drag: sub-step moves do not churn value_gen; +20px = +4 steps -> 14.5.
+    let gen_before_scrub = surface
+        .store()
+        .try_row::<TextInputTable>(input_node)
+        .unwrap()
+        .value_gen();
+    batch.clear();
+    batch.push_pointer(ptr(InteractionEvent::PointerDown, 8, 100.0, 1, EventFlags::EMPTY));
+    batch.push_pointer(ptr(InteractionEvent::PointerMove, 9, 102.0, 1, EventFlags::EMPTY));
+    batch.push_pointer(ptr(InteractionEvent::PointerMove, 10, 104.0, 1, EventFlags::EMPTY));
+    surface.dispatch_events(batch.as_validated());
+    surface.commit_to(FrameId(6), &mut headless).unwrap();
+    assert_eq!(
+        surface
+            .store()
+            .try_row::<TextInputTable>(input_node)
+            .unwrap()
+            .value_gen(),
+        gen_before_scrub,
+        "sub-step pointer moves must not bump value_gen"
+    );
+
+    batch.clear();
+    batch.push_pointer(ptr(InteractionEvent::PointerMove, 11, 120.0, 1, EventFlags::EMPTY));
+    batch.push_pointer(ptr(InteractionEvent::PointerUp, 12, 120.0, 0, EventFlags::EMPTY));
+    surface.dispatch_events(batch.as_validated());
+    surface.commit_to(FrameId(7), &mut headless).unwrap();
     assert_eq!(latest.get(), 14.5);
     assert_eq!(
         surface.store().try_row::<Accessibility>(input_node).unwrap().value_now(),
         Some(14.5)
     );
+}
+
+#[test]
+fn number_field_guards_non_positive_step() {
+    let latest = Rc::new(Cell::new(5.0f64));
+    let latest_cb = Rc::clone(&latest);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let l = Rc::clone(&latest_cb);
+        Root::builder()
+            .default_value(5.0)
+            .step(0.0)
+            .on_value_change(move |v| l.set(v))
+            .children(AnyView::new(Input::builder().test_id("nf0-in").build()))
+            .build()
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+    let input_node = surface.store().get_by_test_id("nf0-in").unwrap();
+    let mut batch = EventBatchBuf::new();
+    batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(1), "ArrowUp"));
+    surface.dispatch_events(batch.as_validated());
+    assert_eq!(latest.get(), 5.0);
 }

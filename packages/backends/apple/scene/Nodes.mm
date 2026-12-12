@@ -146,6 +146,7 @@ NodeView node_view(const NodeData &n) {
     if (std::isfinite(n.a11y.value_max)) a.value_max = n.a11y.value_max;
     a.hidden = n.a11y.hidden || n.display_none || n.visibility_hidden;
     a.modal = n.a11y.modal;
+    a.required = n.a11y.required;
     a.current = n.a11y.current;
     a.selected = n.a11y.selected;
     a.checked = n.a11y.checked;

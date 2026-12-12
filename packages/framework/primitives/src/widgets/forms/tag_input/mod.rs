@@ -1,8 +1,8 @@
 //! Unstyled compound TagInput primitive (`tag_input::{Root, Input, TagList, Tag, TagRemove,
 //! TagInputContext, TagInputState, use_tag_input}`).
 //!
-//! Backs tag entry with native `nv.text_input` handling `Enter` / comma commits and
-//! `Backspace`-on-empty tag removal.
+//! Backs tag entry with native `nv.text_input` handling `Enter` (`TextInputEvent::Submit`) and
+//! comma (`TextInputEvent::Change`) commits plus `Backspace`-on-empty tag removal.
 
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{
@@ -43,6 +43,15 @@ impl TagInputState {
         &self.tags
     }
 
+    /// Returns `true` when `raw` (trimmed) duplicates an existing tag and `allow_duplicates` is `false`.
+    #[inline]
+    pub fn is_duplicate(&self, raw: &str) -> bool {
+        let trimmed = raw.trim();
+        !self.allow_duplicates
+            && !trimmed.is_empty()
+            && self.tags.iter().any(|t| t.eq_ignore_ascii_case(trimmed))
+    }
+
     /// Adds a trimmed tag; returns `true` if inserted.
     pub fn add(&mut self, raw: &str) -> bool {
         let trimmed = raw.trim();
@@ -67,6 +76,16 @@ impl TagInputState {
     pub fn remove(&mut self, index: usize) -> bool {
         if index < self.tags.len() {
             self.tags.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Removes the first tag equal to `value`; returns `true` if removed.
+    pub fn remove_value(&mut self, value: &str) -> bool {
+        if let Some(pos) = self.tags.iter().position(|t| t == value) {
+            self.tags.remove(pos);
             true
         } else {
             false
@@ -142,6 +161,18 @@ impl TagInputContext {
         removed
     }
 
+    /// Removes the first tag equal to `value`, notifying `on_value_change` if removed.
+    pub fn remove_by_value(&self, value: &str) -> bool {
+        if untrack(|| self.disabled.get()) {
+            return false;
+        }
+        let removed = self.state.with_mut(|s| s.remove_value(value));
+        if removed {
+            self.notify();
+        }
+        removed
+    }
+
     /// Removes the last tag, notifying `on_value_change` if removed.
     pub fn pop(&self) -> bool {
         if untrack(|| self.disabled.get()) {
@@ -164,16 +195,29 @@ impl TagInputContext {
         }
     }
 
-    /// Commits the current text draft as a tag and clears the input on success.
+    /// Commits the current text draft as a tag. Clears the draft whenever trimmed text was
+    /// inserted or cleanly deduplicated, and notifies `on_value_change` on insertion.
     pub fn commit_draft(&self) -> bool {
         if untrack(|| self.disabled.get()) {
             return false;
         }
         let raw = untrack(|| self.draft.get());
-        let added = self.state.with_mut(|s| s.add(&raw));
-        if added {
+        if raw.trim().is_empty() {
+            if !raw.is_empty() {
+                self.draft.set(String::new());
+                self.bump_draft_gen();
+            }
+            return false;
+        }
+        let (added, is_dup) = self.state.with_mut(|s| {
+            let dup = s.is_duplicate(&raw);
+            (s.add(&raw), dup)
+        });
+        if added || is_dup {
             self.draft.set(String::new());
             self.bump_draft_gen();
+        }
+        if added {
             self.notify();
         }
         added
@@ -192,9 +236,10 @@ impl TagInputContext {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct TagItemContext {
-    index: usize,
+    value: Option<String>,
+    index: CopyProp<Option<usize>>,
 }
 
 /// Returns the enclosing [`TagInputContext`], if mounted inside a [`Root`].
@@ -238,8 +283,9 @@ pub fn Root(
     node.child(children)
 }
 
-/// Native text input (`nv.text_input`) for entering tags: commits on `Enter` or comma (when
-/// `commit_on_comma` is `true`) and pops the last tag on `Backspace` when the draft is empty.
+/// Native text input (`nv.text_input`) for entering tags: commits on `TextInputEvent::Submit`
+/// (`Enter`) and comma segments in `TextInputEvent::Change` (when `commit_on_comma` is `true`),
+/// and pops the last tag on `Backspace` when the draft is empty.
 #[component]
 pub fn Input(
     #[prop(default = true)] commit_on_comma: bool,
@@ -331,20 +377,11 @@ pub fn Input(
                 if untrack(|| c.disabled.get()) {
                     return;
                 }
-                match cx.event().key() {
-                    "Enter" => {
-                        cx.stop_propagation();
-                        let _ = c.commit_draft();
-                    }
-                    "," if commit_on_comma => {
-                        cx.stop_propagation();
-                        let _ = c.commit_draft();
-                    }
-                    "Backspace" if untrack(|| c.draft.with(String::is_empty)) => {
-                        cx.stop_propagation();
-                        let _ = c.pop();
-                    }
-                    _ => {}
+                if cx.event().key() == "Backspace"
+                    && untrack(|| c.draft.with(String::is_empty))
+                {
+                    cx.stop_propagation();
+                    let _ = c.pop();
                 }
             });
     }
@@ -378,11 +415,14 @@ pub fn TagList(
     node.child(children)
 }
 
-/// Individual tag item container at `index` inside [`TagList`] (`role="listitem"`,
-/// `data-slot="tag-input-tag"`).
+/// Individual tag item container inside [`TagList`] (`role="listitem"`, `data-slot="tag-input-tag"`).
+///
+/// Prefer passing `value` (stable under keyed `For` lists) or a reactive `index` prop so child
+/// [`TagRemove`] buttons never reference stale indices after earlier tags are removed.
 #[component]
 pub fn Tag(
-    index: usize,
+    #[prop(optional, strip_option, into)] value: Option<String>,
+    #[prop(default)] index: OptProp<usize>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
@@ -390,7 +430,10 @@ pub fn Tag(
     children: AnyView,
 ) -> impl View {
     let nv_copy = nv_style.into_copy();
-    provide_context(TagItemContext { index });
+    provide_context(TagItemContext {
+        value,
+        index: index.into_copy(),
+    });
     let mut node = Node::new()
         .test_id(test_id)
         .data_slot("tag-input-tag")
@@ -403,10 +446,12 @@ pub fn Tag(
     node.child(children)
 }
 
-/// Remove button for a tag; uses explicit `index` or inherits it from the enclosing [`Tag`].
+/// Remove button for a tag; removes by explicit `value`, reactive `index`, or the enclosing
+/// [`Tag`]'s `value` / reactive `index`.
 #[component]
 pub fn TagRemove(
-    #[prop(optional, strip_option)] index: Option<usize>,
+    #[prop(optional, strip_option, into)] value: Option<String>,
+    #[prop(default)] index: OptProp<usize>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
@@ -415,11 +460,22 @@ pub fn TagRemove(
     children: AnyView,
 ) -> impl View {
     let ctx = use_tag_input();
-    let resolved_index = index.or_else(|| try_use_context::<TagItemContext>().map(|t| t.index));
+    let idx_copy = index.into_copy();
+    let item_ctx = try_use_context::<TagItemContext>();
     let disabled = Prop::Derived(Box::new(move || ctx.is_some_and(|c| c.disabled.get())));
-    let on_press = ctx.zip(resolved_index).map(|(c, idx)| {
+    let on_press = ctx.map(|c| {
         Callback::new(move |()| {
-            let _ = c.remove(idx);
+            if let Some(ref v) = value {
+                let _ = c.remove_by_value(v);
+            } else if let Some(idx) = untrack(|| idx_copy.get()) {
+                let _ = c.remove(idx);
+            } else if let Some(ref item) = item_ctx {
+                if let Some(ref v) = item.value {
+                    let _ = c.remove_by_value(v);
+                } else if let Some(idx) = untrack(|| item.index.get()) {
+                    let _ = c.remove(idx);
+                }
+            }
         })
     });
     let mut b = Pressable::builder()
@@ -438,124 +494,4 @@ pub fn TagRemove(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use nativeview_abi::{EventBatchBuf, FrameId, KeyEventInput, SurfaceId, TimestampUs};
-    use nativeview_backend_headless::HeadlessBackend;
-    use nativeview_tables::TestIdExt;
-    use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
-    use nativeview_view::{ReactiveSurface, Text};
-
-    use super::*;
-
-    #[test]
-    fn tag_input_dedups_and_enforces_max_tags() {
-        let mut s = TagInputState::new(vec!["rust".into()], false, Some(2));
-        assert!(!s.add("RUST"));
-        assert!(s.add("  nativeview  "));
-        assert!(!s.add("third"));
-        assert_eq!(s.tags(), &["rust", "nativeview"]);
-        assert!(s.pop());
-        assert_eq!(s.tags(), &["rust"]);
-    }
-
-    #[test]
-    fn tag_input_headless_enter_comma_backspace_and_tag_remove() {
-        let history: Rc<RefCell<Vec<Vec<String>>>> = Rc::new(RefCell::new(Vec::new()));
-        let hist_cb = Rc::clone(&history);
-        let ctx_slot: Rc<RefCell<Option<TagInputContext>>> = Rc::new(RefCell::new(None));
-        let ctx_cap = Rc::clone(&ctx_slot);
-
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-            let h = Rc::clone(&hist_cb);
-            let cap = Rc::clone(&ctx_cap);
-            Root::builder()
-                .test_id("ti")
-                .default_value(vec!["rust".to_owned()])
-                .on_value_change(move |tags| h.borrow_mut().push(tags))
-                .children(AnyView::new(nativeview_view::LazyChildren(move || {
-                    *cap.borrow_mut() = use_tag_input();
-                    (
-                        TagList::builder()
-                            .test_id("ti-list")
-                            .children(AnyView::new(
-                                Tag::builder()
-                                    .index(0)
-                                    .test_id("ti-tag-0")
-                                    .children(AnyView::new((
-                                        Text("rust"),
-                                        TagRemove::builder()
-                                            .test_id("ti-rm-0")
-                                            .children(AnyView::new(Text("x")))
-                                            .build(),
-                                    )))
-                                    .build(),
-                            ))
-                            .build(),
-                        Input::builder().test_id("ti-in").build(),
-                    )
-                })))
-                .build()
-        });
-
-        let mut headless = HeadlessBackend::new();
-        surface.commit_to(FrameId(1), &mut headless).unwrap();
-
-        let input_node = surface.store().get_by_test_id("ti-in").unwrap();
-        let ctx = ctx_slot.borrow().expect("use_tag_input context");
-        assert_eq!(surface.run_in_runtime(|| ctx.tags()), vec!["rust"]);
-
-        // 1. Typing + Enter commits tag and clears input draft.
-        let mut batch = EventBatchBuf::new();
-        batch.push_text_change(SurfaceId::ROOT, input_node, TimestampUs(1), "skia");
-        batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(2), "Enter"));
-        surface.dispatch_events(batch.as_validated());
-        surface.commit_to(FrameId(2), &mut headless).unwrap();
-        assert_eq!(surface.run_in_runtime(|| ctx.tags()), vec!["rust", "skia"]);
-        assert_eq!(
-            surface.store().try_row::<TextInputTable>(input_node).unwrap().value(),
-            ""
-        );
-
-        // 2. Comma-delimited paste/typing commits segments before comma and keeps remainder.
-        batch.clear();
-        batch.push_text_change(SurfaceId::ROOT, input_node, TimestampUs(3), "web, ios, mac");
-        surface.dispatch_events(batch.as_validated());
-        surface.commit_to(FrameId(3), &mut headless).unwrap();
-        assert_eq!(
-            surface.run_in_runtime(|| ctx.tags()),
-            vec!["rust", "skia", "web", "ios"]
-        );
-        assert_eq!(
-            surface.store().try_row::<TextInputTable>(input_node).unwrap().value(),
-            " mac"
-        );
-
-        // 3. Backspace while draft is non-empty does NOT pop tags; clearing draft then Backspace pops.
-        batch.clear();
-        batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(4), "Backspace"));
-        surface.dispatch_events(batch.as_validated());
-        assert_eq!(
-            surface.run_in_runtime(|| ctx.tags()),
-            vec!["rust", "skia", "web", "ios"]
-        );
-
-        batch.clear();
-        batch.push_text_change(SurfaceId::ROOT, input_node, TimestampUs(5), "");
-        batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(6), "Backspace"));
-        surface.dispatch_events(batch.as_validated());
-        assert_eq!(
-            surface.run_in_runtime(|| ctx.tags()),
-            vec!["rust", "skia", "web"]
-        );
-
-        // 4. TagRemove inside Tag(index: 0) removes index 0 without needing explicit index prop.
-        let rm0 = surface.store().get_by_test_id("ti-rm-0").unwrap();
-        batch.clear();
-        batch.push_press(SurfaceId::ROOT, rm0, TimestampUs(7), 0.0, 0.0);
-        surface.dispatch_events(batch.as_validated());
-        assert_eq!(surface.run_in_runtime(|| ctx.tags()), vec!["skia", "web"]);
-    }
-}
+mod tests;

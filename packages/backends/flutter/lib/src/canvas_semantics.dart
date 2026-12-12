@@ -181,6 +181,9 @@ final class _Collector {
     if (a.boolean(row, AccessibilityTable.modal)) {
       c.scopesRoute = true;
     }
+    if (a.boolean(row, AccessibilityTable.required)) {
+      c.isRequired = true;
+    }
     final live = opt(AccessibilityTable.live);
     if (live != null && live >= NvAriaLive.polite) {
       c.liveRegion = true;

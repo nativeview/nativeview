@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{EventBatchBuf, FrameId, KeyEventInput, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_tables::tables::{Accessibility, AriaRelations};
+use nativeview_tables::tables::{Accessibility, AriaRelations, AriaTriState, Interaction};
 use nativeview_tables::TestIdExt;
 use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
 use nativeview_view::{AnyView, ChildrenFn, ReactiveSurface, Text};
@@ -33,6 +33,11 @@ fn combobox_filters_items_conditionally_renders_empty_and_navigates_with_keyboar
             .on_value_change(move |v| *sel.borrow_mut() = v)
             .children(AnyView::new((
                 Input::builder().test_id("cb-in").build(),
+                Trigger::builder()
+                    .test_id("cb-trigger")
+                    .accessibility_label("Toggle options")
+                    .children(AnyView::new(Text("v")))
+                    .build(),
                 Content::builder()
                     .test_id("cb-list")
                     .children(ChildrenFn::new(|| {
@@ -70,19 +75,40 @@ fn combobox_filters_items_conditionally_renders_empty_and_navigates_with_keyboar
     let mut headless = HeadlessBackend::new();
     surface.commit_to(FrameId(1), &mut headless).unwrap();
 
-    // 1. Root initializes query consistently with `default_value`.
+    // 1. Root initializes query consistently with `default_value`; Trigger exposes ARIA + keep_focus_on_press.
     let input_node = surface.store().get_by_test_id("cb-in").unwrap();
+    let trigger_node = surface.store().get_by_test_id("cb-trigger").unwrap();
     let ti = surface.store().try_row::<TextInputTable>(input_node).unwrap();
+    let initial_gen = ti.value_gen();
     assert_eq!(ti.value(), "rust");
     assert!(surface.store().get_by_test_id("cb-list").is_err());
 
-    // 2. Clearing query opens popup and shows all items; Empty is NOT mounted.
+    let trig_a11y = surface.store().try_row::<Accessibility>(trigger_node).unwrap();
+    assert_eq!(trig_a11y.expanded(), Some(AriaTriState::False));
+    let trig_rel = surface
+        .store()
+        .resource::<AriaRelations>(trig_a11y.relations())
+        .expect("trigger aria-controls");
+    assert_eq!(trig_rel.controls(), "lang-listbox");
+    assert!(
+        surface
+            .store()
+            .try_row::<Interaction>(trigger_node)
+            .unwrap()
+            .keep_focus_on_press()
+    );
+
+    // 2. Pressing Trigger opens popup showing ALL items (unfiltered reopen with default_value); Empty is NOT mounted.
     let mut batch = EventBatchBuf::new();
-    batch.push_text_change(SurfaceId::ROOT, input_node, TimestampUs(1), "");
+    batch.push_press(SurfaceId::ROOT, trigger_node, TimestampUs(1), 0.0, 0.0);
     surface.dispatch_events(batch.as_validated());
     surface.commit_to(FrameId(2), &mut headless).unwrap();
 
     assert!(surface.store().get_by_test_id("cb-list").is_ok());
+    assert_eq!(
+        surface.store().try_row::<Accessibility>(trigger_node).unwrap().expanded(),
+        Some(AriaTriState::True)
+    );
     assert!(surface.store().get_by_test_id("item-rust").is_ok());
     assert!(surface.store().get_by_test_id("item-swift").is_ok());
     assert!(surface.store().get_by_test_id("cb-empty").is_err());
@@ -150,17 +176,38 @@ fn combobox_filters_items_conditionally_renders_empty_and_navigates_with_keyboar
     assert!(surface.store().get_by_test_id("cb-list").is_err());
     let ti = surface.store().try_row::<TextInputTable>(input_node).unwrap();
     assert_eq!(ti.value(), "Swift");
+    assert!(
+        ti.value_gen() > initial_gen,
+        "programmatic selection must bump TextInputValue::value_gen"
+    );
 
-    // 6. ArrowDown opens again and Escape closes it.
+    // 6. Reopening via ArrowUp highlights the last enabled option ("swift") AND shows ALL options
+    // (does not filter out "rust" because the user has not typed since selecting "Swift").
     batch.clear();
-    batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(8), "ArrowDown"));
+    batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(8), "ArrowUp"));
     surface.dispatch_events(batch.as_validated());
     surface.commit_to(FrameId(9), &mut headless).unwrap();
     assert!(surface.store().get_by_test_id("cb-list").is_ok());
+    assert!(surface.store().get_by_test_id("item-rust").is_ok());
+    assert!(surface.store().get_by_test_id("item-swift").is_ok());
+    assert_eq!(
+        active_descendant(&surface, "cb-in").as_deref(),
+        Some("lang-option-swift")
+    );
 
+    // Navigating with ArrowDown after ArrowUp-open moves normally (highlight_last_on_open was cleared).
     batch.clear();
-    batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(9), "Escape"));
+    batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(9), "ArrowDown"));
     surface.dispatch_events(batch.as_validated());
     surface.commit_to(FrameId(10), &mut headless).unwrap();
+    assert_eq!(
+        active_descendant(&surface, "cb-in").as_deref(),
+        Some("lang-option-rust")
+    );
+
+    batch.clear();
+    batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(10), "Escape"));
+    surface.dispatch_events(batch.as_validated());
+    surface.commit_to(FrameId(11), &mut headless).unwrap();
     assert!(surface.store().get_by_test_id("cb-list").is_err());
 }

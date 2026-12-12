@@ -96,7 +96,8 @@ fn toast_viewport_mounts_overlay_layer_pauses_on_hover_and_action_runs_and_dismi
     assert_eq!(surface.run_in_runtime(|| ctrl.len()), 1);
     assert!(!surface.run_in_runtime(|| ctrl.is_paused()));
 
-    // Hover pauses auto-dismiss; leave resumes.
+    // Hover pauses auto-dismiss; focus on Action keeps it paused across PointerLeave until Blur.
+    let undo = surface.store().get_by_test_id("t-undo").unwrap();
     let ptr = |ev: InteractionEvent, ts: u64| PointerEventInput {
         surface: SurfaceId::ROOT,
         node: tv,
@@ -117,16 +118,91 @@ fn toast_viewport_mounts_overlay_layer_pauses_on_hover_and_action_runs_and_dismi
     assert!(surface.run_in_runtime(|| ctrl.is_paused()));
     assert!(surface.run_in_runtime(|| ctrl.tick(5_000)).is_empty());
 
+    // Keyboard focus inside Viewport keeps pause active even after pointer leaves.
     batch.clear();
-    batch.push_pointer(ptr(InteractionEvent::PointerLeave, 2));
+    batch.push_focus(SurfaceId::ROOT, undo, TimestampUs(2));
+    batch.push_pointer(ptr(InteractionEvent::PointerLeave, 3));
+    surface.dispatch_events(batch.as_validated());
+    assert!(surface.run_in_runtime(|| ctrl.is_paused()));
+
+    // Blur resumes auto-dismiss.
+    batch.clear();
+    batch.push_blur(SurfaceId::ROOT, undo, TimestampUs(4));
     surface.dispatch_events(batch.as_validated());
     assert!(!surface.run_in_runtime(|| ctrl.is_paused()));
 
-    // Pressing Action invokes on_action and dismisses the toast.
-    let undo = surface.store().get_by_test_id("t-undo").unwrap();
+    // Pressing Action invokes on_action and dismisses the toast; empty queue clears OverlayFlags::OPEN.
     batch.clear();
-    batch.push_press(SurfaceId::ROOT, undo, TimestampUs(3), 0.0, 0.0);
+    batch.push_press(SurfaceId::ROOT, undo, TimestampUs(5), 0.0, 0.0);
     surface.dispatch_events(batch.as_validated());
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
     assert_eq!(action_hits.get(), 1);
     assert!(surface.run_in_runtime(|| ctrl.is_empty()));
+    let ov_after = surface.store().try_row::<Overlay>(tv).expect("viewport overlay row");
+    assert!(ov_after.options().contains(OverlayFlags::MANUAL));
+    assert!(!ov_after.options().contains(OverlayFlags::OPEN));
+}
+
+#[test]
+fn toast_viewport_unmount_while_hovered_resets_paused_to_false() {
+    use nativeview_reactive::Signal;
+    use nativeview_view::Show;
+
+    let ctrl_slot: Rc<Cell<Option<ToastController>>> = Rc::new(Cell::new(None));
+    let ctrl_cap = Rc::clone(&ctrl_slot);
+    let show_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let show_cap = Rc::clone(&show_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let cap = Rc::clone(&ctrl_cap);
+        let sc = Rc::clone(&show_cap);
+        let mounted = Signal::new(true);
+        sc.set(Some(mounted));
+        Provider::builder()
+            .max_visible(3)
+            .children(AnyView::new(nativeview_view::LazyChildren(move || {
+                let ctrl = use_toast_controller().expect("provider installed");
+                cap.set(Some(ctrl));
+                let _ = ctrl.push("Hover me", None, ToastPriority::Polite, Some(1_000));
+                Show::new(mounted, move || {
+                    Viewport::builder()
+                        .test_id("tv-unmount")
+                        .children(AnyView::new(Text("toast")))
+                        .build()
+                })
+            })))
+            .build()
+    });
+
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let ctrl = ctrl_slot.get().expect("ctrl");
+    let mounted = show_slot.get().expect("mounted");
+    let tv = surface.store().get_by_test_id("tv-unmount").unwrap();
+
+    let mut batch = EventBatchBuf::new();
+    batch.push_pointer(PointerEventInput {
+        surface: SurfaceId::ROOT,
+        node: tv,
+        timestamp: TimestampUs(1),
+        event: InteractionEvent::PointerEnter,
+        x: 4.0,
+        y: 4.0,
+        pointer_id: 1,
+        buttons: 0,
+        pointer_type: 0,
+        primary: true,
+        flags: EventFlags::EMPTY,
+        norm: None,
+    });
+    surface.dispatch_events(batch.as_validated());
+    assert!(surface.run_in_runtime(|| ctrl.is_paused()));
+
+    // Unmounting Viewport while hovered MUST reset paused to false so future toasts still expire.
+    surface.run_in_runtime(|| mounted.set(false));
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+    assert!(!surface.run_in_runtime(|| ctrl.is_paused()));
+    let expired = surface.run_in_runtime(|| ctrl.tick(1_500));
+    assert_eq!(expired.len(), 1);
 }

@@ -417,6 +417,7 @@ pub fn ToastViewport(
             );
 
             prim_toast::Viewport::builder()
+                .open(true)
                 .test_id(base_id_stack)
                 .on_pause_change(move |paused| ctrl.set_paused(paused))
                 .class(Prop::Derived(Box::new(move || {

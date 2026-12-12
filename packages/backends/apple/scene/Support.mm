@@ -471,6 +471,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   view.accessibilityHelp = hintStr;
   view.accessibilityEnabled = !sem.disabled;
   view.accessibilitySelected = isSelected ? YES : NO;
+  view.accessibilityRequired = (isElement && sem.required) ? YES : NO;
   view.accessibilityMinValue = (isElement && sem.value_min.has_value()) ? @(*sem.value_min) : nil;
   view.accessibilityMaxValue = (isElement && sem.value_max.has_value()) ? @(*sem.value_max) : nil;
   if (isElement && sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";

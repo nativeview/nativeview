@@ -44,6 +44,7 @@ struct NodeSemantics {
   bool secure = false;
   bool multiline = false;
   bool read_only = false;
+  bool required = false;
   bool search = false;
   bool modal = false;
   std::optional<uint8_t> live;

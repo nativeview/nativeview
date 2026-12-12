@@ -43,6 +43,7 @@ public final class NvViewA11y {
         float valueMin = Float.NaN;
         float valueMax = Float.NaN;
         float valueNow = Float.NaN;
+        boolean required = false;
         String hint = "";
         String valueText = "";
 
@@ -54,6 +55,7 @@ public final class NvViewA11y {
             final boolean enabled = !NvViewStyle.isSubtreeDisabled(host, null);
             info.setEnabled(enabled);
             if (checked >= 0) { info.setCheckable(true); setChecked(info, checked); }
+            if (required) setFieldRequired(info, true);
             if (Build.VERSION.SDK_INT >= 28 && role == NvTables.Values.AriaRole.HEADING) info.setHeading(true);
             if (Build.VERSION.SDK_INT >= 26 && !hint.isEmpty()) info.setHintText(hint);
             if (Build.VERSION.SDK_INT >= 30) {
@@ -143,10 +145,23 @@ public final class NvViewA11y {
 
     // API 36 AccessibilityNodeInfo.setChecked(int) (FALSE=0, TRUE=1, PARTIAL=2); reflective for compileSdk 35.
     private static final Method A11Y_SET_CHECKED_INT = findSetCheckedInt();
+    // API 36 AccessibilityNodeInfo.setFieldRequired(boolean); reflective for compileSdk 35.
+    private static final Method A11Y_SET_FIELD_REQUIRED = findSetFieldRequired();
     private static Method findSetCheckedInt() {
         if (Build.VERSION.SDK_INT < 36) return null;
         try { return AccessibilityNodeInfo.class.getMethod("setChecked", int.class); }
         catch (NoSuchMethodException ignored) { return null; }
+    }
+    private static Method findSetFieldRequired() {
+        if (Build.VERSION.SDK_INT < 36) return null;
+        try { return AccessibilityNodeInfo.class.getMethod("setFieldRequired", boolean.class); }
+        catch (NoSuchMethodException ignored) { return null; }
+    }
+
+    private static void setFieldRequired(AccessibilityNodeInfo info, boolean required) {
+        if (A11Y_SET_FIELD_REQUIRED != null) {
+            try { A11Y_SET_FIELD_REQUIRED.invoke(info, required); } catch (ReflectiveOperationException ignored) {}
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -188,6 +203,7 @@ public final class NvViewA11y {
             if (!preserveDefaultLabel || st.hasA11yLabel) { view.setContentDescription(null); st.hasA11yLabel = false; }
             d.role = -1; d.checked = -1; d.current = -1;
             d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
+            d.required = false;
             d.hint = ""; d.valueText = "";
             view.setSelected(false);
             if (dispNone || visHidden) {
@@ -210,6 +226,7 @@ public final class NvViewA11y {
             if (!preserveDefaultLabel || st.hasA11yLabel) { view.setContentDescription(null); st.hasA11yLabel = false; }
             d.checked = -1; d.current = -1;
             d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
+            d.required = false;
             d.hint = ""; d.valueText = "";
             view.setSelected(false);
             view.setAccessibilityDelegate(null);
@@ -226,6 +243,7 @@ public final class NvViewA11y {
         d.valueMin = a.isExplicit(row, NvTables.Accessibility.VALUE_MIN) ? a.f32(row, NvTables.Accessibility.VALUE_MIN) : Float.NaN;
         d.valueMax = a.isExplicit(row, NvTables.Accessibility.VALUE_MAX) ? a.f32(row, NvTables.Accessibility.VALUE_MAX) : Float.NaN;
         d.valueNow = a.isExplicit(row, NvTables.Accessibility.VALUE_NOW) ? a.f32(row, NvTables.Accessibility.VALUE_NOW) : Float.NaN;
+        d.required = a.bool(row, NvTables.Accessibility.REQUIRED);
         if (!label.isEmpty()) {
             view.setContentDescription(label);
             st.hasA11yLabel = true;

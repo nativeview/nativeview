@@ -461,3 +461,52 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
     assert!(lnk.supports_action(Action::Click));
 }
 
+#[test]
+fn accessibility_required_projects_without_text_input_row_and_clears_back() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let field_node;
+    {
+        let mut tx = store.tx();
+        field_node = tx.create();
+        tx.append_child(NodeId::ROOT, field_node);
+        tx.edit::<Accessibility>(field_node)
+            .role(Some(AriaRole::ComboBox))
+            .label("Country")
+            .required(true);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut geo = MapGeo::new(1.0);
+    geo.rects.insert(
+        NodeId::ROOT,
+        LayoutRect { x: 0.0, y: 0.0, width: 600.0, height: 400.0 },
+    );
+    geo.rects.insert(
+        field_node,
+        LayoutRect { x: 10.0, y: 10.0, width: 200.0, height: 32.0 },
+    );
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let initial = bridge.build_full_tree_update(&store, &geo, "Form");
+    let by_id: HashMap<_, _> = initial.nodes.into_iter().collect();
+    let node = &by_id[&bridge.encode_store_node_id(field_node)];
+    assert!(
+        node.is_required(),
+        "Accessibility::required(true) must project to AccessKit without a TextInput row"
+    );
+
+    // Clearing Accessibility::required transitions node.is_required() back to false.
+    let mut clear_changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(field_node).required(false);
+        tx.commit_into(&mut clear_changes);
+    }
+    let cleared = bridge
+        .sync_changes(&store, &clear_changes, &geo, "Form", false)
+        .expect("clearing required produces incremental update");
+    let cleared_map: HashMap<_, _> = cleared.nodes.into_iter().collect();
+    assert!(!cleared_map[&bridge.encode_store_node_id(field_node)].is_required());
+}
+

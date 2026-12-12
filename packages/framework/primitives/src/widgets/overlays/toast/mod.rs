@@ -5,19 +5,20 @@
 //! Provides a bounded, deterministic toast queue with `duration_ms` auto-dismiss timers gated by
 //! viewport hover pause (`tick(dt_ms)`), top-layer `Overlay` mounting, and WAI-ARIA live regions.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{
-    provide_context, try_use_context, untrack, Callback, LocalSignal,
+    on_cleanup, provide_context, try_use_context, untrack, Callback, LocalSignal,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
     AriaLive, AriaRole, Interaction, Overlay, OverlayFlags, OverlayLayer,
 };
 use nativeview_view::{
-    component, table_fn, AnyModifier, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp,
-    Prop, TypedEventModifier, View,
+    component, table_effect, AnyModifier, AnyView, AriaProps, ModifierList, Node, OptProp,
+    OptTextProp, Prop, TypedEventModifier, View,
 };
 
 use crate::pressable::Pressable;
@@ -287,9 +288,18 @@ impl<M: 'static> ToastController<M> {
         self.queue.with(ToastQueue::is_paused)
     }
 
+    /// Returns `true` while the controller's reactive storage is still mounted.
+    #[inline]
+    pub fn is_alive(&self) -> bool {
+        self.queue.is_alive()
+    }
+
     /// Updates pause state without bumping subscribers if unchanged.
     #[inline]
     pub fn set_paused(&self, paused: bool) {
+        if !self.queue.is_alive() {
+            return;
+        }
         let already = untrack(|| self.queue.with(ToastQueue::is_paused));
         if already != paused {
             self.queue.with_mut(|q| q.set_paused(paused));
@@ -336,12 +346,59 @@ pub fn Provider(
     children
 }
 
-/// Top-layer region hosting active toasts (`OverlayLayer::Popover`, `OverlayFlags::OPEN | MANUAL`).
+#[derive(Clone)]
+struct ToastViewportPauseTracker {
+    hovered: Rc<Cell<bool>>,
+    focus_count: Rc<Cell<u32>>,
+    sync: Rc<dyn Fn(bool)>,
+}
+
+impl ToastViewportPauseTracker {
+    fn set_hovered(&self, hovered: bool) {
+        self.hovered.set(hovered);
+        (self.sync)(hovered || self.focus_count.get() > 0);
+    }
+
+    fn on_focus(&self) {
+        self.focus_count.set(self.focus_count.get().saturating_add(1));
+        (self.sync)(true);
+    }
+
+    fn on_blur(&self) {
+        self.focus_count.set(self.focus_count.get().saturating_sub(1));
+        (self.sync)(self.hovered.get() || self.focus_count.get() > 0);
+    }
+
+    fn reset(&self) {
+        self.hovered.set(false);
+        self.focus_count.set(0);
+        (self.sync)(false);
+    }
+}
+
+fn push_focus_pause_modifiers(mods: &mut ModifierList) {
+    if let Some(tracker) = try_use_context::<ToastViewportPauseTracker>() {
+        let t_focus = tracker.clone();
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::Focus,
+            listener: Rc::new(move |_| t_focus.on_focus()),
+        }));
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::Blur,
+            listener: Rc::new(move |_| tracker.on_blur()),
+        }));
+    }
+}
+
+/// Top-layer region hosting active toasts (`OverlayLayer::Popover`, `OverlayFlags::MANUAL`, plus
+/// `OverlayFlags::OPEN` whenever `open` is `true` or the enclosing [`ToastController`] is non-empty).
 ///
 /// Automatically pauses auto-dismiss timers while a pointer hovers the viewport (`PointerEnter` /
-/// `PointerLeave`), delegating to `on_pause_change` when supplied or to [`use_toast_controller`].
+/// `PointerLeave`) or keyboard focus sits within the viewport or its toasts (`Focus` / `Blur`),
+/// and resets `paused` to `false` when unmounted so future toasts never stick.
 #[component]
 pub fn Viewport(
+    #[prop(default)] open: OptProp<bool>,
     #[prop(optional, strip_option, into)] on_pause_change: Option<Callback<bool>>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
@@ -351,45 +408,77 @@ pub fn Viewport(
     children: AnyView,
 ) -> impl View {
     let ctrl = use_toast_controller();
+    let open_copy = open.into_copy();
     let nv_copy = nv_style.into_copy();
     let mut mods = ModifierList::new();
 
+    let is_open = Prop::Derived(Box::new(move || {
+        open_copy
+            .get()
+            .unwrap_or_else(|| ctrl.map_or(true, |c| !c.is_empty()))
+    }));
+
     // Mount in the top-layer manual popover overlay so toasts float above content without
     // hijacking Escape or light-dismiss from modals/popovers.
-    mods.push(AnyModifier::new(table_fn(|tx, node| {
-        tx.edit::<Overlay>(node)
-            .layer(OverlayLayer::Popover)
-            .options(OverlayFlags::OPEN | OverlayFlags::MANUAL);
-        #[cfg(feature = "web-html")]
-        {
-            use nativeview_web_html::{HtmlSemantics, PopoverMode};
-            tx.edit::<HtmlSemantics>(node)
-                .popover(Some(PopoverMode::Manual))
-                .data_nv_open(true);
-        }
-    })));
+    mods.push(AnyModifier::new(table_effect(
+        is_open,
+        move |tx, node, &active| {
+            let flags = if active {
+                OverlayFlags::OPEN | OverlayFlags::MANUAL
+            } else {
+                OverlayFlags::MANUAL
+            };
+            tx.edit::<Overlay>(node)
+                .layer(OverlayLayer::Popover)
+                .options(flags);
+            #[cfg(feature = "web-html")]
+            {
+                use nativeview_web_html::{HtmlSemantics, PopoverMode};
+                tx.edit::<HtmlSemantics>(node)
+                    .popover(Some(PopoverMode::Manual))
+                    .data_nv_open(active);
+            }
+        },
+    )));
 
     if on_pause_change.is_some() || ctrl.is_some() {
+        let sync: Rc<dyn Fn(bool)> = Rc::new(move |paused| {
+            if let Some(cb) = on_pause_change {
+                let _ = cb.try_call(paused);
+            } else if let Some(c) = ctrl {
+                c.set_paused(paused);
+            }
+        });
+        let tracker = ToastViewportPauseTracker {
+            hovered: Rc::new(Cell::new(false)),
+            focus_count: Rc::new(Cell::new(0)),
+            sync,
+        };
+        provide_context(tracker.clone());
+
+        let t_enter = tracker.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerEnter,
-            listener: Rc::new(move |_| {
-                if let Some(cb) = on_pause_change {
-                    let _ = cb.try_call(true);
-                } else if let Some(c) = ctrl {
-                    c.set_paused(true);
-                }
-            }),
+            listener: Rc::new(move |_| t_enter.set_hovered(true)),
         }));
+        let t_leave = tracker.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerLeave,
-            listener: Rc::new(move |_| {
-                if let Some(cb) = on_pause_change {
-                    let _ = cb.try_call(false);
-                } else if let Some(c) = ctrl {
-                    c.set_paused(false);
-                }
-            }),
+            listener: Rc::new(move |_| t_leave.set_hovered(false)),
         }));
+        let t_focus = tracker.clone();
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::Focus,
+            listener: Rc::new(move |_| t_focus.on_focus()),
+        }));
+        let t_blur = tracker.clone();
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::Blur,
+            listener: Rc::new(move |_| t_blur.on_blur()),
+        }));
+        on_cleanup(move || {
+            tracker.reset();
+        });
     }
     mods.extend_list(with);
 
@@ -420,12 +509,15 @@ pub fn Root(
         ToastPriority::Polite => (AriaRole::Status, AriaLive::Polite),
         ToastPriority::Assertive => (AriaRole::Alert, AriaLive::Assertive),
     };
+    let mut mods = ModifierList::new();
+    push_focus_pause_modifiers(&mut mods);
+    mods.extend_list(with);
     let mut node = Node::new()
         .test_id(test_id)
         .data_slot("toast-root")
         .aria(AriaProps::new().role(role).live(live))
         .class(class)
-        .with(with);
+        .with(mods);
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
         node = node.style(move || nv_copy.get().unwrap_or_default());
     }
@@ -479,6 +571,9 @@ pub fn Action(
             }
         }
     });
+    let mut mods = ModifierList::new();
+    push_focus_pause_modifiers(&mut mods);
+    mods.extend_list(with);
     Pressable::builder()
         .test_id(test_id)
         .data_slot("toast-action")
@@ -486,7 +581,7 @@ pub fn Action(
         .on_press(on_press)
         .class(class)
         .nv_style(nv_style)
-        .with(with)
+        .with(mods)
         .children(children)
         .build()
 }
@@ -515,13 +610,16 @@ pub fn Close(
             })
         })
     };
+    let mut mods = ModifierList::new();
+    push_focus_pause_modifiers(&mut mods);
+    mods.extend_list(with);
     let mut b = Pressable::builder()
         .test_id(test_id)
         .data_slot("toast-close")
         .accessibility_label(accessibility_label)
         .class(class)
         .nv_style(nv_style)
-        .with(with)
+        .with(mods)
         .children(children);
     if let Some(cb) = on_press {
         b = b.on_press(cb);
