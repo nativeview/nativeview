@@ -146,9 +146,16 @@ pub(crate) fn pump_surface_async_work(
             if let Some(ref probe) = color_scheme_probe {
                 probe.flush_pending_reprobe(&mut guard);
             }
+            let ev_rendered = match guard.pump_events() {
+                Ok(timing) => timing.is_some(),
+                Err(err) => {
+                    web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
+                    false
+                }
+            };
             match guard.pump_async_work_with(waker, on_before_poll) {
             Ok(outcome) => {
-                if outcome.timing.is_some()
+                if (ev_rendered || outcome.timing.is_some())
                     && let Some(t) = snapshot_trigger.as_ref()
                 {
                     t.schedule_debounced();
@@ -453,17 +460,19 @@ where
     let trigger_for_events = snapshot_trigger.clone();
     let suspended_for_events = Rc::clone(&suspended);
     session.borrow_mut().backend_mut().set_on_event(move || {
-        if let Some(session_for_events) = session_for_events.upgrade()
-            && let Ok(mut guard) = session_for_events.try_borrow_mut()
-        {
-            if suspended_for_events.get() {
-                guard.backend_mut().with_pending_events(|q| q.clear());
-                return;
-            }
-            let rendered = wake_for_events.run_event_pump(&mut guard);
-            let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
-            if rendered && let Some(t) = trigger_for_events.as_ref() {
-                t.schedule_debounced();
+        if let Some(session_for_events) = session_for_events.upgrade() {
+            if let Ok(mut guard) = session_for_events.try_borrow_mut() {
+                if suspended_for_events.get() {
+                    guard.backend_mut().with_pending_events(|q| q.clear());
+                    return;
+                }
+                let rendered = wake_for_events.run_event_pump(&mut guard);
+                let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
+                if rendered && let Some(t) = trigger_for_events.as_ref() {
+                    t.schedule_debounced();
+                }
+            } else if !suspended_for_events.get() {
+                wake_for_events.wake();
             }
         }
     });

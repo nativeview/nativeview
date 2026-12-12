@@ -57,6 +57,7 @@ struct QuickNodeView {
   bool scrollable = false;
   bool scroll_paging = false;
   bool wants_scroll_snap = false;
+  bool wants_scroll_prepare = false;
   uint8_t scroll_axes = NV_SCROLL_AXES_VERTICAL;
   uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO;
   uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
@@ -267,6 +268,13 @@ class NvQtQuickItem::Impl final : public QtHost {
            native_components_.drain_leaf_measure_dirty(leaf_measurers(), *runtime_session());
   }
   [[nodiscard]] QScreen* host_screen() const noexcept override;
+  [[nodiscard]] bool wants_scroll_prepare(uint32_t node_id) const noexcept override {
+    const QuickNodeView* v = find(node_id);
+    return v != nullptr && v->scrollable && v->wants_scroll_prepare && !is_subtree_disabled(*v);
+  }
+  [[nodiscard]] bool has_scroll_node(uint32_t node_id) const noexcept override {
+    return find(node_id) != nullptr;
+  }
 
  private:
   void move_record(QuickNodeView& v, const host::NodeGeometry& node);

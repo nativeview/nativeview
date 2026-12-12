@@ -196,13 +196,9 @@ class NvCanvasController extends ChangeNotifier {
   /// tick) when the app re-renders, `false` when nothing changed or the app takes no props.
   bool setProps(Map<String, Object?> props) {
     try {
-      if (!session.setProps(props)) {
-        return false;
-      }
+      if (!session.setProps(props)) return false;
     } on RuntimeException catch (e) {
-      if (e.status == NvRuntimeStatus.unsupported) {
-        return false;
-      }
+      if (e.status == NvRuntimeStatus.unsupported) return false;
       rethrow;
     }
     scheduleTick();
@@ -319,6 +315,7 @@ class NvCanvasController extends ChangeNotifier {
     _scrollPaging.beforeWheel();
     final outcome = dispatchPointer(RuntimeEvent.wheel(nodeId, delta.dx, delta.dy, timestampUs: ts));
     final consumed = (outcome & nvPointerOutcomeConsumed) != 0;
+    if (consumed) _prepareWheelLookahead(nodeId, delta, ts);
     _scrollPaging.afterWheel(nodeId, consumed: consumed);
     return consumed;
   }

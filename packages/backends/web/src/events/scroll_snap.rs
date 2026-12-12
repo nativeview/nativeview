@@ -4,26 +4,37 @@
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::NodeId;
 
-/// Tracks expected `(scroll_left, scroll_top)` coordinates written programmatically via
+/// Subpixel comparison epsilon (`px`) for matching programmatic `scrollTo` echo events and
+/// settle positions without falsely suppressing fractional HiDPI user scrolls (e.g. `0.5px`).
+const SCROLL_COORD_EPS: f64 = 1e-3;
+
+#[inline]
+fn scroll_coords_match(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() <= SCROLL_COORD_EPS && (a.1 - b.1).abs() <= SCROLL_COORD_EPS
+}
+
+/// Tracks expected subpixel `(scroll_left, scroll_top)` coordinates written programmatically via
 /// `scrollTo` (`requested_scroll_seq` / `maintainVisibleContentPosition`) so echo `scroll` and
 /// `scrollsnapchange` / fallback settle events are suppressed once without dropping user scrolls.
 #[derive(Debug, Default)]
 pub struct ProgrammaticScrollGuard {
-    pending: HashMap<NodeId, (i32, i32)>,
+    pending: HashMap<NodeId, (f64, f64)>,
 }
 
 impl ProgrammaticScrollGuard {
     /// Records the post-`scrollTo` `(scroll_left, scroll_top)` coordinates for `id`.
     #[inline]
-    pub fn record(&mut self, id: NodeId, scroll_left: i32, scroll_top: i32) {
+    pub fn record(&mut self, id: NodeId, scroll_left: f64, scroll_top: f64) {
         self.pending.insert(id, (scroll_left, scroll_top));
     }
 
     /// Consumes any pending programmatic entry for `id` and returns `true` iff it matched
-    /// `(scroll_left, scroll_top)`.
+    /// `(scroll_left, scroll_top)` within subpixel tolerance.
     #[inline]
-    pub fn consume_if_matches(&mut self, id: NodeId, scroll_left: i32, scroll_top: i32) -> bool {
-        self.pending.remove(&id) == Some((scroll_left, scroll_top))
+    pub fn consume_if_matches(&mut self, id: NodeId, scroll_left: f64, scroll_top: f64) -> bool {
+        self.pending
+            .remove(&id)
+            .is_some_and(|expected| scroll_coords_match(expected, (scroll_left, scroll_top)))
     }
 
     /// Removes any pending guard entry for `id`.
@@ -43,22 +54,22 @@ impl ProgrammaticScrollGuard {
 /// `ScrollEvent::Snap` fallback when native `scrollsnapchange` is absent.
 #[derive(Debug, Default)]
 pub struct ScrollSnapFallbackTracker {
-    last_settled: HashMap<NodeId, (i32, i32)>,
+    last_settled: HashMap<NodeId, (f64, f64)>,
 }
 
 impl ScrollSnapFallbackTracker {
     /// Updates `id`'s baseline position after a suppressed programmatic scroll without emitting.
     #[inline]
-    pub fn sync_programmatic(&mut self, id: NodeId, scroll_left: i32, scroll_top: i32) {
+    pub fn sync_programmatic(&mut self, id: NodeId, scroll_left: f64, scroll_top: f64) {
         self.last_settled.insert(id, (scroll_left, scroll_top));
     }
 
     /// Commits a user scroll settle at `(scroll_left, scroll_top)` and returns `true` iff the
-    /// container settled onto a different position than its previous baseline (default `(0, 0)`).
+    /// container settled onto a different position than its previous baseline (default `(0.0, 0.0)`).
     #[inline]
-    pub fn commit_settle(&mut self, id: NodeId, scroll_left: i32, scroll_top: i32) -> bool {
-        let prev = self.last_settled.get(&id).copied().unwrap_or((0, 0));
-        if prev == (scroll_left, scroll_top) {
+    pub fn commit_settle(&mut self, id: NodeId, scroll_left: f64, scroll_top: f64) -> bool {
+        let prev = self.last_settled.get(&id).copied().unwrap_or((0.0, 0.0));
+        if scroll_coords_match(prev, (scroll_left, scroll_top)) {
             return false;
         }
         self.last_settled.insert(id, (scroll_left, scroll_top));
@@ -87,6 +98,7 @@ mod wasm_impl {
         collect_ancestors, resolve_scroll_dispatch, resolve_scroll_snap_dispatch,
         target_to_element, DomListenerGuard, EventSinks,
     };
+    use crate::scroll_dom::read_scroll_xy_f64;
 
     use super::{ProgrammaticScrollGuard, ScrollSnapFallbackTracker};
 
@@ -154,7 +166,7 @@ mod wasm_impl {
                 return;
             };
             let t = &chain[0].1;
-            let (lx, ly) = (t.scroll_left(), t.scroll_top());
+            let (lx, ly) = read_scroll_xy_f64(t);
             if let Ok(mut guard) = prog_scroll.try_borrow_mut()
                 && guard.consume_if_matches(id, lx, ly)
             {
@@ -196,7 +208,7 @@ mod wasm_impl {
                     return;
                 };
                 let t = &chain[0].1;
-                let (lx, ly) = (t.scroll_left(), t.scroll_top());
+                let (lx, ly) = read_scroll_xy_f64(t);
                 if let Ok(mut guard) = prog_snap.try_borrow_mut()
                     && guard.consume_if_matches(id, lx, ly)
                 {
@@ -234,7 +246,7 @@ mod wasm_impl {
                     return;
                 };
                 let t = &chain[0].1;
-                let (lx, ly) = (t.scroll_left(), t.scroll_top());
+                let (lx, ly) = read_scroll_xy_f64(t);
                 if let Ok(mut guard) = prog_snap.try_borrow_mut()
                     && guard.consume_if_matches(id, lx, ly)
                 {
@@ -275,7 +287,7 @@ mod wasm_impl {
                 return;
             };
             let t = chain[0].1.clone();
-            let (lx, ly) = (t.scroll_left(), t.scroll_top());
+            let (lx, ly) = read_scroll_xy_f64(&t);
             if let Some(win) = web_sys::window()
                 && let Some(prev) = timers_for_cb.borrow_mut().remove(&id)
             {
@@ -299,7 +311,7 @@ mod wasm_impl {
                 {
                     return;
                 }
-                let (sx, sy) = (t.scroll_left(), t.scroll_top());
+                let (sx, sy) = read_scroll_xy_f64(&t);
                 if let Ok(mut guard) = prog_t.try_borrow_mut()
                     && guard.consume_if_matches(id, sx, sy)
                 {

@@ -88,6 +88,7 @@ struct GtkNodeView {
   bool scrolling_programmatically = false;
   bool scroll_paging = false;
   bool wants_scroll_snap = false;
+  bool wants_scroll_prepare = false;
   guint scroll_settle_source = 0u;
 
   // Focus controller and sync state.

@@ -311,18 +311,24 @@ impl WebAppSession {
         self.render_and_submit().map(Some)
     }
 
-    /// Drains pending DOM events, dispatches them to the app, and commits an incremental frame if handled.
+    /// Drains pending DOM events, dispatches them to the app, and commits an incremental frame if
+    /// handled. Bounded inline draining (`MAX_EVENT_DRAIN_PASSES`) ensures synchronous re-entrant
+    /// DOM events queued while committing finish in the same turn without an extra `rAF` hop.
     pub fn pump_events(&mut self) -> Result<Option<FrameTiming>, BackendError> {
+        const MAX_EVENT_DRAIN_PASSES: usize = 3;
+        let mut last = None;
         let mut events = EventBatchBuf::new();
-        self.backend.drain_events(&mut events);
-        if events.is_empty() {
-            return Ok(None);
+        for _ in 0..MAX_EVENT_DRAIN_PASSES {
+            events.clear();
+            self.backend.drain_events(&mut events);
+            if events.is_empty() {
+                break;
+            }
+            if self.dispatch_app_events(events.as_validated()) {
+                last = Some(self.render_and_submit()?);
+            }
         }
-        let changed = self.dispatch_app_events(events.as_validated());
-        if !changed {
-            return Ok(None);
-        }
-        self.render_and_submit().map(Some)
+        Ok(last)
     }
 
     /// Polls ready async tasks/effects and renders incremental frames until the scheduler

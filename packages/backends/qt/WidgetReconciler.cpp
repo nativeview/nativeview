@@ -190,7 +190,7 @@ bool NvQtWidget::Impl::forward_native_key(uint32_t node_id, NvInteractionEvent k
 
 void NvQtWidget::Impl::on_native_scroll(QtNodeView& v) {
   if (v.fading_edge_length > 0.0f && v.scroll != nullptr) v.scroll->viewport()->update();
-  if (syncing() || v.scrolling_programmatically) {
+  if (v.scrolling_programmatically) {
     if (v.scroll_settle_timer != nullptr) v.scroll_settle_timer->stop();
     return;
   }
@@ -397,7 +397,11 @@ void NvQtWidget::Impl::place(QtNodeView& v, const host::NodeGeometry& node) {
   v.transform = node.transform;
   if (!v.top_layer) {
     v.widget->setGeometry(pixel_rect(node.local));
-    if (v.scroll != nullptr) v.scroll->setGeometry(0, 0, v.widget->width(), v.widget->height());
+    if (v.scroll != nullptr) {
+      const bool prev_prog = std::exchange(v.scrolling_programmatically, true);
+      v.scroll->setGeometry(0, 0, v.widget->width(), v.widget->height());
+      v.scrolling_programmatically = prev_prog;
+    }
   }
 }
 
@@ -482,12 +486,15 @@ void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) 
                                                                                      : Qt::ScrollBarAsNeeded;
   const bool h = v.axes == NV_SCROLL_AXES_HORIZONTAL || v.axes == NV_SCROLL_AXES_BOTH;
   const bool vert = v.axes == NV_SCROLL_AXES_VERTICAL || v.axes == NV_SCROLL_AXES_BOTH;
+  const bool prev_prog = std::exchange(v.scrolling_programmatically, true);
   v.scroll->setHorizontalScrollBarPolicy(h ? shown : Qt::ScrollBarAlwaysOff);
   v.scroll->setVerticalScrollBarPolicy(vert ? shown : Qt::ScrollBarAlwaysOff);
+  v.scrolling_programmatically = prev_prog;
   v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
   v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
   v.scroll_paging = node.scroll.paging;
   v.wants_scroll_snap = node.wants(NV_SCROLL_EVENT_SNAP);
+  v.wants_scroll_prepare = node.wants(NV_SCROLL_EVENT_PREPARE);
   if (!v.scroll_paging && v.scroll_settle_timer != nullptr) v.scroll_settle_timer->stop();
   if (v.fading_edge_length != node.scroll.fading_edge_length) {
     v.fading_edge_length = node.scroll.fading_edge_length;

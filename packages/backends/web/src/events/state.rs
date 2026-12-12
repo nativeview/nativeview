@@ -335,6 +335,13 @@ impl WebEventState {
             .has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Snap)
     }
 
+    /// Whether any live node subscribes to `ScrollEvent::Prepare`.
+    #[inline]
+    pub fn want_scroll_prepare_listener(&self) -> bool {
+        self.tracker
+            .has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Prepare)
+    }
+
     /// Whether `id` subscribes to `LayoutEvent::Layout` or `LayoutEvent::Resize`.
     #[inline]
     pub fn listens_any_layout(&self, id: NodeId) -> bool {
@@ -478,6 +485,16 @@ pub fn resolve_scroll_snap_dispatch(
     chain_ids: impl Iterator<Item = NodeId>,
 ) -> Option<NodeId> {
     resolve_scroll_dispatch(st, chain_ids, nativeview_abi::ScrollEvent::Snap)
+}
+
+/// Resolves the target [`NodeId`] for a non-bubbling `ScrollEvent::Prepare` event from an
+/// innermost-first `data-nv-id` chain.
+#[inline]
+pub fn resolve_scroll_prepare_dispatch(
+    st: &WebEventState,
+    chain_ids: impl Iterator<Item = NodeId>,
+) -> Option<NodeId> {
+    resolve_scroll_dispatch(st, chain_ids, nativeview_abi::ScrollEvent::Prepare)
 }
 
 /// Returns `true` when an `<a href="...">` explicitly opts out of client-side SPA interception

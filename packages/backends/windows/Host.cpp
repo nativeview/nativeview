@@ -60,6 +60,7 @@ NvWinHost::~NvWinHost() {
   on_scene_sync_ = {};
   on_post_sync_ = {};
   syncing_ = true;
+  pending_scrolls_.clear();
   tree_.clear();
   leaf_measurers_.clear_from_session(session_->runtime());
   (void)session_->runtime().clear_paragraph_measurer();
@@ -97,6 +98,7 @@ bool NvWinHost::save_frame0_file(std::string_view path, uint64_t app_build_id, u
 
 void NvWinHost::reset_input_state() noexcept {
   focused_ = active_drop_node_ = active_drag_session_ = pending_snap_node_ = drag_snap_node_ = 0u;
+  pending_scrolls_.clear();
   drag_snap_candidates_.clear();
   yielded_native_pointers_.clear();
   active_drag_files_.clear();
@@ -177,6 +179,8 @@ void NvWinHost::sync_views() {
   }
   syncing_ = false;
   const auto alive = alive_;  // the change callback may destroy this host
+  drain_pending_scrolls();
+  if (!alive->load(std::memory_order_acquire)) return;
   notify_if_changed(before);
   if (alive->load(std::memory_order_acquire) && on_post_sync_) on_post_sync_();
   if (synced && alive->load(std::memory_order_acquire)) settle_overlay_focus();
@@ -440,8 +444,13 @@ bool NvWinHost::settle_scroll_snap(uint32_t node_id) {
 }
 
 bool NvWinHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y) {
+  if (node_id == 0u || !std::isfinite(offset_x) || !std::isfinite(offset_y)) return false;
+  if (syncing_) {
+    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, 0.0f, 0.0f, false});
+    return true;
+  }
   const WinNodeVisual* node = tree_.find(node_id);
-  if (node == nullptr || syncing_) return false;
+  if (node == nullptr) return false;
   if (pending_snap_node_ == node_id) pending_snap_node_ = 0u;
   if (drag_snap_node_ == node_id) drag_snap_node_ = 0u;
   float x = 0.0f, y = 0.0f;

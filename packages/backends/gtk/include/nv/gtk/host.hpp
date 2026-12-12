@@ -6,6 +6,7 @@
 #include <nv/gtk/component.hpp>
 
 #include <nv/host/core_resources.hpp>
+#include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
 #include <nv/host/retained_tree.hpp>
@@ -188,6 +189,7 @@ class NvGtkHost {
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
   bool dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
+  bool dispatch_scroll_prepare(uint32_t node_id, float x, float y, float width, float height);
   void settle_scroll_snap(uint32_t node_id);
   bool dispatch_external_drag(uint32_t node_id, NvDragDropEvent kind, float x, float y, uint32_t session_id,
                               uint8_t drop_effect, std::span<const std::string> file_paths, std::string_view text = {});
@@ -311,6 +313,7 @@ class NvGtkHost {
   bool dispatch(const NvEvent& ev);
   void install_wake_poster();
   void sync_views();
+  void drain_pending_scrolls();
   void sync_tick_pacing() noexcept;
   void cancel_tick_pacing() noexcept;
   void update_live_paint_timer() noexcept;
@@ -392,6 +395,8 @@ class NvGtkHost {
   Adapter adapter_{this};
   std::vector<GtkNodeView*> dirty_scroll_extents_;  // each once (`GtkNodeView::extents_dirty`)
   std::vector<GtkNodeView*> pending_scroll_requests_;
+  host::PendingScrollQueue pending_scrolls_;
+  bool draining_pending_scrolls_ = false;
   std::unordered_map<uint32_t, std::string> css_rules_;
   std::string active_css_;
   bool css_dirty_ = false;

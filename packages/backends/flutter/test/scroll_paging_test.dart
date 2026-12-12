@@ -13,6 +13,7 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
   _PagingTestController({
     required this.paging,
     required this.listenSnap,
+    this.listenPrepare = false,
     this.disabled = false,
     this.ancestorDisabled = false,
     this.axes = NvScrollAxes.vertical,
@@ -36,6 +37,7 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
   late final NvScrollPagingCoordinator coordinator;
   bool paging;
   bool listenSnap;
+  bool listenPrepare;
   bool disabled;
   bool ancestorDisabled;
   int axes;
@@ -67,7 +69,9 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
     b.bits(scrollShape, scrollerId, ScrollTable.axes, axes);
     b.bits(scrollShape, scrollerId, ScrollTable.paging, paging ? 1 : 0);
     b.bits(scrollShape, scrollerId, ScrollTable.requestedScrollSeq, requestedSeq);
-    final mask = NvScrollEventSet.scroll | (listenSnap ? NvScrollEventSet.snap : 0);
+    final mask = NvScrollEventSet.scroll |
+        (listenSnap ? NvScrollEventSet.snap : 0) |
+        (listenPrepare ? NvScrollEventSet.prepare : 0);
     b.events(scrollShape, scrollerId, ScrollTable.eventsWord, mask);
     if (ancestorDisabled) {
       b.bits(interactionShape, parent, InteractionTable.disabled, 1);
@@ -477,5 +481,33 @@ void main() {
     post.tick();
     expect(tickedAfterScroll, isTrue, reason: 'settleNode must tick after on_scroll (outside _absorbFrame)');
     expect(post.snapEvents, isEmpty, reason: 'post-on_scroll tick disabled paging before scrollSnap');
+  });
+
+  testWidgets('wantsScrollPrepare and dispatchScrollPrepare gate on subscription, disabled state, and finite rect', (tester) async {
+    final c = _PagingTestController(paging: false, listenSnap: false, listenPrepare: true);
+    addTearDown(() {
+      if (!c.isDisposed) c.dispose();
+    });
+    expect(c.withTree((t) => t.wantsScrollPrepare(t.s.indexOf(c.scrollerId))), isTrue);
+    expect(c.dispatchScrollPrepare(c.scrollerId, 0.0, 200.0, 200.0, 400.0, timestampUs: 42), isTrue);
+    final preps = c.dispatched.where((e) => e.scrollEvent == NvScrollEvent.prepare).toList();
+    expect(preps, hasLength(1));
+    expect((preps.single.nodeId, preps.single.x, preps.single.y, preps.single.width, preps.single.height),
+        (c.scrollerId, 0.0, 200.0, 200.0, 400.0));
+    expect(c.scrollOffset, Offset.zero, reason: 'dispatchScrollPrepare must never mutate scroll offset');
+
+    // Non-finite / negative dimensions rejected.
+    expect(c.dispatchScrollPrepare(c.scrollerId, double.nan, 0.0, 200.0, 200.0), isFalse);
+    expect(c.dispatchScrollPrepare(c.scrollerId, 0.0, 0.0, -1.0, 200.0), isFalse);
+
+    // Unsubscribed and disabled containers emit nothing.
+    final unsub = _PagingTestController(paging: false, listenSnap: false, listenPrepare: false);
+    addTearDown(() { if (!unsub.isDisposed) unsub.dispose(); });
+    expect(unsub.withTree((t) => t.wantsScrollPrepare(t.s.indexOf(unsub.scrollerId))), isFalse);
+    expect(unsub.dispatchScrollPrepare(unsub.scrollerId, 0.0, 200.0, 200.0, 400.0), isFalse);
+
+    final dis = _PagingTestController(paging: false, listenSnap: false, listenPrepare: true, disabled: true);
+    addTearDown(() { if (!dis.isDisposed) dis.dispose(); });
+    expect(dis.dispatchScrollPrepare(dis.scrollerId, 0.0, 200.0, 200.0, 400.0), isFalse);
   });
 }

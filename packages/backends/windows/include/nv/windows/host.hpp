@@ -2,10 +2,12 @@
 
 #include <nv/windows/visual_tree.hpp>
 
+#include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <atomic>
@@ -185,6 +187,22 @@ class NvWinHost {
                        uint32_t key_code = 0u);
   /// Scrolls `node_id` to the absolute offset (runtime-clamped) and reports it to the app.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y);
+  /// Dispatches a speculative `NV_SCROLL_EVENT_PREPARE` content rect without mutating scroll offset.
+  bool dispatch_scroll_prepare(uint32_t node_id, float x, float y, float width, float height) {
+    if (syncing_ || node_id == 0u || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
+        !std::isfinite(height) || width < 0.0f || height < 0.0f) {
+      return false;
+    }
+    const WinNodeVisual* node = tree_.find(node_id);
+    if (node == nullptr || !node->scrollable() || !node->wants(NV_SCROLL_EVENT_PREPARE) ||
+        is_node_disabled(node_id)) {
+      return false;
+    }
+    const auto alive = alive_;
+    const bool ok = session_->dispatch_ok(session_->events().scroll_prepare(node_id, x, y, width, height));
+    if (alive->load(std::memory_order_acquire)) sync_views();
+    return ok;
+  }
   /// Snaps paging container `node_id` to its nearest page and dispatches `NV_SCROLL_EVENT_SNAP` when subscribed.
   bool settle_scroll_snap(uint32_t node_id);
   /// Settles any pending wheel-triggered paging snap container; returns `true` when one snapped or emitted.
@@ -236,6 +254,22 @@ class NvWinHost {
   void reset_input_state() noexcept;
   void source_changed();
   void sync_views();
+  void drain_pending_scrolls() {
+    if (draining_pending_scrolls_ || pending_scrolls_.empty()) return;
+    draining_pending_scrolls_ = true;
+    const auto alive = alive_;
+    for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains && !pending_scrolls_.empty(); ++drain) {
+      auto queued = pending_scrolls_.take();
+      for (const host::PendingScroll& s : queued) {
+        if (!alive->load(std::memory_order_acquire)) return;
+        if (tree_.find(s.node_id) == nullptr) continue;
+        (void)dispatch_scroll(s.node_id, s.x, s.y);
+      }
+    }
+    if (!alive->load(std::memory_order_acquire)) return;
+    pending_scrolls_.clear();
+    draining_pending_scrolls_ = false;
+  }
   void notify_if_changed(uint64_t before);
   /// Shows `node` scrolled to `(x, y)` and reports it (`Scroll` to subscribers).
   bool scrolled(const WinNodeVisual& node, float x, float y);
@@ -268,6 +302,8 @@ class NvWinHost {
   std::vector<std::string> active_drag_files_;
   std::string active_drag_text_;
   host::TrackpadPinch wheel_pinch_;  // the Ctrl+wheel pinch burst in progress
+  host::PendingScrollQueue pending_scrolls_;
+  bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
   /// False once destruction began: a pump / dispatch whose event sink destroyed the host stops
   /// before touching it again.

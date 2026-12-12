@@ -125,4 +125,75 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
     }
     return false;
   }
+
+  /// Dispatches a speculative `ScrollEvent::Prepare` content rectangle for [nodeId] when it
+  /// subscribes (`NvScrollEventSet.prepare`) and is subtree-enabled, without mutating scroll
+  /// offset.
+  bool dispatchScrollPrepare(
+    int nodeId,
+    double x,
+    double y,
+    double width,
+    double height, {
+    int timestampUs = 0,
+  }) {
+    if (isDisposed ||
+        nodeId == 0 ||
+        !x.isFinite ||
+        !y.isFinite ||
+        !width.isFinite ||
+        !height.isFinite ||
+        width < 0 ||
+        height < 0) {
+      return false;
+    }
+    final subscribed = withTree((t) {
+      final i = t.s.indexOf(nodeId);
+      return i > 0 && !t.isDisplayNone(i) && t.wantsScrollPrepare(i) && !t.isSubtreeDisabled(i);
+    });
+    if (!subscribed) return false;
+    final ts = timestampUs != 0 ? timestampUs : NvCanvasController._nowUs();
+    dispatch([RuntimeEvent.scrollPrepare(nodeId, x, y, width, height, timestampUs: ts)]);
+    return true;
+  }
+
+  /// Projects a 1-step lookahead `ScrollEvent::Prepare` rectangle along [delta] for the nearest
+  /// subscribed scroll ancestor of [nodeId] so upcoming virtualized rows pre-mount in the same
+  /// Flutter frame before paint.
+  void _prepareWheelLookahead(int nodeId, Offset delta, int timestampUs) {
+    if (isDisposed || nodeId == 0) return;
+    final spec = withTree((t) {
+      var cur = t.s.indexOf(nodeId), depth = 0;
+      while (cur > 0 && cur < t.s.nodeCapacity && t.s.isLive(cur) && depth < t.s.nodeCapacity) {
+        if (!t.isDisplayNone(cur) && t.wantsScrollPrepare(cur) && !t.isSubtreeDisabled(cur)) {
+          final axes = t.scrollAxes(cur);
+          final allowX = axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both;
+          final allowY = axes == NvScrollAxes.vertical || axes == NvScrollAxes.both;
+          final dx = allowX && delta.dx.isFinite ? delta.dx : 0.0;
+          final dy = allowY && delta.dy.isFinite ? delta.dy : 0.0;
+          if (dx.abs() < 1.0 && dy.abs() < 1.0) return null;
+          final rect = t.rectOf(cur);
+          if (rect.width <= 0 || rect.height <= 0) return null;
+          final content = t.contentSize(cur);
+          final curOff = t.scrollShift(cur);
+          final maxX = math.max(0.0, content.width - rect.width);
+          final maxY = math.max(0.0, content.height - rect.height);
+          final tx = (curOff.dx + dx * 2.0).clamp(0.0, maxX).toDouble();
+          final ty = (curOff.dy + dy * 2.0).clamp(0.0, maxY).toDouble();
+          return (id: t.s.nodeId(cur), x: tx, y: ty, w: rect.width, h: rect.height);
+        }
+        if (t.isTopLayerRoot(cur)) break;
+        final pid = t.s.parentId(cur);
+        if (pid == 0) break;
+        final next = t.s.indexOf(pid);
+        if (next <= 0 || next == cur) break;
+        cur = next;
+        depth++;
+      }
+      return null;
+    });
+    if (spec != null) {
+      dispatch([RuntimeEvent.scrollPrepare(spec.id, spec.x, spec.y, spec.w, spec.h, timestampUs: timestampUs)]);
+    }
+  }
 }

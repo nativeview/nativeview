@@ -39,12 +39,20 @@ pub(crate) struct WebCapturedScrollAnchor {
 }
 
 #[inline]
-fn read_scroll_f64(el: &web_sys::Element, prop: &str, fallback: i32) -> f64 {
+pub(crate) fn read_scroll_f64(el: &web_sys::Element, prop: &str, fallback: i32) -> f64 {
     js_sys::Reflect::get(el, &JsValue::from_str(prop))
         .ok()
         .and_then(|v| v.as_f64())
         .filter(|v| v.is_finite())
         .unwrap_or(fallback as f64)
+}
+
+#[inline]
+pub(crate) fn read_scroll_xy_f64(el: &web_sys::Element) -> (f64, f64) {
+    (
+        read_scroll_f64(el, "scrollLeft", el.scroll_left()),
+        read_scroll_f64(el, "scrollTop", el.scroll_top()),
+    )
 }
 
 #[inline]
@@ -158,8 +166,7 @@ impl WebBackend {
                 | (if px { WEB_ANCHOR_PARTIAL_X } else { 0 })
                 | (if py { WEB_ANCHOR_PARTIAL_Y } else { 0 })
                 | (if is_rtl { WEB_ANCHOR_RTL_X } else { 0 });
-            let cur_x = read_scroll_f64(el, "scrollLeft", el.scroll_left());
-            let cur_y = read_scroll_f64(el, "scrollTop", el.scroll_top());
+            let (cur_x, cur_y) = read_scroll_xy_f64(el);
             self.captured_maintain_anchors.push(WebCapturedScrollAnchor {
                 container,
                 anchor,
@@ -174,18 +181,17 @@ impl WebBackend {
     }
 
     fn apply_scroll_f64(&self, id: NodeId, el: &web_sys::Element, nx: f64, ny: f64) -> bool {
-        let before = (read_scroll_f64(el, "scrollLeft", el.scroll_left()), read_scroll_f64(el, "scrollTop", el.scroll_top()));
+        let before = read_scroll_xy_f64(el);
         if (nx - before.0).abs() <= 1e-4 && (ny - before.1).abs() <= 1e-4 { return false; }
         el.scroll_to_with_x_and_y(nx, ny);
-        let after = (read_scroll_f64(el, "scrollLeft", el.scroll_left()), read_scroll_f64(el, "scrollTop", el.scroll_top()));
+        let after = read_scroll_xy_f64(el);
         if (after.0 - before.0).abs() > 1e-4 || (after.1 - before.1).abs() > 1e-4 {
-            let (lx, ly) = (el.scroll_left(), el.scroll_top());
             let st = self.event_state.borrow();
             if st.listens::<Scroll>(id, ScrollEvent::Scroll) {
-                self.programmatic_scroll_guard.borrow_mut().record(id, lx, ly);
+                self.programmatic_scroll_guard.borrow_mut().record(id, after.0, after.1);
             }
             if st.listens::<Scroll>(id, ScrollEvent::Snap) {
-                self.programmatic_snap_guard.borrow_mut().record(id, lx, ly);
+                self.programmatic_snap_guard.borrow_mut().record(id, after.0, after.1);
             }
             return true;
         }
@@ -217,8 +223,7 @@ impl WebBackend {
             {
                 continue;
             }
-            let cur_x = read_scroll_f64(cel, "scrollLeft", cel.scroll_left());
-            let cur_y = read_scroll_f64(cel, "scrollTop", cel.scroll_top());
+            let (cur_x, cur_y) = read_scroll_xy_f64(cel);
             let is_rtl = (cap.flags & WEB_ANCHOR_RTL_X) != 0;
             let tx = if (cap.flags & WEB_ANCHOR_AXIS_X) != 0 {
                 let vp_ox = if is_rtl { vp.right() } else { vp.left() };
@@ -262,8 +267,7 @@ impl WebBackend {
         }
         self.last_requested_scroll_seq[idx] = (id, seq);
 
-        let cur_x = read_scroll_f64(el, "scrollLeft", el.scroll_left());
-        let cur_y = read_scroll_f64(el, "scrollTop", el.scroll_top());
+        let (cur_x, cur_y) = read_scroll_xy_f64(el);
         let is_rtl = store_is_rtl(store, id);
         let nx = sc.requested_scroll_x().filter(|v| v.is_finite()).map_or(cur_x, |rx| {
             if is_rtl { (rx as f64).min(0.0) } else { (rx as f64).max(0.0) }

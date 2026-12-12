@@ -831,22 +831,54 @@ fn scroll_snap_listener_tracks_zero_to_one_transitions_and_isolates_nested_targe
     assert!(transitions.contains(&(Scroll::slot(), ScrollEvent::Snap.event_id(), false)));
     assert_eq!(resolve_scroll_snap_dispatch(&state, [scroller].into_iter()), None);
 
-    // ProgrammaticScrollGuard suppresses exact programmatic coordinates once and allows user events.
+    // ProgrammaticScrollGuard suppresses exact & subpixel programmatic coordinates once and allows user events.
     let mut snap_guard = ProgrammaticScrollGuard::default();
-    snap_guard.record(scroller, 300, 0);
-    assert!(snap_guard.consume_if_matches(scroller, 300, 0));
-    assert!(!snap_guard.consume_if_matches(scroller, 300, 0));
-    snap_guard.record(scroller, 600, 0);
-    assert!(!snap_guard.consume_if_matches(scroller, 300, 0));
-    assert!(!snap_guard.consume_if_matches(scroller, 600, 0));
+    snap_guard.record(scroller, 300.0, 0.0);
+    assert!(snap_guard.consume_if_matches(scroller, 300.0, 0.0));
+    assert!(!snap_guard.consume_if_matches(scroller, 300.0, 0.0));
+    snap_guard.record(scroller, 600.0, 0.0);
+    assert!(!snap_guard.consume_if_matches(scroller, 300.0, 0.0));
+    assert!(!snap_guard.consume_if_matches(scroller, 600.0, 0.0));
+    // Retina/HiDPI subpixel precision: exact fractional match suppresses once; 0.5px user delta passes through.
+    snap_guard.record(scroller, 12.5, 148.3333);
+    assert!(snap_guard.consume_if_matches(scroller, 12.5002, 148.3331));
+    snap_guard.record(scroller, 12.5, 148.5);
+    assert!(!snap_guard.consume_if_matches(scroller, 12.5, 149.0));
 
-    // ScrollSnapFallbackTracker (Safari/Firefox fallback) suppresses programmatic jumps and dedups.
+    // ScrollSnapFallbackTracker (Safari/Firefox fallback) suppresses programmatic jumps and dedups subpixel settles.
     let mut fallback = ScrollSnapFallbackTracker::default();
-    assert!(!fallback.commit_settle(scroller, 0, 0));
-    fallback.sync_programmatic(scroller, 300, 0);
-    assert!(!fallback.commit_settle(scroller, 300, 0));
-    assert!(fallback.commit_settle(scroller, 600, 0));
-    assert!(!fallback.commit_settle(scroller, 600, 0));
+    assert!(!fallback.commit_settle(scroller, 0.0, 0.0));
+    fallback.sync_programmatic(scroller, 300.5, 0.0);
+    assert!(!fallback.commit_settle(scroller, 300.5, 0.0));
+    assert!(fallback.commit_settle(scroller, 301.0, 0.0));
+    assert!(!fallback.commit_settle(scroller, 301.0002, 0.0));
+    assert!(fallback.commit_settle(scroller, 600.0, 0.0));
+    assert!(!fallback.commit_settle(scroller, 600.0, 0.0));
+
+    // ScrollEvent::Prepare lazy subscription tracking & nested target isolation.
+    use nativeview_backend_web::events::resolve_scroll_prepare_dispatch;
+    assert!(!state.want_scroll_prepare_listener());
+    assert_eq!(resolve_scroll_prepare_dispatch(&state, [scroller].into_iter()), None);
+    transitions.clear();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(scroller).listeners(ScrollEvent::Scroll | ScrollEvent::Prepare);
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |slot, ev, active| transitions.push((slot, ev, active)));
+    assert!(state.want_scroll_prepare_listener());
+    assert!(transitions.contains(&(Scroll::slot(), ScrollEvent::Prepare.event_id(), true)));
+    assert_eq!(resolve_scroll_prepare_dispatch(&state, [inner, scroller].into_iter()), None);
+    assert_eq!(resolve_scroll_prepare_dispatch(&state, [scroller].into_iter()), Some(scroller));
+    transitions.clear();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(scroller).listeners(EventSet::one(ScrollEvent::Scroll));
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |slot, ev, active| transitions.push((slot, ev, active)));
+    assert!(!state.want_scroll_prepare_listener());
+    assert!(transitions.contains(&(Scroll::slot(), ScrollEvent::Prepare.event_id(), false)));
 
     // CSS `scroll-snap-type` emission for `Scroll::paging(true)` across axes.
     let mut css_store = NodeStore::new();

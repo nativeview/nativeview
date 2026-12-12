@@ -148,6 +148,7 @@ NvGtkHost::~NvGtkHost() {
   }
   cancel_tick_pacing();
   syncing_ = true;
+  pending_scrolls_.clear();
   clear_top_layer_scrims();
   tree_.clear(adapter_);
   components_.clear_plugins();
@@ -359,6 +360,7 @@ bool NvGtkHost::save_frame0_file(std::string_view path, uint64_t app_build_id, u
 bool NvGtkHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
   if (!session_->boot_frame0_file(path, app_build_id, env_hash)) return false;
   focused_node_id_ = pending_blur_id_ = 0u;
+  pending_scrolls_.clear();
   yielded_native_pointers_.clear();
   (void)pump();
   return true;
@@ -367,6 +369,7 @@ bool NvGtkHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, u
 bool NvGtkHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash) {
   if (!session_->boot_frame0_bytes(envelope, app_build_id, env_hash)) return false;
   focused_node_id_ = pending_blur_id_ = 0u;
+  pending_scrolls_.clear();
   yielded_native_pointers_.clear();
   (void)pump();
   return true;
@@ -470,9 +473,11 @@ void NvGtkHost::sync_views() {
   update_live_paint_timer();
   sync_tick_pacing();
   syncing_ = false;
+  const auto alive = alive_;
+  drain_pending_scrolls();
+  if (!alive->load(std::memory_order_acquire)) return;
   auto post_actions = std::exchange(post_sync_actions_, {});
   const uint32_t blur_id = std::exchange(pending_blur_id_, 0u);
-  const auto alive = alive_;
   for (auto& fn : post_actions) {
     if (fn) fn();
     if (!alive->load(std::memory_order_acquire)) return;

@@ -321,6 +321,53 @@ void test_scroll_views() {
   w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(500.0f));
   flush(host);
   NV_CHECK(request_height(content) == 500);
+
+  // ScrollEvent::Prepare: unsubscribed returns false; subscribed dispatches without mutating offset.
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 200.0f, 320.0f, 100.0f));
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD,
+               NV_SCROLL_EVENT_SET_SCROLL | NV_SCROLL_EVENT_SET_PREPARE);
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, NAN, 0.0f, 100.0f, 100.0f));
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 0.0f, -1.0f, 100.0f));
+  float before_px = 0.0f, before_py = 0.0f;
+  NV_CHECK(host.session().runtime().scroll_by(kScroll, 0.0f, 0.0f, &before_px, &before_py) == NV_RUNTIME_OK);
+  NV_CHECK(host.dispatch_scroll_prepare(kScroll, 0.0f, 220.0f, 320.0f, 100.0f));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_PREPARE, kScroll) == 1u);
+  const auto* pev = app.last(NV_SCROLL_EVENT_PREPARE);
+  NV_CHECK(approx(h::event_payload_f32(pev->ev, 1u), 220.0, 0.5) &&
+            approx(h::event_payload_f32(pev->ev, 2u), 320.0, 0.5) &&
+            approx(h::event_payload_f32(pev->ev, 3u), 100.0, 0.5));
+  float after_px = 0.0f, after_py = 0.0f;
+  NV_CHECK(host.session().runtime().scroll_by(kScroll, 0.0f, 0.0f, &after_px, &after_py) == NV_RUNTIME_OK);
+  NV_CHECK(approx(after_py, before_py, 0.01));
+
+  // Non-programmatic user scroll arriving during `syncing_` coalesces and drains synchronously.
+  struct MidSyncScrollCtx {
+    NvGtkHost* host;
+    GtkAdjustment* vadj;
+    bool fired = false;
+  } mid_ctx{&host, vadj, false};
+  GtkWidget* tall_w = host.widget_for_node_id(kTall);
+  const gulong mid_sig = g_signal_connect(
+      tall_w, "notify::opacity",
+      G_CALLBACK(+[](GObject*, GParamSpec*, gpointer data) {
+        auto* c = static_cast<MidSyncScrollCtx*>(data);
+        if (c->fired || !c->host->is_syncing()) return;
+        c->fired = true;
+        gtk_adjustment_set_value(c->vadj, 75.0);
+        gtk_adjustment_set_value(c->vadj, 95.0);
+      }),
+      &mid_ctx);
+  const size_t scrolls_before_mid = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
+  w.set_f32(kTall, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 0.75f);
+  flush(host);
+  g_signal_handler_disconnect(tall_w, mid_sig);
+  NV_CHECK(mid_ctx.fired);
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_mid + 1u);
+  NV_CHECK(approx(h::event_payload_f32(app.last(NV_SCROLL_EVENT_SCROLL)->ev, 1u), 95.0, 0.5));
+  NV_CHECK(host.session().runtime().scroll_by(kScroll, 0.0f, 0.0f, &after_px, &after_py) == NV_RUNTIME_OK);
+  NV_CHECK(approx(after_py, 95.0, 0.5));
+
   gtk_window_destroy(GTK_WINDOW(window));
   spin();
 }

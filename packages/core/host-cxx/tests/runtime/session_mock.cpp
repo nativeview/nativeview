@@ -426,6 +426,20 @@ void test_scroll_snap_events() {
   CHECK(p2.x == 10.0f && p2.y == 200.0f);
   const auto p3 = nv::host::paging_snap_target(NV_SCROLL_AXES_VERTICAL, 0.0f, 310.0f, 300.0f, 200.0f, 300.0f, 500.0f);
   CHECK(p3.y == 300.0f);  // clamped to max_scroll = 500 - 200
+
+  // PendingScrollQueue coalesces per node_id, preserves distinct nodes, and enforces kMaxDrains.
+  static_assert(nv::host::PendingScrollQueue::kMaxDrains == 2);
+  nv::host::PendingScrollQueue q;
+  CHECK(q.empty());
+  q.push(nv::host::PendingScroll{0u, 1.0f, 2.0f, 0.0f, 0.0f, false});  // ignores node 0
+  CHECK(q.empty());
+  q.push(nv::host::PendingScroll{5u, 10.0f, 20.0f, 100.0f, 500.0f, true});
+  q.push(nv::host::PendingScroll{7u, 1.0f, 2.0f, 100.0f, 500.0f, true});
+  q.push(nv::host::PendingScroll{5u, 30.0f, 40.0f, 100.0f, 500.0f, true});  // coalesces node 5
+  q.erase(7u);
+  const auto drained = q.take();
+  CHECK(q.empty() && drained.size() == 1u && drained[0].node_id == 5u && drained[0].x == 30.0f &&
+        drained[0].y == 40.0f);
 }
 
 }  // namespace

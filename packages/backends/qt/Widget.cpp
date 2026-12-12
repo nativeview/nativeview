@@ -93,6 +93,7 @@ void NvQtWidget::Impl::clear_views() {
   yielded_native_pointers_.clear();
   restack_.clear();
   scroll_dirty_.clear();
+  clear_pending_scrolls();
   root_synced_ = false;
   root_sem_ = {};
   if (content_root_ != nullptr) content_root_->setEnabled(true);
@@ -107,6 +108,7 @@ void NvQtWidget::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
 }
 
 void NvQtWidget::Impl::on_frame0_booted() {
+  clear_pending_scrolls();
   virtual_focused_node_ = 0u;
   if (QWidget* fw = owner_->focusWidget(); fw != nullptr && owner_->isAncestorOf(fw)) {
     fw->clearFocus();
@@ -373,6 +375,7 @@ QWidget* NvQtWidget::Impl::Adapter::detach_unmounted(uint32_t, Handle& view) {
   if (v == nullptr) return nullptr;
   host->forget_overlay(v);
   host->scroll_dirty_.erase(v);
+  host->erase_pending_scroll(v->id);
   host->restack_.erase(v->content);
   v->content->setProperty(kScrollOwnerProperty, QVariant());
   const QObjectList children = v->content->children();

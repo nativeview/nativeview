@@ -173,6 +173,7 @@ void QtHost::shutdown() noexcept {
   session_->set_wake_poster({});  // drains in-flight wakes
   session_->set_event_sink({});
   syncing_ = true;
+  pending_scrolls_.clear();
   clear_views();
   paint_components_.clear_plugins();
   paint_components_.reset_binding();
@@ -293,7 +294,9 @@ size_t QtHost::sync() {
   update_live_paint_timer();
   sync_tick_timer();
   syncing_ = false;
+  const auto alive = alive_;
   after_sync();
+  if (alive->load(std::memory_order_acquire)) drain_pending_scrolls();
   return touched;
 }
 
@@ -423,6 +426,11 @@ bool QtHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string
 
 bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width,
                              float content_height) {
+  if (node_id == 0u || !std::isfinite(offset_x) || !std::isfinite(offset_y)) return false;
+  if (syncing_) {
+    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, content_width, content_height, true});
+    return true;
+  }
   (void)set_scroll_offset(node_id, offset_x, offset_y);
   return dispatch(session_->events().scroll(node_id, offset_x, offset_y, content_width, content_height));
 }
@@ -510,6 +518,7 @@ void QtHost::set_surface_id(uint32_t surface_id) {
   if (surface_id == 0u || surface_id == config_.surface_id) return;
   session_->set_wake_poster({});
   syncing_ = true;
+  pending_scrolls_.clear();
   clear_views();
   paint_components_.clear_plugins();
   paint_components_.reset_binding();

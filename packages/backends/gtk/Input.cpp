@@ -469,18 +469,53 @@ bool NvGtkHost::dispatch_focus(uint32_t node_id, bool focused) {
 
 bool NvGtkHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width,
                                  float content_height) {
-  // Adjustments GTK clamps while sync resizes content are not user scrolls: the runtime clamps
-  // its own offsets, and mutating it mid-sync would race the scene being applied.
-  if (syncing_) return false;
+  if (node_id == 0u || !std::isfinite(offset_x) || !std::isfinite(offset_y)) return false;
+  if (syncing_) {
+    pending_scrolls_.push(host::PendingScroll{node_id, offset_x, offset_y, content_width, content_height, true});
+    return true;
+  }
   // Keep the runtime's scroll offset (hit testing, programmatic scroll clamping) in step with GTK.
   (void)session_->runtime().scroll_to(node_id, offset_x, offset_y);
   return dispatch(session_->events().scroll(node_id, offset_x, offset_y, content_width, content_height));
+}
+
+void NvGtkHost::drain_pending_scrolls() {
+  if (draining_pending_scrolls_ || pending_scrolls_.empty()) return;
+  draining_pending_scrolls_ = true;
+  const auto alive = alive_;
+  for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains && !pending_scrolls_.empty(); ++drain) {
+    auto queued = pending_scrolls_.take();
+    for (const host::PendingScroll& s : queued) {
+      if (!alive->load(std::memory_order_acquire)) return;
+      if (tree_.find(s.node_id) == nullptr) continue;
+      (void)dispatch_scroll(s.node_id, s.x, s.y, s.content_width, s.content_height);
+    }
+  }
+  if (!alive->load(std::memory_order_acquire)) return;
+  pending_scrolls_.clear();
+  draining_pending_scrolls_ = false;
 }
 
 bool NvGtkHost::dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width,
                                       float content_height) {
   if (syncing_) return false;
   return dispatch(session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height));
+}
+
+bool NvGtkHost::dispatch_scroll_prepare(uint32_t node_id, float x, float y, float width, float height) {
+  if (syncing_ || node_id == 0u || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
+      !std::isfinite(height) || width < 0.0f || height < 0.0f) {
+    return false;
+  }
+  GtkNodeView* const* found = tree_.find(node_id);
+  GtkNodeView* v = found != nullptr ? *found : nullptr;
+  if (v == nullptr || v->kind != WidgetKind::Scrolled || !v->wants_scroll_prepare || is_subtree_disabled(v)) {
+    return false;
+  }
+  const auto alive = alive_;
+  const bool ok = session_->dispatch_ok(session_->events().scroll_prepare(node_id, x, y, width, height));
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return ok;
 }
 
 bool NvGtkHost::is_subtree_disabled(const GtkNodeView* view) const noexcept {

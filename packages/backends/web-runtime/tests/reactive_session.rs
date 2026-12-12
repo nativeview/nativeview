@@ -561,3 +561,95 @@ fn root_viewport_layout_and_child_node_layout_do_not_fight_or_duplicate() {
     assert_eq!(root_last_w.get(), 640.0);
     assert_eq!(child_fires.get(), 1);
 }
+
+#[test]
+fn subpixel_scroll_and_prepare_commit_synchronously_in_one_pass() {
+    use nativeview_abi::{ScrollEventInput, ScrollPrepareEventInput};
+
+    let last_scroll = Rc::new(RefCell::new((0.0f32, 0.0f32)));
+    let last_prepare = Rc::new(RefCell::new((0.0f32, 0.0f32, 0.0f32, 0.0f32)));
+    let last_scroll_cb = Rc::clone(&last_scroll);
+    let last_prepare_cb = Rc::clone(&last_prepare);
+
+    let mut session = WebAppSession::new_reactive(
+        SurfaceId::ROOT,
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+            let scroll_y = LocalSignal::new(0.0f32);
+            let prep_y = LocalSignal::new(-1.0f32);
+            let ls = Rc::clone(&last_scroll_cb);
+            let lp = Rc::clone(&last_prepare_cb);
+            Node::new()
+                .test_id("scroller")
+                .on_scroll(move |ev| {
+                    let e = ev.event();
+                    *ls.borrow_mut() = (e.x(), e.y());
+                    scroll_y.set(e.y());
+                })
+                .on_scroll_prepare(move |ev| {
+                    let e = ev.event();
+                    *lp.borrow_mut() = (e.x(), e.y(), e.width(), e.height());
+                    prep_y.set(e.y());
+                })
+                .child(Text(move || {
+                    format!("sy={:.2} py={:.2}", scroll_y.get(), prep_y.get())
+                }))
+        }),
+        |_| {},
+        WebBackend::new(),
+        default_vp(),
+    );
+
+    session.render_initial().expect("frame 0");
+    assert_eq!(session.frame_id().0, 1);
+    assert!(session.render_html().contains("sy=0.00 py=-1.00"));
+
+    let scroller = session.store().get_by_test_id("scroller").expect("scroller node");
+
+    // 1. Subpixel DOM scroll event commits updated DOM synchronously in a single pump pass.
+    session.backend_mut().with_pending_events(|q| {
+        q.push_scroll(ScrollEventInput {
+            surface: SurfaceId::ROOT,
+            node: scroller,
+            timestamp: TimestampUs(100),
+            x: 12.25,
+            y: 245.5,
+            content_width: 800.0,
+            content_height: 4000.0,
+        });
+    });
+    let timing = session
+        .pump_events()
+        .expect("synchronous scroll pump")
+        .expect("scroll must commit a frame in 1 pass");
+    assert_eq!(timing.frame_id.0, 2);
+    assert_eq!(*last_scroll.borrow(), (12.25, 245.5));
+    assert!(
+        session.render_html().contains("sy=245.50 py=-1.00"),
+        "single-pass DOM commit must reflect subpixel scroll offset: {}",
+        session.render_html()
+    );
+
+    // 2. ScrollEvent::Prepare commits speculative pre-mount without altering scroll offset.
+    session.backend_mut().with_pending_events(|q| {
+        q.push_scroll_prepare(ScrollPrepareEventInput {
+            surface: SurfaceId::ROOT,
+            node: scroller,
+            timestamp: TimestampUs(200),
+            x: 0.0,
+            y: 800.25,
+            width: 800.0,
+            height: 600.0,
+        });
+    });
+    let prep_timing = session
+        .pump_events()
+        .expect("synchronous prepare pump")
+        .expect("prepare must commit a frame in 1 pass");
+    assert_eq!(prep_timing.frame_id.0, 3);
+    assert_eq!(*last_prepare.borrow(), (0.0, 800.25, 800.0, 600.0));
+    assert!(
+        session.render_html().contains("sy=245.50 py=800.25"),
+        "prepare must update prepared state without mutating scroll_y: {}",
+        session.render_html()
+    );
+}

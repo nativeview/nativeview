@@ -332,10 +332,58 @@ void test_scroll_views() {
   w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(500.0f));
   flush(host);
   NV_CHECK(area->widget()->height() == 500 && bar->maximum() >= 399);
+
+  // ScrollEvent::Prepare: unsubscribed returns false; subscribed dispatches without mutating offset.
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 180.0f, 320.0f, 100.0f));
+  subscribe(w, kScroll, {NV_SCROLL_EVENT_SCROLL, NV_SCROLL_EVENT_PREPARE});
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, std::nanf(""), 0.0f, 100.0f, 100.0f));
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 0.0f, -1.0f, 100.0f));
+  const auto off_before_prep = host.scroll_by(kScroll, 0.0f, 0.0f);
+  NV_CHECK(off_before_prep.has_value());
+  NV_CHECK(host.dispatch_scroll_prepare(kScroll, 0.0f, 180.0f, 320.0f, 100.0f));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_PREPARE, kScroll) == 1u);
+  const RecordedEvent* pev = app.last(NV_SCROLL_EVENT_PREPARE);
+  NV_CHECK(approx(h::event_payload_f32(pev->ev, 1u), 180.0, 0.5) &&
+            approx(h::event_payload_f32(pev->ev, 2u), 320.0, 0.5) &&
+            approx(h::event_payload_f32(pev->ev, 3u), 100.0, 0.5));
+  NV_CHECK(approx(host.scroll_by(kScroll, 0.0f, 0.0f)->y(), off_before_prep->y(), 0.01));
+
+  // Non-programmatic user scroll arriving during `sync()` coalesces and drains synchronously.
+  class MidSyncScrollFilter final : public QObject {
+   public:
+    MidSyncScrollFilter(QtHost* h, QScrollBar* b, QObject* parent) : QObject(parent), host_(h), bar_(b) {}
+    bool eventFilter(QObject*, QEvent* e) override {
+      if (!fired && e->type() == QEvent::Resize && host_->is_syncing()) {
+        fired = true;
+        bar_->setValue(60);
+        bar_->setValue(85);
+      }
+      return false;
+    }
+    bool fired = false;
+   private:
+    QtHost* host_;
+    QScrollBar* bar_;
+  };
+  QWidget* tall_w = widget.nativeWidgetForNodeId(kTall);
+  MidSyncScrollFilter mid_filter(&host, bar, tall_w);
+  tall_w->installEventFilter(&mid_filter);
+  const size_t scrolls_before_mid = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
+  w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(480.0f));
+  flush(host);
+  tall_w->removeEventFilter(&mid_filter);
+  NV_CHECK(mid_filter.fired);
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_mid + 1u);
+  NV_CHECK(approx(h::event_payload_f32(app.last(NV_SCROLL_EVENT_SCROLL)->ev, 1u), 85.0, 0.5));
+  NV_CHECK(approx(host.scroll_by(kScroll, 0.0f, 0.0f)->y(), 85.0, 0.5));
+
   // Shrinking clamps the bar without reporting a user scroll.
+  const size_t scrolls_before_shrink = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
   w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(50.0f));
   flush(host);
-  NV_CHECK(area->widget()->height() == 100 && bar->value() == 0 && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 3u);
+  NV_CHECK(area->widget()->height() == 100 && bar->value() == 0 &&
+            app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_shrink);
   widget.hide();
 }
 

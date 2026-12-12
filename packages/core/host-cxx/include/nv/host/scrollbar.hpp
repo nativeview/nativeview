@@ -9,6 +9,8 @@
 #ifdef __cplusplus
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 #include "../generated/nv_tables.generated.h"
 #endif
 
@@ -89,6 +91,46 @@ struct PagingSnapTarget {
       allow_y ? paging_snap_axis(y, viewport_h, content_h) : (std::isfinite(y) && y > 0.0f ? y : 0.0f),
   };
 }
+
+/// Coalesced user scroll captured while a host is mid-`sync_views()` / `sync()`.
+struct PendingScroll {
+  uint32_t node_id = 0u;
+  float x = 0.0f;
+  float y = 0.0f;
+  float content_width = 0.0f;
+  float content_height = 0.0f;
+  bool has_content_size = false;
+};
+
+/// Bounded coalescing queue for non-programmatic user scrolls arriving while a host is syncing
+/// views. Coalesces multiple updates per `node_id` to the latest coordinates so user scrolls are
+/// drained synchronously after sync instead of being silently dropped.
+class PendingScrollQueue {
+ public:
+  static constexpr int kMaxDrains = 2;
+
+  void push(PendingScroll scroll) {
+    if (scroll.node_id == 0u) return;
+    for (PendingScroll& existing : entries_) {
+      if (existing.node_id == scroll.node_id) {
+        existing = scroll;
+        return;
+      }
+    }
+    entries_.push_back(scroll);
+  }
+
+  void erase(uint32_t node_id) {
+    std::erase_if(entries_, [node_id](const PendingScroll& s) { return s.node_id == node_id; });
+  }
+
+  void clear() noexcept { entries_.clear(); }
+  [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
+  [[nodiscard]] std::vector<PendingScroll> take() noexcept { return std::exchange(entries_, {}); }
+
+ private:
+  std::vector<PendingScroll> entries_;
+};
 
 }  // namespace nv::host
 #endif

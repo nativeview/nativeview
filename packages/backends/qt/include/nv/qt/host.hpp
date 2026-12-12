@@ -8,6 +8,7 @@
 #include <nv/qt/semantics.hpp>
 
 #include <nv/host/core_resources.hpp>
+#include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
 #include <nv/host/retained_tree.hpp>
@@ -16,6 +17,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -216,6 +218,17 @@ class QtHost {
                             float content_height) {
     return dispatch(session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height));
   }
+  /// Dispatches a speculative `NV_SCROLL_EVENT_PREPARE` content rect without mutating scroll offset.
+  bool dispatch_scroll_prepare(uint32_t node_id, float x, float y, float width, float height) {
+    if (syncing_ || node_id == 0u || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
+        !std::isfinite(height) || width < 0.0f || height < 0.0f || !wants_scroll_prepare(node_id)) {
+      return false;
+    }
+    const auto alive = alive_;
+    const bool ok = session_->dispatch_ok(session_->events().scroll_prepare(node_id, x, y, width, height));
+    if (alive->load(std::memory_order_acquire)) (void)sync();
+    return ok;
+  }
   /// `NV_INTERACTION_EVENT_POINTER_*` at a node-local point.
   bool dispatch_pointer(uint32_t node_id, NvInteractionEvent kind, float x, float y);
   /// External OS drag-and-drop event (`DragEnter`, `DragOver`, `DragLeave`, `Drop`).
@@ -265,6 +278,18 @@ class QtHost {
   virtual void invalidate_node_paint(uint32_t node_id) noexcept { (void)node_id; }
   /// Screen currently displaying this host (nullptr falls back to `QGuiApplication::primaryScreen`).
   [[nodiscard]] virtual QScreen* host_screen() const noexcept { return nullptr; }
+  /// `true` when `node_id` is an enabled scroll container subscribed to `NV_SCROLL_EVENT_PREPARE`.
+  [[nodiscard]] virtual bool wants_scroll_prepare(uint32_t node_id) const noexcept {
+    (void)node_id;
+    return false;
+  }
+  /// `true` when `node_id` is still mounted and eligible for a pending-scroll drain.
+  [[nodiscard]] virtual bool has_scroll_node(uint32_t node_id) const noexcept {
+    (void)node_id;
+    return true;
+  }
+  void clear_pending_scrolls() noexcept { pending_scrolls_.clear(); }
+  void erase_pending_scroll(uint32_t node_id) { pending_scrolls_.erase(node_id); }
 
   using ResourceUnchangedFn = bool (*)(const void*, const host::SceneReader&, uint32_t, uint32_t) noexcept;
 
@@ -307,6 +332,22 @@ class QtHost {
  private:
   void create_session();
   void clear_timers() noexcept;
+  void drain_pending_scrolls() {
+    if (draining_pending_scrolls_ || pending_scrolls_.empty()) return;
+    draining_pending_scrolls_ = true;
+    const auto alive = alive_;
+    for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains && !pending_scrolls_.empty(); ++drain) {
+      auto queued = pending_scrolls_.take();
+      for (const host::PendingScroll& s : queued) {
+        if (!alive->load(std::memory_order_acquire)) return;
+        if (!has_scroll_node(s.node_id)) continue;
+        (void)dispatch_scroll(s.node_id, s.x, s.y, s.content_width, s.content_height);
+      }
+    }
+    if (!alive->load(std::memory_order_acquire)) return;
+    pending_scrolls_.clear();
+    draining_pending_scrolls_ = false;
+  }
   void update_live_paint_timer();
   void sync_tick_timer();
   void stop_tick_timer() noexcept;
@@ -330,6 +371,8 @@ class QtHost {
   QTimer* tick_timer_ = nullptr;
   QObject* motion_filter_ = nullptr;
   host::TrackpadPinch native_pinch_;  // the native gesture stream in progress
+  host::PendingScrollQueue pending_scrolls_;
+  bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

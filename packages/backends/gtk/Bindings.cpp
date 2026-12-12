@@ -163,7 +163,9 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
                                                                                : GTK_POLICY_AUTOMATIC;
   const bool h = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
   const bool vert = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
+  const bool prev_prog = std::exchange(v.scrolling_programmatically, true);
   gtk_scrolled_window_set_policy(sw, h ? shown : GTK_POLICY_NEVER, vert ? shown : GTK_POLICY_NEVER);
+  v.scrolling_programmatically = prev_prog;
   // Keep kinetic scrolling strictly bound to `bounce` (never conflate with `overscroll-behavior`).
   gtk_scrolled_window_set_kinetic_scrolling(sw, node.scroll.bounce ? TRUE : FALSE);
   v.scroll_axes = axes;
@@ -171,6 +173,7 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
   v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
   v.scroll_paging = node.scroll.paging;
   v.wants_scroll_snap = node.wants(NV_SCROLL_EVENT_SNAP);
+  v.wants_scroll_prepare = node.wants(NV_SCROLL_EVENT_PREPARE);
   if (!v.scroll_paging) gtk_internal::cancel_scroll_settle(v);
   if (v.fading_edge_length != node.scroll.fading_edge_length) {
     v.fading_edge_length = node.scroll.fading_edge_length;
@@ -205,7 +208,9 @@ void NvGtkHost::update_scroll_extents() {
         h = std::max(h, child->local.y + child->local.height);
       }
     }
+    const bool prev_prog = std::exchange(v->scrolling_programmatically, true);
     gtk_widget_set_size_request(v->content, px(w), px(h));
+    v->scrolling_programmatically = prev_prog;
   }
   dirty_scroll_extents_.clear();
 }

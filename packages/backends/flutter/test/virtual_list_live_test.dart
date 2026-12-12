@@ -78,6 +78,24 @@ void _expectRowVisibleInScroller(NvCanvasController c, String needle) {
   );
 }
 
+/// Counts live non-hidden text nodes matching [prefix] inside [scrollerSlot] whose visual rect
+/// intersects [scrollerSlot]'s viewport rect.
+int _visibleRowCountInScroller(NvSceneTree t, int scrollerSlot, String prefix) {
+  final textTable = t.s.findTable(TextTable.key);
+  if (textTable == null || scrollerSlot <= 0) return 0;
+  final scrollerRect = t.visualRect(scrollerSlot);
+  var visible = 0;
+  for (var i = 1; i < t.s.nodeCapacity; i++) {
+    if (!t.s.isLive(i) || t.isDisplayNone(i)) continue;
+    final row = t.s.rowOf(textTable, i);
+    if (row < 0) continue;
+    if (!t.s.str(textTable, row, TextTable.text).contains(prefix)) continue;
+    if (_scrollAncestor(t, i) != scrollerSlot) continue;
+    if (t.visualRect(i).overlaps(scrollerRect)) visible++;
+  }
+  return visible;
+}
+
 void main() {
   late NvCanvasController c;
 
@@ -154,5 +172,64 @@ void main() {
     _expectRowVisibleInScroller(c, 'Recycled Row #50000');
     await _pressButtonByLabel(tester, c, 'Jump #99,999');
     _expectRowVisibleInScroller(c, 'Recycled Row #99999');
+  });
+
+  testWidgets('rapid wheel steps keep continuous visible rows with zero blank frames and honor ScrollEvent::Prepare', (tester) async {
+    const surface = Size(420, 900);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox.fromSize(size: surface, child: NvCanvasView(controller: c)),
+        ),
+      ),
+    );
+    await settle(tester, c);
+    await _pressButtonByLabel(tester, c, 'Layout');
+
+    final scrollerId = c.withTree((t) {
+      final slot = _findTextNode(t, 'Row #0 — Variable Height Telemetry Entry');
+      expect(slot, isNot(0));
+      final sc = _scrollAncestor(t, slot);
+      expect(sc, isNot(0));
+      expect(t.wantsScrollPrepare(sc), isTrue, reason: 'VirtualList must subscribe to ScrollEvent::Prepare');
+      return t.s.nodeId(sc);
+    });
+
+    // Rapid wheel steps: each single 16ms frame ticks BEFORE paint via SchedulerBinding transient
+    // callbacks, keeping visible rows mounted on every single frame (zero blank frames).
+    var prevY = 0.0;
+    for (var step = 0; step < 12; step++) {
+      expect(c.dispatchWheel(scrollerId, const Offset(0, 180), timestampUs: (step + 1) * 16_000), isTrue);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(c.lastError, isNull);
+      final (:offsetY, :visibleRows) = c.withTree((t) {
+        final sc = t.s.indexOf(scrollerId);
+        expect(sc, greaterThan(0));
+        return (
+          offsetY: t.scrollShift(sc).dy,
+          visibleRows: _visibleRowCountInScroller(t, sc, 'Row #'),
+        );
+      });
+      expect(offsetY, greaterThan(prevY), reason: 'scroll step $step must advance scroll offset');
+      expect(visibleRows, greaterThanOrEqualTo(2), reason: 'step $step must not blank the viewport');
+      prevY = offsetY;
+    }
+
+    // Explicit ScrollEvent::Prepare pre-mounts lookahead rows without mutating scroll offset.
+    final vpRect = c.withTree((t) => t.rectOf(t.s.indexOf(scrollerId)));
+    expect(c.dispatchScrollPrepare(scrollerId, 0.0, prevY + vpRect.height, vpRect.width, vpRect.height), isTrue);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(c.lastError, isNull);
+    final afterPrepare = c.withTree((t) {
+      final sc = t.s.indexOf(scrollerId);
+      return (
+        offsetY: t.scrollShift(sc).dy,
+        visibleRows: _visibleRowCountInScroller(t, sc, 'Row #'),
+      );
+    });
+    expect(afterPrepare.offsetY, closeTo(prevY, 0.5), reason: 'ScrollEvent::Prepare must not mutate scroll offset');
+    expect(afterPrepare.visibleRows, greaterThanOrEqualTo(2));
   });
 }

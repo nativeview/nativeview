@@ -63,7 +63,7 @@ gboolean on_scroll_settle_timeout(gpointer data) {
 void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
   if (v->fading_edge_length > 0.0f && v->fade_bin != nullptr) gtk_widget_queue_draw(v->fade_bin);
-  if (v->scrolling_programmatically || v->host == nullptr || v->host->is_syncing()) {
+  if (v->scrolling_programmatically || v->host == nullptr) {
     gtk_internal::cancel_scroll_settle(*v);
     return;
   }
@@ -370,6 +370,7 @@ GtkWidget* NvGtkHost::Adapter::detach_unmounted(uint32_t id, Handle& view) {
   host->css_dirty_ = host->css_rules_.erase(id) > 0u || host->css_dirty_;
   if (v->extents_dirty) std::erase(host->dirty_scroll_extents_, v);
   if (v->request_pending) std::erase(host->pending_scroll_requests_, v);
+  host->pending_scrolls_.erase(id);
   host->mark_scroll_extents(gtk_widget_get_parent(v->widget));
   if (v->content != nullptr) gtk_internal::unparent_children(v->content);
   if (v->focus != nullptr) {
@@ -531,6 +532,7 @@ void NvGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
   host->css_dirty_ = host->css_rules_.erase(id) > 0u || host->css_dirty_;
   if (v->extents_dirty) std::erase(host->dirty_scroll_extents_, v);
   if (v->request_pending) std::erase(host->pending_scroll_requests_, v);
+  host->pending_scrolls_.erase(id);
   host->mark_scroll_extents(gtk_widget_get_parent(v->widget));
   if (v->kind == WidgetKind::Scrolled) {
     gtk_internal::cancel_scroll_settle(*v);

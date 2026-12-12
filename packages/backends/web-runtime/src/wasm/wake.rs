@@ -179,7 +179,12 @@ impl AsyncWakeHandle {
             Ok(rendered) => rendered,
             Err(DirectPumpBlocked::Shutdown) => false,
             Err(DirectPumpBlocked::AlreadyPumping) => match guard.pump_events() {
-                Ok(f) => f.is_some(),
+                Ok(f) => {
+                    if f.is_some() {
+                        self.wake();
+                    }
+                    f.is_some()
+                }
                 Err(err) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
                     false
