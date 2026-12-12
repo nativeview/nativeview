@@ -81,4 +81,84 @@ final class ContextMenuAppleCoreTests: XCTestCase {
         let dup = try XCTUnwrap(NvContextMenuCodec.decodeDeferred(bytes: dupBytes))
         XCTAssertEqual(dup.entries[42]?.count, 1)
     }
+
+    func testSubmenuRouteResolutionAndSeparatorGrouping() throws {
+        let nestedItems: [NvContextMenuItem] = [
+            .action(id: 1, title: "Copy", subtitle: nil, icon: nil, attributes: [], state: .off),
+            .separator,
+            .submenu(
+                id: 10,
+                title: "Share",
+                subtitle: nil,
+                icon: "square.and.arrow.up",
+                options: [],
+                children: [
+                    .submenu(
+                        id: 20,
+                        title: "More",
+                        subtitle: nil,
+                        icon: nil,
+                        options: [],
+                        children: [
+                            .action(id: 21, title: "AirDrop", subtitle: nil, icon: nil, attributes: [], state: .off),
+                        ]
+                    ),
+                ]
+            ),
+            .separator,
+            .separator,
+            .action(id: 99, title: "Delete", subtitle: nil, icon: "trash", attributes: [.destructive], state: .off),
+        ]
+
+        // Separator grouping drops empty sections cleanly.
+        let sections = nvContextMenuSplitSections(nestedItems)
+        XCTAssertEqual(sections.count, 3)
+        XCTAssertEqual(sections[0].count, 1)
+        XCTAssertEqual(sections[1].count, 1)
+        XCTAssertEqual(sections[2].count, 1)
+
+        // Route resolves deeply nested submenu even if preceding items shift sibling index.
+        let route = NvContextMenuSubmenuRoute(path: [
+            NvContextMenuSubmenuHop(id: 10, index: 0),
+            NvContextMenuSubmenuHop(id: 20, index: 5),
+        ])
+        let resolved = try XCTUnwrap(route.resolve(in: nestedItems))
+        XCTAssertEqual(resolved.title, "More")
+        XCTAssertEqual(resolved.children.count, 1)
+        if case let .action(id, title, _, _, _, _) = resolved.children[0] {
+            XCTAssertEqual(id, 21)
+            XCTAssertEqual(title, "AirDrop")
+        } else {
+            XCTFail("expected nested action")
+        }
+
+        // Zero-ID submenu nested inside an inline section after a separator still resolves by ordinal.
+        let zeroIdItems: [NvContextMenuItem] = [
+            .action(id: 1, title: "Pin", subtitle: nil, icon: nil, attributes: [], state: .off),
+            .separator,
+            .submenu(
+                id: 0,
+                title: "Inline",
+                subtitle: nil,
+                icon: nil,
+                options: [.displayInline],
+                children: [
+                    .submenu(
+                        id: 0,
+                        title: "Export",
+                        subtitle: nil,
+                        icon: nil,
+                        options: [],
+                        children: [
+                            .action(id: 31, title: "PDF", subtitle: nil, icon: nil, attributes: [], state: .off),
+                        ]
+                    ),
+                ]
+            ),
+        ]
+        let zeroRoute = NvContextMenuSubmenuRoute(path: [NvContextMenuSubmenuHop(id: 0, index: 0)])
+        let zeroResolved = try XCTUnwrap(zeroRoute.resolve(in: zeroIdItems))
+        XCTAssertEqual(zeroResolved.title, "Export")
+        XCTAssertEqual(zeroResolved.children.count, 1)
+    }
 }

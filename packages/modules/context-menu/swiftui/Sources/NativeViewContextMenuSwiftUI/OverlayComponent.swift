@@ -76,6 +76,22 @@ internal struct NvSwiftUIContextMenuOverlayView: View {
         ))
     }
 
+    #if os(watchOS)
+    @MainActor
+    internal func dispatchLifecycle(_ event: NvContextMenuTables.ContextMenu.Event) {
+        controller.dispatchEvent(NvEvent(
+            surfaceId: controller.surfaceId,
+            nodeId: descriptor.id.raw,
+            timestampUs: NvEvent.nowUs(),
+            kind: .tableEvent,
+            payload: .tableWords(
+                table: NvContextMenuTables.ContextMenu.key,
+                event: event.rawValue
+            )
+        ))
+    }
+    #endif
+
     var body: some View {
         let frame = descriptor.frame
         let outer = descriptor.visibleClip.map { frame.intersection($0) } ?? frame
@@ -90,7 +106,14 @@ internal struct NvSwiftUIContextMenuOverlayView: View {
                 items: resolved,
                 previewConfig: descriptor.model.spec.preview,
                 onAction: { id in Task { @MainActor in dispatchAction(id) } },
-                onDeferredRequest: { id in Task { @MainActor in dispatchDeferredRequest(id) } }
+                onDeferredRequest: { id in Task { @MainActor in dispatchDeferredRequest(id) } },
+                onLifecycle: { event in
+                    #if os(watchOS)
+                    Task { @MainActor in dispatchLifecycle(event) }
+                    #else
+                    _ = event
+                    #endif
+                }
             ))
             .accessibilityLabel(descriptor.accessibilityLabel.isEmpty ? Text("") : Text(descriptor.accessibilityLabel))
             .accessibilityHidden(descriptor.accessibilityHidden)
@@ -111,8 +134,34 @@ private struct NvContextMenuAttachmentModifier: ViewModifier {
     let previewConfig: NvContextMenuPreviewConfig?
     let onAction: @Sendable (UInt32) -> Void
     let onDeferredRequest: @Sendable (UInt32) -> Void
+    let onLifecycle: @Sendable (NvContextMenuTables.ContextMenu.Event) -> Void
 
     func body(content: Content) -> some View {
+        #if os(watchOS)
+        content.modifier(NvWatchContextMenuModifier(
+            disabled: disabled,
+            title: title,
+            items: items,
+            onAction: onAction,
+            onDeferredRequest: onDeferredRequest,
+            onWillOpen: { onLifecycle(.willOpen) },
+            onDidOpen: { onLifecycle(.didOpen) },
+            onWillClose: { onLifecycle(.willClose) },
+            onDidClose: { onLifecycle(.didClose) }
+        ))
+        #elseif os(tvOS)
+        if disabled {
+            content
+        } else {
+            content.contextMenu {
+                NvContextMenuItemsBuilder(
+                    items: items,
+                    onAction: onAction,
+                    onDeferredRequest: onDeferredRequest
+                )
+            }
+        }
+        #else
         if disabled {
             content
         } else if let pv = previewConfig, pv.width > 0, pv.height > 0 {
@@ -144,6 +193,7 @@ private struct NvContextMenuAttachmentModifier: ViewModifier {
                 )
             }
         }
+        #endif
     }
 }
 

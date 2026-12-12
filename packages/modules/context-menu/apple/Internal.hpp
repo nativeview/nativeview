@@ -61,7 +61,25 @@ inline bool decode_nsdata_deferred(NSData *_Nullable data, DeferredPayload &out)
 @property (nonatomic, weak, nullable) NvMacContextMenuTarget *nvContextMenuTarget;
 @end
 
-#else
+#elif TARGET_OS_TV
+
+@interface NvTvContextMenuTarget : NSObject {
+ @public
+  nv::context_menu::MenuSpec spec_;
+  nv::context_menu::DeferredPayload deferred_;
+}
+@property (nonatomic, weak, nullable) NvAppleComponentHost *host;
+@property (nonatomic, weak, nullable) UIView *anchorView;
+@property (nonatomic, assign) uint32_t nodeId;
+@property (nonatomic, assign) BOOL interactive;
+
+- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId;
+- (void)invalidate;
+- (void)handleLongPress:(UILongPressGestureRecognizer *)recognizer;
+- (void)resolvePendingDeferredElements;
+@end
+
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
 
 typedef void (^NvDeferredCompletion)(NSArray<UIMenuElement *> *elements);
 

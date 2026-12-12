@@ -2,6 +2,45 @@
 import NativeViewHost
 import SwiftUI
 
+@ViewBuilder
+internal func nvContextMenuActionLabel(
+    title: String,
+    subtitle: String?,
+    icon: String?,
+    state: NvMenuItemState
+) -> some View {
+    let resolvedIcon: String? = switch state {
+    case .on: "checkmark"
+    case .mixed: "minus"
+    case .off: icon
+    }
+    if let resolvedIcon, !resolvedIcon.isEmpty {
+        if let subtitle, !subtitle.isEmpty {
+            Label {
+                VStack(alignment: .leading) {
+                    Text(title)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: resolvedIcon)
+            }
+        } else {
+            Label(title, systemImage: resolvedIcon)
+        }
+    } else if let subtitle, !subtitle.isEmpty {
+        VStack(alignment: .leading) {
+            Text(title)
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    } else {
+        Text(title)
+    }
+}
+
 /// Recursive SwiftUI menu builder shared by standalone `NvContextMenuView` and
 /// `NvContextMenuOverlayComponent`.
 public struct NvContextMenuItemsBuilder: View {
@@ -20,6 +59,15 @@ public struct NvContextMenuItemsBuilder: View {
     }
 
     public var body: some View {
+        #if os(watchOS)
+        NvWatchContextMenuListContent(
+            items: items,
+            routePrefix: nil,
+            onAction: onAction,
+            onDeferredRequest: onDeferredRequest,
+            onDismiss: nil
+        )
+        #else
         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             switch item {
             case let .action(id, title, subtitle, icon, attributes, state):
@@ -29,19 +77,28 @@ public struct NvContextMenuItemsBuilder: View {
                         onAction?(id)
                     }
                 } label: {
-                    actionLabel(title: title, subtitle: subtitle, icon: icon, state: state)
+                    nvContextMenuActionLabel(title: title, subtitle: subtitle, icon: icon, state: state)
                 }
                 .disabled(attributes.contains(.disabled))
             case let .submenu(_, title, _, icon, options, children):
                 if options.contains(.displayInline) {
-                    Section(header: title.isEmpty ? Text("") : Text(title)) {
-                        NvContextMenuItemsBuilder(
-                            items: children,
-                            onAction: onAction,
-                            onDeferredRequest: onDeferredRequest
-                        )
-                    }
+                    inlineSection(title: title, children: children)
                 } else {
+                    #if os(tvOS)
+                    if #available(tvOS 17.0, *) {
+                        Menu {
+                            NvContextMenuItemsBuilder(
+                                items: children,
+                                onAction: onAction,
+                                onDeferredRequest: onDeferredRequest
+                            )
+                        } label: {
+                            submenuLabel(title: title, icon: icon)
+                        }
+                    } else {
+                        inlineSection(title: title, children: children)
+                    }
+                    #else
                     Menu {
                         NvContextMenuItemsBuilder(
                             items: children,
@@ -49,12 +106,9 @@ public struct NvContextMenuItemsBuilder: View {
                             onDeferredRequest: onDeferredRequest
                         )
                     } label: {
-                        if let icon, !icon.isEmpty {
-                            Label(title, systemImage: icon)
-                        } else {
-                            Text(title)
-                        }
+                        submenuLabel(title: title, icon: icon)
                     }
+                    #endif
                 }
             case .separator:
                 Divider()
@@ -64,46 +118,41 @@ public struct NvContextMenuItemsBuilder: View {
                     .onAppear { onDeferredRequest?(deferredId) }
             }
         }
+        #endif
+    }
+
+    #if !os(watchOS)
+    @ViewBuilder
+    private func inlineSection(title: String, children: [NvContextMenuItem]) -> some View {
+        Section {
+            NvContextMenuItemsBuilder(
+                items: children,
+                onAction: onAction,
+                onDeferredRequest: onDeferredRequest
+            )
+        } header: {
+            if !title.isEmpty {
+                Text(title)
+            }
+        }
     }
 
     @ViewBuilder
-    private func actionLabel(
-        title: String,
-        subtitle: String?,
-        icon: String?,
-        state: NvMenuItemState
-    ) -> some View {
-        let resolvedIcon: String? = switch state {
-        case .on: "checkmark"
-        case .mixed: "minus"
-        case .off: icon
-        }
-        if let resolvedIcon, !resolvedIcon.isEmpty {
-            if let subtitle, !subtitle.isEmpty {
-                Label {
-                    VStack(alignment: .leading) {
-                        Text(title)
-                        Text(subtitle).font(.caption)
-                    }
-                } icon: {
-                    Image(systemName: resolvedIcon)
-                }
-            } else {
-                Label(title, systemImage: resolvedIcon)
-            }
-        } else if let subtitle, !subtitle.isEmpty {
-            VStack(alignment: .leading) {
-                Text(title)
-                Text(subtitle).font(.caption)
-            }
+    private func submenuLabel(title: String, icon: String?) -> some View {
+        if let icon, !icon.isEmpty {
+            Label(title, systemImage: icon)
         } else {
             Text(title)
         }
     }
+    #endif
 }
 
-/// Standalone SwiftUI modifier view attaching `.contextMenu` (with optional custom preview) to
-/// `content`.
+/// Standalone SwiftUI modifier view attaching platform-native context menu presentation to
+/// `content`:
+/// - iOS 16+ / macOS 13+ / visionOS 1+: `.contextMenu(menuItems:preview:)` + `Menu` submenus.
+/// - tvOS 16+: `.contextMenu(menuItems:)` (with `Menu` submenus on tvOS 17+, inline `Section` fallback on tvOS 16).
+/// - watchOS 9+: `.onLongPressGesture` presenting a `.sheet` (`NavigationStack` + `List`).
 public struct NvContextMenuView<Content: View, Preview: View>: View {
     public nonisolated let model: NvContextMenuModel
     public nonisolated let onAction: (@Sendable (UInt32) -> Void)?
@@ -128,6 +177,27 @@ public struct NvContextMenuView<Content: View, Preview: View>: View {
     public var body: some View {
         let resolved = model.resolvedItems()
         let base = Group {
+            #if os(watchOS)
+            content.modifier(NvWatchContextMenuModifier(
+                disabled: model.disabled || resolved.isEmpty,
+                title: model.spec.title,
+                items: resolved,
+                onAction: onAction,
+                onDeferredRequest: onDeferredRequest
+            ))
+            #elseif os(tvOS)
+            if model.disabled || resolved.isEmpty {
+                content
+            } else {
+                content.contextMenu {
+                    NvContextMenuItemsBuilder(
+                        items: resolved,
+                        onAction: onAction,
+                        onDeferredRequest: onDeferredRequest
+                    )
+                }
+            }
+            #else
             if model.disabled || resolved.isEmpty {
                 content
             } else if let preview {
@@ -149,6 +219,7 @@ public struct NvContextMenuView<Content: View, Preview: View>: View {
                     )
                 }
             }
+            #endif
         }
         if !model.label.isEmpty {
             base.accessibilityLabel(Text(model.label))

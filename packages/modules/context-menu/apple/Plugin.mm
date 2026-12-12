@@ -51,7 +51,23 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     container.nvContextMenuTarget = target;
     container.wantsLayer = YES;
     return container;
-#else
+#elif TARGET_OS_TV
+    NvTvContextMenuTarget *target = [[NvTvContextMenuTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id];
+    targets_[ctx.node_id] = target;
+    NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
+    container.nvNodeId = ctx.node_id;
+    container.nvFocusHost = ctx.host;
+    container.tag = static_cast<NSInteger>(ctx.node_id);
+    container.userInteractionEnabled = YES;
+    target.anchorView = container;
+    UILongPressGestureRecognizer *longPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:target action:@selector(handleLongPress:)];
+    longPress.minimumPressDuration = static_cast<NSTimeInterval>(NV_CONTEXT_MENU_LONG_PRESS_MS) / 1000.0;
+    longPress.allowedPressTypes = @[@(UIPressTypeSelect)];
+    [container addGestureRecognizer:longPress];
+    recognizers_[ctx.node_id] = longPress;
+    return container;
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
     NvIOSContextMenuDelegate *delegate = [[NvIOSContextMenuDelegate alloc] initWithHost:ctx.host nodeId:ctx.node_id];
     delegates_[ctx.node_id] = delegate;
     NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
@@ -62,6 +78,11 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
     UIContextMenuInteraction *interaction = [[UIContextMenuInteraction alloc] initWithDelegate:delegate];
     [container addInteraction:interaction];
     interactions_[ctx.node_id] = interaction;
+    return container;
+#else
+    NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
+    container.nvNodeId = ctx.node_id;
+    container.nvFocusHost = ctx.host;
     return container;
 #endif
   }
@@ -105,7 +126,26 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       c.nvNodeId = ctx.node_id;
       c.nvFocusHost = ctx.host;
     }
-#else
+#elif TARGET_OS_TV
+    if (const auto it = targets_.find(ctx.node_id); it != targets_.end()) {
+      NvTvContextMenuTarget *target = it->second;
+      target.host = ctx.host;
+      target.anchorView = view;
+      target.nodeId = ctx.node_id;
+      target.interactive = interactive ? YES : NO;
+      target->spec_ = std::move(spec);
+      const bool defChanged = !(target->deferred_ == deferred);
+      target->deferred_ = std::move(deferred);
+      if (defChanged) [target resolvePendingDeferredElements];
+    }
+    if ([view isKindOfClass:[NvAppleContainerView class]]) {
+      NvAppleContainerView *c = (NvAppleContainerView *)view;
+      c.nvNodeId = ctx.node_id;
+      c.nvFocusHost = ctx.host;
+      c.tag = static_cast<NSInteger>(ctx.node_id);
+      c.userInteractionEnabled = YES;
+    }
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
     if (const auto it = delegates_.find(ctx.node_id); it != delegates_.end()) {
       NvIOSContextMenuDelegate *delegate = it->second;
       delegate.host = ctx.host;
@@ -123,6 +163,11 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       c.tag = static_cast<NSInteger>(ctx.node_id);
       c.userInteractionEnabled = YES;
     }
+#else
+    (void)view;
+    (void)interactive;
+    (void)spec;
+    (void)deferred;
 #endif
   }
 
@@ -139,7 +184,16 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       [it->second invalidate];
       targets_.erase(it);
     }
-#else
+#elif TARGET_OS_TV
+    if (const auto rit = recognizers_.find(node_id); rit != recognizers_.end()) {
+      [view removeGestureRecognizer:rit->second];
+      recognizers_.erase(rit);
+    }
+    if (const auto it = targets_.find(node_id); it != targets_.end()) {
+      [it->second invalidate];
+      targets_.erase(it);
+    }
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
     if (const auto iit = interactions_.find(node_id); iit != interactions_.end()) {
       [view removeInteraction:iit->second];
       interactions_.erase(iit);
@@ -148,6 +202,9 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       [it->second invalidate];
       delegates_.erase(it);
     }
+#else
+    (void)view;
+    (void)node_id;
 #endif
   }
 
@@ -155,7 +212,14 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
 #if TARGET_OS_OSX
     for (auto &[_, t] : targets_) [t invalidate];
     targets_.clear();
-#else
+#elif TARGET_OS_TV
+    for (auto &[_, rec] : recognizers_) {
+      if (rec.view != nil) [rec.view removeGestureRecognizer:rec];
+    }
+    recognizers_.clear();
+    for (auto &[_, t] : targets_) [t invalidate];
+    targets_.clear();
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
     for (auto &[_, interaction] : interactions_) {
       if (interaction.view != nil) [interaction.view removeInteraction:interaction];
     }
@@ -169,7 +233,10 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
   nv::host::BoundTable table_;
 #if TARGET_OS_OSX
   std::unordered_map<uint32_t, NvMacContextMenuTarget *> targets_;
-#else
+#elif TARGET_OS_TV
+  std::unordered_map<uint32_t, NvTvContextMenuTarget *> targets_;
+  std::unordered_map<uint32_t, UILongPressGestureRecognizer *> recognizers_;
+#elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
   std::unordered_map<uint32_t, NvIOSContextMenuDelegate *> delegates_;
   std::unordered_map<uint32_t, UIContextMenuInteraction *> interactions_;
 #endif
