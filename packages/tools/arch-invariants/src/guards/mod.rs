@@ -8,15 +8,17 @@
 
 use nativeview_abi::policy::Policy;
 
+pub mod apple_platforms;
 pub mod close_request;
 pub mod core_controls;
 pub mod drag_drop;
 pub mod dynamic_type;
 pub mod effective_display;
-pub mod motion;
 pub mod eviction;
+pub mod motion;
 pub mod persistence;
 pub mod progress;
+pub mod showcase_docs;
 pub mod state_border;
 pub mod ui_focus;
 
@@ -94,6 +96,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx ast_enums::check_duplicate_enum_match_arms,
     idx dag::check_os_native_features_opt_in,
     idx dag::check_web_backend_new_auto_reg,
+    idx guards::apple_platforms::check_apple_five_os_manifests,
     idx guards::close_request::check_close_request_single_path,
     idx guards::close_request::check_close_request_forwarding,
     idx guards::close_request::check_host_close_sends,
@@ -150,6 +153,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::persistence::check_banned_legacy_persistence_symbols,
     idx guards::persistence::check_banned_legacy_persistence_paths,
     idx guards::progress::check_progress_ssot_synced,
+    idx guards::showcase_docs::check_ui_showcase_and_docs_parity,
     idx hygiene::purity::check_retired_zero_tolerance_acronyms,
     idx hygiene::purity::check_codegen_hygiene_and_dart_53bit,
     idx scene::abi_guard::check_no_legacy_single_run_text_abi,

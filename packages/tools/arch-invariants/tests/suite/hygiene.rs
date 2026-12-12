@@ -2,9 +2,10 @@
 //! hygiene invariants.
 
 use nativeview_arch_invariants::{
-    assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag, dom_readback, hot_path, hygiene,
-    inline_style_keys, is_self_invariant_file, progress_guard, purity, repo_index,
-    scene_abi_guard, spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
+    apple_platforms_guard, assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag,
+    dom_readback, hot_path, hygiene, inline_style_keys, is_self_invariant_file, progress_guard,
+    purity, repo_index, scene_abi_guard, showcase_docs_guard, spec_registry, theme_hygiene,
+    ui_focus_guard, Stage, Violation,
 };
 
 // ============================================================================
@@ -377,5 +378,25 @@ fn user_facing_docs_honesty_hygiene() {
     assert_no_violations(
         "User-facing docs use factual prose without promotional adjectives, L0-L4 marketing badges, or raw internal hex service IDs ([INV:honest-user-docs])",
         &hygiene::docs_prose::check_user_facing_docs_honesty(idx),
+    );
+}
+
+/// Enforces [INV:ui-showcase-and-docs-parity].
+#[test]
+fn ui_showcase_and_docs_parity() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Every public primitive widget, core design-system entrypoint, and capability module stays dogfooded in examples/kitchen-sink, documented in docs/content/ & packages/modules/*/docs/, and backed by live docs-site playgrounds ([INV:ui-showcase-and-docs-parity])",
+        &showcase_docs_guard::check_ui_showcase_and_docs_parity(idx),
+    );
+}
+
+/// Enforces [INV:apple-five-os-manifests].
+#[test]
+fn apple_five_os_manifests() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Every Package.swift under packages/ (excluding example/ harnesses and codegen templates/) declares all 5 Apple OS platforms (.macOS, .iOS, .tvOS, .watchOS, .visionOS) ([INV:apple-five-os-manifests])",
+        &apple_platforms_guard::check_apple_five_os_manifests(idx),
     );
 }

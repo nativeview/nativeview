@@ -36,6 +36,7 @@ macro_rules! templates {
 const TEMPLATES: &[Template] = templates! {
     Part::Root => "{{module}}/Cargo.toml": "root/Cargo.toml.tmpl",
     Part::Root => "{{module}}/README.md": "root/README.md.tmpl",
+    Part::Root => "{{module}}/docs/index.mdx": "root/docs_index.mdx.tmpl",
     Part::Root => "{{module}}/src/lib.rs": "root/lib.rs.tmpl",
     Part::Root => "{{module}}/tests/support/mod.rs": "root/support.rs.tmpl",
     Part::Root => "{{module}}/tests/zero_alloc.rs": "root/zero_alloc.rs.tmpl",

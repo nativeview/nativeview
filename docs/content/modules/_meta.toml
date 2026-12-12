@@ -60,6 +60,7 @@ app-scene = { title = "App Scene" }
 tv = { title = "TV & D-Pad Navigation" }
 
 sep_web = { type = "separator", title = "Web & Interop" }
+http = { title = "HTTP Client" }
 webview = { title = "WebView" }
 web-element = { title = "Web Element" }
 web-html = { title = "Web HTML & Streaming Boundaries" }

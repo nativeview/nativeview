@@ -6,11 +6,11 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, use_toast, Alignment, Button, ButtonSize, ButtonVariant, DropdownMenu, MenuItem,
-    Placement, Popover, PositionOptions, Separator, Side, ToastOptions, ToastVariant, Tooltip,
-    TooltipTrigger,
+    use_theme, use_toast, Alignment, Button, ButtonSize, ButtonVariant, DropdownMenu, HoverCard,
+    MenuItem, Placement, Popover, PositionOptions, Separator, Side, ToastOptions, ToastVariant,
+    Tooltip, TooltipTrigger,
 };
-use nativeview_view::{component, view, View};
+use nativeview_view::{component, view, AnyView, ChildrenFn, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::DemoStage;
@@ -55,7 +55,7 @@ pub(super) fn PopoverMenuStage(handle: AppHandle) -> impl View {
     view! {
         DemoStage(
             test_id: "ks-popover-dropdown-card",
-            title: move || Some(copy("Popover, DropdownMenu & Tooltip", pseudo())),
+            title: move || Some(copy("Popover, DropdownMenu, Tooltip & HoverCard", pseudo())),
         ) {
             Node(
                 style: TypedStyle::new()
@@ -248,6 +248,59 @@ pub(super) fn PopoverMenuStage(handle: AppHandle) -> impl View {
                         )
                     }
                 }
+
+                HoverCard(
+                    test_id: "ks-hover-card",
+                    open_on_click: true,
+                    trigger: AnyView::new(view! {
+                        Node(style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .padding_xy(theme.spacing.md, theme.spacing.sm)
+                                .radius(theme.radius.md)
+                                .bg(theme.surface.base)
+                                .border(1.0, theme.border.default)
+                        }) {
+                            Text(
+                                move || copy("Hover / Click HoverCard", pseudo()),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.body.size)
+                                        .font_weight(500)
+                                        .color(theme.text.primary)
+                                },
+                            )
+                        }
+                    }),
+                    children: ChildrenFn::new(|| {
+                        AnyView::new(view! {
+                            Node(style: TypedStyle::new().flex_col().gap(4.0)) {
+                                Text(
+                                    "Rich HoverCard Preview",
+                                    style: move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.ui.size)
+                                            .line_height_ratio(theme.typography.ui.line_height)
+                                            .font_weight(700)
+                                            .color(theme.text.primary)
+                                    },
+                                )
+                                Text(
+                                    "Supports delayed hover open, hover-grace bridging, focus, click toggle, and Escape dismissal.",
+                                    style: move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.caption.size)
+                                            .line_height_ratio(theme.typography.caption.line_height)
+                                            .color(theme.text.tertiary)
+                                    },
+                                )
+                            }
+                        })
+                    }),
+                )
             }
             Text(
                 move || menu_feedback.get(),

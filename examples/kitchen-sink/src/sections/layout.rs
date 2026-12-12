@@ -8,11 +8,12 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
 use nativeview_tables::{ContainerQuery, FlexWrap, KeyboardInsetFlags, StylePatchExt};
 use nativeview_ui::{
-    effective_bottom_inset, use_keyboard_insets, use_theme, Badge, BadgeVariant, Button,
-    ButtonSize, ButtonVariant, Input, KeyboardAvoidingView, KeyboardInsets, Orientation, ScaledRow,
-    SplitBound, SplitPane, TabList, TabPanel, TabTrigger, TabsRoot,
+    effective_bottom_inset, use_keyboard_insets, use_theme, Accordion, AccordionItem, Badge,
+    BadgeVariant, Button, ButtonSize, ButtonVariant, Collapsible, Input, KeyboardAvoidingView,
+    KeyboardInsets, Orientation, ScaledRow, SplitBound, SplitPane, TabList, TabPanel, TabTrigger,
+    TabsRoot,
 };
-use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, View};
+use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, ChildrenFn, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::drag_drop::DragDropShowcase;
@@ -32,6 +33,24 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
     let simulated_kb_px = LocalSignal::new(0.0f32);
     let chat_draft = LocalSignal::new(String::new());
     let chat_last_sent = LocalSignal::new(Option::<String>::None);
+    let collapsible_open = LocalSignal::new(true);
+    let accordion_items = vec![
+        AccordionItem::new(
+            "store",
+            "Word-Table NodeStore",
+            "Frontends commit typed rows directly into flat u32 tables with zero intermediate VDOM diffing.",
+        ),
+        AccordionItem::new(
+            "layout",
+            "Shared Flexbox & Grid Layout",
+            "Taffy (default) or opt-in Yoga resolves layout once per frame and publishes flat NvLayoutRect slices.",
+        ),
+        AccordionItem::new(
+            "a11y",
+            "Unified Accessibility Tree",
+            "WAI-ARIA roles, expanded/controls relations, and roving focus map identically to Web, Skia, and native OS hosts.",
+        ),
+    ];
 
     let pseudo = move || handle.read_state().pseudo_locale;
 
@@ -218,6 +237,44 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         )
                     }
                 }
+            }
+
+            // Accordion & Collapsible Disclosure Showcase
+            DemoStage(
+                test_id: "ks-disclosure-card",
+                title: move || Some(copy("Accordion & Collapsible", pseudo())),
+            ) {
+                Accordion(
+                    test_id: "ks-accordion",
+                    items: accordion_items,
+                    default_open_id: "store",
+                )
+                Collapsible(
+                    test_id: "ks-collapsible",
+                    open: collapsible_open,
+                    on_open_change: move |next: bool| collapsible_open.set(next),
+                    trigger: AnyView::new(view! {
+                        Text(
+                            move || {
+                                if collapsible_open.get() {
+                                    copy("Hide Collapsible Diagnostics", pseudo())
+                                } else {
+                                    copy("Show Collapsible Diagnostics", pseudo())
+                                }
+                            },
+                            style: ui_bold_style,
+                        )
+                    }),
+                    children: ChildrenFn::new(|| {
+                        AnyView::new(view! {
+                            Text(
+                                "Collapsible mounts arbitrary custom trigger and panel content with aria-expanded and aria-controls wiring.",
+                                test_id: "ks-collapsible-body",
+                                style: ui_secondary_style,
+                            )
+                        })
+                    }),
+                )
             }
 
             // Interactive SplitPane (measured responsive width)
