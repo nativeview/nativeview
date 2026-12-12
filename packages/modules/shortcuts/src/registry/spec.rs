@@ -369,6 +369,43 @@ impl PackedShortcutRule {
         }
     }
 
+    /// Unpacks a validated [`PackedShortcutRule`] back into its declarative [`ShortcutSpec`].
+    #[inline]
+    pub const fn unpack(self) -> Option<ShortcutSpec> {
+        if !self.is_valid() {
+            return None;
+        }
+        let Some(kind) = self.kind() else {
+            return None;
+        };
+        let trigger = match kind {
+            KeyMatchKind::LogicalChar => match char::from_u32(self.ch) {
+                Some(c) => KeyTrigger::LogicalChar(c),
+                None => return None,
+            },
+            KeyMatchKind::NamedKey => match NamedShortcutKey::try_from_u8(self.key_id() as u8) {
+                Some(k) => KeyTrigger::Named(k),
+                None => return None,
+            },
+            KeyMatchKind::PhysicalCode => match PhysicalKeyCode::try_from_u8(self.key_id() as u8) {
+                Some(code) => KeyTrigger::Physical(code),
+                None => return None,
+            },
+        };
+        let input_policy = if self.allow_in_input() {
+            ShortcutInputPolicy::AllowInTextInput
+        } else {
+            ShortcutInputPolicy::BlockInTextInput
+        };
+        Some(ShortcutSpec {
+            mods: self.mods(),
+            trigger,
+            input_policy,
+            prevent_default: self.prevent_default(),
+            allow_repeat: self.allow_repeat(),
+        })
+    }
+
     /// Evaluates this packed rule against `input` for `platform` with zero heap allocations.
     #[inline]
     pub fn matches(self, input: &ShortcutInput<'_>, platform: PlatformKeyStyle) -> bool {

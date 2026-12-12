@@ -41,7 +41,9 @@ impl PluginUiContext {
 }
 
 type UiFactory = Box<dyn Fn(PluginUiContext) -> AnyView>;
-type NodeSectionFactory = Box<dyn Fn(NodeId, PluginUiContext) -> Option<AnyView>>;
+type NodeSectionFactory =
+    Box<dyn for<'a> Fn(NodeId, &PluginInspectContext<'a>, PluginUiContext) -> Option<AnyView>>;
+type SyncFn = Box<dyn FnMut(&PluginInspectContext<'_>)>;
 type SnapshotFn = Box<dyn FnMut(&PluginInspectContext<'_>) -> PluginValue>;
 type ActionFn = Box<
     dyn FnMut(&str, &[(String, PluginValue)], &PluginInspectContext<'_>) -> Result<PluginValue, String>,
@@ -62,6 +64,7 @@ pub struct ViewDevToolsPlugin {
     meta: DevToolsPluginMeta,
     ui_factory: Option<UiFactory>,
     node_section_factory: Option<NodeSectionFactory>,
+    on_sync: Option<SyncFn>,
     snapshot_fn: Option<SnapshotFn>,
     action_fn: Option<ActionFn>,
     mounted: Option<MountedPluginSurface>,
@@ -79,6 +82,7 @@ impl ViewDevToolsPlugin {
             meta,
             ui_factory: Some(Box::new(ui)),
             node_section_factory: None,
+            on_sync: None,
             snapshot_fn: None,
             action_fn: None,
             mounted: None,
@@ -93,6 +97,7 @@ impl ViewDevToolsPlugin {
             meta,
             ui_factory: None,
             node_section_factory: None,
+            on_sync: None,
             snapshot_fn: None,
             action_fn: None,
             mounted: None,
@@ -100,11 +105,34 @@ impl ViewDevToolsPlugin {
         }
     }
 
+    /// Attaches a synchronization hook invoked with `&PluginInspectContext` immediately before
+    /// mounting, polling, dispatching UI events, or rendering a node inspector section.
+    ///
+    /// Plugins inspecting live `NodeStore` tables can refresh a shared snapshot here before
+    /// reactive UI closures read [`PluginUiContext::refresh_tick`].
+    pub fn with_on_sync(
+        mut self,
+        f: impl FnMut(&PluginInspectContext<'_>) + 'static,
+    ) -> Self {
+        self.on_sync = Some(Box::new(f));
+        self
+    }
+
     /// Attaches an optional per-node inspector section rendered inside the `Elements` pane whenever
     /// a node is selected.
     pub fn with_node_section(
-        mut self,
+        self,
         section: impl Fn(NodeId, PluginUiContext) -> Option<AnyView> + 'static,
+    ) -> Self {
+        self.with_node_section_inspect(move |id, _ctx, ui| section(id, ui))
+    }
+
+    /// Attaches an optional per-node inspector section receiving `&PluginInspectContext` so the
+    /// section builder can inspect live `NodeStore` tables directly for `node_id`.
+    pub fn with_node_section_inspect(
+        mut self,
+        section: impl for<'a> Fn(NodeId, &PluginInspectContext<'a>, PluginUiContext) -> Option<AnyView>
+            + 'static,
     ) -> Self {
         self.meta.has_node_inspector = true;
         self.node_section_factory = Some(Box::new(section));
@@ -180,6 +208,9 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
     }
 
     fn mount_ui(&mut self, ctx: &PluginInspectContext<'_>) -> Option<PluginSurfaceFrame> {
+        if let Some(sync) = self.on_sync.as_mut() {
+            sync(ctx);
+        }
         let factory = self.ui_factory.as_ref()?;
         let surface_id = SurfaceId::from_raw_or_null(9001);
         let init_dark = ctx.dark_mode;
@@ -225,6 +256,9 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
         if self.mounted.is_none() {
             return self.mount_ui(ctx);
         }
+        if let Some(sync) = self.on_sync.as_mut() {
+            sync(ctx);
+        }
         let mounted = self.mounted.as_mut()?;
         Self::sync_signals(mounted, ctx, true);
         mounted.frame_seq = mounted.frame_seq.wrapping_add(1).max(1);
@@ -245,6 +279,9 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
     ) -> Option<PluginSurfaceFrame> {
         if self.mounted.is_none() {
             let _ = self.mount_ui(ctx);
+        }
+        if let Some(sync) = self.on_sync.as_mut() {
+            sync(ctx);
         }
         let mounted = self.mounted.as_mut()?;
         Self::sync_signals(mounted, ctx, false);
@@ -326,14 +363,22 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
         node_id: NodeId,
         ctx: &PluginInspectContext<'_>,
     ) -> Option<PluginSurfaceFrame> {
+        if let Some(sync) = self.on_sync.as_mut() {
+            sync(ctx);
+        }
         let factory = self.node_section_factory.as_ref()?;
         let surface_id = SurfaceId::from_raw_or_null(9002);
         let init_dark = ctx.dark_mode;
         let init_vp = ctx.viewport;
         let has_view = std::rc::Rc::new(core::cell::Cell::new(false));
         let has_view_inner = std::rc::Rc::clone(&has_view);
-        let factory_ptr: *const dyn Fn(NodeId, PluginUiContext) -> Option<AnyView> =
-            factory.as_ref();
+        let factory_ptr: *const dyn for<'a> Fn(
+            NodeId,
+            &PluginInspectContext<'a>,
+            PluginUiContext,
+        ) -> Option<AnyView> = factory.as_ref();
+        let ctx_ptr: *const PluginInspectContext<'static> =
+            (ctx as *const PluginInspectContext<'_>).cast::<PluginInspectContext<'static>>();
 
         let mut surface = ReactiveSurface::new(surface_id, move || {
             let ui_ctx = in_scope(ScopeId::ROOT, || PluginUiContext {
@@ -342,8 +387,10 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
                 viewport: LocalSignal::new_in_scope(ScopeId::ROOT, init_vp),
                 refresh_tick: LocalSignal::new_in_scope(ScopeId::ROOT, 0),
             });
-            // SAFETY: invoked synchronously during the immediate Frame-0 `reconcile` below.
-            match unsafe { (&*factory_ptr)(node_id, ui_ctx) } {
+            // SAFETY: invoked synchronously once during Frame-0 `reconcile` below while both
+            // `self.node_section_factory` and `ctx` remain alive on the stack; the HRTB prevents
+            // the closure from retaining any borrow of `ctx` past its return.
+            match unsafe { (&*factory_ptr)(node_id, &*ctx_ptr, ui_ctx) } {
                 Some(v) => {
                     has_view_inner.set(true);
                     v

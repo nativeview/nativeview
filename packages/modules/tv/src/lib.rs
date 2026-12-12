@@ -56,6 +56,9 @@
 #![warn(missing_docs)]
 
 pub mod action;
+#[cfg(feature = "devtools")]
+#[cfg_attr(docsrs, doc(cfg(feature = "devtools")))]
+pub mod devtools;
 pub mod gamepad;
 pub mod geometry;
 pub mod overscan;
@@ -67,6 +70,11 @@ pub mod throttle;
 pub mod web_keys;
 
 pub use action::{DecimalDigit, FocusDirection, RemoteAction};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    DEFAULT_TV_LOG_CAPACITY, TvDevToolsRecorder, TvDpadAction, TvDpadOutcome, TvFocusLogEntry,
+    TvFocusableNodeInfo, TvStoreFocusSummary, inspect_tv_focus_nodes, tv_devtools_plugin,
+};
 pub use gamepad::{GamepadFrame, GamepadRepeater, standard_gamepad_button};
 pub use geometry::{ScrollAdjustment, ScrollRegion, SpatialRect};
 pub use nativeview_store::NodeId;

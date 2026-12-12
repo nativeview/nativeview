@@ -20,6 +20,14 @@ default = []
 layout = ["dep:nativeview-layout"]
 # `view!` authoring: callback-bearing `Gesture`s and `NodeGestureExt` on `nativeview-view` nodes.
 view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-interop"]
+# Opt-in runtime DevTools plugin (`nv.gestures`): live `GestureTable` inspection & state transition log.
+devtools = [
+    "dep:nativeview-view",
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "nativeview-engine/devtools",
+    "nativeview-view/devtools",
+]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -30,6 +38,7 @@ nativeview-layout = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true }
 nativeview-view = { workspace = true, optional = true }
 
