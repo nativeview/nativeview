@@ -102,7 +102,7 @@ impl DesktopWindowHost<HotAppSlot> {
         };
         let mut app = {
             let guard = module.lock().unwrap_or_else(|e| e.into_inner());
-            HotAppSlot::from_module(&guard, options.surface_id, initial_key, &[])?
+            HotAppSlot::from_module_with_props(&guard, options.surface_id, initial_key, &[], &options.initial_props)?
         };
         let _ = app.bind_host_services(Some(Arc::clone(host_services.core_services())));
         let mut session = if let Some((replica, pixel_buffer, _footer)) = prewarmed {

@@ -174,6 +174,7 @@ pub struct SkiaHostServices {
     camera_frame_hub: Arc<CameraFrameHub>,
     splash: Arc<SkiaSplashHost>,
     pending_external_frame_wake: Arc<AtomicBool>,
+    pinned_color_scheme: Option<ColorScheme>,
 }
 
 impl Drop for SkiaHostServices {
@@ -199,14 +200,39 @@ fn merge_os_theme(dst: &mut ThemeSnapshot, os: ThemeSnapshot) -> bool {
     *dst != prev
 }
 
+fn env_color_scheme_override() -> Option<ColorScheme> {
+    let raw = std::env::var("NV_COLOR_SCHEME").ok()?;
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("dark") {
+        Some(ColorScheme::Dark)
+    } else if trimmed.eq_ignore_ascii_case("light") {
+        Some(ColorScheme::Light)
+    } else {
+        None
+    }
+}
+
 impl SkiaHostServices {
     #[cfg(test)]
     pub fn new() -> Arc<Self> { Self::with_launch_linking(None, Vec::new()) }
 
     pub fn with_launch_linking(linking_channel: Option<String>, launch_urls: Vec<String>) -> Arc<Self> {
+        Self::with_launch_options(linking_channel, launch_urls, None)
+    }
+
+    pub fn with_launch_options(
+        linking_channel: Option<String>,
+        launch_urls: Vec<String>,
+        pinned_color_scheme: Option<ColorScheme>,
+    ) -> Arc<Self> {
+        let effective_pin = pinned_color_scheme.or_else(env_color_scheme_override);
         let native_env = SystemEnvService::new(Arc::new(NativeSystemEnv::new()));
+        let mut initial_theme = native_env.theme_snapshot().unwrap_or_default();
+        if let Some(scheme) = effective_pin {
+            initial_theme.color_scheme = Some(scheme);
+        }
         let cached_env = Arc::new(SkiaSystemEnvBackend {
-            theme: Mutex::new(native_env.theme_snapshot().unwrap_or_default()),
+            theme: Mutex::new(initial_theme),
             surface_scales: Mutex::new(BTreeMap::new()),
             locale: Mutex::new(native_env.get_locale().unwrap_or_default()),
             live_source: Some(native_env),
@@ -263,7 +289,7 @@ impl SkiaHostServices {
         let svc = Self::assemble_with_splash(
             CoreHostServices::new(), slots, app_scene, cached_env,
             Some(native_clipboard), Some(native_linking), Some(native_notifications),
-            Some(native_camera), camera_frame_hub, splash, true,
+            Some(native_camera), camera_frame_hub, splash, true, effective_pin,
         );
         if let Some(ch) = linking_channel { *svc.linking_channel.lock().unwrap_or_else(|e| e.into_inner()) = Some(ch); }
         svc
@@ -281,7 +307,7 @@ impl SkiaHostServices {
         Self::assemble_with_splash(
             core, slots, app_scene, cached_env, native_clipboard, native_linking,
             native_notifications, native_camera, camera_frame_hub,
-            Arc::new(SkiaSplashHost::new()), register_ops,
+            Arc::new(SkiaSplashHost::new()), register_ops, None,
         )
     }
 
@@ -292,6 +318,7 @@ impl SkiaHostServices {
         native_linking: Option<Arc<NativeLinking>>,
         native_notifications: Option<Arc<NativeNotifications>>, native_camera: Option<NativeCamera>,
         camera_frame_hub: Arc<CameraFrameHub>, splash: Arc<SkiaSplashHost>, register_ops: bool,
+        pinned_color_scheme: Option<ColorScheme>,
     ) -> Arc<Self> {
         let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
         splash.set_dark_mode(initial_theme.color_scheme == Some(ColorScheme::Dark));
@@ -310,6 +337,7 @@ impl SkiaHostServices {
             native_clipboard, native_linking, linking_channel: Mutex::new(None),
             native_notifications, native_camera, camera_frame_hub, splash,
             pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
+            pinned_color_scheme,
         })
     }
 
@@ -336,7 +364,7 @@ impl SkiaHostServices {
             let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
             let prev = *g;
             if let Some(os) = live { let _ = merge_os_theme(&mut g, os); }
-            g.color_scheme = Some(winit_theme_to_color_scheme(theme));
+            g.color_scheme = Some(self.pinned_color_scheme.unwrap_or_else(|| winit_theme_to_color_scheme(theme)));
             (*g, *g != prev)
         };
         self.splash.set_dark_mode(updated.color_scheme == Some(ColorScheme::Dark));

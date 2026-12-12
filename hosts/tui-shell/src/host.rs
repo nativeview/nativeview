@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    ColorScheme, EventBatchBuf, FrameId, KeyOutcome, NvModStatus, OwnedHostOps, SurfaceId,
-    SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
+    ColorScheme, EventBatchBuf, FrameId, KeyOutcome, NvMapEntry, NvModStatus, NvStrSlice, NvValue,
+    OwnedHostOps, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nativeview_backend_tui::terminal::tty::TerminalSize;
 use nativeview_backend_tui::TuiBackend;
@@ -108,6 +108,7 @@ pub(crate) enum AppHost {
         instance: Box<HotAppInstance>,
         replica: Box<StoreWireReplica<TuiBackend>>,
         slot_binding: Option<Arc<SlotHostBinding>>,
+        launch_props: Vec<(String, String)>,
     },
 }
 
@@ -131,6 +132,20 @@ pub(crate) fn dispatch_theme_snapshot_to_dylib(
     )
 }
 
+fn apply_launch_props_to_dylib(instance: &mut HotAppInstance, props: &[(String, String)]) {
+    if props.is_empty() {
+        return;
+    }
+    let entries: Vec<NvMapEntry> = props
+        .iter()
+        .map(|(k, v)| NvMapEntry {
+            key: NvStrSlice::from_str(k),
+            value: NvValue::from_str(v),
+        })
+        .collect();
+    let _ = instance.set_props(&entries);
+}
+
 impl AppHost {
     pub(crate) fn open(
         target: &LaunchTarget,
@@ -138,6 +153,7 @@ impl AppHost {
         rows: u16,
         initial_scheme: ColorScheme,
         services: Option<&Arc<CoreHostServices>>,
+        launch_props: &[(String, String)],
     ) -> Result<Self, String> {
         let mut backend = TuiBackend::new(cols, rows);
         backend.set_auto_paint(false);
@@ -157,6 +173,7 @@ impl AppHost {
                     HotAppInstance::load(path, SurfaceId::ROOT, 1, None)
                         .map_err(|e| format!("failed to load dylib '{}': {e}", path.display()))?,
                 );
+                apply_launch_props_to_dylib(&mut instance, launch_props);
                 let slot_binding = services.map(|svc| {
                     let binding = svc.new_slot_binding();
                     let _ = instance.bind_host(Some(binding.callbacks()));
@@ -168,6 +185,7 @@ impl AppHost {
                     instance,
                     replica,
                     slot_binding,
+                    launch_props: launch_props.to_vec(),
                 })
             }
         }
@@ -308,6 +326,7 @@ impl AppHost {
             instance,
             replica,
             slot_binding,
+            launch_props,
         } = self
         else {
             return Ok(false);
@@ -336,6 +355,7 @@ impl AppHost {
                 if let Some(binding) = slot_binding.as_ref() {
                     let _ = next.bind_host(Some(binding.callbacks()));
                 }
+                apply_launch_props_to_dylib(&mut next, launch_props);
                 let _ = dispatch_theme_snapshot_to_dylib(&mut next, sys_env.snapshot());
                 **instance = next;
                 replica.reset();

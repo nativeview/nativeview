@@ -16,6 +16,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import io.github.nativeview.host.BinWriter;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.linking.ActivityLinking;
@@ -38,6 +39,9 @@ public final class NvMainActivity extends Activity {
     private static final String TAG = "NvMainActivity";
     static final String EXTRA_PAIR_CONNECT = "pair_connect";
     static final String EXTRA_PAIR_TOKEN = "pair_token";
+    static final String EXTRA_DEMO = "demo";
+    static final String EXTRA_THEME = "theme";
+    static final String EXTRA_CHROME = "chrome";
 
     private NvAndroidViewSurface surfaceView;
     private ActivityLinking linking;
@@ -74,7 +78,6 @@ public final class NvMainActivity extends Activity {
         surfaceView.registerComponent(new NvCanvasAndroidComponent());
         surfaceView.registerComponent(new NvTextInputAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.button.NvButtonAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.button.NvPressableAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.checkbox.NvCheckboxAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.slider.NvSliderAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.select.NvSelectAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.date_picker.NvDatePickerAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.toggle.NvToggleAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.progress.NvProgressAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.segmented_control.NvSegmentedControlAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.color_picker.NvColorPickerAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.time_picker.NvTimePickerAndroidComponent()); surfaceView.registerComponent(new io.github.nativeview.modules.stepper.NvStepperAndroidComponent());
-        surfaceView.setBackgroundColor(Color.rgb(15, 23, 42));
         surfaceView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(surfaceView);
 
@@ -85,9 +88,72 @@ public final class NvMainActivity extends Activity {
             final String err = surfaceView.lastError();
             Log.e(TAG, "Failed to start " + what + ": " + err);
             showError("Failed to start NV:\n" + what + "\n" + err);
-        } else if (splash != null) {
-            splash.notifyFirstFrame();
+        } else {
+            if (pair == null) {
+                applyLaunchProps(launchIntent);
+            }
+            if (splash != null) {
+                splash.notifyFirstFrame();
+            }
         }
+    }
+
+    private void applyLaunchProps(Intent intent) {
+        if (surfaceView == null) return;
+        final byte[] props = encodeLaunchProps(intent);
+        if (props != null) {
+            surfaceView.setPropsBytes(props);
+        }
+    }
+
+    /** Encodes {@code demo}, {@code theme}, and {@code chrome} intent extras (or URI query params) as an {@code NvBinValue} map. */
+    static byte[] encodeLaunchProps(Intent intent) {
+        if (intent == null) return null;
+        final Uri data = intent.getData();
+        final boolean isPairUri = data != null && "nv".equalsIgnoreCase(data.getScheme())
+                && "pair".equalsIgnoreCase(data.getHost());
+        String demo = trimmed(intent.getStringExtra(EXTRA_DEMO));
+        String theme = canonicalTheme(intent.getStringExtra(EXTRA_THEME));
+        String chrome = canonicalChrome(intent.getStringExtra(EXTRA_CHROME));
+        if (!isPairUri && data != null) {
+            if (demo == null) demo = trimmed(data.getQueryParameter(EXTRA_DEMO));
+            if (theme == null) theme = canonicalTheme(data.getQueryParameter(EXTRA_THEME));
+            if (chrome == null) chrome = canonicalChrome(data.getQueryParameter(EXTRA_CHROME));
+        }
+        final int count = (demo != null ? 1 : 0) + (theme != null ? 1 : 0) + (chrome != null ? 1 : 0);
+        if (count == 0) return null;
+        final BinWriter w = new BinWriter(64);
+        final long mark = w.beginMap(count);
+        if (demo != null) {
+            w.writeMapKey(EXTRA_DEMO);
+            w.writeStr(demo);
+        }
+        if (theme != null) {
+            w.writeMapKey(EXTRA_THEME);
+            w.writeStr(theme);
+        }
+        if (chrome != null) {
+            w.writeMapKey(EXTRA_CHROME);
+            w.writeStr(chrome);
+        }
+        w.end(mark);
+        return w.toByteArray();
+    }
+
+    private static String canonicalTheme(String raw) {
+        final String s = trimmed(raw);
+        if (s == null) return null;
+        if ("dark".equalsIgnoreCase(s)) return "dark";
+        if ("light".equalsIgnoreCase(s)) return "light";
+        return null;
+    }
+
+    private static String canonicalChrome(String raw) {
+        final String s = trimmed(raw);
+        if (s == null) return null;
+        if ("full".equalsIgnoreCase(s)) return "full";
+        if ("minimal".equalsIgnoreCase(s)) return "minimal";
+        return null;
     }
 
     /** {@code [uri, token]} from {@code pair_connect} / {@code pair_token} extras or an {@code nv://pair} link. */
@@ -124,6 +190,7 @@ public final class NvMainActivity extends Activity {
     }
 
     private void showError(String message) {
+        surfaceView.setBackgroundColor(Color.rgb(15, 23, 42));
         final TextView tv = new TextView(this);
         tv.setText(message);
         tv.setTextIsSelectable(true);
@@ -197,6 +264,7 @@ public final class NvMainActivity extends Activity {
             surfaceView.pair(pair[0], pair[1]);
             return;
         }
+        applyLaunchProps(intent);
         if (linking != null) linking.onNewIntent(intent);
     }
 

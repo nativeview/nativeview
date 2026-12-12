@@ -47,6 +47,9 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod config;
+pub use config::IslandConfig;
+
 use nativeview_store::{NvTable, Str, WordEnum};
 
 /// The single DOM vocabulary of both island kinds, written by SSR and the browser controller
@@ -164,81 +167,6 @@ pub fn percent_decode(raw: &str) -> String {
         i += 1;
     }
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-}
-
-/// Typed configuration parsed from the `config` string handed to `mount_island(app, mountId, config)`
-/// (`key=value&...`, e.g. `sync=wss%3A%2F%2Fhost%2Fws&room=demo&reset=1`). Never reads `window.location`.
-///
-/// # Examples
-///
-/// ```rust
-/// use nativeview_island::IslandConfig;
-///
-/// let cfg = IslandConfig::parse("sync=wss%3A%2F%2Fexample.test%2Fws&room=docs&token=abc");
-/// assert_eq!(cfg.room.as_deref(), Some("docs"));
-/// assert_eq!(
-///     cfg.effective_ws_url().as_deref(),
-///     Some("wss://example.test/ws?room=docs&token=abc"),
-/// );
-/// ```
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct IslandConfig {
-    /// Base WebSocket / WebTransport sync endpoint (`sync=` or `ws=` parameter).
-    pub sync_url: Option<String>,
-    /// Optional multiplayer room identifier (`room=` parameter).
-    pub room: Option<String>,
-    /// Optional authentication token appended to the sync URL (`token=` parameter).
-    pub token: Option<String>,
-    /// Whether the island should clear its persisted state on mount (`reset=1` / `reset=true`).
-    pub reset: bool,
-}
-
-impl IslandConfig {
-    /// Parses a percent-encoded query-style `config` string.
-    pub fn parse(raw: &str) -> Self {
-        let mut out = Self::default();
-        for pair in raw.trim_start_matches('?').split('&') {
-            let Some((k, v)) = pair.split_once('=') else {
-                if pair.trim() == "reset" {
-                    out.reset = true;
-                }
-                continue;
-            };
-            let decoded = percent_decode(v.trim());
-            let v = decoded.trim();
-            if v.is_empty() {
-                continue;
-            }
-            match k.trim() {
-                "sync" | "ws" => out.sync_url = Some(v.to_string()),
-                "room" => out.room = Some(v.to_string()),
-                "token" => out.token = Some(v.to_string()),
-                "reset" => out.reset = v == "1" || v.eq_ignore_ascii_case("true"),
-                _ => {}
-            }
-        }
-        out
-    }
-
-    /// Builds the effective WebSocket sync URL, percent-encoding `room` and `token` so neither
-    /// can inject extra query parameters or fragments.
-    pub fn effective_ws_url(&self) -> Option<String> {
-        let base = self.sync_url.as_deref()?;
-        let mut url = base.to_string();
-        let mut sep = if url.contains('?') { '&' } else { '?' };
-        if let Some(ref room) = self.room {
-            url.push(sep);
-            url.push_str("room=");
-            percent_encode(room, &mut url);
-            sep = '&';
-        }
-        if let Some(ref token) = self.token {
-            url.push(sep);
-            url.push_str("token=");
-            percent_encode(token, &mut url);
-        }
-        Some(url)
-    }
 }
 
 /// Unambiguous per-instance persistence storage key (`slug` for standalone; percent-encoded
@@ -449,6 +377,44 @@ mod tests {
             cfg.effective_ws_url().as_deref(),
             Some("wss://sync.example.test/ws?v=1&room=a%26admin%3D1&token=t%23frag")
         );
+    }
+
+    #[test]
+    fn island_config_parses_demo_theme_chrome_query_and_json() {
+        let q = IslandConfig::parse("?demo=forms&theme=LIGHT&chrome=Minimal&app=kitchen-sink");
+        assert_eq!(q.demo.as_deref(), Some("forms"));
+        assert_eq!(q.theme.as_deref(), Some("light"));
+        assert_eq!(q.chrome.as_deref(), Some("minimal"));
+        assert_eq!(
+            q.launch_props(),
+            vec![
+                ("demo".into(), "forms".into()),
+                ("theme".into(), "light".into()),
+                ("chrome".into(), "minimal".into()),
+            ]
+        );
+
+        let j = IslandConfig::parse(
+            r#"{"demo": "canvas", "theme": "Dark", "chrome": "full", "reset": true, "custom": "ok"}"#,
+        );
+        assert_eq!(j.demo.as_deref(), Some("canvas"));
+        assert_eq!(j.theme.as_deref(), Some("dark"));
+        assert_eq!(j.chrome.as_deref(), Some("full"));
+        assert!(j.reset);
+        assert_eq!(
+            j.launch_props(),
+            vec![
+                ("demo".into(), "canvas".into()),
+                ("theme".into(), "dark".into()),
+                ("chrome".into(), "full".into()),
+                ("custom".into(), "ok".into()),
+            ]
+        );
+
+        let invalid = IslandConfig::parse("theme=sepia&chrome=compact");
+        assert_eq!(invalid.theme, None);
+        assert_eq!(invalid.chrome, None);
+        assert!(invalid.launch_props().is_empty());
     }
 
     #[test]

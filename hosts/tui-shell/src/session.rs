@@ -44,12 +44,21 @@ pub(crate) fn run_headless_screenshot(
     cols: u16,
     rows: u16,
     out_path: &Path,
+    theme: Option<ColorScheme>,
+    props: &[(String, String)],
 ) -> Result<(), String> {
-    let scheme = env_screenshot_color_scheme();
-    let tui_sys_env = Arc::new(TuiSystemEnv::new(scheme));
+    let initial_scheme = theme.unwrap_or_else(env_screenshot_color_scheme);
+    let tui_sys_env = Arc::new(TuiSystemEnv::new(initial_scheme));
     let _sys_env_ops_guard = register_global_system_env(&tui_sys_env);
     let session = RetainedSession::new(30_000);
-    let mut host = AppHost::open(target, cols, rows, scheme, Some(session.services()))?;
+    let mut host = AppHost::open(
+        target,
+        cols,
+        rows,
+        initial_scheme,
+        Some(session.services()),
+        props,
+    )?;
     if let AppHost::HotDylib { instance, .. } = &mut host {
         let _ = dispatch_theme_snapshot_to_dylib(instance, tui_sys_env.snapshot());
     }
@@ -82,7 +91,12 @@ impl Drop for ImageWakeGuard {
 }
 
 /// Runs the live interactive terminal event loop over a real TTY with RAII restoration.
-pub(crate) fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> Result<(), String> {
+pub(crate) fn run_interactive(
+    target: &LaunchTarget,
+    ws_url: Option<String>,
+    theme: Option<ColorScheme>,
+    props: &[(String, String)],
+) -> Result<(), String> {
     let mut tty = TtyDriver::enter().map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
     let mut decoder = VtInputDecoder::new();
     let mut pending_inputs: Vec<TerminalInput> = Vec::new();
@@ -103,7 +117,9 @@ pub(crate) fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> 
     )));
     let _clip_ops_guard = register_global_clipboard(&osc52_clipboard);
 
-    let initial_scheme = caps.detected_color_scheme().unwrap_or(ColorScheme::Dark);
+    let initial_scheme = theme
+        .or_else(|| caps.detected_color_scheme())
+        .unwrap_or(ColorScheme::Dark);
     let mut mode_2031_active = caps.color_scheme.is_some();
     let tui_sys_env = Arc::new(TuiSystemEnv::new(initial_scheme));
     let _sys_env_ops_guard = register_global_system_env(&tui_sys_env);
@@ -122,6 +138,7 @@ pub(crate) fn run_interactive(target: &LaunchTarget, ws_url: Option<String>) -> 
         size.rows,
         initial_scheme,
         Some(session.services()),
+        props,
     )?;
     host.backend_mut().configure_from_caps(&caps, size);
     if let AppHost::HotDylib { instance, .. } = &mut host {

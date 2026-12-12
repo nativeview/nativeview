@@ -105,11 +105,38 @@ void test_launch_args() {
                 pr, &error) == LaunchParse::Run);
     CHECK(pr.props.size() == 3u && pr.props[0].first == "theme" && pr.props[0].second == "dark" &&
           pr.props[1].first == "empty" && pr.props[1].second.empty() && pr.props[2].first == "eq" &&
-          pr.props[2].second == "a=b");
+          pr.props[2].second == "a=b" && pr.theme == "dark");
+  }
+  // `--demo`, `--theme`, `--chrome` flags (both space and `=` forms) populate typed fields and `o.props`.
+  {
+    LaunchOptions dtc;
+    CHECK(parse({"--dylib", "app.dylib", "--demo", "forms", "--theme", "LIGHT", "--chrome", "Minimal"},
+                dtc, &error) == LaunchParse::Run);
+    CHECK(dtc.demo == "forms" && dtc.theme == "light" && dtc.chrome == "minimal");
+    CHECK(dtc.props.size() == 3u && dtc.props[0].first == "demo" && dtc.props[0].second == "forms" &&
+          dtc.props[1].first == "theme" && dtc.props[1].second == "light" &&
+          dtc.props[2].first == "chrome" && dtc.props[2].second == "minimal");
+    // `=` forms and last-wins upsert override.
+    LaunchOptions dtc_eq;
+    CHECK(parse({"--demo=overview", "--demo=canvas", "--theme=Dark", "--chrome=FULL", "--prop=extra=1"},
+                dtc_eq, &error) == LaunchParse::Run);
+    CHECK(dtc_eq.demo == "canvas" && dtc_eq.theme == "dark" && dtc_eq.chrome == "full");
+    CHECK(dtc_eq.props.size() == 4u && dtc_eq.props[0].first == "demo" && dtc_eq.props[0].second == "canvas" &&
+          dtc_eq.props[1].first == "theme" && dtc_eq.props[1].second == "dark" &&
+          dtc_eq.props[2].first == "chrome" && dtc_eq.props[2].second == "full" &&
+          dtc_eq.props[3].first == "extra" && dtc_eq.props[3].second == "1");
+    set_env("NV_COLOR_SCHEME", nullptr);
+    apply_launch_theme_env(dtc);
+    const char* env_theme = std::getenv("NV_COLOR_SCHEME");
+    CHECK(env_theme != nullptr && std::string_view(env_theme) == "light");
+    set_env("NV_COLOR_SCHEME", nullptr);
   }
   for (const std::vector<const char*>& bad_opt : std::vector<std::vector<const char*>>{
-           {"--prop"}, {"--prop", "noequals"}, {"--prop", "=missingkey"}, {"--presence=bogus"},
-           {"--pair-transport=bogus"}, {"--dylib", "a", "--pair-connect", "nv://x"}}) {
+           {"--prop"}, {"--prop", "noequals"}, {"--prop", "=missingkey"}, {"--prop="}, {"--prop==v"},
+           {"--demo"}, {"--demo", ""}, {"--demo="}, {"--demo", "   "},
+           {"--theme"}, {"--theme", ""}, {"--theme="}, {"--theme", "sepia"}, {"--theme=auto"},
+           {"--chrome"}, {"--chrome", ""}, {"--chrome="}, {"--chrome", "compact"}, {"--chrome=none"},
+           {"--presence=bogus"}, {"--pair-transport=bogus"}, {"--dylib", "a", "--pair-connect", "nv://x"}}) {
     LaunchOptions e;
     error.clear();
     CHECK(parse(bad_opt, e, &error) == LaunchParse::Error && !error.empty());

@@ -43,6 +43,20 @@ struct LaunchState : nv::host::LaunchOptions {
   bool activated = false;
 };
 
+void apply_gtk_theme_override(const LaunchState& s) {
+  int prefer_dark = -1;
+  if (!s.theme.empty()) {
+    prefer_dark = s.theme == "dark" ? 1 : 0;
+  } else if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
+    prefer_dark = env_scheme == 2u ? 1 : 0;
+  }
+  if (prefer_dark >= 0) {
+    if (GtkSettings* settings = gtk_settings_get_default(); settings != nullptr) {
+      g_object_set(settings, "gtk-application-prefer-dark-theme", prefer_dark != 0 ? TRUE : FALSE, nullptr);
+    }
+  }
+}
+
 int run_screenshot(LaunchState& s) {
   uint32_t px_w = 0u, px_h = 0u;
   if (!nv::host::resolve_screenshot_px(s.width, s.height, s.scale, px_w, px_h)) {
@@ -53,11 +67,7 @@ int run_screenshot(LaunchState& s) {
     std::cerr << "[nv-gtk-shell] failed to initialize GTK display\n";
     return 1;
   }
-  if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
-    if (GtkSettings* gs = gtk_settings_get_default(); gs != nullptr) {
-      g_object_set(gs, "gtk-application-prefer-dark-theme", env_scheme == 2u ? TRUE : FALSE, nullptr);
-    }
-  }
+  apply_gtk_theme_override(s);
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   if (!s.launch_url.empty()) s.direct_modules.linking().deliver_incoming_url(s.launch_url);
   (void)s.direct_modules.register_all(api, &nv_runtime_register_wire_bridge);
@@ -71,6 +81,7 @@ int run_screenshot(LaunchState& s) {
     } else {
       nv::host::pump_until_paired_ready(host, !s.pair_uri.empty());
       nv::host::apply_launch_state(host, s, true, "nv-gtk-shell");
+      (void)nv::host::apply_launch_props(host, s, "nv-gtk-shell");
       std::string err;
       if (!nv::gtk::capture_host_to_png(host, s.width, s.height, s.scale, s.screenshot_path, &err)) {
         std::cerr << "[nv-gtk-shell] screenshot '" << s.screenshot_path << "' failed: " << err << "\n";
@@ -116,6 +127,7 @@ void on_activate(GtkApplication* app, gpointer data) {
   auto* s = static_cast<LaunchState*>(data);
   if (s->activated) return;
   s->activated = true;
+  apply_gtk_theme_override(*s);
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   if (!s->direct_modules_registered) {
     s->direct_modules_registered =
@@ -196,6 +208,7 @@ void on_activate(GtkApplication* app, gpointer data) {
       (void)s->wm.set_title(1u, "NV GTK4 Host Shell (paired: " + s->pair_uri + ")");
     }
     nv::host::apply_launch_state(*root_host, *s, loaded, "nv-gtk-shell");
+    if (loaded) (void)nv::host::apply_launch_props(*root_host, *s, "nv-gtk-shell");
   }
   if (GtkWindow* window = s->wm.window_for_surface(1u); window != nullptr) {
     gtk_window_present(window);
@@ -254,6 +267,7 @@ int main(int argc, char* argv[]) {
     case nv::host::LaunchParse::Run:
       break;
   }
+  nv::host::apply_launch_theme_env(s);
   nv::host::resolve_launch_state(s, "nv-gtk-shell-builtin");
   if (!s.screenshot_path.empty()) return run_screenshot(s);
 

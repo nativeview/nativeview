@@ -301,6 +301,9 @@ pub struct DesktopPreviewOptions {
     /// at startup and switch automatically on `WindowEvent::ThemeChanged`; `Some(...)` pins the
     /// scheme for deterministic headless screenshots and tests).
     pub initial_color_scheme: Option<ColorScheme>,
+    /// Optional launch key-value props (`--prop`, `--demo`, `--theme`, `--chrome`) forwarded via
+    /// `NV_IFACE_COMPONENT::set_props` on initial mount and Tier-2 hot reload.
+    pub initial_props: Vec<(String, String)>,
 }
 
 impl Default for DesktopPreviewOptions {
@@ -321,6 +324,7 @@ impl Default for DesktopPreviewOptions {
             frame0_path: None,
             presence: AppPresence::Standard,
             initial_color_scheme: None,
+            initial_props: Vec::new(),
         }
     }
 }

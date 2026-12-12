@@ -88,6 +88,52 @@ pub fn resolve_island_src(slug: &str, base_path: &str) -> String {
     }
 }
 
+/// Extracts an optional `?demo=<slug>` query parameter from a browser location search string.
+pub fn extract_demo_query_param(search: &str) -> Option<String> {
+    for pair in search.trim().trim_start_matches('?').split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        if k.trim() == "demo" {
+            let decoded = percent_decode(v.trim());
+            let slug = decoded.trim();
+            if !slug.is_empty() {
+                return Some(slug.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Builds the percent-encoded `IslandValue.config` string forwarding the docs site's active theme,
+/// minimal embedded chrome for Kitchen Sink, and optional `?demo=<slug>` deep link.
+pub fn build_island_config(slug: &str, is_dark: bool, demo: Option<&str>) -> String {
+    let mut out = String::with_capacity(48);
+    out.push_str("theme=");
+    out.push_str(if is_dark { "dark" } else { "light" });
+    if slug == "kitchen-sink" {
+        out.push_str("&chrome=minimal");
+    }
+    if let Some(d) = demo.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str("&demo=");
+        percent_encode(d, &mut out);
+    }
+    out
+}
+
+fn browser_demo_query() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .and_then(|s| extract_demo_query_param(&s))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
 #[component]
 pub fn ExampleIslandPage(slug: &'static str) -> impl View {
     let state = use_docs_state();
@@ -95,10 +141,11 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
 
     let generation = Signal::new(0u32);
     let suspended = Signal::new(false);
+    let initial_demo = browser_demo_query();
 
     let title = match slug {
-        "studio" => "Aether Workspace + NV Studio",
-        "kitchen-sink" => "NV Kitchen Sink Gallery",
+        "studio" => "Studio",
+        "kitchen-sink" => "Kitchen Sink",
         other => other,
     };
 
@@ -154,7 +201,7 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
         app: slug.to_string(),
         src: src.clone(),
         instance: instance.clone(),
-        config: String::new(),
+        config: build_island_config(slug, state.theme().is_dark(), initial_demo.as_deref()),
         trigger: IslandTrigger::Load,
         generation: generation.get(),
         suspended: suspended.get(),
@@ -186,10 +233,10 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
-                        .padding_xy(16.0, 10.0)
-                        .gap(12.0)
+                        .padding_xy(14.0, 6.0)
+                        .gap(10.0)
                         .bg(theme.surface.base)
-                        .border(1.0, theme.border.default)
+                        .border(1.0, theme.border.subtle)
                 })
                 .child(
                     Node::new()
@@ -289,4 +336,43 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
                         .bg(state.theme().surface.canvas)
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_island_config_with_theme_chrome_and_demo() {
+        assert_eq!(
+            build_island_config("kitchen-sink", true, None),
+            "theme=dark&chrome=minimal"
+        );
+        assert_eq!(
+            build_island_config("kitchen-sink", false, Some("forms")),
+            "theme=light&chrome=minimal&demo=forms"
+        );
+        assert_eq!(
+            build_island_config("studio", true, Some("canvas")),
+            "theme=dark&demo=canvas"
+        );
+        assert_eq!(
+            build_island_config("studio", false, Some("  ")),
+            "theme=light"
+        );
+    }
+
+    #[test]
+    fn extracts_demo_query_param() {
+        assert_eq!(
+            extract_demo_query_param("?demo=forms&theme=light").as_deref(),
+            Some("forms")
+        );
+        assert_eq!(
+            extract_demo_query_param("?foo=1&demo=motion%2Dlab").as_deref(),
+            Some("motion-lab")
+        );
+        assert_eq!(extract_demo_query_param("?theme=dark"), None);
+        assert_eq!(extract_demo_query_param("?demo="), None);
+    }
 }

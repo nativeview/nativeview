@@ -28,7 +28,10 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
 
   NSApplication *app = [NSApplication sharedApplication];
   [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
-  if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
+  if (!opts.theme.empty()) {
+    NSAppearanceName name = (opts.theme == "dark") ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+    [app setAppearance:[NSAppearance appearanceNamed:name]];
+  } else if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
     NSAppearanceName name =
         env_scheme == 2u ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
     [app setAppearance:[NSAppearance appearanceNamed:name]];

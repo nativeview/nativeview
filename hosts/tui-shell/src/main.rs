@@ -23,10 +23,23 @@ fn main() {
         }
     };
 
+    let theme = cfg.theme.or_else(|| {
+        std::env::var("NV_COLOR_SCHEME")
+            .ok()
+            .and_then(|raw| cli::parse_theme_str(&raw).ok().map(|(s, _)| s))
+    });
+
     let result = if let Some(out_path) = cfg.screenshot_path {
-        session::run_headless_screenshot(&cfg.target, cfg.width, cfg.height, &out_path)
+        session::run_headless_screenshot(
+            &cfg.target,
+            cfg.width,
+            cfg.height,
+            &out_path,
+            theme,
+            &cfg.props,
+        )
     } else {
-        session::run_interactive(&cfg.target, cfg.ws_url)
+        session::run_interactive(&cfg.target, cfg.ws_url, theme, &cfg.props)
     };
 
     if let Err(err) = result {

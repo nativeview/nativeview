@@ -94,30 +94,35 @@ impl HostBindingState {
     pub(crate) fn surface_token(&self) -> SurfaceToken { self.direct_binding.as_ref().map_or(SurfaceToken::NULL, DirectSurfaceBinding::token) }
 }
 
-fn apply_surface_mount_props(inst: &mut HotAppInstance, surface_key: &str, initial_props: &[u8]) {
-    if surface_key.is_empty() && initial_props.is_empty() {
+fn apply_surface_mount_props(
+    inst: &mut HotAppInstance,
+    surface_key: &str,
+    initial_props: &[u8],
+    launch_props: &[(String, String)],
+) {
+    if surface_key.is_empty() && initial_props.is_empty() && launch_props.is_empty() {
         return;
     }
-    let mut entries = [
-        NvMapEntry { key: NvStrSlice::EMPTY, value: NvValue::null() },
-        NvMapEntry { key: NvStrSlice::EMPTY, value: NvValue::null() },
-    ];
-    let mut n = 0usize;
+    let mut entries = Vec::with_capacity(2 + launch_props.len());
     if !surface_key.is_empty() {
-        entries[n] = NvMapEntry {
+        entries.push(NvMapEntry {
             key: NvStrSlice::from_str("surface_key"),
             value: NvValue::from_str(surface_key),
-        };
-        n += 1;
+        });
     }
     if !initial_props.is_empty() {
-        entries[n] = NvMapEntry {
+        entries.push(NvMapEntry {
             key: NvStrSlice::from_str("initial_props"),
             value: NvValue::from_bytes(initial_props),
-        };
-        n += 1;
+        });
     }
-    let _ = inst.set_props(&entries[..n]);
+    for (k, v) in launch_props {
+        entries.push(NvMapEntry {
+            key: NvStrSlice::from_str(k),
+            value: NvValue::from_str(v),
+        });
+    }
+    let _ = inst.set_props(&entries);
 }
 
 /// Owns a live [`HotAppInstance`] and preserves the last state snapshot and bound
@@ -130,6 +135,7 @@ pub struct HotAppSlot {
     surface_id: SurfaceId,
     surface_key: String,
     initial_props: Vec<u8>,
+    launch_props: Vec<(String, String)>,
     generation: u64,
     last_saved_state: Vec<u8>,
     bindings: HostBindingState,
@@ -149,14 +155,27 @@ impl HotAppSlot {
         surface_key: &str,
         initial_props: &[u8],
     ) -> Result<Self, DesktopHostError> {
+        Self::from_module_with_props(module, surface_id, surface_key, initial_props, &[])
+    }
+
+    /// Instantiates a surface slot backed by one shared [`NvAppModule`] and forwards
+    /// `launch_props` (e.g. `--prop`, `--demo`, `--theme`, `--chrome`) via `set_props`.
+    pub fn from_module_with_props(
+        module: &NvAppModule,
+        surface_id: SurfaceId,
+        surface_key: &str,
+        initial_props: &[u8],
+        launch_props: &[(String, String)],
+    ) -> Result<Self, DesktopHostError> {
         let mut instance = HotAppInstance::from_module(module, surface_id, None)?;
-        apply_surface_mount_props(&mut instance, surface_key, initial_props);
+        apply_surface_mount_props(&mut instance, surface_key, initial_props, launch_props);
         let generation = instance.generation();
         Ok(Self {
             instance: Some(instance),
             surface_id,
             surface_key: surface_key.to_owned(),
             initial_props: initial_props.to_vec(),
+            launch_props: launch_props.to_vec(),
             generation,
             last_saved_state: Vec::new(),
             bindings: HostBindingState::default(),
@@ -176,6 +195,7 @@ impl HotAppSlot {
             surface_id,
             surface_key: String::new(),
             initial_props: Vec::new(),
+            launch_props: Vec::new(),
             generation,
             last_saved_state: prior_state.map(|s| s.to_vec()).unwrap_or_default(),
             bindings: HostBindingState::default(),
@@ -300,8 +320,10 @@ impl DesktopApp for HotAppSlot {
             self.generation = outcome.generation;
             self.bindings.direct_binding = next_direct;
             self.bindings.slot_binding = next_binding;
+            apply_surface_mount_props(inst, &self.surface_key, &self.initial_props, &self.launch_props);
         } else {
             let mut loaded = HotAppInstance::load(new_dylib_path, surface_id, self.generation + 1, prior)?;
+            apply_surface_mount_props(&mut loaded, &self.surface_key, &self.initial_props, &self.launch_props);
             let (next_binding, next_direct) = self.bindings.next_bindings(surface_id);
             if let Some(nb) = next_binding.as_ref() { let _ = loaded.bind_host(Some(nb.callbacks())); }
             if let Some(nd) = next_direct.as_ref() { let _ = loaded.bind_direct_host(Some(nd.env())); }
@@ -324,7 +346,7 @@ impl DesktopApp for HotAppSlot {
     ) -> Result<u64, DesktopHostError> {
         self.capture_saved_state();
         let mut candidate = HotAppInstance::from_module(new_module, self.surface_id, self.prior_state())?;
-        apply_surface_mount_props(&mut candidate, &self.surface_key, &self.initial_props);
+        apply_surface_mount_props(&mut candidate, &self.surface_key, &self.initial_props, &self.launch_props);
         let (next_binding, next_direct) = self.bindings.next_bindings(self.surface_id);
         if let Some(nb) = next_binding.as_ref() { let _ = candidate.bind_host(Some(nb.callbacks())); }
         if let Some(nd) = next_direct.as_ref() { let _ = candidate.bind_direct_host(Some(nd.env())); }

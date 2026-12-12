@@ -219,6 +219,12 @@ impl WebAppSession {
         self.app.try_restore_state(bytes)
     }
 
+    /// Forwards host key-value props (`NV_IFACE_COMPONENT::set_props`) to the hosted app,
+    /// returning `true` when application state changed.
+    pub fn set_props(&mut self, props: nativeview_abi::NvPropsRef<'_>) -> bool {
+        self.app.set_props(props)
+    }
+
     /// Computes a fast XXH64 fingerprint of `(state_bytes, viewport, scroll_offsets)` so
     /// debounced & lifecycle snapshot hooks skip redundant work when state has not changed.
     pub fn snapshot_fingerprint(&mut self, scroll_offsets: &[(u32, u32)]) -> Option<(Vec<u8>, u64)> {

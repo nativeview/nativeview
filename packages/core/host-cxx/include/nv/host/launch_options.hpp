@@ -14,6 +14,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <optional>
@@ -36,6 +37,9 @@ struct LaunchOptions {
   std::string launch_url;
   std::string screenshot_path;
   std::string ws_url;
+  std::string demo;
+  std::string theme;
+  std::string chrome;
   std::vector<std::pair<std::string, std::string>> props;
   uint32_t schema_version = 1u;
   float scale = 1.0f;
@@ -53,13 +57,15 @@ struct LaunchOptions {
 inline constexpr uint32_t kMaxScreenshotPx = 16384u;
 
 inline constexpr std::string_view kLaunchUsage =
-    "[--dylib <app cdylib> [--prop <key=value>]...] [--pair|--pair-connect <nv://|quic://|wt://|ws(s)://...>]"
+    "[--dylib <app cdylib> [--prop <key=value>]...] [--demo <slug>] [--theme <dark|light>] [--chrome <full|minimal>]"
+    " [--pair|--pair-connect <nv://|quic://|wt://|ws(s)://...>]"
     " [--pair-token <token>] [--pair-transport <auto|quic|wt|wss|ws>]"
     " [--presence <standard|accessory|adaptive>]"
     " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--width W] [--height H]"
     " [--screenshot <path>] [--scale <f32>] [--ws <url>] [--no-ws]"
     " [<deep-link-url>]";
-inline constexpr std::string_view kLaunchEnvUsage = "Env: NV_STATE_DISABLE=1, NV_STATE_PATH=<file>, NV_RESET_STATE=1";
+inline constexpr std::string_view kLaunchEnvUsage =
+    "Env: NV_STATE_DISABLE=1, NV_STATE_PATH=<file>, NV_RESET_STATE=1, NV_COLOR_SCHEME=dark|light";
 
 enum class LaunchParse : uint8_t { Run, Help, Error };
 
@@ -158,6 +164,31 @@ template <class T>
   }
   return raw;
 }
+[[nodiscard]] inline std::optional<std::string_view> canonical_theme(std::string_view raw) noexcept {
+  raw = trim_ascii_ws(raw);
+  if (ascii_iequals(raw, "dark")) return std::string_view("dark");
+  if (ascii_iequals(raw, "light")) return std::string_view("light");
+  return std::nullopt;
+}
+
+[[nodiscard]] inline std::optional<std::string_view> canonical_chrome(std::string_view raw) noexcept {
+  raw = trim_ascii_ws(raw);
+  if (ascii_iequals(raw, "full")) return std::string_view("full");
+  if (ascii_iequals(raw, "minimal")) return std::string_view("minimal");
+  return std::nullopt;
+}
+
+inline void upsert_prop(std::vector<std::pair<std::string, std::string>>& props,
+                        std::string_view key, std::string_view value) {
+  for (auto& [k, v] : props) {
+    if (k == key) {
+      v.assign(value);
+      return;
+    }
+  }
+  props.emplace_back(std::string(key), std::string(value));
+}
+
 }  // namespace launch_detail
 
 /// Computes validated pixel dimensions `max(1, round(dips * scale))` in `1..=kMaxScreenshotPx`.
@@ -226,6 +257,43 @@ template <class T>
       o.presence = parse_presence(raw);
       return o.has_presence = (o.presence != 0u);
     };
+    const auto set_demo = [&](std::string_view raw) {
+      raw = launch_detail::trim_ascii_ws(raw);
+      if (raw.empty()) return false;
+      o.demo.assign(raw);
+      launch_detail::upsert_prop(o.props, "demo", o.demo);
+      return true;
+    };
+    const auto set_theme = [&](std::string_view raw) {
+      const auto canonical = launch_detail::canonical_theme(raw);
+      if (!canonical) return false;
+      o.theme.assign(*canonical);
+      launch_detail::upsert_prop(o.props, "theme", o.theme);
+      return true;
+    };
+    const auto set_chrome = [&](std::string_view raw) {
+      const auto canonical = launch_detail::canonical_chrome(raw);
+      if (!canonical) return false;
+      o.chrome.assign(*canonical);
+      launch_detail::upsert_prop(o.props, "chrome", o.chrome);
+      return true;
+    };
+    const auto set_prop_kv = [&](std::string_view kv) {
+      const size_t eq = kv.find('=');
+      if (eq == std::string_view::npos || eq == 0u) return false;
+      const std::string_view key = kv.substr(0u, eq);
+      const std::string_view val = kv.substr(eq + 1u);
+      o.props.emplace_back(std::string(key), std::string(val));
+      if (key == "theme") {
+        if (const auto canonical = launch_detail::canonical_theme(val)) o.theme.assign(*canonical);
+      } else if (key == "demo") {
+        const auto trimmed = launch_detail::trim_ascii_ws(val);
+        if (!trimmed.empty()) o.demo.assign(trimmed);
+      } else if (key == "chrome") {
+        if (const auto canonical = launch_detail::canonical_chrome(val)) o.chrome.assign(*canonical);
+      }
+      return true;
+    };
     bool ok = true;
     if (flag == "--help" || flag == "-h") return LaunchParse::Help;
     if (flag.rfind("-psn_", 0u) == 0u) continue;
@@ -257,12 +325,15 @@ template <class T>
     else if (flag.rfind("--pair-transport=", 0u) == 0u) ok = parse_transport(flag.substr(17u));
     else if (flag == "--presence") { std::string raw; ok = non_empty_text(raw) && set_presence(raw); }
     else if (flag.rfind("--presence=", 0u) == 0u) ok = set_presence(flag.substr(11u));
-    else if (flag == "--prop") {
-      std::string kv;
-      const size_t eq = (ok = text(kv)) ? kv.find('=') : std::string::npos;
-      ok = eq != std::string::npos && eq > 0u;
-      if (ok) o.props.emplace_back(kv.substr(0u, eq), kv.substr(eq + 1u));
-    } else if (flag == "--state") ok = text(o.state_path);
+    else if (flag == "--demo") { std::string raw; ok = non_empty_text(raw) && set_demo(raw); }
+    else if (flag.rfind("--demo=", 0u) == 0u) ok = set_demo(flag.substr(7u));
+    else if (flag == "--theme") { std::string raw; ok = non_empty_text(raw) && set_theme(raw); }
+    else if (flag.rfind("--theme=", 0u) == 0u) ok = set_theme(flag.substr(8u));
+    else if (flag == "--chrome") { std::string raw; ok = non_empty_text(raw) && set_chrome(raw); }
+    else if (flag.rfind("--chrome=", 0u) == 0u) ok = set_chrome(flag.substr(9u));
+    else if (flag == "--prop") { std::string kv; ok = text(kv) && set_prop_kv(kv); }
+    else if (flag.rfind("--prop=", 0u) == 0u) ok = set_prop_kv(flag.substr(7u));
+    else if (flag == "--state") ok = text(o.state_path);
     else if (flag == "--schema") ok = number(uint32_t{0}, o.schema_version);
     else if (flag == "--width") ok = (o.has_width = number(1, o.width));
     else if (flag == "--height") ok = (o.has_height = number(1, o.height));
@@ -328,6 +399,17 @@ enum class StateAction : uint8_t { None, Restore, Clear };
   if (!requested_app_loaded) o.no_state = true;
   if (o.no_state) return StateAction::None;
   return o.reset_state ? StateAction::Clear : StateAction::Restore;
+}
+
+/// Publishes `--theme <dark|light>` into `NV_COLOR_SCHEME` so native host appearance and OS
+/// system-env queries stay consistent with the launch override.
+inline void apply_launch_theme_env(const LaunchOptions& o) noexcept {
+  if (o.theme.empty()) return;
+#if defined(_WIN32)
+  (void)_putenv_s("NV_COLOR_SCHEME", o.theme.c_str());
+#else
+  (void)::setenv("NV_COLOR_SCHEME", o.theme.c_str(), 1);
+#endif
 }
 
 }  // namespace nv::host

@@ -156,7 +156,7 @@ fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
     assert!(target_matches("", "c"));
     assert!(!target_matches("p", "c"));
 
-    let mut host = AppHost::open(&LaunchTarget::Demo, 80, 24, ColorScheme::Dark, None).unwrap();
+    let mut host = AppHost::open(&LaunchTarget::Demo, 80, 24, ColorScheme::Dark, None, &[]).unwrap();
     let sys_env = TuiSystemEnv::new(ColorScheme::Dark);
     let osc52 = Arc::new(Osc52Clipboard::with_config(
         MockOsc52Transport::new(None),
