@@ -503,8 +503,8 @@ fn random_seed() -> u64 {
     if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok()) {
         let _ = crypto.get_random_values_with_u8_array(&mut bytes);
     }
-    match u64::from_le_bytes(bytes) {
-        0 => (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64,
-        seed => seed,
+    match nativeview_codec::ByteReader::new(&bytes).read_u64() {
+        Ok(seed) if seed != 0 => seed,
+        _ => (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64,
     }
 }
