@@ -168,6 +168,12 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Release packaging checks**: Enforce link-time native capability & sub-permission reachability pruning (preventing App Store ITMS-90683 rejections for unused APIs, `one` #1215/#1250/#1327), add an Android 16 KB page-size alignment check (`one` #1245) and R8 keep-rule verification (`one` #1261) in `nv build`, and enable `BUILD_LIBRARY_FOR_DISTRIBUTION=YES` on distributed Swift xcframeworks so prebuilt artifacts work across Xcode releases (`one` #1339).
   - **Upgrade `hosts/nitro-ui-kit` (`0.3.0` → `0.6.1`)**: Update `@nativeview/nitro-ui` from `margelo/nitro-ui` `0.3.0` to `0.6.1` to pick up the `nitro-links` split, custom native view measurement (`#1267`), `NLLayoutIfNeeded` (`#1268`), and `RootProviders` (`#1315`).
 
+- [ ] **Apple/iOS UIKit & QuartzCore SPI Primitives (Opt-In, Runtime-Probed with Public Fallbacks)**
+  - Isolate behind an opt-in Apple module/feature flag (never linked into core or default App Store-safe builds; runtime `NSClassFromString` + `respondsToSelector:` / `NSInvocation` probing with automatic public-API fallbacks):
+  - **`_UIPortalView` live view mirroring (`UIPortalBridge`-style)**: zero-copy GPU mirror of another `UIView` across superviews/windows for hero transitions, floating previews, and state-preserving reparenting (public fallback: `UIViewControllerTransition.zoom` / `UIView.snapshotView`).
+  - **`CABackdropLayer` + `CAFilter` (`gaussianBlur`, `variableBlur`, `luminanceCurveMap`, `colorSaturate`)**: real-time progressive/variable blur and custom vibrancy beyond `UIBlurEffect` presets (public fallback: `UIGlassEffect` / `UIVisualEffectView` + Metal `layerEffect` shaders).
+  - **Private sheet / keyboard / grabber / haptics hooks**: runtime-probed UIKit SPIs (e.g. sheet grabber/corner/detent internals, keyboard geometry/tracking, fine-grained haptics via `theos/headers` / `iOS-Runtime-Headers` signatures) with graceful degradation to public `UISheetPresentationController` / `UIKeyboardLayoutGuide` / `CoreHaptics`.
+
 - [ ] **Hardware-Counter Paired Release Benchmarking (from [one & nitro-ui audit](./research/one-and-nitro-ui-audit.md))**
   - Add an alternating A/B/B/A Release benchmark runner collecting `perf_event_open` retired-instruction counters (0.00% A/A variance) and frame-deadline jank with Bonferroni-corrected median confidence intervals on Linux/Android CI (`nitro-ui` `scripts/performance/` + `one` A/B/B/A discipline).
 
