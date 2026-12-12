@@ -335,10 +335,23 @@ fn el_optimization_respects_threshold_bce_attrs_osc8_and_skip() {
     assert!(!detect_bce_with(|k| (k == "TERM").then(|| "screen-256color".into())));
     assert!(!detect_bce_with(|k| (k == "TERM").then(|| "SCREEN".into())));
     assert!(!detect_bce_with(|k| (k == "TERM").then(|| "dumb".into())));
+    assert!(!detect_bce_with(|k| (k == "TERM").then(|| "unknown".into())));
+    assert!(!detect_bce_with(|k| (k == "TERM").then(|| "UNKNOWN".into())));
+    assert!(!detect_bce_with(|k| (k == "TERM").then(String::new)));
     assert!(!detect_bce_with(|_| None));
     assert!(detect_bce_with(|k| (k == "TERM").then(|| "xterm-256color".into())));
     assert!(detect_bce_with(|k| (k == "TERM").then(|| "tmux-256color".into())));
     assert!(detect_bce_with(|k| (k == "WT_SESSION").then(|| "1".into())));
+    assert!(detect_bce_with(|k| match k {
+        "TERM" => Some(String::new()),
+        "WT_SESSION" => Some("1".into()),
+        _ => None,
+    }));
+    assert!(detect_bce_with(|k| match k {
+        "TERM" => Some(String::new()),
+        "COLORTERM" => Some("truecolor".into()),
+        _ => None,
+    }));
 }
 
 #[test]

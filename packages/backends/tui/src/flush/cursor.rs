@@ -332,20 +332,20 @@ pub(crate) fn write_move_cursor(
             write_cup(out, dst_y, dst_x);
             return;
         }
-        if let Some(cy) = cur_y {
-            if cy != dst_y {
-                if dst_x == 0 && dst_y == cy.saturating_add(1) {
-                    out.extend_from_slice(b"\r\n");
-                    return;
-                }
-                out.push(b'\r');
-                let (vm, _) = VertMove::choose(cy, dst_y, false);
-                vm.write(out);
-                if dst_x > 0 {
-                    write_cuf(out, dst_x);
-                }
+        if let Some(cy) = cur_y
+            && cy != dst_y
+        {
+            if dst_x == 0 && dst_y == cy.saturating_add(1) {
+                out.extend_from_slice(b"\r\n");
                 return;
             }
+            out.push(b'\r');
+            let (vm, _) = VertMove::choose(cy, dst_y, false);
+            vm.write(out);
+            if dst_x > 0 {
+                write_cuf(out, dst_x);
+            }
+            return;
         }
         if dst_x == 0 {
             out.push(b'\r');
