@@ -14,8 +14,9 @@ use crate::build::android::bundle::{
     copy_if_changed, find_gradle_apk, run_checked as run_android_checked, ANDROID_JNI_CMAKE_DIR,
 };
 use crate::build::android::compose::{
-    compose_project_dir, escape_properties_path, render_compose_build_gradle,
-    render_compose_gradle_properties, render_compose_settings_gradle, SynthesizedComposeProject,
+    compose_project_dir, escape_kotlin_str, escape_properties_path, render_compose_build_gradle,
+    render_compose_gradle_properties, render_compose_settings_gradle, write_if_changed,
+    SynthesizedComposeProject,
 };
 use crate::build::android::tools::{
     apply_jdk_env, detect_ninja_for_android, locate_ndk_clang_in, AndroidToolchain,
@@ -29,23 +30,6 @@ use crate::build::signing::OsEnv;
 use crate::build::target::{BuildTarget, BuiltAppArtifact, ResolvedBuildPlan};
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{build_artifact, build_artifact_with_rustc_args, AppContext, NvSdkRoot};
-
-fn escape_kotlin_str(raw: &str) -> String {
-    raw.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$")
-}
-
-fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
-    if let Ok(existing) = fs::read_to_string(path)
-        && existing == content
-    {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    fs::write(path, content).map_err(|e| format!("failed to write '{}': {e}", path.display()))
-}
 
 /// Renders `settings.gradle.kts` for the Android Companion Compose application, including
 /// `packages/framework/companion/android` and its Android capability module builds.

@@ -2047,6 +2047,15 @@
     ],
     "examples": [
       {
+        "id": "companion",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Native View Companion app manifest (org.nativeview.companion) declaring nv:// deep links, Apple Associated Domains, Android multi-ABI App Links, Windows uap:Protocol, Linux .desktop scheme handler, permissions, icon/splash assets, and 5-OS packaging via `nv build --companion` and `.github/workflows/companion-release.yml`.",
+        "gaps": [
+          "Live 5-OS release artifact install and deep-link verification across physical/CI hosts remains open."
+        ]
+      },
+      {
         "id": "embed-card",
         "level": "L3",
         "disposition": "keep",

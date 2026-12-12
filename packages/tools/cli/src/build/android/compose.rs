@@ -19,7 +19,7 @@ pub(crate) struct SynthesizedComposeProject {
     pub jni_arm64_dir: PathBuf,
 }
 
-fn escape_kotlin_str(raw: &str) -> String {
+pub(crate) fn escape_kotlin_str(raw: &str) -> String {
     raw.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$")
 }
 
@@ -420,7 +420,7 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
     )
 }
 
-fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
+pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
     if let Ok(existing) = fs::read_to_string(path)
         && existing == content
     {
