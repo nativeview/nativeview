@@ -22,8 +22,8 @@ public final class NvViewNode {
     /** Runtime scroll offset (dp) last applied to a scroll view. */
     public float scrollX;
     public float scrollY;
-    /** A scroll offset waits for the view's next layout (before it, a scroll view clamps to 0). */
-    public boolean scrollPending;
+    /** Pending layout listener waiting to apply a deferred scroll offset once {@code view} lays out. */
+    public View.OnLayoutChangeListener pendingScrollListener;
     public boolean scrollPaging;
     public boolean wantsScrollSnap;
     public boolean wantsScrollPrepare;

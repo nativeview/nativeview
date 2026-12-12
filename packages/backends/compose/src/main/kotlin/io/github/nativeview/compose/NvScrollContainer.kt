@@ -1,6 +1,9 @@
 package io.github.nativeview.compose
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
@@ -24,8 +27,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.SceneSemantics
@@ -88,7 +89,6 @@ internal fun NvScrollContainer(
     val containY = node.scrollsVertically && node.overscrollBehaviorY != NvTables.Values.OverscrollBehavior.AUTO
     val latestContainX by rememberUpdatedState(containX)
     val latestContainY by rememberUpdatedState(containY)
-    val latestLayoutDir by rememberUpdatedState(LocalLayoutDirection.current)
     val prepareScratch = remember { FloatArray(4) }
     var scroller = if (node.scrollsHorizontally || node.scrollsVertically) {
         base.nestedScroll(remember(across, down, controller, density) {
@@ -113,30 +113,6 @@ internal fun NvScrollContainer(
                     )
                 }
 
-                override suspend fun onPreFling(available: Velocity): Velocity {
-                    val cur = latestNode
-                    if (programmaticDepth.intValue == 0 && !latestDisabled && cur.wantsScrollPrepare) {
-                        val hSign = if (latestLayoutDir == LayoutDirection.Rtl) 1f else -1f
-                        val vx = if (cur.scrollsHorizontally && abs(available.x) > 1f) (available.x * hSign) / density else 0f
-                        val vy = if (cur.scrollsVertically && abs(available.y) > 1f) -available.y / density else 0f
-                        if (vx != 0f || vy != 0f) {
-                            val ox = if (cur.scrollsHorizontally) across.value / density else 0f
-                            val oy = if (cur.scrollsVertically) down.value / density else 0f
-                            val (cw, ch) = content
-                            if (SceneSemantics.scrollPrepareRect(ox, oy, cur.width, cur.height, cw, ch, vx, vy, prepareScratch)) {
-                                controller.scrollPrepared(
-                                    cur.id,
-                                    prepareScratch[0],
-                                    prepareScratch[1],
-                                    prepareScratch[2],
-                                    prepareScratch[3],
-                                )
-                            }
-                        }
-                    }
-                    return Velocity.Zero
-                }
-
                 override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
                     Velocity(
                         if (latestContainX) available.x else 0f,
@@ -147,10 +123,31 @@ internal fun NvScrollContainer(
     } else base
     val vOverscroll = if (node.overscrollBehaviorY == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
     val hOverscroll = if (node.overscrollBehaviorX == NvTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
+    val defaultFling = if (node.scrollsVertically || node.scrollsHorizontally) ScrollableDefaults.flingBehavior() else null
+    val vFling = if (node.scrollsVertically && defaultFling != null) {
+        remember(defaultFling, across, down, controller, density) {
+            prepareFlingBehavior(
+                defaultFling, vertical = true, across, down, controller, density,
+                programmaticDepth, prepareScratch, { latestNode }, { latestDisabled },
+            ) { content }
+        }
+    } else null
+    val hFling = if (node.scrollsHorizontally && defaultFling != null) {
+        remember(defaultFling, across, down, controller, density) {
+            prepareFlingBehavior(
+                defaultFling, vertical = false, across, down, controller, density,
+                programmaticDepth, prepareScratch, { latestNode }, { latestDisabled },
+            ) { content }
+        }
+    } else null
     if (node.fadingEdgeLength > 0f) scroller = scroller.nvFadingEdges(node, across, down, density)
     val enabled = visible && !node.pointerEventsNone && !disabled
-    if (node.scrollsVertically) scroller = scroller.verticalScroll(down, enabled = enabled, overscrollEffect = vOverscroll)
-    if (node.scrollsHorizontally) scroller = scroller.horizontalScroll(across, enabled = enabled, overscrollEffect = hOverscroll)
+    if (node.scrollsVertically) {
+        scroller = scroller.verticalScroll(down, enabled = enabled, overscrollEffect = vOverscroll, flingBehavior = vFling)
+    }
+    if (node.scrollsHorizontally) {
+        scroller = scroller.horizontalScroll(across, enabled = enabled, overscrollEffect = hOverscroll, flingBehavior = hFling)
+    }
     val clipped = node.scrollAxes == NvTables.Values.ScrollAxes.NONE
     if (clipped) scroller = scroller.clipToBounds()
     val box = Modifier.size(contentW.dp, contentH.dp)
@@ -163,6 +160,54 @@ internal fun NvScrollContainer(
 }
 
 private data class ScrollSample(val ax: Int, val ay: Int, val scrolling: Boolean, val inProg: Boolean, val progGen: Int)
+
+/**
+ * Wraps Compose's default spline fling to emit `ScrollEvent::Prepare` only when this container's
+ * own `Scrollable` actually starts a fling (direct or chained via `onPostFling`). Using an outer
+ * `NestedScrollConnection.onPreFling` would fire spuriously on enclosing same-axis scrollers
+ * because Compose dispatches `onPreFling` parent-first up every ancestor before the child consumes
+ * velocity. `initialVelocity` is already sign-normalized by `ScrollableDefaults.reverseDirection`
+ * (positive advances toward larger scroll offset in both LTR and RTL).
+ */
+private fun prepareFlingBehavior(
+    delegate: FlingBehavior,
+    vertical: Boolean,
+    across: ScrollState,
+    down: ScrollState,
+    controller: NvSurfaceController,
+    density: Float,
+    programmaticDepth: MutableIntState,
+    prepareScratch: FloatArray,
+    latestNode: () -> NvNode,
+    latestDisabled: () -> Boolean,
+    content: () -> FloatArray,
+): FlingBehavior = object : FlingBehavior {
+    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+        val cur = latestNode()
+        if (programmaticDepth.intValue == 0 && !latestDisabled() && cur.wantsScrollPrepare && abs(initialVelocity) > 1f) {
+            val velDp = initialVelocity / density
+            val ox = if (cur.scrollsHorizontally) across.value / density else 0f
+            val oy = if (cur.scrollsVertically) down.value / density else 0f
+            val (cw, ch) = content()
+            if (SceneSemantics.scrollPrepareRect(
+                    ox, oy, cur.width, cur.height, cw, ch,
+                    if (vertical) 0f else velDp,
+                    if (vertical) velDp else 0f,
+                    prepareScratch,
+                )
+            ) {
+                controller.scrollPrepared(
+                    cur.id,
+                    prepareScratch[0],
+                    prepareScratch[1],
+                    prepareScratch[2],
+                    prepareScratch[3],
+                )
+            }
+        }
+        return with(delegate) { performFling(initialVelocity) }
+    }
+}
 
 private suspend fun trackScroll(
     across: ScrollState,

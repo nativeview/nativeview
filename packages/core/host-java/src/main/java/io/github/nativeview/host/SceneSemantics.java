@@ -397,6 +397,9 @@ public final class SceneSemantics {
         final float ry1 = vy > 0f ? Math.min(ch, oy + vh + ly) : Math.min(ch, oy + vh);
         final float rw = rx1 - rx0, rh = ry1 - ry0;
         if (!(rw > 0f) || !(rh > 0f)) return false;
+        if (!((ox - rx0) > 0.5f || (rx1 - (ox + vw)) > 0.5f || (oy - ry0) > 0.5f || (ry1 - (oy + vh)) > 0.5f)) {
+            return false;
+        }
         outRect[0] = rx0;
         outRect[1] = ry0;
         outRect[2] = rw;

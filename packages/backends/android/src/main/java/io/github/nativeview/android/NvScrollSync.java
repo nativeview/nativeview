@@ -2,6 +2,7 @@ package io.github.nativeview.android;
 
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.FrameLayout;
 
 import io.github.nativeview.android.internal.NvBoxViews;
@@ -35,9 +36,23 @@ final class NvScrollSync {
         layoutScrolls.clear();
     }
 
+    void clearPendingFrameQueues() {
+        sizeScrolls.clear();
+        layoutScrolls.clear();
+    }
+
     void remove(NvViewNode n) {
+        disarmPendingScroll(n);
         scrolled.remove(n);
+        sizeScrolls.remove(n);
         layoutScrolls.remove(n);
+    }
+
+    void disarmPendingScroll(NvViewNode n) {
+        if (n.pendingScrollListener != null) {
+            n.view.removeOnLayoutChangeListener(n.pendingScrollListener);
+            n.pendingScrollListener = null;
+        }
     }
 
     /** Scroll container for `nv.scroll.axes` (`VERTICAL`, `HORIZONTAL`, `BOTH`, or clipping `NONE`). */
@@ -78,24 +93,31 @@ final class NvScrollSync {
         final boolean changed = NvViewStyle.scrollPositionDiffers(n, x, y, r.density());
         n.scrollX = x;
         n.scrollY = y;
-        if (!changed) return;
+        if (!changed) {
+            disarmPendingScroll(n);
+            return;
+        }
         NvBoxViews.cancelScrollSettle(n.view);
         final View outer = n.view;
-        if (outer.isLaidOut() && !outer.isLayoutRequested()) {
+        final boolean contentLaidOutThisPass =
+                n.layoutPass == r.pass() && n.content != null && !n.content.isLayoutRequested() && outerSizeMatches(outer);
+        if (outer.isLaidOut() && (!outer.isLayoutRequested() || contentLaidOutThisPass)) {
+            disarmPendingScroll(n);
             showScroll(r, n);
             return;
         }
-        if (n.scrollPending) return;  // the pending layout applies the latest offset
-        n.scrollPending = true;
-        outer.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+        if (n.pendingScrollListener != null) return;  // the pending layout applies the latest offset
+        final View.OnLayoutChangeListener listener = new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int l, int t, int bRight, int b, int ol, int ot, int or, int ob) {
                 v.removeOnLayoutChangeListener(this);
-                n.scrollPending = false;
+                if (n.pendingScrollListener == this) n.pendingScrollListener = null;
                 if (r.node(n.id) != n) return;  // dropped meanwhile
                 r.quietly(() -> showScroll(r, n));
             }
-        });
+        };
+        n.pendingScrollListener = listener;
+        outer.addOnLayoutChangeListener(listener);
     }
 
     /**
@@ -182,12 +204,15 @@ final class NvScrollSync {
 
     /** Sizes each queued scroll content box once: O(children) per container, not per moved child. */
     void sizeScrollContents(SceneReader s, float density, int pass) {
-        for (int k = 0; k < sizeScrolls.size(); k++) {
-            final NvViewNode n = sizeScrolls.get(k);
-            final int i = s.resolve(n.id);
-            if (i > 0 && sizeScrollContent(s, i, n, density)) markLayoutDirty(n, pass);
+        try {
+            for (int k = 0; k < sizeScrolls.size(); k++) {
+                final NvViewNode n = sizeScrolls.get(k);
+                final int i = s.resolve(n.id);
+                if (i > 0 && sizeScrollContent(s, i, n, density)) markLayoutDirty(n, pass);
+            }
+        } finally {
+            sizeScrolls.clear();
         }
-        sizeScrolls.clear();
     }
 
     /**
@@ -197,36 +222,64 @@ final class NvScrollSync {
      */
     void layoutUpdatedScrollContents(NvSceneRenderer r) {
         if (layoutScrolls.isEmpty()) return;
-        for (int k = 0; k < layoutScrolls.size(); k++) {
-            final NvViewNode n = layoutScrolls.get(k);
-            if (r.node(n.id) != n || n.kind != Kind.SCROLL || n.content == null) continue;
-            final View outer = n.view;
-            if (!outer.isLaidOut() || outer.getWidth() <= 0 || outer.getHeight() <= 0) continue;
-            final int outerW = outer.getWidth() - outer.getPaddingLeft() - outer.getPaddingRight();
-            final int outerH = outer.getHeight() - outer.getPaddingTop() - outer.getPaddingBottom();
-            if (outerW <= 0 || outerH <= 0) continue;
-            final ViewGroup.LayoutParams clp = n.content.getLayoutParams();
-            final int cw = clp != null && clp.width >= 0 ? clp.width : Math.max(outerW, n.content.getWidth());
-            final int ch = clp != null && clp.height >= 0 ? clp.height : Math.max(outerH, n.content.getHeight());
-            if (cw <= 0 || ch <= 0) continue;
-            if (n.axes == NvTables.Values.ScrollAxes.BOTH && outer instanceof ViewGroup && ((ViewGroup) outer).getChildCount() > 0) {
-                final View inner = ((ViewGroup) outer).getChildAt(0);
-                inner.forceLayout();
-                inner.measure(
-                        View.MeasureSpec.makeMeasureSpec(outerW, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(ch, View.MeasureSpec.EXACTLY));
-                final int il = outer.getPaddingLeft(), it = outer.getPaddingTop();
-                inner.layout(il, it, il + outerW, it + ch);
+        try {
+            final int pass = r.pass();
+            for (int k = 0; k < layoutScrolls.size(); k++) {
+                final NvViewNode n = layoutScrolls.get(k);
+                if (r.node(n.id) != n || n.kind != Kind.SCROLL || n.content == null) continue;
+                if (hasDirtyAncestorScroll(r, n, pass)) continue;
+                final View outer = n.view;
+                if (!outer.isLaidOut() || outer.getWidth() <= 0 || outer.getHeight() <= 0 || !outerSizeMatches(outer)) {
+                    continue;
+                }
+                final int outerW = outer.getWidth() - outer.getPaddingLeft() - outer.getPaddingRight();
+                final int outerH = outer.getHeight() - outer.getPaddingTop() - outer.getPaddingBottom();
+                if (outerW <= 0 || outerH <= 0) continue;
+                final ViewGroup.LayoutParams clp = n.content.getLayoutParams();
+                final int cw = clp != null && clp.width >= 0 ? clp.width : Math.max(outerW, n.content.getWidth());
+                final int ch = clp != null && clp.height >= 0 ? clp.height : Math.max(outerH, n.content.getHeight());
+                if (cw <= 0 || ch <= 0) continue;
+                if (n.axes == NvTables.Values.ScrollAxes.BOTH && outer instanceof ViewGroup && ((ViewGroup) outer).getChildCount() > 0) {
+                    final View inner = ((ViewGroup) outer).getChildAt(0);
+                    inner.forceLayout();
+                    inner.measure(
+                            View.MeasureSpec.makeMeasureSpec(outerW, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(ch, View.MeasureSpec.EXACTLY));
+                    final int il = outer.getPaddingLeft(), it = outer.getPaddingTop();
+                    inner.layout(il, it, il + outerW, it + ch);
+                    if (n.content.getWidth() != cw || n.content.getHeight() != ch || n.content.isLayoutRequested()) {
+                        layoutContentBox(n.content, 0, 0, cw, ch);
+                    }
+                } else {
+                    layoutContentBox(n.content, outer.getPaddingLeft(), outer.getPaddingTop(), cw, ch);
+                }
             }
-            n.content.forceLayout();
-            n.content.measure(
-                    View.MeasureSpec.makeMeasureSpec(cw, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(ch, View.MeasureSpec.EXACTLY));
-            final int cl = n.axes == NvTables.Values.ScrollAxes.BOTH ? 0 : outer.getPaddingLeft();
-            final int ct = n.axes == NvTables.Values.ScrollAxes.BOTH ? 0 : outer.getPaddingTop();
-            n.content.layout(cl, ct, cl + cw, ct + ch);
+        } finally {
+            layoutScrolls.clear();
         }
-        layoutScrolls.clear();
+    }
+
+    private static void layoutContentBox(View content, int left, int top, int width, int height) {
+        content.forceLayout();
+        content.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        content.layout(left, top, left + width, top + height);
+    }
+
+    private static boolean outerSizeMatches(View outer) {
+        final ViewGroup.LayoutParams lp = outer.getLayoutParams();
+        if (lp == null) return true;
+        return (lp.width < 0 || lp.width == outer.getWidth())
+                && (lp.height < 0 || lp.height == outer.getHeight());
+    }
+
+    private static boolean hasDirtyAncestorScroll(NvSceneRenderer r, NvViewNode n, int pass) {
+        for (ViewParent p = n.view.getParent(); p instanceof View; p = p.getParent()) {
+            final NvViewNode anc = r.nodeOfView((View) p);
+            if (anc != null && anc.kind == Kind.SCROLL && anc.layoutPass == pass) return true;
+        }
+        return false;
     }
 
     /** A scroll content box spans the container and every child (relative to the container). */

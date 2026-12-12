@@ -196,6 +196,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();
         } finally {
+            scrollSync.clearPendingFrameQueues();
             components.notifyReconcile(false);
             reconciling = false;
             prealloc.onFrameEnd();
@@ -284,7 +285,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     /** Drops every view and binding (a new scene epoch, or the activity going away). */
     public void clear() {
         for (NvViewNode n : nodes.values()) {
-            if (n.kind == Kind.SCROLL) NvBoxViews.cancelScrollSettle(n.view);
+            if (n.kind == Kind.SCROLL) {
+                scrollSync.disarmPendingScroll(n);
+                NvBoxViews.cancelScrollSettle(n.view);
+            }
             NvComponentSync.unmountIfNative(n);
             if (n.ownText != null) { NvViewStyle.detach(n.ownText); n.ownText = null; }
             NvViewStyle.detach(n.view);
@@ -464,6 +468,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
                 scrollSync.markLayoutDirty(node, pass);
                 return;
             }
+            if (SceneSemantics.isHoisted(s, cur)) return;
             cur = SceneSemantics.boxParentIndex(s, cur);
         }
     }

@@ -216,4 +216,191 @@ class NvScrollSyncTest : RendererTestBase() {
         assertEquals("horizontal 1 vp + 2 vp lookahead = 600dp", 600f, prepares()[0].payloadF32(0, 2), 0.5f)
         assertEquals(100f, prepares()[0].payloadF32(0, 3), 0.5f)
     }
+
+    @Test
+    fun non1xDensityMidDrawLayoutAndFlingPrepareUsePxAndDpRespectively() {
+        renderer.setDensity(2.5f)
+        val s1 = TestScene(capacity = 10, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 0f, 200f, 60f)
+            .node(4, 2, 0f, 540f, 200f, 60f)
+        val sc1 = s1.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        s1.set(sc1, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s1.setEvents(sc1, 2, NvTables.Scroll.EVENTS_WORD,
+            NvTables.Values.ScrollEventSet.SCROLL or NvTables.Values.ScrollEventSet.PREPARE)
+        apply(s1)
+
+        val sv = view(s1, 2) as ScrollView
+        val content = sv.getChildAt(0) as FrameLayout
+        // 200dp x 100dp at 2.5x density = 500px x 250px; 600dp content = 1500px.
+        layout(sv, 500, 250)
+        assertEquals(1500, content.height)
+
+        val s2 = TestScene(capacity = 10, frameId = 2L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 0f, 200f, 60f)
+            .node(4, 2, 0f, 740f, 200f, 60f)
+            .node(5, 2, 0f, 120f, 200f, 60f)
+            .scroll(2, 0f, 120f)
+        val sc2 = s2.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        s2.set(sc2, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s2.setEvents(sc2, 2, NvTables.Scroll.EVENTS_WORD,
+            NvTables.Values.ScrollEventSet.SCROLL or NvTables.Values.ScrollEventSet.PREPARE)
+        s2.dirty = intArrayOf(2, 5)
+        s2.moved = intArrayOf(4)
+
+        host.answer = {
+            host.answer = null
+            apply(s2)
+        }
+        sv.scrollTo(0, 300) // 120dp * 2.5 = 300px
+
+        val newRow = view(s2, 5)
+        assertEquals("content grew to 800dp = 2000px synchronously", 2000, content.height)
+        assertEquals(500, newRow.width)
+        assertEquals(150, newRow.height)
+        assertEquals(300, newRow.top)
+        assertEquals(450, newRow.bottom)
+
+        fun prepares() = host.rings.filter { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_PREPARE) }
+        host.rings.clear()
+        sv.fling(5000) // 5000px/s = 2000dp/s
+        assertEquals(1, prepares().size)
+        val ev = prepares()[0]
+        assertEquals(0f, ev.payloadF32(0, 0), 0.5f)
+        assertEquals("prepare ry is in dp (120dp, not 300px)", 120f, ev.payloadF32(0, 1), 0.5f)
+        assertEquals("prepare rw is in dp (200dp)", 200f, ev.payloadF32(0, 2), 0.5f)
+        assertEquals("prepare rh is in dp (100 + 200 = 300dp)", 300f, ev.payloadF32(0, 3), 0.5f)
+
+        // At bottom boundary (700dp = 1750px), downward fling emits zero prepare events.
+        sv.scrollTo(0, 1750)
+        host.rings.clear()
+        sv.fling(5000)
+        assertTrue("boundary fling emits zero prepare events", prepares().isEmpty())
+    }
+
+    @Test
+    fun anchorAdjustedScrollToAppliesSynchronouslyMidDrawAndDefersWhenOuterResized() {
+        val s1 = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 0f, 200f, 60f)
+            .node(4, 2, 0f, 540f, 200f, 60f)
+        s1.set(s1.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        apply(s1)
+
+        val sv = view(s1, 2) as ScrollView
+        val content = sv.getChildAt(0) as FrameLayout
+        layout(sv, 200, 100)
+
+        // Frame 2 answered synchronously mid-draw: mounts row(5), grows content to 900 (so outer.isLayoutRequested()
+        // becomes true), and emits an anchor-corrected scrollY=155 (different from live 120).
+        val s2 = TestScene(capacity = 12, frameId = 2L)
+            .node(2, 1, 0f, 0f, 200f, 100f)
+            .node(3, 2, 0f, 0f, 200f, 60f)
+            .node(4, 2, 0f, 840f, 200f, 60f)
+            .node(5, 2, 0f, 120f, 200f, 60f)
+            .scroll(2, 0f, 155f)
+        s2.set(s2.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s2.dirty = intArrayOf(2, 5)
+        s2.moved = intArrayOf(4)
+
+        host.answer = {
+            host.answer = null
+            apply(s2)
+        }
+        sv.scrollTo(0, 120)
+
+        assertEquals("content resized synchronously", 900, content.height)
+        assertEquals("new row laid out synchronously", 120, view(s2, 5).top)
+        assertEquals("anchor-corrected scrollY applied synchronously without deferring", 155, sv.scrollY)
+
+        // Advance user scroll and run next layout: must not snap back to stale 155.
+        sv.scrollTo(0, 220)
+        layout(sv, 200, 100)
+        assertEquals("no stale pending listener snapped scroll back", 220, sv.scrollY)
+
+        // Frame 3 resizes outer ScrollView (200x100 -> 200x200), adds row(6), and requests scrollY=300:
+        // must NOT lay out inner against stale 200x100 bounds or apply scrollTo early; defers until outer layout.
+        val s3 = TestScene(capacity = 12, frameId = 3L)
+            .node(2, 1, 0f, 0f, 200f, 200f)
+            .node(3, 2, 0f, 0f, 200f, 60f)
+            .node(4, 2, 0f, 840f, 200f, 60f)
+            .node(5, 2, 0f, 120f, 200f, 60f)
+            .node(6, 2, 0f, 200f, 200f, 60f)
+            .scroll(2, 0f, 300f)
+        s3.set(s3.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s3.dirty = intArrayOf(2, 6)
+        apply(s3)
+
+        assertEquals("resized outer defers scrollTo until outer lays out", 220, sv.scrollY)
+        assertEquals("resized outer skips inner-only layout against stale bounds", 0, view(s3, 6).height)
+        layout(sv, 200, 200)
+        assertEquals("deferred scrollTo applies once resized outer lays out", 300, sv.scrollY)
+        assertEquals(60, view(s3, 6).height)
+    }
+
+    @Test
+    fun nestedScrollViewsLayOutSynchronouslyWithoutStaleOuterBounds() {
+        // Outer scroll(2) [200x200] -> inner scroll(3) [200x100 at y=50] -> row(4), innerSpacer(5) + outerSpacer(6).
+        val s1 = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 200f)
+            .node(3, 2, 0f, 50f, 200f, 100f)
+            .node(4, 3, 0f, 50f, 200f, 60f)
+            .node(5, 3, 0f, 390f, 200f, 60f)
+            .node(6, 2, 0f, 740f, 200f, 60f)
+        val sc1 = s1.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        s1.set(sc1, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s1.set(sc1, 3, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        apply(s1)
+
+        val outer = view(s1, 2) as ScrollView
+        val inner = view(s1, 3) as ScrollView
+        val innerContent = inner.getChildAt(0) as FrameLayout
+        layout(outer, 200, 200)
+        assertEquals(50, inner.top)
+        assertEquals(100, inner.height)
+        assertEquals(400, innerContent.height)
+
+        // Frame 2: only inner scroll(3) mounts row(7); outer(2) is unchanged.
+        val s2 = TestScene(capacity = 12, frameId = 2L)
+            .node(2, 1, 0f, 0f, 200f, 200f)
+            .node(3, 2, 0f, 50f, 200f, 100f)
+            .node(4, 3, 0f, 50f, 200f, 60f)
+            .node(5, 3, 0f, 390f, 200f, 60f)
+            .node(6, 2, 0f, 740f, 200f, 60f)
+            .node(7, 3, 0f, 110f, 200f, 60f)
+        val sc2 = s2.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        s2.set(sc2, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s2.set(sc2, 3, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s2.dirty = intArrayOf(3, 7)
+        apply(s2)
+
+        assertEquals(60, view(s2, 7).top)
+        assertEquals(120, view(s2, 7).bottom)
+        assertEquals(200, view(s2, 7).width)
+
+        // Frame 3: BOTH outer(2) and inner(3) dirty in same pass — inner(3) moves to y=80 and resizes to 200x140,
+        // while also mounting row(8) and growing inner content to 500. Outer lays out inner to its new 140 height.
+        val s3 = TestScene(capacity = 12, frameId = 3L)
+            .node(2, 1, 0f, 0f, 200f, 200f)
+            .node(3, 2, 0f, 80f, 200f, 140f)
+            .node(4, 3, 0f, 80f, 200f, 60f)
+            .node(5, 3, 0f, 520f, 200f, 60f)
+            .node(6, 2, 0f, 740f, 200f, 60f)
+            .node(7, 3, 0f, 140f, 200f, 60f)
+            .node(8, 3, 0f, 200f, 200f, 60f)
+        val sc3 = s3.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        s3.set(sc3, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s3.set(sc3, 3, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s3.dirty = intArrayOf(3, 8)
+        s3.moved = intArrayOf(3, 4, 5, 7)
+        apply(s3)
+
+        assertEquals("outer laid out inner at new top=80", 80, inner.top)
+        assertEquals("outer laid out inner at new height=140", 140, inner.height)
+        assertEquals("inner content grew to 500 synchronously", 500, innerContent.height)
+        assertEquals("inner row(8) laid out synchronously", 120, view(s3, 8).top)
+        assertEquals(180, view(s3, 8).bottom)
+        assertEquals(200, view(s3, 8).width)
+    }
 }

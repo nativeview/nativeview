@@ -360,6 +360,12 @@ final class EventRingTest {
         c.that(SceneSemantics.scrollPrepareRect(0f, 1750f, 300f, 200f, 300f, 2000f, 0f, 3000f, rect), "prepareRect clamped");
         c.that(rect[1] == 1750f && rect[3] == 250f, "prepareRect clamps to content extent");
         c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 0f, 200f, 300f, 2000f, 0f, 1000f, rect), "prepareRect rejects 0 viewport");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 300f, 200f, 300f, 2000f, 0f, -2000f, rect), "prepareRect skips top boundary");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 1800f, 300f, 200f, 300f, 2000f, 0f, 2000f, rect), "prepareRect skips bottom boundary");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 300f, 200f, 2000f, 200f, -2000f, 0f, rect), "prepareRect skips left boundary");
+        c.that(!SceneSemantics.scrollPrepareRect(1700f, 0f, 300f, 200f, 2000f, 200f, 2000f, 0f, rect), "prepareRect skips right boundary");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 300f, 200f, 300f, 200f, 2000f, 2000f, rect), "prepareRect skips non-scrollable container");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 500f, 300f, 200f, 300f, 2000f, 0f, 0f, rect), "prepareRect skips zero velocity");
     }
 
     static void androidKeys(Check c) {
