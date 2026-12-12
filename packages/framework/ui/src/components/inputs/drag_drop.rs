@@ -110,7 +110,8 @@ pub fn Draggable(
     node.child(children)
 }
 
-/// Ergonomic drop target container with declarative `:drag-over` highlight (zero recomposition).
+/// Ergonomic drop target container with declarative `:drag-over` highlight (zero recomposition),
+/// composed directly over [`nativeview_primitives::dropzone::Root`].
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn DropZone(
@@ -128,34 +129,15 @@ pub fn DropZone(
     #[prop(optional, strip_option)] ondrop: Option<EventListener>,
     children: AnyView,
 ) -> impl View {
-    let accept = accept.into_copy();
-    let disabled = disabled.into_copy();
-    let nv_style = nv_style.into_copy();
-    let effective_accept = CopyProp::from_derived(move || {
-        if disabled.get() {
-            DragAcceptMask::EMPTY
-        } else {
-            accept.get()
-        }
-    });
-    let active = CopyProp::from_derived(move || !effective_accept.get().is_empty());
-
-    let mut node = Node::new()
-        .debug_id(id)
-        .test_id(test_id)
-        .aria(AriaProps::new().label(accessibility_label))
-        .with(InteractionProps::new().disabled(disabled))
-        .with(
-            DragProps::new()
-                .accept(effective_accept)
-                .drop_effect(drop_effect),
-        )
-        .style(move || {
-            let theme = use_theme();
-            let dis = disabled.get();
-            let base_bg = theme.surface.subtle;
-            let drag_bg = composite(theme.state.hover, theme.surface.raised);
-            let drag_border = theme.border.focus;
+    let disabled_copy = disabled.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+    let themed_style = OptProp::Derived(Box::new(move || {
+        let theme = use_theme();
+        let dis = disabled_copy.get();
+        let base_bg = theme.surface.subtle;
+        let drag_bg = composite(theme.state.hover, theme.surface.raised);
+        let drag_border = theme.border.focus;
+        Some(
             TypedStyle::new()
                 .flex_col()
                 .padding(theme.spacing.lg)
@@ -169,36 +151,36 @@ pub fn DropZone(
                     box_shadow: None,
                 })
                 .on_drag_over_with(|p| p.bg(drag_bg).border_color(drag_border))
-                .merge_opt(nv_style.get().as_ref())
-        })
-        .with(with);
+                .merge_opt(nv_style_copy.get().as_ref()),
+        )
+    }));
+
+    let mut b = nativeview_primitives::dropzone::Root::builder()
+        .accept(accept)
+        .disabled(disabled_copy)
+        .drop_effect(drop_effect)
+        .track_drag_state(false)
+        .id(id)
+        .test_id(test_id)
+        .accessibility_label(accessibility_label)
+        .nv_style(themed_style)
+        .with(with)
+        .children(children);
 
     if let Some(cb) = ondragenter {
-        node = node.when(active, move || TypedEventModifier::<DragDrop> {
-            event: DragDropEvent::DragEnter,
-            listener: Rc::clone(&cb),
-        });
+        b = b.ondragenter(cb);
     }
     if let Some(cb) = ondragover {
-        node = node.when(active, move || TypedEventModifier::<DragDrop> {
-            event: DragDropEvent::DragOver,
-            listener: Rc::clone(&cb),
-        });
+        b = b.ondragover(cb);
     }
     if let Some(cb) = ondragleave {
-        node = node.when(active, move || TypedEventModifier::<DragDrop> {
-            event: DragDropEvent::DragLeave,
-            listener: Rc::clone(&cb),
-        });
+        b = b.ondragleave(cb);
     }
     if let Some(cb) = ondrop {
-        node = node.when(active, move || TypedEventModifier::<DragDrop> {
-            event: DragDropEvent::Drop,
-            listener: Rc::clone(&cb),
-        });
+        b = b.ondrop(cb);
     }
 
-    node.child(children)
+    b.build()
 }
 
 #[cfg(all(test, feature = "overlays"))]

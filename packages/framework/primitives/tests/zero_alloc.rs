@@ -4,11 +4,12 @@ use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_interop::traits::{HostToolkit, PlatformOs, SizeClass, TraitEnvironment};
 use nativeview_primitives::{
-    dialog, popover, select, switch, tabs, FocusableEntry, Orientation, PresentationCaps,
-    PresentationMode, PresentationPolicy, RovingFocus, TypeaheadBuffer,
+    combobox, dialog, dropzone, field, number_field, pin_input, popover, select, switch, tabs,
+    tag_input, toast, FocusableEntry, Orientation, PresentationCaps, PresentationMode,
+    PresentationPolicy, RovingFocus, TypeaheadBuffer,
 };
 use nativeview_test_support::{measure_allocs, CountingAlloc};
-use nativeview_view::{AnyView, ReactiveSurface, Text};
+use nativeview_view::{AnyView, ChildrenFn, ReactiveSurface, Text};
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
@@ -80,7 +81,51 @@ fn compound_primitives_mount_cleanly_in_headless() {
                                     .children(AnyView::new(
                                         select::Root::builder()
                                             .default_value(Some("a".to_owned()))
-                                            .children(AnyView::new(Text("primitives-ok")))
+                                            .children(AnyView::new((
+                                                dropzone::Root::builder()
+                                                    .children(AnyView::new(Text("dz")))
+                                                    .build(),
+                                                combobox::Root::builder()
+                                                    .children(AnyView::new(
+                                                        combobox::Input::builder().build(),
+                                                    ))
+                                                    .build(),
+                                                toast::Provider::builder()
+                                                    .children(AnyView::new(
+                                                        toast::Viewport::builder()
+                                                            .children(AnyView::new(Text("t")))
+                                                            .build(),
+                                                    ))
+                                                    .build(),
+                                                number_field::Root::builder()
+                                                    .children(AnyView::new(
+                                                        number_field::Input::builder().build(),
+                                                    ))
+                                                    .build(),
+                                                pin_input::Root::builder()
+                                                    .length(4)
+                                                    .children(AnyView::new(
+                                                        pin_input::Slot::builder().index(0).build(),
+                                                    ))
+                                                    .build(),
+                                                tag_input::Root::builder()
+                                                    .children(AnyView::new(
+                                                        tag_input::Input::builder().build(),
+                                                    ))
+                                                    .build(),
+                                                field::Root::builder()
+                                                    .children(AnyView::new((
+                                                        field::Control::builder()
+                                                            .children(AnyView::new(Text("c")))
+                                                            .build(),
+                                                        field::Error::builder()
+                                                            .children(ChildrenFn::new(|| {
+                                                                Text("err")
+                                                            }))
+                                                            .build(),
+                                                    )))
+                                                    .build(),
+                                            )))
                                             .build(),
                                     ))
                                     .build(),

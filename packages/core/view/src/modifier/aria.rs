@@ -75,6 +75,8 @@ pub struct AriaProps {
     pub multiline: Option<Prop<bool>>,
     /// Whether an editable widget is read-only (`aria-readonly`).
     pub read_only: Option<Prop<bool>>,
+    /// Whether user input is required before form submission (`aria-required`).
+    pub required: Option<Prop<bool>>,
     /// Accessible name string (`aria-label`).
     pub label: Option<OptTextProp>,
     /// Accessible description or usage hint.
@@ -227,6 +229,13 @@ impl AriaProps {
     #[inline]
     pub fn read_only<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.read_only = Some(v.into_prop());
+        self
+    }
+
+    /// Sets `aria-required`.
+    #[inline]
+    pub fn required<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.required = Some(v.into_prop());
         self
     }
 
@@ -470,6 +479,9 @@ impl Modifier for AriaProps {
         });
         bind_prop(cx, node, self.read_only, |tx, n, v| {
             tx.edit::<Accessibility>(n).read_only(v);
+        });
+        bind_prop(cx, node, self.required, |tx, n, v| {
+            tx.edit::<Accessibility>(n).required(v);
         });
         bind_opt_text(cx, node, self.label, |tx, n, v| {
             if v.is_some() || tx.store().has::<Accessibility>(n) {

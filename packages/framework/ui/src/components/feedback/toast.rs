@@ -1,19 +1,17 @@
 //! Accessible toast notification queue (`ToastProvider`, `use_toast`, `ToastController`,
-//! `ToastViewport`) with `accessibilityRole="status"` and `ariaLive="polite" | "assertive"`.
+//! `ToastViewport`) composed directly over [`nativeview_primitives::toast`].
 
 use nativeview_abi::Dimension;
 use nativeview_interop::traits::{use_trait, SizeClass};
-use nativeview_reactive::{provide_context, try_use_context, untrack, LocalSignal, ReadSignal};
+use nativeview_primitives::toast as prim_toast;
+use nativeview_reactive::{provide_context, try_use_context, untrack, ReadSignal};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_view::{
-    component, AnyView, AriaProps, For, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    component, AnyView, For, Node, OptProp, OptTextProp, Prop, Show, Text, View,
 };
 
-use crate::components::html_tables::{html_popover_mod, OverlaySpec};
-use crate::components::interactive::InteractionProps;
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, ToastRecipe, ToastRecipeProps, ToastSlots,
 };
@@ -33,26 +31,13 @@ pub enum ToastVariant {
     Danger,
 }
 
-/// ARIA live region politeness level for a toast item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ToastLive {
-    /// Announced by assistive tech once the user is idle (`aria-live="polite"`).
-    #[default]
-    Polite,
-    /// Announced immediately by assistive tech (`aria-live="assertive"`).
-    Assertive,
-}
+/// ARIA live region politeness level for a toast item (unified with
+/// [`nativeview_primitives::toast::ToastPriority`]).
+pub type ToastLive = prim_toast::ToastPriority;
 
-impl ToastLive {
-    /// Returns the ARIA attribute string (`"polite"` or `"assertive"`).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Polite => "polite",
-            Self::Assertive => "assertive",
-        }
-    }
-
-}
+/// Active toast entry stored in [`ToastQueue`] (unified with
+/// [`nativeview_primitives::toast::ToastRecord`]).
+pub type ToastItem = prim_toast::ToastRecord<ToastVariant>;
 
 /// Options used to enqueue a toast notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +62,7 @@ impl ToastOptions {
             description: None,
             variant: ToastVariant::Info,
             live: None,
-            duration_ms: Some(4_000),
+            duration_ms: Some(prim_toast::DEFAULT_TOAST_DURATION_MS),
         }
     }
 
@@ -104,129 +89,110 @@ impl ToastOptions {
         self.duration_ms = duration_ms;
         self
     }
-}
 
-/// Active toast entry stored in [`ToastQueue`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToastItem {
-    /// Monotonic identifier assigned when enqueued.
-    pub id: u64,
-    /// Primary toast headline.
-    pub title: String,
-    /// Optional supporting description text.
-    pub description: Option<String>,
-    /// Visual severity variant.
-    pub variant: ToastVariant,
-    /// Resolved ARIA live politeness level.
-    pub live: ToastLive,
-    /// Configured auto-dismiss duration in milliseconds, or `None` if sticky.
-    pub duration_ms: Option<u64>,
-    /// Elapsed display time accumulated via [`ToastQueue::tick`].
-    pub elapsed_ms: u64,
-}
-
-/// Pure, deterministic toast queue state machine supporting enqueue, dismiss, clear, and tick.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToastQueue {
-    next_id: u64,
-    max_visible: usize,
-    items: Vec<ToastItem>,
-}
-
-impl Default for ToastQueue {
-    fn default() -> Self {
-        Self::new(5)
+    #[inline]
+    fn resolved_priority(&self) -> ToastLive {
+        self.live.unwrap_or(match self.variant {
+            ToastVariant::Danger => ToastLive::Assertive,
+            ToastVariant::Info | ToastVariant::Success | ToastVariant::Warning => ToastLive::Polite,
+        })
     }
+}
+
+/// Pure, deterministic toast queue state machine backed by
+/// [`nativeview_primitives::toast::ToastQueue`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ToastQueue {
+    inner: prim_toast::ToastQueue<ToastVariant>,
 }
 
 impl ToastQueue {
     /// Creates an empty toast queue retaining at most `max_visible` active items (clamped to `>= 1`).
     pub fn new(max_visible: usize) -> Self {
         Self {
-            next_id: 1,
-            max_visible: max_visible.max(1),
-            items: Vec::new(),
+            inner: prim_toast::ToastQueue::new(max_visible),
         }
     }
 
     /// Returns active toasts in insertion order.
+    #[inline]
     pub fn items(&self) -> &[ToastItem] {
-        &self.items
+        self.inner.items()
     }
 
     /// Returns the number of active toasts.
+    #[inline]
     pub fn len(&self) -> usize {
-        self.items.len()
+        self.inner.len()
     }
 
     /// Returns `true` when no toasts are active.
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.inner.is_empty()
+    }
+
+    /// Returns `true` when auto-dismiss timers are currently paused.
+    #[inline]
+    pub fn is_paused(&self) -> bool {
+        self.inner.is_paused()
+    }
+
+    /// Pauses or resumes auto-dismiss timers.
+    #[inline]
+    pub fn set_paused(&mut self, paused: bool) {
+        self.inner.set_paused(paused);
     }
 
     /// Enqueues a toast and returns its monotonic ID. Drops oldest entries beyond `max_visible`.
     pub fn push(&mut self, opts: ToastOptions) -> u64 {
-        let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
-        let live = opts.live.unwrap_or(match opts.variant {
-            ToastVariant::Danger => ToastLive::Assertive,
-            ToastVariant::Info | ToastVariant::Success | ToastVariant::Warning => ToastLive::Polite,
-        });
-        self.items.push(ToastItem {
-            id,
-            title: opts.title,
-            description: opts.description,
-            variant: opts.variant,
-            live,
-            duration_ms: opts.duration_ms,
-            elapsed_ms: 0,
-        });
-        while self.items.len() > self.max_visible {
-            self.items.remove(0);
-        }
-        id
+        let priority = opts.resolved_priority();
+        self.inner.push_record(
+            opts.title,
+            opts.description,
+            priority,
+            opts.duration_ms,
+            opts.variant,
+        )
     }
 
     /// Dismisses a toast by ID, returning `true` if removed.
+    #[inline]
     pub fn dismiss(&mut self, id: u64) -> bool {
-        let before = self.items.len();
-        self.items.retain(|t| t.id != id);
-        self.items.len() != before
+        self.inner.dismiss(id)
     }
 
     /// Removes all active toasts from the queue.
+    #[inline]
     pub fn clear(&mut self) {
-        self.items.clear();
+        self.inner.clear();
     }
 
     /// Advances elapsed time by `delta_ms` and removes expired toasts, returning dismissed IDs.
+    #[inline]
     pub fn tick(&mut self, delta_ms: u64) -> Vec<u64> {
-        let mut expired = Vec::new();
-        self.items.retain_mut(|item| {
-            item.elapsed_ms = item.elapsed_ms.saturating_add(delta_ms);
-            if let Some(limit) = item.duration_ms
-                && item.elapsed_ms >= limit
-            {
-                expired.push(item.id);
-                false
-            } else {
-                true
-            }
-        });
-        expired
+        self.inner.tick(delta_ms)
     }
 }
 
-/// Imperative handle returned by [`use_toast()`] to push, dismiss, and tick notifications.
+/// Imperative handle returned by [`use_toast()`] to push, dismiss, pause, and tick notifications,
+/// backed directly by [`nativeview_primitives::toast::ToastController`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ToastController {
-    queue: LocalSignal<ToastQueue>,
+    inner: prim_toast::ToastController<ToastVariant>,
 }
 
 impl ToastController {
     /// Enqueues a toast with full [`ToastOptions`] and returns its ID.
     pub fn push(&self, opts: ToastOptions) -> u64 {
-        self.queue.with_mut(|q| q.push(opts))
+        let priority = opts.resolved_priority();
+        self.inner.push_with_meta(
+            opts.title,
+            opts.description,
+            priority,
+            opts.duration_ms,
+            opts.variant,
+        )
     }
 
     /// Enqueues an informational toast and returns its ID.
@@ -250,33 +216,51 @@ impl ToastController {
     }
 
     /// Dismisses the toast matching `id`, returning `true` if removed.
+    #[inline]
     pub fn dismiss(&self, id: u64) -> bool {
-        self.queue.with_mut(|q| q.dismiss(id))
+        self.inner.dismiss(id)
     }
 
     /// Dismisses all active toasts.
+    #[inline]
     pub fn clear(&self) {
-        self.queue.with_mut(|q| q.clear());
+        self.inner.clear();
     }
 
-    /// Advances toast auto-dismiss timers by `delta_ms` and returns expired IDs.
+    /// Advances toast auto-dismiss timers by `delta_ms` (gated by pause) and returns expired IDs.
+    #[inline]
     pub fn tick(&self, delta_ms: u64) -> Vec<u64> {
-        self.queue.with_mut(|q| q.tick(delta_ms))
+        self.inner.tick(delta_ms)
     }
 
     /// Returns a snapshot of all currently active toasts.
+    #[inline]
     pub fn items(&self) -> Vec<ToastItem> {
-        self.queue.with(|q| q.items().to_vec())
+        self.inner.items()
     }
 
     /// Returns the number of currently active toasts.
+    #[inline]
     pub fn len(&self) -> usize {
-        self.queue.with(|q| q.len())
+        self.inner.len()
     }
 
     /// Returns `true` when no toasts are currently active.
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.queue.with(|q| q.is_empty())
+        self.inner.is_empty()
+    }
+
+    /// Returns `true` while auto-dismiss timers are paused.
+    #[inline]
+    pub fn is_paused(&self) -> bool {
+        self.inner.is_paused()
+    }
+
+    /// Pauses or resumes auto-dismiss timers.
+    #[inline]
+    pub fn set_paused(&self, paused: bool) {
+        self.inner.set_paused(paused);
     }
 }
 
@@ -288,8 +272,10 @@ pub fn ToastProvider(
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
-    let queue = LocalSignal::new(ToastQueue::new(max_visible));
-    provide_context(ToastController { queue });
+    let ctrl = ToastController {
+        inner: prim_toast::ToastController::new(max_visible),
+    };
+    provide_context(ctrl);
 
     let viewport = if render_viewport {
         Some(ToastViewport::builder().test_id(test_id).build())
@@ -304,15 +290,13 @@ pub fn ToastProvider(
 ///
 /// Falls back to a component-local controller when called outside a provider.
 pub fn use_toast() -> ToastController {
-    if let Some(ctrl) = try_use_context::<ToastController>() {
-        ctrl
-    } else {
-        let queue = LocalSignal::new(ToastQueue::default());
-        ToastController { queue }
-    }
+    try_use_context::<ToastController>().unwrap_or_else(|| ToastController {
+        inner: prim_toast::ToastController::new(5),
+    })
 }
 
-/// Renders active toasts from the nearest [`ToastProvider`] with live-region semantics.
+/// Renders active toasts from the nearest [`ToastProvider`] over
+/// [`nativeview_primitives::toast::Viewport`] with live-region semantics and pause-on-hover.
 #[component]
 pub fn ToastViewport(
     #[prop(default)] test_id: OptTextProp,
@@ -360,11 +344,8 @@ pub fn ToastViewport(
                 move |item_sig: ReadSignal<ToastItem>| {
                     let item = item_sig.peek();
                     let id = item.id;
-                    let variant = item.variant;
-                    let live = match item.live {
-                        ToastLive::Polite => AriaLive::Polite,
-                        ToastLive::Assertive => AriaLive::Assertive,
-                    };
+                    let variant = item.meta;
+                    let priority = item.priority;
                     let toast_tid = format!("{base_id_items}-item-{id}");
                     let dismiss_tid = format!("{base_id_items}-dismiss-{id}");
                     let si_row = si.clone();
@@ -401,22 +382,19 @@ pub fn ToastViewport(
                                 })
                         }));
 
-                    let dismiss_btn = Node::new()
+                    let dismiss_btn = prim_toast::Close::builder()
+                        .toast_id(id)
+                        .on_dismiss(move |tid| {
+                            let _ = ctrl.dismiss(tid);
+                        })
                         .test_id(dismiss_tid)
-                        .data_slot("toast-dismiss")
-                        .aria(
-                            AriaProps::new()
-                                .role(AriaRole::Button)
-                                .label("Dismiss notification"),
-                        )
-                        .with(InteractionProps::new().focusable(true).tab_index(0i16))
-                        .class(move || {
-                            resolve_toast(&item_props()).dismiss.merge(sdism_row.clone())
-                        })
-                        .on_press(move |_| {
-                            let _ = ctrl.dismiss(id);
-                        })
-                        .child(
+                        .accessibility_label("Dismiss notification")
+                        .class(Prop::Derived(Box::new(move || {
+                            resolve_toast(&item_props())
+                                .dismiss
+                                .merge(sdism_row.clone())
+                        })))
+                        .children(AnyView::new(
                             Text("Dismiss")
                                 .data_slot("toast-dismiss-label")
                                 .class(move || {
@@ -424,33 +402,35 @@ pub fn ToastViewport(
                                         .dismiss_label
                                         .merge(sdism_lbl_row.clone())
                                 }),
-                        );
+                        ))
+                        .build();
 
-                    Node::new()
+                    prim_toast::Root::builder()
+                        .priority(priority)
                         .test_id(toast_tid)
-                        .data_slot("toast-item")
-                        .aria(AriaProps::new().role(AriaRole::Status).live(live))
-                        .class(move || resolve_toast(&item_props()).item.merge(si_row.clone()))
-                        .child(body_col)
-                        .child(dismiss_btn)
+                        .class(Prop::Derived(Box::new(move || {
+                            resolve_toast(&item_props()).item.merge(si_row.clone())
+                        })))
+                        .children(AnyView::new((body_col, dismiss_btn)))
+                        .build()
                 },
             );
 
-            let toast_overlay =
-                html_popover_mod(|| (true, OverlaySpec::manual_popover(true), Vec::new()));
-
-            Node::new()
+            prim_toast::Viewport::builder()
                 .test_id(base_id_stack)
-                .data_slot("toast-viewport")
-                .with(toast_overlay)
-                .class(move || {
+                .on_pause_change(move |paused| ctrl.set_paused(paused))
+                .class(Prop::Derived(Box::new(move || {
                     let props = ToastRecipeProps {
                         compact: matches!(use_trait::<SizeClass>(), SizeClass::Compact),
                         ..ToastRecipeProps::default()
                     };
-                    merge_slot_and_class(resolve_toast(&props).viewport, sv.clone(), class_copy.get())
-                })
-                .style(move || {
+                    merge_slot_and_class(
+                        resolve_toast(&props).viewport,
+                        sv.clone(),
+                        class_copy.get(),
+                    )
+                })))
+                .nv_style(OptProp::Derived(Box::new(move || {
                     let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
                     let base_stack = TypedStyle::new().z_index(Layer::Toast.z());
                     let positioned = if is_compact {
@@ -463,9 +443,10 @@ pub fn ToastViewport(
                                 .max_width(Dimension::Auto),
                         )
                     };
-                    positioned.merge_opt(nv_style_copy.get().as_ref())
-                })
-                .child(toast_list)
+                    Some(positioned.merge_opt(nv_style_copy.get().as_ref()))
+                })))
+                .children(AnyView::new(toast_list))
+                .build()
         },
     )
 }

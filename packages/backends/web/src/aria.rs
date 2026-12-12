@@ -12,14 +12,14 @@ pub const fn aria_haspopup_str(v: AriaHasPopup) -> &'static str {
     v.as_aria_str()
 }
 
-/// Exhaustive ordered list of every HTML attribute governed by the 25 fields of [`Accessibility`].
-pub const ALL_ACCESSIBILITY_ATTRS: [&str; 28] = [
+/// Exhaustive ordered list of every HTML attribute governed by the fields of [`Accessibility`].
+pub const ALL_ACCESSIBILITY_ATTRS: [&str; 29] = [
     "role", "aria-level", "aria-modal", "aria-live", "aria-orientation",
     "aria-autocomplete", "aria-haspopup", "aria-current", "aria-checked", "aria-selected",
     "aria-expanded", "aria-pressed", "aria-hidden", "aria-invalid", "aria-multiselectable",
-    "aria-busy", "aria-multiline", "aria-readonly", "aria-label", "aria-description",
-    "aria-valuetext", "aria-valuenow", "aria-valuemin", "aria-valuemax", "aria-controls",
-    "aria-labelledby", "aria-describedby", "aria-activedescendant",
+    "aria-busy", "aria-multiline", "aria-readonly", "aria-required", "aria-label",
+    "aria-description", "aria-valuetext", "aria-valuenow", "aria-valuemin", "aria-valuemax",
+    "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant",
 ];
 
 /// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 23 fields,
@@ -89,6 +89,7 @@ pub fn visit_aria_attrs_scoped(
         if a11y.busy() { emit("aria-busy", "true"); }
         if a11y.multiline() { emit("aria-multiline", "true"); }
         if a11y.read_only() { emit("aria-readonly", "true"); }
+        if a11y.required() { emit("aria-required", "true"); }
         let label = a11y.label();
         if !label.is_empty() {
             emit("aria-label", label);

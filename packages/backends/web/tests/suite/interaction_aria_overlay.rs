@@ -52,6 +52,7 @@ fn all_23_accessibility_fields_emit_identically_in_visitor_and_ssr() {
             .busy(true)
             .multiline(true)
             .read_only(true)
+            .required(true)
             .label("Country")
             .hint("Choose a country")
             .value_text("50 percent")
@@ -99,6 +100,7 @@ fn all_23_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         ("aria-busy", "true"),
         ("aria-multiline", "true"),
         ("aria-readonly", "true"),
+        ("aria-required", "true"),
         ("aria-label", "Country"),
         ("aria-description", "Choose a country"),
         ("aria-valuetext", "50 percent"),

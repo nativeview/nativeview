@@ -16,7 +16,7 @@ bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept {
          a.selected == b.selected && a.current == b.current && a.expanded == b.expanded && a.pressed == b.pressed &&
          same_f(a.value_now, b.value_now) && same_f(a.value_min, b.value_min) && same_f(a.value_max, b.value_max) &&
          a.disabled == b.disabled && a.hidden == b.hidden && a.secure == b.secure && a.multiline == b.multiline &&
-         a.read_only == b.read_only && a.modal == b.modal && a.live == b.live && a.invalid == b.invalid &&
+         a.read_only == b.read_only && a.required == b.required && a.modal == b.modal && a.live == b.live && a.invalid == b.invalid &&
          a.busy == b.busy && a.multiselectable == b.multiselectable && a.orientation == b.orientation &&
          a.autocomplete == b.autocomplete && a.controls == b.controls && a.labelled_by == b.labelled_by &&
          a.described_by == b.described_by && a.active_descendant == b.active_descendant;
@@ -142,7 +142,7 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   s.modal = a.modal;
   s.live = a.live;
   s.invalid = a.invalid;
-  s.busy = a.busy; s.multiline = a.multiline; s.read_only = a.read_only;
+  s.busy = a.busy; s.multiline = a.multiline; s.read_only = a.read_only; s.required = a.required;
   s.multiselectable = a.multiselectable;
   s.orientation = a.orientation;
   s.autocomplete = a.autocomplete;
@@ -170,7 +170,7 @@ void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& s) {
     gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_LEVEL);
   }
   gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE, s.multiline ? TRUE : FALSE,
-                                 GTK_ACCESSIBLE_PROPERTY_READ_ONLY, s.read_only ? TRUE : FALSE,
+                                 GTK_ACCESSIBLE_PROPERTY_READ_ONLY, s.read_only ? TRUE : FALSE, GTK_ACCESSIBLE_PROPERTY_REQUIRED, s.required ? TRUE : FALSE,
                                  GTK_ACCESSIBLE_PROPERTY_MODAL, s.modal ? TRUE : FALSE,
                                  GTK_ACCESSIBLE_PROPERTY_MULTI_SELECTABLE, s.multiselectable ? TRUE : FALSE, -1);
   if (s.orientation.has_value()) {

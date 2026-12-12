@@ -75,6 +75,7 @@ impl OverlaySpec {
     }
 
     /// Manual (`popover="manual"`) top-layer region: no light dismiss, never a close-request target.
+    #[cfg(test)]
     pub(crate) fn manual_popover(open: bool) -> Self {
         let mut options = OverlayFlags::MANUAL;
         if open {

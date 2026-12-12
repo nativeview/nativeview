@@ -432,6 +432,9 @@ pub struct Accessibility {
     /// Indicates an editable widget is not currently modifiable (`aria-readonly`).
     #[effect(semantics)]
     pub read_only: bool,
+    /// Indicates user input is required on a form control before submission (`aria-required`).
+    #[effect(semantics)]
+    pub required: bool,
     /// Explicit accessible label (`aria-label`).
     #[effect(semantics)]
     pub label: Str,

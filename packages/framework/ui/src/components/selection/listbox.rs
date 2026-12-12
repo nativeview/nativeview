@@ -18,33 +18,9 @@ use crate::positioning::{Placement, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{Layer, Theme};
 
-/// Selectable option entry shared across [`crate::Select`] and [`crate::Combobox`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListOption {
-    /// Machine-readable value submitted or reported on selection.
-    pub value: String,
-    /// Human-readable option label displayed in the listbox.
-    pub label: String,
-    /// When `true`, keyboard navigation and selection skip this option.
-    pub disabled: bool,
-}
-
-impl ListOption {
-    /// Creates an enabled option with `value` and display `label`.
-    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            value: value.into(),
-            label: label.into(),
-            disabled: false,
-        }
-    }
-
-    /// Sets whether this option is disabled.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-}
+/// Selectable option entry shared across [`crate::Select`], [`crate::Combobox`], and
+/// [`nativeview_primitives::combobox`].
+pub use nativeview_primitives::combobox::ListOption;
 
 /// First enabled index in `0..len`.
 #[inline]

@@ -183,6 +183,7 @@ struct AccessibilityData {
   bool busy = false;
   bool multiline = false;
   bool read_only = false;
+  bool required = false;
   uint32_t relations = 0u;  // `ResourceId` (`nv.res.aria_relations`), 0 = none
 };
 
@@ -562,6 +563,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                r.boolean(NV_TABLE_ACCESSIBILITY_BUSY),
                                r.boolean(NV_TABLE_ACCESSIBILITY_MULTILINE),
                                r.boolean(NV_TABLE_ACCESSIBILITY_READ_ONLY),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_REQUIRED),
                                r.bits(NV_TABLE_ACCESSIBILITY_RELATIONS)};
   }
   return n;
