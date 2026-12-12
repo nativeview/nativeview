@@ -23,7 +23,8 @@ pub use error::{
 };
 pub use manifest::{
     LoadedGuestBundle, Manifest, ManifestError, ManifestLoader, ManifestLoaderConfig,
-    ManifestPermissions, NormalizedTargetUrl, RouteEntry, TrustTier, WasmAssetSpec, WasmCache,
+    ManifestPermissions, NormalizedTargetUrl, OriginCacheEviction, RouteEntry, TrustTier,
+    WasmAssetSpec, WasmCache,
 };
 pub use policy::{
     lookup_module_policy, Capability, ClearOriginReport, ModulePolicyEntry, OriginId,

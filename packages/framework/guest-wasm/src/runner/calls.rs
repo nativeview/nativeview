@@ -109,6 +109,7 @@ pub(crate) struct GuestVm {
     pub(crate) sanitizer: Nv02Sanitizer,
     pub(crate) override_sync: Arc<OverrideSyncState>,
     pub(crate) telemetry: Arc<GuestTelemetryState>,
+    pub(crate) last_fuel_budget: u64,
     pub(crate) trapped: Option<GuestTrapState>,
     pub(crate) torn_down: bool,
     pub(crate) render_buf: Vec<u8>,
@@ -146,6 +147,7 @@ impl GuestVm {
 
     #[inline]
     pub(crate) fn set_fuel(&mut self, fuel: u64) {
+        self.last_fuel_budget = fuel;
         let _ = self.store.set_fuel(fuel);
     }
 
@@ -587,7 +589,12 @@ impl GuestVm {
             reload_gen,
         };
         self.trapped = Some(state.clone());
-        self.telemetry.record_trap(state.clone());
+        let budget = if self.last_fuel_budget != 0 {
+            self.last_fuel_budget
+        } else {
+            self.limits.call_fuel
+        };
+        self.telemetry.record_trap(state.clone(), budget);
         self.handle = 0;
         self.override_sync
             .has_overrides

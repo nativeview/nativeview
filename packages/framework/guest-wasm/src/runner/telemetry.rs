@@ -36,11 +36,13 @@ impl GuestTelemetryState {
             .store(budget.saturating_sub(fuel_remaining), Ordering::Release);
     }
 
-    pub(crate) fn record_trap(&self, trap: GuestTrapState) {
+    pub(crate) fn record_trap(&self, trap: GuestTrapState, budget: u64) {
         self.memory_bytes
             .store(trap.memory_bytes, Ordering::Release);
         self.fuel_remaining
             .store(trap.fuel_remaining, Ordering::Release);
+        self.fuel_used_last_call
+            .store(budget.saturating_sub(trap.fuel_remaining), Ordering::Release);
         *self.trapped.lock().unwrap_or_else(|e| e.into_inner()) = Some(trap);
     }
 }
@@ -117,5 +119,31 @@ impl WasmGuestTelemetry {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::GuestTrapKind;
+
+    #[test]
+    fn record_trap_updates_fuel_used_last_call() {
+        let state = GuestTelemetryState::new(1024 * 1024, 50_000);
+        state.record_trap(
+            GuestTrapState {
+                kind: GuestTrapKind::FuelExhausted,
+                operation: "nv_guest_render",
+                message: "out of fuel".into(),
+                fuel_remaining: 0,
+                memory_bytes: 65_536,
+                origin_id: "abc".into(),
+                reload_gen: 1,
+            },
+            50_000,
+        );
+        assert_eq!(state.fuel_remaining.load(Ordering::Acquire), 0);
+        assert_eq!(state.fuel_used_last_call.load(Ordering::Acquire), 50_000);
+        assert_eq!(state.memory_bytes.load(Ordering::Acquire), 65_536);
     }
 }

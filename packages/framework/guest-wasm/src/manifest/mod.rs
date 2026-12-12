@@ -10,9 +10,11 @@ use std::path::PathBuf;
 
 use nativeview_http::{HttpClient, HttpClientConfig, HttpError, HttpHeader, HttpRequest, SchemePolicy, SsrfPolicy};
 
+use crate::policy::OriginId;
+
 pub use cache::{
     canonical_signature_message, decompress_bounded, sha256_hex, verify_ed25519_signature,
-    CachedManifestEntry, WasmCache,
+    CachedManifestEntry, OriginCacheEviction, WasmCache,
 };
 pub use parse::{
     extract_manifest_link_href, parse_manifest_json, resolve_href_against, NormalizedTargetUrl,
@@ -306,6 +308,7 @@ impl ManifestLoader {
             });
         }
 
+        let origin_id = OriginId::from_canonical_origin(&target.canonical_origin);
         let (wasm_bytes, cache_hit) = if let Some(cached) = self.cache.get_wasm(&route.wasm.sha256) {
             if cached.len() as u64 != route.wasm.size_bytes {
                 return Err(ManifestError::SizeMismatch {
@@ -313,6 +316,9 @@ impl ManifestLoader {
                     actual: cached.len(),
                 });
             }
+            let _ = self
+                .cache
+                .record_wasm_for_origin(&origin_id, &route.wasm.sha256);
             (cached, true)
         } else {
             let wasm_url = resolve_href_against(&manifest_url, &route.wasm.url)?;
@@ -331,7 +337,8 @@ impl ManifestLoader {
                 &target.canonical_origin,
                 trust_tier,
             )?;
-            self.cache.put_wasm(&route.wasm.sha256, &bytes)?;
+            self.cache
+                .put_wasm_for_origin(&origin_id, &route.wasm.sha256, &bytes)?;
             (bytes, false)
         };
 
@@ -440,7 +447,10 @@ impl ManifestLoader {
             )));
         }
         let etag = resp.header("etag");
-        let _ = self.cache.put_manifest(url, &resp.body, etag);
+        let origin_id = OriginId::from_canonical_origin(expected_origin);
+        let _ = self
+            .cache
+            .put_manifest_for_origin(&origin_id, url, &resp.body, etag);
         Ok(Some(resp.body))
     }
 

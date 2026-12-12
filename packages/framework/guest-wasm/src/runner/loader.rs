@@ -163,6 +163,7 @@ impl GuestVm {
             sanitizer,
             override_sync,
             telemetry,
+            last_fuel_budget: limits.create_fuel,
             trapped: None,
             torn_down: false,
             render_buf: Vec::new(),
@@ -203,7 +204,10 @@ impl GuestVm {
             return Err(GuestLoadError::CreateFailed);
         }
         vm.handle = handle;
-        vm.sync_telemetry(vm.limits.create_fuel);
+        let create_used = vm.limits.create_fuel.saturating_sub(vm.fuel_remaining());
+        let remaining = vm.limits.call_fuel.saturating_sub(create_used);
+        vm.telemetry
+            .record_call(vm.memory_bytes(), vm.limits.call_fuel, remaining);
         Ok(vm)
     }
 
