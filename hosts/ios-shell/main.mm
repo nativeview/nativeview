@@ -31,7 +31,12 @@ void register_companion_plugins(void *view, void *) {
 std::atomic<uint32_t> gNextIosSurfaceId{1u};
 
 uint32_t NvAllocateIosSurfaceId(void) {
-  return gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
+  uint32_t id = gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  while (id == 0u || id == NV_COMPANION_APPLE_DEV_SHEET_SURFACE_ID)
+    id = gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
+#endif
+  return id;
 }
 
 NSString * _Nullable NvResolveAppDylibPath(void) {
@@ -67,9 +72,22 @@ NvIosPairConfig NvParsePairURL(NSURL * _Nullable url) {
   return parsed ? NvPairConfigFromCpp(*parsed) : NvIosPairConfig{};
 }
 
+bool NvShouldUseCompanionForLaunch(void) {
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+#if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
+  if (nv::ios::e2e::is_probe_enabled()) return false;
+#endif
+  return NvResolveAppDylibPath().length == 0;
+#else
+  return false;
+#endif
+}
+
 NvIosPairConfig NvResolveLaunchPairConfig(void) {
-  const bool thinClient = (NvResolveAppDylibPath().length == 0);
-  return NvPairConfigFromCpp(nv::apple::resolve_launch_pair_config(thinClient));
+  // In Companion mode never fall back to stale saved `NvLastPairURI` in `NSUserDefaults`.
+  const bool allowSaved =
+      (NvResolveAppDylibPath().length == 0) && !NvShouldUseCompanionForLaunch();
+  return NvPairConfigFromCpp(nv::apple::resolve_launch_pair_config(allowSaved));
 }
 
 }  // namespace
@@ -169,7 +187,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 
 - (void)teardownSurface {
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  nv_companion_apple_teardown();
+  nv_companion_apple_teardown_if_primary((__bridge const void *)self.componentView);
 #endif
   [self.componentView teardownNvSession];
 }
@@ -226,10 +244,10 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   }
 #endif
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  if (NvResolveAppDylibPath().length == 0 &&
-      nv_companion_apple_ios_attach((__bridge void *)self.componentView, self.surfaceId,
-                                    (__bridge void *)self, &register_companion_plugins, nullptr)) {
-    if (self.pairEndpoint.length > 0) (void)nv_companion_apple_open_url(self.pairEndpoint);
+  if (NvShouldUseCompanionForLaunch() &&
+      nv_companion_apple_ios_try_attach((__bridge void *)self.componentView, self.surfaceId,
+                                        (__bridge void *)self, self.pairEndpoint,
+                                        self.pairTransport, &register_companion_plugins, nullptr)) {
 #if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
     nv::ios::notify_splash_first_frame();
 #endif
@@ -357,7 +375,8 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
     return;
   }
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  if (nv_companion_apple_open_url(url.absoluteString)) return;
+  const bool preAttach = (rootVC == nil || !rootVC.didAttemptLoad) && NvShouldUseCompanionForLaunch();
+  if (nv_companion_apple_route_url(url.absoluteString, preAttach)) return;
 #endif
   // `nv://pair?...` configures the thin-client pairing session; it is never an app deep link.
   if (NvParsePairURL(url).endpoint.length > 0) {
@@ -541,6 +560,9 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
     [_activeScenes removeAllObjects];
     [_sessionSurfaceIds removeAllObjects];
   }
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  nv_companion_apple_teardown();
+#endif
 #if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
   nv::ios::unregister_os_modules();
 #endif

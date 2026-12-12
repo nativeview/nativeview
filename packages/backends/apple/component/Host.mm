@@ -250,11 +250,14 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _schedulePump];
     return;
   }
-  if (!_inFrameHook && _onBeforeFrame != nil) {
-    _inFrameHook = YES;
-    _onBeforeFrame();
-    _inFrameHook = NO;
-    if (_tornDown) return;
+  if (!_inFrameHook) {
+    void (^beforeFrame)(void) = _onBeforeFrame;
+    if (beforeFrame != nil) {
+      _inFrameHook = YES;
+      beforeFrame();
+      _inFrameHook = NO;
+      if (_tornDown) return;
+    }
   }
   const CFTimeInterval now = CACurrentMediaTime();
   _lastFrameStartNs = nv::host::steady_now_ns();
@@ -272,10 +275,15 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     [self _cancelTickPacing];
     [self drainEmittedEvents];
   }
-  if (!_inFrameHook && _onAfterFrame != nil) {
-    _inFrameHook = YES;
-    _onAfterFrame();
-    _inFrameHook = NO;
+  if (_tornDown) return;
+  if (!_inFrameHook) {
+    void (^afterFrame)(void) = _onAfterFrame;
+    if (afterFrame != nil) {
+      _inFrameHook = YES;
+      afterFrame();
+      _inFrameHook = NO;
+      if (_tornDown) return;
+    }
   }
   _lastFrameEndNs = nv::host::steady_now_ns();
 }

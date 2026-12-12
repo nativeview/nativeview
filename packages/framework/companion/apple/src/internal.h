@@ -4,17 +4,22 @@
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
 
+#include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace nv::companion::apple {
+
+inline constexpr uint32_t kDevSheetSurfaceId = NV_COMPANION_APPLE_DEV_SHEET_SURFACE_ID;
 
 struct BridgeState {
   NvCompanion *handle = nullptr;
   __weak NvAppleComponentViewBase *primary_view = nil;
   __weak NvAppleComponentHost *primary_host = nil;
   uint32_t primary_surface_id = 1u;
-  uint32_t allow_local_dev = 0u;
+  /// `-1` = unresolved, `0` = disabled, `1` = enabled. Atomic for lock-free off-main-thread reads.
+  std::atomic<int8_t> allow_local_dev{-1};
   bool primary_attached = false;
   bool polling = false;
   NvCompanionAppleRegisterPluginsFn register_plugins = nullptr;

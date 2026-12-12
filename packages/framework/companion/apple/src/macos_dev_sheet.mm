@@ -9,20 +9,19 @@
 
 namespace {
 
-constexpr uint32_t kDevSheetSurfaceId = 2u;
 constexpr NSInteger kCompanionMenuTag = 0x4E56434D;  // 'NVCM'
 constexpr CGFloat kDevSheetWidth = 440.0;
 constexpr CGFloat kDevSheetHeight = 620.0;
 
 }  // namespace
 
-/// Secondary host-owned AppKit surface view with dedicated `surfaceId = 2` for `DevSheetApp`.
+/// Secondary host-owned AppKit surface view with dedicated reserved `surfaceId` for `DevSheetApp`.
 @interface NvCompanionMacDevSheetView : NvAppKitSurfaceView
 @end
 
 @implementation NvCompanionMacDevSheetView
 - (uint32_t)nvInitialSurfaceId {
-  return kDevSheetSurfaceId;
+  return nv::companion::apple::kDevSheetSurfaceId;
 }
 @end
 
@@ -136,7 +135,7 @@ constexpr CGFloat kDevSheetHeight = 620.0;
     [panel center];
   }
 
-  [devHost adoptExternalSurfaceId:kDevSheetSurfaceId attached:YES];
+  [devHost adoptExternalSurfaceId:nv::companion::apple::kDevSheetSurfaceId attached:YES];
   [panel makeKeyAndOrderFront:nil];
 }
 
@@ -179,6 +178,14 @@ constexpr CGFloat kDevSheetHeight = 620.0;
     self.keyMonitor = nil;
   }
   [self closeDevSheet];
+  if (NSApp != nil && NSApp.mainMenu != nil) {
+    NSMenuItem *companionItem = [NSApp.mainMenu itemWithTag:kCompanionMenuTag];
+    if (companionItem != nil) {
+      [NSApp.mainMenu removeItem:companionItem];
+    }
+  }
+  self.homeItem = nil;
+  self.reloadItem = nil;
 }
 
 @end
@@ -235,8 +242,10 @@ void macos_install_shortcuts_and_menu() noexcept {
         addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                      handler:^NSEvent * _Nullable(NSEvent *event) {
                                        if (event.isARepeat) return event;
-                                       const NSEventModifierFlags mods =
-                                           event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+                                       const NSEventModifierFlags relevantMask =
+                                           NSEventModifierFlagCommand | NSEventModifierFlagShift |
+                                           NSEventModifierFlagOption | NSEventModifierFlagControl;
+                                       const NSEventModifierFlags mods = event.modifierFlags & relevantMask;
                                        const NSEventModifierFlags expected =
                                            NSEventModifierFlagCommand | NSEventModifierFlagShift;
                                        if (mods == expected &&
@@ -315,12 +324,28 @@ bool nv_companion_apple_macos_attach(void *root_view,
                                      void *register_ctx) {
   if (root_view == nullptr) return false;
   NvAppleComponentViewBase *view = (__bridge NvAppleComponentViewBase *)root_view;
-  nv::companion::apple::macos_install_shortcuts_and_menu();
   const bool ok = nv::companion::apple::bind_primary_surface(view, surface_id, register_plugins, register_ctx);
   if (ok) {
+    nv::companion::apple::macos_install_shortcuts_and_menu();
     nv::companion::apple::macos_sync_menu_state();
   }
   return ok;
+}
+
+bool nv_companion_apple_macos_try_attach(void *root_view,
+                                         uint32_t surface_id,
+                                         NSString *pair_connect,
+                                         NvCompanionAppleRegisterPluginsFn register_plugins,
+                                         void *register_ctx) {
+  const bool had_cold_launch = nv_companion_apple_has_pending_urls();
+  if (!nv_companion_apple_should_attach_for_pair(pair_connect)) return false;
+  if (!nv_companion_apple_macos_attach(root_view, surface_id, register_plugins, register_ctx)) {
+    return false;
+  }
+  if (!had_cold_launch && pair_connect.length > 0 && nv_companion_apple_is_pair_url(pair_connect)) {
+    (void)nv_companion_apple_open_url(pair_connect);
+  }
+  return true;
 }
 
 void nv_companion_apple_macos_toggle_dev_sheet(void) {

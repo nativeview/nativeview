@@ -71,11 +71,18 @@ void headless_runtime_wake_cb(void *ctx) {
   std::shared_ptr<std::atomic<bool>> _hotReloadAlive;
   std::unique_ptr<nv::host::HotReloadClient> _hotReload;
   std::unordered_map<uint32_t, nv::hybrid::SurfaceOpenSpec> _flyoutSpecs;
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  BOOL _launchFinished;
+#endif
 }
 
 - (void)_deliverUrl:(nullable NSString *)url {
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  if (nv_companion_apple_open_url(url)) return;
+  const bool preAttach = !_launchFinished && self.dylibPath.length == 0 &&
+                         (self.initialPresence == nv::hybrid::AppPresence::Standard ||
+                          self.pairConnect.length > 0) &&
+                         nv_companion_apple_should_attach_for_pair(self.pairConnect);
+  if (nv_companion_apple_route_url(url, preAttach)) return;
 #endif
   const char *utf8 = url.UTF8String;
   if (utf8 != nullptr && _osModules != nullptr) (void)_osModules->linking().handleIncomingUrl(utf8);
@@ -355,6 +362,9 @@ void headless_runtime_wake_cb(void *ctx) {
   if (self.initialPresence != nv::hybrid::AppPresence::Standard && self.pairConnect.length == 0) {
     [self _bootHeadlessControllerWithApi:api];
     [self _startHotReloadIfConfigured];
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+    _launchFinished = YES;
+#endif
     return;
   }
 
@@ -370,18 +380,23 @@ void headless_runtime_wake_cb(void *ctx) {
                                             frame:NSMakeRect(0, 0, initW, initH)
                                           present:NO];
   NSWindow *window = [self.windowManager windowForSurfaceId:self.primarySurfaceId];
-  if (rootView == nil || window == nil) return;
+  if (rootView == nil || window == nil) {
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+    _launchFinished = YES;
+#endif
+    return;
+  }
   [window center];
   [window makeKeyAndOrderFront:nil];
   [NSApp activate];
   nv::macos::attach_splash_window((__bridge void *)window);
 
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  if (self.dylibPath.length == 0) {
+  if (self.dylibPath.length == 0 && nv_companion_apple_should_attach_for_pair(self.pairConnect)) {
     register_opted_in_plugins(rootView, _osModules.get());
-    (void)nv_companion_apple_macos_attach((__bridge void *)rootView, self.primarySurfaceId,
-                                          &register_companion_plugins, _osModules.get());
-    if (self.pairConnect.length > 0) (void)nv_companion_apple_open_url(self.pairConnect);
+    (void)nv_companion_apple_macos_try_attach((__bridge void *)rootView, self.primarySurfaceId,
+                                              self.pairConnect, &register_companion_plugins,
+                                              _osModules.get());
     nv::macos::notify_splash_first_frame();
   } else
 #endif
@@ -404,6 +419,9 @@ void headless_runtime_wake_cb(void *ctx) {
     }
     nv::macos::notify_splash_first_frame();
   }
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  _launchFinished = YES;
+#endif
   [self _startHotReloadIfConfigured];
 }
 
