@@ -5,6 +5,7 @@
 #include <nv/host/platform/glib_helpers.hpp>
 #include <nv/os_modules/ui_dispatch_gtk.hpp>
 #include <nv/system_env/locale_parser.hpp>
+#include <nv/system_env/theme_helpers_c.h>
 
 #include <cmath>
 #include <mutex>
@@ -153,6 +154,10 @@ nv::hybrid::RawThemeSnapshot sample_theme_on_ui_thread(GtkSystemEnvHost::State& 
         env_theme != nullptr && contains_ascii_dark(env_theme)) {
       snap.colorScheme = nv::hybrid::RawColorScheme::Dark;
     }
+  }
+  if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
+    snap.colorScheme = env_scheme == 2u ? nv::hybrid::RawColorScheme::Dark
+                                        : nv::hybrid::RawColorScheme::Light;
   }
   return snap;
 }

@@ -8,11 +8,10 @@
 
 #include <nv/apple/demo_app.hpp>
 #include <nv/host/runtime_session.hpp>
+#include <nv/system_env/theme_helpers_c.h>
 
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <string>
 
@@ -29,12 +28,10 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
 
   NSApplication *app = [NSApplication sharedApplication];
   [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
-  if (const char *scheme = std::getenv("NV_COLOR_SCHEME"); scheme != nullptr) {
-    if (std::strcmp(scheme, "dark") == 0) {
-      [app setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
-    } else if (std::strcmp(scheme, "light") == 0) {
-      [app setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
-    }
+  if (const uint8_t env_scheme = nv_sysenv_c_env_color_scheme_override(); env_scheme != 0u) {
+    NSAppearanceName name =
+        env_scheme == 2u ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+    [app setAppearance:[NSAppearance appearanceNamed:name]];
   }
 
   const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);

@@ -1,5 +1,6 @@
 //! Thin `nv_get_interface` `cdylib` leaf for `nativeview-example-motion-showcase`
 //! (`[INV:app-export-leaf-only]`).
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use nativeview_abi::SurfaceId;
 use nativeview_app::{ReactiveAppSpec, ReactiveSurfaceApp};

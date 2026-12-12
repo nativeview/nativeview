@@ -4,13 +4,23 @@
 #define NV_SYSTEM_ENV_THEME_HELPERS_C_H
 
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 
 /* Optional process-level appearance override via `NV_COLOR_SCHEME=dark|light`
  * for deterministic headless captures & CI (0 = unset/live OS, 1 = Light, 2 = Dark). */
 static inline uint8_t nv_sysenv_c_env_color_scheme_override(void) {
-  const char* raw = getenv("NV_COLOR_SCHEME");
+  const char* raw = NULL;
+#if defined(_WIN32)
+  char buf[16];
+  size_t len = 0u;
+  if (getenv_s(&len, buf, sizeof(buf), "NV_COLOR_SCHEME") == 0 && len > 1u) {
+    raw = buf;
+  }
+#else
+  raw = getenv("NV_COLOR_SCHEME");
+#endif
   if (raw == NULL || raw[0] == '\0') return 0u;
   if ((raw[0] == 'd' || raw[0] == 'D') && (raw[1] == 'a' || raw[1] == 'A') &&
       (raw[2] == 'r' || raw[2] == 'R') && (raw[3] == 'k' || raw[3] == 'K') && raw[4] == '\0') {

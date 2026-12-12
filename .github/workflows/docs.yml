@@ -136,6 +136,10 @@ jobs:
         with:
           prefix-key: docs-capture-${{ matrix.artifact }}
 
+      - name: Setup MSVC developer environment
+        if: matrix.os == 'windows-latest'
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Setup Node.js (headless Chrome CDP capture)
         if: contains(matrix.platforms, 'web') || contains(matrix.platforms, 'tui')
         uses: actions/setup-node@v4
@@ -155,7 +159,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-cli-${{ runner.os }}-wbg-${{ steps.wbg.outputs.version }}-v1
+          key: wasm-bindgen-only-${{ runner.os }}-wbg-${{ steps.wbg.outputs.version }}-v1
 
       - name: Install Ubuntu capture dependencies (skia, web, tui)
         if: matrix.os == 'ubuntu-latest' && !contains(matrix.platforms, 'linux')
@@ -198,6 +202,8 @@ jobs:
 
       - name: Capture live native demo screenshots
         shell: bash
+        env:
+          NV_SKIP_CODEGEN: "1"
         run: |
           mkdir -p dist/demos-out
           for plat in ${{ matrix.platforms }}; do
@@ -209,6 +215,7 @@ jobs:
           done
 
       - name: Upload captured demo screenshots
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -238,13 +245,11 @@ jobs:
           VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache wasm-bindgen-cli & wasm-tools binaries
+      - name: Cache wasm-bindgen-cli
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/bin/wasm-bindgen
-            ~/.cargo/bin/wasm-tools
-          key: wasm-cli-${{ runner.os }}-wbg-${{ steps.wbg.outputs.version }}-v1
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-only-${{ runner.os }}-wbg-${{ steps.wbg.outputs.version }}-v1
 
       - name: Install WASM build tools and Skia link dependencies
         run: |

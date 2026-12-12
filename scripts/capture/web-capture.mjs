@@ -22,6 +22,16 @@ import {
   stopChrome,
 } from "../../hosts/web-shell/e2e/cdp.mjs";
 
+function parseNumberFlag(flag, raw, allowZero = false) {
+  const v = Number(raw);
+  if (!Number.isFinite(v) || (allowZero ? v < 0 : v <= 0)) {
+    throw new Error(
+      `${flag} must be a finite number ${allowZero ? ">= 0" : "> 0"}, got '${raw}'`
+    );
+  }
+  return v;
+}
+
 function parseArgs(argv) {
   const opts = {
     mode: "web",
@@ -51,13 +61,13 @@ function parseArgs(argv) {
       case "--input": opts.input = path.resolve(next()); break;
       case "--out": opts.out = path.resolve(next()); break;
       case "--theme": opts.theme = next(); break;
-      case "--width": opts.width = Number(next()); break;
-      case "--height": opts.height = Number(next()); break;
-      case "--scale": opts.scale = Number(next()); break;
+      case "--width": opts.width = parseNumberFlag(a, next()); break;
+      case "--height": opts.height = parseNumberFlag(a, next()); break;
+      case "--scale": opts.scale = parseNumberFlag(a, next()); break;
       case "--wait-expr": opts.waitExpr = next(); break;
       case "--hide-selector": opts.hideSelector = next(); break;
-      case "--timeout-ms": opts.timeoutMs = Number(next()); break;
-      case "--settle-ms": opts.settleMs = Number(next()); break;
+      case "--timeout-ms": opts.timeoutMs = parseNumberFlag(a, next()); break;
+      case "--settle-ms": opts.settleMs = parseNumberFlag(a, next(), true); break;
       case "-h":
       case "--help":
         console.log(
@@ -184,6 +194,7 @@ async function runWebCapture(opts, cdp) {
     fs.writeFileSync(opts.out, buf);
     console.log(`Captured web (${opts.theme}) ${dim.width}x${dim.height} -> ${opts.out}`);
   } finally {
+    server.closeAllConnections?.();
     await new Promise((r) => server.close(r));
   }
 }
@@ -248,6 +259,23 @@ async function main() {
   const chromeBin = findChromeBinary();
   const chrome = await launchHeadlessChrome(chromeBin);
   let cdp = null;
+  let stopped = false;
+  const shutdown = async () => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      if (cdp) cdp.close();
+    } catch {}
+    await stopChrome(chrome);
+  };
+  const onSigInt = () => {
+    shutdown().finally(() => process.exit(130));
+  };
+  const onSigTerm = () => {
+    shutdown().finally(() => process.exit(143));
+  };
+  process.once("SIGINT", onSigInt);
+  process.once("SIGTERM", onSigTerm);
   try {
     cdp = await connectFirstPage(chrome);
     if (opts.mode === "svg") {
@@ -258,8 +286,9 @@ async function main() {
       throw new Error(`Unknown --mode '${opts.mode}' (expected 'web' or 'svg')`);
     }
   } finally {
-    if (cdp) cdp.close();
-    await stopChrome(chrome);
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
+    await shutdown();
   }
 }
 

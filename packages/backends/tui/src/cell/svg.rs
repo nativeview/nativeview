@@ -21,6 +21,7 @@ fn push_xml_escaped(out: &mut String, s: &str) {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
+            '\u{FFFE}' | '\u{FFFF}' => out.push(' '),
             c if c.is_control() => out.push(' '),
             c => out.push(c),
         }
@@ -228,5 +229,26 @@ mod tests {
 
         let light_svg = grid.to_svg(false);
         assert!(light_svg.contains("fill=\"#f8fafc\""));
+    }
+
+    #[test]
+    fn to_svg_strips_xml_1_0_controls_and_noncharacters() {
+        let mut escaped = String::new();
+        push_xml_escaped(&mut escaped, "A\u{FFFE}\u{FFFF}\x07\x0bZ");
+        assert_eq!(escaped, "A    Z");
+
+        let mut grid = CellGrid::new(5, 1);
+        let fg = TermColor::Rgb(255, 255, 255);
+        let bg = TermColor::default();
+        grid.set_char(0, 0, 'A', fg, bg, CellAttrs::default());
+        grid.set_char(1, 0, '\u{FFFE}', fg, bg, CellAttrs::default());
+        grid.set_char(2, 0, '\u{FFFF}', fg, bg, CellAttrs::default());
+        grid.set_char(3, 0, '\x07', fg, bg, CellAttrs::default());
+        grid.set_char(4, 0, 'Z', fg, bg, CellAttrs::default());
+        let svg = grid.to_svg(true);
+        assert!(!svg.contains('\u{FFFE}'));
+        assert!(!svg.contains('\u{FFFF}'));
+        assert!(!svg.contains('\x07'));
+        assert!(svg.contains(">A   Z</text>"));
     }
 }
