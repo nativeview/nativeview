@@ -1,6 +1,6 @@
 ---
 title: "Terminal (TUI)"
-description: "Run Native View Engine apps in Unix and Windows terminals via nativeview-backend-tui and nativeview-tui-shell with hot reload, inline graphics, OSC 52 clipboard, and live dark/light switching."
+description: "Run Native View Engine apps in Unix and Windows terminals via nativeview-backend-tui and nativeview-tui-shell with hot reload, inline scrollback mode, terminal chrome, suspend/resume, inline graphics, OSC 52 clipboard, and live dark/light switching."
 order: 9
 ---
 
@@ -32,8 +32,9 @@ Set `NV_TUI_SHELL_BIN` to point `nv dev` at a prebuilt `nativeview-tui-shell` bi
 `nativeview-tui-shell` runs either a compiled app `cdylib` or its built-in interactive `nativeview-ui` demo, and supports headless UTF-8 cell-grid capture for scripts and CI:
 
 ```bash title="Demo, local cdylib, WebSocket hot reload, and headless text snapshot"
-# Built-in interactive UI demo
+# Built-in interactive UI demo (alternate screen or inline scrollback mode)
 cargo run -p nativeview-tui-shell -- --demo
+cargo run -p nativeview-tui-shell -- --demo --inline --max-rows 12
 
 # Compiled app cdylib with live nv dev WebSocket (default ws://127.0.0.1:8089)
 cargo run -p nativeview-tui-shell -- --dylib target/debug/libnativeview_studio_workspace.dylib
@@ -42,21 +43,27 @@ cargo run -p nativeview-tui-shell -- --dylib target/debug/libnativeview_studio_w
 cargo run -p nativeview-tui-shell -- target/debug/libnativeview_studio_workspace.dylib --ws ws://127.0.0.1:8089
 cargo run -p nativeview-tui-shell -- target/debug/libnativeview_studio_workspace.dylib --no-ws
 
-# Headless UTF-8 cell-grid snapshot to stdout (`-`) or a file (no TTY required)
+# Headless UTF-8 cell-grid (or .svg) snapshot to stdout (`-`) or a file (no TTY required)
 cargo run -p nativeview-tui-shell -- --demo --width 80 --height 24 --screenshot -
+cargo run -p nativeview-tui-shell -- --demo --inline --max-rows 12 --screenshot -
 cargo run -p nativeview-tui-shell -- --dylib target/debug/libnativeview_studio_workspace.dylib \
   --width 100 --height 30 --screenshot screen.txt
 ```
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--demo` | *(when no dylib given)* | Run the built-in interactive `NodeStore` + `nativeview-ui` demo |
+| `--demo [<slug>]` | *(when no dylib given)* | Run the built-in interactive `NodeStore` + `nativeview-ui` demo, or forward `set_props("demo", slug)` to a loaded dylib |
 | `--dylib <path>` / `<dylib_path>` | *(none)* | Path to a compiled app `cdylib` exporting `nv_get_interface` |
+| `--prop <key=value>` | *(none)* | Forward a string launch prop via `set_props` (repeatable) |
+| `--theme <dark\|light>` | *(terminal-detected)* | Override `ColorScheme` and forward `set_props("theme", ...)` |
+| `--chrome <full\|minimal>` | *(none)* | Forward shell chrome mode via `set_props("chrome", ...)` |
 | `--ws <url>` | `ws://127.0.0.1:8089` *(with dylib)* | Connect to a `nv dev` WebSocket hot-reload server |
 | `--no-ws` | `false` | Disable the hot-reload WebSocket client |
 | `--width <cols>` | `80` | Headless terminal width in character columns (`1..=65535`) |
 | `--height <rows>` | `24` | Headless terminal height in character rows (`1..=65535`) |
-| `--screenshot <path>` | *(none)* | Render one headless UTF-8 cell-grid frame to `<path>` (or `-` for stdout) and exit |
+| `--inline` | `false` | Render inline in the normal terminal scrollback buffer without entering the alternate screen |
+| `--max-rows <rows>` | *(terminal height)* | Cap inline view height in rows (automatically enables `--inline`) |
+| `--screenshot <path>` | *(none)* | Render one headless UTF-8 cell-grid frame (or `.svg` when `<path>` ends in `.svg`) to `<path>` (`-` for stdout) and exit |
 
 ## Layout Units and `PlatformLook::Terminal`
 
@@ -119,14 +126,103 @@ Raster surfaces (images, SVG vector pictures via `tiny-skia`, canvas, GPU canvas
 - **DEC mode 2027 (`CSI ? 2027 h`)**: Enabled when confirmed by `DECRQM 2027` for consistent wide-character and ZWJ grapheme cluster widths.
 - **OSC 8 hyperlinks**: Emitted for linked text runs (with control-byte sanitization) and cleanly closed at run and frame boundaries.
 
+## Inline Scrollback Mode (`--inline`)
+
+By default, `nativeview-tui-shell` presents in the terminal's alternate screen buffer (`\x1b[?1049h` / `\x1b[?1049l`). Pass `--inline` (and optionally `--max-rows <rows>`) to render inside the normal terminal scrollback buffer instead:
+
+```bash title="Run inline in the normal terminal scrollback buffer"
+cargo run -p nativeview-tui-shell -- --demo --inline --max-rows 12
+```
+
+In inline mode:
+
+- The alternate screen is never entered or exited (`\x1b[?1049h` and `\x1b[?1049l` are omitted on startup, suspend, normal exit, and panic teardown).
+- `AnsiFlusher` uses relative vertical cursor movements (`CUU`/`CUD`) and never emits absolute row moves (`CUP`/`VPA`), growing via `\r\n` and clearing trimmed rows with `ED 0` (`\x1b[J`).
+- SGR mouse reporting (`1000`/`1002`/`1003`/`1006`) stays disabled by default so native terminal text selection and scrollback wheel scrolling continue to work without row misalignment.
+- On clean exit or suspend, `TuiBackend::finish_inline` moves the cursor below the last rendered inline row and emits `\r\n` so the shell prompt never overwrites lower UI rows.
+- When emitting inline Sixel graphics into a view shorter than the terminal height, `AnsiFlusher` reserves a spare row before the Sixel payload so the terminal does not scroll inline row 0 out of place.
+
+When embedding `TuiBackend` directly, configure inline mode via `ScreenMode`, measure intrinsic height with `measure_inline_rows`, switch between alt-screen and inline at runtime with `transition_screen_mode` (which pops and re-pushes the per-screen Kitty keyboard stack around `\x1b[?1049h`/`l`), and print persistent log lines into scrollback above the live region with `write_above_inline`:
+
+```rust title="Configure ScreenMode::Inline and print scrollback lines above the live UI"
+use nativeview_backend_tui::{ScreenMode, TuiBackend};
+
+let mut backend = TuiBackend::new(80, 24);
+backend.set_screen_mode(ScreenMode::Inline { max_rows: Some(12) });
+
+let mut out = Vec::new();
+backend.write_above_inline("Build finished in 420 ms", &mut out);
+```
+
+## Declarative Terminal Chrome and `TuiAppScene`
+
+`TuiBackend` maintains declarative, dirty-masked `TerminalChrome` state flushed alongside cell diffs (or standalone via `flush_pending_chrome` when `has_pending_chrome()` is true) so unchanged steady-state frames emit zero chrome bytes and allocate nothing:
+
+- **Window title (`OSC 0`)**: `backend.set_window_title(Some("My App".into()))` emits `OSC 0;<sanitized> ST` (control characters stripped, capped at 256 bytes) and clears it (`OSC 0; ST`) on clean exit.
+- **Taskbar / tab indicator (`OSC 9;4`)**: `backend.set_indicator(Some(Osc94Indicator::Normal(45)))` supports `Normal(u8)`, `Error(u8)`, `Warning(u8)` (percentages clamped to `0..=100`), and `Indeterminate`, and clears via `OSC 9;4;0 ST` on `None`, suspend, and teardown.
+- **Program status (`OSC 7501`)**: `backend.set_program_status(Some(ProgramStatus::working().with_percent(60).with_message("Indexing")))` reports structured lifecycle states (`Idle`, `Working`, `Done`, `Blocked(Option<ProgramStatusKind::{Permission, Question, Auth}>)`, `Error`, `Clear`). On clean exit, `flush_exit_chrome` clears transient `Working`/`Blocked`/`Idle` states while preserving `Done` and `Error`.
+- **Program resume (`OSC 7577`)**: `backend.set_program_resume(Some(ProgramResume::new(["my-cli", "--resume"]).with_dir("/workspace")))` emits an HMAC-SHA256–signed resume descriptor whenever the terminal exports `OSC7577_TOKEN` (no-op when unset) and preserves active resume descriptors on exit.
+
+```rust title="Update declarative terminal chrome on TuiBackend"
+use nativeview_backend_tui::{Osc94Indicator, ProgramResume, ProgramStatus, TuiBackend};
+
+let mut backend = TuiBackend::new(80, 24);
+backend.set_window_title(Some("Build Monitor".into()));
+backend.set_indicator(Some(Osc94Indicator::Normal(75)));
+backend.set_program_status(Some(
+    ProgramStatus::working()
+        .with_percent(75)
+        .with_message("Compiling workspace"),
+));
+backend.set_program_resume(Some(ProgramResume::new(["monitor", "--attach"])));
+```
+
+On interactive startup, `nativeview-tui-shell` registers `TuiAppScene` globally as the `AppSceneBackend` Direct-FFI provider:
+
+- `set_surface_title(SurfaceId::ROOT, title)` updates `TerminalChrome`'s `OSC 0` window title and wakes the frame loop.
+- `request_app_quit()` and `close_surface(SurfaceId::ROOT, _)` trigger clean shell shutdown (non-`ROOT` surface IDs return `NvModStatus::InvalidArg`).
+- `capabilities()` reports single-surface terminal capabilities and `list_displays()` returns the current viewport as a single primary display; multi-window, flyout, sheet, and badge methods return `NvModStatus::Unsupported`.
+
+## Terminal Suspend, Resume, and Interactive Subprocesses
+
+- **Unix `Ctrl+Z` / `SIGTSTP` / `SIGCONT`**: Because raw mode clears `ISIG`, `nativeview-tui-shell` handles `Ctrl+Z` outside editable text inputs (and inside editable inputs when not consumed by undo), as well as external `SIGTSTP` signals. Before stopping, the shell finishes any inline region, calls `TtyDriver::park`, restores `SIGTSTP` to default, and suspends. When resumed with `fg` (`SIGCONT`), it reinstalls the handler, calls `TtyDriver::unpark`, re-reads window size, re-probes cell pixel dimensions (`CSI 16t`/`14t`), calls `TuiBackend::invalidate_for_resume()`, and forces a full repaint.
+- **`TtyDriver::park` and `TtyDriver::unpark`**: Non-destructively restores original cooked `termios` (Unix) or console modes (Windows), pops Kitty keyboard mode, emits teardown escapes, drains in-flight queries, and disarms the global panic teardown guard while parked—without consuming saved terminal state so `unpark` can re-enter raw mode and re-enable negotiated modes cleanly.
+- **Interactive subprocess handoff (`TtyDriver::exec_interactive`)**: Parks the TTY, optionally removes `OSC7577_TOKEN` from the child environment (`strip_resume_token = true`) so the child cannot clobber the parent's resume slot, isolates parent interrupt signals while waiting on the child, and restores raw mode via an RAII unpark guard even if spawning fails or panics:
+
+```rust title="Hand the terminal to an interactive child process"
+use std::process::Command;
+use nativeview_backend_tui::terminal::input::VtInputDecoder;
+use nativeview_backend_tui::terminal::probe::TerminalCaps;
+use nativeview_backend_tui::terminal::tty::TtyDriver;
+
+fn launch_editor(
+    tty: &mut TtyDriver,
+    caps: &TerminalCaps,
+    decoder: &mut VtInputDecoder,
+) -> std::io::Result<std::process::ExitStatus> {
+    let mut cmd = Command::new("vi");
+    cmd.arg("notes.md");
+    tty.exec_interactive(&mut cmd, tty.is_alt_screen(), caps, decoder, true)
+}
+```
+
+## Bandwidth, Cursor Fidelity, and Idle Efficiency
+
+- **Compact ANSI diffs**: `AnsiFlusher` selects the shortest valid cursor movement (`\r`, `\b`, `CUF`, `CUB`, `CHA`, `VPA`, `CUD`, `CUU`, or `CUP`) with `xenl` pending-wrap safety, and compresses uniform trailing blank runs (`>= 4` dirty cells) with Erase in Line (`EL`, `\x1b[K`) whenever Background Color Erase (`bce`) is supported.
+- **Hardware cursor blink and color**: `HardwareCursor` supports blinking vs. steady `DECSCUSR` shapes (`blink: bool`) and explicit caret color (`color: Option<ColorRgba>`) via `OSC 12;#rrggbb ST`, reset via `OSC 112 ST` when returning to default or on teardown.
+- **Zero-wakeup idle parking**: When no frame redraw, animation tick, pending chrome update, or `Escape` disambiguation timer is active, `nativeview-tui-shell` parks indefinitely in `poll(-1)` (Unix) or `INFINITE` wait (Windows), waking immediately on input, app/WebSocket wakes, or signals via an async-signal-safe wake pipe.
+- **Window-size clamping**: Reported terminal dimensions clamp to `1..=4096` per axis and at most `1 Mi` total cells (`MAX_TERMINAL_DIM`, `MAX_TERMINAL_CELLS`).
+- **Shutdown query draining**: Before restoring cooked mode on clean exit or `park()`, `TtyDriver` disables input reporting (`mouse`/`focus`/`paste`/`2031`) and drains any in-flight terminal query replies (up to `50 ms`, with bounded extension up to `100 ms` if a VT sequence is mid-flight) so late probe replies never leak into the shell prompt.
+- **Live resize cell-pixel re-probing**: On `SIGWINCH` resize and `SIGCONT` resume, `nativeview-tui-shell` emits `CSI 16t` and `CSI 14t` to refresh cell pixel dimensions (for example after moving a terminal window between standard and Retina displays), keeping explicit `CSI 16t` metrics prioritized over `CSI 14t` window-pixel division.
+
 ## Keyboard, Mouse, Focus, and Scroll Behavior
 
 - **Keyboard**: Enables the Kitty keyboard protocol (`CSI > 3 u`) when supported for unambiguous modifiers, key release, and repeat events; falls back to legacy VT/xterm escape decoding with a `35 ms` standalone `Escape` disambiguation timer.
 - **Mouse**: Enables SGR 1006 mouse tracking (`?1000h`, `?1002h`, `?1003h`, `?1006h`) for clicks, pointer hover/active states, text drag selection, and vertical/horizontal scroll wheel input.
-- **Focus and hardware cursor**: `Tab` / `Shift+Tab` traverses focusable nodes and scrolls newly focused targets into view. Terminal focus-out (`?1004h`) cancels active pointer grabs and saves/restores the focused node on return. When an editable text input is focused, the hardware cursor (`CUP` + `DECSCUSR`) tracks the active caret; otherwise the cursor stays hidden.
+- **Focus and hardware cursor**: `Tab` / `Shift+Tab` traverses focusable nodes and scrolls newly focused targets into view. Terminal focus-out (`?1004h`) cancels active pointer grabs and saves/restores the focused node on return. When an editable text input is focused, the hardware cursor (`DECSCUSR` shape/blink + `OSC 12` color) tracks the active caret; otherwise the cursor stays hidden.
 - **Bracketed paste**: Enabled via `?2004h`; pasted text routes into the focused editable control or dispatches a `"paste"` custom event.
-- **Scrolling**: Mouse wheel scrolls the scroll container under the cursor (`3` rows / `4` columns per tick). When unconsumed by the app, `ArrowUp`, `ArrowDown`, `PageUp`, and `PageDown` scroll the active scroll container.
-- **Exit and terminal cleanup**: `Escape` first routes a close request to the topmost open overlay (modal or popover); with no overlay open, `Escape` exits cleanly. `Ctrl+C` exits cleanly outside editable inputs (inside an editable input, it copies active selection first). `TtyDriver` restores raw mode, exits the alternate screen (`?1049l`), disables mouse/focus/paste/2027/2031 modes, pops Kitty keyboard mode (`CSI < u`), resets `DECSCUSR 0`, restores cursor visibility (`?25h`), and resets SGR (`CSI 0 m`) via `Drop`, a panic hook, and `SIGINT`/`SIGTERM`/`SIGHUP` handlers.
+- **Scrolling**: Mouse wheel scrolls the scroll container under the cursor (`3` rows / `4` columns per tick) in alternate-screen mode. When unconsumed by the app, `ArrowUp`, `ArrowDown`, `PageUp`, and `PageDown` scroll the active scroll container.
+- **Exit and terminal cleanup**: `Escape` first routes a close request to the topmost open overlay (modal or popover); with no overlay open, `Escape` exits cleanly. `Ctrl+C` exits cleanly outside editable inputs (inside an editable input, it copies active selection first). On exit, `nativeview-tui-shell` finishes inline positioning (if inline), flushes exit chrome (`OSC 0`, `OSC 9;4;0`, `OSC 7501`), disables input reporting, and drains in-flight queries; `TtyDriver` then restores cooked mode, exits the alternate screen (`?1049l`, only when active), disables mouse/focus/paste/2027/2031 modes, pops Kitty keyboard mode (`CSI < u`), resets `DECSCUSR 0` and cursor color (`OSC 112`), restores cursor visibility (`?25h`), and resets SGR (`CSI 0 m`) via `Drop`, a panic hook, and `SIGINT`/`SIGTERM`/`SIGHUP` handlers.
 
 ## Running Over SSH
 

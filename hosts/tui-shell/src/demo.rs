@@ -178,15 +178,7 @@ fn demo_root(
                             Input(
                                 value: move || note.get(),
                                 placeholder: "Type note...",
-                                nv_style: move || {
-                                    let is_dark = dark.get();
-                                    TypedStyle::new()
-                                        .width(Dimension::Points(24.0 * 8.0))
-                                        .height(Dimension::Points(16.0))
-                                        .padding_x(8.0)
-                                        .bg(if is_dark { ColorRgba::rgb(30, 41, 59) } else { ColorRgba::rgb(255, 255, 255) })
-                                        .border(1.0, if is_dark { ColorRgba::rgb(100, 116, 139) } else { ColorRgba::rgb(148, 163, 184) })
-                                },
+                                nv_style: TypedStyle::new().width(Dimension::Points(24.0 * 8.0)),
                                 on_change: move |v| note.set(v),
                             )
                             NativeSegmentedControl(

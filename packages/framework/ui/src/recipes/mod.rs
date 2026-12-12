@@ -235,10 +235,21 @@ static DEFAULT_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(|| RecipeThem
 static TERMINAL_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(build_terminal_recipe_theme);
 
 fn build_terminal_recipe_theme() -> RecipeTheme {
-    let theme = RecipeTheme::default().extend_badge(|_, slots| {
-        slots.root = core::mem::take(&mut slots.root)
-            .merge(tw!("py-0 border-0 rounded-none px-1"));
-    });
+    let theme = RecipeTheme::default()
+        .extend_badge(|_, slots| {
+            slots.root = core::mem::take(&mut slots.root)
+                .merge(tw!("py-0 border-0 rounded-none px-1"));
+        })
+        .extend_input(|props, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
+            slots.field = core::mem::take(&mut slots.field).merge(tw!(
+                "min-h-0 py-0 px-2 border hc:border border-input rounded-none leading-none \
+                 focus:ring-1 focus:-outline-offset-1 focus-visible:ring-1 focus-visible:-outline-offset-1"
+            ));
+            if props.multiline {
+                slots.field = core::mem::take(&mut slots.field).merge(tw!("min-h-12"));
+            }
+        });
     #[cfg(feature = "overlays")]
     let theme = theme
         .extend_select(|props, slots| {

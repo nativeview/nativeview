@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nativeview_abi::{ColorRgba, ColorScheme, EventBatchBuf, FrameId, NodeId};
+use nativeview_abi::{ColorRgba, ColorScheme, EventBatchBuf, FrameId, NodeId, SurfaceId};
+use nativeview_app_scene::AppSceneBackend;
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::probe::{
     color_scheme_from_bg, run_startup_probe, TerminalCaps,
@@ -211,6 +212,9 @@ pub(crate) fn run_interactive(
         nativeview_backend_tui::CellMetrics::default().viewport_for_cells(size.cols, size.rows);
     let tui_app_scene = Arc::new(TuiAppScene::new(initial_vp, wake_fn));
     let _app_scene_ops_guard = register_global_app_scene(&tui_app_scene);
+    if matches!(target, LaunchTarget::Demo) {
+        let _ = tui_app_scene.set_surface_title(SurfaceId::ROOT.raw(), "Native View TUI");
+    }
     let mut host = AppHost::open(
         target,
         size.cols,

@@ -44,6 +44,23 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         assert_eq!(root.layout().padding.right, 4.0, "terminal badge px-1 right");
     }
 
+    // 1b. Input: single-row cell-aligned field (min-h-0, py-0, px-2, 1pt border, rounded-none, gap-0).
+    let input_single = (rt.input)(&InputRecipeProps::default());
+    let input_root = resolve(&input_single.root, &tv);
+    let input_field = resolve(&input_single.field, &tv);
+    assert_eq!(input_root.layout().gap, 0.0, "terminal input root gap-0");
+    assert_eq!(
+        input_field.layout().min_height,
+        Dimension::Points(0.0),
+        "terminal single-line input min-h-0"
+    );
+    assert_eq!(input_field.layout().padding.top, 0.0, "terminal input py-0 top");
+    assert_eq!(input_field.layout().padding.bottom, 0.0, "terminal input py-0 bottom");
+    assert_eq!(input_field.layout().padding.left, 8.0, "terminal input px-2 left");
+    assert_eq!(input_field.layout().padding.right, 8.0, "terminal input px-2 right");
+    assert_eq!(input_field.style().border_width, 1.0, "terminal input 1pt border");
+    assert_eq!(input_field.style().border_radius, 0.0, "terminal input rounded-none");
+
     #[cfg(feature = "overlays")]
     {
         // 2. Select trigger: 1 row tall at any probed CSI 16t cell height (min-h-0), py-0, border-0, inset focus outline.

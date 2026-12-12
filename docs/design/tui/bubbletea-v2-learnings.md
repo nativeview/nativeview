@@ -1,7 +1,19 @@
 # TUI Improvements Inspired by Bubble Tea v2 — Blueprint
 
-**Status:** Reviewed & approved v2 (2026-12-12)
+**Status:** Shipped (2026-12-12)
 **Parent Design:** [docs/design/tui/README.md](./README.md) ([ADR-020](../../architecture.md#adr-020-tui-render-target))
+
+## Shipped Commits
+
+| Slice | Summary | Landed Commits |
+| :--- | :--- | :--- |
+| Blueprint | Reviewed design blueprint | `29a1ef05c` |
+| Slice 1 | Zero-wakeup idle parking, plausible size clamping, shutdown query drain, live `CSI 16t`/`14t` resize re-probe | `8b8b53c6b`, `69b8e44df` |
+| Slice 2 | `flush/` split, shortest-byte cursor moves, `EL` (`\x1b[K`) compression, `DECSCUSR` blink & `OSC 12`/`112` cursor color | `29266a8b4`, `8c8f5f2ee` |
+| Slice 3 | Declarative `TerminalChrome` (`OSC 0`, `OSC 9;4`, `OSC 7501`, `OSC 7577`) & `TuiAppScene` Direct-FFI provider | `e01901460`, `bd1063df8`, `b56e6b15d` |
+| Slice 4 | Non-destructive `TtyDriver::park`/`unpark`, `exec_interactive` handoff, Unix `Ctrl+Z`/`SIGTSTP`/`SIGCONT` | `b9f6e7601`, `9ea40affd` |
+| Slice 5 | `ScreenMode::Inline`, `measure_inline_rows`, `sixelSpareRow`, per-screen Kitty stack, `write_above_inline`, `--inline`/`--max-rows` | `f914de335` |
+| Slice 6 | End-to-end PTY verification, live terminal dogfooding fixes (`PlatformLook::Terminal` `Input` recipe & demo `OSC 0`), user docs & roadmap updates | *(this slice)* |
 
 ---
 
