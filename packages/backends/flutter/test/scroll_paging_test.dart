@@ -128,6 +128,9 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
   List<RuntimeEvent> get snapEvents =>
       dispatched.where((e) => e.scrollEvent == NvScrollEvent.snap).toList();
 
+  int _frames = 0;
+  @override
+  int get frameCount => _frames;
   @override
   bool get isDisposed => _disposed;
   @override
@@ -223,6 +226,7 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
   bool tick([double dtSeconds = 0]) {
     if (_disposed) return false;
     _tickPending = false;
+    _frames++;
     onTick?.call();
     _absorb();
     return true;
@@ -509,5 +513,101 @@ void main() {
     final dis = _PagingTestController(paging: false, listenSnap: false, listenPrepare: true, disabled: true);
     addTearDown(() { if (!dis.isDisposed) dis.dispose(); });
     expect(dis.dispatchScrollPrepare(dis.scrollerId, 0.0, 200.0, 200.0, 400.0), isFalse);
+  });
+
+  testWidgets('computeWheelLookahead walks nested cross-axis/boundary scrollers, accumulates post-wheel offset, and guards non-finite sizes', (tester) async {
+    ({SceneReader scene, int outerId, int innerId}) buildNestedScene({
+      required int outerAxes,
+      required int innerAxes,
+      Offset outerOffset = Offset.zero,
+      Offset innerOffset = Offset.zero,
+      Rect innerViewport = const Rect.fromLTWH(0, 0, 200, 150),
+      Rect innerContent = const Rect.fromLTWH(0, 0, 600, 600),
+      Rect outerContent = const Rect.fromLTWH(0, 0, 200, 1000),
+    }) {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 300, 300));
+      final outer = b.node(const Rect.fromLTWH(0, 0, 200, 200), parent: root);
+      b.node(outerContent, parent: outer);
+      b.bits(scrollShape, outer, ScrollTable.axes, outerAxes);
+      b.events(scrollShape, outer, ScrollTable.eventsWord, NvScrollEventSet.scroll | NvScrollEventSet.prepare);
+      b.scrollOffset(outer, outerOffset.dx, outerOffset.dy);
+
+      final inner = b.node(innerViewport, parent: outer);
+      b.node(innerContent, parent: inner);
+      b.bits(scrollShape, inner, ScrollTable.axes, innerAxes);
+      b.events(scrollShape, inner, ScrollTable.eventsWord, NvScrollEventSet.scroll | NvScrollEventSet.prepare);
+      b.scrollOffset(inner, innerOffset.dx, innerOffset.dy);
+      return (scene: b.build(), outerId: outer, innerId: inner);
+    }
+
+    final c = _PagingTestController(paging: false, listenSnap: false, listenPrepare: true);
+    addTearDown(() { if (!c.isDisposed) c.dispose(); });
+
+    // 1. Nested cross-axis scroller: vertical wheel on horizontal inner continues to vertical outer.
+    var built = buildNestedScene(outerAxes: NvScrollAxes.vertical, innerAxes: NvScrollAxes.horizontal);
+    c._scene = built.scene;
+    final crossAxis = c.computeWheelLookahead(built.innerId, const Offset(0, 100));
+    expect(crossAxis, isNotNull);
+    expect(crossAxis!.id, built.outerId, reason: 'cross-axis inner scroller must delegate lookahead to outer scroller');
+    expect(crossAxis.y, closeTo(100.0, 0.5), reason: 'lookahead starts from post-wheel offset (0 + 100)');
+    expect(crossAxis.h, closeTo(400.0, 0.5), reason: 'viewport (200) + lookahead (200)');
+
+    // 2. Same-frame accumulated post-wheel offset: second wheel advances from 100 -> 220 before tick.
+    final secondWheel = c.computeWheelLookahead(built.innerId, const Offset(0, 120));
+    expect(secondWheel, isNotNull);
+    expect(secondWheel!.id, built.outerId);
+    expect(secondWheel.y, closeTo(220.0, 0.5), reason: 'second wheel in same frame must accumulate post-wheel offset');
+    expect(secondWheel.h, closeTo(440.0, 0.5), reason: 'viewport (200) + lookahead (240)');
+
+    // 3. Boundary skip: inner vertical scroller already at bottom (maxY = 450) skips to outer.
+    c._frames++; // reset per-frame wheel accumulator
+    built = buildNestedScene(
+      outerAxes: NvScrollAxes.vertical,
+      innerAxes: NvScrollAxes.vertical,
+      innerOffset: const Offset(0, 450),
+    );
+    c._scene = built.scene;
+    final atBottom = c.computeWheelLookahead(built.innerId, const Offset(0, 80));
+    expect(atBottom, isNotNull);
+    expect(atBottom!.id, built.outerId, reason: 'inner scroller at bottom boundary must continue walking to outer');
+    expect(atBottom.y, closeTo(80.0, 0.5));
+
+    // At top (0) scrolling upward when both inner and outer are at 0 returns null (no-op spam avoided).
+    c._frames++;
+    built = buildNestedScene(
+      outerAxes: NvScrollAxes.vertical,
+      innerAxes: NvScrollAxes.vertical,
+      outerOffset: Offset.zero,
+      innerOffset: Offset.zero,
+    );
+    c._scene = built.scene;
+    expect(c.computeWheelLookahead(built.innerId, const Offset(0, -80)), isNull);
+
+    // 4. Non-scrollable inner (content == viewport) continues walking to outer.
+    c._frames++;
+    built = buildNestedScene(
+      outerAxes: NvScrollAxes.vertical,
+      innerAxes: NvScrollAxes.vertical,
+      innerViewport: const Rect.fromLTWH(0, 0, 200, 150),
+      innerContent: const Rect.fromLTWH(0, 0, 200, 150),
+    );
+    c._scene = built.scene;
+    final nonScrollableInner = c.computeWheelLookahead(built.innerId, const Offset(0, 60));
+    expect(nonScrollableInner, isNotNull);
+    expect(nonScrollableInner!.id, built.outerId);
+
+    // 5. Non-finite viewport/content/delta never throws from .clamp() and safely skips or returns null.
+    c._frames++;
+    built = buildNestedScene(
+      outerAxes: NvScrollAxes.vertical,
+      innerAxes: NvScrollAxes.vertical,
+      innerViewport: const Rect.fromLTWH(0, 0, double.nan, 150),
+    );
+    c._scene = built.scene;
+    final nanInner = c.computeWheelLookahead(built.innerId, const Offset(0, 60));
+    expect(nanInner, isNotNull);
+    expect(nanInner!.id, built.outerId, reason: 'non-finite inner viewport must safely skip to finite outer');
+    expect(c.computeWheelLookahead(built.innerId, const Offset(double.nan, double.infinity)), isNull);
   });
 }

@@ -16,6 +16,11 @@ final class _SessionResources implements NvSceneResources {
 final Expando<Map<Key64, NvTableOverlay<NvOverlayNodeSnapshot>>> _leafMeasurerState =
     Expando<Map<Key64, NvTableOverlay<NvOverlayNodeSnapshot>>>('nvLeafMeasurers');
 
+/// Per-frame live wheel offset accumulator so consecutive wheel events before the next published
+/// scene project lookahead from the post-wheel offset rather than stale pre-frame `scrollShift`.
+final Expando<({int frame, Map<int, Offset> offsets})> _pendingWheelOffsetState =
+    Expando<({int frame, Map<int, Offset> offsets})>('nvPendingWheelOffsets');
+
 /// Intrinsic leaf-measurer registration helpers for [NvCanvasController] (ABI v19).
 extension NvCanvasControllerLeafMeasurer on NvCanvasController {
   /// Registers a host intrinsic leaf measurer for [tableKey] and schedules a relayout tick.
@@ -157,30 +162,81 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
     return true;
   }
 
-  /// Projects a 1-step lookahead `ScrollEvent::Prepare` rectangle along [delta] for the nearest
-  /// subscribed scroll ancestor of [nodeId] so upcoming virtualized rows pre-mount in the same
-  /// Flutter frame before paint.
-  void _prepareWheelLookahead(int nodeId, Offset delta, int timestampUs) {
-    if (isDisposed || nodeId == 0) return;
-    final spec = withTree((t) {
+  /// Projects a lookahead `ScrollEvent::Prepare` rectangle along [delta] for the nearest enabled
+  /// subscribed scroll ancestor of [nodeId] that can advance along [delta], using live per-frame
+  /// post-wheel offsets so upcoming virtualized rows pre-mount in the same Flutter frame.
+  @visibleForTesting
+  ({int id, double x, double y, double w, double h})? computeWheelLookahead(
+    int nodeId,
+    Offset delta,
+  ) {
+    if (isDisposed || nodeId == 0) return null;
+    final rawDx = delta.dx.isFinite ? delta.dx : 0.0;
+    final rawDy = delta.dy.isFinite ? delta.dy : 0.0;
+    if (rawDx.abs() < 1.0 && rawDy.abs() < 1.0) return null;
+    var wheelState = _pendingWheelOffsetState[this];
+    if (wheelState == null || wheelState.frame != frameCount) {
+      wheelState = (frame: frameCount, offsets: <int, Offset>{});
+      _pendingWheelOffsetState[this] = wheelState;
+    }
+    final liveOffsets = wheelState.offsets;
+    return withTree((t) {
       var cur = t.s.indexOf(nodeId), depth = 0;
       while (cur > 0 && cur < t.s.nodeCapacity && t.s.isLive(cur) && depth < t.s.nodeCapacity) {
         if (!t.isDisplayNone(cur) && t.wantsScrollPrepare(cur) && !t.isSubtreeDisabled(cur)) {
           final axes = t.scrollAxes(cur);
           final allowX = axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both;
           final allowY = axes == NvScrollAxes.vertical || axes == NvScrollAxes.both;
-          final dx = allowX && delta.dx.isFinite ? delta.dx : 0.0;
-          final dy = allowY && delta.dy.isFinite ? delta.dy : 0.0;
-          if (dx.abs() < 1.0 && dy.abs() < 1.0) return null;
-          final rect = t.rectOf(cur);
-          if (rect.width <= 0 || rect.height <= 0) return null;
-          final content = t.contentSize(cur);
-          final curOff = t.scrollShift(cur);
-          final maxX = math.max(0.0, content.width - rect.width);
-          final maxY = math.max(0.0, content.height - rect.height);
-          final tx = (curOff.dx + dx * 2.0).clamp(0.0, maxX).toDouble();
-          final ty = (curOff.dy + dy * 2.0).clamp(0.0, maxY).toDouble();
-          return (id: t.s.nodeId(cur), x: tx, y: ty, w: rect.width, h: rect.height);
+          final dx = allowX ? rawDx : 0.0;
+          final dy = allowY ? rawDy : 0.0;
+          if (dx.abs() >= 1.0 || dy.abs() >= 1.0) {
+            final rect = t.rectOf(cur);
+            final content = t.contentSize(cur);
+            final shift = t.scrollShift(cur);
+            if (rect.width.isFinite &&
+                rect.height.isFinite &&
+                rect.width > 0 &&
+                rect.height > 0 &&
+                content.width.isFinite &&
+                content.height.isFinite &&
+                shift.dx.isFinite &&
+                shift.dy.isFinite) {
+              final contentW = math.max(rect.width, content.width);
+              final contentH = math.max(rect.height, content.height);
+              final maxX = math.max(0.0, contentW - rect.width);
+              final maxY = math.max(0.0, contentH - rect.height);
+              final id = t.s.nodeId(cur);
+              final base = liveOffsets[id] ?? shift;
+              final preX = base.dx.isFinite ? base.dx.clamp(0.0, maxX).toDouble() : 0.0;
+              final preY = base.dy.isFinite ? base.dy.clamp(0.0, maxY).toDouble() : 0.0;
+              final canAdvanceX = (dx > 0 && preX < maxX - 0.5) || (dx < 0 && preX > 0.5);
+              final canAdvanceY = (dy > 0 && preY < maxY - 0.5) || (dy < 0 && preY > 0.5);
+              if (canAdvanceX || canAdvanceY) {
+                final postX = (preX + (canAdvanceX ? dx : 0.0)).clamp(0.0, maxX).toDouble();
+                final postY = (preY + (canAdvanceY ? dy : 0.0)).clamp(0.0, maxY).toDouble();
+                liveOffsets[id] = Offset(postX, postY);
+                final lx = canAdvanceX
+                    ? (dx.abs() * 2.0).clamp(rect.width, 2.0 * rect.width).toDouble()
+                    : 0.0;
+                final ly = canAdvanceY
+                    ? (dy.abs() * 2.0).clamp(rect.height, 2.0 * rect.height).toDouble()
+                    : 0.0;
+                final rx0 = (canAdvanceX && dx < 0) ? math.max(0.0, postX - lx) : postX;
+                final rx1 = (canAdvanceX && dx > 0)
+                    ? math.min(contentW, postX + rect.width + lx)
+                    : math.min(contentW, postX + rect.width);
+                final ry0 = (canAdvanceY && dy < 0) ? math.max(0.0, postY - ly) : postY;
+                final ry1 = (canAdvanceY && dy > 0)
+                    ? math.min(contentH, postY + rect.height + ly)
+                    : math.min(contentH, postY + rect.height);
+                final rw = rx1 - rx0;
+                final rh = ry1 - ry0;
+                if (rw > 0 && rh > 0) {
+                  return (id: id, x: rx0, y: ry0, w: rw, h: rh);
+                }
+              }
+            }
+          }
         }
         if (t.isTopLayerRoot(cur)) break;
         final pid = t.s.parentId(cur);
@@ -192,6 +248,10 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
       }
       return null;
     });
+  }
+
+  void _prepareWheelLookahead(int nodeId, Offset delta, int timestampUs) {
+    final spec = computeWheelLookahead(nodeId, delta);
     if (spec != null) {
       dispatch([RuntimeEvent.scrollPrepare(spec.id, spec.x, spec.y, spec.w, spec.h, timestampUs: timestampUs)]);
     }

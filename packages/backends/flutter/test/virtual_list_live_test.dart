@@ -78,22 +78,42 @@ void _expectRowVisibleInScroller(NvCanvasController c, String needle) {
   );
 }
 
-/// Counts live non-hidden text nodes matching [prefix] inside [scrollerSlot] whose visual rect
-/// intersects [scrollerSlot]'s viewport rect.
-int _visibleRowCountInScroller(NvSceneTree t, int scrollerSlot, String prefix) {
+/// Counts live non-hidden text nodes matching [prefix] inside [scrollerSlot]: both rows intersecting
+/// the viewport and lookahead rows mounted strictly below the viewport, plus the highest row index.
+({int visible, int belowViewport, int maxRowIndex}) _rowStatsInScroller(
+  NvSceneTree t,
+  int scrollerSlot,
+  String prefix,
+) {
   final textTable = t.s.findTable(TextTable.key);
-  if (textTable == null || scrollerSlot <= 0) return 0;
+  if (textTable == null || scrollerSlot <= 0) {
+    return (visible: 0, belowViewport: 0, maxRowIndex: -1);
+  }
   final scrollerRect = t.visualRect(scrollerSlot);
   var visible = 0;
+  var belowViewport = 0;
+  var maxRowIndex = -1;
+  final re = RegExp(r'Row #(\d+)');
   for (var i = 1; i < t.s.nodeCapacity; i++) {
     if (!t.s.isLive(i) || t.isDisplayNone(i)) continue;
     final row = t.s.rowOf(textTable, i);
     if (row < 0) continue;
-    if (!t.s.str(textTable, row, TextTable.text).contains(prefix)) continue;
+    final text = t.s.str(textTable, row, TextTable.text);
+    if (!text.contains(prefix)) continue;
     if (_scrollAncestor(t, i) != scrollerSlot) continue;
-    if (t.visualRect(i).overlaps(scrollerRect)) visible++;
+    final r = t.visualRect(i);
+    if (r.overlaps(scrollerRect)) {
+      visible++;
+    } else if (r.top >= scrollerRect.bottom - 0.5) {
+      belowViewport++;
+    }
+    final m = re.firstMatch(text);
+    if (m != null) {
+      final idx = int.tryParse(m.group(1)!) ?? -1;
+      if (idx > maxRowIndex) maxRowIndex = idx;
+    }
   }
-  return visible;
+  return (visible: visible, belowViewport: belowViewport, maxRowIndex: maxRowIndex);
 }
 
 void main() {
@@ -209,7 +229,7 @@ void main() {
         expect(sc, greaterThan(0));
         return (
           offsetY: t.scrollShift(sc).dy,
-          visibleRows: _visibleRowCountInScroller(t, sc, 'Row #'),
+          visibleRows: _rowStatsInScroller(t, sc, 'Row #').visible,
         );
       });
       expect(offsetY, greaterThan(prevY), reason: 'scroll step $step must advance scroll offset');
@@ -217,19 +237,51 @@ void main() {
       prevY = offsetY;
     }
 
-    // Explicit ScrollEvent::Prepare pre-mounts lookahead rows without mutating scroll offset.
-    final vpRect = c.withTree((t) => t.rectOf(t.s.indexOf(scrollerId)));
-    expect(c.dispatchScrollPrepare(scrollerId, 0.0, prevY + vpRect.height, vpRect.width, vpRect.height), isTrue);
+    // Settle scroll-only state first, then verify explicit ScrollEvent::Prepare mounts additional
+    // lookahead rows strictly below the viewport without mutating scroll offset.
+    await settle(tester, c);
+    final beforePrepare = c.withTree((t) {
+      final sc = t.s.indexOf(scrollerId);
+      return (
+        offsetY: t.scrollShift(sc).dy,
+        vpRect: t.rectOf(sc),
+        stats: _rowStatsInScroller(t, sc, 'Row #'),
+      );
+    });
+    expect(
+      c.dispatchScrollPrepare(
+        scrollerId,
+        0.0,
+        beforePrepare.offsetY + beforePrepare.vpRect.height,
+        beforePrepare.vpRect.width,
+        beforePrepare.vpRect.height * 2.0,
+      ),
+      isTrue,
+    );
     await tester.pump(const Duration(milliseconds: 16));
     expect(c.lastError, isNull);
     final afterPrepare = c.withTree((t) {
       final sc = t.s.indexOf(scrollerId);
       return (
         offsetY: t.scrollShift(sc).dy,
-        visibleRows: _visibleRowCountInScroller(t, sc, 'Row #'),
+        stats: _rowStatsInScroller(t, sc, 'Row #'),
       );
     });
-    expect(afterPrepare.offsetY, closeTo(prevY, 0.5), reason: 'ScrollEvent::Prepare must not mutate scroll offset');
-    expect(afterPrepare.visibleRows, greaterThanOrEqualTo(2));
+    expect(
+      afterPrepare.offsetY,
+      closeTo(beforePrepare.offsetY, 0.5),
+      reason: 'ScrollEvent::Prepare must not mutate scroll offset',
+    );
+    expect(afterPrepare.stats.visible, greaterThanOrEqualTo(2));
+    expect(
+      afterPrepare.stats.belowViewport,
+      greaterThan(beforePrepare.stats.belowViewport),
+      reason: 'ScrollEvent::Prepare must mount additional lookahead rows below the viewport',
+    );
+    expect(
+      afterPrepare.stats.maxRowIndex,
+      greaterThan(beforePrepare.stats.maxRowIndex),
+      reason: 'ScrollEvent::Prepare must extend max mounted row index ahead of the viewport',
+    );
   });
 }
