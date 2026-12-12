@@ -134,6 +134,7 @@ pub use retained::{
 pub use retained::{resolve_dylib_path, HotReloadClient, PendingReloadAckTracker};
 pub use nativeview_layout::{FocusTraversalOutcome, FocusTraverseFlags};
 pub use scene_fact_reader::{SceneFactError, SceneFacts};
+pub use control_block::SurfaceRuntimeRef;
 pub use surface::{SceneReadGuard, SurfaceRuntime};
 pub use tick::TickOutcome;
 pub use wake::{WakeBridge, WakeCallback, WakeToken};

@@ -17,6 +17,7 @@ use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::HotPatchMsg;
 use nv_runtime::{PendingReloadAckTracker, RetainedSession};
 
+use crate::app_scene::{register_global_app_scene, TuiAppScene};
 use crate::cli::LaunchTarget;
 use crate::clipboard::{
     register_global_clipboard, Osc52TextExchange, TerminalIo, TtyOsc52Transport,
@@ -94,6 +95,56 @@ impl Drop for ImageWakeGuard {
     }
 }
 
+#[inline]
+fn drain_pending_title(scene: &TuiAppScene, host: &mut AppHost) {
+    if let Some(title) = scene.take_pending_title() {
+        host.backend_mut()
+            .set_window_title(if title.is_empty() { None } else { Some(title) });
+    }
+}
+
+#[cfg(unix)]
+fn handle_suspend_resume(
+    term_io: &Arc<Mutex<TerminalIo>>,
+    caps: &TerminalCaps,
+    host: &mut AppHost,
+    tui_app_scene: &TuiAppScene,
+    esc_since: &mut Option<Instant>,
+    dirty: &mut bool,
+) -> Result<bool, String> {
+    let resume_sz = {
+        let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
+        let TerminalIo { tty, decoder, .. } = &mut *io;
+        if let Err(e) = tty.park(true, decoder) {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                return Ok(false);
+            }
+            return Err(format!("tty park error: {e}"));
+        }
+        *esc_since = None;
+        tty::suspend_process_via_sigtstp();
+        if let Err(e) = tty.unpark(true, caps) {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                return Ok(false);
+            }
+            return Err(format!("tty unpark error: {e}"));
+        }
+        let _ = tty::take_resize_flag();
+        let sz = tty.window_size().ok();
+        if tty.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
+            tty.note_queries(2);
+        }
+        sz
+    };
+    if let Some(sz) = resume_sz {
+        host.resize_and_recommit(sz)?;
+        tui_app_scene.update_viewport(host.backend().viewport());
+    }
+    host.backend_mut().invalidate_for_resume();
+    *dirty = true;
+    Ok(true)
+}
+
 /// Runs the live interactive terminal event loop over a real TTY with RAII restoration.
 pub(crate) fn run_interactive(
     target: &LaunchTarget,
@@ -135,13 +186,17 @@ pub(crate) fn run_interactive(
         let w = wake.clone();
         Arc::new(move || w.wake())
     };
-    session.services().attach_wake_sink(wake_fn);
+    session.services().attach_wake_sink(Arc::clone(&wake_fn));
     let app_wake: Arc<dyn Fn() + Send + Sync> = {
         let services = Arc::clone(session.services());
         Arc::new(move || services.request_frame_wake())
     };
     nativeview::tui::set_shared_image_wake_sink(Some(Arc::clone(&app_wake)));
     let _image_wake_guard = ImageWakeGuard;
+    let initial_vp =
+        nativeview_backend_tui::CellMetrics::default().viewport_for_cells(size.cols, size.rows);
+    let tui_app_scene = Arc::new(TuiAppScene::new(initial_vp, wake_fn));
+    let _app_scene_ops_guard = register_global_app_scene(&tui_app_scene);
     let mut host = AppHost::open(
         target,
         size.cols,
@@ -151,6 +206,7 @@ pub(crate) fn run_interactive(
         props,
     )?;
     host.backend_mut().configure_from_caps(&caps, size);
+    tui_app_scene.update_viewport(host.backend().viewport());
     if let Some(pinned) = theme
         && color_scheme_from_bg(host.backend().grid().default_bg()) != pinned
     {
@@ -182,8 +238,23 @@ pub(crate) fn run_interactive(
     let mut pending_reload_acks = PendingReloadAckTracker::<u8>::default();
 
     loop {
-        if tty::exit_requested() {
+        if tty::exit_requested() || tui_app_scene.quit_requested() {
             break;
+        }
+
+        #[cfg(unix)]
+        if tty::take_suspend_flag() {
+            if !handle_suspend_resume(
+                &term_io,
+                &caps,
+                &mut host,
+                &tui_app_scene,
+                &mut esc_since,
+                &mut dirty,
+            )? {
+                break;
+            }
+            continue;
         }
 
         if tty::take_resize_flag() {
@@ -193,6 +264,7 @@ pub(crate) fn run_interactive(
                 .window_size();
             if let Ok(sz) = next_sz {
                 host.resize_and_recommit(sz)?;
+                tui_app_scene.update_viewport(host.backend().viewport());
                 dirty = true;
                 let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
                 if io.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
@@ -204,6 +276,8 @@ pub(crate) fn run_interactive(
         if session.services().take_pending_app_wake() {
             dirty = true;
         }
+
+        drain_pending_title(&tui_app_scene, &mut host);
 
         // Drain incoming hot-reload messages; queue ReloadAck until after the new frame flushes.
         if let Some(ws) = session.hot_reload() {
@@ -256,6 +330,7 @@ pub(crate) fn run_interactive(
         // Process any buffered/decoded terminal input events (holding no lock on `term_io` so
         // synchronous OSC 52 clipboard queries can read replies safely).
         let mut quit = false;
+        let mut suspend = false;
         let mut requery_osc11 = false;
         {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
@@ -279,12 +354,31 @@ pub(crate) fn run_interactive(
                 );
                 dirty |= out.dirty;
                 quit |= out.quit;
+                suspend |= out.suspend;
                 requery_osc11 |= out.requery_osc11;
             }
+            tui_app_scene.update_viewport(host.backend().viewport());
         }
-        if quit {
+        if quit || tui_app_scene.quit_requested() {
             break;
         }
+        #[cfg(unix)]
+        if suspend {
+            if !handle_suspend_resume(
+                &term_io,
+                &caps,
+                &mut host,
+                &tui_app_scene,
+                &mut esc_since,
+                &mut dirty,
+            )? {
+                break;
+            }
+            continue;
+        }
+        #[cfg(not(unix))]
+        let _ = suspend;
+        drain_pending_title(&tui_app_scene, &mut host);
         if requery_osc11 {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
             if io.write_all(OSC11_QUERY_SEQ).is_ok() {
@@ -294,7 +388,8 @@ pub(crate) fn run_interactive(
 
         let now_us = start.elapsed().as_micros() as u64;
         let was_animating = host.backend().needs_next_frame();
-        if (dirty || was_animating) && session.clock().is_frame_due(now_us) {
+        let pending_chrome = host.backend().has_pending_chrome();
+        if (dirty || was_animating || pending_chrome) && session.clock().is_frame_due(now_us) {
             let frame_id = session.clock_mut().next_frame(now_us);
             let dt_s = if was_animating {
                 ((now_us.saturating_sub(last_tick_us)) as f32 / 1_000_000.0).clamp(0.0, 0.1)
@@ -304,15 +399,20 @@ pub(crate) fn run_interactive(
             last_tick_us = now_us;
             if dirty {
                 host.commit_frame(frame_id)?;
+                drain_pending_title(&tui_app_scene, &mut host);
             }
             if host.backend().needs_next_frame() && dt_s > 0.0 {
                 let (store, backend) = host.store_and_backend();
                 let _ = backend.advance_animations(store, dt_s);
             }
-            host.ensure_painted();
-            let hw_cursor = host.backend().hardware_cursor();
             ansi_out.clear();
-            host.backend_mut().flush(hw_cursor, &mut ansi_out);
+            if dirty || was_animating {
+                host.ensure_painted();
+                let hw_cursor = host.backend().hardware_cursor();
+                host.backend_mut().flush(hw_cursor, &mut ansi_out);
+            } else {
+                host.backend_mut().flush_pending_chrome(&mut ansi_out);
+            }
             if !ansi_out.is_empty() {
                 let t_write = Instant::now();
                 let write_res = {
@@ -365,7 +465,11 @@ pub(crate) fn run_interactive(
         // Re-check signals, async app/WS/image wakes, and waiting OSC 52 callers before parking
         // indefinitely so a wake drained inside `query_sequence` or a concurrent mutex waiter can
         // never be missed or deadlock in `poll(-1)`.
-        if tty::exit_requested() || tty::resize_pending() {
+        if tty::exit_requested()
+            || tty::resize_pending()
+            || tty::suspend_pending()
+            || tui_app_scene.quit_requested()
+        {
             continue;
         }
         if session.services().take_pending_app_wake() {
@@ -376,10 +480,13 @@ pub(crate) fn run_interactive(
             std::thread::yield_now();
             continue;
         }
+        drain_pending_title(&tui_app_scene, &mut host);
 
         // Compute poll sleep timeout: short while ESC ambiguity timer or dirty/animating pacer is
         // active; `-1` (infinite wait) when completely idle for zero-wakeup parking.
-        let active_render = dirty || host.backend().needs_next_frame();
+        let active_render = dirty
+            || host.backend().needs_next_frame()
+            || host.backend().has_pending_chrome();
         let poll_ms = if esc_since.is_some() {
             10
         } else if !active_render {
@@ -390,7 +497,13 @@ pub(crate) fn run_interactive(
 
         let read_res = {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
-            if !io.pending.is_empty() || tty::exit_requested() || tty::resize_pending() {
+            if !io.pending.is_empty()
+                || tty::exit_requested()
+                || tty::resize_pending()
+                || tty::suspend_pending()
+                || tui_app_scene.quit_requested()
+                || tui_app_scene.has_pending_title()
+            {
                 continue;
             }
             if session.services().take_pending_app_wake() {
@@ -434,11 +547,17 @@ pub(crate) fn run_interactive(
         }
     }
 
-    // On clean exit, disable mouse/focus/paste/color-scheme input reporting first so pointer
-    // motion cannot flood the drain, then drain any in-flight terminal query replies.
+    // On clean exit, flush exit chrome (clearing active title, OSC 9;4 indicator, and transient
+    // Working/Blocked/Idle OSC 7501 status while preserving Done/Error and OSC 7577 resume),
+    // disable input reporting so pointer motion cannot flood the drain, and drain in-flight queries.
+    ansi_out.clear();
+    host.backend_mut().flush_exit_chrome(&mut ansi_out);
     {
         let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
         let TerminalIo { tty, decoder, .. } = &mut *io;
+        if !ansi_out.is_empty() {
+            let _ = tty.write_all(&ansi_out);
+        }
         if tty.has_in_flight_queries() || decoder.is_mid_sequence() {
             let _ = tty.write_all(tty::DISABLE_INPUT_REPORTING);
             tty.drain_queries(decoder, tty::DEFAULT_QUERY_DRAIN_WAIT);

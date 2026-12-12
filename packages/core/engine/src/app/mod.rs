@@ -33,6 +33,35 @@ pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
     }
 }
 
+/// Runs `f` across an `extern "C"` FFI boundary, clearing `slot` first and recording
+/// `"<op>: <panic>"` into `slot` while returning `fallback` if `f` unwinds.
+#[inline]
+pub fn catch_unwind_into_slot<T>(
+    slot: &'static std::thread::LocalKey<RefCell<String>>,
+    op: &'static str,
+    fallback: T,
+    f: impl FnOnce() -> T,
+) -> T {
+    let _ = slot.try_with(|cell| {
+        if let Ok(mut s) = cell.try_borrow_mut() {
+            s.clear();
+        }
+    });
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(val) => val,
+        Err(payload) => {
+            let detail = format_panic_payload(&*payload);
+            let msg = format!("{op}: {detail}");
+            let _ = slot.try_with(|cell| {
+                if let Ok(mut s) = cell.try_borrow_mut() {
+                    *s = msg;
+                }
+            });
+            fallback
+        }
+    }
+}
+
 /// Records a panic captured at an `extern "C"` FFI boundary for the current thread.
 #[cold]
 #[inline(never)]

@@ -1,8 +1,10 @@
 //! Cryptographic 128-bit `OriginId`, explicit 20-module Direct-FFI policy matrix,
 //! [`PermissionStore`], and [`OriginPolicyProxy`].
 
+pub mod camera;
 pub mod events;
 pub mod media;
+pub mod notifications;
 pub mod rewrite;
 pub mod store;
 pub mod web_net;
@@ -10,18 +12,25 @@ pub mod web_net;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{InterfaceId, NvModStatus};
+use nativeview_abi::{InterfaceId, NvModStatus, SurfaceId};
 use nativeview_storage::DirectStorageEngine;
 use nv_runtime::direct::wire_dispatch::DirectCallPolicy;
 use sha2::{Digest, Sha256};
+
+use crate::sanitize::normalize_asset_base;
 
 pub use store::{Capability, ClearOriginReport, PermissionDecision, PermissionStore};
 
 /// Default per-origin `storage` (`0x0018`) disk/memory quota (32 MiB).
 pub const DEFAULT_ORIGIN_STORAGE_QUOTA_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum per-origin polled notification events buffered for `notifications::poll_events`.
+const MAX_POLLED_NOTIFICATION_EVENTS: usize = 128;
 
 // Direct-FFI module interface IDs (`0x0010..=0x0023`).
 pub(crate) const SVC_CLIPBOARD: u32 = 0x0010;
@@ -70,7 +79,7 @@ pub enum PolicyTier {
     Filtered,
     /// Same-origin auto + allowlisted cross-origin HTTP.
     HttpOriginFiltered,
-    /// Read-only / safe subset only (host-global mutations denied).
+    /// Read-only / safe subset only (host-global mutations or raw handles denied).
     Restricted,
     /// Denied for untrusted guests (`NvModStatus::PermissionDenied`).
     Denied,
@@ -109,7 +118,7 @@ pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
     ModulePolicyEntry { interface_id: 0x001D, module_dir: "widgets", tier: PolicyTier::Denied },
     ModulePolicyEntry { interface_id: 0x001E, module_dir: "share", tier: PolicyTier::GestureGated },
     ModulePolicyEntry { interface_id: 0x001F, module_dir: "web-auth", tier: PolicyTier::ForegroundEphemeral },
-    ModulePolicyEntry { interface_id: 0x0020, module_dir: "gpu-canvas", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: 0x0020, module_dir: "gpu-canvas", tier: PolicyTier::Restricted },
     ModulePolicyEntry { interface_id: 0x0021, module_dir: "splash", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: 0x0022, module_dir: "media-picker", tier: PolicyTier::GestureGated },
     ModulePolicyEntry { interface_id: 0x0023, module_dir: "http", tier: PolicyTier::HttpOriginFiltered },
@@ -189,9 +198,9 @@ pub enum PostReplyAction {
     RecordVideoSession,
     /// Record newly created embedded media-picker `picker_id` returned as `u32`.
     RecordMediaPicker,
-    /// Filter/translate notification read replies (`list_pending`, `list_delivered`, `poll_events`).
+    /// Filter/translate notification read replies (`list_pending`, `list_delivered`).
     FilterNotifications {
-        /// Method ID (`7`, `8`, or `16`).
+        /// Method ID (`7` or `8`).
         method_id: u32,
     },
 }
@@ -228,6 +237,7 @@ struct NotificationMaps {
     os_to_guest_id: HashMap<String, String>,
     guest_to_os_ch: HashMap<String, String>,
     os_to_guest_ch: HashMap<String, String>,
+    polled_events: VecDeque<Vec<u8>>,
 }
 
 /// Configuration for [`OriginPolicyProxy`].
@@ -235,6 +245,11 @@ struct NotificationMaps {
 pub struct OriginPolicyConfig {
     /// Canonical origin string (`https://example.com`).
     pub canonical_origin: String,
+    /// Surface identifier owned by this guest (`gpu-canvas` and `app-scene::set_surface_title`
+    /// scope `surface_id` strictly to this handle; `None` denies surface-scoped calls).
+    pub surface_id: Option<SurfaceId>,
+    /// Optional `manifest.asset_base` URL used to rewrite `asset://<rel>` notification attachments.
+    pub asset_base: Option<String>,
     /// Explicit local dev mode permitting loopback `http://`.
     pub allow_local_dev: bool,
     /// Additional cross-origin HTTP origins approved from `manifest.permissions.http`.
@@ -249,6 +264,8 @@ impl OriginPolicyConfig {
     pub fn new(canonical_origin: impl Into<String>) -> Self {
         Self {
             canonical_origin: canonical_origin.into(),
+            surface_id: None,
+            asset_base: None,
             allow_local_dev: false,
             allowed_http_origins: Vec::new(),
             storage_quota_bytes: DEFAULT_ORIGIN_STORAGE_QUOTA_BYTES,
@@ -261,6 +278,8 @@ impl OriginPolicyConfig {
 pub struct OriginPolicyProxy {
     pub(crate) canonical_origin: String,
     pub(crate) origin_id: OriginId,
+    pub(crate) surface_id: Option<SurfaceId>,
+    pub(crate) normalized_asset_base: Option<String>,
     pub(crate) allow_local_dev: bool,
     pub(crate) allowed_http_origins: Vec<String>,
     pub(crate) permissions: Arc<PermissionStore>,
@@ -283,19 +302,28 @@ impl OriginPolicyProxy {
     #[must_use]
     pub fn new(config: OriginPolicyConfig, permissions: Arc<PermissionStore>) -> Self {
         let origin_id = OriginId::from_canonical_origin(&config.canonical_origin);
-        let storage_engine = match permissions.origin_storage_dir(&origin_id) {
-            Some(dir) => DirectStorageEngine::with_root_dir(dir),
-            None => DirectStorageEngine::in_memory(),
+        let (storage_engine, initial_bytes) = match permissions.origin_storage_dir(&origin_id) {
+            Some(dir) => {
+                let used = scan_dir_bytes(&dir);
+                (DirectStorageEngine::with_root_dir(dir), used)
+            }
+            None => (DirectStorageEngine::in_memory(), 0),
         };
+        let normalized_asset_base = config
+            .asset_base
+            .as_deref()
+            .and_then(|raw| normalize_asset_base(raw, config.allow_local_dev).ok());
         Self {
             canonical_origin: config.canonical_origin,
             origin_id,
+            surface_id: config.surface_id,
+            normalized_asset_base,
             allow_local_dev: config.allow_local_dev,
             allowed_http_origins: config.allowed_http_origins,
             permissions,
             storage_engine: Mutex::new(storage_engine),
             storage_quota_bytes: config.storage_quota_bytes,
-            storage_bytes_used: Mutex::new(0),
+            storage_bytes_used: Mutex::new(initial_bytes),
             pending_urls: Mutex::new(VecDeque::new()),
             foreground: AtomicBool::new(true),
             user_gesture: AtomicBool::new(false),
@@ -318,6 +346,27 @@ impl OriginPolicyProxy {
     #[must_use]
     pub fn canonical_origin(&self) -> &str {
         &self.canonical_origin
+    }
+
+    /// Returns the [`SurfaceId`] bound to this guest, if configured.
+    #[must_use]
+    pub fn surface_id(&self) -> Option<SurfaceId> {
+        self.surface_id
+    }
+
+    /// Returns `true` iff `raw_surface_id` is non-zero and matches this guest's bound [`SurfaceId`].
+    #[must_use]
+    pub fn owns_surface_id(&self, raw_surface_id: u32) -> bool {
+        raw_surface_id != 0
+            && self
+                .surface_id
+                .is_some_and(|own| own.raw() == raw_surface_id)
+    }
+
+    /// Returns whether explicit local developer mode is enabled for this proxy.
+    #[must_use]
+    pub fn allow_local_dev(&self) -> bool {
+        self.allow_local_dev
     }
 
     /// Borrows the backing [`PermissionStore`].
@@ -429,17 +478,14 @@ impl OriginPolicyProxy {
     }
 
     pub(crate) fn update_webview_url(&self, sid: u32, url: &str) {
-        if let Some(slot) = self.webview_sessions.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&sid) {
+        if let Some(slot) = self
+            .webview_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&sid)
+        {
             *slot = url.to_owned();
         }
-    }
-
-    pub(crate) fn webview_is_same_origin(&self, sid: u32) -> bool {
-        let guard = self.webview_sessions.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(url) = guard.get(&sid) else {
-            return false;
-        };
-        url == "about:blank" || url.is_empty() || self.is_same_origin_url(url)
     }
 
     pub(crate) fn record_video_session(&self, sid: u32) {
@@ -479,11 +525,21 @@ impl OriginPolicyProxy {
     }
 
     pub(crate) fn lookup_os_notification_id(&self, guest_id: &str) -> Option<String> {
-        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).guest_to_os_id.get(guest_id).cloned()
+        self.notifications
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .guest_to_os_id
+            .get(guest_id)
+            .cloned()
     }
 
     pub(crate) fn lookup_guest_notification_id(&self, os_id: &str) -> Option<String> {
-        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).os_to_guest_id.get(os_id).cloned()
+        self.notifications
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .os_to_guest_id
+            .get(os_id)
+            .cloned()
     }
 
     pub(crate) fn take_all_os_notification_ids(&self) -> Vec<String> {
@@ -507,26 +563,87 @@ impl OriginPolicyProxy {
     }
 
     pub(crate) fn lookup_os_channel_id(&self, guest_ch: &str) -> Option<String> {
-        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).guest_to_os_ch.get(guest_ch).cloned()
+        self.notifications
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .guest_to_os_ch
+            .get(guest_ch)
+            .cloned()
     }
 
     pub(crate) fn lookup_guest_channel_id(&self, os_ch: &str) -> Option<String> {
-        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).os_to_guest_ch.get(os_ch).cloned()
+        self.notifications
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .os_to_guest_ch
+            .get(os_ch)
+            .cloned()
+    }
+
+    pub(crate) fn push_polled_notification_event(&self, encoded_record: Vec<u8>) {
+        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.polled_events.len() >= MAX_POLLED_NOTIFICATION_EVENTS {
+            let _ = guard.polled_events.pop_front();
+        }
+        guard.polled_events.push_back(encoded_record);
+    }
+
+    pub(crate) fn drain_polled_notification_events(&self) -> Vec<Vec<u8>> {
+        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
+        guard.polled_events.drain(..).collect()
     }
 }
 
+/// Pure, read-only, idempotent [`DirectCallPolicy`] admission check.
+///
+/// Never mutates session sets, `PermissionStore` indexes, notification ID maps, or storage quotas.
 impl DirectCallPolicy for OriginPolicyProxy {
     fn admit(
         &self,
         interface_id: InterfaceId,
         method_id: u32,
-        req: &[u8],
+        _req: &[u8],
     ) -> Result<(), NvModStatus> {
-        match self.evaluate_call(interface_id.raw(), method_id, req) {
-            ProxyAction::Deny(status) => Err(status),
-            ProxyAction::Forward { .. }
-            | ProxyAction::LocalReply { .. }
-            | ProxyAction::CancelNotifications { .. } => Ok(()),
+        let Some(entry) = lookup_module_policy(interface_id.raw()) else {
+            return Err(NvModStatus::PermissionDenied);
+        };
+        match entry.tier {
+            PolicyTier::Unsupported => return Err(NvModStatus::Unsupported),
+            PolicyTier::Denied => return Err(NvModStatus::PermissionDenied),
+            _ => {}
+        }
+        match interface_id.raw() {
+            SVC_GPU_CANVAS if method_id == 2 => Err(NvModStatus::PermissionDenied),
+            SVC_WEBVIEW if method_id == 14 => Err(NvModStatus::PermissionDenied),
+            SVC_APP_SCENE if matches!(method_id, 2..=8 | 10..=13) => {
+                Err(NvModStatus::PermissionDenied)
+            }
+            SVC_CLIPBOARD if matches!(method_id, 16..=19) => Err(NvModStatus::PermissionDenied),
+            SVC_NOTIFICATIONS if matches!(method_id, 11..=17) => {
+                Err(NvModStatus::PermissionDenied)
+            }
+            _ => Ok(()),
         }
     }
+}
+
+fn scan_dir_bytes(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0usize;
+    for entry in entries.flatten() {
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_file() {
+            total = total.saturating_add(usize::try_from(meta.len()).unwrap_or(usize::MAX));
+        } else if meta.is_dir() {
+            total = total.saturating_add(scan_dir_bytes(&entry.path()));
+        }
+    }
+    total
 }

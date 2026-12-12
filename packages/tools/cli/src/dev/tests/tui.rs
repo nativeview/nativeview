@@ -98,6 +98,8 @@ impl Drop for EnvVarGuard {
 
 #[test]
 fn maps_expo_style_tty_shortcuts() {
+    assert_eq!(parse_dev_shortcut(b'c'), Some(DevShortcut::LaunchCompanion));
+    assert_eq!(parse_dev_shortcut(b'C'), Some(DevShortcut::LaunchCompanion));
     assert_eq!(parse_dev_shortcut(b'p'), Some(DevShortcut::Launch(DevLaunchTarget::Ios)));
     assert_eq!(parse_dev_shortcut(b'I'), Some(DevShortcut::Launch(DevLaunchTarget::IosSim)));
     assert_eq!(parse_dev_shortcut(b'a'), Some(DevShortcut::Launch(DevLaunchTarget::Android)));
@@ -110,6 +112,8 @@ fn maps_expo_style_tty_shortcuts() {
     assert_eq!(parse_dev_shortcut(b'q'), Some(DevShortcut::Quit));
     assert_eq!(parse_dev_shortcut(b'?'), Some(DevShortcut::Help));
     assert_eq!(parse_dev_shortcut(b'x'), None);
+    assert!(format_shortcut_legend(true).contains("[c] Companion"));
+    assert!(format_shortcut_legend(false).contains("[c] Companion"));
     assert!(format_shortcut_legend(true).contains("[a] Android"));
     assert!(format_shortcut_legend(true).contains("[t] TUI"));
     assert!(format_shortcut_legend(false).contains("[t] TUI"));

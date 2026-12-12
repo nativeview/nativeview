@@ -3671,6 +3671,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "rustix 1.1.6",
+ "sha2",
  "unicode-segmentation",
  "unicode-width",
  "vt100",
@@ -4202,6 +4203,7 @@ dependencies = [
  "roxmltree 0.20.0",
  "serde",
  "serde_json",
+ "socket2",
  "syn 2.0.119",
  "tempfile",
  "tiny-skia 0.12.0",
@@ -4337,6 +4339,48 @@ dependencies = [
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-companion"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-app",
+ "nativeview-camera",
+ "nativeview-clipboard",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-guest-wasm",
+ "nativeview-haptics",
+ "nativeview-http",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-reactive",
+ "nativeview-runtime",
+ "nativeview-storage",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-ui",
+ "nativeview-view",
+ "nativeview-wire-core",
+ "nativeview-workspace-hack",
+ "tempfile",
+]
+
+[[package]]
+name = "nativeview-companion-runtime"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-companion",
+ "nativeview-runtime",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -7600,6 +7644,7 @@ dependencies = [
  "nativeview",
  "nativeview-abi",
  "nativeview-accessibility",
+ "nativeview-app-scene",
  "nativeview-backend-tui",
  "nativeview-blur-tui",
  "nativeview-camera-tui",

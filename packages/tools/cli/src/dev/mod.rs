@@ -10,6 +10,7 @@ use std::time::Instant;
 use crossbeam_channel::{bounded, unbounded, Sender};
 use nativeview_cli::manifest::NvManifest;
 
+pub(crate) mod companion;
 pub(crate) mod control;
 mod diag;
 pub(crate) mod launch;
@@ -61,6 +62,12 @@ use web::{
     web_asset_watch_paths, DevWebTopology,
 };
 
+pub(crate) const DEFAULT_DEV_HOST: &str = "0.0.0.0";
+pub(crate) const DEFAULT_DEV_PORT: u16 = 8089;
+pub(crate) const DEFAULT_DEV_WEB_PORT: u16 = 8088;
+pub(crate) const DEFAULT_PAIR_UDP_PORT: u16 = 8091;
+pub(crate) const DEFAULT_PAIR_WS_PORT: u16 = 8092;
+
 pub(crate) struct DevOptions {
     pub app_path: Option<PathBuf>,
     pub package: Option<String>,
@@ -83,48 +90,43 @@ pub(crate) struct DevOptions {
     pub device: Option<String>,
     pub team: Option<String>,
     pub headless: bool,
+    pub companion: bool,
+    pub companion_target: Option<String>,
+    pub no_mdns: bool,
 }
 
 pub(crate) fn cmd_dev(opts: DevOptions) {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let parsed_target = match opts.target.as_deref() {
-        Some(raw) => match launch::DevLaunchTarget::parse(raw) {
-            Ok(t) => Some(t),
-            Err(e) => {
-                eprintln!("error: {e}");
-                std::process::exit(1);
-            }
-        },
-        None => None,
-    };
+    let parsed_target = opts.target.as_deref().map(|raw| {
+        launch::DevLaunchTarget::parse(raw).unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        })
+    });
+    let parsed_companion = companion::resolve_cli_companion_target(
+        opts.companion,
+        opts.companion_target.as_deref(),
+        std::env::consts::OS,
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    });
+    let companion_requested = parsed_companion.is_some();
     let web_requested = opts.web || parsed_target == Some(launch::DevLaunchTarget::Web);
     // Validate CLI flag conflicts immediately before invoking `cargo metadata`.
     if let Err(err) = launch::resolve_dev_mode_for_os(
-        opts.skia,
-        opts.shell.as_deref(),
-        parsed_target,
-        opts.headless,
-        web_requested,
-        opts.pair,
-        opts.no_pair,
-        &NvManifest::default(),
-        true,
-        std::env::consts::OS,
-        crate::build::pipeline::detect_linux_default_shell,
+        opts.skia, opts.shell.as_deref(), parsed_target, opts.headless, web_requested,
+        opts.pair, opts.no_pair, companion_requested, &NvManifest::default(), true,
+        std::env::consts::OS, crate::build::pipeline::detect_linux_default_shell,
     ) {
         eprintln!("error: {err}");
         std::process::exit(1);
     }
 
-    let selector = AppSelector {
-        app_path: opts.app_path.clone(),
-        package: opts.package.clone(),
-    };
+    let selector = AppSelector { app_path: opts.app_path.clone(), package: opts.package.clone() };
     let (mut app, sdk_root) = cargo_env::resolve_app_and_optional_sdk(
-        &selector,
-        opts.sdk_root.as_deref(),
-        &cwd,
-        cargo_env::host_target_triple(),
+        &selector, opts.sdk_root.as_deref(), &cwd, cargo_env::host_target_triple(),
     )
     .unwrap_or_else(|e| {
         eprintln!("error: {e}");
@@ -136,17 +138,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     });
     app.apply_manifest_host_modules(&manifest);
     let dev_mode = launch::resolve_dev_mode_for_os(
-        opts.skia,
-        opts.shell.as_deref(),
-        parsed_target,
-        opts.headless,
-        web_requested,
-        opts.pair,
-        opts.no_pair,
-        &manifest,
-        sdk_root.is_some(),
-        std::env::consts::OS,
-        crate::build::pipeline::detect_linux_default_shell,
+        opts.skia, opts.shell.as_deref(), parsed_target, opts.headless, web_requested,
+        opts.pair, opts.no_pair, companion_requested, &manifest, sdk_root.is_some(),
+        std::env::consts::OS, crate::build::pipeline::detect_linux_default_shell,
     )
     .unwrap_or_else(|e| {
         eprintln!("error: {e}");
@@ -163,22 +157,30 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let pair_enabled = !opts.no_pair;
     let suppress_auto_web = desktop_enabled
         || opts.pair
+        || companion_requested
         || parsed_target.is_some_and(|t| t != launch::DevLaunchTarget::Web);
     let session_root = app.dev_session_root(sdk_root.as_ref());
 
-    // Expo-style reuse: when invoked with `-t ios` / `-t ios-sim` / `-t android` and a live paired
-    // daemon for this package is already running, reuse it instead of spawning a duplicate server.
+    // Expo-style reuse: when invoked with `-t ios` / `-t ios-sim` / `-t android` or bare
+    // `--companion` (without conflicting daemon-startup flags) and a live paired daemon for this
+    // package is already running, reuse it instead of spawning a duplicate server.
     if let Some(target) = parsed_target
+        && launch::can_reuse_running_daemon_for_target(&opts)
         && let Some(res) = launch::try_reuse_running_session_for_target(
-            target,
-            &app,
-            sdk_root.as_ref(),
-            &manifest,
-            &session_root,
-            opts.device.as_deref(),
-            opts.team.as_deref(),
-            opts.headless,
-            dev_mode.android_shell,
+            target, &app, sdk_root.as_ref(), &manifest, &session_root,
+            opts.device.as_deref(), opts.team.as_deref(), opts.headless, dev_mode.android_shell,
+        )
+    {
+        if let Err(err) = res {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(ct) = parsed_companion
+        && companion::can_reuse_running_daemon_for_companion(&opts)
+        && let Some(res) = companion::try_reuse_running_session_for_companion(
+            ct, &app, &session_root, opts.device.as_deref(),
         )
     {
         if let Err(err) = res {
@@ -189,12 +191,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     }
 
     let web_topology = web::resolve_dev_web_topology(
-        &app,
-        sdk_root.as_ref(),
-        &manifest,
-        web_requested,
-        opts.no_web,
-        desktop_enabled,
+        &app, sdk_root.as_ref(), &manifest, web_requested, opts.no_web, desktop_enabled,
         suppress_auto_web,
     )
     .unwrap_or_else(|e| {
@@ -283,18 +280,12 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     });
 
     print_dev_banner(
-        &app.package_name,
-        &app.manifest_dir,
-        &watch_roots,
-        &opts.host,
-        ws_port,
-        &client_ws_url,
-        control_server.local_addr(),
-        session_files.events_path(),
-        started_web.as_ref().map(|w| (w.url.as_str(), w.banner_detail)),
-        desktop_shell,
+        &app.package_name, &app.manifest_dir, &watch_roots, &opts.host, ws_port, &client_ws_url,
+        control_server.local_addr(), session_files.events_path(),
+        started_web.as_ref().map(|w| (w.url.as_str(), w.banner_detail)), desktop_shell,
         pair_enabled.then_some((pair_udp_req, pair_ws_req)),
         parsed_target.map(launch::DevLaunchTarget::label),
+        parsed_companion.map(companion::CompanionTarget::label),
     );
 
     let session_info = Arc::new(Mutex::new(DevSessionInfo::initial(
@@ -316,6 +307,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     )));
     let web_toolchain_slot: Arc<Mutex<Option<WebShellToolchain>>> = Arc::new(Mutex::new(None));
     let pair_tx_slot: Arc<Mutex<Option<Sender<PairControlMsg>>>> = Arc::new(Mutex::new(None));
+    let mdns_slot: Arc<Mutex<Option<companion::mdns::MdnsAdvertisementGuard>>> =
+        Arc::new(Mutex::new(None));
+    let companion_auto_launched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (skia_ready_tx, skia_ready_rx) = bounded::<()>(1);
     let tui_log_path = session_files.tui_log_path();
     let tui_screenshot_path = session_files.tui_screenshot_path();
@@ -448,12 +442,18 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let start_pair_server = {
         let pair_host = opts.host.clone();
         let pair_token = opts.pair_token.clone();
+        let pkg_for_mdns = app.package_name.clone();
+        let no_mdns = opts.no_mdns;
+        let companion_device = opts.device.clone();
         let dylib_for_pair = Arc::clone(&dylib_path);
         let pair_tx_slot = Arc::clone(&pair_tx_slot);
+        let mdns_slot = Arc::clone(&mdns_slot);
+        let companion_auto_launched = Arc::clone(&companion_auto_launched);
         let coord = Arc::clone(&coord);
         let session_info = Arc::clone(&session_info);
         let session_files = Arc::clone(&session_files);
         let dev_log = Arc::clone(&dev_log);
+        let shutdown_for_mdns = Arc::clone(&shutdown);
         move || {
             if !pair_enabled
                 || pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
@@ -472,21 +472,19 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     }
                 });
             match pair::spawn_dylib_pair_thread(
-                live_dylib,
-                pair_host.clone(),
-                pair_udp_req,
-                pair_ws_req,
-                token,
-                393.0,
-                852.0,
-                60,
-                Some(pair_ev_tx),
-                Some(dev_log.error_sink()),
+                live_dylib, pair_host.clone(), pair_udp_req, pair_ws_req, token, 393.0, 852.0, 60,
+                Some(pair_ev_tx), Some(dev_log.error_sink()),
             ) {
                 Ok(started) => {
                     dev_log.info(&started.banner);
-                    *pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(started.control_tx);
+                    *pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.control_tx);
+                    let launch_uri = started.uri.clone();
+                    let mdns_guard = companion::maybe_start_dev_mdns(
+                        &pkg_for_mdns, started.lan_host.as_deref(),
+                        started.udp_addr.port(), started.ws_addr.port(), no_mdns, &dev_log,
+                        Some(&shutdown_for_mdns),
+                    );
+                    *mdns_slot.lock().unwrap_or_else(|e| e.into_inner()) = mdns_guard;
                     let mut info = session_info.lock().unwrap_or_else(|e| e.into_inner());
                     info.pair_ws_url = Some(started.ws_url);
                     info.pair_udp_addr = Some(started.udp_addr.to_string());
@@ -495,6 +493,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     info.pair_lan_uri = started.lan_uri;
                     info.pair_cert_hash = Some(started.cert_hash_hex);
                     let _ = session_files.write_session_info(&info);
+                    drop(info);
+                    companion::auto_launch_companion_once(
+                        parsed_companion, &companion_auto_launched, &launch_uri,
+                        companion_device.as_deref(), &dev_log,
+                    );
                 }
                 Err(err) => dev_log.error(&format!("[pair] failed to start live pairing server: {err}")),
             }
@@ -567,6 +570,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         device: opts.device.clone(),
         team: opts.team.clone(),
         headless: opts.headless,
+        companion_target: parsed_companion,
         android_shell: dev_mode.android_shell,
         client_ws_url: client_ws_url.clone(),
         web_url: started_web.as_ref().map(|w| w.url.clone()),
@@ -625,6 +629,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let _ = tx.send(PairControlMsg::Shutdown);
     }
+    *mdns_slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
     drop((control_server, session_files));
 
     if let Some(err) = exit_err {

@@ -272,6 +272,35 @@ fn dev_bundle_cache_stamp_tracks_binary_plist_and_entitlements() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+fn default_dev_opts() -> super::super::DevOptions {
+    super::super::DevOptions {
+        app_path: None,
+        package: None,
+        sdk_root: None,
+        watch: Vec::new(),
+        host: "0.0.0.0".to_owned(),
+        port: 8089,
+        web: false,
+        web_port: 8088,
+        no_web: false,
+        skia: false,
+        shell: None,
+        pair: false,
+        no_pair: false,
+        pair_udp_port: 8091,
+        pair_ws_port: 8092,
+        pair_token: None,
+        auto_ports: false,
+        target: None,
+        device: None,
+        team: None,
+        headless: false,
+        companion: false,
+        companion_target: None,
+        no_mdns: false,
+    }
+}
+
 #[test]
 fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
     let wait_act = crate::DevAction::Wait {
@@ -284,66 +313,40 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
     };
     let status_act = crate::DevAction::Status { package: None, json: true };
 
-    assert!(super::super::wait::validate_dev_subcommand_flags(
-        &wait_act, None, &[], "0.0.0.0", 8089, false, 8088, false, false, None, false, false, 8091,
-        8092, None, false, None, None, None, false,
-    )
-    .is_ok());
+    assert!(super::super::wait::validate_dev_subcommand_flags(&wait_act, &default_dev_opts()).is_ok());
 
-    let err = super::super::wait::validate_dev_subcommand_flags(
-        &status_act,
-        Some(&PathBuf::from("/opt/nv")),
-        &[],
-        "0.0.0.0",
-        9001,
-        false,
-        8088,
-        false,
-        true,
-        Some("macos"),
-        false,
-        false,
-        8091,
-        8092,
-        None,
-        true,
-        Some("ios"),
-        None,
-        None,
-        false,
-    )
-    .expect_err("daemon-only flags must be rejected on `nv dev status`");
-    assert!(err.contains("--sdk-root"), "got: {err}");
-    assert!(err.contains("--port"), "got: {err}");
-    assert!(err.contains("--skia"), "got: {err}");
-    assert!(err.contains("--shell"), "got: {err}");
-    assert!(err.contains("--auto-ports"), "got: {err}");
-    assert!(err.contains("--target"), "got: {err}");
-    assert!(err.contains("nv dev status"), "got: {err}");
+    let mut bad_status_opts = default_dev_opts();
+    bad_status_opts.sdk_root = Some(PathBuf::from("/opt/nv"));
+    bad_status_opts.port = 9001;
+    bad_status_opts.skia = true;
+    bad_status_opts.shell = Some("macos".to_owned());
+    bad_status_opts.auto_ports = true;
+    bad_status_opts.target = Some("ios".to_owned());
+    bad_status_opts.companion = true;
+    bad_status_opts.companion_target = Some("macos".to_owned());
+    bad_status_opts.no_mdns = true;
+    let err = super::super::wait::validate_dev_subcommand_flags(&status_act, &bad_status_opts)
+        .expect_err("daemon-only flags must be rejected on `nv dev status`");
+    for flag in [
+        "--sdk-root",
+        "--port",
+        "--skia",
+        "--shell",
+        "--auto-ports",
+        "--target",
+        "--companion",
+        "--companion-target",
+        "--no-mdns",
+        "nv dev status",
+    ] {
+        assert!(err.contains(flag), "expected '{flag}' in: {err}");
+    }
 
-    let wait_shell_err = super::super::wait::validate_dev_subcommand_flags(
-        &wait_act,
-        None,
-        &[],
-        "0.0.0.0",
-        8089,
-        false,
-        8088,
-        false,
-        false,
-        Some("gtk"),
-        false,
-        false,
-        8091,
-        8092,
-        None,
-        false,
-        None,
-        None,
-        None,
-        false,
-    )
-    .expect_err("--shell must be rejected on `nv dev wait`");
+    let mut wait_shell_opts = default_dev_opts();
+    wait_shell_opts.shell = Some("gtk".to_owned());
+    let wait_shell_err =
+        super::super::wait::validate_dev_subcommand_flags(&wait_act, &wait_shell_opts)
+            .expect_err("--shell must be rejected on `nv dev wait`");
     assert!(wait_shell_err.contains("--shell"), "got: {wait_shell_err}");
     assert!(wait_shell_err.contains("nv dev wait"), "got: {wait_shell_err}");
 
@@ -421,34 +424,48 @@ fn parses_dev_launch_targets_and_resolves_os_native_desktop_defaults() {
 
     // Bare `nv dev` launches host OS native shell when SDK root is available.
     let mac_default = resolve_dev_mode_for_os(
-        false, None, None, false, false, false, false, &def, true, "macos", || HostShell::Skia,
+        false, None, None, false, false, false, false, false, &def, true, "macos", || HostShell::Skia,
     )
     .unwrap();
     assert_eq!(mac_default.desktop_shell, Some(HostShell::Macos));
 
     let linux_qt = resolve_dev_mode_for_os(
-        false, None, None, false, false, false, false, &def, true, "linux", || HostShell::Qt,
+        false, None, None, false, false, false, false, false, &def, true, "linux", || HostShell::Qt,
     )
     .unwrap();
     assert_eq!(linux_qt.desktop_shell, Some(HostShell::Qt));
 
+    // `--companion` suppresses compiling a desktop host shell and conflicts with `--no-pair`.
+    let companion_mode = resolve_dev_mode_for_os(
+        false, None, None, false, false, false, false, true, &def, true, "macos", || HostShell::Gtk,
+    )
+    .unwrap();
+    assert_eq!(companion_mode.desktop_shell, None);
+    assert!(
+        resolve_dev_mode_for_os(
+            false, None, None, false, false, false, true, true, &def, true, "macos",
+            || HostShell::Gtk,
+        )
+        .is_err()
+    );
+
     // `--headless` suppresses desktop preview without failing (`--headless --no-web --auto-ports`).
     let headless = resolve_dev_mode_for_os(
-        false, None, None, true, false, false, false, &def, true, "macos", || HostShell::Gtk,
+        false, None, None, true, false, false, false, false, &def, true, "macos", || HostShell::Gtk,
     )
     .unwrap();
     assert_eq!(headless.desktop_shell, None);
 
     // `--skia` overrides to Skia on every OS.
     let skia = resolve_dev_mode_for_os(
-        true, None, None, false, false, false, false, &def, true, "macos", || HostShell::Gtk,
+        true, None, None, false, false, false, false, false, &def, true, "macos", || HostShell::Gtk,
     )
     .unwrap();
     assert_eq!(skia.desktop_shell, Some(HostShell::Skia));
 
     // Explicit `--shell macos` / `-t desktop` / `-t macos` launch native macOS shell.
     let shell_mac = resolve_dev_mode_for_os(
-        false, Some("macos"), None, false, false, false, false, &def, true, "macos",
+        false, Some("macos"), None, false, false, false, false, false, &def, true, "macos",
         || HostShell::Gtk,
     )
     .unwrap();
@@ -457,38 +474,30 @@ fn parses_dev_launch_targets_and_resolves_os_native_desktop_defaults() {
     // Conflicting `--skia --shell macos`, `--headless --skia`, and `--no-pair -t android` fail.
     assert!(
         resolve_dev_mode_for_os(
-            true, Some("macos"), None, false, false, false, false, &def, true, "macos",
+            true, Some("macos"), None, false, false, false, false, false, &def, true, "macos",
             || HostShell::Gtk,
         )
         .is_err()
     );
     assert!(
         resolve_dev_mode_for_os(
-            true, None, None, true, false, false, false, &def, true, "macos", || HostShell::Gtk,
+            true, None, None, true, false, false, false, false, &def, true, "macos",
+            || HostShell::Gtk,
         )
         .is_err()
     );
     assert!(
         resolve_dev_mode_for_os(
-            false, None, Some(DevLaunchTarget::Android), false, false, false, true, &def, true,
-            "macos", || HostShell::Gtk,
+            false, None, Some(DevLaunchTarget::Android), false, false, false, true, false, &def,
+            true, "macos", || HostShell::Gtk,
         )
         .is_err()
     );
 
     // `-t android --shell compose` resolves `android_shell = Some(Compose)` and no desktop preview.
     let android_compose = resolve_dev_mode_for_os(
-        false,
-        Some("compose"),
-        Some(DevLaunchTarget::Android),
-        false,
-        false,
-        false,
-        false,
-        &def,
-        true,
-        "macos",
-        || HostShell::Gtk,
+        false, Some("compose"), Some(DevLaunchTarget::Android), false, false, false, false, false,
+        &def, true, "macos", || HostShell::Gtk,
     )
     .unwrap();
     assert_eq!(android_compose.desktop_shell, None);
@@ -497,23 +506,23 @@ fn parses_dev_launch_targets_and_resolves_os_native_desktop_defaults() {
     // `-t tui`, `--shell tui`, and `-t tui --headless` resolve to `HostShell::Tui` on all OSes.
     for os in ["macos", "linux", "windows"] {
         let tui_target = resolve_dev_mode_for_os(
-            false, None, Some(DevLaunchTarget::Tui), false, false, false, false, &def, true, os,
-            || HostShell::Gtk,
+            false, None, Some(DevLaunchTarget::Tui), false, false, false, false, false, &def,
+            true, os, || HostShell::Gtk,
         )
         .unwrap();
         assert_eq!(tui_target.desktop_shell, Some(HostShell::Tui));
         assert!(tui_target.explicit_desktop);
 
         let tui_shell = resolve_dev_mode_for_os(
-            false, Some("tui"), None, false, false, false, false, &def, true, os,
+            false, Some("tui"), None, false, false, false, false, false, &def, true, os,
             || HostShell::Gtk,
         )
         .unwrap();
         assert_eq!(tui_shell.desktop_shell, Some(HostShell::Tui));
 
         let tui_headless = resolve_dev_mode_for_os(
-            false, None, Some(DevLaunchTarget::Tui), true, false, false, false, &def, true, os,
-            || HostShell::Gtk,
+            false, None, Some(DevLaunchTarget::Tui), true, false, false, false, false, &def, true,
+            os, || HostShell::Gtk,
         )
         .unwrap();
         assert_eq!(tui_headless.desktop_shell, Some(HostShell::Tui));
@@ -522,15 +531,15 @@ fn parses_dev_launch_targets_and_resolves_os_native_desktop_defaults() {
     // Conflicting `--skia -t tui` and `--shell macos -t tui` fail.
     assert!(
         resolve_dev_mode_for_os(
-            true, None, Some(DevLaunchTarget::Tui), false, false, false, false, &def, true,
+            true, None, Some(DevLaunchTarget::Tui), false, false, false, false, false, &def, true,
             "macos", || HostShell::Gtk,
         )
         .is_err()
     );
     assert!(
         resolve_dev_mode_for_os(
-            false, Some("macos"), Some(DevLaunchTarget::Tui), false, false, false, false, &def,
-            true, "macos", || HostShell::Gtk,
+            false, Some("macos"), Some(DevLaunchTarget::Tui), false, false, false, false, false,
+            &def, true, "macos", || HostShell::Gtk,
         )
         .is_err()
     );

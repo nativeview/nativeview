@@ -110,7 +110,10 @@ pub use color::{
     ensure_focus_contrast, ensure_min_contrast, muted_glyph_color, relative_luminance,
     rgb_to_ansi16, rgb_to_xterm256, rgba_to_color, xterm256_to_rgb, ColorDepth, TermColor,
 };
-pub use flush::{AnsiFlusher, CursorShape, HardwareCursor};
+pub use flush::{
+    AnsiFlusher, CursorShape, HardwareCursor, Osc94Indicator, ProgramResume, ProgramStatus,
+    ProgramStatusKind, ProgramStatusState, TerminalChrome,
+};
 pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };

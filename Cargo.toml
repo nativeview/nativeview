@@ -64,6 +64,8 @@ members = [
     "packages/framework/markdown",
     "packages/framework/docs",
     "packages/framework/guest-wasm",
+    "packages/framework/companion",
+    "packages/framework/companion/runtime",
     "packages/framework/vault",
     "packages/tools/abi-codegen",
     "packages/tools/cli",
@@ -353,6 +355,8 @@ nativeview-mdx = { version = "0.1.0", path = "packages/framework/mdx" }
 nativeview-markdown = { version = "0.1.0", path = "packages/framework/markdown" }
 nativeview-docs = { version = "0.1.0", path = "packages/framework/docs" }
 nativeview-guest-wasm = { path = "packages/framework/guest-wasm" }
+nativeview-companion = { path = "packages/framework/companion" }
+nativeview-companion-runtime = { path = "packages/framework/companion/runtime" }
 nativeview-vault = { path = "packages/framework/vault" }
 nativeview-backend-headless = { version = "0.1.0", path = "packages/backends/headless" }
 nativeview-backend-skia = { version = "0.1.0", path = "packages/backends/skia" }
@@ -545,6 +549,7 @@ taffy = { version = "0.16.0", default-features = false, features = ["std", "flex
 cc = "1.11"
 libloading = "0.8.9"
 libc = "0.2.191"
+socket2 = { version = "0.6.5", default-features = false, features = ["all"] }
 clap = { version = "4.6.10", features = ["derive"] }
 notify = "9.0.0"
 serde = { version = "1.0.229", features = ["derive", "alloc"] }

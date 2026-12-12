@@ -8,9 +8,49 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use clap::Subcommand;
+
 use super::control::{ControlRequest, ControlResponse, DevCoordinator, WaitForMode};
 use super::session::{discover_live_session, DevSessionInfo};
 use super::settle::make_error_resp;
+use super::{
+    DevOptions, DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
+    DEFAULT_PAIR_WS_PORT,
+};
+
+/// Client subcommands under `nv dev` (`nv dev wait`, `nv dev status`).
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DevAction {
+    /// Block until `nv dev` processes recent edits and connected hosts acknowledge the new frame.
+    Wait {
+        /// Optional edited file path(s) to verify against watched roots and force-scan immediately.
+        paths: Vec<PathBuf>,
+        /// Target a specific package session when multiple `nv dev` daemons run in this worktree.
+        #[arg(long, short = 'p')]
+        package: Option<String>,
+        /// Maximum time to wait in milliseconds before returning exit code 2.
+        #[arg(long, default_value_t = 30_000)]
+        timeout_ms: u64,
+        /// Settlement condition: `auto` (wait for connected hosts, else build), `build`, or `ack`.
+        #[arg(long, value_enum, default_value_t = WaitForMode::Auto)]
+        wait_for: WaitForMode,
+        /// Fail fast with exit code 2 if zero hosts are connected.
+        #[arg(long, default_value_t = false)]
+        require_host: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Show the live worktree-scoped `nv dev` session endpoints, pair URI, and connected hosts.
+    Status {
+        /// Target a specific package session when multiple `nv dev` daemons run in this worktree.
+        #[arg(long, short = 'p')]
+        package: Option<String>,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+}
 
 const MAX_CONTROL_CONNS: usize = 32;
 const MAX_CONTROL_REQ_BYTES: u64 = 256 * 1024;
@@ -328,53 +368,37 @@ fn print_human_wait_response(resp: &ControlResponse) {
 }
 
 /// Rejects daemon-only `nv dev` flags when a client subcommand (`wait` / `status`) is invoked.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_dev_subcommand_flags(
-    action: &crate::DevAction,
-    sdk_root: Option<&PathBuf>,
-    watch: &[PathBuf],
-    host: &str,
-    port: u16,
-    web: bool,
-    web_port: u16,
-    no_web: bool,
-    skia: bool,
-    shell: Option<&str>,
-    pair: bool,
-    no_pair: bool,
-    pair_udp_port: u16,
-    pair_ws_port: u16,
-    pair_token: Option<&str>,
-    auto_ports: bool,
-    target: Option<&str>,
-    device: Option<&str>,
-    team: Option<&str>,
-    headless: bool,
+    action: &DevAction,
+    opts: &DevOptions,
 ) -> Result<(), String> {
     let sub = match action {
-        crate::DevAction::Wait { .. } => "nv dev wait",
-        crate::DevAction::Status { .. } => "nv dev status",
+        DevAction::Wait { .. } => "nv dev wait",
+        DevAction::Status { .. } => "nv dev status",
     };
     let rejected: &[(&str, bool)] = &[
-        ("--sdk-root", sdk_root.is_some()),
-        ("--watch", !watch.is_empty()),
-        ("--host", host != "0.0.0.0"),
-        ("--port", port != 8089),
-        ("--web", web),
-        ("--web-port", web_port != 8088),
-        ("--no-web", no_web),
-        ("--skia", skia),
-        ("--shell", shell.is_some()),
-        ("--pair", pair),
-        ("--no-pair", no_pair),
-        ("--pair-udp-port", pair_udp_port != 8091),
-        ("--pair-ws-port", pair_ws_port != 8092),
-        ("--pair-token", pair_token.is_some()),
-        ("--auto-ports", auto_ports),
-        ("--target", target.is_some()),
-        ("--device", device.is_some()),
-        ("--team", team.is_some()),
-        ("--headless", headless),
+        ("--sdk-root", opts.sdk_root.is_some()),
+        ("--watch", !opts.watch.is_empty()),
+        ("--host", opts.host != DEFAULT_DEV_HOST),
+        ("--port", opts.port != DEFAULT_DEV_PORT),
+        ("--web", opts.web),
+        ("--web-port", opts.web_port != DEFAULT_DEV_WEB_PORT),
+        ("--no-web", opts.no_web),
+        ("--skia", opts.skia),
+        ("--shell", opts.shell.is_some()),
+        ("--pair", opts.pair),
+        ("--no-pair", opts.no_pair),
+        ("--pair-udp-port", opts.pair_udp_port != DEFAULT_PAIR_UDP_PORT),
+        ("--pair-ws-port", opts.pair_ws_port != DEFAULT_PAIR_WS_PORT),
+        ("--pair-token", opts.pair_token.is_some()),
+        ("--auto-ports", opts.auto_ports),
+        ("--target", opts.target.is_some()),
+        ("--device", opts.device.is_some()),
+        ("--team", opts.team.is_some()),
+        ("--headless", opts.headless),
+        ("--companion", opts.companion),
+        ("--companion-target", opts.companion_target.is_some()),
+        ("--no-mdns", opts.no_mdns),
     ];
     let bad: Vec<&str> = rejected
         .iter()

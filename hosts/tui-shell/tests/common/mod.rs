@@ -409,6 +409,198 @@ mod unix_pty {
             &self.raw_log[pre_exit_len..]
         }
     }
+
+    /// Runs as a POSIX job-control session leader on a PTY slave, spawning
+    /// `nativeview-tui-shell --demo` into its own non-orphaned foreground process group and
+    /// reporting `PID`, `STOPPED`, `CONTINUED`, and `EXITED` status lines over `ctl_fd`.
+    pub fn run_demo_job_leader(ctl_fd: RawFd) {
+        use std::os::unix::process::CommandExt;
+
+        // SAFETY: ignoring job-control stop signals in the session leader (matching sh/zsh).
+        unsafe {
+            libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+            libc::signal(libc::SIGTTIN, libc::SIG_IGN);
+            libc::signal(libc::SIGTSTP, libc::SIG_IGN);
+        }
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_nativeview-tui-shell"));
+        cmd.arg("--demo")
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor");
+        // SAFETY: resetting ignored job-control signals to SIG_DFL and moving child into its own
+        // process group before exec (all async-signal-safe).
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGTTOU, libc::SIG_DFL);
+                libc::signal(libc::SIGTTIN, libc::SIG_DFL);
+                libc::signal(libc::SIGTSTP, libc::SIG_DFL);
+                if libc::setpgid(0, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn().expect("job leader spawn demo");
+        let child_pid = child.id() as libc::pid_t;
+        // SAFETY: assigning child's process group and making it the PTY foreground group.
+        unsafe {
+            let _ = libc::setpgid(child_pid, child_pid);
+            let _ = libc::tcsetpgrp(libc::STDIN_FILENO, child_pid);
+        }
+
+        // SAFETY: `ctl_fd` is an inherited pipe write fd owned exclusively by this leader process.
+        let mut ctl = File::from(unsafe { OwnedFd::from_raw_fd(ctl_fd) });
+        let _ = writeln!(ctl, "PID:{child_pid}");
+        let _ = ctl.flush();
+
+        loop {
+            let mut status: libc::c_int = 0;
+            // SAFETY: blocking wait for stop or exit of our direct child `child_pid`.
+            let r = unsafe { libc::waitpid(child_pid, &mut status, libc::WUNTRACED) };
+            if r < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+            if r == 0 {
+                continue;
+            }
+            if libc::WIFSTOPPED(status) {
+                let sig = libc::WSTOPSIG(status);
+                let _ = writeln!(ctl, "STOPPED:{sig}");
+                let _ = ctl.flush();
+            } else if libc::WIFEXITED(status) {
+                let code = libc::WEXITSTATUS(status);
+                let _ = writeln!(ctl, "EXITED:{code}");
+                let _ = ctl.flush();
+                break;
+            } else if libc::WIFSIGNALED(status) {
+                let sig = libc::WTERMSIG(status);
+                let _ = writeln!(ctl, "SIGNALED:{sig}");
+                let _ = ctl.flush();
+                break;
+            }
+        }
+        let _ = child.wait();
+    }
+
+    /// PTY session running `nativeview-tui-shell --demo` inside a non-orphaned POSIX job-control
+    /// foreground process group so `SIGTSTP`/`SIGCONT` behave identically to an interactive shell.
+    pub struct PtyJobSession {
+        pub pty: PtySession,
+        pub demo_pid: libc::pid_t,
+        ctl_rx: File,
+        ctl_buf: String,
+    }
+
+    impl PtyJobSession {
+        pub fn spawn_demo(cols: u16, rows: u16, exact_test_name: &str) -> Self {
+            use std::os::unix::process::CommandExt;
+
+            let (master, slave) = open_pty(cols, rows).expect("openpty");
+            let mut fds = [0 as RawFd; 2];
+            // SAFETY: `libc::pipe` initializes `fds[0]` (read) and `fds[1]` (write) on success.
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe failed");
+            // SAFETY: freshly opened pipe fds.
+            let (ctl_rx_owned, ctl_tx_owned) =
+                unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+            // SAFETY: parent read end is CLOEXEC + NONBLOCK; write end is inherited by job leader.
+            unsafe {
+                let _ = libc::fcntl(ctl_rx_owned.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+                let fl = libc::fcntl(ctl_rx_owned.as_raw_fd(), libc::F_GETFL);
+                if fl >= 0 {
+                    let _ = libc::fcntl(
+                        ctl_rx_owned.as_raw_fd(),
+                        libc::F_SETFL,
+                        fl | libc::O_NONBLOCK,
+                    );
+                }
+            }
+
+            let slave_in = slave.try_clone().expect("clone slave in");
+            let slave_out = slave.try_clone().expect("clone slave out");
+            let mut cmd = Command::new(std::env::current_exe().expect("current_exe"));
+            cmd.args(["--exact", exact_test_name, "--nocapture"])
+                .env("NV_PTY_JOB_CTL_FD", ctl_tx_owned.as_raw_fd().to_string())
+                .stdin(Stdio::from(slave_in))
+                .stdout(Stdio::from(slave_out))
+                .stderr(Stdio::from(slave));
+            // SAFETY: `setsid` and `ioctl(0, TIOCSCTTY, 0)` are async-signal-safe.
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::setsid() == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let leader = ChildGuard(cmd.spawn().expect("spawn job leader"));
+            drop(ctl_tx_owned);
+
+            let mut job = Self {
+                pty: PtySession {
+                    master,
+                    child: leader,
+                    parser: super::new_vt_parser(cols, rows),
+                    raw_log: Vec::new(),
+                },
+                demo_pid: 0,
+                ctl_rx: File::from(ctl_rx_owned),
+                ctl_buf: String::new(),
+            };
+            let line = job
+                .next_event(Duration::from_secs(5))
+                .expect("job leader must report PID");
+            job.demo_pid = line
+                .strip_prefix("PID:")
+                .expect("PID prefix")
+                .parse()
+                .expect("numeric demo pid");
+            job
+        }
+
+        /// Pumps PTY output while waiting for the next newline-delimited status event from the
+        /// job leader (`STOPPED:<sig>`, `CONTINUED`, `EXITED:<code>`).
+        pub fn next_event(&mut self, timeout: Duration) -> Option<String> {
+            let deadline = Instant::now() + timeout;
+            let mut buf = [0u8; 256];
+            while Instant::now() < deadline {
+                if let Some(nl) = self.ctl_buf.find('\n') {
+                    let line = self.ctl_buf[..nl].trim_end_matches('\r').to_owned();
+                    self.ctl_buf.drain(..=nl);
+                    return Some(line);
+                }
+                let _ = self.pty.pump_until(Duration::from_millis(15), |_, _| false);
+                match self.ctl_rx.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => self.ctl_buf.push_str(&String::from_utf8_lossy(&buf[..n])),
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(_) => break,
+                }
+            }
+            if let Some(nl) = self.ctl_buf.find('\n') {
+                let line = self.ctl_buf[..nl].trim_end_matches('\r').to_owned();
+                self.ctl_buf.drain(..=nl);
+                return Some(line);
+            }
+            None
+        }
+    }
+
+    impl Drop for PtyJobSession {
+        fn drop(&mut self) {
+            if self.demo_pid > 0 {
+                // SAFETY: ensuring the foreground demo job cannot outlive the test on failure.
+                unsafe {
+                    libc::kill(self.demo_pid, libc::SIGKILL);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(unix)]

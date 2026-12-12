@@ -474,3 +474,158 @@ fn real_pty_startup_mode_2031_takes_precedence_over_conflicting_osc11() {
 
     let _ = pty.wait_clean_exit(b"\x1b");
 }
+
+#[test]
+fn real_pty_ctrl_z_and_sigtstp_suspend_and_sigcont_resume_cleanly() {
+    use std::os::fd::AsRawFd;
+
+    if let Ok(ctl_fd_str) = std::env::var("NV_PTY_JOB_CTL_FD") {
+        common::run_demo_job_leader(ctl_fd_str.parse().expect("valid ctl fd"));
+        return;
+    }
+
+    let mut job = common::PtyJobSession::spawn_demo(
+        88,
+        26,
+        "real_pty_ctrl_z_and_sigtstp_suspend_and_sigcont_resume_cleanly",
+    );
+    let pid = job.demo_pid;
+
+    // 1. Answer startup probe with Kitty keyboard + mode 2027 + dark OSC 11.
+    job.pty.answer_probe(
+        b"\x1b[?2026;2$y\x1b[?2027;1$y\x1b[?1u\x1b[6;16;8t\x1b]11;rgb:0f0f/1717/2a2a\x1b\\\x1b[?62;4;22c",
+    );
+    assert!(
+        job.pty.pump_until(Duration::from_secs(5), |p, _| {
+            let text = p.screen().contents();
+            text.contains("Native View TUI (Dark)  Count: 0") && text.contains("Esc: Quit")
+        }),
+        "initial screen missing:\n{}",
+        job.pty.parser.screen().contents()
+    );
+
+    let check_cooked = |master_fd: i32, expect_cooked: bool| {
+        // SAFETY: `libc::termios` is a plain C struct safe to zero-initialize before `tcgetattr`.
+        let mut t: libc::termios = unsafe { core::mem::zeroed() };
+        // SAFETY: querying termios on valid PTY master fd.
+        if unsafe { libc::tcgetattr(master_fd, &mut t) } == 0 {
+            let is_cooked = (t.c_lflag & libc::ICANON) != 0 && (t.c_lflag & libc::ISIG) != 0;
+            assert_eq!(
+                is_cooked, expect_cooked,
+                "unexpected PTY mode (expect_cooked={expect_cooked}, c_lflag={:#x})",
+                t.c_lflag
+            );
+        }
+    };
+    let expected_stop = format!("STOPPED:{}", libc::SIGTSTP);
+
+    // 2. Raw-mode Ctrl+Z (`0x1A`) parks TTY cleanly and stops the process via SIGTSTP.
+    check_cooked(job.pty.master.as_raw_fd(), false);
+    let before_ctrl_z = job.pty.raw_log.len();
+    job.pty.write_bytes(b"\x1a");
+    let ev1 = job.next_event(Duration::from_secs(3));
+    assert_eq!(ev1.as_deref(), Some(expected_stop.as_str()), "Ctrl+Z must stop with SIGTSTP");
+    let _ = job.pty.pump_until(Duration::from_millis(50), |_, _| false);
+
+    let park_slice = &job.pty.raw_log[before_ctrl_z..];
+    assert!(
+        park_slice.windows(4).any(|w| w == b"\x1b[<u"),
+        "expected Kitty keyboard pop on Ctrl+Z park"
+    );
+    assert!(
+        park_slice.windows(8).any(|w| w == b"\x1b[?2031l"),
+        "expected mode 2031 disable on Ctrl+Z park"
+    );
+    assert!(
+        park_slice.windows(9).any(|w| w == b"\x1b]9;4;0\x1b\\"),
+        "expected OSC 9;4;0 clear on Ctrl+Z park"
+    );
+    assert!(
+        park_slice.windows(5).any(|w| w == b"\x1b[0 q"),
+        "expected DECSCUSR 0 reset on Ctrl+Z park"
+    );
+    assert!(
+        park_slice.windows(7).any(|w| w == b"\x1b]112\x1b\\"),
+        "expected OSC 112 reset on Ctrl+Z park"
+    );
+    assert!(
+        park_slice.windows(6).any(|w| w == b"\x1b[?25h"),
+        "expected cursor show on Ctrl+Z park"
+    );
+    assert!(
+        park_slice.windows(8).any(|w| w == b"\x1b[?1049l"),
+        "expected alt-screen exit on Ctrl+Z park"
+    );
+    check_cooked(job.pty.master.as_raw_fd(), true);
+
+    // 3. Resize while stopped and resume via SIGCONT -> unparks, re-probes 16t/14t, repaints wider.
+    job.pty.resize(98, 28);
+    let before_cont = job.pty.raw_log.len();
+    // SAFETY: sending SIGCONT to stopped child process.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+
+    let saw_resumed = job.pty.pump_until(Duration::from_secs(3), |p, raw| {
+        let tail = &raw[before_cont..];
+        let reentered = tail.windows(8).any(|w| w == b"\x1b[?1049h")
+            && tail.windows(5).any(|w| w == b"\x1b[>3u")
+            && tail.windows(5).any(|w| w == b"\x1b[16t")
+            && tail.windows(5).any(|w| w == b"\x1b[14t");
+        let repainted_wide = p.screen().contents().lines().any(|line| {
+            line.contains('╭') && line.chars().filter(|&c| c == '─').count() >= 90
+        });
+        reentered && repainted_wide && p.screen().contents().contains("Native View TUI (Dark)")
+    });
+    assert!(
+        saw_resumed,
+        "expected full resume + wider repaint after SIGCONT (raw tail={:?}):\n{}",
+        String::from_utf8_lossy(&job.pty.raw_log[before_cont..]),
+        job.pty.parser.screen().contents()
+    );
+    check_cooked(job.pty.master.as_raw_fd(), false);
+
+    // 4. External `kill(pid, SIGTSTP)` while idle in `poll(-1)` also suspends and resumes cleanly.
+    let before_ext_tstp = job.pty.raw_log.len();
+    // SAFETY: sending external SIGTSTP to running child process.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTSTP) }, 0);
+    let ev2 = job.next_event(Duration::from_secs(3));
+    assert_eq!(
+        ev2.as_deref(),
+        Some(expected_stop.as_str()),
+        "external SIGTSTP must stop child"
+    );
+    let _ = job.pty.pump_until(Duration::from_millis(50), |_, _| false);
+    let ext_park = &job.pty.raw_log[before_ext_tstp..];
+    assert!(
+        ext_park.windows(4).any(|w| w == b"\x1b[<u")
+            && ext_park.windows(8).any(|w| w == b"\x1b[?1049l"),
+        "expected full park escapes on external SIGTSTP"
+    );
+    check_cooked(job.pty.master.as_raw_fd(), true);
+
+    let before_ext_cont = job.pty.raw_log.len();
+    // SAFETY: resuming child via SIGCONT after external SIGTSTP.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    assert!(
+        job.pty.pump_until(Duration::from_secs(3), |p, raw| {
+            let tail = &raw[before_ext_cont..];
+            tail.windows(8).any(|w| w == b"\x1b[?1049h")
+                && tail.windows(5).any(|w| w == b"\x1b[>3u")
+                && p.screen().contents().contains("Esc: Quit")
+        }),
+        "expected resume repaint after second SIGCONT (raw tail={:?}):\n{}",
+        String::from_utf8_lossy(&job.pty.raw_log[before_ext_cont..]),
+        job.pty.parser.screen().contents()
+    );
+    check_cooked(job.pty.master.as_raw_fd(), false);
+
+    // 5. Clean Escape exit still works after multiple suspend/resume cycles.
+    job.pty.write_bytes(b"\x1b");
+    let mut saw_exit_0 = false;
+    while let Some(ev) = job.next_event(Duration::from_secs(3)) {
+        if ev == "EXITED:0" {
+            saw_exit_0 = true;
+            break;
+        }
+    }
+    assert!(saw_exit_0, "expected clean exit 0 after Escape");
+}

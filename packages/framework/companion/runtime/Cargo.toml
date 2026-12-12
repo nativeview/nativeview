@@ -1,0 +1,34 @@
+[package]
+name = "nativeview-companion-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Unified staticlib leaf re-exporting nv_runtime_get_interface and nv_companion_* C ABI symbols in a single Rust archive."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+
+[lib]
+name = "nv_companion_runtime"
+crate-type = ["staticlib", "rlib"]
+doctest = false
+
+[dependencies]
+nativeview-companion = { workspace = true }
+nativeview-runtime = { workspace = true }
+
+[dev-dependencies]
+nativeview-abi = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "c_api"
+harness = false
+
+[lints]
+workspace = true

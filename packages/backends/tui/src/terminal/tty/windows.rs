@@ -85,6 +85,49 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> i32 {
     0
 }
 
+unsafe extern "system" fn child_wait_ctrl_handler(ctrl_type: u32) -> i32 {
+    if matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        return 1;
+    }
+    0
+}
+
+pub(super) struct ChildWaitSignalGuard;
+
+impl ChildWaitSignalGuard {
+    pub(super) fn install() -> Self {
+        // SAFETY: installs a parent-only no-op CTRL_C/CTRL_BREAK handler after child spawn so
+        // break events sent to the shared console group do not terminate the parent while waiting.
+        unsafe {
+            SetConsoleCtrlHandler(Some(child_wait_ctrl_handler), 1);
+        }
+        Self
+    }
+}
+
+impl Drop for ChildWaitSignalGuard {
+    fn drop(&mut self) {
+        // SAFETY: removes the temporary child-wait ctrl handler before `unpark()`.
+        unsafe {
+            SetConsoleCtrlHandler(Some(child_wait_ctrl_handler), 0);
+        }
+    }
+}
+
+#[inline]
+const fn raw_console_modes(orig_in: u32, orig_out: u32) -> (u32, u32) {
+    let raw_in = (orig_in
+        & !(ENABLE_ECHO_INPUT
+            | ENABLE_LINE_INPUT
+            | ENABLE_PROCESSED_INPUT
+            | ENABLE_QUICK_EDIT_MODE))
+        | ENABLE_EXTENDED_FLAGS
+        | ENABLE_WINDOW_INPUT
+        | ENABLE_VIRTUAL_TERMINAL_INPUT;
+    let raw_out = orig_out | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+    (raw_in, raw_out)
+}
+
 /// Writes `bytes` directly to `STD_OUTPUT_HANDLE` via Win32 `WriteFile`, avoiding
 /// `io::stdout().lock()` so panic-hook restoration never deadlocks when stdout's mutex is held.
 fn write_all_raw_stdout(mut bytes: &[u8]) {
@@ -149,6 +192,7 @@ pub struct TtyDriver {
     pending_high_surrogate: Option<u16>,
     pending_bytes: Vec<u8>,
     pending_off: usize,
+    pub(super) parked: bool,
     pub(super) queries: QueryTracker,
 }
 
@@ -190,16 +234,7 @@ impl TtyDriver {
                 *guard = Some((orig_in, orig_out));
             }
 
-            let raw_in = (orig_in
-                & !(ENABLE_ECHO_INPUT
-                    | ENABLE_LINE_INPUT
-                    | ENABLE_PROCESSED_INPUT
-                    | ENABLE_QUICK_EDIT_MODE))
-                | ENABLE_EXTENDED_FLAGS
-                | ENABLE_WINDOW_INPUT
-                | ENABLE_VIRTUAL_TERMINAL_INPUT;
-            let raw_out =
-                orig_out | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+            let (raw_in, raw_out) = raw_console_modes(orig_in, orig_out);
             if SetConsoleMode(h_in, raw_in) == 0 {
                 let err = io::Error::last_os_error();
                 *SAVED_MODES.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -237,8 +272,65 @@ impl TtyDriver {
             pending_high_surrogate: None,
             pending_bytes: Vec::new(),
             pending_off: 0,
+            parked: false,
             queries: QueryTracker::default(),
         })
+    }
+
+    pub(super) fn park_platform(&mut self) -> io::Result<()> {
+        let (orig_in, orig_out) = SAVED_MODES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ok_or_else(|| io::Error::other("missing saved console modes for TTY park"))?;
+        // SAFETY: restoring previously captured console modes (without consuming `SAVED_MODES`)
+        // and unregistering `ctrl_handler` while parked.
+        unsafe {
+            if is_valid_handle(self.h_in) && SetConsoleMode(self.h_in, orig_in) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if is_valid_handle(self.h_out) && SetConsoleMode(self.h_out, orig_out) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            SetConsoleCtrlHandler(Some(ctrl_handler), 0);
+        }
+        self.pending_high_surrogate = None;
+        self.pending_bytes.clear();
+        self.pending_off = 0;
+        Ok(())
+    }
+
+    pub(super) fn unpark_platform(&mut self) -> io::Result<()> {
+        let (orig_in, orig_out) = SAVED_MODES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ok_or_else(|| io::Error::other("missing saved console modes for TTY unpark"))?;
+        let (raw_in, raw_out) = raw_console_modes(orig_in, orig_out);
+        // SAFETY: re-fetching standard console handles, re-applying raw VT console modes before
+        // emitting escapes, and re-registering our ctrl handler.
+        unsafe {
+            let h_in = GetStdHandle(STD_INPUT_HANDLE);
+            let h_out = GetStdHandle(STD_OUTPUT_HANDLE);
+            if !is_valid_handle(h_in) || !is_valid_handle(h_out) {
+                let err = io::Error::last_os_error();
+                return Err(if err.raw_os_error().unwrap_or(0) != 0 {
+                    err
+                } else {
+                    io::Error::new(io::ErrorKind::NotConnected, "missing standard console handle")
+                });
+            }
+            if SetConsoleMode(h_in, raw_in) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if SetConsoleMode(h_out, raw_out) == 0 {
+                let err = io::Error::last_os_error();
+                SetConsoleMode(h_in, orig_in);
+                return Err(err);
+            }
+            self.h_in = h_in;
+            self.h_out = h_out;
+            SetConsoleCtrlHandler(Some(ctrl_handler), 1);
+        }
+        Ok(())
     }
 
     /// Returns a cloneable [`TtyWakeHandle`] that interrupts [`Self::read_input`] immediately.
@@ -429,6 +521,18 @@ impl TtyDriver {
 
 impl Drop for TtyDriver {
     fn drop(&mut self) {
-        restore_terminal_global();
+        if self.parked {
+            // SAFETY: unregistering ctrl handler and releasing saved console state on final Drop.
+            unsafe {
+                SetConsoleCtrlHandler(Some(ctrl_handler), 0);
+            }
+            *ACTIVE_WAKE_EVENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            let _ = SAVED_MODES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+        } else {
+            restore_terminal_global();
+        }
     }
 }

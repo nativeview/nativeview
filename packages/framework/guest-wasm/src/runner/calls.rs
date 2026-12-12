@@ -17,6 +17,7 @@ use crate::error::{GuestTrapKind, GuestTrapState};
 use crate::sanitize::Nv02Sanitizer;
 
 use super::imports::HostState;
+use super::telemetry::GuestTelemetryState;
 use super::WasmGuestLimits;
 
 /// Shared atomic override coordination state read by [`super::hooks::GuestOverridesTickHook`]
@@ -44,15 +45,19 @@ pub(crate) enum CachedTickDemand {
     Idle,
     NextFrame,
     AtDeadline(u64),
+    RelativeAfterMs(u32),
 }
 
 impl CachedTickDemand {
     #[inline]
-    pub(crate) fn from_guest(demand: GuestTickDemand, now_ms: u64) -> Self {
+    pub(crate) fn from_guest(demand: GuestTickDemand, now_ms: Option<u64>) -> Self {
         match demand.normalize() {
             GuestTickDemand::Idle => Self::Idle,
             GuestTickDemand::NextFrame => Self::NextFrame,
-            GuestTickDemand::AfterMs(ms) => Self::AtDeadline(now_ms.saturating_add(u64::from(ms))),
+            GuestTickDemand::AfterMs(ms) => match now_ms {
+                Some(now) => Self::AtDeadline(now.saturating_add(u64::from(ms))),
+                None => Self::RelativeAfterMs(ms),
+            },
         }
     }
 
@@ -61,6 +66,7 @@ impl CachedTickDemand {
         match self {
             Self::Idle => TickDemand::Idle,
             Self::NextFrame => TickDemand::NextFrame,
+            Self::RelativeAfterMs(ms) => TickDemand::AfterMs(ms),
             Self::AtDeadline(deadline) => {
                 if now_ms >= deadline {
                     TickDemand::NextFrame
@@ -102,6 +108,7 @@ pub(crate) struct GuestVm {
     pub(crate) surface_token: SurfaceToken,
     pub(crate) sanitizer: Nv02Sanitizer,
     pub(crate) override_sync: Arc<OverrideSyncState>,
+    pub(crate) telemetry: Arc<GuestTelemetryState>,
     pub(crate) trapped: Option<GuestTrapState>,
     pub(crate) torn_down: bool,
     pub(crate) render_buf: Vec<u8>,
@@ -152,6 +159,12 @@ impl GuestVm {
         self.memory.data(&self.store).len()
     }
 
+    #[inline]
+    pub(crate) fn sync_telemetry(&self, budget: u64) {
+        self.telemetry
+            .record_call(self.memory_bytes(), budget, self.fuel_remaining());
+    }
+
     fn copy_to_guest(&mut self, op: &'static str, bytes: &[u8]) -> Option<(u32, u32)> {
         if bytes.is_empty() {
             return Some((0, 0));
@@ -189,10 +202,15 @@ impl GuestVm {
         Some((ptr, len))
     }
 
-    fn free_in_guest(&mut self, ptr: u32, len: u32) {
-        if ptr != 0 && len != 0 && !self.is_trapped() {
-            let _ = self.exports.free.call(&mut self.store, (ptr, len));
+    fn free_in_guest(&mut self, ptr: u32, len: u32) -> bool {
+        if ptr == 0 || len == 0 || self.is_trapped() {
+            return !self.is_trapped();
         }
+        if let Err(e) = self.exports.free.call(&mut self.store, (ptr, len)) {
+            self.record_wasmi_trap("nv_hybrid_free", &e);
+            return false;
+        }
+        true
     }
 
     /// Calls `nv_guest_render`, sanitizes the `NV02` delta, and copies sanitized bytes into
@@ -210,6 +228,7 @@ impl GuestVm {
                 return false;
             }
         };
+        self.sync_telemetry(self.limits.call_fuel);
         let (ptr, len) = unpack_wasm_slice(packed);
         if len == 0 {
             return false;
@@ -265,9 +284,14 @@ impl GuestVm {
             .exports
             .dispatch
             .call(&mut self.store, (self.handle, ptr, len));
-        self.free_in_guest(ptr, len);
         match res {
-            Ok(bits) => DispatchResult::from_bits_truncate(bits),
+            Ok(bits) => {
+                if !self.free_in_guest(ptr, len) {
+                    return DispatchResult::empty();
+                }
+                self.sync_telemetry(self.limits.call_fuel);
+                DispatchResult::from_bits_truncate(bits)
+            }
             Err(e) => {
                 self.record_wasmi_trap("nv_guest_dispatch", &e);
                 DispatchResult::empty()
@@ -320,6 +344,9 @@ impl GuestVm {
                 return None;
             }
         };
+        if phase_flags != 0 {
+            self.sync_telemetry(self.limits.call_fuel);
+        }
         let parsed = match GuestTickResult::unpack(raw) {
             Ok(r) => r,
             Err(err) => {
@@ -396,11 +423,13 @@ impl GuestVm {
             .exports
             .set_props
             .call(&mut self.store, (self.handle, kind, ptr, len));
-        if allocated {
-            self.free_in_guest(ptr, len);
-        }
         match res {
-            Ok(v) => v != 0,
+            Ok(v) => {
+                if allocated && !self.free_in_guest(ptr, len) {
+                    return false;
+                }
+                v != 0
+            }
             Err(e) => {
                 self.record_wasmi_trap("nv_guest_set_props", &e);
                 false
@@ -456,9 +485,13 @@ impl GuestVm {
             &mut self.store,
             (self.handle, msg_kind, id_or_service, status_or_event, flags, ptr, len),
         );
-        self.free_in_guest(ptr, len);
         match res {
-            Ok(v) => v != 0,
+            Ok(v) => {
+                if !self.free_in_guest(ptr, len) {
+                    return false;
+                }
+                v != 0
+            }
             Err(e) => {
                 self.record_wasmi_trap("nv_guest_direct_msg", &e);
                 false
@@ -554,6 +587,7 @@ impl GuestVm {
             reload_gen,
         };
         self.trapped = Some(state.clone());
+        self.telemetry.record_trap(state.clone());
         self.handle = 0;
         self.override_sync
             .has_overrides

@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{HostServiceId, NvModStatus, NV_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_abi::{HostServiceId, NvModStatus, SurfaceId, NV_DIRECT_EVENT_FLAG_RETAINED};
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
 use nativeview_guest_wasm::policy::{
     lookup_module_policy, Capability, OriginId, OriginPolicyConfig, OriginPolicyProxy,
@@ -18,6 +18,8 @@ use nativeview_storage::spec::{
 
 fn make_proxy(origin: &str, perms: Arc<PermissionStore>) -> OriginPolicyProxy {
     let mut cfg = OriginPolicyConfig::new(origin);
+    cfg.surface_id = Some(SurfaceId::new(1, 0));
+    cfg.asset_base = Some(format!("{origin}/assets/"));
     cfg.allowed_http_origins = vec!["https://api.partner.example".into()];
     OriginPolicyProxy::new(cfg, perms)
 }
@@ -104,13 +106,18 @@ fn auto_granted_unsupported_and_denied_modules() {
     let perms = Arc::new(PermissionStore::in_memory());
     let proxy = make_proxy("https://nativeview.org", perms);
 
-    for id in [0x0014u32, 0x0016, 0x0020, 0x0021] {
+    for id in [0x0014u32, 0x0016, 0x0021] {
         assert_eq!(lookup_module_policy(id).unwrap().tier, PolicyTier::AutoGranted);
         assert!(matches!(
             proxy.evaluate_call(id, 1, &[]),
             ProxyAction::Forward { .. }
         ));
     }
+    assert_eq!(lookup_module_policy(0x0020).unwrap().tier, PolicyTier::Restricted);
+    assert!(matches!(
+        proxy.evaluate_call(0x0020, 1, &[]),
+        ProxyAction::Forward { .. }
+    ));
     // filesystem -> Unsupported in v1
     assert!(matches!(
         proxy.evaluate_call(0x0011, 1, &[]),
@@ -293,8 +300,11 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
         _ => panic!("expected rewritten web-auth Forward"),
     }
 
-    // AppScene: title (9) & list_displays (14) allowed; request_app_quit (4) & set_app_presence (2) denied.
-    assert!(matches!(proxy.evaluate_call(0x001A, 9, &[]), ProxyAction::Forward { .. }));
+    // AppScene: title (9) for own SurfaceId & list_displays (14) allowed; request_app_quit (4) & set_app_presence (2) denied.
+    let mut title_req = ByteWriter::new();
+    title_req.put_u32(SurfaceId::new(1, 0).raw()).unwrap();
+    title_req.put_str("Docs").unwrap();
+    assert!(matches!(proxy.evaluate_call(0x001A, 9, &title_req.into_bytes()), ProxyAction::Forward { .. }));
     assert!(matches!(proxy.evaluate_call(0x001A, 14, &[]), ProxyAction::Forward { .. }));
     assert!(matches!(proxy.evaluate_call(0x001A, 2, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
     assert!(matches!(proxy.evaluate_call(0x001A, 4, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
@@ -302,7 +312,8 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
 
 #[test]
 fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
-    let perms = Arc::new(PermissionStore::in_memory());
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let perms = Arc::new(PermissionStore::with_data_root(tmp.path()));
     let proxy = make_proxy("https://nativeview.org", Arc::clone(&perms));
 
     // --- Notifications ---
@@ -379,11 +390,14 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
         _ => panic!("expected rewritten webview create_session"),
     };
     let _ = proxy.apply_post_reply(&post, 0, &7u32.to_le_bytes());
-    // Same-origin evaluate_script allowed; file:// navigate rejected!
+    // evaluate_script is denied for untrusted guests; file:// navigate rejected!
     let mut eval_req = ByteWriter::new();
     eval_req.put_u32(7).unwrap();
     eval_req.put_str("1+1").unwrap();
-    assert!(matches!(proxy.evaluate_call(0x001B, 14, &eval_req.into_bytes()), ProxyAction::Forward { .. }));
+    assert!(matches!(
+        proxy.evaluate_call(0x001B, 14, &eval_req.into_bytes()),
+        ProxyAction::Deny(NvModStatus::PermissionDenied)
+    ));
     let mut bad_nav = ByteWriter::new();
     bad_nav.put_u32(7).unwrap();
     bad_nav.put_str("file:///etc/passwd").unwrap();
@@ -438,6 +452,9 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
     let cross = HttpRequest::get("https://evil.example/exfil").encode_to_vec().unwrap();
     let ssrf = HttpRequest::get("https://169.254.169.254/latest/meta-data").encode_to_vec().unwrap();
     assert!(matches!(proxy.evaluate_call(0x0023, 1, &same), ProxyAction::Forward { .. }));
+    // Cross-origin allowlisted URL requires explicit Capability::HttpCrossOrigin grant.
+    assert!(matches!(proxy.evaluate_call(0x0023, 1, &allowlisted), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    perms.grant(proxy.origin_id(), Capability::HttpCrossOrigin);
     assert!(matches!(proxy.evaluate_call(0x0023, 1, &allowlisted), ProxyAction::Forward { .. }));
     assert!(matches!(proxy.evaluate_call(0x0023, 1, &cross), ProxyAction::Deny(NvModStatus::PermissionDenied)));
     assert!(matches!(proxy.evaluate_call(0x0023, 1, &ssrf), ProxyAction::Deny(NvModStatus::PermissionDenied)));

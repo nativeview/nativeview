@@ -11,7 +11,7 @@ use rustix::termios::{self, OptionalActions, Termios};
 
 use super::{
     install_panic_hook_once, QueryTracker, TerminalSize, TtyRead, ENTER_TUI_MODES, GUARD_ACTIVE,
-    KITTY_KB_ACTIVE, KITTY_KB_POP, LEAVE_TUI_MODES, SIG_EXIT, SIG_RESIZE,
+    KITTY_KB_ACTIVE, KITTY_KB_POP, LEAVE_TUI_MODES, SIG_EXIT, SIG_RESIZE, SUSPEND_REQUESTED,
 };
 
 /// Thread-safe handle that wakes a blocked [`TtyDriver::read_input`] call immediately.
@@ -130,6 +130,7 @@ struct SavedSigactions {
     sigterm: libc::sigaction,
     sighup: libc::sigaction,
     sigwinch: libc::sigaction,
+    sigtstp: libc::sigaction,
 }
 
 static SAVED_TERMIOS: Mutex<Option<Termios>> = Mutex::new(None);
@@ -196,10 +197,101 @@ pub(super) extern "C" fn handle_winch_signal(_sig: libc::c_int) {
     unsafe { signal_wake_pipe() };
 }
 
+pub(super) extern "C" fn handle_tstp_signal(_sig: libc::c_int) {
+    SUSPEND_REQUESTED.store(true, Ordering::Release);
+    // SAFETY: `signal_wake_pipe` performs only async-signal-safe operations.
+    unsafe { signal_wake_pipe() };
+}
+
+fn install_tstp_handler() -> libc::sigaction {
+    // SAFETY: installing trivial async-signal-safe `SIGTSTP` handler with `SA_RESTART = 0`.
+    unsafe {
+        let mut tstp_act: libc::sigaction = core::mem::zeroed();
+        tstp_act.sa_sigaction = handle_tstp_signal as *const () as usize;
+        libc::sigemptyset(&mut tstp_act.sa_mask);
+        tstp_act.sa_flags = 0;
+        let mut prev_tstp: libc::sigaction = core::mem::zeroed();
+        libc::sigaction(libc::SIGTSTP, &tstp_act, &mut prev_tstp);
+        prev_tstp
+    }
+}
+
+/// Temporarily restores `SIGTSTP` to `SIG_DFL`, raises `SIGTSTP` to stop the process until
+/// resumed by `SIGCONT`, and reinstalls the async-signal-safe `SIGTSTP` handler upon return.
+///
+/// Callers must call [`TtyDriver::park`] before invoking this function and [`TtyDriver::unpark`]
+/// after it returns.
+pub fn suspend_process_via_sigtstp() {
+    // SAFETY: restores default `SIGTSTP` disposition, raises `SIGTSTP` (kernel stops this process
+    // until `SIGCONT`), and reinstalls our async-signal-safe `SIGTSTP` handler on resume.
+    unsafe {
+        let mut dfl: libc::sigaction = core::mem::zeroed();
+        dfl.sa_sigaction = libc::SIG_DFL;
+        libc::sigemptyset(&mut dfl.sa_mask);
+        dfl.sa_flags = 0;
+        libc::sigaction(libc::SIGTSTP, &dfl, core::ptr::null_mut());
+        libc::raise(libc::SIGTSTP);
+    }
+    SUSPEND_REQUESTED.store(false, Ordering::Release);
+    let _ = install_tstp_handler();
+}
+
+fn tcsetattr_retry(
+    fd: impl AsFd,
+    actions: OptionalActions,
+    termios: &Termios,
+) -> io::Result<()> {
+    loop {
+        match termios::tcsetattr(&fd, actions, termios) {
+            Ok(()) => return Ok(()),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(e) => return Err(io::Error::from_raw_os_error(e.raw_os_error())),
+        }
+    }
+}
+
+pub(super) struct ChildWaitSignalGuard {
+    prev_int: libc::sigaction,
+    prev_quit: libc::sigaction,
+}
+
+impl ChildWaitSignalGuard {
+    pub(super) fn install() -> Self {
+        // SAFETY: temporarily ignoring `SIGINT` and `SIGQUIT` in the parent only while waiting for
+        // an already-spawned foreground child process, preserving prior dispositions for drop.
+        unsafe {
+            let mut ign: libc::sigaction = core::mem::zeroed();
+            ign.sa_sigaction = libc::SIG_IGN;
+            libc::sigemptyset(&mut ign.sa_mask);
+            ign.sa_flags = 0;
+
+            let mut prev_int: libc::sigaction = core::mem::zeroed();
+            let mut prev_quit: libc::sigaction = core::mem::zeroed();
+            libc::sigaction(libc::SIGINT, &ign, &mut prev_int);
+            libc::sigaction(libc::SIGQUIT, &ign, &mut prev_quit);
+            Self {
+                prev_int,
+                prev_quit,
+            }
+        }
+    }
+}
+
+impl Drop for ChildWaitSignalGuard {
+    fn drop(&mut self) {
+        // SAFETY: restoring previously captured `SIGINT` and `SIGQUIT` actions before `unpark()`.
+        unsafe {
+            libc::sigaction(libc::SIGINT, &self.prev_int, core::ptr::null_mut());
+            libc::sigaction(libc::SIGQUIT, &self.prev_quit, core::ptr::null_mut());
+        }
+    }
+}
+
 fn install_signal_handlers() {
     // SAFETY: `sigaction` installs trivial async-signal-safe atomic-store handlers with
-    // `SA_RESTART = 0` so blocking `poll()` wakes immediately on SIGINT/SIGTERM/SIGHUP/SIGWINCH,
-    // saving prior handlers so `restore_terminal_global` restores them cleanly on exit.
+    // `SA_RESTART = 0` so blocking `poll()` wakes immediately on
+    // SIGINT/SIGTERM/SIGHUP/SIGWINCH/SIGTSTP, saving prior handlers so `restore_terminal_global`
+    // restores them cleanly on exit.
     let saved = unsafe {
         let mut exit_act: libc::sigaction = core::mem::zeroed();
         exit_act.sa_sigaction = handle_exit_signal as *const () as usize;
@@ -220,11 +312,14 @@ fn install_signal_handlers() {
         let mut prev_winch: libc::sigaction = core::mem::zeroed();
         libc::sigaction(libc::SIGWINCH, &winch_act, &mut prev_winch);
 
+        let prev_tstp = install_tstp_handler();
+
         SavedSigactions {
             sigint: prev_int,
             sigterm: prev_term,
             sighup: prev_hup,
             sigwinch: prev_winch,
+            sigtstp: prev_tstp,
         }
     };
     let mut guard = SAVED_SIGACTIONS
@@ -245,6 +340,7 @@ fn restore_signal_handlers() {
             libc::sigaction(libc::SIGTERM, &saved.sigterm, core::ptr::null_mut());
             libc::sigaction(libc::SIGHUP, &saved.sighup, core::ptr::null_mut());
             libc::sigaction(libc::SIGWINCH, &saved.sigwinch, core::ptr::null_mut());
+            libc::sigaction(libc::SIGTSTP, &saved.sigtstp, core::ptr::null_mut());
         }
     }
 }
@@ -310,7 +406,7 @@ pub(super) fn restore_terminal_global() {
 
     let mut guard = SAVED_TERMIOS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(orig) = guard.take() {
-        let _ = termios::tcsetattr(stdin(), OptionalActions::Now, &orig);
+        let _ = tcsetattr_retry(stdin(), OptionalActions::Now, &orig);
     }
 }
 
@@ -318,6 +414,7 @@ pub(super) fn restore_terminal_global() {
 pub struct TtyDriver {
     wake_rx: BorrowedFd<'static>,
     wake_tx: BorrowedFd<'static>,
+    pub(super) parked: bool,
     pub(super) queries: QueryTracker,
 }
 
@@ -326,6 +423,7 @@ impl TtyDriver {
     pub fn enter() -> io::Result<Self> {
         SIG_EXIT.store(false, Ordering::Relaxed);
         SIG_RESIZE.store(false, Ordering::Relaxed);
+        SUSPEND_REQUESTED.store(false, Ordering::Relaxed);
 
         let pipe = immortal_wake_pipe()?;
         let wake_rx = pipe.rx.as_fd();
@@ -341,10 +439,10 @@ impl TtyDriver {
             let mut guard = SAVED_TERMIOS.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some(orig);
         }
-        if let Err(e) = termios::tcsetattr(stdin(), OptionalActions::Now, &raw) {
+        if let Err(e) = tcsetattr_retry(stdin(), OptionalActions::Now, &raw) {
             let mut guard = SAVED_TERMIOS.lock().unwrap_or_else(|e| e.into_inner());
             *guard = None;
-            return Err(io::Error::from_raw_os_error(e.raw_os_error()));
+            return Err(e);
         }
         GUARD_ACTIVE.store(true, Ordering::Release);
 
@@ -364,8 +462,28 @@ impl TtyDriver {
         Ok(Self {
             wake_rx,
             wake_tx,
+            parked: false,
             queries: QueryTracker::default(),
         })
+    }
+
+    pub(super) fn park_platform(&mut self) -> io::Result<()> {
+        let orig = SAVED_TERMIOS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| io::Error::other("missing saved termios for TTY park"))?;
+        tcsetattr_retry(stdin(), OptionalActions::Now, &orig)
+    }
+
+    pub(super) fn unpark_platform(&mut self) -> io::Result<()> {
+        let mut raw = SAVED_TERMIOS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| io::Error::other("missing saved termios for TTY unpark"))?;
+        raw.make_raw();
+        tcsetattr_retry(stdin(), OptionalActions::Now, &raw)
     }
 
     /// Returns a cloneable [`TtyWakeHandle`] that interrupts [`Self::read_input`] immediately.
@@ -471,7 +589,16 @@ impl Drop for TtyDriver {
     fn drop(&mut self) {
         // Restores signal handlers and clears `WAKE_PIPE_TX`; the immortal wake pipe stays open
         // for the process lifetime so in-flight signal handlers never write to a closed/reused fd.
-        restore_terminal_global();
-        WAKE_PIPE_TX.store(-1, Ordering::Release);
+        if self.parked {
+            restore_signal_handlers();
+            WAKE_PIPE_TX.store(-1, Ordering::Release);
+            let _ = SAVED_TERMIOS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+        } else {
+            restore_terminal_global();
+            WAKE_PIPE_TX.store(-1, Ordering::Release);
+        }
     }
 }

@@ -339,6 +339,15 @@
     ],
     "framework": [
       {
+        "id": "companion",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Companion Shell framework crate (canonical nv:// + Universal Link URI router, CompanionController state machine with atomic SurfaceRuntime switching, nativeview-codec binary persistence, Origin Permissions & Storage Inspector, declarative view!/nativeview-ui Launcher + QR scanner + host-isolated Dev Sheet, panic-contained nv_companion_* C ABI) and unified nativeview-companion-runtime staticlib leaf with CountingAlloc guards and Criterion benches.",
+        "gaps": [
+          "Native iOS/macOS, Android, Windows, and Linux Companion host shells (Phases 2.2-2.3) are not yet wired to libnv_companion_runtime."
+        ]
+      },
+      {
         "id": "docs",
         "level": "L3",
         "disposition": "keep-and-harden",

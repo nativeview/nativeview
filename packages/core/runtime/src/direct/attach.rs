@@ -145,6 +145,23 @@ impl SurfaceRuntimeCore {
             self.intrinsic_size.notify();
         }
     }
+    pub(crate) fn attach_app_with_module_guard(
+        &self,
+        app: Box<dyn RuntimeApp>,
+        module_guard: Option<crate::module::ModuleAttachmentGuard>,
+    ) -> Result<(), RuntimeError> {
+        self.check_not_poisoned()?;
+        self.check_owner_thread()?;
+        let wake_defer = self.wake.defer_guard();
+        let (swapped, old_attachment) = {
+            let _guard = self.lock.write_guard().ok_or(RuntimeError::SceneBusy)?;
+            // SAFETY: `_guard` grants exclusive write access on owner thread.
+            unsafe { self.swap_app_under_write_lock(app, Some(module_guard)) }?
+        };
+        drop(old_attachment);
+        self.finish_swapped_app_teardown(swapped, wake_defer);
+        Ok(())
+    }
 }
 
 impl SurfaceRuntime {
@@ -152,7 +169,7 @@ impl SurfaceRuntime {
         &self,
         app: Box<dyn RuntimeApp>,
     ) -> Result<(), RuntimeError> {
-        self.attach_app_with_module_guard(app, None)
+        self.core.attach_app_with_module_guard(app, None)
     }
 
     pub(crate) fn attach_app_with_module_guard(
@@ -160,16 +177,6 @@ impl SurfaceRuntime {
         app: Box<dyn RuntimeApp>,
         module_guard: Option<crate::module::ModuleAttachmentGuard>,
     ) -> Result<(), RuntimeError> {
-        self.core.check_not_poisoned()?;
-        self.core.check_owner_thread()?;
-        let wake_defer = self.core.wake.defer_guard();
-        let (swapped, old_attachment) = {
-            let _guard = self.core.lock.write_guard().ok_or(RuntimeError::SceneBusy)?;
-            // SAFETY: `_guard` grants exclusive write access on owner thread.
-            unsafe { self.core.swap_app_under_write_lock(app, Some(module_guard)) }?
-        };
-        drop(old_attachment);
-        self.core.finish_swapped_app_teardown(swapped, wake_defer);
-        Ok(())
+        self.core.attach_app_with_module_guard(app, module_guard)
     }
 }

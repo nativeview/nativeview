@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Companion Shell Core Framework & Unified Runtime Staticlib (Phase 2.1) (`packages/framework/companion`, `packages/framework/companion/runtime`, `packages/core/{engine,runtime}`, `packages/framework/guest-wasm`)
+
+- **Canonical URI Router (`packages/framework/companion/src/uri.rs`)**: added `CompanionUri::parse` and zero-alloc `classify_uri_scheme` unifying `nv://open?url=...`, `nv://pair?...` (delegating to `nativeview-wire-core`), `nv://home`, `https://...` Universal/App Links, and local-dev gated loopback `http://`, with strict UTF-8 percent-decoding and `userinfo@` rejection.
+- **Controller, Binary Persistence & Lock-Free Telemetry (`packages/framework/companion/src/{controller,storage.rs}`, `packages/framework/guest-wasm/src/runner/telemetry.rs`, `packages/core/runtime/src/control_block.rs`)**:
+  - Added `SurfaceRuntimeRef` (`Weak<SurfaceRuntimeCore>` handle in `nativeview-runtime`) for UAF-safe atomic `attach_app` / `pair_connect` switching without adding WASM or companion dependencies to `nativeview-runtime` (`[INV:companion-runtime-zero-wasm]`).
+  - Added lock-free `WasmGuestTelemetry` on `WasmGuestApp` (RAM usage, fuel remaining/used, trap state, and log ring buffer) and `#[repr(u8)]` + `ReprEnum` on `TrustTier`.
+  - Implemented `CompanionController` (`Launcher`, `WasmGuest`, `PairSession`, `ErrorRecovery` modes), re-entrancy-safe command queueing (`enqueue_command` / `poll_commands`), binary `nativeview-storage` + `nativeview-codec` persistence (zero `serde_json`), and Origin Permissions & Storage Inspector (`list_origins`, `set_permission`, `clear_origin_data`).
+- **Declarative Launcher UI & Host-Isolated Dev Sheet (`packages/framework/companion/src/ui/`)**: built `CompanionLauncherApp` (URL/Pair bar, QR scanner over `nativeview-camera` `BarcodeScanConfig` + `EVENT_BARCODE_DETECTED` + `nativeview-haptics`, Featured Showcase, Recent Apps & Dev Sessions, Permissions & Storage Inspector), secondary-surface `DevSheetApp` (origin/trust badge, Reload, Permissions, console logs, telemetry, copy deep link, Exit to Companion Home), and `ErrorRecoveryView` in `nativeview-view` (`view!`) + `nativeview-ui`.
+- **C ABI & Unified `libnv_companion_runtime` Staticlib (`packages/framework/companion/{src/c_api.rs,include/nv/companion/api.h}`, `packages/framework/companion/runtime`)**: exported panic-contained `nv_companion_*` entry points (sharing `catch_unwind_into_slot` in `nativeview-engine`) alongside `nv_runtime_get_interface` in one `staticlib` archive, verified with unit/headless/C-ABI tests, `CountingAlloc` zero-alloc guards, and Criterion benchmarks.
+
+---
+
 ## Full-Ecosystem Opt-In DevTools Plugins & Unified Diagnostic Export (Slices 4B–4I) (`packages/core/{view,compositor}`, `packages/framework/{i18n,query,rpc,router,sync,vault}`, `packages/modules/*`, `packages/tools/cli`)
 
 - **Theme, Environment & Localization (Slice 4B)**: added `nv.theme_env` (`packages/core/view`: live `ColorScheme`, `HighContrast`, `ReducedMotion`, `TextScale`, `UiDensity`, `Locale`/RTL, `SafeAreaInsets`, `@theme` token browser & overrides), `SystemEnvDevToolsBridge` (`packages/modules/system-env`), and `nv.i18n` (`packages/framework/i18n`: catalog inspector, pseudo-localization QA toggle, missing-key log, format previews).

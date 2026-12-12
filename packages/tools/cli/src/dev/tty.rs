@@ -1,7 +1,7 @@
-//! Zero-dependency Expo-style interactive terminal shortcuts for `nv dev` (`[p]` iPhone,
-//! `[i]` iOS Simulator, `[a]` Android, `[d]` Desktop, `[s]` Skia desktop, `[t]` TUI, `[w]` Web,
-//! `[r]` rebuild, `[q]` quit), TTY handoff policy, and token-stacked log redirection when a TUI
-//! child owns the foreground terminal.
+//! Zero-dependency Expo-style interactive terminal shortcuts for `nv dev` (`[c]` Companion,
+//! `[p]` iPhone, `[i]` iOS Simulator, `[a]` Android, `[d]` Desktop, `[s]` Skia desktop, `[t]` TUI,
+//! `[w]` Web, `[r]` rebuild, `[q]` quit), TTY handoff policy, and token-stacked log redirection
+//! when a TUI child owns the foreground terminal.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{IsTerminal, Read, Write as _};
@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::Sender;
 
+use super::companion::launch_companion_for_session;
 use super::control::WatchTrigger;
 use super::launch::{launch_target_for_session, DevLaunchContext, DevLaunchTarget};
 #[cfg(unix)]
@@ -198,6 +199,7 @@ impl Drop for TuiLogRedirectGuard {
 /// Action mapped from a single interactive keypress in `nv dev`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DevShortcut {
+    LaunchCompanion,
     Launch(DevLaunchTarget),
     ForceRebuild,
     Quit,
@@ -207,6 +209,7 @@ pub(crate) enum DevShortcut {
 /// Maps a raw stdin byte to an Expo-style `nv dev` shortcut (if any).
 pub(crate) fn parse_dev_shortcut(byte: u8) -> Option<DevShortcut> {
     match byte {
+        b'c' | b'C' => Some(DevShortcut::LaunchCompanion),
         b'p' | b'P' => Some(DevShortcut::Launch(DevLaunchTarget::Ios)),
         b'i' | b'I' => Some(DevShortcut::Launch(DevLaunchTarget::IosSim)),
         b'a' | b'A' => Some(DevShortcut::Launch(DevLaunchTarget::Android)),
@@ -224,11 +227,29 @@ pub(crate) fn parse_dev_shortcut(byte: u8) -> Option<DevShortcut> {
 /// Returns the single-line interactive shortcut legend displayed in TTY sessions.
 pub(crate) fn format_shortcut_legend(has_web: bool) -> String {
     if has_web {
-        "Shortcuts: [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [t] TUI  [w] open Web  [r] rebuild  [q] quit"
+        "Shortcuts: [c] Companion  [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [t] TUI  [w] open Web  [r] rebuild  [q] quit"
             .to_owned()
     } else {
-        "Shortcuts: [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [t] TUI  [r] rebuild  [q] quit"
+        "Shortcuts: [c] Companion  [p] iPhone  [i] iOS Simulator  [a] Android  [d] Desktop  [s] Skia  [t] TUI  [r] rebuild  [q] quit"
             .to_owned()
+    }
+}
+
+/// Panic-safe RAII guard resetting an interactive shortcut `busy` flag back to `false` on drop
+/// (covering normal exit, panics, and `std::thread::Builder::spawn` failures).
+pub(crate) struct BusyResetGuard {
+    busy: Arc<AtomicBool>,
+}
+
+impl BusyResetGuard {
+    pub(crate) fn new(busy: Arc<AtomicBool>) -> Self {
+        Self { busy }
+    }
+}
+
+impl Drop for BusyResetGuard {
+    fn drop(&mut self) {
+        self.busy.store(false, Ordering::SeqCst);
     }
 }
 
@@ -353,6 +374,43 @@ pub(crate) fn spawn_tty_shortcuts(
                             DevShortcut::Help => {
                                 println!("{}", format_shortcut_legend(ctx.web_url.is_some()));
                             }
+                            DevShortcut::LaunchCompanion => {
+                                if busy
+                                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                                    .is_err()
+                                {
+                                    println!(
+                                        "[dev] another launch is already in progress; wait for it to finish..."
+                                    );
+                                    continue;
+                                }
+                                let ctx_c = ctx.clone();
+                                let busy_guard = BusyResetGuard::new(Arc::clone(&busy));
+                                println!("==> [c] Launching Native View Companion Shell...");
+                                if let Err(err) = std::thread::Builder::new()
+                                    .name("nv-dev-companion-launch".to_owned())
+                                    .spawn(move || {
+                                        let _busy_guard = busy_guard;
+                                        match launch_companion_for_session(&ctx_c) {
+                                            Ok(target) => {
+                                                println!(
+                                                    "==> [c] Opened {} with live nv://pair URI.",
+                                                    target.label()
+                                                );
+                                            }
+                                            Err(err) => {
+                                                eprintln!(
+                                                    "[dev] failed to launch Companion Shell: {err}"
+                                                );
+                                            }
+                                        }
+                                    })
+                                {
+                                    eprintln!(
+                                        "[dev] failed to spawn Companion launch thread: {err}"
+                                    );
+                                }
+                            }
                             DevShortcut::ForceRebuild => {
                                 println!("==> [r] Triggering rebuild...");
                                 let _ = trigger_tx.send(WatchTrigger::ForceRebuild);
@@ -409,16 +467,19 @@ pub(crate) fn spawn_tty_shortcuts(
                                     continue;
                                 }
                                 let ctx_c = ctx.clone();
-                                let busy_c = Arc::clone(&busy);
+                                let busy_guard = BusyResetGuard::new(Arc::clone(&busy));
                                 println!("==> Launching {}...", target.label());
-                                let _ = std::thread::Builder::new()
+                                if let Err(err) = std::thread::Builder::new()
                                     .name("nv-dev-shortcut-launch".to_owned())
                                     .spawn(move || {
+                                        let _busy_guard = busy_guard;
                                         if let Err(err) = launch_target_for_session(target, &ctx_c) {
                                             eprintln!("[dev] failed to launch {}: {err}", target.label());
                                         }
-                                        busy_c.store(false, Ordering::SeqCst);
-                                    });
+                                    })
+                                {
+                                    eprintln!("[dev] failed to spawn shortcut launch thread: {err}");
+                                }
                             }
                         }
                     }

@@ -477,6 +477,9 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                     device: opts.device,
                     team: opts.team,
                     headless: opts.headless,
+                    companion: false,
+                    companion_target: None,
+                    no_mdns: false,
                 });
                 return Ok(String::new());
             }

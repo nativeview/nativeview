@@ -24,7 +24,7 @@ use nativeview_abi::{
 };
 use nativeview_engine::Viewport;
 use nativeview_layout::FocusTraverseFlags;
-use nativeview_engine::app::format_panic_payload;
+use nativeview_engine::app::catch_unwind_into_slot;
 
 use crate::app::CAbiAppAdapter;
 use crate::builder::{RuntimeBuilder, RuntimeError};
@@ -46,25 +46,9 @@ fn set_last_error(msg: impl Into<String>) {
     });
 }
 
-fn clear_last_error() {
-    let _ = LAST_RUNTIME_ERROR.try_with(|cell| {
-        if let Ok(mut slot) = cell.try_borrow_mut() {
-            slot.clear();
-        }
-    });
-}
-
 #[inline]
 fn runtime_catch_unwind<T>(op: &'static str, fallback: T, f: impl FnOnce() -> T) -> T {
-    clear_last_error();
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
-        Ok(val) => val,
-        Err(payload) => {
-            let detail = format_panic_payload(&*payload);
-            set_last_error(format!("{op}: {detail}"));
-            fallback
-        }
-    }
+    catch_unwind_into_slot(&LAST_RUNTIME_ERROR, op, fallback, f)
 }
 
 /// Host-owned opaque context pointer handed back to host callbacks (wake, text measurement).

@@ -15,10 +15,8 @@ use nativeview_tables::tables::Scroll;
 
 use crate::app::RuntimeApp;
 use crate::builder::{RuntimeBuilder, RuntimeError};
-use crate::direct::unbind_and_drop_app_with_direct;
-use crate::pair::{PairSession, WIRE_PAIRING_SUPPORTED};
 use crate::state::RuntimeInner;
-use crate::control_block::SurfaceRuntimeCore;
+use crate::control_block::{SurfaceRuntimeCore, SurfaceRuntimeRef};
 use crate::wake::{WakeBridge, WakeCallback};
 
 /// RAII read guard returned by [`SurfaceRuntime::acquire_scene`].
@@ -122,6 +120,13 @@ impl SurfaceRuntime {
         self.core.with_write(f)
     }
 
+    /// Returns a weak, non-owning [`SurfaceRuntimeRef`] to this surface's control block.
+    #[inline]
+    #[must_use]
+    pub fn weak_ref(&self) -> SurfaceRuntimeRef {
+        SurfaceRuntimeRef::from_core(&self.core)
+    }
+
     /// Borrows the cross-thread [`WakeBridge`] driving host redraw notifications.
     #[inline]
     pub fn wake_bridge(&self) -> &Arc<WakeBridge> {
@@ -167,78 +172,7 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn pair_connect_shared(&self, uri: &str, token: &str) -> Result<(), RuntimeError> {
-        if !WIRE_PAIRING_SUPPORTED {
-            self.check_not_poisoned()?;
-            self.check_owner_thread()?;
-            return Err(RuntimeError::Unsupported(
-                "nativeview-runtime built without wire pairing support",
-            ));
-        }
-        // Validate URI/token/cert pin up front BEFORE mutating or disconnecting any live session.
-        self.check_not_poisoned()?;
-        self.check_owner_thread()?;
-        let mut validated = Some(PairSession::validate_and_parse(uri, token)?);
-        let (was_non_empty, old_pair, old_app, old_binding, old_direct) = self.with_write(|inner| {
-            let was_non_empty = inner.has_non_empty_scene();
-            if let Some(existing) = inner.pair.take() {
-                existing.disable_wake();
-                inner.reset_for_app_change();
-                inner.state.needs_render = false;
-                inner.state.needs_publish = false;
-                inner.state.metrics.pair_connected = 0;
-                return Ok((was_non_empty, Some(existing), None, None, None));
-            }
-            let Some(parsed) = validated.take() else {
-                return Err(RuntimeError::InvalidArg("invalid pairing URI"));
-            };
-            self.core.pair_connected.store(false, Ordering::Release);
-            let _ = self.core.wake.take_pending();
-            let session = PairSession::spawn_parsed(
-                parsed,
-                self.core.surface_id,
-                Arc::clone(&self.core.wake),
-                Arc::clone(&self.core.pair_connected),
-            )?;
-            let old_app = inner.take_app();
-            let old_binding = inner.host_binding.take();
-            let old_direct = inner.direct_binding.take();
-            drop(inner.module_attachment.take());
-            inner.state.active_host_owner_tag = 0;
-            inner.reset_for_app_change();
-            inner.state.needs_render = false;
-            inner.state.needs_publish = false;
-            inner.state.metrics.pair_connected = 0;
-            inner.pair = Some(session);
-            Ok((was_non_empty, None, old_app, old_binding, old_direct))
-        })?;
-        unbind_and_drop_app_with_direct(
-            old_app,
-            old_binding,
-            old_direct,
-            &self.core.host_router,
-        );
-        if let Some(mut old) = old_pair {
-            old.shutdown();
-            self.core.pair_connected.store(false, Ordering::Release);
-            let _ = self.core.wake.take_pending();
-            let Some(parsed) = validated.take() else {
-                return Err(RuntimeError::InvalidArg("invalid pairing URI"));
-            };
-            self.with_write(|inner| {
-                let session = PairSession::spawn_parsed(
-                    parsed,
-                    self.core.surface_id,
-                    Arc::clone(&self.core.wake),
-                    Arc::clone(&self.core.pair_connected),
-                )?;
-                inner.pair = Some(session);
-                Ok(())
-            })?;
-        }
-        if was_non_empty {
-            self.core.intrinsic_size.notify();
-        }
-        Ok(())
+        self.core.pair_connect_shared(uri, token)
     }
 
     /// Disconnects any active embedded `nativeview-wire` pairing session and invalidates its scene view.
@@ -247,46 +181,13 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn pair_disconnect_shared(&self) -> Result<(), RuntimeError> {
-        if !WIRE_PAIRING_SUPPORTED {
-            self.check_not_poisoned()?;
-            self.check_owner_thread()?;
-            return Err(RuntimeError::Unsupported(
-                "nativeview-runtime built without wire pairing support",
-            ));
-        }
-        let (was_non_empty, old_pair) = self.with_write(|inner| {
-            let old_pair = inner.pair.take();
-            inner.state.metrics.pair_connected = 0;
-            let was_non_empty = if let Some(ref pair) = old_pair {
-                pair.disable_wake();
-                let had_scene = inner.has_non_empty_scene();
-                inner.reset_for_app_change();
-                inner.state.needs_render = false;
-                inner.state.needs_publish = false;
-                had_scene
-            } else {
-                false
-            };
-            Ok((was_non_empty, old_pair))
-        })?;
-        if let Some(mut pair) = old_pair {
-            pair.shutdown();
-            self.core.pair_connected.store(false, Ordering::Release);
-            let _ = self.core.wake.take_pending();
-        }
-        if was_non_empty {
-            self.core.intrinsic_size.notify();
-        }
-        Ok(())
+        self.core.pair_disconnect_shared()
     }
 
     /// Returns whether an embedded pairing session is currently connected (cross-thread safe).
     #[inline]
     pub fn pair_is_connected(&self) -> bool {
-        if self.core.poisoned.load(Ordering::Acquire) || self.core.is_destroyed() {
-            return false;
-        }
-        self.core.pair_connected.load(Ordering::Acquire)
+        self.core.pair_is_connected()
     }
 
     /// Detaches and drops the currently attached app, clearing its scene and direct bindings.
@@ -295,32 +196,7 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn detach_app_shared(&self) -> Result<(), RuntimeError> {
-        let (was_non_empty, old_app, old_binding, old_direct, old_attachment) =
-            self.with_write(|inner| {
-                let was_non_empty = inner.app.is_some() && inner.has_non_empty_scene();
-                let old_app = inner.take_app();
-                let old_binding = inner.host_binding.take();
-                let old_direct = inner.direct_binding.take();
-                let old_attachment = inner.module_attachment.take();
-                if old_app.is_some() {
-                    inner.state.active_host_owner_tag = 0;
-                    inner.reset_for_app_change();
-                    inner.state.needs_render = false;
-                    inner.state.needs_publish = false;
-                }
-                Ok((was_non_empty, old_app, old_binding, old_direct, old_attachment))
-            })?;
-        drop(old_attachment);
-        unbind_and_drop_app_with_direct(
-            old_app,
-            old_binding,
-            old_direct,
-            &self.core.host_router,
-        );
-        if was_non_empty {
-            self.core.intrinsic_size.notify();
-        }
-        Ok(())
+        self.core.detach_app_shared()
     }
 
     /// Updates the surface [`Viewport`], returning `true` if dimensions or scale changed.
@@ -606,18 +482,7 @@ impl SurfaceRuntime {
 
     /// Returns a snapshot of this runtime's [`NvRuntimeMetrics`] (cross-thread safe).
     pub fn metrics(&self) -> Result<NvRuntimeMetrics, RuntimeError> {
-        self.check_not_poisoned()?;
-        let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
-        // SAFETY: `read_guard()` prevents concurrent writes to `inner` while `overlay_live_metrics`
-        // reads `&self` atomics.
-        let inner = unsafe { &*self.core.inner.get() };
-        let mut m = inner.state.metrics;
-        if let Some(pair) = inner.pair.as_ref() {
-            pair.overlay_live_metrics(&mut m);
-        } else {
-            m.pair_connected = u32::from(self.pair_is_connected());
-        }
-        Ok(m)
+        self.core.metrics()
     }
 
     /// Inbound pair frames dropped by bounded-queue overflow since `pair_connect` (cumulative

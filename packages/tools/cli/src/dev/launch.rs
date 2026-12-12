@@ -207,6 +207,14 @@ pub(crate) struct ResolvedDevMode {
 
 /// Validates `nv dev` flag combinations and resolves the active desktop preview shell (pure,
 /// deterministic, and race-free).
+///
+/// Compatibility rules for `--companion` / `--companion-target`:
+/// - Incompatible with `--no-pair` (pairing is required to emit the `nv://pair?...` URI).
+/// - Suppresses compiling the default OS-native desktop host shell unless an explicit desktop
+///   preview flag (`--skia`, `--shell`, or desktop `--target`) is also passed.
+/// - Combining `--companion` with daemon-startup flags (`--skia`, `--shell`, `--web`,
+///   `--pair-token`, explicit port/host flags, `--auto-ports`, `--watch`, `--no-mdns`) starts a
+///   fresh daemon instead of reusing an existing running session.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_dev_mode_for_os(
     skia: bool,
@@ -216,6 +224,7 @@ pub(crate) fn resolve_dev_mode_for_os(
     web: bool,
     pair: bool,
     no_pair: bool,
+    companion: bool,
     manifest: &NvManifest,
     has_sdk_root: bool,
     host_os: &str,
@@ -225,6 +234,11 @@ pub(crate) fn resolve_dev_mode_for_os(
         return Err(
             "`--no-pair` cannot be combined with `--target ios`, `--target ios-sim`, or `--target android`"
                 .to_owned(),
+        );
+    }
+    if no_pair && companion {
+        return Err(
+            "`--no-pair` cannot be combined with `--companion` or `--companion-target`".to_owned(),
         );
     }
 
@@ -321,7 +335,7 @@ pub(crate) fn resolve_dev_mode_for_os(
         } else {
             (None, false)
         }
-    } else if web || pair {
+    } else if web || pair || companion {
         (None, false)
     } else if has_sdk_root {
         (
@@ -352,6 +366,7 @@ pub(crate) struct DevLaunchContext {
     pub device: Option<String>,
     pub team: Option<String>,
     pub headless: bool,
+    pub companion_target: Option<super::companion::CompanionTarget>,
     pub android_shell: Option<AndroidShell>,
     pub client_ws_url: String,
     pub web_url: Option<String>,
@@ -398,19 +413,11 @@ pub(crate) fn launch_paired_ios_target(
     match target {
         DevLaunchTarget::Ios => {
             let out_dir = resolved_out_dir(
-                &app.target_directory,
-                &app.lib_name,
-                BuildTarget::Ios,
-                None,
-                None,
-                &app.workspace_root,
+                &app.target_directory, &app.lib_name, BuildTarget::Ios, None, None, &app.workspace_root,
             );
             let ios_opts = IosDeviceBuildOptions {
-                pair_only: true,
-                pair_uri: Some(pair_uri.to_owned()),
-                team_id: team.map(str::to_owned),
-                xcode_only: false,
-                open_xcode: false,
+                pair_only: true, pair_uri: Some(pair_uri.to_owned()),
+                team_id: team.map(str::to_owned), xcode_only: false, open_xcode: false,
             };
             let built = build_ios_device_app(app, sdk, manifest, &out_dir, false, &ios_opts)?;
             let bundle = built
@@ -420,30 +427,12 @@ pub(crate) fn launch_paired_ios_target(
         }
         DevLaunchTarget::IosSim => {
             let out_dir = resolved_out_dir(
-                &app.target_directory,
-                &app.lib_name,
-                BuildTarget::IosSim,
-                None,
-                None,
-                &app.workspace_root,
+                &app.target_directory, &app.lib_name, BuildTarget::IosSim, None, None, &app.workspace_root,
             );
             let built = build_ios_sim_app(
-                app,
-                sdk,
-                manifest,
-                &out_dir,
-                false,
-                true,
-                &SigningCliArgs::default(),
+                app, sdk, manifest, &out_dir, false, true, &SigningCliArgs::default(),
             )?;
-            launch_ios_sim_app(
-                &built.app_bundle,
-                &built.bundle_id,
-                device,
-                headless,
-                Some(pair_uri),
-                &[],
-            )
+            launch_ios_sim_app(&built.app_bundle, &built.bundle_id, device, headless, Some(pair_uri), &[])
         }
         _ => Err(format!("'{}' is not an iOS paired target", target.label())),
     }
@@ -594,6 +583,17 @@ pub(crate) fn launch_target_for_session(
             open_url_in_browser(url)
         }
     }
+}
+
+/// Returns `true` when `opts` requests a paired `--target` launch without conflicting
+/// daemon-startup or `--companion` flags so an already-running daemon can be reused safely.
+pub(crate) fn can_reuse_running_daemon_for_target(opts: &super::DevOptions) -> bool {
+    !opts.companion && opts.companion_target.is_none() && !opts.skia && !opts.web
+        && opts.pair_token.is_none() && !opts.auto_ports && opts.watch.is_empty()
+        && opts.host == super::DEFAULT_DEV_HOST && opts.port == super::DEFAULT_DEV_PORT
+        && opts.web_port == super::DEFAULT_DEV_WEB_PORT
+        && opts.pair_udp_port == super::DEFAULT_PAIR_UDP_PORT
+        && opts.pair_ws_port == super::DEFAULT_PAIR_WS_PORT
 }
 
 /// If a live `nv dev` session with pairing is already running for `(session_root, app.package_name)`,
