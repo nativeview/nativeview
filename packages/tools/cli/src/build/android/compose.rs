@@ -176,6 +176,14 @@ pub(crate) fn render_compose_build_gradle(
     let target_sdk = manifest.android.target_sdk;
     let compile_sdk = target_sdk.max(36);
 
+    let abi_list = manifest
+        .android
+        .resolved_abis()
+        .iter()
+        .map(|a| format!("\"{}\"", escape_kotlin_str(a)))
+        .collect::<Vec<_>>()
+        .join(", ");
+
     let mut deps = String::from(
         "    implementation(\"io.github.nativeview:nativeview-standard-android\")\n\
          \x20   implementation(\"androidx.activity:activity-compose:1.10.0\")\n",
@@ -202,7 +210,7 @@ pub(crate) fn render_compose_build_gradle(
          \x20       versionCode = 1\n\
          \x20       versionName = \"{version_name}\"\n\
          \x20       ndk {{\n\
-         \x20           abiFilters += listOf(\"arm64-v8a\")\n\
+         \x20           abiFilters += listOf({abi_list})\n\
          \x20       }}\n\
          \x20   }}\n\
          \n\

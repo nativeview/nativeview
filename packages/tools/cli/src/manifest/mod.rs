@@ -5,6 +5,7 @@
 mod docs;
 mod emit;
 mod export;
+mod linux;
 mod permissions;
 mod signing;
 mod splash;
@@ -37,10 +38,11 @@ pub use splash::{
     MAX_SPLASH_IMAGE_WIDTH, MIN_SPLASH_IMAGE_WIDTH, WEB_SPLASH_ELEMENT_ID, WEB_SPLASH_HOLD_ATTR,
     WEB_SPLASH_IMAGE_ID, WEB_SPLASH_STYLE_ID,
 };
+pub use linux::LinuxSection;
 pub use types::{
-    AndroidFeature, AndroidPermission, AndroidSection, AndroidShell, AppPresenceConfig, AppSection,
-    AppShellSection, AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
-    WebExtensionSection, WebSection,
+    AndroidAppLink, AndroidFeature, AndroidPermission, AndroidSection, AndroidShell,
+    AppPresenceConfig, AppSection, AppShellSection, AppleSection, EntitlementValue,
+    ManifestAppInfo, ManifestError, NvManifest, WebExtensionSection, WebSection,
 };
 pub use ui::{
     RegistryTarget, UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
@@ -57,10 +59,11 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub(crate) use validate::{
-    is_java_or_kotlin_keyword, sanitize_android_package_id, to_pascal_case,
-    validate_android_package_id, validate_app_id, validate_apple_team_id, validate_hex_rgb,
-    validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
+    is_java_or_kotlin_keyword, merge_url_schemes, sanitize_android_package_id, to_pascal_case,
+    validate_android_abi, validate_android_package_id, validate_app_id, validate_apple_team_id,
+    validate_hex_rgb, validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
     validate_shell_choice, validate_single_filename, validate_splash_image_path,
+    validate_url_scheme,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -76,6 +79,8 @@ struct RawNvManifest {
     android: RawAndroidSection,
     #[serde(default)]
     windows: windows::RawWindowsSection,
+    #[serde(default)]
+    linux: linux::RawLinuxSection,
     #[serde(default)]
     web: RawWebSection,
     #[serde(default)]
@@ -112,6 +117,9 @@ struct RawAppSection {
     pip: bool,
     #[serde(default)]
     shell: RawAppShellSection,
+    icon: Option<String>,
+    #[serde(default)]
+    url_schemes: Vec<String>,
     #[serde(default)]
     splash: Option<splash::RawSplashSection>,
 }
@@ -130,11 +138,26 @@ struct RawAppleSection {
     entitlements: BTreeMap<String, EntitlementValue>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAndroidAppLink {
+    scheme: Option<String>,
+    host: String,
+    path_prefix: Option<String>,
+    auto_verify: Option<bool>,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawAndroidSection {
     min_sdk: Option<u32>,
     target_sdk: Option<u32>,
+    #[serde(default)]
+    abis: Vec<String>,
+    #[serde(default)]
+    url_schemes: Vec<String>,
+    #[serde(default)]
+    app_links: Vec<RawAndroidAppLink>,
     #[serde(default)]
     permissions: Vec<String>,
 }
@@ -187,12 +210,23 @@ impl NvManifest {
             windows: validate_shell_choice("app.shell.windows", raw.app.shell.windows, &["windows", "skia", "tui"])?,
             android: raw.app.shell.android.as_deref().map(AndroidShell::parse).transpose()?,
         };
+        let icon = raw
+            .app
+            .icon
+            .as_deref()
+            .map(|v| validate_splash_image_path("app.icon", v))
+            .transpose()?;
+        let mut app_url_schemes = Vec::with_capacity(raw.app.url_schemes.len());
+        for s in raw.app.url_schemes {
+            app_url_schemes.push(validate_url_scheme("app.url_schemes", &s)?);
+        }
         let splash = splash::parse_splash_section(raw.app.splash)?;
 
-        let mut url_schemes = Vec::with_capacity(raw.apple.url_schemes.len());
+        let mut explicit_apple_schemes = Vec::with_capacity(raw.apple.url_schemes.len());
         for s in raw.apple.url_schemes {
-            url_schemes.push(validate_non_empty_label("apple.url_schemes", &s)?);
+            explicit_apple_schemes.push(validate_non_empty_label("apple.url_schemes", &s)?);
         }
+        let url_schemes = merge_url_schemes(&app_url_schemes, &explicit_apple_schemes);
         // `[permissions]` lowers first; the platform sections below override it.
         let lowered = permissions::lower_permissions(raw.permissions)?;
         let mut usage_descriptions = lowered.usage_descriptions.clone();
@@ -283,13 +317,55 @@ impl NvManifest {
                 reason: format!("must satisfy 1 <= min_sdk ({min_sdk}) <= target_sdk ({target_sdk})"),
             });
         }
+        let mut abis = Vec::with_capacity(raw.android.abis.len());
+        for abi in raw.android.abis {
+            let clean = validate_android_abi("android.abis", &abi)?;
+            if !abis.contains(&clean) {
+                abis.push(clean);
+            }
+        }
+        let mut explicit_android_schemes = Vec::with_capacity(raw.android.url_schemes.len());
+        for s in raw.android.url_schemes {
+            explicit_android_schemes.push(validate_url_scheme("android.url_schemes", &s)?);
+        }
+        let android_url_schemes = merge_url_schemes(&app_url_schemes, &explicit_android_schemes);
+        let mut app_links = Vec::with_capacity(raw.android.app_links.len());
+        for link in raw.android.app_links {
+            let scheme = match link.scheme.as_deref() {
+                Some(s) => validate_url_scheme("android.app_links.scheme", s)?,
+                None => "https".to_owned(),
+            };
+            let host = validate_non_empty_label("android.app_links.host", &link.host)?;
+            if host.chars().any(char::is_whitespace) || host.contains('/') {
+                return Err(ManifestError::InvalidField {
+                    field: "android.app_links.host",
+                    reason: format!("invalid host '{host}' (expected bare domain like 'nativeview.org')"),
+                });
+            }
+            let path_prefix = link
+                .path_prefix
+                .as_deref()
+                .map(|p| validate_non_empty_label("android.app_links.path_prefix", p))
+                .transpose()?;
+            app_links.push(AndroidAppLink {
+                scheme,
+                host,
+                path_prefix,
+                auto_verify: link.auto_verify.unwrap_or(true),
+            });
+        }
         let android = AndroidSection {
             min_sdk,
             target_sdk,
+            abis,
+            url_schemes: android_url_schemes,
+            app_links,
             permissions,
             features: lowered.android_feature_list(),
         };
-        let windows_section = windows::parse_windows_section(raw.windows, lowered.windows_capabilities)?;
+        let windows_section =
+            windows::parse_windows_section(raw.windows, lowered.windows_capabilities, &app_url_schemes)?;
+        let linux_section = linux::parse_linux_section(raw.linux, &app_url_schemes)?;
 
         let web_root = match raw.web.root.as_deref() {
             Some(v) => validate_rel_path_inner("web.root", v, true)?,
@@ -339,11 +415,14 @@ impl NvManifest {
                 multi_scene: raw.app.multi_scene,
                 pip: raw.app.pip,
                 shell,
+                icon,
+                url_schemes: app_url_schemes,
                 splash,
             },
             apple,
             android,
             windows: windows_section,
+            linux: linux_section,
             web: WebSection { root: web_root, index: web_index, extension },
             export: export_section,
             docs: docs_section,
@@ -519,6 +598,17 @@ impl NvManifest {
         arch: WindowsArch,
     ) -> String {
         windows::emit_windows_appxmanifest(self, info, executable, arch)
+    }
+
+    /// Emits a freedesktop `.desktop` entry file for Linux desktop / AppImage packaging.
+    #[must_use]
+    pub fn emit_linux_desktop_entry(
+        &self,
+        info: &ManifestAppInfo,
+        executable: &str,
+        icon_name: &str,
+    ) -> String {
+        linux::emit_linux_desktop_entry(self, info, executable, icon_name)
     }
 
     /// Emits a Manifest V3 browser extension `manifest.json` (always including `'wasm-unsafe-eval'` CSP).

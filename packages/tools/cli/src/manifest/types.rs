@@ -160,6 +160,10 @@ pub struct AppSection {
     pub pip: bool,
     /// Per-OS default host shell overrides.
     pub shell: AppShellSection,
+    /// Optional relative icon asset path (`.svg` or `.png`).
+    pub icon: Option<String>,
+    /// Cross-platform custom URL schemes lowered into Apple, Android, Windows, and Linux manifests.
+    pub url_schemes: Vec<String>,
     /// Optional declarative OS splash screen configuration (`[app.splash]`).
     pub splash: Option<super::SplashSection>,
 }
@@ -222,6 +226,19 @@ impl AppleSection {
     }
 }
 
+/// One Android App Link entry (`[[android.app_links]]`) emitted as an `<intent-filter>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidAppLink {
+    /// URI scheme (typically `"https"` or `"http"`).
+    pub scheme: String,
+    /// Verified host domain (e.g. `"nativeview.org"`).
+    pub host: String,
+    /// Optional path prefix filter (e.g. `"/docs"`).
+    pub path_prefix: Option<String>,
+    /// Whether `android:autoVerify="true"` is emitted on the `<intent-filter>` (default `true`).
+    pub auto_verify: bool,
+}
+
 /// `[android]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AndroidSection {
@@ -229,6 +246,12 @@ pub struct AndroidSection {
     pub min_sdk: u32,
     /// Target Android API level (`targetSdk`, default `35`).
     pub target_sdk: u32,
+    /// Target Android ABIs (empty = default `["arm64-v8a"]`).
+    pub abis: Vec<String>,
+    /// Custom URL schemes registered as VIEW/DEFAULT/BROWSABLE `<intent-filter>` entries.
+    pub url_schemes: Vec<String>,
+    /// Verified HTTPS Android App Links (`[[android.app_links]]`).
+    pub app_links: Vec<AndroidAppLink>,
     /// `<uses-permission>` entries emitted into `AndroidManifest.xml`, sorted by name:
     /// `[permissions]` lowering plus `[android].permissions`.
     pub permissions: Vec<AndroidPermission>,
@@ -238,7 +261,27 @@ pub struct AndroidSection {
 
 impl Default for AndroidSection {
     fn default() -> Self {
-        Self { min_sdk: 24, target_sdk: 35, permissions: Vec::new(), features: Vec::new() }
+        Self {
+            min_sdk: 24,
+            target_sdk: 35,
+            abis: Vec::new(),
+            url_schemes: Vec::new(),
+            app_links: Vec::new(),
+            permissions: Vec::new(),
+            features: Vec::new(),
+        }
+    }
+}
+
+impl AndroidSection {
+    /// Returns the resolved target ABI list, defaulting to `["arm64-v8a"]` when unset.
+    #[must_use]
+    pub fn resolved_abis(&self) -> Vec<String> {
+        if self.abis.is_empty() {
+            vec!["arm64-v8a".to_owned()]
+        } else {
+            self.abis.clone()
+        }
     }
 }
 
@@ -313,6 +356,8 @@ pub struct NvManifest {
     pub android: AndroidSection,
     /// `[windows]` MSIX package identity and capabilities.
     pub windows: super::WindowsSection,
+    /// `[linux]` freedesktop `.desktop` metadata and URL schemes.
+    pub linux: super::LinuxSection,
     /// `[web]` static asset and optional browser-extension configuration.
     pub web: WebSection,
     /// Optional `[export]` embeddable component packaging configuration.

@@ -495,6 +495,7 @@ fn standalone_crate_resolution_without_lockfile_uses_guest_features_for_required
         shell: None,
         out_dir: app.target_directory.join("nv-apps/standalone_guest/wasm-guest"),
         release: true,
+        companion: false,
         signing: SigningCliArgs::default(),
     };
     let rendered = format_app_plan(&app, None, &manifest, &plan, None, &IosDeviceBuildOptions::default())

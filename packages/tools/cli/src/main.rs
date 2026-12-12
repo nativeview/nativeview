@@ -296,6 +296,9 @@ pub(crate) enum Commands {
         /// Print the deterministic build plan without invoking Cargo, CMake, Gradle, or packagers.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
+        /// Build & package the unified 5-OS Native View Companion Shell (`-DNV_ENABLE_COMPANION=ON`).
+        #[arg(long, default_value_t = false)]
+        companion: bool,
         #[command(flatten)]
         signing: SigningCliArgs,
     },
@@ -577,10 +580,10 @@ fn main() {
         }),
         Commands::Build {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run, signing,
+            team, pair_only, xcode_only, open, dry_run, companion, signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run, signing,
+            team, pair_only, xcode_only, open, dry_run, companion, signing,
         }),
         Commands::Run {
             app_path, package, target, shell, release, sdk_root, http_port, direct,

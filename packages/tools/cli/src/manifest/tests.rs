@@ -538,3 +538,60 @@ digest_algorithm = "sha512"
         Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
     ));
 }
+
+#[test]
+fn parses_and_emits_cross_platform_url_schemes_app_links_and_linux_desktop() {
+    let manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Native View Companion"
+id = "org.nativeview.companion"
+executable = "NativeViewCompanion"
+icon = "assets/mark.svg"
+url_schemes = ["nv"]
+
+[android]
+abis = ["arm64-v8a", "x86_64"]
+
+[[android.app_links]]
+scheme = "https"
+host = "nativeview.org"
+path_prefix = "/docs"
+auto_verify = true
+
+[linux]
+comment = "Native View Companion shell"
+categories = ["Development", "Utility"]
+"#,
+    )
+    .expect("valid cross-platform url_schemes manifest");
+
+    let info = ManifestAppInfo::new("nativeview-companion", "0.1.0", "nv_companion");
+    assert_eq!(manifest.apple.url_schemes, vec!["nv"]);
+    assert_eq!(manifest.android.url_schemes, vec!["nv"]);
+    assert_eq!(manifest.windows.url_schemes, vec!["nv"]);
+    assert_eq!(manifest.linux.url_schemes, vec!["nv"]);
+    assert_eq!(manifest.android.resolved_abis(), vec!["arm64-v8a", "x86_64"]);
+
+    let android_xml = manifest.emit_android_manifest_xml(&info);
+    assert!(android_xml.contains("<data android:scheme=\"nv\" />"));
+    assert!(android_xml.contains("<intent-filter android:autoVerify=\"true\">"));
+    assert!(android_xml.contains("android:host=\"nativeview.org\" android:pathPrefix=\"/docs\""));
+
+    let appx = manifest.emit_windows_appxmanifest(&info, "NativeViewCompanion.exe", super::WindowsArch::X64);
+    assert!(appx.contains("<uap:Protocol Name=\"nv\">"));
+
+    let desktop = manifest.emit_linux_desktop_entry(&info, "NativeViewCompanion", "org.nativeview.companion");
+    assert!(desktop.contains("MimeType=x-scheme-handler/nv;\n"));
+    assert!(desktop.contains("Exec=NativeViewCompanion %u\n"));
+
+    // Invalid URL scheme and Android ABI are rejected cleanly.
+    assert!(matches!(
+        NvManifest::parse_toml("[app]\nurl_schemes = [\"123bad\"]\n"),
+        Err(ManifestError::InvalidField { field: "app.url_schemes", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[android]\nabis = [\"mips64\"]\n"),
+        Err(ManifestError::InvalidField { field: "android.abis", .. })
+    ));
+}

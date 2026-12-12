@@ -240,6 +240,53 @@ pub(crate) fn validate_android_package_id(raw: &str) -> Result<String, ManifestE
     Ok(normalized)
 }
 
+/// Validates an RFC 3986 URL scheme (`[A-Za-z][A-Za-z0-9+.-]*`) and returns lowercase canonical form.
+pub(crate) fn validate_url_scheme(field: &'static str, raw: &str) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, raw)?;
+    let mut bytes = trimmed.bytes();
+    let first = bytes.next().unwrap_or_default();
+    if !first.is_ascii_alphabetic()
+        || !bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid URL scheme '{raw}' (expected RFC 3986 scheme like 'nv' matching [A-Za-z][A-Za-z0-9+.-]*)"
+            ),
+        });
+    }
+    Ok(trimmed.chars().map(|c| c.to_ascii_lowercase()).collect())
+}
+
+/// Merges `[app].url_schemes` and platform-specific schemes, preserving order and deduplicating
+/// case-insensitively.
+pub(crate) fn merge_url_schemes(base: &[String], extra: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(base.len() + extra.len());
+    for s in base.iter().chain(extra.iter()) {
+        if !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(s)) {
+            out.push(s.clone());
+        }
+    }
+    out
+}
+
+/// Validates an Android ABI token (`arm64-v8a`, `x86_64`, `armeabi-v7a`, `x86`).
+pub(crate) fn validate_android_abi(field: &'static str, raw: &str) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, raw)?;
+    const KNOWN_ABIS: &[&str] = &["arm64-v8a", "x86_64", "armeabi-v7a", "x86"];
+    if let Some(&canonical) = KNOWN_ABIS.iter().find(|&&a| a.eq_ignore_ascii_case(&trimmed)) {
+        Ok(canonical.to_owned())
+    } else {
+        Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "unsupported Android ABI '{raw}' (expected one of: {})",
+                KNOWN_ABIS.join(", ")
+            ),
+        })
+    }
+}
+
 /// Sanitizes an auto-derived fallback package id (from `lib_name`) into a valid Android/Kotlin package id.
 pub(crate) fn sanitize_android_package_id(raw: &str) -> String {
     let mut clean: Vec<String> = Vec::new();

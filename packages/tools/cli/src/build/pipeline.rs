@@ -331,7 +331,7 @@ fn prepare_build_plan(
     }
     let out_dir =
         resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
-    let plan = ResolvedBuildPlan { target, shell, out_dir, release, signing };
+    let plan = ResolvedBuildPlan { target, shell, out_dir, release, companion: false, signing };
     if target == BuildTarget::Android {
         manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
     }
@@ -339,6 +339,13 @@ fn prepare_build_plan(
 }
 
 pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
+    if opts.companion {
+        if opts.kit.is_some() {
+            return Err("--kit cannot be combined with --companion".to_owned());
+        }
+        return super::companion::run_companion_build(opts, cwd);
+    }
+
     if let Some(kit) = opts.kit.as_deref() {
         if opts.app_path.is_some()
             || opts.package.is_some()
@@ -590,6 +597,9 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             )?;
             Ok(String::new())
         }
+        BuiltAppArtifact::CompanionPackage { .. } => Err(
+            "Companion packages are built via `nv build --companion`".to_owned(),
+        ),
     }
 }
 

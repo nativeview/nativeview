@@ -437,8 +437,39 @@ pub(super) fn emit_android_manifest_xml(
          \x20           <intent-filter>\n\
          \x20               <action android:name=\"android.intent.action.MAIN\" />\n\
          \x20               <category android:name=\"android.intent.category.LAUNCHER\" />\n\
-         \x20           </intent-filter>\n\
-         \x20       </activity>\n\
+         \x20           </intent-filter>\n",
+    );
+    for scheme in &manifest.android.url_schemes {
+        out.push_str(&format!(
+            "            <intent-filter>\n\
+             \x20               <action android:name=\"android.intent.action.VIEW\" />\n\
+             \x20               <category android:name=\"android.intent.category.DEFAULT\" />\n\
+             \x20               <category android:name=\"android.intent.category.BROWSABLE\" />\n\
+             \x20               <data android:scheme=\"{}\" />\n\
+             \x20           </intent-filter>\n",
+            xml_escape(scheme),
+        ));
+    }
+    for link in &manifest.android.app_links {
+        let verify_attr = if link.auto_verify { " android:autoVerify=\"true\"" } else { "" };
+        let path_attr = link
+            .path_prefix
+            .as_deref()
+            .map(|p| format!(" android:pathPrefix=\"{}\"", xml_escape(p)))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "            <intent-filter{verify_attr}>\n\
+             \x20               <action android:name=\"android.intent.action.VIEW\" />\n\
+             \x20               <category android:name=\"android.intent.category.DEFAULT\" />\n\
+             \x20               <category android:name=\"android.intent.category.BROWSABLE\" />\n\
+             \x20               <data android:scheme=\"{}\" android:host=\"{}\"{path_attr} />\n\
+             \x20           </intent-filter>\n",
+            xml_escape(&link.scheme),
+            xml_escape(&link.host),
+        ));
+    }
+    out.push_str(
+        "        </activity>\n\
          \x20   </application>\n\
          </manifest>\n",
     );

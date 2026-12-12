@@ -1,0 +1,908 @@
+name: Companion Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+      - 'companion-v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 0.1.0 or 0.1.0-rc.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Build and package all 5 OS Companion artifacts without publishing to GitHub Releases or TestFlight'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: companion-release-${{ github.event_name == 'workflow_dispatch' && (startsWith(inputs.version, 'v') && inputs.version || format('v{0}', inputs.version)) || github.ref_name }}
+  cancel-in-progress: false
+
+# Deny-all at workflow root; every job grants only its minimal required scope.
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Stage 1: Version Validation, ABI Codegen & Manifest Plan Verification
+  # ---------------------------------------------------------------------------
+  verify-and-codegen:
+    name: Stage 1 · Verify & Codegen
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve & validate strict SemVer tag
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_VER="${INPUT_VERSION#companion-}"
+            TAG="v${RAW_VER#v}"
+            DRY_RUN="${INPUT_DRY_RUN:-true}"
+            if [ "$DRY_RUN" != "true" ] && [ "$REF_TYPE" != "tag" ]; then
+              echo "::error::Live Companion release via workflow_dispatch (dry_run=false) is only allowed on a Git tag ref (got ref_type='${REF_TYPE}', ref='${REF_NAME}')."
+              exit 1
+            fi
+          else
+            TAG="$REF_NAME"
+            DRY_RUN="false"
+          fi
+
+          STRIPPED="${TAG#companion-}"
+          if ! [[ "$STRIPPED" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' failed strict SemVer validation."
+            exit 1
+          fi
+
+          VERSION="${STRIPPED#v}"
+          PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+            echo "dry_run=$DRY_RUN"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved Companion release tag=$TAG version=$VERSION prerelease=$PRERELEASE dry_run=$DRY_RUN"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: companion-verify-and-codegen
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/companion-v') || startsWith(github.ref, 'refs/heads/ci/') }}
+
+      - name: Materialize and verify ABI codegen
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask codegen abi
+          cargo xtask codegen abi --check
+
+      - name: Package generated ABI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist/generated-abi-stage dist/generated-abi
+          mkdir -p dist/generated-abi-stage dist/generated-abi
+          cargo xtask codegen abi --out dist/generated-abi-stage
+          (
+            cd dist/generated-abi-stage
+            find . -type f | sed 's|^\./||' | LC_ALL=C sort
+          ) > dist/generated-abi/files.txt
+          test -s dist/generated-abi/files.txt
+          tar \
+            --sort=name \
+            --mtime='UTC 2020-01-01' \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            -C dist/generated-abi-stage \
+            -cf - \
+            -T dist/generated-abi/files.txt | gzip -n -9 > dist/generated-abi/generated-abi.tar.gz
+          rm -rf dist/generated-abi-stage dist/generated-abi/files.txt
+
+      - name: Verify Companion manifest and 5-OS dry-run plans
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f examples/companion/nativeview.toml
+          for t in macos ios ios-sim android windows linux; do
+            cargo run --locked -p nativeview-cli --bin nv -- \
+              build examples/companion --companion --release -t "$t" --dry-run
+          done
+
+      - name: Upload generated ABI archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi/generated-abi.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  # ---------------------------------------------------------------------------
+  # Stage 2a: macOS Universal .dmg (arm64 + x64, Developer ID + Notarize or Ad-Hoc)
+  # ---------------------------------------------------------------------------
+  build-macos:
+    name: Stage 2 · macOS Universal (.dmg)
+    needs: verify-and-codegen
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (macOS arm64 + x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: companion-macos-universal
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/companion-v') || startsWith(github.ref, 'refs/heads/ci/') }}
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
+      - name: Unpack generated ABI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
+
+      - name: Configure optional macOS Developer ID keychain
+        id: sign-setup
+        shell: bash
+        env:
+          APPLE_DEV_ID_CERT_P12: ${{ secrets.APPLE_DEV_ID_CERT_P12 }}
+          APPLE_DEV_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEV_ID_CERT_PASSWORD }}
+          APPLE_DEV_ID_IDENTITY: ${{ secrets.APPLE_DEV_ID_IDENTITY }}
+          APPLE_ASC_API_KEY_P8: ${{ secrets.APPLE_ASC_API_KEY_P8 }}
+          APPLE_ASC_API_KEY_ID: ${{ secrets.APPLE_ASC_API_KEY_ID }}
+          APPLE_ASC_API_ISSUER: ${{ secrets.APPLE_ASC_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          if [ -n "${APPLE_DEV_ID_CERT_P12:-}" ] && [ -n "${APPLE_DEV_ID_CERT_PASSWORD:-}" ]; then
+            KC_PATH="${RUNNER_TEMP}/nv-macos-sign.keychain-db"
+            KC_PASS="$(openssl rand -hex 24)"
+            P12_PATH="${RUNNER_TEMP}/dev-id.p12"
+            printf '%s' "$APPLE_DEV_ID_CERT_P12" | base64 --decode > "$P12_PATH"
+            security create-keychain -p "$KC_PASS" "$KC_PATH"
+            security set-keychain-settings -lut 21600 "$KC_PATH"
+            security unlock-keychain -p "$KC_PASS" "$KC_PATH"
+            security import "$P12_PATH" -P "$APPLE_DEV_ID_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH"
+            security list-keychains -d user -s "$KC_PATH" login.keychain-db
+            rm -f "$P12_PATH"
+
+            IDENTITY="${APPLE_DEV_ID_IDENTITY:-}"
+            if [ -z "$IDENTITY" ]; then
+              IDENTITY="$(security find-identity -v -p codesigning "$KC_PATH" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+            fi
+            if [ -z "$IDENTITY" ]; then
+              echo "::error::APPLE_DEV_ID_CERT_P12 imported but no Developer ID Application identity was found."
+              exit 1
+            fi
+            {
+              echo "NV_SIGN_APPLE_KEYCHAIN=${KC_PATH}"
+              echo "NV_SIGN_APPLE_IDENTITY=${IDENTITY}"
+            } >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+
+            if [ -n "${APPLE_ASC_API_KEY_P8:-}" ] && [ -n "${APPLE_ASC_API_KEY_ID:-}" ] && [ -n "${APPLE_ASC_API_ISSUER:-}" ]; then
+              P8_PATH="${RUNNER_TEMP}/AuthKey.p8"
+              printf '%s' "$APPLE_ASC_API_KEY_P8" | base64 --decode > "$P8_PATH"
+              chmod 600 "$P8_PATH"
+              {
+                echo "NV_SIGN_APPLE_NOTARIZE=1"
+                echo "APPLE_ASC_API_KEY_PATH=${P8_PATH}"
+                echo "APPLE_ASC_API_KEY_ID=${APPLE_ASC_API_KEY_ID}"
+                echo "APPLE_ASC_API_ISSUER=${APPLE_ASC_API_ISSUER}"
+              } >> "$GITHUB_ENV"
+              echo "notarize=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "notarize=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "::notice::APPLE_DEV_ID_CERT_P12 unset; using ad-hoc unsigned fallback for macOS Companion .dmg."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "notarize=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build & package universal macOS Companion .app and .dmg
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          SIGNED: ${{ steps.sign-setup.outputs.signed }}
+          NOTARIZE: ${{ steps.sign-setup.outputs.notarize }}
+        run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          mkdir -p dist/companion-macos
+
+          for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo rustc --locked --release -p nativeview-companion-runtime --target "$TARGET" --crate-type staticlib
+            ARCH="arm64"
+            [ "$TARGET" = "x86_64-apple-darwin" ] && ARCH="x86_64"
+            cmake -S hosts/macos-shell -B "build/companion-macos-${ARCH}" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_ARCHITECTURES="${ARCH}" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+              -DNV_SKIP_CODEGEN=ON \
+              -DNV_ENABLE_COMPANION=ON \
+              -DNV_HOST_SANITIZE=OFF \
+              -DNV_MODULES="blur;button;camera;canvas;charts;checkbox;color-picker;date-picker;date-text;gauge;gpu-canvas;http;image;native-component;notifications;progress;segmented-control;select;shader;share;slider;splash;stepper;svg;text-input;time-picker;toggle;video;web-auth;webview" \
+              -DNV_RUNTIME_PREBUILT_LIB="${PWD}/target/${TARGET}/release/libnv_companion_runtime.a" \
+              -DCMAKE_C_COMPILER=/usr/bin/clang \
+              -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+              -DCMAKE_OBJC_COMPILER=/usr/bin/clang \
+              -DCMAKE_OBJCXX_COMPILER=/usr/bin/clang++
+            cmake --build "build/companion-macos-${ARCH}" --target nv_macos_shell --parallel
+          done
+
+          mkdir -p build/companion-macos-universal
+          lipo -create \
+            build/companion-macos-arm64/nv_macos_shell \
+            build/companion-macos-x86_64/nv_macos_shell \
+            -output build/companion-macos-universal/NativeViewCompanion
+          chmod 755 build/companion-macos-universal/NativeViewCompanion
+
+          # Single-source Info.plist (CFBundleURLSchemes=nv, TCC descriptions), entitlements
+          # (applinks:nativeview.org), splash resources, codesign, hdiutil .dmg, and notarytool
+          # through `nv build --companion`.
+          export NV_COMPANION_PREBUILT_SHELL_BIN="${PWD}/build/companion-macos-universal/NativeViewCompanion"
+          cargo run --locked --release -p nativeview-cli --bin nv -- \
+            build examples/companion --companion --release -t macos --out dist/companion-macos
+          find dist/companion-macos -maxdepth 1 -name '*.dmg' | grep -q .
+
+      - name: Clean up temporary macOS keychain & credentials
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [ -n "${NV_SIGN_APPLE_KEYCHAIN:-}" ] && [ -f "$NV_SIGN_APPLE_KEYCHAIN" ]; then
+            security delete-keychain "$NV_SIGN_APPLE_KEYCHAIN" || true
+          fi
+          rm -f "${RUNNER_TEMP}/dev-id.p12" "${RUNNER_TEMP}/AuthKey.p8"
+
+      - name: Upload macOS Companion artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-macos
+          path: dist/companion-macos/*.dmg
+          if-no-files-found: error
+          overwrite: true
+
+  # ---------------------------------------------------------------------------
+  # Stage 2b: iOS (.ipa + TestFlight OR ios-sim .app.zip fallback)
+  # ---------------------------------------------------------------------------
+  build-ios:
+    name: Stage 2 · iOS (.ipa / ios-sim fallback)
+    needs: verify-and-codegen
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (iOS device + Simulator)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: companion-ios
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/companion-v') || startsWith(github.ref, 'refs/heads/ci/') }}
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
+      - name: Unpack generated ABI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
+
+      - name: Configure optional iOS Distribution signing credentials
+        id: ios-sign
+        shell: bash
+        env:
+          APPLE_IOS_DIST_CERT_P12: ${{ secrets.APPLE_IOS_DIST_CERT_P12 }}
+          APPLE_IOS_DIST_CERT_PASSWORD: ${{ secrets.APPLE_IOS_DIST_CERT_PASSWORD }}
+          APPLE_IOS_PROVISIONING_PROFILE: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ASC_API_KEY_P8: ${{ secrets.APPLE_ASC_API_KEY_P8 }}
+          APPLE_ASC_API_KEY_ID: ${{ secrets.APPLE_ASC_API_KEY_ID }}
+          APPLE_ASC_API_ISSUER: ${{ secrets.APPLE_ASC_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          if [ -n "${APPLE_IOS_DIST_CERT_P12:-}" ] && [ -n "${APPLE_IOS_DIST_CERT_PASSWORD:-}" ] && [ -n "${APPLE_IOS_PROVISIONING_PROFILE:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+            KC_PATH="${RUNNER_TEMP}/nv-ios-sign.keychain-db"
+            KC_PASS="$(openssl rand -hex 24)"
+            P12_PATH="${RUNNER_TEMP}/ios-dist.p12"
+            PROFILE_PATH="${RUNNER_TEMP}/companion.mobileprovision"
+            printf '%s' "$APPLE_IOS_DIST_CERT_P12" | base64 --decode > "$P12_PATH"
+            printf '%s' "$APPLE_IOS_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE_PATH"
+
+            security create-keychain -p "$KC_PASS" "$KC_PATH"
+            security set-keychain-settings -lut 21600 "$KC_PATH"
+            security unlock-keychain -p "$KC_PASS" "$KC_PATH"
+            security import "$P12_PATH" -P "$APPLE_IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH"
+            security list-keychains -d user -s "$KC_PATH" login.keychain-db
+            rm -f "$P12_PATH"
+
+            mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+            PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")"
+            cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+            {
+              echo "NV_SIGN_APPLE_KEYCHAIN=${KC_PATH}"
+              echo "NV_SIGN_APPLE_TEAM_ID=${APPLE_TEAM_ID}"
+              echo "NV_SIGN_APPLE_PROVISIONING_PROFILE=${PROFILE_PATH}"
+            } >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+
+            if [ -n "${APPLE_ASC_API_KEY_P8:-}" ] && [ -n "${APPLE_ASC_API_KEY_ID:-}" ] && [ -n "${APPLE_ASC_API_ISSUER:-}" ]; then
+              P8_PATH="${RUNNER_TEMP}/AuthKey_${APPLE_ASC_API_KEY_ID}.p8"
+              printf '%s' "$APPLE_ASC_API_KEY_P8" | base64 --decode > "$P8_PATH"
+              chmod 600 "$P8_PATH"
+              {
+                echo "APPLE_ASC_API_KEY_PATH=${P8_PATH}"
+                echo "APPLE_ASC_API_KEY_ID=${APPLE_ASC_API_KEY_ID}"
+                echo "APPLE_ASC_API_ISSUER=${APPLE_ASC_API_ISSUER}"
+              } >> "$GITHUB_ENV"
+              echo "upload_testflight=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "upload_testflight=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "::notice::iOS distribution signing secrets unset; building ios-sim .app.zip fallback artifact."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "upload_testflight=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build iOS Companion (.ipa or ios-sim .app.zip fallback)
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          DRY_RUN: ${{ needs.verify-and-codegen.outputs.dry_run }}
+          SIGNED: ${{ steps.ios-sign.outputs.signed }}
+          UPLOAD_TESTFLIGHT: ${{ steps.ios-sign.outputs.upload_testflight }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/companion-ios
+          if [ "$SIGNED" = "true" ]; then
+            cargo run --locked --release -p nativeview-cli --bin nv -- \
+              build examples/companion --companion --release -t ios --out dist/companion-ios
+            if [ "$UPLOAD_TESTFLIGHT" = "true" ] && [ "$DRY_RUN" != "true" ]; then
+              IPA_FILE="$(find dist/companion-ios -maxdepth 1 -name '*.ipa' | head -n 1)"
+              test -f "$IPA_FILE"
+              xcrun altool --upload-app --type ios -f "$IPA_FILE" \
+                --apiKey "$APPLE_ASC_API_KEY_ID" \
+                --apiIssuer "$APPLE_ASC_API_ISSUER"
+            fi
+          else
+            cargo run --locked --release -p nativeview-cli --bin nv -- \
+              build examples/companion --companion --release -t ios-sim --out dist/companion-ios
+          fi
+
+      - name: Clean up temporary iOS signing keychain & credentials
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [ -n "${NV_SIGN_APPLE_KEYCHAIN:-}" ] && [ -f "$NV_SIGN_APPLE_KEYCHAIN" ]; then
+            security delete-keychain "$NV_SIGN_APPLE_KEYCHAIN" || true
+          fi
+          rm -f "${RUNNER_TEMP}/ios-dist.p12" "${RUNNER_TEMP}/companion.mobileprovision" "${RUNNER_TEMP}"/AuthKey_*.p8
+
+      - name: Upload iOS Companion artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-ios
+          path: |
+            dist/companion-ios/*.ipa
+            dist/companion-ios/*.app.zip
+          if-no-files-found: error
+          overwrite: true
+
+  # ---------------------------------------------------------------------------
+  # Stage 2c: Android Multi-ABI (arm64-v8a + x86_64) .apk + .aab
+  # ---------------------------------------------------------------------------
+  build-android:
+    name: Stage 2 · Android Multi-ABI (.apk + .aab)
+    needs: verify-and-codegen
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (Android arm64-v8a + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: companion-android
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/companion-v') || startsWith(github.ref, 'refs/heads/ci/') }}
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config clang
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Setup Android SDK & NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK root not found at '$SDK_ROOT'."
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+          } >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -mindepth 3 -maxdepth 3 -path '*/bin/sdkmanager' -type f -executable 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under '${SDK_ROOT}/cmdline-tools/*/bin'."
+            exit 1
+          fi
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME" ]; then
+            "$SDKMANAGER" --install "ndk;27.2.12479018"
+            NDK_HOME="${SDK_ROOT}/ndk/27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_HOME}" >> "$GITHUB_ENV"
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
+      - name: Unpack generated ABI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvRuntimeAbi.java
+
+      - name: Configure optional Android release keystore
+        id: android-sign
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+            KS_PATH="${RUNNER_TEMP}/companion-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+            chmod 600 "$KS_PATH"
+            {
+              echo "NV_SIGN_ANDROID_KEYSTORE=${KS_PATH}"
+              echo "ANDROID_KEY_ALIAS=${ANDROID_KEY_ALIAS}"
+              echo "ANDROID_KEYSTORE_PASSWORD=${ANDROID_KEYSTORE_PASSWORD}"
+              echo "ANDROID_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::ANDROID_KEYSTORE_BASE64 unset; building debug-signed multi-ABI .apk fallback."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build multi-ABI Android Companion (.apk + optional .aab)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/companion-android
+          cargo run --locked --release -p nativeview-cli --bin nv -- \
+            build examples/companion --companion --release -t android --out dist/companion-android
+
+      - name: Clean up temporary Android keystore
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          rm -f "${RUNNER_TEMP}/companion-release.jks"
+
+      - name: Upload Android Companion artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-android
+          path: |
+            dist/companion-android/*.apk
+            dist/companion-android/*.aab
+          if-no-files-found: error
+          overwrite: true
+
+  # ---------------------------------------------------------------------------
+  # Stage 2d: Windows x64 (.msix + portable .zip, signtool or unsigned fallback)
+  # ---------------------------------------------------------------------------
+  build-windows:
+    name: Stage 2 · Windows x64 (.msix + .zip)
+    needs: verify-and-codegen
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (Windows x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: companion-windows-x64
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/companion-v') || startsWith(github.ref, 'refs/heads/ci/') }}
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
+      - name: Unpack generated ABI files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          if (-not (Test-Path packages/core/host-cxx/include/nv/generated/nv_abi.generated.h)) {
+            throw "Missing unpacked generated ABI header"
+          }
+
+      - name: Configure optional Windows Authenticode PFX
+        id: win-sign
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_PFX_BASE64) -and -not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_PFX_PASSWORD)) {
+            $pfxPath = Join-Path $env:RUNNER_TEMP "companion-sign.pfx"
+            [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
+            "NV_SIGN_WINDOWS_PFX=$pfxPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "WINDOWS_SIGN_PFX_PASSWORD=$env:WINDOWS_SIGN_PFX_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Write-Host "::notice::WINDOWS_SIGN_PFX_BASE64 unset; building unsigned .msix + portable .zip fallback."
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Build & package Windows Companion (.msix + portable .zip)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force -Path dist/companion-windows | Out-Null
+
+          $sdkBin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64" -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+          if ($sdkBin) {
+            $env:PATH = "$($sdkBin.FullName);$env:PATH"
+          }
+
+          cargo run --locked --release -p nativeview-cli --bin nv -- `
+            build examples/companion --companion --release -t windows --out dist/companion-windows
+
+          $stageDir = "dist/companion-windows/msix-stage"
+          $portableZip = "dist/companion-windows/NativeViewCompanion-v$($env:VERSION)-x64-portable.zip"
+          if ((Test-Path $stageDir) -and (-not (Test-Path $portableZip))) {
+            Compress-Archive -Path "$stageDir\*" -DestinationPath $portableZip -Force
+          }
+
+      - name: Clean up temporary Windows PFX
+        if: always()
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "companion-sign.pfx"
+          if (Test-Path $pfxPath) { Remove-Item -Force $pfxPath }
+
+      - name: Upload Windows Companion artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-windows
+          path: |
+            dist/companion-windows/*.msix
+            dist/companion-windows/*.zip
+          if-no-files-found: error
+          overwrite: true
+
+  # ---------------------------------------------------------------------------
+  # Stage 2e: Linux AppImage (x86_64 + aarch64, GPG .asc or unsigned fallback)
+  # ---------------------------------------------------------------------------
+  build-linux:
+    name: Stage 2 · Linux AppImage (${{ matrix.arch }})
+    needs: verify-and-codegen
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - arch: aarch64
+            target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (Linux ${{ matrix.arch }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: companion-linux-${{ matrix.arch }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/companion-v') || startsWith(github.ref, 'refs/heads/ci/') }}
+
+      - name: Install Linux GTK4 & AppImage dependencies
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config clang libgtk-4-dev libwebkitgtk-6.0-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev desktop-file-utils file
+          APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
+          curl -fsSL "$APPIMAGETOOL_URL" -o "${RUNNER_TEMP}/appimagetool"
+          chmod +x "${RUNNER_TEMP}/appimagetool"
+          echo "${RUNNER_TEMP}" >> "$GITHUB_PATH"
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
+      - name: Unpack generated ABI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
+
+      - name: Configure optional GPG signing key
+        id: gpg-sign
+        shell: bash
+        env:
+          GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -n "${GPG_SIGNING_KEY:-}" ]; then
+            GPG_HOME="${RUNNER_TEMP}/gnupg-companion"
+            mkdir -p "$GPG_HOME"
+            chmod 700 "$GPG_HOME"
+            KEY_DATA="$GPG_SIGNING_KEY"
+            if [[ "$KEY_DATA" != *"-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]; then
+              KEY_DATA="$(printf '%s' "$KEY_DATA" | tr -d '[:space:]' | base64 --decode)"
+            fi
+            GNUPGHOME="$GPG_HOME" gpg --batch --import <<< "$KEY_DATA"
+            KEY_FPR="$(GNUPGHOME="$GPG_HOME" gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+            {
+              echo "GNUPGHOME=${GPG_HOME}"
+              echo "NV_SIGN_LINUX_GPG_KEY=${KEY_FPR}"
+              echo "GPG_PASSPHRASE=${GPG_PASSPHRASE:-}"
+            } >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GPG_SIGNING_KEY unset; building unsigned Linux .AppImage fallback."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build & package Linux Companion .AppImage
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          export ARCH="$ARCH"
+          mkdir -p dist/companion-linux
+          cargo run --locked --release -p nativeview-cli --bin nv -- \
+            build examples/companion --companion --release -t linux --out dist/companion-linux
+
+      - name: Clean up temporary GPG homedir
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          rm -rf "${RUNNER_TEMP}/gnupg-companion"
+
+      - name: Upload Linux Companion artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-linux-${{ matrix.arch }}
+          path: |
+            dist/companion-linux/*.AppImage
+            dist/companion-linux/*.AppImage.asc
+          if-no-files-found: error
+          overwrite: true
+
+  # ---------------------------------------------------------------------------
+  # Stage 3: Checksums, SLSA L3 Provenance & GitHub Release Publication
+  # ---------------------------------------------------------------------------
+  publish-release:
+    name: Stage 3 · GitHub Release & SLSA Provenance
+    needs:
+      - verify-and-codegen
+      - build-macos
+      - build-ios
+      - build-android
+      - build-windows
+      - build-linux
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download all 5-OS Companion artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: companion-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate and verify SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f release-assets/SHA256SUMS.txt SHA256SUMS.txt
+          (
+            cd release-assets
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum
+          ) > SHA256SUMS.txt
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Attest SLSA L3 build provenance for Companion artifacts
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.dmg
+            release-assets/*.ipa
+            release-assets/*.apk
+            release-assets/*.aab
+            release-assets/*.msix
+            release-assets/*.zip
+            release-assets/*.AppImage
+
+      - name: Attach Companion artifacts to GitHub Release (idempotent)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-codegen.outputs.tag }}
+          PRERELEASE: ${{ needs.verify-and-codegen.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          RELEASE_JSON=""
+          IS_DRAFT="false"
+          EXISTING_ASSETS=""
+
+          if RELEASE_JSON="$(gh release view "$TAG" --json isDraft,assets 2>/dev/null)"; then
+            IS_DRAFT="$(jq -r '.isDraft' <<< "$RELEASE_JSON")"
+            EXISTING_ASSETS="$(jq -r '.assets[].name' <<< "$RELEASE_JSON")"
+            echo "Release $TAG already exists (isDraft=$IS_DRAFT)."
+          else
+            CREATE_FLAGS=(--draft --title "Native View Companion ${TAG}" --generate-notes)
+            if [ "$PRERELEASE" = "true" ]; then
+              CREATE_FLAGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "${CREATE_FLAGS[@]}"
+            IS_DRAFT="true"
+            echo "Created draft release $TAG."
+          fi
+
+          for asset in release-assets/*; do
+            name="$(basename "$asset")"
+            if [ "$IS_DRAFT" = "true" ]; then
+              gh release upload "$TAG" "$asset" --clobber
+            elif grep -Fxq "$name" <<< "$EXISTING_ASSETS"; then
+              echo "Skipping already-published asset: $name"
+            else
+              gh release upload "$TAG" "$asset"
+            fi
+          done
+
+          if [ "$IS_DRAFT" = "true" ]; then
+            EDIT_FLAGS=(--draft=false)
+            if [ "$PRERELEASE" = "true" ]; then
+              EDIT_FLAGS+=(--prerelease)
+            fi
+            gh release edit "$TAG" "${EDIT_FLAGS[@]}"
+            echo "Published GitHub Release $TAG."
+          fi

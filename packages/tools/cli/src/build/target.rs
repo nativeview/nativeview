@@ -105,6 +105,7 @@ pub(crate) struct AppBuildOptions {
     pub xcode_only: bool,
     pub open: bool,
     pub dry_run: bool,
+    pub companion: bool,
     pub signing: SigningCliArgs,
 }
 
@@ -137,6 +138,7 @@ pub(crate) struct ResolvedBuildPlan {
     pub shell: Option<HostShell>,
     pub out_dir: PathBuf,
     pub release: bool,
+    pub companion: bool,
     pub signing: SigningCliArgs,
 }
 
@@ -169,6 +171,13 @@ pub(crate) enum BuiltAppArtifact {
         optimized: bool,
     },
     AndroidApk { apk_path: PathBuf, app_id: String, shell: AndroidShell },
+    CompanionPackage {
+        target: BuildTarget,
+        primary_artifact: PathBuf,
+        secondary_artifacts: Vec<PathBuf>,
+        signed: bool,
+        signing_summary: String,
+    },
 }
 
 pub(crate) fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
@@ -608,6 +617,22 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
                 apk_path.display(),
                 shell.as_str(),
             ));
+        }
+        BuiltAppArtifact::CompanionPackage {
+            target,
+            primary_artifact,
+            secondary_artifacts,
+            signed,
+            signing_summary,
+        } => {
+            summary.push_str(&format!(
+                "    target:   {} (companion)\n    artifact: {}\n    signed:   {signed} ({signing_summary})\n",
+                target.as_str(),
+                primary_artifact.display(),
+            ));
+            for extra in secondary_artifacts {
+                summary.push_str(&format!("    extra:    {}\n", extra.display()));
+            }
         }
     }
     summary

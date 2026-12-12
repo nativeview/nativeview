@@ -1,0 +1,92 @@
+# Native View Companion Shell — unified 5-OS packaging manifest
+# Consumed by: nv build examples/companion --companion -t <macos|ios|ios-sim|android|windows|linux>
+
+[app]
+name = "Native View Companion"
+id = "org.nativeview.companion"
+executable = "NativeViewCompanion"
+icon = "assets/mark.svg"
+width = 1120
+height = 760
+multi_scene = true
+url_schemes = ["nv"]
+
+[app.shell]
+macos = "macos"
+linux = "gtk"
+windows = "windows"
+android = "compose"
+
+[app.splash]
+background = "#0B0F19"
+dark_background = "#0B0F19"
+image = "assets/mark.svg"
+image_width = 128
+hold = "first-frame"
+
+[permissions]
+camera = "Native View Companion uses the camera to scan QR codes and power camera previews in opened apps."
+microphone = "Native View Companion uses the microphone when an opened app records audio with your permission."
+notifications = true
+network = true
+local_network = "Native View Companion connects to local Native View dev servers on your network for live reload."
+haptics = true
+photos = "Native View Companion accesses your photo library when an opened app requests media selection."
+
+[apple]
+min_macos = "13.0"
+min_ios = "17.0"
+url_schemes = ["nv"]
+
+[apple.entitlements]
+"com.apple.developer.associated-domains" = ["applinks:nativeview.org"]
+
+[android]
+min_sdk = 24
+target_sdk = 35
+abis = ["arm64-v8a", "x86_64"]
+url_schemes = ["nv"]
+
+[[android.app_links]]
+scheme = "https"
+host = "nativeview.org"
+auto_verify = true
+
+[windows]
+publisher = "CN=Native View"
+publisher_display_name = "Native View"
+url_schemes = ["nv"]
+
+[linux]
+comment = "Native View Companion shell for opening nativeview.org apps and local dev sessions"
+categories = ["Development", "Utility"]
+url_schemes = ["nv"]
+
+[signing]
+mode = "auto"
+
+[signing.apple]
+identity_env = "NV_SIGN_APPLE_IDENTITY"
+
+[signing.apple.notarize]
+enabled = false
+api_key_path_env = "APPLE_ASC_API_KEY_PATH"
+api_key_id_env = "APPLE_ASC_API_KEY_ID"
+api_issuer_env = "APPLE_ASC_API_ISSUER"
+staple = true
+
+[signing.android]
+keystore_env = "NV_SIGN_ANDROID_KEYSTORE"
+key_alias_env = "ANDROID_KEY_ALIAS"
+store_password_env = "ANDROID_KEYSTORE_PASSWORD"
+key_password_env = "ANDROID_KEY_PASSWORD"
+
+[signing.windows]
+pfx_path_env = "NV_SIGN_WINDOWS_PFX"
+pfx_password_env = "WINDOWS_SIGN_PFX_PASSWORD"
+timestamp_url = "http://timestamp.digicert.com"
+
+[signing.linux]
+gpg_key_id_env = "NV_SIGN_LINUX_GPG_KEY"
+passphrase_env = "GPG_PASSPHRASE"
+armor = true

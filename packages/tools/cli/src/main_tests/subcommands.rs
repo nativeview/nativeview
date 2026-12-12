@@ -373,6 +373,36 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         _ => panic!("expected Dev"),
     }
 
+    match Cli::try_parse_from([
+        "nv",
+        "build",
+        "examples/companion",
+        "-t",
+        "android",
+        "--companion",
+        "--release",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Build {
+            app_path,
+            target,
+            companion,
+            release,
+            dry_run,
+            ..
+        } => {
+            assert_eq!(app_path, Some(PathBuf::from("examples/companion")));
+            assert_eq!(target.as_deref(), Some("android"));
+            assert!(companion);
+            assert!(release);
+            assert!(dry_run);
+        }
+        _ => panic!("expected Build --companion"),
+    }
+
     // Invalid invocations must be rejected cleanly.
     assert!(Cli::try_parse_from(["nv"]).is_err());
     assert!(Cli::try_parse_from(["nv", "unknown"]).is_err());

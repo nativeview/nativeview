@@ -2,6 +2,7 @@
 
 pub(crate) mod android;
 pub(crate) mod apple;
+pub(crate) mod companion;
 pub(crate) mod export_pkg;
 pub(crate) mod host_cache;
 pub(crate) mod pipeline;
