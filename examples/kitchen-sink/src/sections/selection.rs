@@ -1,16 +1,18 @@
 //! Section 3: Selection & Dates — searchable single/multi `Combobox`, locale-aware `DatePicker`
-//! and `DateRangePicker` bound to the topbar `nativeview-i18n` locale switcher, plus live ICU readout.
+//! and `DateRangePicker` bound to the topbar `nativeview-i18n` locale switcher, cross-paragraph
+//! `SelectionArea` demo, plus live ICU readout.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_i18n::CalendarDate;
-use nativeview_reactive::Memo;
+use nativeview_reactive::{Callback, LocalSignal, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, Badge, BadgeVariant, Combobox, ComboboxOption, DatePicker, DateRange,
-    DateRangePicker, Separator,
+    use_selection_controller, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    Combobox, ComboboxOption, DatePicker, DateRange, DateRangePicker, ScaledRow,
+    SelectableParagraph, SelectionArea, SelectionController, SelectionPoint, Separator, Switch,
 };
-use nativeview_view::{component, view, TextProp, View};
+use nativeview_view::{component, view, Prop, TextProp, View};
 
 use crate::i18n_copy::{compute_locale_readout, copy};
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
@@ -173,6 +175,9 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
                 }
             }
 
+            // Cross-Paragraph SelectionArea Showcase
+            CrossParagraphSelectionCard(pseudo: pseudo)
+
             // Live nativeview-i18n ICU Readout
             DemoStage(
                 test_id: "ks-i18n-readout",
@@ -278,6 +283,221 @@ fn ReadoutTile(label: &'static str, value: TextProp) -> impl View {
                         .font_weight(700)
                         .color(theme.text.primary)
                 },
+            )
+        }
+    }
+}
+
+const SELECTION_PARAGRAPHS: [(&str, &str); 3] = [
+    (
+        "sel-p0",
+        "NativeView renders one flat NvSceneView across Web, Skia, Apple, Android, Windows, GTK4, Qt 6, and Flutter.",
+    ),
+    (
+        "sel-p1",
+        "SelectionArea enables cross-paragraph text selection, word double-click, paragraph triple-click, and Cmd/Ctrl+A/C.",
+    ),
+    (
+        "sel-p2",
+        "The pure-Rust SelectionController normalizes anchor/focus endpoints and extracts multi-paragraph UTF-8 text cleanly.",
+    ),
+];
+
+#[component]
+fn CrossParagraphSelectionCard(pseudo: Prop<bool>) -> impl View {
+    let pseudo = pseudo.into_copy();
+    let selection_disabled = LocalSignal::new(false);
+    let last_copied = LocalSignal::new("Press Cmd/Ctrl+C inside SelectionArea to copy.".to_owned());
+
+    view! {
+        DemoStage(
+            test_id: "ks-selection-area-card",
+            title: move || Some(copy("Cross-Paragraph Selection (SelectionArea)", pseudo.get())),
+            description: move || Some(copy(
+                "Drag across multiple paragraphs or use keyboard shortcuts (Cmd/Ctrl+A, Cmd/Ctrl+C, Escape) backed by SelectionController.",
+                pseudo.get(),
+            )),
+        ) {
+            ScaledRow(justify: "space-between", align: "center") {
+                Switch(
+                    test_id: "ks-selection-disable-toggle",
+                    checked: selection_disabled,
+                    label: "Disable selection (UserSelect::None)",
+                    on_change: move |next: bool| selection_disabled.set(next),
+                )
+                Badge(
+                    test_id: "ks-selection-mode-badge",
+                    label: move || {
+                        if selection_disabled.get() {
+                            "UserSelect::None"
+                        } else {
+                            "UserSelect::Text"
+                        }
+                    },
+                    variant: move || {
+                        if selection_disabled.get() {
+                            BadgeVariant::Warning
+                        } else {
+                            BadgeVariant::Success
+                        }
+                    },
+                )
+            }
+
+            SelectionArea(
+                test_id: "ks-selection-area",
+                disabled: selection_disabled,
+                on_copy: Callback::new(move |copied: String| {
+                    last_copied.set(format!("Copied ({} chars): {copied}", copied.chars().count()));
+                }),
+                class: "w-full flex-col gap-3 p-4 rounded-lg bg-surface border border-border",
+            ) {
+                SelectionAreaBody(last_copied: last_copied)
+            }
+        }
+    }
+}
+
+#[component]
+fn SelectionAreaBody(last_copied: LocalSignal<String>) -> impl View {
+    let handle = use_selection_controller();
+    if let Some(ref h) = handle {
+        h.with_mut(|ctrl| {
+            ctrl.set_paragraphs(
+                SELECTION_PARAGRAPHS
+                    .iter()
+                    .map(|&(id, text)| SelectableParagraph {
+                        id: id.to_owned(),
+                        text: text.to_owned(),
+                    })
+                    .collect(),
+            );
+        });
+    }
+
+    let h_word = handle.clone();
+    let h_para = handle.clone();
+    let h_span = handle.clone();
+    let h_all = handle.clone();
+    let h_clear = handle.clone();
+    let h_range = handle.clone();
+    let h_text = handle;
+
+    view! {
+        Node(class: "w-full flex-col gap-2") {
+            for &(id, body) in &SELECTION_PARAGRAPHS {
+                Text(
+                    body,
+                    test_id: id,
+                    class: "text-sm leading-relaxed text-foreground",
+                )
+            }
+        }
+
+        Separator(margin: 0.0)
+
+        Node(class: "flex-row flex-wrap items-center gap-1.5") {
+            Button(
+                test_id: "ks-sel-word",
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Sm,
+                on_press: move |()| {
+                    if let Some(ref h) = h_word {
+                        h.with_mut(|c| c.select_word_at(SelectionPoint::new(1, 3)));
+                    }
+                },
+            ) {
+                Text("Select Word")
+            }
+            Button(
+                test_id: "ks-sel-para",
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Sm,
+                on_press: move |()| {
+                    if let Some(ref h) = h_para {
+                        h.with_mut(|c| c.select_paragraph(1));
+                    }
+                },
+            ) {
+                Text("Select Paragraph 2")
+            }
+            Button(
+                test_id: "ks-sel-cross",
+                variant: ButtonVariant::Primary,
+                size: ButtonSize::Sm,
+                on_press: move |()| {
+                    if let Some(ref h) = h_span {
+                        h.with_mut(|c| {
+                            c.begin_drag(SelectionPoint::new(0, 11));
+                            c.update_drag(SelectionPoint::new(2, 33));
+                            c.end_drag();
+                        });
+                    }
+                },
+            ) {
+                Text("Select Across Paragraphs")
+            }
+            Button(
+                test_id: "ks-sel-all",
+                variant: ButtonVariant::Secondary,
+                size: ButtonSize::Sm,
+                on_press: move |()| {
+                    if let Some(ref h) = h_all {
+                        h.with_mut(SelectionController::select_all);
+                    }
+                },
+            ) {
+                Text("Select All (⌘A)")
+            }
+            Button(
+                test_id: "ks-sel-clear",
+                variant: ButtonVariant::Ghost,
+                size: ButtonSize::Sm,
+                on_press: move |()| {
+                    if let Some(ref h) = h_clear {
+                        h.with_mut(SelectionController::clear);
+                    }
+                },
+            ) {
+                Text("Clear (Esc)")
+            }
+        }
+
+        Node(class: "w-full flex-col gap-1 p-2.5 rounded-md bg-background border border-border") {
+            Text(
+                move || {
+                    let span = h_range
+                        .as_ref()
+                        .and_then(|h| h.with(SelectionController::range));
+                    match span {
+                        Some(r) => format!(
+                            "Active Range: p{}:{} .. p{}:{}",
+                            r.start.paragraph, r.start.byte_offset, r.end.paragraph, r.end.byte_offset
+                        ),
+                        None => "Active Range: none (collapsed)".to_owned(),
+                    }
+                },
+                test_id: "ks-selection-range",
+                class: "text-xs font-mono font-semibold text-foreground",
+            )
+            Text(
+                move || {
+                    let selected = h_text
+                        .as_ref()
+                        .map_or_else(String::new, |h| h.selected_text());
+                    if selected.is_empty() {
+                        "Selected Text: (empty)".to_owned()
+                    } else {
+                        format!("Selected Text: {selected}")
+                    }
+                },
+                test_id: "ks-selection-readout",
+                class: "text-xs text-muted-foreground",
+            )
+            Text(
+                move || last_copied.get(),
+                test_id: "ks-selection-copied",
+                class: "text-xs text-muted-foreground",
             )
         }
     }

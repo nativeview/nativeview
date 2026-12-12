@@ -111,7 +111,9 @@ pub fn LiveDemoView(
             Some(
                 TypedStyle::new()
                     .width_pct(100.0)
+                    .min_width_px(0.0)
                     .min_height_px(min_height as f32)
+                    .flex_col()
                     .padding(16.0)
                     .bg(theme.surface.canvas)
                     .border(0.0, ColorRgba::TRANSPARENT)
@@ -141,6 +143,8 @@ pub fn LiveDemoView(
             Some(
                 TypedStyle::new()
                     .width_pct(100.0)
+                    .min_width_px(0.0)
+                    .flex_col()
                     .padding(10.0)
                     .bg(theme.surface.base)
                     .border(0.0, ColorRgba::TRANSPARENT)
@@ -174,11 +178,12 @@ pub fn LiveDemoView(
             let theme = use_theme();
             TypedStyle::new()
                 .width_pct(100.0)
+                .min_width_px(0.0)
                 .flex_col()
                 .radius(card_radius(&theme))
                 .border(1.0, theme.border.default)
                 .bg(theme.surface.base)
-                .overflow_mode(Overflow::Hidden)
+                .overflow_mode(Overflow::Visible)
         })
         .child(
             TabsRoot::new()

@@ -16,6 +16,7 @@ use nativeview_view::{component, table_fn, view, View};
 use crate::i18n_copy::copy;
 use crate::sections::focus_shortcuts_card::FocusAndShortcutsCard;
 use crate::sections::styling_card::StylingShowcaseCard;
+use crate::sections::theme_studio_card::ThemeStudioCard;
 use crate::sections::{
     responsive_two_col, responsive_two_col_cell, tv_focus_group, DemoStage, SectionHeader,
 };
@@ -151,7 +152,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                 }
             }
 
-            // ScopedTheme, StylePreset, RecipeTheme & Compile-Time Recipes Showcase
+            // UiProvider, StylePreset, RecipeTheme & Compile-Time Recipes Showcase
             StylingShowcaseCard(pseudo: pseudo)
 
             // Button Variants, Sizes, States & IconButton Matrix
@@ -436,6 +437,9 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
 
             // Tier-1 Unmount Focus Recovery & Declarative Shortcut Registry showcase
             FocusAndShortcutsCard(pseudo: pseudo)
+
+            // Interactive Design System & ThemeStudio Showcase
+            ThemeStudioCard(pseudo: pseudo)
         }
     }
 }

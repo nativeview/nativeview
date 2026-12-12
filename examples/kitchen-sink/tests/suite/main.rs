@@ -1,6 +1,7 @@
 //! Consolidated integration test suite for `nativeview-example-kitchen-sink-app`.
 
 mod common;
+mod design_system;
 mod dogfood;
 mod host;
 mod markdown_section;

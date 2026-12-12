@@ -6,6 +6,7 @@ mod common;
 
 mod api_reference;
 mod code_highlighter;
+mod design_system_demos;
 mod external_links;
 mod persistent_stage;
 mod platform_showcase;
