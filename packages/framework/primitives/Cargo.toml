@@ -31,6 +31,7 @@ nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 

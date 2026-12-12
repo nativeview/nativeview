@@ -42,6 +42,8 @@ pub use pressable::{
     is_activation_key, is_space_key, matches_activation_keys, PressActivationKeys, Pressable,
 };
 pub use typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
+pub use widgets::forms::{combobox, dropzone, field, number_field, pin_input, tag_input};
+pub use widgets::overlays::{context_menu, toast};
 pub use widgets::selection_area::{
     use_selection_controller, SelectableParagraph, SelectionArea, SelectionController,
     SelectionHandle, SelectionPoint, SelectionRange,
