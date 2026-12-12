@@ -62,6 +62,8 @@
 //! - Runnable demo app: `packages/modules/filesystem/example/`
 
 pub mod asset_source;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod spec;
 #[cfg(feature = "native")]
 pub mod native;
@@ -82,6 +84,12 @@ use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_FILESYSTEM};
 
 #[cfg(feature = "native")]
 pub use native::{native_standard_path, NativeFilesystem};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    filesystem_devtools_plugin, register_filesystem_devtools_plugin, FilesystemDevToolsRecorder,
+    FilesystemOpEntry, FilesystemOpKind, FilesystemRootEntry, FilesystemStats,
+    DEFAULT_FS_LOG_CAPACITY, FILESYSTEM_DEVTOOLS_PLUGIN_ID,
+};
 
 pub const METHOD_STANDARD_PATH: u32 = spec::NV_MOD_FILESYSTEM_METHOD_STANDARD_PATH;
 pub const METHOD_PICK_FILES: u32 = spec::NV_MOD_FILESYSTEM_METHOD_PICK_FILES;

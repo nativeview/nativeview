@@ -13,12 +13,29 @@ spec = []
 # FFI wrapper (`NativeFilesystem`, `native_standard_path`). Leave disabled on pure-spec clients
 # and dynamically loaded app dylibs so only the host process links the OS core.
 native = []
+# Opt-in runtime DevTools plugin (`ViewDevToolsPlugin` + `NV02` surface and headless snapshot/actions).
+devtools = [
+    "dep:nativeview-engine",
+    "dep:nativeview-reactive",
+    "dep:nativeview-store",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
+    "nativeview-engine/devtools",
+    "nativeview-view/devtools",
+]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-engine = { workspace = true, optional = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true, optional = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [build-dependencies]
 nativeview-module-build = { workspace = true }

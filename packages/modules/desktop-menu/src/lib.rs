@@ -61,6 +61,8 @@ pub mod c_abi;
 pub mod spec;
 
 pub mod accelerator;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 mod memory;
 #[cfg(feature = "native")]
 pub mod native;
@@ -87,6 +89,12 @@ pub use spec::{
 pub use memory::MemoryDesktopMenu;
 #[cfg(feature = "native")]
 pub use native::NativeDesktopMenu;
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    desktop_menu_devtools_plugin, register_desktop_menu_devtools_plugin,
+    DesktopMenuDevToolsRecorder, DesktopMenuLogEntry, DesktopMenuLogKind,
+    DEFAULT_MENU_LOG_CAPACITY, DESKTOP_MENU_DEVTOOLS_PLUGIN_ID,
+};
 pub use tree::{MenuBuilder, MenuItemId, MenuTree};
 pub use validate::{
     validate_context_menu_request, validate_menu_item_patch, validate_menu_items,

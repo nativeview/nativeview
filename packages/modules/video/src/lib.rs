@@ -73,6 +73,8 @@ mod mdx_doctests {
 
 pub mod spec;
 
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod hub;
 pub mod memory;
 pub mod policy;
@@ -98,6 +100,12 @@ pub use policy::{
     MediaUriSchemePolicy, MAX_MEDIA_URI_BYTES, MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE, VIDEO_POLICY,
 };
 pub use table::{ImageSampling, VideoPlayer, VideoResizeMode};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    register_video_devtools_plugin, video_devtools_plugin, VideoDevToolsPlugin,
+    VideoDevToolsRecorder, VideoLogEntry, VideoLogKind, VideoPlayerInspectEntry,
+    VideoSessionTelemetry, DEFAULT_VIDEO_LOG_CAPACITY, VIDEO_DEVTOOLS_PLUGIN_ID,
+};
 
 pub const EVENT_READY: u32 = spec::NV_MOD_VIDEO_EVENT_READY;
 pub const EVENT_STATE_CHANGED: u32 = spec::NV_MOD_VIDEO_EVENT_STATE_CHANGED;
