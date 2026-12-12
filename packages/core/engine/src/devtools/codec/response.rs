@@ -6,6 +6,10 @@ use super::diagnostics::{
     read_a11y_audit, read_reactivity_graph, read_timeline, write_a11y_audit,
     write_reactivity_graph, write_timeline,
 };
+use super::plugin::{
+    read_plugin_frame, read_plugin_list, read_plugin_value, write_plugin_frame, write_plugin_list,
+    write_plugin_value,
+};
 use super::{
     read_rect, read_source, read_table, write_rect, write_source, write_table,
     DevToolsDecodeError, DEVTOOLS_WIRE_MAGIC, DEVTOOLS_WIRE_VERSION, KIND_RESPONSE, MAX_LIST,
@@ -176,6 +180,19 @@ impl DevToolsResponse {
             Self::Timeline(t) => {
                 w.write_u8(9);
                 write_timeline(&mut w, t)?;
+            }
+            Self::PluginList(list) => {
+                w.write_u8(10);
+                write_plugin_list(&mut w, list)?;
+            }
+            Self::PluginData { plugin_id, value } => {
+                w.write_u8(11);
+                w.write_str_max(plugin_id, DEFAULT_MAX_BYTES)?;
+                write_plugin_value(&mut w, value, 0)?;
+            }
+            Self::PluginFrame(frame) => {
+                w.write_u8(12);
+                write_plugin_frame(&mut w, frame)?;
             }
         }
         Ok(w.into_bytes())
@@ -370,6 +387,12 @@ impl DevToolsResponse {
             7 => Self::ReactivityGraph(read_reactivity_graph(&mut r)?),
             8 => Self::A11yAudit(read_a11y_audit(&mut r)?),
             9 => Self::Timeline(read_timeline(&mut r)?),
+            10 => Self::PluginList(read_plugin_list(&mut r)?),
+            11 => Self::PluginData {
+                plugin_id: r.read_string(DEFAULT_MAX_BYTES)?,
+                value: read_plugin_value(&mut r, 0)?,
+            },
+            12 => Self::PluginFrame(read_plugin_frame(&mut r)?),
             other => return Err(DevToolsDecodeError::UnknownVariant(other)),
         };
         r.finish()?;

@@ -12,6 +12,8 @@ mod box_model;
 pub mod dock;
 mod inspector_pane;
 pub mod palette;
+mod plugin_pane;
+mod plugin_state;
 mod reactivity_pane;
 #[cfg(feature = "skia")]
 pub mod skia_dock;
@@ -33,6 +35,7 @@ pub use dock::{
     DevToolsDockMode, DockSplitRects, DEFAULT_DOCK_BOTTOM_HEIGHT, DEFAULT_DOCK_RIGHT_WIDTH,
     DOCK_DIVIDER_THICKNESS, MIN_APP_EXTENT, MIN_PANEL_EXTENT,
 };
+pub use nativeview_view::devtools::{kit, PluginSurfaceView, PluginUiContext, ViewDevToolsPlugin};
 pub use palette::DevToolsPalette;
 #[cfg(feature = "skia")]
 pub use skia_dock::{run_detached_devtools_window, DockedSkiaSession};
@@ -57,6 +60,7 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
     let s_tab_a = state.clone();
     let s_tab_t = state.clone();
     let s_tab_warn = state.clone();
+    let s_tab_plug = state.clone();
     let s_split_dir = state.clone();
 
     let s_tree = state.clone();
@@ -65,6 +69,7 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
     let s_a11y = state.clone();
     let s_tl = state.clone();
     let s_warn = state.clone();
+    let s_plug = state.clone();
 
     let root = Node::new()
         .test_id("nv-devtools-root")
@@ -124,6 +129,10 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
         .child(Show::new(
             move || s_tab_warn.active_tab.get() == DevToolsTab::Warnings,
             move || warnings_pane::warnings_pane_view(s_warn.clone(), pal),
+        ))
+        .child(Show::new(
+            move || matches!(s_tab_plug.active_tab.get(), DevToolsTab::Plugin(_)),
+            move || plugin_pane::plugin_pane_view(s_plug.clone(), pal),
         ));
 
     let root_view = root.into_any_view();

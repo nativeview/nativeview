@@ -333,4 +333,30 @@ impl ResourceStore {
         self.released.clear();
         self.redefined_live = false;
     }
+
+    /// Allocates a fresh local [`ResourceId`] and defines a raw wire resource payload (used by
+    /// DevTools [`crate::wire::SubtreeMirror`] when grafting a plugin `NodeStore` into a host store).
+    #[cfg(feature = "devtools")]
+    pub(crate) fn alloc_and_define_raw(
+        &mut self,
+        kind: Key64,
+        ephemeral: bool,
+        children: &[ResourceId],
+        payload_bytes: &[u8],
+    ) -> Option<ResourceId> {
+        let rid = self.slot()?;
+        let mut cycle_budget = 65_536;
+        match self.define_at_with_budget(
+            rid,
+            kind,
+            ephemeral,
+            children,
+            payload_bytes,
+            &mut cycle_budget,
+            None,
+        ) {
+            Ok(true) => Some(rid),
+            _ => None,
+        }
+    }
 }

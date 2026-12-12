@@ -253,13 +253,13 @@ mod tests {
         )
         .is_none());
 
-        // 3. tools/list exposes all 12 DevTools tools
+        // 3. tools/list exposes all 15 DevTools tools (12 core + 3 runtime plugin tools)
         let list = handle_jsonrpc_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
             &mut mock,
         )
         .expect("list reply");
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 15);
 
         // 4. tools/call -> nv_set_override dispatches exact DevToolsRequest
         let call = handle_jsonrpc_line(
@@ -281,6 +281,19 @@ mod tests {
         .expect("a11y reply");
         assert_eq!(a11y["result"]["isError"], false);
         assert_eq!(mock.last_request, Some(DevToolsRequest::GetA11yAudit));
+
+        // 5b. tools/call -> nv_plugin_invoke decodes typed args into InvokePluginAction
+        let inv = handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"nv_plugin_invoke","arguments":{"plugin_id":"nv.theme","action":"set_dark","args":{"enabled":true,"scale":1.25}}}}"#,
+            &mut mock,
+        )
+        .expect("invoke reply");
+        assert_eq!(inv["result"]["isError"], false);
+        assert!(matches!(
+            mock.last_request,
+            Some(DevToolsRequest::InvokePluginAction { ref plugin_id, ref action, .. })
+                if plugin_id == "nv.theme" && action == "set_dark"
+        ));
 
         // 6. unknown tool returns isError: true
         let bad = handle_jsonrpc_line(

@@ -5,6 +5,7 @@ use nativeview_store::{GridLine, Length, NodeId, Rgba, WordValue};
 use serde::{Deserialize, Serialize};
 
 use super::diagnostics::{A11yAuditSnapshot, ReactiveGraphWire, TimelineSnapshot};
+use super::plugin::{DevToolsPluginMeta, PluginSurfaceFrame, PluginUiEvent, PluginValue};
 use crate::LayoutRect;
 
 /// Forced `:hover` pseudo-state bit.
@@ -498,6 +499,56 @@ pub enum DevToolsRequest {
         /// Optional single-frame scrub delta in milliseconds (`> 0.0`).
         step_ms: Option<f32>,
     },
+    /// Lists metadata for all runtime-registered DevTools plugins.
+    ListPlugins,
+    /// Queries a plugin's structured headless snapshot (for `nv debug plugin` and `nv mcp`).
+    GetPluginSnapshot {
+        /// Target plugin identifier.
+        plugin_id: String,
+    },
+    /// Invokes a named action on a registered DevTools plugin.
+    InvokePluginAction {
+        /// Target plugin identifier.
+        plugin_id: String,
+        /// Action name declared in [`DevToolsPluginMeta::actions`].
+        action: String,
+        /// Named arguments.
+        args: Vec<(String, PluginValue)>,
+    },
+    /// Mounts (or resets) a plugin's NativeView UI surface and returns Frame 0 `NV02` bytes.
+    MountPluginUi {
+        /// Target plugin identifier.
+        plugin_id: String,
+        /// Active DevTools dark-mode flag.
+        dark_mode: bool,
+    },
+    /// Polls a plugin's NativeView UI surface for incremental `NV02` updates.
+    PollPluginUi {
+        /// Target plugin identifier.
+        plugin_id: String,
+        /// Active DevTools dark-mode flag.
+        dark_mode: bool,
+        /// Currently selected node in `Elements`, if any.
+        selected_node: Option<u32>,
+    },
+    /// Dispatches a user interaction event into a plugin's isolated NativeView surface.
+    DispatchPluginUiEvent {
+        /// Target plugin identifier.
+        plugin_id: String,
+        /// Event targeted at a remote plugin `NodeId`.
+        event: PluginUiEvent,
+        /// Active DevTools dark-mode flag.
+        dark_mode: bool,
+    },
+    /// Renders a plugin's optional node-attached NativeView section for `node_id`.
+    RenderPluginNodeSection {
+        /// Target plugin identifier.
+        plugin_id: String,
+        /// Inspected node raw `NodeId`.
+        node_id: u32,
+        /// Active DevTools dark-mode flag.
+        dark_mode: bool,
+    },
 }
 
 /// Response returned by a live host for a [`DevToolsRequest`].
@@ -517,6 +568,17 @@ pub enum DevToolsResponse {
     A11yAudit(A11yAuditSnapshot),
     /// Combined animation and reactive recomposition timeline snapshot.
     Timeline(TimelineSnapshot),
+    /// Metadata for all registered runtime DevTools plugins.
+    PluginList(Vec<DevToolsPluginMeta>),
+    /// Structured headless data returned by `GetPluginSnapshot` or `InvokePluginAction`.
+    PluginData {
+        /// Responding plugin identifier.
+        plugin_id: String,
+        /// Structured payload.
+        value: PluginValue,
+    },
+    /// `NV02` NativeView UI surface frame returned by a plugin UI request.
+    PluginFrame(PluginSurfaceFrame),
     /// Mutation acknowledgement.
     Ack {
         /// Whether the command succeeded / changed state.

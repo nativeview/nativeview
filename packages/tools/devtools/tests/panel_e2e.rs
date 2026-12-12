@@ -283,4 +283,81 @@ fn devtools_ui_isolates_store_picks_edits_switches_dock_modes_and_resets() {
         .live_nodes()
         .any(|id| fx.surface.store().try_row::<TextContent>(id).is_some_and(|t| t.text() == "Live Card"));
     assert!(has_text);
+    drop(fx);
+
+    // Register a runtime ViewDevToolsPlugin dynamically AFTER boot and verify tab + snapshot + action.
+    use nativeview_devtools::kit::{dt_button, dt_scroll_pane, dt_section};
+    use nativeview_devtools::ViewDevToolsPlugin;
+    use nativeview_engine::devtools::{DevToolsPluginMeta, PluginValue};
+    use nativeview_reactive::LocalSignal;
+    use nativeview_view::{IntoAnyView, Text};
+
+    let plugin = ViewDevToolsPlugin::new(
+        DevToolsPluginMeta {
+            id: "test.live_plugin".into(),
+            title: "Live".into(),
+            category: "test".into(),
+            has_ui: true,
+            has_node_inspector: true,
+            actions: vec![],
+        },
+        move |ctx| {
+            let count = LocalSignal::new(0u32);
+            let pal = move || ctx.palette();
+            dt_scroll_pane(
+                pal,
+                vec![dt_section(
+                    "Live Counter",
+                    pal,
+                    vec![
+                        Text(move || format!("Clicks: {}", count.get())).into_any_view(),
+                        dt_button("live-inc", "+1", pal, move || count.set(count.get() + 1)),
+                    ],
+                )
+                .into_any_view()],
+            )
+            .into_any_view()
+        },
+    )
+    .with_node_section(|nid, ctx| {
+        let pal = move || ctx.palette();
+        Some(nativeview_devtools::kit::dt_kv("Extra", format!("#{}", nid.raw()), pal))
+    })
+    .with_snapshot(|_| PluginValue::map([("ok", PluginValue::Bool(true))]));
+
+    fixture.borrow_mut().agent.register_plugin(Box::new(plugin));
+    dt_app.surface().run_in_runtime(|| {
+        dt_state.refresh_plugins();
+        assert_eq!(dt_state.plugins.get().len(), 1);
+        dt_state.select_plugin_tab("test.live_plugin");
+    });
+    let _ = dt_app.surface_mut().reconcile_frame(FrameId(3));
+
+    assert!(dt_app
+        .surface()
+        .store()
+        .live_nodes()
+        .any(|id| dt_app.surface().store().try_row::<TextContent>(id).is_some_and(|t| t.text() == "Clicks: 0")));
+
+    // Click the mirrored button inside the DevTools panel and verify incremental NV02 update!
+    let inc_btn = dt_app
+        .surface()
+        .store()
+        .find_by_test_id("live-inc")
+        .expect("mirrored live-inc button");
+    let mut click_batch = nativeview_abi::EventBatchBuf::new();
+    click_batch.push_press(
+        SurfaceId::from_raw_or_null(99),
+        inc_btn,
+        nativeview_abi::TimestampUs(10),
+        4.0,
+        4.0,
+    );
+    dt_app.surface_mut().dispatch_events(click_batch.as_validated());
+    let _ = dt_app.surface_mut().reconcile_frame(FrameId(4));
+    assert!(dt_app
+        .surface()
+        .store()
+        .live_nodes()
+        .any(|id| dt_app.surface().store().try_row::<TextContent>(id).is_some_and(|t| t.text() == "Clicks: 1")));
 }

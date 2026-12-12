@@ -1,6 +1,6 @@
 //! MCP tool definitions (JSON Schema) and argument-to-[`DevToolsRequest`] decoding for `nv mcp`.
 
-use nativeview_engine::devtools::{DevToolsRequest, WireValue};
+use nativeview_engine::devtools::{DevToolsRequest, PluginValue, WireValue};
 use serde_json::{json, Value};
 
 use crate::debug::parse_pseudo_mask;
@@ -135,6 +135,40 @@ pub(crate) fn tool_definitions() -> Value {
                     "host": { "type": "string" }
                 }
             }
+        },
+        {
+            "name": "nv_list_plugins",
+            "description": "List all runtime-registered DevTools plugins (e.g. router, query, theme, storage, or custom app plugins) and their callable actions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "host": { "type": "string" } }
+            }
+        },
+        {
+            "name": "nv_plugin_snapshot",
+            "description": "Fetch a structured state snapshot from a runtime-registered DevTools plugin.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["plugin_id"],
+                "properties": {
+                    "plugin_id": { "type": "string" },
+                    "host": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "nv_plugin_invoke",
+            "description": "Invoke a named action with typed arguments on a runtime-registered DevTools plugin.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["plugin_id", "action"],
+                "properties": {
+                    "plugin_id": { "type": "string" },
+                    "action": { "type": "string" },
+                    "args": { "type": "object", "description": "Key-value map of action arguments." },
+                    "host": { "type": "string" }
+                }
+            }
         }
     ])
 }
@@ -203,6 +237,23 @@ pub(crate) fn decode_tool_call(name: &str, args: &Value) -> Result<DecodedToolCa
             time_scale: args.get("time_scale").and_then(Value::as_f64).map(|v| v as f32),
             step_ms: args.get("step_ms").and_then(Value::as_f64).map(|v| v as f32),
         },
+        "nv_list_plugins" => DevToolsRequest::ListPlugins,
+        "nv_plugin_snapshot" => DevToolsRequest::GetPluginSnapshot {
+            plugin_id: req_str(args, "plugin_id")?.to_owned(),
+        },
+        "nv_plugin_invoke" => DevToolsRequest::InvokePluginAction {
+            plugin_id: req_str(args, "plugin_id")?.to_owned(),
+            action: req_str(args, "action")?.to_owned(),
+            args: args
+                .get("args")
+                .and_then(Value::as_object)
+                .map(|obj| {
+                    obj.iter()
+                        .map(|(k, v)| (k.clone(), json_to_plugin_value(v)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
         other => return Err(format!("unknown MCP tool `{other}`")),
     };
 
@@ -227,4 +278,25 @@ fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("missing or invalid string argument `{key}`"))
+}
+
+fn json_to_plugin_value(v: &Value) -> PluginValue {
+    match v {
+        Value::Null => PluginValue::Null,
+        Value::Bool(b) => PluginValue::Bool(*b),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                PluginValue::Int(i)
+            } else {
+                PluginValue::Float(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        Value::String(s) => PluginValue::Str(s.clone()),
+        Value::Array(arr) => PluginValue::List(arr.iter().map(json_to_plugin_value).collect()),
+        Value::Object(map) => PluginValue::Map(
+            map.iter()
+                .map(|(k, val)| (k.clone(), json_to_plugin_value(val)))
+                .collect(),
+        ),
+    }
 }

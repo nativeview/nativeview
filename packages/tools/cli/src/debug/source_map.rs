@@ -95,6 +95,9 @@ impl SourceOriginIndex {
             | DevToolsResponse::ReactivityGraph(_)
             | DevToolsResponse::A11yAudit(_)
             | DevToolsResponse::Timeline(_)
+            | DevToolsResponse::PluginList(_)
+            | DevToolsResponse::PluginData { .. }
+            | DevToolsResponse::PluginFrame(_)
             | DevToolsResponse::Ack { .. }
             | DevToolsResponse::Error { .. } => {}
         }

@@ -16,9 +16,13 @@
 pub(crate) mod budget;
 mod decode;
 mod encode;
+#[cfg(feature = "devtools")]
+mod graft;
 
 pub use decode::WireDecoder;
 pub use encode::{encode_declare_table_entry, DeclareTableWire, WireEncoder};
+#[cfg(feature = "devtools")]
+pub use graft::SubtreeMirror;
 
 /// `"NV02"` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"NV02");
