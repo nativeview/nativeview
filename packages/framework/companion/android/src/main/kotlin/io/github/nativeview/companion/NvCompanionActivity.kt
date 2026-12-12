@@ -1,6 +1,7 @@
 package io.github.nativeview.companion
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
@@ -48,10 +49,16 @@ open class NvCompanionActivity : ComponentActivity() {
     private var shakeDetector: ShakeDetector? = null
     private var mainHandler: Handler? = null
     private var pollScheduled: Boolean = false
+    private var initialIntentConsumed: Boolean = false
+    private var destroyed: Boolean = false
 
     private val pollRunnable = Runnable {
         pollScheduled = false
-        pollCompanionCommands()
+        if (!destroyed) pollCompanionCommands()
+    }
+
+    private val showDevSheetRunnable = Runnable {
+        if (!destroyed) showDevSheet()
     }
 
     /** Override in subclasses or tests to supply an alternate [CompanionBridgeOps]. */
@@ -79,8 +86,8 @@ open class NvCompanionActivity : ComponentActivity() {
         )
 
         val bridge = createCompanionBridge()
-        allowLocalDev = intent?.getBooleanExtra(DeepLinkRouter.EXTRA_ALLOW_LOCAL_DEV, defaultAllowLocalDev())
-            ?: defaultAllowLocalDev()
+        allowLocalDev = resolveAllowLocalDev(intent)
+        initialIntentConsumed = savedInstanceState?.getBoolean(STATE_INITIAL_INTENT_CONSUMED, false) ?: false
 
         val modules = CompanionModules(
             activity = this,
@@ -134,10 +141,14 @@ open class NvCompanionActivity : ComponentActivity() {
         primary.onAfterFrame = { schedulePoll() }
         sheet.onAfterFrame = { schedulePoll() }
 
-        DeepLinkRouter.extractUri(intent, allowLocalDev)?.let { uri -> openCompanionUrl(uri) }
+        if (!initialIntentConsumed) {
+            initialIntentConsumed = true
+            DeepLinkRouter.extractUri(intent, allowLocalDev)?.let { uri -> openCompanionUrl(uri) }
+        }
 
         shakeDetector = ShakeDetector {
-            handler.post { showDevSheet() }
+            handler.removeCallbacks(showDevSheetRunnable)
+            handler.post(showDevSheetRunnable)
         }
 
         setContent {
@@ -205,6 +216,14 @@ open class NvCompanionActivity : ComponentActivity() {
         detachDevSheet()
     }
 
+    internal fun isDevSheetVisible(): Boolean = devSheetVisible
+
+    internal fun postShakeForTest() {
+        val h = mainHandler ?: return
+        h.removeCallbacks(showDevSheetRunnable)
+        h.post(showDevSheetRunnable)
+    }
+
     /** Drains queued Companion UI commands on the owner thread and triggers a re-render if needed. */
     fun pollCompanionCommands(): Int {
         val session = companionSession ?: return 0
@@ -235,8 +254,15 @@ open class NvCompanionActivity : ComponentActivity() {
         companionSession?.detachDevSheet()
     }
 
+    private fun resolveAllowLocalDev(launchIntent: Intent?): Boolean {
+        val base = defaultAllowLocalDev()
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) return base
+        return launchIntent?.getBooleanExtra(DeepLinkRouter.EXTRA_ALLOW_LOCAL_DEV, base) ?: base
+    }
+
     private fun schedulePoll() {
-        if (pollScheduled) return
+        if (destroyed || pollScheduled) return
         val h = mainHandler ?: return
         pollScheduled = true
         h.post(pollRunnable)
@@ -244,6 +270,10 @@ open class NvCompanionActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (DeepLinkRouter.isWebAuthCallback(intent.data)) {
+            companionModules?.onNewIntent(intent)
+            return
+        }
         setIntent(intent)
         companionModules?.onNewIntent(intent)
         DeepLinkRouter.extractUri(intent, allowLocalDev)?.let { uri -> openCompanionUrl(uri) }
@@ -258,6 +288,7 @@ open class NvCompanionActivity : ComponentActivity() {
 
     override fun onPause() {
         shakeDetector?.stop()
+        mainHandler?.removeCallbacks(showDevSheetRunnable)
         companionModules?.onPause()
         super.onPause()
     }
@@ -277,6 +308,7 @@ open class NvCompanionActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_INITIAL_INTENT_CONSUMED, initialIntentConsumed)
         companionModules?.onSaveInstanceState(outState)
     }
 
@@ -286,29 +318,37 @@ open class NvCompanionActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         mainHandler?.removeCallbacks(pollRunnable)
+        mainHandler?.removeCallbacks(showDevSheetRunnable)
         pollScheduled = false
         shakeDetector?.stop()
         shakeDetector = null
 
         // Strict teardown order:
-        // 1. Detach Dev Sheet & destroy CompanionSession so `WasmGuestApp` / `LauncherApp` drop
+        // 1. Run `super.onDestroy()` first so Jetpack Compose disposes the composition and runs
+        //    `DisposableEffect.onDispose` / `AndroidView.onRelease` (camera/video/webview) while
+        //    module hosts and the Companion session are still alive.
+        super.onDestroy()
+        mainHandler?.removeCallbacks(pollRunnable)
+        mainHandler?.removeCallbacks(showDevSheetRunnable)
+        // 2. Detach Dev Sheet & destroy CompanionSession so `WasmGuestApp` / `LauncherApp` drop
         //    cleanly while runtimes are still valid.
         detachDevSheet()
         companionSession?.close()
         companionSession = null
-        // 2. Close both runtime surfaces so all `HostOpsKeepAlive` leases reach 0.
+        // 3. Close both runtime surfaces so all `HostOpsKeepAlive` leases reach 0.
         devSheetController?.close()
         devSheetController = null
         primaryController?.close()
         primaryController = null
-        // 3. Unregister all Direct-FFI hosts and OS modules cleanly without deadlock.
+        // 4. Unregister all Direct-FFI hosts and OS modules cleanly without deadlock.
         companionModules?.close()
         companionModules = null
-        super.onDestroy()
     }
 
     companion object {
         private const val DEV_SHEET_SURFACE_OFFSET: Int = 10_000
+        private const val STATE_INITIAL_INTENT_CONSUMED: String = "nv_companion_initial_intent_consumed"
     }
 }

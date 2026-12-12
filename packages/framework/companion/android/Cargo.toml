@@ -4,14 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Android Companion Shell unified Rust cdylib (libnv_companion_android.so) combining nativeview-runtime, nativeview-companion, JNI bridge entrypoints, pure-Rust rqrr QR decode, and Direct-FFI HTTP."
+description = "Android Companion Shell unified Rust staticlib/cdylib (linked into libnv_android_shell.so) combining nativeview-runtime, nativeview-companion, JNI bridge entrypoints, pure-Rust rqrr QR decode, and Direct-FFI HTTP."
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 
 [lib]
 name = "nv_companion_android"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
 doctest = false
 
 [dependencies]

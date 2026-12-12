@@ -114,8 +114,18 @@ pub struct JniNativeInterface {
 
 const PTR_SIZE: usize = size_of::<*const c_void>();
 const _: () = {
+    use core::mem::offset_of;
     // 229 pointer slots: indices 0..=228 (up through JNI 1.6 `ExceptionCheck`).
     assert!(size_of::<JniNativeInterface>() == 229 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, exception_clear) == 17 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, new_string) == 163 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, get_string_length) == 164 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, get_array_length) == 171 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, new_byte_array) == 176 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, get_byte_array_region) == 200 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, set_byte_array_region) == 208 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, get_string_region) == 220 * PTR_SIZE);
+    assert!(offset_of!(JniNativeInterface, exception_check) == 228 * PTR_SIZE);
 };
 
 #[inline]

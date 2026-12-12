@@ -1,6 +1,8 @@
-//! Unified Android Companion `cdylib` (`libnv_companion_android.so`) combining:
+//! Unified Android Companion `staticlib` / `cdylib` (`libnv_companion_android.a` linked into
+//! `libnv_android_shell.so` via `-DNV_ENABLE_COMPANION=ON`, plus standalone `cdylib` for JVM tests)
+//! combining:
 //! - `nativeview-runtime` (`nv_runtime_get_interface`, `nv_runtime_register_wire_bridge`, box-shape
-//!   and linking helpers so `libnv_android_shell.so` shares a single runtime instance)
+//!   and linking helpers so `libnv_android_shell.so` owns one single runtime & `DirectHostRegistry`)
 //! - `nativeview-companion` (`nv_companion_*` C ABI)
 //! - JNI entrypoints for `io.github.nativeview.companion.NvCompanionBridge`
 //! - Pure-Rust `rqrr` QR decode JNI entrypoint for `io.github.nativeview.camera.NativeBarcodeDecoder`
@@ -54,7 +56,7 @@ struct SyncFnPtr(*const ());
 unsafe impl Sync for SyncFnPtr {}
 
 /// Anchors every `nv_runtime_*`, `nv_companion_*`, camera barcode, and JNI entrypoint in the
-/// `libnv_companion_android.so` dynamic symbol table.
+/// unified `libnv_android_shell.so` / `libnv_companion_android` dynamic symbol table.
 #[used]
 static EXPORT_ANCHOR: [SyncFnPtr; 38] = [
     SyncFnPtr(nv_runtime_get_interface as *const ()),

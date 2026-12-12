@@ -20,6 +20,7 @@ object DeepLinkRouter {
      */
     fun extractUri(intent: Intent?, allowLocalDev: Boolean = false): String? {
         if (intent == null) return null
+        if (isWebAuthCallback(intent.data)) return null
 
         intent.getStringExtra(EXTRA_COMPANION_URL)?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
             return normalizeCandidate(raw, allowLocalDev)
@@ -53,8 +54,12 @@ object DeepLinkRouter {
                 }
             }
             "https" -> {
+                if (uri.userInfo != null) return null
                 val host = uri.host?.lowercase(Locale.ROOT) ?: return null
-                if (host == APP_LINK_HOST || host.endsWith(".$APP_LINK_HOST")) {
+                val validSubdomain = host.endsWith(".$APP_LINK_HOST") &&
+                    host.length > APP_LINK_HOST.length + 1 &&
+                    !host.startsWith(".")
+                if (host == APP_LINK_HOST || validSubdomain) {
                     uri.toString().trim()
                 } else {
                     null
@@ -75,20 +80,22 @@ object DeepLinkRouter {
 
     private fun normalizeCandidate(raw: String, allowLocalDev: Boolean): String? {
         val parsed = runCatching { Uri.parse(raw) }.getOrNull() ?: return null
-        val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return null
-        return when (scheme) {
-            "nv" -> classifyUri(parsed, allowLocalDev)
-            "https" -> raw
-            "http" -> classifyUri(parsed, allowLocalDev)
-            else -> null
-        }
+        return classifyUri(parsed, allowLocalDev)
     }
 
     private fun buildPairExtraUri(endpointOrUri: String, token: String): String {
-        if (endpointOrUri.startsWith("nv://pair", ignoreCase = true)) {
-            if (token.isEmpty() || endpointOrUri.contains("token=")) return endpointOrUri
-            val sep = if (endpointOrUri.contains('?')) '&' else '?'
-            return "$endpointOrUri${sep}token=${Uri.encode(token)}"
+        val parsed = runCatching { Uri.parse(endpointOrUri) }.getOrNull()
+        if (parsed != null &&
+            "nv".equals(parsed.scheme, ignoreCase = true) &&
+            "pair".equals(parsed.host, ignoreCase = true)
+        ) {
+            if (token.isEmpty() || hasExactQueryKey(parsed.encodedQuery, "token")) {
+                return endpointOrUri
+            }
+            return parsed.buildUpon()
+                .appendQueryParameter("token", token)
+                .build()
+                .toString()
         }
         val builder = Uri.Builder()
             .scheme("nv")
@@ -98,5 +105,19 @@ object DeepLinkRouter {
             builder.appendQueryParameter("token", token)
         }
         return builder.build().toString()
+    }
+
+    private fun hasExactQueryKey(encodedQuery: String?, targetKey: String): Boolean {
+        if (encodedQuery.isNullOrEmpty()) return false
+        var start = 0
+        val len = encodedQuery.length
+        while (start <= len) {
+            val amp = encodedQuery.indexOf('&', start).let { if (it < 0) len else it }
+            val eq = encodedQuery.indexOf('=', start).let { if (it < 0 || it > amp) amp else it }
+            val key = Uri.decode(encodedQuery.substring(start, eq))
+            if (key == targetKey) return true
+            start = amp + 1
+        }
+        return false
     }
 }

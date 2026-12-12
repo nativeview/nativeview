@@ -250,6 +250,15 @@ impl DirectHttpEngine {
         }
     }
 
+    /// Enqueues an asynchronous HTTP request under a caller-supplied `request_id` so callers
+    /// (such as `DirectWireDispatcher` bridges) can cancel it by exact ID via
+    /// [`HttpAsyncBackend::cancel`].
+    ///
+    /// Returns `true` if queued, or `false` if rejected immediately (with `on_done` already called).
+    pub fn send_with_id(&self, request_id: u64, req: HttpRequest, on_done: HttpDoneFn) -> bool {
+        self.enqueue(request_id, req, on_done)
+    }
+
     fn enqueue(&self, request_id: u64, req: HttpRequest, on_done: HttpDoneFn) -> bool {
         if let Err(status) = self.ensure_workers_spawned() {
             on_done(Err(status));
@@ -422,6 +431,12 @@ impl DirectHttpEngine {
     #[must_use]
     pub const fn new() -> Self {
         Self
+    }
+
+    /// Rejects asynchronous HTTP requests on `wasm32` with [`NvModStatus::Unsupported`].
+    pub fn send_with_id(&self, _request_id: u64, _req: HttpRequest, on_done: HttpDoneFn) -> bool {
+        on_done(Err(NvModStatus::Unsupported));
+        false
     }
 }
 

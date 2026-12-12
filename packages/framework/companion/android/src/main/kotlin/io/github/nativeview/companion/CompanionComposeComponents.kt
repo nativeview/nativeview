@@ -196,6 +196,7 @@ private class WebViewAttachHolder(private val host: AndroidWebViewHost) {
     var attachedSessionId: Int = 0
     var bootstrapSessionId: Int = 0
     var bootstrapUrl: String = ""
+    private var attachedContainer: FrameLayout? = null
 
     fun sync(container: FrameLayout, explicitId: Int, scrollable: Boolean, initialUrl: String, visible: Boolean) {
         if (!visible) {
@@ -215,10 +216,11 @@ private class WebViewAttachHolder(private val host: AndroidWebViewHost) {
             detach(container)
             return
         }
-        if (attachedSessionId != targetId) {
-            detach(container)
+        if (attachedSessionId != targetId || attachedContainer !== container) {
+            detach(attachedContainer ?: container)
             if (host.attachSessionView(targetId, container, scrollable)) {
                 attachedSessionId = targetId
+                attachedContainer = container
             }
         } else {
             host.setSessionScrollable(targetId, container, scrollable)
@@ -248,13 +250,17 @@ private class WebViewAttachHolder(private val host: AndroidWebViewHost) {
         return created
     }
 
-    fun detach(container: FrameLayout) {
+    fun detach(container: FrameLayout?) {
         val sid = attachedSessionId
+        val targetContainer = container ?: attachedContainer
         attachedSessionId = 0
-        if (sid != 0) runCatching { host.detachSessionView(sid, container) }
+        attachedContainer = null
+        if (sid != 0 && targetContainer != null) {
+            runCatching { host.detachSessionView(sid, targetContainer) }
+        }
     }
 
-    fun releaseBootstrap(container: FrameLayout) {
+    fun releaseBootstrap(container: FrameLayout?) {
         val sid = bootstrapSessionId
         bootstrapSessionId = 0
         bootstrapUrl = ""
@@ -264,9 +270,10 @@ private class WebViewAttachHolder(private val host: AndroidWebViewHost) {
         }
     }
 
-    fun releaseAll(container: FrameLayout) {
-        detach(container)
-        releaseBootstrap(container)
+    fun releaseAll(container: FrameLayout? = null) {
+        val targetContainer = container ?: attachedContainer
+        detach(targetContainer)
+        releaseBootstrap(targetContainer)
     }
 }
 
@@ -306,6 +313,7 @@ class WebViewComposeComponent(
     ) {
         val snap = snapshot as? WebViewSnapshot ?: return
         val holder = remember(node.id, host) { WebViewAttachHolder(host) }
+        DisposableEffect(holder) { onDispose { holder.releaseAll() } }
         AndroidView(
             modifier = modifier,
             factory = { ctx -> FrameLayout(ctx) },

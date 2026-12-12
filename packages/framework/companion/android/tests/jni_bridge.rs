@@ -329,7 +329,27 @@ fn companion_jni_lifecycle_attach_primary_dev_sheet_and_navigation() {
     let err_jstr =
         unsafe { Java_io_github_nativeview_companion_NvCompanionBridge_nativeLastError(env, cls) };
     assert!(!err_jstr.is_null());
-    assert!(!read_mock_jstring(err_jstr).is_empty());
+    let first_err = read_mock_jstring(err_jstr);
+    assert!(!first_err.is_empty());
+
+    // Null URL fails with `InvalidArg` and updates `LAST_COMPANION_ERROR` (never leaves stale error).
+    // SAFETY: Live handle and null `jstring`.
+    let st_null = unsafe {
+        Java_io_github_nativeview_companion_NvCompanionBridge_nativeOpenUrl(
+            env,
+            cls,
+            handle,
+            core::ptr::null_mut(),
+        )
+    };
+    assert_eq!(st_null, NvRuntimeStatus::InvalidArg.as_i32());
+    // SAFETY: Mock `JNIEnv` is valid.
+    let null_err_jstr =
+        unsafe { Java_io_github_nativeview_companion_NvCompanionBridge_nativeLastError(env, cls) };
+    assert!(!null_err_jstr.is_null());
+    let null_err = read_mock_jstring(null_err_jstr);
+    assert_eq!(null_err, "url is null");
+    assert_ne!(null_err, first_err);
 
     // Reload with nothing active returns `NotFound`.
     // SAFETY: Live handle.

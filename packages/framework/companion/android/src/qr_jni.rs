@@ -2,8 +2,8 @@
 //! `io.github.nativeview.camera.NativeBarcodeDecoder`.
 //!
 //! Exports `Java_io_github_nativeview_camera_NativeBarcodeDecoder_nativeDecodeQrLumaWire` directly
-//! inside `libnv_companion_android.so` so Android CameraX `ImageAnalysis` QR scanning runs with
-//! zero Google Play Services dependency and zero extra shared library packaging.
+//! inside `libnv_companion_android.a` / `libnv_android_shell.so` so Android CameraX `ImageAnalysis`
+//! QR scanning runs with zero Google Play Services dependency and zero extra shared library packaging.
 
 use nativeview_camera::barcode::decode_qr_luma_wire;
 

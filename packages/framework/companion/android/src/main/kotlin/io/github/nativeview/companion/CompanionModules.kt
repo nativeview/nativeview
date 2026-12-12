@@ -32,8 +32,9 @@ import io.github.nativeview.webview.NativeWebViewEventSink
 import java.io.File
 
 /**
- * Activity-scoped module container wiring every Native View Companion capability into the unified
- * runtime (`libnv_companion_android.so` + `libnv_android_shell.so`) and Jetpack Compose registry:
+ * Activity-scoped module container wiring every Native View Companion capability into the single
+ * unified runtime (`libnv_android_shell.so` linked with `libnv_companion_android.a`) and Jetpack
+ * Compose registry:
  *
  * - Base pack (`NvAndroidDirectHosts`): `app-scene`, `clipboard`, `filesystem`, `secure-store`,
  *   `system-env`, `haptics`, `gpu-canvas`, `linking`, `splash`.
@@ -94,14 +95,23 @@ class CompanionModules(
         createCaptureOutputUri = { mode -> createTempCaptureUri(mode) },
     )
 
-    val webAuth: ActivityWebAuth = ActivityWebAuth.onCreate(activity, initialIntent)
+    val webAuth: ActivityWebAuth = ActivityWebAuth.onCreate(
+        activity,
+        if (savedInstanceState == null && DeepLinkRouter.isWebAuthCallback(initialIntent?.data)) {
+            initialIntent
+        } else {
+            null
+        },
+    )
     private var shareRegistration: AutoCloseable? = null
     private var httpRegistered: Boolean = false
     private val extraRegs = ArrayList<AutoCloseable>(6)
     private var closed: Boolean = false
 
     init {
-        notificationsHost.handleLaunchIntent(initialIntent)
+        if (!DeepLinkRouter.isWebAuthCallback(initialIntent?.data)) {
+            notificationsHost.handleLaunchIntent(initialIntent)
+        }
         registerCompanionDirectHosts()
     }
 
@@ -178,7 +188,7 @@ class CompanionModules(
         httpRegistered = companionBridge.registerHttpHost(allowLocalDev) == 0
     }
 
-    private fun createTempCaptureUri(mode: Int): Uri? {
+    internal fun createTempCaptureUri(mode: Int): Uri? {
         val dir = File(activity.cacheDir, "nv_companion_capture")
         if (!dir.exists() && !dir.mkdirs()) return null
         val ext = if (mode == 1) "mp4" else "jpg"
@@ -189,7 +199,7 @@ class CompanionModules(
                 "${activity.packageName}.fileprovider",
                 file,
             )
-        }.getOrElse { Uri.fromFile(file) }
+        }.getOrNull()
     }
 
     override fun close() {

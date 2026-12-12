@@ -209,7 +209,9 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_detachApp(JN
 
 JNIEXPORT jlong JNICALL Java_io_github_nativeview_host_NativeRuntime_rawRuntimeHandle(JNIEnv*, jclass, jlong handle) {
   const AndroidSurface* s = owned_surface(handle);
-  return s != nullptr && s->session.valid() ? reinterpret_cast<jlong>(s->session.handle()) : 0;
+  return s != nullptr && s->session.valid()
+      ? static_cast<jlong>(reinterpret_cast<uintptr_t>(s->session.handle()))
+      : 0;
 }
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_submitFrame(JNIEnv* env, jclass, jlong handle, jobject buf,

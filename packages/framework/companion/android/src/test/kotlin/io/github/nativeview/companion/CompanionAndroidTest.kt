@@ -1,7 +1,12 @@
 package io.github.nativeview.companion
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
+import android.os.Bundle
+import android.os.Looper
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import io.github.nativeview.android.NvAndroidFrameScheduler
 import io.github.nativeview.camera.generated.NvCameraTables
 import io.github.nativeview.compose.NvHostBridge
@@ -23,6 +28,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.util.concurrent.Executor
 
@@ -180,6 +187,7 @@ class TestCompanionActivity : NvCompanionActivity() {
     }
 
     fun inspectModules(): CompanionModules? = companionModules
+    fun inspectSession(): CompanionSession? = companionSession
     fun inspectPrimary(): io.github.nativeview.compose.NvSurfaceController? = primaryController
     fun inspectDevSheet(): io.github.nativeview.compose.NvSurfaceController? = devSheetController
 
@@ -365,12 +373,176 @@ class CompanionAndroidTest {
         assertEquals(2, activity.pollCompanionCommands())
         assertTrue(TestCompanionActivity.createdHosts[0].renderCount > beforeRender)
 
-        // Ordered destroy: companion destroyed -> runtimes closed -> HTTP host unregistered.
+        // Ordered destroy: lifecycle ON_DESTROY (Compose/AndroidView.onRelease) runs BEFORE
+        // companionSession / controllers / companionModules close.
+        var sessionOpenDuringOnDestroy = false
+        var modulesPresentDuringOnDestroy = false
+        var hostsAliveDuringOnDestroy = false
+        activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                sessionOpenDuringOnDestroy = activity.inspectSession()?.isOpen == true
+                modulesPresentDuringOnDestroy = activity.inspectModules() != null
+                hostsAliveDuringOnDestroy = TestCompanionActivity.createdHosts.none { it.closed }
+            }
+        })
+
         controller.pause().stop().destroy()
+        assertTrue("session must remain open during lifecycle ON_DESTROY", sessionOpenDuringOnDestroy)
+        assertTrue("modules must remain live during lifecycle ON_DESTROY", modulesPresentDuringOnDestroy)
+        assertTrue("runtime hosts must remain open during lifecycle ON_DESTROY", hostsAliveDuringOnDestroy)
         assertTrue(TestCompanionActivity.createdHosts.all { it.closed })
         assertEquals(0, fake.httpRegisteredCount)
         val destroyIdx = fake.events.indexOfFirst { it.startsWith("destroy:") }
         val unregHttpIdx = fake.events.indexOfLast { it == "unregisterHttp" }
         assertTrue("destroy must happen before unregisterHttp", destroyIdx in 0 until unregHttpIdx)
+    }
+
+    @Test
+    fun untrustedAllowLocalDevExtraIsIgnoredInNonDebuggableBuilds() {
+        val appInfo = RuntimeEnvironment.getApplication().applicationInfo
+        val savedFlags = appInfo.flags
+        try {
+            // Non-debuggable build MUST ignore EXTRA_ALLOW_LOCAL_DEV=true.
+            appInfo.flags = savedFlags and ApplicationInfo.FLAG_DEBUGGABLE.inv()
+            val fakeRelease = FakeCompanionBridge()
+            TestCompanionActivity.activeBridge = fakeRelease
+            TestCompanionActivity.createdHosts.clear()
+            val spoofed = Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:8080/app")).apply {
+                putExtra(DeepLinkRouter.EXTRA_ALLOW_LOCAL_DEV, true)
+            }
+            val relCtrl = Robolectric.buildActivity(TestCompanionActivity::class.java, spoofed).setup()
+            assertTrue(fakeRelease.events.contains("registerHttp:false"))
+            assertTrue(fakeRelease.events.any { it.startsWith("create:") && it.endsWith(":false") })
+            assertTrue("loopback http URI must be rejected in non-debuggable build", fakeRelease.openedUrls.isEmpty())
+            relCtrl.pause().stop().destroy()
+
+            // Debuggable build honors EXTRA_ALLOW_LOCAL_DEV=true.
+            appInfo.flags = savedFlags or ApplicationInfo.FLAG_DEBUGGABLE
+            val fakeDebug = FakeCompanionBridge()
+            TestCompanionActivity.activeBridge = fakeDebug
+            TestCompanionActivity.createdHosts.clear()
+            val dbgCtrl = Robolectric.buildActivity(TestCompanionActivity::class.java, spoofed).setup()
+            assertTrue(fakeDebug.events.contains("registerHttp:true"))
+            assertTrue(fakeDebug.events.any { it.startsWith("create:") && it.endsWith(":true") })
+            assertEquals(listOf("http://127.0.0.1:8080/app"), fakeDebug.openedUrls)
+            dbgCtrl.pause().stop().destroy()
+        } finally {
+            appInfo.flags = savedFlags
+        }
+    }
+
+    @Test
+    fun activityRecreationDoesNotReopenConsumedInitialLaunchUri() {
+        val fake = FakeCompanionBridge()
+        TestCompanionActivity.activeBridge = fake
+        TestCompanionActivity.createdHosts.clear()
+
+        val launch = Intent(Intent.ACTION_VIEW, Uri.parse("https://nativeview.org/docs/start"))
+        val first = Robolectric.buildActivity(TestCompanionActivity::class.java, launch).setup()
+        assertEquals(listOf("https://nativeview.org/docs/start"), fake.openedUrls)
+
+        val savedState = Bundle()
+        first.saveInstanceState(savedState)
+        first.pause().stop().destroy()
+
+        // Recreate Activity with the same launch Intent + savedInstanceState: must NOT re-open URI.
+        val recreated = Robolectric.buildActivity(TestCompanionActivity::class.java, launch)
+            .create(savedState)
+            .start()
+            .resume()
+        assertEquals(listOf("https://nativeview.org/docs/start"), fake.openedUrls)
+        recreated.pause().stop().destroy()
+    }
+
+    @Test
+    fun webAuthIsolationExtraValidationAndPairQueryBoundaries() {
+        // nv-auth:// carrying malicious Companion extras must NEVER navigate Companion.
+        val spoofedAuth = Intent(Intent.ACTION_VIEW, Uri.parse("nv-auth://origin/cb?code=xyz")).apply {
+            putExtra(DeepLinkRouter.EXTRA_COMPANION_URL, "https://nativeview.org/docs")
+            putExtra("pair_connect", "wss://127.0.0.1:7444/pair")
+        }
+        assertNull(DeepLinkRouter.extractUri(spoofedAuth, allowLocalDev = true))
+
+        val fake = FakeCompanionBridge()
+        TestCompanionActivity.activeBridge = fake
+        TestCompanionActivity.createdHosts.clear()
+        val ctrl = Robolectric.buildActivity(TestCompanionActivity::class.java, Intent()).setup()
+        ctrl.newIntent(spoofedAuth)
+        assertTrue("spoofed nv-auth intent must never open Companion URL", fake.openedUrls.isEmpty())
+
+        // FileProvider unavailable in unit tests -> createTempCaptureUri returns null (never file://).
+        assertNull(ctrl.get().inspectModules()!!.createTempCaptureUri(0))
+        ctrl.pause().stop().destroy()
+
+        // EXTRA_COMPANION_URL must enforce APP_LINK_HOST or nv:// (reject arbitrary https://).
+        val evilExtra = Intent().apply {
+            putExtra(DeepLinkRouter.EXTRA_COMPANION_URL, "https://evil.example/payload")
+        }
+        assertNull(DeepLinkRouter.extractUri(evilExtra, allowLocalDev = true))
+        val userInfoExtra = Intent().apply {
+            putExtra(DeepLinkRouter.EXTRA_COMPANION_URL, "https://evil@nativeview.org/docs")
+        }
+        assertNull(DeepLinkRouter.extractUri(userInfoExtra, allowLocalDev = true))
+        val validAppLinkExtra = Intent().apply {
+            putExtra(DeepLinkRouter.EXTRA_COMPANION_URL, "https://docs.nativeview.org/guides")
+        }
+        assertEquals("https://docs.nativeview.org/guides", DeepLinkRouter.extractUri(validAppLinkExtra))
+        val validNvOpenExtra = Intent().apply {
+            putExtra(DeepLinkRouter.EXTRA_COMPANION_URL, "nv://open?url=https%3A%2F%2Fexample.com")
+        }
+        assertEquals("nv://open?url=https%3A%2F%2Fexample.com", DeepLinkRouter.extractUri(validNvOpenExtra))
+
+        // Pair extra URI respects exact query key boundaries and fragments.
+        val similarKey = Intent().apply {
+            putExtra("pair_connect", "nv://pair?my_token=ignored")
+            putExtra("pair_token", "real_tok")
+        }
+        val similarUri = Uri.parse(DeepLinkRouter.extractUri(similarKey))
+        assertEquals("ignored", similarUri.getQueryParameter("my_token"))
+        assertEquals("real_tok", similarUri.getQueryParameter("token"))
+
+        val fragmentToken = Intent().apply {
+            putExtra("pair_connect", "nv://pair?host=127.0.0.1#token=fake")
+            putExtra("pair_token", "real_tok")
+        }
+        val fragUri = Uri.parse(DeepLinkRouter.extractUri(fragmentToken))
+        assertEquals("real_tok", fragUri.getQueryParameter("token"))
+        assertEquals("token=fake", fragUri.fragment)
+
+        val existingToken = Intent().apply {
+            putExtra("pair_connect", "nv://pair?host=127.0.0.1&token=keep")
+            putExtra("pair_token", "override")
+        }
+        val keepUri = Uri.parse(DeepLinkRouter.extractUri(existingToken))
+        assertEquals("keep", keepUri.getQueryParameter("token"))
+
+        val spoofedHost = Intent().apply {
+            putExtra("pair_connect", "nv://pair-evil?host=127.0.0.1")
+            putExtra("pair_token", "tok")
+        }
+        val wrapped = Uri.parse(DeepLinkRouter.extractUri(spoofedHost))
+        assertEquals("pair", wrapped.host)
+        assertEquals("nv://pair-evil?host=127.0.0.1", wrapped.getQueryParameter("endpoint"))
+    }
+
+    @Test
+    fun onPauseCancelsPendingShakeRunnable() {
+        val fake = FakeCompanionBridge()
+        TestCompanionActivity.activeBridge = fake
+        TestCompanionActivity.createdHosts.clear()
+
+        val ctrl = Robolectric.buildActivity(TestCompanionActivity::class.java, Intent()).setup()
+        val activity = ctrl.get()
+        assertFalse(activity.isDevSheetVisible())
+
+        // Queue shake runnable on main looper, pause before it executes, then drain looper.
+        val looper = Shadows.shadowOf(Looper.getMainLooper())
+        looper.pause()
+        activity.postShakeForTest()
+        ctrl.pause()
+        looper.idle()
+        assertFalse("onPause must remove queued showDevSheetRunnable", activity.isDevSheetVisible())
+
+        ctrl.stop().destroy()
     }
 }

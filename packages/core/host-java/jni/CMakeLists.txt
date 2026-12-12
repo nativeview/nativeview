@@ -8,6 +8,9 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 get_filename_component(NV_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
 set(NV_HOST_JAVA_SRC "${NV_REPO_ROOT}/packages/core/host-java/src/main/java")
 
+option(NV_ENABLE_COMPANION "Retain extra exported JNI symbols from a unified prebuilt nv::runtime staticlib" OFF)
+option(NV_RUNTIME_WHOLE_ARCHIVE "Link static nv::runtime with whole-archive symbol retention" OFF)
+
 # `nv::runtime` (`libnv_runtime` staticlib) + `nv/host/*` headers (`RuntimeSession`, generated ABI).
 include("${NV_REPO_ROOT}/cxx/cmake/NvRuntime.cmake")
 include("${NV_REPO_ROOT}/packages/modules/image/cxx/NvImageCacheCAbi.cmake")
@@ -43,7 +46,14 @@ target_include_directories(nv_android_shell PRIVATE
 if(NOT MSVC)
   target_compile_options(nv_android_shell PRIVATE -Wall -Wextra -Werror)
 endif()
-target_link_libraries(nv_android_shell PRIVATE nv::runtime nv::image_cache_cabi)
+get_target_property(_nv_rt_target_type nv_runtime TYPE)
+if((NV_ENABLE_COMPANION OR NV_RUNTIME_WHOLE_ARCHIVE) AND _nv_rt_target_type STREQUAL "STATIC_LIBRARY")
+  # Whole-archive links keep extra JNI symbols (e.g. Companion/barcode entrypoints) exported from
+  # a unified prebuilt staticlib inside the single `libnv_android_shell` shared library.
+  target_link_libraries(nv_android_shell PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,nv::runtime>" nv::image_cache_cabi)
+else()
+  target_link_libraries(nv_android_shell PRIVATE nv::runtime nv::image_cache_cabi)
+endif()
 if(NOT NV_RUNTIME_SKIP_CARGO)
   add_custom_command(TARGET nv_android_shell POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different

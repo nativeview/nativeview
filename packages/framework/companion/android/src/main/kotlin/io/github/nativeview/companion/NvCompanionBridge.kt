@@ -23,12 +23,14 @@ interface CompanionBridgeOps {
 }
 
 /**
- * JNI bridge to `libnv_companion_android.so` (`packages/framework/companion/android`).
- *
- * Loads `nv_companion_android` lazily and cleanly so pure JVM / Robolectric tests degrade without
- * crashing during class initialization.
+ * JNI bridge to the unified Android Companion runtime (`libnv_android_shell.so` with
+ * `libnv_companion_android.a` linked in via `-DNV_ENABLE_COMPANION=ON`), falling back to
+ * standalone `libnv_companion_android` only when `libnv_android_shell` is absent (desktop JVM
+ * unit tests) so Android never loads two duplicate `nativeview-runtime` / `DirectHostRegistry`
+ * instances in-process.
  */
 object NvCompanionBridge : CompanionBridgeOps {
+    const val SHELL_LIBRARY_NAME: String = "nv_android_shell"
     const val NATIVE_LIBRARY_NAME: String = "nv_companion_android"
 
     @Volatile
@@ -39,21 +41,63 @@ object NvCompanionBridge : CompanionBridgeOps {
         private set
 
     @Volatile
+    var loadedLibraryName: String? = null
+        private set
+
+    @Volatile
     var loadError: Throwable? = null
         private set
 
-    /** Attempts to load `libnv_companion_android.so` once (idempotent, thread-safe). */
+    /**
+     * Loads Companion JNI symbols once (idempotent, thread-safe):
+     * 1. Attempts `System.loadLibrary("nv_android_shell")` first and probes `nativeIsGuestActive(0L)`.
+     *    If `nv_android_shell` loaded WITHOUT companion symbols, refuses to also load
+     *    `nv_companion_android` so two copies of `nativeview-runtime` / `DirectHostRegistry` can
+     *    never coexist in the same process.
+     * 2. Only when `nv_android_shell` itself is absent (standalone JVM tests), falls back to
+     *    `System.loadLibrary("nv_companion_android")`.
+     */
     fun ensureLoaded(): Boolean {
         if (loadAttempted) return isNativeLoaded
         synchronized(this) {
             if (loadAttempted) return isNativeLoaded
             loadAttempted = true
+
+            var shellLoaded = false
+            try {
+                System.loadLibrary(SHELL_LIBRARY_NAME)
+                shellLoaded = true
+            } catch (_: UnsatisfiedLinkError) {
+                shellLoaded = false
+            }
+
+            if (shellLoaded) {
+                try {
+                    nativeIsGuestActive(0L)
+                    isNativeLoaded = true
+                    loadedLibraryName = SHELL_LIBRARY_NAME
+                    loadError = null
+                } catch (t: UnsatisfiedLinkError) {
+                    isNativeLoaded = false
+                    loadedLibraryName = null
+                    loadError = UnsatisfiedLinkError(
+                        "lib$SHELL_LIBRARY_NAME.so is loaded without Companion JNI symbols; " +
+                            "rebuild with -DNV_ENABLE_COMPANION=ON -DNV_RUNTIME_PREBUILT_LIB=.../libnv_companion_android.a " +
+                            "(refusing to load lib$NATIVE_LIBRARY_NAME.so alongside it to avoid duplicate nativeview-runtime)",
+                    ).apply { initCause(t) }
+                }
+                return isNativeLoaded
+            }
+
             try {
                 System.loadLibrary(NATIVE_LIBRARY_NAME)
+                nativeIsGuestActive(0L)
                 isNativeLoaded = true
+                loadedLibraryName = NATIVE_LIBRARY_NAME
                 loadError = null
             } catch (t: UnsatisfiedLinkError) {
                 isNativeLoaded = false
+                loadedLibraryName = null
                 loadError = t
             }
             return isNativeLoaded
@@ -88,7 +132,7 @@ object NvCompanionBridge : CompanionBridgeOps {
     external fun nativePoll(handle: Long): Int
 
     @JvmStatic
-    external fun nativeLastError(): String
+    external fun nativeLastError(): String?
 
     @JvmStatic
     external fun nativeRegisterHttpHost(allowLocalDev: Boolean): Int
@@ -142,8 +186,8 @@ object NvCompanionBridge : CompanionBridgeOps {
     }
 
     override fun lastError(): String {
-        if (!isNativeLoaded) return loadError?.message ?: "libnv_companion_android.so not loaded"
-        return nativeLastError()
+        if (!isNativeLoaded) return loadError?.message ?: "lib$SHELL_LIBRARY_NAME.so not loaded"
+        return nativeLastError() ?: ""
     }
 
     override fun registerHttpHost(allowLocalDev: Boolean): Int {
