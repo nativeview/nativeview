@@ -7,6 +7,8 @@
  *   Replacement (+ image URL), Reactions, and Hand Gestures. */
 #import "internal.h"
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+
 #include <math.h>
 #include <string.h>
 
@@ -129,7 +131,7 @@ static NSURL* nv_cam_apple_parse_local_bg_url(const uint8_t* url_ptr, size_t url
 #endif
 
 static AVCaptureReactionType nv_cam_apple_reaction_type_for_kind(
-    NvHybridCameraReactionKind kind) API_AVAILABLE(macos(14.0), ios(17.0)) {
+    NvHybridCameraReactionKind kind) API_AVAILABLE(macos(14.0), ios(17.0), tvos(17.0)) {
   switch (kind) {
     case NV_HYBRID_CAMERA_REACTION_KIND_HEART: return AVCaptureReactionTypeHeart;
     case NV_HYBRID_CAMERA_REACTION_KIND_THUMBS_UP: return AVCaptureReactionTypeThumbsUp;
@@ -143,6 +145,7 @@ static AVCaptureReactionType nv_cam_apple_reaction_type_for_kind(
   }
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static AVCaptureDevice* nv_cam_apple_device_for_session(
     NvCameraAppleCoreObj* obj, NvSurfaceToken surface, uint32_t session_id, int32_t* out_err) {
   if (out_err != NULL) *out_err = NV_MOD_OK;
@@ -161,6 +164,7 @@ typedef struct NvCamAppleEffectsSnapshot {
   NvHybridCameraReactionKind reactions[8];
 } NvCamAppleEffectsSnapshot;
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static void nv_cam_apple_fill_effects_snapshot(
     AVCaptureDevice* dev, NvCamAppleEffectsSnapshot* out, NSString* __autoreleasing* out_bg_url) {
   memset(out, 0, sizeof(*out));
@@ -171,23 +175,23 @@ static void nv_cam_apple_fill_effects_snapshot(
   v->portrait_aperture_max = 4.0f;
   v->studio_light_intensity = 0.5f;
 
-  if (@available(macOS 12.3, iOS 14.5, *)) {
+  if (@available(macOS 12.3, iOS 14.5, tvOS 17.0, *)) {
     v->center_stage_enabled = AVCaptureDevice.isCenterStageEnabled != NO;
   }
-  if (@available(macOS 12.0, iOS 15.0, *)) {
+  if (@available(macOS 12.0, iOS 15.0, tvOS 17.0, *)) {
     v->portrait_enabled = AVCaptureDevice.isPortraitEffectEnabled != NO;
     v->supports_system_effects_ui = true;
   }
-  if (@available(macOS 13.0, iOS 16.0, *)) {
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
     v->studio_light_enabled = AVCaptureDevice.isStudioLightEnabled != NO;
   }
-  if (@available(macOS 14.0, iOS 17.0, *)) {
+  if (@available(macOS 14.0, iOS 17.0, tvOS 17.0, *)) {
     v->reactions_enabled = AVCaptureDevice.reactionEffectsEnabled != NO;
   }
-  if (@available(macOS 14.4, iOS 17.4, *)) {
+  if (@available(macOS 14.4, iOS 17.4, tvOS 17.0, *)) {
     v->reaction_gestures_enabled = AVCaptureDevice.reactionEffectGesturesEnabled != NO;
   }
-  if (@available(macOS 15.0, iOS 18.0, *)) {
+  if (@available(macOS 15.0, iOS 18.0, tvOS 18.0, *)) {
     v->background_replacement_enabled = AVCaptureDevice.isBackgroundReplacementEnabled != NO;
   }
 
@@ -215,23 +219,23 @@ static void nv_cam_apple_fill_effects_snapshot(
 
   if (dev != nil) {
     AVCaptureDeviceFormat* fmt = dev.activeFormat;
-    if (@available(macOS 12.3, iOS 14.5, *)) {
+    if (@available(macOS 12.3, iOS 14.5, tvOS 17.0, *)) {
       v->center_stage_supported = fmt.isCenterStageSupported != NO;
       v->center_stage_active = dev.isCenterStageActive != NO;
     }
-    if (@available(macOS 12.0, iOS 15.0, *)) {
+    if (@available(macOS 12.0, iOS 15.0, tvOS 17.0, *)) {
       v->portrait_supported = fmt.isPortraitEffectSupported != NO;
       v->portrait_active = dev.isPortraitEffectActive != NO;
     }
-    if (@available(macOS 13.0, iOS 16.0, *)) {
+    if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
       v->studio_light_supported = fmt.isStudioLightSupported != NO;
       v->studio_light_active = dev.isStudioLightActive != NO;
     }
-    if (@available(macOS 15.0, iOS 18.0, *)) {
+    if (@available(macOS 15.0, iOS 18.0, tvOS 18.0, *)) {
       v->background_replacement_supported = fmt.isBackgroundReplacementSupported != NO;
       v->background_replacement_active = dev.isBackgroundReplacementActive != NO;
     }
-    if (@available(macOS 14.0, iOS 17.0, *)) {
+    if (@available(macOS 14.0, iOS 17.0, tvOS 17.0, *)) {
       v->reactions_supported = fmt.reactionEffectsSupported != NO;
       v->can_perform_reactions = dev.canPerformReactionEffects != NO;
       NSSet<AVCaptureReactionType>* avail = dev.availableReactionTypes;
@@ -269,6 +273,7 @@ static void nv_cam_apple_fill_effects_snapshot(
   }
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static void nv_cam_apple_emit_video_effects(
     NvCameraAppleCoreObj* obj, NvSurfaceToken target, uint32_t session_id, AVCaptureDevice* dev) {
   @autoreleasepool {
@@ -286,7 +291,7 @@ static void nv_cam_apple_emit_video_effects(
 void nv_cam_apple_init_default_video_effects(void) {
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
-    if (@available(macOS 12.3, iOS 14.5, *)) {
+    if (@available(macOS 12.3, iOS 14.5, tvOS 17.0, *)) {
       @try {
         AVCaptureDevice.centerStageControlMode = AVCaptureCenterStageControlModeCooperative;
         AVCaptureDevice.centerStageEnabled = NO;
@@ -297,6 +302,7 @@ void nv_cam_apple_init_default_video_effects(void) {
   });
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 @interface NvCameraAppleEffectsObserver : NSObject {
   os_unfair_lock _obsLock;
   bool _installed;
@@ -311,12 +317,12 @@ static void* kNvCamAppleEffectsKvoContext = &kNvCamAppleEffectsKvoContext;
 
 static NSArray<NSString*>* nv_cam_apple_effect_kvo_keys(void) {
   NSMutableArray<NSString*>* keys = [NSMutableArray array];
-  if (@available(macOS 12.3, iOS 14.5, *)) [keys addObject:@"centerStageEnabled"];
-  if (@available(macOS 12.0, iOS 15.0, *)) [keys addObject:@"portraitEffectEnabled"];
-  if (@available(macOS 13.0, iOS 16.0, *)) [keys addObject:@"studioLightEnabled"];
-  if (@available(macOS 14.0, iOS 17.0, *)) [keys addObject:@"reactionEffectsEnabled"];
-  if (@available(macOS 14.4, iOS 17.4, *)) [keys addObject:@"reactionEffectGesturesEnabled"];
-  if (@available(macOS 15.0, iOS 18.0, *)) [keys addObject:@"backgroundReplacementEnabled"];
+  if (@available(macOS 12.3, iOS 14.5, tvOS 17.0, *)) [keys addObject:@"centerStageEnabled"];
+  if (@available(macOS 12.0, iOS 15.0, tvOS 17.0, *)) [keys addObject:@"portraitEffectEnabled"];
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) [keys addObject:@"studioLightEnabled"];
+  if (@available(macOS 14.0, iOS 17.0, tvOS 17.0, *)) [keys addObject:@"reactionEffectsEnabled"];
+  if (@available(macOS 14.4, iOS 17.4, tvOS 17.0, *)) [keys addObject:@"reactionEffectGesturesEnabled"];
+  if (@available(macOS 15.0, iOS 18.0, tvOS 18.0, *)) [keys addObject:@"backgroundReplacementEnabled"];
   return keys;
 }
 
@@ -399,215 +405,202 @@ static NSArray<NSString*>* nv_cam_apple_effect_kvo_keys(void) {
 
 id nv_cam_apple_install_effects_observer(NvCameraAppleCoreObj* obj) {
   if (obj == nil) return nil;
-  NvCameraAppleEffectsObserver* obs = [[NvCameraAppleEffectsObserver alloc] initWithCoreObj:obj];
-  [obs install];
-  return obs;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleEffectsObserver* obs = [[NvCameraAppleEffectsObserver alloc] initWithCoreObj:obj];
+    [obs install];
+    return obs;
+  }
+  return nil;
 }
 
 void nv_cam_apple_uninstall_effects_observer(id observer) {
-  if ([observer isKindOfClass:[NvCameraAppleEffectsObserver class]]) {
-    [(NvCameraAppleEffectsObserver*)observer uninstall];
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    if ([observer isKindOfClass:[NvCameraAppleEffectsObserver class]]) {
+      [(NvCameraAppleEffectsObserver*)observer uninstall];
+    }
   }
 }
 
 int32_t nv_cam_apple_get_video_effects_impl(
     void* host_ctx, NvSurfaceToken surface, uint32_t session_id, NvBytesSink on_ok, void* ok_ctx) {
   if (on_ok == NULL) return NV_MOD_INVALID_ARG;
-  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
-  if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
-  @autoreleasepool {
-    int32_t err = NV_MOD_OK;
-    AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
-    if (err != NV_MOD_OK) return err;
-    NvCamAppleEffectsSnapshot snap;
-    NSString* bgUrlStr = nil;
-    nv_cam_apple_fill_effects_snapshot(dev, &snap, &bgUrlStr);
-    const int32_t rc = nv_mod_camera_get_video_effects_reply(on_ok, ok_ctx, &snap.view);
-    (void)bgUrlStr;
-    return rc;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
+    if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
+    @autoreleasepool {
+      int32_t err = NV_MOD_OK;
+      AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
+      if (err != NV_MOD_OK) return err;
+      NvCamAppleEffectsSnapshot snap;
+      NSString* bgUrlStr = nil;
+      nv_cam_apple_fill_effects_snapshot(dev, &snap, &bgUrlStr);
+      const int32_t rc = nv_mod_camera_get_video_effects_reply(on_ok, ok_ctx, &snap.view);
+      (void)bgUrlStr;
+      return rc;
+    }
   }
+  return NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_cam_apple_set_video_effect_enabled_impl(
     void* host_ctx, NvSurfaceToken surface, uint32_t session_id,
     NvHybridCameraVideoEffectKind effect, uint8_t enabled_u8) {
   if (!nv_hybrid_camera_is_valid_camera_video_effect_kind(effect)) return NV_MOD_INVALID_ARG;
-  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
-  if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
-  const bool enabled = enabled_u8 != 0u;
-  @autoreleasepool {
-    int32_t err = NV_MOD_OK;
-    AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
-    if (err != NV_MOD_OK) return err;
-
-    if (effect == NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_CENTER_STAGE) {
-      if (@available(macOS 12.3, iOS 14.5, *)) {
-        @try {
-          AVCaptureDevice.centerStageControlMode = AVCaptureCenterStageControlModeCooperative;
-          AVCaptureDevice.centerStageEnabled = enabled ? YES : NO;
-        } @catch (NSException* ex) {
-          (void)ex;
-          return NV_MOD_UNSUPPORTED;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
+    if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
+    const bool enabled = enabled_u8 != 0u;
+    @autoreleasepool {
+      int32_t err = NV_MOD_OK;
+      AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
+      if (err != NV_MOD_OK) return err;
+      if (effect == NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_CENTER_STAGE) {
+        if (@available(macOS 12.3, iOS 14.5, tvOS 17.0, *)) {
+          @try {
+            AVCaptureDevice.centerStageControlMode = AVCaptureCenterStageControlModeCooperative;
+            AVCaptureDevice.centerStageEnabled = enabled ? YES : NO;
+          } @catch (NSException* ex) { (void)ex; return NV_MOD_UNSUPPORTED; }
+#if TARGET_OS_OSX
+          (void)nv_cam_apple_cc_set_enabled(nv_cam_apple_cc_module_state(), kNvCcEffectCenterStage, enabled);
+#endif
+          nv_cam_apple_emit_video_effects(obj, surface, session_id, dev);
+          return NV_MOD_OK;
         }
-#if TARGET_OS_OSX
-        (void)nv_cam_apple_cc_set_enabled(
-            nv_cam_apple_cc_module_state(), kNvCcEffectCenterStage, enabled);
-#endif
-        nv_cam_apple_emit_video_effects(obj, surface, session_id, dev);
-        return NV_MOD_OK;
+        return NV_MOD_UNSUPPORTED;
       }
-      return NV_MOD_UNSUPPORTED;
-    }
-
 #if TARGET_OS_OSX
-    id ccState = nv_cam_apple_cc_module_state();
-    bool ok = false;
-    switch (effect) {
-      case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_PORTRAIT:
-        ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectBackgroundBlur, enabled);
-        break;
-      case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_STUDIO_LIGHT:
-        ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectStudioLighting, enabled);
-        break;
-      case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_BACKGROUND_REPLACEMENT:
-        ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectBgReplacement, enabled);
-        ok = nv_cam_apple_device_bool_setter("setBackgroundReplacementEnabled:", enabled) || ok;
-        break;
-      case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_REACTIONS:
-        ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectReactions, enabled);
-        ok = nv_cam_apple_device_bool_setter("setReactionEffectsEnabled:", enabled) || ok;
-        break;
-      case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_REACTION_GESTURES:
-        ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectGestures, enabled);
-        ok = nv_cam_apple_device_bool_setter("setReactionEffectGesturesEnabled:", enabled) || ok;
-        break;
-      default:
-        return NV_MOD_INVALID_ARG;
-    }
-    if (!ok) return NV_MOD_UNSUPPORTED;
-    nv_cam_apple_emit_video_effects(obj, surface, session_id, dev);
-    return NV_MOD_OK;
+      id ccState = nv_cam_apple_cc_module_state();
+      bool ok = false;
+      switch (effect) {
+        case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_PORTRAIT:
+          ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectBackgroundBlur, enabled); break;
+        case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_STUDIO_LIGHT:
+          ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectStudioLighting, enabled); break;
+        case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_BACKGROUND_REPLACEMENT:
+          ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectBgReplacement, enabled);
+          ok = nv_cam_apple_device_bool_setter("setBackgroundReplacementEnabled:", enabled) || ok; break;
+        case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_REACTIONS:
+          ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectReactions, enabled);
+          ok = nv_cam_apple_device_bool_setter("setReactionEffectsEnabled:", enabled) || ok; break;
+        case NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_REACTION_GESTURES:
+          ok = nv_cam_apple_cc_set_enabled(ccState, kNvCcEffectGestures, enabled);
+          ok = nv_cam_apple_device_bool_setter("setReactionEffectGesturesEnabled:", enabled) || ok; break;
+        default: return NV_MOD_INVALID_ARG;
+      }
+      if (!ok) return NV_MOD_UNSUPPORTED;
+      nv_cam_apple_emit_video_effects(obj, surface, session_id, dev);
+      return NV_MOD_OK;
 #else
-    (void)dev;
-    return NV_MOD_UNSUPPORTED;
+      (void)dev;
+      return NV_MOD_UNSUPPORTED;
 #endif
+    }
   }
+  return NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_cam_apple_set_video_effect_intensity_impl(
     void* host_ctx, NvSurfaceToken surface, uint32_t session_id,
     NvHybridCameraVideoEffectKind effect, float value) {
-  if (!nv_hybrid_camera_is_valid_camera_video_effect_kind(effect) || !isfinite(value)) {
-    return NV_MOD_INVALID_ARG;
-  }
-  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
-  if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
-  @autoreleasepool {
-    int32_t err = NV_MOD_OK;
-    AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
-    if (err != NV_MOD_OK) return err;
+  if (!nv_hybrid_camera_is_valid_camera_video_effect_kind(effect) || !isfinite(value)) return NV_MOD_INVALID_ARG;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
+    if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
+    @autoreleasepool {
+      int32_t err = NV_MOD_OK;
+      AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
+      if (err != NV_MOD_OK) return err;
 #if TARGET_OS_OSX
-    id ccState = nv_cam_apple_cc_module_state();
-    bool ok = false;
-    if (effect == NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_PORTRAIT) {
-      const NvCamAppleValueRange rng = nv_cam_apple_blur_aperture_range();
-      const float clamped = (float)fmin(fmax((double)value, rng.min), rng.max);
-      ok = nv_cam_apple_cc_set_intensity(ccState, kNvCcEffectBackgroundBlur, clamped);
-    } else if (effect == NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_STUDIO_LIGHT) {
-      const float clamped = fminf(fmaxf(value, 0.0f), 1.0f);
-      ok = nv_cam_apple_cc_set_intensity(ccState, kNvCcEffectStudioLighting, clamped);
-    } else {
-      return NV_MOD_UNSUPPORTED;
-    }
-    if (!ok) return NV_MOD_UNSUPPORTED;
-    nv_cam_apple_emit_video_effects(obj, surface, session_id, dev);
-    return NV_MOD_OK;
+      id ccState = nv_cam_apple_cc_module_state();
+      bool ok = false;
+      if (effect == NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_PORTRAIT) {
+        const NvCamAppleValueRange rng = nv_cam_apple_blur_aperture_range();
+        const float clamped = (float)fmin(fmax((double)value, rng.min), rng.max);
+        ok = nv_cam_apple_cc_set_intensity(ccState, kNvCcEffectBackgroundBlur, clamped);
+      } else if (effect == NV_HYBRID_CAMERA_VIDEO_EFFECT_KIND_STUDIO_LIGHT) {
+        const float clamped = fminf(fmaxf(value, 0.0f), 1.0f);
+        ok = nv_cam_apple_cc_set_intensity(ccState, kNvCcEffectStudioLighting, clamped);
+      } else {
+        return NV_MOD_UNSUPPORTED;
+      }
+      if (!ok) return NV_MOD_UNSUPPORTED;
+      nv_cam_apple_emit_video_effects(obj, surface, session_id, dev);
+      return NV_MOD_OK;
 #else
-    (void)dev;
-    return NV_MOD_UNSUPPORTED;
+      (void)dev;
+      return NV_MOD_UNSUPPORTED;
 #endif
+    }
   }
+  return NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_cam_apple_set_background_replacement_url_impl(
     void* host_ctx, NvSurfaceToken surface, uint32_t session_id,
     const uint8_t* url_ptr, size_t url_len) {
   if (url_len > 0u && url_ptr == NULL) return NV_MOD_INVALID_ARG;
-  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
-  if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
-  @autoreleasepool {
-    int32_t err = NV_MOD_OK;
-    AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
-    if (err != NV_MOD_OK) return err;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
+    if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
+    @autoreleasepool {
+      int32_t err = NV_MOD_OK;
+      AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
+      if (err != NV_MOD_OK) return err;
 #if TARGET_OS_OSX
-    NSURL* targetUrl = nil;
-    if (url_len == 0u) {
-      id defObj = nv_cam_apple_safe_id_getter(
-          [AVCaptureDevice class], "backgroundReplacementURLDefault");
-      if ([defObj isKindOfClass:[NSURL class]]) targetUrl = (NSURL*)defObj;
-    } else {
-      targetUrl = nv_cam_apple_parse_local_bg_url(url_ptr, url_len);
-      if (targetUrl == nil) return NV_MOD_INVALID_ARG;
-    }
-    bool applied = false;
-    id ccState = nv_cam_apple_cc_module_state();
-    SEL ccSel = sel_registerName("setBackgroundReplacementURL:");
-    if (ccState != nil && [ccState respondsToSelector:ccSel]) {
-      @try {
-        ((void (*)(id, SEL, id))objc_msgSend)(ccState, ccSel, targetUrl);
-        applied = true;
-      } @catch (NSException* ex) {
-        (void)ex;
+      NSURL* targetUrl = nil;
+      if (url_len == 0u) {
+        id defObj = nv_cam_apple_safe_id_getter([AVCaptureDevice class], "backgroundReplacementURLDefault");
+        if ([defObj isKindOfClass:[NSURL class]]) targetUrl = (NSURL*)defObj;
+      } else {
+        targetUrl = nv_cam_apple_parse_local_bg_url(url_ptr, url_len);
+        if (targetUrl == nil) return NV_MOD_INVALID_ARG;
       }
-    }
-    Class avd = [AVCaptureDevice class];
-    if ([avd respondsToSelector:ccSel]) {
-      @try {
-        ((void (*)(id, SEL, id))objc_msgSend)(avd, ccSel, targetUrl);
-        applied = true;
-      } @catch (NSException* ex) {
-        (void)ex;
+      bool applied = false;
+      id ccState = nv_cam_apple_cc_module_state();
+      SEL ccSel = sel_registerName("setBackgroundReplacementURL:");
+      if (ccState != nil && [ccState respondsToSelector:ccSel]) {
+        @try { ((void (*)(id, SEL, id))objc_msgSend)(ccState, ccSel, targetUrl); applied = true; }
+        @catch (NSException* ex) { (void)ex; }
       }
-    }
-    if (!applied) return NV_MOD_UNSUPPORTED;
-    nv_cam_apple_emit_video_effects(obj, surface, session_id, dev);
-    return NV_MOD_OK;
+      Class avd = [AVCaptureDevice class];
+      if ([avd respondsToSelector:ccSel]) {
+        @try { ((void (*)(id, SEL, id))objc_msgSend)(avd, ccSel, targetUrl); applied = true; }
+        @catch (NSException* ex) { (void)ex; }
+      }
+      if (!applied) return NV_MOD_UNSUPPORTED;
+      nv_cam_apple_emit_video_effects(obj, surface, session_id, dev);
+      return NV_MOD_OK;
 #else
-    (void)dev;
-    return NV_MOD_UNSUPPORTED;
+      (void)dev;
+      return NV_MOD_UNSUPPORTED;
 #endif
+    }
   }
+  return NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_cam_apple_perform_reaction_impl(
     void* host_ctx, NvSurfaceToken surface, uint32_t session_id,
     NvHybridCameraReactionKind reaction) {
-  if (!nv_hybrid_camera_is_valid_camera_reaction_kind(reaction) || session_id == 0u) {
-    return NV_MOD_INVALID_ARG;
-  }
-  NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
-  if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
-  @autoreleasepool {
-    int32_t err = NV_MOD_OK;
-    AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
-    if (err != NV_MOD_OK) return err;
-    if (dev == nil) return NV_MOD_NOT_FOUND;
-    if (@available(macOS 14.0, iOS 17.0, *)) {
+  if (!nv_hybrid_camera_is_valid_camera_reaction_kind(reaction) || session_id == 0u) return NV_MOD_INVALID_ARG;
+  if (@available(macOS 14.0, iOS 17.0, tvOS 17.0, *)) {
+    NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
+    if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
+    @autoreleasepool {
+      int32_t err = NV_MOD_OK;
+      AVCaptureDevice* dev = nv_cam_apple_device_for_session(obj, surface, session_id, &err);
+      if (err != NV_MOD_OK) return err;
+      if (dev == nil) return NV_MOD_NOT_FOUND;
       AVCaptureReactionType rt = nv_cam_apple_reaction_type_for_kind(reaction);
       if (rt == nil) return NV_MOD_INVALID_ARG;
       if (!dev.canPerformReactionEffects || ![dev.availableReactionTypes containsObject:rt]) {
         return NV_MOD_UNSUPPORTED;
       }
-      @try {
-        [dev performEffectForReaction:rt];
-        return NV_MOD_OK;
-      } @catch (NSException* ex) {
-        (void)ex;
-        return NV_MOD_UNSUPPORTED;
-      }
+      @try { [dev performEffectForReaction:rt]; return NV_MOD_OK; }
+      @catch (NSException* ex) { (void)ex; return NV_MOD_UNSUPPORTED; }
     }
-    return NV_MOD_UNSUPPORTED;
   }
+  return NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_cam_apple_show_system_video_effects_ui_impl(
@@ -615,7 +608,7 @@ int32_t nv_cam_apple_show_system_video_effects_ui_impl(
   (void)surface;
   NvCameraAppleCoreObj* obj = nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
   if (obj == nil || nv_cam_apple_core_is_destroyed(obj)) return NV_MOD_NOT_FOUND;
-  if (@available(macOS 12.0, iOS 15.0, *)) {
+  if (@available(macOS 12.0, iOS 15.0, tvOS 17.0, *)) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [AVCaptureDevice showSystemUserInterface:AVCaptureSystemUserInterfaceVideoEffects];
     });
@@ -623,3 +616,5 @@ int32_t nv_cam_apple_show_system_video_effects_ui_impl(
   }
   return NV_MOD_UNSUPPORTED;
 }
+
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */

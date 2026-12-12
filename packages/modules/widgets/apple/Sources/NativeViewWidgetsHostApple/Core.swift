@@ -52,7 +52,11 @@ public struct SystemWidgetCenterBridge: NvWidgetCenterBridge {
 
     public func reloadTimelines(ofKind kind: String) {
         #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        if #available(visionOS 26.0, *) {
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        } else {
+            _ = kind
+        }
         #else
         _ = kind
         #endif
@@ -60,12 +64,17 @@ public struct SystemWidgetCenterBridge: NvWidgetCenterBridge {
 
     public func reloadAllTimelines() {
         #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
+        if #available(visionOS 26.0, *) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         #endif
     }
 
     public func currentConfigurations() throws -> [ActiveWidgetInfo] {
         #if canImport(WidgetKit)
+        guard #available(visionOS 26.0, *) else {
+            throw DirectError.status(ModStatus.unsupported.rawValue)
+        }
         let sem = DispatchSemaphore(value: 0)
         let box = _WidgetConfigBox()
         WidgetCenter.shared.getCurrentConfigurations { result in
@@ -96,6 +105,7 @@ public struct SystemWidgetCenterBridge: NvWidgetCenterBridge {
 
     #if canImport(WidgetKit)
     /// Maps WidgetKit's `WidgetFamily` to Rust `nativeview_widgets::WidgetFamily` (`u8`) discriminants.
+    @available(iOS 17, macOS 14, watchOS 10, visionOS 26.0, *)
     public static func mapFamily(_ family: WidgetFamily) -> UInt8 {
         switch family {
         case .systemSmall: return 0
@@ -104,7 +114,9 @@ public struct SystemWidgetCenterBridge: NvWidgetCenterBridge {
         case .systemExtraLarge: return 3
         case .accessoryCircular: return 4
         case .accessoryRectangular: return 5
+        #if !os(visionOS)
         case .accessoryInline: return 6
+        #endif
         default: return 3 // Covers newer extra-large variants such as `.systemExtraLargePortrait`.
         }
     }

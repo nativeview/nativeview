@@ -62,6 +62,7 @@ enum { kNvCamMaxCancelTombstones = 256u };
 - (void)installGlobalObservers {
   NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
   __weak NvCameraAppleCoreObj* weakSelf = self;
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
   void (^emitDeviceList)(NSNotification*) = ^(NSNotification* note) {
     (void)note;
     NvCameraAppleCoreObj* strong = weakSelf;
@@ -73,6 +74,7 @@ enum { kNvCamMaxCancelTombstones = 256u };
       nv_cam_apple_end_sink_cb(strong);
     }
   };
+#endif
   void (^emitThermal)(NSNotification*) = ^(NSNotification* note) {
     (void)note;
     NvCameraAppleCoreObj* strong = weakSelf;
@@ -85,6 +87,7 @@ enum { kNvCamMaxCancelTombstones = 256u };
     }
   };
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 #if TARGET_OS_OSX
   [self.observers addObject:[nc addObserverForName:AVCaptureDeviceWasConnectedNotification
                                             object:nil
@@ -95,7 +98,7 @@ enum { kNvCamMaxCancelTombstones = 256u };
                                              queue:nil
                                         usingBlock:emitDeviceList]];
 #else
-  if (@available(iOS 17.0, *)) {
+  if (@available(iOS 17.0, tvOS 17.0, *)) {
     [self.observers addObject:[nc addObserverForName:AVCaptureDeviceWasConnectedNotification
                                               object:nil
                                                queue:nil
@@ -105,6 +108,7 @@ enum { kNvCamMaxCancelTombstones = 256u };
                                                queue:nil
                                           usingBlock:emitDeviceList]];
   }
+#endif
 #endif
   [self.observers addObject:[nc addObserverForName:NSProcessInfoThermalStateDidChangeNotification
                                             object:nil

@@ -17,7 +17,7 @@ for generated in [
 // `libnv_runtime` or `WidgetsHost` control-plane symbols.
 let package = Package(
     name: "NativeViewWidgetsApple",
-    platforms: [.iOS(.v17), .macOS(.v14), .watchOS(.v10), .visionOS(.v2)],
+    platforms: [.iOS(.v17), .macOS(.v14), .tvOS(.v17), .watchOS(.v10), .visionOS(.v2)],
     products: [
         .library(name: "NativeViewWidgetsSharedApple", targets: ["NativeViewWidgetsSharedApple"]),
         .library(name: "NativeViewWidgetsHostApple", targets: ["NativeViewWidgetsHostApple"]),

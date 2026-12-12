@@ -8,7 +8,9 @@
 #import <pthread.h>
 #import <stdatomic.h>
 
+#if !TARGET_OS_TV
 static pthread_mutex_t g_cat_mu = PTHREAD_MUTEX_INITIALIZER;
+#endif
 static const int64_t kNvnWaitNs = (int64_t)(2 * NSEC_PER_SEC);
 
 /* ---- validation + sanitization ----------------------------------------------------------- */
@@ -80,6 +82,9 @@ static NSString* nvn_clean(NvNotificationsAppleStr s, BOOL body, BOOL require_vi
 
 /* ---- categories -------------------------------------------------------------------------- */
 
+NSString* const nvn_default_category_id = @"nv.default-category";
+
+#if !TARGET_OS_TV
 /* Serialized category read-modify-write: drops `target` (or every `nv.category.*` when
  * `prune_all`), caps `nv.category.*` at `NV_MAX_NOTIFICATION_PENDING_EVENTS`, inserts `added`. */
 static void nvn_update_categories(
@@ -120,7 +125,6 @@ void nvn_prune_category(UNUserNotificationCenter* center, NSString* notification
   nvn_update_categories(center, [NVN_CATEGORY_PREFIX stringByAppendingString:notification_id], nil, NO);
 }
 
-NSString* const nvn_default_category_id = @"nv.default-category";
 static atomic_uchar g_default_category_registered = 0u;
 
 /* Notifications without actions share one category (still with `CustomDismissAction`, so their
@@ -165,6 +169,12 @@ static UNNotificationCategory* nvn_make_category(
                                       intentIdentifiers:@[]
                                                 options:UNNotificationCategoryOptionCustomDismissAction];
 }
+#else
+void nvn_prune_category(UNUserNotificationCenter* center, NSString* notification_id) {
+  (void)center;
+  (void)notification_id;
+}
+#endif
 
 /* ---- triggers ---------------------------------------------------------------------------- */
 
@@ -273,6 +283,9 @@ static int32_t nvn_submit(void (^op)(void (^done)(NSError* err))) {
 
 int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNotificationsAppleShowRequest* req) {
   if (host == NULL || req == NULL || !nvn_validate_request(req)) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+#if TARGET_OS_TV
+  if (req->action_count > 0u || req->attachment_count > 0u) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
+#endif
   @autoreleasepool {
     UNUserNotificationCenter* center = nvn_center();
     if (center == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
@@ -281,6 +294,7 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
     if (notif_id == nil || title == nil) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
 
     UNMutableNotificationContent* content = [[UNMutableNotificationContent alloc] init];
+#if !TARGET_OS_TV
     content.title = title;
     content.body = nvn_clean(req->body, YES, NO) ?: @"";
     NSString* subtitle = nvn_clean(req->subtitle, NO, YES);
@@ -288,6 +302,9 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
     NSString* tag = nvn_string(req->tag);
     if (tag != nil) content.threadIdentifier = tag;
     if (req->silent == 0u) content.sound = [UNNotificationSound defaultSound];
+#else
+    (void)title;
+#endif
     if (req->has_badge) content.badge = @(req->badge);
     if (@available(macOS 12.0, iOS 15.0, tvOS 15.0, watchOS 8.0, *)) {
       content.interruptionLevel = req->urgency == NV_NOTIFICATIONS_URGENCY_LOW ? UNNotificationInterruptionLevelPassive
@@ -296,6 +313,7 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
                                       : UNNotificationInterruptionLevelActive;
     }
 
+#if !TARGET_OS_TV
     NSMutableDictionary* user_info = [NSMutableDictionary dictionary];
     NSString* url = nvn_string(req->url);
     if (url != nil) user_info[NVN_KEY_URL] = url;
@@ -318,22 +336,28 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
     }
     content.userInfo = user_info;
     content.categoryIdentifier = category.identifier;
+#endif
 
     UNNotificationTrigger* trigger = nil;
     int32_t rc = nvn_make_trigger(&req->trigger, &trigger);
     if (rc != NV_NOTIFICATIONS_APPLE_OK) return rc;
 
+#if !TARGET_OS_TV
     NSMutableArray<UNNotificationAttachment*>* attachments = [NSMutableArray array];
     NSMutableArray<NSURL*>* staged = [NSMutableArray array];
     rc = nvn_stage_attachments(req, attachments, staged);
     if (rc != NV_NOTIFICATIONS_APPLE_OK) return rc;
     if (attachments.count > 0u) content.attachments = attachments;
+#endif
 
     __block UNNotificationRequest* un_req = nil;
     if (!nvn_try(^{ un_req = [UNNotificationRequest requestWithIdentifier:notif_id content:content trigger:trigger]; })) {
+#if !TARGET_OS_TV
       nvn_discard_staged(staged);
+#endif
       return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
     }
+#if !TARGET_OS_TV
     BOOL shared_category = [category.identifier isEqualToString:nvn_default_category_id];
     rc = nvn_submit(^(void (^done)(NSError*)) {
       if (!shared_category) {
@@ -348,6 +372,11 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
                }];
     });
     if (rc == NV_NOTIFICATIONS_APPLE_UNSUPPORTED) nvn_discard_staged(staged);
+#else
+    rc = nvn_submit(^(void (^done)(NSError*)) {
+      [center addNotificationRequest:un_req withCompletionHandler:done];
+    });
+#endif
     return rc;
   }
 }
@@ -361,7 +390,9 @@ int32_t nv_notifications_apple_cancel(NvNotificationsAppleHost* host, const uint
     if (notif_id == nil) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
     return nvn_submit(^(void (^done)(NSError*)) {
       [center removePendingNotificationRequestsWithIdentifiers:@[ notif_id ]];
+#if !TARGET_OS_TV
       [center removeDeliveredNotificationsWithIdentifiers:@[ notif_id ]];
+#endif
       nvn_prune_category(center, notif_id);
       done(nil);
     });
@@ -375,7 +406,9 @@ int32_t nv_notifications_apple_cancel_all(NvNotificationsAppleHost* host) {
     if (center == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
     return nvn_submit(^(void (^done)(NSError*)) {
       [center removeAllPendingNotificationRequests];
+#if !TARGET_OS_TV
       [center removeAllDeliveredNotifications];
+#endif
       nvn_prune_category(center, nil);
       done(nil);
     });
@@ -418,11 +451,13 @@ int32_t nv_notifications_apple_list_pending(
       memset(&p, 0, sizeof(p));
       p.id = nvn_slice(r.identifier);
       if (!nv_notif_validate_id(p.id.ptr, p.id.len)) continue;
+#if !TARGET_OS_TV
       /* Titles of requests not posted by this core (remote, other SDKs) may be unbounded or hold NUL. */
       NSString* title = nvn_bounded(r.content.title, (size_t)NV_MAX_NOTIFICATION_TITLE_BYTES);
       p.title = nvn_slice(title); /* `title` outlives `on_item` below (same iteration). */
       id channel = r.content.userInfo[NVN_KEY_CHANNEL];
       p.channel_id = nvn_slice([channel isKindOfClass:[NSString class]] ? channel : nil);
+#endif
       p.next_fire_unix_ms = -1;
       NSDate* next = nil;
       if ([r.trigger isKindOfClass:[UNCalendarNotificationTrigger class]]) {
@@ -443,6 +478,10 @@ int32_t nv_notifications_apple_list_delivered(
     nv_notifications_apple_delivered_cb on_item,
     void* ctx) {
   if (host == NULL || on_item == NULL) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+#if TARGET_OS_TV
+  (void)ctx;
+  return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
+#else
   @autoreleasepool {
     UNUserNotificationCenter* center = nvn_center();
     if (center == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
@@ -461,6 +500,7 @@ int32_t nv_notifications_apple_list_delivered(
     }
     return NV_NOTIFICATIONS_APPLE_OK;
   }
+#endif
 }
 
 /* ---- badge ------------------------------------------------------------------------------- */

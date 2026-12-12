@@ -46,15 +46,17 @@ void nv_notifications_apple_capabilities(NvNotificationsAppleCapabilities* out) 
   memset(out, 0, sizeof(*out));
   out->supports_scheduling = 1u;
   out->supports_repeating_schedule = 1u;
+#if !TARGET_OS_TV
   out->supports_action_buttons = 1u;
   out->supports_inline_reply = 1u;
   out->supports_attachments = 1u;
+  out->max_actions = (uint8_t)NV_MAX_NOTIFICATION_ACTIONS;
+  out->max_attachments = (uint8_t)NV_MAX_NOTIFICATION_ATTACHMENTS;
+#endif
   out->supports_app_badge = 1u;
   out->supports_remote_push = remote_push;
   out->supports_silent_push = remote_push;
   out->supports_foreground_policy = 1u;
-  out->max_actions = (uint8_t)NV_MAX_NOTIFICATION_ACTIONS;
-  out->max_attachments = (uint8_t)NV_MAX_NOTIFICATION_ATTACHMENTS;
   out->push_transport = remote_push ? (uint8_t)NV_NOTIFICATIONS_PUSH_TRANSPORT_APNS : 0u;
 }
 
@@ -116,7 +118,7 @@ static uint8_t nvn_map_auth_status(UNAuthorizationStatus status) {
     case UNAuthorizationStatusAuthorized: return NV_NOTIFICATIONS_PERM_GRANTED;
     case UNAuthorizationStatusProvisional: return NV_NOTIFICATIONS_PERM_PROVISIONAL;
     default:
-#if TARGET_OS_IPHONE && !TARGET_OS_TV
+#if TARGET_OS_IOS
       if (@available(iOS 14.0, *)) {
         if (status == UNAuthorizationStatusEphemeral) return NV_NOTIFICATIONS_PERM_PROVISIONAL;
       }
@@ -140,12 +142,14 @@ void nvn_refresh_permission(UNUserNotificationCenter* center) {
 
 /* ---- delegate ---------------------------------------------------------------------------- */
 
+#if !TARGET_OS_TV
 static BOOL nvn_is_content_available(NSDictionary* user_info) {
   id aps = user_info[@"aps"];
   if (![aps isKindOfClass:[NSDictionary class]]) return NO;
   id flag = ((NSDictionary*)aps)[@"content-available"];
   return [flag isKindOfClass:[NSNumber class]] && [(NSNumber*)flag integerValue] == 1;
 }
+#endif
 
 uint32_t nvn_tracked_action(NSDictionary* user_info, NSString* action, BOOL* foreground) {
   if (![user_info isKindOfClass:[NSDictionary class]] || action == nil) return NV_NOTIFICATIONS_NO_ACTION_INDEX;
@@ -173,6 +177,7 @@ uint32_t nvn_tracked_action_for_testing(const char* user_info_json, const char* 
   }
 }
 
+#if !TARGET_OS_TV
 static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
   UNNotificationRequest* request = response.notification.request;
   NSString* notif_id = request.identifier;
@@ -225,6 +230,7 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
   }
   return ev;
 }
+#endif
 
 @interface NvnCenterDelegate : NSObject <UNUserNotificationCenterDelegate>
 @property(nonatomic, weak) id<UNUserNotificationCenterDelegate> previousDelegate;
@@ -235,6 +241,7 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
 - (void)userNotificationCenter:(UNUserNotificationCenter*)center
        willPresentNotification:(UNNotification*)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+#if !TARGET_OS_TV
   @autoreleasepool {
     UNNotificationRequest* request = notification.request;
     NSDictionary* user_info = request.content.userInfo;
@@ -251,6 +258,7 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
       }
     }
   }
+#endif
   id<UNUserNotificationCenterDelegate> prev = self.previousDelegate;
   if (prev != nil && [prev respondsToSelector:_cmd]) {
     [prev userNotificationCenter:center
@@ -260,9 +268,11 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
   }
   uint8_t flags = (uint8_t)atomic_load_explicit(&g_fg_flags, memory_order_acquire);
   UNNotificationPresentationOptions opts = UNNotificationPresentationOptionNone;
+#if !TARGET_OS_TV
   if ((flags & NV_NOTIFICATIONS_FG_SOUND) != 0u && notification.request.content.sound != nil) {
     opts |= UNNotificationPresentationOptionSound;
   }
+#endif
   if ((flags & NV_NOTIFICATIONS_FG_BADGE) != 0u) opts |= UNNotificationPresentationOptionBadge;
   if (@available(macOS 11.0, iOS 14.0, tvOS 14.0, watchOS 7.0, *)) {
     if ((flags & NV_NOTIFICATIONS_FG_BANNER) != 0u) opts |= UNNotificationPresentationOptionBanner;
@@ -276,6 +286,7 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
   completionHandler(opts);
 }
 
+#if !TARGET_OS_TV
 - (void)userNotificationCenter:(UNUserNotificationCenter*)center
     didReceiveNotificationResponse:(UNNotificationResponse*)response
              withCompletionHandler:(void (^)(void))completionHandler {
@@ -298,6 +309,7 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
   }
   completionHandler();
 }
+#endif
 
 @end
 
@@ -361,7 +373,7 @@ int32_t nv_notifications_apple_check_permission(NvNotificationsAppleHost* host, 
 }
 
 static BOOL nvn_is_ephemeral(int64_t status) {
-#if TARGET_OS_IPHONE && !TARGET_OS_TV
+#if TARGET_OS_IOS
   if (@available(iOS 14.0, *)) return status == (int64_t)UNAuthorizationStatusEphemeral;
 #endif
   (void)status;
@@ -447,8 +459,12 @@ static void nvn_auth_prompt(BOOL provisional) {
     nvn_auth_settle(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);
     return;
   }
+#if TARGET_OS_TV
+  UNAuthorizationOptions opts = UNAuthorizationOptionBadge;
+#else
   UNAuthorizationOptions opts =
       UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge;
+#endif
   if (provisional) {
     if (@available(macOS 10.14, iOS 12.0, tvOS 12.0, watchOS 5.0, *)) {
       opts |= UNAuthorizationOptionProvisional;

@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 AVFileType nv_cam_apple_recorder_file_type_for_path(NSString* path) {
   NSString* ext = path.pathExtension.lowercaseString;
   if ([ext isEqualToString:@"mov"] || [ext isEqualToString:@"qt"]) {
@@ -13,6 +14,7 @@ AVFileType nv_cam_apple_recorder_file_type_for_path(NSString* path) {
   }
   return AVFileTypeMPEG4;
 }
+#endif
 
 uint64_t nv_cam_apple_recorder_file_size_at_path(NSString* path) {
   if (path.length == 0u) return 0u;
@@ -57,10 +59,12 @@ CMSampleBufferRef nv_cam_apple_recorder_copy_sample_with_offset(
   return out;
 }
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
 static NvCameraAppleRecorderObj* nv_rec_obj(NvCameraAppleRecorder* rec) {
   if (rec == NULL || rec->retained_obj == NULL) return nil;
   return (__bridge NvCameraAppleRecorderObj*)rec->retained_obj;
 }
+#endif
 
 NvCameraAppleRecorder* nv_camera_apple_recorder_start_ex(
     const char* output_path_utf8,
@@ -70,6 +74,16 @@ NvCameraAppleRecorder* nv_camera_apple_recorder_start_ex(
     bool enable_audio,
     bool enable_hdr,
     int32_t* out_status) {
+#if !NV_CAMERA_APPLE_HAS_AVCAPTURE
+  (void)output_path_utf8;
+  (void)width;
+  (void)height;
+  (void)bitrate_bps;
+  (void)enable_audio;
+  (void)enable_hdr;
+  if (out_status != NULL) *out_status = NV_MOD_UNSUPPORTED;
+  return NULL;
+#else
   NvCameraAppleRecorderObj* obj = nv_cam_apple_recorder_obj_start_ex(
       output_path_utf8, width, height, bitrate_bps, enable_audio, enable_hdr, 0u, out_status, NULL);
   if (obj == nil) return NULL;
@@ -81,6 +95,7 @@ NvCameraAppleRecorder* nv_camera_apple_recorder_start_ex(
   }
   rec->retained_obj = (__bridge_retained void*)obj;
   return rec;
+#endif
 }
 
 NvCameraAppleRecorder* nv_camera_apple_recorder_start(
@@ -96,7 +111,12 @@ NvCameraAppleRecorder* nv_camera_apple_recorder_start(
 
 void nv_camera_apple_recorder_set_min_disk_bytes(
     NvCameraAppleRecorder* rec, uint64_t min_stop_bytes) {
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
   nv_cam_apple_recorder_obj_set_min_disk_bytes(nv_rec_obj(rec), min_stop_bytes);
+#else
+  (void)rec;
+  (void)min_stop_bytes;
+#endif
 }
 
 static NSString* nv_resolve_existing_volume_probe(NSString* path) {
@@ -133,6 +153,7 @@ bool nv_cam_apple_volume_available_ns(NSString* path, uint64_t* out_bytes) {
   if (out_bytes != NULL) *out_bytes = 0u;
   NSString* probe = nv_resolve_existing_volume_probe(path);
   if (probe == nil) return false;
+#if !TARGET_OS_TV && !TARGET_OS_WATCH
   NSURL* url = [NSURL fileURLWithPath:probe];
   id value = nil;
   NSError* err = nil;
@@ -146,6 +167,7 @@ bool nv_cam_apple_volume_available_ns(NSString* path, uint64_t* out_bytes) {
       return true;
     }
   }
+#endif
   return nv_cam_apple_volume_available_statvfs_ns(probe, out_bytes);
 }
 
@@ -165,16 +187,33 @@ uint64_t nv_camera_apple_volume_available_bytes(const char* path_utf8) {
 
 int32_t nv_camera_apple_recorder_append_video_pb(
     NvCameraAppleRecorder* rec, void* cv_pixel_buffer, int64_t pts_ns) {
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
   return nv_cam_apple_recorder_obj_append_video_dispatch(
       nv_rec_obj(rec), (CVPixelBufferRef)cv_pixel_buffer, pts_ns, true);
+#else
+  (void)rec;
+  (void)cv_pixel_buffer;
+  (void)pts_ns;
+  return NV_MOD_UNSUPPORTED;
+#endif
 }
 
 int32_t nv_camera_apple_recorder_pause(NvCameraAppleRecorder* rec) {
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
   return nv_cam_apple_recorder_obj_pause(nv_rec_obj(rec));
+#else
+  (void)rec;
+  return NV_MOD_UNSUPPORTED;
+#endif
 }
 
 int32_t nv_camera_apple_recorder_resume(NvCameraAppleRecorder* rec) {
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
   return nv_cam_apple_recorder_obj_resume(nv_rec_obj(rec));
+#else
+  (void)rec;
+  return NV_MOD_UNSUPPORTED;
+#endif
 }
 
 int32_t nv_camera_apple_recorder_stop(
@@ -183,6 +222,14 @@ int32_t nv_camera_apple_recorder_stop(
     uint64_t* out_bytes_written,
     uint32_t* out_width,
     uint32_t* out_height) {
+#if !NV_CAMERA_APPLE_HAS_AVCAPTURE
+  (void)rec;
+  if (out_duration_ms != NULL) *out_duration_ms = 0u;
+  if (out_bytes_written != NULL) *out_bytes_written = 0u;
+  if (out_width != NULL) *out_width = 0u;
+  if (out_height != NULL) *out_height = 0u;
+  return NV_MOD_UNSUPPORTED;
+#else
   NvCameraAppleRecorderObj* obj = nv_rec_obj(rec);
   if (obj == nil) return NV_MOD_INVALID_ARG;
   dispatch_semaphore_t sem = dispatch_semaphore_create(0);
@@ -209,14 +256,21 @@ int32_t nv_camera_apple_recorder_stop(
   if (out_width != NULL) *out_width = final_w;
   if (out_height != NULL) *out_height = final_h;
   return final_st;
+#endif
 }
 
 int32_t nv_camera_apple_recorder_cancel(NvCameraAppleRecorder* rec) {
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
   return nv_cam_apple_recorder_obj_cancel(nv_rec_obj(rec));
+#else
+  (void)rec;
+  return NV_MOD_UNSUPPORTED;
+#endif
 }
 
 void nv_camera_apple_recorder_destroy(NvCameraAppleRecorder* rec) {
   if (rec == NULL) return;
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
   if (rec->retained_obj != NULL) {
     NvCameraAppleRecorderObj* obj =
         (__bridge_transfer NvCameraAppleRecorderObj*)rec->retained_obj;
@@ -224,5 +278,6 @@ void nv_camera_apple_recorder_destroy(NvCameraAppleRecorder* rec) {
     nv_cam_apple_recorder_obj_destroy_sync(obj);
     (void)obj;
   }
+#endif
   free(rec);
 }

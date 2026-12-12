@@ -3,6 +3,8 @@
  * session-bound photo/recording orchestration. */
 #import "internal.h"
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+
 #include <math.h>
 
 int32_t nv_cam_apple_set_zoom_impl(
@@ -77,20 +79,23 @@ int32_t nv_cam_apple_set_torch_impl(
     NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint32_t session_id,
     NvHybridCameraTorchMode mode) {
   if (!nv_hybrid_camera_is_valid_camera_torch_mode(mode)) return NV_MOD_INVALID_ARG;
-  NvCameraAppleSessionObj* session =
-      nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
-  if (session == nil) return NV_MOD_NOT_FOUND;
-  AVCaptureDevice* dev = nv_session_video_device(session);
-  if (dev == nil) return NV_MOD_NOT_FOUND;
-  if (!dev.hasTorch) return NV_MOD_UNSUPPORTED;
-  AVCaptureTorchMode tm = AVCaptureTorchModeOff;
-  if (mode == NV_HYBRID_CAMERA_TORCH_MODE_ON) tm = AVCaptureTorchModeOn;
-  else if (mode == NV_HYBRID_CAMERA_TORCH_MODE_AUTO) tm = AVCaptureTorchModeAuto;
-  if (![dev isTorchModeSupported:tm]) return NV_MOD_UNSUPPORTED;
-  if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
-  dev.torchMode = tm;
-  [dev unlockForConfiguration];
-  return NV_MOD_OK;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleSessionObj* session =
+        nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
+    if (session == nil) return NV_MOD_NOT_FOUND;
+    AVCaptureDevice* dev = nv_session_video_device(session);
+    if (dev == nil) return NV_MOD_NOT_FOUND;
+    if (!dev.hasTorch) return NV_MOD_UNSUPPORTED;
+    AVCaptureTorchMode tm = AVCaptureTorchModeOff;
+    if (mode == NV_HYBRID_CAMERA_TORCH_MODE_ON) tm = AVCaptureTorchModeOn;
+    else if (mode == NV_HYBRID_CAMERA_TORCH_MODE_AUTO) tm = AVCaptureTorchModeAuto;
+    if (![dev isTorchModeSupported:tm]) return NV_MOD_UNSUPPORTED;
+    if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
+    dev.torchMode = tm;
+    [dev unlockForConfiguration];
+    return NV_MOD_OK;
+  }
+  return NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_cam_apple_focus_point_impl(
@@ -98,34 +103,37 @@ int32_t nv_cam_apple_focus_point_impl(
   if (!isfinite(x) || !isfinite(y) || x < 0.0f || x > 1.0f || y < 0.0f || y > 1.0f) {
     return NV_MOD_INVALID_ARG;
   }
-  NvCameraAppleSessionObj* session =
-      nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
-  if (session == nil) return NV_MOD_NOT_FOUND;
-  AVCaptureDevice* dev = nv_session_video_device(session);
-  if (dev == nil) return NV_MOD_NOT_FOUND;
-  const bool canFocus = dev.isFocusPointOfInterestSupported ? true : false;
-  const bool canExpose = dev.isExposurePointOfInterestSupported ? true : false;
-  if (!canFocus && !canExpose) return NV_MOD_UNSUPPORTED;
-  if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
-  const CGPoint pt = CGPointMake((CGFloat)x, (CGFloat)y);
-  if (canFocus) {
-    dev.focusPointOfInterest = pt;
-    if ([dev isFocusModeSupported:AVCaptureFocusModeAutoFocus]) {
-      dev.focusMode = AVCaptureFocusModeAutoFocus;
-    } else if ([dev isFocusModeSupported:AVCaptureFocusModeContinuousAutoFocus]) {
-      dev.focusMode = AVCaptureFocusModeContinuousAutoFocus;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleSessionObj* session =
+        nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
+    if (session == nil) return NV_MOD_NOT_FOUND;
+    AVCaptureDevice* dev = nv_session_video_device(session);
+    if (dev == nil) return NV_MOD_NOT_FOUND;
+    const bool canFocus = dev.isFocusPointOfInterestSupported ? true : false;
+    const bool canExpose = dev.isExposurePointOfInterestSupported ? true : false;
+    if (!canFocus && !canExpose) return NV_MOD_UNSUPPORTED;
+    if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
+    const CGPoint pt = CGPointMake((CGFloat)x, (CGFloat)y);
+    if (canFocus) {
+      dev.focusPointOfInterest = pt;
+      if ([dev isFocusModeSupported:AVCaptureFocusModeAutoFocus]) {
+        dev.focusMode = AVCaptureFocusModeAutoFocus;
+      } else if ([dev isFocusModeSupported:AVCaptureFocusModeContinuousAutoFocus]) {
+        dev.focusMode = AVCaptureFocusModeContinuousAutoFocus;
+      }
     }
-  }
-  if (canExpose) {
-    dev.exposurePointOfInterest = pt;
-    if ([dev isExposureModeSupported:AVCaptureExposureModeAutoExpose]) {
-      dev.exposureMode = AVCaptureExposureModeAutoExpose;
-    } else if ([dev isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
-      dev.exposureMode = AVCaptureExposureModeContinuousAutoExposure;
+    if (canExpose) {
+      dev.exposurePointOfInterest = pt;
+      if ([dev isExposureModeSupported:AVCaptureExposureModeAutoExpose]) {
+        dev.exposureMode = AVCaptureExposureModeAutoExpose;
+      } else if ([dev isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
+        dev.exposureMode = AVCaptureExposureModeContinuousAutoExposure;
+      }
     }
+    [dev unlockForConfiguration];
+    return NV_MOD_OK;
   }
-  [dev unlockForConfiguration];
-  return NV_MOD_OK;
+  return NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_cam_apple_set_exposure_bias_impl(
@@ -207,140 +215,150 @@ int32_t nv_cam_apple_set_white_balance_impl(
       (mode == NV_HYBRID_CAMERA_WHITE_BALANCE_MODE_MANUAL && temperature_k <= 0.0f)) {
     return NV_MOD_INVALID_ARG;
   }
-  NvCameraAppleSessionObj* session =
-      nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
-  if (session == nil) return NV_MOD_NOT_FOUND;
-  AVCaptureDevice* dev = nv_session_video_device(session);
-  if (dev == nil) return NV_MOD_NOT_FOUND;
-  if (mode == NV_HYBRID_CAMERA_WHITE_BALANCE_MODE_AUTO) {
-    AVCaptureWhiteBalanceMode wb = AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance;
-    if (![dev isWhiteBalanceModeSupported:wb]) {
-      wb = AVCaptureWhiteBalanceModeAutoWhiteBalance;
-      if (![dev isWhiteBalanceModeSupported:wb]) return NV_MOD_UNSUPPORTED;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleSessionObj* session =
+        nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
+    if (session == nil) return NV_MOD_NOT_FOUND;
+    AVCaptureDevice* dev = nv_session_video_device(session);
+    if (dev == nil) return NV_MOD_NOT_FOUND;
+    if (mode == NV_HYBRID_CAMERA_WHITE_BALANCE_MODE_AUTO) {
+      AVCaptureWhiteBalanceMode wb = AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance;
+      if (![dev isWhiteBalanceModeSupported:wb]) {
+        wb = AVCaptureWhiteBalanceModeAutoWhiteBalance;
+        if (![dev isWhiteBalanceModeSupported:wb]) return NV_MOD_UNSUPPORTED;
+      }
+      if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
+      dev.whiteBalanceMode = wb;
+      [dev unlockForConfiguration];
+      return NV_MOD_OK;
     }
-    if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
-    dev.whiteBalanceMode = wb;
-    [dev unlockForConfiguration];
-    return NV_MOD_OK;
-  }
-  if (mode == NV_HYBRID_CAMERA_WHITE_BALANCE_MODE_LOCKED) {
-    if (![dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeLocked]) {
+    if (mode == NV_HYBRID_CAMERA_WHITE_BALANCE_MODE_LOCKED) {
+      if (![dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeLocked]) {
+        return NV_MOD_UNSUPPORTED;
+      }
+      if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
+      dev.whiteBalanceMode = AVCaptureWhiteBalanceModeLocked;
+      [dev unlockForConfiguration];
+      return NV_MOD_OK;
+    }
+#if TARGET_OS_IOS
+    if (!dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported ||
+        dev.maxWhiteBalanceGain <= 1.0f) {
       return NV_MOD_UNSUPPORTED;
     }
+    const float minTemp = (float)NV_CAMERA_MIN_WB_TEMPERATURE_K;
+    const float maxTemp = (float)NV_CAMERA_MAX_WB_TEMPERATURE_K;
+    const float maxTint = (float)NV_CAMERA_MAX_WB_TINT_ABS;
+    float temp = temperature_k < minTemp ? minTemp : (temperature_k > maxTemp ? maxTemp : temperature_k);
+    float clampedTint = tint < -maxTint ? -maxTint : (tint > maxTint ? maxTint : tint);
+    AVCaptureWhiteBalanceTemperatureAndTintValues tt = {temp, clampedTint};
+    AVCaptureWhiteBalanceGains gains = [dev deviceWhiteBalanceGainsForTemperatureAndTintValues:tt];
+    if (!isfinite(gains.redGain) || !isfinite(gains.greenGain) || !isfinite(gains.blueGain)) {
+      return NV_MOD_INVALID_ARG;
+    }
+    const float maxGain = dev.maxWhiteBalanceGain;
+    if (gains.redGain < 1.0f) gains.redGain = 1.0f;
+    if (gains.redGain > maxGain) gains.redGain = maxGain;
+    if (gains.greenGain < 1.0f) gains.greenGain = 1.0f;
+    if (gains.greenGain > maxGain) gains.greenGain = maxGain;
+    if (gains.blueGain < 1.0f) gains.blueGain = 1.0f;
+    if (gains.blueGain > maxGain) gains.blueGain = maxGain;
     if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
-    dev.whiteBalanceMode = AVCaptureWhiteBalanceModeLocked;
+    [dev setWhiteBalanceModeLockedWithDeviceWhiteBalanceGains:gains completionHandler:nil];
     [dev unlockForConfiguration];
     return NV_MOD_OK;
-  }
-#if TARGET_OS_IOS
-  if (!dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported ||
-      dev.maxWhiteBalanceGain <= 1.0f) {
-    return NV_MOD_UNSUPPORTED;
-  }
-  const float minTemp = (float)NV_CAMERA_MIN_WB_TEMPERATURE_K;
-  const float maxTemp = (float)NV_CAMERA_MAX_WB_TEMPERATURE_K;
-  const float maxTint = (float)NV_CAMERA_MAX_WB_TINT_ABS;
-  float temp = temperature_k < minTemp ? minTemp : (temperature_k > maxTemp ? maxTemp : temperature_k);
-  float clampedTint = tint < -maxTint ? -maxTint : (tint > maxTint ? maxTint : tint);
-  AVCaptureWhiteBalanceTemperatureAndTintValues tt = {temp, clampedTint};
-  AVCaptureWhiteBalanceGains gains = [dev deviceWhiteBalanceGainsForTemperatureAndTintValues:tt];
-  if (!isfinite(gains.redGain) || !isfinite(gains.greenGain) || !isfinite(gains.blueGain)) {
-    return NV_MOD_INVALID_ARG;
-  }
-  const float maxGain = dev.maxWhiteBalanceGain;
-  if (gains.redGain < 1.0f) gains.redGain = 1.0f;
-  if (gains.redGain > maxGain) gains.redGain = maxGain;
-  if (gains.greenGain < 1.0f) gains.greenGain = 1.0f;
-  if (gains.greenGain > maxGain) gains.greenGain = maxGain;
-  if (gains.blueGain < 1.0f) gains.blueGain = 1.0f;
-  if (gains.blueGain > maxGain) gains.blueGain = maxGain;
-  if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
-  [dev setWhiteBalanceModeLockedWithDeviceWhiteBalanceGains:gains completionHandler:nil];
-  [dev unlockForConfiguration];
-  return NV_MOD_OK;
 #else
-  return NV_MOD_UNSUPPORTED;
+    return NV_MOD_UNSUPPORTED;
 #endif
+  }
+  return NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_cam_apple_set_3a_lock_impl(
     NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint32_t session_id,
     uint8_t lock_af, uint8_t lock_ae, uint8_t lock_awb) {
   if (lock_af > 1u || lock_ae > 1u || lock_awb > 1u) return NV_MOD_INVALID_ARG;
-  NvCameraAppleSessionObj* session =
-      nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
-  if (session == nil) return NV_MOD_NOT_FOUND;
-  AVCaptureDevice* dev = nv_session_video_device(session);
-  if (dev == nil) return NV_MOD_NOT_FOUND;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleSessionObj* session =
+        nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
+    if (session == nil) return NV_MOD_NOT_FOUND;
+    AVCaptureDevice* dev = nv_session_video_device(session);
+    if (dev == nil) return NV_MOD_NOT_FOUND;
 
-  bool hasFm = false;
-  AVCaptureFocusMode fm = AVCaptureFocusModeLocked;
-  if (lock_af != 0u) {
-    hasFm = [dev isFocusModeSupported:AVCaptureFocusModeLocked];
-  } else if ([dev isFocusModeSupported:AVCaptureFocusModeContinuousAutoFocus]) {
-    fm = AVCaptureFocusModeContinuousAutoFocus;
-    hasFm = true;
-  } else if ([dev isFocusModeSupported:AVCaptureFocusModeAutoFocus]) {
-    fm = AVCaptureFocusModeAutoFocus;
-    hasFm = true;
+    bool hasFm = false;
+    AVCaptureFocusMode fm = AVCaptureFocusModeLocked;
+    if (lock_af != 0u) {
+      hasFm = [dev isFocusModeSupported:AVCaptureFocusModeLocked];
+    } else if ([dev isFocusModeSupported:AVCaptureFocusModeContinuousAutoFocus]) {
+      fm = AVCaptureFocusModeContinuousAutoFocus;
+      hasFm = true;
+    } else if ([dev isFocusModeSupported:AVCaptureFocusModeAutoFocus]) {
+      fm = AVCaptureFocusModeAutoFocus;
+      hasFm = true;
+    }
+
+    bool hasEm = false;
+    AVCaptureExposureMode em = AVCaptureExposureModeLocked;
+    if (lock_ae != 0u) {
+      hasEm = [dev isExposureModeSupported:AVCaptureExposureModeLocked];
+    } else if ([dev isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
+      em = AVCaptureExposureModeContinuousAutoExposure;
+      hasEm = true;
+    } else if ([dev isExposureModeSupported:AVCaptureExposureModeAutoExpose]) {
+      em = AVCaptureExposureModeAutoExpose;
+      hasEm = true;
+    }
+
+    bool hasWm = false;
+    AVCaptureWhiteBalanceMode wm = AVCaptureWhiteBalanceModeLocked;
+    if (lock_awb != 0u) {
+      hasWm = [dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeLocked];
+    } else if ([dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance]) {
+      wm = AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance;
+      hasWm = true;
+    } else if ([dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeAutoWhiteBalance]) {
+      wm = AVCaptureWhiteBalanceModeAutoWhiteBalance;
+      hasWm = true;
+    }
+
+    if (!hasFm && !hasEm && !hasWm) return NV_MOD_UNSUPPORTED;
+    if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
+    if (hasFm) dev.focusMode = fm;
+    if (hasEm) dev.exposureMode = em;
+    if (hasWm) dev.whiteBalanceMode = wm;
+    [dev unlockForConfiguration];
+    return NV_MOD_OK;
   }
-
-  bool hasEm = false;
-  AVCaptureExposureMode em = AVCaptureExposureModeLocked;
-  if (lock_ae != 0u) {
-    hasEm = [dev isExposureModeSupported:AVCaptureExposureModeLocked];
-  } else if ([dev isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
-    em = AVCaptureExposureModeContinuousAutoExposure;
-    hasEm = true;
-  } else if ([dev isExposureModeSupported:AVCaptureExposureModeAutoExpose]) {
-    em = AVCaptureExposureModeAutoExpose;
-    hasEm = true;
-  }
-
-  bool hasWm = false;
-  AVCaptureWhiteBalanceMode wm = AVCaptureWhiteBalanceModeLocked;
-  if (lock_awb != 0u) {
-    hasWm = [dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeLocked];
-  } else if ([dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance]) {
-    wm = AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance;
-    hasWm = true;
-  } else if ([dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeAutoWhiteBalance]) {
-    wm = AVCaptureWhiteBalanceModeAutoWhiteBalance;
-    hasWm = true;
-  }
-
-  if (!hasFm && !hasEm && !hasWm) return NV_MOD_UNSUPPORTED;
-  if (![dev lockForConfiguration:nil]) return NV_MOD_IO_ERROR;
-  if (hasFm) dev.focusMode = fm;
-  if (hasEm) dev.exposureMode = em;
-  if (hasWm) dev.whiteBalanceMode = wm;
-  [dev unlockForConfiguration];
-  return NV_MOD_OK;
+  return NV_MOD_UNSUPPORTED;
 }
 
 void nv_cam_apple_session_cancel_all_photos(NvCameraAppleSessionObj* session) {
-  os_unfair_lock_lock(&session->_stateLock);
-  NSArray<NvCameraApplePhotoOp*>* ops = [session.pendingPhotos copy];
-  [session.pendingPhotos removeAllObjects];
-  os_unfair_lock_unlock(&session->_stateLock);
-  for (NvCameraApplePhotoOp* op in ops) {
-    nv_cam_apple_photo_cancel_op(op, NV_MOD_CANCELLED);
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    os_unfair_lock_lock(&session->_stateLock);
+    NSArray<NvCameraApplePhotoOp*>* ops = [session.pendingPhotos copy];
+    [session.pendingPhotos removeAllObjects];
+    os_unfair_lock_unlock(&session->_stateLock);
+    for (NvCameraApplePhotoOp* op in ops) {
+      nv_cam_apple_photo_cancel_op(op, NV_MOD_CANCELLED);
+    }
   }
 }
 
 void nv_cam_apple_session_cancel_photo_req(NvCameraAppleSessionObj* session, uint64_t request_id) {
-  NvCameraApplePhotoOp* target = nil;
-  os_unfair_lock_lock(&session->_stateLock);
-  for (NvCameraApplePhotoOp* op in session.pendingPhotos) {
-    if (nv_cam_apple_photo_op_req_id(op) == request_id) {
-      target = op;
-      [session.pendingPhotos removeObject:op];
-      break;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraApplePhotoOp* target = nil;
+    os_unfair_lock_lock(&session->_stateLock);
+    for (NvCameraApplePhotoOp* op in session.pendingPhotos) {
+      if (nv_cam_apple_photo_op_req_id(op) == request_id) {
+        target = op;
+        [session.pendingPhotos removeObject:op];
+        break;
+      }
     }
-  }
-  os_unfair_lock_unlock(&session->_stateLock);
-  if (target != nil) {
-    nv_cam_apple_photo_cancel_op(target, NV_MOD_CANCELLED);
+    os_unfair_lock_unlock(&session->_stateLock);
+    if (target != nil) {
+      nv_cam_apple_photo_cancel_op(target, NV_MOD_CANCELLED);
+    }
   }
 }
 
@@ -348,86 +366,88 @@ int32_t nv_cam_apple_take_photo_impl(
     NvCameraAppleCoreObj* coreObj, NvSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NvAsyncBytesDone on_done, void* done_ctx) {
   if (coreObj == nil || on_done == NULL) return NV_MOD_INVALID_ARG;
-  NvHybridPhotoCaptureOptionsView opts;
-  if (!nv_hybrid_camera_decode_photo_capture_options_exact(opts_ptr, opts_len, &opts)) {
-    return NV_MOD_CODEC;
-  }
-  if (opts.quality > 100u) {
-    nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_INVALID_ARG);
-    return NV_MOD_OK;
-  }
-  NvCameraAppleSessionObj* session =
-      nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
-  if (session == nil) {
-    nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_NOT_FOUND);
-    return NV_MOD_OK;
-  }
-  if (nv_session_photo_output(session) == nil) {
-    nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_UNSUPPORTED);
-    return NV_MOD_OK;
-  }
-  NSData* optsCopy =
-      (opts_len > 0u && opts_ptr != NULL) ? [NSData dataWithBytes:opts_ptr length:opts_len] : [NSData data];
-  __weak NvCameraAppleCoreObj* weakCore = coreObj;
-  dispatch_async(session.sessionQueue, ^{
-    @autoreleasepool {
-      NvCameraAppleCoreObj* strongCore = weakCore;
-      if (strongCore == nil || nv_session_is_closed(session) ||
-          nv_cam_apple_core_is_destroyed(strongCore) ||
-          nv_cam_apple_cancel_is_recorded(strongCore, request_id)) {
-        nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
-        return;
-      }
-      os_unfair_lock_lock(&session->_stateLock);
-      AVCaptureSession* cs = session.captureSession;
-      AVCapturePhotoOutput* photoOut = session.photoOutput;
-      AVCaptureDevice* videoDev = session.videoDevice;
-      const bool front = session.isFrontCamera;
-      const NvHybridCameraPhotoQualityPrioritization prio = session.photoQualityPrioritization;
-      const uint32_t maxPhotoW = session.maxPhotoWidth;
-      const uint32_t maxPhotoH = session.maxPhotoHeight;
-      os_unfair_lock_unlock(&session->_stateLock);
-      if (photoOut == nil) {
-        nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_UNSUPPORTED);
-        return;
-      }
-      NvHybridPhotoCaptureOptionsView localOpts;
-      if (!nv_hybrid_camera_decode_photo_capture_options_exact(
-              (const uint8_t*)optsCopy.bytes, optsCopy.length, &localOpts)) {
-        nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_CODEC);
-        return;
-      }
-      /* Self-heal `photoOutput.maxPhotoDimensions` if an external OS/Continuity event drifted
-       * `videoDev.activeFormat` since start/reconfigure (zero-cost no-op when already valid). */
-      nv_cam_apple_reconcile_photo_output_dims(cs, videoDev, photoOut, maxPhotoW, maxPhotoH);
-#if TARGET_OS_IOS
-      const uint16_t fallbackOrient = front ? 270u : 90u;
-#else
-      const uint16_t fallbackOrient = 0u;
-#endif
-      __weak NvCameraAppleSessionObj* weakSess = session;
-      (void)nv_cam_apple_photo_begin(
-          photoOut, videoDev, request_id, &localOpts, prio, maxPhotoW, maxPhotoH, front, fallbackOrient,
-          on_done, done_ctx,
-          ^bool(NvCameraApplePhotoOp* newOp) {
-            os_unfair_lock_lock(&session->_stateLock);
-            if (nv_session_is_closed(session)) {
-              os_unfair_lock_unlock(&session->_stateLock);
-              return false;
-            }
-            [session.pendingPhotos addObject:newOp];
-            os_unfair_lock_unlock(&session->_stateLock);
-            return true;
-          },
-          ^(NvCameraApplePhotoOp* doneOp) {
-            NvCameraAppleSessionObj* strong = weakSess;
-            if (strong == nil) return;
-            os_unfair_lock_lock(&strong->_stateLock);
-            [strong.pendingPhotos removeObject:doneOp];
-            os_unfair_lock_unlock(&strong->_stateLock);
-          });
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvHybridPhotoCaptureOptionsView opts;
+    if (!nv_hybrid_camera_decode_photo_capture_options_exact(opts_ptr, opts_len, &opts)) {
+      return NV_MOD_CODEC;
     }
-  });
+    if (opts.quality > 100u) {
+      nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_INVALID_ARG);
+      return NV_MOD_OK;
+    }
+    NvCameraAppleSessionObj* session =
+        nv_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
+    if (session == nil) {
+      nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_NOT_FOUND);
+      return NV_MOD_OK;
+    }
+    if (nv_session_photo_output(session) == nil) {
+      nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_UNSUPPORTED);
+      return NV_MOD_OK;
+    }
+    NSData* optsCopy =
+        (opts_len > 0u && opts_ptr != NULL) ? [NSData dataWithBytes:opts_ptr length:opts_len] : [NSData data];
+    __weak NvCameraAppleCoreObj* weakCore = coreObj;
+    dispatch_async(session.sessionQueue, ^{
+      @autoreleasepool {
+        NvCameraAppleCoreObj* strongCore = weakCore;
+        if (strongCore == nil || nv_session_is_closed(session) ||
+            nv_cam_apple_core_is_destroyed(strongCore) ||
+            nv_cam_apple_cancel_is_recorded(strongCore, request_id)) {
+          nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_CANCELLED);
+          return;
+        }
+        os_unfair_lock_lock(&session->_stateLock);
+        AVCaptureSession* cs = session.captureSession;
+        AVCapturePhotoOutput* photoOut = session.photoOutput;
+        AVCaptureDevice* videoDev = session.videoDevice;
+        const bool front = session.isFrontCamera;
+        const NvHybridCameraPhotoQualityPrioritization prio = session.photoQualityPrioritization;
+        const uint32_t maxPhotoW = session.maxPhotoWidth;
+        const uint32_t maxPhotoH = session.maxPhotoHeight;
+        os_unfair_lock_unlock(&session->_stateLock);
+        if (photoOut == nil) {
+          nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_UNSUPPORTED);
+          return;
+        }
+        NvHybridPhotoCaptureOptionsView localOpts;
+        if (!nv_hybrid_camera_decode_photo_capture_options_exact(
+                (const uint8_t*)optsCopy.bytes, optsCopy.length, &localOpts)) {
+          nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_CODEC);
+          return;
+        }
+        nv_cam_apple_reconcile_photo_output_dims(cs, videoDev, photoOut, maxPhotoW, maxPhotoH);
+#if TARGET_OS_IOS
+        const uint16_t fallbackOrient = front ? 270u : 90u;
+#else
+        const uint16_t fallbackOrient = 0u;
+#endif
+        __weak NvCameraAppleSessionObj* weakSess = session;
+        (void)nv_cam_apple_photo_begin(
+            photoOut, videoDev, request_id, &localOpts, prio, maxPhotoW, maxPhotoH, front, fallbackOrient,
+            on_done, done_ctx,
+            ^bool(NvCameraApplePhotoOp* newOp) {
+              os_unfair_lock_lock(&session->_stateLock);
+              if (nv_session_is_closed(session)) {
+                os_unfair_lock_unlock(&session->_stateLock);
+                return false;
+              }
+              [session.pendingPhotos addObject:newOp];
+              os_unfair_lock_unlock(&session->_stateLock);
+              return true;
+            },
+            ^(NvCameraApplePhotoOp* doneOp) {
+              NvCameraAppleSessionObj* strong = weakSess;
+              if (strong == nil) return;
+              os_unfair_lock_lock(&strong->_stateLock);
+              [strong.pendingPhotos removeObject:doneOp];
+              os_unfair_lock_unlock(&strong->_stateLock);
+            });
+      }
+    });
+    return NV_MOD_OK;
+  }
+  nv_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NV_MOD_UNSUPPORTED);
   return NV_MOD_OK;
 }
 
@@ -477,9 +497,13 @@ int32_t nv_cam_apple_start_recording_impl(
       NSString* outPath = nv_cam_apple_nsstring_from_view(localOpts.output_path);
       int32_t st = NV_MOD_INTERNAL_ERROR;
       bool diskFull = false;
+      bool hasAudioOut = false;
+      if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+        hasAudioOut = (session.audioOutput != nil);
+      }
       NvCameraAppleRecorderObj* rec = nv_cam_apple_recorder_obj_start_ex(
           outPath.UTF8String, w, h, localOpts.video_bitrate_bps,
-          localOpts.enable_audio && session.audioOutput != nil, hdr, pixFmt, &st, &diskFull);
+          localOpts.enable_audio && hasAudioOut, hdr, pixFmt, &st, &diskFull);
       if (rec == nil) {
         if (diskFull) {
           NvDirectEventSink sink;
@@ -587,3 +611,5 @@ void nv_cam_apple_cancel_session_ops(
     }
   }
 }
+
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */

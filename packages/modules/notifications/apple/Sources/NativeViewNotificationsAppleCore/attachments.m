@@ -8,6 +8,7 @@
 #import <sys/stat.h>
 #import <unistd.h>
 
+#if !TARGET_OS_TV
 /* Apple's documented attachment ceilings (`UNNotificationAttachment`). */
 static off_t nvn_attachment_limit(uint8_t kind) {
   switch (kind) {
@@ -31,6 +32,7 @@ static NSString* nvn_type_hint(NSString* mime) {
   });
   return mime != nil ? map[mime.lowercaseString] : nil;
 }
+#endif
 
 NSString* nvn_file_uri_path(NSString* uri) {
   if (![uri hasPrefix:@"file://"]) return nil;
@@ -48,6 +50,12 @@ NSString* nvn_file_uri_path(NSString* uri) {
   return path;
 }
 
+void nvn_discard_staged(NSArray<NSURL*>* staged) {
+  NSFileManager* fm = [NSFileManager defaultManager];
+  for (NSURL* url in staged) [fm removeItemAtURL:url error:NULL];
+}
+
+#if !TARGET_OS_TV
 /* Copies at most `limit` bytes from `src_fd` to a new `dst_path`; IO_ERROR when it is larger. */
 static int32_t nvn_copy_bounded(int src_fd, NSString* dst_path, off_t limit) {
   int dst = open(dst_path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -110,11 +118,6 @@ static UNNotificationAttachment* nvn_make_attachment(NSString* identifier, NSURL
   }
 }
 
-void nvn_discard_staged(NSArray<NSURL*>* staged) {
-  NSFileManager* fm = [NSFileManager defaultManager];
-  for (NSURL* url in staged) [fm removeItemAtURL:url error:NULL];
-}
-
 int32_t nvn_stage_attachments(
     const NvNotificationsAppleShowRequest* r,
     NSMutableArray<UNNotificationAttachment*>* out,
@@ -167,10 +170,18 @@ int32_t nvn_stage_attachments(
   }
   return rc;
 }
+#endif
 
 /* Test hook (called from the Swift test target via `@_silgen_name`): stages one attachment and
  * writes the staged path into `out_path`. */
 int32_t nvn_stage_file_for_testing(const char* uri, uint8_t kind, char* out_path, size_t out_cap) {
+#if TARGET_OS_TV
+  (void)uri;
+  (void)kind;
+  (void)out_path;
+  (void)out_cap;
+  return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
+#else
   @autoreleasepool {
     NvNotificationsAppleAttachment att;
     memset(&att, 0, sizeof(att));
@@ -188,4 +199,5 @@ int32_t nvn_stage_file_for_testing(const char* uri, uint8_t kind, char* out_path
     }
     return rc;
   }
+#endif
 }

@@ -2,6 +2,8 @@
  * format filtering, UTF-8 byte capping, and Direct-FFI `barcode_detected` emission. */
 #import "internal.h"
 
+#if NV_CAMERA_APPLE_HAS_AVCAPTURE
+
 #include <math.h>
 #include <string.h>
 #include <time.h>
@@ -28,6 +30,7 @@ static size_t nv_utf8_truncate_len(const char* utf8, size_t len, size_t max_byte
   return end;
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static AVMetadataObjectType nv_barcode_format_to_av_type(NvHybridBarcodeFormat fmt) {
   switch (fmt) {
     case NV_HYBRID_BARCODE_FORMAT_QR: return AVMetadataObjectTypeQRCode;
@@ -44,6 +47,7 @@ static AVMetadataObjectType nv_barcode_format_to_av_type(NvHybridBarcodeFormat f
   }
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static bool nv_av_type_to_barcode_format(
     AVMetadataObjectType avType,
     uint32_t allowedMask,
@@ -114,6 +118,7 @@ uint32_t nv_cam_apple_barcode_formats_mask(const NvHybridBarcodeScanConfigDecode
   return mask;
 }
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 @interface NvCameraAppleBarcodeDelegate ()
 @property(nonatomic, weak) NvCameraAppleSessionObj* session;
 @property(nonatomic, assign) uint32_t allowedFormatsMask;
@@ -243,6 +248,7 @@ uint32_t nv_cam_apple_barcode_formats_mask(const NvHybridBarcodeScanConfigDecode
 
 @end
 
+NV_CAMERA_APPLE_AVCAPTURE_API
 static void nv_cam_apple_barcode_drain_delegate(NvCameraAppleBarcodeDelegate* del) {
   if (del == nil) return;
   atomic_store_explicit(&del->_invalidated, true, memory_order_release);
@@ -279,15 +285,17 @@ NvCameraAppleBarcodeDelegate* nv_cam_apple_barcode_detach_output(
 
 void nv_cam_apple_barcode_drain(NvCameraAppleSessionObj* session) {
   if (session == nil) return;
-  os_unfair_lock_lock(&session->_stateLock);
-  NvCameraAppleBarcodeDelegate* del = session.barcodeDelegate;
-  session.barcodeDelegate = nil;
-  NSArray<NvCameraAppleBarcodeDelegate*>* retiring = [session.retiringBarcodeDelegates copy];
-  [session.retiringBarcodeDelegates removeAllObjects];
-  os_unfair_lock_unlock(&session->_stateLock);
-  nv_cam_apple_barcode_drain_delegate(del);
-  for (NvCameraAppleBarcodeDelegate* oldDel in retiring) {
-    nv_cam_apple_barcode_drain_delegate(oldDel);
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    os_unfair_lock_lock(&session->_stateLock);
+    NvCameraAppleBarcodeDelegate* del = session.barcodeDelegate;
+    session.barcodeDelegate = nil;
+    NSArray<NvCameraAppleBarcodeDelegate*>* retiring = [session.retiringBarcodeDelegates copy];
+    [session.retiringBarcodeDelegates removeAllObjects];
+    os_unfair_lock_unlock(&session->_stateLock);
+    nv_cam_apple_barcode_drain_delegate(del);
+    for (NvCameraAppleBarcodeDelegate* oldDel in retiring) {
+      nv_cam_apple_barcode_drain_delegate(oldDel);
+    }
   }
 }
 
@@ -371,7 +379,10 @@ void nv_cam_apple_barcode_apply_types(NvCameraAppleSessionObj* session, AVCaptur
 }
 
 bool nv_camera_apple_barcode_format_supported(NvHybridBarcodeFormat fmt) {
-  return nv_barcode_format_to_av_type(fmt) != nil;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    return nv_barcode_format_to_av_type(fmt) != nil;
+  }
+  return false;
 }
 
 int32_t nv_camera_apple_core_configure_headless_barcode(
@@ -380,29 +391,32 @@ int32_t nv_camera_apple_core_configure_headless_barcode(
     bool enabled,
     uint32_t formats_mask,
     uint32_t throttle_ms) {
-  NvCameraAppleCoreObj* coreObj = nv_cam_apple_core_obj(core);
-  if (coreObj == nil) return NV_MOD_INVALID_ARG;
-  NvCameraAppleSessionObj* sess = nv_cam_apple_session_lookup(coreObj, session_id);
-  if (sess == nil) return NV_MOD_NOT_FOUND;
-  NvCameraAppleBarcodeDelegate* prev = nil;
-  if (!enabled) {
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleCoreObj* coreObj = nv_cam_apple_core_obj(core);
+    if (coreObj == nil) return NV_MOD_INVALID_ARG;
+    NvCameraAppleSessionObj* sess = nv_cam_apple_session_lookup(coreObj, session_id);
+    if (sess == nil) return NV_MOD_NOT_FOUND;
+    NvCameraAppleBarcodeDelegate* prev = nil;
+    if (!enabled) {
+      os_unfair_lock_lock(&sess->_stateLock);
+      prev = sess.barcodeDelegate;
+      sess.barcodeDelegate = nil;
+      os_unfair_lock_unlock(&sess->_stateLock);
+      nv_cam_apple_barcode_drain_delegate(prev);
+      return NV_MOD_OK;
+    }
+    NvCameraAppleBarcodeDelegate* del =
+        [[NvCameraAppleBarcodeDelegate alloc] initWithSession:sess
+                                           allowedFormatsMask:formats_mask
+                                                   throttleMs:throttle_ms];
     os_unfair_lock_lock(&sess->_stateLock);
     prev = sess.barcodeDelegate;
-    sess.barcodeDelegate = nil;
+    sess.barcodeDelegate = del;
     os_unfair_lock_unlock(&sess->_stateLock);
     nv_cam_apple_barcode_drain_delegate(prev);
     return NV_MOD_OK;
   }
-  NvCameraAppleBarcodeDelegate* del =
-      [[NvCameraAppleBarcodeDelegate alloc] initWithSession:sess
-                                         allowedFormatsMask:formats_mask
-                                                 throttleMs:throttle_ms];
-  os_unfair_lock_lock(&sess->_stateLock);
-  prev = sess.barcodeDelegate;
-  sess.barcodeDelegate = del;
-  os_unfair_lock_unlock(&sess->_stateLock);
-  nv_cam_apple_barcode_drain_delegate(prev);
-  return NV_MOD_OK;
+  return NV_MOD_UNSUPPORTED;
 }
 
 bool nv_camera_apple_core_emit_barcode_for_test(
@@ -415,26 +429,31 @@ bool nv_camera_apple_core_emit_barcode_for_test(
     float width,
     float height,
     uint64_t now_ms) {
-  NvCameraAppleCoreObj* coreObj = nv_cam_apple_core_obj(core);
-  if (coreObj == nil || value_utf8 == NULL) return false;
-  NvCameraAppleSessionObj* sess = nv_cam_apple_session_lookup(coreObj, session_id);
-  if (sess == nil) return false;
-  os_unfair_lock_lock(&sess->_stateLock);
-  NvCameraAppleBarcodeDelegate* del = sess.barcodeDelegate;
-  os_unfair_lock_unlock(&sess->_stateLock);
-  if (del == nil) return false;
-  NSString* val = [NSString stringWithUTF8String:value_utf8];
-  if (val == nil) return false;
-  const CGRect bounds = CGRectMake(x, y, width, height);
-  dispatch_queue_t q = del.metadataQueue;
-  if (q != nil && dispatch_get_specific(kNvCamAppleMetadataQueueKey) != (__bridge void*)q) {
-    __block bool emitted = false;
-    dispatch_sync(q, ^{
-      @autoreleasepool {
-        emitted = [del emitFormat:format value:val bounds:bounds nowMs:now_ms];
-      }
-    });
-    return emitted;
+  if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
+    NvCameraAppleCoreObj* coreObj = nv_cam_apple_core_obj(core);
+    if (coreObj == nil || value_utf8 == NULL) return false;
+    NvCameraAppleSessionObj* sess = nv_cam_apple_session_lookup(coreObj, session_id);
+    if (sess == nil) return false;
+    os_unfair_lock_lock(&sess->_stateLock);
+    NvCameraAppleBarcodeDelegate* del = sess.barcodeDelegate;
+    os_unfair_lock_unlock(&sess->_stateLock);
+    if (del == nil) return false;
+    NSString* val = [NSString stringWithUTF8String:value_utf8];
+    if (val == nil) return false;
+    const CGRect bounds = CGRectMake(x, y, width, height);
+    dispatch_queue_t q = del.metadataQueue;
+    if (q != nil && dispatch_get_specific(kNvCamAppleMetadataQueueKey) != (__bridge void*)q) {
+      __block bool emitted = false;
+      dispatch_sync(q, ^{
+        @autoreleasepool {
+          emitted = [del emitFormat:format value:val bounds:bounds nowMs:now_ms];
+        }
+      });
+      return emitted;
+    }
+    return [del emitFormat:format value:val bounds:bounds nowMs:now_ms];
   }
-  return [del emitFormat:format value:val bounds:bounds nowMs:now_ms];
+  return false;
 }
+
+#endif /* NV_CAMERA_APPLE_HAS_AVCAPTURE */

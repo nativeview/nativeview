@@ -229,7 +229,11 @@ int32_t nv_cam_apple_emit_pb_internal(
   frame.transfer = nv_detect_transfer(pb);
   frame.color_range = color_range;
 
+#if !TARGET_OS_WATCH
   IOSurfaceRef surface = CVPixelBufferGetIOSurface(pb);
+#else
+  void* surface = NULL;
+#endif
   uint8_t flags = (uint8_t)NV_FRAME_FLAG_CPU_MAPPABLE;
   if (surface != NULL) {
     flags |= (uint8_t)NV_FRAME_FLAG_GPU_BACKED;

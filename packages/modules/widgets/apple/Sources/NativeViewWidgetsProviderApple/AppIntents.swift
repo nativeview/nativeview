@@ -162,10 +162,14 @@ public final class NvWidgetProviderRuntime: @unchecked Sendable {
 
     public static let defaultReloadTimeline: @Sendable (String?) -> Void = { kind in
         #if canImport(WidgetKit)
-        if let kind, !kind.isEmpty {
-            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        if #available(visionOS 26.0, *) {
+            if let kind, !kind.isEmpty {
+                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+            } else {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         } else {
-            WidgetCenter.shared.reloadAllTimelines()
+            _ = kind
         }
         #else
         _ = kind
@@ -511,7 +515,7 @@ extension NvWidgetOpenAppActionIntent: LiveActivityIntent {}
 #endif
 
 /// Generic v1 entity picker item backed by `nv_widget_list_config_options`.
-@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, visionOS 26.0, *)
 public struct NvWidgetOptionEntity: AppEntity, Hashable, Sendable {
     public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Widget Option")
     public static let defaultQuery = NvWidgetOptionQuery()
@@ -547,7 +551,7 @@ public struct NvWidgetOptionEntity: AppEntity, Hashable, Sendable {
 ///
 /// Supports multi-kind `.appex` extensions via `kindOverride` or `NvWidgetEntityConfigIntent.widgetKind`
 /// (falling back to `NvWidgetProviderRuntime.shared.currentDefaultConfigKind()`).
-@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, visionOS 26.0, *)
 public struct NvWidgetOptionQuery: EntityStringQuery, Sendable {
     #if canImport(WidgetKit)
     @IntentParameterDependency<NvWidgetEntityConfigIntent>(\.$widgetKind)
@@ -602,7 +606,7 @@ public struct NvWidgetOptionQuery: EntityStringQuery, Sendable {
 
 #if canImport(WidgetKit)
 /// Generic v1 `WidgetConfigurationIntent` selecting a single `NvWidgetOptionEntity` for a widget kind.
-@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, visionOS 26.0, *)
 public struct NvWidgetEntityConfigIntent: WidgetConfigurationIntent {
     public static let title: LocalizedStringResource = "Configure Widget"
     public static let description = IntentDescription("Choose what this widget displays.")

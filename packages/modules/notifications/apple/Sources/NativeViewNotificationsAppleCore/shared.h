@@ -7,6 +7,7 @@
 #include <nv/notifications/validation.h>
 
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
 #import <UserNotifications/UserNotifications.h>
 
 #if !__has_feature(objc_arc)
@@ -159,12 +160,14 @@ int64_t nvn_unix_ms(NSDate* date);
 /* Local path of a `file://` URI (`localhost` host, percent-escapes, and literal spaces accepted);
  * nil for remote hosts, NUL bytes, or `..` components. */
 NSString* nvn_file_uri_path(NSString* uri);
+#if !TARGET_OS_TV
 /* Stages every attachment of `r` (see `attachments.m`), appending to `out` and `staged`. On any
  * error, already staged files are removed and both arrays are emptied. */
 int32_t nvn_stage_attachments(
     const NvNotificationsAppleShowRequest* r,
     NSMutableArray<UNNotificationAttachment*>* out,
     NSMutableArray<NSURL*>* staged);
+#endif
 /* Removes staged files that the system did not take (request failed). */
 void nvn_discard_staged(NSArray<NSURL*>* staged);
 int32_t nvn_stage_file_for_testing(const char* uri, uint8_t kind, char* out_path, size_t out_cap);
