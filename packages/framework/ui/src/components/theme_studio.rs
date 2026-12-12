@@ -2,29 +2,95 @@
 //! WCAG 2.1 / APCA contrast verification, isolated [`UiProvider`] preview, and instant
 //! [`ThemePresetCode`] / Rust / `nativeview.toml` export.
 
-use nativeview_abi::ColorRgba;
+use std::borrow::Cow;
+
+use nativeview_abi::{ColorRgba, ColorScheme};
 use nativeview_interop::traits::UiDensity;
 use nativeview_reactive::{Callback, LocalSignal};
-use nativeview_style::tw;
-use nativeview_view::{component, AnyView, Node, Text, View};
+use nativeview_style::{tw, SemanticColor};
+use nativeview_tables::tables::AriaTriState;
+use nativeview_view::{component, AnyView, ChildrenFn, Node, OptTextProp, Text, View};
 
-use crate::components::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, Switch};
+use crate::components::{
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, Switch, TabList, TabPanel,
+    TabTrigger, TabsRoot,
+};
 use crate::provider::UiProvider;
 use crate::recipes::StylePreset;
 use crate::theme::{
-    apca_contrast, wcag_contrast, Accent, PresentationPresetKey, ThemeMode, ThemePresetCode,
+    apca_contrast, use_system_appearance, wcag_contrast, Accent, PresentationPresetKey, ThemeMode,
+    ThemePresetCode,
 };
 
 const RADIUS_STEPS: &[u8] = &[0, 4, 8, 12, 16];
+
+const ACCENT_SWATCHES: [(&str, &str, Option<Accent>); 6] = [
+    ("Default", "default", None),
+    ("Cobalt", "cobalt", Some(Accent::COBALT)),
+    ("Cyan", "cyan", Some(Accent::CYAN)),
+    ("Indigo", "indigo", Some(Accent::INDIGO)),
+    ("Emerald", "emerald", Some(Accent::from_srgb(ColorRgba::rgb(0x10, 0xb9, 0x81)))),
+    ("Rose", "rose", Some(Accent::from_srgb(ColorRgba::rgb(0xe1, 0x1d, 0x48)))),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportTab {
+    Code,
+    Rust,
+    Toml,
+}
+
+impl ExportTab {
+    const ALL: [(Self, &'static str, &'static str); 3] = [
+        (Self::Code, "code", "nv1:... Code"),
+        (Self::Rust, "rust", "Rust UiProvider"),
+        (Self::Toml, "toml", "nativeview.toml"),
+    ];
+
+    const fn key(self) -> &'static str {
+        Self::ALL[self as usize].1
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|(_, key, _)| *key == raw)
+            .map(|(tab, _, _)| tab)
+    }
+
+    fn render(self, cfg: &ThemePresetCode) -> String {
+        match self {
+            Self::Code => cfg.encode(),
+            Self::Rust => cfg.to_rust_snippet(),
+            Self::Toml => cfg.to_toml_snippet(),
+        }
+    }
+}
+
+fn accents_match(a: Option<Accent>, b: Option<Accent>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            let dh = (x.hue - y.hue).abs();
+            let hue_close = dh.min(360.0 - dh) <= 0.6;
+            hue_close
+                && (x.chroma - y.chroma).abs() <= 0.0015
+                && (x.solid_l - y.solid_l).abs() <= 0.015
+        }
+        _ => false,
+    }
+}
 
 /// Interactive `tweakcn`-style visual theme editor and live contrast/code-export studio.
 #[component]
 pub fn ThemeStudio(
     #[prop(default)] initial: ThemePresetCode,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<ThemePresetCode>>,
+    #[prop(optional, strip_option, into)] on_copy: Option<Callback<String>>,
 ) -> impl View {
     let state = LocalSignal::new(initial);
     let preview_switch = LocalSignal::new(true);
+    let export_tab = LocalSignal::new(ExportTab::Code);
 
     let update = move |f: &dyn Fn(&mut ThemePresetCode)| {
         let next = state.with_mut(|cfg| {
@@ -100,19 +166,25 @@ pub fn ThemeStudio(
     };
 
     let accent_buttons = {
-        let swatches: &[(&str, Option<Accent>)] = &[
-            ("Default", None),
-            ("Cobalt", Some(Accent::COBALT)),
-            ("Cyan", Some(Accent::CYAN)),
-            ("Indigo", Some(Accent::INDIGO)),
-            ("Emerald", Some(Accent::from_srgb(ColorRgba::rgb(0x10, 0xb9, 0x81)))),
-            ("Rose", Some(Accent::from_srgb(ColorRgba::rgb(0xe1, 0x1d, 0x48)))),
-        ];
         let mut row = Node::new().class(tw!("flex-row flex-wrap gap-2"));
-        for &(label, acc) in swatches {
+        for &(label, slug, acc) in &ACCENT_SWATCHES {
             row = row.child(
                 Button::builder()
-                    .variant(ButtonVariant::Outline)
+                    .test_id(format!("theme-studio-accent-{slug}"))
+                    .variant(move || {
+                        if accents_match(state.get().accent, acc) {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Outline
+                        }
+                    })
+                    .aria_pressed(move || {
+                        Some(if accents_match(state.get().accent, acc) {
+                            AriaTriState::True
+                        } else {
+                            AriaTriState::False
+                        })
+                    })
                     .size(ButtonSize::Sm)
                     .on_press(Callback::new(move |()| update(&|c| c.accent = acc)))
                     .children(AnyView::new(Text(label)))
@@ -177,15 +249,20 @@ pub fn ThemeStudio(
 
     let contrast_readout = Text(move || {
         let cfg = state.get();
-        let dark = cfg.mode == ThemeMode::Dark;
-        let t = cfg.to_theme(dark);
-        let text_wcag = wcag_contrast(t.text.primary, t.surface.base);
-        let accent_wcag = wcag_contrast(t.status.accent.on_solid, t.status.accent.solid);
-        let text_apca = apca_contrast(t.text.primary, t.surface.base).abs();
+        let dark = matches!(cfg.mode.resolve(use_system_appearance().scheme), ColorScheme::Dark);
+        let tv = cfg.preset.theme_values_with(dark, cfg.accent, Some(cfg.density));
+        let fg = tv.color(SemanticColor::Foreground);
+        let bg = tv.color(SemanticColor::Surface);
+        let primary = tv.color(SemanticColor::Primary);
+        let on_primary = tv.color(SemanticColor::PrimaryForeground);
+        let text_wcag = wcag_contrast(fg, bg);
+        let accent_wcag = wcag_contrast(on_primary, primary);
+        let text_apca = apca_contrast(fg, bg).abs();
         format!(
             "Contrast — Body WCAG {text_wcag:.1}:1 (APCA Lc {text_apca:.0}) · Accent WCAG {accent_wcag:.1}:1"
         )
     })
+    .test_id("theme-studio-contrast")
     .class(tw!("text-xs text-muted-foreground"));
 
     let preview_pane = UiProvider::builder()
@@ -287,16 +364,221 @@ pub fn ThemeStudio(
                 .child(contrast_readout),
         )
         .child(preview_pane)
-        .child(
+        .child({
+            let mut triggers = Node::new().class(tw!("flex-row flex-wrap gap-1"));
+            for (_, key, label) in ExportTab::ALL {
+                triggers = triggers.child(
+                    TabTrigger::builder()
+                        .value(key)
+                        .test_id(format!("theme-studio-export-tab-{key}"))
+                        .children(AnyView::new(Text(label)))
+                        .build(),
+                );
+            }
+            let mut header = Node::new()
+                .class(tw!("flex-row items-center justify-between gap-2"))
+                .child(
+                    TabList::builder()
+                        .accessibility_label("Export format")
+                        .children(AnyView::new(triggers))
+                        .build(),
+                );
+            if let Some(copy_cb) = on_copy {
+                header = header.child(
+                    Button::builder()
+                        .test_id("theme-studio-export-copy")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .on_press(Callback::new(move |()| {
+                            let snippet = export_tab.get().render(&state.get());
+                            let _ = copy_cb.try_call(snippet);
+                        }))
+                        .children(AnyView::new(Text("Copy")))
+                        .build(),
+                );
+            }
+            let mut panels = Node::new()
+                .class(tw!("flex-col gap-2"))
+                .child(header);
+            for (tab, key, _) in ExportTab::ALL {
+                panels = panels.child(
+                    TabPanel::builder()
+                        .value(key)
+                        .test_id(format!("theme-studio-export-panel-{key}"))
+                        .children(ChildrenFn::new(move || {
+                            AnyView::new(
+                                Text(move || tab.render(&state.get()))
+                                    .class(tw!("text-xs font-mono text-foreground")),
+                            )
+                        }))
+                        .build(),
+                );
+            }
             Node::new()
-                .class(tw!("flex-col gap-1 rounded-md border border-border bg-surface p-3"))
+                .class(tw!("flex-col gap-2 rounded-md border border-border bg-surface p-3"))
                 .child(
-                    Text(move || format!("Preset code: {}", state.get().encode()))
-                        .class(tw!("text-xs font-mono text-foreground")),
+                    TabsRoot::builder()
+                        .value(OptTextProp::Derived(Box::new(move || {
+                            Some(Cow::Borrowed(export_tab.get().key()))
+                        })))
+                        .on_change(Callback::new(move |next: String| {
+                            if let Some(tab) = ExportTab::parse(&next) {
+                                export_tab.set(tab);
+                            }
+                        }))
+                        .children(AnyView::new(panels))
+                        .build(),
                 )
-                .child(
-                    Text(move || state.get().to_toml_snippet())
-                        .class(tw!("text-xs font-mono text-muted-foreground")),
-                ),
-        )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_interop::traits::TraitOverrides;
+    use nativeview_store::NodeId;
+    use nativeview_tables::tables::{Accessibility, TextContent};
+    use nativeview_tables::TestIdExt;
+    use nativeview_view::{ReactiveSurface, TraitScope};
+
+    fn find_by_test_id(surface: &ReactiveSurface, tid: &str) -> Option<NodeId> {
+        surface.store().find_by_test_id(tid)
+    }
+
+    fn collect_text(surface: &ReactiveSurface, id: NodeId) -> String {
+        let store = surface.store();
+        let mut out = String::new();
+        if let Some(tc) = store.try_row::<TextContent>(id) {
+            out.push_str(tc.text());
+        }
+        for &cid in store.children(id) {
+            out.push_str(&collect_text(surface, cid));
+        }
+        out
+    }
+
+    fn press_test_id(
+        surface: &mut ReactiveSurface,
+        headless: &mut HeadlessBackend,
+        tid: &str,
+        frame: u64,
+    ) {
+        let id = find_by_test_id(surface, tid).expect("test_id present");
+        let mut batch = EventBatchBuf::new();
+        batch.push_press(SurfaceId::ROOT, id, TimestampUs(frame * 16_000), 8.0, 8.0);
+        assert!(surface.dispatch_events(batch.as_validated()));
+        surface.commit_to(FrameId(frame), headless).unwrap();
+    }
+
+    #[test]
+    fn theme_studio_highlights_active_accent_swatch_and_switches_export_tabs_with_copy() {
+        let changed: Rc<RefCell<Vec<ThemePresetCode>>> = Rc::new(RefCell::new(Vec::new()));
+        let copied: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let changed_c = Rc::clone(&changed);
+        let copied_c = Rc::clone(&copied);
+
+        let initial = ThemePresetCode {
+            preset: StylePreset::Shadcn,
+            mode: ThemeMode::Dark,
+            density: UiDensity::Compact,
+            radius_px: 12,
+            accent: None,
+            presentation: PresentationPresetKey::Adaptive,
+        };
+
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            ThemeStudio::builder()
+                .initial(initial)
+                .on_change(Callback::new(move |cfg| changed_c.borrow_mut().push(cfg)))
+                .on_copy(Callback::new(move |text| copied_c.borrow_mut().push(text)))
+                .build()
+        });
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+        let default_btn = find_by_test_id(&surface, "theme-studio-accent-default").unwrap();
+        let rose_btn = find_by_test_id(&surface, "theme-studio-accent-rose").unwrap();
+        assert_eq!(
+            surface.store().try_row::<Accessibility>(default_btn).unwrap().pressed(),
+            Some(AriaTriState::True)
+        );
+        assert_eq!(
+            surface.store().try_row::<Accessibility>(rose_btn).unwrap().pressed(),
+            Some(AriaTriState::False)
+        );
+
+        // Selecting Rose highlights the Rose swatch, clears Default, and notifies on_change.
+        press_test_id(&mut surface, &mut headless, "theme-studio-accent-rose", 2);
+        assert_eq!(
+            surface.store().try_row::<Accessibility>(default_btn).unwrap().pressed(),
+            Some(AriaTriState::False)
+        );
+        assert_eq!(
+            surface.store().try_row::<Accessibility>(rose_btn).unwrap().pressed(),
+            Some(AriaTriState::True)
+        );
+        let latest = *changed.borrow().last().expect("on_change fired");
+        assert!(latest.accent.is_some());
+
+        // Default export tab is `nv1:...` code; Copy returns the encoded code.
+        let code_panel = find_by_test_id(&surface, "theme-studio-export-panel-code").unwrap();
+        assert_eq!(collect_text(&surface, code_panel), latest.encode());
+        press_test_id(&mut surface, &mut headless, "theme-studio-export-copy", 3);
+        assert_eq!(copied.borrow().last().map(String::as_str), Some(latest.encode().as_str()));
+
+        // Switch to Rust UiProvider tab and copy lossless snippet.
+        press_test_id(&mut surface, &mut headless, "theme-studio-export-tab-rust", 4);
+        let rust_panel = find_by_test_id(&surface, "theme-studio-export-panel-rust").unwrap();
+        assert_eq!(collect_text(&surface, rust_panel), latest.to_rust_snippet());
+        press_test_id(&mut surface, &mut headless, "theme-studio-export-copy", 5);
+        assert_eq!(
+            copied.borrow().last().map(String::as_str),
+            Some(latest.to_rust_snippet().as_str())
+        );
+
+        // Switch to nativeview.toml tab and copy TOML snippet.
+        press_test_id(&mut surface, &mut headless, "theme-studio-export-tab-toml", 6);
+        let toml_panel = find_by_test_id(&surface, "theme-studio-export-panel-toml").unwrap();
+        assert_eq!(collect_text(&surface, toml_panel), latest.to_toml_snippet());
+        press_test_id(&mut surface, &mut headless, "theme-studio-export-copy", 7);
+        assert_eq!(
+            copied.borrow().last().map(String::as_str),
+            Some(latest.to_toml_snippet().as_str())
+        );
+    }
+
+    #[test]
+    fn theme_studio_contrast_readout_resolves_system_mode_against_os_scheme() {
+        let render_readout = |scheme: ColorScheme, mode: ThemeMode| -> String {
+            let cfg = ThemePresetCode {
+                preset: StylePreset::Soft,
+                mode,
+                ..ThemePresetCode::default()
+            };
+            let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+                TraitScope::new(
+                    TraitOverrides::single::<ColorScheme>(scheme),
+                    ThemeStudio::builder().initial(cfg).build(),
+                )
+            });
+            let mut headless = HeadlessBackend::new();
+            surface.commit_to(FrameId(1), &mut headless).unwrap();
+            let id = find_by_test_id(&surface, "theme-studio-contrast").unwrap();
+            collect_text(&surface, id)
+        };
+
+        let sys_dark = render_readout(ColorScheme::Dark, ThemeMode::System);
+        let explicit_dark = render_readout(ColorScheme::Light, ThemeMode::Dark);
+        let sys_light = render_readout(ColorScheme::Light, ThemeMode::System);
+        let explicit_light = render_readout(ColorScheme::Dark, ThemeMode::Light);
+
+        assert_eq!(sys_dark, explicit_dark, "System mode on dark OS must match Dark contrast readout");
+        assert_eq!(sys_light, explicit_light, "System mode on light OS must match Light contrast readout");
+        assert_ne!(sys_dark, sys_light, "Light and Dark readouts should differ for Soft preset");
+    }
 }

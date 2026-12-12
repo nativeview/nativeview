@@ -91,8 +91,10 @@ pub fn UiProvider(
     let scoped_values = Prop::Derived(Box::new(move || {
         let p = preset.get();
         let m = mode.get();
+        let acc = accent.get();
+        let den = density.get();
         let dark = matches!(m.resolve(use_system_appearance().scheme), ColorScheme::Dark);
-        let mut tv = p.theme_values(dark);
+        let mut tv = p.theme_values_with(dark, acc, den);
         if let Some(ov) = theme_override.get() {
             tv = tv.with_override(&ov);
         }
@@ -125,13 +127,19 @@ pub fn UiProvider(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
-    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, SurfaceId, TimestampUs};
     use nativeview_backend_headless::HeadlessBackend;
-    use nativeview_view::{ReactiveSurface, Text};
+    use nativeview_reactive::Callback;
+    use nativeview_store::Rgba;
+    use nativeview_style::{tw, SemanticColor, SemanticRadius};
+    use nativeview_tables::tables::Visual;
+    use nativeview_tables::TestIdExt;
+    use nativeview_view::{use_theme_values, Node, ReactiveSurface, Text};
 
+    use crate::components::Button;
     use crate::presentation::use_presentation_policy;
     use crate::recipes::use_recipe_theme;
     use crate::theme::use_theme;
@@ -163,5 +171,110 @@ mod tests {
         surface.commit_to(FrameId(1), &mut headless).unwrap();
         assert!(saw_dark.get(), "expected dark theme inside UiProvider");
         assert_eq!(saw_policy.get(), PresentationPolicy::ADAPTIVE);
+    }
+
+    #[test]
+    fn ui_provider_scoped_theme_reflects_reactive_accent_density_and_override() {
+        let rose = Accent::from_srgb(ColorRgba::rgb(0xe1, 0x1d, 0x48));
+        let observed = Rc::new(RefCell::new((
+            ColorRgba::TRANSPARENT,
+            ColorRgba::TRANSPARENT,
+            0.0f32,
+            0.0f32,
+        )));
+        let observed_c = Rc::clone(&observed);
+
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let use_alt = LocalSignal::new(false);
+            UiProvider::builder()
+                .preset(StylePreset::Shadcn)
+                .mode(ThemeMode::Light)
+                .accent(move || Some(if use_alt.get() { rose } else { Accent::COBALT }))
+                .density(move || {
+                    Some(if use_alt.get() {
+                        UiDensity::Spacious
+                    } else {
+                        UiDensity::Compact
+                    })
+                })
+                .theme_override(Some(ThemeOverride::new().base_radius(12.0)))
+                .children(AnyView::new(
+                    Node::new()
+                        .test_id("primary-box")
+                        .class(tw!("bg-primary text-primary-foreground p-4"))
+                        .child(Text(move || {
+                            let tv = use_theme_values();
+                            *observed_c.borrow_mut() = (
+                                tv.color(SemanticColor::Primary),
+                                tv.color(SemanticColor::PrimaryForeground),
+                                tv.spacing_unit,
+                                tv.radius(SemanticRadius::Lg),
+                            );
+                            "box"
+                        }))
+                        .child(
+                            Button::builder()
+                                .test_id("toggle-alt")
+                                .on_press(Callback::new(move |()| use_alt.set(true)))
+                                .children(AnyView::new(Text("Switch")))
+                                .build(),
+                        ),
+                ))
+                .build()
+        });
+
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+        let cobalt_theme = StylePreset::Shadcn
+            .theme(false)
+            .with_accent(Accent::COBALT)
+            .with_density(UiDensity::Compact);
+        let (primary_1, fg_1, spacing_1, radius_1) = *observed.borrow();
+        assert_eq!(primary_1, cobalt_theme.status.accent.solid);
+        assert_eq!(fg_1, cobalt_theme.status.accent.on_solid);
+        assert_eq!(spacing_1, 2.0, "Compact density must set ScopedTheme spacing_unit to 2.0");
+        assert_eq!(radius_1, 12.0, "theme_override base_radius must still apply");
+
+        let box_id = surface
+            .store()
+            .find_by_test_id("primary-box")
+            .expect("primary-box mounted");
+        let bg_1 = surface
+            .store()
+            .try_row::<Visual>(box_id)
+            .expect("visual row")
+            .background();
+        let c1 = cobalt_theme.status.accent.solid;
+        assert_eq!(bg_1, Rgba::new(c1.r, c1.g, c1.b, c1.a));
+
+        // Update accent + density reactively via button press and verify ScopedTheme + paint update.
+        let toggle_id = surface
+            .store()
+            .find_by_test_id("toggle-alt")
+            .expect("toggle-alt mounted");
+        let mut batch = EventBatchBuf::new();
+        batch.push_press(SurfaceId::ROOT, toggle_id, TimestampUs(32_000), 8.0, 8.0);
+        assert!(surface.dispatch_events(batch.as_validated()));
+        surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+        let rose_theme = StylePreset::Shadcn
+            .theme(false)
+            .with_accent(rose)
+            .with_density(UiDensity::Spacious);
+        let (primary_2, fg_2, spacing_2, radius_2) = *observed.borrow();
+        assert_eq!(primary_2, rose_theme.status.accent.solid);
+        assert_eq!(fg_2, rose_theme.status.accent.on_solid);
+        assert_ne!(primary_2, primary_1);
+        assert_eq!(spacing_2, 6.0, "Spacious density must set ScopedTheme spacing_unit to 6.0");
+        assert_eq!(radius_2, 12.0);
+
+        let bg_2 = surface
+            .store()
+            .try_row::<Visual>(box_id)
+            .expect("visual row")
+            .background();
+        let c2 = rose_theme.status.accent.solid;
+        assert_eq!(bg_2, Rgba::new(c2.r, c2.g, c2.b, c2.a));
     }
 }

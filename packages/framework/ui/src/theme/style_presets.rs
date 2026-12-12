@@ -2,6 +2,7 @@
 //! `Editorial`, `Soft`, `HighContrast`).
 
 use nativeview_abi::ColorRgba;
+use nativeview_interop::traits::UiDensity;
 use nativeview_style::{
     best_foreground, radii_from_base, Oklch as StyleOklch, SemanticColor, SemanticRadius,
     SemanticShadow, SemanticTextSize, ThemeOverride, ThemeValues,
@@ -113,6 +114,45 @@ impl StylePreset {
             Self::Shadcn => build_shadcn_theme_values(dark),
             Self::Soft => build_soft_theme_values(dark),
         }
+    }
+
+    /// Builds a resolved [`ThemeValues`] table for this preset and `dark` polarity, applying
+    /// optional runtime [`Accent`] and [`UiDensity`] overrides on top of the preset palette.
+    pub fn theme_values_with(
+        self,
+        dark: bool,
+        accent: Option<Accent>,
+        density: Option<UiDensity>,
+    ) -> ThemeValues {
+        let mut tv = self.theme_values(dark);
+        if accent.is_none() && density.is_none() {
+            return tv;
+        }
+        let mut theme = self.theme(dark);
+        if let Some(acc) = accent {
+            theme = theme.with_accent(acc);
+        }
+        if let Some(den) = density {
+            theme = theme.with_density(den);
+        }
+        let derived = theme.to_theme_values();
+        if accent.is_some() {
+            for role in [
+                SemanticColor::Primary,
+                SemanticColor::PrimaryForeground,
+                SemanticColor::Accent,
+                SemanticColor::AccentForeground,
+                SemanticColor::AccentBorder,
+                SemanticColor::Ring,
+            ] {
+                tv.colors[role.index()] = derived.color(role);
+            }
+        }
+        if density.is_some() {
+            tv.spacing_unit = derived.spacing_unit;
+        }
+        tv.epoch = compute_theme_epoch(&tv);
+        tv
     }
 
     /// Builds a complete [`ThemeOverride`] for applying this preset inside a [`nativeview_view::ScopedTheme`].

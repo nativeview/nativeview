@@ -368,8 +368,9 @@ pub use theme::{
     apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
     use_theme_signal, wcag_contrast, with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint,
     ChartPalette, ColorHex, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch,
-    PlatformLook, Polarity, Radius, Scale, Spacing, SpringSpec, StateLayer, Status, Surface, Syntax, Text, Theme,
-    ThemeConfig, ThemeMode, ThemeProvider, Tone, TypeStyle, Typography,
+    PlatformLook, Polarity, PresentationPresetKey, PresetCodeError, Radius, Scale, Spacing,
+    SpringSpec, StateLayer, Status, Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode,
+    ThemePresetCode, ThemeProvider, Tone, TypeStyle, Typography,
 };
 
 /// Curated re-exports of the most commonly used `nativeview-ui` components, hooks, and theme tokens.

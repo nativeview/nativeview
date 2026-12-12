@@ -32,6 +32,14 @@ pub enum PresentationPresetKey {
 }
 
 impl PresentationPresetKey {
+    /// All supported presentation preset keys in declaration order.
+    pub const ALL: [Self; 4] = [
+        Self::Custom,
+        Self::Adaptive,
+        Self::NativePopup,
+        Self::Native,
+    ];
+
     /// Canonical lowercase identifier.
     #[inline]
     pub const fn as_str(self) -> &'static str {
@@ -45,13 +53,7 @@ impl PresentationPresetKey {
 
     /// Parses a canonical identifier.
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "custom" => Some(Self::Custom),
-            "adaptive" => Some(Self::Adaptive),
-            "native-popup" => Some(Self::NativePopup),
-            "native" => Some(Self::Native),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|key| key.as_str() == raw)
     }
 
     /// Converts to the corresponding [`PresentationPolicy`].
@@ -64,6 +66,33 @@ impl PresentationPresetKey {
             Self::Native => PresentationPolicy::NATIVE,
         }
     }
+
+    /// Rust constant expression path for [`Self::to_policy`].
+    #[inline]
+    pub const fn policy_const_path(self) -> &'static str {
+        [
+            "PresentationPolicy::CUSTOM",
+            "PresentationPolicy::ADAPTIVE",
+            "PresentationPolicy::NATIVE_POPUP",
+            "PresentationPolicy::NATIVE",
+        ][self as usize]
+    }
+}
+
+#[inline]
+const fn density_token(density: UiDensity) -> &'static str {
+    match density {
+        UiDensity::Compact => "compact",
+        UiDensity::Comfortable => "comfortable",
+        UiDensity::Spacious => "spacious",
+    }
+}
+
+#[inline]
+fn parse_density_token(raw: &str) -> Option<UiDensity> {
+    UiDensity::ALL
+        .into_iter()
+        .find(|&d| density_token(d) == raw)
 }
 
 /// Errors returned by [`ThemePresetCode::decode`].
@@ -120,16 +149,11 @@ impl ThemePresetCode {
     /// Encodes this configuration into a compact, URL-safe `nv1:...` string.
     #[must_use]
     pub fn encode(&self) -> String {
-        let density = match self.density {
-            UiDensity::Compact => "compact",
-            UiDensity::Comfortable => "comfortable",
-            UiDensity::Spacious => "spacious",
-        };
         let mut out = format!(
             "nv1:{}:{}:{}:r{}",
             self.preset.id(),
             self.mode.as_str(),
-            density,
+            density_token(self.density),
             self.radius_px.min(32),
         );
         if let Some(acc) = self.accent {
@@ -146,48 +170,62 @@ impl ThemePresetCode {
 
     /// Decodes an `nv1:...` preset code string.
     pub fn decode(raw: &str) -> Result<Self, PresetCodeError> {
-        let parts: Vec<&str> = raw.trim().split(':').collect();
-        if parts.first().copied() != Some("nv1") {
+        let mut parts = raw.trim().split(':');
+        if parts.next() != Some("nv1") {
             return Err(PresetCodeError::UnsupportedVersion);
         }
-        if parts.len() < 5 {
+        let (Some(preset_s), Some(mode_s), Some(density_s), Some(radius_s)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             return Err(PresetCodeError::InvalidField("format"));
-        }
-        let preset = StylePreset::from_id(parts[1]).ok_or(PresetCodeError::InvalidField("preset"))?;
-        let mode = ThemeMode::parse(parts[2]).ok_or(PresetCodeError::InvalidField("mode"))?;
-        let density = match parts[3] {
-            "compact" => UiDensity::Compact,
-            "comfortable" => UiDensity::Comfortable,
-            "spacious" => UiDensity::Spacious,
-            _ => return Err(PresetCodeError::InvalidField("density")),
         };
-        let radius_px = parts[4]
+        let preset = StylePreset::from_id(preset_s).ok_or(PresetCodeError::InvalidField("preset"))?;
+        let mode = ThemeMode::parse(mode_s).ok_or(PresetCodeError::InvalidField("mode"))?;
+        let density =
+            parse_density_token(density_s).ok_or(PresetCodeError::InvalidField("density"))?;
+        let radius_px = radius_s
             .strip_prefix('r')
             .and_then(|s| s.parse::<u8>().ok())
             .filter(|&r| r <= 32)
             .ok_or(PresetCodeError::InvalidField("radius"))?;
 
         let mut accent = None;
-        let mut presentation = PresentationPresetKey::Custom;
-        for &part in &parts[5..] {
+        let mut presentation = None;
+        for part in parts {
             if let Some(rest) = part.strip_prefix('a') {
-                let nums: Vec<&str> = rest.split('_').collect();
-                if nums.len() != 3 {
+                if accent.is_some() {
                     return Err(PresetCodeError::InvalidField("accent"));
                 }
-                let h = nums[0]
+                let mut nums = rest.split('_');
+                let (Some(h_s), Some(c_s), Some(l_s), None) =
+                    (nums.next(), nums.next(), nums.next(), nums.next())
+                else {
+                    return Err(PresetCodeError::InvalidField("accent"));
+                };
+                let h = h_s
                     .parse::<u16>()
-                    .map_err(|_| PresetCodeError::InvalidField("accent.hue"))?;
-                let c = nums[1]
+                    .ok()
+                    .filter(|&v| v <= 360)
+                    .ok_or(PresetCodeError::InvalidField("accent.hue"))?;
+                let c = c_s
                     .parse::<u16>()
-                    .map_err(|_| PresetCodeError::InvalidField("accent.chroma"))?;
-                let l = nums[2]
+                    .ok()
+                    .filter(|&v| v <= 400)
+                    .ok_or(PresetCodeError::InvalidField("accent.chroma"))?;
+                let l = l_s
                     .parse::<u16>()
-                    .map_err(|_| PresetCodeError::InvalidField("accent.lightness"))?;
+                    .ok()
+                    .filter(|&v| v <= 100)
+                    .ok_or(PresetCodeError::InvalidField("accent.lightness"))?;
                 accent = Some(Accent::new(f32::from(h), f32::from(c) / 1000.0, f32::from(l) / 100.0));
             } else if let Some(rest) = part.strip_prefix('p') {
-                presentation = PresentationPresetKey::parse(rest)
-                    .ok_or(PresetCodeError::InvalidField("presentation"))?;
+                if presentation.is_some() {
+                    return Err(PresetCodeError::InvalidField("presentation"));
+                }
+                presentation = Some(
+                    PresentationPresetKey::parse(rest)
+                        .ok_or(PresetCodeError::InvalidField("presentation"))?,
+                );
             } else {
                 return Err(PresetCodeError::InvalidField("extension"));
             }
@@ -199,7 +237,7 @@ impl ThemePresetCode {
             density,
             radius_px,
             accent,
-            presentation,
+            presentation: presentation.unwrap_or(PresentationPresetKey::Custom),
         })
     }
 
@@ -230,40 +268,32 @@ impl ThemePresetCode {
         self.presentation.to_policy()
     }
 
-    /// Emits a copy-pasteable `UiProvider` Rust snippet for this preset configuration.
+    /// Emits a copy-pasteable `UiProvider` Rust snippet preserving every configured field.
     #[must_use]
     pub fn to_rust_snippet(&self) -> String {
-        let preset_ident = match self.preset {
-            StylePreset::Precision => "StylePreset::Precision",
-            StylePreset::Shadcn => "StylePreset::Shadcn",
-            StylePreset::Editorial => "StylePreset::Editorial",
-            StylePreset::Soft => "StylePreset::Soft",
-            StylePreset::HighContrast => "StylePreset::HighContrast",
-        };
-        let mode_ident = match self.mode {
-            ThemeMode::System => "ThemeMode::System",
-            ThemeMode::Light => "ThemeMode::Light",
-            ThemeMode::Dark => "ThemeMode::Dark",
-        };
-        let pres_ident = match self.presentation {
-            PresentationPresetKey::Custom => "PresentationPolicy::CUSTOM",
-            PresentationPresetKey::Adaptive => "PresentationPolicy::ADAPTIVE",
-            PresentationPresetKey::NativePopup => "PresentationPolicy::NATIVE_POPUP",
-            PresentationPresetKey::Native => "PresentationPolicy::NATIVE",
-        };
-        format!(
-            "UiProvider(\n    preset: {preset_ident},\n    mode: {mode_ident},\n    presentation: {pres_ident},\n) {{\n    App()\n}}"
-        )
+        let mut out = format!(
+            "UiProvider(\n    preset: StylePreset::{:?},\n    mode: ThemeMode::{:?},\n",
+            self.preset, self.mode,
+        );
+        if let Some(acc) = self.accent {
+            out.push_str(&format!(
+                "    accent: Accent::new({:.1}, {:.3}, {:.2}),\n",
+                acc.hue, acc.chroma, acc.solid_l,
+            ));
+        }
+        out.push_str(&format!(
+            "    density: UiDensity::{:?},\n    theme_override: ThemeOverride::new().base_radius({}.0),\n    presentation: {},\n) {{\n    App()\n}}",
+            self.density,
+            self.radius_px.min(32),
+            self.presentation.policy_const_path(),
+        ));
+        out
     }
 
     /// Emits a copy-pasteable `[ui]` `nativeview.toml` snippet for this preset configuration.
     #[must_use]
     pub fn to_toml_snippet(&self) -> String {
-        format!(
-            "[ui]\ndir = \"src/ui\"\npreset = \"{}\"\n# preset_code = \"{}\"\n",
-            self.preset.id(),
-            self.encode()
-        )
+        format!("[ui]\ndir = \"src/ui\"\npreset = \"{}\"\n", self.encode())
     }
 
     /// Convenience helper building an [`Accent`] from an sRGB color.
@@ -299,8 +329,95 @@ mod tests {
         assert_eq!(decoded.presentation, PresentationPresetKey::Adaptive);
         assert!(decoded.accent.is_some());
         assert!(decoded.to_theme(true).is_dark());
-        assert!(decoded.to_rust_snippet().contains("StylePreset::Shadcn"));
-        assert!(decoded.to_toml_snippet().contains("preset = \"shadcn\""));
+        let rust = decoded.to_rust_snippet();
+        assert!(rust.contains("preset: StylePreset::Shadcn,"));
+        assert!(rust.contains("mode: ThemeMode::Dark,"));
+        assert!(rust.contains("accent: Accent::new(250.0, 0.180, 0.53),"));
+        assert!(rust.contains("density: UiDensity::Compact,"));
+        assert!(rust.contains("theme_override: ThemeOverride::new().base_radius(12.0),"));
+        assert!(rust.contains("presentation: PresentationPolicy::ADAPTIVE,"));
+        assert_eq!(
+            decoded.to_toml_snippet(),
+            format!("[ui]\ndir = \"src/ui\"\npreset = \"{encoded}\"\n")
+        );
+    }
+
+    #[test]
+    fn to_rust_snippet_omits_accent_when_none_and_keeps_density_and_radius() {
+        let code = ThemePresetCode {
+            preset: StylePreset::Editorial,
+            mode: ThemeMode::Light,
+            density: UiDensity::Spacious,
+            radius_px: 4,
+            accent: None,
+            presentation: PresentationPresetKey::NativePopup,
+        };
+        let rust = code.to_rust_snippet();
+        assert!(!rust.contains("accent:"));
+        assert!(rust.contains("preset: StylePreset::Editorial,"));
+        assert!(rust.contains("mode: ThemeMode::Light,"));
+        assert!(rust.contains("density: UiDensity::Spacious,"));
+        assert!(rust.contains("theme_override: ThemeOverride::new().base_radius(4.0),"));
+        assert!(rust.contains("presentation: PresentationPolicy::NATIVE_POPUP,"));
+    }
+
+    #[test]
+    fn preset_code_validates_accent_bounds_and_rejects_duplicate_segments() {
+        // Boundary maxima succeed.
+        assert!(ThemePresetCode::decode("nv1:shadcn:dark:compact:r32:a360_400_100").is_ok());
+
+        // Out-of-bounds hue, chroma, and lightness fail with specific field tags.
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:a361_180_53"),
+            Err(PresetCodeError::InvalidField("accent.hue"))
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:a250_401_53"),
+            Err(PresetCodeError::InvalidField("accent.chroma"))
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:a250_180_101"),
+            Err(PresetCodeError::InvalidField("accent.lightness"))
+        );
+
+        // Duplicate extension segments are rejected (including `:pcustom:pcustom`).
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:a250_180_53:a200_150_50"),
+            Err(PresetCodeError::InvalidField("accent"))
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:padaptive:pnative"),
+            Err(PresetCodeError::InvalidField("presentation"))
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:pcustom:pcustom"),
+            Err(PresetCodeError::InvalidField("presentation"))
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark:compact:r8:xfoo"),
+            Err(PresetCodeError::InvalidField("extension"))
+        );
+    }
+
+    #[test]
+    fn presentation_preset_key_roundtrips_all_variants() {
+        for key in PresentationPresetKey::ALL {
+            assert_eq!(PresentationPresetKey::parse(key.as_str()), Some(key));
+        }
+        assert_eq!(PresentationPresetKey::parse("invalid"), None);
+    }
+
+    #[test]
+    fn crate_root_reexports_preset_code_types() {
+        let key: crate::PresentationPresetKey = crate::PresentationPresetKey::Adaptive;
+        let code: crate::ThemePresetCode = crate::ThemePresetCode {
+            presentation: key,
+            ..crate::ThemePresetCode::default()
+        };
+        let err: Result<crate::ThemePresetCode, crate::PresetCodeError> =
+            crate::ThemePresetCode::decode("bad");
+        assert_eq!(err, Err(crate::PresetCodeError::UnsupportedVersion));
+        assert!(code.encode().starts_with("nv1:"));
     }
 
     #[test]
@@ -308,6 +425,10 @@ mod tests {
         assert_eq!(
             ThemePresetCode::decode("nv2:shadcn:dark:compact:r8"),
             Err(PresetCodeError::UnsupportedVersion)
+        );
+        assert_eq!(
+            ThemePresetCode::decode("nv1:shadcn:dark"),
+            Err(PresetCodeError::InvalidField("format"))
         );
         assert_eq!(
             ThemePresetCode::decode("nv1:unknown:dark:compact:r8"),
