@@ -598,5 +598,21 @@ mod tests {
         let mut scratch = vec![42u32];
         assert!(!too_deep.write_words(&mut scratch));
         assert_eq!(scratch, vec![42u32]);
+
+        // Nested Deferred inside ContextMenuDeferred rejected on both write and validate.
+        let cyclic = ContextMenuDeferred::single(1, 77, vec![ContextMenuItem::Deferred { deferred_id: 77 }]);
+        let mut def_scratch = vec![9u32];
+        assert!(!cyclic.write_words(&mut def_scratch));
+        assert_eq!(def_scratch, vec![9u32]);
+        let raw_cyclic_words = [
+            CONTEXT_MENU_WIRE_VERSION,
+            1, // revision
+            1, // entry_count
+            77, // deferred_id
+            1, // item_count
+            ELEMENT_KIND_DEFERRED,
+            77, // nested deferred_id
+        ];
+        assert!(!ContextMenuDeferred::validate(&raw_cyclic_words));
     }
 }

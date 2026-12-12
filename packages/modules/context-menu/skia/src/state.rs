@@ -10,9 +10,24 @@ use nativeview_context_menu::{
     ContextMenu, ContextMenuEventBufExt, read_context_menu_deferred, read_context_menu_spec,
 };
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::Interaction;
 
 use crate::layout::{active_level, build_items, flatten_skia_level};
 pub use crate::layout::{SkiaMenuItem, SkiaMenuRow, SkiaMenuRowKind};
+
+fn is_subtree_disabled(store: &NodeStore, node: NodeId) -> bool {
+    let mut cur = Some(node);
+    while let Some(n) = cur {
+        if store
+            .try_row::<Interaction>(n)
+            .is_some_and(|i| i.disabled())
+        {
+            return true;
+        }
+        cur = store.parent(n);
+    }
+    false
+}
 
 /// Live interactive popup state managed by [`crate::ContextMenuSkiaSystem`].
 #[derive(Debug, Clone)]
@@ -41,6 +56,10 @@ pub struct ContextMenuPopupState {
     pub view_w: f32,
     /// Viewport height used for clamping on submenu transitions.
     pub view_h: f32,
+    /// Deferred placeholder IDs already requested for this open session.
+    pub requested_deferred: Vec<u32>,
+    /// Newly discovered deferred IDs waiting to be emitted on next event flush.
+    pub unemitted_deferred: Vec<u32>,
 }
 
 impl ContextMenuPopupState {
@@ -58,13 +77,14 @@ impl ContextMenuPopupState {
         events: &mut EventBatchBuf,
     ) -> Option<Self> {
         let row = store.try_row::<ContextMenu>(node)?;
-        if row.disabled() {
+        if row.disabled() || is_subtree_disabled(store, node) {
             return None;
         }
         let spec = read_context_menu_spec(store, row.spec())?;
         let deferred = read_context_menu_deferred(store, row.deferred_resolution());
         let mut pending = Vec::new();
-        let items = build_items(spec.items(), deferred, &mut pending);
+        let mut visited = Vec::new();
+        let items = build_items(spec.items(), deferred, &mut pending, &mut visited, 0);
 
         events.push_context_menu_will_open(surface, node, timestamp);
         for &deferred_id in &pending {
@@ -84,6 +104,8 @@ impl ContextMenuPopupState {
             height: 0.0,
             view_w,
             view_h,
+            requested_deferred: pending,
+            unemitted_deferred: Vec::new(),
         };
         st.rebuild_layout();
         st.active_row = st.rows.iter().position(|r| r.kind.is_interactive());
@@ -92,12 +114,14 @@ impl ContextMenuPopupState {
     }
 
     /// Re-reads `ContextMenuSpec` + `ContextMenuDeferred` from `store` so live deferred items
-    /// replace placeholders immediately while the menu stays open.
+    /// replace placeholders immediately while the menu stays open. Any newly discovered deferred
+    /// placeholder IDs are queued in [`Self::unemitted_deferred`] (or emitted immediately via
+    /// [`Self::sync_from_store_with_events`]).
     pub fn sync_from_store(&mut self, store: &NodeStore) -> bool {
         let Some(row) = store.try_row::<ContextMenu>(self.node) else {
             return false;
         };
-        if row.disabled() {
+        if row.disabled() || is_subtree_disabled(store, self.node) {
             return false;
         }
         let Some(spec) = read_context_menu_spec(store, row.spec()) else {
@@ -105,14 +129,41 @@ impl ContextMenuPopupState {
         };
         let deferred = read_context_menu_deferred(store, row.deferred_resolution());
         let mut pending = Vec::new();
+        let mut visited = Vec::new();
         self.title = spec.title().to_owned();
-        self.items = build_items(spec.items(), deferred, &mut pending);
+        self.items = build_items(spec.items(), deferred, &mut pending, &mut visited, 0);
+        for deferred_id in pending {
+            if !self.requested_deferred.contains(&deferred_id) {
+                self.requested_deferred.push(deferred_id);
+                self.unemitted_deferred.push(deferred_id);
+            }
+        }
         self.rebuild_layout();
         if self
             .active_row
             .is_none_or(|i| i >= self.rows.len() || !self.rows[i].kind.is_interactive())
         {
             self.active_row = self.rows.iter().position(|r| r.kind.is_interactive());
+        }
+        true
+    }
+
+    /// Refreshes state from `store` and emits any newly introduced `DeferredRequest`s into
+    /// `events` (or `WillClose` + `DidClose` if the owning node was removed or disabled).
+    pub fn sync_from_store_with_events(
+        &mut self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool {
+        if !self.sync_from_store(store) {
+            events.push_context_menu_will_close(surface, self.node, timestamp);
+            events.push_context_menu_did_close(surface, self.node, timestamp);
+            return false;
+        }
+        for deferred_id in self.unemitted_deferred.drain(..) {
+            events.push_context_menu_deferred_request(surface, self.node, timestamp, deferred_id);
         }
         true
     }

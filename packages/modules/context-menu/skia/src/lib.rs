@@ -133,8 +133,28 @@ impl ContextMenuSkiaSystem {
         true
     }
 
-    /// Paints `popup` onto `target` in popup-local coordinates `(0, 0, popup.width, popup.height)`.
+    /// Refreshes the open popup from `store`, emitting any newly discovered `DeferredRequest`s
+    /// (or closing with `WillClose`/`DidClose` if disabled/detached).
+    pub fn sync_from_store_with_events(
+        &self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(popup) = guard.as_mut()
+            && !popup.sync_from_store_with_events(store, surface, timestamp, events)
+        {
+            *guard = None;
+        }
+    }
+
+    /// Paints `popup` onto `target` at `(popup.origin_x, popup.origin_y, popup.width, popup.height)`
+    /// matching [`ContextMenuPopupState::hit_test`].
     pub fn paint_popup(popup: &ContextMenuPopupState, target: &PluginCanvas<'_>) {
+        let ox = popup.origin_x;
+        let oy = popup.origin_y;
         let is_dark = target.is_dark_color_scheme();
         let bg = menu_bg_color(is_dark);
         let border = menu_border_color(is_dark);
@@ -150,7 +170,7 @@ impl ContextMenuSkiaSystem {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
 
-        let rect = Rect::from_xywh(0.0, 0.0, popup.width, popup.height);
+        let rect = Rect::from_xywh(ox, oy, popup.width, popup.height);
         let rrect = RRect::new_rect_xy(rect, radius, radius);
 
         // Surface fill and 1px border.
@@ -161,16 +181,26 @@ impl ContextMenuSkiaSystem {
             .set_stroke_width(1.0)
             .set_color(to_sk(border));
         canvas.draw_rrect(
-            RRect::new_rect_xy(Rect::from_xywh(0.5, 0.5, popup.width - 1.0, popup.height - 1.0), (radius - 0.5).max(0.0), (radius - 0.5).max(0.0)),
+            RRect::new_rect_xy(
+                Rect::from_xywh(ox + 0.5, oy + 0.5, popup.width - 1.0, popup.height - 1.0),
+                (radius - 0.5).max(0.0),
+                (radius - 0.5).max(0.0),
+            ),
             &paint,
         );
 
         for (idx, row) in popup.rows.iter().enumerate() {
+            let ry = oy + row.y;
             let is_active = popup.active_row == Some(idx);
             if is_active && row.kind.is_interactive() {
                 paint.set_style(PaintStyle::Fill).set_color(to_sk(hover_bg));
                 let hr = RRect::new_rect_xy(
-                    Rect::from_xywh(4.0, row.y + 1.0, (popup.width - 8.0).max(0.0), (row.height - 2.0).max(0.0)),
+                    Rect::from_xywh(
+                        ox + 4.0,
+                        ry + 1.0,
+                        (popup.width - 8.0).max(0.0),
+                        (row.height - 2.0).max(0.0),
+                    ),
                     6.0,
                     6.0,
                 );
@@ -184,7 +214,7 @@ impl ContextMenuSkiaSystem {
                         color: subtitle,
                         monospace: false,
                     };
-                    target.draw_text(title, pad_x, row.y + 5.0, st);
+                    target.draw_text(title, ox + pad_x, ry + 5.0, st);
                 }
                 SkiaMenuRowKind::Back => {
                     let st = PluginTextStyle {
@@ -193,15 +223,19 @@ impl ContextMenuSkiaSystem {
                         color: text,
                         monospace: false,
                     };
-                    target.draw_text("\u{2039} Back", pad_x, row.y + 7.0, st);
+                    target.draw_text("\u{2039} Back", ox + pad_x, ry + 7.0, st);
                 }
                 SkiaMenuRowKind::Separator => {
-                    let sy = row.y + row.height * 0.5;
+                    let sy = ry + row.height * 0.5;
                     paint
                         .set_style(PaintStyle::Stroke)
                         .set_stroke_width(1.0)
                         .set_color(to_sk(sep));
-                    canvas.draw_line((8.0, sy), ((popup.width - 8.0).max(8.0), sy), &paint);
+                    canvas.draw_line(
+                        (ox + 8.0, sy),
+                        (ox + (popup.width - 8.0).max(8.0), sy),
+                        &paint,
+                    );
                 }
                 SkiaMenuRowKind::Action {
                     title,
@@ -231,10 +265,10 @@ impl ContextMenuSkiaSystem {
                         monospace: false,
                     };
                     if !check.is_empty() {
-                        target.draw_text(check, pad_x, row.y + 7.0, label_st);
+                        target.draw_text(check, ox + pad_x, ry + 7.0, label_st);
                     }
-                    let text_x = pad_x + 18.0;
-                    target.draw_text(title, text_x, row.y + 7.0, label_st);
+                    let text_x = ox + pad_x + 18.0;
+                    target.draw_text(title, text_x, ry + 7.0, label_st);
                     if let Some(sub_str) = sub {
                         let sub_st = PluginTextStyle {
                             font_size: 11.5,
@@ -242,7 +276,7 @@ impl ContextMenuSkiaSystem {
                             color: subtitle,
                             monospace: false,
                         };
-                        target.draw_text(sub_str, text_x, row.y + 24.0, sub_st);
+                        target.draw_text(sub_str, text_x, ry + 24.0, sub_st);
                     }
                     if disabled {
                         canvas.restore();
@@ -258,8 +292,13 @@ impl ContextMenuSkiaSystem {
                         color: fg,
                         monospace: false,
                     };
-                    target.draw_text(title, pad_x + 18.0, row.y + 7.0, st);
-                    target.draw_text("\u{25B8}", (popup.width - pad_x - 10.0).max(pad_x), row.y + 7.0, st);
+                    target.draw_text(title, ox + pad_x + 18.0, ry + 7.0, st);
+                    target.draw_text(
+                        "\u{25B8}",
+                        ox + (popup.width - pad_x - 10.0).max(pad_x),
+                        ry + 7.0,
+                        st,
+                    );
                 }
                 SkiaMenuRowKind::Deferred { .. } => {
                     let st = PluginTextStyle {
@@ -268,7 +307,7 @@ impl ContextMenuSkiaSystem {
                         color: subtitle,
                         monospace: false,
                     };
-                    target.draw_text("Loading\u{2026}", pad_x + 18.0, row.y + 7.0, st);
+                    target.draw_text("Loading\u{2026}", ox + pad_x + 18.0, ry + 7.0, st);
                 }
             }
         }

@@ -79,6 +79,23 @@ impl ContextMenuTuiSystem {
         }
     }
 
+    /// Refreshes an open popup from `store` and emits any newly introduced `DeferredRequest`s
+    /// (or `WillClose`/`DidClose` if disabled/detached).
+    pub fn sync_from_store_with_events(
+        &self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) {
+        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(st) = guard.as_mut()
+            && !st.sync_from_store_with_events(store, surface, timestamp, events)
+        {
+            *guard = None;
+        }
+    }
+
     /// Routes keyboard input to the open TUI context menu.
     pub fn handle_key(
         &self,
@@ -134,9 +151,23 @@ impl TuiTableSystem for ContextMenuTuiSystem {
 
         let inner_w = popup_rect.width.saturating_sub(2);
         let visible_rows = usize::from(popup_rect.height.saturating_sub(2));
-        for (i, row) in st.rows.iter().take(visible_rows).enumerate() {
-            let y = 1 + i as u16;
-            let is_active = st.active_row == Some(i) && row.is_focusable();
+        let scroll_offset = if visible_rows == 0 || st.rows.len() <= visible_rows {
+            0
+        } else {
+            let active = st.active_row.unwrap_or(0);
+            let max_scroll = st.rows.len() - visible_rows;
+            active.saturating_sub(visible_rows / 2).min(max_scroll)
+        };
+        for (vis_idx, (row_idx, row)) in st
+            .rows
+            .iter()
+            .enumerate()
+            .skip(scroll_offset)
+            .take(visible_rows)
+            .enumerate()
+        {
+            let y = 1 + vis_idx as u16;
+            let is_active = st.active_row == Some(row_idx) && row.is_focusable();
             let row_rect = CellRect::new(1, y, inner_w, 1);
             if is_active {
                 painter.fill_rect(row_rect, hover_bg);

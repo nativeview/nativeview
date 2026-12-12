@@ -1,8 +1,8 @@
 //! Menu tree representation and vertical row flattening for `nativeview-context-menu-skia`.
 
 use nativeview_context_menu::{
-    ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView, MenuActionAttributes,
-    MenuItemState, MenuSubmenuOptions,
+    ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView, MAX_CONTEXT_MENU_DEPTH,
+    MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
 };
 
 /// Owned menu tree node inside an active Skia popup.
@@ -266,7 +266,12 @@ pub(crate) fn build_items(
     view: ContextMenuItemsView<'_>,
     deferred: Option<ContextMenuDeferredView<'_>>,
     pending: &mut Vec<u32>,
+    visited_deferred: &mut Vec<u32>,
+    depth: usize,
 ) -> Vec<SkiaMenuItem> {
+    if depth > MAX_CONTEXT_MENU_DEPTH {
+        return Vec::new();
+    }
     let mut out = Vec::with_capacity(view.len());
     for elem in view.iter() {
         match elem {
@@ -295,7 +300,7 @@ pub(crate) fn build_items(
                 children,
                 ..
             } => {
-                let kids = build_items(children, deferred, pending);
+                let kids = build_items(children, deferred, pending, visited_deferred, depth + 1);
                 out.push(SkiaMenuItem::Submenu {
                     id,
                     title: title.to_owned(),
@@ -305,8 +310,19 @@ pub(crate) fn build_items(
             }
             ContextMenuElementRef::Separator => out.push(SkiaMenuItem::Separator),
             ContextMenuElementRef::Deferred { deferred_id } => {
+                if visited_deferred.contains(&deferred_id) {
+                    continue;
+                }
                 if let Some(resolved) = deferred.and_then(|d| d.find(deferred_id)) {
-                    out.extend(build_items(resolved, deferred, pending));
+                    visited_deferred.push(deferred_id);
+                    out.extend(build_items(
+                        resolved,
+                        deferred,
+                        pending,
+                        visited_deferred,
+                        depth + 1,
+                    ));
+                    visited_deferred.pop();
                 } else {
                     if !pending.contains(&deferred_id) {
                         pending.push(deferred_id);

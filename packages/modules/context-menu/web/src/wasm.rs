@@ -1,5 +1,6 @@
 //! `wasm32` live DOM top-layer Popover mount, `contextmenu` + touch long-press listeners,
-//! roving-focus keyboard navigation, outside-dismiss, and live deferred resolution updates.
+//! roving-focus keyboard navigation, document light-dismiss, trigger focus restoration, and
+//! live deferred resolution updates.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -7,45 +8,106 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::hash::HashMap;
-use nativeview_backend_web::WebRootEventsCtx;
+use nativeview_backend_web::{WebRootEventSinks, WebRootEventsCtx};
 use nativeview_context_menu::policy::{
-    CONTEXT_MENU_LONG_PRESS_MS, CONTEXT_MENU_MAX_WIDTH_PX, CONTEXT_MENU_MIN_WIDTH_PX,
+    CONTEXT_MENU_CORNER_RADIUS_PX, CONTEXT_MENU_ITEM_HEIGHT_PX, CONTEXT_MENU_LONG_PRESS_MS,
+    CONTEXT_MENU_MAX_WIDTH_PX, CONTEXT_MENU_MIN_WIDTH_PX, CONTEXT_MENU_PADDING_X_PX,
+    CONTEXT_MENU_PADDING_Y_PX, clamp_menu_origin, menu_bg_color, menu_border_color,
+    menu_destructive_color, menu_disabled_alpha, menu_hover_bg_color, menu_separator_color,
+    menu_subtitle_color, menu_text_color,
 };
 use nativeview_context_menu::{ContextMenu, ContextMenuEvent, ContextMenuEventBufExt};
-use nativeview_store::NodeId;
+use nativeview_store::{NodeId, Rgba};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::menu::{CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, render_menu_html};
 
-/// CSS injected once into `<head>` for top-layer context menu popovers.
-const POPOVER_CSS: &str = "\
-[data-nv-cm-popover]{position:fixed;inset:auto;margin:0;padding:6px 0;min-width:180px;max-width:320px;\
-border-radius:10px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;\
-box-shadow:0 12px 32px rgba(15,23,42,.18);font-family:system-ui,-apple-system,sans-serif;font-size:14px;z-index:2147483647;}\
-.nv-cm-title{padding:4px 12px 6px;font-size:12px;font-weight:600;color:#64748b;}\
-.nv-cm-sec{padding:4px 12px 2px;font-size:11px;font-weight:600;text-transform:uppercase;color:#64748b;}\
-.nv-cm-sep{height:1px;margin:4px 0;background:#e2e8f0;}\
-.nv-cm-item,.nv-cm-back{display:flex;align-items:center;gap:8px;width:calc(100% - 8px);margin:0 4px;min-height:32px;padding:4px 8px;\
-border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;cursor:pointer;font:inherit;box-sizing:border-box;}\
-.nv-cm-item:hover,.nv-cm-item:focus,.nv-cm-item:focus-visible,.nv-cm-back:hover,.nv-cm-back:focus,.nv-cm-back:focus-visible{background:#eff6ff;outline:none;}\
-.nv-cm-item[data-destructive='true']{color:#dc2626;}\
-.nv-cm-item[aria-disabled='true']{opacity:.45;cursor:not-allowed;}\
-.nv-cm-check{width:14px;text-align:center;flex:none;}\
-.nv-cm-body{display:flex;flex-direction:column;flex:1;min-width:0;}\
-.nv-cm-sub{font-size:12px;color:#64748b;}\
-.nv-cm-chev{margin-left:auto;opacity:.65;}\
-@media(prefers-color-scheme:dark){\
-[data-nv-cm-popover]{border-color:#334155;background:#1e293b;color:#f8fafc;}\
-.nv-cm-sep{background:#334155;}\
-.nv-cm-title,.nv-cm-sec,.nv-cm-sub{color:#94a3b8;}\
-.nv-cm-item:hover,.nv-cm-item:focus,.nv-cm-item:focus-visible,.nv-cm-back:hover,.nv-cm-back:focus,.nv-cm-back:focus-visible{background:#334155;}\
-.nv-cm-item[data-destructive='true']{color:#f87171;}}";
+fn rgba_hex(c: Rgba) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+/// Builds the top-layer Popover stylesheet directly from single-source `CONTEXT_MENU_POLICY`.
+fn build_popover_css() -> String {
+    let min_w = CONTEXT_MENU_MIN_WIDTH_PX;
+    let max_w = CONTEXT_MENU_MAX_WIDTH_PX;
+    let item_h = CONTEXT_MENU_ITEM_HEIGHT_PX;
+    let radius = CONTEXT_MENU_CORNER_RADIUS_PX;
+    let pad_y = CONTEXT_MENU_PADDING_Y_PX;
+    let pad_x = CONTEXT_MENU_PADDING_X_PX;
+    let item_pad_x = pad_x.saturating_sub(4);
+    let disabled_alpha = menu_disabled_alpha();
+
+    let bg_l = rgba_hex(menu_bg_color(false));
+    let border_l = rgba_hex(menu_border_color(false));
+    let text_l = rgba_hex(menu_text_color(false));
+    let sub_l = rgba_hex(menu_subtitle_color(false));
+    let hover_l = rgba_hex(menu_hover_bg_color(false));
+    let destr_l = rgba_hex(menu_destructive_color(false));
+    let sep_l = rgba_hex(menu_separator_color(false));
+
+    let bg_d = rgba_hex(menu_bg_color(true));
+    let border_d = rgba_hex(menu_border_color(true));
+    let text_d = rgba_hex(menu_text_color(true));
+    let sub_d = rgba_hex(menu_subtitle_color(true));
+    let hover_d = rgba_hex(menu_hover_bg_color(true));
+    let destr_d = rgba_hex(menu_destructive_color(true));
+    let sep_d = rgba_hex(menu_separator_color(true));
+
+    format!(
+        "[data-nv-cm-popover]{{position:fixed;inset:auto;margin:0;padding:{pad_y}px 0;\
+         min-width:{min_w}px;max-width:{max_w}px;border-radius:{radius}px;border:1px solid {border_l};\
+         background:{bg_l};color:{text_l};box-shadow:0 12px 32px rgba(15,23,42,.18);\
+         font-family:system-ui,-apple-system,sans-serif;font-size:14px;z-index:2147483647;}}\
+         .nv-cm-title{{padding:4px {pad_x}px 6px;font-size:12px;font-weight:600;color:{sub_l};}}\
+         .nv-cm-sec{{padding:4px {pad_x}px 2px;font-size:11px;font-weight:600;text-transform:uppercase;color:{sub_l};}}\
+         .nv-cm-sep{{height:1px;margin:4px 0;background:{sep_l};}}\
+         .nv-cm-item,.nv-cm-back{{display:flex;align-items:center;gap:8px;width:calc(100% - 8px);margin:0 4px;\
+         min-height:{item_h}px;padding:4px {item_pad_x}px;border:0;border-radius:6px;background:transparent;\
+         color:inherit;text-align:left;cursor:pointer;font:inherit;box-sizing:border-box;}}\
+         .nv-cm-item:hover,.nv-cm-item:focus,.nv-cm-item:focus-visible,.nv-cm-back:hover,.nv-cm-back:focus,.nv-cm-back:focus-visible{{background:{hover_l};outline:none;}}\
+         .nv-cm-item[data-destructive='true']{{color:{destr_l};}}\
+         .nv-cm-item[aria-disabled='true']{{opacity:{disabled_alpha};cursor:not-allowed;}}\
+         .nv-cm-check{{width:14px;text-align:center;flex:none;}}\
+         .nv-cm-body{{display:flex;flex-direction:column;flex:1;min-width:0;}}\
+         .nv-cm-sub{{font-size:12px;color:{sub_l};}}\
+         .nv-cm-chev{{margin-left:auto;opacity:.65;}}\
+         @media(prefers-color-scheme:dark){{\
+         [data-nv-cm-popover]{{border-color:{border_d};background:{bg_d};color:{text_d};}}\
+         .nv-cm-sep{{background:{sep_d};}}\
+         .nv-cm-title,.nv-cm-sec,.nv-cm-sub{{color:{sub_d};}}\
+         .nv-cm-item:hover,.nv-cm-item:focus,.nv-cm-item:focus-visible,.nv-cm-back:hover,.nv-cm-back:focus,.nv-cm-back:focus-visible{{background:{hover_d};}}\
+         .nv-cm-item[data-destructive='true']{{color:{destr_d};}}}}"
+    )
+}
 
 pub(crate) struct ActivePopover {
     pub node_id: NodeId,
     pub nav: MenuNavState,
     pub element: web_sys::HtmlElement,
+    pub sinks: WebRootEventSinks,
+    pub requested_deferred: Vec<u32>,
+    pub previous_focus: Option<web_sys::HtmlElement>,
+    click_cb: Closure<dyn FnMut(web_sys::Event)>,
+    key_cb: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+    doc_pointerdown: Option<(web_sys::Document, Closure<dyn FnMut(web_sys::Event)>)>,
+}
+
+impl ActivePopover {
+    fn detach_listeners(&self) {
+        let _ = self
+            .element
+            .remove_event_listener_with_callback("click", self.click_cb.as_ref().unchecked_ref());
+        let _ = self
+            .element
+            .remove_event_listener_with_callback("keydown", self.key_cb.as_ref().unchecked_ref());
+        if let Some((ref doc, ref cb)) = self.doc_pointerdown {
+            let _ = doc.remove_event_listener_with_callback(
+                "pointerdown",
+                cb.as_ref().unchecked_ref(),
+            );
+        }
+    }
 }
 
 #[derive(Default)]
@@ -67,7 +129,8 @@ fn ensure_popover_stylesheet(doc: &web_sys::Document) {
     }
     if let Ok(style) = doc.create_element("style") {
         let _ = style.set_attribute("id", "nv-cm-styles");
-        style.set_text_content(Some(POPOVER_CSS));
+        let css = build_popover_css();
+        style.set_text_content(Some(&css));
         if let Some(head) = doc.head() {
             let _ = head.append_child(&style);
         }
@@ -101,37 +164,67 @@ fn focus_active_item(el: &web_sys::HtmlElement) {
 }
 
 /// Refreshes an already-open popover in place when `ContextMenu` spec or `deferred_resolution`
-/// updates from Rust.
+/// updates from Rust, re-clamping roving focus and requesting any newly introduced deferred IDs.
 pub(crate) fn refresh_open_popover_if_matching(node: NodeId, spec: &CachedMenuSpec) {
-    ACTIVE_POPOVER.with(|slot| {
+    let newly_pending = ACTIVE_POPOVER.with(|slot| {
         let mut guard = slot.borrow_mut();
-        let Some(active) = guard.as_mut() else {
-            return;
-        };
+        let active = guard.as_mut()?;
         if active.node_id != node {
-            return;
+            return None;
         }
+        active.nav.reclamp_focus(spec);
         let mut html = String::new();
         render_menu_html(spec, &active.nav, &mut html);
         active.element.set_inner_html(&html);
         focus_active_item(&active.element);
+
+        let mut fresh = Vec::new();
+        for &def_id in &spec.pending_deferred_ids {
+            if !active.requested_deferred.contains(&def_id) {
+                active.requested_deferred.push(def_id);
+                fresh.push(def_id);
+            }
+        }
+        Some((active.sinks.clone(), fresh))
     });
+    if let Some((sinks, fresh)) = newly_pending {
+        for def_id in fresh {
+            sinks.emit(|q, sid, ts| q.push_context_menu_deferred_request(sid, node, ts, def_id));
+        }
+    }
 }
 
-/// Closes any currently open popover and emits `WillClose` + `DidClose` when `emit` is set.
-pub(crate) fn close_open_popover(sinks: Option<&nativeview_backend_web::WebRootEventSinks>) {
-    let closed_node = ACTIVE_POPOVER.with(|slot| {
-        let active = slot.borrow_mut().take()?;
-        hide_top_layer(&active.element);
-        active.element.remove();
-        Some(active.node_id)
-    });
-    if let (Some(node_id), Some(sinks)) = (closed_node, sinks) {
-        sinks.emit(|q, sid, ts| {
+/// Closes the currently open popover only when it belongs to `node`.
+pub(crate) fn close_open_popover_if_matching(node: NodeId, emit_events: bool) {
+    let matches = ACTIVE_POPOVER.with(|slot| slot.borrow().as_ref().is_some_and(|a| a.node_id == node));
+    if matches {
+        close_open_popover(emit_events);
+    }
+}
+
+/// Closes any currently open popover, removes all attached event listeners, restores trigger
+/// focus, and emits `WillClose` + `DidClose` when `emit_events` is `true`.
+pub(crate) fn close_open_popover(emit_events: bool) {
+    let closed = ACTIVE_POPOVER.with(|slot| slot.borrow_mut().take());
+    let Some(active) = closed else {
+        return;
+    };
+    active.detach_listeners();
+    hide_top_layer(&active.element);
+    active.element.remove();
+    if let Some(ref prev) = active.previous_focus
+        && prev.is_connected()
+    {
+        let _ = prev.focus();
+    }
+    if emit_events {
+        let node_id = active.node_id;
+        active.sinks.emit(|q, sid, ts| {
             q.push_context_menu_will_close(sid, node_id, ts);
             q.push_context_menu_did_close(sid, node_id, ts);
         });
     }
+    // `active` drops here, releasing `click_cb`, `key_cb`, and `doc_pointerdown`.
 }
 
 fn cancel_touch_timer() {
@@ -150,8 +243,9 @@ fn open_popover_for_node(
     node_id: NodeId,
     client_x: f32,
     client_y: f32,
+    trigger_el: Option<web_sys::HtmlElement>,
     specs: &Arc<Mutex<HashMap<NodeId, (CachedMenuSpec, bool)>>>,
-    sinks: &nativeview_backend_web::WebRootEventSinks,
+    sinks: &WebRootEventSinks,
 ) {
     let spec = {
         let map = specs.lock().unwrap_or_else(|e| e.into_inner());
@@ -164,11 +258,16 @@ fn open_popover_for_node(
         s.clone()
     };
 
-    close_open_popover(Some(sinks));
+    close_open_popover(true);
 
     let Some(win) = web_sys::window() else { return };
     let Some(doc) = win.document() else { return };
     ensure_popover_stylesheet(&doc);
+
+    let previous_focus = doc
+        .active_element()
+        .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        .or(trigger_el);
 
     let vw = win
         .inner_width()
@@ -212,7 +311,7 @@ fn open_popover_for_node(
     }
     show_top_layer(&el);
     let rect = el.get_bounding_client_rect();
-    let (clamped_x, clamped_y) = nativeview_context_menu::policy::clamp_menu_origin(
+    let (clamped_x, clamped_y) = clamp_menu_origin(
         client_x,
         client_y,
         rect.width() as f32,
@@ -234,7 +333,7 @@ fn open_popover_for_node(
     }
     sinks.emit(|q, sid, ts| q.push_context_menu_did_open(sid, node_id, ts));
 
-    // Attach popover-local click & keyboard handlers.
+    // Popover-local click listener (owned by ActivePopover, removed on close).
     let specs_click = Arc::clone(specs);
     let sinks_click = sinks.clone();
     let click_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
@@ -290,14 +389,14 @@ fn open_popover_for_node(
             if let Some(nid) = active_node {
                 sinks_click.emit(|q, sid, ts| q.push_context_menu_action(sid, nid, ts, item_id));
                 if !keep_open {
-                    close_open_popover(Some(&sinks_click));
+                    close_open_popover(true);
                 }
             }
         }
     });
     let _ = el.add_event_listener_with_callback("click", click_cb.as_ref().unchecked_ref());
-    click_cb.forget();
 
+    // Popover-local keyboard listener (owned by ActivePopover, removed on close).
     let specs_key = Arc::clone(specs);
     let sinks_key = sinks.clone();
     let key_cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
@@ -325,21 +424,39 @@ fn open_popover_for_node(
             MenuNavOutcome::Activate { item_id, keep_open } => {
                 sinks_key.emit(|q, sid, ts| q.push_context_menu_action(sid, nid, ts, item_id));
                 if !keep_open {
-                    close_open_popover(Some(&sinks_key));
+                    close_open_popover(true);
                 }
             }
-            MenuNavOutcome::Close => close_open_popover(Some(&sinks_key)),
+            MenuNavOutcome::Close => close_open_popover(true),
             MenuNavOutcome::Updated | MenuNavOutcome::Ignored => {}
         }
     });
     let _ = el.add_event_listener_with_callback("keydown", key_cb.as_ref().unchecked_ref());
-    key_cb.forget();
+
+    // Document-level outside pointer-down light-dismiss (owned by ActivePopover, removed on close).
+    let doc_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
+        let is_inside = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|target_el| target_el.closest("[data-nv-cm-popover]").ok().flatten())
+            .is_some();
+        if !is_inside {
+            close_open_popover(true);
+        }
+    });
+    let _ = doc.add_event_listener_with_callback("pointerdown", doc_cb.as_ref().unchecked_ref());
 
     ACTIVE_POPOVER.with(|slot| {
         *slot.borrow_mut() = Some(ActivePopover {
             node_id,
             nav,
             element: el,
+            sinks: sinks.clone(),
+            requested_deferred: pending,
+            previous_focus,
+            click_cb,
+            key_cb,
+            doc_pointerdown: Some((doc, doc_cb)),
         });
     });
 }
@@ -348,13 +465,13 @@ fn find_context_menu_node(
     target: Option<web_sys::EventTarget>,
     root: &web_sys::Element,
     specs: &Arc<Mutex<HashMap<NodeId, (CachedMenuSpec, bool)>>>,
-) -> Option<NodeId> {
+) -> Option<(NodeId, Option<web_sys::HtmlElement>)> {
     let el = nativeview_backend_web::target_to_element(target)?;
     let chain = nativeview_backend_web::collect_ancestors(&el, root);
     let map = specs.lock().unwrap_or_else(|e| e.into_inner());
-    chain.iter().find_map(|&(nid, _)| {
+    chain.into_iter().find_map(|(nid, anc_el)| {
         let (_, disabled) = map.get(&nid)?;
-        (!*disabled).then_some(nid)
+        (!*disabled).then(|| (nid, anc_el.dyn_into::<web_sys::HtmlElement>().ok()))
     })
 }
 
@@ -367,14 +484,14 @@ pub(crate) fn attach_root_listeners(
     let sinks1 = ctx.sinks.clone();
     let specs1 = Arc::clone(specs);
     ctx.on_root("contextmenu", false, move |ev| {
-        let Some(nid) = find_context_menu_node(ev.target(), &r1, &specs1) else {
+        let Some((nid, trigger_el)) = find_context_menu_node(ev.target(), &r1, &specs1) else {
             return;
         };
         ev.prevent_default();
         let (x, y) = ev
             .dyn_ref::<web_sys::MouseEvent>()
             .map_or((16.0, 16.0), |m| (m.client_x() as f32, m.client_y() as f32));
-        open_popover_for_node(nid, x, y, &specs1, &sinks1);
+        open_popover_for_node(nid, x, y, trigger_el, &specs1, &sinks1);
     });
 
     // 2. Touch long-press trigger (`CONTEXT_MENU_LONG_PRESS_MS`).
@@ -391,7 +508,7 @@ pub(crate) fn attach_root_listeners(
             return;
         }
         let Some(touch) = touches.get(0) else { return };
-        let Some(nid) = find_context_menu_node(ev.target(), &r2, &specs2) else {
+        let Some((nid, trigger_el)) = find_context_menu_node(ev.target(), &r2, &specs2) else {
             return;
         };
         let x = f64::from(touch.client_x());
@@ -399,7 +516,7 @@ pub(crate) fn attach_root_listeners(
         let specs_t = Arc::clone(&specs2);
         let sinks_t = sinks2.clone();
         let cb = Closure::<dyn FnMut()>::new(move || {
-            open_popover_for_node(nid, x as f32, y as f32, &specs_t, &sinks_t);
+            open_popover_for_node(nid, x as f32, y as f32, trigger_el.clone(), &specs_t, &sinks_t);
         });
         if let Some(win) = web_sys::window()
             && let Ok(tid) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
@@ -438,18 +555,6 @@ pub(crate) fn attach_root_listeners(
     ctx.on_root("touchend", false, |_| cancel_touch_timer());
     ctx.on_root("touchcancel", false, |_| cancel_touch_timer());
 
-    // 3. Outside pointer-down light-dismiss.
-    let sinks3 = ctx.sinks.clone();
-    ctx.on_root("pointerdown", false, move |ev| {
-        let is_inside = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .and_then(|el| el.closest("[data-nv-cm-popover]").ok().flatten())
-            .is_some();
-        if !is_inside {
-            close_open_popover(Some(&sinks3));
-        }
-    });
     let _ = ContextMenu::KEY;
     let _ = ContextMenuEvent::Action;
 }

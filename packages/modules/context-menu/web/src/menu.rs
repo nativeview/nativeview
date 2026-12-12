@@ -5,7 +5,7 @@ use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_context_menu::policy::clamp_menu_origin;
 use nativeview_context_menu::{
     ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView, ContextMenuSpecView,
-    MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
+    MAX_CONTEXT_MENU_DEPTH, MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
 };
 
 /// Owned snapshot of one menu element cached per mounted context-menu node.
@@ -71,7 +71,8 @@ impl CachedMenuSpec {
         deferred: Option<ContextMenuDeferredView<'_>>,
     ) -> Self {
         let mut pending = Vec::new();
-        let items = collect_items(spec.items(), deferred, &mut pending);
+        let mut visited_deferred = Vec::new();
+        let items = collect_items(spec.items(), deferred, &mut pending, &mut visited_deferred, 0);
         Self {
             title: spec.title().to_owned(),
             items,
@@ -85,7 +86,12 @@ fn collect_items(
     view: ContextMenuItemsView<'_>,
     deferred: Option<ContextMenuDeferredView<'_>>,
     pending: &mut Vec<u32>,
+    visited_deferred: &mut Vec<u32>,
+    depth: usize,
 ) -> Vec<CachedMenuItem> {
+    if depth > MAX_CONTEXT_MENU_DEPTH {
+        return Vec::new();
+    }
     let mut out = Vec::with_capacity(view.len());
     for elem in view.iter() {
         match elem {
@@ -117,7 +123,7 @@ fn collect_items(
                 options,
                 children,
             } => {
-                let kids = collect_items(children, deferred, pending);
+                let kids = collect_items(children, deferred, pending, visited_deferred, depth + 1);
                 out.push(CachedMenuItem::Submenu {
                     id,
                     title: title.to_owned(),
@@ -129,8 +135,14 @@ fn collect_items(
             }
             ContextMenuElementRef::Separator => out.push(CachedMenuItem::Separator),
             ContextMenuElementRef::Deferred { deferred_id } => {
+                if visited_deferred.contains(&deferred_id) {
+                    continue;
+                }
                 if let Some(resolved) = deferred.and_then(|d| d.find(deferred_id)) {
-                    let spliced = collect_items(resolved, deferred, pending);
+                    visited_deferred.push(deferred_id);
+                    let spliced =
+                        collect_items(resolved, deferred, pending, visited_deferred, depth + 1);
+                    visited_deferred.pop();
                     out.extend(spliced);
                 } else {
                     if !pending.contains(&deferred_id) {
@@ -332,6 +344,17 @@ impl MenuNavState {
         let rows = st.active_rows(spec);
         st.focused_index = rows.iter().position(FlatMenuRow::is_focusable);
         st
+    }
+
+    /// Re-clamps `focused_index` after live spec or deferred resolution updates.
+    pub fn reclamp_focus(&mut self, spec: &CachedMenuSpec) {
+        let rows = self.active_rows(spec);
+        if self
+            .focused_index
+            .is_none_or(|i| i >= rows.len() || !rows[i].is_focusable())
+        {
+            self.focused_index = rows.iter().position(FlatMenuRow::is_focusable);
+        }
     }
 
     /// Resolves the active submenu's items according to `submenu_path`.

@@ -3,10 +3,25 @@
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_context_menu::{
     ContextMenu, ContextMenuDeferredView, ContextMenuElementRef, ContextMenuEventBufExt,
-    ContextMenuItemsView, MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
-    read_context_menu_deferred, read_context_menu_spec,
+    ContextMenuItemsView, MAX_CONTEXT_MENU_DEPTH, MenuActionAttributes, MenuItemState,
+    MenuSubmenuOptions, read_context_menu_deferred, read_context_menu_spec,
 };
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::Interaction;
+
+fn is_subtree_disabled(store: &NodeStore, node: NodeId) -> bool {
+    let mut cur = Some(node);
+    while let Some(n) = cur {
+        if store
+            .try_row::<Interaction>(n)
+            .is_some_and(|i| i.disabled())
+        {
+            return true;
+        }
+        cur = store.parent(n);
+    }
+    false
+}
 
 /// Owned menu tree element stored inside [`ContextMenuTuiState`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +120,10 @@ pub struct ContextMenuTuiState {
     pub rows: Vec<TuiMenuRow>,
     /// Highlighted row index in `rows`.
     pub active_row: Option<usize>,
+    /// Deferred placeholder IDs already requested for this open session.
+    pub requested_deferred: Vec<u32>,
+    /// Newly discovered deferred IDs waiting to be emitted on next event flush.
+    pub unemitted_deferred: Vec<u32>,
 }
 
 impl ContextMenuTuiState {
@@ -117,13 +136,14 @@ impl ContextMenuTuiState {
         events: &mut EventBatchBuf,
     ) -> Option<Self> {
         let row = store.try_row::<ContextMenu>(node)?;
-        if row.disabled() {
+        if row.disabled() || is_subtree_disabled(store, node) {
             return None;
         }
         let spec = read_context_menu_spec(store, row.spec())?;
         let deferred = read_context_menu_deferred(store, row.deferred_resolution());
         let mut pending = Vec::new();
-        let items = collect_tui_items(spec.items(), deferred, &mut pending);
+        let mut visited = Vec::new();
+        let items = collect_tui_items(spec.items(), deferred, &mut pending, &mut visited, 0);
 
         events.push_context_menu_will_open(surface, node, timestamp);
         for &deferred_id in &pending {
@@ -137,6 +157,8 @@ impl ContextMenuTuiState {
             submenu_path: Vec::new(),
             rows: Vec::new(),
             active_row: None,
+            requested_deferred: pending,
+            unemitted_deferred: Vec::new(),
         };
         st.rebuild_rows();
         st.active_row = st.rows.iter().position(TuiMenuRow::is_focusable);
@@ -149,7 +171,7 @@ impl ContextMenuTuiState {
         let Some(row) = store.try_row::<ContextMenu>(self.node) else {
             return false;
         };
-        if row.disabled() {
+        if row.disabled() || is_subtree_disabled(store, self.node) {
             return false;
         }
         let Some(spec) = read_context_menu_spec(store, row.spec()) else {
@@ -157,14 +179,41 @@ impl ContextMenuTuiState {
         };
         let deferred = read_context_menu_deferred(store, row.deferred_resolution());
         let mut pending = Vec::new();
+        let mut visited = Vec::new();
         self.title = spec.title().to_owned();
-        self.items = collect_tui_items(spec.items(), deferred, &mut pending);
+        self.items = collect_tui_items(spec.items(), deferred, &mut pending, &mut visited, 0);
+        for deferred_id in pending {
+            if !self.requested_deferred.contains(&deferred_id) {
+                self.requested_deferred.push(deferred_id);
+                self.unemitted_deferred.push(deferred_id);
+            }
+        }
         self.rebuild_rows();
         if self
             .active_row
             .is_none_or(|i| i >= self.rows.len() || !self.rows[i].is_focusable())
         {
             self.active_row = self.rows.iter().position(TuiMenuRow::is_focusable);
+        }
+        true
+    }
+
+    /// Refreshes state from `store` and emits any newly discovered `DeferredRequest`s into
+    /// `events` (or `WillClose` + `DidClose` if disabled/detached).
+    pub fn sync_from_store_with_events(
+        &mut self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool {
+        if !self.sync_from_store(store) {
+            events.push_context_menu_will_close(surface, self.node, timestamp);
+            events.push_context_menu_did_close(surface, self.node, timestamp);
+            return false;
+        }
+        for deferred_id in self.unemitted_deferred.drain(..) {
+            events.push_context_menu_deferred_request(surface, self.node, timestamp, deferred_id);
         }
         true
     }
@@ -397,7 +446,12 @@ fn collect_tui_items(
     view: ContextMenuItemsView<'_>,
     deferred: Option<ContextMenuDeferredView<'_>>,
     pending: &mut Vec<u32>,
+    visited_deferred: &mut Vec<u32>,
+    depth: usize,
 ) -> Vec<TuiMenuItem> {
+    if depth > MAX_CONTEXT_MENU_DEPTH {
+        return Vec::new();
+    }
     let mut out = Vec::with_capacity(view.len());
     for elem in view.iter() {
         match elem {
@@ -424,7 +478,7 @@ fn collect_tui_items(
                 children,
                 ..
             } => {
-                let kids = collect_tui_items(children, deferred, pending);
+                let kids = collect_tui_items(children, deferred, pending, visited_deferred, depth + 1);
                 out.push(TuiMenuItem::Submenu {
                     id,
                     title: title.to_owned(),
@@ -434,8 +488,19 @@ fn collect_tui_items(
             }
             ContextMenuElementRef::Separator => out.push(TuiMenuItem::Separator),
             ContextMenuElementRef::Deferred { deferred_id } => {
+                if visited_deferred.contains(&deferred_id) {
+                    continue;
+                }
                 if let Some(resolved) = deferred.and_then(|d| d.find(deferred_id)) {
-                    out.extend(collect_tui_items(resolved, deferred, pending));
+                    visited_deferred.push(deferred_id);
+                    out.extend(collect_tui_items(
+                        resolved,
+                        deferred,
+                        pending,
+                        visited_deferred,
+                        depth + 1,
+                    ));
+                    visited_deferred.pop();
                 } else {
                     if !pending.contains(&deferred_id) {
                         pending.push(deferred_id);

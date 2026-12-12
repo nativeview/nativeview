@@ -2,6 +2,8 @@
 //! [`ContextMenuSpec`] (`nv.res.context_menu_spec`) and [`ContextMenuDeferred`]
 //! (`nv.res.context_menu_deferred`).
 
+mod deferred;
+
 use nativeview_abi::{Key64, NodeId};
 use nativeview_store::{
     FlatResource, ValidatedWords, padded_word_len, read_str_words_unchecked, validate_str_words,
@@ -9,13 +11,14 @@ use nativeview_store::{
 };
 
 use crate::types::{
-    CONTEXT_MENU_WIRE_VERSION, ContextMenuDeferred, ContextMenuItem, ContextMenuSpec,
-    ELEMENT_KIND_ACTION, ELEMENT_KIND_DEFERRED, ELEMENT_KIND_SEPARATOR, ELEMENT_KIND_SUBMENU,
-    MAX_CONTEXT_MENU_DEPTH, MAX_CONTEXT_MENU_ITEMS, MAX_CONTEXT_MENU_STR_BYTES,
-    MAX_DEFERRED_ENTRIES, MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
-    PreviewCommitStyle, PreviewConfig, SPEC_FLAG_HAS_AUXILIARY_PREVIEW, SPEC_FLAG_HAS_PREVIEW,
-    SPEC_FLAGS_ALL, SPEC_HEADER_WORDS,
+    CONTEXT_MENU_WIRE_VERSION, ContextMenuItem, ContextMenuSpec, ELEMENT_KIND_ACTION,
+    ELEMENT_KIND_DEFERRED, ELEMENT_KIND_SEPARATOR, ELEMENT_KIND_SUBMENU, MAX_CONTEXT_MENU_DEPTH,
+    MAX_CONTEXT_MENU_ITEMS, MAX_CONTEXT_MENU_STR_BYTES, MenuActionAttributes, MenuItemState,
+    MenuSubmenuOptions, PreviewCommitStyle, PreviewConfig, SPEC_FLAG_HAS_AUXILIARY_PREVIEW,
+    SPEC_FLAG_HAS_PREVIEW, SPEC_FLAGS_ALL, SPEC_HEADER_WORDS,
 };
+
+pub use deferred::ContextMenuDeferredView;
 
 /// Zero-copy borrowed reference to one encoded menu element inside [`ContextMenuSpecView`] or
 /// [`ContextMenuDeferredView`].
@@ -63,9 +66,9 @@ pub enum ContextMenuElementRef<'a> {
 /// Zero-copy, zero-allocation borrowed list of sibling elements inside a validated flat buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextMenuItemsView<'a> {
-    words: &'a [u32],
-    start: usize,
-    count: usize,
+    pub(crate) words: &'a [u32],
+    pub(crate) start: usize,
+    pub(crate) count: usize,
 }
 
 impl<'a> ContextMenuItemsView<'a> {
@@ -121,7 +124,7 @@ fn skip_str_words(words: &[u32], pos: &mut usize) -> Option<()> {
     Some(())
 }
 
-fn skip_element(words: &[u32], pos: &mut usize) -> Option<()> {
+pub(crate) fn skip_element(words: &[u32], pos: &mut usize) -> Option<()> {
     let kind = *words.get(*pos)?;
     *pos = pos.checked_add(1)?;
     match kind {
@@ -308,53 +311,11 @@ impl<'a> ContextMenuSpecView<'a> {
     }
 }
 
-/// Zero-copy borrowed view over a validated [`ContextMenuDeferred`] word buffer.
-#[derive(Debug, Clone, Copy)]
-pub struct ContextMenuDeferredView<'a> {
-    words: &'a [u32],
-}
-
-impl<'a> ContextMenuDeferredView<'a> {
-    /// Revision number bumped whenever new deferred entries are resolved.
-    #[inline]
-    pub fn revision(&self) -> u32 {
-        self.words.get(1).copied().unwrap_or(0)
-    }
-
-    /// Number of resolved deferred entries in this resource.
-    #[inline]
-    pub fn entry_count(&self) -> usize {
-        self.words.get(2).copied().unwrap_or(0) as usize
-    }
-
-    /// Finds the resolved items for `deferred_id` with zero heap allocations.
-    pub fn find(&self, deferred_id: u32) -> Option<ContextMenuItemsView<'a>> {
-        let entries = self.entry_count();
-        let mut pos = 3usize;
-        for _ in 0..entries {
-            let id = *self.words.get(pos)?;
-            let count = *self.words.get(pos + 1)? as usize;
-            pos += 2;
-            let start = pos;
-            for _ in 0..count {
-                skip_element(self.words, &mut pos)?;
-            }
-            if id == deferred_id {
-                return Some(ContextMenuItemsView {
-                    words: self.words,
-                    start,
-                    count,
-                });
-            }
-        }
-        None
-    }
-}
-
-fn write_elements(
+pub(crate) fn write_elements(
     items: &[ContextMenuItem],
     depth: usize,
     total: &mut usize,
+    allow_deferred: bool,
     out: &mut Vec<u32>,
 ) -> bool {
     if depth > MAX_CONTEXT_MENU_DEPTH {
@@ -401,7 +362,7 @@ fn write_elements(
                 {
                     return false;
                 }
-                if !write_elements(&sub.items, depth + 1, total, out) {
+                if !write_elements(&sub.items, depth + 1, total, allow_deferred, out) {
                     return false;
                 }
             }
@@ -409,6 +370,9 @@ fn write_elements(
                 out.push(ELEMENT_KIND_SEPARATOR);
             }
             ContextMenuItem::Deferred { deferred_id } => {
+                if !allow_deferred {
+                    return false;
+                }
                 out.push(ELEMENT_KIND_DEFERRED);
                 out.push(*deferred_id);
             }
@@ -417,12 +381,13 @@ fn write_elements(
     true
 }
 
-fn validate_elements(
+pub(crate) fn validate_elements(
     words: &[u32],
     pos: &mut usize,
     count: usize,
     depth: usize,
     total: &mut usize,
+    allow_deferred: bool,
 ) -> bool {
     if depth > MAX_CONTEXT_MENU_DEPTH {
         return false;
@@ -474,13 +439,20 @@ fn validate_elements(
                 {
                     return false;
                 }
-                if !validate_elements(words, pos, child_count as usize, depth + 1, total) {
+                if !validate_elements(
+                    words,
+                    pos,
+                    child_count as usize,
+                    depth + 1,
+                    total,
+                    allow_deferred,
+                ) {
                     return false;
                 }
             }
             ELEMENT_KIND_SEPARATOR => {}
             ELEMENT_KIND_DEFERRED => {
-                if words.get(*pos).is_none() {
+                if !allow_deferred || words.get(*pos).is_none() {
                     return false;
                 }
                 *pos += 1;
@@ -536,7 +508,7 @@ impl FlatResource for ContextMenuSpec {
         }
         out.push(self.items.len() as u32);
         let mut total = 0usize;
-        if !write_elements(&self.items, 0, &mut total, out) {
+        if !write_elements(&self.items, 0, &mut total, true, out) {
             out.truncate(start);
             return false;
         }
@@ -575,7 +547,7 @@ impl FlatResource for ContextMenuSpec {
         };
         pos += 1;
         let mut total = 0usize;
-        if !validate_elements(words, &mut pos, item_count as usize, 0, &mut total) {
+        if !validate_elements(words, &mut pos, item_count as usize, 0, &mut total, true) {
             return false;
         }
         pos == words.len()
@@ -584,62 +556,6 @@ impl FlatResource for ContextMenuSpec {
     #[inline]
     fn view<'a>(words: ValidatedWords<'a, Self>) -> Self::View<'a> {
         ContextMenuSpecView {
-            words: words.as_slice(),
-        }
-    }
-}
-
-impl FlatResource for ContextMenuDeferred {
-    const KIND: Key64 = Key64::of("nv.res.context_menu_deferred");
-
-    type View<'a> = ContextMenuDeferredView<'a>;
-
-    fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.entries.len() > MAX_DEFERRED_ENTRIES {
-            return false;
-        }
-        let start = out.len();
-        out.push(CONTEXT_MENU_WIRE_VERSION);
-        out.push(self.revision);
-        out.push(self.entries.len() as u32);
-        let mut total = 0usize;
-        for entry in &self.entries {
-            out.push(entry.deferred_id);
-            out.push(entry.items.len() as u32);
-            if !write_elements(&entry.items, 0, &mut total, out) {
-                out.truncate(start);
-                return false;
-            }
-        }
-        true
-    }
-
-    fn validate(words: &[u32]) -> bool {
-        if words.len() < 3 || words[0] != CONTEXT_MENU_WIRE_VERSION {
-            return false;
-        }
-        let entry_count = words[2] as usize;
-        if entry_count > MAX_DEFERRED_ENTRIES {
-            return false;
-        }
-        let mut pos = 3usize;
-        let mut total = 0usize;
-        for _ in 0..entry_count {
-            let (Some(&_deferred_id), Some(&item_count)) = (words.get(pos), words.get(pos + 1))
-            else {
-                return false;
-            };
-            pos += 2;
-            if !validate_elements(words, &mut pos, item_count as usize, 0, &mut total) {
-                return false;
-            }
-        }
-        pos == words.len()
-    }
-
-    #[inline]
-    fn view<'a>(words: ValidatedWords<'a, Self>) -> Self::View<'a> {
-        ContextMenuDeferredView {
             words: words.as_slice(),
         }
     }

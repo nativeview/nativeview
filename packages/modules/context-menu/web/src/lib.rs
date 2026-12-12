@@ -43,15 +43,27 @@ struct CoreAttrs {
     has_explicit_label: bool,
 }
 
+fn is_subtree_disabled(store: &NodeStore, node: NodeId) -> bool {
+    let mut cur = Some(node);
+    while let Some(n) = cur {
+        if store
+            .try_row::<Interaction>(n)
+            .is_some_and(|i| i.disabled())
+        {
+            return true;
+        }
+        cur = store.parent(n);
+    }
+    false
+}
+
 impl CoreAttrs {
     #[inline]
     fn resolve(store: &NodeStore, node: NodeId, row_disabled: bool) -> Self {
         let a11y = (node != NodeId::ROOT)
             .then(|| store.try_row::<Accessibility>(node))
             .flatten();
-        let core_disabled = store
-            .try_row::<Interaction>(node)
-            .is_some_and(|i| i.disabled());
+        let core_disabled = is_subtree_disabled(store, node);
         Self {
             effective_disabled: row_disabled || core_disabled,
             has_explicit_label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
@@ -199,7 +211,9 @@ impl WebTableSystem for ContextMenuWebSystem {
         }
 
         #[cfg(target_arch = "wasm32")]
-        if let Some(ref resolved) = cached {
+        if core.effective_disabled {
+            wasm::close_open_popover_if_matching(node, true);
+        } else if let Some(ref resolved) = cached {
             wasm::refresh_open_popover_if_matching(node, resolved);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -211,6 +225,8 @@ impl WebTableSystem for ContextMenuWebSystem {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&node);
+        #[cfg(target_arch = "wasm32")]
+        wasm::close_open_popover_if_matching(node, true);
     }
 
     fn reset(&self) {
@@ -219,7 +235,7 @@ impl WebTableSystem for ContextMenuWebSystem {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         #[cfg(target_arch = "wasm32")]
-        wasm::close_open_popover(None);
+        wasm::close_open_popover(false);
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -231,7 +247,7 @@ impl WebTableSystem for ContextMenuWebSystem {
             .is_empty();
         if !has_active {
             ctx.detach();
-            wasm::close_open_popover(None);
+            wasm::close_open_popover(false);
             return;
         }
         if ctx.is_attached() {
