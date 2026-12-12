@@ -165,13 +165,21 @@ unsafe extern "C" fn rt_destroy(handle: NvRuntimeHandle) {
         rt.core.wake.clear_sink();
         rt.core.intrinsic_size.clear();
         rt.core.host_router.clear_callbacks();
-        if !rt.core.lock.try_acquire_write_timeout(DESTROY_WAIT_TIMEOUT) {
+        let Some(write_guard) = rt.core.lock.write_guard_timeout(DESTROY_WAIT_TIMEOUT) else {
             set_last_error(
                 "destroy timed out waiting for active scene_acquire reader; leaking runtime to avoid UAF",
             );
             return;
-        }
-        // SAFETY: Exclusive write lock acquired above on owner thread ensures no active readers.
+        };
+        rt.core.host_router.shutdown();
+        rt.core
+            .pair_connected
+            .store(false, std::sync::atomic::Ordering::Release);
+        // SAFETY: `write_guard` grants exclusive write access on the owner thread with no active readers.
+        let res = unsafe { rt.core.take_owner_resources_locked() };
+        drop(write_guard);
+        rt.core.drop_owner_resources(res);
+        // SAFETY: `handle` was allocated by `Box::into_raw` in `rt_create`.
         drop(unsafe { Box::from_raw(handle.cast::<SurfaceRuntime>()) });
     });
 }

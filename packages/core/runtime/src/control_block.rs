@@ -43,8 +43,26 @@ pub(crate) struct SurfaceRuntimeCore {
     pub(crate) legacy_now_ms: AtomicU64,
     pub(crate) poisoned: AtomicBool,
     pub(crate) destroyed: AtomicBool,
+    pub(crate) owner_torn_down: AtomicBool,
     pub(crate) inner: UnsafeCell<RuntimeInner>,
 }
+
+/// `!Send` and session-bound resources extracted from `RuntimeInner` under the owner-thread
+/// `SceneLock` write guard so they are always dropped on the owner thread even if another thread
+/// transiently retains an upgraded `Arc<SurfaceRuntimeCore>` via `SurfaceRuntimeRef`.
+pub(crate) struct OwnerTeardownResources {
+    old_attachment: Option<crate::module::ModuleAttachmentGuard>,
+    old_app: Option<Box<dyn RuntimeApp>>,
+    old_binding: Option<crate::host_router::OwnerBindingHandle>,
+    old_direct: Option<crate::direct::DirectSurfaceBinding>,
+    old_pair: Option<PairSession>,
+    old_scene: Option<nativeview_layout::LaidOutScene<nativeview_layout::DynLayoutEngine>>,
+    old_keyed_measure_hooks: Vec<crate::state::KeyedLeafHookEntry>,
+    old_interceptors: crate::input::RuntimeInterceptorChain,
+    old_default_actions: crate::input::RuntimeDefaultActionChain,
+}
+
+const OWNER_DROP_WAIT_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(5);
 
 // SAFETY: `SurfaceRuntimeCore` enforces owner-thread affinity + `SceneLock` around every
 // mutable access to `inner`, while cross-thread methods only touch thread-safe fields or
@@ -61,6 +79,9 @@ impl Drop for SurfaceRuntimeCore {
         self.intrinsic_size.clear();
         self.host_router.shutdown();
         self.pair_connected.store(false, Ordering::Release);
+        if self.owner_torn_down.load(Ordering::Acquire) {
+            return;
+        }
         let inner = self.inner.get_mut();
         // Unregister from any `RuntimeModule` before tearing down the app.
         drop(inner.module_attachment.take());
@@ -70,10 +91,95 @@ impl Drop for SurfaceRuntimeCore {
             inner.direct_binding.take(),
             &self.host_router,
         );
+        if let Some(mut pair) = inner.pair.take() {
+            pair.shutdown();
+        }
     }
 }
 
 impl SurfaceRuntimeCore {
+    /// Extracts all `!Send` and session-bound resources out of `inner` while the caller holds
+    /// an exclusive `SceneLock` write guard on `self.owner_thread`.
+    ///
+    /// # Safety
+    /// Caller must hold an active exclusive write lock on `self.lock` on `self.owner_thread`.
+    pub(crate) unsafe fn take_owner_resources_locked(&self) -> OwnerTeardownResources {
+        // SAFETY: Caller holds exclusive write lock on `self.lock` on `self.owner_thread`.
+        let inner = unsafe { &mut *self.inner.get() };
+        inner.remove_app_tick_hooks();
+        let old_attachment = inner.module_attachment.take();
+        let old_app = inner.take_app();
+        let old_binding = inner.host_binding.take();
+        let old_direct = inner.direct_binding.take();
+        let old_pair = inner.pair.take();
+        if let Some(ref pair) = old_pair {
+            pair.disable_wake();
+        }
+        inner.state.invalidate_published_view();
+        inner.state.metrics.pair_connected = 0;
+        let old_scene = inner.state.scene.take();
+        let old_keyed_measure_hooks = std::mem::take(&mut inner.state.keyed_measure_hooks);
+        let old_interceptors = std::mem::replace(
+            &mut inner.state.input_interceptors,
+            crate::input::RuntimeInterceptorChain::new(),
+        );
+        let old_default_actions = std::mem::replace(
+            &mut inner.state.default_actions,
+            crate::input::RuntimeDefaultActionChain::new(),
+        );
+        self.owner_torn_down.store(true, Ordering::Release);
+        OwnerTeardownResources {
+            old_attachment,
+            old_app,
+            old_binding,
+            old_direct,
+            old_pair,
+            old_scene,
+            old_keyed_measure_hooks,
+            old_interceptors,
+            old_default_actions,
+        }
+    }
+
+    /// Drops resources extracted by [`Self::take_owner_resources_locked`] strictly outside
+    /// `self.lock` on the owner thread.
+    pub(crate) fn drop_owner_resources(&self, mut res: OwnerTeardownResources) {
+        drop(res.old_attachment);
+        unbind_and_drop_app_with_direct(
+            res.old_app,
+            res.old_binding,
+            res.old_direct,
+            &self.host_router,
+        );
+        if let Some(mut pair) = res.old_pair.take() {
+            pair.shutdown();
+            self.pair_connected.store(false, Ordering::Release);
+            let _ = self.wake.take_pending();
+        }
+        drop(res.old_scene);
+        drop(res.old_keyed_measure_hooks);
+        drop(res.old_interceptors);
+        drop(res.old_default_actions);
+    }
+
+    /// Tears down all `!Send` fields on the owner thread under `self.lock`'s write guard so a
+    /// background thread temporarily holding an upgraded `Arc<SurfaceRuntimeCore>` can never drop
+    /// `!Send` `RuntimeApp` or `LaidOutScene` off-thread.
+    pub(crate) fn teardown_on_owner_thread(&self) {
+        if self.owner_torn_down.load(Ordering::Acquire) {
+            return;
+        }
+        if self.check_owner_thread().is_err() {
+            return;
+        }
+        let Some(write_guard) = self.lock.write_guard_timeout(OWNER_DROP_WAIT_TIMEOUT) else {
+            return;
+        };
+        // SAFETY: `write_guard` grants exclusive write access on `self.owner_thread`.
+        let res = unsafe { self.take_owner_resources_locked() };
+        drop(write_guard);
+        self.drop_owner_resources(res);
+    }
     #[inline]
     pub(crate) fn check_owner_thread(&self) -> Result<(), RuntimeError> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -449,5 +555,82 @@ impl SurfaceRuntimeRef {
     /// Returns a snapshot of [`NvRuntimeMetrics`] (cross-thread safe).
     pub fn metrics(&self) -> Result<NvRuntimeMetrics, RuntimeError> {
         self.upgrade()?.metrics()
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::{Arc, Barrier, Mutex};
+    use std::thread::{self, ThreadId};
+
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_engine::Viewport;
+
+    use crate::app::{AppFrame, RuntimeApp};
+    use crate::surface::SurfaceRuntime;
+
+    /// `!Send` app (contains `Rc<Cell<_>>`) that records which thread dropped it.
+    struct OwnerThreadDropApp {
+        _not_send: Rc<Cell<u32>>,
+        dropped_on: Arc<Mutex<Option<ThreadId>>>,
+    }
+
+    impl RuntimeApp for OwnerThreadDropApp {
+        fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+            AppFrame::Clean
+        }
+
+        fn dispatch_events(&mut self, _events: nativeview_abi::ValidatedEvents<'_>) -> bool {
+            false
+        }
+    }
+
+    impl Drop for OwnerThreadDropApp {
+        fn drop(&mut self) {
+            *self.dropped_on.lock().expect("lock") = Some(thread::current().id());
+        }
+    }
+
+    #[test]
+    fn non_send_app_drops_on_owner_thread_even_when_bg_holds_upgraded_core() {
+        let owner_tid = thread::current().id();
+        let dropped_on = Arc::new(Mutex::new(None));
+        let mut rt = SurfaceRuntime::new(SurfaceId::new(7, 0), Viewport::default());
+        rt.attach_app(Box::new(OwnerThreadDropApp {
+            _not_send: Rc::new(Cell::new(42)),
+            dropped_on: Arc::clone(&dropped_on),
+        }))
+        .expect("attach");
+
+        let weak_ref = rt.weak_ref();
+        let held_core = Arc::clone(&rt.core);
+        let bg_ready = Arc::new(Barrier::new(2));
+        let owner_dropped = Arc::new(Barrier::new(2));
+
+        let bg_ready_clone = Arc::clone(&bg_ready);
+        let owner_dropped_clone = Arc::clone(&owner_dropped);
+        let bg = thread::spawn(move || {
+            // Simulate concurrent `SurfaceRuntimeRef::metrics` / `wake` holding an upgraded Arc.
+            assert!(weak_ref.metrics().is_ok());
+            bg_ready_clone.wait();
+            // Wait until the owner thread finishes dropping `SurfaceRuntime`.
+            owner_dropped_clone.wait();
+            // Final `Arc<SurfaceRuntimeCore>` now drops on this non-owner thread.
+            drop(held_core);
+            assert!(!weak_ref.is_alive());
+        });
+
+        bg_ready.wait();
+        drop(rt);
+        // App MUST already have been dropped on the owner thread BEFORE `bg` drops `held_core`.
+        assert_eq!(
+            *dropped_on.lock().expect("lock"),
+            Some(owner_tid),
+            "!Send RuntimeApp must drop on owner thread during SurfaceRuntime::drop"
+        );
+        owner_dropped.wait();
+        bg.join().expect("bg thread");
     }
 }

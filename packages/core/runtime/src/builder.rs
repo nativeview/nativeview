@@ -449,6 +449,7 @@ impl RuntimeBuilder {
                 legacy_now_ms: std::sync::atomic::AtomicU64::new(0),
                 poisoned: AtomicBool::new(false),
                 destroyed: AtomicBool::new(false),
+                owner_torn_down: AtomicBool::new(false),
                 inner: UnsafeCell::new(RuntimeInner {
                 app,
                 app_tick_hooks: Vec::new(),

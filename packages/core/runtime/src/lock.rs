@@ -311,6 +311,12 @@ impl SceneLock {
     }
 
     #[inline]
+    pub fn write_guard_timeout(&self, timeout: core::time::Duration) -> Option<WriteGuard<'_>> {
+        self.try_acquire_write_timeout(timeout)
+            .then(|| WriteGuard(self))
+    }
+
+    #[inline]
     pub fn read_guard(&self) -> Option<ReadGuard<'_>> {
         self.try_acquire_internal_read().then(|| ReadGuard(self))
     }

@@ -81,13 +81,15 @@ pub struct SurfaceRuntime {
 
 impl Drop for SurfaceRuntime {
     fn drop(&mut self) {
-        // Mark closing and clear host callbacks immediately even if a concurrent
-        // `RuntimeModule::reload` transiently holds an upgraded `Arc<SurfaceRuntimeCore>`.
+        // Mark closing and clear host callbacks immediately, then tear down `!Send` fields on the
+        // owner thread even if a concurrent `RuntimeModule::reload` or `SurfaceRuntimeRef`
+        // transiently holds an upgraded `Arc<SurfaceRuntimeCore>`.
         self.core.destroyed.store(true, Ordering::Release);
         self.core.wake.clear_sink();
         self.core.intrinsic_size.clear();
         self.core.host_router.shutdown();
         self.core.pair_connected.store(false, Ordering::Release);
+        self.core.teardown_on_owner_thread();
     }
 }
 
