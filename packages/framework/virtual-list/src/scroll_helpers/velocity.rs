@@ -32,9 +32,9 @@ pub struct OverscanConfig {
 impl Default for OverscanConfig {
     fn default() -> Self {
         Self {
-            base_px16: Px16::from_px_u32(160),
-            trailing_px16: Px16::from_px_u32(80),
-            max_leading_px16: Px16::from_px_u32(1_200),
+            base_px16: Px16::from_px_u32(320),
+            trailing_px16: Px16::from_px_u32(120),
+            max_leading_px16: Px16::from_px_u32(2_400),
             lookahead_secs: 0.25,
         }
     }
@@ -66,6 +66,9 @@ impl Default for PrefetchConfig {
 
 const VELOCITY_SAMPLES: usize = 4;
 const IDLE_SPEED_THRESHOLD_PX_S: f32 = 25.0;
+/// Assumed single-frame interval (ms) for estimating frame-1 onset velocity on the first
+/// scroll event after rest so directional overscan ramps immediately instead of waiting a frame.
+const ONSET_FRAME_MS: f64 = 16.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct ScrollSample {
@@ -81,6 +84,7 @@ pub struct VelocityTracker {
     len: u8,
     head: u8,
     velocity_px_per_sec: f32,
+    last_offset_px16: Option<Px16Sum>,
 }
 
 impl VelocityTracker {
@@ -94,10 +98,18 @@ impl VelocityTracker {
             len: 0,
             head: 0,
             velocity_px_per_sec: 0.0,
+            last_offset_px16: None,
         }
     }
 
-    /// Resets recorded samples and zeros velocity.
+    /// Seeds the resting scroll offset without changing velocity, allowing the first scroll event
+    /// of a new flick to compute frame-1 directional velocity immediately.
+    #[inline]
+    pub fn seed_offset(&mut self, offset_px16: Px16Sum) {
+        self.last_offset_px16 = Some(offset_px16);
+    }
+
+    /// Resets recorded samples and zeros velocity while retaining the last resting offset.
     #[inline]
     pub fn reset(&mut self) {
         self.len = 0;
@@ -107,28 +119,47 @@ impl VelocityTracker {
 
     /// Pushes a scroll sample `(offset_px16, time_ms)` and returns signed velocity (`px/s`).
     pub fn record(&mut self, offset_px16: Px16Sum, time_ms: u64) -> f32 {
+        let mut same_ms = false;
         if self.len > 0 {
             let prev_idx = (self.head as usize + VELOCITY_SAMPLES - 1) % VELOCITY_SAMPLES;
             let prev = self.samples[prev_idx];
-            if time_ms < prev.time_ms || time_ms.saturating_sub(prev.time_ms) > 250 {
+            if time_ms == prev.time_ms {
+                self.samples[prev_idx].offset_px16 = offset_px16;
+                same_ms = true;
+            } else if time_ms < prev.time_ms || time_ms.saturating_sub(prev.time_ms) > 250 {
+                self.last_offset_px16 = Some(prev.offset_px16);
                 self.len = 0;
                 self.head = 0;
             }
         }
-        let slot = self.head as usize;
-        self.samples[slot] = ScrollSample {
-            offset_px16,
-            time_ms,
-        };
-        self.head = ((slot + 1) % VELOCITY_SAMPLES) as u8;
-        if (self.len as usize) < VELOCITY_SAMPLES {
-            self.len += 1;
+        if !same_ms {
+            let slot = self.head as usize;
+            self.samples[slot] = ScrollSample {
+                offset_px16,
+                time_ms,
+            };
+            self.head = ((slot + 1) % VELOCITY_SAMPLES) as u8;
+            if (self.len as usize) < VELOCITY_SAMPLES {
+                self.len += 1;
+            }
         }
 
         if self.len < 2 {
-            self.velocity_px_per_sec = 0.0;
-            return 0.0;
+            let vel = match self.last_offset_px16 {
+                Some(prev_off) if prev_off != offset_px16 => {
+                    let delta_px =
+                        offset_px16.signed_diff(prev_off) as f64 / f64::from(PX16_SCALE);
+                    let v = (delta_px * 1000.0 / ONSET_FRAME_MS) as f32;
+                    if v.is_finite() { v } else { 0.0 }
+                }
+                _ => 0.0,
+            };
+            self.last_offset_px16 = Some(offset_px16);
+            self.velocity_px_per_sec = vel;
+            return vel;
         }
+
+        self.last_offset_px16 = Some(offset_px16);
 
         let oldest_idx = if (self.len as usize) < VELOCITY_SAMPLES {
             0
@@ -140,7 +171,10 @@ impl VelocityTracker {
         let newest = self.samples[newest_idx];
 
         let dt_ms = newest.time_ms.saturating_sub(oldest.time_ms);
-        if dt_ms == 0 || dt_ms > 500 {
+        if dt_ms == 0 {
+            return self.velocity_px_per_sec;
+        }
+        if dt_ms > 500 {
             self.velocity_px_per_sec = 0.0;
             return 0.0;
         }

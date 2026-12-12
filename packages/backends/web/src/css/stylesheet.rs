@@ -45,6 +45,17 @@ pub struct CssWatermark {
     state: [usize; STATE_TIER_COUNT],
 }
 
+/// Number of distinct structural style mutations on a single node without state/responsive rules
+/// before unseen structural rules fall back to inline `style` instead of calling `sheet.insertRule`.
+const DYNAMIC_STYLE_CHURN_THRESHOLD: u8 = 2;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NodeStyleChurn {
+    raw_id: u32,
+    last_hash: u64,
+    changes: u8,
+}
+
 /// Content-addressed CSS stylesheet cache shared between SSR and live `wasm32` DOM.
 #[derive(Default)]
 pub struct StyleSheetCache {
@@ -73,6 +84,10 @@ pub struct StyleSheetCache {
     pub(crate) media_seen: HashSet<String>,
     pub(crate) state: [Vec<CompiledStateRule>; STATE_TIER_COUNT],
     pub(crate) state_seen: HashSet<String>,
+    /// Per-node structural style churn tracker indexed by `NodeId::index()` to route continuously
+    /// mutating layout dimensions (virtual-list spacers/offsets, sliders, progress bars) to inline
+    /// `style` instead of invalidating the document stylesheet via `insertRule`.
+    pub(crate) node_style_churn: Vec<NodeStyleChurn>,
     /// Pending top-level blocks ([`ResolvedNodeStyle::push_at_rule`] / `@keyframes`), each one or
     /// more complete rules; the only cascade input split into rules by the browser's parser.
     #[cfg(target_arch = "wasm32")]
@@ -133,6 +148,7 @@ impl StyleSheetCache {
         self.media_seen.clear();
         for tier in &mut self.state { tier.clear(); }
         self.state_seen.clear();
+        self.node_style_churn.clear();
         #[cfg(target_arch = "wasm32")]
         { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); self.pending_palette = None; self.palette_sheet = None; }
     }
@@ -209,7 +225,18 @@ impl StyleSheetCache {
         systems: &WebTableRegistry,
         active: u128,
     ) -> ResolvedNodeStyle {
-        let allow_new = self.rule_count() < MAX_DYNAMIC_RULES;
+        let has_layered_overrides = store.has::<Responsive>(id)
+            || store
+                .try_row::<Interaction>(id)
+                .is_some_and(|i| !i.state_rules().is_none());
+        let idx = id.index() as usize;
+        let raw_id = id.raw();
+        let is_churning = !has_layered_overrides
+            && self
+                .node_style_churn
+                .get(idx)
+                .is_some_and(|c| c.raw_id == raw_id && c.changes >= DYNAMIC_STYLE_CHURN_THRESHOLD);
+        let allow_new = !is_churning && self.rule_count() < MAX_DYNAMIC_RULES;
         let id_scope = self.id_scope.as_deref();
         let naming = self.class_naming;
         let mut resolved = resolve_store_node_style_scoped_with_active(
@@ -222,6 +249,25 @@ impl StyleSheetCache {
             naming,
             |cls| self.knows_structural(cls),
         );
+        if !has_layered_overrides
+            && (resolved.structural_rule.is_some() || !resolved.inline_fallback.is_empty())
+        {
+            let cls_hash = resolved
+                .structural_rule
+                .as_ref()
+                .map(|(cls, _)| nativeview_abi::xxh64(cls.as_bytes(), 0))
+                .unwrap_or_else(|| nativeview_abi::xxh64(resolved.inline_fallback.as_bytes(), 1));
+            if idx >= self.node_style_churn.len() {
+                self.node_style_churn.resize(idx + 1, NodeStyleChurn::default());
+            }
+            let entry = &mut self.node_style_churn[idx];
+            if entry.raw_id != raw_id {
+                *entry = NodeStyleChurn { raw_id, last_hash: cls_hash, changes: 0 };
+            } else if entry.last_hash != cls_hash {
+                entry.last_hash = cls_hash;
+                entry.changes = entry.changes.saturating_add(1);
+            }
+        }
         if let Some((cls, decls)) = resolved.structural_rule.take() {
             self.register_layered(false, &cls, Cow::Owned(decls));
         }

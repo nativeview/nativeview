@@ -450,3 +450,63 @@ fn a_regrab_drops_the_previous_release_and_duplicate_releases_keep_one() {
     p.web.defer(scrub(0.3), 24.0);
     assert_eq!(p.web.state().pending.len(), 2, "other elements keep their gestures");
 }
+
+#[test]
+fn fixed_scroll_container_mutations_skip_unrelated_projection_measurement() {
+    use std::cell::Cell;
+    use nativeview_store::Length;
+    use nativeview_tables::tables::{Layout, Scroll, ScrollAxes, TextContent};
+
+    let mut p = Page::new();
+    let ((tracked, scroller, row), _) = p.commit(
+        None,
+        |tx| {
+            let tracked = child(tx, Some(LayoutProjection::new(LayoutAnimMode::Bounds)));
+            let scroller = tx.create();
+            tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical);
+            tx.edit::<Layout>(scroller)
+                .width(Length::percent(100.0))
+                .height(Length::points(240.0));
+            let row = tx.create();
+            tx.edit::<TextContent>(row).text("row 0");
+            tx.set_children(scroller, &[row]);
+            let mut kids = tx.store().children(NodeId::ROOT).to_vec();
+            kids.push(scroller);
+            tx.set_children(NodeId::ROOT, &kids);
+            (tracked, scroller, row)
+        },
+        |p, &(tracked, _, _)| p.set(tracked, rect(0.0, 0.0, 100.0, 40.0)),
+    );
+
+    // Mutate inside the fixed-size scroll container (like VirtualList scrolling): must skip measure!
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = p.store.tx();
+        tx.edit::<TextContent>(row).text("row 42");
+        let extra = tx.create();
+        tx.edit::<Layout>(extra).height(Length::points(34.0));
+        tx.set_children(scroller, &[row, extra]);
+        tx.commit_into(&mut changes);
+    }
+    let measure_calls = Cell::new(0usize);
+    let measure = |id: NodeId| {
+        measure_calls.set(measure_calls.get() + 1);
+        p.rects.borrow().get(&id).copied()
+    };
+    p.web.before_commit(&p.store, &changes, 16.0, None, &measure);
+    let plan = p.web.after_commit(&p.store, &measure);
+    assert!(plan.is_empty());
+    assert_eq!(
+        measure_calls.get(),
+        0,
+        "scroll-container-confined mutations must not force getBoundingClientRect() on unrelated tracked nodes"
+    );
+
+    // Mutating layout outside the scroll container must still measure and animate `tracked`.
+    let (_, plan) = p.commit(
+        None,
+        |tx| { tx.edit::<Layout>(tracked).width(Length::points(200.0)); },
+        |p, _| p.set(tracked, rect(0.0, 0.0, 200.0, 40.0)),
+    );
+    assert!(!plan.is_empty(), "layout change on tracked node must still measure and plan");
+}

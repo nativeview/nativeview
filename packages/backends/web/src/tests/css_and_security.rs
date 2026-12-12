@@ -578,3 +578,43 @@ fn starting_style_class_rules_apply_the_class_and_wrap_a_doubled_selector() {
         ("nv-ss-1".to_owned(), "@starting-style{.nv-ss-1.nv-ss-1{opacity:0;}}".to_owned())
     );
 }
+
+#[test]
+fn dynamic_style_churn_falls_back_to_inline_without_growing_stylesheet() {
+    use crate::StyleSheetCache;
+    use crate::table_system::WebTableRegistry;
+    use nativeview_store::Length;
+    use nativeview_tables::tables::{Layout, register_core_tables};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let spacer = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    let registry = WebTableRegistry::new();
+    let mut sheet = StyleSheetCache::new();
+    let mut inline_hits = 0usize;
+    for step in 0..50u32 {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(spacer).height(Length::points(34.0 * (step as f32 + 1.0)));
+        tx.commit_into(&mut changes);
+        let res = sheet.resolve_node(&store, spacer, &registry);
+        if !res.inline_fallback.is_empty() {
+            inline_hits += 1;
+        }
+    }
+    assert!(
+        sheet.rule_count() <= 3,
+        "continuously mutating spacer height must stop inserting rules after churn threshold, got {} rules",
+        sheet.rule_count()
+    );
+    assert!(
+        inline_hits >= 45,
+        "subsequent dynamic height mutations must route to inline_fallback, got {inline_hits}"
+    );
+}

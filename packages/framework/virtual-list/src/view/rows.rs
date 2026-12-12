@@ -38,8 +38,8 @@ pub(crate) fn build_keyed_rows(
     let signals = ctrl.signals();
     let aria_cfg = aria.clone();
 
-    ForKeyed::new(
-        move || signals.visible_keys.get(),
+    ForKeyed::from_signal(
+        signals.visible_keys.read_only(),
         move |key| {
             let init = ctrl.initial_for_key(key).unwrap_or(MountedItemInit {
                 index: 0,
@@ -202,8 +202,8 @@ pub(crate) fn build_recycled_slots(
     let signals = ctrl.signals();
     let aria_cfg = aria.clone();
 
-    ForKeyed::new(
-        move || signals.slot_order.get(),
+    ForKeyed::from_signal(
+        signals.slot_order.read_only(),
         move |slot_id: SlotId| {
             let init = ctrl.initial_for_slot(slot_id);
             let slot_sigs = RecycledSlotSignals {
