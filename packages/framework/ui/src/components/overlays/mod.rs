@@ -23,11 +23,7 @@ use nativeview_view::{
     TextProp, View,
 };
 
-pub use self::context_menu::{
-    menu_item_id_from_native, provide_native_context_menu_provider, ContextMenu,
-    NativeContextMenuCallbacks, NativeContextMenuDispatcher, NativeContextMenuItem,
-    NativeContextMenuProvider, NativeContextMenuRequest,
-};
+pub use self::context_menu::ContextMenu;
 pub use self::dialog::{Dialog, Modal};
 pub use self::hover_card::{HoverCard, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};

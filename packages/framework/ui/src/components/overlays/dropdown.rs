@@ -25,8 +25,8 @@ use crate::components::overlays::{
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, ContextMenuRecipe, ContextMenuRecipeProps,
-    DropdownMenuRecipe, DropdownMenuRecipeProps, DropdownMenuSlots,
+    merge_slot_and_class, try_use_recipe_theme, DropdownMenuRecipe, DropdownMenuRecipeProps,
+    DropdownMenuSlots,
 };
 use crate::theme::{use_theme, Layer};
 
@@ -102,8 +102,7 @@ fn dispatch_menu_key(
     }
 }
 
-/// Shared menu-panel wiring reused by [`DropdownMenu`] and [`crate::ContextMenu`] (zero duplicated
-/// `role="menu"` / `menuitem` / roving-focus / positioning / close-request code).
+/// Shared menu-panel wiring for [`DropdownMenu`].
 pub(crate) struct MenuPanelConfig {
     pub open: CopyProp<bool>,
     pub items: CopyProp<Vec<MenuItem>>,
@@ -119,8 +118,6 @@ pub(crate) struct MenuPanelConfig {
     pub base_id: String,
     pub anchor_id: String,
     pub menu_id: String,
-    pub slot_prefix: &'static str,
-    pub use_context_menu_recipe: bool,
     pub content_slot: StyleSpec,
     pub item_slot: StyleSpec,
     pub item_label_slot: StyleSpec,
@@ -142,38 +139,23 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
         base_id: base_id_menu,
         anchor_id: trigger_id_menu,
         menu_id: menu_id_panel,
-        slot_prefix,
-        use_context_menu_recipe,
         content_slot,
         item_slot,
         item_label_slot,
     } = cfg;
     let recipe_theme = try_use_recipe_theme();
     let resolve_panel_slots = move |active: bool, destructive: bool, disabled: bool| {
-        if use_context_menu_recipe {
-            let props = ContextMenuRecipeProps {
-                active,
-                destructive,
-                disabled,
-            };
-            let s = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.context_menu)(&props)),
-                None => ContextMenuRecipe.resolve_slots(&props),
-            };
-            (s.content, s.item, s.item_label)
-        } else {
-            let props = DropdownMenuRecipeProps {
-                open: open_copy.get(),
-                active,
-                destructive,
-                disabled,
-            };
-            let s = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.dropdown_menu)(&props)),
-                None => DropdownMenuRecipe.resolve_slots(&props),
-            };
-            (s.content, s.item, s.item_label)
-        }
+        let props = DropdownMenuRecipeProps {
+            open: open_copy.get(),
+            active,
+            destructive,
+            disabled,
+        };
+        let s = match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.dropdown_menu)(&props)),
+            None => DropdownMenuRecipe.resolve_slots(&props),
+        };
+        (s.content, s.item, s.item_label)
     };
 
     Show::new(
@@ -250,19 +232,8 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                         },
                     ));
 
-                    let item_slot_name = if slot_prefix == "context-menu" {
-                        "context-menu-item"
-                    } else {
-                        "dropdown-menu-item"
-                    };
-                    let item_label_slot_name = if slot_prefix == "context-menu" {
-                        "context-menu-item-label"
-                    } else {
-                        "dropdown-menu-item-label"
-                    };
-
                     let label_text = Text(move || row.with(|(_, it)| it.label.clone()))
-                        .data_slot(item_label_slot_name)
+                        .data_slot("dropdown-menu-item-label")
                         .class(move || {
                             let item_disabled = is_disabled();
                             let is_active = !item_disabled
@@ -275,7 +246,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                     Pressable::builder()
                         .id(item_test_id.clone())
                         .test_id(item_test_id)
-                        .data_slot(item_slot_name)
+                        .data_slot("dropdown-menu-item")
                         .aria_role(AriaRole::MenuItem)
                         .disabled(Prop::Derived(Box::new(is_disabled)))
                         .tab_index(OptProp::Derived(Box::new(move || {
@@ -302,16 +273,10 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                 },
             );
 
-            let content_slot_name = if slot_prefix == "context-menu" {
-                "context-menu-content"
-            } else {
-                "dropdown-menu-content"
-            };
-
             Node::new()
                 .debug_id(mid_inner.clone())
                 .test_id(mid_inner)
-                .data_slot(content_slot_name)
+                .data_slot("dropdown-menu-content")
                 .with(menu_mod)
                 .aria(AriaProps::new().role(AriaRole::Menu))
                 .with(
@@ -448,8 +413,6 @@ pub fn DropdownMenu(
         base_id: base_id.clone(),
         anchor_id: trigger_id.clone(),
         menu_id: menu_id.clone(),
-        slot_prefix: "dropdown-menu",
-        use_context_menu_recipe: false,
         content_slot: slot_content,
         item_slot: slot_item,
         item_label_slot: slot_item_label,

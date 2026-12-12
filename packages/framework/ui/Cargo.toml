@@ -40,6 +40,7 @@ nativeview-charts = { workspace = true }
 nativeview-checkbox = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-color-picker = { workspace = true }
+nativeview-context-menu = { workspace = true }
 nativeview-date-picker = { workspace = true }
 nativeview-date-text = { workspace = true }
 nativeview-gauge = { workspace = true }

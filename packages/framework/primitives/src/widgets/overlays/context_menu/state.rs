@@ -1,0 +1,450 @@
+//! Reactive state, native spec/deferred synthesis, roving focus, and keyboard dispatch for
+//! [`super`] (`context_menu`).
+
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use nativeview_context_menu::{
+    ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, DeferredResolution, PreviewConfig,
+};
+use nativeview_reactive::{
+    try_use_context, untrack, Callback, CopyProp, LocalSignal,
+};
+use nativeview_store::ValidatedEvent;
+use nativeview_view::{ControlledSignal, EventCx, NodeRef};
+
+use crate::focus::{FocusableEntry, Orientation, RovingFocus};
+use crate::overlay::CloseLatch;
+use crate::presentation::PresentationMode;
+
+/// Lifecycle state for a [`super::Deferred`] async menu element (`UIDeferredMenuElement`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeferredState {
+    /// Not yet requested (menu has not opened).
+    #[default]
+    Idle,
+    /// Menu opened; asynchronous provider is loading items.
+    Loading,
+    /// Items resolved and ready to display.
+    Ready,
+    /// Provider failed to load items.
+    Error,
+}
+
+#[derive(Clone)]
+pub(super) struct MenuEntry {
+    pub id: String,
+    pub disabled: bool,
+    pub on_activate: Callback<()>,
+    pub open_submenu: Option<Callback<()>>,
+}
+
+#[derive(Clone)]
+pub(super) struct MenuLevelContext {
+    pub roving: LocalSignal<RovingFocus>,
+    pub items: Rc<RefCell<Vec<MenuEntry>>>,
+    pub open_sub: LocalSignal<Option<String>>,
+    pub parent_close_sub: Option<Callback<()>>,
+}
+
+impl MenuLevelContext {
+    pub fn new(parent_close_sub: Option<Callback<()>>) -> Self {
+        Self {
+            roving: LocalSignal::new(RovingFocus::new(Orientation::Vertical)),
+            items: Rc::new(RefCell::new(Vec::new())),
+            open_sub: LocalSignal::new(None),
+            parent_close_sub,
+        }
+    }
+
+    pub fn sync_roving(&self) {
+        let entries: Vec<FocusableEntry> = self
+            .items
+            .borrow()
+            .iter()
+            .map(|e| FocusableEntry::disabled(e.id.clone(), e.disabled))
+            .collect();
+        let _ = self.roving.try_write(|r| {
+            let prev_id = r.active_id().map(str::to_owned);
+            r.set_items(entries);
+            if let Some(id) = prev_id {
+                if r.set_active_id(&id).is_none()
+                    && let Some(first) = r.first_enabled()
+                {
+                    let _ = r.set_active_index(first);
+                }
+            } else if let Some(first) = r.first_enabled() {
+                let _ = r.set_active_index(first);
+            }
+        });
+    }
+
+    pub fn register_item(&self, entry: MenuEntry) {
+        {
+            let mut list = self.items.borrow_mut();
+            if let Some(existing) = list.iter_mut().find(|e| e.id == entry.id) {
+                *existing = entry;
+            } else {
+                list.push(entry);
+            }
+        }
+        self.sync_roving();
+    }
+
+    pub fn set_item_disabled(&self, id: &str, disabled: bool) {
+        let changed = {
+            let mut list = self.items.borrow_mut();
+            if let Some(existing) = list.iter_mut().find(|e| e.id == id) {
+                if existing.disabled != disabled {
+                    existing.disabled = disabled;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.sync_roving();
+        }
+    }
+
+    pub fn unregister_item(&self, id: &str) {
+        {
+            let mut list = self.items.borrow_mut();
+            list.retain(|e| e.id != id);
+        }
+        self.sync_roving();
+    }
+
+    pub fn set_active(&self, id: &str) {
+        let _ = self.roving.try_write(|r| {
+            let _ = r.set_active_id(id);
+        });
+    }
+
+    pub fn focus_first(&self) {
+        let _ = self.roving.try_write(|r| {
+            if let Some(idx) = r.first_enabled() {
+                let _ = r.set_active_index(idx);
+            }
+        });
+    }
+
+    pub fn activate_id(&self, id: &str) -> bool {
+        let cb = {
+            let list = self.items.borrow();
+            list.iter()
+                .find(|e| e.id == id && !e.disabled)
+                .map(|e| e.on_activate)
+        };
+        if let Some(cb) = cb {
+            let _ = cb.try_call(());
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn open_submenu_for(&self, id: &str) -> bool {
+        let cb = {
+            let list = self.items.borrow();
+            list.iter()
+                .find(|e| e.id == id && !e.disabled)
+                .and_then(|e| e.open_submenu)
+        };
+        if let Some(cb) = cb {
+            let _ = self.open_sub.try_set(Some(id.to_owned()));
+            let _ = cb.try_call(());
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct SubmenuContext {
+    pub id: String,
+    pub open: LocalSignal<bool>,
+    pub level: MenuLevelContext,
+}
+
+#[derive(Clone)]
+pub(super) struct ContextMenuContext {
+    pub open: ControlledSignal<bool>,
+    pub latch: CloseLatch,
+    pub disabled: CopyProp<bool>,
+    pub presentation: LocalSignal<PresentationMode>,
+    pub anchor_point: LocalSignal<Option<(f32, f32)>>,
+    pub spec: CopyProp<Option<ContextMenuSpec>>,
+    pub deferred_prop: CopyProp<Option<ContextMenuDeferred>>,
+    pub deferred_entries: LocalSignal<(u32, Vec<DeferredResolution>)>,
+    pub deferred_handlers: Rc<RefCell<Vec<(u32, Callback<()>)>>>,
+    pub preview_config: CopyProp<Option<PreviewConfig>>,
+    pub preview_node: NodeRef,
+    pub aux_preview_node: NodeRef,
+    pub content_id: String,
+    pub label: CopyProp<Option<Cow<'static, str>>>,
+    pub on_action: Option<Callback<u32>>,
+    pub on_deferred_request: Option<Callback<u32>>,
+    pub on_will_open: Option<Callback<()>>,
+    pub on_did_open: Option<Callback<()>>,
+    pub on_will_close: Option<Callback<()>>,
+    pub on_did_close: Option<Callback<()>>,
+    pub on_preview_press: Option<Callback<()>>,
+}
+
+impl ContextMenuContext {
+    #[inline]
+    pub fn is_native(&self) -> bool {
+        matches!(
+            self.presentation.get(),
+            PresentationMode::Native | PresentationMode::NativePopup
+        )
+    }
+
+    pub fn set_open(&self, next: bool) {
+        if next {
+            if !untrack(|| self.open.get()) {
+                if let Some(cb) = self.on_will_open {
+                    let _ = cb.try_call(());
+                }
+                self.open.set(true);
+                if let Some(cb) = self.on_did_open {
+                    let _ = cb.try_call(());
+                }
+            }
+        } else {
+            let s = self.open.clone();
+            let will_close = self.on_will_close;
+            let did_close = self.on_did_close;
+            let _ = self.latch.close(move || {
+                if let Some(cb) = will_close {
+                    let _ = cb.try_call(());
+                }
+                s.set(false);
+                if let Some(cb) = did_close {
+                    let _ = cb.try_call(());
+                }
+            });
+        }
+    }
+
+    pub fn resolve_deferred(&self, deferred_id: u32, items: Vec<ContextMenuItem>) {
+        let _ = self.deferred_entries.try_write(|(rev, entries)| {
+            *rev = rev.wrapping_add(1).max(1);
+            if let Some(slot) = entries.iter_mut().find(|e| e.deferred_id == deferred_id) {
+                slot.items = items;
+            } else {
+                entries.push(DeferredResolution::new(deferred_id, items));
+            }
+        });
+    }
+
+    pub fn register_deferred_handler(&self, deferred_id: u32, cb: Callback<()>) {
+        let mut list = self.deferred_handlers.borrow_mut();
+        if let Some(slot) = list.iter_mut().find(|(id, _)| *id == deferred_id) {
+            slot.1 = cb;
+        } else {
+            list.push((deferred_id, cb));
+        }
+    }
+
+    pub fn unregister_deferred_handler(&self, deferred_id: u32) {
+        self.deferred_handlers
+            .borrow_mut()
+            .retain(|(id, _)| *id != deferred_id);
+    }
+
+    pub fn dispatch_action(&self, item_id: u32) {
+        if let Some(cb) = self.on_action {
+            let _ = cb.try_call(item_id);
+        }
+    }
+
+    pub fn dispatch_will_open(&self) {
+        if let Some(cb) = self.on_will_open {
+            let _ = cb.try_call(());
+        }
+    }
+
+    pub fn dispatch_did_open(&self) {
+        if !untrack(|| self.open.get()) {
+            self.open.set(true);
+        }
+        if let Some(cb) = self.on_did_open {
+            let _ = cb.try_call(());
+        }
+    }
+
+    pub fn dispatch_will_close(&self) {
+        if let Some(cb) = self.on_will_close {
+            let _ = cb.try_call(());
+        }
+    }
+
+    pub fn dispatch_did_close(&self) {
+        let s = self.open.clone();
+        let _ = self.latch.close(move || s.set(false));
+        if let Some(cb) = self.on_did_close {
+            let _ = cb.try_call(());
+        }
+    }
+
+    pub fn dispatch_deferred_request(&self, deferred_id: u32) {
+        if let Some(cb) = self.on_deferred_request {
+            let _ = cb.try_call(deferred_id);
+        }
+        let handler = {
+            let list = self.deferred_handlers.borrow();
+            list.iter()
+                .find(|(id, _)| *id == deferred_id)
+                .map(|(_, cb)| *cb)
+        };
+        if let Some(cb) = handler {
+            let _ = cb.try_call(());
+        }
+    }
+
+    pub fn dispatch_preview_commit(&self) {
+        if let Some(cb) = self.on_preview_press {
+            let _ = cb.try_call(());
+        }
+    }
+
+    pub fn build_effective_spec(&self) -> ContextMenuSpec {
+        let mut spec = self.spec.get().unwrap_or_default();
+        let preview_node_id = self.preview_node.get();
+        if let Some(mut pv) = spec.preview.or_else(|| self.preview_config.get()) {
+            if pv.custom_node_id.is_none() {
+                pv.custom_node_id = preview_node_id;
+            }
+            spec.preview = Some(pv);
+        } else if let Some(nid) = preview_node_id {
+            spec.preview = Some(PreviewConfig::custom(nid));
+        }
+        if spec.auxiliary_preview_node_id.is_none() {
+            spec.auxiliary_preview_node_id = self.aux_preview_node.get();
+        }
+        spec
+    }
+
+    pub fn build_effective_deferred(&self) -> Option<ContextMenuDeferred> {
+        let prop_def = self.deferred_prop.get();
+        let (local_rev, local_entries) = self.deferred_entries.get();
+        match (prop_def, local_entries.is_empty()) {
+            (Some(mut base), false) => {
+                base.revision = base.revision.max(local_rev);
+                for entry in local_entries {
+                    if let Some(slot) = base
+                        .entries
+                        .iter_mut()
+                        .find(|e| e.deferred_id == entry.deferred_id)
+                    {
+                        slot.items = entry.items;
+                    } else {
+                        base.entries.push(entry);
+                    }
+                }
+                Some(base)
+            }
+            (Some(base), true) => Some(base),
+            (None, false) => Some(ContextMenuDeferred::new(local_rev, local_entries)),
+            (None, true) => None,
+        }
+    }
+}
+
+/// Shared keyboard dispatcher for root [`super::Content`] and nested [`super::SubContent`].
+///
+/// When `explicit_item_id` is `Some`, `Enter`/`Space` activates that item directly (and syncs
+/// roving focus to it); otherwise it activates the currently roving-focused item.
+pub(super) fn handle_menu_keydown(
+    cx: &mut EventCx<'_, ValidatedEvent<'_>>,
+    root: &ContextMenuContext,
+    level: &MenuLevelContext,
+    explicit_item_id: Option<&str>,
+) {
+    let ev = cx.event();
+    if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+        return;
+    }
+    match ev.key() {
+        "Escape" if !ev.repeat() => {
+            cx.stop_propagation();
+            root.set_open(false);
+        }
+        key @ ("ArrowUp" | "ArrowDown" | "Home" | "End") => {
+            let key = key.to_owned();
+            cx.stop_propagation();
+            let _ = level.roving.try_write(|r| {
+                let _ = r.handle_key(&key);
+            });
+        }
+        "ArrowRight" => {
+            let target = explicit_item_id
+                .map(str::to_owned)
+                .or_else(|| level.roving.with_untracked(|r| r.active_id().map(str::to_owned)));
+            if let Some(id) = target
+                && level.open_submenu_for(&id)
+            {
+                cx.stop_propagation();
+            }
+        }
+        "ArrowLeft" => {
+            if let Some(close_sub) = level.parent_close_sub {
+                cx.stop_propagation();
+                let _ = close_sub.try_call(());
+            }
+        }
+        k @ ("Enter" | " " | "Space") if !ev.repeat() && (k == "Enter" || !ev.shift()) => {
+            let target = explicit_item_id
+                .map(str::to_owned)
+                .or_else(|| level.roving.with_untracked(|r| r.active_id().map(str::to_owned)));
+            if let Some(id) = target {
+                cx.stop_propagation();
+                if explicit_item_id.is_some() {
+                    level.set_active(&id);
+                }
+                let _ = level.activate_id(&id);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Returns the resolved [`PresentationMode`] for the enclosing [`super::Root`] context menu.
+#[inline]
+pub fn use_context_menu_presentation() -> PresentationMode {
+    try_use_context::<ContextMenuContext>()
+        .map_or(PresentationMode::Custom, |c| c.presentation.get())
+}
+
+/// Returns the active [`PreviewConfig`] for the enclosing [`super::Root`] context menu.
+#[inline]
+pub fn use_context_menu_preview_config() -> PreviewConfig {
+    try_use_context::<ContextMenuContext>()
+        .and_then(|c| c.preview_config.get())
+        .unwrap_or_default()
+}
+
+/// Returns `true` when `item_id` is the active roving-focus item in the enclosing
+/// [`super::Content`] or [`super::SubContent`].
+#[inline]
+pub fn use_context_menu_item_active(item_id: &str) -> bool {
+    try_use_context::<MenuLevelContext>()
+        .is_some_and(|lvl| lvl.roving.with(|r| r.active_id() == Some(item_id)))
+}
+
+/// Resolves a [`nativeview_context_menu::ContextMenuItem::Deferred`] placeholder on the enclosing
+/// [`super::Root`] context menu, publishing the updated `nv.res.context_menu_deferred` resource
+/// immediately to the native host leaf.
+#[inline]
+pub fn resolve_context_menu_deferred(deferred_id: u32, items: Vec<ContextMenuItem>) {
+    if let Some(ctx) = try_use_context::<ContextMenuContext>() {
+        ctx.resolve_deferred(deferred_id, items);
+    }
+}

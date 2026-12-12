@@ -177,10 +177,8 @@ pub use layout::{Card, CardVariant, Col, Row, ScaledRow, Separator, Spacer, Stac
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};
 #[cfg(feature = "overlays")]
 pub use overlays::{
-    menu_item_id_from_native, provide_native_context_menu_provider, ContextMenu, Dialog, HoverCard,
-    Modal, NativeContextMenuCallbacks, NativeContextMenuDispatcher, NativeContextMenuItem,
-    NativeContextMenuProvider, NativeContextMenuRequest, Popover, Tooltip,
-    HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
+    ContextMenu, Dialog, HoverCard, Modal, Popover, Tooltip, HOVER_CARD_CLOSE_DELAY_MS,
+    HOVER_CARD_OPEN_DELAY_MS,
 };
 pub use pan::{PanEvent, PanNodeExt, PanPhase};
 pub use primitives::{

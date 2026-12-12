@@ -23,6 +23,7 @@ web-html = ["dep:nativeview-web-html"]
 nativeview-abi = { workspace = true }
 nativeview-button = { workspace = true }
 nativeview-checkbox = { workspace = true }
+nativeview-context-menu = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-haptics = { workspace = true, features = ["view"] }
 nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
