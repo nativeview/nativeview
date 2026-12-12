@@ -90,6 +90,8 @@ pub struct TabView<T: Clone + PartialEq + 'static> {
     selected: Selected<T>,
     on_select: Select<T>,
     indicator: TabIndicator,
+    wrap: bool,
+    compact: bool,
     panel: Option<Panel<T>>,
 }
 
@@ -122,6 +124,8 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
             selected: Rc::new(selected),
             on_select: Rc::new(on_select),
             indicator: TabIndicator::default(),
+            wrap: false,
+            compact: false,
             panel: None,
         }
     }
@@ -146,6 +150,20 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
     #[must_use]
     pub fn indicator(mut self, indicator: TabIndicator) -> Self {
         self.indicator = indicator;
+        self
+    }
+
+    /// Allows the tab list to wrap across multiple rows instead of horizontally scrolling.
+    #[must_use]
+    pub fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    /// Uses compact padding and caption typography for narrow containers such as live stages.
+    #[must_use]
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
         self
     }
 
@@ -190,6 +208,7 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
         let layout_id = format!("{}-indicator", self.id);
         let indicator_test_id = layout_id.clone();
         let indicator = self.indicator;
+        let compact = self.compact;
         let color = {
             let is_selected = is_selected.clone();
             move |t: &Theme| {
@@ -243,11 +262,11 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                         .flex_row()
                         .flex_shrink(0.0)
                         .align_items(FlexAlign::Center)
-                        .gap(6.0)
+                        .gap(if compact { 4.0 } else { 6.0 })
                         .padding_xy(
-                            10.0,
+                            if compact { 7.0 } else { 10.0 },
                             if indicator == TabIndicator::Segment {
-                                4.0
+                                if compact { 3.0 } else { 4.0 }
                             } else {
                                 8.0
                             },
@@ -288,7 +307,12 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                 }))
                 .child(Text(item.label.clone()).style(move || {
                     let theme = use_theme();
-                    above_indicator(text(theme.typography.ui.size, 500, label_color(&theme)))
+                    let size = if compact {
+                        theme.typography.caption.size
+                    } else {
+                        theme.typography.ui.size
+                    };
+                    above_indicator(text(size, 500, label_color(&theme)))
                 }))
                 .child(item.badge.clone().map(|b| {
                     Node::new()
@@ -302,6 +326,7 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
     pub fn tab_list(&self) -> Node {
         let tabs: Vec<AnyView> = (0..self.items.len()).map(|i| self.tab(i)).collect();
         let indicator = self.indicator;
+        let wrap = self.wrap;
         Node::new()
             .test_id(format!("{}-tabs", self.id))
             .aria(
@@ -314,8 +339,12 @@ impl<T: Clone + PartialEq + 'static> TabView<T> {
                 let row = TypedStyle::new()
                     .flex_row()
                     .align_items(FlexAlign::Center)
-                    .min_width_px(0.0)
-                    .overflow_x(Overflow::Auto);
+                    .min_width_px(0.0);
+                let row = if wrap {
+                    row.flex_wrap(FlexWrap::Wrap)
+                } else {
+                    row.overflow_x(Overflow::Auto)
+                };
                 match indicator {
                     TabIndicator::Segment => row
                         .align_self(AlignSelf::FlexStart)

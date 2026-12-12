@@ -532,3 +532,66 @@ fn url_sanitization_and_alt_html_escaping() {
     );
     assert!(!ssr.html.contains("secret"), "traversing asset leaked: {}", ssr.html);
 }
+
+#[test]
+fn intrinsic_dimensions_emit_auto_cross_axis_only_for_single_axis_constraints() {
+    use nativeview_store::Length;
+
+    let css_for_node = |configure: &dyn Fn(&mut nativeview_store::Transaction<'_>, NodeId)| -> String {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<Image>(n)
+                .src(Some(&ImageSrc::Url("/shot.webp".to_owned())))
+                .intrinsic_width(Some(2560))
+                .intrinsic_height(Some(1600));
+            configure(&mut tx, n);
+            tx.commit_into(&mut changes);
+        }
+        let mut web = WebBackend::new();
+        web.register_table_system(ImageWebSystem);
+        web.commit(&store, &changes).expect("commit");
+        web.render_ssr(&store).style_css
+    };
+
+    // width: 100% + auto height -> must emit `height:auto;` so HTML `height="1600"` does not
+    // stretch the rendered box to 1600 CSS px.
+    let w_pct = css_for_node(&|tx, n| {
+        tx.edit::<Layout>(n).width(Length::percent(100.0)).height(Length::AUTO);
+    });
+    assert!(w_pct.contains("width:100%;"), "expected width:100%: {w_pct}");
+    assert!(w_pct.contains("height:auto;"), "expected height:auto: {w_pct}");
+    assert!(!w_pct.contains("width:auto;"), "must not emit width:auto: {w_pct}");
+
+    // max-width: 100% + auto width/height -> must also emit `height:auto;`.
+    let max_w = css_for_node(&|tx, n| {
+        tx.edit::<Layout>(n).max_width(Length::percent(100.0));
+    });
+    assert!(max_w.contains("height:auto;"), "expected height:auto for max-width: {max_w}");
+    assert!(!max_w.contains("width:auto;"), "must not emit width:auto for max-width: {max_w}");
+
+    // height: 200px + auto width -> must emit `width:auto;` (not `height:auto;`).
+    let h_px = css_for_node(&|tx, n| {
+        tx.edit::<Layout>(n).height(Length::points(200.0)).width(Length::AUTO);
+    });
+    assert!(h_px.contains("height:200px;"), "expected height:200px: {h_px}");
+    assert!(h_px.contains("width:auto;"), "expected width:auto: {h_px}");
+    assert!(!h_px.contains("height:auto;"), "must not override explicit height: {h_px}");
+
+    // Both axes explicit -> emit neither `width:auto;` nor `height:auto;`.
+    let both = css_for_node(&|tx, n| {
+        tx.edit::<Layout>(n)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0));
+    });
+    assert!(!both.contains("height:auto;"), "explicit height must stay intact: {both}");
+    assert!(!both.contains("width:auto;"), "explicit width must stay intact: {both}");
+
+    // Unconstrained intrinsic image -> emit neither so HTML width/height size the box directly.
+    let free = css_for_node(&|_tx, _n| {});
+    assert!(!free.contains("height:auto;"), "unconstrained img must not emit height:auto: {free}");
+    assert!(!free.contains("width:auto;"), "unconstrained img must not emit width:auto: {free}");
+}
