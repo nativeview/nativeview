@@ -70,6 +70,9 @@
 pub mod cf_html;
 /// Shared clipboard validation rules, size caps, and conformance test vectors.
 pub mod contract;
+/// Opt-in NativeView DevTools clipboard inspector/simulator plugin (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 /// Generated hybrid C ABI, Direct-First host ops, and wire codec specification.
 pub mod spec;
 mod linux;
@@ -107,6 +110,10 @@ use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
 
 #[cfg(feature = "native")]
 pub use native::{NativeClipboard, NativeDisplayGuard, NativeDisplayHandle};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    CLIPBOARD_PLUGIN_ID, clipboard_devtools_plugin, register_clipboard_devtools,
+};
 
 /// Spec method ID for synchronous plain-text clipboard read.
 pub const METHOD_READ_TEXT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_TEXT;

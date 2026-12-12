@@ -57,6 +57,9 @@ use std::fmt;
 pub mod spec;
 /// Shared web-auth URL and callback-scheme validation policy.
 pub mod contract;
+/// Opt-in NativeView DevTools OAuth/OIDC simulator plugin (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 mod memory;
 /// Native OS web-auth backends (Apple `ASWebAuthenticationSession`, Linux & Windows RFC 8252 loopback).
 #[cfg(feature = "native")]
@@ -69,6 +72,8 @@ pub use contract::{
     MAX_WEB_AUTH_LOOPBACK_HTTP_BYTES, MAX_WEB_AUTH_URL_BYTES, WEB_AUTH_POLICY,
 };
 pub use memory::{MemoryAuthMode, MemoryWebAuth};
+#[cfg(feature = "devtools")]
+pub use devtools::{WEB_AUTH_PLUGIN_ID, register_web_auth_devtools, web_auth_devtools_plugin};
 #[cfg(feature = "native")]
 pub use native::NativeWebAuth;
 pub use spec::{

@@ -57,6 +57,8 @@ pub mod spec;
 pub mod memory;
 pub mod policy;
 pub mod table;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 
 use core::mem::{align_of, size_of};
 
@@ -81,6 +83,11 @@ pub use policy::{
     MAX_URL_BYTES,
 };
 pub use table::WebView;
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    WEBVIEW_PLUGIN_ID, WebViewBridgeMessage, WebViewDevToolsRecorder, register_webview_devtools,
+    webview_devtools_plugin,
+};
 
 pub const EVENT_LOAD_START: u32 = NV_MOD_WEB_VIEW_EVENT_LOAD_START;
 pub const EVENT_LOAD_END: u32 = NV_MOD_WEB_VIEW_EVENT_LOAD_END;

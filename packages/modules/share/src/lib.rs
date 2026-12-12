@@ -25,6 +25,9 @@
 pub mod spec;
 /// Shared share-payload validation policy and contract rules.
 pub mod contract;
+/// Opt-in NativeView DevTools share-sheet simulator plugin (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 mod memory;
 /// Native OS share backends (Apple, Linux XDG Portal/CLI, Windows Win32).
 #[cfg(feature = "native")]
@@ -43,6 +46,8 @@ pub use contract::{
     SHARE_POLICY,
 };
 pub use memory::MemoryShare;
+#[cfg(feature = "devtools")]
+pub use devtools::{SHARE_PLUGIN_ID, register_share_devtools, share_devtools_plugin};
 #[cfg(feature = "native")]
 pub use native::NativeShare;
 pub use spec::{

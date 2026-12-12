@@ -631,6 +631,18 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         _ => panic!("expected Add with components and flags"),
     }
 
+    // `nv debug export` subcommand
+    match Cli::try_parse_from(["nv", "debug", "export", "--out", "diag.json"])
+        .unwrap()
+        .command
+    {
+        Commands::Debug {
+            action: crate::debug::DebugAction::Export { out },
+            ..
+        } => assert_eq!(out, Some(PathBuf::from("diag.json"))),
+        _ => panic!("expected Debug Export"),
+    }
+
     // `nv theme import` subcommand
     match Cli::try_parse_from([
         "nv",

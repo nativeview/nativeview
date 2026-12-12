@@ -58,6 +58,9 @@ pub mod spec;
 pub mod contract;
 /// Cross-platform `nv.link` sparse word table and drag-payload contributor.
 pub mod table;
+/// Opt-in NativeView DevTools deep-link simulator plugin (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 /// Native OS URL launcher and inbound deep-link hooks (macOS/iOS, Windows, Linux).
 #[cfg(feature = "native")]
 pub mod native;
@@ -84,6 +87,8 @@ use nativeview_host_services::{
 
 #[cfg(feature = "native")]
 pub use native::{NativeLinking, OsDeepLinkHookGuard};
+#[cfg(feature = "devtools")]
+pub use devtools::{LINKING_PLUGIN_ID, linking_devtools_plugin, register_linking_devtools};
 
 /// Wire method ID for [`LinkingBackend::open_url`].
 pub const METHOD_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_OPEN_URL;
@@ -183,6 +188,11 @@ impl MemoryLinking {
     /// Replaces the list of URL schemes accepted by `can_open_url` and `open_url`.
     pub fn set_supported_url_schemes(&self, schemes: Vec<String>) {
         self.lock().supported_url_schemes = schemes;
+    }
+
+    /// Returns a cloned list of URL schemes accepted by `can_open_url` and `open_url`.
+    pub fn supported_url_schemes(&self) -> Vec<String> {
+        self.lock().supported_url_schemes.clone()
     }
 
     /// Returns a cloned history of all URLs successfully opened via [`LinkingBackend::open_url`].

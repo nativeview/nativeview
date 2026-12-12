@@ -172,6 +172,35 @@ fn handle_jsonrpc_line(line: &str, backend: &mut dyn McpBackend) -> Option<Value
                     Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_default(), false),
                     Err(err) => (err, true),
                 },
+                Ok(DecodedToolCall::ExportBundle { host, out }) => {
+                    let host_ref = host.as_deref();
+                    match crate::debug::export::collect_diagnostic_bundle(
+                        None,
+                        host_ref,
+                        |req| backend.send_debug(host_ref, req),
+                    ) {
+                        Ok(bundle) => {
+                            let pretty = serde_json::to_string_pretty(&bundle).unwrap_or_default();
+                            if let Some(path) = out {
+                                match crate::debug::export::write_bundle_file(&path, &pretty) {
+                                    Ok(bytes) => (
+                                        serde_json::to_string_pretty(&json!({
+                                            "ok": true,
+                                            "path": path.display().to_string(),
+                                            "bytes": bytes,
+                                        }))
+                                        .unwrap_or_default(),
+                                        false,
+                                    ),
+                                    Err(err) => (err, true),
+                                }
+                            } else {
+                                (pretty, false)
+                            }
+                        }
+                        Err(err) => (err, true),
+                    }
+                }
                 Ok(DecodedToolCall::Debug { host, request }) => {
                     match backend.send_debug(host.as_deref(), request) {
                         Ok(resp) => {
@@ -203,7 +232,10 @@ fn handle_jsonrpc_line(line: &str, backend: &mut dyn McpBackend) -> Option<Value
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_engine::devtools::{A11yAuditSnapshot, ReactiveGraphWire};
+    use nativeview_engine::devtools::{
+        A11yAuditSnapshot, DevToolsPluginMeta, PluginValue, ReactiveGraphWire, TimelineSnapshot,
+        TreeSnapshot,
+    };
 
     struct MockMcpBackend {
         last_request: Option<DevToolsRequest>,
@@ -220,12 +252,40 @@ mod tests {
         ) -> Result<DevToolsResponse, String> {
             self.last_request = Some(request.clone());
             Ok(match request {
+                DevToolsRequest::GetTree { .. } => DevToolsResponse::Tree(TreeSnapshot {
+                    viewport_w: 800.0,
+                    viewport_h: 600.0,
+                    scale_factor: 1.0,
+                    total_live_nodes: 0,
+                    overlay_flags: 0,
+                    selected_node: None,
+                    hovered_node: None,
+                    nodes: Vec::new(),
+                }),
+                DevToolsRequest::GetWarnings => DevToolsResponse::Warnings(Vec::new()),
                 DevToolsRequest::GetReactivityGraph => {
                     DevToolsResponse::ReactivityGraph(ReactiveGraphWire::default())
                 }
                 DevToolsRequest::GetA11yAudit => {
                     DevToolsResponse::A11yAudit(A11yAuditSnapshot::default())
                 }
+                DevToolsRequest::GetTimeline => {
+                    DevToolsResponse::Timeline(TimelineSnapshot::default())
+                }
+                DevToolsRequest::ListPlugins => {
+                    DevToolsResponse::PluginList(vec![DevToolsPluginMeta {
+                        id: "nv.notifications".into(),
+                        title: "Notifications".into(),
+                        category: "os".into(),
+                        has_ui: true,
+                        has_node_inspector: false,
+                        actions: vec![],
+                    }])
+                }
+                DevToolsRequest::GetPluginSnapshot { plugin_id } => DevToolsResponse::PluginData {
+                    plugin_id,
+                    value: PluginValue::map([("permission", PluginValue::str("Granted"))]),
+                },
                 _ => DevToolsResponse::Ack {
                     ok: true,
                     message: "ok".to_owned(),
@@ -253,13 +313,13 @@ mod tests {
         )
         .is_none());
 
-        // 3. tools/list exposes all 15 DevTools tools (12 core + 3 runtime plugin tools)
+        // 3. tools/list exposes all 16 DevTools tools (12 core + 3 runtime plugin + 1 export bundle)
         let list = handle_jsonrpc_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
             &mut mock,
         )
         .expect("list reply");
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 15);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 16);
 
         // 4. tools/call -> nv_set_override dispatches exact DevToolsRequest
         let call = handle_jsonrpc_line(
@@ -294,6 +354,22 @@ mod tests {
             Some(DevToolsRequest::InvokePluginAction { ref plugin_id, ref action, .. })
                 if plugin_id == "nv.theme" && action == "set_dark"
         ));
+
+        // 5c. tools/call -> nv_export_bundle aggregates tree, warnings, reactivity, a11y, timeline, and plugin snapshots
+        let exp = handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"nv_export_bundle","arguments":{"host":"skia-1"}}}"#,
+            &mut mock,
+        )
+        .expect("export reply");
+        assert_eq!(exp["result"]["isError"], false);
+        let bundle_text = exp["result"]["content"][0]["text"].as_str().unwrap();
+        let bundle: Value = serde_json::from_str(bundle_text).expect("valid bundle JSON");
+        assert_eq!(bundle["schema_version"], 1);
+        assert_eq!(bundle["host"], "skia-1");
+        assert_eq!(
+            bundle["plugin_snapshots"]["nv.notifications"]["permission"],
+            "Granted"
+        );
 
         // 6. unknown tool returns isError: true
         let bad = handle_jsonrpc_line(

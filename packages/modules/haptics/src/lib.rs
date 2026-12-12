@@ -65,6 +65,9 @@ pub mod press;
 pub mod spec;
 /// Declarative 1-word `nv.haptic` sparse node table and trigger bit-packing helpers.
 pub mod table;
+/// Opt-in NativeView DevTools haptics recorder/simulator plugin (`devtools` feature).
+#[cfg(feature = "devtools")]
+pub mod devtools;
 /// Native OS haptics backend (macOS/iOS AppKit/UIKit, Windows `SimpleHapticsController`).
 #[cfg(feature = "native")]
 pub mod native;
@@ -94,6 +97,8 @@ use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_HAPTICS};
 
 #[cfg(feature = "native")]
 pub use native::NativeHaptics;
+#[cfg(feature = "devtools")]
+pub use devtools::{HAPTICS_PLUGIN_ID, haptics_devtools_plugin, register_haptics_devtools};
 
 /// Wire method ID for [`HapticsBackend::impact`].
 pub const METHOD_IMPACT: u32 = spec::NV_MOD_HAPTICS_METHOD_IMPACT;

@@ -228,6 +228,112 @@ impl View for PluginSurfaceView {
     }
 }
 
+/// Reusable headless harness mounting a [`nativeview_engine::devtools::DevToolsPlugin`] into a
+/// [`PluginSurfaceView`] inside an isolated [`crate::ReactiveSurface`] to verify `NV02` streaming
+/// and mirrored button interactions.
+pub struct PluginTestHost {
+    host: crate::ReactiveSurface,
+    frame_slot: LocalSignal<Option<PluginSurfaceFrame>>,
+    pending_ev: Rc<RefCell<Option<PluginUiEvent>>>,
+    frame_seq: u64,
+}
+
+impl PluginTestHost {
+    /// Mounts `plugin`'s UI surface via `mount_ui`, grafts its Frame-0 `NV02` payload into a
+    /// [`PluginSurfaceView`], and reconciles Frame 1.
+    pub fn mount(
+        plugin: &mut dyn nativeview_engine::devtools::DevToolsPlugin,
+        ctx: &nativeview_engine::devtools::PluginInspectContext<'_>,
+    ) -> Self {
+        let frame0 = plugin.mount_ui(ctx).expect("plugin.mount_ui returned None");
+        assert!(frame0.reset && !frame0.nv02_bytes.is_empty());
+
+        let pending_ev: Rc<RefCell<Option<PluginUiEvent>>> = Rc::new(RefCell::new(None));
+        let ev_sink = Rc::clone(&pending_ev);
+        let slot_cell: Rc<core::cell::Cell<Option<LocalSignal<Option<PluginSurfaceFrame>>>>> =
+            Rc::new(core::cell::Cell::new(None));
+        let slot_init = Rc::clone(&slot_cell);
+
+        let mut host = crate::ReactiveSurface::new(nativeview_abi::SurfaceId::from_raw_or_null(1), move || {
+            let sig = LocalSignal::new_in_scope(nativeview_reactive::ScopeId::ROOT, Some(frame0));
+            slot_init.set(Some(sig));
+            PluginSurfaceView::new("plugin-test-host", sig, move |ev| {
+                *ev_sink.borrow_mut() = Some(ev);
+            })
+        });
+        host.reconcile(nativeview_abi::FrameId(1));
+        Self {
+            host,
+            frame_slot: slot_cell.get().expect("frame_slot initialized"),
+            pending_ev,
+            frame_seq: 1,
+        }
+    }
+
+    /// Finds the mirrored node with `test_id`, simulates a press, forwards the resulting
+    /// [`PluginUiEvent`] to `plugin.dispatch_ui_event`, and applies the incremental `NV02` delta.
+    pub fn press(
+        &mut self,
+        test_id: &str,
+        plugin: &mut dyn nativeview_engine::devtools::DevToolsPlugin,
+        ctx: &nativeview_engine::devtools::PluginInspectContext<'_>,
+    ) {
+        let btn = self
+            .host
+            .store()
+            .live_nodes()
+            .find(|&n| {
+                self.host
+                    .store()
+                    .try_row::<nativeview_tables::tables::DebugId>(n)
+                    .is_some_and(|d| d.test_id() == test_id)
+            })
+            .unwrap_or_else(|| panic!("mirrored node with test_id `{test_id}` not found"));
+        let mut batch = nativeview_abi::EventBatchBuf::new();
+        batch.push_press(
+            nativeview_abi::SurfaceId::from_raw_or_null(1),
+            btn,
+            nativeview_abi::TimestampUs(self.frame_seq),
+            4.0,
+            4.0,
+        );
+        self.host.dispatch_events(batch.as_validated());
+        let ev = self
+            .pending_ev
+            .borrow_mut()
+            .take()
+            .expect("expected forwarded PluginUiEvent");
+        let delta = plugin
+            .dispatch_ui_event(&ev, ctx)
+            .expect("plugin.dispatch_ui_event returned None");
+        self.frame_seq += 1;
+        let seq = self.frame_seq;
+        let slot = self.frame_slot;
+        self.host.run_in_runtime(move || slot.set(Some(delta)));
+        self.host.reconcile(nativeview_abi::FrameId(seq));
+    }
+
+    /// Returns `true` if any live mirrored node has exact [`nativeview_tables::tables::TextContent`] `exact`.
+    pub fn has_text(&self, exact: &str) -> bool {
+        self.host.store().live_nodes().any(|n| {
+            self.host
+                .store()
+                .try_row::<nativeview_tables::tables::TextContent>(n)
+                .is_some_and(|t| t.text() == exact)
+        })
+    }
+
+    /// Returns `true` if any live mirrored node's text contains `needle`.
+    pub fn contains_text(&self, needle: &str) -> bool {
+        self.host.store().live_nodes().any(|n| {
+            self.host
+                .store()
+                .try_row::<nativeview_tables::tables::TextContent>(n)
+                .is_some_and(|t| t.text().contains(needle))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

@@ -12,7 +12,7 @@ pub use console_plugin::{
     console_devtools_plugin, devtools_console, ConsoleLevelCounts, ConsoleLogEntry,
     ConsoleLogLevel, DevToolsConsoleLog, DEFAULT_CONSOLE_CAPACITY,
 };
-pub use mirror_view::PluginSurfaceView;
+pub use mirror_view::{PluginSurfaceView, PluginTestHost};
 pub use plugin::{
     plugin_action, plugin_arg, plugin_arg_bool, plugin_arg_f32, plugin_arg_str, plugin_param,
     PluginUiContext, ViewDevToolsPlugin,
