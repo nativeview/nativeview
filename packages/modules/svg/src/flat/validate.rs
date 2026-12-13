@@ -17,7 +17,7 @@ use crate::desc::{
 use crate::path_parser::MAX_SVG_COORD_ABS;
 use crate::{MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SHAPES};
 
-use super::{HASHED_FROM, HEADER_WORDS, SVG_PICTURE_KIND};
+use super::{SvgPictureView, HASHED_FROM, HEADER_WORDS, SVG_PICTURE_KIND};
 
 const SCOPE_CLIP: u8 = 1;
 const SCOPE_LAYER: u8 = 2;
@@ -429,18 +429,13 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
         h.update_u32(words[i]);
         i += 1;
     }
-    let expected = (words[1] as u64) | ((words[2] as u64) << 32);
-    if h.digest() != expected {
+    let view = SvgPictureView(words);
+    if h.digest() != view.content_hash() {
         return None;
     }
     Some(ValidatedSvgMeta {
-        content_hash: expected,
-        view_box: (
-            f32::from_bits(words[3]),
-            f32::from_bits(words[4]),
-            f32::from_bits(words[5]),
-            f32::from_bits(words[6]),
-        ),
+        content_hash: view.content_hash(),
+        view_box: view.view_box(),
         has_current_color,
         has_defs,
     })

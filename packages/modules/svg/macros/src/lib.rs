@@ -14,9 +14,7 @@ mod paint;
 use std::path::{Path, PathBuf};
 
 use nativeview_store::FlatResource;
-use nativeview_svg::macro_support::{
-    compile_error, ident, single_string_arg, static_words_block, svg_picture_const_tokens,
-};
+use nativeview_svg::macro_support::{compile_error, ident, single_string_arg, svg_picture_block};
 use nativeview_svg::{SvgMarkupError, SvgPicture};
 use proc_macro::TokenStream;
 
@@ -45,9 +43,7 @@ struct BakedPicture {
 }
 
 fn emit_baked_picture(baked: BakedPicture) -> TokenStream {
-    let mut tail = svg_picture_const_tokens();
-    tail.push(ident("PIC"));
-    static_words_block(&baked.path, &baked.words, tail)
+    svg_picture_block(&baked.path, &baked.words, vec![ident("PIC")])
 }
 
 /// Decodes (fast path via `SvgPicture::from_markup`, fallback via host-only `usvg` lowering) and
@@ -59,9 +55,6 @@ fn bake(path: &Path) -> Result<BakedPicture, String> {
     let mut words = Vec::new();
     if !picture.write_words(&mut words) {
         return Err(format!("{shown}: the picture exceeds the nv.svg wire caps"));
-    }
-    if SvgPicture::from_words(&words).is_none() {
-        return Err(format!("{shown}: lowered picture failed canonical validation"));
     }
     let path_str = path
         .to_str()

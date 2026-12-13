@@ -2,7 +2,9 @@
 //! `SvgPicture` equal to `SvgPicture::from_markup` and zero-allocation on construct, clone,
 //! equality, and warm `ResourceStore` / `NodeStore` interning.
 
-use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceStore};
+#![forbid(unsafe_code)]
+
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceStore};
 use nativeview_svg::{Paint, Svg, SvgPicture};
 use nativeview_svg_macros::svg_picture;
 use nativeview_test_support::{install_counting_allocator, measure_allocs};
@@ -11,6 +13,30 @@ install_counting_allocator!();
 
 /// Compile-time `const` evaluation proves zero runtime decode / validation / hashing.
 const BAKED_MIXED: SvgPicture = svg_picture!("tests/mixed.svg");
+
+#[test]
+fn dense_static_picture_matches_checked_words_and_resource_hash() {
+    // A compact grid of 1,024 paths expands to 65,536 commands. Revalidating and hashing
+    // the whole stream in the expansion used to fail rustc's long_running_const_eval lint.
+    const GRID: SvgPicture = svg_picture!("tests/fixtures/grid.svg");
+    let grid = GRID;
+    let words = grid.as_static_words().expect("static words");
+    let checked = SvgPicture::from_static_words(words).expect("canonical words");
+    assert_eq!(grid.shape_count(), 1024);
+    assert_eq!(grid.shapes().iter().map(|s| s.path.len()).sum::<usize>(), 65_536);
+    assert_eq!(grid.view_box, (10.0, -12.0, 1024.0, 1024.0));
+    assert!(grid.has_current_color());
+    assert!(!grid.has_defs());
+    assert_eq!(grid, checked);
+    assert_eq!(
+        grid.validated_words_with_hash().expect("baked proof").hash(),
+        checked.validated_words_with_hash().expect("checked proof").hash()
+    );
+    let mut store = ResourceStore::default();
+    let first = store.intern(&grid);
+    assert!(!first.is_none());
+    assert_eq!(first, store.intern(&checked));
+}
 
 #[test]
 fn baked_picture_equals_the_runtime_parse() {

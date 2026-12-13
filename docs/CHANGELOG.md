@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Compile-time SVG artwork
+
+`svg_picture!` and `icon!` now validate and hash static pictures on the build host. Dense drawings can be used in a Rust `const` without increasing the compiler's constant evaluation budget. The same picture and resource limits apply.
+
+---
+
 ## Web Element classes from app stylesheets
 
 Use `tx.edit::<WebElement>(node).classes("status-card is-idle")` to apply existing CSS classes alongside `TypedStyle` in SSR and live DOM. The renderer merges tokens into one attribute, keeps component-added tokens on custom element updates and removes app classes when passed an empty string. Raw `class` and `style` entries remain blocked in `WebElementAttrs`.
