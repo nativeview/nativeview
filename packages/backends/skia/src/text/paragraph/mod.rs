@@ -5,7 +5,7 @@
 mod focus;
 mod paint;
 
-use cosmic_text::{Align, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
+use cosmic_text::{Align, Attrs, Buffer, Family, Metrics, Shaping, Style, Weight, Wrap};
 use nativeview_abi::{
     ColorRgba, NodeId, NvFontVariationAxis, NvTextParagraphView, NvTextRun, TextRunFlags,
     Xxh64Hasher, NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO,
@@ -20,7 +20,7 @@ use nativeview_store::NodeStore;
 use nativeview_tables::tables::{FontStyle, OverflowWrap, TextAlign, VerticalAlign, WordBreak};
 
 use crate::retained::paragraph_arena::is_same_or_inline_descendant;
-use crate::text::CosmicTextEngine;
+use crate::text::{CosmicTextEngine, FontSystemSlot};
 use crate::text_cache::{
     canonical_f32, line_align_offset_logical, line_height_for, normalize_text_align,
     sanitize_font_size, sanitize_font_weight, sanitize_wrap_width, wrap_width_from_rect,
@@ -267,7 +267,7 @@ fn run_attrs<'a>(
 }
 
 pub(super) fn build_paragraph_buffer(
-    font_system: &mut FontSystem,
+    font_system: &mut FontSystemSlot,
     view: &NvTextParagraphView,
     wrap_width: Option<f32>,
 ) -> Option<Buffer> {
@@ -278,7 +278,7 @@ pub(super) fn build_paragraph_buffer(
 }
 
 pub(super) fn build_paragraph_buffer_with_axes<'a, F>(
-    font_system: &mut FontSystem,
+    font_system: &mut FontSystemSlot,
     view: &'a NvTextParagraphView,
     wrap_width: Option<f32>,
     run_axes: F,
@@ -290,6 +290,13 @@ where
     let runs = paragraph_runs(view);
     if full_text.is_empty() || runs.is_empty() {
         return None;
+    }
+    let _ = font_system.ensure_fonts_for_text(full_text, "");
+    for r in runs {
+        let fam = run_font_family(view, r);
+        if !fam.is_empty() {
+            let _ = font_system.ensure_fonts_for_text("", fam);
+        }
     }
 
     let first_fs = sanitize_font_size(runs[0].font_size);
@@ -431,7 +438,9 @@ impl CosmicTextEngine {
         let has_variations = view.variation_count > 0 && !view.variations.is_null();
         let buffer = {
             let mut font_system = self.lock_font_system();
-            build_paragraph_buffer(&mut font_system, view, norm_mw)
+            let buf = build_paragraph_buffer(&mut font_system, view, norm_mw);
+            self.sync_loaded_font_count(&font_system);
+            buf
         };
         let Some(buffer) = buffer else {
             return (0.0, 0.0);
@@ -513,6 +522,7 @@ impl CosmicTextEngine {
             let mut font_system = self.lock_font_system();
             let epoch = self.font_epoch();
             let buffer = build_paragraph_buffer(&mut font_system, view, wrap_w)?;
+            self.sync_loaded_font_count(&font_system);
             let mut lines = Vec::new();
             let mut glyphs = Vec::new();
             for (line_idx, layout_run) in buffer.layout_runs().enumerate() {
@@ -571,6 +581,7 @@ impl CosmicTextEngine {
         let align = effective_paragraph_align(view.text_align, view.base_direction);
         let mut font_system = self.lock_font_system();
         let buffer = build_paragraph_buffer(&mut font_system, view, wrap_w)?;
+        self.sync_loaded_font_count(&font_system);
 
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;

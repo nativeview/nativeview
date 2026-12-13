@@ -499,6 +499,7 @@ pub fn run_desktop_preview_with_bridge(dylib_path: PathBuf, options: DesktopPrev
 
 /// Headlessly renders one frame of `dylib_path` using `host_bridge` and writes PNG or `P6` PPM.
 pub fn render_headless_screenshot_with_bridge(dylib_path: PathBuf, options: DesktopPreviewOptions, screenshot_path: PathBuf, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
+    nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
     let mut host = DesktopWindowHost::new_with_bridge(dylib_path, options, host_bridge)?;
     host.session_mut().write_screenshot(&screenshot_path)?;
     host.save_frame0_if_configured();

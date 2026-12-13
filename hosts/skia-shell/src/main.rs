@@ -307,9 +307,7 @@ fn main() {
     }
     let channel = target_linking_channel(&config.target);
     if config.screenshot_path.is_none() && NativeLinking::try_forward_all_to_running_instance(Some(&channel), &config.launch_urls) { return; }
-    if config.screenshot_path.is_none() {
-        nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
-    }
+    nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
     let bridge = SkiaHostServices::with_launch_options(
         Some(channel),
         config.launch_urls,

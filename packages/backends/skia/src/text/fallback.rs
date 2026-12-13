@@ -37,7 +37,7 @@ pub(crate) fn classify_cjk_locale(locale: &str) -> CjkLocale {
     CjkLocale::ZhCn
 }
 
-fn han_fallback_for(region: CjkLocale) -> &'static [&'static str] {
+pub(crate) fn han_fallback_for(region: CjkLocale) -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     match region {
         CjkLocale::Ja => &["Hiragino Sans", "Hiragino Kaku Gothic ProN", "PingFang SC", "Hiragino Sans GB"],
@@ -113,13 +113,23 @@ static SYSTEM_FONT_SCAN_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Scans OS system fonts directly into a `fontdb::Database` without constructing a throwaway
 /// `FontSystem` or retaining a permanent duplicate `fontdb::Database` copy.
+///
+/// On macOS, seeds only the CoreText default UI sans-serif, monospace, and serif font files (~4
+/// files) instead of crawling ~800+ system faces on disk; missing scripts, emoji, and CSS families
+/// resolve on demand via CoreText (`text/apple.rs`).
 pub(crate) fn scan_system_locale_and_db() -> (String, cosmic_text::fontdb::Database) {
     let locale = sys_locale::get_locale().unwrap_or_else(|| String::from("en-US"));
-    let mut db = cosmic_text::fontdb::Database::new();
-    db.load_system_fonts();
-    db.set_monospace_family("Noto Sans Mono");
-    db.set_sans_serif_family("Open Sans");
-    db.set_serif_family("DejaVu Serif");
+    #[cfg(target_os = "macos")]
+    let db = super::apple::seed_macos_core_fonts();
+    #[cfg(not(target_os = "macos"))]
+    let db = {
+        let mut db = cosmic_text::fontdb::Database::new();
+        db.load_system_fonts();
+        db.set_monospace_family("Noto Sans Mono");
+        db.set_sans_serif_family("Open Sans");
+        db.set_serif_family("DejaVu Serif");
+        db
+    };
     SYSTEM_FONT_SCAN_COUNT.fetch_add(1, Ordering::Release);
     (locale, db)
 }
@@ -130,6 +140,56 @@ pub(crate) fn system_font_scan_count() -> usize { SYSTEM_FONT_SCAN_COUNT.load(Or
 #[inline]
 pub(crate) fn make_font_system(locale: String, db: cosmic_text::fontdb::Database) -> FontSystem {
     FontSystem::new_with_locale_and_db_and_fallback(locale, db, NvPlatformFallback)
+}
+
+/// Wraps `FontSystem` with optional macOS CoreText on-demand font resolution state under the
+/// same mutex (zero extra lock acquisitions; derefs transparently to `FontSystem`).
+pub(crate) struct FontSystemSlot {
+    pub(crate) fs: FontSystem,
+    #[cfg(target_os = "macos")]
+    demand: super::apple::DemandFontState,
+}
+
+impl FontSystemSlot {
+    pub(crate) fn new(fs: FontSystem, allow_system_demand: bool) -> Self {
+        #[cfg(target_os = "macos")]
+        let demand = super::apple::DemandFontState::new(fs.db(), allow_system_demand);
+        #[cfg(not(target_os = "macos"))]
+        let _ = allow_system_demand;
+        Self {
+            fs,
+            #[cfg(target_os = "macos")]
+            demand,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ensure_fonts_for_text(&mut self, text: &str, font_family: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.demand.ensure_for_text_and_family(&mut self.fs, text, font_family)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (text, font_family);
+            false
+        }
+    }
+}
+
+impl std::ops::Deref for FontSystemSlot {
+    type Target = FontSystem;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.fs
+    }
+}
+
+impl std::ops::DerefMut for FontSystemSlot {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.fs
+    }
 }
 
 /// Primes default sans-serif `FontMatchKey` ordering without paging in large color emoji bitmaps.

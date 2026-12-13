@@ -3,6 +3,8 @@
 //! fonts are installed). Glyphs are drawn by Skia from the shaped runs. Supports `font-weight`
 //! (`100..=900` / named weights) and `text-align` (`left | center | right`).
 
+#[cfg(target_os = "macos")]
+mod apple;
 pub(crate) mod cache;
 mod fallback;
 pub mod font_source;
@@ -35,12 +37,14 @@ const MAX_MEASURE_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PARA_HIT_CACHE_ENTRIES: usize = 512;
 const MAX_PARA_HIT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
+pub(crate) use fallback::FontSystemSlot;
+
 /// Thread-safe text shaping and measurement engine backed by `cosmic-text` (HarfBuzz +
 /// `fontdb`), with automatic fallback to the embedded 5x7 bitmap font when no system fonts are
 /// available.
 pub struct CosmicTextEngine {
     pub(crate) engine_id: u64,
-    font_system: Mutex<FontSystem>,
+    font_system: Mutex<FontSystemSlot>,
     pub(crate) measure_cache: Mutex<SlabLru<u64, MeasureCacheEntry, IdentityU64BuildHasher>>,
     pub(crate) para_hit_cache:
         Mutex<SlabLru<u64, crate::text_paragraph::CachedParagraphHitLayout, IdentityU64BuildHasher>>,
@@ -100,7 +104,10 @@ impl CosmicTextEngine {
         Arc::clone(SHARED_ENGINE.get_or_init(|| {
             let (locale, db) = fallback::scan_system_locale_and_db();
             let _ = SYSTEM_LOCALE.set(locale.clone());
-            let engine = Arc::new(Self::from_font_system(fallback::make_font_system(locale, db)));
+            let engine = Arc::new(Self::from_font_system_inner(
+                fallback::make_font_system(locale, db),
+                true,
+            ));
             fallback::warm_font_system_fallbacks(&mut engine.lock_font_system());
             engine.hub_registered.store(true, Ordering::Release);
             MemoryPressureHub::global().register_weak(Arc::downgrade(&engine) as std::sync::Weak<dyn MemoryTrimParticipant>);
@@ -118,7 +125,7 @@ impl CosmicTextEngine {
         let shared = Self::shared();
         let locale = SYSTEM_LOCALE.get().cloned().unwrap_or_else(|| String::from("en-US"));
         let db = shared.lock_font_system().db().clone();
-        Self::from_font_system(fallback::make_font_system(locale, db))
+        Self::from_font_system_inner(fallback::make_font_system(locale, db), true)
     }
 
     /// Creates a new `CosmicTextEngine` with an explicit BCP-47 `locale` (e.g. `"zh-CN"`,
@@ -126,7 +133,7 @@ impl CosmicTextEngine {
     pub fn new_with_locale(locale: impl Into<String>) -> Self {
         let shared = Self::shared();
         let db = shared.lock_font_system().db().clone();
-        Self::from_font_system(fallback::make_font_system(locale.into(), db))
+        Self::from_font_system_inner(fallback::make_font_system(locale.into(), db), true)
     }
 
     /// Creates a `CosmicTextEngine` from an explicit BCP-47 `locale` and `fontdb::Database`.
@@ -158,8 +165,8 @@ impl CosmicTextEngine {
             }
         }
         let mut guard = UnwindGuard { engine: self, armed: true };
-        let (_, db) = std::mem::replace(&mut *fs, empty).into_locale_and_db();
-        *fs = fallback::make_font_system(new_locale, db);
+        let (_, db) = std::mem::replace(&mut fs.fs, empty).into_locale_and_db();
+        fs.fs = fallback::make_font_system(new_locale, db);
         guard.armed = false;
         self.font_epoch.fetch_add(1, Ordering::AcqRel);
         self.clear_caches();
@@ -172,13 +179,17 @@ impl CosmicTextEngine {
 
     /// Creates a `CosmicTextEngine` from an explicit `cosmic_text::FontSystem`.
     pub fn from_font_system(font_system: FontSystem) -> Self {
+        Self::from_font_system_inner(font_system, false)
+    }
+
+    fn from_font_system_inner(font_system: FontSystem, allow_system_demand: bool) -> Self {
         let loaded_font_count = font_system.db().len();
         let has_system_fonts = loaded_font_count > 0;
         let mut engine_id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed);
         if engine_id == 0 { engine_id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed); }
         let engine = Self {
             engine_id,
-            font_system: Mutex::new(font_system),
+            font_system: Mutex::new(FontSystemSlot::new(font_system, allow_system_demand)),
             measure_cache: Mutex::new(SlabLru::with_initial_capacity_and_hasher(
                 MAX_MEASURE_CACHE_ENTRIES,
                 MAX_MEASURE_CACHE_BYTES,
@@ -310,8 +321,17 @@ impl CosmicTextEngine {
             .weight(Weight(sanitize_font_weight(weight)))
     }
 
-    pub(crate) fn lock_font_system(&self) -> std::sync::MutexGuard<'_, FontSystem> {
+    pub(crate) fn lock_font_system(&self) -> std::sync::MutexGuard<'_, FontSystemSlot> {
         self.font_system.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[inline]
+    pub(crate) fn sync_loaded_font_count(&self, slot: &FontSystemSlot) {
+        let count = slot.fs.db().len();
+        self.loaded_font_count.store(count, Ordering::Release);
+        if count > 0 {
+            self.has_system_fonts.store(true, Ordering::Release);
+        }
     }
 
     /// Runs `f` with exclusive access to the underlying `cosmic_text::FontSystem`,
@@ -483,6 +503,9 @@ impl CosmicTextEngine {
 
         let (rtl, mut line_width, raw_clusters) = {
             let mut font_system = self.lock_font_system();
+            if font_system.ensure_fonts_for_text(text, "") {
+                self.sync_loaded_font_count(&font_system);
+            }
             let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
             buffer.set_wrap(Wrap::None);
             buffer.set_size(None, None);
