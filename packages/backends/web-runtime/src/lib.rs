@@ -121,7 +121,7 @@ pub use wake_sched::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use wasm_api::{
-    active_shell_count_raw, active_surface_ids_raw, mount_reactive_app,
+    active_shell_count_raw, active_surface_ids_raw, hydrate_reactive_app_with, mount_reactive_app,
     mount_reactive_app_with, remove_active_shell, set_hud_status, start_surface_app_with_mode,
     AttachGuardsHook, BootReadyHook, MountHook, MountMode, MountedSurface, PreBootSessionHook,
     SurfaceRuntimeHooks,

@@ -642,3 +642,17 @@ pub fn mount_reactive_app_with<V: nativeview_view::View + 'static>(
         SurfaceRuntimeHooks::default(),
     )
 }
+
+/// Hydrates a standalone reactive root [`nativeview_view::View`] into `mount_id` with a web table
+/// registrar, adopting matching server-rendered DOM nodes and stylesheets without replacing them.
+pub fn hydrate_reactive_app_with<V: nativeview_view::View + 'static>(
+    root: impl FnOnce() -> V + 'static,
+    mount_id: &str,
+    register: fn(&mut nativeview_backend_web::WebTableRegistry),
+) -> Result<WebSurfaceController, JsValue> {
+    start_surface_app_with_mode(
+        "app", DEFAULT_SURFACE_ID, mount_id, None, true, MountMode::Standalone,
+        move |sid, backend, vp| WebAppSession::new_reactive(sid, nativeview_app::ReactiveRuntimeApp::from_view(sid, root), register, backend, vp),
+        SurfaceRuntimeHooks::default(),
+    )
+}
