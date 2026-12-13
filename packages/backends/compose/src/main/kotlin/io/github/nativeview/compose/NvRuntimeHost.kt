@@ -170,6 +170,8 @@ class NativeRuntimeHost(
     ownerThread: Executor,
     frameScheduler: FrameScheduler? = null,
 ) : NvRuntimeHost {
+    init { loadLibrary() }
+
     private val surface = RuntimeSurface(surfaceId, widthDp, heightDp, density, ownerThread, frameScheduler)
 
     private var afterFrameListener: (() -> Unit)? = null
@@ -300,8 +302,7 @@ class NativeRuntimeHost(
     override fun close() = surface.close()
 
     companion object {
-        init {
-            System.loadLibrary("nv_android_shell")
-        }
+        /** Hosts that register services before creating their first surface need JNI first. */
+        fun loadLibrary() = System.loadLibrary("nv_android_shell")
     }
 }

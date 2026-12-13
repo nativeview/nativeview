@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android services in Compose apps
+
+The Compose host loads the native runtime before registering Android services, including clipboard, filesystem, sharing and video playback. Apps can share text and `content://` attachments through `DirectShareClient`. The share sheet and document picker follow the foreground activity, and overlapping activities keep their playback sessions until the owning surface closes.
+
+---
+
 ## Embedded pictures in macOS captures
 
 The AppKit shell’s `--screenshot` mode finishes decoding embedded image bytes before capturing the frame. Live app windows and URL requests keep their asynchronous loading behavior.

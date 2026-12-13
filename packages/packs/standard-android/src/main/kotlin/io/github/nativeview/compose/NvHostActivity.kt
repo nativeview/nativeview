@@ -88,6 +88,13 @@ open class NvHostActivity : ComponentActivity() {
         linking?.onNewIntent(intent)
     }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (directHosts?.hosts?.share?.onActivityResult(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         linking?.onSaveInstanceState(outState)
@@ -99,8 +106,9 @@ open class NvHostActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        // Destroy the runtime surface FIRST so all `HostOpsKeepAlive` leases drop to 0 before
-        // `directHosts?.close()` unregisters host ops (preventing `unregister_and_wait` deadlock).
+        // Release Compose views while their hosts are live, then drop the runtime surface
+        // before unregistering the Direct host operations it leases.
+        super.onDestroy()
         controller?.close()
         controller = null
         splash?.onDestroy()
@@ -109,7 +117,6 @@ open class NvHostActivity : ComponentActivity() {
         linking = null
         directHosts?.close()
         directHosts = null
-        super.onDestroy()
     }
 
     companion object {

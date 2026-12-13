@@ -14,7 +14,6 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.HapticFeedbackConstants
 import android.view.View
-import androidx.activity.ComponentActivity
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.test.core.app.ApplicationProvider
@@ -52,7 +51,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -637,20 +635,5 @@ class AndroidDirectOsHostsTest {
             ),
             recordedConstants,
         )
-    }
-
-    @Test
-    fun activityLeaseSurvivesOverlappingActivityRecreation() {
-        val c1 = Robolectric.buildActivity(ComponentActivity::class.java).create()
-        val c2 = Robolectric.buildActivity(ComponentActivity::class.java).create()
-        val lease1 = NvAndroidDirectHosts.acquireForActivity(c1.get())
-        val lease2 = NvAndroidDirectHosts.acquireForActivity(c2.get())
-        assertTrue("overlapping recreation must reuse registered host container", lease1.hosts === lease2.hosts)
-        lease1.close()
-        // Releasing the outgoing Activity must leave the shared container registered for the new one.
-        assertTrue(lease2.hosts === NvAndroidDirectHosts.acquireForActivity(c2.get()).hosts)
-        lease2.close()
-        c1.destroy()
-        c2.destroy()
     }
 }

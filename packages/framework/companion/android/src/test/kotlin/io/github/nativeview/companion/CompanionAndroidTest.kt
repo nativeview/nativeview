@@ -344,7 +344,7 @@ class CompanionAndroidTest {
         val modules = activity.inspectModules()!!
         val registry = modules.composeRegistry()
         assertTrue(registry.size >= 26)
-        assertEquals(NvVideoTables.VideoPlayer.KEY, VideoComposeComponent(modules.videoHost).tableKey)
+        assertEquals(NvVideoTables.VideoPlayer.KEY, VideoComposeComponent(modules.standardHosts.hosts.video).tableKey)
         assertEquals(NvWebviewTables.WebView.KEY, WebViewComposeComponent(modules.webViewHost).tableKey)
         assertEquals(NvCameraTables.CameraPreview.KEY, CameraPreviewComposeComponent(modules.cameraHost).tableKey)
 

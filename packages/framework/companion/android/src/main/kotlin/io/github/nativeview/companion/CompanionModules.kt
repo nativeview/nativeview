@@ -18,14 +18,11 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.hybrid.CameraHostBridge
 import io.github.nativeview.hybrid.MediaPickerHostBridge
 import io.github.nativeview.hybrid.NotificationsHostBridge
-import io.github.nativeview.hybrid.VideoHostBridge
 import io.github.nativeview.hybrid.WebViewHostBridge
 import io.github.nativeview.linking.ActivityLinking
 import io.github.nativeview.mediapicker.AndroidMediaPickerHost
 import io.github.nativeview.notifications.AndroidNotificationsHost
-import io.github.nativeview.share.ShareNative
 import io.github.nativeview.splash.ActivitySplash
-import io.github.nativeview.video.AndroidVideoHost
 import io.github.nativeview.webauth.ActivityWebAuth
 import io.github.nativeview.webview.AndroidWebViewHost
 import io.github.nativeview.webview.NativeWebViewEventSink
@@ -37,9 +34,9 @@ import java.io.File
  * Compose registry:
  *
  * - Base pack (`NvAndroidDirectHosts`): `app-scene`, `clipboard`, `filesystem`, `secure-store`,
- *   `system-env`, `haptics`, `gpu-canvas`, `linking`, `splash`.
- * - Companion modules: `video`, `webview`, `camera` (CameraX `PreviewView` + Y-plane `rqrr` QR
- *   scan), `media-picker`, `notifications`, `share`, `web-auth`, and Rust `http` (`0x0023`).
+ *   `system-env`, `haptics`, `gpu-canvas`, `linking`, `splash`, `share`, `video`.
+ * - Companion modules: `webview`, `camera` (CameraX `PreviewView` + Y-plane `rqrr` QR
+ *   scan), `media-picker`, `notifications`, `web-auth`, and Rust `http` (`0x0023`).
  *
  * Call [close] strictly AFTER closing every `NvSurfaceController` attached to the runtime so all
  * `HostOpsKeepAlive` leases reach 0 before `unregister_and_wait`.
@@ -66,7 +63,6 @@ class CompanionModules(
         },
     )
 
-    val videoHost: AndroidVideoHost = AndroidVideoHost(activity)
     val webViewHost: AndroidWebViewHost = AndroidWebViewHost(activity)
     val cameraHost: AndroidCameraHost = AndroidCameraHost(
         context = activity,
@@ -103,9 +99,8 @@ class CompanionModules(
             null
         },
     )
-    private var shareRegistration: AutoCloseable? = null
     private var httpRegistered: Boolean = false
-    private val extraRegs = ArrayList<AutoCloseable>(6)
+    private val extraRegs = mutableListOf<AutoCloseable>()
     private var closed: Boolean = false
 
     init {
@@ -118,7 +113,7 @@ class CompanionModules(
     /** Full Compose component registry including standard pack + `video`, `webview`, and `camera`. */
     fun composeRegistry(): NvComposeComponentRegistry =
         NvStandardAndroidComponents.composeRegistry()
-            .register(VideoComposeComponent(videoHost))
+            .register(VideoComposeComponent(standardHosts.hosts.video))
             .register(WebViewComposeComponent(webViewHost))
             .register(CameraPreviewComposeComponent(cameraHost))
 
@@ -169,13 +164,11 @@ class CompanionModules(
 
         if (regFnPtr != 0L) {
             try {
-                extraRegs.add(VideoHostBridge.register(regFnPtr, videoHost, unregFnPtr, wireRegFnPtr))
                 extraRegs.add(WebViewHostBridge.register(regFnPtr, webViewHost, unregFnPtr, wireRegFnPtr))
                 extraRegs.add(CameraHostBridge.register(regFnPtr, cameraHost, unregFnPtr, wireRegFnPtr))
                 extraRegs.add(MediaPickerHostBridge.register(regFnPtr, mediaPickerHost, unregFnPtr, wireRegFnPtr))
                 extraRegs.add(NotificationsHostBridge.register(regFnPtr, notificationsHost, unregFnPtr, wireRegFnPtr))
                 if (eventSinkFnPtr != 0L) {
-                    videoHost.attachEventSink(eventSinkFnPtr)
                     webViewHost.setEventSink(NativeWebViewEventSink(eventSinkFnPtr, 0L))
                     cameraHost.attachEventSink(eventSinkFnPtr)
                     notificationsHost.attachEventSink(eventSinkFnPtr)
@@ -184,7 +177,6 @@ class CompanionModules(
                 // Unit/Robolectric environments without native `.so` keep Kotlin wiring testable.
             }
         }
-        shareRegistration = runCatching { ShareNative.registerForActivity(activity) }.getOrNull()
         httpRegistered = companionBridge.registerHttpHost(allowLocalDev) == 0
     }
 
@@ -210,20 +202,16 @@ class CompanionModules(
         notificationsHost.attachActivity(null)
         notificationsHost.detachEventSink()
         webViewHost.setEventSink(null)
-        videoHost.detachEventSink()
         for (i in extraRegs.lastIndex downTo 0) {
             runCatching { extraRegs[i].close() }
         }
         extraRegs.clear()
-        runCatching { shareRegistration?.close() }
-        shareRegistration = null
         if (httpRegistered) {
             httpRegistered = false
             runCatching { companionBridge.unregisterHttpHost() }
         }
         runCatching { cameraHost.close() }
         runCatching { webViewHost.close() }
-        runCatching { videoHost.close() }
         runCatching { notificationsHost.dispose() }
         runCatching { webAuth.onDestroy() }
         runCatching { splash.onDestroy() }

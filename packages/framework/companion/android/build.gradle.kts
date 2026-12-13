@@ -50,7 +50,6 @@ dependencies {
     api("io.github.nativeview:nativeview-camera-android")
     api("io.github.nativeview:nativeview-media-picker-android")
     api("io.github.nativeview:nativeview-notifications-android")
-    api("io.github.nativeview:nativeview-share-android")
     api("io.github.nativeview:nativeview-web-auth-android")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
