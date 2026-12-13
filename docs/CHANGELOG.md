@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## iOS single-line text field padding
+
+`NvIosTextField` now derives `UIEdgeInsets` from the node’s CSS content box and applies those insets to each `bounds` rectangle UIKit passes to `textRectForBounds:`, `placeholderRectForBounds:` and `editingRectForBounds:`, instead of reusing a fixed cached content rectangle that could clip text during measurement or resize.
+
+---
+
 ## Android services in Compose apps
 
 The Compose host loads the native runtime before registering Android services, including clipboard, filesystem, sharing and video playback. Apps can share text, `content://` attachments, or regular files staged under `cacheDir/nv_share/` through `DirectShareClient` via a non-exported `FileProvider` with read-only grants. The share sheet and document picker follow the foreground activity. A late chooser result after activity recreation no longer dismisses the new share.

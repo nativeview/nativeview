@@ -3,18 +3,31 @@
 #if !TARGET_OS_OSX
 
 @implementation NvIosTextField {
-  CGRect _nvContentBox;  // relative to the bounds; empty: the whole bounds
+  UIEdgeInsets _nvContentInsets;
 }
 
 - (void)setNvContentBox:(CGRect)contentBox {
-  if (CGRectEqualToRect(_nvContentBox, contentBox)) return;
-  _nvContentBox = contentBox;
+  const CGSize size = self.bounds.size;
+  const UIEdgeInsets insets = CGRectIsEmpty(contentBox)
+                                  ? UIEdgeInsetsZero
+                                  : UIEdgeInsetsMake(
+                                        MAX(0.0, CGRectGetMinY(contentBox)),
+                                        MAX(0.0, CGRectGetMinX(contentBox)),
+                                        MAX(0.0, size.height - CGRectGetMaxY(contentBox)),
+                                        MAX(0.0, size.width - CGRectGetMaxX(contentBox)));
+  if (UIEdgeInsetsEqualToEdgeInsets(_nvContentInsets, insets)) return;
+  _nvContentInsets = insets;
   [self setNeedsLayout];
   [self setNeedsDisplay];
 }
 
 - (CGRect)nvTextRectForBounds:(CGRect)bounds {
-  return CGRectIsEmpty(_nvContentBox) ? bounds : CGRectOffset(_nvContentBox, bounds.origin.x, bounds.origin.y);
+  if (UIEdgeInsetsEqualToEdgeInsets(_nvContentInsets, UIEdgeInsetsZero)) return bounds;
+  const CGFloat left = MIN(_nvContentInsets.left, bounds.size.width);
+  const CGFloat top = MIN(_nvContentInsets.top, bounds.size.height);
+  const CGFloat width = MAX(0.0, bounds.size.width - _nvContentInsets.left - _nvContentInsets.right);
+  const CGFloat height = MAX(0.0, bounds.size.height - _nvContentInsets.top - _nvContentInsets.bottom);
+  return CGRectMake(bounds.origin.x + left, bounds.origin.y + top, width, height);
 }
 
 - (CGRect)textRectForBounds:(CGRect)bounds { return [self nvTextRectForBounds:bounds]; }
