@@ -202,6 +202,7 @@ mod tests {
             version: "0.1.0".to_owned(),
             manifest_path: PathBuf::from(format!("/repo/{name}/Cargo.toml")),
             cdylib_name: None,
+            has_rlib: false,
             bin_names: bins.iter().map(|s| (*s).to_owned()).collect(),
             features: features.iter().map(|s| (*s).to_owned()).collect(),
             path_deps: Vec::new(),

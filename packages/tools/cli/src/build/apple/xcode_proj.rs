@@ -54,7 +54,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     } else {
         String::new()
     };
-    let has_app_fw = !spec.pair_only;
+    let has_app_fw = !spec.pair_only && !spec.static_app;
     let ent_filename = format!("{exe}.entitlements");
 
     let mut ldflags: Vec<String> = vec![
@@ -884,7 +884,7 @@ pub(crate) fn emit_ios_xcode_project(
         None
     };
 
-    let build_script_path = if !spec.pair_only {
+    let build_script_path = if !spec.pair_only && !spec.static_app {
         let scripts_dir = spec.out_dir.join("Scripts");
         fs::create_dir_all(&scripts_dir)
             .map_err(|e| format!("failed to create '{}': {e}", scripts_dir.display()))?;
@@ -917,7 +917,7 @@ pub(crate) fn emit_ios_xcode_project(
         }
         clip_entitlements_path = Some(clip_ent);
 
-        if !spec.pair_only && clip.distinct_framework {
+        if !spec.pair_only && !spec.static_app && clip.distinct_framework {
             let scripts_dir = spec.out_dir.join("Scripts");
             fs::create_dir_all(&scripts_dir)
                 .map_err(|e| format!("failed to create '{}': {e}", scripts_dir.display()))?;
@@ -999,6 +999,7 @@ mod tests {
             info_plist_xml: info_plist,
             entitlements_xml: Some(ent),
             pair_only: false,
+            static_app: false,
             frameworks: &frameworks,
             link_flags: &link_flags,
             app_manifest_path: Path::new("/repo/examples/studio/Cargo.toml"),
@@ -1051,6 +1052,7 @@ mod tests {
             info_plist_xml: "",
             entitlements_xml: None,
             pair_only: true,
+            static_app: false,
             frameworks: &["UIKit".to_owned()],
             link_flags: &[],
             app_manifest_path: Path::new("/repo/Cargo.toml"),
@@ -1091,6 +1093,7 @@ mod tests {
             info_plist_xml: info_plist,
             entitlements_xml: None,
             pair_only: false,
+            static_app: false,
             frameworks: &frameworks,
             link_flags: &[],
             app_manifest_path: Path::new("/repo/Cargo.toml"),
@@ -1174,6 +1177,7 @@ mod tests {
             info_plist_xml: info_plist,
             entitlements_xml: None,
             pair_only: false,
+            static_app: false,
             frameworks: &main_frameworks,
             link_flags: &[],
             app_manifest_path: Path::new("/repo/Cargo.toml"),

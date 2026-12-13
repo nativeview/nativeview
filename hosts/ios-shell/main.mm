@@ -12,6 +12,9 @@
 
 #include <atomic>
 #include <cstdint>
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+extern "C" const void *nv_get_interface(uint32_t interface_id);
+#endif
 
 namespace {
 
@@ -72,7 +75,7 @@ NvIosPairConfig NvParsePairURL(NSURL * _Nullable url) {
   return parsed ? NvPairConfigFromCpp(*parsed) : NvIosPairConfig{};
 }
 
-bool NvShouldUseCompanionForLaunch(void) {
+[[maybe_unused]] bool NvShouldUseCompanionForLaunch(void) {
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
 #if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
   if (nv::ios::e2e::is_probe_enabled()) return false;
@@ -84,9 +87,13 @@ bool NvShouldUseCompanionForLaunch(void) {
 }
 
 NvIosPairConfig NvResolveLaunchPairConfig(void) {
-  // In Companion mode never fall back to stale saved `NvLastPairURI` in `NSUserDefaults`.
+  // In Companion or static-app mode never fall back to stale saved `NvLastPairURI` in `NSUserDefaults`.
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+  const bool allowSaved = false;
+#else
   const bool allowSaved =
       (NvResolveAppDylibPath().length == 0) && !NvShouldUseCompanionForLaunch();
+#endif
   return NvPairConfigFromCpp(nv::apple::resolve_launch_pair_config(allowSaved));
 }
 
@@ -260,6 +267,22 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   }
 
   NSString *dylibPath = NvResolveAppDylibPath();
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+  if (dylibPath.length == 0) {
+    if (![self.componentView attachNvInterface:&nv_get_interface surfaceId:self.surfaceId]) {
+      NSString *msg = @"NvIosShell: Failed to attach statically linked NV app.";
+      NSLog(@"%@", msg);
+      [self _showErrorMessage:msg];
+      return;
+    }
+    self.errorStack.hidden = YES;
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+    nv::ios::notify_splash_first_frame();
+#endif
+    NSLog(@"NvIosShell: Attached static NV app (nodes=%u)", self.componentView.nvNodeCount);
+    return;
+  }
+#endif
   if (dylibPath.length == 0) {
     NSString *msg =
         @"NvIosShell: No app framework/dylib found. Pass --pair-connect / NV_PAIR_CONNECT, scan the `nv dev` QR code, or bundle NvApp.framework.";

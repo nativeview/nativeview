@@ -49,6 +49,7 @@ fn sample_app() -> AppContext {
         package_name: "demo".into(),
         package_version: "0.1.0".into(),
         lib_name: "demo".into(),
+        has_rlib: false,
         has_web_feature: true,
         has_wasm_guest_feature: false,
         has_lockfile: true,
@@ -243,29 +244,37 @@ fn runtime_specs_wire_gating_and_isolated_cmake_cache_keys() {
     );
     assert!(and_nowire.no_default_features);
 
-    assert_eq!(host_variant_suffix(true, false), "");
-    assert_eq!(host_variant_suffix(false, false), "-nowire");
-    assert_eq!(host_variant_suffix(true, true), "-size");
-    assert_eq!(host_variant_suffix(false, true), "-nowire-size");
+    assert_eq!(host_variant_suffix(true, false, false), "");
+    assert_eq!(host_variant_suffix(false, false, false), "-nowire");
+    assert_eq!(host_variant_suffix(true, true, false), "-size");
+    assert_eq!(host_variant_suffix(false, true, false), "-nowire-size");
+    assert_eq!(host_variant_suffix(true, false, true), "-static");
+    assert_eq!(host_variant_suffix(false, false, true), "-nowire-static");
+    assert_eq!(host_variant_suffix(true, true, true), "-size-static");
+    assert_eq!(host_variant_suffix(false, true, true), "-nowire-size-static");
 
     assert_eq!(
-        host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, &mods),
+        host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, false, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-camera")
     );
     assert_eq!(
-        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, &mods),
+        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, false, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-size-camera")
     );
     assert_eq!(
-        ios_sim_host_cache_dir(td, BuildProfile::NvSize, false, "17.0", &mods),
+        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, true, &mods),
+        PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-size-static-camera")
+    );
+    assert_eq!(
+        ios_sim_host_cache_dir(td, BuildProfile::NvSize, false, false, "17.0", &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/ios-sim-shell-release-nowire-size-ios17.0-camera")
     );
     assert_eq!(
-        ios_static_host_cache_dir(td, "iphoneos", BuildProfile::NvSize, false, "17.0", &mods),
+        ios_static_host_cache_dir(td, "iphoneos", BuildProfile::NvSize, false, false, "17.0", &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/ios-host-iphoneos-release-nowire-size-ios17.0-camera")
     );
     assert_eq!(
-        android_shell_cache_dir(td, 26, BuildProfile::NvSize, false, &mods),
+        android_shell_cache_dir(td, 26, BuildProfile::NvSize, false, false, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/android-shell-arm64-v8a-api26-release-nowire-size-camera")
     );
 }
@@ -283,6 +292,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         None,
         true,
         true,
@@ -298,6 +308,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         None,
         true,
         false,
@@ -313,6 +324,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/nv_runtime.lib"),
+        false,
         None,
         false,
         false,
@@ -327,6 +339,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         "17.0",
         true,
     );
@@ -340,6 +353,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         "17.0",
         true,
     );
@@ -354,6 +368,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &["linking".to_owned()],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         Path::new("/t/nv-size/libnativeview_image.so"),
         &NinjaLocation::OnPath,
     );
@@ -386,6 +401,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         info_plist_xml: "",
         entitlements_xml: None,
         pair_only: true,
+        static_app: false,
         frameworks: &["UIKit".to_owned()],
         link_flags: &[],
         app_manifest_path: Path::new("/repo/Cargo.toml"),
@@ -504,6 +520,7 @@ fn explicit_metadata_features_prune_host_modules_and_render_dry_run_plan() {
                 features: vec!["blur_only".into()],
                 no_default_features: true,
                 wire: None,
+                link: None,
                 size_opt: false,
             },
             ..Default::default()

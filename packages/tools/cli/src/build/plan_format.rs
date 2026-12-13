@@ -32,6 +32,10 @@ use super::signing::plan::{
     append_linux_signing_plan, append_windows_signing_plan,
 };
 use super::signing::OsEnv;
+use super::static_leaf::{
+    static_leaf_artifact_spec, static_leaf_expected_archive_path, static_leaf_layout,
+    StaticLeafSpec,
+};
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 /// Formats a deterministic `--dry-run` plan for `nv build` or `nv run`.
@@ -54,7 +58,11 @@ pub(crate) fn format_app_plan(
     });
     let wire_line = match plan.target {
         BuildTarget::Web | BuildTarget::WasmGuest | BuildTarget::WebPkg => String::new(),
-        _ => format!("  wire:     {}\n", if plan.wire_enabled { "on" } else { "off" }),
+        _ => format!(
+            "  wire:     {}\n  link:     {}\n",
+            if plan.wire_enabled { "on" } else { "off" },
+            if plan.static_link { "static" } else { "dynamic" },
+        ),
     };
     let features_line = if plan.no_default_features || !plan.features.is_empty() {
         let mut parts = Vec::new();
@@ -148,6 +156,23 @@ fn format_ios_sim_plan(
     let pair_only = pair_only_flag || run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
     if pair_only {
         out.push_str("[1/3] App cdylib\n  skip --pair-only (no embedded iOS app cdylib)\n\n");
+    } else if plan.static_link {
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            Some(IOS_SIM_RUST_TARGET),
+            BTreeMap::new(),
+            false,
+        );
+        let layout = static_leaf_layout(&leaf_spec);
+        let leaf_cmd = static_leaf_artifact_spec(&leaf_spec, &layout).cargo_args().join(" ");
+        out.push_str(&format!(
+            "[1/3] Unified static runtime+app archive ({IOS_SIM_RUST_TARGET})\n  leaf {}\n  cmd  cargo {leaf_cmd}\n\n",
+            layout.crate_dir.display(),
+        ));
     } else {
         let app_cmd =
             ios_sim_app_cdylib_spec(app, plan.profile, plan.feature_selection(), None, min_ios)
@@ -162,20 +187,44 @@ fn format_ios_sim_plan(
         &app.target_directory,
         plan.profile,
         plan.wire_enabled,
+        plan.static_link,
         min_ios,
         &app.host_modules,
     );
-    let rt_lib = if sdk_root.is_packaged_sdk() {
+    let rt_lib = if plan.static_link {
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            Some(IOS_SIM_RUST_TARGET),
+            BTreeMap::new(),
+            false,
+        );
+        static_leaf_expected_archive_path(&leaf_spec, &static_leaf_layout(&leaf_spec))
+    } else if sdk_root.is_packaged_sdk() {
         sdk_root.path().join("lib").join(IOS_SIM_RUST_TARGET).join("libnv_runtime.a")
     } else {
         app.target_directory.join(IOS_SIM_RUST_TARGET).join(profile).join("libnv_runtime.a")
     };
     let cfg = ios_sim_cmake_configure_args(
         &sdk_root.path().join("hosts").join("ios-shell"),
-        &build_dir, plan.profile, &app.host_modules, &rt_lib, min_ios, true,
+        &build_dir,
+        plan.profile,
+        &app.host_modules,
+        &rt_lib,
+        plan.static_link,
+        min_ios,
+        true,
     );
     let bld = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, plan.profile, false);
-    if sdk_root.is_packaged_sdk() {
+    if plan.static_link {
+        out.push_str(&format!(
+            "[2/3] iOS Simulator host shell (static app)\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n\n",
+            build_dir.display(), cfg.join(" "), bld.join(" "),
+        ));
+    } else if sdk_root.is_packaged_sdk() {
         out.push_str(&format!(
             "[2/3] iOS Simulator host shell (packaged SDK prebuilt runtime)\n  prebuilt libnv_runtime.a ({IOS_SIM_RUST_TARGET})\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n\n",
             build_dir.display(), cfg.join(" "), bld.join(" "),
@@ -199,7 +248,7 @@ fn format_ios_sim_plan(
         bundle.display(),
         binary.display(),
     ));
-    let sim_dylib = (!pair_only).then(|| bundle.join("libnv_app.dylib"));
+    let sim_dylib = (!pair_only && !plan.static_link).then(|| bundle.join("libnv_app.dylib"));
     if let Some(ref d) = sim_dylib {
         out.push_str(&format!("  dylib     {}\n", d.display()));
     }
@@ -263,15 +312,32 @@ fn format_android_plan(
     let min_sdk = manifest.android.min_sdk;
     let target_sdk = manifest.android.target_sdk;
     let pair_only = pair_only_flag || run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
-    let rt_cmd = android_runtime_spec(
-        sdk_root.path(),
-        &app.target_directory,
-        plan.profile,
-        plan.wire_enabled,
-        BTreeMap::new(),
-    )
-    .cargo_args()
-    .join(" ");
+    let static_app = plan.static_link && !pair_only;
+    let rt_cmd = if static_app {
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            Some(ANDROID_RUST_TARGET),
+            BTreeMap::new(),
+            false,
+        );
+        static_leaf_artifact_spec(&leaf_spec, &static_leaf_layout(&leaf_spec))
+            .cargo_args()
+            .join(" ")
+    } else {
+        android_runtime_spec(
+            sdk_root.path(),
+            &app.target_directory,
+            plan.profile,
+            plan.wire_enabled,
+            BTreeMap::new(),
+        )
+        .cargo_args()
+        .join(" ")
+    };
     let img_cmd = android_image_cabi_spec_for_target(
         sdk_root.path(),
         &app.target_directory,
@@ -283,6 +349,8 @@ fn format_android_plan(
     .join(" ");
     let app_line = if pair_only {
         "skip --pair-only (no embedded Android app cdylib)".to_owned()
+    } else if static_app {
+        "skip static link (app embedded in unified libnv_android_shell.so)".to_owned()
     } else {
         format!(
             "cmd   cargo {}",
@@ -296,9 +364,24 @@ fn format_android_plan(
         min_sdk,
         plan.profile,
         plan.wire_enabled,
+        static_app,
         &app.host_modules,
     );
-    let rt_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnv_runtime.a");
+    let rt_lib = if static_app {
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            Some(ANDROID_RUST_TARGET),
+            BTreeMap::new(),
+            false,
+        );
+        static_leaf_expected_archive_path(&leaf_spec, &static_leaf_layout(&leaf_spec))
+    } else {
+        app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnv_runtime.a")
+    };
     let img_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnativeview_image.so");
     let cfg = android_cmake_configure_args(
         &sdk_root.path().join(ANDROID_JNI_CMAKE_DIR),
@@ -308,6 +391,7 @@ fn format_android_plan(
         plan.profile,
         &app.host_modules,
         &rt_lib,
+        static_app,
         &img_lib,
         &NinjaLocation::OnPath,
     );
@@ -339,7 +423,7 @@ fn format_android_plan(
     match shell {
         AndroidShell::View => {
             let ks = android_debug_keystore(&app.target_directory);
-            let libs = if pair_only {
+            let libs = if pair_only || static_app {
                 "lib/arm64-v8a/{libnv_android_shell.so,libnativeview_image.so,libc++_shared.so}"
             } else {
                 "lib/arm64-v8a/{libnv_android_shell.so,libnativeview_image.so,libnv_app.so,libc++_shared.so}"
@@ -379,7 +463,7 @@ fn format_android_plan(
             } else {
                 "io.github.nativeview:nativeview-standard-android"
             };
-            let libs = if pair_only {
+            let libs = if pair_only || static_app {
                 "src/main/jniLibs/arm64-v8a/{libnv_android_shell.so,libc++_shared.so}"
             } else {
                 "src/main/jniLibs/arm64-v8a/{libnv_android_shell.so,libnv_app.so,libc++_shared.so}"
@@ -446,10 +530,30 @@ fn format_desktop_plan(
         BuildTarget::Linux => ".so",
         _ => ".dll",
     };
-    let app_cmd = app_cdylib_spec(app, plan.profile, plan.feature_selection(), dll_suffix)
-        .cargo_args()
-        .join(" ");
-    out.push_str(&format!("[1/3] App cdylib\n  cmd  cargo {app_cmd}\n\n"));
+    let is_win = plan.target == BuildTarget::Windows;
+    if plan.static_link {
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            None,
+            BTreeMap::new(),
+            is_win,
+        );
+        let layout = static_leaf_layout(&leaf_spec);
+        let leaf_cmd = static_leaf_artifact_spec(&leaf_spec, &layout).cargo_args().join(" ");
+        out.push_str(&format!(
+            "[1/3] Unified static runtime+app archive\n  leaf {}\n  cmd  cargo {leaf_cmd}\n\n",
+            layout.crate_dir.display(),
+        ));
+    } else {
+        let app_cmd = app_cdylib_spec(app, plan.profile, plan.feature_selection(), dll_suffix)
+            .cargo_args()
+            .join(" ");
+        out.push_str(&format!("[1/3] App cdylib\n  cmd  cargo {app_cmd}\n\n"));
+    }
 
     out.push_str("[2/3] Host shell\n");
     if let Some(pkg) = shell.cargo_shell_package() {
@@ -464,39 +568,58 @@ fn format_desktop_plan(
     } else if let Some(hdir) = shell.cmake_host_dir()
         && let Some(target_name) = shell.cmake_target_name()
     {
-        let is_win = plan.target == BuildTarget::Windows;
         let build_dir = host_cache_dir(
             &app.target_directory,
             shell,
             plan.profile,
             plan.wire_enabled,
+            plan.static_link,
             &app.host_modules,
         );
-        if sdk_root.is_packaged_sdk() {
-            out.push_str("  prebuilt libnv_runtime (from packaged SDK)\n");
-            if shell == HostShell::Windows {
-                out.push_str("  prebuilt nv_accessibility_windows (optional, from packaged SDK)\n");
-            }
-        } else {
-            let rt_spec = prebuild_runtime_spec(
-                sdk_root.path(),
-                &app.target_directory,
-                plan.profile,
-                plan.wire_enabled,
-                is_win,
-            );
-            out.push_str(&format!("  cmd  cargo {}\n", rt_spec.cargo_args().join(" ")));
+        let rt_lib = if plan.static_link {
             if shell == HostShell::Windows {
                 let a11y_spec =
                     prebuild_win_a11y_spec(sdk_root.path(), &app.target_directory, plan.profile);
                 out.push_str(&format!("  cmd  cargo {}\n", a11y_spec.cargo_args().join(" ")));
             }
-        }
-        let rt_lib = app.target_directory.join(profile).join(format!(
-            "{}nv_runtime{}",
-            if is_win { "" } else { "lib" },
-            if is_win { ".lib" } else { ".a" }
-        ));
+            let leaf_spec = StaticLeafSpec::for_app(
+                app,
+                sdk_root.path(),
+                plan.wire_enabled,
+                plan.feature_selection(),
+                plan.profile,
+                None,
+                BTreeMap::new(),
+                is_win,
+            );
+            static_leaf_expected_archive_path(&leaf_spec, &static_leaf_layout(&leaf_spec))
+        } else {
+            if sdk_root.is_packaged_sdk() {
+                out.push_str("  prebuilt libnv_runtime (from packaged SDK)\n");
+                if shell == HostShell::Windows {
+                    out.push_str("  prebuilt nv_accessibility_windows (optional, from packaged SDK)\n");
+                }
+            } else {
+                let rt_spec = prebuild_runtime_spec(
+                    sdk_root.path(),
+                    &app.target_directory,
+                    plan.profile,
+                    plan.wire_enabled,
+                    is_win,
+                );
+                out.push_str(&format!("  cmd  cargo {}\n", rt_spec.cargo_args().join(" ")));
+                if shell == HostShell::Windows {
+                    let a11y_spec =
+                        prebuild_win_a11y_spec(sdk_root.path(), &app.target_directory, plan.profile);
+                    out.push_str(&format!("  cmd  cargo {}\n", a11y_spec.cargo_args().join(" ")));
+                }
+            }
+            app.target_directory.join(profile).join(format!(
+                "{}nv_runtime{}",
+                if is_win { "" } else { "lib" },
+                if is_win { ".lib" } else { ".a" }
+            ))
+        };
         let win_a11y = (shell == HostShell::Windows).then(|| {
             (
                 app.target_directory.join(profile).join("nativeview_accessibility_windows.dll"),
@@ -511,6 +634,7 @@ fn format_desktop_plan(
             plan.profile,
             &app.host_modules,
             &rt_lib,
+            plan.static_link,
             win_a11y.as_ref().map(|(d, i)| (d.as_path(), i.as_path())),
             use_ninja,
             plan.target == BuildTarget::Macos,
@@ -526,13 +650,15 @@ fn format_desktop_plan(
         let bundle_id = macos_bundle_id(manifest, &info, shell);
         let bundle = plan.out_dir.join(format!("{exe}.app"));
         let binary = bundle.join("Contents").join("MacOS").join(&exe);
-        let dylib = bundle.join("Contents/Frameworks/libnv_app.dylib");
+        let dylib = (!plan.static_link).then(|| bundle.join("Contents/Frameworks/libnv_app.dylib"));
         out.push_str(&format!(
-            "[3/3] macOS .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n  dylib     {}\n",
+            "[3/3] macOS .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n",
             bundle.display(),
             binary.display(),
-            dylib.display(),
         ));
+        if let Some(ref d) = dylib {
+            out.push_str(&format!("  dylib     {}\n", d.display()));
+        }
         let mac_signing = resolve_apple_signing(
             manifest,
             &plan.signing,
@@ -547,7 +673,7 @@ fn format_desktop_plan(
             &mac_signing,
             &bundle,
             &bundle_id,
-            Some(&dylib),
+            dylib.as_deref(),
             manifest
                 .emit_apple_entitlements_plist_with_team(mac_signing.team_id.as_deref())
                 .is_some(),
@@ -576,18 +702,22 @@ fn format_desktop_plan(
             .unwrap_or("nativeview-skia-shell");
         let exe_suffix = if plan.target == BuildTarget::Windows { ".exe" } else { "" };
         let staged_exe = plan.out_dir.join(format!("{exe_name}{exe_suffix}"));
-        let staged_lib = plan.out_dir.join(format!(
-            "{}{}{}",
-            if plan.target == BuildTarget::Windows { "" } else { "lib" },
-            app.lib_name,
-            dll_suffix
-        ));
-        out.push_str(&format!(
-            "[3/3] Stage desktop bundle\n  exe   {}\n  dylib {}\n",
-            staged_exe.display(),
-            staged_lib.display()
-        ));
-        let staged_refs = [staged_exe.as_path(), staged_lib.as_path()];
+        let staged_lib = (!plan.static_link).then(|| {
+            plan.out_dir.join(format!(
+                "{}{}{}",
+                if plan.target == BuildTarget::Windows { "" } else { "lib" },
+                app.lib_name,
+                dll_suffix
+            ))
+        });
+        out.push_str(&format!("[3/3] Stage desktop bundle\n  exe   {}\n", staged_exe.display()));
+        if let Some(ref lib) = staged_lib {
+            out.push_str(&format!("  dylib {}\n", lib.display()));
+        }
+        let mut staged_refs = vec![staged_exe.as_path()];
+        if let Some(ref lib) = staged_lib {
+            staged_refs.push(lib.as_path());
+        }
         if plan.target == BuildTarget::Windows {
             if shell != HostShell::Tui {
                 out.push_str(&format!(
@@ -625,12 +755,18 @@ fn format_desktop_plan(
             )?;
         }
         if let Some(run) = run_opts {
-            let args = desktop_shell_launch_args(shell, &staged_lib, manifest, run.shell_args);
-            out.push_str(&format!(
-                "\n[run]\n  cmd  {} {}\n",
-                staged_exe.display(),
-                args.join(" ")
-            ));
+            let args = desktop_shell_launch_args(
+                shell,
+                staged_lib.as_deref(),
+                manifest,
+                run.shell_args,
+            );
+            let suffix = if args.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", args.join(" "))
+            };
+            out.push_str(&format!("\n[run]\n  cmd  {}{suffix}\n", staged_exe.display()));
         }
     }
     Ok(())

@@ -14,6 +14,9 @@
 #include <nv/host/hot_reload_session.hpp>
 #include <nv/host/launch_options.hpp>
 #include <nv/host/runtime_session.hpp>
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+extern "C" const void *nv_get_interface(uint32_t interface_id);
+#endif
 
 #include <algorithm>
 #include <csignal>
@@ -358,6 +361,11 @@ void headless_runtime_wake_cb(void *ctx) {
       NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
     }
   }
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+  else if (self.pairConnect.length == 0) {
+    if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) _sharedModule = std::move(*mod);
+  }
+#endif
 
   if (self.initialPresence != nv::hybrid::AppPresence::Standard && self.pairConnect.length == 0) {
     [self _bootHeadlessControllerWithApi:api];

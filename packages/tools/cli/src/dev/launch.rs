@@ -433,6 +433,7 @@ pub(crate) fn launch_paired_ios_target(
                 &out_dir,
                 BuildProfile::Debug,
                 true,
+                false,
                 AppFeatureSelection::default(),
                 &ios_opts,
             )?;
@@ -452,6 +453,7 @@ pub(crate) fn launch_paired_ios_target(
                 &out_dir,
                 BuildProfile::Debug,
                 true,
+                false,
                 AppFeatureSelection::default(),
                 true,
                 false,
@@ -498,6 +500,7 @@ pub(crate) fn launch_paired_android_target(
         &out_dir,
         BuildProfile::Debug,
         true,
+        false,
         AppFeatureSelection::default(),
         true,
         &SigningCliArgs::default(),

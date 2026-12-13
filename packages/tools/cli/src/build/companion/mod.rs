@@ -364,6 +364,7 @@ pub(crate) fn resolve_companion_context(
             .unwrap_or_else(|| "nativeview-companion".to_owned()),
         package_version: version,
         lib_name: "nv_companion".to_owned(),
+        has_rlib: false,
         has_web_feature: false,
         has_wasm_guest_feature: false,
         has_lockfile: sdk_root.path().join("Cargo.lock").is_file(),
@@ -437,7 +438,14 @@ pub(crate) fn companion_host_cache_dir(
     release: bool,
     modules: &[String],
 ) -> PathBuf {
-    let base = host_cache_dir(target_dir, shell, BuildProfile::from_release(release, false), true, modules);
+    let base = host_cache_dir(
+        target_dir,
+        shell,
+        BuildProfile::from_release(release, false),
+        true,
+        false,
+        modules,
+    );
     let leaf = base.file_name().and_then(|n| n.to_str()).unwrap_or("host");
     target_dir.join("nv-hosts").join(format!("companion-{leaf}"))
 }
@@ -449,7 +457,14 @@ pub(crate) fn companion_ios_sim_cache_dir(
     min_ios: &str,
     modules: &[String],
 ) -> PathBuf {
-    let base = ios_sim_host_cache_dir(target_dir, BuildProfile::from_release(release, false), true, min_ios, modules);
+    let base = ios_sim_host_cache_dir(
+        target_dir,
+        BuildProfile::from_release(release, false),
+        true,
+        false,
+        min_ios,
+        modules,
+    );
     let leaf = base.file_name().and_then(|n| n.to_str()).unwrap_or("ios-sim");
     target_dir.join("nv-hosts").join(format!("companion-{leaf}"))
 }
@@ -463,7 +478,13 @@ pub(crate) fn companion_ios_static_cache_dir(
     modules: &[String],
 ) -> PathBuf {
     let base = ios_static_host_cache_dir(
-        target_dir, sdk_name, BuildProfile::from_release(release, false), true, min_ios, modules,
+        target_dir,
+        sdk_name,
+        BuildProfile::from_release(release, false),
+        true,
+        false,
+        min_ios,
+        modules,
     );
     let leaf = base.file_name().and_then(|n| n.to_str()).unwrap_or("ios-host");
     target_dir.join("nv-hosts").join(format!("companion-{leaf}"))
@@ -489,6 +510,7 @@ pub(crate) fn companion_cmake_configure_args(
         BuildProfile::from_release(release, false),
         modules,
         prebuilt_companion_lib,
+        false,
         win_a11y,
         use_ninja,
         is_macos_host,
@@ -513,6 +535,7 @@ pub(crate) fn companion_ios_sim_cmake_configure_args(
         BuildProfile::from_release(release, false),
         modules,
         prebuilt_companion_lib,
+        false,
         min_ios,
         use_ninja,
     );
@@ -539,6 +562,7 @@ pub(crate) fn companion_ios_static_cmake_configure_args(
         BuildProfile::from_release(release, false),
         modules,
         prebuilt_companion_lib,
+        false,
         min_ios,
         use_ninja,
     );
@@ -597,6 +621,7 @@ pub(crate) fn run_companion_build(opts: AppBuildOptions, cwd: &Path) -> Result<S
         profile: BuildProfile::from_release(opts.release, false),
         wire_enabled: true,
         link_mode: LinkMode::Auto,
+        static_link: false,
         no_default_features: false,
         features: Vec::new(),
         companion: true,

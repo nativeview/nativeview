@@ -207,6 +207,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
             26,
             crate::cargo_env::BuildProfile::Release,
             true,
+            false,
             &[],
         ),
         Path::new("/ndk/android.toolchain.cmake"),
@@ -214,6 +215,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
         crate::cargo_env::BuildProfile::Release,
         &[],
         Path::new("/target/libnv_runtime.a"),
+        false,
         Path::new("/target/libnativeview_image.so"),
         &NinjaLocation::Bundled(found_ninja.clone()),
     );

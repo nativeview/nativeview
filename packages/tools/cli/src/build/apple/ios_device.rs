@@ -30,6 +30,7 @@ use crate::build::host_cache::{
 };
 use crate::build::options::AppFeatureSelection;
 use crate::build::signing::{resolve_first_env, EnvLookup, OsEnv};
+use crate::build::static_leaf::{build_static_app_lib, StaticLeafSpec};
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
     BuildProfile, NvSdkRoot,
@@ -270,17 +271,19 @@ pub(crate) struct IosLinkManifest {
 }
 
 /// Shared static iOS host CMake build directory:
-/// `<target_dir>/nv-hosts/ios-host-<sdk>-<profile>[-nowire][-size]-ios<min_ios>-<modules_key>/`.
+/// `<target_dir>/nv-hosts/ios-host-<sdk>-<profile>[-nowire][-size][-static]-ios<min_ios>-<modules_key>/`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ios_static_host_cache_dir(
     target_dir: &Path,
     sdk_name: &str,
     profile: BuildProfile,
     wire_enabled: bool,
+    static_app: bool,
     min_ios: &str,
     modules: &[String],
 ) -> PathBuf {
     let prof = if profile.is_release() { "release" } else { "debug" };
-    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt());
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt(), static_app);
     let key = modules_cache_key(modules);
     target_dir
         .join("nv-hosts")
@@ -366,6 +369,7 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     profile: BuildProfile,
     modules: &[String],
     prebuilt_runtime_lib: &Path,
+    static_app: bool,
     min_ios: &str,
     use_ninja: bool,
 ) -> Vec<String> {
@@ -387,6 +391,9 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push("-DNV_IOS_BUILD_STATIC_HOST=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    if static_app {
+        args.push("-DNV_STATIC_APP=1".to_owned());
+    }
     args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNV_MODULES={}", modules.join(";")));
     push_apple_clang_pins(&mut args);
@@ -483,6 +490,7 @@ fn ensure_ios_static_host(
     modules: &[String],
     min_ios: &str,
     sdkroot: &str,
+    static_app_lib: Option<&Path>,
 ) -> Result<(PathBuf, IosLinkManifest), String> {
     let source_dir = sdk_root.path().join("hosts").join("ios-shell");
     if !source_dir.join("CMakeLists.txt").is_file() {
@@ -492,7 +500,10 @@ fn ensure_ios_static_host(
     println!("==> Ensuring generated ABI headers...");
     crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
 
-    let runtime_lib = if sdk_root.is_packaged_sdk() {
+    let static_app = static_app_lib.is_some();
+    let runtime_lib = if let Some(lib) = static_app_lib {
+        lib.to_path_buf()
+    } else if sdk_root.is_packaged_sdk() {
         let xcf = crate::cargo_env::sdk::resolve_prebuilt_xcframework(sdk_root)?
             .ok_or_else(|| "packaged SDK missing NvRuntime.xcframework".to_owned())?;
         let slice = if sdk_name == "iphoneos" {
@@ -523,8 +534,15 @@ fn ensure_ios_static_host(
         build_artifact(&rt_spec)?
     };
 
-    let build_dir =
-        ios_static_host_cache_dir(target_dir, sdk_name, profile, wire_enabled, min_ios, modules);
+    let build_dir = ios_static_host_cache_dir(
+        target_dir,
+        sdk_name,
+        profile,
+        wire_enabled,
+        static_app,
+        min_ios,
+        modules,
+    );
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
 
@@ -535,6 +553,7 @@ fn ensure_ios_static_host(
         profile,
         modules,
         &runtime_lib,
+        static_app,
         min_ios,
         use_ninja,
     );
@@ -588,6 +607,7 @@ pub(crate) fn build_ios_device_app(
     out_dir: &Path,
     profile: BuildProfile,
     wire_enabled: bool,
+    static_link: bool,
     features: AppFeatureSelection<'_>,
     opts: &IosDeviceBuildOptions,
 ) -> Result<IosDeviceBuildOutput, String> {
@@ -619,11 +639,57 @@ pub(crate) fn build_ios_device_app(
             || !c.features.is_empty()
             || c.profile.is_some()
     });
-    let framework_dir = if opts.pair_only {
+    let (framework_dir, static_app_lib, clip_static_app_lib) = if opts.pair_only {
         println!(
             "==> Skipping iOS (aarch64-apple-ios) app cross-compile (live-pairing thin client; Rust app runs on Mac)."
         );
-        None
+        (None, None, None)
+    } else if static_link {
+        let env = ios_cargo_env(Some(&sdkroot), min_ios);
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            wire_enabled,
+            features,
+            profile,
+            Some(IOS_DEVICE_RUST_TARGET),
+            env.clone(),
+            false,
+        );
+        println!(
+            "==> Building unified static runtime+app archive '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
+            app.package_name
+        );
+        let main_static_lib = build_static_app_lib(&leaf_spec)?;
+        let clip_static_lib = if let Some(clip) = manifest.apple.app_clip.as_ref()
+            && clip_distinct_fw
+        {
+            let mut clip_leaf = StaticLeafSpec::for_app(
+                app,
+                sdk_root.path(),
+                wire_enabled,
+                AppFeatureSelection {
+                    no_default_features: clip.no_default_features,
+                    features: &clip.features,
+                },
+                profile,
+                Some(IOS_DEVICE_RUST_TARGET),
+                env,
+                false,
+            );
+            if let Some(pkg) = clip.package.as_deref() {
+                clip_leaf.app_package_name = pkg;
+            }
+            clip_leaf.custom_profile = clip.profile.as_deref();
+            println!(
+                "==> Building unified static App Clip archive '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
+                clip_leaf.app_package_name
+            );
+            Some(build_static_app_lib(&clip_leaf)?)
+        } else {
+            None
+        };
+        (None, Some(main_static_lib), clip_static_lib)
     } else {
         println!(
             "==> Building app cdylib '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
@@ -678,7 +744,7 @@ pub(crate) fn build_ios_device_app(
                 )?;
             }
         }
-        Some(fw)
+        (Some(fw), None, None)
     };
 
     let (merged_host_lib, link_manifest) = ensure_ios_static_host(
@@ -691,6 +757,7 @@ pub(crate) fn build_ios_device_app(
         &app.host_modules,
         min_ios,
         &sdkroot,
+        static_app_lib.as_deref(),
     )?;
 
     let host_lib_dest = out_dir.join("HostLibs").join("iphoneos").join("libnv_ios_host.a");
@@ -706,6 +773,7 @@ pub(crate) fn build_ios_device_app(
         "iphonesimulator",
         profile,
         wire_enabled,
+        static_link,
         min_ios,
         &app.host_modules,
     )
@@ -718,12 +786,13 @@ pub(crate) fn build_ios_device_app(
         let _ = fs::copy(&sim_cached, &sim_dest);
     }
 
-    let clip_link_manifest = if let Some(clip_mods) = manifest
+    let clip_mods_override = manifest
         .apple
         .app_clip
         .as_ref()
-        .and_then(|c| c.modules.as_deref())
-    {
+        .and_then(|c| c.modules.as_deref());
+    let clip_link_manifest = if clip_mods_override.is_some() || clip_static_app_lib.is_some() {
+        let clip_mods = clip_mods_override.unwrap_or(&app.host_modules);
         let (clip_merged_lib, clip_manifest) = ensure_ios_static_host(
             sdk_root,
             &app.target_directory,
@@ -734,6 +803,7 @@ pub(crate) fn build_ios_device_app(
             clip_mods,
             min_ios,
             &sdkroot,
+            clip_static_app_lib.as_deref().or(static_app_lib.as_deref()),
         )?;
         let clip_host_dest = out_dir
             .join("HostLibs")
@@ -755,6 +825,7 @@ pub(crate) fn build_ios_device_app(
             "iphonesimulator",
             profile,
             wire_enabled,
+            static_link,
             min_ios,
             clip_mods,
         )
@@ -866,6 +937,7 @@ pub(crate) fn build_ios_device_app(
         info_plist_xml: &info_plist_xml,
         entitlements_xml: entitlements_xml.as_deref(),
         pair_only: opts.pair_only,
+        static_app: static_link,
         frameworks: &link_manifest.frameworks,
         link_flags: &link_manifest.link_flags,
         app_manifest_path: &app.manifest_path,

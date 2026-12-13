@@ -332,6 +332,7 @@ pub(crate) fn build_ios_companion(
         info_plist_xml: &info_plist_xml,
         entitlements_xml: entitlements_xml.as_deref(),
         pair_only: true,
+        static_app: false,
         frameworks: &link_manifest.frameworks,
         link_flags: &link_manifest.link_flags,
         app_manifest_path: &app.manifest_path,

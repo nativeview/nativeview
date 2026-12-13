@@ -11,7 +11,7 @@ description = "Loadable `nv_get_interface` / `nv_guest_*` cdylib of `nativeview-
 # [INV:app-export-leaf-only].
 [lib]
 name = "nativeview_docs_site_cdylib"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 test = false
 doctest = false
 

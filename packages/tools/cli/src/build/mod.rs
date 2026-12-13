@@ -11,6 +11,7 @@ pub(crate) mod pipeline;
 pub(crate) mod plan_format;
 pub(crate) mod probe;
 pub(crate) mod signing;
+pub(crate) mod static_leaf;
 pub(crate) mod svg_raster;
 pub(crate) mod target;
 pub(crate) mod wasm_guest;
@@ -22,6 +23,8 @@ mod app_build_tests;
 mod size_profile_tests;
 #[cfg(test)]
 mod splash_tests;
+#[cfg(test)]
+mod static_link_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

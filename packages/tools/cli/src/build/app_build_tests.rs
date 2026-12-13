@@ -42,6 +42,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         HostShell::Macos,
         BuildProfile::Debug,
         true,
+        false,
         &["camera".into()],
     );
     assert_eq!(cache, PathBuf::from("/opt/nv/target/nv-hosts/macos-debug-camera"));
@@ -53,6 +54,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         BuildProfile::Debug,
         &["blur".into(), "camera".into()],
         Path::new("/opt/nv/target/debug/libnv_runtime.a"),
+        false,
         None,
         true,
         true,
@@ -73,6 +75,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         BuildProfile::Release,
         &[],
         Path::new("/opt/nv/target/release/nv_runtime.lib"),
+        false,
         Some((
             Path::new("/opt/nv/target/release/nativeview_accessibility_windows.dll"),
             Path::new("/opt/nv/target/release/nativeview_accessibility_windows.dll.lib"),
@@ -195,7 +198,7 @@ linux = "skia"
 
     let args = desktop_shell_launch_args(
         HostShell::Skia,
-        Path::new("/out/libnativeview_camera_demo.so"),
+        Some(Path::new("/out/libnativeview_camera_demo.so")),
         &manifest,
         &["--backend".into(), "cpu".into()],
     );
@@ -599,12 +602,12 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     // Cache dir isolates `min_ios` + CMake configure args lock (including Apple Clang pins).
     let mods = vec!["camera".to_owned()];
     assert_eq!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, false, "17.0", &mods),
         PathBuf::from("/tmp/t/nv-hosts/ios-sim-shell-debug-ios17.0-camera")
     );
     assert_ne!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "17.0", &mods),
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "18.0", &mods)
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, false, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, false, "18.0", &mods)
     );
     let cfg = ios_sim_cmake_configure_args(
         Path::new("/sdk/hosts/ios-shell"),
@@ -612,6 +615,7 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
         BuildProfile::Debug,
         &mods,
         Path::new("/tmp/t/aarch64-apple-ios-sim/debug/libnv_runtime.a"),
+        false,
         "17.0",
         true,
     );
@@ -692,6 +696,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         package_name: "no-web-app".into(),
         package_version: "0.1.0".into(),
         lib_name: "no_web_app".into(),
+        has_rlib: false,
         has_web_feature: false,
         has_wasm_guest_feature: false,
         has_lockfile: false,

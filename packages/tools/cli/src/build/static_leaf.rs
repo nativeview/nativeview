@@ -1,0 +1,302 @@
+//! Synthetic unified `staticlib` leaf generator for Phase 2 static release linking.
+//!
+//! Generates a deterministic standalone wrapper crate under
+//! `<target_dir>/nv-static-app/<app>-<hash>/` that depends on both `nativeview-runtime` (with
+//! resolved `wire` feature gating) and the user's app crate (as an `rlib`, with resolved Cargo
+//! features). Anchoring both `nv_runtime_get_interface` and `nv_get_interface` in one `staticlib`
+//! eliminates duplicate Rust `std`/engine symbols and enables cross-crate LTO across the runtime
+//! and app.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use nativeview_abi::xxh64;
+
+use super::host_cache::staticlib_suffix_for_windows_msvc;
+use super::options::AppFeatureSelection;
+use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, BuildProfile};
+
+const STATIC_LEAF_HASH_SEED: u64 = 0x4E56_5354_4154_4943;
+
+/// Inputs describing a synthetic unified `staticlib` wrapper crate.
+#[derive(Debug, Clone)]
+pub(crate) struct StaticLeafSpec<'a> {
+    pub sdk_root: &'a Path,
+    pub target_dir: &'a Path,
+    pub workspace_root: &'a Path,
+    pub app_package_name: &'a str,
+    pub app_manifest_dir: &'a Path,
+    pub wire_enabled: bool,
+    pub features: AppFeatureSelection<'a>,
+    pub profile: BuildProfile,
+    pub custom_profile: Option<&'a str>,
+    pub target_triple: Option<&'a str>,
+    pub env: BTreeMap<String, String>,
+    pub is_windows_msvc: bool,
+}
+
+/// Materialized synthetic wrapper crate paths and crate identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StaticLeafCrate {
+    pub crate_dir: PathBuf,
+    pub manifest_path: PathBuf,
+    pub lib_rs_path: PathBuf,
+    pub package_name: String,
+    pub lib_name: String,
+}
+
+impl StaticLeafSpec<'_> {
+    /// Builds a [`StaticLeafSpec`] for the primary app crate described by `app`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn for_app<'a>(
+        app: &'a AppContext,
+        sdk_root: &'a Path,
+        wire_enabled: bool,
+        features: AppFeatureSelection<'a>,
+        profile: BuildProfile,
+        target_triple: Option<&'a str>,
+        env: BTreeMap<String, String>,
+        is_windows_msvc: bool,
+    ) -> StaticLeafSpec<'a> {
+        StaticLeafSpec {
+            sdk_root,
+            target_dir: &app.target_directory,
+            workspace_root: &app.workspace_root,
+            app_package_name: &app.package_name,
+            app_manifest_dir: &app.manifest_dir,
+            wire_enabled,
+            features,
+            profile,
+            custom_profile: None,
+            target_triple,
+            env,
+            is_windows_msvc,
+        }
+    }
+}
+
+fn sanitize_slug(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "app".to_owned()
+    } else if trimmed.len() > 28 {
+        trimmed[..28].trim_matches('-').to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn toml_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('"');
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Computes the deterministic 16-hex hash identifying a synthetic static leaf's inputs.
+pub(crate) fn static_leaf_hash(spec: &StaticLeafSpec<'_>) -> String {
+    let mut buf = Vec::with_capacity(256);
+    for field in [
+        spec.app_package_name,
+        &spec.app_manifest_dir.display().to_string(),
+        &spec.sdk_root.display().to_string(),
+        if spec.wire_enabled { "wire=1" } else { "wire=0" },
+        if spec.features.no_default_features { "ndf=1" } else { "ndf=0" },
+    ] {
+        buf.extend_from_slice(&(field.len() as u64).to_le_bytes());
+        buf.extend_from_slice(field.as_bytes());
+    }
+    for feat in spec.features.features {
+        buf.extend_from_slice(&(feat.len() as u64).to_le_bytes());
+        buf.extend_from_slice(feat.as_bytes());
+    }
+    format!("{:016x}", xxh64(&buf, STATIC_LEAF_HASH_SEED))
+}
+
+/// Computes the deterministic wrapper crate directory and package/lib names without touching disk.
+pub(crate) fn static_leaf_layout(spec: &StaticLeafSpec<'_>) -> StaticLeafCrate {
+    let slug = sanitize_slug(spec.app_package_name);
+    let hash = static_leaf_hash(spec);
+    let short_hash = &hash[..8];
+    let dir_name = format!("{slug}-{hash}");
+    let crate_dir = spec.target_dir.join("nv-static-app").join(dir_name);
+    let package_name = format!("nv-static-{slug}-{short_hash}");
+    let lib_name = package_name.replace('-', "_");
+    StaticLeafCrate {
+        manifest_path: crate_dir.join("Cargo.toml"),
+        lib_rs_path: crate_dir.join("src").join("lib.rs"),
+        crate_dir,
+        package_name,
+        lib_name,
+    }
+}
+
+/// Renders the synthetic wrapper crate's `Cargo.toml`.
+pub(crate) fn render_static_leaf_cargo_toml(
+    spec: &StaticLeafSpec<'_>,
+    layout: &StaticLeafCrate,
+) -> String {
+    let runtime_dir = spec.sdk_root.join("packages").join("core").join("runtime");
+    let runtime_path = toml_string(&runtime_dir.display().to_string());
+    let app_path = toml_string(&spec.app_manifest_dir.display().to_string());
+    let app_pkg = toml_string(spec.app_package_name);
+
+    let rt_default = if spec.wire_enabled { "true" } else { "false" };
+    let app_default = if spec.features.no_default_features { "false" } else { "true" };
+    let app_features_clause = if spec.features.features.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = spec.features.features.iter().map(|f| toml_string(f)).collect();
+        format!(", features = [{}]", list.join(", "))
+    };
+
+    format!(
+        "# Auto-generated by `nativeview-cli` for unified static release linking.\n\
+         [package]\n\
+         name = {pkg}\n\
+         version = \"0.1.0\"\n\
+         edition = \"2021\"\n\
+         publish = false\n\
+         \n\
+         [workspace]\n\
+         \n\
+         [lib]\n\
+         name = {lib}\n\
+         crate-type = [\"staticlib\"]\n\
+         \n\
+         [dependencies]\n\
+         nv_runtime = {{ package = \"nativeview-runtime\", path = {runtime_path}, default-features = {rt_default} }}\n\
+         nv_user_app = {{ package = {app_pkg}, path = {app_path}, default-features = {app_default}{app_features_clause} }}\n\
+         \n\
+         [profile.release]\n\
+         lto = \"thin\"\n\
+         codegen-units = 1\n\
+         panic = \"unwind\"\n",
+        pkg = toml_string(&layout.package_name),
+        lib = toml_string(&layout.lib_name),
+    )
+}
+
+/// Renders the synthetic wrapper crate's `src/lib.rs`, anchoring both `nv_runtime_get_interface`
+/// and `nv_get_interface` in a single `staticlib` archive.
+pub(crate) fn render_static_leaf_lib_rs() -> &'static str {
+    "//! Auto-generated unified staticlib leaf anchoring `nv_runtime_get_interface` and\n\
+     //! `nv_get_interface` in one archive so native hosts avoid duplicate Rust `std` symbols\n\
+     //! and enable cross-crate LTO.\n\
+     \n\
+     extern crate nv_user_app as _;\n\
+     \n\
+     pub use nv_runtime::nv_runtime_get_interface;\n\
+     \n\
+     extern \"C\" {\n\
+         fn nv_get_interface(interface_id: u32) -> *const core::ffi::c_void;\n\
+     }\n\
+     \n\
+     #[repr(transparent)]\n\
+     struct SyncFnPtr(*const ());\n\
+     \n\
+     // SAFETY: Immutable function pointers stored purely to anchor exported C ABI symbols in the\n\
+     // `staticlib` archive even under aggressive dead-code stripping / LTO.\n\
+     unsafe impl Sync for SyncFnPtr {}\n\
+     \n\
+     #[used]\n\
+     static EXPORT_ANCHOR: [SyncFnPtr; 2] = [\n\
+         SyncFnPtr(nv_runtime_get_interface as *const ()),\n\
+         SyncFnPtr(nv_get_interface as *const ()),\n\
+     ];\n"
+}
+
+/// Builds the Cargo [`BuildArtifactSpec`] for the synthetic unified `staticlib`.
+pub(crate) fn static_leaf_artifact_spec(
+    spec: &StaticLeafSpec<'_>,
+    layout: &StaticLeafCrate,
+) -> BuildArtifactSpec {
+    BuildArtifactSpec {
+        manifest_path: Some(layout.manifest_path.clone()),
+        working_dir: layout.crate_dir.clone(),
+        package: layout.package_name.clone(),
+        package_id: String::new(),
+        artifact_name: layout.lib_name.clone(),
+        kind: ArtifactKind::Staticlib,
+        crate_type_override: Some("staticlib"),
+        target_triple: spec.target_triple.map(str::to_owned),
+        no_default_features: false,
+        features: Vec::new(),
+        profile: spec.profile,
+        custom_profile: spec.custom_profile.map(str::to_owned),
+        locked: false,
+        target_dir: Some(spec.target_dir.to_path_buf()),
+        env: spec.env.clone(),
+        expected_suffix: staticlib_suffix_for_windows_msvc(spec.is_windows_msvc).to_owned(),
+    }
+}
+
+/// Computes the expected archive path for `--dry-run` plan formatting.
+pub(crate) fn static_leaf_expected_archive_path(
+    spec: &StaticLeafSpec<'_>,
+    layout: &StaticLeafCrate,
+) -> PathBuf {
+    let prefix = if spec.is_windows_msvc { "" } else { "lib" };
+    let suffix = staticlib_suffix_for_windows_msvc(spec.is_windows_msvc);
+    let profile_dir = spec.custom_profile.unwrap_or_else(|| spec.profile.dir_name());
+    let mut base = spec.target_dir.to_path_buf();
+    if let Some(triple) = spec.target_triple {
+        base = base.join(triple);
+    }
+    base.join(profile_dir).join(format!("{prefix}{}{suffix}", layout.lib_name))
+}
+
+fn write_if_changed(path: &Path, contents: &str) -> Result<(), String> {
+    if fs::read_to_string(path).ok().as_deref() == Some(contents) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
+    }
+    fs::write(path, contents).map_err(|e| format!("failed to write '{}': {e}", path.display()))
+}
+
+/// Materializes the synthetic wrapper crate on disk (preserving mtimes when unchanged) and seeds
+/// its `Cargo.lock` from the app workspace when absent so shared dependencies resolve cleanly.
+pub(crate) fn materialize_static_leaf(spec: &StaticLeafSpec<'_>) -> Result<StaticLeafCrate, String> {
+    let layout = static_leaf_layout(spec);
+    let cargo_toml = render_static_leaf_cargo_toml(spec, &layout);
+    write_if_changed(&layout.manifest_path, &cargo_toml)?;
+    write_if_changed(&layout.lib_rs_path, render_static_leaf_lib_rs())?;
+
+    let dst_lock = layout.crate_dir.join("Cargo.lock");
+    if !dst_lock.is_file() {
+        let src_lock = spec.workspace_root.join("Cargo.lock");
+        if src_lock.is_file() {
+            let _ = fs::copy(&src_lock, &dst_lock);
+        }
+    }
+    Ok(layout)
+}
+
+/// Materializes and compiles the unified `nativeview-runtime` + app `staticlib` archive.
+pub(crate) fn build_static_app_lib(spec: &StaticLeafSpec<'_>) -> Result<PathBuf, String> {
+    let layout = materialize_static_leaf(spec)?;
+    let artifact_spec = static_leaf_artifact_spec(spec, &layout);
+    build_artifact(&artifact_spec)
+}

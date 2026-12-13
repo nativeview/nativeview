@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use clap::Args;
-use nativeview_cli::manifest::{AppPresenceConfig, NvManifest, SizeProfileMode, WireMode};
+use nativeview_cli::manifest::{AppPresenceConfig, LinkMode, NvManifest, SizeProfileMode, WireMode};
 
 use super::host_cache::HostShell;
 use super::signing::SigningCliArgs;
@@ -31,6 +31,9 @@ pub(crate) struct BuildProfileCliArgs {
     /// Override `[build].wire` (`auto`, `on`, or `off`) for embedded `nativeview-runtime` wire pairing.
     #[arg(long, value_name = "MODE")]
     pub wire: Option<String>,
+    /// Override `[build].link` (`auto`, `static`, or `dynamic`) for app-to-host linking.
+    #[arg(long, value_name = "MODE")]
+    pub link: Option<String>,
     /// Force the `nv-size` / `MinSizeRel` size-optimized profile on release builds.
     #[arg(long, default_value_t = false)]
     pub size_opt: bool,
@@ -74,11 +77,15 @@ pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NvMa
 /// Computes CLI launch arguments passed to a Linux/Windows/TUI host shell binary.
 pub(crate) fn desktop_shell_launch_args(
     shell: HostShell,
-    dylib_path: &Path,
+    dylib_path: Option<&Path>,
     manifest: &NvManifest,
     extra_args: &[String],
 ) -> Vec<String> {
-    let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
+    let mut args = Vec::new();
+    if let Some(dylib) = dylib_path {
+        args.push("--dylib".to_owned());
+        args.push(dylib.display().to_string());
+    }
     if shell != HostShell::Tui {
         append_manifest_shell_args(&mut args, manifest);
     }
@@ -116,6 +123,109 @@ pub(crate) fn resolve_wire_enabled(
         None => manifest_wire,
     };
     Ok(mode.resolve(release, is_dev_or_pair))
+}
+
+/// Outcome of resolving `[build].link` + `--link` against target, profile, runtime sources, and
+/// app `crate-type`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedLinkPolicy {
+    pub mode: LinkMode,
+    pub static_link: bool,
+    pub warning: Option<String>,
+}
+
+/// Returns `true` when `(target, shell)` links against `nativeview::runtime` via CMake and can
+/// embed a unified `staticlib` app archive (`NV_STATIC_APP=1`).
+pub(crate) const fn target_shell_supports_static_link(
+    target: BuildTarget,
+    shell: Option<HostShell>,
+) -> bool {
+    match target {
+        BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android => true,
+        BuildTarget::Macos => matches!(shell, Some(HostShell::Macos)),
+        BuildTarget::Linux => matches!(shell, Some(HostShell::Gtk | HostShell::Qt)),
+        BuildTarget::Windows => matches!(shell, Some(HostShell::Windows)),
+        BuildTarget::Web
+        | BuildTarget::WasmGuest
+        | BuildTarget::WebPkg
+        | BuildTarget::RnPkg
+        | BuildTarget::NitroUiPkg => false,
+    }
+}
+
+/// Resolves whether the app crate is statically linked with `nativeview-runtime` into a single
+/// `staticlib` archive (`NV_STATIC_APP=1`), returning an optional fallback warning in `auto` mode
+/// or an actionable error when explicit `static` linking cannot be satisfied.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_link_policy(
+    cli_link: Option<&str>,
+    manifest_link: LinkMode,
+    target: BuildTarget,
+    shell: Option<HostShell>,
+    release: bool,
+    is_pair: bool,
+    has_runtime_sources: bool,
+    has_rlib: bool,
+    app_package_name: &str,
+    app_manifest_path: &Path,
+) -> Result<ResolvedLinkPolicy, String> {
+    let mode = match cli_link {
+        Some(raw) => LinkMode::parse_cli(raw)?,
+        None => manifest_link,
+    };
+    if mode == LinkMode::Dynamic {
+        return Ok(ResolvedLinkPolicy { mode, static_link: false, warning: None });
+    }
+
+    let supported = target_shell_supports_static_link(target, shell);
+    match mode {
+        LinkMode::Dynamic => unreachable!(),
+        LinkMode::Auto => {
+            if !release || is_pair || !supported || !has_runtime_sources {
+                return Ok(ResolvedLinkPolicy { mode, static_link: false, warning: None });
+            }
+            if !has_rlib {
+                return Ok(ResolvedLinkPolicy {
+                    mode,
+                    static_link: false,
+                    warning: Some(format!(
+                        "package '{app_package_name}' ({}) only declares `crate-type = [\"cdylib\"]` without `\"rlib\"`; falling back to dynamic linking. Add `crate-type = [\"cdylib\", \"rlib\"]` under `[lib]` to enable unified static release linking (or pass `--link dynamic` to silence this warning).",
+                        app_manifest_path.display()
+                    )),
+                });
+            }
+            Ok(ResolvedLinkPolicy { mode, static_link: true, warning: None })
+        }
+        LinkMode::Static => {
+            if is_pair {
+                return Err(
+                    "--link static cannot be combined with --pair-only / --pair-uri / --pair-dev (pass --link dynamic)"
+                        .to_owned(),
+                );
+            }
+            if !supported {
+                let shell_desc =
+                    shell.map(|s| format!(" (shell={})", s.as_str())).unwrap_or_default();
+                return Err(format!(
+                    "--link static is not supported for --target {}{shell_desc} (supported: macos, ios-sim, ios, android, linux --shell gtk|qt, windows --shell windows)",
+                    target.as_str()
+                ));
+            }
+            if !has_runtime_sources {
+                return Err(
+                    "--link static requires a source SDK checkout containing `packages/core/runtime/Cargo.toml` (packaged prebuilt SDKs require `--link dynamic`)"
+                        .to_owned(),
+                );
+            }
+            if !has_rlib {
+                return Err(format!(
+                    "--link static requires an `rlib` library target on package '{app_package_name}', but {} does not declare `\"rlib\"` under `[lib] crate-type`; update `[lib]` to `crate-type = [\"cdylib\", \"rlib\"]` or pass `--link dynamic`",
+                    app_manifest_path.display()
+                ));
+            }
+            Ok(ResolvedLinkPolicy { mode, static_link: true, warning: None })
+        }
+    }
 }
 
 /// Resolves the Cargo/CMake [`BuildProfile`] from `--release`, `--size-opt`, `[build].size_profile`,
@@ -261,6 +371,25 @@ pub(crate) fn prepare_build_plan(
     let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
     let wire_enabled =
         resolve_wire_enabled(profile_cli.wire.as_deref(), manifest.build.wire, release, is_pair)?;
+    let has_runtime_sources = sdk_root.as_ref().is_some_and(|sdk| {
+        !sdk.is_packaged_sdk()
+            && sdk.path().join("packages").join("core").join("runtime").join("Cargo.toml").is_file()
+    });
+    let link_policy = resolve_link_policy(
+        profile_cli.link.as_deref(),
+        manifest.build.link,
+        target,
+        shell,
+        release,
+        is_pair,
+        has_runtime_sources,
+        app.has_rlib,
+        &app.package_name,
+        &app.manifest_path,
+    )?;
+    if let Some(warning) = link_policy.warning {
+        eprintln!("warning: {warning}");
+    }
     let profile = resolve_build_profile(
         release,
         profile_cli.size_opt,
@@ -281,7 +410,8 @@ pub(crate) fn prepare_build_plan(
         release,
         profile,
         wire_enabled,
-        link_mode: manifest.build.link,
+        link_mode: link_policy.mode,
+        static_link: link_policy.static_link,
         no_default_features,
         features,
         companion: false,

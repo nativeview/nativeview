@@ -36,6 +36,7 @@ fn host_shell_tui_parses_resolves_package_and_cache_key() {
         HostShell::Tui,
         BuildProfile::Debug,
         true,
+        false,
         &[],
     );
     assert_eq!(cache, Path::new("/tmp/target/nv-hosts/tui-debug-base"));
@@ -44,6 +45,7 @@ fn host_shell_tui_parses_resolves_package_and_cache_key() {
         HostShell::Tui,
         BuildProfile::Release,
         true,
+        false,
         &["camera".into()],
     );
     assert_eq!(cache_rel, Path::new("/tmp/target/nv-hosts/tui-release-camera"));
@@ -125,7 +127,7 @@ fn tui_shell_resolves_across_macos_linux_windows_and_omits_gui_manifest_args() {
     // TUI launch args must omit `--presence` and pixel `--width`/`--height`, pass `--no-ws`, and forward user args.
     let args = desktop_shell_launch_args(
         HostShell::Tui,
-        Path::new("/tmp/libdemo.dylib"),
+        Some(Path::new("/tmp/libdemo.dylib")),
         &manifest,
         &["--width".into(), "100".into(), "--screenshot".into(), "out.txt".into()],
     );

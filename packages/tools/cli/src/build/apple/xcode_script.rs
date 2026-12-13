@@ -16,6 +16,10 @@ use crate::build::export_pkg::native_libs::{ios_dynamic_framework_rustc_args, IO
 use crate::build::host_cache::cmake_build_args;
 use crate::build::options::PlanRunOptions;
 use crate::build::pipeline::ResolvedBuildPlan;
+use crate::build::static_leaf::{
+    static_leaf_artifact_spec, static_leaf_expected_archive_path, static_leaf_layout,
+    StaticLeafSpec,
+};
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 const PBX_ID_SEED_LO: u64 = 0x4E56_5843_4F44_4531;
@@ -56,6 +60,7 @@ pub(crate) struct IosXcodeProjectSpec<'a> {
     pub info_plist_xml: &'a str,
     pub entitlements_xml: Option<&'a str>,
     pub pair_only: bool,
+    pub static_app: bool,
     pub frameworks: &'a [String],
     pub link_flags: &'a [String],
     pub app_manifest_path: &'a Path,
@@ -422,6 +427,23 @@ pub(crate) fn format_ios_device_plan(
 
     if pair_only {
         out.push_str(&format!("[1/{total_steps}] App framework\n  skip --pair-only (no embedded NvApp.framework)\n\n"));
+    } else if plan.static_link {
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            Some(IOS_DEVICE_RUST_TARGET),
+            std::collections::BTreeMap::new(),
+            false,
+        );
+        let layout = static_leaf_layout(&leaf_spec);
+        let leaf_cmd = static_leaf_artifact_spec(&leaf_spec, &layout).cargo_args().join(" ");
+        out.push_str(&format!(
+            "[1/{total_steps}] Unified static runtime+app archive ({IOS_DEVICE_RUST_TARGET}, no NvApp.framework)\n  leaf {}\n  cmd  cargo {leaf_cmd}\n\n",
+            layout.crate_dir.display(),
+        ));
     } else {
         let rustc = ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, plan.release);
         let app_cmd =
@@ -438,10 +460,23 @@ pub(crate) fn format_ios_device_plan(
         "iphoneos",
         plan.profile,
         plan.wire_enabled,
+        plan.static_link,
         min_ios,
         &app.host_modules,
     );
-    let rt_lib = if sdk_root.is_packaged_sdk() {
+    let rt_lib = if plan.static_link {
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            Some(IOS_DEVICE_RUST_TARGET),
+            std::collections::BTreeMap::new(),
+            false,
+        );
+        static_leaf_expected_archive_path(&leaf_spec, &static_leaf_layout(&leaf_spec))
+    } else if sdk_root.is_packaged_sdk() {
         sdk_root.path().join("NvRuntime.xcframework/ios-arm64/libnv_runtime.a")
     } else {
         app.target_directory
@@ -456,6 +491,7 @@ pub(crate) fn format_ios_device_plan(
         plan.profile,
         &app.host_modules,
         &rt_lib,
+        plan.static_link,
         min_ios,
         true,
     );

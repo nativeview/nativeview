@@ -168,6 +168,7 @@ service_worker = "background.js"
         package_name: "demo".into(),
         package_version: "0.1.0".into(),
         lib_name: "demo".into(),
+        has_rlib: false,
         has_web_feature: true,
         has_wasm_guest_feature: false,
         has_lockfile: false,

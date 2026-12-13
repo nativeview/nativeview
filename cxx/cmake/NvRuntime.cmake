@@ -117,6 +117,7 @@ if(NOT TARGET nv_runtime)
   get_filename_component(_nv_rt_repo_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 
   set(NV_RUNTIME_PREBUILT_LIB "" CACHE FILEPATH "Optional prebuilt libnv_runtime static library path")
+  option(NV_STATIC_APP "Link app crate statically into host via nv_get_interface (NV_STATIC_APP=1)" OFF)
   option(NV_RUNTIME_SKIP_CARGO "Expose nv::runtime headers without invoking Cargo (compile-only builds)" OFF)
   set(NV_RUNTIME_PROFILE "" CACHE STRING "Cargo profile for building nativeview-runtime (debug or release; empty derives from CMAKE_BUILD_TYPE)")
   option(NV_RUNTIME_NO_DEFAULT_FEATURES "Build nativeview-runtime with --no-default-features (disables embedded wire pairing)" OFF)
@@ -310,6 +311,10 @@ if(NOT TARGET nv_runtime)
     if(_nv_rt_is_prebuilt)
       set_property(GLOBAL PROPERTY NV_RUNTIME_PREBUILT_FILE "${_nv_rt_lib_path}")
     endif()
+  endif()
+
+  if(NV_STATIC_APP)
+    set_property(TARGET nv_runtime APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS "NV_STATIC_APP=1")
   endif()
 
   # Per-platform native static libs matching `cargo rustc -p nativeview-runtime --lib --crate-type staticlib -- --print native-static-libs`.

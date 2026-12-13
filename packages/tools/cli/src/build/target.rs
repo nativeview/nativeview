@@ -155,6 +155,7 @@ pub(crate) struct ResolvedBuildPlan {
     pub profile: BuildProfile,
     pub wire_enabled: bool,
     pub link_mode: LinkMode,
+    pub static_link: bool,
     pub no_default_features: bool,
     pub features: Vec<String>,
     pub companion: bool,
@@ -173,7 +174,7 @@ impl ResolvedBuildPlan {
 /// Concrete artifacts emitted by a live `nv build`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BuiltAppArtifact {
-    MacosApp { app_bundle: PathBuf, executable: PathBuf, dylib: PathBuf, bundle_id: String },
+    MacosApp { app_bundle: PathBuf, executable: PathBuf, dylib: Option<PathBuf>, bundle_id: String },
     IosSimApp {
         app_bundle: PathBuf,
         executable: PathBuf,
@@ -192,7 +193,7 @@ pub(crate) enum BuiltAppArtifact {
         bundle_id: String,
         team_id: Option<String>,
     },
-    DesktopStaged { shell_binary: PathBuf, app_dylib: PathBuf, shell: HostShell },
+    DesktopStaged { shell_binary: PathBuf, app_dylib: Option<PathBuf>, shell: HostShell },
     WebBundle { pwa_dir: PathBuf, extension_dir: Option<PathBuf> },
     WasmGuest {
         wasm_path: PathBuf,
@@ -640,11 +641,15 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
     match built {
         BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id } => {
             summary.push_str(&format!(
-                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n    dylib:     {}\n",
+                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n",
                 app_bundle.display(),
                 executable.display(),
-                dylib.display(),
             ));
+            if let Some(d) = dylib {
+                summary.push_str(&format!("    dylib:     {}\n", d.display()));
+            } else {
+                summary.push_str("    link:      static (embedded in binary)\n");
+            }
         }
         BuiltAppArtifact::IosSimApp { app_bundle, executable, dylib, bundle_id } => {
             summary.push_str(&format!(
@@ -700,11 +705,12 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
             }
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
-            summary.push_str(&format!(
-                "    shell: {}\n    dylib: {}\n",
-                shell_binary.display(),
-                app_dylib.display(),
-            ));
+            summary.push_str(&format!("    shell: {}\n", shell_binary.display()));
+            if let Some(d) = app_dylib {
+                summary.push_str(&format!("    dylib: {}\n", d.display()));
+            } else {
+                summary.push_str("    link:  static (embedded in shell)\n");
+            }
         }
         BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
             summary.push_str(&format!("    pwa: {}\n", pwa_dir.display()));

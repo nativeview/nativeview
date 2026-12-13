@@ -24,6 +24,7 @@ use crate::build::host_cache::{
 use crate::build::options::AppFeatureSelection;
 use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform, ResolvedAppleSigning};
 use crate::build::signing::{OsEnv, SigningCliArgs};
+use crate::build::static_leaf::{build_static_app_lib, StaticLeafSpec};
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
     BuildProfile, NvSdkRoot,
@@ -60,16 +61,17 @@ pub(crate) enum SimulatorGuiApp {
 }
 
 /// Shared iOS Simulator host CMake build directory:
-/// `<target_dir>/nv-hosts/ios-sim-shell-<profile>[-nowire][-size]-ios<min_ios>-<modules_key>/`.
+/// `<target_dir>/nv-hosts/ios-sim-shell-<profile>[-nowire][-size][-static]-ios<min_ios>-<modules_key>/`.
 pub(crate) fn ios_sim_host_cache_dir(
     target_dir: &Path,
     profile: BuildProfile,
     wire_enabled: bool,
+    static_app: bool,
     min_ios: &str,
     modules: &[String],
 ) -> PathBuf {
     let prof = if profile.is_release() { "release" } else { "debug" };
-    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt());
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt(), static_app);
     let key = modules_cache_key(modules);
     target_dir
         .join("nv-hosts")
@@ -311,12 +313,14 @@ pub(crate) fn report_app_clip_size(bundle_dir: &Path) {
 }
 
 /// Deterministic CMake configure args for `hosts/ios-shell` targeting `iphonesimulator` arm64.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ios_sim_cmake_configure_args(
     source_dir: &Path,
     build_dir: &Path,
     profile: BuildProfile,
     modules: &[String],
     prebuilt_runtime_lib: &Path,
+    static_app: bool,
     min_ios: &str,
     use_ninja: bool,
 ) -> Vec<String> {
@@ -337,6 +341,9 @@ pub(crate) fn ios_sim_cmake_configure_args(
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    if static_app {
+        args.push("-DNV_STATIC_APP=1".to_owned());
+    }
     args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNV_MODULES={}", modules.join(";")));
     push_apple_clang_pins(&mut args);
@@ -519,6 +526,7 @@ fn ensure_ios_sim_host_shell(
     modules: &[String],
     min_ios: &str,
     sdkroot: &str,
+    static_app_lib: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let source_dir = sdk_root.path().join("hosts").join("ios-shell");
     if !source_dir.join("CMakeLists.txt").is_file() {
@@ -528,7 +536,10 @@ fn ensure_ios_sim_host_shell(
     println!("==> Ensuring generated ABI headers...");
     crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
 
-    let runtime_lib = if sdk_root.is_packaged_sdk() {
+    let static_app = static_app_lib.is_some();
+    let runtime_lib = if let Some(lib) = static_app_lib {
+        lib.to_path_buf()
+    } else if sdk_root.is_packaged_sdk() {
         let xcf = crate::cargo_env::sdk::resolve_prebuilt_xcframework(sdk_root)?
             .ok_or_else(|| "packaged SDK missing NvRuntime.xcframework".to_owned())?;
         let sim_lib = xcf.join("ios-arm64_x86_64-simulator/libnv_runtime.a");
@@ -548,7 +559,8 @@ fn ensure_ios_sim_host_shell(
         build_artifact(&rt_spec)?
     };
 
-    let build_dir = ios_sim_host_cache_dir(target_dir, profile, wire_enabled, min_ios, modules);
+    let build_dir =
+        ios_sim_host_cache_dir(target_dir, profile, wire_enabled, static_app, min_ios, modules);
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
 
@@ -558,6 +570,7 @@ fn ensure_ios_sim_host_shell(
         profile,
         modules,
         &runtime_lib,
+        static_app,
         min_ios,
         use_ninja,
     );
@@ -723,6 +736,7 @@ pub(crate) fn build_ios_sim_app(
     out_dir: &Path,
     profile: BuildProfile,
     wire_enabled: bool,
+    static_link: bool,
     features: AppFeatureSelection<'_>,
     pair_only: bool,
     app_clip: bool,
@@ -748,11 +762,38 @@ pub(crate) fn build_ios_sim_app(
     let sdkroot = resolve_iphonesimulator_sdkroot()?;
     let min_ios = manifest.apple.min_ios.as_str();
 
-    let dylib = if pair_only {
+    let (dylib, static_app_lib) = if pair_only {
         println!(
             "==> Skipping iOS Simulator (aarch64-apple-ios-sim) app cross-compile (live-pairing thin client; Rust app runs on Mac)."
         );
-        None
+        (None, None)
+    } else if static_link {
+        let env = ios_cargo_env(Some(&sdkroot), min_ios);
+        let mut leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk_root.path(),
+            wire_enabled,
+            features,
+            profile,
+            Some(IOS_SIM_RUST_TARGET),
+            env,
+            false,
+        );
+        if let Some(clip) = manifest.apple.app_clip.as_ref().filter(|_| app_clip) {
+            if let Some(pkg) = clip.package.as_deref() {
+                leaf_spec.app_package_name = pkg;
+            }
+            leaf_spec.features = AppFeatureSelection {
+                no_default_features: clip.no_default_features,
+                features: &clip.features,
+            };
+            leaf_spec.custom_profile = clip.profile.as_deref();
+        }
+        println!(
+            "==> Building unified static runtime+app archive '{}' ({IOS_SIM_RUST_TARGET})...",
+            leaf_spec.app_package_name
+        );
+        (None, Some(build_static_app_lib(&leaf_spec)?))
     } else if let Some(clip) = manifest.apple.app_clip.as_ref().filter(|_| app_clip) {
         let spec = ios_sim_app_clip_cdylib_spec(app, clip, profile, Some(&sdkroot), min_ios);
         let rustc_args = if profile.is_size_opt() {
@@ -761,11 +802,11 @@ pub(crate) fn build_ios_sim_app(
             app_clip_size_opt_rustc_args(clip, release)
         };
         println!("==> Building App Clip cdylib '{}' ({IOS_SIM_RUST_TARGET})...", spec.package);
-        Some(build_artifact_with_rustc_args(&spec, &rustc_args)?)
+        (Some(build_artifact_with_rustc_args(&spec, &rustc_args)?), None)
     } else {
         println!("==> Building app cdylib '{}' ({IOS_SIM_RUST_TARGET})...", app.package_name);
         let spec = ios_sim_app_cdylib_spec(app, profile, features, Some(&sdkroot), min_ios);
-        Some(build_artifact(&spec)?)
+        (Some(build_artifact(&spec)?), None)
     };
 
     let host_modules: &[String] = if app_clip {
@@ -786,6 +827,7 @@ pub(crate) fn build_ios_sim_app(
         host_modules,
         min_ios,
         &sdkroot,
+        static_app_lib.as_deref(),
     )?;
     let info = app.manifest_app_info();
     println!(

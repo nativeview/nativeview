@@ -26,6 +26,7 @@ use super::signing::apple_staged::{resolve_apple_tui_signing, sign_apple_staged_
 use super::signing::linux::{resolve_linux_signing, sign_linux_artifacts};
 use super::signing::windows::{resolve_windows_signing, sign_windows_artifacts};
 use super::signing::OsEnv;
+use super::static_leaf::{build_static_app_lib, StaticLeafSpec};
 pub(crate) use super::target::{
     detect_linux_default_shell, ensure_matching_host_os, format_built_app_summary,
     resolved_out_dir, validate_build_target_flags, validate_run_target_flags, AppBuildOptions,
@@ -87,6 +88,7 @@ fn execute_build(
                 &plan.out_dir,
                 plan.profile,
                 plan.wire_enabled,
+                plan.static_link,
                 plan.feature_selection(),
                 ios_opts.pair_only,
                 ios_opts.app_clip,
@@ -110,6 +112,7 @@ fn execute_build(
                 &plan.out_dir,
                 plan.profile,
                 plan.wire_enabled,
+                plan.static_link,
                 plan.feature_selection(),
                 ios_opts,
             )?;
@@ -140,6 +143,7 @@ fn execute_build(
                 &plan.out_dir,
                 plan.profile,
                 plan.wire_enabled,
+                plan.static_link,
                 plan.feature_selection(),
                 ios_opts.pair_only,
                 &plan.signing,
@@ -201,13 +205,32 @@ fn execute_build(
                 &app.manifest_dir,
                 &OsEnv,
             )?;
-            println!("==> Building app cdylib '{}'...", app.package_name);
-            let dylib = build_artifact(&app_cdylib_spec(
-                app,
-                plan.profile,
-                plan.feature_selection(),
-                env::consts::DLL_SUFFIX,
-            ))?;
+            let (dylib, static_app_lib) = if plan.static_link {
+                println!(
+                    "==> Building unified static runtime+app archive '{}'...",
+                    app.package_name
+                );
+                let leaf_spec = StaticLeafSpec::for_app(
+                    app,
+                    sdk.path(),
+                    plan.wire_enabled,
+                    plan.feature_selection(),
+                    plan.profile,
+                    None,
+                    std::collections::BTreeMap::new(),
+                    false,
+                );
+                (None, Some(build_static_app_lib(&leaf_spec)?))
+            } else {
+                println!("==> Building app cdylib '{}'...", app.package_name);
+                let built = build_artifact(&app_cdylib_spec(
+                    app,
+                    plan.profile,
+                    plan.feature_selection(),
+                    env::consts::DLL_SUFFIX,
+                ))?;
+                (Some(built), None)
+            };
             let host = ensure_host_shell(
                 sdk,
                 &app.target_directory,
@@ -215,6 +238,7 @@ fn execute_build(
                 plan.profile,
                 plan.wire_enabled,
                 &app.host_modules,
+                static_app_lib.as_deref(),
             )?;
             let info = app.manifest_app_info();
             println!(
@@ -228,7 +252,7 @@ fn execute_build(
                 info: &info,
                 shell,
                 shell_binary: &host.binary_path,
-                app_dylib: Some(&dylib),
+                app_dylib: dylib.as_deref(),
                 build_number: ios_opts.build_number.as_deref(),
                 signing: &apple_signing,
             })?;
@@ -265,13 +289,29 @@ fn stage_desktop_shell_bundle(
     let linux_signing = (plan.target == BuildTarget::Linux)
         .then(|| resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv))
         .transpose()?;
-    println!("==> Building app cdylib '{}'...", app.package_name);
-    let dylib = build_artifact(&app_cdylib_spec(
-        app,
-        plan.profile,
-        plan.feature_selection(),
-        env::consts::DLL_SUFFIX,
-    ))?;
+    let (dylib, static_app_lib) = if plan.static_link {
+        println!("==> Building unified static runtime+app archive '{}'...", app.package_name);
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            None,
+            std::collections::BTreeMap::new(),
+            cfg!(all(windows, target_env = "msvc")),
+        );
+        (None, Some(build_static_app_lib(&leaf_spec)?))
+    } else {
+        println!("==> Building app cdylib '{}'...", app.package_name);
+        let built = build_artifact(&app_cdylib_spec(
+            app,
+            plan.profile,
+            plan.feature_selection(),
+            env::consts::DLL_SUFFIX,
+        ))?;
+        (Some(built), None)
+    };
     let host = ensure_host_shell(
         sdk,
         &app.target_directory,
@@ -279,6 +319,7 @@ fn stage_desktop_shell_bundle(
         plan.profile,
         plan.wire_enabled,
         &app.host_modules,
+        static_app_lib.as_deref(),
     )?;
     fs::create_dir_all(&plan.out_dir)
         .map_err(|e| format!("failed to create '{}': {e}", plan.out_dir.display()))?;
@@ -286,14 +327,20 @@ fn stage_desktop_shell_bundle(
         .binary_path
         .file_name()
         .ok_or_else(|| format!("invalid shell path '{}'", host.binary_path.display()))?;
-    let dylib_name = dylib
-        .file_name()
-        .ok_or_else(|| format!("invalid dylib path '{}'", dylib.display()))?;
     let staged_shell = plan.out_dir.join(shell_name);
-    let staged_dylib = plan.out_dir.join(dylib_name);
     copy_file_ensuring_parent(&host.binary_path, &staged_shell)?;
-    copy_file_ensuring_parent(&dylib, &staged_dylib)?;
-    let mut staged_binaries = vec![staged_shell.clone(), staged_dylib.clone()];
+    let mut staged_binaries = vec![staged_shell.clone()];
+    let staged_dylib = if let Some(ref built_dylib) = dylib {
+        let dylib_name = built_dylib
+            .file_name()
+            .ok_or_else(|| format!("invalid dylib path '{}'", built_dylib.display()))?;
+        let dest = plan.out_dir.join(dylib_name);
+        copy_file_ensuring_parent(built_dylib, &dest)?;
+        staged_binaries.push(dest.clone());
+        Some(dest)
+    } else {
+        None
+    };
     if let Some(a11y_dll) = &host.a11y_dll_path
         && let Some(name) = a11y_dll.file_name()
     {
@@ -578,7 +625,8 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             Ok(String::new())
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, shell } => {
-            let args = desktop_shell_launch_args(shell, &app_dylib, &manifest, &opts.shell_args);
+            let args =
+                desktop_shell_launch_args(shell, app_dylib.as_deref(), &manifest, &opts.shell_args);
             println!("==> Launching {}...", shell_binary.display());
             let status = Command::new(&shell_binary)
                 .args(&args)

@@ -350,6 +350,7 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
             version: "0.1.0".into(),
             manifest_path: sdk_b.join("packages/core/abi/Cargo.toml"),
             cdylib_name: None,
+            has_rlib: false,
             bin_names: Vec::new(),
             features: Vec::new(),
             path_deps: Vec::new(),

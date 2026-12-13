@@ -9,6 +9,9 @@
 #include <nv/apple/demo_app.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/system_env/theme_helpers_c.h>
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+extern "C" const void *nv_get_interface(uint32_t interface_id);
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -57,6 +60,11 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
       return 1;
     }
   }
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+  else if (opts.pair_uri.empty()) {
+    if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) sharedModule = std::move(*mod);
+  }
+#endif
 
   int rc = 0;
   @autoreleasepool {

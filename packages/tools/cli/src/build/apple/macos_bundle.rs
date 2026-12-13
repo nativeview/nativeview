@@ -34,7 +34,7 @@ const DEV_BUNDLE_STAMP_SEED: u64 = 0x4E56_4544_4556_4231;
 pub(crate) struct MacosBundleOutput {
     pub app_bundle: PathBuf,
     pub executable_path: PathBuf,
-    pub dylib_path: PathBuf,
+    pub dylib_path: Option<PathBuf>,
     pub plist_path: PathBuf,
     pub bundle_id: String,
 }
@@ -313,26 +313,29 @@ fn package_macos_app_bundle_inner(
     set_mode(&executable_path, 0o755)?;
 
     // 2. Optionally copy app cdylib to Contents/Frameworks/libnv_app.dylib (omitted for `nv dev`
-    //    bundles because `--dylib <live_target_dylib>` overrides it at launch).
-    let dylib_path = frameworks_dir.join("libnv_app.dylib");
-    if let Some(src_dylib) = app_dylib {
-        fs::copy(src_dylib, &dylib_path).map_err(|e| {
+    //    bundles and statically linked release builds).
+    let dylib_path = if let Some(src_dylib) = app_dylib {
+        let dest = frameworks_dir.join("libnv_app.dylib");
+        fs::copy(src_dylib, &dest).map_err(|e| {
             format!(
                 "failed to copy app dylib '{}' -> '{}': {e}",
                 src_dylib.display(),
-                dylib_path.display()
+                dest.display()
             )
         })?;
-        set_mode(&dylib_path, 0o755)?;
+        set_mode(&dest, 0o755)?;
         run_checked(
             "install_name_tool",
             &[
                 "-id".to_owned(),
                 "@rpath/libnv_app.dylib".to_owned(),
-                dylib_path.display().to_string(),
+                dest.display().to_string(),
             ],
         )?;
-    }
+        Some(dest)
+    } else {
+        None
+    };
 
     // 3. Emit and lint Contents/Info.plist, then stage app artwork.
     let plist_path = contents_dir.join("Info.plist");
@@ -353,7 +356,7 @@ fn package_macos_app_bundle_inner(
         &app_bundle,
         &executable,
         &bundle_id,
-        app_dylib.map(|_| dylib_path.as_path()),
+        dylib_path.as_deref(),
         ent_xml.as_deref(),
         signing,
     )?;

@@ -120,27 +120,37 @@ pub(crate) fn modules_cache_key(modules: &[String]) -> String {
     }
 }
 
-/// Cache key suffix isolating `-nowire` and `-size` (`MinSizeRel`) variants so CMake host
-/// caches never collide across `wire`/`nowire` or `release`/`min-size` builds.
-pub(crate) fn host_variant_suffix(wire_enabled: bool, size_opt: bool) -> &'static str {
-    match (wire_enabled, size_opt) {
-        (true, false) => "",
-        (false, false) => "-nowire",
-        (true, true) => "-size",
-        (false, true) => "-nowire-size",
+/// Cache key suffix isolating `-nowire`, `-size` (`MinSizeRel`), and `-static` (`NV_STATIC_APP=1`)
+/// variants so CMake host caches never collide across `wire`/`nowire`, `release`/`min-size`, or
+/// `dynamic`/`static` builds.
+pub(crate) fn host_variant_suffix(
+    wire_enabled: bool,
+    size_opt: bool,
+    static_app: bool,
+) -> &'static str {
+    match (wire_enabled, size_opt, static_app) {
+        (true, false, false) => "",
+        (false, false, false) => "-nowire",
+        (true, true, false) => "-size",
+        (false, true, false) => "-nowire-size",
+        (true, false, true) => "-static",
+        (false, false, true) => "-nowire-static",
+        (true, true, true) => "-size-static",
+        (false, true, true) => "-nowire-size-static",
     }
 }
 
-/// Shared host CMake build directory: `<target_dir>/nv-hosts/<shell>-<profile>[-nowire][-size]-<modules_key>/`.
+/// Shared host CMake build directory: `<target_dir>/nv-hosts/<shell>-<profile>[-nowire][-size][-static]-<modules_key>/`.
 pub(crate) fn host_cache_dir(
     target_dir: &Path,
     shell: HostShell,
     profile: BuildProfile,
     wire_enabled: bool,
+    static_app: bool,
     modules: &[String],
 ) -> PathBuf {
     let prof = if profile.is_release() { "release" } else { "debug" };
-    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt());
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt(), static_app);
     let key = modules_cache_key(modules);
     target_dir
         .join("nv-hosts")
@@ -206,6 +216,7 @@ pub(crate) fn cmake_configure_args(
     profile: BuildProfile,
     modules: &[String],
     prebuilt_runtime_lib: &Path,
+    static_app: bool,
     win_a11y: Option<(&Path, &Path)>,
     use_ninja: bool,
     is_macos_host: bool,
@@ -223,6 +234,9 @@ pub(crate) fn cmake_configure_args(
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    if static_app {
+        args.push("-DNV_STATIC_APP=1".to_owned());
+    }
     args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNV_MODULES={}", modules.join(";")));
     if is_macos_host {
@@ -542,7 +556,9 @@ fn build_cargo_host_shell(
 }
 
 /// Ensures the requested host shell binary is built in the shared cache (zero recursive Cargo
-/// from CMake).
+/// from CMake). When `static_app_lib` is `Some`, links the unified runtime+app `staticlib` with
+/// `-DNV_STATIC_APP=1` instead of prebuilding standalone `libnv_runtime`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ensure_host_shell(
     sdk_root: &NvSdkRoot,
     target_dir: &Path,
@@ -550,6 +566,7 @@ pub(crate) fn ensure_host_shell(
     profile: BuildProfile,
     wire_enabled: bool,
     modules: &[String],
+    static_app_lib: Option<&Path>,
 ) -> Result<BuiltHostShell, String> {
     if shell.cargo_shell_package().is_some() {
         return build_cargo_host_shell(sdk_root, target_dir, shell, profile);
@@ -570,9 +587,16 @@ pub(crate) fn ensure_host_shell(
     println!("==> Ensuring generated ABI headers...");
     crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
 
-    // 2. Resolve or prebuild libnv_runtime staticlib (and Windows a11y DLL when building windows-shell).
-    println!("==> Resolving nativeview-runtime staticlib...");
-    let runtime_lib = prebuild_nv_runtime(sdk_root, target_dir, profile, wire_enabled)?;
+    // 2. Resolve or prebuild libnv_runtime staticlib (or reuse unified static app archive),
+    //    and Windows a11y DLL when building windows-shell.
+    let static_app = static_app_lib.is_some();
+    let runtime_lib = match static_app_lib {
+        Some(lib) => lib.to_path_buf(),
+        None => {
+            println!("==> Resolving nativeview-runtime staticlib...");
+            prebuild_nv_runtime(sdk_root, target_dir, profile, wire_enabled)?
+        }
+    };
     let win_a11y = if shell == HostShell::Windows {
         println!("==> Resolving nativeview-accessibility-windows cdylib...");
         prebuild_windows_a11y(sdk_root, target_dir, profile)?
@@ -581,7 +605,7 @@ pub(crate) fn ensure_host_shell(
     };
 
     // 3. Configure + build CMake host shell in the shared cache.
-    let build_dir = host_cache_dir(target_dir, shell, profile, wire_enabled, modules);
+    let build_dir = host_cache_dir(target_dir, shell, profile, wire_enabled, static_app, modules);
     let use_ninja = should_use_ninja_for_host(
         cfg!(all(windows, target_env = "msvc")),
         has_ninja_on_path(),
@@ -595,6 +619,7 @@ pub(crate) fn ensure_host_shell(
         profile,
         modules,
         &runtime_lib,
+        static_app,
         win_a11y.as_ref().map(|(d, i)| (d.as_path(), i.as_path())),
         use_ninja,
         cfg!(target_os = "macos"),

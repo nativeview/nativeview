@@ -80,6 +80,20 @@ impl LinkMode {
         }
     }
 
+    /// Parses the `--link <auto|static|dynamic>` CLI override flag.
+    pub fn parse_cli(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("auto") {
+            Ok(Self::Auto)
+        } else if trimmed.eq_ignore_ascii_case("static") {
+            Ok(Self::Static)
+        } else if trimmed.eq_ignore_ascii_case("dynamic") {
+            Ok(Self::Dynamic)
+        } else {
+            Err(format!("invalid --link '{raw}' (expected one of: auto, static, dynamic)"))
+        }
+    }
+
     /// Returns the canonical lowercase spelling (`"auto"`, `"static"`, or `"dynamic"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {

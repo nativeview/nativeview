@@ -3,9 +3,13 @@
 #include "Surface.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <span>
 #include <utility>
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+extern "C" const void* nv_get_interface(uint32_t interface_id);
+#endif
 
 using nv::android::AndroidSurface;
 using nv::android::clear_exception;
@@ -176,10 +180,22 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_attachApp(JN
                                                                 jboolean carry_state) {
   AndroidSurface* s = owned_surface(handle);
   if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  const std::string path = utf8_of(env, so_path);
   release_scene(*s);
   // The runtime owns the module (`load_app_module`): it unloads an old module only after its app
   // is destroyed, so no host-side `dlclose` can ever race a live app.
-  const NvRuntimeStatus st = s->session.load_app_module(utf8_of(env, so_path), carry_state == JNI_TRUE);
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+  NvRuntimeStatus st = NV_RUNTIME_NOT_FOUND;
+  std::FILE* probe = path.empty() ? nullptr : std::fopen(path.c_str(), "rb");
+  if (probe != nullptr) {
+    std::fclose(probe);
+    st = s->session.load_app_module(path, carry_state == JNI_TRUE);
+  } else {
+    st = s->session.attach_app_interface(&nv_get_interface);
+  }
+#else
+  const NvRuntimeStatus st = s->session.load_app_module(path, carry_state == JNI_TRUE);
+#endif
   if (st == NV_RUNTIME_OK) release_buffers(*s, env);
   return status_of(*s, st);
 }
