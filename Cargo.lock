@@ -3720,6 +3720,8 @@ dependencies = [
  "nativeview-abi",
  "nativeview-assets",
  "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-http",
  "nativeview-module-build",
  "nativeview-reactive",
  "nativeview-resources",
@@ -3728,6 +3730,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-view",
  "nativeview-workspace-hack",
+ "sha2",
 ]
 
 [[package]]
@@ -4335,6 +4338,7 @@ dependencies = [
  "clap",
  "crossbeam-channel",
  "nativeview-abi",
+ "nativeview-assets",
  "nativeview-backend-headless",
  "nativeview-clipboard",
  "nativeview-codegen",

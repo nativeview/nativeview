@@ -5,7 +5,10 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{BuildSection, DocsSection, ExportSection, SigningSection, UiSection};
+use super::{
+    AssetsOverride, AssetsSection, BuildSection, DocsSection, ExportSection, SigningSection,
+    UiSection,
+};
 
 /// Cargo package metadata passed to platform manifest emitters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +222,8 @@ pub struct AppleAppClipSection {
     pub profile: Option<String>,
     /// Optional subset of NV host CMake modules for the App Clip host shell.
     pub modules: Option<Vec<String>>,
+    /// Optional `[apple.app_clip.assets]` override layered over `[assets]` for `--app-clip` builds.
+    pub assets: Option<AssetsOverride>,
 }
 
 /// `[apple]` section of `nativeview.toml`.
@@ -430,6 +435,8 @@ pub struct NvManifest {
     pub app: AppSection,
     /// `[build]` wire-pairing, link mode, and size-optimization defaults.
     pub build: BuildSection,
+    /// `[assets]` delivery mode (`bundle`, `hybrid`, or `remote`), CDN base URL, and glob filters.
+    pub assets: AssetsSection,
     /// `[apple]` deployment targets, URL schemes, usage descriptions, and entitlements.
     pub apple: AppleSection,
     /// `[android]` SDK levels and permissions.

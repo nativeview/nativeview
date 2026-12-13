@@ -959,6 +959,15 @@ pub(crate) fn build_ios_device_app(
         }
     });
 
+    let resolved_assets = manifest.resolved_assets(opts.app_clip);
+    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+        manifest_dir: &app.manifest_dir,
+        bundle_root: out_dir,
+        cdn_out_dir: out_dir,
+        assets: &resolved_assets,
+        bundle_is_assets_dir: false,
+    })?;
+
     println!("==> Generating {executable}.xcodeproj...");
     let xcode_out = emit_ios_xcode_project(&IosXcodeProjectSpec {
         out_dir,

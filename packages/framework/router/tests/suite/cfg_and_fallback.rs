@@ -228,3 +228,276 @@ fn router_provider_on_unmatched_deep_link_navigates_and_supports_side_effect_onl
     assert_eq!(seen_paths.borrow().as_slice(), &[Some("/admin/7".to_owned())]);
     assert_eq!(*route_sink2.borrow(), Some(ClipAwareRoute::Home));
 }
+
+define_routes! {
+    /// Enum with a `#[deprecated]` variant and an empty struct variant under `#![deny(warnings)]`.
+    pub enum DeprecatedAndEmptyStructRoute {
+        #[route("/", title = "Home")]
+        Home,
+
+        #[deprecated(note = "use NewPage instead")]
+        #[route("/legacy", title = "Legacy")]
+        Legacy,
+
+        #[deprecated(note = "use NewItem instead")]
+        #[route("/legacy/:id", title = "Legacy Item")]
+        LegacyItem { id: u64 },
+
+        #[route("/empty-struct", title = "Empty Struct")]
+        EmptyStruct {},
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn define_routes_allows_deprecated_variants_and_preserves_empty_struct_variants() {
+    assert_eq!(
+        DeprecatedAndEmptyStructRoute::parse_uri("/legacy"),
+        Some(DeprecatedAndEmptyStructRoute::Legacy)
+    );
+    assert_eq!(DeprecatedAndEmptyStructRoute::Legacy.to_path(), "/legacy");
+    assert_eq!(DeprecatedAndEmptyStructRoute::Legacy.title(), Some("Legacy"));
+    assert_eq!(
+        DeprecatedAndEmptyStructRoute::parse_uri("/legacy/7"),
+        Some(DeprecatedAndEmptyStructRoute::LegacyItem { id: 7 })
+    );
+    assert_eq!(
+        DeprecatedAndEmptyStructRoute::LegacyItem { id: 7 }.to_path(),
+        "/legacy/7"
+    );
+
+    // Empty struct variant `EmptyStruct {}` must remain a struct variant, not a unit variant.
+    let empty = DeprecatedAndEmptyStructRoute::EmptyStruct {};
+    assert_eq!(
+        DeprecatedAndEmptyStructRoute::parse_uri("/empty-struct"),
+        Some(empty.clone())
+    );
+    assert_eq!(empty.to_path(), "/empty-struct");
+    assert_eq!(empty.title(), Some("Empty Struct"));
+    assert_eq!(empty.route_pattern(), Some("/empty-struct"));
+}
+
+define_routes! {
+    /// 50-variant enum with doc comments, `#[cfg]`, and struct fields to verify compilation
+    /// under Rust's default `recursion_limit = 128`.
+    #[allow(dead_code)]
+    pub enum LargeRouteTable {
+        /// Route 01.
+        #[cfg(all())]
+        #[route("/r01", title = "R01")]
+        R01,
+        /// Route 02.
+        #[cfg(all())]
+        #[route("/r02/:id", title = "R02")]
+        R02 { id: u64, #[query] tab: Option<String> },
+        /// Route 03.
+        #[cfg(all())]
+        #[route("/r03", title = "R03")]
+        R03,
+        /// Route 04.
+        #[cfg(all())]
+        #[route("/r04/:id", title = "R04")]
+        R04 { id: u64 },
+        /// Route 05.
+        #[cfg(all())]
+        #[route("/r05", title = "R05")]
+        R05,
+        /// Route 06.
+        #[cfg(all())]
+        #[route("/r06/:id", title = "R06")]
+        R06 { id: u64, #[query] sort: Option<String> },
+        /// Route 07.
+        #[cfg(all())]
+        #[route("/r07", title = "R07")]
+        R07,
+        /// Route 08.
+        #[cfg(all())]
+        #[route("/r08/:id", title = "R08")]
+        R08 { id: u64 },
+        /// Route 09.
+        #[cfg(all())]
+        #[route("/r09", title = "R09")]
+        R09,
+        /// Route 10.
+        #[cfg(all())]
+        #[route("/r10/:id", title = "R10")]
+        R10 { id: u64, #[fragment] hash: Option<String> },
+        /// Route 11.
+        #[cfg(all())]
+        #[route("/r11", title = "R11")]
+        R11,
+        /// Route 12.
+        #[cfg(all())]
+        #[route("/r12/:id", title = "R12")]
+        R12 { id: u64 },
+        /// Route 13.
+        #[cfg(all())]
+        #[route("/r13", title = "R13")]
+        R13,
+        /// Route 14.
+        #[cfg(all())]
+        #[route("/r14/:id", title = "R14")]
+        R14 { id: u64 },
+        /// Route 15.
+        #[cfg(all())]
+        #[route("/r15", title = "R15")]
+        R15,
+        /// Route 16.
+        #[cfg(all())]
+        #[route("/r16/:id", title = "R16")]
+        R16 { id: u64 },
+        /// Route 17.
+        #[cfg(all())]
+        #[route("/r17", title = "R17")]
+        R17,
+        /// Route 18.
+        #[cfg(all())]
+        #[route("/r18/:id", title = "R18")]
+        R18 { id: u64 },
+        /// Route 19.
+        #[cfg(all())]
+        #[route("/r19", title = "R19")]
+        R19,
+        /// Route 20.
+        #[cfg(all())]
+        #[route("/r20/:id", title = "R20")]
+        R20 { id: u64 },
+        /// Route 21.
+        #[cfg(all())]
+        #[route("/r21", title = "R21")]
+        R21,
+        /// Route 22.
+        #[cfg(all())]
+        #[route("/r22/:id", title = "R22")]
+        R22 { id: u64 },
+        /// Route 23.
+        #[cfg(all())]
+        #[route("/r23", title = "R23")]
+        R23,
+        /// Route 24.
+        #[cfg(all())]
+        #[route("/r24/:id", title = "R24")]
+        R24 { id: u64 },
+        /// Route 25.
+        #[cfg(any())]
+        #[route("/r25", title = "R25")]
+        R25,
+        /// Route 26.
+        #[cfg(all())]
+        #[route("/r26/:id", title = "R26")]
+        R26 { id: u64 },
+        /// Route 27.
+        #[cfg(all())]
+        #[route("/r27", title = "R27")]
+        R27,
+        /// Route 28.
+        #[cfg(all())]
+        #[route("/r28/:id", title = "R28")]
+        R28 { id: u64 },
+        /// Route 29.
+        #[cfg(all())]
+        #[route("/r29", title = "R29")]
+        R29,
+        /// Route 30.
+        #[cfg(all())]
+        #[route("/r30/:id", title = "R30")]
+        R30 { id: u64 },
+        /// Route 31.
+        #[cfg(all())]
+        #[route("/r31", title = "R31")]
+        R31,
+        /// Route 32.
+        #[cfg(all())]
+        #[route("/r32/:id", title = "R32")]
+        R32 { id: u64 },
+        /// Route 33.
+        #[cfg(all())]
+        #[route("/r33", title = "R33")]
+        R33,
+        /// Route 34.
+        #[cfg(all())]
+        #[route("/r34/:id", title = "R34")]
+        R34 { id: u64 },
+        /// Route 35.
+        #[cfg(all())]
+        #[route("/r35", title = "R35")]
+        R35,
+        /// Route 36.
+        #[cfg(all())]
+        #[route("/r36/:id", title = "R36")]
+        R36 { id: u64 },
+        /// Route 37.
+        #[cfg(all())]
+        #[route("/r37", title = "R37")]
+        R37,
+        /// Route 38.
+        #[cfg(all())]
+        #[route("/r38/:id", title = "R38")]
+        R38 { id: u64 },
+        /// Route 39.
+        #[cfg(all())]
+        #[route("/r39", title = "R39")]
+        R39,
+        /// Route 40.
+        #[cfg(all())]
+        #[route("/r40/:id", title = "R40")]
+        R40 { id: u64 },
+        /// Route 41.
+        #[cfg(all())]
+        #[route("/r41", title = "R41")]
+        R41,
+        /// Route 42.
+        #[cfg(all())]
+        #[route("/r42/:id", title = "R42")]
+        R42 { id: u64 },
+        /// Route 43.
+        #[cfg(all())]
+        #[route("/r43", title = "R43")]
+        R43,
+        /// Route 44.
+        #[cfg(all())]
+        #[route("/r44/:id", title = "R44")]
+        R44 { id: u64 },
+        /// Route 45.
+        #[cfg(all())]
+        #[route("/r45", title = "R45")]
+        R45,
+        /// Route 46.
+        #[cfg(all())]
+        #[route("/r46/:id", title = "R46")]
+        R46 { id: u64 },
+        /// Route 47.
+        #[cfg(all())]
+        #[route("/r47", title = "R47")]
+        R47,
+        /// Route 48.
+        #[cfg(all())]
+        #[route("/r48/:id", title = "R48")]
+        R48 { id: u64 },
+        /// Route 49.
+        #[cfg(all())]
+        #[route("/r49", title = "R49")]
+        R49,
+        /// Route 50.
+        #[cfg(all())]
+        #[route("/r50/:id", title = "R50")]
+        R50 { id: u64, #[query("q")] q: Option<String> },
+    }
+}
+
+#[test]
+fn define_routes_compiles_50_variant_enum_under_default_recursion_limit() {
+    assert_eq!(LargeRouteTable::parse_uri("/r01"), Some(LargeRouteTable::R01));
+    assert_eq!(LargeRouteTable::parse_uri("/r25"), None);
+    let last = LargeRouteTable::parse_uri("/r50/99?q=hi").expect("parse 50th variant");
+    assert_eq!(
+        last,
+        LargeRouteTable::R50 {
+            id: 99,
+            q: Some("hi".into()),
+        }
+    );
+    assert_eq!(last.to_path(), "/r50/99?q=hi");
+    assert_eq!(last.title(), Some("R50"));
+    assert_eq!(last.route_pattern(), Some("/r50/:id"));
+}

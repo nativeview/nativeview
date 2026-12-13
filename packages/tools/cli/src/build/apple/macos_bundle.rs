@@ -273,7 +273,7 @@ fn package_macos_app_bundle_inner(
 ) -> Result<MacosBundleOutput, String> {
     let MacosBundleSpec {
         out_dir,
-        manifest_dir: _,
+        manifest_dir,
         manifest,
         info,
         shell,
@@ -353,7 +353,15 @@ fn package_macos_app_bundle_inner(
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
-    super::assets::stage_macos_resources(artwork, &manifest.app, &contents_dir.join("Resources"))?;
+    let resources_dir = contents_dir.join("Resources");
+    super::assets::stage_macos_resources(artwork, &manifest.app, &resources_dir)?;
+    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+        manifest_dir,
+        bundle_root: &resources_dir,
+        cdn_out_dir: out_dir,
+        assets: &manifest.assets,
+        bundle_is_assets_dir: false,
+    })?;
 
     // 4. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());

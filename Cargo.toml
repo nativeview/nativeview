@@ -372,7 +372,7 @@ nativeview-accessibility-windows = { path = "packages/modules/accessibility/wind
 nativeview-adaptive-paint = { version = "0.1.0", path = "packages/modules/adaptive-paint" }
 nativeview-app-scene = { path = "packages/modules/app-scene" }
 nativeview-app-scene-web = { path = "packages/modules/app-scene/web" }
-nativeview-assets = { path = "packages/modules/assets" }
+nativeview-assets = { version = "0.1.0", path = "packages/modules/assets" }
 nativeview-blur = { path = "packages/modules/blur" }
 nativeview-blur-skia = { path = "packages/modules/blur/skia" }
 nativeview-blur-tui = { path = "packages/modules/blur/tui" }

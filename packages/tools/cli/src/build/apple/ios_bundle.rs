@@ -709,6 +709,14 @@ pub(crate) fn package_ios_sim_app_bundle(
         fs::remove_dir_all(&catalog).map_err(|e| format!("failed to remove '{}': {e}", catalog.display()))?;
     }
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
+    let resolved_assets = manifest.resolved_assets(app_clip);
+    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+        manifest_dir,
+        bundle_root: &app_bundle,
+        cdn_out_dir: out_dir,
+        assets: &resolved_assets,
+        bundle_is_assets_dir: false,
+    })?;
 
     if app_clip && release && cfg!(target_os = "macos") {
         run_checked("strip", &["-x".to_owned(), executable_path.display().to_string()])?;
