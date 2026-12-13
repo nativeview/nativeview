@@ -9,7 +9,8 @@ use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_host_services::ServiceSlotsBuilder;
 use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
 use nativeview_linking::{
-    box_linking_host_ops, DirectLinkingClient, LinkingBackend, LinkingService,
+    box_linking_host_ops, AppClipOverlayPosition, DirectLinkingClient, LinkingBackend,
+    LinkingService,
 };
 
 use nativeview_test_support::count_allocs;
@@ -28,6 +29,18 @@ impl LinkingBackend for NoAllocLinking {
 
     fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
         Ok(None)
+    }
+
+    fn is_app_clip(&self) -> Result<bool, NvModStatus> {
+        Ok(false)
+    }
+
+    fn present_app_clip_overlay(&self, _position: AppClipOverlayPosition) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+
+    fn dismiss_app_clip_overlay(&self) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 }
 

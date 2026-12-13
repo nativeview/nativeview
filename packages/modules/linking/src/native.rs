@@ -8,8 +8,8 @@ use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 use nativeview_host_services::ServiceError;
 
 use crate::{
-    emit_linking_url_received, validate_linking_url, LinkingBackend, PendingUrlQueue,
-    BROADCAST_SURFACE,
+    emit_linking_url_received, validate_linking_url, AppClipOverlayPosition, LinkingBackend,
+    PendingUrlQueue, BROADCAST_SURFACE,
 };
 
 type WakeCallback = Arc<dyn Fn() + Send + Sync>;
@@ -239,6 +239,18 @@ impl LinkingBackend for NativeLinking {
             .unwrap_or_else(|e| e.into_inner())
             .take(BROADCAST_SURFACE))
     }
+
+    fn is_app_clip(&self) -> Result<bool, NvModStatus> {
+        platform::is_app_clip().map_err(NvModStatus::from)
+    }
+
+    fn present_app_clip_overlay(&self, position: AppClipOverlayPosition) -> Result<(), NvModStatus> {
+        platform::present_app_clip_overlay(position).map_err(NvModStatus::from)
+    }
+
+    fn dismiss_app_clip_overlay(&self) -> Result<(), NvModStatus> {
+        platform::dismiss_app_clip_overlay().map_err(NvModStatus::from)
+    }
 }
 
 #[cfg(any(
@@ -291,6 +303,7 @@ mod platform {
     #[cfg(target_os = "macos")]
     use std::sync::Weak;
 
+    use crate::AppClipOverlayPosition;
     use super::map_status;
     #[cfg(target_os = "macos")]
     use super::{on_inbound_url, NativeLinkingInner, UrlCallback};
@@ -308,6 +321,9 @@ mod platform {
             url_len: usize,
             out_can: *mut u8,
         ) -> i32;
+        fn nv_linking_apple_rs_is_app_clip() -> u8;
+        fn nv_linking_apple_rs_present_app_clip_overlay(position: u8) -> i32;
+        fn nv_linking_apple_rs_dismiss_app_clip_overlay() -> i32;
         #[cfg(target_os = "macos")]
         fn nv_linking_apple_rs_install_get_url_hook(
             on_url: UrlCallback,
@@ -340,6 +356,31 @@ mod platform {
 
     pub fn forward_url(_channel: Option<&str>, _url: &str) -> Result<bool, ServiceError> {
         Ok(false)
+    }
+
+    pub fn is_app_clip() -> Result<bool, ServiceError> {
+        // SAFETY: pure read-only query against `NSBundle.mainBundle`.
+        Ok(unsafe { nv_linking_apple_rs_is_app_clip() } != 0)
+    }
+
+    pub fn present_app_clip_overlay(position: AppClipOverlayPosition) -> Result<(), ServiceError> {
+        // SAFETY: passes a valid `u8` overlay position discriminant to the Apple core.
+        let rc = unsafe { nv_linking_apple_rs_present_app_clip_overlay(position as u8) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(map_status(rc, "Apple linking present_app_clip_overlay"))
+        }
+    }
+
+    pub fn dismiss_app_clip_overlay() -> Result<(), ServiceError> {
+        // SAFETY: invokes the Apple core dismiss helper on the main queue.
+        let rc = unsafe { nv_linking_apple_rs_dismiss_app_clip_overlay() };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(map_status(rc, "Apple linking dismiss_app_clip_overlay"))
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -394,6 +435,7 @@ mod platform {
 
     use nativeview_host_services::ServiceError;
 
+    use crate::AppClipOverlayPosition;
     use super::{channel_to_cstr, map_status, on_inbound_url, NativeLinkingInner, UrlCallback};
 
     #[repr(C)]
@@ -471,6 +513,18 @@ mod platform {
         }
     }
 
+    pub fn is_app_clip() -> Result<bool, ServiceError> {
+        Ok(false)
+    }
+
+    pub fn present_app_clip_overlay(_position: AppClipOverlayPosition) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+
+    pub fn dismiss_app_clip_overlay() -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+
     pub struct RawInboundHook {
         hook: *mut NvLinkingWinUrlHook,
         ctx: *mut Weak<NativeLinkingInner>,
@@ -521,6 +575,7 @@ mod platform {
 
     use nativeview_host_services::ServiceError;
 
+    use crate::AppClipOverlayPosition;
     use super::{channel_to_cstr, map_status, on_inbound_url, NativeLinkingInner, UrlCallback};
 
     #[repr(C)]
@@ -581,6 +636,18 @@ mod platform {
         }
     }
 
+    pub fn is_app_clip() -> Result<bool, ServiceError> {
+        Ok(false)
+    }
+
+    pub fn present_app_clip_overlay(_position: AppClipOverlayPosition) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+
+    pub fn dismiss_app_clip_overlay() -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+
     pub struct RawInboundHook {
         hook: *mut NvLinkingLinuxUrlHook,
         ctx: *mut Weak<NativeLinkingInner>,
@@ -632,6 +699,7 @@ mod platform {
 )))]
 mod platform {
     use nativeview_host_services::ServiceError;
+    use crate::AppClipOverlayPosition;
 
     pub fn open_url(_url: &str) -> Result<(), ServiceError> {
         Err(ServiceError::Unsupported)
@@ -643,5 +711,17 @@ mod platform {
 
     pub fn forward_url(_channel: Option<&str>, _url: &str) -> Result<bool, ServiceError> {
         Ok(false)
+    }
+
+    pub fn is_app_clip() -> Result<bool, ServiceError> {
+        Ok(false)
+    }
+
+    pub fn present_app_clip_overlay(_position: AppClipOverlayPosition) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+
+    pub fn dismiss_app_clip_overlay() -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
     }
 }

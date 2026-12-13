@@ -72,8 +72,8 @@ pub use contract::{
     PendingUrlQueue, BROADCAST_SURFACE, MAX_PENDING_URLS, MAX_URL_BYTES,
 };
 pub use spec::{
-    box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, LinkingBackend,
-    LinkingContract, LinkingProvider, LinkingService, NvModLinkingHostOps,
+    box_linking_host_ops, emit_linking_url_received, AppClipOverlayPosition, DirectLinkingClient,
+    LinkingBackend, LinkingContract, LinkingProvider, LinkingService, NvModLinkingHostOps,
     NV_MOD_LINKING_SCHEMA_HASH, NV_MOD_LINKING_SERVICE_ID,
 };
 pub use table::{
@@ -96,6 +96,12 @@ pub const METHOD_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_OPEN_URL;
 pub const METHOD_CAN_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_CAN_OPEN_URL;
 /// Wire method ID for [`LinkingBackend::take_pending_url`].
 pub const METHOD_TAKE_PENDING_URL: u32 = spec::NV_MOD_LINKING_METHOD_TAKE_PENDING_URL;
+/// Wire method ID for [`LinkingBackend::is_app_clip`].
+pub const METHOD_IS_APP_CLIP: u32 = spec::NV_MOD_LINKING_METHOD_IS_APP_CLIP;
+/// Wire method ID for [`LinkingBackend::present_app_clip_overlay`].
+pub const METHOD_PRESENT_APP_CLIP_OVERLAY: u32 = spec::NV_MOD_LINKING_METHOD_PRESENT_APP_CLIP_OVERLAY;
+/// Wire method ID for [`LinkingBackend::dismiss_app_clip_overlay`].
+pub const METHOD_DISMISS_APP_CLIP_OVERLAY: u32 = spec::NV_MOD_LINKING_METHOD_DISMISS_APP_CLIP_OVERLAY;
 
 /// Payload-free host push event: at least one deep link was queued; drain `take_pending_url()`.
 pub const EVENT_URL_RECEIVED: u32 = spec::NV_MOD_LINKING_EVENT_URL_RECEIVED;
@@ -130,6 +136,9 @@ struct MemoryLinkingState {
     supported_url_schemes: Vec<String>,
     pending: PendingUrlQueue,
     opened_urls: Vec<String>,
+    is_app_clip: bool,
+    presented_overlays: Vec<AppClipOverlayPosition>,
+    dismissed_overlay_count: usize,
 }
 
 /// Deterministic in-memory [`LinkingBackend`] for tests and headless environments.
@@ -167,6 +176,9 @@ impl MemoryLinking {
                 ],
                 pending: PendingUrlQueue::default(),
                 opened_urls: Vec::new(),
+                is_app_clip: false,
+                presented_overlays: Vec::new(),
+                dismissed_overlay_count: 0,
             }),
         }
     }
@@ -200,6 +212,21 @@ impl MemoryLinking {
         self.lock().opened_urls.clone()
     }
 
+    /// Configures whether this in-memory backend simulates an iOS App Clip environment.
+    pub fn set_app_clip(&self, enabled: bool) {
+        self.lock().is_app_clip = enabled;
+    }
+
+    /// Returns a cloned history of positions passed to [`LinkingBackend::present_app_clip_overlay`].
+    pub fn presented_app_clip_overlays(&self) -> Vec<AppClipOverlayPosition> {
+        self.lock().presented_overlays.clone()
+    }
+
+    /// Returns how many times [`LinkingBackend::dismiss_app_clip_overlay`] succeeded.
+    pub fn app_clip_overlay_dismiss_count(&self) -> usize {
+        self.lock().dismissed_overlay_count
+    }
+
     fn supports(st: &MemoryLinkingState, url: &str) -> bool {
         let scheme = url.split(':').next().unwrap_or_default();
         st.supported_url_schemes.iter().any(|s| s.eq_ignore_ascii_case(scheme))
@@ -222,6 +249,28 @@ impl LinkingBackend for MemoryLinking {
 
     fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
         Ok(self.lock().pending.take(BROADCAST_SURFACE))
+    }
+
+    fn is_app_clip(&self) -> Result<bool, NvModStatus> {
+        Ok(self.lock().is_app_clip)
+    }
+
+    fn present_app_clip_overlay(&self, position: AppClipOverlayPosition) -> Result<(), NvModStatus> {
+        let mut st = self.lock();
+        if !st.is_app_clip {
+            return Err(NvModStatus::Unsupported);
+        }
+        st.presented_overlays.push(position);
+        Ok(())
+    }
+
+    fn dismiss_app_clip_overlay(&self) -> Result<(), NvModStatus> {
+        let mut st = self.lock();
+        if !st.is_app_clip {
+            return Err(NvModStatus::Unsupported);
+        }
+        st.dismissed_overlay_count += 1;
+        Ok(())
     }
 }
 

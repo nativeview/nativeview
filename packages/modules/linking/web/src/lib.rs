@@ -55,6 +55,21 @@ impl nativeview_linking::LinkingBackend for WebLinking {
     fn take_pending_url(&self) -> Result<Option<String>, nativeview_abi::NvModStatus> {
         nativeview_linking::LinkingBackend::take_pending_url(&self.0)
     }
+
+    fn is_app_clip(&self) -> Result<bool, nativeview_abi::NvModStatus> {
+        Ok(false)
+    }
+
+    fn present_app_clip_overlay(
+        &self,
+        _position: nativeview_linking::AppClipOverlayPosition,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        Err(nativeview_abi::NvModStatus::Unsupported)
+    }
+
+    fn dismiss_app_clip_overlay(&self) -> Result<(), nativeview_abi::NvModStatus> {
+        Err(nativeview_abi::NvModStatus::Unsupported)
+    }
 }
 
 /// The browser linking backend of this target.

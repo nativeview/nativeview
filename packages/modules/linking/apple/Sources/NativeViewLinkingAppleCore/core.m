@@ -13,6 +13,9 @@
 #import <AppKit/AppKit.h>
 #elif TARGET_OS_IPHONE && !TARGET_OS_WATCH
 #import <UIKit/UIKit.h>
+#if TARGET_OS_IOS
+#import <StoreKit/StoreKit.h>
+#endif
 #endif
 
 #if !__has_feature(objc_arc)
@@ -260,6 +263,116 @@ int32_t nv_linking_apple_can_open_url(
     (void)ex;
     return NV_LINKING_APPLE_INTERNAL_ERROR;
   }
+}
+
+uint8_t nv_linking_apple_is_app_clip(void) {
+#if TARGET_OS_IOS
+  @autoreleasepool {
+    return ([[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSAppClip"] != nil) ? 1u : 0u;
+  }
+#else
+  return 0u;
+#endif
+}
+
+#if TARGET_OS_IOS
+static UIWindowScene* nv_linking_find_window_scene(void) {
+  UIWindowScene* fallback = nil;
+  for (UIScene* scene in [UIApplication.sharedApplication connectedScenes]) {
+    if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+    UIWindowScene* ws = (UIWindowScene*)scene;
+    if (ws.activationState == UISceneActivationStateForegroundActive) {
+      return ws;
+    }
+    if (fallback == nil) {
+      fallback = ws;
+    }
+  }
+  return fallback;
+}
+#endif
+
+int32_t nv_linking_apple_present_app_clip_overlay(uint8_t position) {
+  if (position != NV_LINKING_APPLE_OVERLAY_POSITION_BOTTOM &&
+      position != NV_LINKING_APPLE_OVERLAY_POSITION_BOTTOM_RAISED) {
+    return NV_LINKING_APPLE_INVALID_ARG;
+  }
+#if TARGET_OS_IOS
+  if (nv_linking_apple_is_app_clip() == 0u) {
+    return NV_LINKING_APPLE_UNSUPPORTED;
+  }
+  if (@available(iOS 14.0, *)) {
+    @try {
+      @autoreleasepool {
+        __block int32_t result = NV_LINKING_APPLE_OK;
+        void (^present_block)(void) = ^{
+          UIWindowScene* scene = nv_linking_find_window_scene();
+          if (scene == nil) {
+            result = NV_LINKING_APPLE_UNSUPPORTED;
+            return;
+          }
+          SKOverlayPosition sk_pos =
+              (position == NV_LINKING_APPLE_OVERLAY_POSITION_BOTTOM_RAISED)
+                  ? SKOverlayPositionBottomRaised
+                  : SKOverlayPositionBottom;
+          SKOverlayAppClipConfiguration* cfg =
+              [[SKOverlayAppClipConfiguration alloc] initWithPosition:sk_pos];
+          SKOverlay* overlay = [[SKOverlay alloc] initWithConfiguration:cfg];
+          [overlay presentInScene:scene];
+        };
+        if ([NSThread isMainThread]) {
+          present_block();
+        } else {
+          dispatch_sync(dispatch_get_main_queue(), present_block);
+        }
+        return result;
+      }
+    } @catch (NSException* ex) {
+      (void)ex;
+      return NV_LINKING_APPLE_INTERNAL_ERROR;
+    }
+  } else {
+    return NV_LINKING_APPLE_UNSUPPORTED;
+  }
+#else
+  return NV_LINKING_APPLE_UNSUPPORTED;
+#endif
+}
+
+int32_t nv_linking_apple_dismiss_app_clip_overlay(void) {
+#if TARGET_OS_IOS
+  if (nv_linking_apple_is_app_clip() == 0u) {
+    return NV_LINKING_APPLE_UNSUPPORTED;
+  }
+  if (@available(iOS 14.0, *)) {
+    @try {
+      @autoreleasepool {
+        __block int32_t result = NV_LINKING_APPLE_OK;
+        void (^dismiss_block)(void) = ^{
+          UIWindowScene* scene = nv_linking_find_window_scene();
+          if (scene == nil) {
+            result = NV_LINKING_APPLE_UNSUPPORTED;
+            return;
+          }
+          [SKOverlay dismissOverlayInScene:scene];
+        };
+        if ([NSThread isMainThread]) {
+          dismiss_block();
+        } else {
+          dispatch_sync(dispatch_get_main_queue(), dismiss_block);
+        }
+        return result;
+      }
+    } @catch (NSException* ex) {
+      (void)ex;
+      return NV_LINKING_APPLE_INTERNAL_ERROR;
+    }
+  } else {
+    return NV_LINKING_APPLE_UNSUPPORTED;
+  }
+#else
+  return NV_LINKING_APPLE_UNSUPPORTED;
+#endif
 }
 
 NvLinkingAppleQueue* nv_linking_apple_queue_create(void) {

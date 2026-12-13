@@ -17,7 +17,8 @@ mod native {
     use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
     use nativeview_linking::{
-        box_linking_host_ops, DirectLinkingClient, LinkingBackend, LinkingService,
+        box_linking_host_ops, AppClipOverlayPosition, DirectLinkingClient, LinkingBackend,
+        LinkingService,
     };
 
     #[derive(Default)]
@@ -40,6 +41,24 @@ mod native {
         #[inline(never)]
         fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
             Ok(None)
+        }
+
+        #[inline(never)]
+        fn is_app_clip(&self) -> Result<bool, NvModStatus> {
+            Ok(false)
+        }
+
+        #[inline(never)]
+        fn present_app_clip_overlay(
+            &self,
+            _position: AppClipOverlayPosition,
+        ) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+
+        #[inline(never)]
+        fn dismiss_app_clip_overlay(&self) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
         }
     }
 

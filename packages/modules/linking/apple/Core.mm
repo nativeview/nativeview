@@ -21,4 +21,23 @@ bool AppleLinkingHost::canOpenUrl(NvSurfaceToken /*surface*/, std::string_view u
   return can != 0u;
 }
 
+bool AppleLinkingHost::isAppClip(NvSurfaceToken /*surface*/) {
+  return nv_linking_apple_is_app_clip() != 0u;
+}
+
+void AppleLinkingHost::presentAppClipOverlay(
+    NvSurfaceToken /*surface*/, nv::hybrid::AppClipOverlayPosition position) {
+  const int32_t st = nv_linking_apple_present_app_clip_overlay(static_cast<uint8_t>(position));
+  if (st != NV_LINKING_APPLE_OK) {
+    throw nv::host::DirectError(st, "Apple linking presentAppClipOverlay failed");
+  }
+}
+
+void AppleLinkingHost::dismissAppClipOverlay(NvSurfaceToken /*surface*/) {
+  const int32_t st = nv_linking_apple_dismiss_app_clip_overlay();
+  if (st != NV_LINKING_APPLE_OK) {
+    throw nv::host::DirectError(st, "Apple linking dismissAppClipOverlay failed");
+  }
+}
+
 }  // namespace nv::linking::apple

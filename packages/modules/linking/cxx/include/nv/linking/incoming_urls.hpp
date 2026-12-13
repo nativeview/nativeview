@@ -77,6 +77,19 @@ class LinkingHostBase : public nv::hybrid::HybridLinkingHost {
     return incoming_.take(surface);
   }
 
+  bool isAppClip(NvSurfaceToken /*surface*/) override {
+    return false;
+  }
+
+  void presentAppClipOverlay(
+      NvSurfaceToken /*surface*/, nv::hybrid::AppClipOverlayPosition /*position*/) override {
+    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "App Clip overlay is only supported on iOS");
+  }
+
+  void dismissAppClipOverlay(NvSurfaceToken /*surface*/) override {
+    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "App Clip overlay is only supported on iOS");
+  }
+
   void set_event_sink(NvDirectEventSink sink) noexcept { incoming_.set_sink(sink); }
 
   int32_t deliver_incoming_url(

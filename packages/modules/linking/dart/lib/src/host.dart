@@ -220,6 +220,19 @@ final class DartLinkingHost extends HybridLinkingHost {
     return q != null ? q.take(surface.surfaceId) : _fallback.takePendingUrl(surface.surfaceId);
   }
 
+  @override
+  bool isAppClip(NvSurfaceToken surface) => false;
+
+  @override
+  void presentAppClipOverlay(NvSurfaceToken surface, AppClipOverlayPosition position) {
+    throw const DirectError(ModStatus.unsupported, 'App Clip overlay is only supported on iOS');
+  }
+
+  @override
+  void dismissAppClipOverlay(NvSurfaceToken surface) {
+    throw const DirectError(ModStatus.unsupported, 'App Clip overlay is only supported on iOS');
+  }
+
   /// Queues an incoming deep link for [target]'s surface (default: broadcast), then wakes every
   /// surface (routing lives in the queue; a surface without matching entries drains nothing).
   /// Returns `ModStatus.invalidArg` (nothing queued) for a URL the contract rejects.

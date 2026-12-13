@@ -87,6 +87,17 @@ class AndroidLinkingHost final : public nv::hybrid::HybridLinkingHost {
 
   std::optional<std::string> takePendingUrl(NvSurfaceToken surface) override { return incoming.take(surface); }
 
+  bool isAppClip(NvSurfaceToken /*surface*/) override { return false; }
+
+  void presentAppClipOverlay(
+      NvSurfaceToken /*surface*/, nv::hybrid::AppClipOverlayPosition /*position*/) override {
+    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "App Clip overlay is only supported on iOS");
+  }
+
+  void dismissAppClipOverlay(NvSurfaceToken /*surface*/) override {
+    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "App Clip overlay is only supported on iOS");
+  }
+
   JavaBridge java;
   nv::linking_cxx::LinkingUrlRelay incoming;
 };

@@ -45,6 +45,7 @@ let package = Package(
                 .linkedFramework("Foundation"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
                 .linkedFramework("UIKit", .when(platforms: [.iOS, .tvOS, .visionOS])),
+                .linkedFramework("StoreKit", .when(platforms: [.iOS])),
             ]
         ),
         .target(

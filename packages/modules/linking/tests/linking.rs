@@ -5,9 +5,11 @@ use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_host_services::{HostPushEvent, ServiceError, ServiceSlotsBuilder};
 use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
 use nativeview_linking::{
-    box_linking_host_ops, decode_linking_event, DirectLinkingClient, LinkingBackend, LinkingEvent,
-    LinkingService, MemoryLinking, NativeLinking, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
-    METHOD_CAN_OPEN_URL, METHOD_OPEN_URL, METHOD_TAKE_PENDING_URL, NV_MOD_LINKING_SERVICE_ID,
+    box_linking_host_ops, decode_linking_event, AppClipOverlayPosition, DirectLinkingClient,
+    LinkingBackend, LinkingEvent, LinkingService, MemoryLinking, NativeLinking,
+    EVENT_URL_RECEIVED, MAX_PENDING_URLS, METHOD_CAN_OPEN_URL, METHOD_DISMISS_APP_CLIP_OVERLAY,
+    METHOD_IS_APP_CLIP, METHOD_OPEN_URL, METHOD_PRESENT_APP_CLIP_OVERLAY, METHOD_TAKE_PENDING_URL,
+    NV_MOD_LINKING_SERVICE_ID,
 };
 
 struct DirectWireLoopback(Arc<MemoryLinking>);
@@ -109,7 +111,15 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
     for i in 0..512 {
         let len = i % 64;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
-        for method in [METHOD_OPEN_URL, METHOD_CAN_OPEN_URL, METHOD_TAKE_PENDING_URL, 99] {
+        for method in [
+            METHOD_OPEN_URL,
+            METHOD_CAN_OPEN_URL,
+            METHOD_TAKE_PENDING_URL,
+            METHOD_IS_APP_CLIP,
+            METHOD_PRESENT_APP_CLIP_OVERLAY,
+            METHOD_DISMISS_APP_CLIP_OVERLAY,
+            99,
+        ] {
             let _ = dispatch_linking_wire(&*adapter, method, &buf, |_| {});
         }
     }
@@ -334,4 +344,118 @@ fn linking_is_not_surface_scoped_and_preserves_pending_urls_across_teardown() {
         Some("nv://preserved-across-reload")
     );
     assert_eq!(client.take_pending_url().unwrap(), None);
+}
+
+#[test]
+fn app_clip_detection_and_overlay_round_trip_service_slots_direct_c_abi_and_wire() {
+    // Existing wire method IDs stay stable; App Clip methods are appended sequentially.
+    assert_eq!(METHOD_OPEN_URL, 1);
+    assert_eq!(METHOD_CAN_OPEN_URL, 2);
+    assert_eq!(METHOD_TAKE_PENDING_URL, 3);
+    assert_eq!(METHOD_IS_APP_CLIP, 4);
+    assert_eq!(METHOD_PRESENT_APP_CLIP_OVERLAY, 5);
+    assert_eq!(METHOD_DISMISS_APP_CLIP_OVERLAY, 6);
+    assert_eq!(AppClipOverlayPosition::Bottom as u8, 0);
+    assert_eq!(AppClipOverlayPosition::BottomRaised as u8, 1);
+
+    let mem = Arc::new(MemoryLinking::new());
+    let slots = ServiceSlotsBuilder::new()
+        .set_value(LinkingService::new(Arc::clone(&mem)))
+        .build();
+    let service = slots.get::<LinkingService>().expect("linking slot");
+    let owned_ops = service.host_ops();
+    let direct =
+        DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL).expect("direct client");
+    let wire = WireLinkingClient::new(DirectWireLoopback(Arc::clone(&mem)));
+
+    // Default (non-App-Clip) behavior: `is_app_clip() == Ok(false)`, overlay ops return `Unsupported`.
+    assert_eq!(service.is_app_clip(), Ok(false));
+    assert_eq!(direct.is_app_clip(), Ok(false));
+    assert_eq!(wire.is_app_clip(), Ok(false));
+
+    assert_eq!(
+        service.present_app_clip_overlay(AppClipOverlayPosition::Bottom),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        direct.present_app_clip_overlay(AppClipOverlayPosition::BottomRaised),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        wire.present_app_clip_overlay(AppClipOverlayPosition::Bottom),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(service.dismiss_app_clip_overlay(), Err(NvModStatus::Unsupported));
+    assert_eq!(direct.dismiss_app_clip_overlay(), Err(NvModStatus::Unsupported));
+    assert_eq!(wire.dismiss_app_clip_overlay(), Err(NvModStatus::Unsupported));
+    assert!(mem.presented_app_clip_overlays().is_empty());
+    assert_eq!(mem.app_clip_overlay_dismiss_count(), 0);
+
+    // Simulated App Clip mode: all three transports round-trip both positions and dismiss.
+    mem.set_app_clip(true);
+    assert_eq!(service.is_app_clip(), Ok(true));
+    assert_eq!(direct.is_app_clip(), Ok(true));
+    assert_eq!(wire.is_app_clip(), Ok(true));
+
+    service.present_app_clip_overlay(AppClipOverlayPosition::Bottom).unwrap();
+    direct.present_app_clip_overlay(AppClipOverlayPosition::BottomRaised).unwrap();
+    wire.present_app_clip_overlay(AppClipOverlayPosition::Bottom).unwrap();
+    wire.present_app_clip_overlay(AppClipOverlayPosition::BottomRaised).unwrap();
+    assert_eq!(
+        mem.presented_app_clip_overlays(),
+        vec![
+            AppClipOverlayPosition::Bottom,
+            AppClipOverlayPosition::BottomRaised,
+            AppClipOverlayPosition::Bottom,
+            AppClipOverlayPosition::BottomRaised,
+        ]
+    );
+
+    service.dismiss_app_clip_overlay().unwrap();
+    direct.dismiss_app_clip_overlay().unwrap();
+    wire.dismiss_app_clip_overlay().unwrap();
+    assert_eq!(mem.app_clip_overlay_dismiss_count(), 3);
+
+    // Malformed wire payloads are rejected cleanly with codec errors.
+    assert!(matches!(
+        dispatch_linking_wire(&*mem, METHOD_IS_APP_CLIP, &[0x01], |_| {}),
+        Err(TransportError::Codec(_))
+    ));
+    assert!(matches!(
+        dispatch_linking_wire(&*mem, METHOD_PRESENT_APP_CLIP_OVERLAY, &[], |_| {}),
+        Err(TransportError::Codec(_))
+    ));
+    assert!(matches!(
+        dispatch_linking_wire(&*mem, METHOD_PRESENT_APP_CLIP_OVERLAY, &[2], |_| {}),
+        Err(TransportError::Codec(_))
+    ));
+    assert!(matches!(
+        dispatch_linking_wire(&*mem, METHOD_PRESENT_APP_CLIP_OVERLAY, &[0, 0], |_| {}),
+        Err(TransportError::Codec(_))
+    ));
+    assert!(matches!(
+        dispatch_linking_wire(&*mem, METHOD_DISMISS_APP_CLIP_OVERLAY, &[0x01], |_| {}),
+        Err(TransportError::Codec(_))
+    ));
+}
+
+#[test]
+fn native_linking_reports_non_app_clip_and_unsupported_overlay_on_host() {
+    let native = Arc::new(NativeLinking::new());
+    let owned_ops = box_linking_host_ops(Arc::clone(&native));
+    let direct =
+        DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL).expect("direct client");
+
+    assert_eq!(native.is_app_clip(), Ok(false));
+    assert_eq!(direct.is_app_clip(), Ok(false));
+    assert_eq!(
+        native.present_app_clip_overlay(AppClipOverlayPosition::Bottom),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        direct.present_app_clip_overlay(AppClipOverlayPosition::BottomRaised),
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(native.dismiss_app_clip_overlay(), Err(NvModStatus::Unsupported));
+    assert_eq!(direct.dismiss_app_clip_overlay(), Err(NvModStatus::Unsupported));
 }
