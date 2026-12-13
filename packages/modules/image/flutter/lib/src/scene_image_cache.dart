@@ -307,13 +307,17 @@ class NvSceneImageCache {
   static Future<ui.Image?> decodeAssetUri(String rel, AssetBundle bundle) async {
     final decoded = NvAssetPath.decodeRelative(rel);
     if (decoded.status != NvAssetPathStatus.ok) return null;
+    ByteData? data;
     try {
-      final data = await bundle.load('${NvAssetPath.bundleDir}${decoded.path}');
-      if (data.lengthInBytes > 0 && data.lengthInBytes <= NvAssetPath.maxBytes) {
-        return decodeEncodedBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
-      }
+      data = await bundle.load('${NvAssetPath.bundleDir}${decoded.path}');
     } catch (_) {
       // Local AssetBundle miss: fall back to linked Rust HybridAssetSource C ABI if present.
+    }
+    if (data != null) {
+      if (data.lengthInBytes <= 0 || data.lengthInBytes > NvAssetPath.maxBytes) {
+        return null;
+      }
+      return decodeEncodedBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
     }
     final remote = await resolveHybridAssetBytes('asset://$rel', NvAssetPath.maxBytes);
     if (remote == null || remote.isEmpty || remote.length > NvAssetPath.maxBytes) return null;
