@@ -290,11 +290,17 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliConfi
 }
 
 fn main() {
-    let mut config = match parse_args_with_bundle(std::env::args().skip(1), detect_macos_bundle()) {
+    let bundle = detect_macos_bundle();
+    let mut config = match parse_args_with_bundle(std::env::args().skip(1), bundle.clone()) {
         Ok(Some(cfg)) => cfg,
         Ok(None) => { println!("{USAGE}"); return; }
         Err(err) => { eprintln!("error: {err}\n\n{USAGE}"); std::process::exit(2); }
     };
+    if config.screenshot_path.is_none()
+        && nativeview_macos_dmg_installer::maybe_auto_install_from_dmg()
+    {
+        return;
+    }
     if config.options.initial_color_scheme.is_none()
         && let Ok(raw) = std::env::var("NV_COLOR_SCHEME")
     {

@@ -24,6 +24,8 @@
 #include <optional>
 #include <unordered_map>
 
+extern "C" bool nv_macos_maybe_auto_install_from_dmg(void);
+
 namespace {
 
 void register_opted_in_plugins(NvAppKitSurfaceView *rootView, nv::macos::DirectOsModules *osModules) {
@@ -460,6 +462,9 @@ int main(int argc, const char *argv[]) {
 
     NSString *initialTitle = nil;
     nv::macos::apply_main_bundle_defaults(opts, &initialTitle);
+    if (opts.screenshot_path.empty() && nv_macos_maybe_auto_install_from_dmg()) {
+      return 0;
+    }
     nv::host::apply_launch_theme_env(opts);
 
     NSMutableDictionary<NSString *, id> *launchProps = [NSMutableDictionary dictionary];

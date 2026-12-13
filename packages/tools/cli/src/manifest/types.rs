@@ -164,6 +164,28 @@ pub struct AppSection {
     pub splash: Option<super::SplashSection>,
 }
 
+/// `Info.plist` boolean key enabling passwordless self-install to `/Applications` when launched from a `.dmg`.
+pub const APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG: &str = "NvAutoInstallFromDMG";
+
+/// Optional `[apple.dmg]` section of `nativeview.toml` configuring macOS `.dmg` packaging.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppleDmgSection {
+    /// Optional mounted disk-image volume name (defaults to the resolved app display name).
+    pub volume_name: Option<String>,
+    /// Optional relative path to a custom DMG background image (`.png` or `.tiff`).
+    pub background: Option<String>,
+    /// When `true` (default), sets `NvAutoInstallFromDMG = true` in the packaged `.app`
+    /// `Info.plist` so double-clicking the app from the mounted `.dmg` automatically copies
+    /// it into `/Applications` (or `~/Applications`), relaunches it, and ejects the `.dmg`.
+    pub auto_install: bool,
+}
+
+impl Default for AppleDmgSection {
+    fn default() -> Self {
+        Self { volume_name: None, background: None, auto_install: true }
+    }
+}
+
 /// `[apple]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppleSection {
@@ -181,6 +203,8 @@ pub struct AppleSection {
     pub usage_descriptions: BTreeMap<String, String>,
     /// Key-value entries emitted to the Apple `.entitlements` plist.
     pub entitlements: BTreeMap<String, EntitlementValue>,
+    /// Optional `[apple.dmg]` disk-image packaging configuration.
+    pub dmg: Option<AppleDmgSection>,
 }
 
 impl Default for AppleSection {
@@ -193,6 +217,7 @@ impl Default for AppleSection {
             url_schemes: Vec::new(),
             usage_descriptions: BTreeMap::new(),
             entitlements: BTreeMap::new(),
+            dmg: None,
         }
     }
 }

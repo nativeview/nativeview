@@ -465,6 +465,71 @@ pub(crate) fn build_apple_notarize_commands(
     cmds
 }
 
+/// Builds `codesign` + `--verify --strict` commands for a macOS `.dmg` when certificate signing is
+/// configured (no-op for ad-hoc or disabled signing).
+pub(crate) fn build_apple_dmg_codesign_commands(
+    config: &ResolvedAppleSigning,
+    dmg_path: &Path,
+) -> Vec<ResolvedCommand> {
+    let ResolvedAppleMode::Certificate { identity, timestamp, keychain, .. } = &config.mode else {
+        return Vec::new();
+    };
+    let mut sign = ResolvedCommand::new("codesign");
+    sign.args(["--force", "--sign", identity.as_str()]);
+    if *timestamp {
+        sign.arg("--timestamp");
+    }
+    if let Some(kc) = keychain {
+        sign.args(["--keychain", &kc.display().to_string()]);
+    }
+    sign.arg(dmg_path.display().to_string());
+
+    let mut verify = ResolvedCommand::new("codesign");
+    verify.args(["--verify", "--strict", &dmg_path.display().to_string()]);
+    vec![sign, verify]
+}
+
+/// Builds `xcrun notarytool submit --wait` + optional `xcrun stapler staple` commands for a `.dmg`.
+pub(crate) fn build_apple_dmg_notarize_commands(
+    notarize: &ResolvedAppleNotarize,
+    dmg_path: &Path,
+) -> Vec<ResolvedCommand> {
+    let mut cmds = Vec::new();
+    let mut submit = ResolvedCommand::new("xcrun");
+    submit.args(["notarytool", "submit", &dmg_path.display().to_string()]);
+    match &notarize.auth {
+        AppleNotarizeAuth::KeychainProfile(profile) => {
+            submit.args(["--keychain-profile", profile]);
+        }
+        AppleNotarizeAuth::ApiKey { key_path, key_id, issuer } => {
+            submit.args([
+                "--key",
+                &key_path.display().to_string(),
+                "--key-id",
+                key_id,
+                "--issuer",
+                issuer,
+            ]);
+        }
+        AppleNotarizeAuth::AppleId { apple_id, team_id, password } => {
+            submit.args(["--apple-id", apple_id, "--team-id", team_id, "--password"]);
+            submit.secret_arg(password);
+        }
+    }
+    submit.arg("--wait");
+    cmds.push(submit);
+
+    if notarize.staple {
+        let mut staple = ResolvedCommand::new("xcrun");
+        staple.args(["stapler", "staple", &dmg_path.display().to_string()]);
+        cmds.push(staple);
+        let mut validate = ResolvedCommand::new("xcrun");
+        validate.args(["stapler", "validate", &dmg_path.display().to_string()]);
+        cmds.push(validate);
+    }
+    cmds
+}
+
 /// Builds deterministic signing-state bytes to mix into the macOS dev bundle cache stamp.
 pub(crate) fn apple_signing_stamp_bytes(config: &ResolvedAppleSigning) -> Result<Vec<u8>, String> {
     let mut buf = Vec::with_capacity(128);

@@ -16,6 +16,9 @@ use super::apple::ios_device::{build_ios_device_app, IosDeviceBuildOptions};
 use super::apple::macos_bundle::{
     launch_macos_app, package_macos_app_bundle, should_direct_exec_macos, MacosBundleSpec,
 };
+use super::apple::macos_dmg::{
+    package_macos_dmg, should_enable_dmg_auto_install, MacosDmgSpec,
+};
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
 pub(crate) use super::plan_format::append_manifest_shell_args;
@@ -185,6 +188,7 @@ fn execute_build(
                 "==> Packaging macOS .app bundle (signing: {})...",
                 apple_signing.mode_summary()
             );
+            let auto_install_from_dmg = plan.dmg && should_enable_dmg_auto_install(manifest);
             let bundle = package_macos_app_bundle(&MacosBundleSpec {
                 out_dir: &plan.out_dir,
                 manifest_dir: &app.manifest_dir,
@@ -194,12 +198,29 @@ fn execute_build(
                 shell_binary: &host.binary_path,
                 app_dylib: Some(&dylib),
                 signing: &apple_signing,
+                auto_install_from_dmg,
+                skip_notarize: plan.dmg,
             })?;
+            let dmg_path = if plan.dmg {
+                println!("==> Packaging macOS .dmg disk image...");
+                let dmg = package_macos_dmg(&MacosDmgSpec {
+                    out_dir: &plan.out_dir,
+                    manifest_dir: &app.manifest_dir,
+                    manifest,
+                    info: &info,
+                    app_bundle: &bundle.app_bundle,
+                    signing: &apple_signing,
+                })?;
+                Some(dmg.dmg_path)
+            } else {
+                None
+            };
             Ok(BuiltAppArtifact::MacosApp {
                 app_bundle: bundle.app_bundle,
                 executable: bundle.executable_path,
                 dylib: bundle.dylib_path,
                 bundle_id: bundle.bundle_id,
+                dmg_path,
             })
         }
         BuildTarget::Linux | BuildTarget::Windows => {
@@ -331,8 +352,7 @@ fn prepare_build_plan(
     }
     let out_dir =
         resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
-    let plan = ResolvedBuildPlan { target, shell, out_dir, release, signing };
-    if target == BuildTarget::Android {
+    let plan = ResolvedBuildPlan { target, shell, out_dir, release, dmg: false, signing };
         manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
     }
     Ok((app, sdk_root, manifest, plan))
@@ -372,6 +392,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         opts.signing,
         cwd,
     )?;
+    plan.dmg = opts.dmg;
 
     if plan.target.is_export_package() {
         if plan.target == BuildTarget::WebPkg && opts.platforms.is_some() {
@@ -387,11 +408,13 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     }
     validate_build_target_flags(
         plan.target,
+        plan.shell,
         opts.platforms.is_some(),
         opts.xcode_only,
         opts.open,
         opts.team.is_some(),
         opts.pair_only,
+        opts.dmg,
     )?;
 
     let ios_opts = IosDeviceBuildOptions {

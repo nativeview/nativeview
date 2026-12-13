@@ -293,6 +293,9 @@ pub(crate) enum Commands {
         /// Open the generated `<Executable>.xcodeproj` in Xcode after `--target ios`.
         #[arg(long, default_value_t = false)]
         open: bool,
+        /// Package the macOS `.app` bundle into a compressed `.dmg` disk image (`--target macos`).
+        #[arg(long, default_value_t = false)]
+        dmg: bool,
         /// Print the deterministic build plan without invoking Cargo, CMake, Gradle, or packagers.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
@@ -577,10 +580,10 @@ fn main() {
         }),
         Commands::Build {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run, signing,
+            team, pair_only, xcode_only, open, dmg, dry_run, signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run, signing,
+            team, pair_only, xcode_only, open, dmg, dry_run, signing,
         }),
         Commands::Run {
             app_path, package, target, shell, release, sdk_root, http_port, direct,

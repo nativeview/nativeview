@@ -9,10 +9,10 @@ use super::{
     sanitize_android_package_id, validate_non_empty_label, validate_rel_asset_path, AndroidShell,
     EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, ANDROID_DEFAULT_THEME,
     ANDROID_META_BACKGROUND, ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD,
-    ANDROID_META_IMAGE_WIDTH, ANDROID_SPLASH_THEME, APPLE_PLIST_KEY_BACKGROUND,
-    APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE, APPLE_PLIST_KEY_HOLD,
-    APPLE_PLIST_KEY_IMAGE, APPLE_PLIST_KEY_IMAGE_WIDTH, IOS_SPLASH_COLOR_NAME,
-    IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME,
+    ANDROID_META_IMAGE_WIDTH, ANDROID_SPLASH_THEME, APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG,
+    APPLE_PLIST_KEY_BACKGROUND, APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE,
+    APPLE_PLIST_KEY_HOLD, APPLE_PLIST_KEY_IMAGE, APPLE_PLIST_KEY_IMAGE_WIDTH,
+    IOS_SPLASH_COLOR_NAME, IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME,
 };
 
 fn push_plist_str(out: &mut String, indent: &str, key: &str, val: &str) {
@@ -53,6 +53,7 @@ pub(super) fn emit_macos_info_plist(
     manifest: &NvManifest,
     info: &ManifestAppInfo,
     bundle_id_override: Option<&str>,
+    auto_install_from_dmg: bool,
 ) -> String {
     let display_name = manifest.resolved_name(info);
     let bundle_id = bundle_id_override
@@ -82,6 +83,9 @@ pub(super) fn emit_macos_info_plist(
         push_plist_bool(&mut out, "  ", "NSSupportsAutomaticTermination", false);
     }
     push_plist_str(&mut out, "  ", "NvPresence", manifest.app.presence.as_str());
+    if auto_install_from_dmg {
+        push_plist_bool(&mut out, "  ", APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG, true);
+    }
     if let Some(w) = manifest.app.width {
         push_plist_int(&mut out, "  ", "NvWindowWidth", w);
     }

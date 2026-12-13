@@ -71,6 +71,9 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg(target_os = "macos")]
+extern crate nativeview_macos_dmg_installer;
+
 pub mod app;
 mod app_files;
 pub mod box_shape_c_api;

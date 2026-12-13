@@ -538,3 +538,35 @@ digest_algorithm = "sha512"
         Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
     ));
 }
+
+#[test]
+fn parses_apple_dmg_section_and_emits_auto_install_plist_flag_only_when_requested() {
+    let manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Demo App"
+
+[apple.dmg]
+volume_name = "Demo Installer"
+background = "assets/dmg-bg.png"
+auto_install = false
+"#,
+    )
+    .expect("valid [apple.dmg]");
+    let dmg = manifest.apple.dmg.as_ref().expect("dmg section");
+    assert_eq!(dmg.volume_name.as_deref(), Some("Demo Installer"));
+    assert_eq!(dmg.background.as_deref(), Some("assets/dmg-bg.png"));
+    assert!(!dmg.auto_install);
+
+    let info = ManifestAppInfo::new("demo-app", "0.1.0", "demo_app");
+    let plain = manifest.emit_macos_info_plist(&info, None);
+    assert!(!plain.contains(super::APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG));
+    let with_auto = manifest.emit_macos_info_plist_with_dmg_install(&info, None, true);
+    assert!(with_auto.contains("<key>NvAutoInstallFromDMG</key>\n  <true/>"));
+
+    // Rejects parent-traversal background paths.
+    assert!(matches!(
+        NvManifest::parse_toml("[apple.dmg]\nbackground = \"../escape.png\"\n"),
+        Err(ManifestError::InvalidField { field: "apple.dmg.background", .. })
+    ));
+}

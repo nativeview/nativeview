@@ -753,6 +753,8 @@ team_id = "A1B2C3D4E5"
         shell_binary: &shell_bin,
         app_dylib: Some(&app_dylib),
         signing: &signing,
+        auto_install_from_dmg: false,
+        skip_notarize: false,
     })
     .expect("live macOS package + bottom-up ad-hoc sign + verify must succeed");
 

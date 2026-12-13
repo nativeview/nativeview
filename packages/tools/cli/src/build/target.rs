@@ -104,6 +104,7 @@ pub(crate) struct AppBuildOptions {
     pub pair_only: bool,
     pub xcode_only: bool,
     pub open: bool,
+    pub dmg: bool,
     pub dry_run: bool,
     pub signing: SigningCliArgs,
 }
@@ -137,13 +138,20 @@ pub(crate) struct ResolvedBuildPlan {
     pub shell: Option<HostShell>,
     pub out_dir: PathBuf,
     pub release: bool,
+    pub dmg: bool,
     pub signing: SigningCliArgs,
 }
 
 /// Concrete artifacts emitted by a live `nv build`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BuiltAppArtifact {
-    MacosApp { app_bundle: PathBuf, executable: PathBuf, dylib: PathBuf, bundle_id: String },
+    MacosApp {
+        app_bundle: PathBuf,
+        executable: PathBuf,
+        dylib: PathBuf,
+        bundle_id: String,
+        dmg_path: Option<PathBuf>,
+    },
     IosSimApp {
         app_bundle: PathBuf,
         executable: PathBuf,
@@ -424,11 +432,13 @@ pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpe
 
 pub(crate) fn validate_build_target_flags(
     target: BuildTarget,
+    shell: Option<HostShell>,
     has_platforms: bool,
     xcode_only: bool,
     open: bool,
     has_team: bool,
     pair_only: bool,
+    dmg: bool,
 ) -> Result<(), String> {
     if has_platforms {
         return Err(format!(
@@ -451,12 +461,21 @@ pub(crate) fn validate_build_target_flags(
         ));
     }
     if pair_only
-        && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Android)
     {
         return Err(format!(
-            "--pair-only is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
             target.as_str()
         ));
+    }
+    if dmg {
+        if target != BuildTarget::Macos {
+            return Err(format!(
+                "--dmg is only supported with --target macos (got --target {})",
+                target.as_str()
+            ));
+        }
+        if shell == Some(HostShell::Tui) {
+            return Err("--dmg requires a macOS `.app` bundle and cannot be used with --shell tui".to_owned());
+        }
     }
     Ok(())
 }
@@ -532,13 +551,16 @@ pub(crate) fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String>
 pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
     let mut summary = String::from("==> Build complete:\n");
     match built {
-        BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id } => {
+        BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id, dmg_path } => {
             summary.push_str(&format!(
                 "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n    dylib:     {}\n",
                 app_bundle.display(),
                 executable.display(),
                 dylib.display(),
             ));
+            if let Some(dmg) = dmg_path {
+                summary.push_str(&format!("    dmg:       {}\n", dmg.display()));
+            }
         }
         BuiltAppArtifact::IosSimApp { app_bundle, executable, dylib, bundle_id } => {
             summary.push_str(&format!(

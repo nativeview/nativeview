@@ -39,8 +39,9 @@ pub use splash::{
 };
 pub use types::{
     AndroidFeature, AndroidPermission, AndroidSection, AndroidShell, AppPresenceConfig, AppSection,
-    AppShellSection, AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
-    WebExtensionSection, WebSection,
+    AppShellSection, AppleDmgSection, AppleSection, EntitlementValue, ManifestAppInfo,
+    ManifestError, NvManifest, WebExtensionSection, WebSection,
+    APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG,
 };
 pub use ui::{
     RegistryTarget, UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
@@ -118,6 +119,14 @@ struct RawAppSection {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawAppleDmgSection {
+    volume_name: Option<String>,
+    background: Option<String>,
+    auto_install: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawAppleSection {
     min_macos: Option<String>,
     min_ios: Option<String>,
@@ -128,6 +137,7 @@ struct RawAppleSection {
     usage_descriptions: BTreeMap<String, String>,
     #[serde(default)]
     entitlements: BTreeMap<String, EntitlementValue>,
+    dmg: Option<RawAppleDmgSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -251,6 +261,26 @@ impl NvManifest {
             .as_deref()
             .map(|v| validate_apple_team_id("apple.team_id", v))
             .transpose()?;
+        let dmg = match raw.apple.dmg {
+            Some(raw_dmg) => {
+                let volume_name = raw_dmg
+                    .volume_name
+                    .as_deref()
+                    .map(|v| validate_non_empty_label("apple.dmg.volume_name", v))
+                    .transpose()?;
+                let background = raw_dmg
+                    .background
+                    .as_deref()
+                    .map(|v| validate_rel_asset_path("apple.dmg.background", v))
+                    .transpose()?;
+                Some(AppleDmgSection {
+                    volume_name,
+                    background,
+                    auto_install: raw_dmg.auto_install.unwrap_or(true),
+                })
+            }
+            None => None,
+        };
         let apple = AppleSection {
             min_macos: match raw.apple.min_macos.as_deref() {
                 Some(v) => emit::validate_apple_version("apple.min_macos", v)?,
@@ -265,6 +295,7 @@ impl NvManifest {
             url_schemes,
             usage_descriptions,
             entitlements,
+            dmg,
         };
 
         let mut android_permissions = lowered.android_permissions.clone();
@@ -432,7 +463,19 @@ impl NvManifest {
     /// Emits a complete macOS XML `Info.plist`.
     #[must_use]
     pub fn emit_macos_info_plist(&self, info: &ManifestAppInfo, bundle_id_override: Option<&str>) -> String {
-        emit::emit_macos_info_plist(self, info, bundle_id_override)
+        emit::emit_macos_info_plist(self, info, bundle_id_override, false)
+    }
+
+    /// Emits a complete macOS XML `Info.plist`, optionally setting `NvAutoInstallFromDMG = true`
+    /// so double-clicking the app from a mounted `.dmg` self-installs into `/Applications` (or `~/Applications`).
+    #[must_use]
+    pub fn emit_macos_info_plist_with_dmg_install(
+        &self,
+        info: &ManifestAppInfo,
+        bundle_id_override: Option<&str>,
+        auto_install_from_dmg: bool,
+    ) -> String {
+        emit::emit_macos_info_plist(self, info, bundle_id_override, auto_install_from_dmg)
     }
 
     /// Emits a complete iOS/iPadOS XML `Info.plist` (including `NvIosSceneDelegate`).

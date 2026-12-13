@@ -20,6 +20,9 @@ use super::apple::ios_bundle::{
 use super::apple::ios_device::IosDeviceBuildOptions;
 use super::apple::xcode_script::format_ios_device_plan;
 use super::apple::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
+use super::apple::macos_dmg::{
+    resolved_dmg_path, resolved_dmg_volume_name, should_enable_dmg_auto_install,
+};
 use super::host_cache::{
     cmake_build_args, cmake_configure_args, host_cache_dir, modules_cache_key,
     prebuild_runtime_spec, prebuild_win_a11y_spec, HostShell,
@@ -562,6 +565,16 @@ fn format_desktop_plan(
                 .emit_apple_entitlements_plist_with_team(mac_signing.team_id.as_deref())
                 .is_some(),
         );
+        if plan.dmg {
+            let dmg_path = resolved_dmg_path(&plan.out_dir, manifest, &info);
+            let vol = resolved_dmg_volume_name(manifest, &info);
+            let auto_install = should_enable_dmg_auto_install(manifest);
+            out.push_str(&format!(
+                "\n[4/4] macOS .dmg disk image\n  dmg          {}\n  volume       {vol}\n  auto_install {auto_install}\n  cmd          hdiutil create -fs HFS+ -format UDRW ... && hdiutil convert -format UDZO -o {}\n",
+                dmg_path.display(),
+                dmg_path.display(),
+            ));
+        }
         if let Some(run) = run_opts {
             if should_direct_exec_macos(run.direct, run.shell_args) {
                 let extra = if run.shell_args.is_empty() {

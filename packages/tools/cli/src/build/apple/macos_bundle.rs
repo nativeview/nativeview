@@ -124,6 +124,10 @@ pub(crate) struct MacosBundleSpec<'a> {
     pub shell_binary: &'a Path,
     pub app_dylib: Option<&'a Path>,
     pub signing: &'a ResolvedAppleSigning,
+    /// When `true`, emits `NvAutoInstallFromDMG = true` in `Contents/Info.plist`.
+    pub auto_install_from_dmg: bool,
+    /// When `true`, skips `.app`-level notarization (used when notarizing a wrapping `.dmg` instead).
+    pub skip_notarize: bool,
 }
 
 /// Packages `shell_binary` and `app_dylib` into a real signed Mach-O `<Executable>.app` bundle.
@@ -250,6 +254,8 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         shell_binary,
         app_dylib: None,
         signing: &signing,
+        auto_install_from_dmg: false,
+        skip_notarize: false,
     })?;
     fs::write(&stamp_path, format!("{stamp}\n"))
         .map_err(|e| format!("failed to write '{}': {e}", stamp_path.display()))?;
@@ -266,6 +272,8 @@ fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBun
         shell_binary,
         app_dylib,
         signing,
+        auto_install_from_dmg,
+        skip_notarize,
     } = *spec;
     let executable = manifest.resolved_executable(info);
     let bundle_id = macos_bundle_id(manifest, info, shell);
@@ -321,7 +329,11 @@ fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBun
 
     // 3. Emit and lint Contents/Info.plist, then stage splash resources (if configured).
     let plist_path = contents_dir.join("Info.plist");
-    let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
+    let plist_xml = manifest.emit_macos_info_plist_with_dmg_install(
+        info,
+        Some(&bundle_id),
+        auto_install_from_dmg,
+    );
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
@@ -336,6 +348,10 @@ fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBun
 
     // 4. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());
+    let mut bundle_signing = signing.clone();
+    if skip_notarize {
+        bundle_signing.notarize = None;
+    }
     let outcome = sign_apple_bundle(
         out_dir,
         &app_bundle,
@@ -343,7 +359,7 @@ fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBun
         &bundle_id,
         app_dylib.map(|_| dylib_path.as_path()),
         ent_xml.as_deref(),
-        signing,
+        &bundle_signing,
     )?;
     for note in &outcome.notes {
         println!("==> Apple signing: {note}");

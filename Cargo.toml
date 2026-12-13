@@ -33,6 +33,7 @@ members = [
     "packages/core/codegen",
     "packages/core/interop",
     "packages/core/host-services",
+    "packages/core/macos-dmg-installer",
     "packages/core/wire-core",
     "packages/core/wire",
     "packages/backends/headless",
@@ -329,6 +330,7 @@ nativeview-module-build = { version = "0.1.0", path = "packages/tools/module-bui
 nativeview-codegen = { version = "0.1.0", path = "packages/core/codegen" }
 nativeview-interop = { version = "0.1.0", path = "packages/core/interop" }
 nativeview-host-services = { version = "0.1.0", path = "packages/core/host-services" }
+nativeview-macos-dmg-installer = { version = "0.1.0", path = "packages/core/macos-dmg-installer" }
 nativeview-hybrid-web = { path = "packages/framework/hybrid-web" }
 nativeview-wire-core = { version = "0.1.0", path = "packages/core/wire-core" }
 nativeview-wire = { version = "0.1.0", path = "packages/core/wire", default-features = false }
