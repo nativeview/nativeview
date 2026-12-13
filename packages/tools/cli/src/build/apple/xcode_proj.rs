@@ -30,6 +30,10 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     let ent_ref_id = pbx_id(&format!("fileref:entitlements:{exe}"));
     let assets_ref_id = pbx_id(&format!("fileref:Assets.xcassets:{exe}"));
     let assets_build_id = pbx_id(&format!("buildfile:resources:Assets.xcassets:{exe}"));
+    let app_assets_ref_id = pbx_id(&format!("fileref:assets:{exe}"));
+    let app_assets_build_id = pbx_id(&format!("buildfile:resources:assets:{exe}"));
+    let asset_manifest_ref_id = pbx_id(&format!("fileref:assets.nvmanifest:{exe}"));
+    let asset_manifest_build_id = pbx_id(&format!("buildfile:resources:assets.nvmanifest:{exe}"));
     let fw_ref_id = pbx_id(&format!("fileref:NvApp.framework:{exe}"));
     let fw_embed_build_id = pbx_id(&format!("buildfile:embed:NvApp.framework:{exe}"));
 
@@ -49,6 +53,9 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
 
     let has_ent = spec.entitlements_xml.is_some();
     let has_assets = spec.app.has_package_artwork();
+    let has_bundled_assets = spec.out_dir.join(nativeview_resources::APP_ASSET_DIR).is_dir();
+    let has_asset_manifest = spec.out_dir.join(nativeview_assets::ASSET_MANIFEST_FILENAME).is_file();
+    let has_any_resources = has_assets || has_bundled_assets || has_asset_manifest;
     let icon_setting = if spec.app.icon.is_some() {
         format!("\t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = {IOS_APP_ICON};\n")
     } else {
@@ -93,6 +100,16 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
             "\t\t{assets_build_id} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {assets_ref_id} /* Assets.xcassets */; }};\n"
         ));
     }
+    if has_bundled_assets {
+        build_files.push_str(&format!(
+            "\t\t{app_assets_build_id} /* assets in Resources */ = {{isa = PBXBuildFile; fileRef = {app_assets_ref_id} /* assets */; }};\n"
+        ));
+    }
+    if has_asset_manifest {
+        build_files.push_str(&format!(
+            "\t\t{asset_manifest_build_id} /* assets.nvmanifest in Resources */ = {{isa = PBXBuildFile; fileRef = {asset_manifest_ref_id} /* assets.nvmanifest */; }};\n"
+        ));
+    }
     if has_app_fw {
         build_files.push_str(&format!(
             "\t\t{fw_embed_build_id} /* NvApp.framework in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {fw_ref_id} /* NvApp.framework */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
@@ -108,6 +125,16 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     if has_assets {
         file_refs.push_str(&format!(
             "\t\t{assets_ref_id} /* Assets.xcassets */ = {{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = \"<group>\"; }};\n"
+        ));
+    }
+    if has_bundled_assets {
+        file_refs.push_str(&format!(
+            "\t\t{app_assets_ref_id} /* assets */ = {{isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = \"<group>\"; }};\n"
+        ));
+    }
+    if has_asset_manifest {
+        file_refs.push_str(&format!(
+            "\t\t{asset_manifest_ref_id} /* assets.nvmanifest */ = {{isa = PBXFileReference; lastKnownFileType = file; path = assets.nvmanifest; sourceTree = \"<group>\"; }};\n"
         ));
     }
     if has_ent {
@@ -128,6 +155,14 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     );
     if has_assets {
         main_group_children.push_str(&format!("\t\t\t\t{assets_ref_id} /* Assets.xcassets */,\n"));
+    }
+    if has_bundled_assets {
+        main_group_children.push_str(&format!("\t\t\t\t{app_assets_ref_id} /* assets */,\n"));
+    }
+    if has_asset_manifest {
+        main_group_children.push_str(&format!(
+            "\t\t\t\t{asset_manifest_ref_id} /* assets.nvmanifest */,\n"
+        ));
     }
     if has_ent {
         main_group_children.push_str(&format!("\t\t\t\t{ent_ref_id} /* {ent_filename} */,\n"));
@@ -161,7 +196,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         "\t\t\t\t{sources_phase_id} /* Sources */,\n\
          \t\t\t\t{frameworks_phase_id} /* Frameworks */,\n"
     ));
-    if has_assets {
+    if has_any_resources {
         target_phases.push_str(&format!("\t\t\t\t{resources_phase_id} /* Resources */,\n"));
     }
     if has_app_fw {
@@ -186,13 +221,29 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     }
 
     let mut resources_entries = String::new();
-    if has_assets {
+    if has_any_resources {
+        let mut res_files = String::new();
+        if has_assets {
+            res_files.push_str(&format!(
+                "\t\t\t\t{assets_build_id} /* Assets.xcassets in Resources */,\n"
+            ));
+        }
+        if has_bundled_assets {
+            res_files.push_str(&format!(
+                "\t\t\t\t{app_assets_build_id} /* assets in Resources */,\n"
+            ));
+        }
+        if has_asset_manifest {
+            res_files.push_str(&format!(
+                "\t\t\t\t{asset_manifest_build_id} /* assets.nvmanifest in Resources */,\n"
+            ));
+        }
         resources_entries.push_str(&format!(
             "\t\t{resources_phase_id} /* Resources */ = {{\n\
              \t\t\tisa = PBXResourcesBuildPhase;\n\
              \t\t\tbuildActionMask = 2147483647;\n\
              \t\t\tfiles = (\n\
-             \t\t\t\t{assets_build_id} /* Assets.xcassets in Resources */,\n\
+             {res_files}\
              \t\t\t);\n\
              \t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
              \t\t}};\n"
@@ -269,6 +320,9 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         let clip_ent_ref_id = pbx_id(&format!("fileref:clip-entitlements:{cexe}"));
         let clip_main_m_build_id = pbx_id(&format!("buildfile:clip:main.m:{cexe}"));
         let clip_assets_build_id = pbx_id(&format!("buildfile:clip:Assets.xcassets:{cexe}"));
+        let clip_app_assets_build_id = pbx_id(&format!("buildfile:clip:assets:{cexe}"));
+        let clip_asset_manifest_build_id =
+            pbx_id(&format!("buildfile:clip:assets.nvmanifest:{cexe}"));
         let clip_embed_in_main_build_id = pbx_id(&format!("buildfile:embed-clip:{cexe}"));
 
         let clip_sources_phase_id = pbx_id(&format!("phase:clip:sources:{cexe}"));
@@ -298,6 +352,16 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         if has_assets {
             build_files.push_str(&format!(
                 "\t\t{clip_assets_build_id} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {assets_ref_id} /* Assets.xcassets */; }};\n"
+            ));
+        }
+        if has_bundled_assets {
+            build_files.push_str(&format!(
+                "\t\t{clip_app_assets_build_id} /* assets in Resources */ = {{isa = PBXBuildFile; fileRef = {app_assets_ref_id} /* assets */; }};\n"
+            ));
+        }
+        if has_asset_manifest {
+            build_files.push_str(&format!(
+                "\t\t{clip_asset_manifest_build_id} /* assets.nvmanifest in Resources */ = {{isa = PBXBuildFile; fileRef = {asset_manifest_ref_id} /* assets.nvmanifest */; }};\n"
             ));
         }
         if has_app_fw {
@@ -396,7 +460,23 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
             "\t\t\t\t{clip_sources_phase_id} /* Sources */,\n\
              \t\t\t\t{clip_frameworks_phase_id} /* Frameworks */,\n"
         ));
-        if has_assets {
+        if has_any_resources {
+            let mut clip_res_files = String::new();
+            if has_assets {
+                clip_res_files.push_str(&format!(
+                    "\t\t\t\t{clip_assets_build_id} /* Assets.xcassets in Resources */,\n"
+                ));
+            }
+            if has_bundled_assets {
+                clip_res_files.push_str(&format!(
+                    "\t\t\t\t{clip_app_assets_build_id} /* assets in Resources */,\n"
+                ));
+            }
+            if has_asset_manifest {
+                clip_res_files.push_str(&format!(
+                    "\t\t\t\t{clip_asset_manifest_build_id} /* assets.nvmanifest in Resources */,\n"
+                ));
+            }
             clip_target_phases
                 .push_str(&format!("\t\t\t\t{clip_resources_phase_id} /* Resources */,\n"));
             resources_entries.push_str(&format!(
@@ -404,7 +484,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
                  \t\t\tisa = PBXResourcesBuildPhase;\n\
                  \t\t\tbuildActionMask = 2147483647;\n\
                  \t\t\tfiles = (\n\
-                 \t\t\t\t{clip_assets_build_id} /* Assets.xcassets in Resources */,\n\
+                 {clip_res_files}\
                  \t\t\t);\n\
                  \t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
                  \t\t}};\n"

@@ -7,6 +7,7 @@ pub const MACOS_ICON_FILE: &str = "AppIcon.icns";
 /// Android mipmap resource selected by the application's `android:icon`.
 pub const ANDROID_LAUNCHER_ICON: &str = "nv_launcher";
 
+mod assets;
 mod build;
 mod docs;
 mod emit;
@@ -26,6 +27,7 @@ mod splash_tests;
 #[cfg(test)]
 mod tests;
 
+pub use assets::{AssetDeliveryMode, AssetsOverride, AssetsSection};
 pub use build::{BuildSection, LinkMode, SizeProfileMode, WireMode};
 pub use docs::DocsSection;
 pub use export::{ExportSection, DEFAULT_EXPORT_SPEC_PATH};
@@ -83,6 +85,8 @@ struct RawNvManifest {
     app: RawAppSection,
     #[serde(default)]
     build: build::RawBuildSection,
+    #[serde(default)]
+    assets: Option<assets::RawAssetsSection>,
     #[serde(default)]
     permissions: BTreeMap<String, permissions::RawPermission>,
     #[serde(default)]
@@ -160,6 +164,8 @@ struct RawAppleAppClipSection {
     entitlements: BTreeMap<String, EntitlementValue>,
     profile: Option<String>,
     modules: Option<Vec<String>>,
+    #[serde(default)]
+    assets: Option<assets::RawAssetsSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -343,6 +349,7 @@ impl NvManifest {
                 associated_domains.push(clean);
             }
         }
+        let assets_section = assets::parse_assets_section(raw.assets)?;
         let app_clip = match raw.apple.app_clip {
             Some(raw_clip) => {
                 let clip_name = raw_clip
@@ -460,6 +467,8 @@ impl NvManifest {
                     }
                     None => None,
                 };
+                let clip_assets =
+                    assets::parse_app_clip_assets_override(raw_clip.assets, &assets_section)?;
                 Some(AppleAppClipSection {
                     name: clip_name,
                     id: clip_id,
@@ -475,6 +484,7 @@ impl NvManifest {
                     entitlements: clip_entitlements,
                     profile: clip_profile,
                     modules: clip_modules,
+                    assets: clip_assets,
                 })
             }
             None => None,
@@ -637,6 +647,7 @@ impl NvManifest {
                 splash,
             },
             build: build_section,
+            assets: assets_section,
             apple,
             android,
             windows: windows_section,
@@ -654,6 +665,18 @@ impl NvManifest {
         let raw = fs::read_to_string(path)
             .map_err(|e| ManifestError::Io(format!("{}: {e}", path.display())))?;
         Self::parse_toml(&raw)
+    }
+
+    /// Resolves the effective `[assets]` configuration, applying `[apple.app_clip.assets]` when
+    /// `app_clip` is `true`.
+    #[must_use]
+    pub fn resolved_assets(&self, app_clip: bool) -> AssetsSection {
+        if app_clip {
+            let overlay = self.apple.app_clip.as_ref().and_then(|c| c.assets.as_ref());
+            self.assets.with_override(overlay)
+        } else {
+            self.assets.clone()
+        }
     }
 
     /// The directory containing the app manifest and its relative artwork. A leaf

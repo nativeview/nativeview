@@ -11,6 +11,8 @@ default = []
 # Opt-in Apple NSBundle core (`apple/Sources/NativeViewAssetsAppleCore`). Enable only in the host
 # process; without it Apple targets resolve `<exe dir>/assets` like Linux/Windows.
 native = []
+# Opt-in HTTPS/TLS support for `RemoteAssetSource` / `HybridAssetSource` (non-`wasm32`).
+https = ["nativeview-http/https"]
 # Opt-in runtime DevTools plugin (`ViewDevToolsPlugin` + `NV02` surface and headless snapshot/actions).
 devtools = [
     "dep:nativeview-abi",
@@ -26,12 +28,17 @@ devtools = [
 [dependencies]
 nativeview-abi = { workspace = true, optional = true }
 nativeview-engine = { workspace = true, optional = true }
+nativeview-hash = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
+sha2 = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-http = { workspace = true }
 
 [build-dependencies]
 nativeview-module-build = { workspace = true }

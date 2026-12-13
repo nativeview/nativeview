@@ -3,6 +3,7 @@
 pub(crate) mod android;
 pub(crate) mod apple;
 pub(crate) mod artwork;
+pub(crate) mod assets_stage;
 pub(crate) mod companion;
 pub(crate) mod export_pkg;
 pub(crate) mod host_cache;

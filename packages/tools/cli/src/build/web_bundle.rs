@@ -119,11 +119,15 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
 /// Copies the app crate's `assets/` (when present) to `<stage>/assets/`, where the web image leaf
 /// points `asset://<rel>` (`assets/<rel>` relative to the document).
 pub(crate) fn stage_app_assets(manifest_dir: &Path, stage: &Path) -> Result<(), String> {
-    let src = manifest_dir.join(nativeview_resources::APP_ASSET_DIR);
-    if !src.is_dir() {
-        return Ok(());
-    }
-    copy_dir_contents(&src, &stage.join(nativeview_resources::APP_ASSET_DIR))
+    let default_assets = nativeview_cli::manifest::AssetsSection::default();
+    super::assets_stage::stage_assets(&super::assets_stage::AssetStageSpec {
+        manifest_dir,
+        bundle_root: stage,
+        cdn_out_dir: stage,
+        assets: &default_assets,
+        bundle_is_assets_dir: false,
+    })?;
+    Ok(())
 }
 
 /// Stages `[app.splash]` image assets under `<stage>/assets/...` and injects `#nv-splash` markup
@@ -320,7 +324,13 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     if let Some(rel) = &manifest.app.icon {
         stage_web_icons(pwa_guard.path(), artwork.image(rel)?, &WebSection::PWA_ICON_SIZES)?;
     }
-    stage_app_assets(&app.manifest_dir, pwa_guard.path())?;
+    super::assets_stage::stage_assets(&super::assets_stage::AssetStageSpec {
+        manifest_dir: &app.manifest_dir,
+        bundle_root: pwa_guard.path(),
+        cdn_out_dir: out_dir,
+        assets: &manifest.assets,
+        bundle_is_assets_dir: false,
+    })?;
     if let Some(splash) = &manifest.app.splash {
         stage_web_splash(&mut artwork, pwa_guard.path(), &manifest.web.index, splash)?;
     }

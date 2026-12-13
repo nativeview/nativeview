@@ -563,6 +563,14 @@ fn build_android_compose_apk(
         let _ = fs::remove_file(&dst_app_so);
     }
     copy_if_changed(&libs.libcxx_shared, &proj.jni_arm64_dir.join("libc++_shared.so"))?;
+    let compose_assets_dir = proj.project_dir.join("src/main/assets");
+    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+        manifest_dir: &app.manifest_dir,
+        bundle_root: &compose_assets_dir,
+        cdn_out_dir: out_dir,
+        assets: &manifest.assets,
+        bundle_is_assets_dir: true,
+    })?;
 
     let (task, variant_dir) = if release {
         ("assembleRelease", "release")

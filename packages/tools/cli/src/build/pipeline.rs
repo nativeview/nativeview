@@ -320,6 +320,13 @@ fn stage_desktop_shell_bundle(
     if plan.target == BuildTarget::Windows && shell != HostShell::Tui {
         stage_windows_package_manifest(manifest, app, shell_name, &plan.out_dir)?;
     }
+    super::assets_stage::stage_assets(&super::assets_stage::AssetStageSpec {
+        manifest_dir: &app.manifest_dir,
+        bundle_root: &plan.out_dir,
+        cdn_out_dir: &plan.out_dir,
+        assets: &manifest.assets,
+        bundle_is_assets_dir: false,
+    })?;
     if let Some(ref cfg) = apple_signing {
         for note in &sign_apple_staged_binaries(cfg, &staged_binaries)?.notes {
             println!("==> macOS signing: {note}");

@@ -50,15 +50,32 @@ mod mdx_doctests {
 
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
+#[cfg(not(target_arch = "wasm32"))]
+mod cache;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 mod font;
+mod manifest;
+#[cfg(not(target_arch = "wasm32"))]
+mod remote;
 mod source;
 mod status;
 mod web;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use cache::{AssetDiskCache, DEFAULT_ASSET_CACHE_MAX_BYTES};
 pub use font::{
     register_bundle_fonts, BundleFontSource, BUNDLE_FONT_SOURCE_NAME, DEFAULT_BUNDLE_FONTS_DIR,
+};
+pub use manifest::{
+    asset_path_hash, format_sha256_hex, sha256_bytes, validate_manifest_rel_path, AssetManifest,
+    AssetManifestEntry, AssetManifestError, ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE,
+    ASSET_MANIFEST_FILENAME, ASSET_MANIFEST_MAGIC, ASSET_MANIFEST_VERSION,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use remote::{
+    HybridAssetSource, RemoteAssetConfig, RemoteAssetSource, HYBRID_ASSET_SOURCE_NAME,
+    REMOTE_ASSET_SOURCE_NAME,
 };
 pub use source::{bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME};
 pub use status::{asset_status_result, NV_ASSET_STATUS_NAMES};
