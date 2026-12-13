@@ -75,12 +75,7 @@ impl<'a> Artwork<'a> {
         app: &AppSection,
         stamp: &mut Vec<u8>,
     ) -> Result<(), String> {
-        let splash = app.splash.as_ref();
-        for path in [
-            app.icon.as_deref(),
-            splash.and_then(|s| s.image.as_deref()),
-            splash.and_then(|s| s.dark_image.as_deref()),
-        ] {
+        for path in app.artwork_paths() {
             if let Some(rel) = path {
                 let source = self.source(rel)?;
                 stamp.extend_from_slice(rel.as_bytes());

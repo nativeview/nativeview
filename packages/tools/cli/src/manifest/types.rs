@@ -169,6 +169,18 @@ pub struct AppSection {
 }
 
 impl AppSection {
+    /// Declared source files in role order (icon, light splash, dark splash).
+    /// Paths are relative to the directory containing the app manifest.
+    #[must_use]
+    pub fn artwork_paths(&self) -> [Option<&str>; 3] {
+        let splash = self.splash.as_ref();
+        [
+            self.icon.as_deref(),
+            splash.and_then(|s| s.image.as_deref()),
+            splash.and_then(|s| s.dark_image.as_deref()),
+        ]
+    }
+
     /// Whether a build needs platform resources for an icon or a launch screen.
     #[must_use]
     pub fn has_package_artwork(&self) -> bool {

@@ -492,6 +492,32 @@ fn inherited_manifest_owns_artwork_until_the_leaf_declares_its_own() {
 }
 
 #[test]
+fn xcode_validates_all_images_before_replacing_a_working_catalog() {
+    use crate::build::apple::assets::generate_ios_xcassets;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let catalog = root.join("Assets.xcassets");
+    let manifest = NvManifest::parse_toml(
+        "[app]\nicon = 'icon.svg'\n[app.splash]\nbackground = '#112233'\ndark_image = 'dark.svg'",
+    ).unwrap();
+    fs::write(root.join("icon.svg"), WIDE).unwrap();
+    fs::write(root.join("dark.svg"), WIDE).unwrap();
+    generate_ios_xcassets(root, &manifest.app, &catalog).unwrap();
+    let icon = catalog.join("AppIcon.appiconset/AppIcon.png");
+    let splash = catalog.join("NvSplashImage.imageset/splash-dark@3x.png");
+    let expected_icon = fs::read(&icon).unwrap();
+    let expected_splash = fs::read(&splash).unwrap();
+    for bad in ["icon.svg", "dark.svg"] {
+        fs::write(root.join(bad), "bad image").unwrap();
+        assert!(generate_ios_xcassets(root, &manifest.app, &catalog).is_err());
+        assert_eq!(fs::read(&icon).unwrap(), expected_icon);
+        assert_eq!(fs::read(&splash).unwrap(), expected_splash);
+        fs::write(root.join(bad), WIDE).unwrap();
+    }
+}
+
+#[test]
 fn xcode_regeneration_preserves_a_foreign_icon_set() {
     use crate::build::apple::assets::generate_ios_xcassets;
     let tmp = tempfile::tempdir().unwrap();

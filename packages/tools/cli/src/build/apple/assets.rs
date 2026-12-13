@@ -74,6 +74,12 @@ pub(crate) fn generate_ios_xcassets(
             iconset.display()
         ));
     }
+    // Resolve every declared image before mutating a working catalog. A failed
+    // refresh must keep the previous icon and both launch variants intact.
+    let mut artwork = Artwork::new(manifest_dir);
+    for rel in app.artwork_paths().into_iter().flatten() {
+        artwork.image(rel)?;
+    }
     // A regenerated Xcode project can reuse its output directory. Discard only
     // generated sets so removed icons and dark variants cannot survive a rebuild.
     for set in [&colorset_dir, &imageset_dir]
@@ -100,7 +106,6 @@ pub(crate) fn generate_ios_xcassets(
         .map_err(|e| format!("failed to create '{}': {e}", xcassets_dir.display()))?;
     write_pretty_json(&root, &contents)?;
 
-    let mut artwork = Artwork::new(manifest_dir);
     if let Some(rel) = &app.icon {
         let side = IOS_APP_ICON_SIZE;
         let png = artwork.image(rel)?.opaque_icon(side)?;

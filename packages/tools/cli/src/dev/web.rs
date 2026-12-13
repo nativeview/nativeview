@@ -151,7 +151,7 @@ pub(crate) fn resolve_dev_web_topology(
     Ok(DevWebTopology::Disabled)
 }
 
-/// Returns watched non-`.rs` web asset paths for a standalone Web app:
+/// Watches the declared icon and splash sources plus the standalone web assets:
 /// - `<app>/<manifest.web.root>` directory when `web.root != "."`, or
 /// - Explicit declared `web.index` + `web.extension.{popup,service_worker,assets}` files when
 ///   `web.root == "."` (avoiding watching the entire crate root / `target/`).
@@ -168,23 +168,27 @@ pub(crate) fn web_asset_watch_paths(
     let mut files: Vec<PathBuf> = assets_dir.is_dir().then_some(assets_dir).into_iter().collect();
     if manifest.web.root != "." {
         let web_dir = app.manifest_dir.join(&manifest.web.root);
-        if web_dir.is_dir() {
+        if web_dir.is_dir() && !files.contains(&web_dir) {
             files.push(web_dir);
         }
-        return files;
     }
-    let mut push_unique = |rel: &str| {
-        let path = app.manifest_dir.join(rel);
-        if path.is_file() && !files.contains(&path) {
+    let mut watch_file = |path: PathBuf| {
+        if path.is_file() && !files.iter().any(|root| path.starts_with(root)) {
             files.push(path);
         }
     };
-    push_unique(&manifest.web.index);
-    if let Some(ext) = &manifest.web.extension {
-        push_unique(&ext.popup);
-        push_unique(&ext.service_worker);
-        for asset in &ext.assets {
-            push_unique(asset);
+    let artwork_dir = NvManifest::app_dir_for(&app.manifest_dir);
+    for rel in manifest.app.artwork_paths().into_iter().flatten() {
+        watch_file(artwork_dir.join(rel));
+    }
+    if manifest.web.root == "." {
+        watch_file(app.manifest_dir.join(&manifest.web.index));
+        if let Some(ext) = &manifest.web.extension {
+            watch_file(app.manifest_dir.join(&ext.popup));
+            watch_file(app.manifest_dir.join(&ext.service_worker));
+            for asset in &ext.assets {
+                watch_file(app.manifest_dir.join(asset));
+            }
         }
     }
     files

@@ -222,6 +222,34 @@ service_worker = "background.js"
         )
         .is_empty());
 
+    // Launch artwork can live outside either web root. Shared image paths should
+    // be watched once, and an inherited manifest resolves from the parent app.
+    let icon = app_dir.join("icon.svg");
+    let dark = app_dir.join("dark.png");
+    fs::write(&icon, "<svg/>").unwrap();
+    fs::write(&dark, b"png").unwrap();
+    let source = "[app]\nicon = 'icon.svg'\n[app.splash]\nbackground = '#112233'\nimage = 'icon.svg'\ndark_image = 'dark.png'";
+    fs::write(app_dir.join("nativeview.toml"), source).unwrap();
+    let leaf = app_dir.join("cdylib");
+    fs::create_dir_all(leaf.join("web")).unwrap();
+    for root in [".", "web"] {
+        let config = NvManifest::parse_toml(&format!("{source}\n[web]\nroot = '{root}'")).unwrap();
+        let mut nested = app.clone();
+        nested.manifest_dir = leaf.clone();
+        let paths = web_asset_watch_paths(&topo, &nested, &config);
+        assert_eq!(paths.iter().filter(|p| **p == icon).count(), 1);
+        assert!(paths.contains(&dark));
+        assert!(!paths.contains(&app_dir) && !paths.contains(&leaf));
+        let roots = resolve_watch_roots(&[], &nested, &paths);
+        let mut cache = WatchCache::new();
+        cache.adopt_snapshot(WatchCache::snapshot_roots_with_assets(&roots, &paths, &excluded));
+        fs::write(&icon, format!("<svg>{root}</svg>")).unwrap();
+        assert_eq!(
+            cache.disk_changed_paths_with_assets(&roots, &paths, &excluded, &[]),
+            vec![fs::canonicalize(&icon).unwrap()]
+        );
+    }
+
     let _ = fs::remove_dir_all(&tmp);
 }
 
