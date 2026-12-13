@@ -377,3 +377,112 @@ fn app_clip_separate_package_resolves_manifest_dir_and_validates_rlib() {
     .unwrap_err();
     assert!(err.contains("clip-dyn") && err.contains("rlib"), "err: {err}");
 }
+
+#[test]
+fn ios_device_separates_main_profile_from_clip_profile_and_syncs_dry_run_plan() {
+    let tmp = tempdir().unwrap();
+    let (app_dir, sdk) = create_clip_fixture(tmp.path(), None);
+
+    // 1. `--target ios --release --archive`: main app stays `Release`, embedded App Clip uses `NvSize`,
+    //    static linking omits `-p nativeview-runtime`, and `libnv_ios_clip_host.a` is planned.
+    let archive_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir.clone()),
+            target: Some("ios".into()),
+            sdk_root: Some(sdk.clone()),
+            release: true,
+            archive: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        tmp.path(),
+    )
+    .expect("ios archive dry-run plan");
+
+    assert!(archive_plan.contains("profile:  release"), "main app must stay Release:\n{archive_plan}");
+    assert!(archive_plan.contains("link:     static"), "{archive_plan}");
+    assert!(!archive_plan.contains("-p nativeview-runtime"), "static link must omit runtime build:\n{archive_plan}");
+    assert!(archive_plan.contains("clip_leaf "), "embedded clip leaf expected:\n{archive_plan}");
+    assert!(archive_plan.contains("--profile nv-size"), "embedded clip must use nv-size:\n{archive_plan}");
+    assert!(archive_plan.contains("libnv_ios_clip_host.a"), "distinct clip host expected:\n{archive_plan}");
+    assert!(archive_plan.contains("bundle_id org.nativeview.clipdemo\n"), "{archive_plan}");
+
+    // 2. `--target ios --release --app-clip`: still does NOT force `NvSize` onto the main app,
+    //    uses `resolved_app_clip_id` for `bundle_id`, and keeps embedded App Clip on `NvSize`.
+    let clip_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir),
+            target: Some("ios".into()),
+            sdk_root: Some(sdk),
+            release: true,
+            app_clip: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        tmp.path(),
+    )
+    .expect("ios --app-clip dry-run plan");
+
+    assert!(clip_plan.contains("profile:  release"), "main app must not be forced to nv-size:\n{clip_plan}");
+    assert!(clip_plan.contains("--profile nv-size"), "clip target must use nv-size:\n{clip_plan}");
+    assert!(clip_plan.contains("bundle_id org.nativeview.clipdemo.Clip\n"), "{clip_plan}");
+}
+
+#[test]
+fn app_clip_feature_comparison_is_order_insensitive_and_custom_lib_name_flows_to_specs() {
+    // Order-insensitive feature comparison in `app_clip_has_distinct_rust_config`.
+    let clip_same = AppleAppClipSection {
+        no_default_features: false,
+        features: vec!["beta".into(), "alpha".into()],
+        ..Default::default()
+    };
+    let cli_reordered = AppFeatureSelection {
+        no_default_features: false,
+        features: &["alpha".into(), "beta".into()],
+    };
+    assert!(!app_clip_has_distinct_rust_config(&clip_same, cli_reordered));
+
+    // Separate clip crate with custom `[lib] name` propagates `manifest_path` and `lib_name`
+    // into sim/device cdylib specs and `build-rust-app-clip.sh`.
+    let app = sample_app();
+    let resolved = super::clip::ResolvedAppClipCrate {
+        package_name: "demo-clip-pkg".into(),
+        manifest_path: PathBuf::from("/opt/demo/clip/Cargo.toml"),
+        manifest_dir: PathBuf::from("/opt/demo/clip"),
+        lib_name: "custom_clip_lib".into(),
+        has_rlib: false,
+        host_modules: vec!["linking".into()],
+    };
+    let clip = AppleAppClipSection {
+        package: Some("demo-clip-pkg".into()),
+        profile: Some("nv-size".into()),
+        ..Default::default()
+    };
+    let sim_spec = super::ios_bundle::ios_sim_app_clip_cdylib_spec(
+        &app,
+        Some(&resolved),
+        &clip,
+        BuildProfile::Release,
+        AppFeatureSelection::default(),
+        None,
+        "17.0",
+    );
+    assert_eq!(sim_spec.manifest_path, Some(PathBuf::from("/opt/demo/clip/Cargo.toml")));
+    assert_eq!(sim_spec.artifact_name, "custom_clip_lib");
+    let sim_args = sim_spec.cargo_args();
+    assert!(sim_args.iter().any(|a| a == "profile.nv-size.lto=\"fat\""), "{sim_args:?}");
+
+    let dev_spec = super::ios_device::ios_device_app_clip_cdylib_spec(
+        &app,
+        Some(&resolved),
+        &clip,
+        BuildProfile::Release,
+        AppFeatureSelection::default(),
+        None,
+        "17.0",
+    );
+    assert_eq!(dev_spec.manifest_path, Some(PathBuf::from("/opt/demo/clip/Cargo.toml")));
+    assert_eq!(dev_spec.artifact_name, "custom_clip_lib");
+    let dev_args = dev_spec.cargo_args();
+    assert!(dev_args.iter().any(|a| a == "profile.nv-size.strip=\"symbols\""), "{dev_args:?}");
+}

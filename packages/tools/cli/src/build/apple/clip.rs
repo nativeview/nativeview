@@ -1,7 +1,7 @@
 //! Shared iOS App Clip helpers bridging `[apple.app_clip]` with Phase 1 (`nv-size`,
 //! feature-scoped `-DNV_MODULES` auto-pruning) and Phase 2 (unified static release linking).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{AppleAppClipSection, NvManifest};
@@ -43,6 +43,12 @@ pub(crate) fn merge_app_clip_features(
     (no_default_features, features)
 }
 
+fn same_feature_set(a: &[String], b: &[String]) -> bool {
+    let set_a: BTreeSet<&str> = a.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    let set_b: BTreeSet<&str> = b.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    set_a == set_b
+}
+
 /// Returns `true` when the App Clip target requires a distinct Rust artifact from the main app
 /// (different package, feature set, or custom release profile).
 pub(crate) fn app_clip_has_distinct_rust_config(
@@ -53,7 +59,7 @@ pub(crate) fn app_clip_has_distinct_rust_config(
         return true;
     }
     let (merged_ndf, merged_features) = merge_app_clip_features(clip, cli);
-    merged_ndf != cli.no_default_features || merged_features != cli.features
+    merged_ndf != cli.no_default_features || !same_feature_set(&merged_features, cli.features)
 }
 
 /// Constructs a [`StaticLeafSpec`] for an iOS App Clip target, forwarding the merged App Clip
@@ -113,7 +119,7 @@ pub(crate) fn resolve_app_clip_crate(
     let (eff_ndf, eff_features) = merge_app_clip_features(clip, cli);
     let needs_metadata = clip.package.is_some()
         || (clip.modules.is_none()
-            && (eff_ndf != cli.no_default_features || eff_features != cli.features));
+            && (eff_ndf != cli.no_default_features || !same_feature_set(&eff_features, cli.features)));
 
     if !needs_metadata {
         let host_modules = clip

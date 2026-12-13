@@ -432,9 +432,11 @@ pub(crate) fn launch_paired_ios_target(
                 manifest,
                 &out_dir,
                 BuildProfile::Debug,
+                None,
                 true,
                 false,
-                AppFeatureSelection::default(), None,
+                AppFeatureSelection::default(),
+                None,
                 &ios_opts,
             )?;
             let bundle = built

@@ -480,6 +480,7 @@ pub(crate) fn run_companion_build(opts: AppBuildOptions, cwd: &Path) -> Result<S
         out_dir,
         release: opts.release,
         profile: BuildProfile::from_release(opts.release, false),
+        clip_profile: None,
         wire_enabled: true,
         link_mode: LinkMode::Auto,
         static_link: false,

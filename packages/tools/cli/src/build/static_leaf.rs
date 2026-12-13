@@ -232,8 +232,9 @@ fn render_extra_leaf_profiles(spec: &StaticLeafSpec<'_>) -> String {
                 "\n[profile.nv-size]\n\
                  inherits = \"release\"\n\
                  opt-level = \"z\"\n\
-                 lto = \"thin\"\n\
+                 lto = \"fat\"\n\
                  codegen-units = 1\n\
+                 panic = \"abort\"\n\
                  strip = \"symbols\"\n",
             );
         } else {

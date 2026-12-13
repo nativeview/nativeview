@@ -448,13 +448,38 @@ pub(crate) fn prepare_build_plan(
         }
         link_policy = clip_link;
     }
-    let profile = resolve_build_profile(
-        release,
-        profile_cli.size_opt,
-        manifest.build.size_profile,
-        target,
-        app_clip,
-    );
+    let (profile, clip_profile) = if target == BuildTarget::Ios {
+        let main_profile = resolve_build_profile(
+            release,
+            profile_cli.size_opt,
+            manifest.build.size_profile,
+            target,
+            false,
+        );
+        let clip_prof = manifest.apple.app_clip.as_ref().map(|_| {
+            resolve_build_profile(
+                release,
+                profile_cli.size_opt,
+                manifest.build.size_profile,
+                target,
+                true,
+            )
+        });
+        (main_profile, clip_prof)
+    } else {
+        let p = resolve_build_profile(
+            release,
+            profile_cli.size_opt,
+            manifest.build.size_profile,
+            target,
+            app_clip,
+        );
+        let clip_prof = (target == BuildTarget::IosSim
+            && app_clip
+            && manifest.apple.app_clip.is_some())
+        .then_some(p);
+        (p, clip_prof)
+    };
 
     if app_clip
         && target == BuildTarget::IosSim
@@ -470,6 +495,7 @@ pub(crate) fn prepare_build_plan(
         out_dir,
         release,
         profile,
+        clip_profile,
         wire_enabled,
         link_mode: link_policy.mode,
         static_link: link_policy.static_link,

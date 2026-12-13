@@ -145,8 +145,9 @@ fn execute_build(
             ensure_matching_host_os(BuildTarget::Ios)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let out = build_ios_device_app(
-                app, sdk, manifest, &plan.out_dir, plan.profile, plan.wire_enabled,
-                plan.static_link, plan.feature_selection(), plan.clip_crate.as_ref(), ios_opts,
+                app, sdk, manifest, &plan.out_dir, plan.profile, plan.clip_profile,
+                plan.wire_enabled, plan.static_link, plan.feature_selection(),
+                plan.clip_crate.as_ref(), ios_opts,
             )?;
             Ok(BuiltAppArtifact::IosDeviceApp {
                 xcodeproj_dir: out.xcodeproj_dir, app_bundle: out.app_bundle,

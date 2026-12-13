@@ -153,6 +153,7 @@ pub(crate) struct ResolvedBuildPlan {
     pub out_dir: PathBuf,
     pub release: bool,
     pub profile: BuildProfile,
+    pub clip_profile: Option<BuildProfile>,
     pub wire_enabled: bool,
     pub link_mode: LinkMode,
     pub static_link: bool,

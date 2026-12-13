@@ -88,6 +88,7 @@ pub(super) fn format_ios_sim_plan(
     } else if let Some(clip) = clip_cfg {
         let app_cmd = ios_sim_app_clip_cdylib_spec(
             app,
+            plan.clip_crate.as_ref(),
             clip,
             plan.profile,
             plan.feature_selection(),

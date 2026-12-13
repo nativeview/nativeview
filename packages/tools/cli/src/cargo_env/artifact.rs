@@ -227,13 +227,17 @@ impl BuildArtifactSpec {
         if self.locked {
             args.push("--locked".to_owned());
         }
+        let custom_non_nv_size = self
+            .custom_profile
+            .as_deref()
+            .filter(|p| !p.is_empty() && *p != "nv-size");
+        let use_nv_size = self.profile == BuildProfile::NvSize
+            || (self.profile.is_release() && self.custom_profile.as_deref() == Some("nv-size"));
         if self.profile.is_release()
-            && let Some(custom) = self.custom_profile.as_deref().filter(|p| !p.is_empty())
+            && let Some(custom) = custom_non_nv_size
         {
             args.extend(["--profile".to_owned(), custom.to_owned()]);
-        } else if self.profile == BuildProfile::Release {
-            args.push("--release".to_owned());
-        } else if self.profile == BuildProfile::NvSize {
+        } else if use_nv_size {
             let strip = if self.target_triple.as_deref().is_some_and(|t| t.starts_with("wasm32")) {
                 "debuginfo"
             } else {
@@ -248,6 +252,8 @@ impl BuildArtifactSpec {
                 "--config".to_owned(), "profile.nv-size.panic=\"abort\"".to_owned(),
                 "--config".to_owned(), format!("profile.nv-size.strip=\"{strip}\""),
             ]);
+        } else if self.profile == BuildProfile::Release {
+            args.push("--release".to_owned());
         }
         args.push("-p".to_owned());
         args.push(self.package.clone());
