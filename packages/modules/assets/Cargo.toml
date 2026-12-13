@@ -48,7 +48,7 @@ nativeview-http = { workspace = true }
 nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
-nativeview-assets = { workspace = true, features = ["native"] }
+nativeview-assets = { path = ".", features = ["native"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
