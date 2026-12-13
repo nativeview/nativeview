@@ -10,6 +10,8 @@
 
 mod payloads;
 
+use core::cell::UnsafeCell;
+use core::marker::PhantomData;
 use core::mem::{align_of, needs_drop, size_of, MaybeUninit};
 use std::borrow::Cow;
 
@@ -25,10 +27,10 @@ use self::payloads::*;
 
 const INLINE_WORDS: usize = 5;
 const INLINE_BYTES: usize = INLINE_WORDS * size_of::<u64>();
-const INLINE_ALIGN: usize = align_of::<u64>();
+const INLINE_ALIGN: usize = align_of::<InlineStorage>();
 
 #[repr(C, align(8))]
-struct InlineStorage([MaybeUninit<u64>; INLINE_WORDS]);
+struct InlineStorage(UnsafeCell<[MaybeUninit<u64>; INLINE_WORDS]>);
 
 struct FastOpVtable {
     apply: unsafe fn(*const u8, &mut Transaction<'_>, NodeId),
@@ -55,7 +57,7 @@ unsafe fn drop_inline<P: FastPayload>(ptr: *mut u8) {
 unsafe fn apply_boxed<P: FastPayload>(ptr: *const u8, tx: &mut Transaction<'_>, node: NodeId) {
     // SAFETY: `ptr` holds a non-null `*mut P` produced by `Box::into_raw` in `FastOp::from_payload`.
     let raw = unsafe { *ptr.cast::<*mut P>() };
-    // SAFETY: `raw` remains allocated and immutable until `drop_boxed::<P>` reclaims it.
+    // SAFETY: `raw` remains allocated and valid for shared access until `drop_boxed::<P>` reclaims it.
     let payload = unsafe { &*raw };
     payload.apply(tx, node);
 }
@@ -73,6 +75,9 @@ unsafe fn drop_boxed<P: FastPayload>(ptr: *mut u8) {
 pub struct FastOp {
     storage: InlineStorage,
     vtable: &'static FastOpVtable,
+    /// Prevent `FastOp` from auto-implementing `Send` or `Sync`: type-erased payloads may
+    /// contain `!Send`/`!Sync` state (`Rc`, `Cell`, `OnceCell`, `LocalSignal`, closures).
+    _not_send_sync: PhantomData<*const ()>,
 }
 
 impl Drop for FastOp {
@@ -80,7 +85,7 @@ impl Drop for FastOp {
     fn drop(&mut self) {
         if let Some(drop_fn) = self.vtable.drop {
             // SAFETY: `self.storage` holds the initialized payload matching `self.vtable` and is dropped once.
-            unsafe { drop_fn(self.storage.0.as_mut_ptr().cast::<u8>()) };
+            unsafe { drop_fn(self.storage.0.get_mut().as_mut_ptr().cast::<u8>()) };
         }
     }
 }
@@ -88,11 +93,11 @@ impl Drop for FastOp {
 impl FastOp {
     #[inline]
     fn from_payload<P: FastPayload>(payload: P) -> Self {
-        let mut storage = InlineStorage([MaybeUninit::uninit(); INLINE_WORDS]);
+        let mut storage = InlineStorage(UnsafeCell::new([MaybeUninit::uninit(); INLINE_WORDS]));
         if size_of::<P>() <= INLINE_BYTES && align_of::<P>() <= INLINE_ALIGN {
             // SAFETY: `P` fits within `INLINE_BYTES` and `align_of::<P>() <= INLINE_ALIGN`.
             unsafe {
-                storage.0.as_mut_ptr().cast::<P>().write(payload);
+                storage.0.get_mut().as_mut_ptr().cast::<P>().write(payload);
             }
             let vtable = const {
                 &FastOpVtable {
@@ -105,12 +110,24 @@ impl FastOp {
                     is_reactive: P::IS_REACTIVE,
                 }
             };
-            Self { storage, vtable }
+            Self {
+                storage,
+                vtable,
+                _not_send_sync: PhantomData,
+            }
         } else {
+            const {
+                assert!(size_of::<*mut P>() <= INLINE_BYTES && align_of::<*mut P>() <= INLINE_ALIGN);
+            }
             let raw = Box::into_raw(Box::new(payload));
             // SAFETY: `*mut P` fits in `INLINE_BYTES` and `align_of::<*mut P>() <= INLINE_ALIGN`.
             unsafe {
-                storage.0.as_mut_ptr().cast::<*mut P>().write(raw);
+                storage
+                    .0
+                    .get_mut()
+                    .as_mut_ptr()
+                    .cast::<*mut P>()
+                    .write(raw);
             }
             let vtable = const {
                 &FastOpVtable {
@@ -119,7 +136,11 @@ impl FastOp {
                     is_reactive: P::IS_REACTIVE,
                 }
             };
-            Self { storage, vtable }
+            Self {
+                storage,
+                vtable,
+                _not_send_sync: PhantomData,
+            }
         }
     }
 
@@ -358,12 +379,18 @@ impl FastOp {
 
     /// Applies immediately onto `tx` when static (returning `None`), or returns `Some(self)` when
     /// reactive so the caller can batch it into a single per-node effect.
-    pub(crate) fn apply_if_static(self, tx: &mut Transaction<'_>, node: NodeId) -> Option<Self> {
+    pub(crate) fn apply_if_static(
+        mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+    ) -> Option<Self> {
         if self.vtable.is_reactive {
             return Some(self);
         }
         // SAFETY: `self.storage` holds the initialized payload matching `self.vtable`.
-        unsafe { (self.vtable.apply)(self.storage.0.as_ptr().cast::<u8>(), tx, node) };
+        unsafe {
+            (self.vtable.apply)(self.storage.0.get_mut().as_mut_ptr().cast::<u8>(), tx, node)
+        };
         None
     }
 
@@ -371,7 +398,7 @@ impl FastOp {
     #[inline]
     pub(crate) fn apply_reactive(&self, tx: &mut Transaction<'_>, node: NodeId) {
         // SAFETY: `self.storage` holds the initialized payload matching `self.vtable`.
-        unsafe { (self.vtable.apply)(self.storage.0.as_ptr().cast::<u8>(), tx, node) };
+        unsafe { (self.vtable.apply)(self.storage.0.get().cast::<u8>(), tx, node) };
     }
 }
 
@@ -442,123 +469,4 @@ pub(crate) fn apply_fast_batch_cx(batch: &[FastOp], cx: &mut MountCx<'_>, node: 
 }
 
 #[cfg(test)]
-mod tests {
-    use std::rc::Rc;
-
-    use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
-    use nativeview_reactive::{LocalSignal, Signal};
-    use nativeview_store::Rgba;
-    use nativeview_style::TypedStyle;
-    use nativeview_tables::tables::Visual;
-    use nativeview_tables::transform::Transform2D;
-    use nativeview_tables::TestIdExt;
-
-    use crate::{LeafNode, Node, ReactiveSurface};
-
-    #[test]
-    fn probe_verifies_single_effect_for_5_reactive_and_zero_for_5_static() {
-        let mut reactive = ReactiveSurface::new(SurfaceId::ROOT, || {
-            let op = Signal::new(0.5f32);
-            let bg = LocalSignal::new(ColorRgba::rgb(1, 2, 3));
-            let rad = Signal::new(4.0f32);
-            let tf = LocalSignal::new(Transform2D::IDENTITY);
-            let z = LocalSignal::new(Some(1i32));
-            Node::new()
-                .opacity(op)
-                .bg(bg)
-                .border_radius(rad)
-                .transform(tf)
-                .z_index(z)
-        });
-        reactive.reconcile(FrameId(1));
-        assert_eq!(reactive.probe().effects_run, 1);
-
-        let mut static_surf = ReactiveSurface::new(SurfaceId::ROOT, || {
-            LeafNode::new()
-                .opacity(0.5)
-                .bg(ColorRgba::rgb(1, 2, 3))
-                .border_radius(4.0)
-                .transform(Transform2D::IDENTITY)
-                .z_index(Some(1))
-        });
-        static_surf.reconcile(FrameId(1));
-        assert_eq!(static_surf.probe().effects_run, 0);
-    }
-
-    #[test]
-    fn oversized_fast_op_closure_boxes_and_drops_cleanly() {
-        let drop_token = Rc::new(());
-        let captured = Rc::clone(&drop_token);
-        let pad = [7u64; 8]; // 64 bytes > INLINE_BYTES (40 bytes) -> hits boxed FastOp fallback
-        let unmounted = Node::new()
-            .class(TypedStyle::new().opacity(0.2))
-            .opacity(move || {
-                let _keep = (&captured, pad[0]);
-                0.75f32
-            });
-        assert_eq!(Rc::strong_count(&drop_token), 2);
-        drop(unmounted);
-        assert_eq!(
-            Rc::strong_count(&drop_token),
-            1,
-            "dropping unmounted Node must drop boxed FastOp and ErasedClass without leaking"
-        );
-    }
-
-    #[test]
-    fn style_class_and_style_opt_ordering_parity() {
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-            let red = ColorRgba::rgb(200, 10, 10);
-            let blue = ColorRgba::rgb(10, 10, 200);
-            Node::new()
-                .child(
-                    LeafNode::new()
-                        .test_id("style-then-class")
-                        .style(TypedStyle::new().bg(red).border_width(3.0))
-                        .class(TypedStyle::new().bg(blue).radius(9.0)),
-                )
-                .child(
-                    LeafNode::new()
-                        .test_id("class-then-style")
-                        .class(TypedStyle::new().bg(blue).radius(9.0))
-                        .style(TypedStyle::new().bg(red).border_width(3.0)),
-                )
-                .child(
-                    LeafNode::new()
-                        .test_id("style-cleared-by-none")
-                        .style(TypedStyle::new().bg(red))
-                        .style_opt(None),
-                )
-                .child(
-                    LeafNode::new()
-                        .test_id("class-kept-when-style-opt-none")
-                        .class(TypedStyle::new().bg(blue))
-                        .style(TypedStyle::new().bg(red))
-                        .style_opt(None),
-                )
-        });
-        surface.reconcile(FrameId(1));
-        assert_eq!(surface.probe().effects_run, 0);
-
-        // `.style(...)` always overlays `.class(...)` regardless of builder call order.
-        for tid in ["style-then-class", "class-then-style"] {
-            let id = surface.store().find_by_test_id(tid).expect(tid);
-            let vis = surface.store().row::<Visual>(id);
-            assert_eq!(vis.background(), Rgba::rgb(200, 10, 10), "{tid}");
-            assert!((vis.border_width() - 3.0).abs() < 1e-6, "{tid}");
-            assert!((vis.border_radius() - 9.0).abs() < 1e-6, "{tid}");
-        }
-
-        let cleared = surface.store().find_by_test_id("style-cleared-by-none").expect("cleared");
-        assert!(surface.store().try_row::<Visual>(cleared).is_none());
-
-        let kept = surface
-            .store()
-            .find_by_test_id("class-kept-when-style-opt-none")
-            .expect("kept");
-        assert_eq!(
-            surface.store().row::<Visual>(kept).background(),
-            Rgba::rgb(10, 10, 200)
-        );
-    }
-}
+mod tests;

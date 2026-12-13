@@ -33,6 +33,17 @@ pub(crate) use hooks::{
 };
 
 impl TypedStyle {
+    #[inline(always)]
+    fn debug_assert_lazy_hooks(&self) {
+        debug_assert!(self.layout_ext.is_none() || self.layout_ext_hook.0.is_some());
+        debug_assert!(
+            (self.state_rules.is_none()
+                && self.responsive.is_none()
+                && self.container_rules.is_none())
+                || self.rules_hook.0.is_some()
+        );
+    }
+
     /// Writes only the `{Layout, Visual, Typography}` tables selected by `layers` into `node`
     /// without touching unselected style tables, overridden fields, or unrelated tables.
     pub fn apply_style_layers_to_tx(
@@ -42,6 +53,7 @@ impl TypedStyle {
         layers: u8,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        self.debug_assert_lazy_hooks();
         self.apply_style_layers_initial(tx, node, layers, overrides);
     }
 
@@ -336,6 +348,7 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        self.debug_assert_lazy_hooks();
         self.apply_style_layers_initial(
             tx,
             node,
@@ -389,6 +402,7 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        self.debug_assert_lazy_hooks();
         self.apply_style_layers_with_prev(
             prev,
             prev_overrides,
