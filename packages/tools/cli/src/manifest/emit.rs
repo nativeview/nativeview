@@ -190,6 +190,7 @@ pub(super) fn emit_ios_info_plist(
          \x20 <key>UISupportedInterfaceOrientations</key>\n\
          \x20 <array>\n\
          \x20   <string>UIInterfaceOrientationPortrait</string>\n\
+         \x20   <string>UIInterfaceOrientationPortraitUpsideDown</string>\n\
          \x20   <string>UIInterfaceOrientationLandscapeLeft</string>\n\
          \x20   <string>UIInterfaceOrientationLandscapeRight</string>\n\
          \x20 </array>\n\
@@ -323,6 +324,7 @@ pub(super) fn emit_ios_app_clip_info_plist(
          \x20 <key>UISupportedInterfaceOrientations</key>\n\
          \x20 <array>\n\
          \x20   <string>UIInterfaceOrientationPortrait</string>\n\
+         \x20   <string>UIInterfaceOrientationPortraitUpsideDown</string>\n\
          \x20   <string>UIInterfaceOrientationLandscapeLeft</string>\n\
          \x20   <string>UIInterfaceOrientationLandscapeRight</string>\n\
          \x20 </array>\n\

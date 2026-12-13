@@ -130,6 +130,7 @@ assets = ["popup.js"]
     assert!(ios_plist.contains("<key>UIDeviceFamily</key>"));
     assert!(ios_plist.contains("<key>UIApplicationSupportsIndirectInputEvents</key>\n  <true/>"));
     assert!(ios_plist.contains("<key>UISupportedInterfaceOrientations</key>"));
+    assert!(ios_plist.contains("<string>UIInterfaceOrientationPortraitUpsideDown</string>"));
     assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n    <true/>"));
     assert!(ios_plist.contains("<key>UISceneDelegateClassName</key>\n          <string>NvIosSceneDelegate</string>"));
 
@@ -665,6 +666,7 @@ ephemeral_notifications = true
     assert!(clip_plist.contains("<string>com.samuelscheit.portfolio.Clip</string>"));
     assert!(clip_plist.contains("<string>SamuelScheitClip</string>"));
     assert!(clip_plist.contains("<string>NvIosSceneDelegate</string>"));
+    assert!(clip_plist.contains("<string>UIInterfaceOrientationPortraitUpsideDown</string>"));
 
     let clip_ent = manifest
         .emit_ios_app_clip_entitlements_plist_with_team(&info, None)
