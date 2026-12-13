@@ -1,0 +1,199 @@
+name: Reusable iOS & App Clip Release
+
+on:
+  workflow_call:
+    inputs:
+      app-dir:
+        description: Path to the app directory or Cargo.toml (leave empty for repo root).
+        required: false
+        type: string
+        default: ""
+      package:
+        description: Optional Cargo package name (`-p <PACKAGE>`).
+        required: false
+        type: string
+        default: ""
+      team-id:
+        description: Apple Development Team ID (10-character `DEVELOPMENT_TEAM`).
+        required: true
+        type: string
+      sdk-root:
+        description: Path to the NativeView SDK checkout or submodule.
+        required: false
+        type: string
+        default: "vendor/nativeview"
+      init-submodule:
+        description: Initialize and fetch `sdk-root` as a git submodule when `.gitmodules` is present.
+        required: false
+        type: boolean
+        default: true
+      build-number:
+        description: Apple `CFBundleVersion` build number (defaults to `github.run_number`).
+        required: false
+        type: string
+        default: ""
+      upload:
+        description: Upload the signed `.xcarchive` to App Store Connect / TestFlight (`--upload`).
+        required: false
+        type: boolean
+        default: true
+      submit:
+        description: Also submit the uploaded build for App Store Review via the App Store Connect API (`--submit`).
+        required: false
+        type: boolean
+        default: false
+      macos-runner:
+        description: GitHub Actions macOS runner label.
+        required: false
+        type: string
+        default: "macos-15"
+      rust-target:
+        description: Rust target triple(s) to install via `setup-nv`.
+        required: false
+        type: string
+        default: "aarch64-apple-ios"
+      extra-args:
+        description: Optional extra flags appended to `nv build` (whitespace-separated).
+        required: false
+        type: string
+        default: ""
+    secrets:
+      APP_STORE_CONNECT_KEY_ID:
+        description: 10-character App Store Connect API Key ID.
+        required: false
+      APP_STORE_CONNECT_ISSUER_ID:
+        description: App Store Connect API Issuer ID UUID.
+        required: false
+      APP_STORE_CONNECT_KEY_P8:
+        description: Contents of `AuthKey_<KEY_ID>.p8` (raw PEM or base64-encoded).
+        required: false
+
+jobs:
+  ios-release:
+    runs-on: ${{ inputs.macos-runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Initialize NativeView SDK submodule
+        if: inputs.init-submodule
+        shell: bash
+        env:
+          SDK_ROOT: ${{ inputs.sdk-root }}
+        run: |
+          set -euo pipefail
+          if [ -f .gitmodules ]; then
+            git submodule update --init --depth 1 "$SDK_ROOT"
+          fi
+
+      - name: Set up NativeView CLI and iOS toolchain
+        uses: nativeview/nativeview/.github/actions/setup-nv@main
+        with:
+          sdk-root: ${{ inputs.sdk-root }}
+          target: ${{ inputs.rust-target }}
+
+      - name: Cache app Cargo build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-nv-ios-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-nv-ios-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+            ${{ runner.os }}-nv-ios-
+
+      - name: Check App Store Connect credentials
+        id: creds
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          INPUT_SUBMIT: ${{ inputs.submit }}
+        run: |
+          set -euo pipefail
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [ "$INPUT_SUBMIT" = "true" ]; then
+            echo "::error::submit=true requires APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, and APP_STORE_CONNECT_KEY_P8 secrets."
+            exit 1
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::APP_STORE_CONNECT_KEY_ID / APP_STORE_CONNECT_ISSUER_ID / APP_STORE_CONNECT_KEY_P8 secrets are not set; generating Xcode project without signed archive/upload."
+          fi
+
+      - name: Write App Store Connect API key
+        if: steps.creds.outputs.available == 'true'
+        shell: bash
+        env:
+          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          if printf '%s' "$ASC_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
+          else
+            printf '%s' "$ASC_KEY_P8" | base64 --decode > "$KEY_PATH"
+          fi
+          chmod 600 "$KEY_PATH"
+
+      - name: Build, archive, upload, and optionally submit iOS app
+        shell: bash
+        env:
+          INPUT_APP_DIR: ${{ inputs.app-dir }}
+          INPUT_PACKAGE: ${{ inputs.package }}
+          INPUT_TEAM_ID: ${{ inputs.team-id }}
+          INPUT_SDK_ROOT: ${{ inputs.sdk-root }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build-number }}
+          INPUT_UPLOAD: ${{ inputs.upload }}
+          INPUT_SUBMIT: ${{ inputs.submit }}
+          INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
+          CREDS_AVAILABLE: ${{ steps.creds.outputs.available }}
+          DEFAULT_BUILD_NUM: ${{ github.run_number }}
+          NV_ASC_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
+          NV_ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          NV_ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          BUILD_NUM="${INPUT_BUILD_NUMBER:-$DEFAULT_BUILD_NUM}"
+          SDK_ABS="$(cd "$INPUT_SDK_ROOT" && pwd -P)"
+
+          args=(build)
+          if [ -n "$INPUT_APP_DIR" ]; then
+            args+=("$INPUT_APP_DIR")
+          fi
+          if [ -n "$INPUT_PACKAGE" ]; then
+            args+=(-p "$INPUT_PACKAGE")
+          fi
+          args+=(
+            --target ios
+            --release
+            --team "$INPUT_TEAM_ID"
+            --build-number "$BUILD_NUM"
+            --sdk-root "$SDK_ABS"
+          )
+
+          if [ "$CREDS_AVAILABLE" = "true" ]; then
+            args+=(--archive)
+            if [ "$INPUT_SUBMIT" = "true" ]; then
+              args+=(--submit)
+            elif [ "$INPUT_UPLOAD" = "true" ]; then
+              args+=(--upload)
+            fi
+          else
+            args+=(--xcode-only)
+          fi
+
+          if [ -n "$INPUT_EXTRA_ARGS" ]; then
+            read -r -a extra <<< "$INPUT_EXTRA_ARGS"
+            args+=("${extra[@]}")
+          fi
+
+          echo "Running: nv ${args[*]}"
+          nv "${args[@]}"
+
+      - name: Clean up API key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
