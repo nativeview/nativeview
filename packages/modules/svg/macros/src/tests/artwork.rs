@@ -207,6 +207,44 @@ fn runtime_byte_boundary_never_changes_color_or_geometry() {
 }
 
 #[test]
+fn fallback_respects_inherited_and_fixed_colors_without_rewriting_references() {
+    for color in [
+        r#"color="inherit""#,
+        r#"color="currentColor""#,
+        r#"style="color: currentColor""#,
+    ] {
+        let markup = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="1 2 4 4" {color}>
+              <style>.edge {{ stroke: currentColor }}</style>
+              <defs><path id="cuRRENTcolor" d="M1 2L5 2L3 6Z" fill="current&#67;olor"/></defs>
+              <use href="#cuRRENTcolor" class="edge"/>
+              <path d="M1 2L5 2L3 6Z" style="fill: cuRRENTcolor;stroke: currentColor"/>
+              <g color="#12ab34"><path d="M1 2L5 2L3 6Z" color="currentColor" fill="currentColor"/></g>
+            </svg>"##
+        );
+        let p = picture("inherited.svg", &markup);
+        let shapes = p.shapes();
+        assert_eq!(shapes.len(), 3);
+        for shape in &shapes[..2] {
+            assert_eq!(
+                shape.fill,
+                Some(Paint::CurrentColor { alpha: 255 }),
+                "{color}"
+            );
+            assert_eq!(
+                shape.stroke,
+                Some(Paint::CurrentColor { alpha: 255 }),
+                "{color}"
+            );
+        }
+        assert_eq!(
+            shapes[2].fill,
+            Some(Paint::Color(ColorRgba::rgb(18, 171, 52)))
+        );
+    }
+}
+
+#[test]
 fn local_paths_use_the_picture_limits_without_relaxing_the_runtime_parser() {
     for commands in [MAX_SVG_PATH_COMMANDS + 1, MAX_SVG_CMDS, MAX_SVG_CMDS + 1] {
         let data = "L1 0L0 1".repeat((commands - 1) / 2);

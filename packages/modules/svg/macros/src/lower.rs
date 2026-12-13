@@ -27,7 +27,10 @@ const SENTINEL_B_HEX: &str = "#fe01fd";
 /// Parses `markup` with `usvg` (offline, zero system fonts) and lowers the simplified scene tree
 /// into an [`SvgPicture`].
 pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
-    let doc = parse_xml(markup)?;
+    let parsed = parse_xml(markup)?;
+    let normalized = normalize_paint_attributes(&parsed);
+    let markup = normalized.as_deref().unwrap_or(markup);
+    let doc = if normalized.is_some() { parse_xml(markup)? } else { parsed };
     let root = doc.root_element();
     if root.tag_name().name() != "svg"
         || !matches!(root.tag_name().namespace(), None | Some(SVG_NS))
@@ -48,8 +51,8 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
             .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
             .ok_or("invalid SVG start tag")?;
         let probe = |color| {
-            let mut input = markup.to_owned();
-            input.insert_str(start + offset, &format!(" color=\"{color}\""));
+            let (before, after) = markup.split_at(start + offset);
+            let input = format!("{before} color=\"{color}\"{after}");
             parse_usvg(&parse_xml(&input)?)
         };
         (probe(SENTINEL_A_HEX)?, Some(probe(SENTINEL_B_HEX)?))
@@ -110,6 +113,65 @@ fn parse_xml(markup: &str) -> Result<Document<'_>, String> {
         ..Default::default()
     };
     Document::parse_with_options(markup, options).map_err(|e| format!("malformed SVG markup: {e}"))
+}
+
+/// usvg recognizes only the exact paint spelling `currentColor`. On the `color`
+/// property itself it means inheritance. Normalize just these XML values, leaving
+/// IDs, URLs, other styles and path data untouched. Copy at most once in source order.
+fn normalize_paint_attributes(doc: &Document<'_>) -> Option<String> {
+    fn keyword(name: &str, value: &str) -> Option<&'static str> {
+        let canonical = match name {
+            "color" => "inherit",
+            "fill" | "stroke" | "stop-color" | "flood-color" => "currentColor",
+            _ => return None,
+        };
+        value.trim().eq_ignore_ascii_case("currentColor").then_some(canonical)
+    }
+
+    let xml = doc.input_text();
+    let mut out = String::new();
+    let mut cursor = 0;
+    let mut replace = |span: std::ops::Range<usize>, value: &str| {
+        if &xml[span.clone()] != value {
+            out.push_str(&xml[cursor..span.start]);
+            out.push_str(value);
+            cursor = span.end;
+        }
+    };
+    let root = doc.root_element();
+    for node in root.descendants().filter(|n| n.is_element()) {
+        if !matches!(node.tag_name().namespace(), None | Some(SVG_NS)) {
+            continue;
+        }
+        for attr in node.attributes().filter(|a| a.namespace().is_none()) {
+            let name = attr.name();
+            let value = attr.value();
+            if node == root && name == "color"
+                && (value.trim() == "inherit" || keyword(name, value).is_some())
+            {
+                // The probes supply the inherited color as a root presentation attribute.
+                replace(attr.range(), "");
+            } else if let Some(paint) = keyword(name, value) {
+                replace(attr.range_value(), paint);
+            } else if name == "style" {
+                let span = attr.range_value();
+                let mut start = span.start;
+                for decl in xml[span].split(';') {
+                    if let Some((property, raw)) = decl.split_once(':')
+                        && let Some(paint) = keyword(property.trim(), raw)
+                    {
+                        replace(start + property.len() + 1..start + decl.len(), paint);
+                    }
+                    start += decl.len() + 1;
+                }
+            }
+        }
+    }
+    if cursor == 0 {
+        return None;
+    }
+    out.push_str(&xml[cursor..]);
+    Some(out)
 }
 
 /// Scans the raw XML for elements `usvg` would silently discard when built without `text` or
