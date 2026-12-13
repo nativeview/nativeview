@@ -65,9 +65,9 @@ Depend on `nativeview_svg_flutter` (which re-exports the pure-Dart `nativeview_s
 `SvgPicture::from_markup` and `svg_picture!` intentionally reject features that cannot be represented accurately across all native vector backends rather than producing silent approximations:
 
 - **Supported**: `<svg>` (`viewBox` or numeric `width`/`height`), `<g>`, `<defs>`, `<use href="#id">`, `<path>`, `<rect>` (including `rx`/`ry`), `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>`, `<linearGradient>` & `<radialGradient>` (`userSpaceOnUse` and `objectBoundingBox`, `href`/`xlink:href`, `gradientTransform`, `spreadMethod`, `<stop>`), `<clipPath>` (`userSpaceOnUse`), `<filter>` (`<feGaussianBlur>`, `<feDropShadow>`), `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `stroke-dashoffset`, `fill-rule`, `fill-opacity`, `stroke-opacity`, `opacity`, `color` / `currentColor`, 2D `transform`, and inline `style="..."`. Compile-time `svg_picture!` also supports CSS `<style>` blocks, `<symbol>`, and Figma filter graphs via host-only `usvg` lowering.
-- **Rejected with an explicit error**: `<text>`, `<image>`, `<mask>`, `<pattern>`, `<foreignObject>`, non-normal `mix-blend-mode`, strokes under anisotropic transforms, unsupported filter primitives (such as `<feTurbulence>`), and XML DTDs.
+- **Rejected with an explicit error**: `<text>`, `<image>`, `<mask>`, `<pattern>`, `<foreignObject>`, non-normal `mix-blend-mode`, strokes under anisotropic transforms, and unsupported filter primitives (such as `<feTurbulence>`).
 
-All untrusted or decoded inputs are bounded by hard caps before allocation or GPU recording:
+The build macro accepts local UTF-8 files up to 8 MiB. It ignores the standard SVG 1.1 public doctype without reading the referenced DTD. Internal subsets and other DTDs are rejected. The runtime parser rejects all DTDs.
 
 | Constant | Limit | Enforced On |
 | :--- | :--- | :--- |

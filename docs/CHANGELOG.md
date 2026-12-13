@@ -6,6 +6,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Compile-time SVG artwork
 
+`svg_picture!` accepts local UTF-8 files up to 8 MiB and ignores the standard SVG 1.1 public doctype offline. Larger illustrations and CSS-styled exports preserve the authored `viewBox` origin, transformed geometry and `currentColor` tint. Runtime markup stays limited to 1 MiB and rejects DTDs.
+
 `svg_picture!` and `icon!` now validate and hash static pictures on the build host. Dense drawings can be used in a Rust `const` without increasing the compiler's constant evaluation budget. The same picture and resource limits apply.
 
 ---

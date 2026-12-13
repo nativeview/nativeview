@@ -10,16 +10,19 @@ mod color_matrix;
 mod filter;
 mod lower;
 mod paint;
+mod source;
 
 use std::path::{Path, PathBuf};
 
 use nativeview_store::FlatResource;
 use nativeview_svg::macro_support::{compile_error, ident, single_string_arg, svg_picture_block};
-use nativeview_svg::{SvgMarkupError, SvgPicture};
+use nativeview_svg::{SvgMarkupError, SvgPicture, MAX_SVG_MARKUP_BYTES};
 use proc_macro::TokenStream;
 
 /// `svg_picture!("assets/icons/house.svg")`: the [`nativeview_svg::SvgPicture`] of an SVG file (path
-/// relative to the calling crate's `Cargo.toml`), lowered and validated at compile time. Markup
+/// relative to the calling crate's `Cargo.toml`), lowered and validated at compile time. Local
+/// UTF-8 files can be up to 8 MiB. The standard SVG 1.1 public doctype is ignored without
+/// fetching the DTD. The usual picture and resource limits still apply. Markup
 /// outside the supported vector illustration subset (`<text>`, `<image>`, `<mask>`, `<pattern>`,
 /// non-normal blend modes, unsupported filter primitives) is a compile error naming the file and
 /// the reason; editing the file rebuilds the caller. The calling crate depends on `nativeview-svg`
@@ -50,7 +53,7 @@ fn emit_baked_picture(baked: BakedPicture) -> TokenStream {
 /// validates the SVG file at `path` into canonical flat `SvgPicture` words.
 fn bake(path: &Path) -> Result<BakedPicture, String> {
     let shown = path.display();
-    let markup = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
+    let markup = source::read_svg(path).map_err(|e| format!("{shown}: {e}"))?;
     let picture = lower_markup(&markup).map_err(|e| format!("{shown}: {e}"))?;
     let mut words = Vec::new();
     if !picture.write_words(&mut words) {
@@ -64,6 +67,11 @@ fn bake(path: &Path) -> Result<BakedPicture, String> {
 }
 
 fn lower_markup(markup: &str) -> Result<SvgPicture, String> {
+    // Choose the host parser by source length. A TooLarge from an attempted runtime
+    // parse is a structural limit (nodes, nesting, shapes, etc.), not a retry signal.
+    if markup.len() > MAX_SVG_MARKUP_BYTES {
+        return lower::lower_via_usvg(markup);
+    }
     match SvgPicture::from_markup(markup) {
         Ok(pic) => Ok(pic),
         Err(
@@ -75,6 +83,8 @@ fn lower_markup(markup: &str) -> Result<SvgPicture, String> {
 
 #[cfg(test)]
 mod tests {
+    mod artwork;
+
     use super::*;
 
     fn write(name: &str, body: &str) -> PathBuf {

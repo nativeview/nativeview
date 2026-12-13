@@ -10,6 +10,8 @@ extern crate proc_macro;
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
 use crate::flat::{compute_svg_resource_hash_const, validate_svg_words_const};
+#[cfg(feature = "markup")]
+pub use crate::markup::{parse_view_box, MAX_DEPTH as MAX_XML_DEPTH, MAX_XML_NODES};
 
 /// Builds `::core::compile_error!(msg)` at [`Span::call_site`].
 #[must_use]

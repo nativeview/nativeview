@@ -39,9 +39,10 @@ use crate::{
 
 /// Maximum accepted markup size (bounds adversarial inputs before XML parsing).
 pub const MAX_SVG_MARKUP_BYTES: usize = 1 << 20;
-/// Maximum XML node count and element nesting depth.
-const MAX_XML_NODES: u32 = 1 << 16;
-const MAX_DEPTH: usize = 64;
+/// Maximum XML node count for markup parsing and macro lowering.
+pub const MAX_XML_NODES: u32 = 1 << 16;
+/// Maximum element nesting depth for markup parsing and macro lowering.
+pub const MAX_DEPTH: usize = 64;
 pub(super) const SVG_NS: &str = "http://www.w3.org/2000/svg";
 pub(super) const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 
@@ -173,15 +174,20 @@ pub(super) fn is_svg(n: Node<'_, '_>, name: &str) -> bool {
 
 fn view_box(root: Node<'_, '_>) -> Result<(f32, f32, f32, f32), SvgMarkupError> {
     if let Some(v) = root.attribute("viewBox") {
-        return match number_list("viewBox", v)?.as_slice() {
-            &[x, y, w, h] if w > 0.0 && h > 0.0 => Ok((x, y, w, h)),
-            _ => Err(invalid("viewBox", v)),
-        };
+        return parse_view_box(v);
     }
     let dim = |name| root.attribute(name).map(|v| length(name, v)).transpose();
     match (dim("width")?, dim("height")?) {
         (Some(w), Some(h)) if w > 0.0 && h > 0.0 => Ok((0.0, 0.0, w, h)),
         _ => Err(SvgMarkupError::MissingViewBox),
+    }
+}
+
+/// Parses the authored coordinate box, including its origin.
+pub fn parse_view_box(value: &str) -> Result<(f32, f32, f32, f32), SvgMarkupError> {
+    match number_list("viewBox", value)?.as_slice() {
+        &[x, y, w, h] if w > 0.0 && h > 0.0 => Ok((x, y, w, h)),
+        _ => Err(invalid("viewBox", value)),
     }
 }
 
