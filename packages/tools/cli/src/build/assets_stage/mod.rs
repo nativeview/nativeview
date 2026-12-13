@@ -80,7 +80,8 @@ pub(crate) fn discover_app_assets(manifest_dir: &Path) -> Result<Vec<DiscoveredA
         format!("failed to canonicalize '{}': {e}", assets_dir.display())
     })?;
     let mut out = Vec::new();
-    walk_assets_dir(&canonical_root, &assets_dir, "", &mut out)?;
+    let mut active_dirs = vec![canonical_root.clone()];
+    walk_assets_dir(&canonical_root, &assets_dir, "", &mut active_dirs, &mut out)?;
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(out)
 }
@@ -89,6 +90,7 @@ fn walk_assets_dir(
     canonical_root: &Path,
     dir: &Path,
     rel_prefix: &str,
+    active_dirs: &mut Vec<PathBuf>,
     out: &mut Vec<DiscoveredAsset>,
 ) -> Result<(), String> {
     let mut entries: Vec<_> = fs::read_dir(dir)
@@ -125,7 +127,17 @@ fn walk_assets_dir(
         let meta = fs::metadata(&canonical)
             .map_err(|e| format!("failed to stat '{}': {e}", canonical.display()))?;
         if meta.is_dir() {
-            walk_assets_dir(canonical_root, &path, &rel_path, out)?;
+            if active_dirs.iter().any(|anc| anc == &canonical) {
+                return Err(format!(
+                    "asset directory symlink cycle detected at '{}' (points to '{}')",
+                    path.display(),
+                    canonical.display()
+                ));
+            }
+            active_dirs.push(canonical);
+            let res = walk_assets_dir(canonical_root, &path, &rel_path, active_dirs, out);
+            active_dirs.pop();
+            res?;
         } else if meta.is_file() {
             validate_manifest_rel_path(&rel_path).map_err(|e| e.to_string())?;
             let bytes = fs::read(&canonical)
@@ -149,56 +161,78 @@ fn walk_assets_dir(
 
 /// Returns `true` when `rel_path` matches any glob pattern in `patterns`.
 ///
-/// Supported wildcards:
-/// - `**`: matches zero or more path segments (including `/`)
-/// - `*`: matches zero or more non-`/` characters
-/// - `?`: matches any single non-`/` character
+/// Supported wildcards (segment-aware on `/`):
+/// - `**`: matches zero or more full path segments
+/// - `*`: matches zero or more characters within a single path segment
+/// - `?`: matches any single Unicode scalar (`char`) within a single path segment
 pub(crate) fn matches_bundle_include(rel_path: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|pat| glob_match(pat, rel_path))
 }
 
 fn glob_match(pattern: &str, text: &str) -> bool {
-    let p = pattern.as_bytes();
-    let t = text.as_bytes();
-    glob_match_bytes(p, t)
+    let pat_segs: Vec<&str> = pattern.split('/').collect();
+    let text_segs: Vec<&str> = text.split('/').collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+
+    while ti < text_segs.len() {
+        if pi < pat_segs.len() && pat_segs[pi] == "**" {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if pi < pat_segs.len() && glob_match_segment(pat_segs[pi], text_segs[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat_segs.len() && pat_segs[pi] == "**" {
+        pi += 1;
+    }
+    pi == pat_segs.len()
 }
 
-fn glob_match_bytes(p: &[u8], t: &[u8]) -> bool {
-    if p.is_empty() {
-        return t.is_empty();
-    }
-    if p.len() >= 2 && p[0] == b'*' && p[1] == b'*' {
-        let rest = if p.len() >= 3 && p[2] == b'/' { &p[3..] } else { &p[2..] };
-        // `**/` can match zero segments (directly against `t`) or consume one character at a time.
-        if glob_match_bytes(rest, t) {
-            return true;
+fn glob_match_segment(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
         }
-        if !t.is_empty() {
-            return glob_match_bytes(p, &t[1..]);
-        }
-        return false;
     }
-    match p[0] {
-        b'*' => {
-            if glob_match_bytes(&p[1..], t) {
-                return true;
-            }
-            if !t.is_empty() && t[0] != b'/' {
-                return glob_match_bytes(p, &t[1..]);
-            }
-            false
-        }
-        b'?' => !t.is_empty() && t[0] != b'/' && glob_match_bytes(&p[1..], &t[1..]),
-        ch => !t.is_empty() && t[0] == ch && glob_match_bytes(&p[1..], &t[1..]),
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
     }
+    pi == p.len()
 }
 
 /// Stages `<manifest_dir>/assets/` according to `spec.assets` (`bundle`, `hybrid`, or `remote`):
+/// - Clears stale bundled assets, stale `assets.nvmanifest`, and stale `<cdn_out_dir>/cdn-assets`
+///   before emitting fresh outputs so incremental builds and mode switches never leave leftovers.
 /// - Copies bundled files into the target bundle's `assets/` directory.
 /// - In `hybrid` / `remote` modes, writes content-addressed remote files to
 ///   `<cdn_out_dir>/cdn-assets/<sha256_hex>/<rel_path>` and emits binary `assets.nvmanifest`.
-/// - In `bundle` mode (or when no `<manifest_dir>/assets/` exists), removes any stale
-///   `assets.nvmanifest` from the bundle root.
 pub(crate) fn stage_assets(spec: &AssetStageSpec<'_>) -> Result<StagedAssetsReport, String> {
     let bundle_assets_dir = if spec.bundle_is_assets_dir {
         spec.bundle_root.to_path_buf()
@@ -206,17 +240,22 @@ pub(crate) fn stage_assets(spec: &AssetStageSpec<'_>) -> Result<StagedAssetsRepo
         spec.bundle_root.join(APP_ASSET_DIR)
     };
     let manifest_out_path = spec.bundle_root.join(ASSET_MANIFEST_FILENAME);
+    let cdn_root = spec.cdn_out_dir.join(CDN_ASSETS_DIR);
 
     let discovered = discover_app_assets(spec.manifest_dir)?;
     if discovered.is_empty() {
+        remove_stale_dir(&bundle_assets_dir)?;
         remove_stale_file(&manifest_out_path)?;
+        remove_stale_dir(&cdn_root)?;
         return Ok(StagedAssetsReport::default());
     }
 
     let mut report = StagedAssetsReport::default();
 
     if spec.assets.mode == AssetDeliveryMode::Bundle {
+        remove_stale_dir(&bundle_assets_dir)?;
         remove_stale_file(&manifest_out_path)?;
+        remove_stale_dir(&cdn_root)?;
         for asset in &discovered {
             copy_asset_file(&asset.src_path, &bundle_assets_dir.join(&asset.rel_path))?;
             report.bundled_paths.push(asset.rel_path.clone());
@@ -230,7 +269,10 @@ pub(crate) fn stage_assets(spec: &AssetStageSpec<'_>) -> Result<StagedAssetsRepo
             spec.assets.mode.as_str()
         )
     })?;
-    let cdn_root = spec.cdn_out_dir.join(CDN_ASSETS_DIR);
+    remove_stale_dir(&bundle_assets_dir)?;
+    remove_stale_file(&manifest_out_path)?;
+    remove_stale_dir(&cdn_root)?;
+
     let mut entries = Vec::with_capacity(discovered.len());
 
     for asset in &discovered {
@@ -318,6 +360,17 @@ fn copy_asset_file(src: &Path, dst: &Path) -> Result<(), String> {
 
 fn remove_stale_file(path: &Path) -> Result<(), String> {
     if path.exists() {
+        fs::remove_file(path)
+            .map_err(|e| format!("failed to remove stale '{}': {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn remove_stale_dir(path: &Path) -> Result<(), String> {
+    if path.is_dir() {
+        fs::remove_dir_all(path)
+            .map_err(|e| format!("failed to remove stale '{}': {e}", path.display()))?;
+    } else if path.exists() {
         fs::remove_file(path)
             .map_err(|e| format!("failed to remove stale '{}': {e}", path.display()))?;
     }

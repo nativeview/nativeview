@@ -545,12 +545,7 @@ fn build_android_compose_apk(
     let info = app.manifest_app_info();
     println!("==> Synthesizing cached Android Compose project in {}...", project_dir.display());
     let proj = synthesize_compose_project(
-        &project_dir,
-        &app.manifest_dir,
-        sdk_root.path(),
-        &toolchain.sdk_root,
-        manifest,
-        &info,
+        &project_dir, &app.manifest_dir, sdk_root.path(), &toolchain.sdk_root, manifest, &info,
         &app.host_modules,
     )?;
 
@@ -572,11 +567,7 @@ fn build_android_compose_apk(
         bundle_is_assets_dir: true,
     })?;
 
-    let (task, variant_dir) = if release {
-        ("assembleRelease", "release")
-    } else {
-        ("assembleDebug", "debug")
-    };
+    let (task, variant_dir) = if release { ("assembleRelease", "release") } else { ("assembleDebug", "debug") };
     println!("==> Assembling Android Compose APK via gradlew ({task}, signing: {})...", signing.mode_summary());
     let mut cmd = Command::new(&gradlew);
     apply_jdk_env(&mut cmd, &toolchain.jdk);
@@ -617,12 +608,7 @@ pub(crate) fn build_android_apk(
     let app_id = manifest.resolved_android_id(&info).map_err(|e| e.to_string())?;
     let debug_ks = android_debug_keystore(&app.target_directory);
     let signing = resolve_android_signing(
-        manifest,
-        signing_cli,
-        debug_ks,
-        release,
-        &app.manifest_dir,
-        &OsEnv,
+        manifest, signing_cli, debug_ks, release, &app.manifest_dir, &OsEnv,
     )?;
 
     let jdk_req = match shell {
@@ -634,11 +620,7 @@ pub(crate) fn build_android_apk(
     if toolchain.jdk.switched
         && let Some(home) = &toolchain.jdk.java_home
     {
-        println!(
-            "==> Selected HotSpot JDK for Android ({} build): {}",
-            shell.as_str(),
-            home.display()
-        );
+        println!("==> Selected HotSpot JDK for Android ({} build): {}", shell.as_str(), home.display());
     }
 
     let libs = build_shared_android_native_libs(

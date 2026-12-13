@@ -32,6 +32,9 @@ pub(crate) struct IosAppClipXcodeSpec<'a> {
     pub host_lib_name: &'a str,
     pub frameworks: &'a [String],
     pub link_flags: &'a [String],
+    /// Relative staging subdir under `out_dir` (e.g. `"clip-assets-stage"`) when
+    /// `[apple.app_clip.assets]` overrides the main app's `[assets]` delivery config.
+    pub assets_stage_rel_dir: Option<&'a str>,
 }
 
 /// Inputs required to emit a ready-to-open iOS Xcode project under `out_dir`.

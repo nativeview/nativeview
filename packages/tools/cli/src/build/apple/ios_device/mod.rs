@@ -428,6 +428,39 @@ pub(crate) fn build_ios_device_app(
         raw.map(|xml| apply_plist_build_number(&xml, opts.build_number.as_deref()))
     });
     let clip_ent = manifest.emit_ios_app_clip_entitlements_plist_for_xcode(&info);
+    let main_assets = manifest.resolved_assets(false);
+    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+        manifest_dir: &app.manifest_dir,
+        bundle_root: out_dir,
+        cdn_out_dir: out_dir,
+        assets: &main_assets,
+        bundle_is_assets_dir: false,
+    })?;
+    let clip_assets_stage_rel = if manifest
+        .apple
+        .app_clip
+        .as_ref()
+        .is_some_and(|c| c.assets.is_some())
+    {
+        let clip_stage_dir = out_dir.join("clip-assets-stage");
+        let clip_assets = manifest.resolved_assets(true);
+        crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+            manifest_dir: &app.manifest_dir,
+            bundle_root: &clip_stage_dir,
+            cdn_out_dir: &clip_stage_dir,
+            assets: &clip_assets,
+            bundle_is_assets_dir: false,
+        })?;
+        Some("clip-assets-stage")
+    } else {
+        let stale_clip_stage = out_dir.join("clip-assets-stage");
+        if stale_clip_stage.is_dir() {
+            fs::remove_dir_all(&stale_clip_stage)
+                .map_err(|e| format!("failed to remove stale '{}': {e}", stale_clip_stage.display()))?;
+        }
+        None
+    };
+
     let app_clip_spec = manifest.apple.app_clip.as_ref().map(|clip| {
         let (clip_host_lib_name, clip_fws, clip_flags) = match clip_link_manifest.as_ref() {
             Some(cm) => ("libnv_ios_clip_host.a", cm.frameworks.as_slice(), cm.link_flags.as_slice()),
@@ -452,17 +485,9 @@ pub(crate) fn build_ios_device_app(
             host_lib_name: clip_host_lib_name,
             frameworks: clip_fws,
             link_flags: clip_flags,
+            assets_stage_rel_dir: clip_assets_stage_rel,
         }
     });
-
-    let resolved_assets = manifest.resolved_assets(opts.app_clip);
-    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
-        manifest_dir: &app.manifest_dir,
-        bundle_root: out_dir,
-        cdn_out_dir: out_dir,
-        assets: &resolved_assets,
-        bundle_is_assets_dir: false,
-    })?;
 
     println!("==> Generating {executable}.xcodeproj...");
     let xcode_out = emit_ios_xcode_project(&IosXcodeProjectSpec {

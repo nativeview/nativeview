@@ -345,6 +345,26 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         };
         let clip_fw_embed_build_id = pbx_id(&format!("buildfile:clip:embed:NvApp.framework:{cexe}"));
 
+        let clip_assets_group_id = pbx_id(&format!("group:clip-assets:{cexe}"));
+        let (clip_has_bundled_assets, clip_has_asset_manifest, clip_app_assets_ref_id, clip_asset_manifest_ref_id) =
+            if let Some(stage_rel) = clip.assets_stage_rel_dir {
+                let stage_dir = spec.out_dir.join(stage_rel);
+                (
+                    stage_dir.join(nativeview_resources::APP_ASSET_DIR).is_dir(),
+                    stage_dir.join(nativeview_assets::ASSET_MANIFEST_FILENAME).is_file(),
+                    pbx_id(&format!("fileref:clip:assets:{cexe}")),
+                    pbx_id(&format!("fileref:clip:assets.nvmanifest:{cexe}")),
+                )
+            } else {
+                (
+                    has_bundled_assets,
+                    has_asset_manifest,
+                    app_assets_ref_id.clone(),
+                    asset_manifest_ref_id.clone(),
+                )
+            };
+        let clip_has_any_resources = has_assets || clip_has_bundled_assets || clip_has_asset_manifest;
+
         build_files.push_str(&format!(
             "\t\t{clip_main_m_build_id} /* main.m in Sources */ = {{isa = PBXBuildFile; fileRef = {main_m_ref_id} /* main.m */; }};\n\
              \t\t{clip_embed_in_main_build_id} /* {cexe}.app in Embed App Clips */ = {{isa = PBXBuildFile; fileRef = {clip_app_ref_id} /* {cexe}.app */; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};\n"
@@ -354,14 +374,14 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
                 "\t\t{clip_assets_build_id} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {assets_ref_id} /* Assets.xcassets */; }};\n"
             ));
         }
-        if has_bundled_assets {
+        if clip_has_bundled_assets {
             build_files.push_str(&format!(
-                "\t\t{clip_app_assets_build_id} /* assets in Resources */ = {{isa = PBXBuildFile; fileRef = {app_assets_ref_id} /* assets */; }};\n"
+                "\t\t{clip_app_assets_build_id} /* assets in Resources */ = {{isa = PBXBuildFile; fileRef = {clip_app_assets_ref_id} /* assets */; }};\n"
             ));
         }
-        if has_asset_manifest {
+        if clip_has_asset_manifest {
             build_files.push_str(&format!(
-                "\t\t{clip_asset_manifest_build_id} /* assets.nvmanifest in Resources */ = {{isa = PBXBuildFile; fileRef = {asset_manifest_ref_id} /* assets.nvmanifest */; }};\n"
+                "\t\t{clip_asset_manifest_build_id} /* assets.nvmanifest in Resources */ = {{isa = PBXBuildFile; fileRef = {clip_asset_manifest_ref_id} /* assets.nvmanifest */; }};\n"
             ));
         }
         if has_app_fw {
@@ -377,6 +397,41 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
             pbx_quote(&format!("{cexe}.app")),
             pbx_quote(&clip_ent_filename),
         ));
+        if let Some(stage_rel) = clip.assets_stage_rel_dir
+            && (clip_has_bundled_assets || clip_has_asset_manifest)
+        {
+            let mut clip_asset_group_children = String::new();
+            if clip_has_bundled_assets {
+                file_refs.push_str(&format!(
+                    "\t\t{clip_app_assets_ref_id} /* assets */ = {{isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = \"<group>\"; }};\n"
+                ));
+                clip_asset_group_children.push_str(&format!(
+                    "\t\t\t\t{clip_app_assets_ref_id} /* assets */,\n"
+                ));
+            }
+            if clip_has_asset_manifest {
+                file_refs.push_str(&format!(
+                    "\t\t{clip_asset_manifest_ref_id} /* assets.nvmanifest */ = {{isa = PBXFileReference; lastKnownFileType = file; path = assets.nvmanifest; sourceTree = \"<group>\"; }};\n"
+                ));
+                clip_asset_group_children.push_str(&format!(
+                    "\t\t\t\t{clip_asset_manifest_ref_id} /* assets.nvmanifest */,\n"
+                ));
+            }
+            main_group_children.push_str(&format!(
+                "\t\t\t\t{clip_assets_group_id} /* {stage_rel} */,\n"
+            ));
+            extra_groups.push_str(&format!(
+                "\t\t{clip_assets_group_id} /* {stage_rel} */ = {{\n\
+                 \t\t\tisa = PBXGroup;\n\
+                 \t\t\tchildren = (\n\
+                 {clip_asset_group_children}\
+                 \t\t\t);\n\
+                 \t\t\tpath = {stage_rel_q};\n\
+                 \t\t\tsourceTree = \"<group>\";\n\
+                 \t\t}};\n",
+                stage_rel_q = pbx_quote(stage_rel),
+            ));
+        }
         if has_app_fw && clip.distinct_framework {
             file_refs.push_str(&format!(
                 "\t\t{clip_fw_ref_id} /* NvApp.framework */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = NvApp.framework; sourceTree = \"<group>\"; }};\n"
@@ -460,19 +515,19 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
             "\t\t\t\t{clip_sources_phase_id} /* Sources */,\n\
              \t\t\t\t{clip_frameworks_phase_id} /* Frameworks */,\n"
         ));
-        if has_any_resources {
+        if clip_has_any_resources {
             let mut clip_res_files = String::new();
             if has_assets {
                 clip_res_files.push_str(&format!(
                     "\t\t\t\t{clip_assets_build_id} /* Assets.xcassets in Resources */,\n"
                 ));
             }
-            if has_bundled_assets {
+            if clip_has_bundled_assets {
                 clip_res_files.push_str(&format!(
                     "\t\t\t\t{clip_app_assets_build_id} /* assets in Resources */,\n"
                 ));
             }
-            if has_asset_manifest {
+            if clip_has_asset_manifest {
                 clip_res_files.push_str(&format!(
                     "\t\t\t\t{clip_asset_manifest_build_id} /* assets.nvmanifest in Resources */,\n"
                 ));
@@ -1200,6 +1255,7 @@ mod tests {
                 host_lib_name: "libnv_ios_host.a",
                 frameworks: &frameworks,
                 link_flags: &[],
+                assets_stage_rel_dir: None,
             }),
             size_opt: false,
         };
@@ -1285,6 +1341,7 @@ mod tests {
                 host_lib_name: "libnv_ios_clip_host.a",
                 frameworks: &clip_frameworks,
                 link_flags: &clip_link_flags,
+                assets_stage_rel_dir: None,
             }),
             size_opt: false,
         };
@@ -1300,6 +1357,80 @@ mod tests {
         assert!(clip_script.contains("CARGO_PROFILE_FLAG=\"--profile clip\""));
         assert!(!clip_script.contains("-C opt-level=s"));
         assert!(clip_script.contains("strip -x \"$FW_DIR/NvApp\""));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn emits_distinct_main_and_clip_asset_refs_when_clip_overrides_assets() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("nv-xcode-clip-assets-test-{nanos}"));
+        // Main app: bundle mode (assets/ only, no assets.nvmanifest).
+        fs::create_dir_all(dir.join("assets")).unwrap();
+        fs::write(dir.join("assets/logo.png"), b"main-logo").unwrap();
+        // App Clip override: hybrid mode in clip-assets-stage/ (subset assets/ + assets.nvmanifest).
+        let clip_stage = dir.join("clip-assets-stage");
+        fs::create_dir_all(clip_stage.join("assets")).unwrap();
+        fs::write(clip_stage.join("assets/logo.png"), b"clip-logo").unwrap();
+        fs::write(clip_stage.join("assets.nvmanifest"), b"NVAM0001").unwrap();
+
+        let frameworks = vec!["UIKit".to_owned()];
+        let spec = IosXcodeProjectSpec {
+            out_dir: &dir,
+            executable: "Demo",
+            display_name: "Demo",
+            bundle_id: "io.example.demo",
+            version: "0.1.0",
+            build_number: None,
+            min_ios: "17.0",
+            team_id: Some("A1B2C3D4E5"),
+            info_plist_xml: "",
+            entitlements_xml: None,
+            pair_only: true,
+            static_app: false,
+            frameworks: &frameworks,
+            link_flags: &[],
+            app_manifest_path: Path::new("/repo/Cargo.toml"),
+            app_package_name: "demo",
+            app_lib_name: "demo",
+            cargo_target_dir: Path::new("/repo/target"),
+            framework_bundle_id: "io.example.demo.nvapp",
+            app: &Default::default(),
+            app_clip: Some(super::super::xcode_script::IosAppClipXcodeSpec {
+                executable: "DemoClip",
+                display_name: "Demo",
+                bundle_id: "io.example.demo.Clip",
+                info_plist_xml: "",
+                entitlements_xml: "",
+                invocation_url: None,
+                app_manifest_path: Path::new("/repo/Cargo.toml"),
+                app_package_name: "demo",
+                app_lib_name: "demo",
+                no_default_features: false,
+                features: &[],
+                profile: None,
+                distinct_framework: false,
+                framework_bundle_id: "io.example.demo.Clip.nvapp",
+                host_lib_name: "libnv_ios_host.a",
+                frameworks: &frameworks,
+                link_flags: &[],
+                assets_stage_rel_dir: Some("clip-assets-stage"),
+            }),
+            size_opt: false,
+        };
+        let (pbx, _, _) = render_pbxproj(&spec);
+        let main_assets_ref = pbx_id("fileref:assets:Demo");
+        let clip_assets_ref = pbx_id("fileref:clip:assets:DemoClip");
+        let clip_manifest_ref = pbx_id("fileref:clip:assets.nvmanifest:DemoClip");
+        let main_assets_build = pbx_id("buildfile:resources:assets:Demo");
+        let clip_assets_build = pbx_id("buildfile:clip:assets:DemoClip");
+        let clip_manifest_build = pbx_id("buildfile:clip:assets.nvmanifest:DemoClip");
+
+        assert_ne!(main_assets_ref, clip_assets_ref);
+        assert!(pbx.contains("path = \"clip-assets-stage\";"));
+        assert!(pbx.contains(&format!("{main_assets_build} /* assets in Resources */ = {{isa = PBXBuildFile; fileRef = {main_assets_ref} /* assets */; }};")));
+        assert!(pbx.contains(&format!("{clip_assets_build} /* assets in Resources */ = {{isa = PBXBuildFile; fileRef = {clip_assets_ref} /* assets */; }};")));
+        assert!(pbx.contains(&format!("{clip_manifest_build} /* assets.nvmanifest in Resources */ = {{isa = PBXBuildFile; fileRef = {clip_manifest_ref} /* assets.nvmanifest */; }};")));
 
         let _ = fs::remove_dir_all(&dir);
     }

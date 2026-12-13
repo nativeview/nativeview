@@ -36,6 +36,19 @@ fn glob_matching_handles_single_star_double_star_and_question_mark() {
     assert!(matches_bundle_include("img1.png", &pats));
     assert!(!matches_bundle_include("img12.png", &pats));
     assert!(!matches_bundle_include("media/hero.mp4", &pats));
+
+    // Segment-aware `**` regressions: `**` must match full path segments only.
+    assert!(matches_bundle_include("logo.png", &["**/logo.png".to_owned()]));
+    assert!(matches_bundle_include("icons/logo.png", &["**/logo.png".to_owned()]));
+    assert!(!matches_bundle_include("icons/mylogo.png", &["**/logo.png".to_owned()]));
+    assert!(matches_bundle_include("a/b", &["a/**/b".to_owned()]));
+    assert!(matches_bundle_include("a/x/y/b", &["a/**/b".to_owned()]));
+    assert!(!matches_bundle_include("a/xb", &["a/**/b".to_owned()]));
+
+    // Unicode `?` matches a single multi-byte scalar value within one segment.
+    assert!(matches_bundle_include("imgé.png", &["img?.png".to_owned()]));
+    assert!(matches_bundle_include("img🎨.png", &["img?.png".to_owned()]));
+    assert!(!matches_bundle_include("imgé1.png", &["img?.png".to_owned()]));
 }
 
 #[test]
@@ -160,4 +173,71 @@ fn discover_app_assets_rejects_escaping_symlink() {
 
     let err = discover_app_assets(&app_dir).unwrap_err();
     assert!(err.contains("escapes"), "unexpected error: {err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn discover_app_assets_rejects_internal_directory_symlink_cycle() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let app_dir = tmp.path().join("app");
+    fs::create_dir_all(app_dir.join("assets/sub")).unwrap();
+    fs::write(app_dir.join("assets/sub/ok.txt"), b"ok").unwrap();
+    symlink("..", app_dir.join("assets/sub/loop")).unwrap();
+
+    let err = discover_app_assets(&app_dir).unwrap_err();
+    assert!(err.contains("cycle"), "unexpected error: {err}");
+}
+
+#[test]
+fn stage_assets_cleans_stale_bundled_and_cdn_files_across_mode_switches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app_dir = tmp.path().join("app");
+    let bundle_root = tmp.path().join("bundle");
+    let out_dir = tmp.path().join("out");
+    seed_sample_assets(&app_dir);
+
+    // 1. Bundle mode: populates bundle/assets/*, no cdn-assets/.
+    stage_assets(&AssetStageSpec {
+        manifest_dir: &app_dir,
+        bundle_root: &bundle_root,
+        cdn_out_dir: &out_dir,
+        assets: &AssetsSection::default(),
+        bundle_is_assets_dir: false,
+    })
+    .unwrap();
+    assert!(bundle_root.join("assets/logo.png").is_file());
+    assert!(!out_dir.join(CDN_ASSETS_DIR).exists());
+
+    // 2. Switch to Remote mode: removes stale bundle/assets/ dir, emits cdn-assets/ + manifest.
+    let remote_cfg = AssetsSection {
+        mode: AssetDeliveryMode::Remote,
+        base_url: Some("https://cdn.example.com/v1".to_owned()),
+        bundle_include: Vec::new(),
+    };
+    stage_assets(&AssetStageSpec {
+        manifest_dir: &app_dir,
+        bundle_root: &bundle_root,
+        cdn_out_dir: &out_dir,
+        assets: &remote_cfg,
+        bundle_is_assets_dir: false,
+    })
+    .unwrap();
+    assert!(!bundle_root.join("assets").exists(), "stale bundled assets/ dir must be removed");
+    assert!(bundle_root.join(ASSET_MANIFEST_FILENAME).is_file());
+    assert!(out_dir.join(CDN_ASSETS_DIR).is_dir());
+
+    // 3. Switch back to Bundle mode: removes stale cdn-assets/ and assets.nvmanifest, restores assets/.
+    stage_assets(&AssetStageSpec {
+        manifest_dir: &app_dir,
+        bundle_root: &bundle_root,
+        cdn_out_dir: &out_dir,
+        assets: &AssetsSection::default(),
+        bundle_is_assets_dir: false,
+    })
+    .unwrap();
+    assert!(bundle_root.join("assets/logo.png").is_file());
+    assert!(!bundle_root.join(ASSET_MANIFEST_FILENAME).exists());
+    assert!(!out_dir.join(CDN_ASSETS_DIR).exists(), "stale cdn-assets/ must be removed");
 }
