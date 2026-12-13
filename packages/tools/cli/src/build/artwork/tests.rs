@@ -309,7 +309,7 @@ fn view_and_compose_share_launcher_resources_and_prune_removed_icons() {
         fs::write(&icon, encode_rgba_png(8, 8, &rgba.repeat(64)).unwrap()).unwrap();
     };
     write([30, 75, 120, 255]);
-    let build = |manifest| {
+    let build = |manifest: &NvManifest| {
         synthesize_compose_project(&project, root, root, root, manifest, &info, &[]).unwrap()
     };
     let app = NvManifest::parse_toml("[app]\nid = 'org.test.probe'\nicon = 'icon.png'").unwrap();
