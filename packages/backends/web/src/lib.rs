@@ -210,7 +210,7 @@ pub use ssg::{
     prerender_nv_app_frame0, WebSsgDocumentOptions,
 };
 #[cfg(feature = "ssr")]
-pub use ssr::{SsrDocumentOptions, SsrOutput};
+pub use ssr::{minify_css, SsrDocumentOptions, SsrOutput};
 #[cfg(feature = "ssr")]
 pub use ssr_stream::{
     PendingStreamSlot, SsrDeltaChunk, SsrStyleTracker, StreamSlotState, StreamingShellOutput,

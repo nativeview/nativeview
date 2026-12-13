@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web SSR CSS minification, view transitions and soft-navigation hook
+
+`nativeview-backend-web` now exports `minify_css` for spec-safe CSS minification, enables cross-document `@view-transition{navigation:auto}` by default on emitted SSR/static documents (opt-out via `SsrDocumentOptions::disable_view_transitions`), and dispatches `nv:navigate` on `window` (and syncs `documentElement.lang`) when the built-in soft-navigation script swaps `#nv-root`.
+
+---
+
 ## iOS single-line text field padding
 
 `NvIosTextField` now derives `UIEdgeInsets` from the node’s CSS content box and applies those insets to each `bounds` rectangle UIKit passes to `textRectForBounds:`, `placeholderRectForBounds:` and `editingRectForBounds:`, instead of reusing a fixed cached content rectangle that could clip text during measurement or resize.

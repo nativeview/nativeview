@@ -75,6 +75,8 @@ pub struct SsrDocumentOptions {
     pub body_scripts: Option<String>,
     /// When `true`, injects the inline `<script data-nv-replay>` pre-hydration capture script.
     pub enable_event_replay: bool,
+    /// When `true`, omits the default `@view-transition{navigation:auto}` rule from the document.
+    pub disable_view_transitions: bool,
     /// Optional per-request CSP `nonce` stamped onto emitted `<style>` tags.
     pub style_nonce: Option<String>,
 }
@@ -117,11 +119,98 @@ pub(crate) fn push_hashes_csv(hashes: &[String], out: &mut String) {
     }
 }
 
+/// Spec-safe CSS minifier: strips comments outside strings, collapses whitespace, and trims
+/// redundant spaces around structural punctuation while preserving UTF-8, descendant
+/// pseudo-selectors (`div :hover`), and `calc(...)` arithmetic spacing.
+pub fn minify_css(css: &str) -> String {
+    let bytes = css.as_bytes();
+    let mut out = String::with_capacity(css.len());
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    let mut pending_space = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !b.is_ascii() {
+            if pending_space && !out.is_empty() {
+                let prev = out.as_bytes()[out.len() - 1];
+                if !matches!(prev, b'{' | b'}' | b';' | b':' | b',' | b'>' | b'~' | b'(') {
+                    out.push(' ');
+                }
+            }
+            pending_space = false;
+            let ch = css[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if let Some(q) = quote {
+            out.push(b as char);
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 1;
+                let ch = css[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            pending_space = true;
+            i += 1;
+            continue;
+        }
+        let no_space_before = matches!(b, b'{' | b'}' | b';' | b',' | b'>' | b'~' | b')');
+        if b == b'}' && out.ends_with(';') {
+            out.pop();
+        }
+        if pending_space && !out.is_empty() && !no_space_before {
+            let prev = out.as_bytes()[out.len() - 1];
+            let no_space_after_prev =
+                matches!(prev, b'{' | b'}' | b';' | b':' | b',' | b'>' | b'~' | b'(');
+            if !no_space_after_prev {
+                out.push(' ');
+            }
+        }
+        pending_space = false;
+        if b == b'\'' || b == b'"' {
+            quote = Some(b);
+        }
+        out.push(b as char);
+        i += 1;
+    }
+    out
+}
+
 /// Appends `<style data-nv-base[ nonce]>` with breakout-escaped reset CSS.
 pub(crate) fn push_base_style_tag(ssr: &SsrOutput, nonce: Option<&str>, out: &mut String) {
+    push_base_style_tag_with_vt(ssr, nonce, true, out);
+}
+
+pub(crate) fn push_base_style_tag_with_vt(
+    ssr: &SsrOutput,
+    nonce: Option<&str>,
+    view_transitions: bool,
+    out: &mut String,
+) {
     out.push_str("<style data-nv-base");
     write_style_nonce_attr(nonce, out);
     out.push('>');
+    if view_transitions {
+        out.push_str("@view-transition{navigation:auto}");
+    }
     push_style_css_escaped(ssr.base_css, out);
     out.push_str("</style>");
 }
@@ -220,7 +309,7 @@ impl WebBackend {
                 doc.push_str("\">");
             }
         }
-        push_base_style_tag(ssr, nonce, &mut doc);
+        push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
         push_ssr_style_tag(ssr, nonce, &mut doc);
         push_stylesheet_links(&opts.stylesheet_links, &mut doc);
         if let Some(ref extra) = opts.head_extra {
@@ -416,11 +505,40 @@ mod format_doc_tests {
             head_extra: Some("<style data-extra>body{margin:0}</style>".to_owned()),
             body_scripts: Some("<script>console.log(1)</script>".to_owned()),
             enable_event_replay: true,
+            disable_view_transitions: false,
             style_nonce: Some("abc123".to_owned()),
         };
         let via_render = web.render_ssr_document(&store, &opts);
         let ssr = web.render_ssr(&store);
         let via_format = WebBackend::format_ssr_document(&ssr, &opts);
         assert_eq!(via_format, via_render);
+        assert!(via_format.contains("@view-transition{navigation:auto}"));
+    }
+
+    #[test]
+    fn minify_css_preserves_strings_calc_and_descendant_pseudos() {
+        let input = "/* comment */\n.a, .b > :hover {\n  width: calc(100% - 20px);\n  content: \"a : b /* kept */ →\";\n}\n";
+        let out = minify_css(input);
+        assert_eq!(
+            out,
+            ".a,.b>:hover{width:calc(100% - 20px);content:\"a : b /* kept */ →\"}"
+        );
+        assert_eq!(minify_css("div :hover { color: red; }"), "div :hover{color:red}");
+    }
+
+    #[test]
+    fn view_transitions_enabled_by_default_and_opt_out_supported() {
+        let store = NodeStore::new();
+        let web = WebBackend::new();
+        let default_doc = web.render_ssr_document(&store, &SsrDocumentOptions::default());
+        assert!(default_doc.contains("@view-transition{navigation:auto}"));
+        let opt_out = web.render_ssr_document(
+            &store,
+            &SsrDocumentOptions {
+                disable_view_transitions: true,
+                ..Default::default()
+            },
+        );
+        assert!(!opt_out.contains("@view-transition"));
     }
 }
