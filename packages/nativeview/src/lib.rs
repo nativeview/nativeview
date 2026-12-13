@@ -6,7 +6,7 @@
 //!
 //! ## Quick Start
 //!
-//! Add `nativeview` to your `Cargo.toml` (default features enable `core`, `ui`, and `router`):
+//! Add `nativeview` to your `Cargo.toml` (default features enable `core`, `ui`, `router`, and `web-dom`):
 //!
 //! ```toml
 //! [dependencies]
@@ -18,6 +18,8 @@
 //! and fine-grained [`Signal`](crate::reactive::Signal)s:
 //!
 //! ```rust
+//! # #[cfg(feature = "ui")]
+//! # fn main() {
 //! use nativeview::prelude::*;
 //!
 //! #[component]
@@ -39,6 +41,9 @@
 //!         }
 //!     }
 //! }
+//! # }
+//! # #[cfg(not(feature = "ui"))]
+//! # fn main() {}
 //! ```
 //!
 //! ## Testing UI Headlessly (Zero Window Required)
@@ -82,11 +87,15 @@
 //! | `core` *(default)* | Data-oriented `NodeStore`, `view!`, push-pull signals, `TypedStyle`, C ABI | `store`, `view`, `reactive`, `style`, `app`, `engine`, `abi` |
 //! | `ui` *(default)* | OKLCH 4-polarity design system, 40+ accessible primitives, i18n, UI modules | `ui`, `i18n`, `modules` |
 //! | `router` *(default)* | Type-safe nested routing, tabs, modals, and browser history | `router` |
+//! | `web-dom` *(default)* | Browser JS/DOM integration (`wasm-bindgen`/`web-sys`/`js-sys`) on `wasm32`; disable for non-browser WASM guests | Forwarded to framework crates |
+//! | `devtools` | Opt-in DevTools table reflection, component provenance, and binary protocol | Forwarded to core & desktop crates |
 //! | `headless` | Pure-Rust Taffy layout, hit-testing, semantics, and Frame-0 testing | [`backends::headless`](https://docs.rs/nativeview-backend-headless), [`layout`](https://docs.rs/nativeview-layout) |
 //! | `desktop` | Embedded `winit` + Skia desktop runner (`Metal` / `Vulkan` / `D3D12` / CPU) | [`backends::skia`](https://docs.rs/nativeview-backend-skia), [`skia_desktop`](https://docs.rs/nativeview-backend-skia-desktop), [`runtime`](https://docs.rs/nativeview-runtime) |
 //! | `tui` | Terminal cell-grid backend (`TuiBackend`), 20 TUI module leaves, and motion hooks | [`backends::tui`](https://docs.rs/nativeview-backend-tui), [`tui`](crate::tui), [`layout`](https://docs.rs/nativeview-layout) |
-//! | `web` | Browser WASM DOM sync, hydration, and semantic HTML5 islands | [`backends::web`](https://docs.rs/nativeview-backend-web), [`web_runtime`](https://docs.rs/nativeview-backend-web-runtime) |
-//! | `ssr` | Out-of-order streaming Declarative Shadow DOM SSR over Hyper | [`ssr`](https://docs.rs/nativeview-ssr), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`query`](https://docs.rs/nativeview-query) |
+//! | `web-core` | Minimal Web DOM backend, runtime, and islands without optional `web-*` module presets or `ssr` | [`web`](crate::web), [`backends::web`](https://docs.rs/nativeview-backend-web), [`backends::web_runtime`](https://docs.rs/nativeview-backend-web-runtime) |
+//! | `web-hydrate` | Opt-in positional SSR DOM hydration on top of `web-core` (zero `ssr`/`base64` dependency) | `web-core` + `hydrate` |
+//! | `web` | Standard browser WASM DOM preset (`web-core` + `web-html`, `web-accessibility`, `web-link`, `web-image`, `web-svg`, `web-motion`, `web-controls`) | [`web`](crate::web), [`backends::web`](https://docs.rs/nativeview-backend-web), [`backends::web_runtime`](https://docs.rs/nativeview-backend-web-runtime) |
+//! | `ssr` | Semantic HTML5 SSR, out-of-order streaming Declarative Shadow DOM SSR over Hyper, and 0ms snapshots (enables `web`) | [`ssr`](https://docs.rs/nativeview-ssr), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`query`](https://docs.rs/nativeview-query) |
 //! | `rpc` / `rpc-web` / `rpc-wasip2` / `rpc-wire` | Integer-keyed CBOR RPC across Hyper, Fetch, WASI-P2, and QUIC/WT/WSS | [`rpc`](https://docs.rs/nativeview-rpc), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`http_web`](https://docs.rs/nativeview-http-web), [`http_wasip2`](https://docs.rs/nativeview-http-wasip2) |
 //! | `query` | Flat-SoA reactive query cache, optimistic layers, and `NV0Q` hydration | [`query`](https://docs.rs/nativeview-query), [`query_view`](https://docs.rs/nativeview-query-view) |
 //! | `sync` / `sync-web` / `sync-server` | Sans-I/O CRDT [`SyncDoc`](https://docs.rs/nativeview-sync) rooms and zero-alloc presence | [`sync`](https://docs.rs/nativeview-sync), [`sync_view`](https://docs.rs/nativeview-sync-view), [`sync_web`](https://docs.rs/nativeview-sync-web), [`sync_server`](https://docs.rs/nativeview-sync-server) |

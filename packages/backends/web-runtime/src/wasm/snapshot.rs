@@ -345,11 +345,15 @@ impl Drop for SnapshotPersistenceGuard {
 
 /// No-op snapshot trigger handle when `feature = "ssr"` is disabled.
 #[cfg(not(feature = "ssr"))]
-#[derive(Clone, Default)]
-pub struct SnapshotTrigger;
+#[derive(Clone)]
+pub struct SnapshotTrigger(());
 
 #[cfg(not(feature = "ssr"))]
 impl SnapshotTrigger {
+    #[allow(dead_code)]
+    pub(crate) const fn new_noop() -> Self {
+        Self(())
+    }
     /// No-op when `feature = "ssr"` is disabled.
     pub fn schedule_debounced(&self) {}
     /// Returns `false` when `feature = "ssr"` is disabled.

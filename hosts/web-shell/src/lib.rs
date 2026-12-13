@@ -99,9 +99,11 @@ pub use nativeview_example_issues_client::wasm_probe::{
 pub use nativeview_web_probes::*;
 #[cfg(target_arch = "wasm32")]
 pub use wasm_shell::{
-    active_shell_count, active_surface_ids, hydrate_web_app, hydrate_web_app_on_surface,
-    registered_web_apps, start_web_app, start_web_app_on_surface, WebAppController,
+    active_shell_count, active_surface_ids, registered_web_apps, start_web_app,
+    start_web_app_on_surface, WebAppController,
 };
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub use wasm_shell::{hydrate_web_app, hydrate_web_app_on_surface};
 #[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub use wasm_shell::{render_web_app_ssr_bundle, render_web_app_ssr_document};
 #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]

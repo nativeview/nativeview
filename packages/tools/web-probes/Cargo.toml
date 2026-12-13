@@ -30,6 +30,8 @@ issues-probes = [
 ]
 # Live conformance, semantic-style, hostile-frame, parity, native-component, and host-service probes.
 dev-probes = [
+    "nativeview-backend-web/ssr",
+    "nativeview-backend-web-runtime/dev",
     "dep:nativeview-accessibility-web",
     "dep:nativeview-backend-web-runtime",
     "dep:nativeview-canvas",
@@ -96,7 +98,7 @@ nativeview-web-html-web = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nativeview-abi = { workspace = true }
-nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
+nativeview-backend-web = { workspace = true, features = ["hydrate"] }
 nativeview-engine = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }

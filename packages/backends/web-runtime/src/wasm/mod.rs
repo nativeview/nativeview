@@ -13,6 +13,8 @@ pub mod hotreload;
 pub mod pair;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
 pub mod popup;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod registry;
 pub mod safe_area;
 #[cfg(target_arch = "wasm32")]
 pub mod snapshot;

@@ -18,7 +18,7 @@
 //! ## Quick Start
 //!
 //! Render a subtree with [`WebStoreRenderer::render_ssr`] on native servers or `wasm32`.
-//! The default `ssr` feature also provides standalone documents with generated CSS.
+//! Enable `features = ["ssr"]` for standalone documents with generated CSS.
 //!
 //! ```rust
 //! use nativeview_abi::SurfaceId;
@@ -48,6 +48,7 @@
 //! let fragment = backend.renderer().render_ssr(&store, NodeId::ROOT);
 //! assert!(fragment.contains("Hello from WebBackend"));
 //!
+//! // Requires `features = ["ssr"]`:
 //! # #[cfg(feature = "ssr")] {
 //! let doc = backend.render_ssr_document(&store, &nativeview_backend_web::SsrDocumentOptions {
 //!     title: "NativeView Web".into(),

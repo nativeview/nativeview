@@ -24,10 +24,10 @@
 //!   deadline passes before the slop or the release.
 //!
 //! [`CoreRecognizer::takes_over`] winners take the pointer from the app (W3C `pointercancel`, the
-//! press loses `:active`). Deadlines are armed lazily on the frame clock ([`GestureArenas::arm`])
-//! because host event timestamps and the tick clock are different clocks; [`GestureArenas::demand`]
-//! reports `AfterMs(min deadline)` and `Idle` without one, so idle arenas cost no frames.
-//! Everything is fixed-capacity: zero heap allocations.
+//! press loses `:active`). Deadlines are armed lazily on the frame clock (`GestureArenas::arm`,
+//! enabled by the `physics` feature) because host event timestamps and the tick clock are different
+//! clocks; `GestureArenas::demand` reports `AfterMs(min deadline)` and `Idle` without one, so idle
+//! arenas cost no frames. Everything is fixed-capacity: zero heap allocations.
 //!
 //! Installed gesture engines (`nativeview_layout::GestureEngine`, a module recognizing taps, pans,
 //! pinches and custom gestures over the same samples) share the vocabulary here: the recognizer

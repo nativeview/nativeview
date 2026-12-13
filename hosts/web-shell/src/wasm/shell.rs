@@ -367,10 +367,12 @@ pub fn start_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Resu
 pub fn start_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     boot_web_app(slug, sid, mount_id, ws_url, false)
 }
+#[cfg(feature = "hydrate")]
 #[wasm_bindgen]
 pub fn hydrate_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     boot_web_app(slug, DEFAULT_SURFACE_ID.raw(), mount_id, ws_url, true)
 }
+#[cfg(feature = "hydrate")]
 #[wasm_bindgen]
 pub fn hydrate_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     boot_web_app(slug, sid, mount_id, ws_url, true)

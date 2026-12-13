@@ -34,7 +34,7 @@ crate with `features = ["web"]` or `features = ["ssr"]` (re-exported as `nativev
 ## Quick Start
 
 Render a subtree with [`WebStoreRenderer::render_ssr`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebStoreRenderer%3A%3Arender_ssr) on native servers or `wasm32`.
-The default `ssr` feature also provides standalone documents with generated CSS.
+Enable `features = ["ssr"]` for standalone documents with generated CSS.
 
 ```rust
 use nativeview_abi::SurfaceId;
@@ -64,6 +64,7 @@ backend.commit(&store, &changes).expect("commit");
 let fragment = backend.renderer().render_ssr(&store, NodeId::ROOT);
 assert!(fragment.contains("Hello from WebBackend"));
 
+// Requires `features = ["ssr"]`:
 let doc = backend.render_ssr_document(&store, &nativeview_backend_web::SsrDocumentOptions {
     title: "NativeView Web".into(),
     ..Default::default()

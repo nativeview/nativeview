@@ -142,6 +142,7 @@ impl WebAppConfig {
     }
 
     /// Renders `store` into an [`SsrOutput`] using a backend configured with this preset.
+    #[cfg(feature = "ssr")]
     #[must_use]
     pub fn render_ssr(&self, store: &NodeStore) -> SsrOutput {
         self.build_backend().render_ssr(store)
@@ -150,7 +151,16 @@ impl WebAppConfig {
     /// Renders `store` into an HTML fragment using a backend configured with this preset.
     #[must_use]
     pub fn render_html(&self, store: &NodeStore) -> String {
-        self.build_backend().render_html(store)
+        #[cfg(feature = "ssr")]
+        {
+            self.build_backend().render_html(store)
+        }
+        #[cfg(not(feature = "ssr"))]
+        {
+            self.build_backend()
+                .renderer()
+                .render_ssr(store, nativeview_abi::NodeId::ROOT)
+        }
     }
 
     /// Constructs a [`WebAppSession`] hosting `app` with this configuration's web systems and CSS
@@ -175,10 +185,10 @@ impl WebAppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(any(feature = "web-motion", feature = "web-link", feature = "web-svg"))]
+    #[cfg(all(feature = "ssr", any(feature = "web-motion", feature = "web-link", feature = "web-svg")))]
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
-    #[cfg(feature = "web-motion")]
+    #[cfg(all(feature = "ssr", feature = "web-motion"))]
     #[test]
     fn default_preset_registers_motion_web_system_and_emits_transition_css() {
         let backend = default_web_backend();
@@ -206,7 +216,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "web-link")]
+    #[cfg(all(feature = "ssr", feature = "web-link"))]
     #[test]
     fn default_preset_registers_link_web_system_and_emits_anchor_href() {
         let backend = default_web_backend();
@@ -228,7 +238,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "web-svg")]
+    #[cfg(all(feature = "ssr", feature = "web-svg"))]
     #[test]
     fn default_preset_registers_svg_web_system_and_emits_svg_markup() {
         let pic = nativeview_svg::SvgPicture::new(
@@ -292,5 +302,14 @@ mod tests {
         ))]
         assert!(!with_defaults.table_registry().is_empty());
         let _ = with_defaults;
+    }
+
+    #[test]
+    fn web_app_config_render_html_emits_root_fragment() {
+        let store = nativeview_store::NodeStore::new();
+        let html = WebAppConfig::new()
+            .with_default_systems(false)
+            .render_html(&store);
+        assert!(html.contains("<div"), "expected root HTML fragment, got: {html}");
     }
 }
