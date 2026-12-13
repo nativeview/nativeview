@@ -114,7 +114,86 @@ mod native {
         });
     }
 
-    criterion_group!(benches, bench_persistence, bench_input_chain);
+    #[cfg(feature = "dynamic-loader")]
+    fn bench_loader_staging(c: &mut Criterion) {
+        use std::io::Write;
+
+        use nativeview_engine::loader::bench_support::{
+            bench_in_place_claim_cold, bench_stage_private_copy,
+            bench_stage_private_copy_io_fallback,
+        };
+
+        const BENCH_DYLIB_BYTES: usize = 64 * 1024 * 1024;
+        let root = std::env::temp_dir().join(format!("nv-loader-bench-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let fw_dir = root.join("Bench.app").join("Contents").join("Frameworks");
+        std::fs::create_dir_all(&fw_dir).expect("create bench fw dir");
+
+        let chunk = vec![0x5Au8; 1024 * 1024];
+        let write_dense = |path: &std::path::Path| {
+            let mut f = std::fs::File::create(path).expect("create dense bench dylib");
+            for _ in 0..(BENCH_DYLIB_BYTES / chunk.len()) {
+                f.write_all(&chunk).expect("write dense chunk");
+            }
+            f.sync_all().expect("sync dense bench dylib");
+        };
+
+        let bundle_dylib = fw_dir.join("libnv_app.dylib");
+        let dev_dylib = root.join("libnv_app_dev.dylib");
+        write_dense(&bundle_dylib);
+        write_dense(&dev_dylib);
+        let bundle_canon = std::fs::canonicalize(&bundle_dylib).expect("canon bundle");
+        let dev_canon = std::fs::canonicalize(&dev_dylib).expect("canon dev");
+
+        let mut group = c.benchmark_group("loader_64mb");
+        group.sample_size(20);
+
+        group.bench_function("in_place_claim_cold_bundle", |b| {
+            b.iter(|| {
+                bench_in_place_claim_cold(
+                    black_box(&bundle_dylib),
+                    Some(bundle_canon.clone()),
+                )
+                .expect("bundle cold claim");
+            });
+        });
+
+        group.bench_function("in_place_claim_cold_sampled", |b| {
+            b.iter(|| {
+                bench_in_place_claim_cold(black_box(&dev_dylib), Some(dev_canon.clone()))
+                    .expect("sampled cold claim");
+            });
+        });
+
+        group.bench_function("stage_private_copy_default", |b| {
+            b.iter(|| {
+                let staged = bench_stage_private_copy(&root, black_box(&dev_dylib), "bench-cow", "g1")
+                    .expect("stage copy");
+                let _ = std::fs::remove_file(staged);
+            });
+        });
+
+        group.bench_function("stage_private_copy_io_fallback", |b| {
+            b.iter(|| {
+                let staged = bench_stage_private_copy_io_fallback(
+                    &root,
+                    black_box(&dev_dylib),
+                    "bench-io",
+                    "g1",
+                )
+                .expect("stage fallback");
+                let _ = std::fs::remove_file(staged);
+            });
+        });
+
+        group.finish();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(feature = "dynamic-loader"))]
+    fn bench_loader_staging(_c: &mut Criterion) {}
+
+    criterion_group!(benches, bench_persistence, bench_input_chain, bench_loader_staging);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

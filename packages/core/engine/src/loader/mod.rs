@@ -4,6 +4,8 @@
 //! `const` interface tables (`NvSurfaceApi`, plus optional `NvLayoutApi`, `NvComponentApi`,
 //! `NvDevApi`, `NvFrameApi`), and exposes direct zero-cost calls + state-preserving generation reloads.
 
+mod copy;
+mod in_place;
 mod reap;
 mod staging;
 
@@ -24,8 +26,8 @@ use crate::tracker::PointerCaptureRequest;
 
 pub use reap::reap_stale_staged_copies;
 pub use staging::{
-    MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, is_valid_nv_interface_symbol,
-    resolve_in_process_symbol, staging_dir,
+    MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, bench_support,
+    is_valid_nv_interface_symbol, resolve_in_process_symbol, staging_dir,
 };
 
 use crate::app_module::NvAppModule;
