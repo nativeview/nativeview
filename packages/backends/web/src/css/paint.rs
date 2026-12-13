@@ -6,11 +6,11 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, ColorSchemeHint, CornerCurve,
-    DropShadow, FontStyle, Interaction,
-    InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration,
-    Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace, WordBreak,
+    is_translucent_opacity, BackgroundFillRes, BackgroundPattern, BackgroundPatternRef, BoxShadows,
+    ColorSchemeHint, CornerCurve, DropShadow, FontStyle, Interaction, InteractionRef, Isolation,
+    Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PatternKind, PointerEvents, Scroll,
+    ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration, Transform, Typography,
+    UserSelect, Visibility, Visual, WhiteSpace, WordBreak,
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
@@ -21,6 +21,110 @@ use crate::css::box_shape::{
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
+
+pub(crate) fn write_background_pattern_css(pat: BackgroundPatternRef<'_>, out: &mut String) {
+    let kind = pat.kind();
+    let c = ColorRgba::from(pat.color());
+    let spacing = pat.spacing();
+    let stroke = pat.stroke();
+    if kind != PatternKind::None
+        && c.a > 0
+        && spacing.is_finite()
+        && spacing > 0.0
+        && stroke.is_finite()
+        && stroke > 0.0
+    {
+        match kind {
+            PatternKind::None => {}
+            PatternKind::Dots => {
+                out.push_str("background-image:radial-gradient(");
+                c.write_css(out);
+                out.push(' ');
+                crate::css::write_px(stroke, out);
+                out.push_str(",transparent ");
+                crate::css::write_px(stroke, out);
+                out.push_str(");background-size:");
+                crate::css::write_px(spacing, out);
+                out.push(' ');
+                crate::css::write_px(spacing, out);
+                out.push(';');
+            }
+            PatternKind::Grid => {
+                out.push_str("background-image:linear-gradient(to right,");
+                c.write_css(out);
+                out.push(' ');
+                crate::css::write_px(stroke, out);
+                out.push_str(",transparent ");
+                crate::css::write_px(stroke, out);
+                out.push_str("),linear-gradient(to bottom,");
+                c.write_css(out);
+                out.push(' ');
+                crate::css::write_px(stroke, out);
+                out.push_str(",transparent ");
+                crate::css::write_px(stroke, out);
+                out.push_str(");background-size:");
+                crate::css::write_px(spacing, out);
+                out.push(' ');
+                crate::css::write_px(spacing, out);
+                out.push(';');
+            }
+            PatternKind::Stripes => {
+                let angle = if pat.angle_deg().is_finite() { pat.angle_deg() } else { 45.0 };
+                out.push_str("background-image:repeating-linear-gradient(");
+                write_compact_num(angle, out);
+                out.push_str("deg,");
+                c.write_css(out);
+                out.push_str(" 0,");
+                c.write_css(out);
+                out.push(' ');
+                crate::css::write_px(stroke, out);
+                out.push_str(",transparent ");
+                crate::css::write_px(stroke, out);
+                out.push_str(",transparent ");
+                crate::css::write_px(spacing, out);
+                out.push_str(");");
+            }
+            PatternKind::Rings => {
+                let cx = if pat.center_x().is_finite() { pat.center_x().clamp(0.0, 1.0) } else { 0.5 };
+                let cy = if pat.center_y().is_finite() { pat.center_y().clamp(0.0, 1.0) } else { 0.5 };
+                let gap = (spacing - stroke).max(0.0);
+                out.push_str("background-image:repeating-radial-gradient(circle at ");
+                write_compact_num(cx * 100.0, out);
+                out.push_str("% ");
+                write_compact_num(cy * 100.0, out);
+                out.push_str("%,transparent 0,transparent ");
+                crate::css::write_px(gap, out);
+                out.push(',');
+                c.write_css(out);
+                out.push(' ');
+                crate::css::write_px(gap, out);
+                out.push(',');
+                c.write_css(out);
+                out.push(' ');
+                crate::css::write_px(spacing, out);
+                out.push_str(");");
+            }
+        }
+    }
+
+    let ms = pat.mask_start();
+    let me = pat.mask_end();
+    if ms.is_finite() && me.is_finite() && me > ms {
+        let angle = if pat.mask_angle_deg().is_finite() { pat.mask_angle_deg() } else { 180.0 };
+        let s_pct = ms.clamp(0.0, 1.0) * 100.0;
+        let e_pct = me.clamp(0.0, 1.0) * 100.0;
+        for prop in ["mask-image:", "-webkit-mask-image:"] {
+            out.push_str(prop);
+            out.push_str("linear-gradient(");
+            write_compact_num(angle, out);
+            out.push_str("deg,transparent ");
+            write_compact_num(s_pct, out);
+            out.push_str("%,#000 ");
+            write_compact_num(e_pct, out);
+            out.push_str("%);");
+        }
+    }
+}
 
 pub(crate) fn write_drop_shadow_css(
     offset_x: f32,
@@ -341,6 +445,10 @@ pub(super) fn write_visual_and_typography_css(
 
     if let Some(ds) = store.try_row::<DropShadow>(id) {
         write_drop_shadow_css(ds.offset_x(), ds.offset_y(), ds.blur_radius(), ds.color(), out);
+    }
+
+    if let Some(pat) = store.try_row::<BackgroundPattern>(id) {
+        write_background_pattern_css(pat, out);
     }
 
     if let Some(sc) = store.try_row::<Scroll>(id) {

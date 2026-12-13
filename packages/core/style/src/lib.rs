@@ -159,8 +159,9 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
     AnchorPlacement, AnchorSizeMatch, BoxShadow, FlexWrap, FontStyle, Isolation, Overflow,
-    OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign,
-    TextDecoration, TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
+    OverflowAnchor, OverflowWrap, OverscrollBehavior, PatternKind, PointerCaptureMode,
+    PointerEvents, TextAlign, TextDecoration, TextTransform, TouchAction, UserSelect, Visibility,
+    WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
@@ -179,6 +180,49 @@ impl From<MediaQuery> for ShowOn {
     #[inline]
     fn from(query: MediaQuery) -> Self {
         Self(query)
+    }
+}
+
+/// Repeating geometric background pattern and/or linear fade mask (`mask-image`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackgroundPatternStyle {
+    /// Pattern geometry kind (`None` for mask-only).
+    pub kind: PatternKind,
+    /// Pattern foreground color.
+    pub color: ColorRgba,
+    /// Cell spacing or repeat period in logical pixels (`> 0`).
+    pub spacing: f32,
+    /// Dot radius or line thickness in logical pixels (`> 0`).
+    pub stroke: f32,
+    /// Stripe angle in CSS degrees (`0°` = bottom->top, `45°` = diagonal).
+    pub angle_deg: f32,
+    /// Normalized horizontal center (`0.0..=1.0`) for concentric rings.
+    pub center_x: f32,
+    /// Normalized vertical center (`0.0..=1.0`) for concentric rings.
+    pub center_y: f32,
+    /// Linear fade mask angle in CSS degrees.
+    pub mask_angle_deg: f32,
+    /// Normalized transparent-end stop (`0.0..=1.0`) for `mask-image`.
+    pub mask_start: f32,
+    /// Normalized opaque-start stop (`0.0..=1.0`) for `mask-image` (`> mask_start` enables mask).
+    pub mask_end: f32,
+}
+
+impl Default for BackgroundPatternStyle {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            kind: PatternKind::None,
+            color: ColorRgba::TRANSPARENT,
+            spacing: 0.0,
+            stroke: 0.0,
+            angle_deg: 0.0,
+            center_x: 0.5,
+            center_y: 0.5,
+            mask_angle_deg: 180.0,
+            mask_start: 0.0,
+            mask_end: 0.0,
+        }
     }
 }
 
@@ -262,6 +306,8 @@ pub struct TypedStyle {
     pub background_fill: Option<BackgroundFill>,
     /// Alpha-channel drop shadow `(offset_x, offset_y, blur_radius, color)`.
     pub drop_shadow: Option<(f32, f32, f32, ColorRgba)>,
+    /// Repeating geometric background pattern and/or linear fade mask (`mask-image`).
+    pub background_pattern: Option<BackgroundPatternStyle>,
     /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
     pub clip_path: Option<BoxShape>,
     /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
@@ -338,6 +384,7 @@ impl TypedStyle {
             transform: None,
             background_fill: None,
             drop_shadow: None,
+            background_pattern: None,
             clip_path: None,
             border_shape: None,
             show_on: None,

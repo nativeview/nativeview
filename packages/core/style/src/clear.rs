@@ -451,6 +451,9 @@ impl TypedStyle {
         if self.drop_shadow.is_some() && next.is_none_or(|n| n.drop_shadow.is_none()) {
             tx.detach::<nativeview_tables::tables::DropShadow>(node);
         }
+        if self.background_pattern.is_some() && next.is_none_or(|n| n.background_pattern.is_none()) {
+            tx.detach::<nativeview_tables::tables::BackgroundPattern>(node);
+        }
         let drop_shadows = (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
             && self.box_shadows.is_some()
             && next.is_none_or(|n| n.box_shadows.is_none());

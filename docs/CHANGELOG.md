@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Repeating background patterns & linear fade masks (`nv.background_pattern`)
+
+Added the sparse `BackgroundPattern` table (`nv.background_pattern`) with `PatternKind` (`None`, `Dots`, `Grid`, `Stripes`, `Rings`), `TypedStyle` builders (`pattern_dots`, `pattern_grid`, `pattern_stripes`, `pattern_rings`, `mask_fade`), and Web CSS emission (`radial-gradient` / `linear-gradient` / `repeating-linear-gradient` / `repeating-radial-gradient` + `background-size` and `mask-image` / `-webkit-mask-image`).
+
+---
+
 ## Alpha-channel drop shadows (`nv.drop_shadow`)
 
 Added the sparse `DropShadow` table (`nv.drop_shadow`), `TypedStyle::drop_shadow(offset_x, offset_y, blur_radius, color)`, and `StylePatchExt::drop_shadow(...)` so transparent images and SVGs can cast silhouette-following drop shadows (`filter: drop-shadow(...)` on web, including `:hover` and conditional patches).

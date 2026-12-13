@@ -256,6 +256,21 @@ impl TypedStyle {
                 .blur_radius(blur)
                 .color(Rgba::from(color));
         }
+        if let Some(pat) = self.background_pattern
+            && !prev.is_some_and(|p| p.background_pattern == Some(pat))
+        {
+            tx.edit::<nativeview_tables::tables::BackgroundPattern>(node)
+                .kind(pat.kind)
+                .color(Rgba::from(pat.color))
+                .spacing(pat.spacing)
+                .stroke(pat.stroke)
+                .angle_deg(pat.angle_deg)
+                .center_x(pat.center_x)
+                .center_y(pat.center_y)
+                .mask_angle_deg(pat.mask_angle_deg)
+                .mask_start(pat.mask_start)
+                .mask_end(pat.mask_end);
+        }
         if (ov_sm & S_BG == 0)
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
             && let Some(ref fill) = self.background_fill
