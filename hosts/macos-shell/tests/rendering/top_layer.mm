@@ -188,6 +188,45 @@ void test_field_editor_modal_focus() {
   [view.nvHost clearNativeNodeViews];
 }
 
+void test_retained_overlay_paint() {
+  nv::apple::TopLayerHost host;
+  NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+  root.wantsLayer = YES;
+  host.ensure(root);
+  NSTextField *label = [NSTextField labelWithString:@"Overlay"];
+  label.frame = NSMakeRect(0, 0, 200, 80);
+  label.wantsLayer = YES;
+  nv::apple::NodeStyle style;
+  auto &fill = style.background_gradient.emplace();
+  fill.kind = nv::host::BackgroundFill::Kind::Linear;
+  fill.angle_deg = 180;
+  fill.stops = {{0, nv::host::rgba(255, 0, 0)}, {1, nv::host::rgba(0, 0, 255)}};
+  nv::apple::apply_common_layer_style(label.layer, style, label.bounds.size, true);
+  CALayer *paint = label.layer.sublayers.firstObject;
+  CHECK(paint != nil);
+  NvOverlayItem item{};
+  item.node_id = 2u;
+  item.width = 200.0f;
+  item.height = 80.0f;
+  std::array<NvOverlayItem, 1> items{item};
+  const std::array<NSView *, 1> views{label};
+  auto show = [&] {
+    host.set(nv::host::TopLayerPolicy(items, {}), views);
+    CHECK(label.superview == host.overlay && paint.superlayer == host.overlay.layer);
+  };
+  show();
+  items.front().x = 30;
+  items.front().width = 110;
+  show();
+  CHECK(near(paint.frame.origin.x, 30) && near(paint.bounds.size.width, 110));
+  host.set({}, {});
+  CHECK(label.superview == nil && paint.superlayer == label.layer);
+  show();
+  host.clear();
+  CHECK(label.superview == nil && paint.superlayer == label.layer);
+  nv::apple::remove_layer_style(label.layer);
+}
+
 }  // namespace
 
 int main() {
@@ -286,6 +325,7 @@ int main() {
 
     [view.nvHost clearNativeNodeViews];
     CHECK(overlayCont.subviews.count == 0u && !host.hasOpenModalOverlay);
+    test_retained_overlay_paint();
     test_field_editor_modal_focus();
     std::printf("macos_top_layer_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }

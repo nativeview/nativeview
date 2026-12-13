@@ -30,7 +30,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Gradient backgrounds on AppKit and UIKit
 
-`TypedStyle::linear_gradient` and `TypedStyle::radial_gradient` now paint ordinary and rounded views without an explicit border shape. The gradient follows the view’s size and corner curve, stays behind text and children, and respects clipping. Transparent stops reveal the backdrop. Removing the fill restores the background color.
+`TypedStyle::linear_gradient` and `TypedStyle::radial_gradient` now paint ordinary and rounded views without an explicit border shape. The gradient follows the view’s size and corner curve, stays behind text and children, and respects clipping. Transparent stops reveal the backdrop. Removing the fill restores the background color. Diagonal gradients keep their angle on rectangular views. Backgrounds follow text and native controls through stacking changes and overlay dismissal.
 
 ---
 

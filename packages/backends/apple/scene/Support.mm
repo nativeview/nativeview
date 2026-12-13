@@ -20,7 +20,29 @@
 #include <vector>
 
 @implementation NvAppliedLayerStyle
+- (void)placePaintBelow:(CALayer *)layer {
+  CALayer *host = layer.superlayer;
+  if (host == nil || host != paintHostLayer.superlayer) return;
+  NSArray<CALayer *> *subs = host.sublayers;
+  const NSUInteger li = [subs indexOfObjectIdenticalTo:layer];
+  const NSUInteger si = [subs indexOfObjectIdenticalTo:paintHostLayer];
+  if (li != NSNotFound && si != NSNotFound && si + 1u != li) {
+    [paintHostLayer removeFromSuperlayer];
+    [host insertSublayer:paintHostLayer below:layer];
+  }
+}
+#if TARGET_OS_OSX
+// AppKit attaches and restacks backing layers after the NSView hierarchy changes.
+// Finish ordering in that same display pass, once the owner has its final position.
+- (void)layoutSublayersOfLayer:(CALayer *)paint {
+  if (paint == paintHostLayer) [self placePaintBelow:paintOwner];
+}
+#endif
 - (void)removePaint {
+#if TARGET_OS_OSX
+  paintHostLayer.delegate = nil;
+  paintOwner = nil;
+#endif
   [paintHostLayer removeFromSuperlayer];
   paintHostLayer = nil;
 }
@@ -184,21 +206,25 @@ void remove_layer_style(CALayer *layer) {
   objc_setAssociatedObject(layer, &kNvLayerStyleCacheKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+CALayer *sibling_host(CALayer *layer) {
+#if TARGET_OS_OSX
+  // The view hierarchy changes immediately. Its backing layers can still belong to
+  // the previous parent until AppKit displays the next frame.
+  if ([layer.delegate isKindOfClass:[NSView class]]) {
+    NSView *parent = ((NSView *)layer.delegate).superview;
+    if (parent != nil && parent.layer == nil) parent.wantsLayer = YES;
+    return parent.layer;
+  }
+#endif
+  return layer.superlayer;
+}
+
 void sync_outline_layer_host(CALayer *layer) {
   if (layer == nil) return;
   sync_box_paint_host(layer);
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) return;
-  CALayer *host = layer.superlayer;
-#if TARGET_OS_OSX
-  if (host == nil && [layer.delegate isKindOfClass:[NSView class]]) {
-    NSView *superview = ((NSView *)layer.delegate).superview;
-    if (superview != nil) {
-      superview.wantsLayer = YES;
-      host = superview.layer;
-    }
-  }
-#endif
+  CALayer *host = sibling_host(layer);
   const BOOL wantSibling = [outline.name isEqualToString:kNvOutlineSiblingName] && host != nil;
   if (wantSibling) {
     if (outline.superlayer != host) {

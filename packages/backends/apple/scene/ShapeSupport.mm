@@ -107,13 +107,13 @@ void nv_set_gradient_geometry(CAGradientLayer *g, const nv::host::BackgroundFill
     g.endPoint = CGPointMake(f.center_x + 0.5 * f.radius, f.center_y + 0.5 * f.radius);
   } else {
     g.type = kCAGradientLayerAxial;
-    // CSS angle: 0deg points up, 180deg down (y-down unit space); the gradient line spans the box
-    // corners: length = |w sin| + |h cos|.
+    // CA projects in unit coordinates. Scale the CSS normal by the box first, then
+    // span its extrema on the unit square so the corner colors remain the endpoints.
     const double rad = static_cast<double>(f.angle_deg) * M_PI / 180.0;
-    const double dx = std::sin(rad), dy = -std::cos(rad);
-    const double half = 0.5 * (std::fabs(w * dx) + std::fabs(h * dy));
-    g.startPoint = CGPointMake(0.5 - dx * half / w, 0.5 - dy * half / h);
-    g.endPoint = CGPointMake(0.5 + dx * half / w, 0.5 + dy * half / h);
+    const double a = w * std::sin(rad), b = -h * std::cos(rad);
+    const double k = 0.5 * (std::fabs(a) + std::fabs(b)) / (a * a + b * b);
+    g.startPoint = CGPointMake(0.5 - a * k, 0.5 - b * k);
+    g.endPoint = CGPointMake(0.5 + a * k, 0.5 + b * k);
   }
 }
 
@@ -269,33 +269,34 @@ void sync_box_paint_host(CALayer *layer) {
   NvAppliedLayerStyle *state = applied_layer_style(layer);
   if (state == nil || state->paintHostLayer == nil) return;
   CALayer *paint = state->paintHostLayer;
-  CALayer *host = layer.superlayer;
-#if TARGET_OS_OSX
-  if (state->paintAsSibling && host == nil && [layer.delegate isKindOfClass:[NSView class]]) {
-    NSView *superview = ((NSView *)layer.delegate).superview;
-    if (superview != nil) {
-      superview.wantsLayer = YES;
-      host = superview.layer;
-    }
-  }
-#endif
-  if (state->paintAsSibling && host != nil) {
+  CALayer *host = state->paintAsSibling ? sibling_host(layer) : nil;
+  if (host != nil) {
     if (paint.superlayer != host) {
       [paint removeFromSuperlayer];
       if (layer.superlayer == host) [host insertSublayer:paint below:layer];
       else [host insertSublayer:paint atIndex:0u];
-    } else if (layer.superlayer == host) {
-      NSArray<CALayer *> *subs = host.sublayers;
-      const NSUInteger li = [subs indexOfObjectIdenticalTo:layer];
-      const NSUInteger si = [subs indexOfObjectIdenticalTo:paint];
-      if (li != NSNotFound && si != NSNotFound && si + 1u != li) {
-        [paint removeFromSuperlayer];
-        [host insertSublayer:paint below:layer];
-      }
     }
-    if (paint.geometryFlipped != layer.geometryFlipped) paint.geometryFlipped = layer.geometryFlipped;
+    // A flipped AppKit view's own geometryFlipped changes as it attaches to a
+    // flipped parent. The relative contents orientation is stable across mounting.
+    const BOOL flipped = layer.contentsAreFlipped != host.contentsAreFlipped;
+    if (paint.geometryFlipped != flipped) paint.geometryFlipped = flipped;
     mirror_layer_geometry(paint, layer);
+#if TARGET_OS_OSX
+    if (state->paintOwner != layer) {
+      state->paintOwner = layer;
+      paint.delegate = state;
+    }
+    [paint setNeedsLayout];
+#else
+    [state placePaintBelow:layer];
+#endif
   } else {
+#if TARGET_OS_OSX
+    if (state->paintOwner != nil) {
+      paint.delegate = nil;
+      state->paintOwner = nil;
+    }
+#endif
     if (paint.superlayer != layer) {
       [paint removeFromSuperlayer];
       [layer insertSublayer:paint atIndex:0u];

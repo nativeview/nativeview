@@ -177,6 +177,20 @@ void test_offscreen_capture_hybrid_2x() {
   [root teardownNvSession];
 }
 
+void define_linear(nv::host::Nv02Writer &w, uint32_t resource, float angle) {
+  using nv::host::BackgroundFill;
+  using nv::host::rgba;
+  nv::host::BinWriter fill;
+  fill.u32(static_cast<uint32_t>(BackgroundFill::Kind::Linear));
+  fill.f32(angle);
+  fill.u32(2u);
+  fill.f32(0.0f);
+  fill.u32(rgba(255, 0, 0));
+  fill.f32(1.0f);
+  fill.u32(rgba(0, 0, 255));
+  w.define_resource(resource, nv::host::kBackgroundFillKind, fill.bytes());
+}
+
 void test_gradient_backgrounds() {
   using nv::host::BackgroundFill;
   using nv::host::length_points;
@@ -211,15 +225,7 @@ void test_gradient_backgrounds() {
   CHECK(w.set(4u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, static_cast<uint32_t>(-3)));
   CHECK(w.set(4u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(255, 255, 255)));
   CHECK(w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(0, 0, 0)));
-  nv::host::BinWriter fill;
-  fill.u32(static_cast<uint32_t>(BackgroundFill::Kind::Linear));
-  fill.f32(90.0f);
-  fill.u32(2u);
-  fill.f32(0.0f);
-  fill.u32(rgba(255, 0, 0));
-  fill.f32(1.0f);
-  fill.u32(rgba(0, 0, 255));
-  w.define_resource(1u, nv::host::kBackgroundFillKind, fill.bytes());
+  define_linear(w, 1u, 90.0f);
   for (uint32_t node : {2u, 3u}) {
     CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(200)));
     CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(100)));
@@ -260,7 +266,7 @@ void test_gradient_backgrounds() {
   CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_SHAPE, 0u));
   CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_CLIP_PATH, 2u));
   CHECK(w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 0));
-  fill.clear();
+  nv::host::BinWriter fill;
   fill.u32(static_cast<uint32_t>(BackgroundFill::Kind::Radial));
   fill.f32(0.25f);
   fill.f32(0.25f);
@@ -298,6 +304,69 @@ void test_gradient_backgrounds() {
   CHECK(solid.pixel_near(50, 225, 0, 0, 0));
 }
 
+void test_gradient_sibling_order() {
+  using nv::host::length_points;
+  using nv::host::rgba;
+  ScratchDir dir("nv-macos-sibling-paint");
+  const auto file = dir.file("overlap.png");
+  RCTNvMacComponentView *root = make_view();
+  [root.nvHost updateSurfaceWidth:400.0f height:300.0f scaleFactor:1.0f];
+  nv::host::Nv02Writer w;
+  auto capture = [&](uint64_t revision) {
+    const auto frame = w.finish(revision);
+    CHECK([root.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
+    CHECK(nv::apple::capture_view_to_png(root, 400, 300, 1.0f, file));
+    return decode_png_rgba(file);
+  };
+  w.create(1u);
+  for (uint32_t node : {2u, 3u, 4u, 5u}) {
+    w.create(node);
+    CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_POSITION, NV_POSITION_ABSOLUTE));
+    CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(node == 5u ? 300 : 200)));
+    CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(100)));
+    CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, length_points(0)));
+    CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, length_points(node >= 4u ? 100 * (node - 3) : 0)));
+  }
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(0, 255, 0)));
+  CHECK(w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "Native label"));
+  define_linear(w, 1u, 180.0f);
+  define_linear(w, 2u, 135.0f);
+  define_linear(w, 3u, 90.0f);
+  CHECK(w.set(5u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND_FILL, 3u));
+  CHECK(w.set(3u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND_FILL, 1u));
+  CHECK(w.set(4u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND_FILL, 2u));
+  w.set_children(1u, std::array{2u, 3u, 4u, 5u});
+  auto check_label = [](const DecodedRgba &img) {
+    CHECK(img.pixel_near(180, 3, 255, 0, 0, 55));
+    CHECK(img.pixel_near(180, 96, 0, 0, 255, 55));
+  };
+  const auto first = capture(1u);
+  check_label(first);
+  // A 135-degree normal on a 2:1 box projects the right edge twice as far as the bottom.
+  // Compare to an axis-aligned reference in the same color space. Projection
+  // along (1, 1) has parameter (x + y) / 300 over a 200 x 100 rectangle.
+  CHECK(first.width == 400 && first.height == 300);
+  if (first.width == 400 && first.height == 300) {
+    for (uint32_t x : {2u, 50u, 100u, 150u, 197u}) {
+      for (uint32_t y : {2u, 50u, 97u}) {
+        const auto *ref = first.pixels.data() + (250u * first.width + x + y) * 4u;
+        CHECK(first.pixel_near(x, 100u + y, ref[0], ref[1], ref[2]));
+      }
+    }
+  }
+
+  w.set_children(1u, std::array{3u, 2u, 4u});
+  CHECK(capture(2u).pixel_near(180, 3, 0, 255, 0));
+  w.set_children(1u, std::array{2u, 3u, 4u});
+  check_label(capture(3u));
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, 1u));
+  CHECK(capture(4u).pixel_near(180, 3, 0, 255, 0));
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, 0u));
+  w.set_children(1u, std::array{2u, 4u, 3u});
+  check_label(capture(5u));
+  [root teardownNvSession];
+}
+
 void test_gradient_updates() {
   using nv::host::BackgroundFill;
   using nv::host::rgba;
@@ -325,10 +394,10 @@ void test_gradient_updates() {
   };
   place(CGRectMake(0, 0, 200, 100));
   CHECK(near(g.cornerRadius, 50) && g.masksToBounds && !layer.masksToBounds);
-  CHECK(std::abs(g.startPoint.x - 0.125) < 0.001 && std::abs(g.startPoint.y + 0.25) < 0.001);
+  CHECK(std::abs(g.startPoint.x + 0.1) < 0.001 && std::abs(g.startPoint.y - 0.2) < 0.001);
   place(CGRectMake(0, 0, 40, 80));
   CHECK(near(g.cornerRadius, 20) && near(layer.borderWidth, 2));
-  CHECK(std::abs(g.endPoint.x - 1.25) < 0.001 && std::abs(g.endPoint.y - 0.875) < 0.001);
+  CHECK(std::abs(g.endPoint.x - 0.8) < 0.001 && std::abs(g.endPoint.y - 1.1) < 0.001);
   place(CGRectMake(5, 25, 40, 80));  // scrolling moves the viewport without resizing it
   style.opacity = 0.4f;
   style.z_index = 7;
@@ -477,6 +546,7 @@ int main() {
     [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
     test_offscreen_capture_hybrid_2x();
     test_gradient_backgrounds();
+    test_gradient_sibling_order();
     test_gradient_updates();
     test_loopback_ws_hot_reload_and_recovery();
   }

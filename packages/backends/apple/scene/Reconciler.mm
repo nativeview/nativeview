@@ -449,12 +449,10 @@ struct NvAppleAdapter {
       if (dropped == nil) dropped = [NSMutableArray array];
       [dropped addObject:kv];
     }
-    for (NvPlatformView *kv in dropped) {
-      [kv removeFromSuperview];
-      nv::apple::sync_outline_layer_host(kv.layer);  // keep paint with a detached view for reattachment
-    }
+    for (NvPlatformView *kv in dropped) nv::apple::detach_view(kv);
     for (const AppleView *k : sorted) {
-      if (k->view.superview != container) [container addSubview:k->view];
+      if (k->view.superview == container) continue;
+      [container addSubview:k->view];
       nv::apple::sync_outline_layer_host(k->view.layer);
     }
     order(container, sorted);
