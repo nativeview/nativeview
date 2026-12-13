@@ -5,6 +5,7 @@ pub mod affected;
 #[cfg(unix)]
 pub mod seed;
 pub mod wasip2_e2e;
+pub mod wasm_pack;
 pub mod wasm_sort;
 
 /// Takes an exclusive, non-blocking `flock(2)` on the inherited descriptor `fd`. The lock belongs

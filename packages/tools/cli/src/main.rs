@@ -74,6 +74,10 @@ pub(crate) enum Commands {
         /// Bind address (`0.0.0.0` allows LAN/phone clients).
         #[arg(long, default_value = "127.0.0.1")]
         bind: String,
+        /// Serve with production caching (`immutable`/`must-revalidate`), strong `ETag`/`304`,
+        /// `Link` Early Hints, `Use-As-Dictionary`, and `.dcb`/`.br`/`.gz` content negotiation.
+        #[arg(long)]
+        release: bool,
     },
     /// Manage the read-only cached NativeView SDK (`install`, `path`, `verify`).
     Sdk {
@@ -460,7 +464,9 @@ fn main() {
     let cli = Cli::parse();
     match cli.command {
         Commands::Doctor => doctor::cmd_doctor(),
-        Commands::Serve { dir, port, bind } => static_http::cmd_serve(dir, &bind, port),
+        Commands::Serve { dir, port, bind, release } => {
+            static_http::cmd_serve(dir, &bind, port, release)
+        }
         Commands::Sdk { action } => sdk::cmd_sdk(action),
         Commands::New { action } => new::cmd_new(action),
         Commands::Init {

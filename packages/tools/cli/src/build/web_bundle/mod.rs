@@ -375,11 +375,13 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     stage_web_associations(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
 
     let release_manifest = if is_release {
+        let state_root = app.workspace_root.join("target");
         Some(pack::pack_release_web_pwa(
             &bindgen_target,
             pwa_guard.path(),
             &app.lib_name,
-            &manifest.web.index,
+            &manifest.web,
+            Some(&state_root),
             log_sink,
         )?)
     } else {

@@ -1,7 +1,12 @@
-//! Minimal stdlib static HTTP/1.1 file server shared by `cargo nv docs dev` and `nv dev`
-//! (percent-decoded, `..`-safe paths, directory-index resolution, optional `404.html`, prefix
-//! mounts of other directories, `no-store` caching and an optional redirect hook evaluated per
-//! request).
+//! Minimal stdlib static HTTP/1.1 file server shared by `cargo nv docs dev`, `nv dev`, and
+//! `nv serve [--release]` (percent-decoded, `..`-safe paths, directory-index resolution, optional
+//! `404.html`, prefix mounts, dev `no-store` mode, and `--release` production caching, strong
+//! `ETag`/`304 Not Modified`, Early Hints `Link`, `Use-As-Dictionary`, and `.dcb`/`.br`/`.gz`
+//! content negotiation).
+
+mod release;
+#[cfg(test)]
+mod tests;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -14,6 +19,19 @@ use std::time::Duration;
 use nativeview_tables::client_hints::{
     SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
+
+use release::{RequestHeaders, write_release_response};
+
+/// Operating mode for the static HTTP file server.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServeMode {
+    /// Development mode: `Cache-Control: no-store`, raw bytes, no precompressed negotiation.
+    #[default]
+    Dev,
+    /// Production-faithful mode (`nv serve --release`): `immutable`/`must-revalidate` caching,
+    /// strong `ETag`/`304`, `Link` Early Hints, `Use-As-Dictionary`, and `.dcb`/`.br`/`.gz`.
+    Release,
+}
 
 /// Maps a request target (`/path?query`) and its `Host` header to a `302` location, or `None` to
 /// serve the file.
@@ -46,19 +64,18 @@ pub(crate) fn custom_index_redirect(web_index: &str) -> Option<Redirect> {
 /// the root.
 pub(crate) type Mount = (String, PathBuf);
 
-/// Serves `root` on `listener` forever, one thread per connection. Requests hold a read lock on
-/// `rebuild_lock` so a writer can swap files atomically.
+/// Serves `root` on `listener` forever in dev (`no-store`) mode, one thread per connection.
 pub(crate) fn serve(
     listener: TcpListener,
     root: PathBuf,
     rebuild_lock: Arc<RwLock<()>>,
     redirect: Option<Redirect>,
 ) {
-    serve_mounted(listener, root, Vec::new(), rebuild_lock, redirect);
+    serve_with_mode(listener, root, Vec::new(), rebuild_lock, redirect, ServeMode::Dev);
 }
 
-/// `nv serve <dir>`: serves `dir` on `bind:port` until interrupted.
-pub(crate) fn cmd_serve(dir: PathBuf, bind: &str, port: u16) {
+/// `nv serve <dir> [--release]`: serves `dir` on `bind:port` until interrupted.
+pub(crate) fn cmd_serve(dir: PathBuf, bind: &str, port: u16, release: bool) {
     if !dir.is_dir() {
         eprintln!("error: not a directory: {}", dir.display());
         std::process::exit(2);
@@ -70,8 +87,10 @@ pub(crate) fn cmd_serve(dir: PathBuf, bind: &str, port: u16) {
             std::process::exit(1);
         }
     };
-    println!("Serving {} at http://{bind}:{port}/", dir.display());
-    serve(listener, dir, Arc::new(RwLock::new(())), None);
+    let mode = if release { ServeMode::Release } else { ServeMode::Dev };
+    let mode_label = if release { " [release]" } else { "" };
+    println!("Serving {} at http://{bind}:{port}/{mode_label}", dir.display());
+    serve_with_mode(listener, dir, Vec::new(), Arc::new(RwLock::new(())), None, mode);
 }
 
 /// [`serve`] with `mounts` checked before `root`.
@@ -82,6 +101,18 @@ pub(crate) fn serve_mounted(
     rebuild_lock: Arc<RwLock<()>>,
     redirect: Option<Redirect>,
 ) {
+    serve_with_mode(listener, root, mounts, rebuild_lock, redirect, ServeMode::Dev);
+}
+
+/// Serves `root` + `mounts` on `listener` in the requested [`ServeMode`].
+pub(crate) fn serve_with_mode(
+    listener: TcpListener,
+    root: PathBuf,
+    mounts: Vec<Mount>,
+    rebuild_lock: Arc<RwLock<()>>,
+    redirect: Option<Redirect>,
+    mode: ServeMode,
+) {
     let mounts = Arc::new(mounts);
     for incoming in listener.incoming() {
         let Ok(stream) = incoming else { continue };
@@ -90,7 +121,7 @@ pub(crate) fn serve_mounted(
         let lock = Arc::clone(&rebuild_lock);
         let redirect = redirect.clone();
         thread::spawn(move || {
-            let _ = handle_connection(stream, &root, &mounts, &lock, redirect.as_deref());
+            let _ = handle_connection(stream, &root, &mounts, &lock, redirect.as_deref(), mode);
         });
     }
 }
@@ -112,12 +143,13 @@ pub(crate) fn resolve_request(
     resolve_static_file(root, req_path)
 }
 
-fn handle_connection(
+pub(crate) fn handle_connection(
     mut stream: TcpStream,
     root: &Path,
     mounts: &[Mount],
     rebuild_lock: &RwLock<()>,
     redirect: Option<&RedirectFn>,
+    mode: ServeMode,
 ) -> std::io::Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -125,21 +157,32 @@ fn handle_connection(
     if reader.read_line(&mut request_line)? == 0 {
         return Ok(());
     }
-    let mut host = None;
+    let mut req_headers = RequestHeaders::default();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 || line.trim_end().is_empty() {
             break;
         }
-        if let Some((name, value)) = line.split_once(':')
-            && name.trim().eq_ignore_ascii_case("host")
-        {
-            host = Some(value.trim().to_owned());
+        if let Some((name, value)) = line.split_once(':') {
+            let name = name.trim();
+            let value = value.trim();
+            if name.eq_ignore_ascii_case("host") {
+                req_headers.host = Some(value.to_owned());
+            } else if name.eq_ignore_ascii_case("accept-encoding") {
+                req_headers.accept_encoding = Some(value.to_owned());
+            } else if name.eq_ignore_ascii_case("available-dictionary") {
+                req_headers.available_dictionary = Some(value.to_owned());
+            } else if name.eq_ignore_ascii_case("if-none-match") {
+                req_headers.if_none_match = Some(value.to_owned());
+            }
         }
     }
-    let target = request_line.split_whitespace().nth(1).unwrap_or("/");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("GET");
+    let target = parts.next().unwrap_or("/");
+    let is_head = method.eq_ignore_ascii_case("HEAD");
 
-    if let Some(location) = redirect.and_then(|r| r(target, host.as_deref())) {
+    if let Some(location) = redirect.and_then(|r| r(target, req_headers.host.as_deref())) {
         let header = format!(
             "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         );
@@ -149,23 +192,44 @@ fn handle_connection(
     let path_only = target.split('?').next().unwrap_or("/");
     let _read_guard = rebuild_lock.read();
     let (status, file_path) = resolve_request(root, mounts, path_only);
+
+    if mode == ServeMode::Release {
+        return write_release_response(
+            &mut stream,
+            root,
+            path_only,
+            status,
+            file_path.as_deref(),
+            &req_headers,
+            is_head,
+        );
+    }
+
     match file_path.and_then(|p| fs::read(&p).ok().map(|body| (p, body))) {
         Some((resolved, body)) => {
             let mime = mime_type_for(&resolved);
             let header = format_response_headers(status, mime, body.len());
             stream.write_all(header.as_bytes())?;
-            stream.write_all(&body)
+            if !is_head {
+                stream.write_all(&body)?;
+            }
+            Ok(())
         }
-        None => {
-            let body = b"Not Found";
-            let header = format!(
-                "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            stream.write_all(header.as_bytes())?;
-            stream.write_all(body)
-        }
+        None => write_not_found(&mut stream, is_head),
     }
+}
+
+pub(super) fn write_not_found(stream: &mut TcpStream, is_head: bool) -> std::io::Result<()> {
+    let body = b"Not Found";
+    let header = format!(
+        "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    if !is_head {
+        stream.write_all(body)?;
+    }
+    Ok(())
 }
 
 /// Resolves `req_path` under `root` (percent-decoding each segment; ignoring `.`/`..` segments;
@@ -179,7 +243,9 @@ pub(crate) fn resolve_static_file(root: &Path, req_path: &str) -> (&'static str,
             continue;
         }
         match nativeview_resources::percent_decode_path(seg) {
-            Ok(decoded) if !decoded.contains(['/', '\\']) && decoded != "." && decoded != ".." => rel.push(decoded),
+            Ok(decoded) if !decoded.contains(['/', '\\']) && decoded != "." && decoded != ".." => {
+                rel.push(decoded)
+            }
             _ => valid = false,
         }
     }
@@ -241,70 +307,5 @@ pub(crate) fn mime_type_for(path: &Path) -> &'static str {
         "text/plain; charset=utf-8"
     } else {
         "application/octet-stream"
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths_are_percent_decoded_contained_and_mounts_fall_back_to_the_root() {
-        let base = std::env::temp_dir().join(format!("nv_static_http_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let (root, app) = (base.join("root"), base.join("app-assets"));
-        fs::create_dir_all(root.join("assets")).expect("root");
-        fs::create_dir_all(app.join("icons")).expect("app");
-        fs::write(root.join("index.html"), "idx").expect("index");
-        fs::write(root.join("assets/shell.png"), "shell").expect("shell asset");
-        fs::write(app.join("icons/a b.png"), "app").expect("app asset");
-        fs::write(base.join("secret.txt"), "secret").expect("secret");
-        let mounts = vec![("/assets/".to_owned(), app.clone())];
-
-        let hit = |p: &str| resolve_request(&root, &mounts, p);
-        assert_eq!(hit("/assets/icons/a%20b.png"), ("200 OK", Some(app.join("icons/a b.png"))));
-        assert_eq!(hit("/assets/shell.png"), ("200 OK", Some(root.join("assets/shell.png"))));
-        assert_eq!(hit("/"), ("200 OK", Some(root.join("index.html"))));
-        for escape in [
-            "/assets/../secret.txt", "/assets/%2e%2e/secret.txt", "/assets/..%2Fsecret.txt", "/%2e%2e/secret.txt",
-            "/assets/icons%2Fa%20b.png", "/assets/a%5Cb", "/assets/a%00b", "/assets/%zz", "/assets/%ff",
-        ] {
-            let (status, file) = hit(escape);
-            assert_eq!(status, "404 Not Found", "{escape}");
-            assert!(file.is_none(), "{escape}");
-        }
-        assert_eq!(resolve_static_file(&root, "/assets/missing.png").0, "404 Not Found");
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn html_responses_emit_mdn_client_hints_headers() {
-        let headers = format_response_headers("200 OK", "text/html; charset=utf-8", 128);
-        assert!(headers.contains(&format!("Accept-CH: {SSR_ACCEPT_CH_HEADER}\r\n")));
-        assert!(headers.contains(&format!("Critical-CH: {SSR_CRITICAL_CH_HEADER}\r\n")));
-        assert!(headers.contains(&format!("Vary: {SSR_VARY_HEADER}\r\n")));
-        assert!(headers.contains("Content-Length: 128\r\n"));
-    }
-
-    #[test]
-    fn machine_readable_docs_are_served_as_text() {
-        assert_eq!(mime_type_for(Path::new("docs/modules.md")), "text/markdown; charset=utf-8");
-        assert_eq!(mime_type_for(Path::new("llms-full.txt")), "text/plain; charset=utf-8");
-        assert_eq!(mime_type_for(Path::new("docs/modules.json")), "application/json; charset=utf-8");
-        assert_eq!(mime_type_for(Path::new("blob.bin")), "application/octet-stream");
-    }
-
-    #[test]
-    fn non_html_responses_omit_client_hints_headers() {
-        for mime in [
-            "application/javascript; charset=utf-8",
-            "application/wasm",
-            "text/css; charset=utf-8",
-        ] {
-            let headers = format_response_headers("200 OK", mime, 64);
-            assert!(!headers.contains("Accept-CH:"));
-            assert!(!headers.contains("Critical-CH:"));
-            assert!(!headers.contains("Vary:"));
-        }
     }
 }

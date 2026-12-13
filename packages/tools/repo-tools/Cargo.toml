@@ -16,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { workspace = true }
 nativeview-progress-schema = { workspace = true }
-nativeview-web-pack = { workspace = true }
+nativeview-web-pack = { workspace = true, features = ["bundle"] }
 serde_json = { workspace = true }
 toml = { workspace = true }
 regex = { workspace = true }

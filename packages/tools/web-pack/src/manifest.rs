@@ -32,6 +32,18 @@ pub struct AssetRecord {
     pub integrity: Option<String>,
 }
 
+/// Precompressed RFC 9842 Compression Dictionary (`.dcb`) delta targeting a prior `.wasm` build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DictionaryRecord {
+    /// Lowercase hex SHA-256 digest of the prior `.wasm` dictionary binary (64 hex chars).
+    pub dict_sha256: String,
+    /// Relative slash-separated path from the output root to the `.dcb` delta file
+    /// (e.g. `"assets/app.<new_hash>.<dict12>.dcb"`).
+    pub dcb_path: String,
+    /// Byte length of the `.dcb` delta file.
+    pub dcb_bytes: u64,
+}
+
 /// Canonical web bundle asset manifest (`assets.manifest.json`, schema v1).
 ///
 /// Designed to be backend-agnostic across `wasm-bindgen` single-entry builds, multi-chunk ESM
@@ -50,6 +62,9 @@ pub struct AssetManifest {
     /// Extra content-hashed static assets keyed by logical source path (e.g. `"styles/app.css"`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub assets: BTreeMap<String, AssetRecord>,
+    /// Precompressed RFC 9842 `.dcb` deltas generated against recent prior `.wasm` binaries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dictionaries: Vec<DictionaryRecord>,
 }
 
 /// Returned when a bundle's brotli-compressed JS + WASM size exceeds a configured budget.
@@ -170,6 +185,60 @@ impl AssetManifest {
         self.wasm
             .as_ref()
             .map(|w| resolve_asset_url(base_prefix, &w.path))
+    }
+
+    /// Formats an RFC 8288 `Link` header suitable for HTTP `103 Early Hints` and HTML responses:
+    ///
+    /// `</assets/app.<h>.js>; rel=modulepreload; crossorigin, </assets/app.<h>.wasm>; rel=preload; as=fetch; crossorigin`
+    pub fn early_hints_link_header(&self, base_path: &str) -> String {
+        let mut entries = Vec::with_capacity(1 + self.chunks.len() + usize::from(self.wasm.is_some()));
+        let entry_url = resolve_asset_url(base_path, &self.entry.path);
+        entries.push(format!("<{entry_url}>; rel=modulepreload; crossorigin"));
+        for chunk in &self.chunks {
+            let chunk_url = resolve_asset_url(base_path, &chunk.path);
+            entries.push(format!("<{chunk_url}>; rel=modulepreload; crossorigin"));
+        }
+        if let Some(wasm) = &self.wasm {
+            let wasm_url = resolve_asset_url(base_path, &wasm.path);
+            entries.push(format!("<{wasm_url}>; rel=preload; as=fetch; crossorigin"));
+        }
+        entries.join(", ")
+    }
+
+    /// Returns the RFC 9842 `Use-As-Dictionary` `match` URLPattern for this bundle's `.wasm`
+    /// binary (e.g. `"/assets/app.*.wasm"`), or `None` when the bundle has no `.wasm`.
+    pub fn wasm_dictionary_match_pattern(&self, base_path: &str) -> Option<String> {
+        let wasm = self.wasm.as_ref()?;
+        let rel = wasm.path.trim_start_matches('/');
+        let (dir, filename) = match rel.rsplit_once('/') {
+            Some((d, f)) => (d, f),
+            None => ("", rel),
+        };
+        let without_ext = filename.strip_suffix(".wasm").unwrap_or(filename);
+        let stem = without_ext
+            .strip_suffix(&format!(".{}", wasm.hash))
+            .unwrap_or(without_ext);
+        let pattern_rel = if dir.is_empty() {
+            format!("{stem}.*.wasm")
+        } else {
+            format!("{dir}/{stem}.*.wasm")
+        };
+        Some(resolve_asset_url(base_path, &pattern_rel))
+    }
+
+    /// Returns the RFC 9842 `Use-As-Dictionary` header value for this bundle's `.wasm` asset:
+    /// `match="/assets/<stem>.*.wasm", id="<hash>"`.
+    pub fn use_as_dictionary_header(&self, base_path: &str) -> Option<String> {
+        let wasm = self.wasm.as_ref()?;
+        let pattern = self.wasm_dictionary_match_pattern(base_path)?;
+        Some(format!("match=\"{pattern}\", id=\"{}\"", wasm.hash))
+    }
+
+    /// Looks up a precompressed `.dcb` dictionary record by lowercase/case-insensitive SHA-256 hex.
+    pub fn find_dictionary(&self, dict_sha256: &str) -> Option<&DictionaryRecord> {
+        self.dictionaries
+            .iter()
+            .find(|d| d.dict_sha256.eq_ignore_ascii_case(dict_sha256))
     }
 
     /// Formats a factual multi-column size summary table (raw / gzip / brotli + optional budget).

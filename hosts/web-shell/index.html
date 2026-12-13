@@ -419,7 +419,9 @@
 					const manifestRes = await fetch(new URL("manifest.json", pkgUrl), { cache: "no-cache" });
 					if (!manifestRes.ok) throw new Error(`pkg/${bundle}/manifest.json: HTTP ${manifestRes.status}`);
 					const manifest = await manifestRes.json();
-					window.__nvBundleHash = typeof manifest.wasm === "string" ? manifest.wasm.split("/")[0] || "" : "";
+					window.__nvBundleHash = typeof manifest.hash === "string"
+						? manifest.hash
+						: (typeof manifest.wasm === "string" ? manifest.wasm.split("/")[0] || "" : "");
 					const wasmResponse = fetch(new URL(manifest.wasm, pkgUrl));
 					wasmResponse.catch(() => {});
 					const wasmMod = await import(new URL(manifest.js, pkgUrl).href);

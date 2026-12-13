@@ -506,3 +506,31 @@ fn wasip2_ssr_pre_headers_placement_error_fails_closed_before_body_writes() {
     assert!(report.response_internal_error.is_some());
     assert!(report.body.is_empty());
 }
+
+#[test]
+fn wasip2_ssr_emits_early_hints_link_header_and_wasm_preload() {
+    let link = "</assets/edge.123456789abc.js>; rel=modulepreload; crossorigin, </assets/edge.fedcba987654.wasm>; rel=preload; as=fetch; crossorigin";
+    let page = SsrPageOptions::new("Edge Early Hints", web_backend)
+        .with_modulepreload_src("/assets/edge.123456789abc.js")
+        .with_wasm_preload_src("/assets/edge.fedcba987654.wasm")
+        .with_early_hints_link(link);
+
+    let (mut ex, handle) = MockWasiExchange::new(WasiMethod::Standard(Method::GET), Some("/"));
+    handle_ssr_exchange(&mut ex, page, StreamPlan::default(), || {
+        ReactiveSurface::new(SurfaceId::ROOT, || Text("Edge OK"))
+    })
+    .expect("edge ssr succeeds");
+
+    let report = handle.report();
+    assert!(report.invariant_violations().is_empty());
+    assert!(
+        report
+            .headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("link") && v.as_slice() == link.as_bytes()),
+        "expected Link header in WASI response: {:?}",
+        report.headers
+    );
+    let html = String::from_utf8(report.body).expect("utf8");
+    assert!(html.contains("<link rel=\"preload\" href=\"/assets/edge.fedcba987654.wasm\" as=\"fetch\" crossorigin>"));
+}

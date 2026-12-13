@@ -12,6 +12,8 @@ use flate2::write::GzEncoder;
 use nativeview_hash::xxh64;
 use sha2::{Digest, Sha384};
 
+use crate::cache::{BuildCache, CacheStats, step_cache_key};
+
 /// Fixed domain seed for per-file `xxh64` asset content hashes (`"NVWEBPAC"`).
 pub const CONTENT_HASH_SEED: u64 = 0x4E56_5745_4250_4143;
 
@@ -79,6 +81,19 @@ pub fn write_asset_with_sidecars(
     bytes: &[u8],
     precompress: bool,
 ) -> io::Result<WrittenAssetSizes> {
+    let mut stats = CacheStats::default();
+    write_asset_with_sidecars_cached(path, bytes, precompress, None, &mut stats)
+}
+
+/// Like [`write_asset_with_sidecars`], consulting an optional [`BuildCache`] keyed by `xxh64`
+/// to avoid re-running quality-11 Brotli and level-9 Gzip on unchanged asset bytes.
+pub fn write_asset_with_sidecars_cached(
+    path: &Path,
+    bytes: &[u8],
+    precompress: bool,
+    cache: Option<&BuildCache>,
+    stats: &mut CacheStats,
+) -> io::Result<WrittenAssetSizes> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -95,11 +110,39 @@ pub fn write_asset_with_sidecars(
         });
     }
 
-    let br_bytes = compress_brotli(bytes, BROTLI_QUALITY)?;
+    let br_bytes = match cache {
+        Some(c) => {
+            let key = step_cache_key("br", bytes, &format!("q{BROTLI_QUALITY}-w{BROTLI_LGWIN}"));
+            if let Some(hit) = c.get("br", &key) {
+                stats.brotli_hits += 1;
+                hit
+            } else {
+                stats.brotli_misses += 1;
+                let fresh = compress_brotli(bytes, BROTLI_QUALITY)?;
+                let _ = c.put("br", &key, &fresh);
+                fresh
+            }
+        }
+        None => compress_brotli(bytes, BROTLI_QUALITY)?,
+    };
     let br_path = append_extension(path, ".br");
     fs::write(&br_path, &br_bytes)?;
 
-    let gz_bytes = compress_gzip(bytes, GZIP_LEVEL)?;
+    let gz_bytes = match cache {
+        Some(c) => {
+            let key = step_cache_key("gz", bytes, &format!("l{GZIP_LEVEL}"));
+            if let Some(hit) = c.get("gz", &key) {
+                stats.gzip_hits += 1;
+                hit
+            } else {
+                stats.gzip_misses += 1;
+                let fresh = compress_gzip(bytes, GZIP_LEVEL)?;
+                let _ = c.put("gz", &key, &fresh);
+                fresh
+            }
+        }
+        None => compress_gzip(bytes, GZIP_LEVEL)?,
+    };
     let gz_path = append_extension(path, ".gz");
     fs::write(&gz_path, &gz_bytes)?;
 

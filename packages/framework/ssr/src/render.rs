@@ -13,11 +13,15 @@ use crate::SsrError;
 pub(crate) fn build_http_response(
     status: StatusCode,
     headers: &[(&str, &str)],
+    link_header: Option<&str>,
     body: HttpBody,
 ) -> Result<Response<HttpBody>, SsrError> {
     let mut builder = Response::builder().status(status);
     for &(name, value) in headers {
         builder = builder.header(name, value);
+    }
+    if let Some(link) = link_header.map(str::trim).filter(|s| !s.is_empty()) {
+        builder = builder.header("Link", link);
     }
     builder
         .body(body)

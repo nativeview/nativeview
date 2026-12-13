@@ -16,17 +16,18 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 # `wasm_opt` (including `sort_wat` / `sort_funcs`) compiles with `default-features = false`
-# so lightweight repo tooling (`nativeview-repo-tools`) can share WAT sorting without pulling
-# in `oxc` or compression crates.
+# so lightweight repo tooling can share WAT sorting without pulling in `oxc` or compression.
+# `manifest` exposes `AssetManifest`, `early_hints_link_header`, and hosting config emitters
+# without pulling in `oxc`, `brotli`, `flate2`, or `sha2` (used by `nativeview-ssr`).
 default = ["bundle"]
+manifest = ["dep:serde", "dep:serde_json"]
 bundle = [
+    "manifest",
     "dep:base64",
     "dep:brotli",
     "dep:flate2",
     "dep:nativeview-hash",
     "dep:oxc",
-    "dep:serde",
-    "dep:serde_json",
     "dep:sha2",
 ]
 

@@ -4,6 +4,7 @@ use core::time::Duration;
 
 use http::StatusCode;
 use nativeview_backend_web::WebBackend;
+use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
 
 /// Default hard ceiling for the entire streaming SSR response (5 seconds).
 pub const DEFAULT_TOTAL_DEADLINE: Duration = Duration::from_secs(5);
@@ -157,6 +158,12 @@ pub struct SsrPageOptions {
     pub style_nonce: Option<String>,
     /// Optional ES module URL preloaded via `<link rel="modulepreload" href="...">` in `<head>`.
     pub modulepreload_src: Option<String>,
+    /// Additional ES module chunk URLs preloaded via `<link rel="modulepreload" href="...">` in `<head>`.
+    pub extra_modulepreload_srcs: Vec<String>,
+    /// Optional `.wasm` binary URL preloaded via `<link rel="preload" href="..." as="fetch" crossorigin>` in `<head>`.
+    pub wasm_preload_src: Option<String>,
+    /// Optional RFC 8288 `Link` header value emitted on HTTP responses (and usable for `103 Early Hints`).
+    pub early_hints_link: Option<String>,
     /// Optional ES module URL emitted as `<script type="module" async src="..."></script>`
     /// strictly after `seq=0` query hydration ack (or `<template data-nv-stream-end>` on fast path).
     pub async_boot_src: Option<String>,
@@ -191,6 +198,9 @@ impl SsrPageOptions {
             body_scripts: None,
             style_nonce: None,
             modulepreload_src: None,
+            extra_modulepreload_srcs: Vec::new(),
+            wasm_preload_src: None,
+            early_hints_link: None,
             async_boot_src: None,
             enable_event_replay: false,
             status: StatusCode::OK,
@@ -266,6 +276,43 @@ impl SsrPageOptions {
     pub fn with_modulepreload_src(mut self, src: impl Into<String>) -> Self {
         self.modulepreload_src = non_empty(src);
         self
+    }
+
+    /// Sets the `.wasm` URL emitted as `<link rel="preload" as="fetch" crossorigin>` in `<head>`.
+    #[inline]
+    pub fn with_wasm_preload_src(mut self, src: impl Into<String>) -> Self {
+        self.wasm_preload_src = non_empty(src);
+        self
+    }
+
+    /// Sets the RFC 8288 `Link` header value emitted on HTTP responses (`103 Early Hints` / `200 OK`).
+    #[inline]
+    pub fn with_early_hints_link(mut self, link: impl Into<String>) -> Self {
+        self.early_hints_link = non_empty(link);
+        self
+    }
+
+    /// Populates `modulepreload_src`, chunk preloads, `wasm_preload_src`, `async_boot_src`, and
+    /// `early_hints_link` directly from a packed [`AssetManifest`] under `base_path` (e.g. `"/"`).
+    pub fn with_asset_manifest(mut self, manifest: &AssetManifest, base_path: &str) -> Self {
+        let entry_url = manifest.entry_url(base_path);
+        self.modulepreload_src = non_empty(entry_url.clone());
+        self.extra_modulepreload_srcs = manifest
+            .chunks
+            .iter()
+            .map(|chunk| resolve_asset_url(base_path, &chunk.path))
+            .collect();
+        self.wasm_preload_src = manifest.wasm_url(base_path).and_then(non_empty);
+        self.async_boot_src = non_empty(entry_url);
+        self.early_hints_link = non_empty(manifest.early_hints_link_header(base_path));
+        self
+    }
+
+    /// Returns the configured RFC 8288 `Link` header value for HTTP `103 Early Hints` / response
+    /// emission, if any.
+    #[inline]
+    pub fn early_hints_link_header(&self) -> Option<&str> {
+        self.early_hints_link.as_deref()
     }
 
     /// Sets the ES module URL emitted as `<script type="module" async>` after `seq=0`.

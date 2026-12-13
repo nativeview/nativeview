@@ -4,7 +4,8 @@
 use std::fs;
 use std::path::Path;
 
-use nativeview_cli::manifest::WebExtensionSection;
+use nativeview_cli::manifest::{WebExtensionSection, WebSection};
+use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
 use nativeview_web_pack::html::{rewrite_pkg_entry_specifiers, rewrite_standalone_html};
 use nativeview_web_pack::js_bundle::{JsBundleOptions, bundle_esm_entry};
 use nativeview_web_pack::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest};
@@ -25,7 +26,8 @@ pub(crate) fn pack_release_web_pwa(
     raw_bindgen_dir: &Path,
     pwa_stage: &Path,
     lib_name: &str,
-    index_rel: &str,
+    web: &WebSection,
+    state_root: Option<&Path>,
     log_sink: Option<&LogLineSink>,
 ) -> Result<AssetManifest, String> {
     let raw_js = raw_bindgen_dir.join(format!("{lib_name}.js"));
@@ -48,22 +50,49 @@ pub(crate) fn pack_release_web_pwa(
         "==> Packing release web bundle (oxc flatten/minify + wasm-opt + brotli/gzip)...",
     );
     let input = BundleInput::single_wasm_bindgen(raw_js, raw_wasm);
-    let opts = PackOptions::release(pwa_stage.to_path_buf());
+    let mut opts = PackOptions::release(pwa_stage.to_path_buf());
+    opts.brotli_budget_bytes = web.brotli_budget_bytes;
+    opts.strict_budget = web.strict_budget;
+    if let Some(root) = state_root {
+        opts.cache_dir = Some(root.join("nv-web-cache"));
+        if web.dictionaries {
+            opts.dictionary_history_dir = Some(root.join("nv-web-dict-history"));
+            opts.dictionary_history_limit = web.dictionary_history;
+        }
+    }
+    if web.adapter != HostingAdapter::Static {
+        opts.hosting_adapter = Some(web.adapter);
+        let mut routes = vec!["/".to_owned()];
+        let idx_route = format!("/{}", web.index.trim_start_matches('/'));
+        if !routes.contains(&idx_route) {
+            routes.push(idx_route);
+        }
+        opts.hosting_options = HostingConfigOptions {
+            base_path: "/".to_owned(),
+            assets_subdir: opts.assets_subdir.clone(),
+            html_routes: routes,
+            enable_dictionaries: web.dictionaries,
+        };
+    }
+
     let packed = pack_web_bundle(&input, &opts).map_err(|e| format!("web-pack failed: {e}"))?;
 
     for warning in &packed.warnings {
         emit_web_info(log_sink, &format!("==> Warning: {warning}"));
     }
-    for line in packed.format_size_table(None).lines() {
+    if let Some(note) = packed.hosting.as_ref().and_then(|h| h.note.as_deref()) {
+        emit_web_info(log_sink, &format!("==> Info: {note}"));
+    }
+    for line in packed.format_size_table(web.brotli_budget_bytes).lines() {
         emit_web_info(log_sink, &format!("    {line}"));
     }
 
-    let index_path = pwa_stage.join(index_rel);
+    let index_path = pwa_stage.join(&web.index);
     if index_path.is_file() {
         let html = fs::read_to_string(&index_path).map_err(|e| {
             format!("failed to read staged web index '{}': {e}", index_path.display())
         })?;
-        let base_prefix = relative_base_prefix(index_rel);
+        let base_prefix = relative_base_prefix(&web.index);
         let rewritten = rewrite_standalone_html(&html, lib_name, &packed.manifest, &base_prefix);
         if rewritten != html {
             fs::write(&index_path, rewritten).map_err(|e| {
@@ -228,7 +257,8 @@ export default async function init(url) {{
         )
         .expect("write index.html");
 
-        let manifest = pack_release_web_pwa(&raw_dir, &pwa_dir, "demo_app", "index.html", None)
+        let web_cfg = WebSection::default();
+        let manifest = pack_release_web_pwa(&raw_dir, &pwa_dir, "demo_app", &web_cfg, None, None)
             .expect("pack release pwa");
 
         // Zero snippets/ and zero unhashed pkg/ in release PWA output.

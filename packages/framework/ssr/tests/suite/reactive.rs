@@ -493,3 +493,101 @@ async fn reactive_ssr_real_tcp_disconnect_cancels_hanging_task_under_250ms() {
     let _ = shutdown_tx.send(());
     server_task.await.expect("server shutdown");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header() {
+    use std::collections::BTreeMap;
+    use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+
+    let manifest = AssetManifest {
+        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
+        entry: AssetRecord {
+            path: "assets/app.112233445566.js".to_owned(),
+            hash: "112233445566".to_owned(),
+            raw_bytes: 1200,
+            gz_bytes: Some(500),
+            br_bytes: Some(420),
+            integrity: None,
+        },
+        chunks: vec![AssetRecord {
+            path: "assets/chunk.77889900aabb.js".to_owned(),
+            hash: "77889900aabb".to_owned(),
+            raw_bytes: 600,
+            gz_bytes: Some(250),
+            br_bytes: Some(200),
+            integrity: None,
+        }],
+        wasm: Some(AssetRecord {
+            path: "assets/app.aabbccddeeff.wasm".to_owned(),
+            hash: "aabbccddeeff".to_owned(),
+            raw_bytes: 16384,
+            gz_bytes: Some(8192),
+            br_bytes: Some(6400),
+            integrity: None,
+        }),
+        assets: BTreeMap::new(),
+        dictionaries: Vec::new(),
+    };
+
+    let expected_link = manifest.early_hints_link_header("/");
+    let page = SsrPageOptions::new("Manifest SSR", web_backend).with_asset_manifest(&manifest, "/");
+    assert_eq!(page.early_hints_link_header(), Some(expected_link.as_str()));
+
+    let pool = SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(1))
+        .expect("pool");
+
+    // Fast path response carries Link header + HTML preload/modulepreload/boot tags.
+    let resp = render_reactive_stream(
+        &pool,
+        page.clone(),
+        StreamPlan::default(),
+        || ReactiveSurface::new(SurfaceId::ROOT, || Text("Fast Manifest")),
+    )
+    .await
+    .expect("fast render");
+    assert_eq!(
+        resp.headers().get("link").and_then(|v| v.to_str().ok()),
+        Some(expected_link.as_str())
+    );
+    let html = collect_all_html(resp.into_body()).await;
+    assert!(html.contains("<link rel=\"modulepreload\" href=\"/assets/app.112233445566.js\">"), "{html}");
+    assert!(html.contains("<link rel=\"modulepreload\" href=\"/assets/chunk.77889900aabb.js\">"), "{html}");
+    assert!(html.contains("<link rel=\"preload\" href=\"/assets/app.aabbccddeeff.wasm\" as=\"fetch\" crossorigin>"), "{html}");
+    assert!(html.contains("<script type=\"module\" async src=\"/assets/app.112233445566.js\"></script>"), "{html}");
+
+    // Streaming path also carries the Link header and wasm preload in its shell.
+    let (tx, rx) = oneshot::channel::<()>();
+    let resp_stream = render_reactive_stream(
+        &pool,
+        page,
+        StreamPlan::default(),
+        move || {
+            ReactiveSurface::new(SurfaceId::ROOT, move || {
+                let mut rx = Some(rx);
+                StreamingSuspense::new(
+                    "hero",
+                    nativeview_view::LazyChildren::new(move || {
+                        if let (Some(susp), Some(rx)) = (try_use_context::<SuspenseContext>(), rx.take()) {
+                            let guard = susp.suspend();
+                            spawn(async move {
+                                let _ = rx.await;
+                                drop(guard);
+                            });
+                        }
+                        Text("Streamed Content")
+                    }),
+                    || Text("Loading..."),
+                )
+            })
+        },
+    )
+    .await
+    .expect("stream render");
+    assert_eq!(
+        resp_stream.headers().get("link").and_then(|v| v.to_str().ok()),
+        Some(expected_link.as_str())
+    );
+    let _ = tx.send(());
+    let streamed_html = collect_all_html(resp_stream.into_body()).await;
+    assert!(streamed_html.contains("<link rel=\"preload\" href=\"/assets/app.aabbccddeeff.wasm\" as=\"fetch\" crossorigin>"), "{streamed_html}");
+}

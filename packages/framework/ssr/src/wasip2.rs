@@ -150,9 +150,17 @@ async fn emit_prepared_ssr_async<E: WasiHttpExchange>(
     };
 
     match prepared {
-        PreparedSsr::FastPath { status, body } => {
+        PreparedSsr::FastPath {
+            status,
+            link_header,
+            body,
+        } => {
+            let mut headers = FAST_PATH_HTTP_HEADERS.to_vec();
+            if let Some(link) = link_header.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                headers.push(("Link", link));
+            }
             let (out_body, out_stream) =
-                open_streaming_response(out_guard, exchange, status, &FAST_PATH_HTTP_HEADERS)?;
+                open_streaming_response(out_guard, exchange, status, &headers)?;
             if let Err(err) = write_stream_chunk_and_flush(&out_stream, &body).await {
                 drop(out_stream);
                 drop(out_body);
@@ -164,7 +172,11 @@ async fn emit_prepared_ssr_async<E: WasiHttpExchange>(
                 .map_err(|e| SsrWasiError::Write(ResponseWriteError::Finish(e)))
         }
         PreparedSsr::Streaming(mut state) => {
-            let headers = streaming_http_headers();
+            let base_headers = streaming_http_headers();
+            let mut headers: Vec<(&str, &str)> = base_headers.to_vec();
+            if let Some(link) = state.link_header().map(str::trim).filter(|s| !s.is_empty()) {
+                headers.push(("Link", link));
+            }
             let (out_body, out_stream) =
                 open_streaming_response(out_guard, exchange, state.status(), &headers)?;
 

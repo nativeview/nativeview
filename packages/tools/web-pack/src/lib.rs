@@ -13,14 +13,21 @@
 
 pub mod wasm_opt;
 
+#[cfg(feature = "manifest")]
+pub mod hosting;
+#[cfg(feature = "manifest")]
+pub mod manifest;
+
+#[cfg(feature = "bundle")]
+pub mod cache;
 #[cfg(feature = "bundle")]
 pub mod compress;
+#[cfg(feature = "bundle")]
+pub mod dictionary;
 #[cfg(feature = "bundle")]
 pub mod html;
 #[cfg(feature = "bundle")]
 pub mod js_bundle;
-#[cfg(feature = "bundle")]
-pub mod manifest;
 
 #[cfg(feature = "bundle")]
 mod pack {
@@ -29,7 +36,19 @@ mod pack {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    use crate::compress::{content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars};
+    use crate::cache::{
+        BuildCache, CacheStats, CachedWasmOptMeta, step_cache_key, wasm_opt_fingerprint,
+    };
+    use crate::compress::{
+        content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars_cached,
+    };
+    use crate::dictionary::{
+        DCB_BROTLI_QUALITY, DEFAULT_DICTIONARY_HISTORY_LIMIT, DictionaryOptions,
+        generate_wasm_dictionaries,
+    };
+    use crate::hosting::{
+        HostingAdapter, HostingConfigOptions, HostingConfigOutcome, emit_hosting_config,
+    };
     use crate::js_bundle::{JsBundleOptions, WasmUrlRewrite, bundle_esm_entry};
     use crate::manifest::{
         ASSET_MANIFEST_FILENAME, ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord,
@@ -131,6 +150,17 @@ mod pack {
         pub brotli_budget_bytes: Option<u64>,
         /// Fail with [`PackError::Budget`] when `brotli_budget_bytes` is exceeded (otherwise warns).
         pub strict_budget: bool,
+        /// Optional step-level `xxh64` build cache directory (e.g. `target/nv-web-cache`).
+        pub cache_dir: Option<PathBuf>,
+        /// Optional history directory of prior release `.wasm` binaries for RFC 9842 `.dcb` deltas.
+        pub dictionary_history_dir: Option<PathBuf>,
+        /// Maximum number of prior `.wasm` binaries kept in `dictionary_history_dir` (default 5).
+        pub dictionary_history_limit: usize,
+        /// Optional hosting adapter (`cloudflare`, `netlify`, `vercel`, `static`, `server`) to
+        /// emit `_headers` or `vercel.json` into `out_dir`.
+        pub hosting_adapter: Option<HostingAdapter>,
+        /// Options applied when `hosting_adapter` is `Some(...)`.
+        pub hosting_options: HostingConfigOptions,
     }
 
     impl PackOptions {
@@ -147,6 +177,11 @@ mod pack {
                 write_manifest: true,
                 brotli_budget_bytes: None,
                 strict_budget: false,
+                cache_dir: None,
+                dictionary_history_dir: None,
+                dictionary_history_limit: DEFAULT_DICTIONARY_HISTORY_LIMIT,
+                hosting_adapter: None,
+                hosting_options: HostingConfigOptions::default(),
             }
         }
 
@@ -167,6 +202,11 @@ mod pack {
                 write_manifest: true,
                 brotli_budget_bytes: None,
                 strict_budget: false,
+                cache_dir: None,
+                dictionary_history_dir: None,
+                dictionary_history_limit: DEFAULT_DICTIONARY_HISTORY_LIMIT,
+                hosting_adapter: None,
+                hosting_options: HostingConfigOptions::default(),
             }
         }
     }
@@ -182,6 +222,10 @@ mod pack {
         pub wasm_report: Option<WasmOptReport>,
         /// Total local JS snippets inlined across all entry/chunk bundles.
         pub inlined_snippets: usize,
+        /// Step-level cache hit/miss statistics when `cache_dir` was configured.
+        pub cache_stats: CacheStats,
+        /// Hosting configuration output when `hosting_adapter` was configured.
+        pub hosting: Option<HostingConfigOutcome>,
         /// Non-fatal warnings (missing optional tools, soft budget overrun).
         pub warnings: Vec<String>,
     }
@@ -217,11 +261,14 @@ mod pack {
         })?;
 
         let mut warnings = Vec::new();
+        let cache = opts.cache_dir.clone().map(BuildCache::new);
+        let mut cache_stats = CacheStats::default();
 
         // 1. Process optional WASM first so its independent content hash is known before JS bundling.
         let mut wasm_report = None;
         let mut wasm_rewrite = None;
         let mut wasm_record = None;
+        let mut dictionaries = Vec::new();
 
         if let Some(ref wasm_src) = input.wasm {
             let orig_filename = wasm_src
@@ -237,23 +284,50 @@ mod pack {
                 .unwrap_or("app");
             let clean_stem = raw_stem.strip_suffix("_bg").unwrap_or(raw_stem);
 
-            let tmp_wasm = assets_dir.join(format!(".{clean_stem}.opt-work-{}.wasm", std::process::id()));
-            let report = optimize_wasm(wasm_src, &tmp_wasm, &opts.wasm_opt)?;
+            let (wasm_bytes, report) = optimize_wasm_cached(
+                wasm_src,
+                &assets_dir,
+                clean_stem,
+                &opts.wasm_opt,
+                cache.as_ref(),
+                &mut cache_stats,
+            )?;
             warnings.extend(report.warnings.clone());
-            let wasm_bytes = fs::read(&tmp_wasm).map_err(|e| {
-                let _ = fs::remove_file(&tmp_wasm);
-                PackError::Message(format!("failed to read optimized WASM: {e}"))
-            })?;
-            let _ = fs::remove_file(&tmp_wasm);
 
             let hash = content_hash_12(&wasm_bytes);
             let hashed_name = hashed_filename(clean_stem, &hash, "wasm");
             let rel_path = join_rel(assets_subdir, &hashed_name);
             let out_path = opts.out_dir.join(&rel_path);
-            let sizes = write_asset_with_sidecars(&out_path, &wasm_bytes, opts.precompress)
-                .map_err(|e| {
-                    PackError::Message(format!("failed to write {}: {e}", out_path.display()))
-                })?;
+            let sizes = write_asset_with_sidecars_cached(
+                &out_path,
+                &wasm_bytes,
+                opts.precompress,
+                cache.as_ref(),
+                &mut cache_stats,
+            )
+            .map_err(|e| {
+                PackError::Message(format!("failed to write {}: {e}", out_path.display()))
+            })?;
+
+            if let Some(ref history_dir) = opts.dictionary_history_dir
+                && opts.precompress
+            {
+                let dict_opts = DictionaryOptions {
+                    history_dir: history_dir.clone(),
+                    max_history: opts.dictionary_history_limit,
+                    quality: DCB_BROTLI_QUALITY,
+                };
+                dictionaries = generate_wasm_dictionaries(
+                    &wasm_bytes,
+                    clean_stem,
+                    &hash,
+                    &opts.out_dir,
+                    assets_subdir,
+                    &dict_opts,
+                    cache.as_ref(),
+                    &mut cache_stats,
+                )?;
+            }
 
             let integrity = opts.emit_sri.then(|| sri_sha384(&wasm_bytes));
             wasm_rewrite = Some(WasmUrlRewrite {
@@ -284,6 +358,8 @@ mod pack {
             &js_opts,
             opts.precompress,
             opts.emit_sri,
+            cache.as_ref(),
+            &mut cache_stats,
         )?;
         inlined_snippets += primary_inlined;
 
@@ -296,6 +372,8 @@ mod pack {
                 &js_opts,
                 opts.precompress,
                 opts.emit_sri,
+                cache.as_ref(),
+                &mut cache_stats,
             )?;
             inlined_snippets += n;
             chunk_records.push(rec);
@@ -324,10 +402,16 @@ mod pack {
             let hashed_name = hashed_filename(stem, &hash, ext);
             let rel_path = join_rel(assets_subdir, &hashed_name);
             let out_path = opts.out_dir.join(&rel_path);
-            let sizes = write_asset_with_sidecars(&out_path, &bytes, opts.precompress)
-                .map_err(|e| {
-                    PackError::Message(format!("failed to write {}: {e}", out_path.display()))
-                })?;
+            let sizes = write_asset_with_sidecars_cached(
+                &out_path,
+                &bytes,
+                opts.precompress,
+                cache.as_ref(),
+                &mut cache_stats,
+            )
+            .map_err(|e| {
+                PackError::Message(format!("failed to write {}: {e}", out_path.display()))
+            })?;
             let integrity = opts.emit_sri.then(|| sri_sha384(&bytes));
             assets_map.insert(
                 extra.logical_path.clone(),
@@ -348,6 +432,7 @@ mod pack {
             chunks: chunk_records,
             wasm: wasm_record,
             assets: assets_map,
+            dictionaries,
         };
 
         // 4. Write canonical `assets.manifest.json`.
@@ -364,7 +449,21 @@ mod pack {
             None
         };
 
-        // 5. Optional brotli size budget check.
+        // 5. Optional hosting adapter config (`_headers` / `vercel.json`).
+        let hosting = if let Some(adapter) = opts.hosting_adapter {
+            let mut hosting_opts = opts.hosting_options.clone();
+            hosting_opts.assets_subdir = assets_subdir.to_owned();
+            Some(emit_hosting_config(
+                &opts.out_dir,
+                &manifest,
+                adapter,
+                &hosting_opts,
+            )?)
+        } else {
+            None
+        };
+
+        // 6. Optional brotli size budget check.
         if let Some(budget) = opts.brotli_budget_bytes
             && let Err(exceeded) = manifest.check_brotli_budget(budget)
         {
@@ -379,10 +478,70 @@ mod pack {
             manifest_path,
             wasm_report,
             inlined_snippets,
+            cache_stats,
+            hosting,
             warnings,
         })
     }
 
+    fn optimize_wasm_cached(
+        wasm_src: &Path,
+        assets_dir: &Path,
+        clean_stem: &str,
+        wasm_opts: &WasmOptOptions,
+        cache: Option<&BuildCache>,
+        stats: &mut CacheStats,
+    ) -> Result<(Vec<u8>, WasmOptReport), PackError> {
+        let raw_input = fs::read(wasm_src).map_err(|e| {
+            PackError::Message(format!("failed to read WASM input {}: {e}", wasm_src.display()))
+        })?;
+        let input_bytes = raw_input.len() as u64;
+
+        let cache_key = cache.map(|_| {
+            let fp = wasm_opt_fingerprint(wasm_opts);
+            step_cache_key("wasm-opt", &raw_input, &fp)
+        });
+
+        if let (Some(c), Some(key)) = (cache, cache_key.as_deref())
+            && let Some((cached_bytes, meta)) = c.get_wasm_opt(key)
+        {
+            stats.wasm_opt_hits += 1;
+            let output_bytes = cached_bytes.len() as u64;
+            return Ok((
+                cached_bytes,
+                WasmOptReport {
+                    sorted_funcs: meta.sorted_funcs,
+                    wasm_opt_applied: meta.wasm_opt_applied,
+                    input_bytes,
+                    output_bytes,
+                    warnings: Vec::new(),
+                },
+            ));
+        }
+
+        if cache.is_some() {
+            stats.wasm_opt_misses += 1;
+        }
+        let tmp_wasm = assets_dir.join(format!(".{clean_stem}.opt-work-{}.wasm", std::process::id()));
+        let report = optimize_wasm(wasm_src, &tmp_wasm, wasm_opts)?;
+        let wasm_bytes = fs::read(&tmp_wasm).map_err(|e| {
+            let _ = fs::remove_file(&tmp_wasm);
+            PackError::Message(format!("failed to read optimized WASM: {e}"))
+        })?;
+        let _ = fs::remove_file(&tmp_wasm);
+
+        if let (Some(c), Some(key)) = (cache, cache_key.as_deref()) {
+            let meta = CachedWasmOptMeta {
+                sorted_funcs: report.sorted_funcs,
+                wasm_opt_applied: report.wasm_opt_applied,
+            };
+            let _ = c.put_wasm_opt(key, &wasm_bytes, &meta);
+        }
+
+        Ok((wasm_bytes, report))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn emit_js_asset(
         js_src: &Path,
         out_dir: &Path,
@@ -390,6 +549,8 @@ mod pack {
         js_opts: &JsBundleOptions,
         precompress: bool,
         emit_sri: bool,
+        cache: Option<&BuildCache>,
+        stats: &mut CacheStats,
     ) -> Result<(AssetRecord, usize), PackError> {
         let bundled = bundle_esm_entry(js_src, js_opts)?;
         let stem = js_src
@@ -401,7 +562,14 @@ mod pack {
         let hashed_name = hashed_filename(stem, &hash, "js");
         let rel_path = join_rel(assets_subdir, &hashed_name);
         let out_path = out_dir.join(&rel_path);
-        let sizes = write_asset_with_sidecars(&out_path, bytes, precompress).map_err(|e| {
+        let sizes = write_asset_with_sidecars_cached(
+            &out_path,
+            bytes,
+            precompress,
+            cache,
+            stats,
+        )
+        .map_err(|e| {
             PackError::Message(format!("failed to write {}: {e}", out_path.display()))
         })?;
         let integrity = emit_sri.then(|| sri_sha384(bytes));

@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use super::{
     AssetsOverride, AssetsSection, BuildSection, DocsSection, ExportSection, SigningSection,
-    UiSection,
+    UiSection, WebSection,
 };
 
 /// Cargo package metadata passed to platform manifest emitters.
@@ -372,60 +372,6 @@ pub struct AndroidFeature {
     pub name: String,
     /// `true` hides the app on devices without the feature (`android:required`).
     pub required: bool,
-}
-
-/// `[web.extension]` section of `nativeview.toml` (Manifest V3 browser extension).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WebExtensionSection {
-    /// Optional extension name override for MV3 `manifest.json`.
-    pub name: Option<String>,
-    /// Relative path to the extension popup HTML page (default `"popup.html"`).
-    pub popup: String,
-    /// Relative path to the MV3 background service worker script (default `"background.js"`).
-    pub service_worker: String,
-    /// Additional static asset paths copied into the extension bundle.
-    pub assets: Vec<String>,
-}
-
-impl Default for WebExtensionSection {
-    fn default() -> Self {
-        Self {
-            name: None,
-            popup: "popup.html".to_owned(),
-            service_worker: "background.js".to_owned(),
-            assets: Vec::new(),
-        }
-    }
-}
-
-/// `[web]` section of `nativeview.toml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WebSection {
-    /// Static web asset root directory (default `"web"`).
-    pub root: String,
-    /// Entry HTML filename inside `root` (default `"index.html"`).
-    pub index: String,
-    /// Optional browser extension (Manifest V3) configuration.
-    pub extension: Option<WebExtensionSection>,
-}
-
-impl WebSection {
-    /// Installed web app icons referenced by the web app manifest.
-    pub const PWA_ICON_SIZES: [u32; 2] = [192, 512];
-    /// Browser toolbar, extension manager and installation icons for Manifest V3.
-    pub const EXTENSION_ICON_SIZES: [u32; 4] = [16, 32, 48, 128];
-
-    /// Generated PNG filename relative to the manifest in each web package.
-    #[must_use]
-    pub fn icon_filename(side: u32) -> String {
-        format!("nv-app-icon-{side}.png")
-    }
-}
-
-impl Default for WebSection {
-    fn default() -> Self {
-        Self { root: "web".to_owned(), index: "index.html".to_owned(), extension: None }
-    }
 }
 
 /// Root validated `nativeview.toml` manifest.

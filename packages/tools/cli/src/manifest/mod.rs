@@ -19,6 +19,7 @@ mod splash;
 mod types;
 mod ui;
 mod validate;
+mod web;
 mod windows;
 #[cfg(test)]
 mod permissions_tests;
@@ -52,8 +53,9 @@ pub use linux::LinuxSection;
 pub use types::{
     AndroidAppLink, AndroidFeature, AndroidPermission, AndroidSection, AndroidShell,
     AppPresenceConfig, AppSection, AppShellSection, AppleAppClipSection, AppleSection,
-    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, WebExtensionSection, WebSection,
+    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
 };
+pub use web::{WebExtensionSection, WebSection};
 pub use ui::{
     RegistryTarget, UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
 };
@@ -98,7 +100,7 @@ struct RawNvManifest {
     #[serde(default)]
     linux: linux::RawLinuxSection,
     #[serde(default)]
-    web: RawWebSection,
+    web: web::RawWebSection,
     #[serde(default)]
     export: Option<export::RawExportSection>,
     #[serde(default)]
@@ -211,24 +213,6 @@ struct RawAndroidSection {
     sha256_cert_fingerprints: Vec<String>,
     #[serde(default)]
     permissions: Vec<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawWebExtensionSection {
-    name: Option<String>,
-    popup: Option<String>,
-    service_worker: Option<String>,
-    #[serde(default)]
-    assets: Vec<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawWebSection {
-    root: Option<String>,
-    index: Option<String>,
-    extension: Option<RawWebExtensionSection>,
 }
 
 impl NvManifest {
@@ -592,38 +576,7 @@ impl NvManifest {
         let windows_section =
             windows::parse_windows_section(raw.windows, lowered.windows_capabilities, &app_url_schemes)?;
         let linux_section = linux::parse_linux_section(raw.linux, &app_url_schemes)?;
-
-        let web_root = match raw.web.root.as_deref() {
-            Some(v) => validate_rel_path_inner("web.root", v, true)?,
-            None => "web".to_owned(),
-        };
-        let web_index = match raw.web.index.as_deref() {
-            Some(v) => validate_rel_asset_path("web.index", v)?,
-            None => "index.html".to_owned(),
-        };
-        let extension = match raw.web.extension {
-            Some(ext) => {
-                let ext_name = ext
-                    .name
-                    .as_deref()
-                    .map(|v| validate_non_empty_label("web.extension.name", v))
-                    .transpose()?;
-                let popup = match ext.popup.as_deref() {
-                    Some(v) => validate_rel_asset_path("web.extension.popup", v)?,
-                    None => "popup.html".to_owned(),
-                };
-                let service_worker = match ext.service_worker.as_deref() {
-                    Some(v) => validate_rel_asset_path("web.extension.service_worker", v)?,
-                    None => "background.js".to_owned(),
-                };
-                let mut assets = Vec::with_capacity(ext.assets.len());
-                for a in ext.assets {
-                    assets.push(validate_rel_asset_path("web.extension.assets", &a)?);
-                }
-                Some(WebExtensionSection { name: ext_name, popup, service_worker, assets })
-            }
-            None => None,
-        };
+        let web_section = web::parse_web_section(raw.web)?;
 
         let build_section = build::parse_build_section(raw.build)?;
         let export_section = export::parse_export_section(raw.export)?;
@@ -652,7 +605,7 @@ impl NvManifest {
             android,
             windows: windows_section,
             linux: linux_section,
-            web: WebSection { root: web_root, index: web_index, extension },
+            web: web_section,
             export: export_section,
             docs: docs_section,
             signing: signing_section,
