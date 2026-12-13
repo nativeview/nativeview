@@ -24,6 +24,39 @@ extern "C" const void *nv_get_interface(uint32_t interface_id);
 
 namespace nv::macos_shell {
 
+NSMutableDictionary<NSString *, id> *prepare_launch_props_and_transport(
+    nv::host::LaunchOptions &opts) {
+  if (opts.pair_transport.empty()) {
+    if (const char *env = std::getenv("NV_PAIR_TRANSPORT"); env != nullptr && env[0] != '\0') {
+      const auto canonical = nv::host::canonical_pair_transport(env);
+      if (!canonical.has_value()) {
+        std::fprintf(stderr, "error: invalid --pair-transport '%s'\n", env);
+        return nil;
+      }
+      opts.pair_transport.assign(*canonical);
+      if (!opts.pair_uri.empty()) {
+        const auto rewritten = nv::host::apply_pair_transport(opts.pair_uri, opts.pair_transport);
+        if (!rewritten.has_value()) {
+          std::fprintf(stderr, "error: invalid --pair URI for NV_PAIR_TRANSPORT='%s'\n", env);
+          return nil;
+        }
+        opts.pair_uri = *rewritten;
+      }
+    }
+  }
+  NSMutableDictionary<NSString *, id> *launchProps = [NSMutableDictionary dictionary];
+  for (const auto &[k, v] : opts.props) {
+    NSString *key = [[NSString alloc] initWithBytes:k.data() length:k.size() encoding:NSUTF8StringEncoding];
+    NSString *val = [[NSString alloc] initWithBytes:v.data() length:v.size() encoding:NSUTF8StringEncoding];
+    if (key == nil || val == nil) {
+      std::fprintf(stderr, "error: --prop requires a UTF-8 key=value\n");
+      return nil;
+    }
+    launchProps[key] = val;
+  }
+  return launchProps;
+}
+
 void apply_launch_appearance(const nv::host::LaunchOptions &opts) {
   NSAppearanceName name = nil;
   if (!opts.theme.empty()) {

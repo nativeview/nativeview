@@ -12,6 +12,7 @@
 #include <nv/apple/demo_app.hpp>
 #include <nv/host/owned_events.hpp>
 #include <nv/host/testing/pack_direct_conformance.generated.hpp>
+#include <nv/host/platform/macos_fast_launch.h>
 #include <nv/host/testing/scratch_dir.hpp>
 
 #include <atomic>
@@ -535,6 +536,50 @@ int main() {
           CHECK([mismatch attachNvInterface:&nv::apple::DemoApp::get_interface surfaceId:1u]);
           CHECK([label_text(mismatch, nv::apple::DemoApp::kLabel) isEqualToString:@"Clicks: 0"]);
           [mismatch teardownNvSession];
+        }
+
+        // Shared macOS Fast-Launch C11 ABI: opt-out switches, coordinate alignment, and snapshot save/reload.
+        {
+          NvMacosFastLaunchConfig disCfg{};
+          disCfg.content_width = 640;
+          disCfg.content_height = 420;
+          disCfg.disable_fast_launch = 1u;
+          NvMacosFastLaunchHandle hDis = nv_macos_fast_launch_begin(&disCfg);
+          CHECK(hDis != nullptr && !nv_macos_fast_launch_is_enabled(hDis));
+          CHECK(nv_macos_fast_launch_planned_rect(hDis).valid == 0u);
+          nv_macos_fast_launch_destroy(hDis);
+
+          ::setenv("NV_DISABLE_SKYLIGHT_LAUNCH", "1", 1);
+          ::setenv("NV_DISABLE_APPKIT_SWIZZLE", "1", 1);
+          const double scale = nv_macos_fast_launch_primary_scale();
+          const uint32_t pxW = static_cast<uint32_t>(std::lround(400.0 * scale));
+          const uint32_t pxH = static_cast<uint32_t>(std::lround(300.0 * scale));
+          std::vector<uint8_t> pixels(static_cast<size_t>(pxW) * pxH * 4u, 0xCCu);
+          CHECK(nv_macos_fast_launch_save_snapshot(
+              f0Path.UTF8String, pixels.data(), pxW, pxH, pxW * 4u,
+              NV_MACOS_FAST_LAUNCH_PIXELS_BGRA8_PREMUL, 400, 300, static_cast<float>(scale),
+              32.0f, buildA, envLight, false, nullptr));
+
+          NvMacosFastLaunchConfig warmCfg{};
+          warmCfg.content_width = 400;
+          warmCfg.content_height = 300;
+          warmCfg.theme = NV_MACOS_FAST_LAUNCH_THEME_LIGHT;
+          warmCfg.frame0_path = f0Path.UTF8String;
+          warmCfg.app_build_id = buildA;
+          warmCfg.env_hash = envLight;
+          NvMacosFastLaunchHandle hWarm = nv_macos_fast_launch_begin(&warmCfg);
+          CHECK(hWarm != nullptr && nv_macos_fast_launch_is_enabled(hWarm));
+          const NvMacosFastLaunchRect pr = nv_macos_fast_launch_planned_rect(hWarm);
+          CHECK(pr.valid == 1u && pr.skylight_active == 0u && pr.snapshot_hit == 1u);
+          CHECK(pr.frame_h == pr.content_h + pr.titlebar_h && pr.content_y == pr.frame_y);
+          nv_macos_fast_launch_destroy(hWarm);
+
+          warmCfg.app_build_id = buildB;
+          NvMacosFastLaunchHandle hMiss = nv_macos_fast_launch_begin(&warmCfg);
+          CHECK(hMiss != nullptr && nv_macos_fast_launch_planned_rect(hMiss).snapshot_hit == 0u);
+          nv_macos_fast_launch_destroy(hMiss);
+          ::unsetenv("NV_DISABLE_SKYLIGHT_LAUNCH");
+          ::unsetenv("NV_DISABLE_APPKIT_SWIZZLE");
         }
       }
 
