@@ -20,7 +20,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nativeview_cli::manifest::{AndroidAppLink, EntitlementValue, NvManifest};
+use nativeview_cli::manifest::{AndroidAppLink, EntitlementValue, LinkMode, NvManifest};
 
 use crate::build::apple::ios_bundle::{
     ios_cargo_env, ios_sim_cmake_configure_args, ios_sim_host_cache_dir,
@@ -37,7 +37,7 @@ use crate::build::target::{
 use crate::cargo_env::sdk::{default_sdk_cache_dir, CLI_VERSION};
 use crate::cargo_env::{
     absolutize_path_from, is_nv_sdk_root, AppContext, AppSelector, ArtifactKind,
-    BuildArtifactSpec, NvSdkRoot,
+    BuildArtifactSpec, BuildProfile, NvSdkRoot,
 };
 
 /// Cargo package providing the unified Companion staticlib (re-exporting `nv_runtime_*` + `nv_companion_*`).
@@ -393,8 +393,8 @@ pub(crate) fn companion_runtime_spec(
         target_triple: target_triple.map(str::to_owned),
         no_default_features: false,
         features: Vec::new(),
-        release,
-        profile: None,
+        profile: BuildProfile::from_release(release, false),
+        custom_profile: None,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env,
@@ -421,8 +421,8 @@ pub(crate) fn companion_android_lib_spec(
         target_triple: Some(target_triple.to_owned()),
         no_default_features: false,
         features: Vec::new(),
-        release,
-        profile: None,
+        profile: BuildProfile::from_release(release, false),
+        custom_profile: None,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env,
@@ -437,7 +437,7 @@ pub(crate) fn companion_host_cache_dir(
     release: bool,
     modules: &[String],
 ) -> PathBuf {
-    let base = host_cache_dir(target_dir, shell, release, modules);
+    let base = host_cache_dir(target_dir, shell, BuildProfile::from_release(release, false), true, modules);
     let leaf = base.file_name().and_then(|n| n.to_str()).unwrap_or("host");
     target_dir.join("nv-hosts").join(format!("companion-{leaf}"))
 }
@@ -449,7 +449,7 @@ pub(crate) fn companion_ios_sim_cache_dir(
     min_ios: &str,
     modules: &[String],
 ) -> PathBuf {
-    let base = ios_sim_host_cache_dir(target_dir, release, min_ios, modules);
+    let base = ios_sim_host_cache_dir(target_dir, BuildProfile::from_release(release, false), true, min_ios, modules);
     let leaf = base.file_name().and_then(|n| n.to_str()).unwrap_or("ios-sim");
     target_dir.join("nv-hosts").join(format!("companion-{leaf}"))
 }
@@ -462,7 +462,9 @@ pub(crate) fn companion_ios_static_cache_dir(
     min_ios: &str,
     modules: &[String],
 ) -> PathBuf {
-    let base = ios_static_host_cache_dir(target_dir, sdk_name, release, min_ios, modules);
+    let base = ios_static_host_cache_dir(
+        target_dir, sdk_name, BuildProfile::from_release(release, false), true, min_ios, modules,
+    );
     let leaf = base.file_name().and_then(|n| n.to_str()).unwrap_or("ios-host");
     target_dir.join("nv-hosts").join(format!("companion-{leaf}"))
 }
@@ -484,7 +486,7 @@ pub(crate) fn companion_cmake_configure_args(
         source_dir,
         build_dir,
         shell,
-        release,
+        BuildProfile::from_release(release, false),
         modules,
         prebuilt_companion_lib,
         win_a11y,
@@ -508,7 +510,7 @@ pub(crate) fn companion_ios_sim_cmake_configure_args(
     let mut args = ios_sim_cmake_configure_args(
         source_dir,
         build_dir,
-        release,
+        BuildProfile::from_release(release, false),
         modules,
         prebuilt_companion_lib,
         min_ios,
@@ -534,7 +536,7 @@ pub(crate) fn companion_ios_static_cmake_configure_args(
         source_dir,
         build_dir,
         sdk_name,
-        release,
+        BuildProfile::from_release(release, false),
         modules,
         prebuilt_companion_lib,
         min_ios,
@@ -592,6 +594,11 @@ pub(crate) fn run_companion_build(opts: AppBuildOptions, cwd: &Path) -> Result<S
         shell,
         out_dir,
         release: opts.release,
+        profile: BuildProfile::from_release(opts.release, false),
+        wire_enabled: true,
+        link_mode: LinkMode::Auto,
+        no_default_features: false,
+        features: Vec::new(),
         companion: true,
         signing: opts.signing.clone(),
     };

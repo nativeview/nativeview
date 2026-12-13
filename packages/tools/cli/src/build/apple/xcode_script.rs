@@ -14,8 +14,8 @@ use super::ios_device::{
 };
 use crate::build::export_pkg::native_libs::{ios_dynamic_framework_rustc_args, IOS_DEVICE_RUST_TARGET};
 use crate::build::host_cache::cmake_build_args;
+use crate::build::options::PlanRunOptions;
 use crate::build::pipeline::ResolvedBuildPlan;
-use crate::build::plan_format::PlanRunOptions;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 const PBX_ID_SEED_LO: u64 = 0x4E56_5843_4F44_4531;
@@ -65,6 +65,7 @@ pub(crate) struct IosXcodeProjectSpec<'a> {
     pub framework_bundle_id: &'a str,
     pub app: &'a AppSection,
     pub app_clip: Option<IosAppClipXcodeSpec<'a>>,
+    pub size_opt: bool,
 }
 
 /// Files emitted by [`super::xcode_proj::emit_ios_xcode_project`].
@@ -416,9 +417,10 @@ pub(crate) fn format_ios_device_plan(
         out.push_str(&format!("[1/{total_steps}] App framework\n  skip --pair-only (no embedded NvApp.framework)\n\n"));
     } else {
         let rustc = ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, plan.release);
-        let app_cmd = ios_device_app_cdylib_spec(app, plan.release, None, min_ios)
-            .cargo_args_with_rustc(&rustc)
-            .join(" ");
+        let app_cmd =
+            ios_device_app_cdylib_spec(app, plan.profile, plan.feature_selection(), None, min_ios)
+                .cargo_args_with_rustc(&rustc)
+                .join(" ");
         out.push_str(&format!(
             "[1/{total_steps}] App framework ({IOS_DEVICE_RUST_TARGET} -> Frameworks/{NV_APP_FRAMEWORK_NAME}.framework)\n  cmd  cargo {app_cmd}\n\n"
         ));
@@ -427,7 +429,8 @@ pub(crate) fn format_ios_device_plan(
     let build_dir = ios_static_host_cache_dir(
         &app.target_directory,
         "iphoneos",
-        plan.release,
+        plan.profile,
+        plan.wire_enabled,
         min_ios,
         &app.host_modules,
     );
@@ -443,13 +446,13 @@ pub(crate) fn format_ios_device_plan(
         &sdk_root.path().join("hosts").join("ios-shell"),
         &build_dir,
         "iphoneos",
-        plan.release,
+        plan.profile,
         &app.host_modules,
         &rt_lib,
         min_ios,
         true,
     );
-    let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.release, false);
+    let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.profile, false);
     if sdk_root.is_packaged_sdk() {
         out.push_str(&format!(
             "[2/{total_steps}] Physical iOS static host archive (packaged SDK prebuilt runtime)\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n  merge xcrun libtool -static -o {}/libnv_ios_host.a <manifest libs>\n\n",
@@ -463,7 +466,8 @@ pub(crate) fn format_ios_device_plan(
             sdk_root.path(),
             &app.target_directory,
             IOS_DEVICE_RUST_TARGET,
-            plan.release,
+            plan.profile,
+            plan.wire_enabled,
             None,
             min_ios,
         );

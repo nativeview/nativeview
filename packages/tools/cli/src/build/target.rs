@@ -1,19 +1,17 @@
 //! Target resolution, CLI build/run options, output paths, and Cargo artifact specs for `nv build`/`nv run`.
 
-use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
 
-use nativeview_cli::manifest::{AndroidShell, NvManifest};
+use nativeview_cli::manifest::{AndroidShell, LinkMode, NvManifest};
 
 use super::apple::ios_device::{
     resolve_asc_auth_from, validate_build_number, AscAuthKey, IosExportMethod,
 };
 use super::host_cache::HostShell;
+use super::options::{AppFeatureSelection, BuildProfileCliArgs};
 use super::signing::{EnvLookup, OsEnv, SigningCliArgs};
-use crate::cargo_env::{
-    absolutize_path_from, host_target_triple, AppContext, ArtifactKind, BuildArtifactSpec,
-};
+use crate::cargo_env::{absolutize_path_from, host_target_triple, BuildProfile};
 
 pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
@@ -117,6 +115,7 @@ pub(crate) struct AppBuildOptions {
     pub asc_key_path: Option<PathBuf>,
     pub asc_key_id: Option<String>,
     pub asc_issuer_id: Option<String>,
+    pub profile_args: BuildProfileCliArgs,
     pub signing: SigningCliArgs,
 }
 
@@ -141,6 +140,7 @@ pub(crate) struct AppRunOptions {
     pub clip_url: Option<String>,
     pub dry_run: bool,
     pub shell_args: Vec<String>,
+    pub profile_args: BuildProfileCliArgs,
     pub signing: SigningCliArgs,
 }
 
@@ -151,8 +151,22 @@ pub(crate) struct ResolvedBuildPlan {
     pub shell: Option<HostShell>,
     pub out_dir: PathBuf,
     pub release: bool,
+    pub profile: BuildProfile,
+    pub wire_enabled: bool,
+    pub link_mode: LinkMode,
+    pub no_default_features: bool,
+    pub features: Vec<String>,
     pub companion: bool,
     pub signing: SigningCliArgs,
+}
+
+impl ResolvedBuildPlan {
+    pub(crate) fn feature_selection(&self) -> AppFeatureSelection<'_> {
+        AppFeatureSelection {
+            no_default_features: self.no_default_features,
+            features: &self.features,
+        }
+    }
 }
 
 /// Concrete artifacts emitted by a live `nv build`.
@@ -406,48 +420,6 @@ pub(crate) fn resolved_out_dir(
         None => target.as_str().to_owned(),
     };
     target_dir.join(root).join(lib_name).join(seg)
-}
-
-pub(crate) fn app_cdylib_spec(app: &AppContext, release: bool, suffix: &str) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
-        target_triple: None,
-        no_default_features: false,
-        features: Vec::new(),
-        release,
-        profile: None,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env: BTreeMap::new(),
-        expected_suffix: suffix.to_owned(),
-    }
-}
-
-pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
-        target_triple: Some(WASM_TARGET.to_owned()),
-        no_default_features: true,
-        features: vec!["web".to_owned()],
-        release,
-        profile: None,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env: BTreeMap::new(),
-        expected_suffix: ".wasm".to_owned(),
-    }
 }
 
 /// Validated Apple build-number and iOS archive/export/upload/ASC options returned by

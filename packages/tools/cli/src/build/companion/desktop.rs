@@ -32,7 +32,7 @@ use crate::build::target::{
     ensure_matching_host_os, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
 };
 use crate::build::web_bundle::copy_file_ensuring_parent;
-use crate::cargo_env::{build_artifact, build_artifact_with_siblings, AppContext, NvSdkRoot};
+use crate::cargo_env::{build_artifact, build_artifact_with_siblings, AppContext, BuildProfile, NvSdkRoot};
 
 pub(crate) fn build_desktop_companion_shell(
     sdk_root: &NvSdkRoot,
@@ -65,11 +65,12 @@ pub(crate) fn build_desktop_companion_shell(
         BTreeMap::new(),
     ))?;
 
+    let profile = BuildProfile::from_release(release, false);
     let win_a11y = if shell == HostShell::Windows {
         let (dll, siblings) = build_artifact_with_siblings(&prebuild_win_a11y_spec(
             sdk_root.path(),
             target_dir,
-            release,
+            profile,
         ))?;
         let dir = dll.parent().unwrap_or(target_dir);
         let implib = select_windows_implib(&siblings, dir, cfg!(target_env = "msvc")).ok_or_else(
@@ -100,10 +101,10 @@ pub(crate) fn build_desktop_companion_shell(
     );
     run_cmd_checked("cmake", &cfg_args)?;
     let multi_config = cfg!(windows) && !use_ninja;
-    let build_args = cmake_build_args(&build_dir, target_name, release, multi_config);
+    let build_args = cmake_build_args(&build_dir, target_name, profile, multi_config);
     run_cmd_checked("cmake", &build_args)?;
 
-    let binary = locate_cmake_shell_binary(&build_dir, target_name, release, env::consts::EXE_SUFFIX)
+    let binary = locate_cmake_shell_binary(&build_dir, target_name, profile, env::consts::EXE_SUFFIX)
         .ok_or_else(|| format!("missing built companion shell '{target_name}' in '{}'", build_dir.display()))?;
     Ok((binary, win_a11y.map(|(d, _)| d)))
 }

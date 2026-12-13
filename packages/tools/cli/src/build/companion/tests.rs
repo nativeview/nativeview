@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nativeview_cli::manifest::{AndroidShell, NvManifest, WindowsArch};
+use nativeview_cli::manifest::{AndroidShell, LinkMode, NvManifest, WindowsArch};
 
 use super::apple::find_exported_ipa;
 use super::commands::{
@@ -21,7 +21,7 @@ use crate::build::android::compose::render_compose_build_gradle;
 use crate::build::host_cache::HostShell;
 use crate::build::signing::{MapEnv, SigningCliArgs};
 use crate::build::target::{AppBuildOptions, BuildTarget, ResolvedBuildPlan};
-use crate::cargo_env::AppSelector;
+use crate::cargo_env::{AppSelector, BuildProfile};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -168,6 +168,11 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         shell: resolve_companion_shell(BuildTarget::Macos, None, &manifest).unwrap(),
         out_dir: PathBuf::from("/tmp/nv-companion-out/macos"),
         release: true,
+        profile: BuildProfile::Release,
+        wire_enabled: true,
+        link_mode: LinkMode::Auto,
+        no_default_features: false,
+        features: Vec::new(),
         companion: true,
         signing: SigningCliArgs::default(),
     };
@@ -213,6 +218,11 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         shell: None,
         out_dir: PathBuf::from("/tmp/nv-companion-out/ios"),
         release: true,
+        profile: BuildProfile::Release,
+        wire_enabled: true,
+        link_mode: LinkMode::Auto,
+        no_default_features: false,
+        features: Vec::new(),
         companion: true,
         signing: SigningCliArgs::default(),
     };
@@ -283,6 +293,11 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         shell: Some(HostShell::Compose),
         out_dir: PathBuf::from("/tmp/nv-companion-out/android"),
         release: true,
+        profile: BuildProfile::Release,
+        wire_enabled: true,
+        link_mode: LinkMode::Auto,
+        no_default_features: false,
+        features: Vec::new(),
         companion: true,
         signing: SigningCliArgs::default(),
     };
@@ -333,6 +348,11 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         shell: Some(HostShell::Windows),
         out_dir: PathBuf::from("/tmp/nv-companion-out/windows"),
         release: true,
+        profile: BuildProfile::Release,
+        wire_enabled: true,
+        link_mode: LinkMode::Auto,
+        no_default_features: false,
+        features: Vec::new(),
         companion: true,
         signing: SigningCliArgs::default(),
     };
@@ -371,6 +391,11 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         shell: Some(HostShell::Gtk),
         out_dir: PathBuf::from("/tmp/nv-companion-out/linux"),
         release: true,
+        profile: BuildProfile::Release,
+        wire_enabled: true,
+        link_mode: LinkMode::Auto,
+        no_default_features: false,
+        features: Vec::new(),
         companion: true,
         signing: SigningCliArgs::default(),
     };

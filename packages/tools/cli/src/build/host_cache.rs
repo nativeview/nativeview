@@ -9,7 +9,8 @@ use std::process::Command;
 use nativeview_abi::xxh64;
 
 use crate::cargo_env::{
-    build_artifact, build_artifact_with_siblings, ArtifactKind, BuildArtifactSpec, NvSdkRoot,
+    build_artifact, build_artifact_with_siblings, ArtifactKind, BuildArtifactSpec, BuildProfile,
+    NvSdkRoot,
 };
 
 /// Host shell runtime used by `nv build` / `nv run`.
@@ -119,22 +120,69 @@ pub(crate) fn modules_cache_key(modules: &[String]) -> String {
     }
 }
 
-/// Shared host CMake build directory: `<target_dir>/nv-hosts/<shell>-<profile>-<modules_key>/`.
+/// Cache key suffix isolating `-nowire` and `-size` (`MinSizeRel`) variants so CMake host
+/// caches never collide across `wire`/`nowire` or `release`/`min-size` builds.
+pub(crate) fn host_variant_suffix(wire_enabled: bool, size_opt: bool) -> &'static str {
+    match (wire_enabled, size_opt) {
+        (true, false) => "",
+        (false, false) => "-nowire",
+        (true, true) => "-size",
+        (false, true) => "-nowire-size",
+    }
+}
+
+/// Shared host CMake build directory: `<target_dir>/nv-hosts/<shell>-<profile>[-nowire][-size]-<modules_key>/`.
 pub(crate) fn host_cache_dir(
     target_dir: &Path,
     shell: HostShell,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     modules: &[String],
 ) -> PathBuf {
-    let profile = if release { "release" } else { "debug" };
+    let prof = if profile.is_release() { "release" } else { "debug" };
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt());
     let key = modules_cache_key(modules);
     target_dir
         .join("nv-hosts")
-        .join(format!("{}-{profile}-{key}", shell.as_str()))
+        .join(format!("{}-{prof}{variant}-{key}", shell.as_str()))
 }
 
-pub(crate) fn cmake_build_type(release: bool) -> &'static str {
-    if release { "Release" } else { "Debug" }
+pub(crate) fn cmake_build_type(profile: BuildProfile) -> &'static str {
+    match profile {
+        BuildProfile::Debug => "Debug",
+        BuildProfile::Release => "Release",
+        BuildProfile::NvSize => "MinSizeRel",
+    }
+}
+
+/// Target platform family for CMake size-optimization / linker dead-strip flag injection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CmakeDeadStripTarget {
+    Apple,
+    LinuxOrAndroid,
+    WindowsMsvc,
+}
+
+/// Appends compiler and linker dead-strip flags when `MinSizeRel` / `--size-opt` is active.
+pub(crate) fn push_cmake_dead_strip_args(args: &mut Vec<String>, target: CmakeDeadStripTarget) {
+    match target {
+        CmakeDeadStripTarget::Apple => {
+            args.push("-DCMAKE_EXE_LINKER_FLAGS_MINSIZEREL=-Wl,-dead_strip".to_owned());
+            args.push("-DCMAKE_SHARED_LINKER_FLAGS_MINSIZEREL=-Wl,-dead_strip".to_owned());
+        }
+        CmakeDeadStripTarget::LinuxOrAndroid => {
+            args.push("-DCMAKE_C_FLAGS_MINSIZEREL=-Os -DNDEBUG -ffunction-sections -fdata-sections".to_owned());
+            args.push("-DCMAKE_CXX_FLAGS_MINSIZEREL=-Os -DNDEBUG -ffunction-sections -fdata-sections".to_owned());
+            args.push("-DCMAKE_EXE_LINKER_FLAGS_MINSIZEREL=-Wl,--gc-sections".to_owned());
+            args.push("-DCMAKE_SHARED_LINKER_FLAGS_MINSIZEREL=-Wl,--gc-sections".to_owned());
+        }
+        CmakeDeadStripTarget::WindowsMsvc => {
+            args.push("-DCMAKE_C_FLAGS_MINSIZEREL=/O1 /Ob1 /DNDEBUG /Gy".to_owned());
+            args.push("-DCMAKE_CXX_FLAGS_MINSIZEREL=/O1 /Ob1 /DNDEBUG /Gy".to_owned());
+            args.push("-DCMAKE_EXE_LINKER_FLAGS_MINSIZEREL=/OPT:REF /OPT:ICF".to_owned());
+            args.push("-DCMAKE_SHARED_LINKER_FLAGS_MINSIZEREL=/OPT:REF /OPT:ICF".to_owned());
+        }
+    }
 }
 
 pub(crate) fn staticlib_suffix_for_windows_msvc(is_windows_msvc: bool) -> &'static str {
@@ -155,7 +203,7 @@ pub(crate) fn cmake_configure_args(
     source_dir: &Path,
     build_dir: &Path,
     shell: HostShell,
-    release: bool,
+    profile: BuildProfile,
     modules: &[String],
     prebuilt_runtime_lib: &Path,
     win_a11y: Option<(&Path, &Path)>,
@@ -172,13 +220,21 @@ pub(crate) fn cmake_configure_args(
         args.push("-G".to_owned());
         args.push("Ninja".to_owned());
     }
-    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
+    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
     args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNV_MODULES={}", modules.join(";")));
     if is_macos_host {
         push_apple_clang_pins(&mut args);
+    }
+    if profile.is_size_opt() {
+        let strip_target = match shell {
+            HostShell::Macos => CmakeDeadStripTarget::Apple,
+            HostShell::Windows => CmakeDeadStripTarget::WindowsMsvc,
+            _ => CmakeDeadStripTarget::LinuxOrAndroid,
+        };
+        push_cmake_dead_strip_args(&mut args, strip_target);
     }
     if shell == HostShell::Windows
         && let Some((dll, implib)) = win_a11y
@@ -269,7 +325,7 @@ fn has_cl_on_path() -> bool {
 pub(crate) fn cmake_build_args(
     build_dir: &Path,
     target_name: &str,
-    release: bool,
+    profile: BuildProfile,
     multi_config: bool,
 ) -> Vec<String> {
     let mut args = vec![
@@ -280,7 +336,7 @@ pub(crate) fn cmake_build_args(
     ];
     if multi_config {
         args.push("--config".to_owned());
-        args.push(cmake_build_type(release).to_owned());
+        args.push(cmake_build_type(profile).to_owned());
     }
     args.push("--parallel".to_owned());
     args
@@ -290,11 +346,11 @@ pub(crate) fn cmake_build_args(
 pub(crate) fn locate_cmake_shell_binary(
     build_dir: &Path,
     target_name: &str,
-    release: bool,
+    profile: BuildProfile,
     exe_suffix: &str,
 ) -> Option<PathBuf> {
     let filename = format!("{target_name}{exe_suffix}");
-    let config = cmake_build_type(release);
+    let config = cmake_build_type(profile);
     let candidates = [build_dir.join(&filename), build_dir.join(config).join(&filename)];
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -302,7 +358,8 @@ pub(crate) fn locate_cmake_shell_binary(
 pub(crate) fn prebuild_runtime_spec(
     sdk_root: &Path,
     target_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     is_windows_msvc: bool,
 ) -> BuildArtifactSpec {
     BuildArtifactSpec {
@@ -314,10 +371,10 @@ pub(crate) fn prebuild_runtime_spec(
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
         target_triple: None,
-        no_default_features: false,
+        no_default_features: !wire_enabled,
         features: Vec::new(),
-        release,
-        profile: None,
+        profile,
+        custom_profile: None,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env: BTreeMap::new(),
@@ -328,7 +385,7 @@ pub(crate) fn prebuild_runtime_spec(
 pub(crate) fn prebuild_win_a11y_spec(
     sdk_root: &Path,
     target_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
 ) -> BuildArtifactSpec {
     BuildArtifactSpec {
         manifest_path: Some(sdk_root.join("Cargo.toml")),
@@ -341,8 +398,8 @@ pub(crate) fn prebuild_win_a11y_spec(
         target_triple: None,
         no_default_features: false,
         features: Vec::new(),
-        release,
-        profile: None,
+        profile,
+        custom_profile: None,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env: BTreeMap::new(),
@@ -376,7 +433,8 @@ pub(crate) fn select_windows_implib(
 fn prebuild_nv_runtime(
     sdk_root: &NvSdkRoot,
     target_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
 ) -> Result<PathBuf, String> {
     if sdk_root.is_packaged_sdk() {
         let triple = crate::cargo_env::host_target_triple()
@@ -392,7 +450,8 @@ fn prebuild_nv_runtime(
     let spec = prebuild_runtime_spec(
         sdk_root.path(),
         target_dir,
-        release,
+        profile,
+        wire_enabled,
         cfg!(all(windows, target_env = "msvc")),
     );
     build_artifact(&spec)
@@ -401,14 +460,14 @@ fn prebuild_nv_runtime(
 fn prebuild_windows_a11y(
     sdk_root: &NvSdkRoot,
     target_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
 ) -> Result<Option<(PathBuf, PathBuf)>, String> {
     if sdk_root.is_packaged_sdk() {
         let triple = crate::cargo_env::host_target_triple().unwrap_or("x86_64-pc-windows-msvc");
         return crate::cargo_env::sdk::resolve_prebuilt_win_a11y(sdk_root, triple);
     }
     let (dll, siblings) =
-        build_artifact_with_siblings(&prebuild_win_a11y_spec(sdk_root.path(), target_dir, release))?;
+        build_artifact_with_siblings(&prebuild_win_a11y_spec(sdk_root.path(), target_dir, profile))?;
     let dir = dll.parent().unwrap_or(target_dir);
     let implib = select_windows_implib(&siblings, dir, cfg!(target_env = "msvc")).ok_or_else(|| {
         format!(
@@ -426,7 +485,7 @@ pub(crate) fn cargo_host_shell_spec(
     sdk_root: &Path,
     target_dir: &Path,
     shell: HostShell,
-    release: bool,
+    profile: BuildProfile,
 ) -> Option<BuildArtifactSpec> {
     let pkg = shell.cargo_shell_package()?;
     Some(BuildArtifactSpec {
@@ -440,8 +499,8 @@ pub(crate) fn cargo_host_shell_spec(
         target_triple: None,
         no_default_features: false,
         features: Vec::new(),
-        release,
-        profile: None,
+        profile,
+        custom_profile: None,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env: BTreeMap::new(),
@@ -453,7 +512,7 @@ fn build_cargo_host_shell(
     sdk_root: &NvSdkRoot,
     target_dir: &Path,
     shell: HostShell,
-    release: bool,
+    profile: BuildProfile,
 ) -> Result<BuiltHostShell, String> {
     let pkg = shell
         .cargo_shell_package()
@@ -475,7 +534,7 @@ fn build_cargo_host_shell(
         })?;
         return Ok(BuiltHostShell { binary_path, a11y_dll_path: None });
     }
-    let spec = cargo_host_shell_spec(sdk_root.path(), target_dir, shell, release)
+    let spec = cargo_host_shell_spec(sdk_root.path(), target_dir, shell, profile)
         .ok_or_else(|| format!("shell '{}' is not a Cargo host shell", shell.as_str()))?;
     println!("==> Building host shell '{pkg}'...");
     let binary_path = build_artifact(&spec)?;
@@ -488,11 +547,12 @@ pub(crate) fn ensure_host_shell(
     sdk_root: &NvSdkRoot,
     target_dir: &Path,
     shell: HostShell,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     modules: &[String],
 ) -> Result<BuiltHostShell, String> {
     if shell.cargo_shell_package().is_some() {
-        return build_cargo_host_shell(sdk_root, target_dir, shell, release);
+        return build_cargo_host_shell(sdk_root, target_dir, shell, profile);
     }
 
     let host_dir = shell
@@ -512,16 +572,16 @@ pub(crate) fn ensure_host_shell(
 
     // 2. Resolve or prebuild libnv_runtime staticlib (and Windows a11y DLL when building windows-shell).
     println!("==> Resolving nativeview-runtime staticlib...");
-    let runtime_lib = prebuild_nv_runtime(sdk_root, target_dir, release)?;
+    let runtime_lib = prebuild_nv_runtime(sdk_root, target_dir, profile, wire_enabled)?;
     let win_a11y = if shell == HostShell::Windows {
         println!("==> Resolving nativeview-accessibility-windows cdylib...");
-        prebuild_windows_a11y(sdk_root, target_dir, release)?
+        prebuild_windows_a11y(sdk_root, target_dir, profile)?
     } else {
         None
     };
 
     // 3. Configure + build CMake host shell in the shared cache.
-    let build_dir = host_cache_dir(target_dir, shell, release, modules);
+    let build_dir = host_cache_dir(target_dir, shell, profile, wire_enabled, modules);
     let use_ninja = should_use_ninja_for_host(
         cfg!(all(windows, target_env = "msvc")),
         has_ninja_on_path(),
@@ -532,7 +592,7 @@ pub(crate) fn ensure_host_shell(
         &source_dir,
         &build_dir,
         shell,
-        release,
+        profile,
         modules,
         &runtime_lib,
         win_a11y.as_ref().map(|(d, i)| (d.as_path(), i.as_path())),
@@ -554,7 +614,7 @@ pub(crate) fn ensure_host_shell(
 
     println!("==> Building '{target_name}'...");
     let multi_config = cfg!(windows) && !use_ninja;
-    let build_args = cmake_build_args(&build_dir, target_name, release, multi_config);
+    let build_args = cmake_build_args(&build_dir, target_name, profile, multi_config);
     let build_status = Command::new("cmake")
         .args(&build_args)
         .status()
@@ -564,7 +624,7 @@ pub(crate) fn ensure_host_shell(
     }
 
     let binary_path =
-        locate_cmake_shell_binary(&build_dir, target_name, release, std::env::consts::EXE_SUFFIX)
+        locate_cmake_shell_binary(&build_dir, target_name, profile, std::env::consts::EXE_SUFFIX)
             .ok_or_else(|| {
                 format!(
                     "CMake build succeeded but '{target_name}' was not found under '{}'",

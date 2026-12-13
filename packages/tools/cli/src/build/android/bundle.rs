@@ -14,7 +14,11 @@ use super::tools::{
     NinjaLocation,
 };
 use super::view::build_android_view_apk;
-use crate::build::host_cache::{cmake_build_type, expected_cmake_generator, reset_stale_cmake_cache};
+use crate::build::host_cache::{
+    cmake_build_type, expected_cmake_generator, host_variant_suffix, modules_cache_key,
+    push_cmake_dead_strip_args, reset_stale_cmake_cache, CmakeDeadStripTarget,
+};
+use crate::build::options::AppFeatureSelection;
 use crate::build::signing::android::{
     gradle_release_signing_env, resolve_android_signing, ResolvedAndroidSigning,
 };
@@ -22,7 +26,7 @@ use crate::build::signing::{OsEnv, SigningCliArgs};
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
-    NvSdkRoot,
+    BuildProfile, NvSdkRoot,
 };
 
 pub(crate) const ANDROID_RUST_TARGET: &str = "aarch64-linux-android";
@@ -47,12 +51,24 @@ pub(crate) struct AndroidNativeLibs {
 }
 
 /// Shared CMake build cache dir for `libnv_android_shell.so`:
-/// `<target_dir>/nv-hosts/android-shell-arm64-v8a-api<min_sdk>-<profile>/`.
-pub(crate) fn android_shell_cache_dir(target_dir: &Path, min_sdk: u32, release: bool) -> PathBuf {
-    let profile = if release { "release" } else { "debug" };
+/// `<target_dir>/nv-hosts/android-shell-arm64-v8a-api<min_sdk>-<profile>[-nowire][-size][-<modules_key>]/`.
+pub(crate) fn android_shell_cache_dir(
+    target_dir: &Path,
+    min_sdk: u32,
+    profile: BuildProfile,
+    wire_enabled: bool,
+    modules: &[String],
+) -> PathBuf {
+    let prof = if profile.is_release() { "release" } else { "debug" };
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt());
+    let mod_suffix = if modules.is_empty() {
+        String::new()
+    } else {
+        format!("-{}", modules_cache_key(modules))
+    };
     target_dir
         .join("nv-hosts")
-        .join(format!("android-shell-arm64-v8a-api{min_sdk}-{profile}"))
+        .join(format!("android-shell-arm64-v8a-api{min_sdk}-{prof}{variant}{mod_suffix}"))
 }
 
 /// Cached debug signing keystore path: `<target_dir>/nv-hosts/debug.keystore`.
@@ -80,7 +96,8 @@ pub(crate) fn android_runtime_spec_for_target(
     sdk_root: &Path,
     target_dir: &Path,
     target_triple: &str,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     env: BTreeMap<String, String>,
 ) -> BuildArtifactSpec {
     BuildArtifactSpec {
@@ -92,10 +109,10 @@ pub(crate) fn android_runtime_spec_for_target(
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
         target_triple: Some(target_triple.to_owned()),
-        no_default_features: false,
+        no_default_features: !wire_enabled,
         features: Vec::new(),
-        release,
-        profile: None,
+        profile,
+        custom_profile: None,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env,
@@ -106,17 +123,20 @@ pub(crate) fn android_runtime_spec_for_target(
 pub(crate) fn android_runtime_spec(
     sdk_root: &Path,
     target_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     env: BTreeMap<String, String>,
 ) -> BuildArtifactSpec {
-    android_runtime_spec_for_target(sdk_root, target_dir, ANDROID_RUST_TARGET, release, env)
+    android_runtime_spec_for_target(
+        sdk_root, target_dir, ANDROID_RUST_TARGET, profile, wire_enabled, env,
+    )
 }
 
 pub(crate) fn android_image_cabi_spec_for_target(
     sdk_root: &Path,
     target_dir: &Path,
     target_triple: &str,
-    release: bool,
+    profile: BuildProfile,
     env: BTreeMap<String, String>,
 ) -> BuildArtifactSpec {
     BuildArtifactSpec {
@@ -130,8 +150,8 @@ pub(crate) fn android_image_cabi_spec_for_target(
         target_triple: Some(target_triple.to_owned()),
         no_default_features: false,
         features: vec!["c-api".to_owned()],
-        release,
-        profile: None,
+        profile,
+        custom_profile: None,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env,
@@ -145,7 +165,8 @@ pub(crate) fn android_image_cabi_rustc_args() -> Vec<String> {
 
 pub(crate) fn android_app_cdylib_spec(
     app: &AppContext,
-    release: bool,
+    profile: BuildProfile,
+    features: AppFeatureSelection<'_>,
     env: BTreeMap<String, String>,
 ) -> BuildArtifactSpec {
     BuildArtifactSpec {
@@ -157,10 +178,10 @@ pub(crate) fn android_app_cdylib_spec(
         kind: ArtifactKind::Cdylib,
         crate_type_override: None,
         target_triple: Some(ANDROID_RUST_TARGET.to_owned()),
-        no_default_features: false,
-        features: Vec::new(),
-        release,
-        profile: None,
+        no_default_features: features.no_default_features,
+        features: features.features.to_vec(),
+        profile,
+        custom_profile: None,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
         env,
@@ -174,7 +195,8 @@ pub(crate) fn android_cmake_configure_args(
     build_dir: &Path,
     toolchain_cmake: &Path,
     min_sdk: u32,
-    release: bool,
+    profile: BuildProfile,
+    modules: &[String],
     prebuilt_runtime_lib: &Path,
     prebuilt_image_lib: &Path,
     ninja: &NinjaLocation,
@@ -201,10 +223,14 @@ pub(crate) fn android_cmake_configure_args(
     args.push("-DANDROID_ABI=arm64-v8a".to_owned());
     args.push(format!("-DANDROID_PLATFORM=android-{min_sdk}"));
     args.push("-DANDROID_STL=c++_shared".to_owned());
-    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
+    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
     args.push(format!("-DNV_IMAGE_CACHE_PREBUILT_LIB={}", prebuilt_image_lib.display()));
+    args.push(format!("-DNV_MODULES={}", modules.join(";")));
+    if profile.is_size_opt() {
+        push_cmake_dead_strip_args(&mut args, CmakeDeadStripTarget::LinuxOrAndroid);
+    }
     args
 }
 
@@ -281,11 +307,14 @@ pub(crate) fn copy_if_changed(src: &Path, dst: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_shared_android_native_libs(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
     min_sdk: u32,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
+    features: AppFeatureSelection<'_>,
     pair_only: bool,
     toolchain: &AndroidToolchain,
 ) -> Result<AndroidNativeLibs, String> {
@@ -306,7 +335,7 @@ fn build_shared_android_native_libs(
         None
     } else {
         println!("==> Cross-compiling app cdylib '{}' ({ANDROID_RUST_TARGET})...", app.package_name);
-        Some(build_artifact(&android_app_cdylib_spec(app, release, env.clone()))?)
+        Some(build_artifact(&android_app_cdylib_spec(app, profile, features, env.clone()))?)
     };
 
     if sdk_root.is_packaged_sdk() {
@@ -343,7 +372,8 @@ fn build_shared_android_native_libs(
     let runtime_lib = build_artifact(&android_runtime_spec(
         sdk_root.path(),
         &app.target_directory,
-        release,
+        profile,
+        wire_enabled,
         env.clone(),
     ))?;
 
@@ -353,7 +383,7 @@ fn build_shared_android_native_libs(
             sdk_root.path(),
             &app.target_directory,
             ANDROID_RUST_TARGET,
-            release,
+            profile,
             env,
         ),
         &android_image_cabi_rustc_args(),
@@ -371,7 +401,13 @@ fn build_shared_android_native_libs(
         );
     }
     let use_ninja = ninja != NinjaLocation::Missing;
-    let cache_dir = android_shell_cache_dir(&app.target_directory, min_sdk, release);
+    let cache_dir = android_shell_cache_dir(
+        &app.target_directory,
+        min_sdk,
+        profile,
+        wire_enabled,
+        &app.host_modules,
+    );
     reset_stale_android_cmake_cache(
         &cache_dir,
         &source_dir,
@@ -385,7 +421,8 @@ fn build_shared_android_native_libs(
         &cache_dir,
         &toolchain.ndk.toolchain_cmake,
         min_sdk,
-        release,
+        profile,
+        &app.host_modules,
         &runtime_lib,
         &image_so,
         &ninja,
@@ -529,10 +566,13 @@ pub(crate) fn build_android_apk(
     manifest: &NvManifest,
     shell: AndroidShell,
     out_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
+    features: AppFeatureSelection<'_>,
     pair_only: bool,
     signing_cli: &SigningCliArgs,
 ) -> Result<BuiltAndroidApk, String> {
+    let release = profile.is_release();
     let info = app.manifest_app_info();
     let app_id = manifest.resolved_android_id(&info).map_err(|e| e.to_string())?;
     let debug_ks = android_debug_keystore(&app.target_directory);
@@ -565,7 +605,9 @@ pub(crate) fn build_android_apk(
         app,
         sdk_root,
         manifest.android.min_sdk,
-        release,
+        profile,
+        wire_enabled,
+        features,
         pair_only,
         &toolchain,
     )?;

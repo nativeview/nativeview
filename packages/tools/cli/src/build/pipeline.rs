@@ -18,30 +18,27 @@ use super::apple::macos_bundle::{
 };
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
-pub(crate) use super::plan_format::append_manifest_shell_args;
-use super::plan_format::{desktop_shell_launch_args, format_app_plan, PlanRunOptions};
+pub(crate) use super::options::{app_cdylib_spec, app_wasm_spec, append_manifest_shell_args};
+use super::options::{desktop_shell_launch_args, prepare_build_plan, PlanRunOptions};
+use super::plan_format::format_app_plan;
 use super::signing::apple::{resolve_apple_signing, ApplePlatform};
 use super::signing::apple_staged::{resolve_apple_tui_signing, sign_apple_staged_binaries};
 use super::signing::linux::{resolve_linux_signing, sign_linux_artifacts};
 use super::signing::windows::{resolve_windows_signing, sign_windows_artifacts};
-use super::signing::{OsEnv, SigningCliArgs};
+use super::signing::OsEnv;
 pub(crate) use super::target::{
-    app_cdylib_spec, app_wasm_spec, detect_linux_default_shell, ensure_matching_host_os,
-    filter_platform_for_target, format_built_app_summary, resolve_target_and_shell,
+    detect_linux_default_shell, ensure_matching_host_os, format_built_app_summary,
     resolved_out_dir, validate_build_target_flags, validate_run_target_flags, AppBuildOptions,
     AppRunOptions, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan, WASM_TARGET,
 };
 #[cfg(test)]
 pub(crate) use super::target::{
-    detect_linux_default_shell_from, resolve_target_and_shell_with_linux_default,
+    detect_linux_default_shell_from, filter_platform_for_target, resolve_target_and_shell,
+    resolve_target_and_shell_with_linux_default,
 };
-use super::wasm_guest::{build_wasm_guest, WASM_GUEST_FEATURE};
+use super::wasm_guest::build_wasm_guest;
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
-use crate::cargo_env::{
-    absolutize_path_from, build_artifact, resolve_app_and_optional_sdk,
-    resolve_app_and_optional_sdk_with_features, resolve_app_and_sdk, AppContext,
-    AppMetadataFeatures, AppSelector, NvSdkRoot,
-};
+use crate::cargo_env::{absolutize_path_from, build_artifact, AppContext, AppSelector, NvSdkRoot};
 
 fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvSdkRoot, String> {
     sdk_root.ok_or_else(|| {
@@ -88,7 +85,9 @@ fn execute_build(
                 sdk,
                 manifest,
                 &plan.out_dir,
-                plan.release,
+                plan.profile,
+                plan.wire_enabled,
+                plan.feature_selection(),
                 ios_opts.pair_only,
                 ios_opts.app_clip,
                 ios_opts.build_number.as_deref(),
@@ -104,7 +103,16 @@ fn execute_build(
         BuildTarget::Ios => {
             ensure_matching_host_os(BuildTarget::Ios)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
-            let out = build_ios_device_app(app, sdk, manifest, &plan.out_dir, plan.release, ios_opts)?;
+            let out = build_ios_device_app(
+                app,
+                sdk,
+                manifest,
+                &plan.out_dir,
+                plan.profile,
+                plan.wire_enabled,
+                plan.feature_selection(),
+                ios_opts,
+            )?;
             Ok(BuiltAppArtifact::IosDeviceApp {
                 xcodeproj_dir: out.xcodeproj_dir,
                 app_bundle: out.app_bundle,
@@ -129,7 +137,9 @@ fn execute_build(
                 manifest,
                 shell,
                 &plan.out_dir,
-                plan.release,
+                plan.profile,
+                plan.wire_enabled,
+                plan.feature_selection(),
                 ios_opts.pair_only,
                 &plan.signing,
             )?;
@@ -143,14 +153,27 @@ fn execute_build(
             Err("export package targets are dispatched directly by run_build_command".to_owned())
         }
         BuildTarget::Web => {
-            let web = build_web_app(app, sdk_root, manifest, &plan.out_dir, plan.release)?;
+            let web = build_web_app(
+                app,
+                sdk_root,
+                manifest,
+                &plan.out_dir,
+                plan.profile,
+                &plan.features,
+            )?;
             Ok(BuiltAppArtifact::WebBundle {
                 pwa_dir: web.pwa_dir,
                 extension_dir: web.extension_dir,
             })
         }
         BuildTarget::WasmGuest => {
-            let guest = build_wasm_guest(app, manifest, &plan.out_dir, plan.release)?;
+            let guest = build_wasm_guest(
+                app,
+                manifest,
+                &plan.out_dir,
+                plan.profile,
+                &plan.features,
+            )?;
             Ok(BuiltAppArtifact::WasmGuest {
                 wasm_path: guest.wasm_path,
                 brotli_path: guest.brotli_path,
@@ -178,12 +201,18 @@ fn execute_build(
                 &OsEnv,
             )?;
             println!("==> Building app cdylib '{}'...", app.package_name);
-            let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
+            let dylib = build_artifact(&app_cdylib_spec(
+                app,
+                plan.profile,
+                plan.feature_selection(),
+                env::consts::DLL_SUFFIX,
+            ))?;
             let host = ensure_host_shell(
                 sdk,
                 &app.target_directory,
                 shell,
-                plan.release,
+                plan.profile,
+                plan.wire_enabled,
                 &app.host_modules,
             )?;
             let info = app.manifest_app_info();
@@ -236,12 +265,18 @@ fn stage_desktop_shell_bundle(
         .then(|| resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv))
         .transpose()?;
     println!("==> Building app cdylib '{}'...", app.package_name);
-    let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
+    let dylib = build_artifact(&app_cdylib_spec(
+        app,
+        plan.profile,
+        plan.feature_selection(),
+        env::consts::DLL_SUFFIX,
+    ))?;
     let host = ensure_host_shell(
         sdk,
         &app.target_directory,
         shell,
-        plan.release,
+        plan.profile,
+        plan.wire_enabled,
         &app.host_modules,
     )?;
     fs::create_dir_all(&plan.out_dir)
@@ -292,59 +327,6 @@ fn stage_desktop_shell_bundle(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn prepare_build_plan(
-    selector: &AppSelector,
-    target_opt: Option<&str>,
-    shell_opt: Option<&str>,
-    sdk_root_opt: Option<&Path>,
-    out_opt: Option<&Path>,
-    release: bool,
-    signing: SigningCliArgs,
-    cwd: &Path,
-) -> Result<(AppContext, Option<NvSdkRoot>, NvManifest, ResolvedBuildPlan), String> {
-    let target_pre = match target_opt {
-        Some(raw) => BuildTarget::parse(raw)?,
-        None => BuildTarget::host_default()?,
-    };
-    let (mut app, sdk_root) = match target_pre {
-        BuildTarget::WasmGuest => resolve_app_and_optional_sdk_with_features(
-            selector,
-            sdk_root_opt,
-            cwd,
-            filter_platform_for_target(target_pre),
-            AppMetadataFeatures::NoDefaultWithOptional(WASM_GUEST_FEATURE),
-        )?,
-        BuildTarget::Web => resolve_app_and_optional_sdk(
-            selector,
-            sdk_root_opt,
-            cwd,
-            filter_platform_for_target(target_pre),
-        )?,
-        _ => {
-            let (app, sdk) = resolve_app_and_sdk(
-                selector,
-                sdk_root_opt,
-                cwd,
-                filter_platform_for_target(target_pre),
-            )?;
-            (app, Some(sdk))
-        }
-    };
-    let manifest = NvManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
-    let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
-    if !target.is_export_package() {
-        app.apply_manifest_host_modules(&manifest);
-    }
-    let out_dir =
-        resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
-    let plan = ResolvedBuildPlan { target, shell, out_dir, release, companion: false, signing };
-    if target == BuildTarget::Android {
-        manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
-    }
-    Ok((app, sdk_root, manifest, plan))
-}
-
 pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
     if opts.companion {
         if opts.kit.is_some() {
@@ -383,6 +365,9 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         opts.sdk_root.as_deref(),
         opts.out.as_deref(),
         opts.release,
+        opts.pair_only,
+        opts.app_clip,
+        &opts.profile_args,
         opts.signing.clone(),
         cwd,
     )?;
@@ -509,6 +494,9 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         opts.sdk_root.as_deref(),
         None,
         opts.release,
+        pair_only,
+        opts.app_clip,
+        &opts.profile_args,
         opts.signing,
         cwd,
     )?;

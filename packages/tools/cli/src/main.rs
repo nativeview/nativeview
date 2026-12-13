@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::add::AddArgs;
-use crate::build::{AppBuildOptions, AppRunOptions, SigningCliArgs, XcframeworkOptions};
+use crate::build::{AppBuildOptions, AppRunOptions, BuildProfileCliArgs, SigningCliArgs, XcframeworkOptions};
 use crate::cache::CacheAction;
 use crate::cargo_env::sdk::CLI_VERSION;
 use crate::codegen::CodegenAction;
@@ -324,6 +324,8 @@ pub(crate) enum Commands {
         #[arg(long, value_name = "ISSUER_ID")]
         asc_issuer_id: Option<String>,
         #[command(flatten)]
+        profile_args: BuildProfileCliArgs,
+        #[command(flatten)]
         signing: SigningCliArgs,
     },
     /// Build and launch an NV app on desktop, iOS Simulator, physical iPhone (`devicectl`), Android (`adb`), or serve its Web PWA over localhost.
@@ -382,6 +384,8 @@ pub(crate) enum Commands {
         /// Extra arguments passed through to the launched host shell (after `--`).
         #[arg(last = true, value_name = "SHELL_ARGS")]
         shell_args: Vec<String>,
+        #[command(flatten)]
+        profile_args: BuildProfileCliArgs,
         #[command(flatten)]
         signing: SigningCliArgs,
     },
@@ -577,32 +581,12 @@ fn main() {
                 None => dev::cmd_dev(opts),
             }
         }
-        Commands::Debug {
-            action,
-            app_path,
-            package,
-            host,
-            timeout_ms,
-            json,
-        } => debug::cmd_debug(debug::DebugOptions {
-            action,
-            app_path,
-            package,
-            host,
-            timeout_ms,
-            json,
-        }),
-        Commands::Mcp {
-            app_path,
-            package,
-            host,
-            timeout_ms,
-        } => mcp::cmd_mcp(mcp::McpOptions {
-            app_path,
-            package,
-            host,
-            timeout_ms,
-        }),
+        Commands::Debug { action, app_path, package, host, timeout_ms, json } => {
+            debug::cmd_debug(debug::DebugOptions { action, app_path, package, host, timeout_ms, json })
+        }
+        Commands::Mcp { app_path, package, host, timeout_ms } => {
+            mcp::cmd_mcp(mcp::McpOptions { app_path, package, host, timeout_ms })
+        }
         Commands::Pair {
             dylib, package, host, udp_port, ws_port, token, width, height, fps,
         } => pair::cmd_pair(PairOptions {
@@ -612,21 +596,21 @@ fn main() {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
             team, pair_only, xcode_only, open, dry_run, companion, app_clip,
             build_number, archive, export, upload, asc_key_path, asc_key_id, asc_issuer_id,
-            signing,
+            profile_args, signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
             team, pair_only, xcode_only, open, dry_run, companion, app_clip,
             build_number, archive, export, upload, asc_key_path, asc_key_id, asc_issuer_id,
-            signing,
+            profile_args, signing,
         }),
         Commands::Run {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
             device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,
-            dry_run, shell_args, signing,
+            dry_run, shell_args, profile_args, signing,
         } => build::cmd_run(AppRunOptions {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
             device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,
-            dry_run, shell_args, signing,
+            dry_run, shell_args, profile_args, signing,
         }),
         Commands::Xcframework {
             targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,

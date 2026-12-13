@@ -14,7 +14,9 @@ use nativeview_cli::manifest::{
 
 use super::artwork::{Artwork, Image};
 use super::pipeline::{app_wasm_spec, WASM_TARGET};
-use crate::cargo_env::{build_artifact_with_log_sink, AppContext, LogLineSink, NvSdkRoot};
+use crate::cargo_env::{
+    build_artifact_with_log_sink, AppContext, BuildProfile, LogLineSink, NvSdkRoot,
+};
 use crate::web_shell::{self, WebShellToolchain};
 
 static WEB_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -272,7 +274,8 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     app: &AppContext,
     manifest: &NvManifest,
     out_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    extra_features: &[String],
     toolchain: &WebShellToolchain,
     log_sink: Option<&LogLineSink>,
 ) -> Result<StagedStandaloneWeb, String> {
@@ -288,7 +291,8 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         log_sink,
         &format!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name),
     );
-    let wasm_path = build_artifact_with_log_sink(&app_wasm_spec(app, release), log_sink)?;
+    let wasm_path =
+        build_artifact_with_log_sink(&app_wasm_spec(app, profile, extra_features), log_sink)?;
 
     fs::create_dir_all(out_dir)
         .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
@@ -431,7 +435,8 @@ pub(crate) fn build_web_app(
     sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     out_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    extra_features: &[String],
 ) -> Result<BuiltWebBundle, String> {
     if !app.has_web_feature {
         return Err(format!(
@@ -441,8 +446,15 @@ pub(crate) fn build_web_app(
         ));
     }
     let toolchain = prepare_web_app_toolchain(app, sdk_root)?;
-    let staged =
-        stage_web_app_with_toolchain_logged(app, manifest, out_dir, release, &toolchain, None)?;
+    let staged = stage_web_app_with_toolchain_logged(
+        app,
+        manifest,
+        out_dir,
+        profile,
+        extra_features,
+        &toolchain,
+        None,
+    )?;
     publish_staged_web_app(staged, out_dir)
 }
 

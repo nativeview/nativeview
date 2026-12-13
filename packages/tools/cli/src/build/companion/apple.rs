@@ -204,9 +204,9 @@ pub(crate) fn build_ios_sim_companion(
         use_ninja,
     );
     run_apple_checked("cmake", &cfg)?;
-    let bld = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, plan.release, false);
+    let bld = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, plan.profile, false);
     run_apple_checked("cmake", &bld)?;
-    let shell_bin = locate_cmake_shell_binary(&build_dir, IOS_SIM_CMAKE_TARGET, plan.release, "")
+    let shell_bin = locate_cmake_shell_binary(&build_dir, IOS_SIM_CMAKE_TARGET, plan.profile, "")
         .ok_or_else(|| format!("missing built '{IOS_SIM_CMAKE_TARGET}' in '{}'", build_dir.display()))?;
 
     let info = app.manifest_app_info();
@@ -285,7 +285,7 @@ pub(crate) fn build_ios_companion(
         use_ninja,
     );
     run_apple_checked("cmake", &cfg)?;
-    let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.release, false);
+    let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.profile, false);
     run_apple_checked("cmake", &bld)?;
 
     let raw_manifest = fs::read_to_string(build_dir.join("nv_ios_link_manifest.txt"))
@@ -341,6 +341,7 @@ pub(crate) fn build_ios_companion(
         framework_bundle_id: &format!("{bundle_id}.nvapp"),
         app: &manifest.app,
         app_clip: None,
+        size_opt: plan.profile.is_size_opt(),
     })?;
     if open_xcode {
         let _ = Command::new("open").arg(&xcode_out.xcodeproj_dir).status();

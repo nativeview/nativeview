@@ -31,7 +31,7 @@ use crate::build::host_cache::{
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
-    NvSdkRoot,
+    BuildProfile, NvSdkRoot,
 };
 
 pub(crate) const IOS_DEVICE_RUST_TARGET: &str = "aarch64-apple-ios";
@@ -264,8 +264,8 @@ pub(super) fn ios_cdylib_spec(
         target_triple: Some(rust_triple.to_owned()),
         no_default_features: false,
         features: Vec::new(),
-        release,
-        profile: None,
+        profile: BuildProfile::from_release(release, false),
+        custom_profile: None,
         locked: krate.locked,
         target_dir: Some(krate.target_dir.to_path_buf()),
         env: ios_cargo_env(sdkroot, min_ios),
@@ -447,7 +447,7 @@ pub(super) fn android_cmake_configure_args(cfg: &AndroidCmakeConfig<'_>) -> Vec<
     args.push(format!("-DCMAKE_TOOLCHAIN_FILE={}", toolchain.display()));
     args.push(format!("-DANDROID_ABI={}", cfg.abi.jni_dir()));
     args.push(format!("-DANDROID_PLATFORM=android-{}", cfg.min_sdk));
-    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(cfg.release)));
+    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(BuildProfile::from_release(cfg.release, false))));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", cfg.prebuilt_runtime_lib.display()));
     args.push(format!("-DNV_IMAGE_CACHE_PREBUILT_LIB={}", cfg.prebuilt_image_lib.display()));
@@ -582,8 +582,8 @@ fn build_component_android_so(
         target_triple: Some(abi.rust_triple().to_owned()),
         no_default_features: false,
         features: Vec::new(),
-        release: build.release,
-        profile: None,
+        profile: BuildProfile::from_release(build.release, false),
+        custom_profile: None,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
         env: env_map,
@@ -606,11 +606,12 @@ fn build_component_android_so(
 pub(super) fn build_kit_android_shell_so(cfg: &KitAndroidShellBuild<'_>) -> Result<PathBuf, String> {
     let env_map = android_cargo_env(cfg.ndk, cfg.abi, cfg.min_sdk)?;
     println!("==> Building nativeview-runtime + nativeview-image + libnv_android_shell.so for Android {}...", cfg.abi.jni_dir());
+    let profile = BuildProfile::from_release(cfg.release, false);
     let rt_lib = build_artifact(&android_runtime_spec_for_target(
-        cfg.sdk_root.path(), cfg.target_dir, cfg.abi.rust_triple(), cfg.release, env_map.clone(),
+        cfg.sdk_root.path(), cfg.target_dir, cfg.abi.rust_triple(), profile, !cfg.release, env_map.clone(),
     ))?;
     let image_so = build_artifact_with_rustc_args(
-        &android_image_cabi_spec_for_target(cfg.sdk_root.path(), cfg.target_dir, cfg.abi.rust_triple(), cfg.release, env_map),
+        &android_image_cabi_spec_for_target(cfg.sdk_root.path(), cfg.target_dir, cfg.abi.rust_triple(), profile, env_map),
         &android_image_cabi_rustc_args(),
     )?;
 
@@ -631,10 +632,10 @@ pub(super) fn build_kit_android_shell_so(cfg: &KitAndroidShellBuild<'_>) -> Resu
         use_ninja,
     });
     run_checked("cmake", &cfg_args)?;
-    let bld_args = cmake_build_args(&build_dir, "nv_android_shell", cfg.release, false);
+    let bld_args = cmake_build_args(&build_dir, "nv_android_shell", profile, false);
     run_checked("cmake", &bld_args)?;
 
-    let shell_so = locate_cmake_shell_binary(&build_dir, "libnv_android_shell", cfg.release, ".so")
+    let shell_so = locate_cmake_shell_binary(&build_dir, "libnv_android_shell", profile, ".so")
         .ok_or_else(|| {
             format!("built Android shell library libnv_android_shell.so not found under '{}'", build_dir.display())
         })?;

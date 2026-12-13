@@ -223,7 +223,7 @@ pub(crate) fn android_companion_jni_cmake_args(
     args.push(format!("-DANDROID_ABI={abi}"));
     args.push(format!("-DANDROID_PLATFORM=android-{min_sdk}"));
     args.push("-DANDROID_STL=c++_shared".to_owned());
-    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
+    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(crate::cargo_env::BuildProfile::from_release(release, false))));
     args.push("-DBUILD_TESTING=OFF".to_owned());
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push("-DNV_ENABLE_COMPANION=ON".to_owned());

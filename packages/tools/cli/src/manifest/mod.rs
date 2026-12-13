@@ -7,6 +7,7 @@ pub const MACOS_ICON_FILE: &str = "AppIcon.icns";
 /// Android mipmap resource selected by the application's `android:icon`.
 pub const ANDROID_LAUNCHER_ICON: &str = "nv_launcher";
 
+mod build;
 mod docs;
 mod emit;
 mod export;
@@ -25,6 +26,7 @@ mod splash_tests;
 #[cfg(test)]
 mod tests;
 
+pub use build::{BuildSection, LinkMode, SizeProfileMode, WireMode};
 pub use docs::DocsSection;
 pub use export::{ExportSection, DEFAULT_EXPORT_SPEC_PATH};
 pub use signing::{
@@ -79,6 +81,8 @@ pub(crate) use validate::{
 struct RawNvManifest {
     #[serde(default)]
     app: RawAppSection,
+    #[serde(default)]
+    build: build::RawBuildSection,
     #[serde(default)]
     permissions: BTreeMap<String, permissions::RawPermission>,
     #[serde(default)]
@@ -611,6 +615,7 @@ impl NvManifest {
             None => None,
         };
 
+        let build_section = build::parse_build_section(raw.build)?;
         let export_section = export::parse_export_section(raw.export)?;
         let docs_section = docs::parse_docs_section(raw.docs)?;
         let signing_section = signing::parse_signing_section(raw.signing)?;
@@ -631,6 +636,7 @@ impl NvManifest {
                 url_schemes: app_url_schemes,
                 splash,
             },
+            build: build_section,
             apple,
             android,
             windows: windows_section,

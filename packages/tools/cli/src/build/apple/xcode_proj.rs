@@ -521,6 +521,12 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         let build_ver = spec.build_number.unwrap_or(spec.version);
         let clip_cfg_common = |is_release: bool| {
             let opt = if is_release { "s" } else { "0" };
+            let size_lines = if is_release && spec.size_opt {
+                "\t\t\t\tDEAD_CODE_STRIPPING = YES;\n\
+                 \t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;\n"
+            } else {
+                ""
+            };
             format!(
                 "{icon_setting}\t\t\t\tASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\
                  \t\t\t\tCLANG_ENABLE_MODULES = YES;\n\
@@ -528,6 +534,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
                  \t\t\t\tCODE_SIGN_ENTITLEMENTS = {cent};\n\
                  \t\t\t\tCODE_SIGN_STYLE = Automatic;\n\
                  \t\t\t\tCURRENT_PROJECT_VERSION = {bver};\n\
+                 {size_lines}\
                  {team_line}\
                  \t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = NO;\n\
                  \t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n\
@@ -624,6 +631,12 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     let main_build_ver = spec.build_number.unwrap_or(spec.version);
     let target_cfg_common = |is_release: bool| {
         let opt = if is_release { "s" } else { "0" };
+        let size_lines = if is_release && spec.size_opt {
+            "\t\t\t\tDEAD_CODE_STRIPPING = YES;\n\
+             \t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;\n"
+        } else {
+            ""
+        };
         format!(
             "{icon_setting}\t\t\t\tASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\
              \t\t\t\tCLANG_ENABLE_MODULES = YES;\n\
@@ -631,6 +644,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
              {ent_line}\
              \t\t\t\tCODE_SIGN_STYLE = Automatic;\n\
              \t\t\t\tCURRENT_PROJECT_VERSION = {bver};\n\
+             {size_lines}\
              {team_line}\
              \t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = NO;\n\
              \t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n\
@@ -994,6 +1008,7 @@ mod tests {
             framework_bundle_id: "io.github.nativeview.studio.nvapp",
             app: &Default::default(),
             app_clip: None,
+            size_opt: false,
         };
         let out = emit_ios_xcode_project(&spec).expect("emit xcodeproj");
         assert!(out.pbxproj_path.is_file());
@@ -1045,6 +1060,7 @@ mod tests {
             framework_bundle_id: "io.github.nativeview.pair.nvapp",
             app: &Default::default(),
             app_clip: None,
+            size_opt: false,
         };
         let (pbx, _, clip_id) = render_pbxproj(&spec);
         assert!(clip_id.is_none());
@@ -1101,6 +1117,7 @@ mod tests {
                 frameworks: &frameworks,
                 link_flags: &[],
             }),
+            size_opt: false,
         };
         let out = emit_ios_xcode_project(&spec).expect("emit clip xcodeproj");
         assert!(out.clip_info_plist_path.as_ref().is_some_and(|p| p.is_file()));
@@ -1183,6 +1200,7 @@ mod tests {
                 frameworks: &clip_frameworks,
                 link_flags: &clip_link_flags,
             }),
+            size_opt: false,
         };
         let out = emit_ios_xcode_project(&spec).expect("emit clip opt xcodeproj");
         let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();

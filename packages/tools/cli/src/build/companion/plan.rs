@@ -153,14 +153,14 @@ fn push_desktop_steps(
         !is_win,
         shell == HostShell::Macos,
     );
-    let bld = cmake_build_args(&build_dir, target, plan.release, is_win);
+    let bld = cmake_build_args(&build_dir, target, plan.profile, is_win);
 
     out.push_str(&format!(
         "[1/3] Unified Companion runtime ({COMPANION_RUNTIME_PACKAGE})\n  cmd  cargo {}\n",
         rt_spec.cargo_args().join(" "),
     ));
     if is_win {
-        let a11y = prebuild_win_a11y_spec(sdk_root.path(), &app.target_directory, plan.release);
+        let a11y = prebuild_win_a11y_spec(sdk_root.path(), &app.target_directory, plan.profile);
         out.push_str(&format!("  cmd  cargo {}\n", a11y.cargo_args().join(" ")));
     }
     out.push_str(&format!(
@@ -269,7 +269,7 @@ fn format_ios_sim_plan(
         min_ios,
         true,
     );
-    let bld = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, plan.release, false);
+    let bld = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, plan.profile, false);
     let bundle = plan.out_dir.join(format!("{exe}.app"));
     let zip = ios_sim_zip_path(&plan.out_dir, &exe, &info.package_version);
     let signing = resolve_apple_signing(
@@ -360,7 +360,7 @@ fn format_ios_plan(
         min_ios,
         true,
     );
-    let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.release, false);
+    let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.profile, false);
     let xcodeproj = plan.out_dir.join(format!("{exe}.xcodeproj"));
     let archive = plan.out_dir.join(format!("{exe}.xcarchive"));
     let ipa = ios_ipa_path(&plan.out_dir, &exe, &info.package_version);

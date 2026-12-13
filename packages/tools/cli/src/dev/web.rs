@@ -321,7 +321,8 @@ pub(crate) fn rebuild_dev_web(
                 app,
                 manifest,
                 out_dir,
-                false,
+                crate::cargo_env::BuildProfile::Debug,
+                &[],
                 &toolchain,
                 Some(&sink),
             )?;

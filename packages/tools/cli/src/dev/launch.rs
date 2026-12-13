@@ -16,7 +16,8 @@ use crate::build::apple::ios_device::{build_ios_device_app, IosDeviceBuildOption
 use crate::build::host_cache::HostShell;
 use crate::build::pipeline::{detect_linux_default_shell, resolved_out_dir, BuildTarget};
 use crate::build::signing::SigningCliArgs;
-use crate::cargo_env::{AppContext, NvSdkRoot};
+use crate::build::options::AppFeatureSelection;
+use crate::cargo_env::{AppContext, BuildProfile, NvSdkRoot};
 
 use super::session::{discover_live_session, DevSessionInfo};
 use super::shutdown::DevShutdownCoordinator;
@@ -425,7 +426,16 @@ pub(crate) fn launch_paired_ios_target(
                 clip_url: None,
                 ..IosDeviceBuildOptions::default()
             };
-            let built = build_ios_device_app(app, sdk, manifest, &out_dir, false, &ios_opts)?;
+            let built = build_ios_device_app(
+                app,
+                sdk,
+                manifest,
+                &out_dir,
+                BuildProfile::Debug,
+                true,
+                AppFeatureSelection::default(),
+                &ios_opts,
+            )?;
             let bundle = built
                 .app_bundle
                 .ok_or_else(|| "no signed iOS .app bundle was built for launch".to_owned())?;
@@ -436,7 +446,17 @@ pub(crate) fn launch_paired_ios_target(
                 &app.target_directory, &app.lib_name, BuildTarget::IosSim, None, None, &app.workspace_root,
             );
             let built = build_ios_sim_app(
-                app, sdk, manifest, &out_dir, false, true, false, None, &SigningCliArgs::default(),
+                app,
+                sdk,
+                manifest,
+                &out_dir,
+                BuildProfile::Debug,
+                true,
+                AppFeatureSelection::default(),
+                true,
+                false,
+                None,
+                &SigningCliArgs::default(),
             )?;
             launch_ios_sim_app(&built.app_bundle, &built.bundle_id, device, headless, Some(pair_uri), None, &[])
         }
@@ -476,7 +496,9 @@ pub(crate) fn launch_paired_android_target(
         manifest,
         shell,
         &out_dir,
-        false,
+        BuildProfile::Debug,
+        true,
+        AppFeatureSelection::default(),
         true,
         &SigningCliArgs::default(),
     )?;

@@ -354,6 +354,7 @@ background = "#1E40FF"
         framework_bundle_id: "io.github.nativeview.splashapp.nvapp",
         app: &app,
         app_clip: None,
+        size_opt: false,
     };
     let out = emit_ios_xcode_project(&spec).expect("emit xcodeproj with Assets.xcassets");
     let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();

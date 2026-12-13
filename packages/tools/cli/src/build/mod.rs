@@ -6,6 +6,7 @@ pub(crate) mod artwork;
 pub(crate) mod companion;
 pub(crate) mod export_pkg;
 pub(crate) mod host_cache;
+pub(crate) mod options;
 pub(crate) mod pipeline;
 pub(crate) mod plan_format;
 pub(crate) mod probe;
@@ -18,6 +19,8 @@ pub(crate) mod web_bundle;
 #[cfg(test)]
 mod app_build_tests;
 #[cfg(test)]
+mod size_profile_tests;
+#[cfg(test)]
 mod splash_tests;
 #[cfg(test)]
 mod tests;
@@ -25,5 +28,6 @@ mod tests;
 mod tui_tests;
 
 pub(crate) use apple::xcframework::{cmd_xcframework, XcframeworkOptions};
+pub(crate) use options::BuildProfileCliArgs;
 pub(crate) use pipeline::{cmd_build, cmd_run, AppBuildOptions, AppRunOptions};
 pub(crate) use signing::SigningCliArgs;

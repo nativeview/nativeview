@@ -18,13 +18,15 @@ use super::ios_device::apply_plist_build_number;
 use super::macos_bundle::{run_checked, set_mode, sign_apple_bundle};
 use crate::build::host_cache::{
     cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
-    locate_cmake_shell_binary, modules_cache_key, push_apple_clang_pins, reset_stale_cmake_cache,
+    host_variant_suffix, locate_cmake_shell_binary, modules_cache_key, push_apple_clang_pins,
+    push_cmake_dead_strip_args, reset_stale_cmake_cache, CmakeDeadStripTarget,
 };
+use crate::build::options::AppFeatureSelection;
 use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform, ResolvedAppleSigning};
 use crate::build::signing::{OsEnv, SigningCliArgs};
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
-    NvSdkRoot,
+    BuildProfile, NvSdkRoot,
 };
 
 pub(crate) const IOS_SIM_RUST_TARGET: &str = "aarch64-apple-ios-sim";
@@ -58,16 +60,20 @@ pub(crate) enum SimulatorGuiApp {
 }
 
 /// Shared iOS Simulator host CMake build directory:
-/// `<target_dir>/nv-hosts/ios-sim-shell-<profile>-ios<min_ios>-<modules_key>/`.
+/// `<target_dir>/nv-hosts/ios-sim-shell-<profile>[-nowire][-size]-ios<min_ios>-<modules_key>/`.
 pub(crate) fn ios_sim_host_cache_dir(
     target_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     min_ios: &str,
     modules: &[String],
 ) -> PathBuf {
-    let profile = if release { "release" } else { "debug" };
+    let prof = if profile.is_release() { "release" } else { "debug" };
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt());
     let key = modules_cache_key(modules);
-    target_dir.join("nv-hosts").join(format!("ios-sim-shell-{profile}-ios{min_ios}-{key}"))
+    target_dir
+        .join("nv-hosts")
+        .join(format!("ios-sim-shell-{prof}{variant}-ios{min_ios}-{key}"))
 }
 
 pub(crate) fn ios_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<String, String> {
@@ -82,11 +88,13 @@ pub(crate) fn ios_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<St
 }
 
 /// Cargo spec to prebuild `libnv_runtime.a` for an iOS Rust target triple.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ios_runtime_staticlib_spec(
     sdk_root: &Path,
     target_dir: &Path,
     rust_triple: &str,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
@@ -99,10 +107,10 @@ pub(crate) fn ios_runtime_staticlib_spec(
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
         target_triple: Some(rust_triple.to_owned()),
-        no_default_features: false,
+        no_default_features: !wire_enabled,
         features: Vec::new(),
-        release,
-        profile: None,
+        profile,
+        custom_profile: None,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env: ios_cargo_env(sdkroot, min_ios),
@@ -114,17 +122,21 @@ pub(crate) fn ios_runtime_staticlib_spec(
 pub(crate) fn ios_sim_runtime_spec(
     sdk_root: &Path,
     target_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
-    ios_runtime_staticlib_spec(sdk_root, target_dir, IOS_SIM_RUST_TARGET, release, sdkroot, min_ios)
+    ios_runtime_staticlib_spec(
+        sdk_root, target_dir, IOS_SIM_RUST_TARGET, profile, wire_enabled, sdkroot, min_ios,
+    )
 }
 
 /// Cargo spec to cross-compile the app's `cdylib` for `aarch64-apple-ios-sim`.
 pub(crate) fn ios_sim_app_cdylib_spec(
     app: &AppContext,
-    release: bool,
+    profile: BuildProfile,
+    features: AppFeatureSelection<'_>,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
@@ -137,10 +149,10 @@ pub(crate) fn ios_sim_app_cdylib_spec(
         kind: ArtifactKind::Cdylib,
         crate_type_override: None,
         target_triple: Some(IOS_SIM_RUST_TARGET.to_owned()),
-        no_default_features: false,
-        features: Vec::new(),
-        release,
-        profile: None,
+        no_default_features: features.no_default_features,
+        features: features.features.to_vec(),
+        profile,
+        custom_profile: None,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
         env: ios_cargo_env(sdkroot, min_ios),
@@ -152,11 +164,12 @@ pub(crate) fn ios_sim_app_cdylib_spec(
 pub(crate) fn ios_sim_app_clip_cdylib_spec(
     app: &AppContext,
     clip: &nativeview_cli::manifest::AppleAppClipSection,
-    release: bool,
+    profile: BuildProfile,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
-    let mut spec = ios_sim_app_cdylib_spec(app, release, sdkroot, min_ios);
+    let mut spec =
+        ios_sim_app_cdylib_spec(app, profile, AppFeatureSelection::default(), sdkroot, min_ios);
     if let Some(pkg) = &clip.package {
         spec.package = pkg.clone();
         spec.package_id = String::new();
@@ -164,7 +177,7 @@ pub(crate) fn ios_sim_app_clip_cdylib_spec(
     }
     spec.no_default_features = clip.no_default_features;
     spec.features = clip.features.clone();
-    spec.profile = clip.profile.clone();
+    spec.custom_profile = clip.profile.clone();
     spec
 }
 
@@ -301,7 +314,7 @@ pub(crate) fn report_app_clip_size(bundle_dir: &Path) {
 pub(crate) fn ios_sim_cmake_configure_args(
     source_dir: &Path,
     build_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
     modules: &[String],
     prebuilt_runtime_lib: &Path,
     min_ios: &str,
@@ -321,12 +334,15 @@ pub(crate) fn ios_sim_cmake_configure_args(
     args.push("-DCMAKE_OSX_SYSROOT=iphonesimulator".to_owned());
     args.push("-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned());
     args.push(format!("-DCMAKE_OSX_DEPLOYMENT_TARGET={min_ios}"));
-    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
+    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
     args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNV_MODULES={}", modules.join(";")));
     push_apple_clang_pins(&mut args);
+    if profile.is_size_opt() {
+        push_cmake_dead_strip_args(&mut args, CmakeDeadStripTarget::Apple);
+    }
     args
 }
 
@@ -494,10 +510,12 @@ fn resolve_iphonesimulator_sdkroot() -> Result<String, String> {
     resolve_apple_sdk("iphonesimulator")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ensure_ios_sim_host_shell(
     sdk_root: &NvSdkRoot,
     target_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     modules: &[String],
     min_ios: &str,
     sdkroot: &str,
@@ -524,18 +542,20 @@ fn ensure_ios_sim_host_shell(
         }
     } else {
         println!("==> Prebuilding nativeview-runtime staticlib ({IOS_SIM_RUST_TARGET})...");
-        let rt_spec = ios_sim_runtime_spec(sdk_root.path(), target_dir, release, Some(sdkroot), min_ios);
+        let rt_spec = ios_sim_runtime_spec(
+            sdk_root.path(), target_dir, profile, wire_enabled, Some(sdkroot), min_ios,
+        );
         build_artifact(&rt_spec)?
     };
 
-    let build_dir = ios_sim_host_cache_dir(target_dir, release, min_ios, modules);
+    let build_dir = ios_sim_host_cache_dir(target_dir, profile, wire_enabled, min_ios, modules);
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
 
     let cfg_args = ios_sim_cmake_configure_args(
         &source_dir,
         &build_dir,
-        release,
+        profile,
         modules,
         &runtime_lib,
         min_ios,
@@ -556,7 +576,7 @@ fn ensure_ios_sim_host_shell(
     }
 
     println!("==> Building '{IOS_SIM_CMAKE_TARGET}'...");
-    let build_args = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, release, false);
+    let build_args = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, profile, false);
     let build_status = Command::new("cmake")
         .args(&build_args)
         .status()
@@ -567,7 +587,7 @@ fn ensure_ios_sim_host_shell(
         ));
     }
 
-    locate_cmake_shell_binary(&build_dir, IOS_SIM_CMAKE_TARGET, release, "").ok_or_else(|| {
+    locate_cmake_shell_binary(&build_dir, IOS_SIM_CMAKE_TARGET, profile, "").ok_or_else(|| {
         format!(
             "CMake build succeeded but '{IOS_SIM_CMAKE_TARGET}' was not found under '{}'",
             build_dir.display()
@@ -701,12 +721,15 @@ pub(crate) fn build_ios_sim_app(
     sdk_root: &NvSdkRoot,
     manifest: &NvManifest,
     out_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
+    features: AppFeatureSelection<'_>,
     pair_only: bool,
     app_clip: bool,
     build_number: Option<&str>,
     signing_cli: &SigningCliArgs,
 ) -> Result<IosSimBundleOutput, String> {
+    let release = profile.is_release();
     if app_clip && manifest.apple.app_clip.is_none() {
         return Err(
             "--app-clip requires an `[apple.app_clip]` section in nativeview.toml".to_owned(),
@@ -731,13 +754,17 @@ pub(crate) fn build_ios_sim_app(
         );
         None
     } else if let Some(clip) = manifest.apple.app_clip.as_ref().filter(|_| app_clip) {
-        let spec = ios_sim_app_clip_cdylib_spec(app, clip, release, Some(&sdkroot), min_ios);
-        let rustc_args = app_clip_size_opt_rustc_args(clip, release);
+        let spec = ios_sim_app_clip_cdylib_spec(app, clip, profile, Some(&sdkroot), min_ios);
+        let rustc_args = if profile.is_size_opt() {
+            Vec::new()
+        } else {
+            app_clip_size_opt_rustc_args(clip, release)
+        };
         println!("==> Building App Clip cdylib '{}' ({IOS_SIM_RUST_TARGET})...", spec.package);
         Some(build_artifact_with_rustc_args(&spec, &rustc_args)?)
     } else {
         println!("==> Building app cdylib '{}' ({IOS_SIM_RUST_TARGET})...", app.package_name);
-        let spec = ios_sim_app_cdylib_spec(app, release, Some(&sdkroot), min_ios);
+        let spec = ios_sim_app_cdylib_spec(app, profile, features, Some(&sdkroot), min_ios);
         Some(build_artifact(&spec)?)
     };
 
@@ -754,7 +781,8 @@ pub(crate) fn build_ios_sim_app(
     let shell_bin = ensure_ios_sim_host_shell(
         sdk_root,
         &app.target_directory,
-        release,
+        profile,
+        wire_enabled,
         host_modules,
         min_ios,
         &sdkroot,
@@ -948,8 +976,8 @@ mod tests {
             target_triple: Some(IOS_SIM_RUST_TARGET.into()),
             no_default_features: true,
             features: vec!["native-clip".into()],
-            release: true,
-            profile: Some("clip".into()),
+            profile: BuildProfile::Release,
+            custom_profile: Some("clip".into()),
             locked: false,
             target_dir: Some(PathBuf::from("/repo/target")),
             env: BTreeMap::new(),
@@ -961,7 +989,7 @@ mod tests {
         assert_eq!(spec.output_profile_dir(), "clip");
 
         // Debug builds ignore custom release profile.
-        spec.release = false;
+        spec.profile = BuildProfile::Debug;
         let dbg_args = spec.cargo_args();
         assert!(!dbg_args.contains(&"--profile".to_owned()), "{dbg_args:?}");
         assert!(!dbg_args.contains(&"--release".to_owned()), "{dbg_args:?}");

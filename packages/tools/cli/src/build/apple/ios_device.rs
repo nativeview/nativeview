@@ -24,12 +24,14 @@ use crate::build::export_pkg::native_libs::{
 };
 use crate::build::host_cache::{
     cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
-    modules_cache_key, push_apple_clang_pins, reset_stale_cmake_cache,
+    host_variant_suffix, modules_cache_key, push_apple_clang_pins, push_cmake_dead_strip_args,
+    reset_stale_cmake_cache, CmakeDeadStripTarget,
 };
+use crate::build::options::AppFeatureSelection;
 use crate::build::signing::{resolve_first_env, EnvLookup, OsEnv};
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
-    NvSdkRoot,
+    BuildProfile, NvSdkRoot,
 };
 
 pub(crate) const IOS_STATIC_HOST_CMAKE_TARGET: &str = "nv_ios_shell_core";
@@ -265,25 +267,28 @@ pub(crate) struct IosLinkManifest {
 }
 
 /// Shared static iOS host CMake build directory:
-/// `<target_dir>/nv-hosts/ios-host-<sdk>-<profile>-ios<min_ios>-<modules_key>/`.
+/// `<target_dir>/nv-hosts/ios-host-<sdk>-<profile>[-nowire][-size]-ios<min_ios>-<modules_key>/`.
 pub(crate) fn ios_static_host_cache_dir(
     target_dir: &Path,
     sdk_name: &str,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     min_ios: &str,
     modules: &[String],
 ) -> PathBuf {
-    let profile = if release { "release" } else { "debug" };
+    let prof = if profile.is_release() { "release" } else { "debug" };
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt());
     let key = modules_cache_key(modules);
     target_dir
         .join("nv-hosts")
-        .join(format!("ios-host-{sdk_name}-{profile}-ios{min_ios}-{key}"))
+        .join(format!("ios-host-{sdk_name}-{prof}{variant}-ios{min_ios}-{key}"))
 }
 
 /// Cargo spec to cross-compile the app's `cdylib` for `aarch64-apple-ios`.
 pub(crate) fn ios_device_app_cdylib_spec(
     app: &AppContext,
-    release: bool,
+    profile: BuildProfile,
+    features: AppFeatureSelection<'_>,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
@@ -296,10 +301,10 @@ pub(crate) fn ios_device_app_cdylib_spec(
         kind: ArtifactKind::Cdylib,
         crate_type_override: Some("cdylib"),
         target_triple: Some(IOS_DEVICE_RUST_TARGET.to_owned()),
-        no_default_features: false,
-        features: Vec::new(),
-        release,
-        profile: None,
+        no_default_features: features.no_default_features,
+        features: features.features.to_vec(),
+        profile,
+        custom_profile: None,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
         env: ios_cargo_env(sdkroot, min_ios),
@@ -311,11 +316,12 @@ pub(crate) fn ios_device_app_cdylib_spec(
 pub(crate) fn ios_device_app_clip_cdylib_spec(
     app: &AppContext,
     clip: &nativeview_cli::manifest::AppleAppClipSection,
-    release: bool,
+    profile: BuildProfile,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
-    let mut spec = ios_device_app_cdylib_spec(app, release, sdkroot, min_ios);
+    let mut spec =
+        ios_device_app_cdylib_spec(app, profile, AppFeatureSelection::default(), sdkroot, min_ios);
     if let Some(pkg) = &clip.package {
         spec.package = pkg.clone();
         spec.package_id = String::new();
@@ -323,7 +329,7 @@ pub(crate) fn ios_device_app_clip_cdylib_spec(
     }
     spec.no_default_features = clip.no_default_features;
     spec.features = clip.features.clone();
-    spec.profile = clip.profile.clone();
+    spec.custom_profile = clip.profile.clone();
     spec
 }
 
@@ -354,7 +360,7 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     source_dir: &Path,
     build_dir: &Path,
     sdk_name: &str,
-    release: bool,
+    profile: BuildProfile,
     modules: &[String],
     prebuilt_runtime_lib: &Path,
     min_ios: &str,
@@ -374,13 +380,16 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     args.push(format!("-DCMAKE_OSX_SYSROOT={sdk_name}"));
     args.push("-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned());
     args.push(format!("-DCMAKE_OSX_DEPLOYMENT_TARGET={min_ios}"));
-    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
+    args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push("-DNV_IOS_BUILD_STATIC_HOST=ON".to_owned());
     args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
     args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNV_MODULES={}", modules.join(";")));
     push_apple_clang_pins(&mut args);
+    if profile.is_size_opt() {
+        push_cmake_dead_strip_args(&mut args, CmakeDeadStripTarget::Apple);
+    }
     args
 }
 
@@ -466,7 +475,8 @@ fn ensure_ios_static_host(
     target_dir: &Path,
     sdk_name: &str,
     rust_triple: &str,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
     modules: &[String],
     min_ios: &str,
     sdkroot: &str,
@@ -502,14 +512,16 @@ fn ensure_ios_static_host(
             sdk_root.path(),
             target_dir,
             rust_triple,
-            release,
+            profile,
+            wire_enabled,
             Some(sdkroot),
             min_ios,
         );
         build_artifact(&rt_spec)?
     };
 
-    let build_dir = ios_static_host_cache_dir(target_dir, sdk_name, release, min_ios, modules);
+    let build_dir =
+        ios_static_host_cache_dir(target_dir, sdk_name, profile, wire_enabled, min_ios, modules);
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
 
@@ -517,7 +529,7 @@ fn ensure_ios_static_host(
         &source_dir,
         &build_dir,
         sdk_name,
-        release,
+        profile,
         modules,
         &runtime_lib,
         min_ios,
@@ -538,7 +550,7 @@ fn ensure_ios_static_host(
     }
 
     println!("==> Building '{IOS_STATIC_HOST_CMAKE_TARGET}' ({sdk_name})...");
-    let build_args = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, release, false);
+    let build_args = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, profile, false);
     let build_status = Command::new("cmake")
         .args(&build_args)
         .status()
@@ -565,14 +577,18 @@ fn ensure_ios_static_host(
 
 /// Full physical iPhone build: builds `NvApp.framework` (unless `pair_only`), cached `libnv_ios_host.a`,
 /// emits `<Executable>.xcodeproj`, and optionally builds & signs via `xcodebuild -allowProvisioningUpdates`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_ios_device_app(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
     manifest: &NvManifest,
     out_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    wire_enabled: bool,
+    features: AppFeatureSelection<'_>,
     opts: &IosDeviceBuildOptions,
 ) -> Result<IosDeviceBuildOutput, String> {
+    let release = profile.is_release();
     if opts.app_clip && manifest.apple.app_clip.is_none() {
         return Err(
             "--app-clip requires an `[apple.app_clip]` section in nativeview.toml".to_owned(),
@@ -612,7 +628,7 @@ pub(crate) fn build_ios_device_app(
         );
         let rustc_args = ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, release);
         let dylib = build_artifact_with_rustc_args(
-            &ios_device_app_cdylib_spec(app, release, Some(&sdkroot), min_ios),
+            &ios_device_app_cdylib_spec(app, profile, features, Some(&sdkroot), min_ios),
             &rustc_args,
         )?;
         let fw_root = out_dir.join("Frameworks");
@@ -629,8 +645,12 @@ pub(crate) fn build_ios_device_app(
         if let Some(clip) = manifest.apple.app_clip.as_ref()
             && clip_distinct_fw
         {
-            let clip_spec = ios_device_app_clip_cdylib_spec(app, clip, release, Some(&sdkroot), min_ios);
-            let clip_rustc_args = ios_device_app_clip_rustc_args(NV_APP_FRAMEWORK_NAME, clip, release);
+            let clip_spec = ios_device_app_clip_cdylib_spec(app, clip, profile, Some(&sdkroot), min_ios);
+            let clip_rustc_args = if profile.is_size_opt() {
+                ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, false)
+            } else {
+                ios_device_app_clip_rustc_args(NV_APP_FRAMEWORK_NAME, clip, release)
+            };
             println!(
                 "==> Building App Clip cdylib '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
                 clip_spec.package
@@ -663,7 +683,8 @@ pub(crate) fn build_ios_device_app(
         &app.target_directory,
         "iphoneos",
         IOS_DEVICE_RUST_TARGET,
-        release,
+        profile,
+        wire_enabled,
         &app.host_modules,
         min_ios,
         &sdkroot,
@@ -680,7 +701,8 @@ pub(crate) fn build_ios_device_app(
     let sim_cached = ios_static_host_cache_dir(
         &app.target_directory,
         "iphonesimulator",
-        release,
+        profile,
+        wire_enabled,
         min_ios,
         &app.host_modules,
     )
@@ -704,7 +726,8 @@ pub(crate) fn build_ios_device_app(
             &app.target_directory,
             "iphoneos",
             IOS_DEVICE_RUST_TARGET,
-            release,
+            profile,
+            wire_enabled,
             clip_mods,
             min_ios,
             &sdkroot,
@@ -727,7 +750,8 @@ pub(crate) fn build_ios_device_app(
         let clip_sim_cached = ios_static_host_cache_dir(
             &app.target_directory,
             "iphonesimulator",
-            release,
+            profile,
+            wire_enabled,
             min_ios,
             clip_mods,
         )
@@ -848,6 +872,7 @@ pub(crate) fn build_ios_device_app(
         framework_bundle_id: &framework_bundle_id,
         app: &manifest.app,
         app_clip: app_clip_spec,
+        size_opt: profile.is_size_opt(),
     })?;
 
     if opts.open_xcode {
