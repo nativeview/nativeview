@@ -207,8 +207,22 @@ fn c_abi_hybrid_create_load_caches_remote_and_enforces_policy() {
         assert_eq!(buf, local_bytes);
         assert_eq!(server.hits(), 0);
 
-        // 2. Remote asset fetched, SHA-256 verified, and cached on disk.
+        // 1b. Max-bytes cap enforced BEFORE fetching/caching -> NV_ASSET_TOO_LARGE (7), 0 HTTP hits.
         let uri_remote = "asset://hero.png";
+        let rc = nv_assets_hybrid_load(
+            handle,
+            uri_remote.as_ptr().cast(),
+            uri_remote.len(),
+            4,
+            &raw mut size_out,
+            Some(capture_cb),
+            (&raw mut buf).cast(),
+        );
+        assert_eq!(rc, 7);
+        assert_eq!(size_out, remote_bytes.len() as u64);
+        assert_eq!(server.hits(), 0);
+
+        // 2. Remote asset fetched, SHA-256 verified, and cached on disk.
         let rc = nv_assets_hybrid_load(
             handle,
             uri_remote.as_ptr().cast(),

@@ -51,6 +51,7 @@ pub fn asset_web_url_with_base(
     let rel = strip_asset_scheme(uri)?;
     Some(decode_relative_asset_path(rel).and_then(|decoded| {
         if let Some(m) = manifest
+            && !m.base_url().is_empty()
             && let Some(entry) = m.lookup(&decoded)?
             && !entry.is_bundled()
             && entry.is_remote()

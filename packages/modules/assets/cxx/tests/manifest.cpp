@@ -179,9 +179,24 @@ void test_invalid_headers_and_loopback() {
   check(nv_asset_manifest_is_loopback_url("http://127.0.0.1:8080/cdn", 25u), "127.0.0.1 loopback");
   check(nv_asset_manifest_is_loopback_url("http://localhost:3000/cdn", 25u), "localhost loopback");
   check(nv_asset_manifest_is_loopback_url("http://[::1]:9000/cdn", 21u), "::1 loopback");
+  check(nv_asset_manifest_is_loopback_url("http://localhost?q=1", 20u), "localhost query loopback");
+  check(nv_asset_manifest_is_loopback_url("http://[::1]#frag", 17u), "::1 fragment loopback");
   check(!nv_asset_manifest_is_loopback_url("https://cdn.example.com", 23u), "remote not loopback");
   check(!nv_asset_manifest_is_loopback_url("http://localhost.evil.com", 25u), "localhost.evil not loopback");
   check(!nv_asset_manifest_is_loopback_url("http://10.0.0.1/cdn", 19u), "rfc1918 not loopback");
+  // Userinfo '@' and trailing authority bypass regressions
+  check(!nv_asset_manifest_is_loopback_url("http://localhost:80@attacker.com/x", 34u),
+        "reject localhost userinfo bypass");
+  check(!nv_asset_manifest_is_loopback_url("http://127.0.0.1:80@attacker.com/x", 34u),
+        "reject 127.0.0.1 userinfo bypass");
+  check(!nv_asset_manifest_is_loopback_url("http://[::1]@attacker.com/x", 27u),
+        "reject [::1] userinfo bypass");
+  check(!nv_asset_manifest_is_loopback_url("http://[::1].attacker.com/x", 27u),
+        "reject [::1] trailing authority");
+  check(!nv_asset_manifest_is_loopback_url("http://127.0.0.1:99999/x", 24u),
+        "reject out-of-range port");
+  check(!nv_asset_manifest_is_loopback_url("http://localhost:abc/x", 22u),
+        "reject non-numeric port");
 }
 
 }  // namespace

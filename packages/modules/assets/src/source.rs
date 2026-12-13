@@ -46,6 +46,17 @@ impl BundleAssetSource {
     pub const fn max_bytes(&self) -> usize {
         self.max_bytes
     }
+
+    /// Loads `uri` enforcing an additional per-call `max_bytes` cap.
+    pub fn load_with_max_bytes(
+        &self,
+        uri: &str,
+        max_bytes: usize,
+    ) -> Option<Result<AssetPayload, AssetError>> {
+        let rel = strip_asset_scheme(uri)?;
+        let limit = self.max_bytes.min(max_bytes);
+        Some(read(self.root.as_deref(), uri, rel, limit))
+    }
 }
 
 /// The platform `asset://` root: Apple (`native` feature) an `.app`'s macOS `Contents/Resources` or

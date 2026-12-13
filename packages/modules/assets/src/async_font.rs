@@ -194,10 +194,11 @@ impl AsyncFontLoader {
         };
 
         {
-            let guard = self.states.lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = self.states.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(&status) = guard.get(&decoded) {
                 return status;
             }
+            guard.insert(decoded.clone(), AsyncFontStatus::Pending);
         }
 
         if let Some(local_bytes) = self.backend.try_local_fast_path(uri, &decoded) {
@@ -214,14 +215,6 @@ impl AsyncFontLoader {
                 self.pool.notify_wake_coalesced();
             }
             return status;
-        }
-
-        {
-            let mut guard = self.states.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(&status) = guard.get(&decoded) {
-                return status;
-            }
-            guard.insert(decoded.clone(), AsyncFontStatus::Pending);
         }
 
         let outcome = self.pool.enqueue(ResourceWorkerJob {

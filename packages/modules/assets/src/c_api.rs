@@ -5,10 +5,11 @@
 //! Status codes match `NvAssetStatus` in `cxx/include/nv/assets/path.h` and `crate::status`.
 
 use std::ffi::{c_char, c_void};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use nativeview_resources::{AssetError, AssetSource};
+use nativeview_resources::AssetError;
 
 use crate::remote::HybridAssetSource;
 use crate::source::{bundle_asset_root, BundleAssetSource};
@@ -22,10 +23,14 @@ enum ResolvedSource {
 }
 
 impl ResolvedSource {
-    fn load(&self, uri: &str) -> Option<Result<nativeview_resources::AssetPayload, AssetError>> {
+    fn load_with_max_bytes(
+        &self,
+        uri: &str,
+        max_bytes: usize,
+    ) -> Option<Result<nativeview_resources::AssetPayload, AssetError>> {
         match self {
-            Self::Hybrid(h) => h.load(uri),
-            Self::Bundle(b) => b.load(uri),
+            Self::Hybrid(h) => h.load_with_max_bytes(uri, max_bytes),
+            Self::Bundle(b) => b.load_with_max_bytes(uri, max_bytes),
         }
     }
 }
@@ -87,26 +92,29 @@ pub unsafe extern "C" fn nv_assets_hybrid_create(
     cache_dir_ptr: *const c_char,
     cache_dir_len: usize,
 ) -> *mut NvHybridAssetSource {
-    let root = if root_ptr.is_null() || root_len == 0 {
-        None
-    } else {
-        let Some(s) = (unsafe { slice_str(root_ptr, root_len) }) else {
-            return std::ptr::null_mut();
+    catch_unwind(AssertUnwindSafe(|| {
+        let root = if root_ptr.is_null() || root_len == 0 {
+            None
+        } else {
+            let Some(s) = (unsafe { slice_str(root_ptr, root_len) }) else {
+                return std::ptr::null_mut();
+            };
+            Some(PathBuf::from(s))
         };
-        Some(PathBuf::from(s))
-    };
-    let cache_dir = if cache_dir_ptr.is_null() || cache_dir_len == 0 {
-        None
-    } else {
-        let Some(s) = (unsafe { slice_str(cache_dir_ptr, cache_dir_len) }) else {
-            return std::ptr::null_mut();
+        let cache_dir = if cache_dir_ptr.is_null() || cache_dir_len == 0 {
+            None
+        } else {
+            let Some(s) = (unsafe { slice_str(cache_dir_ptr, cache_dir_len) }) else {
+                return std::ptr::null_mut();
+            };
+            Some(PathBuf::from(s))
         };
-        Some(PathBuf::from(s))
-    };
-    match build_source(root, cache_dir) {
-        Some(src) => Box::into_raw(Box::new(src)),
-        None => std::ptr::null_mut(),
-    }
+        match build_source(root, cache_dir) {
+            Some(src) => Box::into_raw(Box::new(src)),
+            None => std::ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Destroys a handle previously returned by [`nv_assets_hybrid_create`]. No-op on NULL.
@@ -115,10 +123,12 @@ pub unsafe extern "C" fn nv_assets_hybrid_create(
 /// `handle` must be NULL or a live pointer returned by [`nv_assets_hybrid_create`] not yet freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_assets_hybrid_destroy(handle: *mut NvHybridAssetSource) {
-    if !handle.is_null() {
-        // SAFETY: `handle` was allocated by `Box::into_raw` in `nv_assets_hybrid_create`.
-        unsafe { drop(Box::from_raw(handle)) };
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !handle.is_null() {
+            // SAFETY: `handle` was allocated by `Box::into_raw` in `nv_assets_hybrid_create`.
+            unsafe { drop(Box::from_raw(handle)) };
+        }
+    }));
 }
 
 /// Resolves `uri` (`asset://<rel>`) through `handle`, emitting bytes synchronously via `on_bytes`
@@ -136,34 +146,38 @@ pub unsafe extern "C" fn nv_assets_hybrid_load(
     on_bytes: Option<NvAssetBytesCb>,
     ctx: *mut c_void,
 ) -> i32 {
-    let Some(cb) = on_bytes else {
-        return 2; // NV_ASSET_INVALID_URI
-    };
-    if handle.is_null() || uri_ptr.is_null() {
-        return 2;
-    }
-    let Some(uri) = (unsafe { slice_str(uri_ptr, uri_len) }) else {
-        return 3; // NV_ASSET_INVALID_ENCODING
-    };
-    // SAFETY: `handle` is non-null and valid for the duration of this call.
-    let src = unsafe { &*handle };
-    match src.inner.load(uri) {
-        None => 1, // NV_ASSET_NOT_HANDLED
-        Some(Err(err)) => error_to_status(&err, size_out),
-        Some(Ok(payload)) => {
-            let bytes: &[u8] = &payload.bytes;
-            if (bytes.len() as u64) > max_bytes {
-                if !size_out.is_null() {
-                    // SAFETY: `size_out` is non-null.
-                    unsafe { *size_out = bytes.len() as u64 };
-                }
-                return 7; // NV_ASSET_TOO_LARGE
-            }
-            // SAFETY: `bytes` is live for the synchronous callback invocation.
-            unsafe { cb(ctx, bytes.as_ptr(), bytes.len()) };
-            0 // NV_ASSET_OK
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(cb) = on_bytes else {
+            return 2; // NV_ASSET_INVALID_URI
+        };
+        if handle.is_null() || uri_ptr.is_null() {
+            return 2;
         }
-    }
+        let Some(uri) = (unsafe { slice_str(uri_ptr, uri_len) }) else {
+            return 3; // NV_ASSET_INVALID_ENCODING
+        };
+        let max_bytes_usize = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+        // SAFETY: `handle` is non-null and valid for the duration of this call.
+        let src = unsafe { &*handle };
+        match src.inner.load_with_max_bytes(uri, max_bytes_usize) {
+            None => 1, // NV_ASSET_NOT_HANDLED
+            Some(Err(err)) => error_to_status(&err, size_out),
+            Some(Ok(payload)) => {
+                let bytes: &[u8] = &payload.bytes;
+                if (bytes.len() as u64) > max_bytes {
+                    if !size_out.is_null() {
+                        // SAFETY: `size_out` is non-null.
+                        unsafe { *size_out = bytes.len() as u64 };
+                    }
+                    return 7; // NV_ASSET_TOO_LARGE
+                }
+                // SAFETY: `bytes` is live for the synchronous callback invocation.
+                unsafe { cb(ctx, bytes.as_ptr(), bytes.len()) };
+                0 // NV_ASSET_OK
+            }
+        }
+    }))
+    .unwrap_or(8) // NV_ASSET_IO
 }
 
 /// Process-global one-shot resolver backed by auto-discovered [`HybridAssetSource`] (or
@@ -180,10 +194,13 @@ pub unsafe extern "C" fn nv_assets_hybrid_resolve_default(
     on_bytes: Option<NvAssetBytesCb>,
     ctx: *mut c_void,
 ) -> i32 {
-    static DEFAULT_SOURCE: OnceLock<Option<NvHybridAssetSource>> = OnceLock::new();
-    let Some(src) = DEFAULT_SOURCE.get_or_init(|| build_source(None, None)).as_ref() else {
-        return 5; // NV_ASSET_NOT_FOUND
-    };
-    // SAFETY: forwarded to `nv_assets_hybrid_load` with valid static reference.
-    unsafe { nv_assets_hybrid_load(src, uri_ptr, uri_len, max_bytes, size_out, on_bytes, ctx) }
+    catch_unwind(AssertUnwindSafe(|| {
+        static DEFAULT_SOURCE: OnceLock<Option<NvHybridAssetSource>> = OnceLock::new();
+        let Some(src) = DEFAULT_SOURCE.get_or_init(|| build_source(None, None)).as_ref() else {
+            return 5; // NV_ASSET_NOT_FOUND
+        };
+        // SAFETY: forwarded to `nv_assets_hybrid_load` with valid static reference.
+        unsafe { nv_assets_hybrid_load(src, uri_ptr, uri_len, max_bytes, size_out, on_bytes, ctx) }
+    }))
+    .unwrap_or(8) // NV_ASSET_IO
 }

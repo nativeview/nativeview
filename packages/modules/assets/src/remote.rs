@@ -121,7 +121,8 @@ impl RemoteAssetSource {
         &self.cache
     }
 
-    fn load_decoded(&self, decoded_rel: &str) -> Result<AssetPayload, AssetError> {
+    fn load_decoded(&self, decoded_rel: &str, max_bytes: usize) -> Result<AssetPayload, AssetError> {
+        let effective_limit = self.max_asset_bytes.min(max_bytes);
         let Some(entry) = self.manifest.lookup(decoded_rel)? else {
             return Err(AssetError::NotFound);
         };
@@ -129,19 +130,19 @@ impl RemoteAssetSource {
             return Err(AssetError::NotFound);
         }
         let declared_size = usize::try_from(entry.size).unwrap_or(usize::MAX);
-        if declared_size > self.max_asset_bytes {
+        if declared_size > effective_limit {
             return Err(AssetError::TooLarge {
                 size: declared_size,
-                limit: self.max_asset_bytes,
+                limit: effective_limit,
             });
         }
-        if let Some(cached) = self.cache.get(&entry.sha256, self.max_asset_bytes)? {
+        if let Some(cached) = self.cache.get(&entry.sha256, effective_limit)? {
             return Ok(AssetPayload::new(cached));
         }
 
         let url = self.manifest.remote_url(entry);
         let mut req = HttpRequest::get(url);
-        req.max_response_bytes = u32::try_from(self.max_asset_bytes).unwrap_or(u32::MAX);
+        req.max_response_bytes = u32::try_from(effective_limit).unwrap_or(u32::MAX);
         let resp = self.http.send(&req).map_err(map_http_error)?;
         if resp.status == 404 {
             return Err(AssetError::NotFound);
@@ -152,10 +153,10 @@ impl RemoteAssetSource {
                 resp.status, entry.path
             )));
         }
-        if resp.body.len() > self.max_asset_bytes {
+        if resp.body.len() > effective_limit {
             return Err(AssetError::TooLarge {
                 size: resp.body.len(),
-                limit: self.max_asset_bytes,
+                limit: effective_limit,
             });
         }
         if sha256_bytes(&resp.body) != entry.sha256 {
@@ -166,6 +167,20 @@ impl RemoteAssetSource {
         }
         let _ = self.cache.put_verified(&entry.sha256, &resp.body);
         Ok(AssetPayload::new(resp.body))
+    }
+
+    /// Loads `uri` enforcing an additional per-call `max_bytes` cap before fetching or caching.
+    pub fn load_with_max_bytes(
+        &self,
+        uri: &str,
+        max_bytes: usize,
+    ) -> Option<Result<AssetPayload, AssetError>> {
+        let rel = strip_asset_scheme(uri)?;
+        let decoded = match decode_relative_asset_path(rel) {
+            Ok(d) => d,
+            Err(e) => return Some(Err(e)),
+        };
+        Some(self.load_decoded(&decoded, max_bytes))
     }
 }
 
@@ -180,12 +195,7 @@ impl AssetSource for RemoteAssetSource {
     }
 
     fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
-        let rel = strip_asset_scheme(uri)?;
-        let decoded = match decode_relative_asset_path(rel) {
-            Ok(d) => d,
-            Err(e) => return Some(Err(e)),
-        };
-        Some(self.load_decoded(&decoded))
+        self.load_with_max_bytes(uri, self.max_asset_bytes)
     }
 }
 
@@ -257,8 +267,15 @@ impl HybridAssetSource {
     }
 }
 
+fn is_valid_port(port: &str) -> bool {
+    (1..=5).contains(&port.len())
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok()
+}
+
 /// Returns `true` when `base_url` is an `http://` or `https://` URL whose host is strictly a
-/// loopback address (`localhost`, `127.0.0.0/8`, or `[::1]`).
+/// loopback address (`localhost`, `127.0.0.0/8`, or `[::1]`) with no userinfo and a valid optional
+/// port.
 #[must_use]
 pub fn is_loopback_base_url(base_url: &str) -> bool {
     let bytes = base_url.as_bytes();
@@ -269,19 +286,28 @@ pub fn is_loopback_base_url(base_url: &str) -> bool {
     } else {
         return false;
     };
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
         return false;
     }
     if let Some(after_open) = authority.strip_prefix('[') {
-        let Some(close) = after_open.find(']') else {
+        let Some((host, tail)) = after_open.split_once(']') else {
             return false;
         };
-        return after_open[..close]
-            .parse::<Ipv6Addr>()
-            .is_ok_and(|ip| ip.is_loopback());
+        if !tail.is_empty() && !tail.strip_prefix(':').is_some_and(is_valid_port) {
+            return false;
+        }
+        return host.parse::<Ipv6Addr>().is_ok_and(|ip| ip.is_loopback());
     }
-    let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
+    let host = match authority.split_once(':') {
+        Some((h, port)) => {
+            if !is_valid_port(port) {
+                return false;
+            }
+            h
+        }
+        None => authority,
+    };
     host.eq_ignore_ascii_case("localhost")
         || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
 }
@@ -329,6 +355,37 @@ pub fn default_asset_cache_dir() -> PathBuf {
     std::env::temp_dir().join("nativeview-assets-cache")
 }
 
+impl HybridAssetSource {
+    /// Loads `uri` enforcing an additional per-call `max_bytes` cap before fetching or caching.
+    pub fn load_with_max_bytes(
+        &self,
+        uri: &str,
+        max_bytes: usize,
+    ) -> Option<Result<AssetPayload, AssetError>> {
+        let rel = strip_asset_scheme(uri)?;
+        let decoded = match decode_relative_asset_path(rel) {
+            Ok(d) => d,
+            Err(e) => return Some(Err(e)),
+        };
+        let entry = match self.manifest.lookup(&decoded) {
+            Ok(e) => e,
+            Err(e) => return Some(Err(e.into())),
+        };
+        match entry {
+            Some(entry) if entry.is_bundled() => match self.bundle.load_with_max_bytes(uri, max_bytes)? {
+                Ok(payload) => Some(Ok(payload)),
+                Err(AssetError::NotFound) if entry.is_remote() => {
+                    Some(self.remote.load_decoded(&decoded, max_bytes))
+                }
+                Err(err) => Some(Err(err)),
+            },
+            Some(entry) if entry.is_remote() => Some(self.remote.load_decoded(&decoded, max_bytes)),
+            Some(_) => Some(Err(AssetError::NotFound)),
+            None => self.bundle.load_with_max_bytes(uri, max_bytes),
+        }
+    }
+}
+
 impl AssetSource for HybridAssetSource {
     fn name(&self) -> &'static str {
         HYBRID_ASSET_SOURCE_NAME
@@ -340,27 +397,7 @@ impl AssetSource for HybridAssetSource {
     }
 
     fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
-        let rel = strip_asset_scheme(uri)?;
-        let decoded = match decode_relative_asset_path(rel) {
-            Ok(d) => d,
-            Err(e) => return Some(Err(e)),
-        };
-        let entry = match self.manifest.lookup(&decoded) {
-            Ok(e) => e,
-            Err(e) => return Some(Err(e.into())),
-        };
-        match entry {
-            Some(entry) if entry.is_bundled() => match self.bundle.load(uri)? {
-                Ok(payload) => Some(Ok(payload)),
-                Err(AssetError::NotFound) if entry.is_remote() => {
-                    Some(self.remote.load_decoded(&decoded))
-                }
-                Err(err) => Some(Err(err)),
-            },
-            Some(entry) if entry.is_remote() => Some(self.remote.load_decoded(&decoded)),
-            Some(_) => Some(Err(AssetError::NotFound)),
-            None => self.bundle.load(uri),
-        }
+        self.load_with_max_bytes(uri, usize::MAX)
     }
 }
 

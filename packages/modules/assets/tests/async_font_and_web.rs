@@ -129,6 +129,8 @@ fn loopback_base_url_detection_is_strict() {
     assert!(is_loopback_base_url("HTTP://LOCALHOST/assets"));
     assert!(is_loopback_base_url("http://[::1]:9000/cdn"));
     assert!(is_loopback_base_url("https://127.0.0.1/cdn"));
+    assert!(is_loopback_base_url("http://localhost?q=1"));
+    assert!(is_loopback_base_url("http://[::1]#frag"));
 
     assert!(!is_loopback_base_url("https://cdn.example.com/assets"));
     assert!(!is_loopback_base_url("http://localhost.evil.com/assets"));
@@ -137,6 +139,13 @@ fn loopback_base_url_detection_is_strict() {
     assert!(!is_loopback_base_url("http://169.254.169.254/latest"));
     assert!(!is_loopback_base_url("ftp://127.0.0.1/assets"));
     assert!(!is_loopback_base_url(""));
+    // Userinfo '@' and trailing authority bypass regressions
+    assert!(!is_loopback_base_url("http://localhost:80@attacker.com/x"));
+    assert!(!is_loopback_base_url("http://127.0.0.1:80@attacker.com/x"));
+    assert!(!is_loopback_base_url("http://[::1]@attacker.com/x"));
+    assert!(!is_loopback_base_url("http://[::1].attacker.com/x"));
+    assert!(!is_loopback_base_url("http://127.0.0.1:99999/x"));
+    assert!(!is_loopback_base_url("http://localhost:abc/x"));
 }
 
 #[test]
@@ -275,6 +284,36 @@ fn web_url_with_base_routes_remote_entries_to_cdn_and_bundled_to_assets() {
     assert_eq!(
         asset_web_url("asset://media/hero%20banner.png").unwrap().unwrap(),
         "assets/media/hero%20banner.png"
+    );
+
+    // Empty base_url with remote entries is rejected by AssetManifest::new; bundled-only stays local.
+    assert!(AssetManifest::new(
+        "",
+        vec![AssetManifestEntry::new(
+            "media/hero banner.png",
+            remote_sha,
+            remote_bytes.len() as u64,
+            ASSET_FLAG_REMOTE,
+        )
+        .unwrap()],
+    )
+    .is_err());
+    let empty_base = AssetManifest::new(
+        "",
+        vec![AssetManifestEntry::new(
+            "icons/logo.png",
+            sha256_bytes(bundled_bytes),
+            bundled_bytes.len() as u64,
+            ASSET_FLAG_BUNDLED,
+        )
+        .unwrap()],
+    )
+    .unwrap();
+    assert_eq!(
+        asset_web_url_with_base("asset://icons/logo.png", WEB_ASSET_BASE, Some(&empty_base))
+            .unwrap()
+            .unwrap(),
+        "assets/icons/logo.png"
     );
 }
 

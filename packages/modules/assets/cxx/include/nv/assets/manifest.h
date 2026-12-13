@@ -251,8 +251,19 @@ static inline bool nv_am_ci_eq(const char *a, size_t a_len, const char *lower, s
   return true;
 }
 
+static inline bool nv_am_is_valid_port(const char *p, size_t len) {
+  if (p == NULL || len == 0u || len > 5u) return false;
+  unsigned int port = 0u;
+  for (size_t i = 0u; i < len; ++i) {
+    const unsigned char c = (unsigned char)p[i];
+    if (c < '0' || c > '9') return false;
+    port = port * 10u + (unsigned int)(c - '0');
+  }
+  return port <= 65535u;
+}
+
 /* Returns true iff `url` starts with `http://` or `https://` and its authority host is strictly
- * loopback (`localhost`, `127.0.0.0/8`, or `[::1]`). */
+ * loopback (`localhost`, `127.0.0.0/8`, or `[::1]`) with no userinfo and a valid optional port. */
 static inline bool nv_asset_manifest_is_loopback_url(const char *url, size_t len) {
   if (url == NULL || len < 8u) return false;
   size_t off = 0u;
@@ -266,6 +277,7 @@ static inline bool nv_asset_manifest_is_loopback_url(const char *url, size_t len
   const char *auth = url + off;
   size_t auth_len = 0u;
   while (off + auth_len < len && auth[auth_len] != '/' && auth[auth_len] != '?' && auth[auth_len] != '#') {
+    if (auth[auth_len] == '@') return false;
     ++auth_len;
   }
   if (auth_len == 0u) return false;
@@ -273,12 +285,19 @@ static inline bool nv_asset_manifest_is_loopback_url(const char *url, size_t len
     size_t close = 1u;
     while (close < auth_len && auth[close] != ']') ++close;
     if (close >= auth_len) return false;
+    const size_t tail_off = close + 1u;
+    if (tail_off < auth_len) {
+      if (auth[tail_off] != ':' || !nv_am_is_valid_port(auth + tail_off + 1u, auth_len - tail_off - 1u)) {
+        return false;
+      }
+    }
     return close == 4u && memcmp(auth + 1u, "::1", 3u) == 0;
   }
   size_t host_len = auth_len;
-  for (size_t i = auth_len; i > 0u; --i) {
-    if (auth[i - 1u] == ':') {
-      host_len = i - 1u;
+  for (size_t i = 0u; i < auth_len; ++i) {
+    if (auth[i] == ':') {
+      if (!nv_am_is_valid_port(auth + i + 1u, auth_len - i - 1u)) return false;
+      host_len = i;
       break;
     }
   }
