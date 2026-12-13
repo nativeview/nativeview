@@ -34,7 +34,7 @@ class NvAndroidDirectHosts private constructor(context: Context) : AutoCloseable
     val clipboard = AndroidClipboardHost(context)
     val filesystem = AndroidFilesystemHost(context)
     val secureStore = AndroidSecureStoreHost(context)
-    val share = AndroidShareHost(context)
+    val share = AndroidShareHost(NvShareFileProvider.host(context))
     val systemEnv = AndroidSystemEnvHost(context)
     val video = AndroidVideoHost(context)
     val haptics = AndroidHapticsHost(context)

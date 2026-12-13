@@ -1701,6 +1701,7 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "compose": "cross-verified",
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",

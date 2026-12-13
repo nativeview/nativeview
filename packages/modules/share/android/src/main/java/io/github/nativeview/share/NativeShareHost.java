@@ -9,19 +9,19 @@ import android.content.IntentSender;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import java.io.File;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Pure Android SDK share sheet host (zero AndroidX) built on {@link Intent#ACTION_SEND},
  * {@link Intent#ACTION_SEND_MULTIPLE}, and {@link Intent#createChooser(Intent, CharSequence, IntentSender)}.
  *
- * <p>On Android API 24+, file shares must use {@code content://} URIs with a non-empty authority
- * (raw {@code file://} URIs or bare filesystem paths are rejected with {@link #STATUS_INVALID_ARG}
- * instead of crashing with {@code FileUriExposedException}). All shared {@code content://} URIs are
+ * <p>File shares must resolve to {@code content://} URIs with a non-empty authority.
+ * Hosts can provide an app-specific resolver for approved files. Without one, bare paths are
+ * rejected. Raw {@code file://} URIs are always rejected. All shared {@code content://} URIs are
  * attached to {@link ClipData} with {@link Intent#FLAG_GRANT_READ_URI_PERMISSION} on both the inner
  * send intent and the returned chooser intent.
  */
@@ -53,9 +53,21 @@ public final class NativeShareHost {
     private static AutoCloseable activeRegistration;
     private static Object activeKotlinHost;
 
+    /** Returns a grantable content URI, or rejects any file outside the host's export scope. */
+    @FunctionalInterface
+    public interface FileUriProvider {
+        Uri forFile(File file);
+    }
+
     private final Context appContext;
+    private final FileUriProvider fileUris;
 
     public NativeShareHost(Context context) {
+        this(context, null);
+    }
+
+    public NativeShareHost(Context context, FileUriProvider fileUris) {
+        this.fileUris = fileUris;
         if (context == null) {
             throw new IllegalArgumentException("context must not be null");
         }
@@ -243,13 +255,16 @@ public final class NativeShareHost {
         ArrayList<Uri> streamUris = new ArrayList<>();
         if (filePaths != null && !filePaths.isEmpty()) {
             for (String raw : filePaths) {
-                String lower = raw.toLowerCase(Locale.ROOT);
-                // Enforce content:// URIs with non-empty authority on API 24+ so
-                // FileUriExposedException is never thrown.
-                if (!lower.startsWith("content://")) {
-                    return null;
+                Uri parsed;
+                if (raw.startsWith("/") && fileUris != null) {
+                    try {
+                        parsed = fileUris.forFile(new File(raw));
+                    } catch (IllegalArgumentException | SecurityException ex) {
+                        return null;
+                    }
+                } else {
+                    parsed = Uri.parse(raw);
                 }
-                Uri parsed = Uri.parse(raw);
                 String authority = parsed != null ? parsed.getAuthority() : null;
                 if (parsed == null
                         || !"content".equalsIgnoreCase(parsed.getScheme())
