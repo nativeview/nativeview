@@ -19,8 +19,8 @@ namespace nv::apple {
 /// most that many lines, the last one ending in an ellipsis as `-webkit-line-clamp` does.
 void configure_css_text_container(NSTextContainer *container, uint32_t max_lines);
 
-/// Idempotently prewarms CoreText system font descriptors and `CTFramesetter` on a utility-QoS
-/// background queue without touching main-thread-only AppKit/UIKit objects.
+/// Idempotently prewarms CoreText system font descriptors and `CTFramesetter` on a
+/// user-initiated-QoS background queue without touching main-thread-only AppKit/UIKit objects.
 void prewarm_text_stack_async() noexcept;
 
 /// Returns `true` once `prewarm_text_stack_async()` has finished warming the CoreText stack.

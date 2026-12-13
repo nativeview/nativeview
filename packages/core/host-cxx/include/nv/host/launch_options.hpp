@@ -34,6 +34,7 @@ struct LaunchOptions {
   std::string pair_token;
   std::string pair_transport;
   std::string state_path;
+  std::string frame0_path;
   std::string launch_url;
   std::string screenshot_path;
   std::string ws_url;
@@ -61,7 +62,7 @@ inline constexpr std::string_view kLaunchUsage =
     " [--pair|--pair-connect <nv://|quic://|wt://|ws(s)://...>]"
     " [--pair-token <token>] [--pair-transport <auto|quic|wt|wss|ws>]"
     " [--presence <standard|accessory|adaptive>]"
-    " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--width W] [--height H]"
+    " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--frame0 <path>] [--width W] [--height H]"
     " [--screenshot <path>] [--scale <f32>] [--ws <url>] [--no-ws]"
     " [<deep-link-url>]";
 inline constexpr std::string_view kLaunchEnvUsage =
@@ -334,6 +335,12 @@ inline void upsert_prop(std::vector<std::pair<std::string, std::string>>& props,
     else if (flag == "--prop") { std::string kv; ok = text(kv) && set_prop_kv(kv); }
     else if (flag.rfind("--prop=", 0u) == 0u) ok = set_prop_kv(flag.substr(7u));
     else if (flag == "--state") ok = text(o.state_path);
+    else if (flag == "--frame0") ok = non_empty_text(o.frame0_path);
+    else if (flag.rfind("--frame0=", 0u) == 0u) {
+      const std::string_view v = flag.substr(9u);
+      ok = !v.empty();
+      if (ok) o.frame0_path.assign(v);
+    }
     else if (flag == "--schema") ok = number(uint32_t{0}, o.schema_version);
     else if (flag == "--width") ok = (o.has_width = number(1, o.width));
     else if (flag == "--height") ok = (o.has_height = number(1, o.height));

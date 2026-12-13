@@ -2,8 +2,10 @@
 #import "Modules.h"
 
 #import <AppKit/AppKit.h>
+#import <dispatch/dispatch.h>
 #import <nv/apple/component_host.h>
 #import <nv/apple/offscreen_capture.h>
+#import <nv/apple/text_layout.h>
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/apple/demo_app.hpp>
@@ -15,7 +17,9 @@ extern "C" const void *nv_get_interface(uint32_t interface_id);
 
 #include <chrono>
 #include <cstdio>
+#include <future>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace nv::macos_shell {
@@ -41,18 +45,29 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
     return 2;
   }
 
+  nv::apple::prewarm_text_stack_async();
+  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  std::future<std::optional<nv::host::AppModule>> pendingModule;
+  if (!opts.dylib_path.empty() && opts.pair_uri.empty()) {
+    std::string dylibCopy = opts.dylib_path;
+    auto promise = std::make_shared<std::promise<std::optional<nv::host::AppModule>>>();
+    pendingModule = promise->get_future();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      promise->set_value(nv::host::AppModule::load(api, dylibCopy));
+    });
+  }
+
   NSApplication *app = [NSApplication sharedApplication];
   [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
   apply_launch_appearance(opts);
 
-  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   auto osModules = std::make_unique<nv::macos::DirectOsModules>();
   if (!opts.launch_url.empty()) (void)osModules->linking().handleIncomingUrl(opts.launch_url.c_str());
   (void)osModules->registerAll(api);
 
   nv::host::AppModule sharedModule;
-  if (!opts.dylib_path.empty() && opts.pair_uri.empty()) {
-    if (auto mod = nv::host::AppModule::load(api, opts.dylib_path)) {
+  if (pendingModule.valid()) {
+    if (auto mod = pendingModule.get()) {
       sharedModule = std::move(*mod);
     } else {
       std::fprintf(stderr, "[nv-macos-shell] failed to load dylib '%s'\n", opts.dylib_path.c_str());
@@ -89,6 +104,7 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
                    scaleFactor:opts.scale];
     }
 
+    BOOL propsAppliedAtAttach = NO;
     if (!opts.pair_uri.empty()) {
       NSString *uri = [NSString stringWithUTF8String:opts.pair_uri.c_str()] ?: @"";
       NSString *tok = [NSString stringWithUTF8String:opts.pair_token.c_str()] ?: @"";
@@ -105,21 +121,32 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
           [host renderFrame];
         }
       }
-    } else if (sharedModule.valid()) {
+    } else {
+      NSString *staticSymbol = nil;
+      NvGetInterfaceFn fallbackIface = nullptr;
+      if (!sharedModule.valid()) {
+#if defined(NV_STATIC_APP_LINKED) && NV_STATIC_APP_LINKED
+        staticSymbol = @"nv_get_interface";
+#else
+        fallbackIface = &nv::apple::DemoApp::get_interface;
+#endif
+      }
+      BOOL propsRejected = NO;
       NSError *err = nil;
-      if (host == nil ||
-          ![host attachModule:sharedModule.handle() surfaceId:1u surfaceKey:@"main" initialProps:nil error:&err]) {
-        std::fprintf(stderr, "[nv-macos-shell] attaching dylib failed: %s\n",
+      if (!nv::macos::attach_surface_with_props(
+              rootView, api, sharedModule.valid() ? sharedModule.handle() : nullptr, 1u, @"main",
+              nil, launchProps, staticSymbol, fallbackIface, &propsRejected, &err)) {
+        std::fprintf(stderr, "[nv-macos-shell] attaching app failed: %s\n",
                      err.localizedDescription.UTF8String ?: "unknown error");
         rc = 1;
+      } else {
+        propsAppliedAtAttach = YES;
+        if (propsRejected) std::fprintf(stderr, "[nv-macos-shell] app rejected --prop values\n");
       }
-    } else if (![rootView attachNvInterface:&nv::apple::DemoApp::get_interface surfaceId:1u]) {
-      std::fprintf(stderr, "[nv-macos-shell] attaching built-in demo app failed\n");
-      rc = 1;
     }
 
     if (rc == 0) {
-      if (launchProps.count > 0 && ![rootView applyPropsDictionary:launchProps]) {
+      if (!propsAppliedAtAttach && launchProps.count > 0 && ![rootView applyPropsDictionary:launchProps]) {
         std::fprintf(stderr, "[nv-macos-shell] dylib rejected --prop values\n");
       }
       if (host != nil) [host renderFrame];

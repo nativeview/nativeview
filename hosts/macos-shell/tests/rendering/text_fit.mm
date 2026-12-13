@@ -638,7 +638,7 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
       NV_PREALLOC_MAX_CONTAINERS + NV_PREALLOC_MAX_TEXTS + NV_PREALLOC_MAX_SCROLLS;
   constexpr uint32_t kMaxSlice = NV_PREALLOC_MAX_ITEMS_PER_SLICE;
 
-  // 1. Utility-QoS CoreText prewarm is idempotent and completes off the main thread.
+  // 1. User-initiated-QoS CoreText prewarm is idempotent and completes off the main thread.
   nv::apple::prewarm_text_stack_async();
   nv::apple::prewarm_text_stack_async();
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);

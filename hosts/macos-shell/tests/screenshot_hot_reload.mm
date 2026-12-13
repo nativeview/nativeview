@@ -14,6 +14,7 @@
 #import <nv/apple/offscreen_capture.h>
 #import <nv/apple/paint_host_view.h>
 #import <nv/macos_shell/testing/harness.hpp>
+#import "../Modules.h"
 #import "../Screenshot.h"
 
 #include <nv/host/testing/loopback_ws_server.hpp>
@@ -23,6 +24,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <future>
+#include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <variant>
@@ -538,6 +542,154 @@ void test_loopback_ws_hot_reload_and_recovery() {
   sharedMod.reset();
 }
 
+/// Spy app wrapping `DemoApp` that counts exact `NV_IFACE_SURFACE::render` invocations.
+struct RenderCountingApp {
+  static inline std::atomic<uint32_t> render_calls{0u};
+  static inline const NvSurfaceApi *base_surface() {
+    return static_cast<const NvSurfaceApi *>(DemoApp::get_interface(NV_IFACE_SURFACE));
+  }
+  static NvAppHandle create(uint32_t s) { return base_surface()->create(s); }
+  static void destroy(NvAppHandle h) { base_surface()->destroy(h); }
+  static NvBufferSlice render(NvAppHandle h, uint64_t frame_id) {
+    render_calls.fetch_add(1u, std::memory_order_relaxed);
+    return base_surface()->render(h, frame_id);
+  }
+  static uint32_t dispatch(NvAppHandle h, NvEventBatch b) { return base_surface()->dispatch_events(h, b); }
+  static const void *get_interface(uint32_t id) {
+    static const NvSurfaceApi kSpy{&create, &destroy, &render, &dispatch, nullptr, nullptr};
+    return id == NV_IFACE_SURFACE ? &kSpy : DemoApp::get_interface(id);
+  }
+};
+
+extern "C" __attribute__((visibility("default"))) const void *nv_get_interface_test_static_launch(uint32_t id) {
+  return RenderCountingApp::get_interface(id);
+}
+
+void test_single_render_bg_dylib_and_static_symbol() {
+  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  CHECK(api != nullptr);
+
+  // 1. In-process interface + launchProps renders frame 1 ONCE with final props already applied.
+  {
+    RenderCountingApp::render_calls.store(0u, std::memory_order_relaxed);
+    RCTNvMacComponentView *view = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    BOOL rejected = YES;
+    NSError *err = nil;
+    CHECK(nv::macos::attach_surface_with_props(
+        view, api, nullptr, 1u, @"main", nil, @{@"title" : @"SingleFrameTitle"}, nil,
+        &RenderCountingApp::get_interface, &rejected, &err));
+    CHECK(!rejected && err == nil);
+    CHECK(RenderCountingApp::render_calls.load(std::memory_order_relaxed) == 1u);
+    CHECK([label_text(view, DemoApp::kTitle) isEqualToString:@"SingleFrameTitle"]);
+    [view teardownNvSession];
+  }
+
+  // 2. Statically linked symbol (`nv_get_interface_*`) + launchProps renders frame 1 ONCE.
+  {
+    RenderCountingApp::render_calls.store(0u, std::memory_order_relaxed);
+    RCTNvMacComponentView *view = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    BOOL rejected = YES;
+    NSError *err = nil;
+    CHECK(nv::macos::attach_surface_with_props(
+        view, api, nullptr, 2u, @"main", nil, @{@"title" : @"StaticSymbolTitle"},
+        @"nv_get_interface_test_static_launch", nullptr, &rejected, &err));
+    CHECK(!rejected && err == nil);
+    CHECK(RenderCountingApp::render_calls.load(std::memory_order_relaxed) == 1u);
+    CHECK([label_text(view, DemoApp::kTitle) isEqualToString:@"StaticSymbolTitle"]);
+    [view teardownNvSession];
+  }
+
+  // 3. Background `AppModule::load` at `QOS_CLASS_USER_INITIATED` + main-thread single-render attach.
+  {
+    auto promise = std::make_shared<std::promise<std::optional<nv::host::AppModule>>>();
+    auto fut = promise->get_future();
+    std::string dylibPath(NV_TEST_STATEFUL_DYLIB);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      promise->set_value(nv::host::AppModule::load(api, dylibPath));
+    });
+    auto modOpt = fut.get();
+    CHECK(modOpt.has_value() && modOpt->valid());
+    if (modOpt.has_value() && modOpt->valid()) {
+      RCTNvMacComponentView *view = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+      BOOL rejected = YES;
+      NSError *err = nil;
+      CHECK(nv::macos::attach_surface_with_props(
+          view, api, modOpt->handle(), 3u, @"main", nil, @{@"title" : @"BgDylibTitle"}, nil,
+          nullptr, &rejected, &err));
+      CHECK(!rejected && err == nil);
+      CHECK([label_text(view, DemoApp::kTitle) isEqualToString:@"BgDylibTitle"]);
+      [view teardownNvSession];
+    }
+  }
+}
+
+void test_frame0_roundtrip_and_invalidation() {
+  ScratchDir dir("nv-macos-frame0-test");
+  NSString *f0Path = [NSString stringWithUTF8String:dir.file("nested/frame0.nv02").c_str()];
+  NSString *dylibNs = @NV_TEST_STATEFUL_DYLIB;
+  NSDictionary<NSString *, id> *plistA = @{
+    @"CFBundleIdentifier" : @"io.github.nativeview.test",
+    @"CFBundleShortVersionString" : @"1.0.0",
+    @"CFBundleVersion" : @"10",
+  };
+  NSDictionary<NSString *, id> *plistB = @{
+    @"CFBundleIdentifier" : @"io.github.nativeview.test",
+    @"CFBundleShortVersionString" : @"1.0.1",
+    @"CFBundleVersion" : @"11",
+  };
+  const uint64_t buildA = nv::macos::compute_frame0_build_id(dylibNs, plistA, nil);
+  const uint64_t buildA2 = nv::macos::compute_frame0_build_id(dylibNs, plistA, nil);
+  const uint64_t buildB = nv::macos::compute_frame0_build_id(dylibNs, plistB, nil);
+  CHECK(buildA != 0u && buildA == buildA2 && buildA != buildB);
+
+  const uint64_t envLight = nv::macos::compute_frame0_env_hash(NO, 2.0, @{@"title" : @"CachedTitle"});
+  const uint64_t envDark = nv::macos::compute_frame0_env_hash(YES, 2.0, @{@"title" : @"CachedTitle"});
+  const uint64_t envScale = nv::macos::compute_frame0_env_hash(NO, 1.0, @{@"title" : @"CachedTitle"});
+  const uint64_t envOtherProp = nv::macos::compute_frame0_env_hash(NO, 2.0, @{@"title" : @"OtherTitle"});
+  CHECK(envLight != envDark && envLight != envScale && envLight != envOtherProp);
+
+  // Save Frame-0 from a live app surface.
+  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  {
+    RCTNvMacComponentView *src = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    CHECK(nv::macos::attach_surface_with_props(
+        src, api, nullptr, 1u, @"main", nil, @{@"title" : @"CachedTitle"}, nil,
+        &DemoApp::get_interface, nullptr, nullptr));
+    CHECK(nv::macos::ensure_parent_directory(f0Path));
+    NSError *err = nil;
+    CHECK([src saveFrame0ToPath:f0Path appBuildId:buildA envHash:envLight error:&err]);
+    CHECK(err == nil);
+    [src teardownNvSession];
+  }
+
+  // Cold view boots Frame-0 immediately, then attaches live app seamlessly.
+  {
+    RCTNvMacComponentView *cold = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    NSError *err = nil;
+    CHECK([cold bootFrame0FromPath:f0Path appBuildId:buildA envHash:envLight error:&err]);
+    CHECK(cold.hasReplayedFrame0 && cold.nvNodeCount == 5u);
+    CHECK([label_text(cold, DemoApp::kTitle) isEqualToString:@"CachedTitle"]);
+
+    CHECK(nv::macos::attach_surface_with_props(
+        cold, api, nullptr, 1u, @"main", nil, @{@"title" : @"LiveTitle"}, nil,
+        &DemoApp::get_interface, nullptr, &err));
+    CHECK([label_text(cold, DemoApp::kTitle) isEqualToString:@"LiveTitle"]);
+    [cold simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointMake(4, 4)];
+    CHECK([label_text(cold, DemoApp::kLabel) isEqualToString:@"Clicks: 1"]);
+    [cold teardownNvSession];
+  }
+
+  // Mismatched envHash fails silently and removes stale NV02 file without breaking subsequent live attach.
+  {
+    RCTNvMacComponentView *mismatch = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    CHECK(![mismatch bootFrame0FromPath:f0Path appBuildId:buildA envHash:envDark error:nil]);
+    CHECK(!mismatch.hasReplayedFrame0);
+    CHECK([mismatch attachNvInterface:&DemoApp::get_interface surfaceId:1u]);
+    CHECK([label_text(mismatch, DemoApp::kLabel) isEqualToString:@"Clicks: 0"]);
+    [mismatch teardownNvSession];
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -549,6 +701,8 @@ int main() {
     test_gradient_sibling_order();
     test_gradient_updates();
     test_loopback_ws_hot_reload_and_recovery();
+    test_single_render_bg_dylib_and_static_symbol();
+    test_frame0_roundtrip_and_invalidation();
   }
   if (g_failures != 0) return 1;
   std::printf("nv_macos_screenshot_hot_reload_test: ok\n");

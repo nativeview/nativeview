@@ -437,18 +437,45 @@ int main() {
         CHECK(badOpts.width == 640 && badOpts.height == 420);
       }
 
-      // Explicit CLI values override Info.plist defaults and `--dylib` / `--pair-connect`.
+      // Explicit CLI values override Info.plist defaults and `--dylib` / `--pair-connect` / `--frame0`.
       nv::host::LaunchOptions cliOpts;
       const char *cliArgv[] = {"shell", "-psn_0_12345", "--dylib", "/custom/app.dylib",
-                               "--presence=standard", "--width", "900", "--height", "500"};
+                               "--presence=standard", "--width", "900", "--height", "500",
+                               "--frame0", "/tmp/explicit.nv02"};
       std::string cliErr;
-      CHECK(nv::host::parse_launch_args(9, cliArgv, cliOpts, &cliErr) == nv::host::LaunchParse::Run);
+      CHECK(nv::host::parse_launch_args(11, cliArgv, cliOpts, &cliErr) == nv::host::LaunchParse::Run);
+      CHECK(cliOpts.frame0_path == "/tmp/explicit.nv02");
       NSString *cliTitle = nil;
       nv::macos::apply_bundle_defaults(cliOpts, plist, fwDir, true, &cliTitle);
       CHECK(cliOpts.dylib_path == "/custom/app.dylib");
+      CHECK(cliOpts.frame0_path == "/tmp/explicit.nv02");
       CHECK(cliTitle != nil && [cliTitle isEqualToString:@"Camera Studio"]);
       CHECK(cliOpts.presence == 1u);
       CHECK(cliOpts.width == 900 && cliOpts.height == 500);
+
+      // `--frame0=` form and empty value validation + `.app` bundle default cache path.
+      {
+        nv::host::LaunchOptions f0Eq;
+        const char *eqArgv[] = {"shell", "--frame0=/tmp/eq.nv02"};
+        CHECK(nv::host::parse_launch_args(2, eqArgv, f0Eq, &cliErr) == nv::host::LaunchParse::Run);
+        CHECK(f0Eq.frame0_path == "/tmp/eq.nv02");
+
+        nv::host::LaunchOptions f0Bad;
+        const char *badArgv[] = {"shell", "--frame0="};
+        CHECK(nv::host::parse_launch_args(2, badArgv, f0Bad, &cliErr) == nv::host::LaunchParse::Error);
+
+        NSMutableDictionary<NSString *, id> *idPlist = [plist mutableCopy];
+        idPlist[@"CFBundleIdentifier"] = @"io.github.nativeview.camera-studio";
+        nv::host::LaunchOptions bundleF0Opts;
+        nv::macos::apply_bundle_defaults(bundleF0Opts, idPlist, fwDir, true, nullptr);
+        CHECK(!bundleF0Opts.frame0_path.empty());
+        CHECK(bundleF0Opts.frame0_path.ends_with("/io.github.nativeview.camera-studio/frame0.nv02"));
+
+        // Non-bundle CLI launch never enables default Frame-0 path unless `--frame0` is passed.
+        nv::host::LaunchOptions nonBundleOpts;
+        nv::macos::apply_bundle_defaults(nonBundleOpts, idPlist, fwDir, false, nullptr);
+        CHECK(nonBundleOpts.frame0_path.empty());
+      }
 
       [[NSFileManager defaultManager] removeItemAtPath:tmpDir error:nil];
     }
