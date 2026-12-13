@@ -2,7 +2,8 @@
 // (a) Offscreen capture at scale 2.0 verifying PNG signature, exact 2x IHDR dimensions,
 //     AppKit control + `NvApplePaintHostView` + upright `IOSurfaceRef`-backed `CALayer`
 //     sentinel pixels, and zero visible windows.
-// (b) Loopback RFC-6455 WS server testing `ClientHello`, Tier-1 `TemplatePatch`,
+// (b) Gradient backgrounds through NV02, retained layers and offscreen compositing.
+// (c) Loopback RFC-6455 WS server testing `ClientHello`, Tier-1 `TemplatePatch`,
 //     Tier-2 state-preserving `DylibReload`, bad-dylib recovery, and `ReloadAck`.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -176,6 +177,199 @@ void test_offscreen_capture_hybrid_2x() {
   [root teardownNvSession];
 }
 
+void test_gradient_backgrounds() {
+  using nv::host::BackgroundFill;
+  using nv::host::length_points;
+  using nv::host::rgba;
+  ScratchDir dir("nv-macos-gradients");
+  const std::string path = dir.file("boxes.png");
+  RCTNvMacComponentView *root = make_view();
+  [root.nvHost updateSurfaceWidth:400.0f height:300.0f scaleFactor:1.0f];
+  auto capture = [&] {
+    CHECK(nv::apple::capture_view_to_png(root, 400, 300, 1.0f, path));
+    return decode_png_rgba(path);
+  };
+  nv::host::Nv02Writer w;
+  auto submit = [&](uint64_t revision) {
+    const auto frame = w.finish(revision);
+    CHECK([root.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
+  };
+  for (uint32_t node : {1u, 2u, 3u, 4u, 5u}) w.create(node);
+  w.set_children(1u, std::array{2u, 3u, 5u});
+  CHECK(w.set_str(5u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "Native text"));
+  CHECK(w.set(5u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, rgba(255, 255, 255)));
+  CHECK(w.set_f32(5u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 22.0f));
+  CHECK(w.set(5u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND_FILL, 1u));
+  CHECK(w.set(5u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(200)));
+  CHECK(w.set(5u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(100)));
+  w.set_children(2u, std::array{4u});
+  CHECK(w.set(4u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_POSITION, NV_POSITION_ABSOLUTE));
+  CHECK(w.set(4u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_LEFT, length_points(180)));
+  CHECK(w.set(4u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, length_points(20)));
+  CHECK(w.set(4u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(40)));
+  CHECK(w.set(4u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(20)));
+  CHECK(w.set(4u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, static_cast<uint32_t>(-3)));
+  CHECK(w.set(4u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(255, 255, 255)));
+  CHECK(w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(0, 0, 0)));
+  nv::host::BinWriter fill;
+  fill.u32(static_cast<uint32_t>(BackgroundFill::Kind::Linear));
+  fill.f32(90.0f);
+  fill.u32(2u);
+  fill.f32(0.0f);
+  fill.u32(rgba(255, 0, 0));
+  fill.f32(1.0f);
+  fill.u32(rgba(0, 0, 255));
+  w.define_resource(1u, nv::host::kBackgroundFillKind, fill.bytes());
+  for (uint32_t node : {2u, 3u}) {
+    CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(200)));
+    CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(100)));
+    CHECK(w.set(node, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND_FILL, 1u));
+    CHECK(w.set_f32(node, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 32));
+  }
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(0, 255, 0)));
+  submit(1u);
+  const auto img = capture();
+  CHECK(img.pixel_near(190, 30, 255, 255, 255));  // negative z-index still paints above the box fill
+  CHECK(img.pixel_near(210, 30, 255, 255, 255));  // rounding the fill leaves overflow visible
+  CHECK(img.pixel_near(194, 250, 0, 0, 255, 60));
+  int whiteText = 0;
+  for (uint32_t y = 200; y < 230; ++y) {
+    for (uint32_t x = 0; x < 120; ++x) whiteText += img.pixel_near(x, y, 255, 255, 255);
+  }
+  CHECK(whiteText > 30);  // the gradient must not cover the label's own contents
+  for (uint32_t node : {2u, 3u}) {
+    NSView *box = [root nativeViewForNodeId:node];
+    CHECK(box != nil && near(box.frame.size.width, 200) && near(box.frame.size.height, 100));
+    const auto rect = [box convertRect:box.bounds toView:root];
+    const uint32_t x = rect.origin.x, y = rect.origin.y;
+    CHECK(img.pixel_near(x + 1, y + 1, 0, 0, 0));
+    CHECK(img.pixel_near(x + 5, y + 50, 255, 0, 0, 60));
+    CHECK(img.pixel_near(x + 194, y + 50, 0, 0, 255, 60));
+  }
+  w.define_resource(2u, nv::host::kBoxShapeKind, std::array<uint8_t, 4>{3u});  // BoxShape::Capsule
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_SHAPE, 2u));
+  submit(2u);
+  const auto shaped = capture();
+  CHECK(shaped.pixel_near(5, 50, 255, 0, 0, 60));
+  CHECK(shaped.pixel_near(194, 50, 0, 0, 255, 60));
+  CHECK(shaped.pixel_near(10, 10, 0, 0, 0));
+  CHECK(shaped.pixel_near(190, 30, 255, 255, 255));
+
+  // Return to a rectangle with a clip path and replace the shared fill. Node 3 gets only
+  // resource dirtiness. The transparent edge must show the black backdrop on both cards.
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_SHAPE, 0u));
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_CLIP_PATH, 2u));
+  CHECK(w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 0));
+  fill.clear();
+  fill.u32(static_cast<uint32_t>(BackgroundFill::Kind::Radial));
+  fill.f32(0.25f);
+  fill.f32(0.25f);
+  fill.f32(1.0f);
+  fill.u32(2u);
+  fill.f32(0.0f);
+  fill.u32(rgba(255, 255, 255));
+  fill.f32(1.0f);
+  fill.u32(rgba(255, 255, 255, 0));
+  w.define_resource(1u, nv::host::kBackgroundFillKind, fill.bytes());
+  submit(3u);
+  const auto radial = capture();
+  CHECK(radial.pixel_near(10, 10, 0, 0, 0));
+  CHECK(radial.pixel_near(210, 30, 0, 0, 0));  // clip-path now clips the overflowing child
+  for (uint32_t y : {25u, 125u}) {
+    CHECK(radial.pixel_near(50, y, 255, 255, 255));
+    CHECK(radial.pixel_near(175, y, 0, 0, 0));
+  }
+
+  w.set_children(1u, std::array{2u, 3u});
+  w.remove(5u);  // the label's gradient sibling must disappear with its owner
+  const auto wide = nv::host::encode_wide_solid_fill({1, 0, 0, 0.75f, nv::host::ColorSpace::DisplayP3});
+  w.define_resource(1u, nv::host::kBackgroundFillKind, wide);
+  submit(4u);
+  NSView *card = [root nativeViewForNodeId:2u];
+  CGColorRef color = card.layer.backgroundColor;
+  CHECK(color != nil && std::abs(CGColorGetAlpha(color) - 0.75) < 0.01);
+  CHECK(color != nil && CFEqual(CGColorSpaceGetName(CGColorGetColorSpace(color)), kCGColorSpaceDisplayP3));
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND_FILL, 0u));
+  CHECK(w.set(3u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND_FILL, 0u));
+  submit(5u);
+  const auto solid = capture();
+  CHECK(solid.pixel_near(50, 25, 0, 255, 0));
+  CHECK(solid.pixel_near(50, 125, 0, 0, 0));
+  CHECK(solid.pixel_near(50, 225, 0, 0, 0));
+}
+
+void test_gradient_updates() {
+  using nv::host::BackgroundFill;
+  using nv::host::rgba;
+  CALayer *layer = [CALayer layer];
+  nv::apple::NodeStyle style;
+  auto &fill = style.background_gradient.emplace();
+  fill.kind = BackgroundFill::Kind::Linear;
+  fill.angle_deg = 135;
+  fill.stops = {{0, rgba(255, 0, 0)}, {0.6f, rgba(0, 255, 0)}, {1, rgba(0, 0, 255)}};
+  style.border_radius = 999;
+  style.border_width = 2;
+  style.border_rgba = rgba(255, 255, 255);
+  auto apply = [&] { nv::apple::apply_common_layer_style(layer, style, layer.bounds.size); };
+  apply();  // style can precede placement
+  CHECK(layer.sublayers.count == 1 && [layer.sublayers.firstObject isKindOfClass:CAGradientLayer.class]);
+  if (![layer.sublayers.firstObject isKindOfClass:CAGradientLayer.class]) return;
+  CAGradientLayer *g = static_cast<CAGradientLayer *>(layer.sublayers.firstObject);
+  NSArray *colors = g.colors;
+  CHECK(colors.count == 3 && std::abs(g.locations[1].floatValue - 0.6f) < 0.001f);
+  auto place = [&](CGRect bounds) {
+    layer.bounds = bounds;
+    nv::apple::apply_corner_radius(layer, style.border_radius, bounds.size);
+    nv::apple::sync_box_paint(layer, bounds.size);
+    CHECK(CGRectEqualToRect(g.frame, bounds) && g.colors == colors);
+  };
+  place(CGRectMake(0, 0, 200, 100));
+  CHECK(near(g.cornerRadius, 50) && g.masksToBounds && !layer.masksToBounds);
+  CHECK(std::abs(g.startPoint.x - 0.125) < 0.001 && std::abs(g.startPoint.y + 0.25) < 0.001);
+  place(CGRectMake(0, 0, 40, 80));
+  CHECK(near(g.cornerRadius, 20) && near(layer.borderWidth, 2));
+  CHECK(std::abs(g.endPoint.x - 1.25) < 0.001 && std::abs(g.endPoint.y - 0.875) < 0.001);
+  place(CGRectMake(5, 25, 40, 80));  // scrolling moves the viewport without resizing it
+  style.opacity = 0.4f;
+  style.z_index = 7;
+  apply();
+  CHECK(g.colors == colors && g.superlayer == layer && g.opacity == 1 && layer.opacity == 0.4f);
+  style.border_radius = 8;
+  style.corner_curve = NV_CORNER_CURVE_CONTINUOUS;
+  style.clips_children = true;
+  apply();
+  CHECK(layer.masksToBounds && near(g.cornerRadius, 8) && [g.cornerCurve isEqual:kCACornerCurveContinuous]);
+  fill.kind = BackgroundFill::Kind::Radial;
+  apply();
+  CHECK([g.type isEqual:kCAGradientLayerRadial]);
+  fill.kind = BackgroundFill::Kind::Linear;
+  fill.angle_deg = 180;
+  apply();
+  CHECK([g.type isEqual:kCAGradientLayerAxial] && g.startPoint.y < g.endPoint.y);
+  CHECK(g.animationKeys.count == 0 && layer.sublayers.count == 1);
+  style.background_rgba = rgba(0, 255, 0);
+  fill.stops.clear();
+  apply();
+  CHECK(g.superlayer == nil && layer.backgroundColor != nil);
+  fill.stops = {{0.5f, rgba(255, 255, 255)}};
+  apply();
+  CHECK(layer.sublayers.count == 0 &&
+        CGColorEqualToColor(layer.backgroundColor, nv::apple::color_from_rgba(fill.stops.back().color).CGColor));
+  fill.kind = BackgroundFill::Kind::Radial;
+  fill.radius = 0;
+  fill.stops.push_back({1, rgba(0, 0, 255)});
+  apply();
+  CHECK(layer.sublayers.count == 0 &&
+        CGColorEqualToColor(layer.backgroundColor, nv::apple::color_from_rgba(fill.stops.back().color).CGColor));
+  fill.radius = 1;
+  apply();
+  CHECK(layer.sublayers.count == 1 && layer.backgroundColor == nil);
+  nv::apple::remove_layer_style(layer);
+  CHECK(layer.sublayers.count == 0);
+  apply();
+  CHECK(layer.sublayers.count == 1);
+}
+
 void test_loopback_ws_hot_reload_and_recovery() {
   LoopbackWsServer server;
   CHECK(server.valid());
@@ -282,8 +476,11 @@ int main() {
     NSApplication *app = [NSApplication sharedApplication];
     [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
     test_offscreen_capture_hybrid_2x();
+    test_gradient_backgrounds();
+    test_gradient_updates();
     test_loopback_ws_hot_reload_and_recovery();
   }
+  if (g_failures != 0) return 1;
   std::printf("nv_macos_screenshot_hot_reload_test: ok\n");
   return 0;
 }

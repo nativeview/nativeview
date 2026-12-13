@@ -262,8 +262,9 @@ std::optional<std::string_view> canonical_pair_transport(std::string_view raw) n
 std::optional<std::string> apply_pair_transport(std::string_view uri, std::string_view transport);
 
 /// `CALayer` background, border, corner radius (`apply_corner_radius` over `box`), opacity,
-/// z-order, clipping, and layout-neutral `nv.outline` layer from `style`.
-void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box);
+/// z-order, clipping, and layout-neutral `nv.outline` layer from `style`. Views drawing into their own
+/// layer pass `paints_content` to keep background layers below that content.
+void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box, bool paints_content = false);
 
 /// `view`'s untransformed layout frame in its superview. `UIView.frame` is the transformed
 /// bounding box once a layer transform is set, so UIKit reads `center` + `bounds`;
@@ -302,25 +303,15 @@ CGPathRef _Nonnull create_rrect_path(CGRect r, CGFloat radius, uint8_t curve);
 /// concentric `inset_px` via `nv::host::resolve_box_shape` (caller owns and releases).
 CGPathRef _Nullable create_box_shape_path(std::span<const uint8_t> bytes, CGRect rect, float inset_px);
 
-/// Applies or updates `border_shape` fill, concave-safe inner border, and outer `box-shadow` layers.
-void apply_box_shape_layers(CALayer *_Nullable layer, const NodeStyle &style, CGSize box, bool has_active_mask);
+/// Repositions a rectangular gradient or re-resolves shaped paint after a geometry-only change.
+void sync_box_paint(CALayer *_Nullable layer, CGSize box);
 
-/// Re-resolves attached `border_shape` fill/border/shadow paths after a geometry-only resize.
-void sync_box_shape_layers(CALayer *_Nullable layer, CGSize box);
-
-/// Synchronizes an attached unmasked shadow sibling layer with `layer`'s superlayer and transform.
-void sync_box_shape_layer_host(CALayer *_Nullable layer);
-
-/// Removes any attached `border_shape` fill/border/shadow layers (sublayers and siblings).
-void remove_box_shape_layers(CALayer *_Nullable layer);
+/// Drops cached style and owned paint and outline layers when a view leaves the scene.
+void remove_layer_style(CALayer *_Nullable layer);
 
 /// Configures `outline` `CAShapeLayer` for a `border_shape` node (`inset = -(offset + width)`).
 /// Returns `false` when the resolved outline path is empty.
 bool configure_box_shape_outline_layer(CAShapeLayer *_Nonnull outline, const NodeStyle &style, CGSize box);
-
-/// Applies solid or wide-gamut `backgroundColor` directly onto a rectangular `CALayer`.
-void apply_rectangular_layer_background(CALayer *_Nullable layer, uint32_t rgba,
-                                        const std::optional<nv::host::WideColor> &wide);
 
 /// Applies or clears `clip-path` masking on `layer`, composing cleanly with any active fading-edge mask.
 void apply_clip_path_mask(CALayer *_Nullable layer, std::span<const uint8_t> clip, CGSize box);

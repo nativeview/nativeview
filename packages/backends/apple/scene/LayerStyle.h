@@ -1,0 +1,37 @@
+#pragma once
+
+#import <nv/apple/support.h>
+
+// The applied values are also the source of truth on geometry-only updates.
+@interface NvAppliedLayerStyle : NSObject {
+ @public
+  uint32_t backgroundRgba;
+  std::optional<nv::host::WideColor> backgroundWideColor;
+  std::optional<nv::host::BackgroundFill> backgroundGradient;
+  uint32_t borderRgba;
+  uint32_t outlineRgba;
+  float borderWidth;
+  float borderRadius;
+  float outlineWidth;
+  float outlineOffset;
+  CGSize box;
+  uint8_t cornerCurve;
+  bool clipsChildren;
+  bool paintAsSibling;
+  CALayer *paintHostLayer;  // gradient on a rectangle, paint group on a border shape
+  std::vector<uint8_t> clipPathBytes;
+  std::vector<uint8_t> borderShapeBytes;
+  std::vector<nv::host::BoxShadow> boxShadows;
+}
+- (void)removePaint;
+- (BOOL)needsGradientLayer;
+@end
+
+namespace nv::apple {
+
+NvAppliedLayerStyle *applied_layer_style(CALayer *layer);
+void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_changed);
+void sync_box_paint_host(CALayer *layer);
+NSDictionary<NSString *, id<CAAction>> *paint_layer_actions();
+
+}  // namespace nv::apple

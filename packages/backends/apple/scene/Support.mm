@@ -1,4 +1,4 @@
-#import <nv/apple/support.h>
+#import "LayerStyle.h"
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
 
@@ -19,30 +19,15 @@
 #include <cmath>
 #include <vector>
 
-@interface NvAppliedLayerStyle : NSObject {
- @public
-  uint32_t backgroundRgba;
-  std::optional<nv::host::WideColor> backgroundWideColor;
-  std::optional<nv::host::BackgroundFill> backgroundGradient;
-  uint32_t borderRgba;
-  uint32_t outlineRgba;
-  float borderWidth;
-  float borderRadius;
-  float outlineWidth;
-  float outlineOffset;
-  CGSize box;
-  uint8_t cornerCurve;
-  bool clipsChildren;
-  bool hasBorderShape;
-  bool hasActiveMask;
-  bool initialized;
-  std::vector<uint8_t> clipPathBytes;
-  std::vector<uint8_t> borderShapeBytes;
-  std::vector<nv::host::BoxShadow> boxShadows;
-}
-@end
-
 @implementation NvAppliedLayerStyle
+- (void)removePaint {
+  [paintHostLayer removeFromSuperlayer];
+  paintHostLayer = nil;
+}
+- (BOOL)needsGradientLayer {
+  return backgroundGradient && backgroundGradient->stops.size() > 1u &&
+         (backgroundGradient->kind != nv::host::BackgroundFill::Kind::Radial || backgroundGradient->radius > 0.0f);
+}
 @end
 
 namespace nv::apple {
@@ -188,23 +173,20 @@ static char kNvLayerStyleCacheKey;
 static NSString *const kNvOutlineSublayerName = @"nv.outline";
 static NSString *const kNvOutlineSiblingName = @"nv.outline.sibling";
 
-static NSDictionary<NSString *, id<CAAction>> *nv_outline_no_actions() {
-  static NSDictionary<NSString *, id<CAAction>> *actions = nil;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    id<CAAction> none = static_cast<id<CAAction>>(NSNull.null);
-    actions = @{
-      @"path": none, @"strokeColor": none, @"lineWidth": none, @"position": none, @"bounds": none,
-      @"frame": none, @"hidden": none, @"opacity": none, @"zPosition": none, @"transform": none,
-      @"sublayers": none,
-    };
-  });
-  return actions;
+NvAppliedLayerStyle *applied_layer_style(CALayer *layer) {
+  return static_cast<NvAppliedLayerStyle *>(objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey));
+}
+
+void remove_layer_style(CALayer *layer) {
+  if (layer == nil) return;
+  remove_outline_layer(layer);
+  [applied_layer_style(layer) removePaint];
+  objc_setAssociatedObject(layer, &kNvLayerStyleCacheKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 void sync_outline_layer_host(CALayer *layer) {
   if (layer == nil) return;
-  sync_box_shape_layer_host(layer);
+  sync_box_paint_host(layer);
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) return;
   CALayer *host = layer.superlayer;
@@ -255,30 +237,29 @@ void remove_outline_layer(CALayer *layer) {
     [outline removeFromSuperlayer];
     objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  NvAppliedLayerStyle *cached =
-      static_cast<NvAppliedLayerStyle *>(objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey));
+  NvAppliedLayerStyle *cached = applied_layer_style(layer);
   if (cached != nil) {
     cached->outlineRgba = 0u;
     cached->outlineWidth = 0.0f;
   }
 }
 
-void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box) {
+void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box, bool paints_content) {
   if (layer == nil) return;
-  NvAppliedLayerStyle *cached =
-      static_cast<NvAppliedLayerStyle *>(objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey));
-  if (cached == nil) {
+  NvAppliedLayerStyle *cached = applied_layer_style(layer);
+  const bool init = cached != nil;
+  if (!init) {
     cached = [[NvAppliedLayerStyle alloc] init];
     objc_setAssociatedObject(layer, &kNvLayerStyleCacheKey, cached, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  const bool init = cached->initialized;
-  const bool boxChanged = !init || cached->box.width != box.width || cached->box.height != box.height;
+  const bool boxChanged = !init || !CGSizeEqualToSize(cached->box, box);
   const bool hasShape = !style.border_shape_bytes.empty();
-  const bool shapeChanged = !init || cached->hasBorderShape != hasShape || cached->borderShapeBytes != style.border_shape_bytes;
+  const bool shapeChanged = !init || cached->borderShapeBytes != style.border_shape_bytes;
+  const bool radiusChanged = boxChanged || shapeChanged || cached->borderRadius != style.border_radius;
   const bool shadowsChanged = !init || cached->boxShadows != style.box_shadows;
-  const bool bgChanged = !init || cached->backgroundRgba != style.background_rgba ||
-                         cached->backgroundWideColor != style.background_wide_color ||
-                         cached->backgroundGradient != style.background_gradient;
+  const bool gradientChanged = !init || cached->backgroundGradient != style.background_gradient;
+  const bool bgChanged = gradientChanged || cached->backgroundRgba != style.background_rgba ||
+                         cached->backgroundWideColor != style.background_wide_color;
   const bool borderVisible = (style.border_rgba >> 24u) != 0u;
   const float borderWidth = borderVisible ? style.border_width : 0.0f;
   const bool borderChanged = !init || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
@@ -286,14 +267,17 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
 
   const bool clipPathChanged = !init || cached->clipPathBytes != style.clip_path_bytes;
   if (boxChanged || clipPathChanged) apply_clip_path_mask(layer, style.clip_path_bytes, box);
-  // A `clip-path` keeps the shaped paint inside the mask; without one it moves below the node.
+  // Without a clip path the shaped background can sit outside the padding-box mask.
   const bool hasClipPath = !style.clip_path_bytes.empty();  // `Nodes.mm` keeps only active shapes
   if (boxChanged || shapeChanged || clipsChanged || borderChanged || clipPathChanged) {
     apply_box_shape_mask(layer, style.border_shape_bytes, style.clips_children, hasClipPath ? 0.0f : borderWidth, box);
   }
-  const bool hasActiveMask = layer.mask != nil && !hasClipPath;  // paint as an unmasked sibling
-  const bool maskChanged = !init || cached->hasActiveMask != hasActiveMask;
+  // Sublayers cover a layer's own contents, including text and drawRect: output.
+  const bool paintAsSibling = paints_content || (hasShape && layer.mask != nil && !hasClipPath);
+  const bool hostChanged = !init || cached->paintAsSibling != paintAsSibling;
 
+  // A shaped paint group and a rectangular gradient are mutually exclusive.
+  if (cached->borderShapeBytes.empty() != style.border_shape_bytes.empty()) [cached removePaint];
   // Skip CALayer geometry/color mutations when only opacity or z-index changed (RN #59170).
   if (hasShape) {
     if (shapeChanged) {
@@ -302,17 +286,8 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
       layer.borderWidth = 0.0;
       layer.masksToBounds = NO;
     }
-    if (boxChanged || shapeChanged || bgChanged || borderChanged || shadowsChanged || maskChanged) {
-      apply_box_shape_layers(layer, style, box, hasActiveMask);
-    }
   } else {
-    if (shapeChanged) remove_box_shape_layers(layer);
-    if (bgChanged || shapeChanged) {
-      apply_rectangular_layer_background(layer, style.background_rgba, style.background_wide_color);
-    }
-    if (boxChanged || shapeChanged || cached->borderRadius != style.border_radius) {
-      apply_corner_radius(layer, style.border_radius, box);
-    }
+    if (radiusChanged) apply_corner_radius(layer, style.border_radius, box);
     if (borderChanged || shapeChanged) {
       layer.borderWidth = static_cast<CGFloat>(borderWidth);
       if (borderVisible) layer.borderColor = color_from_rgba(style.border_rgba).CGColor;
@@ -322,12 +297,11 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   if (clipPathChanged) cached->clipPathBytes = style.clip_path_bytes;
   cached->backgroundRgba = style.background_rgba;
   cached->backgroundWideColor = style.background_wide_color;
-  cached->backgroundGradient = style.background_gradient;
+  if (gradientChanged) cached->backgroundGradient = style.background_gradient;
   cached->borderWidth = borderWidth;
   cached->borderRgba = style.border_rgba;
   cached->clipsChildren = style.clips_children;
-  cached->hasBorderShape = hasShape;
-  cached->hasActiveMask = hasActiveMask;
+  cached->paintAsSibling = paintAsSibling;
   if (shapeChanged) cached->borderShapeBytes = style.border_shape_bytes;
   if (shadowsChanged) cached->boxShadows = style.box_shadows;
 
@@ -345,14 +319,19 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool zChanged = layer.zPosition != nextZ;
   if (zChanged) layer.zPosition = nextZ;
 
-  const bool outlineDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || maskChanged
+  cached->box = box;
+  const bool paintChanged = hasShape ? boxChanged || borderChanged || shadowsChanged
+                                     : cached->paintHostLayer != nil && (radiusChanged || curveChanged);
+  if (bgChanged || shapeChanged || paintChanged || hostChanged || (paintAsSibling && clipPathChanged)) {
+    apply_box_paint(layer, cached, gradientChanged || shapeChanged);
+  }
+
+  const bool outlineDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged || hostChanged
       || cached->borderRadius != style.border_radius
       || cached->outlineRgba != style.outline_rgba
       || cached->outlineWidth != style.outline_width
       || cached->outlineOffset != style.outline_offset;
   cached->borderRadius = style.border_radius;
-  cached->box = box;
-  cached->initialized = true;
 
   if (!outlineDirty) {
     if (opacityChanged || zChanged) sync_outline_layer_host(layer);
@@ -378,7 +357,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     if (outline == nil) {
       outline = [CAShapeLayer layer];
       outline.masksToBounds = NO;
-      outline.actions = nv_outline_no_actions();
+      outline.actions = paint_layer_actions();
       objc_setAssociatedObject(layer, &kNvOutlineLayerKey, outline, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;

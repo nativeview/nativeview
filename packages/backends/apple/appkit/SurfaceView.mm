@@ -3,7 +3,6 @@
 #import <nv/apple/component_host.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/mac_label_field.h>
-#import <nv/apple/text_core.h>
 
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/scrollbar.hpp>
@@ -30,24 +29,15 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) BOOL nvWantsScrollSnap;
 @property (nonatomic, assign) BOOL nvWantsScrollPrepare;
 @property (nonatomic, assign) BOOL nvSuppressLiveScrollEnd;
-@property (nonatomic, assign) uint32_t nvBackgroundRgba;
-- (void)nvSetBackgroundRgba:(uint32_t)rgba wideColor:(const std::optional<nv::host::WideColor> &)wideColor;
 - (void)nvSyncFadingEdgeMask;
 @end
 
-@implementation NvMacScrollView {
-  CGColorRef _nvBackgroundCGColor;
-  std::optional<nv::host::WideColor> _nvBackgroundWideColor;
-}
+@implementation NvMacScrollView
 
 /// Overriding `-scrollWheel:` for `overscroll-behavior` edge containment would otherwise cause
 /// AppKit to disable responsive scrolling and `prepareContentInRect:`; preserve native responsive
 /// scrolling explicitly.
 + (BOOL)isCompatibleWithResponsiveScrolling { return YES; }
-
-- (void)dealloc {
-  if (_nvBackgroundCGColor != nullptr) CGColorRelease(_nvBackgroundCGColor);
-}
 
 - (BOOL)acceptsFirstResponder { return self.nvFocusable; }
 - (BOOL)canBecomeKeyView { return self.nvFocusable && !self.isHiddenOrHasHiddenAncestor; }
@@ -59,7 +49,14 @@ using nv::apple::NodeView;
 }
 
 - (BOOL)wantsUpdateLayer { return YES; }
-- (void)updateLayer { [super updateLayer]; self.layer.backgroundColor = _nvBackgroundCGColor; }
+- (void)updateLayer {
+  // NSScrollView resets the backing color during display. Preserve the resolved fill, including
+  // nil when a gradient or border shape paints the background.
+  CGColorRef fill = CGColorRetain(self.layer.backgroundColor);
+  [super updateLayer];
+  self.layer.backgroundColor = fill;
+  CGColorRelease(fill);
+}
 - (void)layout {
   [super layout];
   if (self.nvFadingEdgeLength > 0.0f) [self nvSyncFadingEdgeMask];
@@ -78,32 +75,6 @@ using nv::apple::NodeView;
   nv::apple::apply_scroll_fading_edge_mask(
       self.contentView.layer, self.nvScrollAxes, self.nvFadingEdgeLength, clip.size, clip.origin, doc);
 }
-- (void)setNvBackgroundRgba:(uint32_t)rgba {
-  [self nvSetBackgroundRgba:rgba wideColor:std::nullopt];
-}
-- (void)nvSetBackgroundRgba:(uint32_t)rgba wideColor:(const std::optional<nv::host::WideColor> &)wideColor {
-  if (_nvBackgroundRgba == rgba && _nvBackgroundWideColor == wideColor &&
-      ((!wideColor.has_value() && (rgba >> 24u) == 0u) == (_nvBackgroundCGColor == nullptr))) {
-    return;
-  }
-  _nvBackgroundRgba = rgba;
-  _nvBackgroundWideColor = wideColor;
-  if (_nvBackgroundCGColor != nullptr) {
-    CGColorRelease(_nvBackgroundCGColor);
-    _nvBackgroundCGColor = nullptr;
-  }
-  if (wideColor.has_value()) {
-    if (wideColor->is_visible()) {
-      _nvBackgroundCGColor = nv_apple_cgcolor_from_wide(
-          static_cast<uint8_t>(wideColor->space), wideColor->r, wideColor->g, wideColor->b, wideColor->a);
-    }
-  } else if ((rgba >> 24u) != 0u) {
-    _nvBackgroundCGColor = CGColorRetain(nv::apple::color_from_rgba(rgba).CGColor);
-  }
-  self.layer.backgroundColor = _nvBackgroundCGColor;
-  [self setNeedsDisplay:YES];
-}
-
 - (void)scrollWheel:(NSEvent *)event {
   if (self.superview.enclosingScrollView != nil && self.documentView != nil) {
     const bool allowX =
@@ -326,9 +297,6 @@ using nv::apple::NodeView;
       nvScroll.nvNodeId = node.node_id;
       nvScroll.nvFocusHost = self.nvHost;
       nvScroll.nvFocusable = node.semantics.focusable;
-      const bool shaped = !node.style.border_shape_bytes.empty();
-      [nvScroll nvSetBackgroundRgba:shaped ? 0u : node.style.background_rgba
-                          wideColor:shaped ? std::nullopt : node.style.background_wide_color];
       nvScroll.nvScrollAxes = node.scroll_axes;
       nvScroll.nvOverscrollBehaviorX = node.overscroll_behavior_x;
       nvScroll.nvOverscrollBehaviorY = node.overscroll_behavior_y;

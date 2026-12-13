@@ -97,6 +97,7 @@ using nv::apple::NodeView;
 
 @implementation NvIosScrollView
 - (void)nvSyncFadingEdgeMask {
+  nv::apple::sync_box_paint(self.layer, self.bounds.size);
   nv::apple::apply_scroll_fading_edge_mask(
       self.layer, self.nvScrollAxes, self.nvFadingEdgeLength,
       self.bounds.size, self.contentOffset, self.contentSize);

@@ -31,9 +31,6 @@ reorder slots, the log). The panels are in `src/panels/`.
   deadlines on the frame clock (`NvFrameApi`) and reports the viewport as the root `Layout`
   event, so single taps, long presses and the edge swipe behave as on the other hosts. Gestures
   do not arbitrate with host scrolling in this mode.
-- **Rendering on Apple hosts**: AppKit and UIKit do not paint authored transforms
-  (`TypedStyle::translate` / `scale` / `rotate`) or gradient backgrounds yet, so on macOS and
-  iOS the art does not move (the readouts do) and the reorder rows draw on top of each other.
 
 See *Composable Multi-Touch Gesture Recognizers* in [docs/BACKLOG.md](../../../../docs/BACKLOG.md).
 

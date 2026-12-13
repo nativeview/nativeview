@@ -235,8 +235,7 @@ struct NvAppleAdapter {
         if (notifyDestroy) [adapter nvWillDestroyNativeView:h.view forNodeId:u.id];
       }
       note_superview_children_changed(h.view);
-      nv::apple::remove_outline_layer(h.view.layer);
-      nv::apple::remove_box_shape_layers(h.view.layer);
+      nv::apple::remove_layer_style(h.view.layer);
       ids.erase((__bridge const void *)h.view);
       [h.view removeFromSuperview];
       h = AppleView{};
@@ -254,7 +253,7 @@ struct NvAppleAdapter {
       c.nvPointerEventsNone = v.style.pointer_events_none;
     }
     h.border_radius = v.style.border_shape_bytes.empty() ? v.style.border_radius : 0.0f;
-    apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size);
+    apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size, true);
     apple::apply_node_accessibility(h.view, v.kind, v.semantics);
   }
 
@@ -428,8 +427,7 @@ struct NvAppleAdapter {
       }
     }
     note_superview_children_changed(h.view);
-    nv::apple::remove_outline_layer(h.view.layer);
-    nv::apple::remove_box_shape_layers(h.view.layer);
+    nv::apple::remove_layer_style(h.view.layer);
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
     h = AppleView{};
@@ -452,9 +450,8 @@ struct NvAppleAdapter {
       [dropped addObject:kv];
     }
     for (NvPlatformView *kv in dropped) {
-      nv::apple::remove_outline_layer(kv.layer);
-      nv::apple::remove_box_shape_layers(kv.layer);
       [kv removeFromSuperview];
+      nv::apple::sync_outline_layer_host(kv.layer);  // keep paint with a detached view for reattachment
     }
     for (const AppleView *k : sorted) {
       if (k->view.superview != container) [container addSubview:k->view];
@@ -489,7 +486,7 @@ struct NvAppleAdapter {
     if (moved) {
       nv::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
       nv::apple::sync_clip_path_mask(h.view.layer, local.size);
-      nv::apple::sync_box_shape_layers(h.view.layer, local.size);
+      nv::apple::sync_box_paint(h.view.layer, local.size);
     }
     nv::apple::sync_outline_layer_host(h.view.layer);
     if ([h.view conformsToProtocol:@protocol(NvContentBoxView)]) {
@@ -609,6 +606,7 @@ struct NvAppleAdapter {
 
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
+  nv::apple::remove_layer_style([_adapter.views nvHostRootView].layer);
   _adapter.prealloc.drain(_adapter.views, false);
   _adapter.plugins.clear_all_plugins();
   _adapter.has_paint_epoch = false;

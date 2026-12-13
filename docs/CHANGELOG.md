@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Gradient backgrounds on AppKit and UIKit
+
+`TypedStyle::linear_gradient` and `TypedStyle::radial_gradient` now paint ordinary and rounded views without an explicit border shape. The gradient follows the view’s size and corner curve, stays behind text and children, and respects clipping. Transparent stops reveal the backdrop. Removing the fill restores the background color.
+
+---
+
 ## Compile-time SVG artwork
 
 `svg_picture!` accepts local UTF-8 files up to 8 MiB and ignores the standard SVG 1.1 public doctype offline. Bundled artwork can use up to 65,536 commands per path. Larger illustrations and CSS-styled exports preserve the authored `viewBox` origin, transformed geometry and `currentColor` tint. Runtime markup stays limited to 1 MiB and rejects DTDs.

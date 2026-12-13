@@ -1,5 +1,6 @@
 #import "ViewBaseInternal.h"
 #import <nv/apple/node_press.h>
+#import <nv/apple/paint_host_view.h>
 
 #include <cmath>
 
@@ -392,7 +393,8 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
     c.nvVisibilityHidden = !node.style.visible;
     c.nvPointerEventsNone = node.style.pointer_events_none;
   }
-  nv::apple::apply_common_layer_style(view.layer, node.style, node.frame.size);
+  const bool paintsContent = node.kind == nv::apple::NodeKind::Text || [view isKindOfClass:[NvApplePaintHostView class]];
+  nv::apple::apply_common_layer_style(view.layer, node.style, node.frame.size, paintsContent);
   nv::apple::apply_node_accessibility(view, node.kind, node.semantics);
 }
 
