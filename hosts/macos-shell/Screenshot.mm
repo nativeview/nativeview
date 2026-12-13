@@ -63,6 +63,10 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
     RCTNvMacComponentView *rootView = [[RCTNvMacComponentView alloc]
         initWithFrame:NSMakeRect(0.0, 0.0, static_cast<CGFloat>(opts.width),
                                  static_cast<CGFloat>(opts.height))];
+#if defined(NV_MOD_IMAGE) && NV_MOD_IMAGE
+    // A one-shot capture has no later frame for embedded image callbacks.
+    nv::image::apple::ScopedEmbeddedImageDecode decodeImages;
+#endif
     nv::host_modules::register_view_plugins(rootView, osModules->optionalModules());
     NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:rootView];
     if (host != nil) {

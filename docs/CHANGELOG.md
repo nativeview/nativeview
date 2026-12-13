@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Embedded pictures in macOS captures
+
+The AppKit shell’s `--screenshot` mode finishes decoding embedded image bytes before capturing the frame. Live app windows and URL requests keep their asynchronous loading behavior.
+
+---
+
 ## Icons for installed web apps and extensions
 
 `nv build -t web` generates web app and Manifest V3 extension icons from the same `app.icon` file. An icon alone enables the web app manifest without adding a launch screen. Standalone web development watches declared icon and splash files, including those outside the web directory.

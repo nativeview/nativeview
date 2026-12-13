@@ -13,6 +13,10 @@ namespace nv::image::apple {
 
 namespace {
 
+#if TARGET_OS_OSX
+thread_local bool decode_embedded_inline = false;
+#endif
+
 static_assert(NV_APPLE_IMAGE_FIT_COVER == NV_IMAGE_FIT_COVER, "ImageFit cover parity");
 static_assert(NV_APPLE_IMAGE_FIT_CONTAIN == NV_IMAGE_FIT_CONTAIN, "ImageFit contain parity");
 static_assert(NV_APPLE_IMAGE_FIT_FILL == NV_IMAGE_FIT_FILL, "ImageFit fill parity");
@@ -63,6 +67,12 @@ void del_gate(void *ctx) { delete static_cast<std::function<void()> *>(ctx); }
 
 }  // namespace
 
+#if TARGET_OS_OSX
+ScopedEmbeddedImageDecode::ScopedEmbeddedImageDecode() noexcept
+    : previous_(std::exchange(decode_embedded_inline, true)) {}
+ScopedEmbeddedImageDecode::~ScopedEmbeddedImageDecode() { decode_embedded_inline = previous_; }
+#endif
+
 AppleImageCache::AppleImageCache(size_t max_entries, size_t max_bytes, std::function<void()> decode_gate) {
   NvAppleImageCacheConfig cfg{};
   cfg.max_entries = max_entries;
@@ -112,6 +122,9 @@ NvPlatformImage * _Nullable AppleImageCache::lookup_or_load_encoded(
     std::string_view key, NSData * _Nullable data, CGSize target_px, uint32_t fit, bool async_allowed,
     void (^ _Nullable on_ready)(NvPlatformImage * _Nullable)) {
   if (!core_ || key.empty() || !data || data.length == 0u) return nil;
+#if TARGET_OS_OSX
+  if (decode_embedded_inline) async_allowed = false;
+#endif
   ReadyBox *b = (async_allowed && on_ready) ? new ReadyBox{[on_ready copy]} : nullptr;
   NvAppleDecodedImage out{};
   const bool hit = nv_apple_image_cache_lookup_or_load_encoded(
