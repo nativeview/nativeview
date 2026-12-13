@@ -666,6 +666,7 @@ executable = "PkgTest"
             None,
             &signing,
             false,
+            false,
             None,
         )
         .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");

@@ -699,6 +699,68 @@ ephemeral_notifications = true
 }
 
 #[test]
+fn parses_and_validates_apple_app_clip_profile_and_modules() {
+    let manifest = NvManifest::parse_toml(
+        r#"
+[app]
+id = "com.example.app"
+
+[apple.app_clip]
+profile = "clip-opt_1"
+modules = ["svg", "image", "video", "button", "text-input", "svg"]
+"#,
+    )
+    .expect("valid app_clip profile & modules");
+    let clip = manifest.apple.app_clip.as_ref().unwrap();
+    assert_eq!(clip.profile.as_deref(), Some("clip-opt_1"));
+    assert_eq!(
+        clip.modules.as_deref(),
+        Some(&[
+            "svg".to_owned(),
+            "image".to_owned(),
+            "video".to_owned(),
+            "button".to_owned(),
+            "text-input".to_owned(),
+        ][..])
+    );
+
+    // Empty modules list is allowed (core host only).
+    let minimal = NvManifest::parse_toml("[apple.app_clip]\nmodules = []\n")
+        .expect("empty modules list allowed");
+    assert_eq!(minimal.apple.app_clip.as_ref().unwrap().modules, Some(Vec::new()));
+
+    // Omitting profile/modules leaves both None.
+    let omitted = NvManifest::parse_toml("[apple.app_clip]\n").expect("default app_clip");
+    let omitted_clip = omitted.apple.app_clip.as_ref().unwrap();
+    assert_eq!(omitted_clip.profile, None);
+    assert_eq!(omitted_clip.modules, None);
+
+    // Reject invalid profile names including empty, unsafe chars, "dev", and "test".
+    for bad in ["", "   ", "dev", "test", "clip profile", "clip/opt", "clip.opt"] {
+        let toml = format!("[apple.app_clip]\nprofile = \"{bad}\"\n");
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "apple.app_clip.profile", .. })
+            ),
+            "expected invalid app_clip.profile for {bad:?}"
+        );
+    }
+
+    // Reject invalid module names (empty or unsafe characters).
+    for bad in ["", "   ", "bad module", "../evil", "mod;rm", "mod.name"] {
+        let toml = format!("[apple.app_clip]\nmodules = [\"{bad}\"]\n");
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "apple.app_clip.modules", .. })
+            ),
+            "expected invalid app_clip.modules for {bad:?}"
+        );
+    }
+}
+
+#[test]
 fn validates_and_emits_smart_app_banner_and_android_asset_links() {
     let fp_lower = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99";
     let fp_upper = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99";

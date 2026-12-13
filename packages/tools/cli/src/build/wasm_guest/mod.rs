@@ -260,6 +260,7 @@ pub(crate) fn app_wasm_guest_spec_with_env(
         no_default_features: true,
         features,
         release,
+        profile: None,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
         env,

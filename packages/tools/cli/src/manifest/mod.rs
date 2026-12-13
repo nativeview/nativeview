@@ -68,9 +68,10 @@ pub(crate) use validate::{
     is_java_or_kotlin_keyword, merge_url_schemes, sanitize_android_package_id, to_pascal_case,
     validate_android_abi, validate_android_package_id, validate_app_id,
     validate_apple_app_store_id, validate_apple_team_id, validate_associated_domain,
-    validate_hex_rgb, validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
+    validate_artwork_path, validate_cargo_profile, validate_hex_rgb, validate_host_module_name,
+    validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
     validate_sha256_cert_fingerprint, validate_shell_choice, validate_single_filename,
-    validate_artwork_path, validate_url_scheme,
+    validate_url_scheme,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -153,6 +154,8 @@ struct RawAppleAppClipSection {
     url_schemes: Vec<String>,
     #[serde(default)]
     entitlements: BTreeMap<String, EntitlementValue>,
+    profile: Option<String>,
+    modules: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -435,6 +438,24 @@ impl NvManifest {
                     }
                     clip_entitlements.insert(key, val);
                 }
+                let clip_profile = raw_clip
+                    .profile
+                    .as_deref()
+                    .map(|v| validate_cargo_profile("apple.app_clip.profile", v))
+                    .transpose()?;
+                let clip_modules = match raw_clip.modules {
+                    Some(raw_mods) => {
+                        let mut clean_mods = Vec::with_capacity(raw_mods.len());
+                        for m in raw_mods {
+                            let clean = validate_host_module_name("apple.app_clip.modules", &m)?;
+                            if !clean_mods.contains(&clean) {
+                                clean_mods.push(clean);
+                            }
+                        }
+                        Some(clean_mods)
+                    }
+                    None => None,
+                };
                 Some(AppleAppClipSection {
                     name: clip_name,
                     id: clip_id,
@@ -448,6 +469,8 @@ impl NvManifest {
                     location_confirmation: raw_clip.location_confirmation,
                     url_schemes: clip_url_schemes,
                     entitlements: clip_entitlements,
+                    profile: clip_profile,
+                    modules: clip_modules,
                 })
             }
             None => None,

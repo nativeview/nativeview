@@ -215,6 +215,10 @@ pub struct AppleAppClipSection {
     pub url_schemes: Vec<String>,
     /// Extra Apple entitlements for the App Clip (merged with parent-application-identifiers & associated-domains).
     pub entitlements: BTreeMap<String, EntitlementValue>,
+    /// Optional Cargo profile name used when building the App Clip cdylib in release builds (e.g. `"clip"`).
+    pub profile: Option<String>,
+    /// Optional subset of NV host CMake modules for the App Clip host shell.
+    pub modules: Option<Vec<String>>,
 }
 
 /// `[apple]` section of `nativeview.toml`.

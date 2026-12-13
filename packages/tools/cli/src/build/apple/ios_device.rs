@@ -299,6 +299,7 @@ pub(crate) fn ios_device_app_cdylib_spec(
         no_default_features: false,
         features: Vec::new(),
         release,
+        profile: None,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
         env: ios_cargo_env(sdkroot, min_ios),
@@ -322,7 +323,29 @@ pub(crate) fn ios_device_app_clip_cdylib_spec(
     }
     spec.no_default_features = clip.no_default_features;
     spec.features = clip.features.clone();
+    spec.profile = clip.profile.clone();
     spec
+}
+
+/// Rustc args for compiling an iOS device App Clip dynamic framework (`NvApp.framework/NvApp`).
+/// When `release` is true and no custom `[apple.app_clip].profile` is set, adds
+/// `-C strip=symbols -C opt-level=s` for App Clip binary size reduction.
+pub(crate) fn ios_device_app_clip_rustc_args(
+    framework_name: &str,
+    clip: &nativeview_cli::manifest::AppleAppClipSection,
+    release: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "-C".to_owned(),
+        format!("link-arg=-Wl,-install_name,@rpath/{framework_name}.framework/{framework_name}"),
+    ];
+    if release && clip.profile.is_none() {
+        args.push("-C".to_owned());
+        args.push("strip=symbols".to_owned());
+        args.push("-C".to_owned());
+        args.push("opt-level=s".to_owned());
+    }
+    args
 }
 
 /// Deterministic CMake configure args for `hosts/ios-shell` static host archive (`iphoneos` / `iphonesimulator`).
@@ -572,7 +595,10 @@ pub(crate) fn build_ios_device_app(
         .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
 
     let clip_distinct_fw = manifest.apple.app_clip.as_ref().is_some_and(|c| {
-        c.package.is_some() || c.no_default_features || !c.features.is_empty()
+        c.package.is_some()
+            || c.no_default_features
+            || !c.features.is_empty()
+            || c.profile.is_some()
     });
     let framework_dir = if opts.pair_only {
         println!(
@@ -604,14 +630,15 @@ pub(crate) fn build_ios_device_app(
             && clip_distinct_fw
         {
             let clip_spec = ios_device_app_clip_cdylib_spec(app, clip, release, Some(&sdkroot), min_ios);
+            let clip_rustc_args = ios_device_app_clip_rustc_args(NV_APP_FRAMEWORK_NAME, clip, release);
             println!(
                 "==> Building App Clip cdylib '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
                 clip_spec.package
             );
-            let clip_dylib = build_artifact_with_rustc_args(&clip_spec, &rustc_args)?;
+            let clip_dylib = build_artifact_with_rustc_args(&clip_spec, &clip_rustc_args)?;
             let clip_fw_root = out_dir.join("ClipFrameworks");
             let clip_fw_id = format!("{}.nvapp", manifest.resolved_app_clip_id(&info));
-            let _ = assemble_ios_framework_slice(
+            let clip_fw = assemble_ios_framework_slice(
                 &clip_fw_root,
                 NV_APP_FRAMEWORK_NAME,
                 &clip_fw_id,
@@ -621,6 +648,12 @@ pub(crate) fn build_ios_device_app(
                 "iPhoneOS",
                 &clip_dylib,
             )?;
+            if release && cfg!(target_os = "macos") {
+                run_checked(
+                    "strip",
+                    &["-x".to_owned(), clip_fw.join(NV_APP_FRAMEWORK_NAME).display().to_string()],
+                )?;
+            }
         }
         Some(fw)
     };
@@ -659,6 +692,60 @@ pub(crate) fn build_ios_device_app(
         }
         let _ = fs::copy(&sim_cached, &sim_dest);
     }
+
+    let clip_link_manifest = if let Some(clip_mods) = manifest
+        .apple
+        .app_clip
+        .as_ref()
+        .and_then(|c| c.modules.as_deref())
+    {
+        let (clip_merged_lib, clip_manifest) = ensure_ios_static_host(
+            sdk_root,
+            &app.target_directory,
+            "iphoneos",
+            IOS_DEVICE_RUST_TARGET,
+            release,
+            clip_mods,
+            min_ios,
+            &sdkroot,
+        )?;
+        let clip_host_dest = out_dir
+            .join("HostLibs")
+            .join("iphoneos")
+            .join("libnv_ios_clip_host.a");
+        if let Some(p) = clip_host_dest.parent() {
+            fs::create_dir_all(p)
+                .map_err(|e| format!("failed to create '{}': {e}", p.display()))?;
+        }
+        fs::copy(&clip_merged_lib, &clip_host_dest).map_err(|e| {
+            format!(
+                "failed to copy '{}' -> '{}': {e}",
+                clip_merged_lib.display(),
+                clip_host_dest.display()
+            )
+        })?;
+        let clip_sim_cached = ios_static_host_cache_dir(
+            &app.target_directory,
+            "iphonesimulator",
+            release,
+            min_ios,
+            clip_mods,
+        )
+        .join("libnv_ios_host.a");
+        if clip_sim_cached.is_file() {
+            let sim_dest = out_dir
+                .join("HostLibs")
+                .join("iphonesimulator")
+                .join("libnv_ios_clip_host.a");
+            if let Some(p) = sim_dest.parent() {
+                let _ = fs::create_dir_all(p);
+            }
+            let _ = fs::copy(&clip_sim_cached, &sim_dest);
+        }
+        Some(clip_manifest)
+    } else {
+        None
+    };
 
     let env_team = env::var("NV_SIGN_APPLE_TEAM_ID")
         .ok()
@@ -714,19 +801,29 @@ pub(crate) fn build_ios_device_app(
     });
     let clip_ent = manifest
         .emit_ios_app_clip_entitlements_plist_with_team(&info, team_id.as_deref());
-    let app_clip_spec = manifest.apple.app_clip.as_ref().map(|clip| IosAppClipXcodeSpec {
-        executable: clip_exe.as_deref().unwrap(),
-        display_name: clip_disp.as_deref().unwrap(),
-        bundle_id: clip_bid.as_deref().unwrap(),
-        info_plist_xml: clip_plist.as_deref().unwrap(),
-        entitlements_xml: clip_ent.as_deref().unwrap(),
-        invocation_url: opts.clip_url.as_deref().or(clip.invocation_url.as_deref()),
-        app_package_name: clip_pkg.as_deref().unwrap(),
-        app_lib_name: clip_lib.as_deref().unwrap(),
-        no_default_features: clip.no_default_features,
-        features: &clip.features,
-        distinct_framework: clip_distinct_fw,
-        framework_bundle_id: clip_fw_bid.as_deref().unwrap(),
+    let app_clip_spec = manifest.apple.app_clip.as_ref().map(|clip| {
+        let (clip_host_lib_name, clip_fws, clip_flags) = match clip_link_manifest.as_ref() {
+            Some(cm) => ("libnv_ios_clip_host.a", cm.frameworks.as_slice(), cm.link_flags.as_slice()),
+            None => ("libnv_ios_host.a", link_manifest.frameworks.as_slice(), link_manifest.link_flags.as_slice()),
+        };
+        IosAppClipXcodeSpec {
+            executable: clip_exe.as_deref().unwrap(),
+            display_name: clip_disp.as_deref().unwrap(),
+            bundle_id: clip_bid.as_deref().unwrap(),
+            info_plist_xml: clip_plist.as_deref().unwrap(),
+            entitlements_xml: clip_ent.as_deref().unwrap(),
+            invocation_url: opts.clip_url.as_deref().or(clip.invocation_url.as_deref()),
+            app_package_name: clip_pkg.as_deref().unwrap(),
+            app_lib_name: clip_lib.as_deref().unwrap(),
+            no_default_features: clip.no_default_features,
+            features: &clip.features,
+            profile: clip.profile.as_deref(),
+            distinct_framework: clip_distinct_fw,
+            framework_bundle_id: clip_fw_bid.as_deref().unwrap(),
+            host_lib_name: clip_host_lib_name,
+            frameworks: clip_fws,
+            link_flags: clip_flags,
+        }
     });
 
     println!("==> Generating {executable}.xcodeproj...");

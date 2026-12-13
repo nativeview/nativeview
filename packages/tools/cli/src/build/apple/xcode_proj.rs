@@ -500,6 +500,24 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
              \t\t\t\t\t}};\n"
         ));
 
+        let mut clip_ldflags: Vec<String> = vec![
+            "$(inherited)".to_owned(),
+            "-ObjC".to_owned(),
+            "-lc++".to_owned(),
+            format!("$(PROJECT_DIR)/HostLibs/$(PLATFORM_NAME)/{}", clip.host_lib_name),
+        ];
+        for fw in clip.frameworks {
+            clip_ldflags.push("-framework".to_owned());
+            clip_ldflags.push(fw.clone());
+        }
+        for fl in clip.link_flags {
+            clip_ldflags.push(fl.clone());
+        }
+        let clip_ldflags_pbx: String = clip_ldflags
+            .iter()
+            .map(|f| format!("\t\t\t\t\t{},\n", pbx_quote(f)))
+            .collect();
+
         let build_ver = spec.build_number.unwrap_or(spec.version);
         let clip_cfg_common = |is_release: bool| {
             let opt = if is_release { "s" } else { "0" };
@@ -523,7 +541,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
                  \t\t\t\t);\n\
                  \t\t\t\tMARKETING_VERSION = {ver};\n\
                  \t\t\t\tOTHER_LDFLAGS = (\n\
-                 {ldflags_pbx}\
+                 {clip_ldflags_pbx}\
                  \t\t\t\t);\n\
                  \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = {bid};\n\
                  \t\t\t\tPRODUCT_NAME = {cexe_q};\n\
@@ -1076,8 +1094,12 @@ mod tests {
                 app_lib_name: "demo",
                 no_default_features: true,
                 features: &clip_features,
+                profile: None,
                 distinct_framework: true,
                 framework_bundle_id: "io.example.demo.Clip.nvapp",
+                host_lib_name: "libnv_ios_host.a",
+                frameworks: &frameworks,
+                link_flags: &[],
             }),
         };
         let out = emit_ios_xcode_project(&spec).expect("emit clip xcodeproj");
@@ -1106,6 +1128,74 @@ mod tests {
         assert!(clip_script.contains("ClipFrameworks/NvApp.framework"));
         assert!(clip_script.contains("<key>CFBundleVersion</key>\n  <string>42</string>"));
         assert!(clip_script.contains("<key>CFBundleShortVersionString</key>\n  <string>0.1.0</string>"));
+        assert!(clip_script.contains("-C strip=symbols -C opt-level=s"));
+        assert!(clip_script.contains("strip -x \"$FW_DIR/NvApp\""));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn emits_clip_target_with_distinct_host_archive_and_custom_profile() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("nv-xcode-clip-opt-test-{nanos}"));
+        let main_frameworks = vec!["UIKit".to_owned(), "AVFoundation".to_owned(), "Charts".to_owned()];
+        let clip_frameworks = vec!["UIKit".to_owned(), "Foundation".to_owned()];
+        let clip_link_flags = vec!["-lz".to_owned()];
+        let info_plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleExecutable</key>\n  <string>Demo</string>\n</dict>\n</plist>\n";
+        let clip_plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleExecutable</key>\n  <string>DemoClip</string>\n  <key>NSAppClip</key>\n  <dict/>\n</dict>\n</plist>\n";
+        let clip_ent = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>com.apple.developer.parent-application-identifiers</key>\n  <array><string>A1B2C3D4E5.io.example.demo</string></array>\n</dict>\n</plist>\n";
+
+        let spec = IosXcodeProjectSpec {
+            out_dir: &dir,
+            executable: "Demo",
+            display_name: "Demo",
+            bundle_id: "io.example.demo",
+            version: "0.1.0",
+            build_number: None,
+            min_ios: "17.0",
+            team_id: Some("A1B2C3D4E5"),
+            info_plist_xml: info_plist,
+            entitlements_xml: None,
+            pair_only: false,
+            frameworks: &main_frameworks,
+            link_flags: &[],
+            app_manifest_path: Path::new("/repo/Cargo.toml"),
+            app_package_name: "demo",
+            app_lib_name: "demo",
+            cargo_target_dir: Path::new("/repo/target"),
+            framework_bundle_id: "io.example.demo.nvapp",
+            app: &Default::default(),
+            app_clip: Some(super::super::xcode_script::IosAppClipXcodeSpec {
+                executable: "DemoClip",
+                display_name: "Demo",
+                bundle_id: "io.example.demo.Clip",
+                info_plist_xml: clip_plist,
+                entitlements_xml: clip_ent,
+                invocation_url: None,
+                app_package_name: "demo",
+                app_lib_name: "demo",
+                no_default_features: false,
+                features: &[],
+                profile: Some("clip"),
+                distinct_framework: true,
+                framework_bundle_id: "io.example.demo.Clip.nvapp",
+                host_lib_name: "libnv_ios_clip_host.a",
+                frameworks: &clip_frameworks,
+                link_flags: &clip_link_flags,
+            }),
+        };
+        let out = emit_ios_xcode_project(&spec).expect("emit clip opt xcodeproj");
+        let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();
+        assert!(pbx.contains("$(PROJECT_DIR)/HostLibs/$(PLATFORM_NAME)/libnv_ios_host.a"));
+        assert!(pbx.contains("$(PROJECT_DIR)/HostLibs/$(PLATFORM_NAME)/libnv_ios_clip_host.a"));
+        assert!(pbx.contains("\"-lz\""));
+
+        let clip_script = fs::read_to_string(out.clip_build_script_path.unwrap()).unwrap();
+        assert!(clip_script.contains("HostLibs/$PLATFORM/libnv_ios_clip_host.a"));
+        assert!(clip_script.contains("PROFILE='clip'"));
+        assert!(clip_script.contains("CARGO_PROFILE_FLAG=\"--profile clip\""));
+        assert!(!clip_script.contains("-C opt-level=s"));
+        assert!(clip_script.contains("strip -x \"$FW_DIR/NvApp\""));
 
         let _ = fs::remove_dir_all(&dir);
     }

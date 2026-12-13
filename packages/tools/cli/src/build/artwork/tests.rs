@@ -256,6 +256,7 @@ fn signed_simulator_icon_matches_actool_plist_with_and_without_splash() {
             None,
             &signing,
             false,
+            false,
             None,
         )
         .unwrap();

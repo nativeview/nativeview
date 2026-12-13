@@ -219,6 +219,7 @@ pub(crate) fn build_ios_sim_companion(
         None,
         &signing,
         false,
+        plan.release,
         None,
     )?;
     let zip = ios_sim_zip_path(&plan.out_dir, &manifest.resolved_executable(&info), &info.package_version);

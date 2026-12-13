@@ -34,8 +34,12 @@ pub(crate) struct IosAppClipXcodeSpec<'a> {
     pub app_lib_name: &'a str,
     pub no_default_features: bool,
     pub features: &'a [String],
+    pub profile: Option<&'a str>,
     pub distinct_framework: bool,
     pub framework_bundle_id: &'a str,
+    pub host_lib_name: &'a str,
+    pub frameworks: &'a [String],
+    pub link_flags: &'a [String],
 }
 
 /// Inputs required to emit a ready-to-open iOS Xcode project under `out_dir`.
@@ -114,11 +118,14 @@ pub(crate) fn render_xcode_rust_build_script(spec: &IosXcodeProjectSpec<'_>) -> 
         spec.min_ios,
         false,
         &[],
+        None,
+        false,
+        "libnv_ios_host.a",
         "Frameworks",
     )
 }
 
-/// Renders `Scripts/build-rust-app-clip.sh` for an App Clip target with its own Cargo package/features.
+/// Renders `Scripts/build-rust-app-clip.sh` for an App Clip target with its own Cargo package/features/profile.
 pub(crate) fn render_xcode_rust_clip_build_script(
     spec: &IosXcodeProjectSpec<'_>,
     clip: &IosAppClipXcodeSpec<'_>,
@@ -134,6 +141,9 @@ pub(crate) fn render_xcode_rust_clip_build_script(
         spec.min_ios,
         clip.no_default_features,
         clip.features,
+        clip.profile,
+        true,
+        clip.host_lib_name,
         "ClipFrameworks",
     )
 }
@@ -150,6 +160,9 @@ fn render_xcode_rust_build_script_for(
     min_ios: &str,
     no_default_features: bool,
     features: &[String],
+    release_profile: Option<&str>,
+    is_app_clip: bool,
+    host_lib_name: &str,
     fw_parent_dir: &str,
 ) -> String {
     let manifest_q = sh_single_quote(&app_manifest_path.display().to_string());
@@ -169,6 +182,22 @@ fn render_xcode_rust_build_script_for(
         let joined = sh_single_quote(&features.join(","));
         feature_flags.push_str(&format!("  --features {joined} \\\n"));
     }
+    let release_block = if let Some(prof) = release_profile {
+        format!(
+            "  PROFILE={}\n  CARGO_PROFILE_FLAG=\"--profile {}\"\n  STRIP_ARGS=\"\"",
+            sh_single_quote(prof),
+            prof,
+        )
+    } else if is_app_clip {
+        "  PROFILE=\"release\"\n  CARGO_PROFILE_FLAG=\"--release\"\n  STRIP_ARGS=\"-C strip=symbols -C opt-level=s\"".to_owned()
+    } else {
+        "  PROFILE=\"release\"\n  CARGO_PROFILE_FLAG=\"--release\"\n  STRIP_ARGS=\"-C strip=debuginfo\"".to_owned()
+    };
+    let post_copy_strip = if is_app_clip {
+        "\nif [ \"${CONFIGURATION:-Debug}\" = \"Release\" ]; then\n  strip -x \"$FW_DIR/NvApp\"\nfi"
+    } else {
+        ""
+    };
 
     format!(
         r#"#!/bin/sh
@@ -196,7 +225,7 @@ else
   SDK_NAME="iphoneos"
 fi
 
-HOST_LIB="$PROJECT_DIR/HostLibs/$PLATFORM/libnv_ios_host.a"
+HOST_LIB="$PROJECT_DIR/HostLibs/$PLATFORM/{host_lib_name}"
 if [ ! -f "$HOST_LIB" ]; then
   echo "error: missing prebuilt host archive '$HOST_LIB' for platform '$PLATFORM'. Run 'cargo nv build -t ios' (or select your physical iPhone destination)." >&2
   exit 1
@@ -206,9 +235,7 @@ PROFILE="debug"
 CARGO_PROFILE_FLAG=""
 STRIP_ARGS=""
 if [ "${{CONFIGURATION:-Debug}}" = "Release" ]; then
-  PROFILE="release"
-  CARGO_PROFILE_FLAG="--release"
-  STRIP_ARGS="-C strip=debuginfo"
+{release_block}
 fi
 
 MANIFEST_PATH={manifest_q}
@@ -242,7 +269,7 @@ fi
 FW_DIR="$PROJECT_DIR/{fw_parent_dir}/NvApp.framework"
 mkdir -p "$FW_DIR"
 cp "$BUILT_DYLIB" "$FW_DIR/NvApp"
-chmod 755 "$FW_DIR/NvApp"
+chmod 755 "$FW_DIR/NvApp"{post_copy_strip}
 
 cat > "$FW_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

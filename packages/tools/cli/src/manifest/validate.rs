@@ -361,6 +361,54 @@ pub(crate) fn merge_url_schemes(base: &[String], extra: &[String]) -> Vec<String
     out
 }
 
+/// Validates an optional Cargo profile name (non-empty `[A-Za-z0-9_-]`, cannot be `"dev"` or `"test"`).
+pub(crate) fn validate_cargo_profile(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid Cargo profile '{value}' (expected non-empty ASCII [A-Za-z0-9_-])"
+            ),
+        });
+    }
+    if matches!(trimmed.as_str(), "dev" | "test") {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "Cargo profile '{trimmed}' is not allowed for release App Clip builds (cannot be \"dev\" or \"test\")"
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates a host CMake module name (non-empty ASCII `[A-Za-z0-9_-]`).
+pub(crate) fn validate_host_module_name(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid host module name '{value}' (expected non-empty ASCII [A-Za-z0-9_-])"
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
 /// Validates an Android ABI token (`arm64-v8a`, `x86_64`, `armeabi-v7a`, `x86`).
 pub(crate) fn validate_android_abi(field: &'static str, raw: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, raw)?;

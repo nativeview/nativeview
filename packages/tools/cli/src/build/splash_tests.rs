@@ -496,6 +496,7 @@ hold = "manual"
         None,
         &signing,
         false,
+        false,
         None,
     )
     .expect("package_ios_sim_app_bundle with [app.splash]");

@@ -124,8 +124,10 @@ pub struct BuildArtifactSpec {
     pub no_default_features: bool,
     /// Feature names passed via `--features`.
     pub features: Vec<String>,
-    /// Whether to build with `--release`.
+    /// Whether to build with `--release` (or `--profile <profile>` when `profile` is set).
     pub release: bool,
+    /// Optional custom Cargo profile name (used as `--profile <p>` instead of `--release` when `release` is true).
+    pub profile: Option<String>,
     /// Whether to pass `--locked`.
     pub locked: bool,
     /// Optional `CARGO_TARGET_DIR` override.
@@ -152,6 +154,19 @@ impl BuildArtifactSpec {
         args
     }
 
+    /// Returns the Cargo output profile directory name under `target/<triple>/`
+    /// (`<profile>` when `release` and `profile` is set, `"release"` when `release`, else `"debug"`).
+    pub fn output_profile_dir(&self) -> &str {
+        if self.release {
+            self.profile
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .unwrap_or("release")
+        } else {
+            "debug"
+        }
+    }
+
     fn cargo_base_args(&self, force_rustc: bool) -> Vec<String> {
         let use_rustc = force_rustc || self.crate_type_override.is_some();
         let mut args = vec![if use_rustc { "rustc" } else { "build" }.to_owned()];
@@ -163,7 +178,12 @@ impl BuildArtifactSpec {
             args.push("--locked".to_owned());
         }
         if self.release {
-            args.push("--release".to_owned());
+            if let Some(profile) = self.profile.as_deref().filter(|p| !p.is_empty()) {
+                args.push("--profile".to_owned());
+                args.push(profile.to_owned());
+            } else {
+                args.push("--release".to_owned());
+            }
         }
         args.push("-p".to_owned());
         args.push(self.package.clone());
@@ -500,6 +520,7 @@ pub fn build_package_cdylib_in(
         no_default_features: false,
         features: Vec::new(),
         release,
+        profile: None,
         locked: locked && meta.workspace_root.join("Cargo.lock").is_file(),
         target_dir: None,
         env: BTreeMap::new(),
@@ -545,6 +566,7 @@ pub fn build_workspace_bin_in(
         no_default_features: false,
         features: Vec::new(),
         release: false,
+        profile: None,
         locked: meta.workspace_root.join("Cargo.lock").is_file(),
         target_dir: None,
         env: BTreeMap::new(),
