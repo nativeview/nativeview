@@ -3,8 +3,12 @@ name = "nativeview-assets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone NV `asset://<rel>` bundled-resource capability module (app bundle / exe-relative AssetSource, web URL mapping)"
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Standalone NV `asset://<rel>` bundled and remote asset capability module (app bundle / exe-relative AssetSource, binary assets.nvmanifest, Remote/HybridAssetSource, web URL mapping)"
+keywords = ["nativeview", "assets", "resources", "gui", "cross-platform"]
+categories = ["gui"]
 
 [features]
 default = []
