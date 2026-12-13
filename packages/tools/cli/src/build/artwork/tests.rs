@@ -384,3 +384,66 @@ fn view_and_compose_share_launcher_resources_and_prune_removed_icons() {
     assert!(res.join("drawable-mdpi/nv_splash_icon.png").is_file());
     assert_eq!(fs::read(sentinel).unwrap(), b"untouched");
 }
+
+#[test]
+fn web_manifests_resolve_to_png_files_without_a_splash() {
+    use crate::build::web_bundle::{stage_web_icons, stage_web_pwa_manifest};
+    use nativeview_cli::manifest::WebSection;
+    use serde_json::Value;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pwa = root.join("pwa");
+    let ext = root.join("extension");
+    fs::create_dir_all(pwa.join("pages")).unwrap();
+    fs::create_dir(&ext).unwrap();
+    fs::write(root.join("logo.svg"), WIDE).unwrap();
+    fs::write(
+        pwa.join("pages/main.html"),
+        "<html><head></head><body></body></html>",
+    )
+    .unwrap();
+    let app = NvManifest::parse_toml(
+        "[app]\nicon = 'logo.svg'\n[web]\nindex = 'pages/main.html'\n[web.extension]",
+    )
+    .unwrap();
+    let info = ManifestAppInfo::new("probe", "1.0.0", "probe");
+    let mut artwork = Artwork::new(root);
+    let source = artwork.image(app.app.icon.as_deref().unwrap()).unwrap();
+    stage_web_icons(&pwa, source, &WebSection::PWA_ICON_SIZES).unwrap();
+    stage_web_pwa_manifest(&pwa, &app.web.index, &app, &info).unwrap();
+    let html = fs::read_to_string(pwa.join(&app.web.index)).unwrap();
+    assert!(html.contains("href=\"../manifest.webmanifest\""));
+    assert!(!html.contains("nv-splash"));
+    let web: Value =
+        serde_json::from_slice(&fs::read(pwa.join("manifest.webmanifest")).unwrap()).unwrap();
+    let icons = web["icons"].as_array().unwrap();
+    assert_eq!(icons.len(), 2);
+    assert!(web.get("background_color").is_none());
+    for (item, side) in icons.iter().zip([192, 512]) {
+        assert_eq!(item["sizes"], format!("{side}x{side}"));
+        assert_eq!(item["type"], "image/png");
+        let png = decode_png(&fs::read(pwa.join(item["src"].as_str().unwrap())).unwrap()).unwrap();
+        assert_eq!((png.width(), png.height()), (side, side));
+    }
+    stage_web_icons(&ext, source, &WebSection::EXTENSION_ICON_SIZES).unwrap();
+    let mv3: Value = serde_json::from_str(&app.emit_web_mv3_manifest_json(&info).unwrap()).unwrap();
+    assert_eq!(mv3["icons"], mv3["action"]["default_icon"]);
+    for side in [16, 32, 48, 128] {
+        let path = ext.join(mv3["icons"][side.to_string()].as_str().unwrap());
+        let png = decode_png(&fs::read(path).unwrap()).unwrap();
+        assert_eq!((png.width(), png.height()), (side, side));
+    }
+    let collision = ext.join(WebSection::icon_filename(16));
+    fs::write(&collision, b"authored file").unwrap();
+    assert!(stage_web_icons(&ext, source, &WebSection::EXTENSION_ICON_SIZES).is_err());
+    assert_eq!(fs::read(&collision).unwrap(), b"authored file");
+    let plain = NvManifest::parse_toml("[web.extension]").unwrap();
+    for json in [
+        plain.emit_web_pwa_manifest_json(&info),
+        plain.emit_web_mv3_manifest_json(&info),
+    ] {
+        let manifest: Value = serde_json::from_str(&json.unwrap()).unwrap();
+        assert!(manifest.get("icons").is_none());
+    }
+}

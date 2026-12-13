@@ -3,13 +3,15 @@
 //! toolchain validation.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_cli::manifest::{
-    inject_web_manifest_link, inject_web_splash_html, ManifestAppInfo, NvManifest, SplashSection,
+    inject_web_manifest_link, inject_web_splash_html, ManifestAppInfo, NvManifest, SplashSection, WebSection,
 };
 
+use super::artwork::{Artwork, Image};
 use super::pipeline::{app_wasm_spec, WASM_TARGET};
 use crate::cargo_env::{build_artifact_with_log_sink, AppContext, LogLineSink, NvSdkRoot};
 use crate::web_shell::{self, WebShellToolchain};
@@ -146,6 +148,18 @@ pub(crate) fn stage_web_splash(
     Ok(())
 }
 
+/// A fresh web stage can also contain explicit extension assets. Never replace
+/// an authored file with a generated icon of the same name.
+pub(crate) fn stage_web_icons(stage: &Path, image: &Image, sizes: &[u32]) -> Result<(), String> {
+    for &side in sizes {
+        let path = stage.join(WebSection::icon_filename(side));
+        let png = image.icon(side)?;
+        fs::File::create_new(&path).and_then(|mut file| file.write_all(&png))
+            .map_err(|e| format!("failed to stage web app icon '{}': {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// Emits `manifest.webmanifest` into `<stage>/` and injects `<link rel="manifest" href="manifest.webmanifest">`
 /// into the staged HTML document (idempotent when a `rel="manifest"` link is already authored).
 pub(crate) fn stage_web_pwa_manifest(
@@ -162,7 +176,8 @@ pub(crate) fn stage_web_pwa_manifest(
     let index_path = stage.join(index_rel);
     let html = fs::read_to_string(&index_path)
         .map_err(|e| format!("failed to read staged web index '{}': {e}", index_path.display()))?;
-    let linked = inject_web_manifest_link(&html, "manifest.webmanifest");
+    let depth = Path::new(index_rel).components().count().saturating_sub(1);
+    let linked = inject_web_manifest_link(&html, &format!("{}manifest.webmanifest", "../".repeat(depth)));
     if linked != html {
         fs::write(&index_path, linked).map_err(|e| {
             format!("failed to write manifest-linked web index '{}': {e}", index_path.display())
@@ -251,11 +266,17 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         &web_src.join(&manifest.web.index),
         &pwa_guard.path().join(&manifest.web.index),
     )?;
+    let mut artwork = Artwork::new(&app.manifest_dir);
+    let icon = manifest.app.icon.as_deref().map(|rel| artwork.image(rel)).transpose()?;
     stage_app_assets(&app.manifest_dir, pwa_guard.path())?;
     if let Some(splash) = &manifest.app.splash {
         stage_web_splash(&app.manifest_dir, pwa_guard.path(), &manifest.web.index, splash)?;
-        let info = app.manifest_app_info();
-        stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
+    }
+    if let Some(image) = icon {
+        stage_web_icons(pwa_guard.path(), image, &WebSection::PWA_ICON_SIZES)?;
+    }
+    if manifest.app.has_package_artwork() {
+        stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &app.manifest_app_info())?;
     }
 
     let ext_guard = if let Some(ext) = &manifest.web.extension {
@@ -278,6 +299,9 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         )?;
         for asset in &ext.assets {
             copy_file_ensuring_parent(&web_src.join(asset), &guard.path().join(asset))?;
+        }
+        if let Some(image) = icon {
+            stage_web_icons(guard.path(), image, &WebSection::EXTENSION_ICON_SIZES)?;
         }
         copy_dir_contents(&pwa_pkg, &guard.path().join("pkg"))?;
         Some(guard)

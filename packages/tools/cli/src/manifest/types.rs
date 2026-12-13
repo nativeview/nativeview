@@ -347,6 +347,19 @@ pub struct WebSection {
     pub extension: Option<WebExtensionSection>,
 }
 
+impl WebSection {
+    /// Installed web app icons referenced by the web app manifest.
+    pub const PWA_ICON_SIZES: [u32; 2] = [192, 512];
+    /// Browser toolbar, extension manager and installation icons for Manifest V3.
+    pub const EXTENSION_ICON_SIZES: [u32; 4] = [16, 32, 48, 128];
+
+    /// Generated PNG filename relative to the manifest in each web package.
+    #[must_use]
+    pub fn icon_filename(side: u32) -> String {
+        format!("nv-app-icon-{side}.png")
+    }
+}
+
 impl Default for WebSection {
     fn default() -> Self {
         Self { root: "web".to_owned(), index: "index.html".to_owned(), extension: None }

@@ -12,7 +12,7 @@ use super::{
     ANDROID_META_IMAGE_WIDTH, ANDROID_SPLASH_THEME, APPLE_PLIST_KEY_BACKGROUND,
     APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE, APPLE_PLIST_KEY_HOLD,
     APPLE_PLIST_KEY_IMAGE, APPLE_PLIST_KEY_IMAGE_WIDTH, IOS_SPLASH_COLOR_NAME,
-    IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME,
+    IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME, WebSection,
 };
 
 fn push_plist_str(out: &mut String, indent: &str, key: &str, val: &str) {
@@ -526,7 +526,7 @@ pub(super) fn emit_web_mv3_manifest_json(
     let version = sanitize_mv3_version(&info.package_version)?;
     let popup = validate_rel_asset_path("web.extension.popup", &ext.popup)?;
     let service_worker = validate_rel_asset_path("web.extension.service_worker", &ext.service_worker)?;
-    let doc: Value = json!({
+    let mut doc: Value = json!({
         "manifest_version": 3,
         "name": name,
         "version": version,
@@ -541,6 +541,13 @@ pub(super) fn emit_web_mv3_manifest_json(
             "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
         },
     });
+    if manifest.app.icon.is_some() {
+        let icons = WebSection::EXTENSION_ICON_SIZES.into_iter()
+            .map(|side| (side.to_string(), Value::String(WebSection::icon_filename(side))))
+            .collect::<serde_json::Map<_, _>>();
+        doc["action"]["default_icon"] = Value::Object(icons.clone());
+        doc["icons"] = Value::Object(icons);
+    }
     serde_json::to_string_pretty(&doc)
         .map(|s| s + "\n")
         .map_err(|e| ManifestError::InvalidField { field: "manifest.json", reason: e.to_string() })
@@ -556,6 +563,14 @@ pub(super) fn emit_web_pwa_manifest_json(
     obj.insert("short_name".to_owned(), Value::String(name));
     obj.insert("display".to_owned(), Value::String("standalone".to_owned()));
     obj.insert("start_url".to_owned(), Value::String(".".to_owned()));
+    if manifest.app.icon.is_some() {
+        let icons = WebSection::PWA_ICON_SIZES.map(|side| json!({
+            "src": WebSection::icon_filename(side),
+            "sizes": format!("{side}x{side}"),
+            "type": "image/png",
+        }));
+        obj.insert("icons".to_owned(), Value::Array(icons.into()));
+    }
     if let Some(splash) = &manifest.app.splash {
         obj.insert("background_color".to_owned(), Value::String(splash.background.clone()));
         obj.insert("theme_color".to_owned(), Value::String(splash.background.clone()));

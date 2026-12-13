@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Icons for installed web apps and extensions
+
+`nv build -t web` generates web app and Manifest V3 extension icons from the same `app.icon` file. An icon alone enables the web app manifest without adding a launch screen.
+
+---
+
 ## Android launcher icons
 
 `nv build -t android` packages `app.icon` for View and Compose, including apps without a splash screen. Changing or removing the icon refreshes the generated Gradle resources.
