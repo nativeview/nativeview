@@ -25,7 +25,8 @@ nv_define_os_module(
   APPLE_SOURCES          ${_nv_app_scene_apple_sources}
   APPLE_PRIVATE_INCLUDES ${_nv_app_scene_apple_inc}
   APPLE_FRAMEWORKS_MACOS AppKit QuartzCore
-  APPLE_FRAMEWORKS_IOS   UIKit UserNotifications
+  APPLE_FRAMEWORKS_IOS      UIKit
+  APPLE_WEAK_FRAMEWORKS_IOS UserNotifications
   WIN_SOURCES            windows/shell_core.c windows/badge.c windows/Core.cpp
   WIN_LIBS               user32 gdi32 ole32 uuid dwmapi
   LINUX_SOURCES          linux/shell_core.c

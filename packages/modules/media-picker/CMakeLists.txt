@@ -13,4 +13,5 @@ nv_define_os_module(
                          apple/Host.mm
                          apple/View.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewMediaPickerAppleCore/include
+  APPLE_WEAK_FRAMEWORKS_IOS PhotosUI
 )

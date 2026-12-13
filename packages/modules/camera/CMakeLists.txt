@@ -41,12 +41,12 @@ if(APPLE AND "OBJC" IN_LIST _nv_cam_langs AND NOT TARGET nv_camera_apple_core)
   target_link_libraries(nv_camera_apple_core PUBLIC
     nv::camera_cxx
     "-framework Foundation"
-    "-framework AVFoundation"
-    "-framework CoreMedia"
-    "-framework CoreVideo"
+    "-weak_framework AVFoundation"
+    "-weak_framework CoreMedia"
+    "-weak_framework CoreVideo"
     "-framework ImageIO"
     "-framework QuartzCore"
-    "-framework VideoToolbox"
+    "-weak_framework VideoToolbox"
   )
   if(IOS OR TVOS OR VISIONOS)
     target_link_libraries(nv_camera_apple_core PUBLIC "-framework UIKit")

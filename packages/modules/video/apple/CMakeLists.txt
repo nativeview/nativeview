@@ -12,6 +12,7 @@ nv_define_apple_view_module(
   CAP_DIR video
   SOURCES PlayerView.mm
   PUBLIC_INCLUDES Sources/NativeViewVideoAppleCore/include
-  FRAMEWORKS AVFoundation CoreMedia QuartzCore
+  FRAMEWORKS QuartzCore
+  WEAK_FRAMEWORKS AVFoundation CoreMedia
 )
 target_link_libraries(nv_video_view_apple PUBLIC nv::video_apple)

@@ -15,7 +15,7 @@ nv_define_os_module(
                          apple/Sources/NativeViewFilesystemAppleCore/dialogs.m
                          apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewFilesystemAppleCore/include
-  APPLE_FRAMEWORKS       UniformTypeIdentifiers
+  APPLE_WEAK_FRAMEWORKS  UniformTypeIdentifiers
   APPLE_FRAMEWORKS_IOS   UIKit
   APPLE_FRAMEWORKS_MACOS AppKit
 )

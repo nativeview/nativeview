@@ -16,7 +16,7 @@ nv_define_apple_view_module(
     View.mm
   PUBLIC_INCLUDES
     Sources/NativeViewWebViewAppleCore/include
-  FRAMEWORKS WebKit
+  WEAK_FRAMEWORKS WebKit
 )
 
 target_link_libraries(nv_webview_view_apple PUBLIC nv::webview_apple)

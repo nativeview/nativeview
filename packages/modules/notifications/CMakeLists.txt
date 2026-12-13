@@ -19,5 +19,5 @@ nv_define_os_module(
                 apple/Sources/NativeViewNotificationsAppleCore/hosts.m
                 apple/Sources/NativeViewNotificationsAppleCore/attachments.m apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewNotificationsAppleCore/include
-  APPLE_FRAMEWORKS UserNotifications
+  APPLE_WEAK_FRAMEWORKS UserNotifications
 )
