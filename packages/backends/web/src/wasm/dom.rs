@@ -24,7 +24,9 @@ impl WebBackend {
         }
         let mut backend = Self::new();
         backend.renderer.dom_shadow = crate::table_system::shadow::DomShadow::new(random_seed());
-        let _ = container.set_attribute(crate::document_host::MOUNT_ROOT_ATTR, "");
+        if container.get_attribute(crate::document_host::MOUNT_ROOT_ATTR).as_deref() != Some("") {
+            let _ = container.set_attribute(crate::document_host::MOUNT_ROOT_ATTR, "");
+        }
         if let Some(scope) = container
             .get_attribute(crate::document_host::MOUNT_ROOT_SCOPE_ATTR)
             .filter(|s| !s.trim().is_empty())
@@ -237,7 +239,9 @@ impl WebBackend {
                     continue;
                 }
             }
-            if fx == effect::COMPOSITE {
+            if fx == effect::COMPOSITE
+                && !crate::css::layout_ext::node_uses_stylesheet_compositor(store, id)
+            {
                 if let Some(el) = self.live_elements.get(&id).cloned() {
                     apply_compositor_properties_live(store, id, &el);
                     // The CSSOM write changed the `style` attribute behind the shadow's back.

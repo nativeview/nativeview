@@ -377,7 +377,12 @@ impl WebBackend {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        self.renderer.deferred_controls.clear();
+        {
+            self.renderer.deferred_controls.clear();
+            if pass.is_some() {
+                self.renderer.dom_shadow.clear_ssr_attrs();
+            }
+        }
     }
 
     /// Seeds additional SSR structural class hashes (comma-separated, e.g. from a late mid-stream

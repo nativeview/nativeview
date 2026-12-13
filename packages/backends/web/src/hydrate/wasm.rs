@@ -421,11 +421,26 @@ impl WebBackend {
             let ns = el.namespace_uri().filter(|ns| ns != XHTML);
             let tag = el.tag_name();
             let key = self.renderer.dom_shadow.tag_key(ns.as_deref(), &tag);
-            self.renderer.dom_shadow.adopted(node, key, ssr_inner);
-            if tag.contains('-') && let Some((mut classes, owned)) = take_server_classes(&el) {
-                classes.truncate(owned);
-                self.renderer.dom_shadow.class(node, &classes);
-                self.renderer.dom_shadow.set_class_text(node, classes);
+            self.renderer.dom_shadow.adopted_seeded(node, key, ssr_inner);
+            let custom_class_seeded = tag.contains('-')
+                && if let Some((mut classes, owned)) = take_server_classes(&el) {
+                    classes.truncate(owned);
+                    self.renderer.dom_shadow.class(node, &classes);
+                    self.renderer.dom_shadow.set_class_text(node, classes);
+                    true
+                } else {
+                    false
+                };
+            let dom_attrs = el.attributes();
+            for i in 0..dom_attrs.length() {
+                if let Some(attr) = dom_attrs.item(i) {
+                    self.renderer.dom_shadow.seed_adopted_attr(
+                        node,
+                        &attr.name(),
+                        &attr.value(),
+                        custom_class_seeded,
+                    );
+                }
             }
             strip_shape_chrome(&el);
             self.live_elements.insert(node, el);

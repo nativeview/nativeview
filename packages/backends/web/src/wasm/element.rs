@@ -213,7 +213,9 @@ impl WebBackend {
                 self.renderer.dom_shadow.set_class_text(id, resolved.classes);
             }
         }
-        write_compositor_css(store, id, &mut inline);
+        if !resolved.compositor_in_stylesheet {
+            write_compositor_css(store, id, &mut inline);
+        }
         let inline_mask = active & self.renderer.registry().inline_css_mask();
         if inline_mask != 0 {
             self.renderer.registry().for_each_in_mask(inline_mask, |sys| {

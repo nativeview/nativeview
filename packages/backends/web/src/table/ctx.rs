@@ -201,10 +201,19 @@ impl<'a> WebSystemCommitCtx<'a> {
         if let Some(el) = self.live_element {
             match _value {
                 Some(v) => {
-                    let _ = el.set_attribute(_name, v);
+                    #[cfg(feature = "hydrate")]
+                    let skip = !self.is_retagged
+                        && self.dom_shadow.take_matching_ssr_attr(_node, _name, v);
+                    #[cfg(not(feature = "hydrate"))]
+                    let skip = false;
+                    if !skip {
+                        let _ = el.set_attribute(_name, v);
+                    }
                     self.dom_shadow.invalidate_attr(_node, _name);
                 }
                 None => {
+                    #[cfg(feature = "hydrate")]
+                    self.dom_shadow.clear_ssr_attr(_node, _name);
                     let _ = el.remove_attribute(_name);
                     self.dom_shadow.release_attr(_node, _name);
                 }

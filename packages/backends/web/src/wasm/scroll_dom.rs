@@ -298,6 +298,14 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
     } else {
         let _ = style.remove_property("overflow-anchor");
     }
+    if crate::css::layout_ext::node_uses_stylesheet_compositor(store, id) {
+        let _ = style.remove_property("opacity");
+        let _ = style.remove_property("z-index");
+        let _ = style.remove_property("isolation");
+        let _ = style.remove_property("transform");
+        let _ = style.remove_property("transform-origin");
+        return;
+    }
     if let Some(v) = store.try_row::<Visual>(id) {
         if is_translucent_opacity(v.opacity()) {
             let mut buf = String::with_capacity(8);

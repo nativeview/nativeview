@@ -34,6 +34,10 @@ pub struct ResolvedNodeStyle {
     pub state_rules: Vec<CompiledStateRule>,
     /// Top-level CSS at-rules (`(dedup_key, full_rule_css)` such as `@keyframes` / `@property`).
     pub keyframes_rules: Vec<(Cow<'static, str>, Cow<'static, str>)>,
+    /// `true` when base compositor properties (`opacity`, `z-index`, `isolation`, `transform`,
+    /// `transform-origin`) were emitted into the structural rule (or `inline_fallback`) so
+    /// callers must not emit them again inline via `write_compositor_css`.
+    pub compositor_in_stylesheet: bool,
     naming: CssClassNaming,
 }
 

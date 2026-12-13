@@ -626,3 +626,121 @@ fn dynamic_style_churn_falls_back_to_inline_without_growing_stylesheet() {
         "subsequent dynamic height mutations must route to inline_fallback, got {inline_hits}"
     );
 }
+
+#[cfg(feature = "ssr")]
+#[test]
+fn base_compositor_moves_to_stylesheet_when_layered_rules_override_compositor() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let web = WebBackend::new();
+
+    let (group, card, hover_fade, media_shift, plain) = {
+        let mut tx = store.tx();
+        let group = tx.create();
+        let card = tx.create();
+        let hover_fade = tx.create();
+        let media_shift = tx.create();
+        let plain = tx.create();
+        tx.set_children(NodeId::ROOT, &[group, hover_fade, media_shift, plain]);
+        tx.set_children(group, &[card]);
+
+        // Group container + child card with base rotate(1deg) and group-hover rotate(5deg).
+        tx.edit::<Interaction>(group).is_group(true);
+        tx.edit::<Transform>(card).rotate_deg(1.0);
+        tx.edit::<Interaction>(card).state_rules(Some(&StateRules(
+            vec![StateStyleRule::new(
+                InteractionState::GROUP_HOVER,
+                RowPatch::new().rotate(5.0),
+            )]
+            .into(),
+        )));
+
+        // Node with base opacity(0.6) and :hover opacity(1.0).
+        tx.edit::<Visual>(hover_fade).opacity(0.6);
+        tx.edit::<Interaction>(hover_fade).state_rules(Some(&StateRules(
+            vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                RowPatch::new().opacity(1.0),
+            )]
+            .into(),
+        )));
+
+        // Node with base translate_x(4) and @media translate_x(20).
+        tx.edit::<Transform>(media_shift).translate_x(4.0);
+        tx.edit::<Responsive>(media_shift).rules(Some(&ResponsiveRules(
+            vec![ResponsiveRule::new(
+                MediaQuery::expanded(),
+                RowPatch::new().translate_x(20.0),
+            )]
+            .into(),
+        )));
+
+        // Plain node with base rotate(2deg) and NO compositor override stays inline for 120 Hz fast lane.
+        tx.edit::<Transform>(plain).rotate_deg(2.0);
+        tx.edit::<Interaction>(plain).state_rules(Some(&StateRules(
+            vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                RowPatch::new().bg(ColorRgba::rgb(10, 20, 30)),
+            )]
+            .into(),
+        )));
+
+        tx.commit_into(&mut changes);
+        (group, card, hover_fade, media_shift, plain)
+    };
+
+    let ssr = web.render_ssr(&store);
+
+    // Helper to extract the opening tag for a node id.
+    let opening_tag = |id: NodeId| -> &str {
+        let needle = format!("data-nv-id=\"{}\"", id.raw());
+        let start = ssr.html.find(&needle).expect("node in html");
+        let end = ssr.html[start..].find('>').expect("tag close") + start;
+        &ssr.html[start..end]
+    };
+
+    let _ = group;
+    let card_tag = opening_tag(card);
+    assert!(
+        !card_tag.contains("style=\""),
+        "card with group-hover transform must NOT emit inline style: {card_tag}"
+    );
+    assert!(
+        ssr.style_css.contains("transform:rotate(1deg);"),
+        "base rotate(1deg) must be emitted in stylesheet: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("transform:rotate(5deg);"),
+        "group-hover rotate(5deg) must be emitted in stylesheet: {}",
+        ssr.style_css
+    );
+
+    let fade_tag = opening_tag(hover_fade);
+    assert!(
+        !fade_tag.contains("opacity:"),
+        "hover_fade with :hover opacity must NOT emit inline opacity: {fade_tag}"
+    );
+    assert!(
+        ssr.style_css.contains("opacity:0.6;"),
+        "base opacity:0.6 must be emitted in stylesheet: {}",
+        ssr.style_css
+    );
+
+    let media_tag = opening_tag(media_shift);
+    assert!(
+        !media_tag.contains("transform:"),
+        "media_shift with @media transform must NOT emit inline transform: {media_tag}"
+    );
+    assert!(
+        ssr.style_css.contains("transform:translate(4px,0);"),
+        "base translate(4px,0) must be emitted in stylesheet: {}",
+        ssr.style_css
+    );
+
+    let plain_tag = opening_tag(plain);
+    assert!(
+        plain_tag.contains("style=\"transform:rotate(2deg);\""),
+        "node without compositor override keeps inline transform for fast lane: {plain_tag}"
+    );
+}

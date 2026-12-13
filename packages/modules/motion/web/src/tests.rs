@@ -646,3 +646,68 @@ fn typed_style_motion_ext_emits_web_ssr_transition_and_spring_css() {
         ssr.style_css
     );
 }
+
+#[test]
+fn motion_web_system_compiles_transition_all_transform_colors_and_cubic_bezier() {
+    use nativeview_style::TypedStyle;
+
+    // `MotionWebSystem::new()` registers the motion style hook automatically.
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let all_node = tx.create();
+        let tf_node = tx.create();
+        let color_node = tx.create();
+        tx.set_children(NodeId::ROOT, &[all_node, tf_node, color_node]);
+
+        TypedStyle::new()
+            .transition_all()
+            .duration_ms(300)
+            .ease_cubic_bezier(0.22, 1.0, 0.36, 1.0)
+            .apply_to_tx(&mut tx, all_node);
+
+        TypedStyle::new()
+            .transition_transform()
+            .duration_ms(250)
+            .ease_cubic_bezier(0.16, 1.0, 0.3, 1.0)
+            .apply_to_tx(&mut tx, tf_node);
+
+        TypedStyle::new()
+            .transition_colors()
+            .duration_ms(180)
+            .ease_out()
+            .apply_to_tx(&mut tx, color_node);
+
+        tx.commit_into(&mut changes);
+    }
+
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+
+    assert!(
+        ssr.style_css.contains("transition:all 300ms cubic-bezier(0.22,1,0.36,1);"),
+        "transition_all with cubic-bezier must be emitted: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("transition:transform 250ms cubic-bezier(0.16,1,0.3,1);"),
+        "transition_transform with cubic-bezier must be emitted: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains(
+            "transition:background-color 180ms ease-out,color 180ms ease-out,border-color 180ms ease-out;"
+        ),
+        "transition_colors must emit background-color, color, border-color: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("@media (prefers-reduced-motion:reduce)"),
+        "reduced-motion override must be emitted: {}",
+        ssr.style_css
+    );
+}

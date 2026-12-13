@@ -199,7 +199,9 @@ fn canonicalize_own_text(el: &web_sys::Element, text: &str) -> Option<web_sys::T
         match node.node_type() {
             web_sys::Node::ELEMENT_NODE => seen_element = true,
             web_sys::Node::TEXT_NODE if kept.is_none() && !seen_element && !text.is_empty() => {
-                node.set_node_value(Some(text));
+                if node.node_value().as_deref() != Some(text) {
+                    node.set_node_value(Some(text));
+                }
                 kept = node.dyn_into::<web_sys::Text>().ok();
             }
             _ => {
