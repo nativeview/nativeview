@@ -7,13 +7,18 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import io.github.nativeview.android.TestScene
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ShareOutcome
 import io.github.nativeview.hybrid.SharePayload
 import io.github.nativeview.hybrid.VideoPlayerConfig
+import io.github.nativeview.video.compose.NvVideoComposeComponent
+import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,6 +97,26 @@ class ActivityLeaseTest {
         assertEquals(listOf(ShareOutcome.Dismissed, ShareOutcome.Completed), outcomes)
         second.stop().destroy()
         assertEquals(listOf(ShareOutcome.Dismissed, ShareOutcome.Completed, null, null), outcomes)
+    }
+
+    @Test
+    fun eachRuntimeSurfaceCanResolveVideoIndependently() {
+        val owner = Robolectric.buildActivity(Owner::class.java).create()
+        val hosts = owner.get().lease.hosts
+        val registry = hosts.composeRegistry()
+        val other = hosts.composeRegistry()
+        assertNotSame(registry, other)
+        val scene = TestScene().node(2, 1, 0f, 0f, 160f, 90f)
+        val table = scene.table(VideoPlayer.KEY, VideoPlayer.WORDS)
+        val session = hosts.video.createSession(2, VideoPlayerConfig())
+        scene.primary(2, 0).set(table, 2, VideoPlayer.SESSION_ID, session)
+        val state = NvSceneState()
+        NvSceneCapture.capture(scene.reader(), { null }, state, registry)
+        val node = state[scene.id(2)]!!
+        assertTrue(registry.componentAtSlot(node.componentSlot) is NvVideoComposeComponent)
+        assertNotNull(node.component)
+        assertNull(other.componentAtSlot(node.componentSlot))
+        owner.destroy()
     }
 
     @Test

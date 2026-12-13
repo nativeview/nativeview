@@ -13,8 +13,6 @@ import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
-import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.VideoPlayerConfig
 import io.github.nativeview.video.generated.NvVideoTables.Values.VideoResizeMode
 import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
 
@@ -51,6 +49,7 @@ class VideoPlayerContainerView internal constructor(
     var videoHeight: Int = 0
         private set
 
+    private val bootstrap = BootstrapSession(host)
     private var activeHolder: SurfaceHolder? = null
     private var attachedToHost: Boolean = false
     private var attachingSessionId: Int = 0
@@ -174,12 +173,20 @@ class VideoPlayerContainerView internal constructor(
         return attached
     }
 
+    /** Both Android Views and Compose present the same captured row and own only bootstrap playback. */
+    fun present(spec: VideoPlayerSpec?) {
+        if (spec == null) return bind(0)
+        val sessionId = if (spec.sessionId != 0) spec.sessionId else bootstrap.resolve(spec.initialSrc)
+        bind(sessionId, spec.fit, spec.controls, spec.posterUri)
+    }
+
     fun bind(
         sessionId: Int,
         fit: Int = VideoResizeMode.CONTAIN,
         controls: Boolean = true,
         poster: String = "",
     ) {
+        if (sessionId != bootstrap.id) bootstrap.close()
         ensureHolderCallbackRegistered()
         val normalizedFit = when (fit) {
             VideoResizeMode.CONTAIN, VideoResizeMode.COVER, VideoResizeMode.FILL -> fit
@@ -225,6 +232,7 @@ class VideoPlayerContainerView internal constructor(
     }
 
     fun detachAndCleanup() {
+        bootstrap.close()
         mainHandler.removeCallbacksAndMessages(null)
         val sid = boundSessionId
         val wasAttached = attachedToHost
@@ -328,26 +336,11 @@ class VideoPlayerContainerView internal constructor(
     }
 }
 
-/**
- * Android Views [NvAndroidNativeViewComponent] realizing `nv.video_player` ([VideoPlayer.KEY]).
- *
- * Mounts a [VideoPlayerContainerView] containing a [SurfaceView], binds the host's `session_id`
- * when non-zero, or manages a bootstrap session when `session_id == 0` and `initial_src` is a
- * valid safe URI (closing only the bootstrap session on rebind/unmount/clear, never host-owned
- * sessions).
- */
-class VideoComponent(
+/** Android Views renderer for the same video player rows presented by Compose. */
+class NvVideoAndroidComponent(
     private val host: AndroidVideoHost,
 ) : NvAndroidNativeViewComponent {
-
-    private class NodeState(
-        val nodeId: Int,
-        val view: VideoPlayerContainerView,
-        var bootstrapSessionId: Int = 0,
-        var bootstrapUri: String = "",
-    )
-
-    private val nodes = HashMap<Int, NodeState>()
+    private val views = HashMap<Int, VideoPlayerContainerView>()
 
     override fun tableKey(): Key64 = VideoPlayer.KEY
 
@@ -361,10 +354,8 @@ class VideoComponent(
         density: Float,
     ): View {
         val view = VideoPlayerContainerView(context, this.host)
-        val state = NodeState(nodeId = nodeId, view = view)
-        val prev = nodes.put(nodeId, state)
-        if (prev != null) releaseNode(prev)
-        applyRow(state, scene, table)
+        views.put(nodeId, view)?.detachAndCleanup()
+        view.present(VideoPlayerSpec.capture(scene, table, scene.resolve(nodeId)))
         return view
     }
 
@@ -377,133 +368,19 @@ class VideoComponent(
         density: Float,
         full: Boolean,
     ) {
-        val state = nodes[nodeId] ?: return
-        if (state.view !== view) return
-        applyRow(state, scene, table)
+        val current = views[nodeId] ?: return
+        if (current === view) current.present(VideoPlayerSpec.capture(scene, table, scene.resolve(nodeId)))
     }
 
     override fun unmount(view: View, nodeId: Int) {
-        val state = nodes[nodeId] ?: return
-        if (state.view !== view) return
-        nodes.remove(nodeId)
-        releaseNode(state)
+        if (views[nodeId] === view) views.remove(nodeId)?.detachAndCleanup()
     }
 
     override fun clear() {
-        val live = ArrayList(nodes.values)
-        nodes.clear()
-        for (state in live) {
-            releaseNode(state)
-        }
+        val live = views.values.toList()
+        views.clear()
+        for (view in live) view.detachAndCleanup()
     }
 
-    /** Number of mounted video player views (for diagnostics and tests). */
-    fun liveViews(): Int = nodes.size
-
-    private fun applyRow(state: NodeState, scene: SceneReader, table: TableReader) {
-        val row = rowOf(scene, table, state.nodeId)
-        if (row < 0) {
-            closeBootstrapIfAny(state)
-            state.view.bind(0, VideoResizeMode.CONTAIN, true, "")
-            return
-        }
-        val sessionId = table.u32(row, VideoPlayer.SESSION_ID)
-        val fit = table.u32(row, VideoPlayer.FIT)
-        val controls = table.bool(row, VideoPlayer.CONTROLS)
-        val posterUri = scene.text(table, row, VideoPlayer.POSTER_URI) ?: ""
-        val initialSrc = scene.text(table, row, VideoPlayer.INITIAL_SRC) ?: ""
-
-        if (sessionId != 0) {
-            closeBootstrapIfAny(state)
-            state.view.bind(sessionId, fit, controls, posterUri)
-            return
-        }
-
-        // Unmanaged SSR bootstrap path (`session_id == 0` with valid safe `initial_src`).
-        val validatedUri = if (initialSrc.isEmpty()) {
-            null
-        } else {
-            runCatching { UriPolicy.validateMediaUri(initialSrc) }.getOrNull()
-        }
-        if (validatedUri == null) {
-            closeBootstrapIfAny(state)
-            state.view.bind(0, fit, controls, posterUri)
-            return
-        }
-
-        if (state.bootstrapSessionId != 0) {
-            if (state.bootstrapUri != validatedUri) {
-                val updated = try {
-                    host.setSource(0L, state.bootstrapSessionId, validatedUri)
-                    true
-                } catch (e: WireCodec.DirectException) {
-                    if (e.statusCode() == WireCodec.ModStatus.NOT_FOUND.code) {
-                        state.bootstrapSessionId = 0
-                        state.bootstrapUri = ""
-                        false
-                    } else {
-                        true
-                    }
-                }
-                if (updated) {
-                    state.bootstrapUri = validatedUri
-                    state.view.bind(state.bootstrapSessionId, fit, controls, posterUri)
-                    return
-                }
-            } else {
-                state.view.bind(state.bootstrapSessionId, fit, controls, posterUri)
-                return
-            }
-        }
-
-        val createdSid = runCatching {
-            host.createSession(
-                0L,
-                VideoPlayerConfig(
-                    sourceUri = validatedUri,
-                    autoplay = false,
-                    muted = false,
-                    looping = false,
-                    allowBackgroundAudio = false,
-                    volume = 1.0f,
-                    playbackRate = 1.0f,
-                    progressIntervalMs = 0,
-                ),
-            )
-        }.getOrNull()
-        if (createdSid != null && createdSid != 0) {
-            state.bootstrapSessionId = createdSid
-            state.bootstrapUri = validatedUri
-            state.view.bind(createdSid, fit, controls, posterUri)
-        } else {
-            state.view.bind(0, fit, controls, posterUri)
-        }
-    }
-
-    private fun closeBootstrapIfAny(state: NodeState) {
-        val bootSid = state.bootstrapSessionId
-        if (bootSid != 0) {
-            if (state.view.boundSessionId == bootSid) {
-                state.view.bind(0, state.view.fitMode, state.view.controlsEnabled, state.view.posterUri)
-            }
-            runCatching { host.closeSession(0L, bootSid) }
-            state.bootstrapSessionId = 0
-            state.bootstrapUri = ""
-        }
-    }
-
-    private fun releaseNode(state: NodeState) {
-        state.view.detachAndCleanup()
-        val bootSid = state.bootstrapSessionId
-        if (bootSid != 0) {
-            runCatching { host.closeSession(0L, bootSid) }
-            state.bootstrapSessionId = 0
-            state.bootstrapUri = ""
-        }
-    }
-
-    private fun rowOf(scene: SceneReader, table: TableReader, nodeId: Int): Int {
-        val index = scene.resolve(nodeId)
-        return if (index <= 0) -1 else scene.rowOf(table, index)
-    }
+    fun liveViews(): Int = views.size
 }

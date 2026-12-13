@@ -40,6 +40,9 @@ class NvAndroidDirectHosts private constructor(context: Context) : AutoCloseable
     val haptics = AndroidHapticsHost(context)
     val gpuSurface = AndroidGpuSurfaceHost()
 
+    /** Each surface gets its own table slots while sharing the registered session store. */
+    fun composeRegistry() = NvStandardAndroidComponents.composeRegistry(video)
+
     private val regs = mutableListOf<AutoCloseable>()
 
     private fun register() {

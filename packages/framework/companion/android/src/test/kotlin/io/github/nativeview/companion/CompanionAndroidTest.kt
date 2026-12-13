@@ -18,7 +18,6 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvRuntimeAbi
-import io.github.nativeview.video.generated.NvVideoTables
 import io.github.nativeview.webview.generated.NvWebviewTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -344,7 +343,7 @@ class CompanionAndroidTest {
         val modules = activity.inspectModules()!!
         val registry = modules.composeRegistry()
         assertTrue(registry.size >= 26)
-        assertEquals(NvVideoTables.VideoPlayer.KEY, VideoComposeComponent(modules.standardHosts.hosts.video).tableKey)
+        assertEquals(modules.standardHosts.hosts.composeRegistry().size + 2, registry.size)
         assertEquals(NvWebviewTables.WebView.KEY, WebViewComposeComponent(modules.webViewHost).tableKey)
         assertEquals(NvCameraTables.CameraPreview.KEY, CameraPreviewComposeComponent(modules.cameraHost).tableKey)
 

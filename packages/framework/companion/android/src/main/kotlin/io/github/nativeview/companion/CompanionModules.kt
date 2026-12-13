@@ -13,7 +13,6 @@ import io.github.nativeview.camera.CameraBarcodeDecoder
 import io.github.nativeview.camera.NativeBarcodeDecoder
 import io.github.nativeview.compose.NvAndroidDirectHosts
 import io.github.nativeview.compose.NvComposeComponentRegistry
-import io.github.nativeview.compose.NvStandardAndroidComponents
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.hybrid.CameraHostBridge
 import io.github.nativeview.hybrid.MediaPickerHostBridge
@@ -110,10 +109,9 @@ class CompanionModules(
         registerCompanionDirectHosts()
     }
 
-    /** Full Compose component registry including standard pack + `video`, `webview`, and `camera`. */
+    /** Full Compose component registry including standard pack + `webview` and `camera`. */
     fun composeRegistry(): NvComposeComponentRegistry =
-        NvStandardAndroidComponents.composeRegistry()
-            .register(VideoComposeComponent(standardHosts.hosts.video))
+        standardHosts.hosts.composeRegistry()
             .register(WebViewComposeComponent(webViewHost))
             .register(CameraPreviewComposeComponent(cameraHost))
 

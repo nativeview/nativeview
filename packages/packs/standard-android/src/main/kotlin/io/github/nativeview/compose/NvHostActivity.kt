@@ -43,7 +43,8 @@ open class NvHostActivity : ComponentActivity() {
         val metrics = resources.displayMetrics
         val density = if (metrics.density > 0f) metrics.density else 1f
         val main = Handler(Looper.getMainLooper())
-        directHosts = NvAndroidDirectHosts.acquireForActivity(this)
+        val services = NvAndroidDirectHosts.acquireForActivity(this)
+        directHosts = services
         splash = ActivitySplash.onCreate(this, savedInstanceState)
         // Registers Linking and replays this Activity's deep link (not a pairing intent) into its
         // fresh runtime, targeted at the Activity's own (recreation-stable) surface id.
@@ -51,7 +52,7 @@ open class NvHostActivity : ComponentActivity() {
         val l = ActivityLinking.onCreate(this, savedInstanceState, if (initialPair == null) intent else null)
         linking = l
         val host = NativeRuntimeHost(l.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
-        val c = NvSurfaceController(host, NvStandardAndroidComponents.composeRegistry())
+        val c = NvSurfaceController(host, services.hosts.composeRegistry())
         controller = c
         c.start(
             initialPair ?: sourceOf(
@@ -62,7 +63,7 @@ open class NvHostActivity : ComponentActivity() {
             ),
         )
         setContent {
-            BindComposeHaptics(directHosts?.hosts?.haptics)
+            BindComposeHaptics(services.hosts.haptics)
             Box(Modifier.fillMaxSize()) {
                 NvSurface(c, Modifier.fillMaxSize())
                 c.error?.let { BasicText(it, Modifier.padding(20.dp), style = TextStyle(color = Color.White)) }

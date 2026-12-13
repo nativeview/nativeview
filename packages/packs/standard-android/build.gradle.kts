@@ -105,6 +105,7 @@ dependencies {
     api("io.github.nativeview:nativeview-toggle-android")
     api("io.github.nativeview:nativeview-toggle-compose")
     api("io.github.nativeview:nativeview-video-android")
+    api("io.github.nativeview:nativeview-video-compose")
     api("io.github.nativeview:nativeview-webview-android")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")

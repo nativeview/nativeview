@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.nativeview.android.NvAndroidFrameScheduler
 import io.github.nativeview.compose.NativeRuntimeHost
-import io.github.nativeview.compose.NvComposeComponentRegistry
 import io.github.nativeview.compose.NvRuntimeHost
 import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.haptics.compose.BindComposeHaptics
@@ -105,12 +104,11 @@ open class NvCompanionActivity : ComponentActivity() {
         val handler = Handler(Looper.getMainLooper())
         mainHandler = handler
         val ownerExecutor = Executor { handler.post(it) }
-        val registry: NvComposeComponentRegistry = modules.composeRegistry()
 
         val primaryId = modules.surfaceId()
         val primaryScheduler = NvAndroidFrameScheduler(handler, this)
         val primaryHost = createRuntimeHost(primaryId, widthDp, heightDp, density, ownerExecutor, primaryScheduler)
-        val primary = NvSurfaceController(primaryHost, registry)
+        val primary = NvSurfaceController(primaryHost, modules.composeRegistry())
         primaryController = primary
 
         val sheetHost = createRuntimeHost(
@@ -121,7 +119,7 @@ open class NvCompanionActivity : ComponentActivity() {
             ownerExecutor,
             NvAndroidFrameScheduler(handler, this),
         )
-        val sheet = NvSurfaceController(sheetHost, registry)
+        val sheet = NvSurfaceController(sheetHost, modules.composeRegistry())
         devSheetController = sheet
 
         val dataRoot = File(filesDir, "nv_companion").apply { mkdirs() }.absolutePath

@@ -19,11 +19,7 @@ import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
-import io.github.nativeview.hybrid.VideoPlayerConfig
 import io.github.nativeview.hybrid.WebViewConfig
-import io.github.nativeview.video.AndroidVideoHost
-import io.github.nativeview.video.VideoPlayerContainerView
-import io.github.nativeview.video.generated.NvVideoTables
 import io.github.nativeview.webview.AndroidWebViewHost
 import io.github.nativeview.webview.generated.NvWebviewTables
 
@@ -72,115 +68,6 @@ class CameraPreviewComposeComponent(
                 }
             },
             onRelease = { view -> view.unbind() },
-        )
-    }
-}
-
-@Immutable
-internal data class VideoPlayerSnapshot(
-    val sessionId: Int,
-    val fit: Int,
-    val controls: Boolean,
-    val posterUri: String,
-    val initialSrc: String,
-) : NvComponentSnapshot
-
-private class VideoBootstrapHolder(private val host: AndroidVideoHost) {
-    var sessionId: Int = 0
-    var src: String = ""
-
-    fun resolveSession(explicitId: Int, initialSrc: String): Int {
-        if (explicitId != 0) {
-            release()
-            return explicitId
-        }
-        if (initialSrc.isEmpty()) {
-            release()
-            return 0
-        }
-        if (sessionId != 0 && src == initialSrc) return sessionId
-        release()
-        val created = runCatching {
-            host.createSession(
-                0L,
-                VideoPlayerConfig(
-                    sourceUri = initialSrc,
-                    autoplay = false,
-                    muted = false,
-                    looping = false,
-                    allowBackgroundAudio = false,
-                    volume = 1.0f,
-                    playbackRate = 1.0f,
-                    progressIntervalMs = 0,
-                ),
-            )
-        }.getOrDefault(0)
-        if (created != 0) {
-            sessionId = created
-            src = initialSrc
-        }
-        return created
-    }
-
-    fun release() {
-        val sid = sessionId
-        sessionId = 0
-        src = ""
-        if (sid != 0) runCatching { host.closeSession(0L, sid) }
-    }
-}
-
-/**
- * Jetpack Compose native-view component for `nv.video.player` backed by [VideoPlayerContainerView]
- * and [AndroidVideoHost].
- */
-class VideoComposeComponent(
-    private val host: AndroidVideoHost,
-) : NvComposeNativeViewComponent {
-    override val tableKey: Key64 = NvVideoTables.VideoPlayer.KEY
-
-    override fun capture(
-        scene: SceneReader,
-        table: TableReader,
-        nodeIndex: Int,
-        resources: NvResourceLookup,
-        prev: NvComponentSnapshot?,
-        reusable: (Int) -> Boolean,
-    ): NvComponentSnapshot? {
-        val row = scene.rowOf(table, nodeIndex)
-        if (row < 0) return null
-        return VideoPlayerSnapshot(
-            sessionId = table.u32(row, NvVideoTables.VideoPlayer.SESSION_ID),
-            fit = table.u32(row, NvVideoTables.VideoPlayer.FIT),
-            controls = table.bool(row, NvVideoTables.VideoPlayer.CONTROLS),
-            posterUri = scene.text(table, row, NvVideoTables.VideoPlayer.POSTER_URI).orEmpty(),
-            initialSrc = scene.text(table, row, NvVideoTables.VideoPlayer.INITIAL_SRC).orEmpty(),
-        )
-    }
-
-    @Composable
-    override fun Content(
-        node: NvNode,
-        snapshot: NvComponentSnapshot,
-        modifier: Modifier,
-        controller: NvSurfaceController,
-        visible: Boolean,
-        children: @Composable () -> Unit,
-    ) {
-        val snap = snapshot as? VideoPlayerSnapshot ?: return
-        val bootstrap = remember(node.id, host) { VideoBootstrapHolder(host) }
-        DisposableEffect(bootstrap) { onDispose { bootstrap.release() } }
-        AndroidView(
-            modifier = modifier,
-            factory = { ctx -> VideoPlayerContainerView(ctx, host) },
-            update = { view ->
-                val sid = if (visible) bootstrap.resolveSession(snap.sessionId, snap.initialSrc) else 0
-                view.bind(sid, snap.fit, snap.controls, snap.posterUri)
-            },
-            onRelease = { view ->
-                view.detachAndCleanup()
-                bootstrap.release()
-            },
         )
     }
 }

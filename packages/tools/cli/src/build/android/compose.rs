@@ -131,6 +131,7 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/modules/toggle/android", "nativeview-toggle-android"),
         ("packages/modules/toggle/compose", "nativeview-toggle-compose"),
         ("packages/modules/video/android", "nativeview-video-android"),
+        ("packages/modules/video/compose", "nativeview-video-compose"),
         ("packages/modules/web-auth/android", "nativeview-web-auth-android"),
         ("packages/modules/webview/android", "nativeview-webview-android"),
         ("packages/packs/standard-android", "nativeview-standard-android"),

@@ -81,5 +81,6 @@ if (gradle.parent == null) {
     includeBuild("../../modules/toggle/android") { name = "nativeview-toggle-android" }
     includeBuild("../../modules/toggle/compose") { name = "nativeview-toggle-compose" }
     includeBuild("../../modules/video/android") { name = "nativeview-video-android" }
+    includeBuild("../../modules/video/compose") { name = "nativeview-video-compose" }
     includeBuild("../../modules/webview/android") { name = "nativeview-webview-android" }
 }

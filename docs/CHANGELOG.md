@@ -6,7 +6,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Android services in Compose apps
 
-The Compose host loads the native runtime before registering Android services, including clipboard, filesystem, sharing and video playback. Apps can share text and `content://` attachments through `DirectShareClient`. The share sheet and document picker follow the foreground activity, and overlapping activities keep their playback sessions until the owning surface closes.
+The Compose host loads the native runtime before registering Android services, including clipboard, filesystem, sharing and video playback. Apps can share text and `content://` attachments through `DirectShareClient`. The share sheet and document picker follow the foreground activity.
+
+The generated Compose app and Companion render `VideoPlayer` using the same sessions created by `DirectVideoClient`. Removing a player view releases its presentation and any session it created from `initial_src`. An app-created session remains available until the app or its owning surface closes it.
 
 ---
 

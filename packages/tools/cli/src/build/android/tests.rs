@@ -353,7 +353,9 @@ android = "compose"
         "packages/modules/native-component/compose",
         "packages/modules/shader/android",
         "packages/modules/shader/compose",
+        "packages/modules/share/android",
         "packages/modules/video/android",
+        "packages/modules/video/compose",
         "packages/modules/webview/android",
     ] {
         assert!(base_settings.contains(rel), "missing transitive includeBuild: {rel}");
