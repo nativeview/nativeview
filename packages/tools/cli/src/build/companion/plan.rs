@@ -429,7 +429,7 @@ fn format_android_plan(
     for abi in &abis {
         let triple = android_abi_rust_triple(abi).unwrap_or("aarch64-linux-android");
         let comp = companion_android_lib_spec(sdk_root.path(), &app.target_directory, triple, plan.release, BTreeMap::new());
-        let img = android_image_cabi_spec_for_target(sdk_root.path(), &app.target_directory, triple, plan.release, BTreeMap::new());
+        let img = android_image_cabi_spec_for_target(sdk_root.path(), &app.target_directory, triple, plan.profile, BTreeMap::new());
         out.push_str(&format!(
             "  [{abi}] cmd cargo {}\n  [{abi}] cmd cargo {}\n  [{abi}] jni libnv_android_shell.so (-DNV_ENABLE_COMPANION=ON, links {COMPANION_ANDROID_LIB_FILE})\n",
             comp.cargo_args_with_rustc(&companion_android_lib_rustc_args()).join(" "),

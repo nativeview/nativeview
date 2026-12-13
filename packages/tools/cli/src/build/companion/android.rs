@@ -323,7 +323,7 @@ pub(crate) fn build_android_companion(
                 sdk_root.path(),
                 &app.target_directory,
                 triple,
-                plan.release,
+                plan.profile,
                 env_map,
             ),
             &android_image_cabi_rustc_args(),
