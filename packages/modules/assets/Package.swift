@@ -12,7 +12,11 @@ let package = Package(
             name: "NativeViewAssetsAppleCore",
             path: "apple/Sources/NativeViewAssetsAppleCore",
             publicHeadersPath: "include",
-            linkerSettings: [.linkedFramework("Foundation")]
+            linkerSettings: [
+                .linkedFramework("Foundation"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreText"),
+            ]
         ),
         .testTarget(
             name: "NativeViewAssetsAppleTests",

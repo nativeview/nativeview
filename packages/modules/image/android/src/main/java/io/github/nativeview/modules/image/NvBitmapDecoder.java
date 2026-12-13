@@ -13,13 +13,19 @@ import io.github.nativeview.mediafit.generated.NvMediaFitValues;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Half-octave decode-bucket quantization and Android {@link ImageDecoder} / two-pass
@@ -31,6 +37,10 @@ final class NvBitmapDecoder {
     private static final int HTTP_CONNECT_TIMEOUT_MS = 10_000;
     private static final int HTTP_READ_TIMEOUT_MS = 15_000;
     private static final int MAX_HTTP_REDIRECTS = 5;
+    private static final String ASSET_MANIFEST_FILENAME = "assets.nvmanifest";
+    private static final AtomicLong REMOTE_TMP_SEQ = new AtomicLong(1L);
+    private static volatile boolean manifestLoaded = false;
+    private static volatile NvAssetManifest cachedManifest = null;
 
     static float clampResizeMultiplier(float mult) {
         if (!Float.isFinite(mult) || mult <= 0f) return 1f;
@@ -124,7 +134,14 @@ final class NvBitmapDecoder {
                 // Same path policy as every platform (`nativeview-assets`): strict decoding, no traversal.
                 final NvAssetPath.Decoded asset = NvAssetPath.decodeRelative(assetRel);
                 if (appContext == null || asset.status != NvAssetPath.Status.OK) return null;
-                return decodeAssetScaled(appContext.getAssets(), asset.path, reqW, reqH, fit);
+                try {
+                    final Decoded local = decodeAssetScaled(appContext.getAssets(), asset.path, reqW, reqH, fit);
+                    if (local != null) return local;
+                } catch (FileNotFoundException ignored) {
+                    // Local APK miss: fall through to NVAM0001 remote manifest lookup.
+                }
+                final byte[] remoteBytes = loadRemoteManifestAsset(appContext, asset.path);
+                return remoteBytes != null ? decodeByteArrayScaled(remoteBytes, reqW, reqH, fit) : null;
             }
             if (url.startsWith("file://")) {
                 return decodeFileScaled(url.substring("file://".length()), reqW, reqH, fit);
@@ -137,6 +154,153 @@ final class NvBitmapDecoder {
             return null;
         }
         return null;
+    }
+
+    private static NvAssetManifest loadAppManifest(Context appContext) {
+        if (manifestLoaded) return cachedManifest;
+        synchronized (NvBitmapDecoder.class) {
+            if (manifestLoaded) return cachedManifest;
+            NvAssetManifest parsed = null;
+            try (InputStream in = appContext.getAssets().open(ASSET_MANIFEST_FILENAME)) {
+                final ByteArrayOutputStream out = new ByteArrayOutputStream(4096);
+                final byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    if (out.size() + n > (int) Math.min(Integer.MAX_VALUE, NvAssetPath.MAX_BYTES)) {
+                        parsed = null;
+                        break;
+                    }
+                    out.write(buf, 0, n);
+                }
+                if (out.size() > 0) {
+                    parsed = NvAssetManifest.parse(out.toByteArray());
+                }
+            } catch (IOException ignored) {
+                parsed = null;
+            }
+            cachedManifest = parsed;
+            manifestLoaded = true;
+            return parsed;
+        }
+    }
+
+    private static byte[] loadRemoteManifestAsset(Context appContext, String relPath) {
+        final NvAssetManifest manifest = loadAppManifest(appContext);
+        if (manifest == null) return null;
+        final NvAssetManifest.Entry entry = manifest.lookup(relPath);
+        if (entry == null || !entry.isRemote() || entry.size < 0 || entry.size > NvAssetPath.MAX_BYTES) {
+            return null;
+        }
+        final int maxBytes = (int) Math.min(Integer.MAX_VALUE, NvAssetPath.MAX_BYTES);
+        final String hex = entry.sha256Hex();
+        final File cacheDir = new File(appContext.getCacheDir(), "nv-assets-cache");
+        final File cacheFile = new File(cacheDir, hex);
+        if (cacheFile.isFile()) {
+            final byte[] cached = readFileBounded(cacheFile, maxBytes);
+            if (cached != null && sha256Matches(cached, entry.sha256)) {
+                return cached;
+            }
+            cacheFile.delete();
+        }
+        final String remoteUrl = manifest.remoteUrl(entry);
+        if (remoteUrl == null) return null;
+        final boolean allowLoopback = NvAssetManifest.isLoopbackUrl(manifest.baseUrl());
+        final byte[] fetched = fetchRemoteAssetBytes(remoteUrl, maxBytes, allowLoopback);
+        if (fetched == null || !sha256Matches(fetched, entry.sha256)) return null;
+        writeFileAtomic(cacheDir, cacheFile, hex, fetched);
+        return fetched;
+    }
+
+    private static boolean isAllowedRemoteAssetUrl(URL url, boolean allowLoopback) {
+        if (url == null) return false;
+        final String proto = url.getProtocol() != null ? url.getProtocol().toLowerCase(Locale.ROOT) : "";
+        if ("https".equals(proto)) return true;
+        return allowLoopback && "http".equals(proto) && NvAssetManifest.isLoopbackUrl(url.toString());
+    }
+
+    private static byte[] fetchRemoteAssetBytes(String initialUrl, int maxBytes, boolean allowLoopback) {
+        String current = initialUrl.trim();
+        for (int hop = 0; hop <= MAX_HTTP_REDIRECTS; hop++) {
+            HttpURLConnection conn = null;
+            try {
+                final URL parsed = new URL(current);
+                if (!isAllowedRemoteAssetUrl(parsed, allowLoopback)) return null;
+                conn = (HttpURLConnection) parsed.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(HTTP_READ_TIMEOUT_MS);
+                final int status = conn.getResponseCode();
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    final String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.isEmpty()) return null;
+                    final URL next = new URL(parsed, loc);
+                    if (!isAllowedRemoteAssetUrl(next, allowLoopback)) return null;
+                    current = next.toString();
+                    continue;
+                }
+                if (status < 200 || status >= 300) return null;
+                final long contentLen = conn.getContentLengthLong();
+                if (contentLen > maxBytes) return null;
+                try (InputStream in = conn.getInputStream()) {
+                    final ByteArrayOutputStream out = new ByteArrayOutputStream(
+                            contentLen > 0 && contentLen <= 256 * 1024 ? (int) contentLen : 8192);
+                    final byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        if (out.size() + n > maxBytes) return null;
+                        out.write(buf, 0, n);
+                    }
+                    return out.size() > 0 ? out.toByteArray() : null;
+                }
+            } catch (IOException ignored) {
+                return null;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
+    private static boolean sha256Matches(byte[] bytes, byte[] expected) {
+        try {
+            final byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            return Arrays.equals(digest, expected);
+        } catch (NoSuchAlgorithmException e) {
+            return false;
+        }
+    }
+
+    private static byte[] readFileBounded(File file, int maxBytes) {
+        if (file.length() <= 0L || file.length() > maxBytes) return null;
+        try (FileInputStream in = new FileInputStream(file)) {
+            final ByteArrayOutputStream out = new ByteArrayOutputStream((int) file.length());
+            final byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                if (out.size() + n > maxBytes) return null;
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private static void writeFileAtomic(File dir, File dst, String hex, byte[] bytes) {
+        if (!dir.isDirectory() && !dir.mkdirs()) return;
+        final File tmp = new File(dir, ".tmp." + hex + "." + REMOTE_TMP_SEQ.getAndIncrement());
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(bytes);
+            out.flush();
+        } catch (IOException ignored) {
+            tmp.delete();
+            return;
+        }
+        if (!tmp.renameTo(dst)) {
+            if (!dst.delete() || !tmp.renameTo(dst)) {
+                tmp.delete();
+            }
+        }
     }
 
     private static boolean isHttpUrl(String url) {

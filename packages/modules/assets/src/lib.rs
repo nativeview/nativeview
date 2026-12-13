@@ -54,6 +54,8 @@ mod apple;
 mod async_font;
 #[cfg(not(target_arch = "wasm32"))]
 mod cache;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod c_api;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 mod font;
@@ -64,6 +66,8 @@ mod source;
 mod status;
 mod web;
 
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
+pub use apple::register_apple_font_bytes;
 #[cfg(not(target_arch = "wasm32"))]
 pub use async_font::{AsyncFontLoader, AsyncFontStatus, FontRegisterFn};
 #[cfg(not(target_arch = "wasm32"))]

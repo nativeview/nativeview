@@ -1,0 +1,189 @@
+//! Thin C ABI over [`HybridAssetSource`] / [`BundleAssetSource`] for C++ desktop shells
+//! (GTK, Qt, Windows) and Dart/Flutter FFI, so every native host shares one `NVAM0001` +
+//! SSRF-hardened HTTP + SHA-256 + bounded disk-cache implementation.
+//!
+//! Status codes match `NvAssetStatus` in `cxx/include/nv/assets/path.h` and `crate::status`.
+
+use std::ffi::{c_char, c_void};
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use nativeview_resources::{AssetError, AssetSource};
+
+use crate::remote::HybridAssetSource;
+use crate::source::{bundle_asset_root, BundleAssetSource};
+
+/// C callback receiving asset bytes synchronously when a load succeeds.
+pub type NvAssetBytesCb = unsafe extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
+
+enum ResolvedSource {
+    Hybrid(HybridAssetSource),
+    Bundle(BundleAssetSource),
+}
+
+impl ResolvedSource {
+    fn load(&self, uri: &str) -> Option<Result<nativeview_resources::AssetPayload, AssetError>> {
+        match self {
+            Self::Hybrid(h) => h.load(uri),
+            Self::Bundle(b) => b.load(uri),
+        }
+    }
+}
+
+/// Opaque C ABI handle owning a [`HybridAssetSource`] (or [`BundleAssetSource`] when no
+/// `assets.nvmanifest` is present).
+pub struct NvHybridAssetSource {
+    inner: ResolvedSource,
+}
+
+fn build_source(root: Option<PathBuf>, cache_dir: Option<PathBuf>) -> Option<NvHybridAssetSource> {
+    let root = root.or_else(bundle_asset_root)?;
+    if let Ok(Some(hybrid)) = HybridAssetSource::try_from_bundle_root(&root, cache_dir) {
+        return Some(NvHybridAssetSource {
+            inner: ResolvedSource::Hybrid(hybrid),
+        });
+    }
+    Some(NvHybridAssetSource {
+        inner: ResolvedSource::Bundle(BundleAssetSource::from_dir(root)),
+    })
+}
+
+fn error_to_status(err: &AssetError, size_out: *mut u64) -> i32 {
+    match *err {
+        AssetError::InvalidUri(_) => 2,      // NV_ASSET_INVALID_URI
+        AssetError::InvalidEncoding => 3,    // NV_ASSET_INVALID_ENCODING
+        AssetError::PathTraversal => 4,      // NV_ASSET_PATH_TRAVERSAL
+        AssetError::NotFound => 5,           // NV_ASSET_NOT_FOUND
+        AssetError::NotRegularFile => 6,     // NV_ASSET_NOT_REGULAR_FILE
+        AssetError::TooLarge { size, .. } => {
+            if !size_out.is_null() {
+                // SAFETY: caller provided a valid writable pointer (or NULL).
+                unsafe { *size_out = size as u64 };
+            }
+            7 // NV_ASSET_TOO_LARGE
+        }
+        AssetError::Io(_) | AssetError::Unsupported => 8, // NV_ASSET_IO
+    }
+}
+
+unsafe fn slice_str<'a>(ptr: *const c_char, len: usize) -> Option<&'a str> {
+    if ptr.is_null() || len == 0 {
+        return None;
+    }
+    // SAFETY: caller guarantees `ptr..ptr+len` is valid for the duration of the FFI call.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
+    std::str::from_utf8(bytes).ok()
+}
+
+/// Creates a new [`NvHybridAssetSource`] rooted at `root_ptr` (NULL = auto-discovered bundle root)
+/// with optional `cache_dir_ptr` (NULL = platform default caches directory).
+///
+/// # Safety
+/// Non-null `(ptr, len)` pairs must point to valid UTF-8 memory for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_assets_hybrid_create(
+    root_ptr: *const c_char,
+    root_len: usize,
+    cache_dir_ptr: *const c_char,
+    cache_dir_len: usize,
+) -> *mut NvHybridAssetSource {
+    let root = if root_ptr.is_null() || root_len == 0 {
+        None
+    } else {
+        let Some(s) = (unsafe { slice_str(root_ptr, root_len) }) else {
+            return std::ptr::null_mut();
+        };
+        Some(PathBuf::from(s))
+    };
+    let cache_dir = if cache_dir_ptr.is_null() || cache_dir_len == 0 {
+        None
+    } else {
+        let Some(s) = (unsafe { slice_str(cache_dir_ptr, cache_dir_len) }) else {
+            return std::ptr::null_mut();
+        };
+        Some(PathBuf::from(s))
+    };
+    match build_source(root, cache_dir) {
+        Some(src) => Box::into_raw(Box::new(src)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Destroys a handle previously returned by [`nv_assets_hybrid_create`]. No-op on NULL.
+///
+/// # Safety
+/// `handle` must be NULL or a live pointer returned by [`nv_assets_hybrid_create`] not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_assets_hybrid_destroy(handle: *mut NvHybridAssetSource) {
+    if !handle.is_null() {
+        // SAFETY: `handle` was allocated by `Box::into_raw` in `nv_assets_hybrid_create`.
+        unsafe { drop(Box::from_raw(handle)) };
+    }
+}
+
+/// Resolves `uri` (`asset://<rel>`) through `handle`, emitting bytes synchronously via `on_bytes`
+/// and returning an `NvAssetStatus` code (`0` = `NV_ASSET_OK`, `1` = `NV_ASSET_NOT_HANDLED`).
+///
+/// # Safety
+/// `handle`, `(uri_ptr, uri_len)`, and `on_bytes` must be valid; `size_out` may be NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_assets_hybrid_load(
+    handle: *const NvHybridAssetSource,
+    uri_ptr: *const c_char,
+    uri_len: usize,
+    max_bytes: u64,
+    size_out: *mut u64,
+    on_bytes: Option<NvAssetBytesCb>,
+    ctx: *mut c_void,
+) -> i32 {
+    let Some(cb) = on_bytes else {
+        return 2; // NV_ASSET_INVALID_URI
+    };
+    if handle.is_null() || uri_ptr.is_null() {
+        return 2;
+    }
+    let Some(uri) = (unsafe { slice_str(uri_ptr, uri_len) }) else {
+        return 3; // NV_ASSET_INVALID_ENCODING
+    };
+    // SAFETY: `handle` is non-null and valid for the duration of this call.
+    let src = unsafe { &*handle };
+    match src.inner.load(uri) {
+        None => 1, // NV_ASSET_NOT_HANDLED
+        Some(Err(err)) => error_to_status(&err, size_out),
+        Some(Ok(payload)) => {
+            let bytes: &[u8] = &payload.bytes;
+            if (bytes.len() as u64) > max_bytes {
+                if !size_out.is_null() {
+                    // SAFETY: `size_out` is non-null.
+                    unsafe { *size_out = bytes.len() as u64 };
+                }
+                return 7; // NV_ASSET_TOO_LARGE
+            }
+            // SAFETY: `bytes` is live for the synchronous callback invocation.
+            unsafe { cb(ctx, bytes.as_ptr(), bytes.len()) };
+            0 // NV_ASSET_OK
+        }
+    }
+}
+
+/// Process-global one-shot resolver backed by auto-discovered [`HybridAssetSource`] (or
+/// [`BundleAssetSource`] when no `assets.nvmanifest` exists).
+///
+/// # Safety
+/// `(uri_ptr, uri_len)` and `on_bytes` must be valid; `size_out` may be NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_assets_hybrid_resolve_default(
+    uri_ptr: *const c_char,
+    uri_len: usize,
+    max_bytes: u64,
+    size_out: *mut u64,
+    on_bytes: Option<NvAssetBytesCb>,
+    ctx: *mut c_void,
+) -> i32 {
+    static DEFAULT_SOURCE: OnceLock<Option<NvHybridAssetSource>> = OnceLock::new();
+    let Some(src) = DEFAULT_SOURCE.get_or_init(|| build_source(None, None)).as_ref() else {
+        return 5; // NV_ASSET_NOT_FOUND
+    };
+    // SAFETY: forwarded to `nv_assets_hybrid_load` with valid static reference.
+    unsafe { nv_assets_hybrid_load(src, uri_ptr, uri_len, max_bytes, size_out, on_bytes, ctx) }
+}

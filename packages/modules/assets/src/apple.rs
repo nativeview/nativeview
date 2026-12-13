@@ -23,6 +23,7 @@ unsafe extern "C" {
         on_bytes: BytesCb,
         ctx: *mut c_void,
     ) -> i32;
+    fn nv_assets_apple_rs_register_font_bytes(bytes: *const u8, len: usize) -> i32;
 }
 
 unsafe extern "C" fn collect(ctx: *mut c_void, ptr: *const u8, len: usize) {
@@ -64,4 +65,14 @@ pub(crate) fn read(root: &Path, uri: &str, max_bytes: usize) -> Result<AssetPayl
         )
     };
     asset_status_result(rc, size, max_bytes).map(|()| AssetPayload::new(buf))
+}
+
+/// Registers raw TrueType/OpenType font bytes into CoreText (`CTFontManagerRegisterGraphicsFont`).
+#[must_use]
+pub fn register_apple_font_bytes(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    // SAFETY: `bytes` is a valid slice for the synchronous FFI call.
+    unsafe { nv_assets_apple_rs_register_font_bytes(bytes.as_ptr(), bytes.len()) != 0 }
 }

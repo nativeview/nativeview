@@ -1,5 +1,7 @@
 #import "nv/assets/apple/core.h"
 
+#import <CoreGraphics/CoreGraphics.h>
+#import <CoreText/CoreText.h>
 #import "../../../cxx/include/nv/assets/apple.h"
 
 #if !__has_feature(objc_arc)
@@ -28,5 +30,30 @@ int32_t nv_assets_apple_read(const char *root, size_t root_len, const char *uri,
     if (data == nil) return status;
     on_bytes(ctx, (const uint8_t *)data.bytes, data.length);
     return NV_ASSET_OK;
+  }
+}
+
+int32_t nv_assets_apple_register_font_bytes(const uint8_t *bytes, size_t len) {
+  if (bytes == NULL || len == 0u) return 0;
+  @autoreleasepool {
+    NSData *data = [NSData dataWithBytes:bytes length:len];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (provider == NULL) return 0;
+    CGFontRef font = CGFontCreateWithDataProvider(provider);
+    CGDataProviderRelease(provider);
+    if (font == NULL) return 0;
+    CFErrorRef err = NULL;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    const bool ok = CTFontManagerRegisterGraphicsFont(font, &err);
+#pragma clang diagnostic pop
+    CGFontRelease(font);
+    if (ok) return 1;
+    bool already_registered = false;
+    if (err != NULL) {
+      already_registered = (CFErrorGetCode(err) == kCTFontManagerErrorAlreadyRegistered);
+      CFRelease(err);
+    }
+    return already_registered ? 1 : 0;
   }
 }

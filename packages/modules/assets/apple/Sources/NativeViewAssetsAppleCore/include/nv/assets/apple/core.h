@@ -17,6 +17,7 @@ extern "C" {
 #ifdef NV_ASSETS_APPLE_RUST_BUILD
 #define nv_assets_apple_root nv_assets_apple_rs_root
 #define nv_assets_apple_read nv_assets_apple_rs_read
+#define nv_assets_apple_register_font_bytes nv_assets_apple_rs_register_font_bytes
 #endif
 
 typedef void (*nv_assets_apple_bytes_cb)(void *ctx, const uint8_t *ptr, size_t len);
@@ -29,6 +30,10 @@ int32_t nv_assets_apple_root(nv_assets_apple_bytes_cb on_root, void *ctx);
  * `*size_out`, nullable, for NV_ASSET_TOO_LARGE). */
 int32_t nv_assets_apple_read(const char *root, size_t root_len, const char *uri, size_t uri_len, uint64_t max_bytes,
                              uint64_t *size_out, nv_assets_apple_bytes_cb on_bytes, void *ctx);
+
+/* Registers raw TrueType/OpenType font bytes into CoreText (`CTFontManagerRegisterGraphicsFont`).
+ * Returns 1 on success (including already-registered), 0 on invalid font data or error. */
+int32_t nv_assets_apple_register_font_bytes(const uint8_t *bytes, size_t len);
 
 #ifdef __cplusplus
 }
