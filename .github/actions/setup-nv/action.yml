@@ -1,8 +1,8 @@
 name: Setup NativeView CLI (nv)
 description: >-
-  Installs optional Rust compilation targets and native build tools (cmake, ninja),
-  optionally caches Cargo and target artifacts, builds the NativeView CLI (`nv`) from
-  an SDK checkout or submodule, and adds it to PATH.
+  Installs optional Rust compilation targets, native build tools (cmake, ninja), and sccache
+  (with GitHub Actions Cache backend for Rust + CMake), caches the compiled `nv` binary across
+  runs even on downstream job failures, and adds `nv` to PATH.
 
 inputs:
   sdk-root:
@@ -27,8 +27,14 @@ inputs:
     default: "true"
   cache:
     description: >-
-      When `'true'`, caches `~/.cargo/registry`, `~/.cargo/git`, and `<sdk-root>/target`
-      keyed on `<sdk-root>/Cargo.lock` and runner OS/architecture.
+      When `'true'`, caches the compiled `nv` binary and Cargo registry/git keyed on
+      `Cargo.lock` and `packages/tools/cli` source hash (saved immediately after building `nv`).
+    required: false
+    default: "true"
+  sccache:
+    description: >-
+      When `'true'`, sets up `sccache` with the GitHub Actions Cache backend (`SCCACHE_GHA_ENABLED=true`)
+      for both Rust (`RUSTC_WRAPPER=sccache`) and CMake (`CMAKE_*_COMPILER_LAUNCHER=sccache`).
     required: false
     default: "true"
 
@@ -73,24 +79,69 @@ runs:
             ;;
         esac
 
+        hash_stdin() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum | awk '{print $1}'
+          elif command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 | awk '{print $1}'
+          elif command -v openssl >/dev/null 2>&1; then
+            openssl dgst -sha256 | awk '{print $NF}'
+          else
+            echo "no-hash-tool"
+          fi
+        }
+
         LOCK_HASH="no-lockfile"
         if [ -f "${SDK_ROOT}/Cargo.lock" ]; then
-          if command -v sha256sum >/dev/null 2>&1; then
-            LOCK_HASH="$(sha256sum "${SDK_ROOT}/Cargo.lock" | awk '{print $1}')"
-          elif command -v shasum >/dev/null 2>&1; then
-            LOCK_HASH="$(shasum -a 256 "${SDK_ROOT}/Cargo.lock" | awk '{print $1}')"
-          elif command -v openssl >/dev/null 2>&1; then
-            LOCK_HASH="$(openssl dgst -sha256 "${SDK_ROOT}/Cargo.lock" | awk '{print $NF}')"
-          else
-            echo "::warning::No SHA-256 tool found; falling back to unhashed cache key."
-          fi
+          LOCK_HASH="$(hash_stdin < "${SDK_ROOT}/Cargo.lock")"
         fi
+
+        # Hash CLI tree + Cargo.lock so the `nv` binary stays cached whenever unrelated SDK crates change.
+        CLI_HASH="${LOCK_HASH}"
+        if git -C "$SDK_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+          CLI_HASH="$(
+            {
+              echo "lock:${LOCK_HASH}"
+              git -C "$SDK_ROOT" ls-tree -r HEAD -- Cargo.toml Cargo.lock packages/tools/cli 2>/dev/null || true
+            } | hash_stdin
+          )"
+        fi
+
+        BIN_NAME="nv"
+        case "$(uname -s)" in
+          MINGW*|MSYS*|CYGWIN*)
+            BIN_NAME="nv.exe"
+            ;;
+        esac
 
         {
           echo "sdk-root=${SDK_ROOT}"
           echo "profile=${PROFILE}"
           echo "lock-hash=${LOCK_HASH}"
+          echo "cli-hash=${CLI_HASH}"
+          echo "nv-bin=${SDK_ROOT}/target/${PROFILE}/${BIN_NAME}"
         } >> "$GITHUB_OUTPUT"
+
+    - name: Set up sccache (GitHub Actions Cache backend)
+      if: inputs.sccache == 'true'
+      uses: mozilla-actions/sccache-action@v0.0.11
+
+    - name: Configure sccache for Rust and CMake
+      if: inputs.sccache == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -z "${RUSTC_WRAPPER:-}" ]; then
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+        fi
+        {
+          echo "SCCACHE_GHA_ENABLED=true"
+          echo "CARGO_INCREMENTAL=0"
+          echo "CMAKE_C_COMPILER_LAUNCHER=sccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          echo "CMAKE_OBJC_COMPILER_LAUNCHER=sccache"
+          echo "CMAKE_OBJCXX_COMPILER_LAUNCHER=sccache"
+        } >> "$GITHUB_ENV"
 
     - name: Install requested Rust target(s)
       if: inputs.target != ''
@@ -152,18 +203,13 @@ runs:
             ;;
         esac
 
-    - name: Cache Cargo and NativeView target directory
+    - name: Restore cached nv binary
       if: inputs.cache == 'true'
-      uses: actions/cache@v4
+      id: restore-nv-bin
+      uses: actions/cache/restore@v4
       with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          ${{ steps.resolve.outputs.sdk-root }}/target
-        key: nv-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.profile }}-${{ steps.resolve.outputs.lock-hash }}
-        restore-keys: |
-          nv-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.profile }}-
-          nv-cargo-${{ runner.os }}-${{ runner.arch }}-
+        path: ${{ steps.resolve.outputs.nv-bin }}
+        key: nv-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.profile }}-${{ steps.resolve.outputs.cli-hash }}
 
     - name: Build nv CLI and add to PATH
       id: build
@@ -171,31 +217,38 @@ runs:
       env:
         SDK_ROOT: ${{ steps.resolve.outputs.sdk-root }}
         PROFILE: ${{ steps.resolve.outputs.profile }}
+        NV_PATH: ${{ steps.resolve.outputs.nv-bin }}
       run: |
         set -euo pipefail
 
-        build_args=(build --manifest-path "${SDK_ROOT}/Cargo.toml" -p nativeview-cli --bin nv)
-        if [ "$PROFILE" = "release" ]; then
-          build_args+=(--release)
-        fi
+        BIN_DIR="$(dirname "$NV_PATH")"
+        if [ -x "$NV_PATH" ]; then
+          echo "Using cached nv binary at ${NV_PATH}"
+          echo "built=false" >> "$GITHUB_OUTPUT"
+        else
+          build_args=(build --manifest-path "${SDK_ROOT}/Cargo.toml" -p nativeview-cli --bin nv)
+          if [ "$PROFILE" = "release" ]; then
+            build_args+=(--release)
+          fi
 
-        echo "Running: cargo ${build_args[*]}"
-        cargo "${build_args[@]}"
+          echo "Running: cargo ${build_args[*]}"
+          cargo "${build_args[@]}"
 
-        BIN_DIR="${SDK_ROOT}/target/${PROFILE}"
-        BIN_NAME="nv"
-        case "$(uname -s)" in
-          MINGW*|MSYS*|CYGWIN*)
-            BIN_NAME="nv.exe"
-            ;;
-        esac
-        NV_PATH="${BIN_DIR}/${BIN_NAME}"
-
-        if [ ! -f "$NV_PATH" ]; then
-          echo "::error::Expected nv binary not found at: ${NV_PATH}"
-          exit 1
+          if [ ! -f "$NV_PATH" ]; then
+            echo "::error::Expected nv binary not found at: ${NV_PATH}"
+            exit 1
+          fi
+          chmod +x "$NV_PATH" 2>/dev/null || true
+          echo "built=true" >> "$GITHUB_OUTPUT"
+          echo "Built nv at ${NV_PATH}"
         fi
 
         echo "${BIN_DIR}" >> "$GITHUB_PATH"
         echo "nv-path=${NV_PATH}" >> "$GITHUB_OUTPUT"
-        echo "Built nv at ${NV_PATH}"
+
+    - name: Save nv binary to cache immediately
+      if: inputs.cache == 'true' && steps.restore-nv-bin.outputs.cache-hit != 'true' && steps.build.outputs.built == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.resolve.outputs.nv-bin }}
+        key: nv-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.profile }}-${{ steps.resolve.outputs.cli-hash }}
