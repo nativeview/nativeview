@@ -168,6 +168,14 @@ pub struct AppSection {
     pub splash: Option<super::SplashSection>,
 }
 
+impl AppSection {
+    /// Whether a build needs platform resources for an icon or a launch screen.
+    #[must_use]
+    pub fn has_package_artwork(&self) -> bool {
+        self.icon.is_some() || self.splash.is_some()
+    }
+}
+
 /// `[apple]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppleSection {

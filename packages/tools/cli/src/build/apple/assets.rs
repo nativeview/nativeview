@@ -15,6 +15,9 @@ use serde_json::json;
 use super::macos_bundle::run_checked;
 use crate::build::artwork::{Artwork, Image, transparent_1x1_png};
 
+pub(crate) const IOS_APP_ICON: &str = "AppIcon";
+const IOS_APP_ICON_SIZE: u32 = 1024;
+
 fn xcassets_srgb_color(hex: &str, dark: bool) -> Result<serde_json::Value, String> {
     let (r, g, b) = SplashSection::parse_hex_rgb(hex)
         .ok_or_else(|| format!("invalid splash hex color '{hex}'"))?;
@@ -36,25 +39,80 @@ fn xcassets_srgb_color(hex: &str, dark: bool) -> Result<serde_json::Value, Strin
     Ok(entry)
 }
 
-/// Generates an iOS `Assets.xcassets` directory containing `NvSplashBackground.colorset` and
-/// (when configured) `NvSplashImage.imageset` with `@1x`, `@2x`, and `@3x` PNGs.
+/// Generate one catalog for all launch artwork and the primary icon. Xcode and
+/// standalone Simulator packages consume the same single-size iOS app icon.
 pub(crate) fn generate_ios_xcassets(
     manifest_dir: &Path,
-    splash: &SplashSection,
+    app: &AppSection,
     xcassets_dir: &Path,
 ) -> Result<(), String> {
-    if xcassets_dir.exists() {
-        fs::remove_dir_all(xcassets_dir)
-            .map_err(|e| format!("failed to clean '{}': {e}", xcassets_dir.display()))?;
+    let root = xcassets_dir.join("Contents.json");
+    let info = json!({ "author": "nativeview", "version": 1 });
+    let contents = json!({ "info": info });
+    if xcassets_dir.is_symlink() || root.is_symlink() {
+        return Err(format!(
+            "refusing to write a symlinked catalog '{}'",
+            xcassets_dir.display()
+        ));
+    }
+    if !app.has_package_artwork() {
+        let existing = fs::read(&root)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        if existing.as_ref() != Some(&contents) {
+            return Ok(());
+        }
+    }
+
+    let iconset = xcassets_dir.join(format!("{IOS_APP_ICON}.appiconset"));
+    let colorset_dir = xcassets_dir.join(format!("{IOS_SPLASH_COLOR_NAME}.colorset"));
+    let imageset_dir = xcassets_dir.join(format!("{IOS_SPLASH_IMAGE_NAME}.imageset"));
+    // A regenerated Xcode project can reuse its output directory. Discard only
+    // generated sets so removed icons and dark variants cannot survive a rebuild.
+    for set in [&iconset, &colorset_dir, &imageset_dir] {
+        if set.exists() {
+            fs::remove_dir_all(set)
+                .map_err(|e| format!("failed to clean '{}': {e}", set.display()))?;
+        }
+    }
+    if !app.has_package_artwork() {
+        let mut files = fs::read_dir(xcassets_dir)
+            .map_err(|e| format!("failed to list '{}': {e}", xcassets_dir.display()))?;
+        if files.all(|file| file.is_ok_and(|f| f.path() == root)) {
+            fs::remove_file(&root)
+                .map_err(|e| format!("failed to remove '{}': {e}", root.display()))?;
+            fs::remove_dir(xcassets_dir)
+                .map_err(|e| format!("failed to remove '{}': {e}", xcassets_dir.display()))?;
+        }
+        return Ok(());
     }
     fs::create_dir_all(xcassets_dir)
         .map_err(|e| format!("failed to create '{}': {e}", xcassets_dir.display()))?;
-
-    let root_contents = json!({ "info": { "author": "xcode", "version": 1 } });
-    write_pretty_json(&xcassets_dir.join("Contents.json"), &root_contents)?;
+    write_pretty_json(&root, &contents)?;
 
     let mut artwork = Artwork::new(manifest_dir);
-    let colorset_dir = xcassets_dir.join(format!("{IOS_SPLASH_COLOR_NAME}.colorset"));
+    if let Some(rel) = &app.icon {
+        let side = IOS_APP_ICON_SIZE;
+        let png = artwork.image(rel)?.opaque_icon(side)?;
+        let filename = format!("{IOS_APP_ICON}.png");
+        fs::create_dir(&iconset)
+            .map_err(|e| format!("failed to create '{}': {e}", iconset.display()))?;
+        fs::write(iconset.join(&filename), png)
+            .map_err(|e| format!("failed to write iOS app icon '{filename}': {e}"))?;
+        write_pretty_json(
+            &iconset.join("Contents.json"),
+            &json!({
+                "images": [{
+                    "filename": filename, "idiom": "universal", "platform": "ios", "size": format!("{side}x{side}"),
+                }],
+                "info": info,
+            }),
+        )?;
+    }
+
+    let Some(splash) = &app.splash else {
+        return Ok(());
+    };
     fs::create_dir_all(&colorset_dir)
         .map_err(|e| format!("failed to create '{}': {e}", colorset_dir.display()))?;
     let mut colors = vec![xcassets_srgb_color(&splash.background, false)?];
@@ -63,11 +121,10 @@ pub(crate) fn generate_ios_xcassets(
     }
     write_pretty_json(
         &colorset_dir.join("Contents.json"),
-        &json!({ "colors": colors, "info": { "author": "xcode", "version": 1 } }),
+        &json!({ "colors": colors, "info": info }),
     )?;
 
     if splash.has_any_image() {
-        let imageset_dir = xcassets_dir.join(format!("{IOS_SPLASH_IMAGE_NAME}.imageset"));
         fs::create_dir_all(&imageset_dir)
             .map_err(|e| format!("failed to create '{}': {e}", imageset_dir.display()))?;
         let mut images = Vec::new();
@@ -103,7 +160,7 @@ pub(crate) fn generate_ios_xcassets(
         }
         write_pretty_json(
             &imageset_dir.join("Contents.json"),
-            &json!({ "images": images, "info": { "author": "xcode", "version": 1 } }),
+            &json!({ "images": images, "info": info }),
         )?;
     }
     Ok(())
@@ -119,8 +176,11 @@ pub(crate) fn compile_ios_xcassets(
     #[cfg(target_os = "macos")]
     {
         let partial_plist = app_bundle_dir.join(".nv-actool-partial.plist");
-        let output = Command::new("xcrun")
-            .args(["actool", "--compile"])
+        let has_icon = xcassets_dir
+            .join(format!("{IOS_APP_ICON}.appiconset"))
+            .is_dir();
+        let mut tool = Command::new("xcrun");
+        tool.args(["actool", "--compile"])
             .arg(app_bundle_dir)
             .args([
                 "--platform",
@@ -129,11 +189,21 @@ pub(crate) fn compile_ios_xcassets(
                 min_ios,
                 "--output-partial-info-plist",
             ])
-            .arg(&partial_plist)
+            .arg(&partial_plist);
+        if has_icon {
+            tool.args([
+                "--app-icon",
+                IOS_APP_ICON,
+                "--target-device",
+                "iphone",
+                "--target-device",
+                "ipad",
+            ]);
+        }
+        let output = tool
             .arg(xcassets_dir)
             .output()
             .map_err(|e| format!("failed to invoke `xcrun actool`: {e}"))?;
-        let _ = fs::remove_file(&partial_plist);
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -142,6 +212,24 @@ pub(crate) fn compile_ios_xcassets(
                 output.status
             ));
         }
+        if has_icon {
+            // Let actool select the device-specific CFBundleIcons keys and filenames.
+            // Use a fixed relative path in the PlistBuddy command, never app-provided text.
+            let merge = Command::new("/usr/libexec/PlistBuddy")
+                .current_dir(app_bundle_dir)
+                .args(["-c", "Merge .nv-actool-partial.plist", "Info.plist"])
+                .output()
+                .map_err(|e| format!("failed to invoke PlistBuddy: {e}"))?;
+            if !merge.status.success() {
+                return Err(format!(
+                    "failed to merge actool icon metadata: {}{}",
+                    String::from_utf8_lossy(&merge.stdout),
+                    String::from_utf8_lossy(&merge.stderr)
+                ));
+            }
+        }
+        fs::remove_file(&partial_plist)
+            .map_err(|e| format!("failed to remove '{}': {e}", partial_plist.display()))?;
         let assets_car = app_bundle_dir.join("Assets.car");
         if !assets_car.is_file() {
             return Err(format!(
@@ -160,31 +248,6 @@ pub(crate) fn compile_ios_xcassets(
         )
     }
 }
-
-/// Generates a temporary `Assets.xcassets` and compiles it into `<app_bundle_dir>/Assets.car`.
-pub(crate) fn stage_ios_splash_assets_car(
-    manifest_dir: &Path,
-    splash: &SplashSection,
-    app_bundle_dir: &Path,
-    platform: &str,
-    min_ios: &str,
-) -> Result<PathBuf, String> {
-    let temp_xcassets = app_bundle_dir
-        .parent()
-        .unwrap_or(app_bundle_dir)
-        .join(format!(
-            ".nv-splash-xcassets-{}.xcassets",
-            std::process::id()
-        ));
-    generate_ios_xcassets(manifest_dir, splash, &temp_xcassets)?;
-    let result = compile_ios_xcassets(&temp_xcassets, app_bundle_dir, platform, min_ios);
-    let _ = fs::remove_dir_all(&temp_xcassets);
-    result
-}
-
-// ---------------------------------------------------------------------------
-// macOS Contents/Resources/ staging + cache stamp
-// ---------------------------------------------------------------------------
 
 /// Stage the compiled icon and any standard and Retina launch images before signing.
 pub(crate) fn stage_macos_resources(

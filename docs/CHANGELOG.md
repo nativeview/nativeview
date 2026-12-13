@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## App icons on iPhone and iPad
+
+`nv build -t ios` sets the primary icon for both Debug and Release in the generated Xcode project. `nv build -t ios-sim` compiles the same catalog and includes the icon filenames from Apple’s tools in the signed app. Either build can use `app.icon` with or without a splash screen.
+
+---
+
 ## App icons in desktop packages
 
 `nv build` uses `[app].icon` from `nativeview.toml` for macOS AppKit and Skia bundles, Windows package logos, and Linux Companion AppDirs. SVG and PNG artwork can be shared with the splash screen. Changing the icon invalidates cached macOS development bundles.

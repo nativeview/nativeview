@@ -316,13 +316,6 @@ pub(crate) fn build_ios_companion(
 
     let info_plist_xml = manifest.emit_ios_info_plist(&info);
     let entitlements_xml = manifest.emit_ios_entitlements_plist_with_team(team_id.as_deref());
-    if let Some(splash) = &manifest.app.splash {
-        crate::build::apple::assets::generate_ios_xcassets(
-            &app.manifest_dir,
-            splash,
-            &plan.out_dir.join("Assets.xcassets"),
-        )?;
-    }
     let xcode_out = emit_ios_xcode_project(&IosXcodeProjectSpec {
         out_dir: &plan.out_dir,
         executable: &executable,
@@ -341,7 +334,7 @@ pub(crate) fn build_ios_companion(
         app_lib_name: &app.lib_name,
         cargo_target_dir: &app.target_directory,
         framework_bundle_id: &format!("{bundle_id}.nvapp"),
-        has_assets_catalog: manifest.app.splash.is_some(),
+        app: &manifest.app,
     })?;
     if open_xcode {
         let _ = Command::new("open").arg(&xcode_out.xcodeproj_dir).status();

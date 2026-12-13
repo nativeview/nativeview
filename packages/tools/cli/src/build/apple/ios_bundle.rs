@@ -476,12 +476,13 @@ pub(crate) fn package_ios_sim_app_bundle(
     let plist_xml = manifest.emit_ios_sim_info_plist(info);
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
-    run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
-
-    if let Some(splash) = &manifest.app.splash {
-        let min_ios = &manifest.apple.min_ios;
-        crate::build::apple::assets::stage_ios_splash_assets_car(manifest_dir, splash, &app_bundle, "iphonesimulator", min_ios)?;
+    if manifest.app.has_package_artwork() {
+        let catalog = app_bundle.join("Assets.xcassets");
+        super::assets::generate_ios_xcassets(manifest_dir, &manifest.app, &catalog)?;
+        super::assets::compile_ios_xcassets(&catalog, &app_bundle, "iphonesimulator", &manifest.apple.min_ios)?;
+        fs::remove_dir_all(&catalog).map_err(|e| format!("failed to remove '{}': {e}", catalog.display()))?;
     }
+    run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
     let ent_xml = manifest.emit_ios_entitlements_plist_with_team(signing.team_id.as_deref());
     sign_apple_bundle(

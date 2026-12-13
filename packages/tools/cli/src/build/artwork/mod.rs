@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nativeview_cli::manifest::AppSection;
-use nativeview_image::cache::{decode_png, encode_rgba_png};
+use nativeview_image::cache::{decode_png, encode_rgb_png, encode_rgba_png};
 use nativeview_resources::{AssetBytes, DEFAULT_MAX_ASSET_BYTES, read_contained_file};
 use tiny_skia::{BlendMode, FilterQuality, Pixmap, PixmapPaint, Transform};
 
@@ -179,10 +179,26 @@ impl Image {
         self.render_into(dst, (side - dw) * 0.5, (side - dh) * 0.5, dw, dh);
     }
 
-    pub(crate) fn icon(&self, side: u32) -> Result<Vec<u8>, String> {
+    fn icon_pixels(&self, side: u32, background: tiny_skia::Color) -> Result<Pixmap, String> {
         let mut pm = Pixmap::new(side, side).ok_or_else(|| format!("invalid icon size: {side}"))?;
+        pm.fill(background);
         self.render_square(&mut pm, 1.0);
+        Ok(pm)
+    }
+
+    pub(crate) fn icon(&self, side: u32) -> Result<Vec<u8>, String> {
+        let pm = self.icon_pixels(side, tiny_skia::Color::TRANSPARENT)?;
         Ok(encode_pixmap_png(&pm)?.bytes)
+    }
+
+    /// The iOS App Store icon must have no alpha channel, even if every pixel is opaque.
+    pub(crate) fn opaque_icon(&self, side: u32) -> Result<Vec<u8>, String> {
+        let pm = self.icon_pixels(side, tiny_skia::Color::WHITE)?;
+        let mut rgb = Vec::with_capacity(pm.pixels().len() * 3);
+        for px in pm.pixels() {
+            rgb.extend_from_slice(&[px.red(), px.green(), px.blue()]);
+        }
+        encode_rgb_png(side, side, &rgb).map_err(|e| format!("failed to encode app icon: {e}"))
     }
 
     fn render_into(

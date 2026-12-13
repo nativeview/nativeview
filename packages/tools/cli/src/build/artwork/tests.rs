@@ -205,3 +205,91 @@ fn macos_dev_cache_tracks_icon_contents_and_signed_resources() {
             .contains("CFBundleIcon")
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn signed_simulator_icon_matches_actool_plist_with_and_without_splash() {
+    use crate::build::apple::ios_bundle::package_ios_sim_app_bundle;
+    use crate::build::signing::apple::{ApplePlatform, ResolvedAppleMode, ResolvedAppleSigning};
+    use std::path::Path;
+    use std::process::Command;
+
+    if !Command::new("xcrun")
+        .args(["--find", "actool"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        eprintln!("skipping iOS artwork packaging because actool is unavailable");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let out = root.join("A Developer's Build");
+    let info = ManifestAppInfo::new("probe", "1.0.0", "probe");
+    fs::write(root.join("icon.svg"), WIDE).unwrap();
+    let signing = ResolvedAppleSigning {
+        platform: ApplePlatform::IosSim,
+        mode: ResolvedAppleMode::Adhoc,
+        team_id: None,
+        provisioning_profile: None,
+        entitlements_file: None,
+        notarize: None,
+    };
+    for splash in [
+        "",
+        "[app.splash]\nbackground = '#1E40FF'\nimage = 'icon.svg'",
+    ] {
+        let app = NvManifest::parse_toml(&format!("[app]\nicon = 'icon.svg'\n{splash}")).unwrap();
+        let bundle = package_ios_sim_app_bundle(
+            &out,
+            root,
+            &app,
+            &info,
+            Path::new("/usr/bin/true"),
+            None,
+            &signing,
+        )
+        .unwrap();
+        let plist = Command::new("plutil")
+            .args(["-convert", "json", "-o", "-"])
+            .arg(&bundle.plist_path)
+            .output()
+            .unwrap();
+        assert!(plist.status.success());
+        let meta: serde_json::Value = serde_json::from_slice(&plist.stdout).unwrap();
+        assert_eq!(meta["CFBundleIdentifier"], app.resolved_id(&info));
+        assert_eq!(
+            meta["UILaunchScreen"]["UIImageName"].as_str(),
+            (!splash.is_empty()).then_some("NvSplashImage")
+        );
+        let bundle = &bundle.app_bundle;
+        assert!(bundle.join("Assets.car").is_file());
+        assert!(!bundle.join(".nv-actool-partial.plist").exists());
+        assert!(!bundle.join("Assets.xcassets").exists());
+        let filenames: Vec<_> = fs::read_dir(bundle)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+            let primary = &meta[key]["CFBundlePrimaryIcon"];
+            assert_eq!(primary["CFBundleIconName"], "AppIcon", "{meta}");
+            for name in primary["CFBundleIconFiles"].as_array().unwrap() {
+                let stem = name.as_str().unwrap();
+                assert!(
+                    filenames
+                        .iter()
+                        .any(|f| f.starts_with(stem) && f.ends_with(".png")),
+                    "{stem}: {filenames:?}"
+                );
+            }
+        }
+        assert!(
+            Command::new("codesign")
+                .args(["--verify", "--deep", "--strict"])
+                .arg(bundle)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}

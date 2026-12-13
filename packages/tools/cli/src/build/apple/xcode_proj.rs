@@ -3,6 +3,7 @@
 
 use std::fs;
 
+use super::assets::{generate_ios_xcassets, IOS_APP_ICON};
 use super::macos_bundle::{run_checked, set_mode};
 use super::xcode_script::{
     pbx_id, pbx_quote, render_xcscheme, render_xcode_rust_build_script, IosXcodeProjectOutput,
@@ -43,7 +44,12 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
     let tgt_release_id = pbx_id(&format!("cfg:target:release:{exe}"));
 
     let has_ent = spec.entitlements_xml.is_some();
-    let has_assets = spec.has_assets_catalog;
+    let has_assets = spec.app.has_package_artwork();
+    let icon_setting = if spec.app.icon.is_some() {
+        format!("\t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = {IOS_APP_ICON};\n")
+    } else {
+        String::new()
+    };
     let has_app_fw = !spec.pair_only;
     let ent_filename = format!("{exe}.entitlements");
 
@@ -225,7 +231,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
     let target_cfg_common = |is_release: bool| {
         let opt = if is_release { "s" } else { "0" };
         format!(
-            "\t\t\t\tASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\
+            "{icon_setting}\t\t\t\tASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\
              \t\t\t\tCLANG_ENABLE_MODULES = YES;\n\
              \t\t\t\tCLANG_ENABLE_OBJC_ARC = YES;\n\
              {ent_line}\
@@ -492,6 +498,9 @@ pub(crate) fn emit_ios_xcode_project(
         None
     };
 
+    let manifest_dir = spec.app_manifest_path.parent()
+        .ok_or_else(|| format!("invalid manifest path '{}'", spec.app_manifest_path.display()))?;
+    generate_ios_xcassets(manifest_dir, spec.app, &spec.out_dir.join("Assets.xcassets"))?;
     let (pbxproj, target_id) = render_pbxproj(spec);
     let pbxproj_path = xcodeproj_dir.join("project.pbxproj");
     fs::write(&pbxproj_path, pbxproj)
@@ -548,7 +557,7 @@ mod tests {
             app_lib_name: "nativeview_studio_workspace",
             cargo_target_dir: Path::new("/repo/target"),
             framework_bundle_id: "io.github.nativeview.studio.nvapp",
-            has_assets_catalog: false,
+            app: &Default::default(),
         };
         let out = emit_ios_xcode_project(&spec).expect("emit xcodeproj");
         assert!(out.pbxproj_path.is_file());
@@ -597,7 +606,7 @@ mod tests {
             app_lib_name: "app",
             cargo_target_dir: Path::new("/repo/target"),
             framework_bundle_id: "io.github.nativeview.pair.nvapp",
-            has_assets_catalog: false,
+            app: &Default::default(),
         };
         let (pbx, _) = render_pbxproj(&spec);
         assert!(!pbx.contains("NvApp.framework"));

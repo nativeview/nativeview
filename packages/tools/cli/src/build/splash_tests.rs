@@ -346,12 +346,12 @@ background = "#1E40FF"
         pair_only: true,
         frameworks: &["UIKit".to_owned()],
         link_flags: &[],
-        app_manifest_path: dir.path(),
+        app_manifest_path: &dir.path().join("Cargo.toml"),
         app_package_name: "splash-app",
         app_lib_name: "splash_app",
         cargo_target_dir: dir.path(),
         framework_bundle_id: "io.github.nativeview.splashapp.nvapp",
-        has_assets_catalog: true,
+        app: &app,
     };
     let out = emit_ios_xcode_project(&spec).expect("emit xcodeproj with Assets.xcassets");
     let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();
@@ -359,6 +359,32 @@ background = "#1E40FF"
     assert!(pbx.contains("PBXResourcesBuildPhase"));
     assert!(pbx.contains("Assets.xcassets in Resources"));
     assert_eq!(pbx, render_pbxproj(&spec).0);
+    assert!(!pbx.contains("ASSETCATALOG_COMPILER_APPICON_NAME"));
+    let icon_only = AppSection { icon: Some("branding/logo.svg".into()), ..Default::default() };
+    let icon_spec = IosXcodeProjectSpec { app: &icon_only, ..spec.clone() };
+    emit_ios_xcode_project(&icon_spec).unwrap();
+    let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();
+    assert_eq!(pbx.matches("ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;").count(), 2);
+    assert_eq!(pbx.matches("isa = PBXResourcesBuildPhase;").count(), 1);
+    let catalog = xcode_dir.join("Assets.xcassets");
+    let icon_set = catalog.join("AppIcon.appiconset");
+    let set: serde_json::Value = serde_json::from_slice(&fs::read(icon_set.join("Contents.json")).unwrap()).unwrap();
+    let image = &set["images"][0];
+    assert_eq!(image["size"], "1024x1024");
+    assert_eq!(image["idiom"], "universal");
+    assert_eq!(image["platform"], "ios");
+    let png = fs::read(icon_set.join(image["filename"].as_str().unwrap())).unwrap();
+    assert_eq!(png[25], 2, "iOS marketing icon must be RGB without alpha");
+    let decoded = decode_png(&png).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (1024, 1024));
+    assert_eq!(&decoded.rgba()[..4], &[255; 4], "white padding around wide artwork");
+    assert!(!catalog.join("NvSplashImage.imageset").exists());
+    emit_ios_xcode_project(&spec).unwrap();
+    assert!(!icon_set.exists());
+    assert!(catalog.join("NvSplashImage.imageset").exists());
+    emit_ios_xcode_project(&IosXcodeProjectSpec { app: &AppSection::default(), ..spec }).unwrap();
+    assert!(!catalog.exists());
+    assert!(!fs::read_to_string(&out.pbxproj_path).unwrap().contains("Assets.xcassets"));
 }
 
 #[cfg(target_os = "macos")]
@@ -423,7 +449,7 @@ fn live_actool_compiles_ios_xcassets_to_assets_car() {
         let xcassets = dir.path().join(format!("{label}.xcassets"));
         let app_dir = dir.path().join(format!("{label}.app"));
         fs::create_dir_all(&app_dir).unwrap();
-        generate_ios_xcassets(dir.path(), &splash, &xcassets)
+        generate_ios_xcassets(dir.path(), &AppSection { splash: Some(splash), ..Default::default() }, &xcassets)
             .unwrap_or_else(|e| panic!("generate_ios_xcassets ({label}) failed: {e}"));
         let car = compile_ios_xcassets(&xcassets, &app_dir, "iphonesimulator", "17.0")
             .unwrap_or_else(|e| panic!("actool compile ({label}) failed: {e}"));
