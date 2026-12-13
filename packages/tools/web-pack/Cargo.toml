@@ -1,0 +1,52 @@
+[package]
+name = "nativeview-web-pack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Pure-Rust web asset packer: oxc ESM glue bundler and minifier, wasm-sort/wasm-opt post-processing, xxh64 content hashing, brotli/gzip precompression, and AssetManifest."
+keywords = ["nativeview", "wasm", "web", "bundler", "oxc"]
+categories = ["development-tools::build-utils", "web-programming"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# `wasm_opt` (including `sort_wat` / `sort_funcs`) compiles with `default-features = false`
+# so lightweight repo tooling (`nativeview-repo-tools`) can share WAT sorting without pulling
+# in `oxc` or compression crates.
+default = ["bundle"]
+bundle = [
+    "dep:base64",
+    "dep:brotli",
+    "dep:flate2",
+    "dep:nativeview-hash",
+    "dep:oxc",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+]
+
+[dependencies]
+regex = { workspace = true }
+base64 = { workspace = true, optional = true }
+brotli = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+nativeview-hash = { workspace = true, optional = true }
+oxc = { workspace = true, optional = true, features = ["ast_visit", "codegen", "mangler", "minifier", "semantic"] }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+
+[dev-dependencies]
+brotli-decompressor = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

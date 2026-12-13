@@ -79,6 +79,7 @@ members = [
     "packages/tools/bench",
     "packages/tools/bench-schema",
     "packages/tools/web-dom-bench",
+    "packages/tools/web-pack",
     "packages/tools/web-probes",
     "packages/tools/devtools",
     "packages/tools/golden",
@@ -297,6 +298,7 @@ nativeview-golden = { path = "packages/tools/golden" }
 nativeview-host-conformance = { path = "packages/tools/host-conformance" }
 nativeview-progress-schema = { path = "packages/tools/progress-schema" }
 nativeview-test-support = { path = "packages/tools/test-support" }
+nativeview-web-pack = { version = "0.1.0", path = "packages/tools/web-pack", default-features = false }
 nativeview-web-probes = { path = "packages/tools/web-probes" }
 nativeview-devtools = { path = "packages/tools/devtools" }
 nativeview-scaffold = { path = "packages/tools/scaffold" }
@@ -588,8 +590,10 @@ subtle = "2.6.1"
 bytes = "1"
 url = "2"
 base64 = "0.23"
+brotli = { version = "9.1.5", default-features = false, features = ["std"] }
 brotli-decompressor = "6.4.2"
 flate2 = "1"
+oxc = { version = "0.162.0", default-features = false }
 regex = "1"
 sha2 = { version = "0.11", default-features = false }
 ring = "0.17.14"
@@ -662,6 +666,10 @@ opt-level = 2
 [profile.dev.package.flate2]
 opt-level = 2
 [profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.brotli]
+opt-level = 2
+[profile.dev.package.brotli-decompressor]
 opt-level = 2
 [profile.dev.package.png]
 opt-level = 2

@@ -812,6 +812,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "brotli"
+version = "9.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
 name = "brotli-decompressor"
 version = "6.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4365,6 +4376,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-view-syntax",
+ "nativeview-web-pack",
  "nativeview-wire",
  "nativeview-workspace-hack",
  "notify",
@@ -4967,6 +4979,7 @@ dependencies = [
  "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
+ "nativeview-web-pack",
  "nativeview-workspace-hack",
  "serde_json",
  "wasm-bindgen",
@@ -6436,6 +6449,7 @@ dependencies = [
  "flate2",
  "libc",
  "nativeview-progress-schema",
+ "nativeview-web-pack",
  "nativeview-workspace-hack",
  "regex",
  "serde_json",
@@ -8259,6 +8273,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-web-pack"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "brotli",
+ "brotli-decompressor",
+ "flate2",
+ "nativeview-hash",
+ "nativeview-workspace-hack",
+ "oxc",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "nativeview-web-probes"
 version = "0.1.0"
 dependencies = [
@@ -9228,6 +9260,7 @@ checksum = "310f666e5f5f0472121cbf6c3bbf88a9edb04f7a9d69a162b27e2ca503117411"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
+ "oxc_ast_visit",
  "oxc_codegen",
  "oxc_diagnostics",
  "oxc_mangler",

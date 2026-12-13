@@ -28,13 +28,14 @@ use crate::check::validate_content_dir;
 use crate::demos::stage_demos;
 use crate::document::{
     build_sitemap_xml, canonical_url_for, docs_head_chrome, hydration_bootstrap_script,
+    render_404_page,
 };
 use crate::examples::{ExamplesStageSummary, stage_example_apps};
 use crate::machine_readable::{
     DocsCorpus, bento_og_url, emit_machine_readable, markdown_alternate_link,
 };
 use crate::readme_svgs::emit_readme_svgs;
-use crate::wasm_bundle::build_wasm_hydration_bundle;
+use crate::wasm_bundle::{build_wasm_hydration_bundle, wasm_manifest_stamp};
 
 /// Build configuration for `nativeview-docs-site build`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,8 +59,10 @@ pub(crate) struct BuildSummary {
     pub total_html_bytes: usize,
     pub total_css_bytes: usize,
     pub search_index_bytes: usize,
-    pub wasm_raw_bytes: Option<usize>,
-    pub wasm_gzip_bytes: Option<usize>,
+    pub wasm_raw_bytes: Option<u64>,
+    pub wasm_gzip_bytes: Option<u64>,
+    pub wasm_brotli_bytes: Option<u64>,
+    pub js_brotli_bytes: Option<u64>,
     pub examples: ExamplesStageSummary,
 }
 
@@ -116,18 +119,23 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let demo_manifest_arc = (!demo_manifest.is_empty()).then(|| Arc::new(demo_manifest));
     let demo_manifest_ref = demo_manifest_arc.as_ref();
 
-    let (wasm_raw_bytes, wasm_gzip_bytes) = if opts.skip_wasm {
-        (None, None)
+    let wasm_manifest = if opts.skip_wasm {
+        None
     } else {
         let t_wasm = Instant::now();
-        let (raw, gz) = build_wasm_hydration_bundle(&repo_root, &target_dir, &opts.out)?;
+        let manifest = build_wasm_hydration_bundle(&repo_root, &target_dir, &opts.out)?;
         println!("  Phase [wasm bundle]: {:.1}s", t_wasm.elapsed().as_secs_f64());
-        (Some(raw), gz)
+        Some(manifest)
     };
+    let wasm_raw_bytes = wasm_manifest.as_ref().and_then(|m| m.wasm.as_ref()).map(|w| w.raw_bytes);
+    let wasm_gzip_bytes = wasm_manifest.as_ref().and_then(|m| m.wasm.as_ref()).and_then(|w| w.gz_bytes);
+    let wasm_brotli_bytes = wasm_manifest.as_ref().and_then(|m| m.wasm.as_ref()).and_then(|w| w.br_bytes);
+    let js_brotli_bytes = wasm_manifest.as_ref().and_then(|m| m.entry.br_bytes);
+    let wasm_stamp = wasm_manifest.as_ref().map(wasm_manifest_stamp);
 
     let site = Arc::new(report.site);
     let site_cfg = nativeview_docs_site::nv_docs_site_config(&base_path);
-    let has_wasm = !opts.skip_wasm;
+    let has_wasm = wasm_manifest.is_some();
     let island_frame0 = build_island_frame0(has_wasm);
 
     // 1. Emit binary full-text search index + optional cached API reference index (`api.nv-api`).
@@ -148,7 +156,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         site_url: &opts.site_url,
         island_srcs: &encoded_island_srcs,
         demos_manifest: &demos_manifest_json,
-        has_wasm,
+        wasm_assets: wasm_stamp.as_deref(),
         nav: &site.nav,
     });
     let api_cached = api_inputs
@@ -194,12 +202,17 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut total_css_bytes = 0usize;
     let mut pages_emitted = 0usize;
     let mut head_chrome = docs_head_chrome();
-    if has_wasm {
+    if let Some(ref manifest) = wasm_manifest {
         head_chrome.push('\n');
-        head_chrome.push_str(&crate::document::docs_head_preloads(&base_path, api_ref.is_some()));
+        head_chrome.push_str(&crate::document::docs_head_preloads(
+            &base_path,
+            manifest,
+            api_ref.is_some(),
+        ));
     }
-    let body_scripts = has_wasm
-        .then(|| hydration_bootstrap_script(&base_path, &encoded_island_srcs, &demos_manifest_json));
+    let body_scripts = wasm_manifest.as_ref().map(|manifest| {
+        hydration_bootstrap_script(&base_path, manifest, &encoded_island_srcs, &demos_manifest_json)
+    });
 
     let t_docs = Instant::now();
     let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend(Some(island_frame0));
@@ -353,6 +366,8 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         search_index_bytes: search_bytes.len(),
         wasm_raw_bytes,
         wasm_gzip_bytes,
+        wasm_brotli_bytes,
+        js_brotli_bytes,
         examples,
     };
 
@@ -484,15 +499,23 @@ fn print_build_summary(out: &Path, s: &BuildSummary, elapsed: Duration) {
         s.search_index_bytes as f64 / 1024.0
     );
     if let Some(raw) = s.wasm_raw_bytes {
-        match s.wasm_gzip_bytes {
-            Some(gz) => println!(
-                "  WASM: {} bytes ({:.1} KiB raw, {:.1} KiB gzip)",
-                raw,
-                raw as f64 / 1024.0,
-                gz as f64 / 1024.0
-            ),
-            None => println!("  WASM: {} bytes ({:.1} KiB raw)", raw, raw as f64 / 1024.0),
-        }
+        let gz = s
+            .wasm_gzip_bytes
+            .map(|b| format!(", {:.1} KiB gzip", b as f64 / 1024.0))
+            .unwrap_or_default();
+        let br = s
+            .wasm_brotli_bytes
+            .map(|b| format!(", {:.1} KiB brotli", b as f64 / 1024.0))
+            .unwrap_or_default();
+        let js = s
+            .js_brotli_bytes
+            .map(|b| format!(" | JS: {:.1} KiB brotli", b as f64 / 1024.0))
+            .unwrap_or_default();
+        println!(
+            "  WASM: {} bytes ({:.1} KiB raw{gz}{br}){js}",
+            raw,
+            raw as f64 / 1024.0,
+        );
     }
 }
 
@@ -522,43 +545,6 @@ fn stage_history_data(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_404_page(
-    backend: &WebBackend,
-    site: &Arc<CompiledSite>,
-    demo_manifest: Option<&Arc<DemoManifest>>,
-    base_path: &str,
-    site_root: &str,
-    head_chrome: &str,
-    body_scripts: Option<&str>,
-) -> Result<String, String> {
-    let (ssr_out, head) = nativeview_docs_site::ssr::render_docs_ssr_with_backend(
-        backend,
-        site,
-        None,
-        demo_manifest,
-        "/",
-        base_path,
-        DocsViewport::desktop_default(),
-    )?;
-    Ok(WebBackend::format_ssr_document(
-        &ssr_out,
-        &SsrDocumentOptions {
-            title: "Native View Engine — Documentation".to_string(),
-            description: Some("Native View Engine documentation".to_string()),
-            canonical_url: Some(format!("{site_root}/")),
-            og_image: None,
-            lang: Some("en".to_string()),
-            stylesheet_links: Vec::new(),
-            head_extra: Some(format!("{head}{head_chrome}")),
-            body_scripts: body_scripts.map(str::to_string),
-            enable_event_replay: body_scripts.is_some(),
-            style_nonce: None,
-            ..Default::default()
-        },
-    ))
 }
 
 fn find_workspace_root() -> PathBuf {

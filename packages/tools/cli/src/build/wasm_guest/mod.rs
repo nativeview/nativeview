@@ -36,27 +36,9 @@ pub(crate) const WASM_GUEST_FEATURE: &str = "wasm-guest";
 /// Brotli compression quality used for precompressed `.wasm.br` sidecars.
 pub(crate) const BROTLI_QUALITY: &str = "11";
 
-/// Compression-tuned `wasm-opt` pass list (`docs/research/wasm-size/toolchain.md` §5).
-///
-/// Avoids binaryen passes (`--inlining-optimizing`, `--local-cse`, `--reorder-functions`,
-/// `--memory-packing`, `--coalesce-locals`) that regress brotli size on LLVM `-Oz` output,
-/// while stripping debug/name, producers, and `target_features` custom sections cleanly after
-/// `strip = "debuginfo"` preserved `target_features` through `wasm-ld`.
-pub(crate) const WASM_OPT_PASSES: &[&str] = &[
-    "--strip-debug",
-    "--strip-producers",
-    "--strip-target-features",
-    "--duplicate-function-elimination",
-    "--remove-unused-module-elements",
-    "--vacuum",
-    "--merge-blocks",
-    "--dce",
-    "--remove-unused-brs",
-    "--optimize-instructions",
-    "--precompute",
-    "--reorder-locals",
-    "--converge",
-];
+/// Compression-tuned `wasm-opt` pass list (`docs/research/wasm-size/toolchain.md` §5),
+/// single-sourced in `nativeview_web_pack::wasm_opt`.
+pub(crate) use nativeview_web_pack::wasm_opt::WASM_OPT_PASSES;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 

@@ -1,6 +1,8 @@
 //! Web (PWA + optional Manifest V3 browser extension) bundler for `nv build -t web` and
-//! `nv dev --web`, with lock-free sibling staging, atomic directory publish, and reusable
-//! toolchain validation.
+//! `nv dev --web`, with lock-free sibling staging, atomic directory publish, reusable
+//! toolchain validation, and `nativeview-web-pack` release optimization.
+
+mod pack;
 
 use std::fs;
 use std::io::Write;
@@ -118,6 +120,7 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
 
 /// Copies the app crate's `assets/` (when present) to `<stage>/assets/`, where the web image leaf
 /// points `asset://<rel>` (`assets/<rel>` relative to the document).
+#[cfg(test)]
 pub(crate) fn stage_app_assets(manifest_dir: &Path, stage: &Path) -> Result<(), String> {
     let default_assets = nativeview_cli::manifest::AssetsSection::default();
     super::assets_stage::stage_assets(&super::assets_stage::AssetStageSpec {
@@ -263,7 +266,7 @@ pub(crate) fn prepare_web_app_toolchain(
     prepare_web_app_toolchain_logged(app, sdk_root, None)
 }
 
-fn emit_web_info(log_sink: Option<&LogLineSink>, line: &str) {
+pub(super) fn emit_web_info(log_sink: Option<&LogLineSink>, line: &str) {
     if let Some(sink) = log_sink {
         sink(false, line);
     } else {
@@ -272,8 +275,9 @@ fn emit_web_info(log_sink: Option<&LogLineSink>, line: &str) {
 }
 
 /// Lock-free staging phase: compiles `app` to `wasm32-unknown-unknown --features web`, runs
-/// `wasm-bindgen`, and populates unique sibling staging directories under `out_dir` without
-/// touching any existing live `pwa/` or `extension/` directory.
+/// `wasm-bindgen`, runs `nativeview-web-pack` (release: full flatten/minify/wasm-opt/hashing/
+/// precompress/manifest/preload; debug: fast snippet flatten only), and populates unique sibling
+/// staging directories under `out_dir` without touching any existing live `pwa/` or `extension/`.
 pub(crate) fn stage_web_app_with_toolchain_logged(
     app: &AppContext,
     manifest: &NvManifest,
@@ -307,13 +311,43 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         fs::remove_dir_all(&pwa_stage_path)
             .map_err(|e| format!("failed to clean '{}': {e}", pwa_stage_path.display()))?;
     }
-    let pwa_pkg = pwa_stage_path.join("pkg");
-    fs::create_dir_all(&pwa_pkg)
-        .map_err(|e| format!("failed to create '{}': {e}", pwa_pkg.display()))?;
+    fs::create_dir_all(&pwa_stage_path)
+        .map_err(|e| format!("failed to create '{}': {e}", pwa_stage_path.display()))?;
     let pwa_guard = TempDirGuard(Some(pwa_stage_path));
 
+    let is_release = profile != BuildProfile::Debug;
+    let raw_bindgen_guard = if is_release {
+        let raw_dir = out_dir.join(format!(".bindgen.staging-{pid}-{seq}"));
+        if raw_dir.exists() {
+            fs::remove_dir_all(&raw_dir)
+                .map_err(|e| format!("failed to clean '{}': {e}", raw_dir.display()))?;
+        }
+        fs::create_dir_all(&raw_dir)
+            .map_err(|e| format!("failed to create '{}': {e}", raw_dir.display()))?;
+        Some(TempDirGuard(Some(raw_dir)))
+    } else {
+        fs::create_dir_all(pwa_guard.path().join("pkg"))
+            .map_err(|e| format!("failed to create '{}': {e}", pwa_guard.path().join("pkg").display()))?;
+        None
+    };
+
     emit_web_info(log_sink, "==> Generating JS/WASM bindings with wasm-bindgen...");
-    web_shell::run_wasm_bindgen_logged(&toolchain.wasm_bindgen, &wasm_path, &pwa_pkg, log_sink)?;
+    let bindgen_out = raw_bindgen_guard
+        .as_ref()
+        .map(TempDirGuard::path)
+        .unwrap_or_else(|| pwa_guard.path());
+    let bindgen_target = if is_release {
+        bindgen_out.to_path_buf()
+    } else {
+        bindgen_out.join("pkg")
+    };
+    web_shell::run_wasm_bindgen_with_opts_logged(
+        &toolchain.wasm_bindgen,
+        &wasm_path,
+        &bindgen_target,
+        is_release,
+        log_sink,
+    )?;
 
     let web_src = app.manifest_dir.join(&manifest.web.root);
     copy_file_ensuring_parent(
@@ -340,6 +374,19 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     }
     stage_web_associations(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
 
+    let release_manifest = if is_release {
+        Some(pack::pack_release_web_pwa(
+            &bindgen_target,
+            pwa_guard.path(),
+            &app.lib_name,
+            &manifest.web.index,
+            log_sink,
+        )?)
+    } else {
+        pack::flatten_dev_web_pkg(&bindgen_target, &app.lib_name)?;
+        None
+    };
+
     let ext_guard = if let Some(ext) = &manifest.web.extension {
         let ext_stage_path = out_dir.join(format!(".extension.staging-{pid}-{seq}"));
         if ext_stage_path.exists() {
@@ -364,11 +411,23 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         if let Some(rel) = &manifest.app.icon {
             stage_web_icons(guard.path(), artwork.image(rel)?, &WebSection::EXTENSION_ICON_SIZES)?;
         }
-        copy_dir_contents(&pwa_pkg, &guard.path().join("pkg"))?;
+        if let Some(ref packed_manifest) = release_manifest {
+            pack::stage_release_extension_assets(
+                pwa_guard.path(),
+                guard.path(),
+                packed_manifest,
+                &app.lib_name,
+                ext,
+            )?;
+        } else {
+            copy_dir_contents(&bindgen_target, &guard.path().join("pkg"))?;
+        }
         Some(guard)
     } else {
         None
     };
+
+    drop(raw_bindgen_guard);
 
     let hash = web_shell::hash_staged_bundle_dir(pwa_guard.path())?;
     Ok(StagedStandaloneWeb {
@@ -564,7 +623,7 @@ host = "example.com"
         let html = fs::read_to_string(&index_path).expect("read index.html");
         let expected_meta = "<meta name=\"apple-itunes-app\" content=\"app-id=6740012345, app-clip-bundle-id=com.example.demo.Clip, app-clip-display=card\">";
         assert!(html.contains(expected_meta), "missing banner meta in:\n{html}");
-        assert!(html.find(expected_meta).unwrap() < html.find("</head>").unwrap());
+        assert!(html.find(expected_meta).expect("banner") < html.find("</head>").expect("head"));
 
         // Verify idempotency on re-staging
         stage_web_associations(tmp.path(), "index.html", &manifest, &info)

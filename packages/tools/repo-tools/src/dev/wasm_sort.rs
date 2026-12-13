@@ -1,78 +1,21 @@
 //! `wasm sort-funcs IN OUT`: sort a wasm module's defined functions by body size (one
 //! `wasm-tools print` / `parse` round trip).
 //!
-//! Placing similar-sized (and therefore often similar-shaped) functions next to each other is
-//! worth ~1 KB brotli / ~22 KB gzip on the web-shell bundle (docs/research/wasm-size/toolchain.md).
-//! Moving `(func ...)` blocks is semantics-preserving only because the printed text references
-//! functions symbolically (`$name`): the input keeps its `name` section and `--name-unnamed`
-//! synthesizes names for the functions it lacks. A function still printed without a name is
-//! rejected. Run wasm-opt afterwards to strip the names; its passes must not reorder functions.
+//! Single-sourced in `nativeview_web_pack::wasm_opt` (compiled with `default-features = false`
+//! so `nv-repo` stays lightweight with zero `oxc` or compression dependencies).
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
-use regex::Regex;
-
-use crate::util::{fail, io, Res};
-
-static NAMED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^  \(func \$(?:"(?:[^"\\]|\\.)*"|\S+) "#).expect("named func regex"));
-static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*""#).expect("quoted regex"));
+use crate::util::{fail, Res};
 
 /// The printed module with its top-level `(func …)` blocks ordered by line count (stable: equal
 /// sizes keep link order), and the number of functions.
 pub fn sort_wat(wat: &str) -> Res<(String, usize)> {
-    let lines: Vec<&str> = wat.split('\n').collect();
-    let (mut pre, mut funcs, mut post): (Vec<&str>, Vec<&[&str]>, Vec<&str>) = (Vec::new(), Vec::new(), Vec::new());
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i];
-        if !line.starts_with("  (func ") {
-            if funcs.is_empty() { pre.push(line) } else { post.push(line) }
-            i += 1;
-            continue;
-        }
-        if !NAMED.is_match(line) {
-            return fail(format!("wasm-sort-funcs: unnamed function, cannot reorder safely: {}", line.chars().take(80).collect::<String>()));
-        }
-        let unquoted = QUOTED.replace_all(line, "\"\"");
-        let mut j = i;
-        // A multi-line block ends at its `  )` line, else it is a `(func … )` one-liner.
-        if unquoted.matches('(').count() != unquoted.matches(')').count() {
-            while j < lines.len() && lines[j] != "  )" {
-                j += 1;
-            }
-            if j == lines.len() {
-                return fail(format!("wasm-sort-funcs: unterminated function at line {}", i + 1));
-            }
-        }
-        funcs.push(&lines[i..=j]);
-        i = j + 1;
-    }
-    funcs.sort_by_key(|f| f.len());
-    let n = funcs.len();
-    let out: Vec<&str> = pre.into_iter().chain(funcs.into_iter().flatten().copied()).chain(post).collect();
-    Ok((out.join("\n"), n))
+    nativeview_web_pack::wasm_opt::sort_wat(wat).or_else(fail)
 }
 
 pub fn sort_funcs(src: &Path, dst: &Path) -> Res<()> {
-    let printed = io(Command::new("wasm-tools").args(["print", "--name-unnamed"]).arg(src).output(), src)?;
-    if !printed.status.success() {
-        return fail(format!("wasm-tools print {}: {}", src.display(), String::from_utf8_lossy(&printed.stderr).trim()));
-    }
-    let (wat, n) = sort_wat(&String::from_utf8_lossy(&printed.stdout))?;
-    let mut child = io(
-        Command::new("wasm-tools").args(["parse", "-o"]).arg(dst).arg("-").stdin(Stdio::piped()).spawn(),
-        dst,
-    )?;
-    if let Some(mut stdin) = child.stdin.take() {
-        io(stdin.write_all(wat.as_bytes()), dst)?;
-    }
-    if !io(child.wait(), dst)?.success() {
-        return fail(format!("wasm-tools parse -o {} failed", dst.display()));
-    }
+    let n = nativeview_web_pack::wasm_opt::sort_funcs(src, dst).or_else(fail)?;
     eprintln!("sorted {n} functions by size");
     Ok(())
 }

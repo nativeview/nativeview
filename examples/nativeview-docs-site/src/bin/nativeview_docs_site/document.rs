@@ -2,12 +2,13 @@
 //! `nativeview-docs-site build`.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
-use nativeview_docs::DocsSiteConfig;
+use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
+use nativeview_docs::{DemoManifest, DocsSiteConfig, DocsViewport};
 use nativeview_mdx::{API_INDEX_FILE_NAME, CompiledSite};
 use nativeview_ui::{AppBrand, Polarity, Theme};
-
-use crate::wasm_bundle::BUNDLE_STEM;
+use nativeview_web_pack::manifest::AssetManifest;
 
 /// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
 /// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
@@ -105,16 +106,12 @@ pub(crate) fn escape_inline_script_json(json: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
-pub(crate) fn docs_head_preloads(base_path: &str, has_api_index: bool) -> String {
-    let assets_prefix = if base_path.is_empty() {
-        "/assets".to_string()
-    } else {
-        format!("{base_path}/assets")
-    };
-    let mut out = format!(
-        "<link rel=\"modulepreload\" href=\"{assets_prefix}/{BUNDLE_STEM}.js\">\n\
-         <link rel=\"preload\" href=\"{assets_prefix}/{BUNDLE_STEM}_bg.wasm\" as=\"fetch\" crossorigin>"
-    );
+pub(crate) fn docs_head_preloads(
+    base_path: &str,
+    wasm_manifest: &AssetManifest,
+    has_api_index: bool,
+) -> String {
+    let mut out = wasm_manifest.head_preload_tags(base_path);
     if has_api_index {
         let _ = write!(
             out,
@@ -126,14 +123,12 @@ pub(crate) fn docs_head_preloads(base_path: &str, has_api_index: bool) -> String
 
 pub(crate) fn hydration_bootstrap_script(
     base_path: &str,
+    wasm_manifest: &AssetManifest,
     encoded_island_srcs: &str,
     demos_manifest_json: &str,
 ) -> String {
-    let assets_prefix = if base_path.is_empty() {
-        "/assets".to_string()
-    } else {
-        format!("{base_path}/assets")
-    };
+    let entry_url = wasm_manifest.entry_url(base_path);
+    let escaped_entry = entry_url.replace('\\', "\\\\").replace('"', "\\\"");
     let escaped_base = base_path.replace('\\', "\\\\").replace('"', "\\\"");
     let escaped_srcs = encoded_island_srcs.replace('\\', "\\\\").replace('"', "\\\"");
     let safe_manifest = if demos_manifest_json.trim().is_empty() {
@@ -147,7 +142,7 @@ pub(crate) fn hydration_bootstrap_script(
     format!(
         "<script>window.__NV_DEMOS_MANIFEST__={safe_manifest};</script>\n\
          <script type=\"module\">\n\
-         import init, {{ hydrate_docs_app }} from \"{assets_prefix}/{BUNDLE_STEM}.js\";\n\
+         import init, {{ hydrate_docs_app }} from \"{escaped_entry}\";\n\
          (async () => {{\n\
            try {{\n\
              const apiIndex = fetch(\"{escaped_base}/{API_INDEX_FILE_NAME}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n\
@@ -166,10 +161,73 @@ pub(crate) fn hydration_bootstrap_script(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_404_page(
+    backend: &WebBackend,
+    site: &Arc<CompiledSite>,
+    demo_manifest: Option<&Arc<DemoManifest>>,
+    base_path: &str,
+    site_root: &str,
+    head_chrome: &str,
+    body_scripts: Option<&str>,
+) -> Result<String, String> {
+    let (ssr_out, head) = nativeview_docs_site::ssr::render_docs_ssr_with_backend(
+        backend,
+        site,
+        None,
+        demo_manifest,
+        "/",
+        base_path,
+        DocsViewport::desktop_default(),
+    )?;
+    Ok(WebBackend::format_ssr_document(
+        &ssr_out,
+        &SsrDocumentOptions {
+            title: "Native View Engine — Documentation".to_string(),
+            description: Some("Native View Engine documentation".to_string()),
+            canonical_url: Some(format!("{site_root}/")),
+            og_image: None,
+            lang: Some("en".to_string()),
+            stylesheet_links: Vec::new(),
+            head_extra: Some(format!("{head}{head_chrome}")),
+            body_scripts: body_scripts.map(str::to_string),
+            enable_event_replay: body_scripts.is_some(),
+            style_nonce: None,
+            ..Default::default()
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     use nativeview_docs::DemoManifest;
+    use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
+
+    fn sample_manifest() -> AssetManifest {
+        AssetManifest {
+            schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
+            entry: AssetRecord {
+                path: "assets/nativeview_docs_site.a1b2c3d4e5f6.js".into(),
+                hash: "a1b2c3d4e5f6".into(),
+                raw_bytes: 12000,
+                gz_bytes: Some(4000),
+                br_bytes: Some(3200),
+                integrity: Some("sha384-jsHash".into()),
+            },
+            chunks: Vec::new(),
+            wasm: Some(AssetRecord {
+                path: "assets/nativeview_docs_site.112233445566.wasm".into(),
+                hash: "112233445566".into(),
+                raw_bytes: 250000,
+                gz_bytes: Some(90000),
+                br_bytes: Some(72000),
+                integrity: Some("sha384-wasmHash".into()),
+            }),
+            assets: BTreeMap::new(),
+        }
+    }
 
     #[test]
     fn escape_inline_script_json_uses_valid_json_unicode_escapes() {
@@ -192,14 +250,15 @@ mod tests {
     }
 
     #[test]
-    fn hydration_bootstrap_script_inlines_safe_manifest_and_base_path() {
-        let empty = hydration_bootstrap_script("", "", "");
+    fn hydration_bootstrap_script_inlines_safe_manifest_and_hashed_entry() {
+        let manifest = sample_manifest();
+        let empty = hydration_bootstrap_script("", &manifest, "", "");
         assert!(empty.contains("<script>window.__NV_DEMOS_MANIFEST__={};</script>"));
-        assert!(empty.contains("from \"/assets/"));
+        assert!(empty.contains("from \"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
 
         let tricky = r#"{"studio":[{"platform":"macos","dark":"/a/</script><!--b-->"}]}"#;
-        let script = hydration_bootstrap_script("/nv", "studio=/nv/assets/s.js", tricky);
-        assert!(script.contains("from \"/nv/assets/"));
+        let script = hydration_bootstrap_script("/nv", &manifest, "studio=/nv/assets/s.js", tricky);
+        assert!(script.contains("from \"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
         assert!(script.contains("while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;"));
         assert!(script.contains("hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", await apiIndex, manifestJson)"));
         // Exactly two closing </script> tags (one for manifest script, one for module script).
@@ -208,15 +267,16 @@ mod tests {
     }
 
     #[test]
-    fn docs_head_preloads_emits_js_wasm_and_optional_api_index() {
-        let without_api = docs_head_preloads("", false);
-        assert!(without_api.contains(&format!("<link rel=\"modulepreload\" href=\"/assets/{BUNDLE_STEM}.js\">")));
-        assert!(without_api.contains(&format!("<link rel=\"preload\" href=\"/assets/{BUNDLE_STEM}_bg.wasm\" as=\"fetch\" crossorigin>")));
+    fn docs_head_preloads_emits_hashed_js_wasm_and_optional_api_index() {
+        let manifest = sample_manifest();
+        let without_api = docs_head_preloads("", &manifest, false);
+        assert!(without_api.contains("<link rel=\"modulepreload\" href=\"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\" integrity=\"sha384-jsHash\" crossorigin=\"anonymous\">"));
+        assert!(without_api.contains("<link rel=\"preload\" href=\"/assets/nativeview_docs_site.112233445566.wasm\" as=\"fetch\" integrity=\"sha384-wasmHash\" crossorigin>"));
         assert!(!without_api.contains(API_INDEX_FILE_NAME));
 
-        let with_api = docs_head_preloads("/nv", true);
-        assert!(with_api.contains(&format!("<link rel=\"modulepreload\" href=\"/nv/assets/{BUNDLE_STEM}.js\">")));
-        assert!(with_api.contains(&format!("<link rel=\"preload\" href=\"/nv/assets/{BUNDLE_STEM}_bg.wasm\" as=\"fetch\" crossorigin>")));
+        let with_api = docs_head_preloads("/nv", &manifest, true);
+        assert!(with_api.contains("<link rel=\"modulepreload\" href=\"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\" integrity=\"sha384-jsHash\" crossorigin=\"anonymous\">"));
+        assert!(with_api.contains("<link rel=\"preload\" href=\"/nv/assets/nativeview_docs_site.112233445566.wasm\" as=\"fetch\" integrity=\"sha384-wasmHash\" crossorigin>"));
         assert!(with_api.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>")));
     }
 }

@@ -128,6 +128,7 @@ nativeview-example-kitchen-sink-app = { workspace = true, features = ["web"], op
 nativeview-golden = { workspace = true }
 nativeview-studio-workspace-app = { workspace = true, features = ["web"], optional = true }
 nativeview-svg-skia = { workspace = true }
+nativeview-web-pack = { workspace = true, features = ["bundle"] }
 serde_json = { workspace = true }
 
 [build-dependencies]
