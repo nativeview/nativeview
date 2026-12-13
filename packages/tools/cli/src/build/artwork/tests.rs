@@ -293,3 +293,94 @@ fn signed_simulator_icon_matches_actool_plist_with_and_without_splash() {
         );
     }
 }
+
+#[test]
+fn view_and_compose_share_launcher_resources_and_prune_removed_icons() {
+    use crate::build::android::compose::synthesize_compose_project;
+    use nativeview_cli::manifest::AndroidShell;
+    use std::time::UNIX_EPOCH;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("compose");
+    let info = ManifestAppInfo::new("probe", "1.0.0", "probe");
+    let icon = root.join("icon.png");
+    let write = |rgba: [u8; 4]| {
+        fs::write(&icon, encode_rgba_png(8, 8, &rgba.repeat(64)).unwrap()).unwrap();
+    };
+    write([30, 75, 120, 255]);
+    let build = |manifest| {
+        synthesize_compose_project(&project, root, root, root, manifest, &info, &[]).unwrap()
+    };
+    let app = NvManifest::parse_toml("[app]\nid = 'org.test.probe'\nicon = 'icon.png'").unwrap();
+    let proj = build(&app);
+    let res = project.join("src/main/res");
+    assert!(!res.join("values/styles.xml").exists());
+    for xml in [
+        app.emit_android_manifest_xml_for(&info, AndroidShell::View),
+        fs::read_to_string(&proj.manifest_xml).unwrap(),
+    ] {
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let node = doc
+            .descendants()
+            .find(|n| n.has_tag_name("application"))
+            .unwrap();
+        let ns = "http://schemas.android.com/apk/res/android";
+        assert_eq!(node.attribute((ns, "icon")), Some("@mipmap/nv_launcher"));
+        assert!(!xml.contains("Theme.NvSplash"));
+    }
+
+    let path = |qual| res.join(format!("mipmap-{qual}/nv_launcher.png"));
+    for (qual, side) in [
+        ("mdpi", 48),
+        ("hdpi", 72),
+        ("xhdpi", 96),
+        ("xxhdpi", 144),
+        ("xxxhdpi", 192),
+    ] {
+        let image = decode_png(&fs::read(path(qual)).unwrap()).unwrap();
+        assert_eq!((image.width(), image.height()), (side, side));
+        let mid = (side * side / 2 + side / 2) as usize;
+        assert_eq!(image.rgba().as_chunks::<4>().0[mid], [30, 75, 120, 255]);
+    }
+    let file = path("mdpi");
+    let sentinel = file.with_file_name("other.png");
+    fs::write(&sentinel, b"untouched").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(UNIX_EPOCH)
+        .unwrap();
+    let mtime = || fs::metadata(&file).unwrap().modified().unwrap();
+    let before = mtime();
+    build(&app);
+    assert_eq!(mtime(), before, "unchanged Gradle input was rewritten");
+
+    write([220, 130, 10, 255]);
+    let mut both = app.clone();
+    both.app.splash =
+        NvManifest::parse_toml("[app.splash]\nbackground = '#010203'\nimage = 'icon.png'")
+            .unwrap()
+            .app
+            .splash;
+    build(&both);
+    let center = decode_png(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        center.rgba().as_chunks::<4>().0[24 * 48 + 24],
+        [220, 130, 10, 255]
+    );
+    assert!(res.join("drawable-mdpi/nv_splash_icon.png").is_file());
+    both.app.icon = None;
+    build(&both);
+    assert!(
+        !fs::read_to_string(&proj.manifest_xml)
+            .unwrap()
+            .contains("android:icon")
+    );
+    for qual in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"] {
+        assert!(!path(qual).exists());
+    }
+    assert!(res.join("drawable-mdpi/nv_splash_icon.png").is_file());
+    assert_eq!(fs::read(sentinel).unwrap(), b"untouched");
+}

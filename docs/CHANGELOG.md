@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android launcher icons
+
+`nv build -t android` packages `app.icon` for View and Compose, including apps without a splash screen. Changing or removing the icon refreshes the generated Gradle resources.
+
+---
+
 ## App icons on iPhone and iPad
 
 `nv build -t ios` sets the primary icon for both Debug and Release in the generated Xcode project. `nv build -t ios-sim` compiles the same catalog and includes the icon filenames from Apple’s tools in the signed app. Either build can use `app.icon` with or without a splash screen.

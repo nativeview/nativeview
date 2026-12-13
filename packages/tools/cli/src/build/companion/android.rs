@@ -15,9 +15,10 @@ use crate::build::android::bundle::{
 };
 use crate::build::android::compose::{
     compose_project_dir, escape_kotlin_str, escape_properties_path, render_compose_build_gradle,
-    render_compose_gradle_properties, render_compose_settings_gradle, write_if_changed,
+    render_compose_gradle_properties, render_compose_settings_gradle,
     SynthesizedComposeProject,
 };
+use crate::build::android::resources::{sync_android_resources, write_if_changed};
 use crate::build::android::tools::{
     apply_jdk_env, detect_ninja_for_android, locate_ndk_clang_in, AndroidToolchain,
     JdkRequirement, NinjaLocation,
@@ -169,11 +170,7 @@ pub(crate) fn synthesize_companion_compose_project(
         &manifest_xml,
         &render_companion_android_manifest(manifest, info),
     )?;
-    crate::build::android::splash::sync_android_splash_res(
-        manifest_dir,
-        manifest.app.splash.as_ref(),
-        &project_dir.join("src/main/res"),
-    )?;
+    sync_android_resources(manifest_dir, &manifest.app, &project_dir.join("src/main/res"))?;
     write_if_changed(&main_activity_kt, &render_companion_compose_main_activity(&android_id, release))?;
     fs::create_dir_all(&jni_arm64_dir)
         .map_err(|e| format!("failed to create '{}': {e}", jni_arm64_dir.display()))?;

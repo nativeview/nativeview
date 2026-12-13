@@ -11,9 +11,9 @@ use super::android::compose::synthesize_compose_project;
 use super::android::tools::{detect_android_jar, detect_android_sdk_root, detect_build_tools};
 use super::apple::xcode_proj::{emit_ios_xcode_project, render_pbxproj};
 use super::apple::xcode_script::IosXcodeProjectSpec;
-use super::android::splash::{
-    generate_android_splash_res, render_android_colors_xml, render_android_layer_xml,
-    render_android_styles_v31_xml, render_android_styles_xml, ANDROID_SPLASH_DENSITIES,
+use super::android::resources::{
+    sync_android_resources, render_android_colors_xml, render_android_layer_xml,
+    render_android_styles_v31_xml, render_android_styles_xml, ANDROID_DENSITIES,
 };
 #[cfg(target_os = "macos")]
 use super::apple::assets::{compile_ios_xcassets, generate_ios_xcassets};
@@ -85,7 +85,7 @@ fn rasterizes_svg_and_png_deterministically_at_1x_2x_3x() {
 
 #[test]
 fn android_adaptive_splash_icon_pads_inside_circular_safe_zone() {
-    for &(qual, scale) in ANDROID_SPLASH_DENSITIES {
+    for &(qual, scale) in ANDROID_DENSITIES {
         let out = Image::decode(SAMPLE_SQUARE_SVG, ImageFormat::Svg).unwrap().android_splash(120, scale)
             .expect("rasterize android splash icon");
         let expected_side = (288.0 * scale).round() as u32;
@@ -182,7 +182,7 @@ hold = "manual"
     assert!(res.join("values/styles.xml").is_file());
     assert!(res.join("values-v31/styles.xml").is_file());
     assert!(res.join("drawable/nv_splash_layer.xml").is_file());
-    for &(qual, _) in ANDROID_SPLASH_DENSITIES {
+    for &(qual, _) in ANDROID_DENSITIES {
         assert!(res.join(format!("drawable-{qual}/nv_splash_icon.png")).is_file());
         assert!(res.join(format!("drawable-night-{qual}/nv_splash_icon.png")).is_file());
     }
@@ -503,7 +503,7 @@ hold = "manual"
 }
 
 #[test]
-fn live_aapt2_compiles_and_links_android_splash_resources() {
+fn live_aapt2_links_launcher_icons_and_splash_resources() {
     let Ok(sdk_root) = detect_android_sdk_root() else {
         eprintln!("skipping live aapt2 test: Android SDK not configured");
         return;
@@ -530,6 +530,7 @@ fn live_aapt2_compiles_and_links_android_splash_resources() {
 [app]
 name = "Splash Android"
 id = "io.github.nativeview.splashandroid"
+icon = "assets/dark.png"
 
 [app.splash]
 background = "#1E40FF"
@@ -539,6 +540,10 @@ dark_image = "assets/dark.png"
 image_width = 120
 hold = "manual"
 "##,
+        ),
+        (
+            "icon_only",
+            "[app]\nid = 'io.github.nativeview.icononly'\nicon = 'assets/light.svg'",
         ),
         (
             "color_only",
@@ -567,12 +572,11 @@ dark_image = "assets/dark.png"
 
     for (label, toml) in cases {
         let manifest = NvManifest::parse_toml(toml).unwrap();
-        let splash = manifest.app.splash.as_ref().unwrap();
         let case_dir = dir.path().join(label);
         let res_dir = case_dir.join("res");
         fs::create_dir_all(&case_dir).unwrap();
-        generate_android_splash_res(dir.path(), splash, &res_dir)
-            .unwrap_or_else(|e| panic!("generate_android_splash_res ({label}) failed: {e}"));
+        sync_android_resources(dir.path(), &manifest.app, &res_dir)
+            .unwrap_or_else(|e| panic!("sync_android_resources ({label}) failed: {e}"));
 
         let manifest_path = case_dir.join("AndroidManifest.xml");
         fs::write(&manifest_path, manifest.emit_android_manifest_xml_for(&info, AndroidShell::View))
@@ -611,6 +615,18 @@ dark_image = "assets/dark.png"
             String::from_utf8_lossy(&link_out.stdout),
             String::from_utf8_lossy(&link_out.stderr),
         );
-        assert!(fs::metadata(&out_apk).unwrap().len() > 0, "linked APK ({label}) must be non-empty");
+        let dump = Command::new(&bt.aapt2)
+            .args(["dump", "badging"]).arg(&out_apk).output().unwrap();
+        assert!(dump.status.success(), "{label}: {}", String::from_utf8_lossy(&dump.stderr));
+        let badging = String::from_utf8(dump.stdout).unwrap();
+        let icons: Vec<_> = badging.lines().filter(|l| l.starts_with("application-icon-")).collect();
+        if manifest.app.icon.is_some() {
+            for dpi in [160, 240, 320, 480, 640] {
+                assert!(icons.iter().any(|l| l.starts_with(&format!("application-icon-{dpi}:"))
+                    && l.ends_with("/nv_launcher.png'")), "{label}: {badging}");
+            }
+        } else {
+            assert!(icons.is_empty(), "{label}: {badging}");
+        }
     }
 }

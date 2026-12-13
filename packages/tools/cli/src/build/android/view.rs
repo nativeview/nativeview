@@ -292,15 +292,11 @@ pub(crate) fn build_android_view_apk(
 
     let unsigned_apk = work_dir.join("unsigned-unaligned.apk");
     let aligned_apk = work_dir.join("unsigned-aligned.apk");
-    let compiled_res_zip = if let Some(splash) = &manifest.app.splash {
+    let compiled_res_zip = if manifest.app.has_package_artwork() {
         let res_dir = work_dir.join("res");
         let zip_path = work_dir.join("compiled_res.zip");
-        println!("==> Generating Android splash resources and compiling with aapt2...");
-        crate::build::android::splash::generate_android_splash_res(
-            &app.manifest_dir,
-            splash,
-            &res_dir,
-        )?;
+        println!("==> Generating Android resources and compiling with aapt2...");
+        super::resources::sync_android_resources(&app.manifest_dir, &manifest.app, &res_dir)?;
         run_checked(
             Command::new(&bt.aapt2)
                 .arg("compile")

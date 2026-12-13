@@ -377,8 +377,14 @@ pub(super) fn emit_android_manifest_xml(
     } else {
         ANDROID_DEFAULT_THEME
     };
+    let icon = if manifest.app.icon.is_some() {
+        format!("        android:icon=\"@mipmap/{}\"\n", super::ANDROID_LAUNCHER_ICON)
+    } else {
+        String::new()
+    };
     out.push_str(&format!(
         "    <application\n\
+         {icon}\
          \x20       android:allowBackup=\"false\"\n\
          \x20       android:label=\"{app_label}\"\n\
          \x20       android:extractNativeLibs=\"true\"\n\

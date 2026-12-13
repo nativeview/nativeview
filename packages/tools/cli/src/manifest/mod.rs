@@ -4,6 +4,8 @@
 
 /// Compiled macOS icon in `Contents/Resources`, referenced by `CFBundleIconFile`.
 pub const MACOS_ICON_FILE: &str = "AppIcon.icns";
+/// Android mipmap resource selected by the application's `android:icon`.
+pub const ANDROID_LAUNCHER_ICON: &str = "nv_launcher";
 
 mod docs;
 mod emit;

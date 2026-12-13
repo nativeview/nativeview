@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{AndroidShell, ManifestAppInfo, NvManifest};
 
+use super::resources::{sync_android_resources, write_if_changed};
+
 /// Paths inside a synthesized cached Android Compose Gradle wrapper project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SynthesizedComposeProject {
@@ -429,19 +431,6 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
     )
 }
 
-pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
-    if let Ok(existing) = fs::read_to_string(path)
-        && existing == content
-    {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    fs::write(path, content).map_err(|e| format!("failed to write '{}': {e}", path.display()))
-}
-
 fn remove_stale_kotlin_files(kotlin_root: &Path, keep: &Path) -> Result<(), String> {
     if !kotlin_root.is_dir() {
         return Ok(());
@@ -508,11 +497,7 @@ pub(crate) fn synthesize_compose_project(
         &manifest_xml,
         &manifest.emit_android_manifest_xml_for(info, AndroidShell::Compose),
     )?;
-    crate::build::android::splash::sync_android_splash_res(
-        manifest_dir,
-        manifest.app.splash.as_ref(),
-        &project_dir.join("src/main/res"),
-    )?;
+    sync_android_resources(manifest_dir, &manifest.app, &project_dir.join("src/main/res"))?;
     remove_stale_kotlin_files(&kotlin_root, &main_activity_kt)?;
     write_if_changed(&main_activity_kt, &render_compose_main_activity(&android_id, has_camera))?;
     fs::create_dir_all(&jni_arm64_dir)
