@@ -49,5 +49,17 @@ tempfile = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }
 
+[[test]]
+name = "delivery"
+required-features = ["bundle"]
+
+[[test]]
+name = "pipeline"
+required-features = ["bundle"]
+
+[[test]]
+name = "regressions"
+required-features = ["bundle"]
+
 [lints]
 workspace = true

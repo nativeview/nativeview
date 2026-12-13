@@ -8,7 +8,7 @@ use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DemoManifest, DocsSiteConfig, DocsViewport};
 use nativeview_mdx::{API_INDEX_FILE_NAME, CompiledSite};
 use nativeview_ui::{AppBrand, Polarity, Theme};
-use nativeview_web_pack::manifest::AssetManifest;
+use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
 
 /// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
 /// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
@@ -106,6 +106,17 @@ pub(crate) fn escape_inline_script_json(json: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+fn escape_inline_js_string(raw: &str) -> String {
+    raw.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
 pub(crate) fn docs_head_preloads(
     base_path: &str,
     wasm_manifest: &AssetManifest,
@@ -113,9 +124,11 @@ pub(crate) fn docs_head_preloads(
 ) -> String {
     let mut out = wasm_manifest.head_preload_tags(base_path);
     if has_api_index {
+        let api_url = resolve_asset_url(base_path, API_INDEX_FILE_NAME);
         let _ = write!(
             out,
-            "\n<link rel=\"preload\" href=\"{base_path}/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>"
+            "\n<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
+            escape_xml(&api_url),
         );
     }
     out
@@ -128,9 +141,11 @@ pub(crate) fn hydration_bootstrap_script(
     demos_manifest_json: &str,
 ) -> String {
     let entry_url = wasm_manifest.entry_url(base_path);
-    let escaped_entry = entry_url.replace('\\', "\\\\").replace('"', "\\\"");
-    let escaped_base = base_path.replace('\\', "\\\\").replace('"', "\\\"");
-    let escaped_srcs = encoded_island_srcs.replace('\\', "\\\\").replace('"', "\\\"");
+    let api_index_url = resolve_asset_url(base_path, API_INDEX_FILE_NAME);
+    let escaped_entry = escape_inline_js_string(&entry_url);
+    let escaped_api_index = escape_inline_js_string(&api_index_url);
+    let escaped_base = escape_inline_js_string(base_path);
+    let escaped_srcs = escape_inline_js_string(encoded_island_srcs);
     let safe_manifest = if demos_manifest_json.trim().is_empty() {
         "{}".to_owned()
     } else {
@@ -145,7 +160,7 @@ pub(crate) fn hydration_bootstrap_script(
          import init, {{ hydrate_docs_app }} from \"{escaped_entry}\";\n\
          (async () => {{\n\
            try {{\n\
-             const apiIndex = fetch(\"{escaped_base}/{API_INDEX_FILE_NAME}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n\
+             const apiIndex = fetch(\"{escaped_api_index}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n\
              await init();\n\
              while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
              const manifestJson = window.__NV_DEMOS_MANIFEST__ ? JSON.stringify(window.__NV_DEMOS_MANIFEST__) : undefined;\n\
@@ -265,6 +280,14 @@ mod tests {
         // Exactly two closing </script> tags (one for manifest script, one for module script).
         assert_eq!(script.matches("</script>").count(), 2, "script breakout detected: {script}");
         assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
+
+        // Escapes `<` in `<script type="module">` string interpolations & normalizes base_path == "/".
+        let breakout = hydration_bootstrap_script("/", &manifest, "x=</script><!--y-->", "{}");
+        assert!(breakout.contains(&format!("fetch(\"/{API_INDEX_FILE_NAME}\")")));
+        assert!(!breakout.contains(&format!("fetch(\"//{API_INDEX_FILE_NAME}\")")));
+        assert!(breakout.contains("x=\\u003c/script\\u003e\\u003c!--y--\\u003e"));
+        assert_eq!(breakout.matches("</script>").count(), 2, "module script breakout: {breakout}");
+        assert!(!breakout.contains("<!--"), "HTML comment leaked into module script: {breakout}");
     }
 
     #[test]
@@ -279,5 +302,9 @@ mod tests {
         assert!(with_api.contains("<link rel=\"modulepreload\" href=\"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\" integrity=\"sha384-jsHash\" crossorigin=\"anonymous\">"));
         assert!(with_api.contains("<link rel=\"preload\" href=\"/nv/assets/nativeview_docs_site.112233445566.wasm\" as=\"fetch\" integrity=\"sha384-wasmHash\" crossorigin>"));
         assert!(with_api.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+
+        let root_slash = docs_head_preloads("/", &manifest, true);
+        assert!(root_slash.contains(&format!("<link rel=\"preload\" href=\"/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+        assert!(!root_slash.contains(&format!("href=\"//{API_INDEX_FILE_NAME}\"")));
     }
 }

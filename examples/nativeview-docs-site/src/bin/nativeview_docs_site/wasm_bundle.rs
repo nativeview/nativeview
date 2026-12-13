@@ -5,6 +5,7 @@
 //! `wasm-opt` WASM binary with independent `xxh64` content hashes under `<out>/assets/`,
 //! `.br` (quality 11) + `.gz` (level 9) sidecars, and `<out>/assets.manifest.json`.
 
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -146,13 +147,14 @@ pub(crate) fn pack_docs_wasm_from_bindgen_dir(
         ));
     }
 
-    let assets_dir = out_dir.join("assets");
-    clean_stale_docs_wasm_assets(&assets_dir)?;
-
     println!("==> Packing docs-site web bundle via nativeview-web-pack...");
     let input = BundleInput::single_wasm_bindgen(raw_js, raw_wasm);
     let opts = PackOptions::release(out_dir.to_path_buf());
     let packed = pack_web_bundle(&input, &opts).map_err(|e| format!("web-pack failed: {e}"))?;
+
+    // Prune stale assets only AFTER packing succeeds so a pack failure never wipes existing files.
+    let assets_dir = out_dir.join("assets");
+    clean_stale_docs_wasm_assets(&assets_dir, &packed.manifest)?;
 
     for warning in &packed.warnings {
         eprintln!("  [warn] {warning}");
@@ -164,10 +166,29 @@ pub(crate) fn pack_docs_wasm_from_bindgen_dir(
     Ok(packed.manifest)
 }
 
-fn clean_stale_docs_wasm_assets(assets_dir: &Path) -> Result<(), String> {
+fn clean_stale_docs_wasm_assets(
+    assets_dir: &Path,
+    manifest: &AssetManifest,
+) -> Result<(), String> {
     if !assets_dir.is_dir() {
         return Ok(());
     }
+    let mut keep_names: HashSet<String> = HashSet::new();
+    for (_, rec) in manifest.code_records() {
+        if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
+            keep_names.insert(name.to_owned());
+            keep_names.insert(format!("{name}.br"));
+            keep_names.insert(format!("{name}.gz"));
+        }
+    }
+    for rec in manifest.assets.values() {
+        if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
+            keep_names.insert(name.to_owned());
+            keep_names.insert(format!("{name}.br"));
+            keep_names.insert(format!("{name}.gz"));
+        }
+    }
+
     let snippets = assets_dir.join("snippets");
     if snippets.exists() {
         fs::remove_dir_all(&snippets)
@@ -181,7 +202,7 @@ fn clean_stale_docs_wasm_assets(assets_dir: &Path) -> Result<(), String> {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if !name_str.starts_with(BUNDLE_STEM) {
+        if !name_str.starts_with(BUNDLE_STEM) || keep_names.contains(name_str) {
             continue;
         }
         let is_bundle_file = name_str.ends_with(".js")
@@ -321,6 +342,19 @@ export default async function init(p) {{
         assert!(!out.join("assets/snippets").exists());
         assert!(!out.join("assets/nativeview_docs_site.000000000000.js").exists());
         assert!(out.join("assets/unrelated.svg").is_file());
+
+        // Pack failure must NOT wipe existing packed assets.
+        let prev_entry_path = out.join(&manifest.entry.path);
+        fs::write(stage.join(format!("{BUNDLE_STEM}.js")), "export const broken = (;\n")
+            .expect("write broken js");
+        assert!(
+            pack_docs_wasm_from_bindgen_dir(&stage, &out).is_err(),
+            "broken JS must fail web-pack"
+        );
+        assert!(
+            prev_entry_path.is_file(),
+            "existing packed entry must remain intact when a subsequent pack fails"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

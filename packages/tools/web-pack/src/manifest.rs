@@ -149,17 +149,24 @@ impl AssetManifest {
     /// - `"/nv"` -> `"/nv/assets/..."`
     /// - `"."` or `"./"` -> `"./assets/..."`
     pub fn head_preload_tags(&self, base_prefix: &str) -> String {
-        let mut out = String::new();
-        push_modulepreload(&mut out, base_prefix, &self.entry);
+        self.head_preload_entries(base_prefix)
+            .into_iter()
+            .map(|(_, _, tag)| tag)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Returns `(raw_href, escaped_href, link_tag_html)` tuples for every preload link in order.
+    pub(crate) fn head_preload_entries(&self, base_prefix: &str) -> Vec<(String, String, String)> {
+        let mut entries = Vec::with_capacity(1 + self.chunks.len() + usize::from(self.wasm.is_some()));
+        entries.push(format_modulepreload(base_prefix, &self.entry));
         for chunk in &self.chunks {
-            out.push('\n');
-            push_modulepreload(&mut out, base_prefix, chunk);
+            entries.push(format_modulepreload(base_prefix, chunk));
         }
         if let Some(wasm) = &self.wasm {
-            out.push('\n');
-            push_wasm_preload(&mut out, base_prefix, wasm);
+            entries.push(format_wasm_preload(base_prefix, wasm));
         }
-        out
+        entries
     }
 
     /// Generates `<script type="module" src="..."></script>` for `entry`.
@@ -323,46 +330,30 @@ pub fn resolve_asset_url(base_prefix: &str, rel_path: &str) -> String {
     }
 }
 
-fn push_modulepreload(out: &mut String, base_prefix: &str, record: &AssetRecord) {
+fn format_modulepreload(base_prefix: &str, record: &AssetRecord) -> (String, String, String) {
     let href = resolve_asset_url(base_prefix, &record.path);
-    match &record.integrity {
-        Some(sri) => {
-            let _ = write!(
-                out,
-                "<link rel=\"modulepreload\" href=\"{}\" integrity=\"{}\" crossorigin=\"anonymous\">",
-                escape_attr(&href),
-                escape_attr(sri),
-            );
-        }
-        None => {
-            let _ = write!(
-                out,
-                "<link rel=\"modulepreload\" href=\"{}\">",
-                escape_attr(&href),
-            );
-        }
-    }
+    let escaped = escape_attr(&href);
+    let tag = match &record.integrity {
+        Some(sri) => format!(
+            "<link rel=\"modulepreload\" href=\"{escaped}\" integrity=\"{}\" crossorigin=\"anonymous\">",
+            escape_attr(sri),
+        ),
+        None => format!("<link rel=\"modulepreload\" href=\"{escaped}\">"),
+    };
+    (href, escaped, tag)
 }
 
-fn push_wasm_preload(out: &mut String, base_prefix: &str, record: &AssetRecord) {
+fn format_wasm_preload(base_prefix: &str, record: &AssetRecord) -> (String, String, String) {
     let href = resolve_asset_url(base_prefix, &record.path);
-    match &record.integrity {
-        Some(sri) => {
-            let _ = write!(
-                out,
-                "<link rel=\"preload\" href=\"{}\" as=\"fetch\" integrity=\"{}\" crossorigin>",
-                escape_attr(&href),
-                escape_attr(sri),
-            );
-        }
-        None => {
-            let _ = write!(
-                out,
-                "<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
-                escape_attr(&href),
-            );
-        }
-    }
+    let escaped = escape_attr(&href);
+    let tag = match &record.integrity {
+        Some(sri) => format!(
+            "<link rel=\"preload\" href=\"{escaped}\" as=\"fetch\" integrity=\"{}\" crossorigin>",
+            escape_attr(sri),
+        ),
+        None => format!("<link rel=\"preload\" href=\"{escaped}\" as=\"fetch\" crossorigin>"),
+    };
+    (href, escaped, tag)
 }
 
 fn escape_attr(value: &str) -> String {

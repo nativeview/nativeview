@@ -35,6 +35,9 @@ mod pack {
     use std::fmt;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static WORK_WASM_SEQ: AtomicU64 = AtomicU64::new(1);
 
     use crate::cache::{
         BuildCache, CacheStats, CachedWasmOptMeta, step_cache_key, wasm_opt_fingerprint,
@@ -522,8 +525,18 @@ mod pack {
         if cache.is_some() {
             stats.wasm_opt_misses += 1;
         }
-        let tmp_wasm = assets_dir.join(format!(".{clean_stem}.opt-work-{}.wasm", std::process::id()));
-        let report = optimize_wasm(wasm_src, &tmp_wasm, wasm_opts)?;
+        let seq = WORK_WASM_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_wasm = assets_dir.join(format!(
+            ".{clean_stem}.opt-work-{}-{seq}.wasm",
+            std::process::id()
+        ));
+        let report = match optimize_wasm(wasm_src, &tmp_wasm, wasm_opts) {
+            Ok(report) => report,
+            Err(err) => {
+                let _ = fs::remove_file(&tmp_wasm);
+                return Err(PackError::Message(err));
+            }
+        };
         let wasm_bytes = fs::read(&tmp_wasm).map_err(|e| {
             let _ = fs::remove_file(&tmp_wasm);
             PackError::Message(format!("failed to read optimized WASM: {e}"))

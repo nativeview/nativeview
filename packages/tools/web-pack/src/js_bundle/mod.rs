@@ -7,12 +7,14 @@
 //! release builds.
 
 mod graph;
+mod helpers;
 mod rewrite;
+mod validate;
 
 use std::path::Path;
 
 use oxc::allocator::Allocator;
-use oxc::ast::ast::{Argument, Expression, NewExpression, StringLiteral};
+use oxc::ast::ast::{Argument, NewExpression, StringLiteral};
 use oxc::ast_visit::VisitMut;
 use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
@@ -20,7 +22,9 @@ use oxc::parser::Parser;
 use oxc::span::SourceType;
 
 use self::graph::discover_module_graph;
-use self::rewrite::{FlattenedModule, flatten_module, render_namespace_binding};
+use self::helpers::render_namespace_binding;
+use self::rewrite::{FlattenedModule, flatten_module};
+use self::validate::{is_import_meta_url, is_url_ctor};
 
 /// Rewrites references to `from_wasm_filename` (e.g. `"app_bg.wasm"`) to `to_wasm_url`
 /// (e.g. `"app.a1b2c3d4e5f6.wasm"` or `"/assets/app.a1b2c3d4e5f6.wasm"`).
@@ -28,7 +32,7 @@ use self::rewrite::{FlattenedModule, flatten_module, render_namespace_binding};
 pub struct WasmUrlRewrite {
     /// Original unhashed `.wasm` filename emitted by `wasm-bindgen` (e.g. `"app_bg.wasm"`).
     pub from_filename: String,
-    /// Replacement URL/filename written into `new URL(..., import.meta.url)` and matching literals.
+    /// Replacement URL/filename written into `new URL(..., import.meta.url)`.
     pub to_url: String,
 }
 
@@ -72,10 +76,21 @@ pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<Bun
         return Err(format!("empty module graph for {}", entry_path.display()));
     }
 
+    let wasm_from_filename = opts
+        .wasm_rewrite
+        .as_ref()
+        .map(|rw| rw.from_filename.as_str());
     let mut flattened: Vec<FlattenedModule> = Vec::with_capacity(total);
     for (idx, module) in graph.modules.iter().enumerate() {
         let is_entry = idx + 1 == total;
-        let flat = flatten_module(idx, module, is_entry, &mut flattened, &mut graph.reserved_idents)?;
+        let flat = flatten_module(
+            idx,
+            module,
+            is_entry,
+            wasm_from_filename,
+            &mut flattened,
+            &mut graph.reserved_idents,
+        )?;
         flattened.push(flat);
     }
 
@@ -177,11 +192,7 @@ impl<'a> WasmUrlRewriter<'a, '_> {
 
 impl<'a> VisitMut<'a> for WasmUrlRewriter<'a, '_> {
     fn visit_new_expression(&mut self, expr: &mut NewExpression<'a>) {
-        let is_url_ctor = matches!(
-            &expr.callee,
-            Expression::Identifier(id) if id.name.as_str() == "URL"
-        );
-        if is_url_ctor
+        if is_url_ctor(&expr.callee)
             && expr.arguments.len() == 2
             && is_import_meta_url(&expr.arguments[1])
             && let Argument::StringLiteral(lit) = &mut expr.arguments[0]
@@ -191,18 +202,4 @@ impl<'a> VisitMut<'a> for WasmUrlRewriter<'a, '_> {
         }
         oxc::ast_visit::walk_mut::walk_new_expression(self, expr);
     }
-
-    fn visit_string_literal(&mut self, lit: &mut StringLiteral<'a>) {
-        self.rewrite_literal(lit);
-    }
-}
-
-fn is_import_meta_url(arg: &Argument<'_>) -> bool {
-    let Argument::StaticMemberExpression(member) = arg else {
-        return false;
-    };
-    if member.property.name.as_str() != "url" {
-        return false;
-    }
-    matches!(&member.object, Expression::ImportMeta(_))
 }

@@ -63,8 +63,7 @@ pub fn compress_brotli(bytes: &[u8], quality: u32) -> io::Result<Vec<u8>> {
     let q = quality.min(11);
     let mut writer = CompressorWriter::new(Vec::new(), 4096, q, BROTLI_LGWIN);
     writer.write_all(bytes)?;
-    writer.flush()?;
-    Ok(writer.into_inner())
+    writer.finish()
 }
 
 /// Compresses `bytes` with pure-Rust Gzip at the requested `level` (`0..=9`, default [`GZIP_LEVEL`]).

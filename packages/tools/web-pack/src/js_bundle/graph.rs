@@ -142,8 +142,10 @@ fn resolve_relative_specifier(
     if candidate.is_file() {
         return normalize_existing_path(&candidate);
     }
-    for ext in ["js", "mjs"] {
-        let with_ext = candidate.with_extension(ext);
+    for ext in [".js", ".mjs"] {
+        let mut os = candidate.as_os_str().to_os_string();
+        os.push(ext);
+        let with_ext = PathBuf::from(os);
         if with_ext.is_file() {
             return normalize_existing_path(&with_ext);
         }

@@ -14,6 +14,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use regex::Regex;
 
+/// Baseline Rust `wasm32-unknown-unknown` feature flags passed to `wasm-opt` so stripped `.wasm`
+/// binaries lacking a `target_features` custom section validate and optimize cleanly.
+pub const WASM_OPT_FEATURE_FLAGS: &[&str] = &[
+    "--enable-bulk-memory",
+    "--enable-nontrapping-float-to-int",
+    "--enable-sign-ext",
+    "--enable-mutable-globals",
+    "--enable-reference-types",
+];
+
 /// Compression-tuned `wasm-opt` pass list (`docs/research/wasm-size/toolchain.md` §5 and
 /// `hosts/web-shell/build.sh`).
 ///
@@ -102,7 +112,10 @@ pub fn sort_wat(wat: &str) -> Result<(String, usize), String> {
         .as_ref()
         .map_err(|e| format!("wasm-sort-funcs: internal quoted regex error: {e}"))?;
 
-    let lines: Vec<&str> = wat.split('\n').collect();
+    let lines: Vec<&str> = wat
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
     let mut pre: Vec<&str> = Vec::new();
     let mut funcs: Vec<&[&str]> = Vec::new();
     let mut post: Vec<&str> = Vec::new();
@@ -162,49 +175,16 @@ pub fn sort_funcs(src: &Path, dst: &Path) -> Result<usize, String> {
 
 /// Like [`sort_funcs`], using an explicit `wasm-tools` executable path or command name.
 pub fn sort_funcs_with(wasm_tools_bin: &str, src: &Path, dst: &Path) -> Result<usize, String> {
-    let safe_src = safe_cli_path(src);
-    let printed = Command::new(wasm_tools_bin)
-        .args(["print", "--name-unnamed"])
-        .arg(&safe_src)
-        .output()
-        .map_err(|e| format!("failed to run '{wasm_tools_bin}' on {}: {e}", src.display()))?;
-    if !printed.status.success() {
-        return Err(format!(
-            "{wasm_tools_bin} print {}: {}",
-            src.display(),
-            String::from_utf8_lossy(&printed.stderr).trim()
-        ));
-    }
-    let (wat, n) = sort_wat(&String::from_utf8_lossy(&printed.stdout))?;
-
     let tmp_dst = temp_sibling(dst, "sort.wasm");
-    let safe_tmp = safe_cli_path(&tmp_dst);
-    let mut child = Command::new(wasm_tools_bin)
-        .args(["parse", "-o"])
-        .arg(&safe_tmp)
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("failed to spawn '{wasm_tools_bin} parse': {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(wat.as_bytes())
-            .map_err(|e| format!("failed to write sorted WAT to '{wasm_tools_bin} parse': {e}"))?;
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("failed waiting for '{wasm_tools_bin} parse': {e}"))?;
-    if !output.status.success() {
-        let _ = fs::remove_file(&tmp_dst);
-        return Err(format!(
-            "{wasm_tools_bin} parse -o {} failed: {}",
-            dst.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
+    let count = match try_sort_funcs(wasm_tools_bin, src, &tmp_dst) {
+        Ok(n) => n,
+        Err(ToolRunError::NotFound(msg) | ToolRunError::Failed(msg)) => {
+            let _ = fs::remove_file(&tmp_dst);
+            return Err(msg);
+        }
+    };
     replace_file(&tmp_dst, dst)?;
-    Ok(n)
+    Ok(count)
 }
 
 /// Runs the full WASM optimization pipeline (`sort_funcs` -> compression-tuned `wasm-opt`)
@@ -354,19 +334,35 @@ fn try_sort_funcs(wasm_tools_bin: &str, src: &Path, dst: &Path) -> Result<usize,
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| ToolRunError::Failed(format!("failed to spawn '{wasm_tools_bin} parse': {e}")))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(wat.as_bytes()).map_err(|e| {
-            ToolRunError::Failed(format!("failed writing WAT to '{wasm_tools_bin} parse': {e}"))
-        })?;
-    }
+    let write_res = if let Some(mut stdin) = child.stdin.take() {
+        let res = stdin.write_all(wat.as_bytes());
+        drop(stdin);
+        res
+    } else {
+        Ok(())
+    };
     let output = child.wait_with_output().map_err(|e| {
         ToolRunError::Failed(format!("failed waiting on '{wasm_tools_bin} parse': {e}"))
     })?;
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        let detail = if detail.is_empty() {
+            match write_res {
+                Err(e) => format!("status {} (stdin write error: {e})", output.status),
+                Ok(()) => format!("exited with {}", output.status),
+            }
+        } else {
+            detail.to_owned()
+        };
         return Err(ToolRunError::Failed(format!(
-            "{wasm_tools_bin} parse -o {} failed: {}",
+            "{wasm_tools_bin} parse -o {} failed: {detail}",
             dst.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    if let Err(e) = write_res {
+        return Err(ToolRunError::Failed(format!(
+            "failed writing WAT to '{wasm_tools_bin} parse': {e}"
         )));
     }
     Ok(n)
@@ -381,6 +377,7 @@ fn try_wasm_opt(
     let safe_src = safe_cli_path(src);
     let safe_dst = safe_cli_path(dst);
     let output = Command::new(wasm_opt_bin)
+        .args(WASM_OPT_FEATURE_FLAGS)
         .args(WASM_OPT_PASSES)
         .args(extra_passes)
         .arg(&safe_src)
@@ -473,12 +470,56 @@ mod tests {
     }
 
     #[test]
-    fn compression_tuned_pass_list_avoids_bare_oz() {
+    fn sorts_blocks_with_crlf_line_endings() {
+        let wat = "(module\r\n  (func $big (type 0)\r\n    nop\r\n    nop\r\n  )\r\n  (func $tiny (type 0))\r\n  (export \"a\" (func $big))\r\n)";
+        let (out, n) = sort_wat(wat).expect("sorted CRLF WAT");
+        assert_eq!(n, 2);
+        assert!(!out.contains('\r'));
+        assert_eq!(
+            out,
+            "(module\n  (func $tiny (type 0))\n  (func $big (type 0)\n    nop\n    nop\n  )\n  (export \"a\" (func $big))\n)"
+        );
+    }
+
+    #[test]
+    fn compression_tuned_pass_list_avoids_bare_oz_and_enables_baseline_features() {
         assert!(!WASM_OPT_PASSES.contains(&"-Oz"));
         assert!(WASM_OPT_PASSES.contains(&"--strip-debug"));
         assert!(WASM_OPT_PASSES.contains(&"--strip-producers"));
         assert!(WASM_OPT_PASSES.contains(&"--strip-target-features"));
         assert!(WASM_OPT_PASSES.contains(&"--converge"));
+        assert!(WASM_OPT_FEATURE_FLAGS.contains(&"--enable-bulk-memory"));
+        assert!(WASM_OPT_FEATURE_FLAGS.contains(&"--enable-nontrapping-float-to-int"));
+        assert!(WASM_OPT_FEATURE_FLAGS.contains(&"--enable-sign-ext"));
+        assert!(WASM_OPT_FEATURE_FLAGS.contains(&"--enable-mutable-globals"));
+        assert!(WASM_OPT_FEATURE_FLAGS.contains(&"--enable-reference-types"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sort_funcs_reaps_child_and_reports_parse_stderr_on_epipe() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fake_bin = dir.path().join("fake-wasm-tools.sh");
+        // On `print`, emit a large valid WAT so `parse` stdin write triggers EPIPE when `parse` exits immediately.
+        let mut script = String::from("#!/bin/sh\nif [ \"$1\" = \"print\" ]; then\n  printf '(module\\n'\n  i=0\n  while [ $i -lt 5000 ]; do\n    printf '  (func $f%d (type 0) nop)\\n' $i\n    i=$((i+1))\n  done\n  printf ')\\n'\n  exit 0\nfi\necho 'synthetic-parse-failure-stderr' >&2\nexit 1\n");
+        script.push('\n');
+        fs::write(&fake_bin, script).expect("write fake script");
+        let mut perms = fs::metadata(&fake_bin).expect("stat").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_bin, perms).expect("chmod");
+
+        let src = dir.path().join("in.wasm");
+        let dst = dir.path().join("out.wasm");
+        fs::write(&src, [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]).expect("write wasm");
+
+        let err = sort_funcs_with(fake_bin.to_str().expect("utf8 path"), &src, &dst)
+            .expect_err("must report parse stderr");
+        assert!(
+            err.contains("synthetic-parse-failure-stderr"),
+            "expected child stderr in error, got: {err}"
+        );
     }
 
     #[test]

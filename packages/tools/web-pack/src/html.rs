@@ -1,30 +1,43 @@
 //! HTML and JS entry rewriting helpers for standalone web apps (`nv build -t web --release`).
 
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::{NoExpand, Regex};
+
 use crate::manifest::AssetManifest;
 
-/// Rewrites unhashed `./pkg/<stem>.js` (or `pkg/<stem>.js`, `/pkg/<stem>.js`) module specifiers
-/// to `new_entry_url` inside HTML or JS source text.
+static LINK_HREF_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<link\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#).ok()
+});
+static CLOSE_HEAD_RE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)</head>").ok());
+static OPEN_HEAD_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<head(?:\s[^>]*)?>").ok());
+static OPEN_HTML_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<html(?:\s[^>]*)?>").ok());
+static DOCTYPE_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<!doctype\b[^>]*>").ok());
+
+/// Rewrites unhashed `pkg/<stem>.js` module specifiers (supporting `./pkg/`, `/pkg/`, `pkg/`,
+/// `../pkg/`, `../../pkg/`, etc. and stripping optional `?query`/`#hash` suffixes) to
+/// `new_entry_url` inside HTML or JS source text.
 pub fn rewrite_pkg_entry_specifiers(
     source: &str,
     legacy_stem: &str,
     new_entry_url: &str,
 ) -> String {
-    let mut out = source.to_owned();
-    for quote in ['"', '\''] {
-        for prefix in ["./pkg/", "/pkg/", "pkg/"] {
-            let needle = format!("{quote}{prefix}{legacy_stem}.js{quote}");
-            let replacement = format!("{quote}{new_entry_url}{quote}");
-            if out.contains(&needle) {
-                out = out.replace(&needle, &replacement);
-            }
-        }
-    }
-    out
+    rewrite_pkg_quoted_asset(source, &format!("{legacy_stem}.js"), new_entry_url)
 }
 
 /// Rewrites a standalone app's `index.html` for a packed release bundle:
-/// 1. Replaces `./pkg/<legacy_stem>.js` references with the hashed entry URL from `manifest`.
-/// 2. Injects `manifest.head_preload_tags(base_prefix)` immediately before `</head>` (idempotently).
+/// 1. Replaces `...pkg/<legacy_stem>.js` references (including `../pkg/`, `../../pkg/`, `./pkg/`,
+///    `/pkg/`, `pkg/`, and optional `?query`/`#hash` suffixes) with the hashed entry URL from
+///    `manifest`.
+/// 2. Rewrites any existing `...pkg/<legacy_stem>_bg.wasm` preload/URL references to the hashed
+///    `.wasm` URL (when present in `manifest`) so stale unhashed preloads never linger.
+/// 3. Injects each missing preload `<link>` tag from `manifest` individually (idempotently)
+///    before `</head>`, or after `<head ...>`, `<html ...>`, or `<!doctype ...>` when `</head>`
+///    is absent — never before `<!doctype html>`.
 pub fn rewrite_standalone_html(
     html: &str,
     legacy_stem: &str,
@@ -32,33 +45,112 @@ pub fn rewrite_standalone_html(
     base_prefix: &str,
 ) -> String {
     let entry_url = manifest.entry_url(base_prefix);
-    let rewritten = rewrite_pkg_entry_specifiers(html, legacy_stem, &entry_url);
+    let mut rewritten = rewrite_pkg_entry_specifiers(html, legacy_stem, &entry_url);
 
-    // Idempotency: if the hashed entry preload is already present, do not inject again.
-    if rewritten.contains(&format!("href=\"{entry_url}\"")) {
+    if let Some(wasm_url) = manifest.wasm_url(base_prefix) {
+        rewritten = rewrite_pkg_quoted_asset(
+            &rewritten,
+            &format!("{legacy_stem}_bg.wasm"),
+            &wasm_url,
+        );
+    }
+
+    let existing_hrefs = collect_existing_link_hrefs(&rewritten);
+    let missing_tags: Vec<String> = manifest
+        .head_preload_entries(base_prefix)
+        .into_iter()
+        .filter(|(raw_href, escaped_href, _)| {
+            !existing_hrefs.contains(raw_href.as_str())
+                && !existing_hrefs.contains(escaped_href.as_str())
+        })
+        .map(|(_, _, tag)| tag)
+        .collect();
+
+    if missing_tags.is_empty() {
         return rewritten;
     }
 
-    let preloads = manifest.head_preload_tags(base_prefix);
-    let indented = preloads
-        .lines()
+    let indented = missing_tags
+        .iter()
         .map(|line| format!("  {line}\n"))
         .collect::<String>();
 
-    if let Some(pos) = find_ascii_case_insensitive(&rewritten, b"</head>") {
-        let mut out = String::with_capacity(rewritten.len() + indented.len());
-        out.push_str(&rewritten[..pos]);
-        out.push_str(&indented);
-        out.push_str(&rewritten[pos..]);
-        out
-    } else {
-        format!("{indented}{rewritten}")
-    }
+    inject_head_links(&rewritten, &indented)
 }
 
-fn find_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> Option<usize> {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .position(|w| w.eq_ignore_ascii_case(needle))
+fn rewrite_pkg_quoted_asset(source: &str, filename: &str, replacement_url: &str) -> String {
+    let escaped = regex::escape(filename);
+    let dq_pattern = format!(r#""(?:(?:\.\./)+|\./|/)?pkg/{escaped}(?:[?#][^"]*)?""#);
+    let sq_pattern = format!(r#"'(?:(?:\.\./)+|\./|/)?pkg/{escaped}(?:[?#][^']*)?'"#);
+
+    let mut out = source.to_owned();
+    if let Ok(re) = Regex::new(&dq_pattern) {
+        let rep = format!("\"{replacement_url}\"");
+        if re.is_match(&out) {
+            out = re.replace_all(&out, NoExpand(&rep)).into_owned();
+        }
+    }
+    if let Ok(re) = Regex::new(&sq_pattern) {
+        let rep = format!("'{replacement_url}'");
+        if re.is_match(&out) {
+            out = re.replace_all(&out, NoExpand(&rep)).into_owned();
+        }
+    }
+    out
+}
+
+fn collect_existing_link_hrefs(html: &str) -> HashSet<String> {
+    let mut hrefs = HashSet::new();
+    let Some(re) = LINK_HREF_RE.as_ref() else {
+        return hrefs;
+    };
+    for caps in re.captures_iter(html) {
+        if let Some(m) = caps.get(1).or_else(|| caps.get(2)) {
+            hrefs.insert(m.as_str().to_owned());
+        }
+    }
+    hrefs
+}
+
+fn inject_head_links(html: &str, indented: &str) -> String {
+    if let Some(m) = CLOSE_HEAD_RE.as_ref().and_then(|re| re.find(html)) {
+        let pos = m.start();
+        let mut out = String::with_capacity(html.len() + indented.len());
+        out.push_str(&html[..pos]);
+        out.push_str(indented);
+        out.push_str(&html[pos..]);
+        return out;
+    }
+
+    for re in [
+        OPEN_HEAD_RE.as_ref(),
+        OPEN_HTML_RE.as_ref(),
+        DOCTYPE_RE.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(m) = re.find(html) {
+            let mut pos = m.end();
+            let needs_leading_nl = if html[pos..].starts_with("\r\n") {
+                pos += 2;
+                false
+            } else if html[pos..].starts_with('\n') {
+                pos += 1;
+                false
+            } else {
+                true
+            };
+            let mut out = String::with_capacity(html.len() + indented.len() + 1);
+            out.push_str(&html[..pos]);
+            if needs_leading_nl {
+                out.push('\n');
+            }
+            out.push_str(indented);
+            out.push_str(&html[pos..]);
+            return out;
+        }
+    }
+
+    format!("{indented}{html}")
 }
