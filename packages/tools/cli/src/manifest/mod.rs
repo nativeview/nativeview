@@ -825,7 +825,8 @@ impl NvManifest {
     }
 
     /// Emits iOS App Clip `.entitlements` XML including `com.apple.developer.parent-application-identifiers`
-    /// and `com.apple.developer.associated-domains`.
+    /// and `com.apple.developer.associated-domains`, expanding `$(AppIdentifierPrefix)` with the
+    /// resolved team ID (used by direct `codesign --entitlements` flows such as iOS Simulator).
     #[must_use]
     pub fn emit_ios_app_clip_entitlements_plist_with_team(
         &self,
@@ -836,6 +837,17 @@ impl NvManifest {
             .or(self.signing.apple.team_id.as_deref())
             .or(self.apple.team_id.as_deref());
         emit::emit_ios_app_clip_entitlements_plist(self, info, team)
+    }
+
+    /// Emits iOS App Clip `.entitlements` XML for Xcode projects (`.xcodeproj` / `xcodebuild`),
+    /// preserving `$(AppIdentifierPrefix)` verbatim as required by Xcode's App Clip entitlements
+    /// validation and automatic provisioning.
+    #[must_use]
+    pub fn emit_ios_app_clip_entitlements_plist_for_xcode(
+        &self,
+        info: &ManifestAppInfo,
+    ) -> Option<String> {
+        emit::emit_ios_app_clip_entitlements_plist(self, info, None)
     }
 
     /// Emits `.well-known/apple-app-site-association` JSON when `[apple.app_clip]` or

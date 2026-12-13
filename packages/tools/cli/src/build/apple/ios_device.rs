@@ -897,8 +897,7 @@ pub(crate) fn build_ios_device_app(
         };
         raw.map(|xml| apply_plist_build_number(&xml, opts.build_number.as_deref()))
     });
-    let clip_ent = manifest
-        .emit_ios_app_clip_entitlements_plist_with_team(&info, team_id.as_deref());
+    let clip_ent = manifest.emit_ios_app_clip_entitlements_plist_for_xcode(&info);
     let app_clip_spec = manifest.apple.app_clip.as_ref().map(|clip| {
         let (clip_host_lib_name, clip_fws, clip_flags) = match clip_link_manifest.as_ref() {
             Some(cm) => ("libnv_ios_clip_host.a", cm.frameworks.as_slice(), cm.link_flags.as_slice()),

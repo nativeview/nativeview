@@ -673,6 +673,15 @@ ephemeral_notifications = true
     assert!(clip_ent.contains("<string>Y4P7CCCTTK.com.samuelscheit.portfolio</string>"));
     assert!(clip_ent.contains("<string>appclips:samuelscheit.com</string>"));
 
+    let clip_xcode_ent = manifest
+        .emit_ios_app_clip_entitlements_plist_for_xcode(&info)
+        .unwrap();
+    assert!(
+        clip_xcode_ent.contains("<string>$(AppIdentifierPrefix)com.samuelscheit.portfolio</string>"),
+        "Xcode App Clip entitlements must preserve $(AppIdentifierPrefix): {clip_xcode_ent}"
+    );
+    assert!(clip_xcode_ent.contains("<string>appclips:samuelscheit.com</string>"));
+
     let aasa = manifest.emit_apple_app_site_association(&info, None).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&aasa).unwrap();
     assert_eq!(
