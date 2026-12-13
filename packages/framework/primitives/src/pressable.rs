@@ -1,4 +1,4 @@
-//! Unstyled native [`Pressable`] primitive (`nv.pressable`) providing semantic `<button>`
+//! Unstyled native `Pressable` primitive (`nv.pressable`) providing semantic `<button>`
 //! behavior on Web and native button accessibility, focusability, `Enter`/`Space` activation,
 //! and optional haptics across all hosts — with zero visual opinions.
 
@@ -34,7 +34,7 @@ pub enum DisabledPressHaptic {}
 #[cfg(all(feature = "button", not(feature = "haptics")))]
 type PressHapticProp = DisabledPressHaptic;
 
-/// Keyboard activation keys handled directly by [`Pressable`].
+/// Keyboard activation keys handled directly by `Pressable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PressActivationKeys {
     /// Activate on `Enter` or `Space` (buttons, switches).

@@ -23,10 +23,10 @@ use nativeview_toggle::Toggle as ToggleTable;
 #[cfg(feature = "overlays")]
 use nativeview_ui::Tooltip;
 use nativeview_ui::{
-    AdaptiveColor, AdaptivePaint, AdaptiveStyleExt, Badge, Button, Card, Col, DateText,
-    DateTextMode, Gauge, GaugeStyle, IconButton, PressAction, Progress, Row, SemanticTone,
-    Separator, Spacer, Stack, SurfaceStyleExt, Switch, SystemColor, Theme, ThemeProvider,
-    ToggleAction, TypedSurfaceStyle, TypedTextStyle, ZStack,
+    AdaptiveColor, AdaptivePaint, AdaptiveStyleExt, AdaptiveSurfaceStyleExt, Badge, Button, Card,
+    Col, DateText, DateTextMode, Gauge, GaugeStyle, IconButton, PressAction, Progress, Row,
+    SemanticTone, Separator, Spacer, Stack, SurfaceStyleExt, Switch, SystemColor, Theme,
+    ThemeProvider, ToggleAction, TypedSurfaceStyle, TypedTextStyle, ZStack,
 };
 use nativeview_view::{table_fn, view, AnyView, Modifier, ModifierList, Node, Text, View};
 
@@ -660,7 +660,7 @@ fn typed_surface_and_text_style_support_adaptive_colors_with_zero_overhead_for_f
     assert!(fixed_text.adaptive_paint().is_none());
 
     // SystemColor directly in TypedSurfaceStyle & TypedTextStyle.
-    let sys_surface = TypedStyle::new().surface(TypedSurfaceStyle {
+    let sys_surface = TypedStyle::new().adaptive_surface(TypedSurfaceStyle {
         background: SystemColor::SurfaceElevated,
         border_width: 1.0,
         border_color: SystemColor::BorderSubtle,
@@ -676,7 +676,7 @@ fn typed_surface_and_text_style_support_adaptive_colors_with_zero_overhead_for_f
 
     // Fluent mixed builder: Dynamic pair background + fixed transparent border.
     let mixed = TypedStyle::new()
-        .surface(
+        .adaptive_surface(
             TypedSurfaceStyle::adaptive()
                 .background(AdaptiveColor::pair_with_tone(
                     light_bg,
@@ -686,7 +686,7 @@ fn typed_surface_and_text_style_support_adaptive_colors_with_zero_overhead_for_f
                 .border(1.0, ColorRgba::TRANSPARENT)
                 .border_radius(10.0),
         )
-        .text_style(
+        .adaptive_text_style(
             TypedTextStyle::adaptive(AdaptiveColor::pair(light_fg, dark_fg), 15.0).font_weight(600),
         );
     let mixed_ap = mixed.adaptive_paint().expect("mixed adaptive paint");
@@ -699,13 +699,13 @@ fn typed_surface_and_text_style_support_adaptive_colors_with_zero_overhead_for_f
     // Verify end-to-end rendering into NodeStore writes AdaptivePaint row.
     fn adaptive_app() -> impl View {
         let style = TypedStyle::new()
-            .surface(
+            .adaptive_surface(
                 TypedSurfaceStyle::adaptive()
                     .background(SystemColor::SurfaceBase)
                     .border(1.0, SystemColor::BorderSubtle)
                     .border_radius(8.0),
             )
-            .text_style(TypedTextStyle::adaptive(SystemColor::LabelPrimary, 14.0));
+            .adaptive_text_style(TypedTextStyle::adaptive(SystemColor::LabelPrimary, 14.0));
         ThemeProvider::builder()
             .theme(Theme::default())
             .children(AnyView::new(

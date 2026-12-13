@@ -1,5 +1,5 @@
 //! Shared listbox option model, keyboard index stepping, and popover styling reused by
-//! [`super::select::Select`] and [`super::combobox::Combobox`].
+//! `Select` and `Combobox`.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_style::TypedStyle;
@@ -18,7 +18,7 @@ use crate::positioning::{Placement, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{Layer, Theme};
 
-/// Selectable option entry shared across [`crate::Select`], [`crate::Combobox`], and
+/// Selectable option entry shared across `Select`, `Combobox`, and
 /// [`nativeview_primitives::combobox`].
 pub use nativeview_primitives::combobox::ListOption;
 

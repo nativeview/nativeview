@@ -12,10 +12,12 @@
 //! # Quick Start
 //!
 //! Wrap your root view in [`ThemeProvider`], read active tokens anywhere with [`use_theme`], and
-//! compose accessible components such as [`Card`], [`Form`], [`FormField`], [`FormSubmitButton`],
-//! and [`Button`]:
+//! compose accessible components such as [`Card`], [`Form`], `FormField`, `FormSubmitButton`,
+//! and `Button`:
 //!
 //! ```rust
+//! # #[cfg(all(feature = "button", feature = "text-input"))]
+//! # fn main() {
 //! use nativeview_reactive::Signal;
 //! use nativeview_ui::{
 //!     use_theme, Button, ButtonVariant, Card, CardVariant, Form, FormField, FormSubmitButton,
@@ -56,6 +58,9 @@
 //! # let mut headless = HeadlessBackend::new();
 //! # surface.commit_to(FrameId(1), &mut headless).unwrap();
 //! # assert!(surface.store().live_nodes().count() > 0);
+//! # }
+//! # #[cfg(not(all(feature = "button", feature = "text-input")))]
+//! # fn main() {}
 //! ```
 //!
 //! # Customizing Themes & Headless Forms
@@ -85,7 +90,7 @@
 //!
 //! All optional widget crates are strictly opt-in behind individual features (e.g. `button`,
 //! `text-input`, `icons`, `linking`, `shortcuts`, `checkbox`, `toggle`, `select`, `slider`,
-//! `stepper`, `segmented-control`, `progress`, `base64`, `date-picker`, `date-text`,
+//! `stepper`, `segmented-control`, `progress`, `date-picker`, `date-text`,
 //! `time-picker`, `color-picker`, `charts`, `gauge`, `svg`, `image`, `adaptive-paint`,
 //! `haptics`, `context-menu`) and ergonomic group features. Core theming, layout (`Theme`,
 //! `ThemeProvider`, `UiProvider`, `Card`, `Stack`, `Row`, `Col`, `Table`, `SplitPane`,
@@ -96,12 +101,12 @@
 //! | `core-controls` | Yes | Everyday interactive controls: `button`, `text-input`, `icons`, `linking`, and `shortcuts` |
 //! | `web-html` | Yes | Semantic HTML5 `<form>`, `<dialog>`, `<details>`, `<table>`, and `popover` attributes on Web |
 //! | `web-dom` | Yes | Browser DOM bindings (`wasm-bindgen`, `web-sys`) on `wasm32`; disable for non-browser WASM guests |
-//! | `forms` | No | Form controls & KV draft encoding: `checkbox`, `toggle`, `select`, `slider`, `stepper`, `segmented-control`, `progress`, `base64` |
+//! | `forms` | No | Form controls: `checkbox`, `toggle`, `select`, `slider`, `stepper`, `segmented-control`, `progress` |
 //! | `pickers` | No | Native date, time, live date-text, and color pickers: `date-picker`, `date-text`, `time-picker`, `color-picker` |
 //! | `data-viz` | No | Data visualization & vector graphics: `charts`, `gauge`, `svg` |
 //! | `media` | No | Images, adaptive OS paint colors, and declarative haptics: `image`, `adaptive-paint`, `haptics` |
-//! | `virtual-list` | No | Re-exports `nativeview-virtual-list` (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CommandPalette`, and `CodeEditor` |
-//! | `overlays` | No | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
+//! | `virtual-list` | No | Re-exports `nativeview-virtual-list` (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CodeEditor`, and (with `overlays` + `text-input`) `CommandPalette` |
+//! | `overlays` | No | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, date pickers, and (with `text-input`) `Combobox` |
 //! | `motion` | No | Spring-driven disclosure and accordion components |
 //! | `all-widgets` | No | Enables all widget groups (`core-controls`, `forms`, `pickers`, `data-viz`, `media`) plus `virtual-list`, `overlays`, `motion`, and `web-html` |
 //! | `spatial-focus` | No | Re-exports 2D geometric TV/D-pad spatial focus navigation from `nativeview-tv` |
@@ -111,15 +116,15 @@
 //! - [`theme`] — Compile-time OKLCH design tokens ([`Theme`], [`ThemeConfig`], [`ThemeProvider`],
 //!   [`use_theme`], [`Accent`], [`Polarity`], WCAG & APCA contrast math).
 //! - [`components`] — Accessible UI components grouped into layout ([`Stack`], [`Row`], [`Col`],
-//!   [`Card`], [`TabsRoot`], [`SplitPane`]), inputs ([`Button`], [`IconButton`], [`Input`],
-//!   [`Checkbox`], [`Switch`], [`RadioGroup`], [`Slider`], [`RangeSlider`], [`Form`]), primitives
-//!   ([`Icon`], [`Image`], [`Link`], [`Progress`], [`Gauge`], [`ChartView`]), tables ([`Table`]),
+//!   [`Card`], `TabsRoot`, [`SplitPane`]), inputs (`Button`, `IconButton`, `Input`,
+//!   `Checkbox`, `Switch`, `RadioGroup`, [`Slider`], [`RangeSlider`], [`Form`]), primitives
+//!   (`Icon`, `Image`, `Link`, `Progress`, `Gauge`, `ChartView`), tables ([`Table`]),
 //!   overlays, feedback, selection, date pickers, and virtual lists.
 //! - [`form`] — Headless typed [`FormState`], [`FieldState`], [`FormController`], and binary
 //!   crash-atomic draft persistence ([`FormDraftStore`]).
 //! - [`focus`] — Deterministic [`FocusScope`], [`FocusTrap`], and [`RovingFocus`] keyboard engines.
-//! - [`shortcuts`] — Store-backed declarative keyboard shortcuts ([`ShortcutProvider`],
-//!   [`ShortcutScope`], [`use_shortcut`], [`ShortcutHint`]).
+//! - `shortcuts` (`feature = "shortcuts"`) — Store-backed declarative keyboard shortcuts
+//!   (`ShortcutProvider`, `ShortcutScope`, `use_shortcut`, `ShortcutHint`).
 //! - [`surface`] — Zero-allocation atomic [`TypedSurfaceStyle`] and [`TypedTextStyle`] helpers on
 //!   [`TypedStyle`].
 //! - [`undo_redo`] — Bounded, coalescing, transactional [`UndoRedoStack`] and reactive
@@ -342,13 +347,11 @@ pub use components::interactive::{clear_monotonic_clock_hook, set_monotonic_cloc
 pub use form::{FieldHandle, FieldState, FormState, ValidationToken};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use form_draft::BrowserLocalStorageFormDraftStorage;
-#[cfg(feature = "base64")]
-pub use form_draft::StringKeyValueFormDraftStorage;
 pub use form_draft::{
     decode_form_draft, encode_form_draft, FormController, FormDraftError, FormDraftStorage,
     FormDraftStore, MemoryFormDraftStorage, NativeFileFormDraftStorage,
-    StringKeyValueDraftBackend, DEFAULT_MAX_FORM_DRAFT_BYTES, FORM_DRAFT_KEY_PREFIX,
-    FORM_DRAFT_MAGIC, FORM_DRAFT_SCHEMA_VERSION,
+    StringKeyValueDraftBackend, StringKeyValueFormDraftStorage, DEFAULT_MAX_FORM_DRAFT_BYTES,
+    FORM_DRAFT_KEY_PREFIX, FORM_DRAFT_MAGIC, FORM_DRAFT_SCHEMA_VERSION,
 };
 pub use undo_redo::{
     coalesce_key, handle_undo_redo_key, match_undo_redo_key, use_undo_redo, use_undo_redo_with,
@@ -372,7 +375,7 @@ pub use spatial_focus::*;
 #[cfg(feature = "adaptive-paint")]
 pub use surface::{
     AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt,
-    SemanticTone, SystemColor, TypedStyleAdaptiveExt,
+    AdaptiveSurfaceStyleExt, SemanticTone, SystemColor, TypedStyleAdaptiveExt,
 };
 pub use surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "overlays")]

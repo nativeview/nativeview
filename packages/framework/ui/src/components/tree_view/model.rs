@@ -1,7 +1,7 @@
-//! Data model types ([`TreeNode`], [`VisibleTreeRow`], [`TreeKeyAction`]) for [`super::TreeView`]
+//! Data model types ([`TreeNode`], [`VisibleTreeRow`], [`TreeKeyAction`]) for `TreeView`
 //! and [`super::TreeViewState`].
 
-/// Hierarchical node input for [`super::TreeViewState`] and [`super::TreeView`].
+/// Hierarchical node input for [`super::TreeViewState`] and `TreeView`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeNode<K> {
     /// Stable unique node identifier.

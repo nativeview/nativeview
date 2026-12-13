@@ -20,10 +20,10 @@ use nativeview_tables::tables::{Interaction, Layout, TextAlign, Visual};
 #[cfg(feature = "overlays")]
 use nativeview_ui::Tooltip;
 use nativeview_ui::{
-    encode_form_draft, AdaptiveColor, AdaptivePaint, Button, Form, FormController,
-    FormDraftStorage, Gauge, Input, MemoryFormDraftStorage, PressAction, Progress, Spacer,
-    SurfaceStyleExt, Switch, SystemColor, Theme, ThemeProvider, ToggleAction, TypedSurfaceStyle,
-    TypedTextStyle,
+    encode_form_draft, AdaptiveColor, AdaptivePaint, AdaptiveSurfaceStyleExt, Button, Form,
+    FormController, FormDraftStorage, Gauge, Input, MemoryFormDraftStorage, PressAction, Progress,
+    Spacer, SurfaceStyleExt, Switch, SystemColor, Theme, ThemeProvider, ToggleAction,
+    TypedSurfaceStyle, TypedTextStyle,
 };
 use nativeview_view::{
     table_cleanup, table_fn, view, AnyView, Modifier, ModifierList, Node, Text, View, WhenModifier,
@@ -562,8 +562,8 @@ fn switch_form_draft_restoration_forwards_to_toggle_action_when_on_change_none()
 
 #[test]
 fn typed_surface_and_text_style_builders_and_adaptive_detach_transition() {
-    // Verify Default + builder methods on TypedSurfaceStyle<AdaptiveColor> and TypedTextStyle<AdaptiveColor>.
-    let built_surface = TypedSurfaceStyle::<AdaptiveColor>::default()
+    // Verify builder methods on TypedSurfaceStyle<AdaptiveColor> and TypedTextStyle<AdaptiveColor>.
+    let built_surface = TypedSurfaceStyle::adaptive()
         .background(SystemColor::SurfaceElevated)
         .border_width(2.0)
         .border_color(SystemColor::BorderSubtle)
@@ -583,14 +583,14 @@ fn typed_surface_and_text_style_builders_and_adaptive_detach_transition() {
         let style = move || {
             if use_adaptive.get() {
                 TypedStyle::new()
-                    .surface(
-                        TypedSurfaceStyle::<AdaptiveColor>::default()
+                    .adaptive_surface(
+                        TypedSurfaceStyle::adaptive()
                             .background(SystemColor::SurfaceBase)
                             .border_width(1.0)
                             .border_color(SystemColor::BorderSubtle)
                             .border_radius(8.0),
                     )
-                    .text_style(
+                    .adaptive_text_style(
                         TypedTextStyle::adaptive(SystemColor::LabelPrimary, 14.0).font_size(16.0),
                     )
             } else {

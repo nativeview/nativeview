@@ -113,39 +113,40 @@ macro_rules! impl_recipe_theme_builders {
 /// recipe via `.with_*_recipe(...)`, layer adjustments with `.extend_*(...)`, or select an entire
 /// preset language with [`Self::for_preset`].
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct RecipeTheme {
-    /// Resolver for [`crate::Button`] slots.
+    /// Resolver for `Button` slots.
     #[cfg(feature = "button")]
     pub button: RecipeResolver<ButtonRecipeProps, ButtonRecipeSlots>,
     /// Resolver for [`crate::Badge`] slots.
     pub badge: RecipeResolver<BadgeRecipeProps, BadgeRecipeSlots>,
     /// Resolver for [`crate::Card`] slots.
     pub card: RecipeResolver<CardRecipeProps, CardRecipeSlots>,
-    /// Resolver for [`crate::Input`] slots.
+    /// Resolver for `Input` slots.
     pub input: RecipeResolver<InputRecipeProps, InputRecipeSlots>,
-    /// Resolver for [`crate::Dialog`] slots.
+    /// Resolver for `Dialog` slots.
     pub dialog: RecipeResolver<DialogRecipeProps, DialogRecipeSlots>,
-    /// Resolver for [`crate::TabsRoot`] / [`crate::TabList`] / [`crate::TabTrigger`] / [`crate::TabPanel`] slots.
+    /// Resolver for `TabsRoot` / `TabList` / `TabTrigger` / `TabPanel` slots.
     pub tabs: RecipeResolver<TabsRecipeProps, TabsRecipeSlots>,
-    /// Resolver for [`crate::Switch`] slots.
+    /// Resolver for `Switch` slots.
     pub switch: RecipeResolver<SwitchRecipeProps, SwitchRecipeSlots>,
-    /// Resolver for [`crate::Checkbox`] slots.
+    /// Resolver for `Checkbox` slots.
     pub checkbox: RecipeResolver<CheckboxRecipeProps, CheckboxRecipeSlots>,
     /// Resolver for [`crate::Slider`] and [`crate::RangeSlider`] slots.
     pub slider: RecipeResolver<SliderRecipeProps, SliderRecipeSlots>,
-    /// Resolver for [`crate::RadioGroup`] slots.
+    /// Resolver for `RadioGroup` slots.
     pub radio_group: RecipeResolver<RadioGroupRecipeProps, RadioGroupRecipeSlots>,
-    /// Resolver for [`crate::Progress`] slots.
+    /// Resolver for `Progress` slots.
     pub progress: RecipeResolver<ProgressRecipeProps, ProgressRecipeSlots>,
-    /// Resolver for [`crate::Gauge`] slots.
+    /// Resolver for `Gauge` slots.
     pub gauge: RecipeResolver<GaugeRecipeProps, GaugeRecipeSlots>,
-    /// Resolver for [`crate::Accordion`] and [`crate::Disclosure`] slots.
+    /// Resolver for `Accordion` and `Disclosure` slots.
     pub accordion: RecipeResolver<AccordionRecipeProps, AccordionRecipeSlots>,
     /// Resolver for [`crate::Collapsible`] slots.
     pub collapsible: RecipeResolver<CollapsibleRecipeProps, CollapsibleRecipeSlots>,
     /// Resolver for [`crate::Table`] compound slots.
     pub table: RecipeResolver<TableRecipeProps, TableRecipeSlots>,
-    /// Resolver for [`crate::DatePicker`] and [`crate::DateRangePicker`] slots.
+    /// Resolver for `DatePicker` and `DateRangePicker` slots.
     pub date_picker: RecipeResolver<DatePickerRecipeProps, DatePickerRecipeSlots>,
     /// Resolver for [`crate::Separator`] slots.
     pub separator: RecipeResolver<SeparatorRecipeProps, SeparatorRecipeSlots>,
@@ -158,7 +159,7 @@ pub struct RecipeTheme {
     /// Resolver for [`crate::Select`] slots.
     #[cfg(feature = "overlays")]
     pub select: RecipeResolver<SelectRecipeProps, SelectRecipeSlots>,
-    /// Resolver for [`crate::Combobox`] slots.
+    /// Resolver for `Combobox` slots.
     #[cfg(feature = "overlays")]
     pub combobox: RecipeResolver<ComboboxRecipeProps, ComboboxRecipeSlots>,
     /// Resolver for [`crate::Sheet`] slots.
@@ -439,19 +440,19 @@ impl_recipe_theme_builders! {
     button => (with_button_recipe, extend_button, ButtonRecipeProps, ButtonRecipeSlots, "[`crate::Button`]"),
     badge => (with_badge_recipe, extend_badge, BadgeRecipeProps, BadgeRecipeSlots, "[`crate::Badge`]"),
     card => (with_card_recipe, extend_card, CardRecipeProps, CardRecipeSlots, "[`crate::Card`]"),
-    input => (with_input_recipe, extend_input, InputRecipeProps, InputRecipeSlots, "[`crate::Input`]"),
-    dialog => (with_dialog_recipe, extend_dialog, DialogRecipeProps, DialogRecipeSlots, "[`crate::Dialog`]"),
-    tabs => (with_tabs_recipe, extend_tabs, TabsRecipeProps, TabsRecipeSlots, "[`crate::TabsRoot`]"),
-    switch => (with_switch_recipe, extend_switch, SwitchRecipeProps, SwitchRecipeSlots, "[`crate::Switch`]"),
-    checkbox => (with_checkbox_recipe, extend_checkbox, CheckboxRecipeProps, CheckboxRecipeSlots, "[`crate::Checkbox`]"),
+    input => (with_input_recipe, extend_input, InputRecipeProps, InputRecipeSlots, "`Input`"),
+    dialog => (with_dialog_recipe, extend_dialog, DialogRecipeProps, DialogRecipeSlots, "`Dialog`"),
+    tabs => (with_tabs_recipe, extend_tabs, TabsRecipeProps, TabsRecipeSlots, "`TabsRoot`"),
+    switch => (with_switch_recipe, extend_switch, SwitchRecipeProps, SwitchRecipeSlots, "`Switch`"),
+    checkbox => (with_checkbox_recipe, extend_checkbox, CheckboxRecipeProps, CheckboxRecipeSlots, "`Checkbox`"),
     slider => (with_slider_recipe, extend_slider, SliderRecipeProps, SliderRecipeSlots, "[`crate::Slider`]"),
-    radio_group => (with_radio_group_recipe, extend_radio_group, RadioGroupRecipeProps, RadioGroupRecipeSlots, "[`crate::RadioGroup`]"),
-    progress => (with_progress_recipe, extend_progress, ProgressRecipeProps, ProgressRecipeSlots, "[`crate::Progress`]"),
-    gauge => (with_gauge_recipe, extend_gauge, GaugeRecipeProps, GaugeRecipeSlots, "[`crate::Gauge`]"),
-    accordion => (with_accordion_recipe, extend_accordion, AccordionRecipeProps, AccordionRecipeSlots, "[`crate::Accordion`]"),
+    radio_group => (with_radio_group_recipe, extend_radio_group, RadioGroupRecipeProps, RadioGroupRecipeSlots, "`RadioGroup`"),
+    progress => (with_progress_recipe, extend_progress, ProgressRecipeProps, ProgressRecipeSlots, "`Progress`"),
+    gauge => (with_gauge_recipe, extend_gauge, GaugeRecipeProps, GaugeRecipeSlots, "`Gauge`"),
+    accordion => (with_accordion_recipe, extend_accordion, AccordionRecipeProps, AccordionRecipeSlots, "`Accordion`"),
     collapsible => (with_collapsible_recipe, extend_collapsible, CollapsibleRecipeProps, CollapsibleRecipeSlots, "[`crate::Collapsible`]"),
     table => (with_table_recipe, extend_table, TableRecipeProps, TableRecipeSlots, "[`crate::Table`]"),
-    date_picker => (with_date_picker_recipe, extend_date_picker, DatePickerRecipeProps, DatePickerRecipeSlots, "[`crate::DatePicker`]"),
+    date_picker => (with_date_picker_recipe, extend_date_picker, DatePickerRecipeProps, DatePickerRecipeSlots, "`DatePicker`"),
     separator => (with_separator_recipe, extend_separator, SeparatorRecipeProps, SeparatorRecipeSlots, "[`crate::Separator`]"),
     navbar => (with_navbar_recipe, extend_navbar, NavbarRecipeProps, NavbarRecipeSlots, "[`crate::Navbar`]"),
     toolbar => (with_toolbar_recipe, extend_toolbar, ToolbarRecipeProps, ToolbarRecipeSlots, "[`crate::Toolbar`]"),
@@ -459,7 +460,7 @@ impl_recipe_theme_builders! {
     #[cfg(feature = "overlays")]
     select => (with_select_recipe, extend_select, SelectRecipeProps, SelectRecipeSlots, "[`crate::Select`]"),
     #[cfg(feature = "overlays")]
-    combobox => (with_combobox_recipe, extend_combobox, ComboboxRecipeProps, ComboboxRecipeSlots, "[`crate::Combobox`]"),
+    combobox => (with_combobox_recipe, extend_combobox, ComboboxRecipeProps, ComboboxRecipeSlots, "`Combobox`"),
     #[cfg(feature = "overlays")]
     sheet => (with_sheet_recipe, extend_sheet, SheetRecipeProps, SheetRecipeSlots, "[`crate::Sheet`]"),
     #[cfg(feature = "overlays")]

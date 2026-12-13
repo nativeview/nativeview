@@ -1,9 +1,9 @@
-//! Themed cross-platform media, linking, data & live-time display primitives: [`Image`], [`Link`],
-//! [`Gauge`], [`Progress`], [`DateText`], and [`ChartView`].
+//! Themed cross-platform media, linking, data & live-time display primitives: `Image`, `Link`,
+//! `Gauge`, `Progress`, `DateText`, and `ChartView`.
 //!
 //! Each component writes its standalone capability table (`nv.image`, `nv.link`, `nv.gauge`,
 //! `nv.progress`, `nv.date_text`, `nv.chart`) directly into `NodeStore` and composes caller
-//! [`ModifierList`]s via `.with(with)` with zero extra wrapper nodes.
+//! [`crate::ModifierList`]s via `.with(with)` with zero extra wrapper nodes.
 
 pub mod attributed_text;
 #[cfg(feature = "icons")]

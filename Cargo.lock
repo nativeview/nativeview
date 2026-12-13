@@ -7910,7 +7910,6 @@ name = "nativeview-ui"
 version = "0.1.0"
 dependencies = [
  "accesskit",
- "base64",
  "criterion",
  "nativeview-abi",
  "nativeview-accessibility",

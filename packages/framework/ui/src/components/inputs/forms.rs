@@ -1,4 +1,4 @@
-//! Accessible form controls: [`Input`], [`Checkbox`], and [`Switch`].
+//! Accessible form controls: `Input`, `Checkbox`, and `Switch`.
 
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use std::borrow::Cow;
@@ -24,7 +24,7 @@ use nativeview_view::{
 use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
 #[cfg(feature = "toggle")]
 use crate::components::actions::PressHapticProp;
-#[cfg(all(any(feature = "checkbox", feature = "toggle"), feature = "text-input"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::form_view::CheckedFormField;
 #[cfg(feature = "text-input")]
 pub use crate::components::inputs::input::Input;
@@ -125,7 +125,6 @@ pub fn Checkbox(
         },
     );
 
-    #[cfg(feature = "text-input")]
     let hidden_field = name.map(|field_name| {
         let mut cf = CheckedFormField::builder()
             .name(field_name)
@@ -139,10 +138,6 @@ pub fn Checkbox(
         }
         cf.build()
     });
-    #[cfg(not(feature = "text-input"))]
-    let hidden_field = {
-        let _ = (name, value);
-    };
 
     let root_class = Prop::Derived(Box::new(move || {
         merge_slot_and_class(resolve_cb_slots().root, slot_root.clone(), class.get())
@@ -291,7 +286,6 @@ pub fn Switch(
         },
     );
 
-    #[cfg(feature = "text-input")]
     let hidden_field = name.map(|field_name| {
         let mut cf = CheckedFormField::builder()
             .name(field_name)
@@ -304,10 +298,6 @@ pub fn Switch(
         }
         cf.build()
     });
-    #[cfg(not(feature = "text-input"))]
-    let hidden_field = {
-        let _ = name;
-    };
 
     let root_class = Prop::Derived(Box::new(move || {
         merge_slot_and_class(resolve_sw_slots().root, slot_root.clone(), class.get())

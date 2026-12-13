@@ -1,4 +1,4 @@
-//! Progressive reusable [`Form`], [`FormField`], and [`FormSubmitButton`] components wrapping
+//! Progressive reusable [`Form`], `FormField`, and `FormSubmitButton` components wrapping
 //! [`crate::form::FormState`] and [`crate::form_draft::FormController`].
 //!
 //! - On Web without JS/WASM: emits semantic `<form method="post" action="...">` with native
@@ -17,7 +17,7 @@ use nativeview_reactive::{
 };
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole, TextAlign};
-#[cfg(feature = "text-input")]
+#[cfg(any(feature = "text-input", feature = "checkbox", feature = "toggle"))]
 use nativeview_view::TextProp;
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
@@ -338,7 +338,7 @@ pub(crate) use super::form_bindings::{use_form_value, use_form_value_pair};
 /// Native checkable form field (checkbox, switch): submits `value` (default `"on"`, like HTML)
 /// while checked and is omitted from the submission while unchecked; a restored draft re-applies
 /// the checked state through `on_change` (or `action_invoke` when `on_change` is unset).
-#[cfg(all(any(feature = "checkbox", feature = "toggle"), feature = "text-input"))]
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 #[component]
 pub(crate) fn CheckedFormField(
     #[prop(into)] name: String,
@@ -366,14 +366,21 @@ pub(crate) fn CheckedFormField(
         }
     });
 
-    Show::new(checked, move || {
-        HiddenInput::builder()
-            .name(name.clone())
-            .value(TextProp::Derived(Box::new(move || {
-                value_copy.get().unwrap_or(Cow::Borrowed("on"))
-            })))
-            .build()
-    })
+    #[cfg(feature = "text-input")]
+    {
+        Show::new(checked, move || {
+            HiddenInput::builder()
+                .name(name.clone())
+                .value(TextProp::Derived(Box::new(move || {
+                    value_copy.get().unwrap_or(Cow::Borrowed("on"))
+                })))
+                .build()
+        })
+    }
+    #[cfg(not(feature = "text-input"))]
+    {
+        let _ = (checked, value_copy);
+    }
 }
 
 /// Bare `<input type="hidden" name value>` for 0-JS HTML submissions: a hidden `TextInput` row

@@ -1,7 +1,7 @@
-//! Accessible [`Tooltip`] component with `accessibilityRole="tooltip"`, `aria-describedby`
+//! Accessible `Tooltip` component with `accessibilityRole="tooltip"`, `aria-describedby`
 //! delivered onto the real focusable control via [`TooltipTriggerContext`], live pointer hover
 //! (350ms delay, 0ms warm-group skip, 100ms hover-grace bridge over tooltip content) timed by
-//! [`nativeview_timer`] on every target, keyboard focus/blur, `Escape` dismissal without moving focus,
+//! `nativeview_timer` on every target, keyboard focus/blur, `Escape` dismissal without moving focus,
 //! and top-layer `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
 
 #[cfg(feature = "overlays")]
@@ -41,7 +41,7 @@ use crate::recipes::{
 #[cfg(feature = "overlays")]
 use crate::theme::{use_theme, Layer};
 
-/// Reactive context provided by [`Tooltip`] to its wrapped interactive trigger control.
+/// Reactive context provided by `Tooltip` to its wrapped interactive trigger control.
 ///
 /// Enabled controls (`Button`, `IconButton`, `Checkbox`, `Switch`, `Input`, `RadioGroup`,
 /// `Slider`, `Select`) consume this context to attach `aria-describedby` directly onto the real
@@ -65,7 +65,7 @@ pub struct TooltipTriggerContext {
 }
 
 impl TooltipTriggerContext {
-    /// Notifies an enclosing [`Tooltip`] (if any) that its enabled trigger gained focus.
+    /// Notifies an enclosing `Tooltip` (if any) that its enabled trigger gained focus.
     #[inline]
     pub fn notify_focus(ctx: Option<Self>, disabled: bool) {
         if !disabled
@@ -75,7 +75,7 @@ impl TooltipTriggerContext {
         }
     }
 
-    /// Notifies an enclosing [`Tooltip`] (if any) that its trigger lost focus.
+    /// Notifies an enclosing `Tooltip` (if any) that its trigger lost focus.
     #[inline]
     pub fn notify_blur(ctx: Option<Self>) {
         if let Some(tip) = ctx {
@@ -84,7 +84,7 @@ impl TooltipTriggerContext {
     }
 }
 
-/// Reads an enclosing [`TooltipTriggerContext`] if rendered inside a [`Tooltip`].
+/// Reads an enclosing [`TooltipTriggerContext`] if rendered inside a `Tooltip`.
 #[inline]
 pub fn use_tooltip_trigger() -> Option<TooltipTriggerContext> {
     try_use_context::<TooltipTriggerContext>()
@@ -122,7 +122,7 @@ pub fn apply_tooltip_disabled_pointer_events(
     }
 }
 
-/// Which element of a [`Tooltip`] is its keyboard-focusable trigger.
+/// Which element of a `Tooltip` is its keyboard-focusable trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TooltipTrigger {
     /// The wrapped enabled control (`Button`, `Input`, `Slider`, …) is the trigger: it carries

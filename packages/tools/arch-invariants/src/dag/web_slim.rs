@@ -9,8 +9,9 @@
 //! - `[INV:core-view-minimal-deps]`: `nativeview-view` (default, `--no-default-features`, and
 //!   `hot-reload`) and foundational core crates (`nativeview-{abi,store,tables,interop,reactive,
 //!   style,engine}`) never pull `serde`, `unicode-segmentation`, or `nativeview-physics` on `wasm32`.
-//! - `[INV:ui-minimal-deps]`: `nativeview-ui` (`--no-default-features` and default) and
-//!   `nativeview-markdown` (default) keep optional widget crates opt-in on `wasm32-unknown-unknown`.
+//! - `[INV:ui-minimal-deps]`: `nativeview-ui` (`--no-default-features` and default),
+//!   `nativeview-primitives` (`--no-default-features`), and `nativeview-markdown` (default) keep
+//!   optional widget/module crates opt-in on `wasm32-unknown-unknown`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,42 +64,111 @@ pub const CORE_VIEW_BANNED_DEPS: &[&str] = &[
 ];
 
 /// Workspace crates guarded by `[INV:ui-minimal-deps]`.
-pub const UI_MINIMAL_CRATES: &[&str] = &["nativeview-ui", "nativeview-markdown"];
+pub const UI_MINIMAL_CRATES: &[&str] = &[
+    "nativeview-ui",
+    "nativeview-primitives",
+    "nativeview-markdown",
+];
 
-/// Optional widget/module crates banned from `nativeview-ui --no-default-features` on `wasm32`.
+/// Every optional widget/module crate banned from `nativeview-ui --no-default-features` on `wasm32`.
+/// (`nativeview-text-input` is omitted because `nativeview-accessibility` depends on it directly.)
 pub const UI_NO_DEFAULT_BANNED_DEPS: &[&str] = &[
+    "nativeview-adaptive-paint",
+    "nativeview-button",
     "nativeview-charts",
-    "nativeview-gauge",
+    "nativeview-checkbox",
     "nativeview-color-picker",
+    "nativeview-context-menu",
     "nativeview-date-picker",
-    "nativeview-time-picker",
+    "nativeview-date-text",
+    "nativeview-gauge",
+    "nativeview-haptics",
+    "nativeview-icons",
+    "nativeview-image",
+    "nativeview-layout",
+    "nativeview-linking",
+    "nativeview-motion",
+    "nativeview-progress",
+    "nativeview-segmented-control",
+    "nativeview-select",
+    "nativeview-shortcuts",
     "nativeview-slider",
     "nativeview-stepper",
     "nativeview-svg",
-    "nativeview-image",
+    "nativeview-time-picker",
+    "nativeview-timer",
+    "nativeview-toggle",
+    "nativeview-tv",
     "nativeview-virtual-list",
-    "nativeview-motion",
+    "nativeview-web-html",
     "base64",
 ];
 
-/// Heavy data-viz, picker, and virtual/motion crates banned from `nativeview-ui` default features on `wasm32`.
+/// Every non-default optional widget/module crate banned from `nativeview-ui` default features on `wasm32`.
 pub const UI_DEFAULT_BANNED_DEPS: &[&str] = &[
+    "nativeview-adaptive-paint",
     "nativeview-charts",
-    "nativeview-gauge",
+    "nativeview-checkbox",
     "nativeview-color-picker",
+    "nativeview-context-menu",
     "nativeview-date-picker",
-    "nativeview-time-picker",
-    "nativeview-virtual-list",
+    "nativeview-date-text",
+    "nativeview-gauge",
+    "nativeview-haptics",
+    "nativeview-image",
+    "nativeview-layout",
     "nativeview-motion",
+    "nativeview-progress",
+    "nativeview-segmented-control",
+    "nativeview-select",
+    "nativeview-slider",
+    "nativeview-stepper",
+    "nativeview-time-picker",
+    "nativeview-timer",
+    "nativeview-toggle",
+    "nativeview-tv",
+    "nativeview-virtual-list",
+    "base64",
 ];
 
-/// Heavy widget crates banned from `nativeview-markdown` default features on `wasm32`.
+/// Every optional widget/module crate banned from `nativeview-primitives --no-default-features` on `wasm32`.
+pub const PRIMITIVES_NO_DEFAULT_BANNED_DEPS: &[&str] = &[
+    "nativeview-button",
+    "nativeview-checkbox",
+    "nativeview-context-menu",
+    "nativeview-haptics",
+    "nativeview-layout",
+    "nativeview-text-input",
+    "nativeview-web-html",
+];
+
+/// Every optional widget/module crate banned from `nativeview-markdown` default features on `wasm32`.
+/// (`base64` is omitted because `nativeview-markdown` enables `nativeview-ui/image` for `data:` URIs.)
 pub const MARKDOWN_DEFAULT_BANNED_DEPS: &[&str] = &[
+    "nativeview-adaptive-paint",
     "nativeview-charts",
+    "nativeview-checkbox",
     "nativeview-color-picker",
+    "nativeview-context-menu",
     "nativeview-date-picker",
-    "nativeview-time-picker",
+    "nativeview-date-text",
     "nativeview-gauge",
+    "nativeview-haptics",
+    "nativeview-icons",
+    "nativeview-layout",
+    "nativeview-motion",
+    "nativeview-progress",
+    "nativeview-segmented-control",
+    "nativeview-select",
+    "nativeview-shortcuts",
+    "nativeview-slider",
+    "nativeview-stepper",
+    "nativeview-svg",
+    "nativeview-time-picker",
+    "nativeview-timer",
+    "nativeview-toggle",
+    "nativeview-tv",
+    "nativeview-virtual-list",
 ];
 
 /// Web module leaf crates that intentionally render SSR markup (Studio widget preview adapter).
@@ -477,8 +547,49 @@ pub fn check_ui_minimal_deps(graph: &PackageGraph) -> Vec<Violation> {
         check_no_banned_deps(graph, ui_id, "default features", inv, UI_DEFAULT_BANNED_DEPS, false, StandardFeatures::Default, &mut violations);
     }
 
+<<<<<<< HEAD
     if let Some(md_id) = require_crate(&by_name, "nativeview-markdown", inv, &mut violations) {
         check_no_banned_deps(graph, md_id, "default features", inv, MARKDOWN_DEFAULT_BANNED_DEPS, false, StandardFeatures::Default, &mut violations);
+=======
+    if let Some(&prim_id) = by_name.get("nativeview-primitives") {
+        check_no_banned_deps(
+            graph,
+            prim_id,
+            "--no-default-features",
+            inv,
+            PRIMITIVES_NO_DEFAULT_BANNED_DEPS,
+            false,
+            StandardFeatures::None,
+            &mut violations,
+        );
+    } else {
+        violations.push(Violation::new(
+            "Cargo.toml",
+            1,
+            "nativeview-primitives",
+            format!("expected workspace crate `nativeview-primitives` for {inv}"),
+        ));
+    }
+
+    if let Some(&md_id) = by_name.get("nativeview-markdown") {
+        check_no_banned_deps(
+            graph,
+            md_id,
+            "default features",
+            inv,
+            MARKDOWN_DEFAULT_BANNED_DEPS,
+            false,
+            StandardFeatures::Default,
+            &mut violations,
+        );
+    } else {
+        violations.push(Violation::new(
+            "Cargo.toml",
+            1,
+            "nativeview-markdown",
+            format!("expected workspace crate `nativeview-markdown` for {inv}"),
+        ));
+>>>>>>> cd251a4bb (fix(ui,arch-invariants,core): address all 11 Phase 1C review findings)
     }
 
     violations

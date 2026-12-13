@@ -54,5 +54,9 @@ nativeview-workspace-hack = { workspace = true }
 name = "bench"
 harness = false
 
+[[test]]
+name = "devtools_lazy_registration"
+required-features = ["devtools"]
+
 [lints]
 workspace = true

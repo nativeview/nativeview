@@ -334,7 +334,7 @@ fn ui_and_markdown_minimal_deps_on_wasm32() {
     }
     let violations = dag::check_ui_minimal_deps(&idx.graph);
     assert_no_violations(
-        "`nativeview-ui` (`--no-default-features` and default) and `nativeview-markdown` (default) must keep optional widget crates opt-in on wasm32 ([INV:ui-minimal-deps])",
+        "`nativeview-ui` (`--no-default-features` and default), `nativeview-primitives` (`--no-default-features`), and `nativeview-markdown` (default) must keep optional widget crates opt-in on wasm32 ([INV:ui-minimal-deps])",
         &violations,
     );
 }

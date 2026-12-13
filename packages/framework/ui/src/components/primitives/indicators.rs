@@ -1,5 +1,5 @@
-//! Themed cross-platform indicator & live-time display primitives: [`Gauge`], [`Progress`], and
-//! [`DateText`].
+//! Themed cross-platform indicator & live-time display primitives: `Gauge`, `Progress`, and
+//! `DateText`.
 
 #[cfg(any(feature = "gauge", feature = "date-text"))]
 use std::borrow::Cow;
@@ -175,7 +175,7 @@ pub fn Progress(
         .with(with)
 }
 
-/// Alias for [`Progress`], matching [`crate::NativeButton`] and [`crate::NativeSwitch`] naming.
+/// Alias for [`Progress`], matching `NativeButton` and `NativeSwitch` naming.
 #[cfg(feature = "progress")]
 pub use Progress as NativeProgress;
 

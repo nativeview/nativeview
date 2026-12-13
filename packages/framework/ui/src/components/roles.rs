@@ -174,7 +174,7 @@ pub const fn badge_subtle_colors(theme: &Theme, variant: BadgeVariant) -> Contro
     }
 }
 
-/// [`crate::TabTrigger`] paint (selected tabs sit on `surface.base`).
+/// `TabTrigger` paint (selected tabs sit on `surface.base`).
 pub const fn tab_colors(theme: &Theme, selected: bool, focused: bool) -> ControlColors {
     let base = if selected {
         ControlColors {
@@ -198,7 +198,7 @@ pub const fn tab_colors(theme: &Theme, selected: bool, focused: bool) -> Control
     if focused { base.focused(theme) } else { base }
 }
 
-/// [`crate::Checkbox`] box paint; `fg` is the check-mark ink.
+/// `Checkbox` box paint; `fg` is the check-mark ink.
 pub const fn checkbox_colors(theme: &Theme, active: bool, focused: bool) -> ControlColors {
     // One width for checked and unchecked: checking never shifts the label.
     let border_width = if theme.is_high_contrast() { 2.0 } else { 1.0 };
@@ -216,7 +216,7 @@ pub const fn checkbox_colors(theme: &Theme, active: bool, focused: bool) -> Cont
     if focused { base.focused(theme) } else { base }
 }
 
-/// [`crate::Switch`] track paint and thumb color.
+/// `Switch` track paint and thumb color.
 pub const fn switch_colors(theme: &Theme, checked: bool, focused: bool) -> (ControlColors, ColorRgba) {
     let (track, thumb) = if checked {
         (ControlColors::indicator(theme.status.accent), theme.status.accent.on_solid)
@@ -283,7 +283,7 @@ pub const fn selected_text(theme: &Theme) -> ColorRgba {
     theme.status.accent.text
 }
 
-/// [`crate::RadioGroup`] option outer ring paint and inner dot color (`ColorRgba::TRANSPARENT` when off).
+/// `RadioGroup` option outer ring paint and inner dot color (`ColorRgba::TRANSPARENT` when off).
 pub const fn radio_colors(theme: &Theme, selected: bool) -> (ControlColors, ColorRgba) {
     if selected {
         let accent = accent_indicator(theme);
@@ -331,7 +331,7 @@ pub const fn slider_colors(theme: &Theme) -> (ControlColors, ControlColors, Colo
     (track, thumb, accent)
 }
 
-/// [`crate::Select`] trigger paint.
+/// `Select` trigger paint.
 pub const fn select_colors(theme: &Theme, open: bool, has_error: bool) -> ControlColors {
     // Error / open change only the color ([INV:ui-state-invariant-border-width]).
     let border_width = if theme.is_high_contrast() { 2.0 } else { 1.0 };

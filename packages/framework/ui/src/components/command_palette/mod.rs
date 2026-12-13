@@ -1,5 +1,5 @@
-//! Reusable accessible `Cmd+K` / `Ctrl+K` [`CommandPalette`] built on [`crate::Dialog`],
-//! [`crate::NativeTextInput`], and `nativeview-virtual-list`'s [`VirtualList`] / [`VirtualListController`]
+//! Reusable accessible `Cmd+K` / `Ctrl+K` `CommandPalette` built on `Dialog`,
+//! `NativeTextInput`, and `nativeview-virtual-list`'s `VirtualList` / `VirtualListController`
 //! with zero-allocation fuzzy subsequence scoring ([`fuzzy_score`]), O(viewport) rendering for
 //! 1,000+ commands, and full WAI-ARIA combobox + controlled listbox semantics.
 

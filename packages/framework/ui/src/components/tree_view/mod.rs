@@ -1,8 +1,8 @@
-//! Virtualized hierarchical [`TreeView`] component and flat-projection state machine
+//! Virtualized hierarchical `TreeView` component and flat-projection state machine
 //! ([`TreeNode`], [`VisibleTreeRow`], [`TreeKeyAction`], [`TreeViewState`]).
 //!
-//! Built directly on `nativeview-virtual-list`'s [`LinearLayout`] / [`SizeModel`] and
-//! [`ForKeyed::range`] so 100,000-node trees render in O(viewport) nodes with full WAI-ARIA APG
+//! Built directly on `nativeview-virtual-list`'s `LinearLayout` / `SizeModel` and
+//! `ForKeyed::range` so 100,000-node trees render in O(viewport) nodes with full WAI-ARIA APG
 //! keyboard navigation and `AriaRole::Tree` / `AriaRole::TreeItem` + `aria-expanded` +
 //! `aria-level` + `SetSemantics` (`aria-posinset` / `aria-setsize`) semantics.
 

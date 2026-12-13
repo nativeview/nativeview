@@ -27,7 +27,6 @@ forms = [
     "stepper",
     "segmented-control",
     "progress",
-    "base64",
 ]
 pickers = ["date-picker", "date-text", "time-picker", "color-picker"]
 data-viz = ["charts", "gauge", "svg"]
@@ -57,7 +56,6 @@ slider = ["dep:nativeview-slider"]
 stepper = ["dep:nativeview-stepper"]
 segmented-control = ["dep:nativeview-segmented-control"]
 progress = ["dep:nativeview-progress"]
-base64 = ["dep:base64"]
 date-picker = ["dep:nativeview-date-picker"]
 date-text = ["dep:nativeview-date-text"]
 time-picker = ["dep:nativeview-time-picker"]
@@ -132,7 +130,6 @@ nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-f
 nativeview-motion = { workspace = true, optional = true }
 nativeview-tv = { version = "0.1.0", path = "../../modules/tv", default-features = false, optional = true }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
-base64 = { workspace = true, optional = true }
 nativeview-timer = { version = "0.1.0", path = "../timer", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

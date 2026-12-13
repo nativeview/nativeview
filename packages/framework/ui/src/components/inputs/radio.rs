@@ -1,7 +1,7 @@
 //! Accessible data-driven [`RadioGroup`]: WAI-ARIA `radiogroup` / `radio` roles, roving
 //! `tabIndex`, wrapping arrow navigation that skips disabled options (RTL-aware), a native radio
 //! form field (omitted while nothing is selected, draft restored through `on_change`), and
-//! [`TooltipTriggerContext`] integration.
+//! [`crate::TooltipTriggerContext`] integration.
 
 use std::borrow::Cow;
 use std::rc::Rc;

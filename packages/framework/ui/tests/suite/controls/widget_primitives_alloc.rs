@@ -13,7 +13,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{TextAlign, Visual};
 use nativeview_test_support::count_allocs;
 use nativeview_ui::{
-    AdaptiveColor, AdaptiveStyleExt, SurfaceStyleExt, SystemColor, TypedSurfaceStyle,
+    AdaptiveStyleExt, AdaptiveSurfaceStyleExt, SurfaceStyleExt, SystemColor, TypedSurfaceStyle,
     TypedTextStyle,
 };
 use nativeview_view::{table_fn, Modifier, ModifierList};
@@ -81,14 +81,16 @@ fn fixed_surface_and_text_style_allocate_zero() {
 #[test]
 fn adaptive_color_merge_and_fixed_override_transitions() {
     let mut adaptive = TypedStyle::new()
-        .surface(
-            TypedSurfaceStyle::<AdaptiveColor>::default()
+        .adaptive_surface(
+            TypedSurfaceStyle::adaptive()
                 .background(SystemColor::SurfaceBase)
                 .border_width(1.0)
                 .border_color(SystemColor::BorderSubtle)
                 .border_radius(8.0),
         )
-        .text_style(TypedTextStyle::adaptive(SystemColor::LabelPrimary, 14.0).font_size(15.0));
+        .adaptive_text_style(
+            TypedTextStyle::adaptive(SystemColor::LabelPrimary, 14.0).font_size(15.0),
+        );
     assert!(adaptive.adaptive_paint().is_some());
 
     // Merging a fixed surface/text override replaces every channel with fixed ColorRgba.

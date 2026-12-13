@@ -1,8 +1,8 @@
 //! Unified ergonomic root/subtree design-system provider ([`UiProvider`]).
 //!
 //! [`UiProvider`] composes [`ThemeProvider`](crate::ThemeProvider),
-//! [`ScopedTheme`](nativeview_view::ScopedTheme), [`RecipeThemeProvider`](crate::RecipeThemeProvider),
-//! and [`PresentationPolicyProvider`](crate::PresentationPolicyProvider) into one wrapper while
+//! [`ScopedTheme`], [`RecipeThemeProvider`],
+//! and [`PresentationPolicyProvider`] into one wrapper while
 //! leaving every underlying provider independently composable for targeted subtree overrides.
 
 use nativeview_abi::{ColorScheme, ContrastLevel};
@@ -48,14 +48,16 @@ fn resolve_ui_theme(
 /// slot recipes, and adaptive native/custom presentation policy in one wrapper.
 ///
 /// Low-level providers ([`ThemeProvider`](crate::ThemeProvider),
-/// [`ScopedTheme`](nativeview_view::ScopedTheme),
-/// [`RecipeThemeProvider`](crate::RecipeThemeProvider), and
-/// [`PresentationPolicyProvider`](crate::PresentationPolicyProvider)) remain independently
+/// [`ScopedTheme`],
+/// [`RecipeThemeProvider`], and
+/// [`PresentationPolicyProvider`]) remain independently
 /// composable inside any subtree.
 ///
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "button")]
+/// # fn main() {
 /// use nativeview_ui::prelude::*;
 /// use nativeview_view::{view, IntoAnyView};
 ///
@@ -68,6 +70,9 @@ fn resolve_ui_theme(
 ///         Button(variant: ButtonVariant::Primary) { "Continue" }
 ///     }
 /// };
+/// # }
+/// # #[cfg(not(feature = "button"))]
+/// # fn main() {}
 /// ```
 #[component]
 pub fn UiProvider(

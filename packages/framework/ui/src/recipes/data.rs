@@ -4,7 +4,7 @@
 use nativeview_style::recipe;
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::Accordion`] and [`crate::Disclosure`].
+    /// Multi-part slot recipe for `Accordion` and `Disclosure`.
     pub struct AccordionRecipe {
         slots: { root, item, trigger, trigger_label, chevron, content, body_text },
         base: {
@@ -103,7 +103,7 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::DatePicker`] and [`crate::DateRangePicker`].
+    /// Multi-part slot recipe for `DatePicker` and `DateRangePicker`.
     pub struct DatePickerRecipe {
         slots: { root, label, trigger, value, dialog },
         base: {
@@ -153,13 +153,13 @@ recipe! {
     }
 }
 
-/// Concise alias for [`AccordionRecipeSlots`] used on [`crate::Accordion`] and [`crate::Disclosure`] `slots:`.
+/// Concise alias for [`AccordionRecipeSlots`] used on `Accordion` and `Disclosure` `slots:`.
 pub type AccordionSlots = AccordionRecipeSlots;
 /// Concise alias for [`CollapsibleRecipeSlots`] used on [`crate::Collapsible`] `slots:`.
 pub type CollapsibleSlots = CollapsibleRecipeSlots;
 /// Concise alias for [`TableRecipeSlots`] used on [`crate::Table`] `slots:`.
 pub type TableSlots = TableRecipeSlots;
-/// Concise alias for [`DatePickerRecipeSlots`] used on [`crate::DatePicker`] and [`crate::DateRangePicker`] `slots:`.
+/// Concise alias for [`DatePickerRecipeSlots`] used on `DatePicker` and `DateRangePicker` `slots:`.
 pub type DatePickerSlots = DatePickerRecipeSlots;
 /// Concise alias for [`SeparatorRecipeSlots`] used on [`crate::Separator`] `slots:`.
 pub type SeparatorSlots = SeparatorRecipeSlots;

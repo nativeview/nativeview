@@ -196,7 +196,7 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::Input`].
+    /// Multi-part slot recipe for `Input`.
     pub struct InputRecipe {
         slots: { root, label, field, helper, error },
         base: {
@@ -239,7 +239,7 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::Dialog`].
+    /// Multi-part slot recipe for `Dialog`.
     pub struct DialogRecipe {
         slots: { root, trigger, header, title, description, content, footer, close },
         base: {
@@ -266,8 +266,7 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::TabsRoot`], [`crate::TabList`], [`crate::TabTrigger`],
-    /// and [`crate::TabPanel`].
+    /// Multi-part slot recipe for `TabsRoot`, `TabList`, `TabTrigger`, and `TabPanel`.
     pub struct TabsRecipe {
         slots: { root, list, trigger, trigger_label, panel },
         base: {
@@ -305,7 +304,7 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::Switch`].
+    /// Multi-part slot recipe for `Switch`.
     pub struct SwitchRecipe {
         slots: { root, track, thumb, label },
         base: {
@@ -335,7 +334,7 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::Checkbox`].
+    /// Multi-part slot recipe for `Checkbox`.
     pub struct CheckboxRecipe {
         slots: { root, box_el, indicator, label },
         base: {
@@ -376,13 +375,13 @@ pub type ButtonSlots = ButtonRecipeSlots;
 pub type BadgeSlots = BadgeRecipeSlots;
 /// Concise alias for [`CardRecipeSlots`] used on [`crate::Card`] `slots:`.
 pub type CardSlots = CardRecipeSlots;
-/// Concise alias for [`InputRecipeSlots`] used on [`crate::Input`] `slots:`.
+/// Concise alias for [`InputRecipeSlots`] used on `Input` `slots:`.
 pub type InputSlots = InputRecipeSlots;
-/// Concise alias for [`DialogRecipeSlots`] used on [`crate::Dialog`] `slots:`.
+/// Concise alias for [`DialogRecipeSlots`] used on `Dialog` `slots:`.
 pub type DialogSlots = DialogRecipeSlots;
-/// Concise alias for [`TabsRecipeSlots`] used on [`crate::TabsRoot`] `slots:`.
+/// Concise alias for [`TabsRecipeSlots`] used on `TabsRoot` `slots:`.
 pub type TabsSlots = TabsRecipeSlots;
-/// Concise alias for [`SwitchRecipeSlots`] used on [`crate::Switch`] `slots:`.
+/// Concise alias for [`SwitchRecipeSlots`] used on `Switch` `slots:`.
 pub type SwitchSlots = SwitchRecipeSlots;
-/// Concise alias for [`CheckboxRecipeSlots`] used on [`crate::Checkbox`] `slots:`.
+/// Concise alias for [`CheckboxRecipeSlots`] used on `Checkbox` `slots:`.
 pub type CheckboxSlots = CheckboxRecipeSlots;

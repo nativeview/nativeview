@@ -34,11 +34,10 @@ pub struct ControlAction<Arg: 'static = ()> {
     pub invoke: Option<Callback<Arg>>,
 }
 
-/// Press action bound to [`super::Pressable`] / [`super::NativeButton`] / [`super::Button`] /
-/// [`super::IconButton`].
+/// Press action bound to `Pressable` / `NativeButton` / `Button` / `IconButton`.
 pub type PressAction = ControlAction<()>;
 
-/// Toggle action bound to [`crate::Checkbox`] / [`crate::Switch`].
+/// Toggle action bound to `Checkbox` / `Switch`.
 pub type ToggleAction = ControlAction<bool>;
 
 impl<Arg: 'static> ControlAction<Arg> {

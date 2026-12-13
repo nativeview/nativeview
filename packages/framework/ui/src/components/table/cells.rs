@@ -160,6 +160,12 @@ pub fn TableHeaderCell(
                     .on_press(move |_| {
                         let _ = handler.try_call(());
                     })
+                    .on_key(nativeview_abi::InteractionEvent::KeyDown, move |cx| {
+                        if crate::components::actions::is_activation_key(cx.event()) {
+                            cx.stop_propagation();
+                            let _ = handler.try_call(());
+                        }
+                    })
                     .child((children, glyph)),
             )
         }

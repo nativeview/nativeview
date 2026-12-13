@@ -29,6 +29,9 @@ pub(super) fn apply_field_override<S: DevToolsStore + ?Sized>(
             message: format!("node {raw_id} is not live"),
         };
     }
+    // Ensure all core tables are registered before name lookup so field overrides work on
+    // core tables not yet touched by direct in-process `ReactiveSurface` sessions.
+    nativeview_tables::tables::register_core_tables();
     let Some(slot) = find_table_slot_by_name(table_name) else {
         return DevToolsResponse::Error {
             code: 404,

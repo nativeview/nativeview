@@ -32,7 +32,7 @@ nativeview-image = { path = ".." }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-style = { path = "../../../core/style" }
 nativeview-tables = { path = "../../../core/tables" }
-nativeview-ui = { path = "../../../framework/ui" }
+nativeview-ui = { path = "../../../framework/ui", features = ["image"] }
 nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-backend-web = { path = "../../../backends/web", optional = true }

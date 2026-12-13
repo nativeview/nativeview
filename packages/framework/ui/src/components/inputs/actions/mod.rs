@@ -1,4 +1,4 @@
-//! Action and display components: [`Pressable`], [`NativeButton`], [`Button`], [`IconButton`],
+//! Action and display components: `Pressable`, `NativeButton`, `Button`, `IconButton`,
 //! [`Badge`], [`ControlAction`], [`PressAction`], and [`ToggleAction`].
 
 #[cfg(feature = "button")]

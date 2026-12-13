@@ -85,7 +85,7 @@ pub use crate::components::{
     PagePrimitive, PageSpec, PageTextAlign, PaginatedDocument, PaginatedPage,
     PalmRejectionConfig, PalmRejectionFilter, PdfFont, PredictedStylusSample, PressAction,
     PressActivationKeys, PrintPreview, RangeSlider, Row, SafeArea, SafeAreaEdges,
-    SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, Spacer, SpanIndicator,
+    SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderRange, Spacer, SpanIndicator,
     SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision, StylusPredictorConfig,
     StylusSample, StylusStrokePredictor, StylusTracker, Table, TableAlign, TableBody,
     TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow, TextSpan,
@@ -165,12 +165,10 @@ pub use crate::focus::{
 pub use crate::form::{FieldHandle, FieldState, FormState, ValidationToken};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use crate::form_draft::BrowserLocalStorageFormDraftStorage;
-#[cfg(feature = "base64")]
-pub use crate::form_draft::StringKeyValueFormDraftStorage;
 pub use crate::form_draft::{
     decode_form_draft, encode_form_draft, FormController, FormDraftError, FormDraftStorage,
     FormDraftStore, MemoryFormDraftStorage, NativeFileFormDraftStorage,
-    StringKeyValueDraftBackend,
+    StringKeyValueDraftBackend, StringKeyValueFormDraftStorage,
 };
 pub use crate::undo_redo::{
     coalesce_key, handle_undo_redo_key, match_undo_redo_key, use_undo_redo, use_undo_redo_with,
@@ -193,7 +191,7 @@ pub use crate::spatial_focus::*;
 #[cfg(feature = "adaptive-paint")]
 pub use crate::surface::{
     AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt,
-    SemanticTone, SystemColor, TypedStyleAdaptiveExt,
+    AdaptiveSurfaceStyleExt, SemanticTone, SystemColor, TypedStyleAdaptiveExt,
 };
 pub use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "overlays")]
