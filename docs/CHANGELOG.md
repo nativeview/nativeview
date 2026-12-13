@@ -18,7 +18,7 @@ Use `tx.edit::<WebElement>(node).classes("status-card is-idle")` to apply existi
 
 Inline-only fragments read existing class tokens without compiling plugin styles. A class shared with a generated rule appears once and survives the rule limit. Long lists use indexed lookups and batched browser updates.
 
-Class-only changes leave observed Web Component attributes alone. Updating one component attribute also skips unchanged values in the same list. A custom root keeps component-added tokens during hydration and later edits. Retagging also preserves tokens the replacement adds when it connects.
+Class-only changes leave observed Web Component attributes alone. Updating one component attribute also skips unchanged values in the same list. A custom mount root keeps component-added tokens through hydration and later edits, even when the requested root tag changes. Retagging also preserves tokens the replacement adds when it connects.
 
 Use `with_stylesheet_link` on standalone and streaming document options. Replacing `head_extra` keeps your stylesheet links in order. A blank URL leaves the options unchanged. Custom elements that upgrade before hydration keep tokens appended by their own `classList.add` when the first client commit updates the server's classes.
 

@@ -70,7 +70,7 @@ impl WebTableSystem for WebElementWebSystem {
         };
         let attrs = store.resource::<WebElementAttrs>(row.attrs());
         if let Some(attrs) = attrs {
-            let custom = row.tag().contains('-') && is_safe_custom_tag(row.tag());
+            let custom = ctx.resolved_tag(store, node).contains('-');
             for (k, v) in attrs.iter() {
                 if !is_safe_web_attr(k, v) {
                     continue;

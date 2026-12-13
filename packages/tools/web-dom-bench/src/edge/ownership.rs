@@ -240,6 +240,15 @@ pub(super) fn custom_root() -> Probe {
         }
         if mount_on_root {
             check(root.id() == "existing-mount" && root.is_connected(), || "lost mount container".into())?;
+            // The caller owns the hydrated mount element. Changing the requested tag cannot
+            // replace it, so app class updates must still preserve the element's own tokens.
+            for (tag, old, new) in [("main", "second", "third"), ("x-app", "third", "fourth")] {
+                live.commit_unchecked(|tx| { tx.edit::<WebElement>(NodeId::ROOT).tag(tag).classes(new); })?;
+                check(live.el(NodeId::ROOT)? == root && classes.contains("hydrated")
+                    && classes.contains(new) && !classes.contains(old), || {
+                    format!("retained mount on {tag}: {}", root.outer_html())
+                })?;
+            }
         } else {
             live.commit(|tx| { tx.edit::<WebElement>(NodeId::ROOT).tag("main"); })?;
             check(!root.is_connected(), || "nested custom root did not retag".into())?;

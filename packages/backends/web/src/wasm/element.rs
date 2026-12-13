@@ -193,15 +193,23 @@ impl WebBackend {
         // A custom element's own code adds class tokens of its own (`hydrated`, state classes):
         // there the core adds and removes only its own tokens.
         if write != AttrWrite::Keep {
+            // An adopted mount root stays in place even when a later commit requests a
+            // different tag. Its saved class list belongs to that live element. Ordinary
+            // retags clear the saved list when replacing the element.
             let custom = tag.contains('-');
-            if custom && let Some(prev) = self.renderer.dom_shadow.class_text(id) {
+            let previous = if custom || id == NodeId::ROOT {
+                self.renderer.dom_shadow.class_text(id)
+            } else {
+                None
+            };
+            if let Some(prev) = previous {
                 apply_class_diff(el, prev, &resolved.classes);
             } else if write == AttrWrite::Set {
                 let _ = el.set_attribute("class", &resolved.classes);
             } else {
                 let _ = el.remove_attribute("class");
             }
-            if custom {
+            if custom || previous.is_some() {
                 self.renderer.dom_shadow.set_class_text(id, resolved.classes);
             }
         }
