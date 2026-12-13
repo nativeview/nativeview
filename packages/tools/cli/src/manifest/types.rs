@@ -228,6 +228,8 @@ pub struct AppleSection {
     pub min_ios_explicit: bool,
     /// Optional 10-character Apple Developer Team ID (`DEVELOPMENT_TEAM`) for physical iOS signing.
     pub team_id: Option<String>,
+    /// Optional numeric Apple App Store ID (e.g. `"1234567890"`) for Safari Smart App Banner emission.
+    pub app_store_id: Option<String>,
     /// Custom URL schemes registered in `CFBundleURLTypes`.
     pub url_schemes: Vec<String>,
     /// Associated domains emitted into `com.apple.developer.associated-domains` on iOS (e.g. `applinks:example.com`).
@@ -247,6 +249,7 @@ impl Default for AppleSection {
             min_ios: "17.0".to_owned(),
             min_ios_explicit: false,
             team_id: None,
+            app_store_id: None,
             url_schemes: Vec::new(),
             associated_domains: Vec::new(),
             usage_descriptions: BTreeMap::new(),
@@ -307,6 +310,8 @@ pub struct AndroidSection {
     pub url_schemes: Vec<String>,
     /// Verified HTTPS Android App Links (`[[android.app_links]]`).
     pub app_links: Vec<AndroidAppLink>,
+    /// SHA-256 signing certificate fingerprints (colon-separated uppercase hex) for `.well-known/assetlinks.json`.
+    pub sha256_cert_fingerprints: Vec<String>,
     /// `<uses-permission>` entries emitted into `AndroidManifest.xml`, sorted by name:
     /// `[permissions]` lowering plus `[android].permissions`.
     pub permissions: Vec<AndroidPermission>,
@@ -322,6 +327,7 @@ impl Default for AndroidSection {
             abis: Vec::new(),
             url_schemes: Vec::new(),
             app_links: Vec::new(),
+            sha256_cert_fingerprints: Vec::new(),
             permissions: Vec::new(),
             features: Vec::new(),
         }

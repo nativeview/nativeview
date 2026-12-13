@@ -55,6 +55,45 @@ pub(crate) fn validate_apple_team_id(
     Ok(trimmed.to_ascii_uppercase())
 }
 
+pub(crate) fn validate_apple_app_store_id(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid Apple App Store ID '{value}' (expected non-empty ASCII digits, e.g. '1234567890')"
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates a colon-separated SHA-256 certificate fingerprint (32 pairs of hex digits) and
+/// returns its canonical uppercase form.
+pub(crate) fn validate_sha256_cert_fingerprint(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.len() != 32
+        || parts
+            .iter()
+            .any(|p| p.len() != 2 || !p.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid SHA-256 certificate fingerprint '{value}' (expected 32 colon-separated hex byte pairs, e.g. 'AA:BB:...:FF')"
+            ),
+        });
+    }
+    Ok(trimmed.to_ascii_uppercase())
+}
+
 pub(crate) fn validate_app_id(field: &'static str, value: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, value)?;
     let valid_chars = trimmed

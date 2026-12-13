@@ -697,3 +697,134 @@ ephemeral_notifications = true
         Err(ManifestError::InvalidField { field: "apple.associated_domains", .. })
     ));
 }
+
+#[test]
+fn validates_and_emits_smart_app_banner_and_android_asset_links() {
+    let fp_lower = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99";
+    let fp_upper = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99";
+    let info = ManifestAppInfo::new("portfolio", "0.1.0", "portfolio");
+
+    // Smart App Banner without app_clip
+    let banner_only = NvManifest::parse_toml(
+        r#"
+[app]
+id = "com.example.app"
+
+[apple]
+app_store_id = "1234567890"
+"#,
+    )
+    .expect("valid app_store_id");
+    assert_eq!(banner_only.apple.app_store_id.as_deref(), Some("1234567890"));
+    assert_eq!(
+        banner_only.emit_apple_smart_app_banner_meta(&info).as_deref(),
+        Some("<meta name=\"apple-itunes-app\" content=\"app-id=1234567890\">")
+    );
+
+    // Smart App Banner with app_clip
+    let with_clip = NvManifest::parse_toml(
+        r#"
+[app]
+id = "com.example.app"
+
+[apple]
+app_store_id = "1234567890"
+
+[apple.app_clip]
+associated_domains = ["appclips:example.com"]
+"#,
+    )
+    .expect("valid app_store_id with app_clip");
+    let meta = with_clip
+        .emit_apple_smart_app_banner_meta(&info)
+        .expect("banner meta");
+    assert_eq!(
+        meta,
+        "<meta name=\"apple-itunes-app\" content=\"app-id=1234567890, app-clip-bundle-id=com.example.app.Clip, app-clip-display=card\">"
+    );
+
+    // No banner when app_store_id is absent
+    assert_eq!(NvManifest::default().emit_apple_smart_app_banner_meta(&info), None);
+
+    // Invalid app_store_id values rejected
+    for bad in ["", "   ", "abc123", "123-456", "id12345"] {
+        let toml = format!("[apple]\napp_store_id = \"{bad}\"\n");
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "apple.app_store_id", .. })
+            ),
+            "expected apple.app_store_id rejection for {bad:?}"
+        );
+    }
+
+    // HTML injection + idempotency + ignoring commented-out banner
+    let html = "<!doctype html><html><head><title>App</title></head><body></body></html>";
+    let injected = super::inject_apple_smart_app_banner_html(html, &meta);
+    assert!(injected.contains(&format!("{meta}\n</head>")));
+    assert_eq!(super::inject_apple_smart_app_banner_html(&injected, &meta), injected);
+    let pre_authored = "<html><head><meta name='apple-itunes-app' content='app-id=999'></head><body></body></html>";
+    assert_eq!(super::inject_apple_smart_app_banner_html(pre_authored, &meta), pre_authored);
+    let commented = "<html><head><!-- <meta name=\"apple-itunes-app\" content=\"app-id=999\"> --></head><body></body></html>";
+    let injected_commented = super::inject_apple_smart_app_banner_html(commented, &meta);
+    assert!(injected_commented.contains(&format!("{meta}\n</head>")));
+
+    // Android assetlinks.json emission + fingerprint uppercase normalization & deduplication
+    let android_manifest = NvManifest::parse_toml(&format!(
+        r#"
+[app]
+id = "com.example.app"
+
+[android]
+sha256_cert_fingerprints = ["{fp_lower}", "{fp_upper}"]
+
+[[android.app_links]]
+host = "example.com"
+"#
+    ))
+    .expect("valid android assetlinks manifest");
+    assert_eq!(android_manifest.android.sha256_cert_fingerprints, vec![fp_upper.to_owned()]);
+    let al_raw = android_manifest
+        .emit_android_asset_links(&info)
+        .expect("assetlinks json");
+    let al: serde_json::Value = serde_json::from_str(&al_raw).expect("parse assetlinks");
+    assert_eq!(
+        al,
+        serde_json::json!([{
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": "com.example.app",
+                "sha256_cert_fingerprints": [fp_upper],
+            }
+        }])
+    );
+
+    // Omitted when either app_links or sha256_cert_fingerprints is empty
+    let no_links = NvManifest::parse_toml(&format!(
+        "[android]\nsha256_cert_fingerprints = [\"{fp_upper}\"]\n"
+    ))
+    .expect("valid fingerprints without app_links");
+    assert_eq!(no_links.emit_android_asset_links(&info), None);
+    let no_fps = NvManifest::parse_toml("[[android.app_links]]\nhost = \"example.com\"\n")
+        .expect("valid app_links without fingerprints");
+    assert_eq!(no_fps.emit_android_asset_links(&info), None);
+
+    // Invalid SHA-256 certificate fingerprints rejected
+    for bad in [
+        "",
+        "AA:BB:CC",
+        "ZZ:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+        "AABBCCDDEEFF00112233445566778899AABBCCDDEEFF00112233445566778899",
+        "A:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+    ] {
+        let toml = format!("[android]\nsha256_cert_fingerprints = [\"{bad}\"]\n");
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "android.sha256_cert_fingerprints", .. })
+            ),
+            "expected android.sha256_cert_fingerprints rejection for {bad:?}"
+        );
+    }
+}

@@ -33,7 +33,8 @@ pub use signing::{
     WindowsSigningSection,
 };
 pub use splash::{
-    inject_web_manifest_link, inject_web_splash_html, SplashHold, SplashSection, ANDROID_COLOR_BG, ANDROID_DEFAULT_THEME,
+    inject_apple_smart_app_banner_html, inject_web_manifest_link, inject_web_splash_html,
+    SplashHold, SplashSection, ANDROID_COLOR_BG, ANDROID_DEFAULT_THEME,
     ANDROID_DRAWABLE_ICON, ANDROID_DRAWABLE_LAYER, ANDROID_META_BACKGROUND,
     ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD, ANDROID_META_IMAGE_WIDTH,
     ANDROID_SPLASH_THEME, ANDROID_STYLE_NAME, APPLE_PLIST_KEY_BACKGROUND,
@@ -65,10 +66,11 @@ use serde::Deserialize;
 
 pub(crate) use validate::{
     is_java_or_kotlin_keyword, merge_url_schemes, sanitize_android_package_id, to_pascal_case,
-    validate_android_abi, validate_android_package_id, validate_app_id, validate_apple_team_id,
-    validate_associated_domain, validate_hex_rgb, validate_non_empty_label,
-    validate_rel_asset_path, validate_rel_path_inner, validate_shell_choice,
-    validate_single_filename, validate_artwork_path, validate_url_scheme,
+    validate_android_abi, validate_android_package_id, validate_app_id,
+    validate_apple_app_store_id, validate_apple_team_id, validate_associated_domain,
+    validate_hex_rgb, validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
+    validate_sha256_cert_fingerprint, validate_shell_choice, validate_single_filename,
+    validate_artwork_path, validate_url_scheme,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -159,6 +161,7 @@ struct RawAppleSection {
     min_macos: Option<String>,
     min_ios: Option<String>,
     team_id: Option<String>,
+    app_store_id: Option<String>,
     #[serde(default)]
     url_schemes: Vec<String>,
     #[serde(default)]
@@ -191,6 +194,8 @@ struct RawAndroidSection {
     url_schemes: Vec<String>,
     #[serde(default)]
     app_links: Vec<RawAndroidAppLink>,
+    #[serde(default)]
+    sha256_cert_fingerprints: Vec<String>,
     #[serde(default)]
     permissions: Vec<String>,
 }
@@ -317,6 +322,12 @@ impl NvManifest {
             .team_id
             .as_deref()
             .map(|v| validate_apple_team_id("apple.team_id", v))
+            .transpose()?;
+        let app_store_id = raw
+            .apple
+            .app_store_id
+            .as_deref()
+            .map(|v| validate_apple_app_store_id("apple.app_store_id", v))
             .transpose()?;
         let mut associated_domains = Vec::with_capacity(raw.apple.associated_domains.len());
         for d in raw.apple.associated_domains {
@@ -452,6 +463,7 @@ impl NvManifest {
             },
             min_ios_explicit: raw.apple.min_ios.is_some(),
             team_id,
+            app_store_id,
             url_schemes,
             associated_domains,
             usage_descriptions,
@@ -522,12 +534,21 @@ impl NvManifest {
                 auto_verify: link.auto_verify.unwrap_or(true),
             });
         }
+        let mut sha256_cert_fingerprints =
+            Vec::with_capacity(raw.android.sha256_cert_fingerprints.len());
+        for fp in raw.android.sha256_cert_fingerprints {
+            let clean = validate_sha256_cert_fingerprint("android.sha256_cert_fingerprints", &fp)?;
+            if !sha256_cert_fingerprints.contains(&clean) {
+                sha256_cert_fingerprints.push(clean);
+            }
+        }
         let android = AndroidSection {
             min_sdk,
             target_sdk,
             abis,
             url_schemes: android_url_schemes,
             app_links,
+            sha256_cert_fingerprints,
             permissions,
             features: lowered.android_feature_list(),
         };
@@ -800,6 +821,21 @@ impl NvManifest {
             .or(self.signing.apple.team_id.as_deref())
             .or(self.apple.team_id.as_deref())?;
         emit::emit_apple_app_site_association(self, info, team)
+    }
+
+    /// Emits a Safari Smart App Banner `<meta name="apple-itunes-app" ...>` tag when
+    /// `[apple].app_store_id` is configured (including App Clip metadata when `[apple.app_clip]`
+    /// is also present).
+    #[must_use]
+    pub fn emit_apple_smart_app_banner_meta(&self, info: &ManifestAppInfo) -> Option<String> {
+        emit::emit_apple_smart_app_banner_meta(self, info)
+    }
+
+    /// Emits `.well-known/assetlinks.json` when both `[[android.app_links]]` and
+    /// `[android].sha256_cert_fingerprints` are configured.
+    #[must_use]
+    pub fn emit_android_asset_links(&self, info: &ManifestAppInfo) -> Option<String> {
+        emit::emit_android_asset_links(self, info)
     }
 
     /// Resolved Android `applicationId` / Java & Kotlin package identifier.

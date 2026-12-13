@@ -359,6 +359,10 @@ fn contains_web_manifest_link(html: &str, inert: &[(usize, usize)]) -> bool {
         || find_outside_inert(html, "rel='manifest'", inert).is_some()
 }
 
+fn contains_apple_smart_app_banner(html: &str, inert: &[(usize, usize)]) -> bool {
+    find_outside_inert(html, "apple-itunes-app", inert).is_some()
+}
+
 fn find_body_open_tag_end(html: &str, inert: &[(usize, usize)]) -> Option<usize> {
     let bytes = html.as_bytes();
     let mut offset = 0usize;
@@ -408,6 +412,26 @@ pub fn inject_web_manifest_link(html: &str, href: &str) -> String {
         out.insert_str(body_open, &format!("{link_tag}\n"));
     } else {
         out.insert_str(0, &format!("{link_tag}\n"));
+    }
+    out
+}
+
+/// Injects an Apple Safari Smart App Banner `<meta name="apple-itunes-app" ...>` tag into
+/// `<head>` (ignoring HTML comments and `<script>`/`<style>` blocks). Idempotent if
+/// `apple-itunes-app` is already present outside inert blocks.
+#[must_use]
+pub fn inject_apple_smart_app_banner_html(html: &str, meta_tag: &str) -> String {
+    let inert = html_inert_ranges(html);
+    if contains_apple_smart_app_banner(html, &inert) {
+        return html.to_owned();
+    }
+    let mut out = html.to_owned();
+    if let Some(head_close) = find_outside_inert(&out, "</head>", &inert) {
+        out.insert_str(head_close, &format!("{meta_tag}\n"));
+    } else if let Some(body_open) = find_outside_inert(&out, "<body", &inert) {
+        out.insert_str(body_open, &format!("{meta_tag}\n"));
+    } else {
+        out.insert_str(0, &format!("{meta_tag}\n"));
     }
     out
 }

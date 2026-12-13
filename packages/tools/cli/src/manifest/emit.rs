@@ -502,6 +502,47 @@ pub(super) fn emit_apple_app_site_association(
     })
 }
 
+pub(super) fn emit_apple_smart_app_banner_meta(
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+) -> Option<String> {
+    let app_store_id = manifest.apple.app_store_id.as_deref()?;
+    if manifest.apple.app_clip.is_some() {
+        let clip_id = manifest.resolved_app_clip_id(info);
+        Some(format!(
+            "<meta name=\"apple-itunes-app\" content=\"app-id={app_store_id}, app-clip-bundle-id={clip_id}, app-clip-display=card\">"
+        ))
+    } else {
+        Some(format!(
+            "<meta name=\"apple-itunes-app\" content=\"app-id={app_store_id}\">"
+        ))
+    }
+}
+
+pub(super) fn emit_android_asset_links(
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+) -> Option<String> {
+    if manifest.android.app_links.is_empty() || manifest.android.sha256_cert_fingerprints.is_empty() {
+        return None;
+    }
+    let package_name = manifest
+        .resolved_android_id(info)
+        .unwrap_or_else(|_| sanitize_android_package_id(&manifest.resolved_id(info)));
+    let doc = json!([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {
+            "namespace": "android_app",
+            "package_name": package_name,
+            "sha256_cert_fingerprints": manifest.android.sha256_cert_fingerprints,
+        }
+    }]);
+    serde_json::to_string_pretty(&doc).ok().map(|mut s| {
+        s.push('\n');
+        s
+    })
+}
+
 pub(super) fn emit_android_manifest_xml(
     manifest: &NvManifest,
     info: &ManifestAppInfo,

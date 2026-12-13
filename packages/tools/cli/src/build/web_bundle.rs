@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_cli::manifest::{
-    inject_web_manifest_link, inject_web_splash_html, ManifestAppInfo, NvManifest, SplashSection, WebSection,
+    inject_apple_smart_app_banner_html, inject_web_manifest_link, inject_web_splash_html,
+    ManifestAppInfo, NvManifest, SplashSection, WebSection,
 };
 
 use super::artwork::{Artwork, Image};
@@ -189,6 +190,48 @@ pub(crate) fn stage_web_pwa_manifest(
     Ok(())
 }
 
+/// Stages `.well-known/apple-app-site-association`, `.well-known/assetlinks.json`, and Safari
+/// Smart App Banner `<meta name="apple-itunes-app">` injection into the staged web bundle when
+/// configured in `nativeview.toml`.
+pub(crate) fn stage_web_associations(
+    stage: &Path,
+    index_rel: &str,
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+) -> Result<(), String> {
+    if let Some(aasa) = manifest.emit_apple_app_site_association(info, None) {
+        let well_known = stage.join(".well-known");
+        fs::create_dir_all(&well_known)
+            .map_err(|e| format!("failed to create '{}': {e}", well_known.display()))?;
+        let path = well_known.join("apple-app-site-association");
+        fs::write(&path, aasa)
+            .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
+    }
+    if let Some(assetlinks) = manifest.emit_android_asset_links(info) {
+        let well_known = stage.join(".well-known");
+        fs::create_dir_all(&well_known)
+            .map_err(|e| format!("failed to create '{}': {e}", well_known.display()))?;
+        let path = well_known.join("assetlinks.json");
+        fs::write(&path, assetlinks)
+            .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
+    }
+    if let Some(meta) = manifest.emit_apple_smart_app_banner_meta(info) {
+        let index_path = stage.join(index_rel);
+        let html = fs::read_to_string(&index_path)
+            .map_err(|e| format!("failed to read staged web index '{}': {e}", index_path.display()))?;
+        let injected = inject_apple_smart_app_banner_html(&html, &meta);
+        if injected != html {
+            fs::write(&index_path, injected).map_err(|e| {
+                format!(
+                    "failed to write Smart App Banner web index '{}': {e}",
+                    index_path.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// Performs one-time generated-policy codegen + `wasm-bindgen` + `wasm32-unknown-unknown`
 /// toolchain validation for `app`, routing subprocess output through `log_sink` when provided.
 pub(crate) fn prepare_web_app_toolchain_logged(
@@ -277,9 +320,11 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     if let Some(splash) = &manifest.app.splash {
         stage_web_splash(&mut artwork, pwa_guard.path(), &manifest.web.index, splash)?;
     }
+    let info = app.manifest_app_info();
     if manifest.app.has_package_artwork() {
-        stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &app.manifest_app_info())?;
+        stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
     }
+    stage_web_associations(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
 
     let ext_guard = if let Some(ext) = &manifest.web.extension {
         let ext_stage_path = out_dir.join(format!(".extension.staging-{pid}-{seq}"));
@@ -422,4 +467,88 @@ pub(crate) fn serve_web_bundle(
     let redirect = crate::static_http::custom_index_redirect(index);
     crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), redirect);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stages_well_known_associations_and_smart_app_banner() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let index_path = tmp.path().join("index.html");
+        fs::write(
+            &index_path,
+            "<!doctype html>\n<html>\n<head>\n<title>Demo</title>\n</head>\n<body></body>\n</html>\n",
+        )
+        .expect("write index.html");
+
+        let manifest = NvManifest::parse_toml(
+            r#"
+[app]
+name = "Demo App"
+id = "com.example.demo"
+
+[apple]
+team_id = "Y4P7CCCTTK"
+app_store_id = "6740012345"
+associated_domains = ["applinks:example.com"]
+
+[apple.app_clip]
+associated_domains = ["appclips:example.com"]
+
+[android]
+sha256_cert_fingerprints = ["aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"]
+
+[[android.app_links]]
+host = "example.com"
+"#,
+        )
+        .expect("valid manifest");
+        let info = ManifestAppInfo::new("demo", "0.1.0", "demo");
+
+        stage_web_associations(tmp.path(), "index.html", &manifest, &info)
+            .expect("stage associations");
+
+        // Verify .well-known/apple-app-site-association
+        let aasa_raw = fs::read_to_string(tmp.path().join(".well-known/apple-app-site-association"))
+            .expect("read aasa");
+        let aasa: serde_json::Value = serde_json::from_str(&aasa_raw).expect("valid aasa json");
+        assert_eq!(
+            aasa["applinks"]["details"][0]["appIDs"][0].as_str(),
+            Some("Y4P7CCCTTK.com.example.demo")
+        );
+        assert_eq!(
+            aasa["appclips"]["apps"][0].as_str(),
+            Some("Y4P7CCCTTK.com.example.demo.Clip")
+        );
+
+        // Verify .well-known/assetlinks.json
+        let al_raw = fs::read_to_string(tmp.path().join(".well-known/assetlinks.json"))
+            .expect("read assetlinks");
+        let al: serde_json::Value = serde_json::from_str(&al_raw).expect("valid assetlinks json");
+        assert_eq!(
+            al[0]["relation"][0].as_str(),
+            Some("delegate_permission/common.handle_all_urls")
+        );
+        assert_eq!(al[0]["target"]["namespace"].as_str(), Some("android_app"));
+        assert_eq!(al[0]["target"]["package_name"].as_str(), Some("com.example.demo"));
+        assert_eq!(
+            al[0]["target"]["sha256_cert_fingerprints"][0].as_str(),
+            Some("AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99")
+        );
+
+        // Verify Smart App Banner injected into index.html
+        let html = fs::read_to_string(&index_path).expect("read index.html");
+        let expected_meta = "<meta name=\"apple-itunes-app\" content=\"app-id=6740012345, app-clip-bundle-id=com.example.demo.Clip, app-clip-display=card\">";
+        assert!(html.contains(expected_meta), "missing banner meta in:\n{html}");
+        assert!(html.find(expected_meta).unwrap() < html.find("</head>").unwrap());
+
+        // Verify idempotency on re-staging
+        stage_web_associations(tmp.path(), "index.html", &manifest, &info)
+            .expect("re-stage associations");
+        let html_again = fs::read_to_string(&index_path).expect("read index.html again");
+        assert_eq!(html_again, html);
+        assert_eq!(html_again.matches("apple-itunes-app").count(), 1);
+    }
 }
