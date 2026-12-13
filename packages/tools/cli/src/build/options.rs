@@ -401,6 +401,20 @@ pub(crate) fn prepare_build_plan(
     if !target.is_export_package() {
         app.apply_manifest_host_modules(&manifest);
     }
+    if app_clip
+        && target == BuildTarget::IosSim
+        && let Some(clip) = manifest.apple.app_clip.as_ref()
+    {
+        app.host_modules = super::apple::clip::resolve_app_clip_host_modules(
+            &app,
+            &manifest,
+            clip,
+            target,
+            AppFeatureSelection { no_default_features, features: &features },
+            sdk_root_opt,
+            cwd,
+        )?;
+    }
     let out_dir =
         resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
     let plan = ResolvedBuildPlan {

@@ -534,6 +534,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         }
     }
     let pair_only = opts.pair_only || opts.pair_dev || resolved_pair_uri.is_some();
+    let app_clip = opts.app_clip || opts.clip_url.is_some();
 
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
     let (app, sdk_root, manifest, plan) = prepare_build_plan(
@@ -544,13 +545,12 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         None,
         opts.release,
         pair_only,
-        opts.app_clip,
+        app_clip,
         &opts.profile_args,
         opts.signing,
         cwd,
     )?;
 
-    let app_clip = opts.app_clip || opts.clip_url.is_some();
     let resolved_clip_url = if app_clip {
         opts.clip_url
             .clone()

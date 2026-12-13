@@ -1,0 +1,274 @@
+//! Unit tests for Phase 3 iOS App Clip integration with Phase 1 (`nv-size`, `wire=off`,
+//! feature-scoped `-DNV_MODULES` auto-pruning) and Phase 2 (unified static release linking).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use nativeview_cli::manifest::{AppleAppClipSection, SizeProfileMode, WireMode};
+use tempfile::tempdir;
+
+use super::clip::{
+    app_clip_has_distinct_rust_config, app_clip_static_leaf_spec, merge_app_clip_features,
+};
+use super::ios_bundle::IOS_SIM_RUST_TARGET;
+use crate::build::options::{
+    resolve_build_profile, resolve_wire_enabled, AppFeatureSelection, BuildProfileCliArgs,
+};
+use crate::build::pipeline::{run_build_command, AppBuildOptions, BuildTarget};
+use crate::build::static_leaf::{
+    render_static_leaf_cargo_toml, static_leaf_artifact_spec, static_leaf_expected_archive_path,
+    static_leaf_layout,
+};
+use crate::cargo_env::{AppContext, BuildProfile};
+
+fn sample_app() -> AppContext {
+    AppContext {
+        manifest_path: PathBuf::from("/opt/demo/Cargo.toml"),
+        manifest_dir: PathBuf::from("/opt/demo"),
+        workspace_root: PathBuf::from("/opt/demo"),
+        target_directory: PathBuf::from("/opt/demo/target"),
+        package_id: "demo@0.1.0".into(),
+        package_name: "demo".into(),
+        package_version: "0.1.0".into(),
+        lib_name: "demo".into(),
+        has_rlib: true,
+        has_web_feature: false,
+        has_wasm_guest_feature: false,
+        has_lockfile: false,
+        host_modules: vec!["camera".into(), "linking".into()],
+        path_deps: Vec::new(),
+    }
+}
+
+fn create_fake_sdk(root: &Path) -> PathBuf {
+    let sdk = root.join("sdk");
+    fs::create_dir_all(sdk.join("hosts/ios-shell")).unwrap();
+    fs::create_dir_all(sdk.join("packages/core/abi")).unwrap();
+    fs::create_dir_all(sdk.join("packages/core/runtime")).unwrap();
+    fs::write(sdk.join("packages/core/runtime/Cargo.toml"), "[package]\nname = \"nativeview-runtime\"\nversion = \"0.1.0\"\n").unwrap();
+    sdk
+}
+
+fn create_clip_fixture(root: &Path, explicit_modules: Option<&[&str]>) -> (PathBuf, PathBuf) {
+    let sdk = create_fake_sdk(root);
+    let mod_cam = root.join("mod-cam");
+    fs::create_dir_all(mod_cam.join("src")).unwrap();
+    fs::write(
+        mod_cam.join("Cargo.toml"),
+        "[package]\nname = \"fake-cam\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[package.metadata.nativeview]\nhost_module = \"camera\"\n",
+    )
+    .unwrap();
+    fs::write(mod_cam.join("src/lib.rs"), "").unwrap();
+
+    let mod_link = root.join("mod-link");
+    fs::create_dir_all(mod_link.join("src")).unwrap();
+    fs::write(
+        mod_link.join("Cargo.toml"),
+        "[package]\nname = \"fake-link\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[package.metadata.nativeview]\nhost_module = \"linking\"\n",
+    )
+    .unwrap();
+    fs::write(mod_link.join("src/lib.rs"), "").unwrap();
+
+    let app_dir = root.join("clip-demo");
+    fs::create_dir_all(app_dir.join("src")).unwrap();
+    fs::write(
+        app_dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"clip-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [workspace]\n\n\
+             [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n\
+             [features]\ndefault = [\"full\"]\nfull = [\"dep:fake-cam\", \"dep:fake-link\"]\nclip = [\"dep:fake-link\"]\n\n\
+             [dependencies]\nfake-cam = {{ path = \"{}\", optional = true }}\nfake-link = {{ path = \"{}\", optional = true }}\n",
+            mod_cam.display(),
+            mod_link.display(),
+        ),
+    )
+    .unwrap();
+    fs::write(app_dir.join("src/lib.rs"), "").unwrap();
+
+    let mods_line = match explicit_modules {
+        Some(list) => {
+            let quoted: Vec<String> = list.iter().map(|m| format!("\"{m}\"")).collect();
+            format!("modules = [{}]\n", quoted.join(", "))
+        }
+        None => String::new(),
+    };
+    fs::write(
+        app_dir.join("nativeview.toml"),
+        format!(
+            "[app]\nname = \"ClipDemo\"\nid = \"org.nativeview.clipdemo\"\n\n\
+             [apple.app_clip]\nname = \"ClipDemo Mini\"\nno_default_features = true\nfeatures = [\"clip\"]\n{mods_line}"
+        ),
+    )
+    .unwrap();
+    (app_dir, sdk)
+}
+
+#[test]
+fn app_clip_size_profile_and_wire_resolution() {
+    // Release App Clip defaults to NvSize under SizeProfileMode::Auto.
+    assert_eq!(
+        resolve_build_profile(true, false, SizeProfileMode::Auto, BuildTarget::IosSim, true),
+        BuildProfile::NvSize
+    );
+    assert_eq!(
+        resolve_build_profile(true, false, SizeProfileMode::Auto, BuildTarget::Ios, true),
+        BuildProfile::NvSize
+    );
+    // Explicit [build].size_profile = "release" overrides Auto unless --size-opt is passed.
+    assert_eq!(
+        resolve_build_profile(true, false, SizeProfileMode::Release, BuildTarget::IosSim, true),
+        BuildProfile::Release
+    );
+    assert_eq!(
+        resolve_build_profile(true, true, SizeProfileMode::Release, BuildTarget::IosSim, true),
+        BuildProfile::NvSize
+    );
+    // Debug App Clip stays on Debug profile.
+    assert_eq!(
+        resolve_build_profile(false, false, SizeProfileMode::Auto, BuildTarget::IosSim, true),
+        BuildProfile::Debug
+    );
+    // Standalone release App Clip keeps wire=off under WireMode::Auto.
+    assert!(!resolve_wire_enabled(None, WireMode::Auto, true, false).unwrap());
+    assert!(resolve_wire_enabled(None, WireMode::Auto, true, true).unwrap());
+}
+
+#[test]
+fn app_clip_static_leaf_forwards_merged_features_and_custom_profile() {
+    let app = sample_app();
+    let clip = AppleAppClipSection {
+        no_default_features: true,
+        features: vec!["clip".into(), "shared".into()],
+        profile: Some("clip-opt".into()),
+        ..Default::default()
+    };
+    let cli = AppFeatureSelection {
+        no_default_features: false,
+        features: &["shared".into(), "extra-cli".into()],
+    };
+    let (ndf, feats) = merge_app_clip_features(&clip, cli);
+    assert!(ndf);
+    assert_eq!(feats, vec!["clip", "shared", "extra-cli"]);
+    assert!(app_clip_has_distinct_rust_config(&clip, cli));
+
+    let leaf = app_clip_static_leaf_spec(
+        &app,
+        Path::new("/opt/sdk"),
+        &clip,
+        false,
+        ndf,
+        &feats,
+        BuildProfile::NvSize,
+        IOS_SIM_RUST_TARGET,
+        BTreeMap::new(),
+    );
+    let layout = static_leaf_layout(&leaf);
+    let toml = render_static_leaf_cargo_toml(&leaf, &layout);
+    assert!(toml.contains("default-features = false"), "{toml}");
+    assert!(toml.contains("features = [\"clip\", \"shared\", \"extra-cli\"]"), "{toml}");
+    assert!(toml.contains("[profile.clip-opt]\ninherits = \"release\""), "{toml}");
+
+    // Custom [apple.app_clip].profile takes precedence over NvSize on release builds.
+    let artifact = static_leaf_artifact_spec(&leaf, &layout);
+    let args = artifact.cargo_args();
+    assert!(args.windows(2).any(|w| w == ["--profile", "clip-opt"]), "{args:?}");
+    assert!(!args.iter().any(|a| a == "nv-size"), "{args:?}");
+    assert!(
+        static_leaf_expected_archive_path(&leaf, &layout)
+            .to_string_lossy()
+            .contains("/clip-opt/"),
+    );
+
+    // Without custom profile, release App Clip uses nv-size.
+    let default_clip = AppleAppClipSection {
+        no_default_features: true,
+        features: vec!["clip".into()],
+        ..Default::default()
+    };
+    let nv_leaf = app_clip_static_leaf_spec(
+        &app,
+        Path::new("/opt/sdk"),
+        &default_clip,
+        false,
+        true,
+        &default_clip.features,
+        BuildProfile::NvSize,
+        IOS_SIM_RUST_TARGET,
+        BTreeMap::new(),
+    );
+    let nv_args = static_leaf_artifact_spec(&nv_leaf, &static_leaf_layout(&nv_leaf)).cargo_args();
+    assert!(nv_args.windows(2).any(|w| w == ["--profile", "nv-size"]), "{nv_args:?}");
+}
+
+#[test]
+fn app_clip_dry_run_auto_prunes_modules_and_uses_static_nv_size() {
+    let tmp = tempdir().unwrap();
+    let (app_dir, sdk) = create_clip_fixture(tmp.path(), None);
+
+    let clip_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir.clone()),
+            target: Some("ios-sim".into()),
+            sdk_root: Some(sdk.clone()),
+            release: true,
+            app_clip: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        tmp.path(),
+    )
+    .expect("clip dry-run plan");
+
+    assert!(clip_plan.contains("profile:  nv-size"), "{clip_plan}");
+    assert!(clip_plan.contains("wire:     off"), "{clip_plan}");
+    assert!(clip_plan.contains("link:     static"), "{clip_plan}");
+    assert!(clip_plan.contains("modules:  linking"), "camera should be pruned: {clip_plan}");
+    assert!(!clip_plan.contains("camera"), "camera must not appear in -DNV_MODULES: {clip_plan}");
+    assert!(clip_plan.contains("-DNV_STATIC_APP=1"), "{clip_plan}");
+    assert!(clip_plan.contains("ClipDemoClip.app"), "{clip_plan}");
+    assert!(!clip_plan.contains("libnv_app.dylib"), "static App Clip has no dylib: {clip_plan}");
+
+    // Full app (without --app-clip) keeps both camera and linking.
+    let full_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir),
+            target: Some("ios-sim".into()),
+            sdk_root: Some(sdk),
+            release: true,
+            app_clip: false,
+            dry_run: true,
+            ..Default::default()
+        },
+        tmp.path(),
+    )
+    .expect("full dry-run plan");
+    assert!(full_plan.contains("profile:  release"), "{full_plan}");
+    assert!(full_plan.contains("modules:  camera+linking"), "{full_plan}");
+}
+
+#[test]
+fn app_clip_explicit_modules_override_takes_precedence() {
+    let tmp = tempdir().unwrap();
+    let (app_dir, sdk) = create_clip_fixture(tmp.path(), Some(&["haptics"]));
+
+    let plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(app_dir),
+            target: Some("ios-sim".into()),
+            sdk_root: Some(sdk),
+            release: true,
+            app_clip: true,
+            dry_run: true,
+            profile_args: BuildProfileCliArgs::default(),
+            ..Default::default()
+        },
+        tmp.path(),
+    )
+    .expect("explicit modules dry-run plan");
+
+    assert!(plan.contains("modules:  haptics"), "{plan}");
+    assert!(plan.contains("-DNV_MODULES=haptics"), "{plan}");
+    assert!(!plan.contains("linking"), "{plan}");
+}
