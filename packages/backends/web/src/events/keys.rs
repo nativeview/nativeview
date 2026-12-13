@@ -379,7 +379,7 @@ mod wasm {
     use crate::document_host::{KeySurfaceRegistration, register_key_surface};
     use crate::events::{collect_ancestors, now_us};
     use crate::events_dom::{EventSinks, WebKeyBeforeAppCtx, WebRootEventSinks};
-    use crate::table_system::WebTableSystem;
+    use crate::table_system::WebTableEntry;
 
     /// `(in_text_input, is_multiline_input)` for a keydown target.
     fn editable_control_kind(el: &web_sys::Element) -> (bool, bool) {
@@ -439,7 +439,7 @@ mod wasm {
     pub(crate) fn attach_keydown(
         root: &web_sys::Element,
         sinks: &EventSinks,
-        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>,
         hooks: &Rc<WebKeyHooks>,
     ) -> Option<KeySurfaceRegistration> {
         let sinks = sinks.clone();
@@ -454,7 +454,7 @@ mod wasm {
     fn handle_routed_key(
         surface: &Rc<web_sys::Element>,
         sinks: &EventSinks,
-        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>,
         hooks: &Rc<WebKeyHooks>,
         ke: &web_sys::KeyboardEvent,
         el: Option<web_sys::Element>,
@@ -517,11 +517,11 @@ mod wasm {
         root: &web_sys::Element,
         chain: &[(NodeId, web_sys::Element)],
         sinks: &EventSinks,
-        controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>,
         down: &WebKeyDown<'_>,
     ) -> Option<KeyOutcome> {
         let flags = down.flags();
-        let plugins: Vec<Arc<dyn WebTableSystem>> = controls.borrow().clone();
+        let plugins: Vec<Arc<dyn WebTableEntry>> = controls.borrow().clone();
         if !plugins.is_empty() {
             let mut ctx = WebKeyBeforeAppCtx {
                 ev,

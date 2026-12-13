@@ -95,7 +95,7 @@ impl WebStoreRenderer {
         &mut self,
         store: &nativeview_store::NodeStore,
         live: &HashMap<NodeId, E>,
-        mut on_sync: impl FnMut(&dyn crate::table_system::WebTableSystem, NodeId, &E),
+        mut on_sync: impl FnMut(&dyn crate::table_system::WebTableEntry, NodeId, &E),
     ) {
         if !self.connected_visited.is_empty() {
             self.connected_visited.clear();
@@ -531,7 +531,7 @@ pub(crate) fn dispatch_retagged_sync<E>(
     retagged: &[NodeId],
     live: &HashMap<NodeId, E>,
     committed: &HashMap<NodeId, u128>,
-    mut on_sync: impl FnMut(&dyn crate::table_system::WebTableSystem, NodeId, &E),
+    mut on_sync: impl FnMut(&dyn crate::table_system::WebTableEntry, NodeId, &E),
 ) {
     for &nid in retagged {
         let Some(el) = live.get(&nid) else {

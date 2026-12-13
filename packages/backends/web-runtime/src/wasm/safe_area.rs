@@ -28,8 +28,8 @@ use crate::wasm_wake::AsyncWakeHandle;
 pub(crate) fn parse_css_px(raw: &str) -> f32 {
     let trimmed = raw.trim();
     let num = trimmed.strip_suffix("px").unwrap_or(trimmed).trim();
-    match num.parse::<f32>() {
-        Ok(v) if v.is_finite() && v > 0.0 => v,
+    match nativeview_abi::num::parse_f32(num) {
+        Some(v) if v.is_finite() && v > 0.0 => v,
         _ => 0.0,
     }
 }

@@ -448,7 +448,7 @@ pub fn check_web_client_no_ssr(graph: &PackageGraph) -> Vec<Violation> {
 
     if let Some(shell_id) = require_crate(&by_name, "nativeview-web-shell", inv, &mut violations) {
         check_no_banned_deps(graph, shell_id, "--no-default-features", inv, &[], true, StandardFeatures::None, &mut violations);
-        for feats in [&["hydrate"][..], &["app-issues"][..], &["issues-probes"][..]] {
+        for feats in [&["hydrate"][..], &["app-issues"][..], &["issues-probes"][..], &["app-studio"][..], &["app-kitchen-sink"][..]] {
             check_named_features_banned(graph, shell_id, feats, inv, &[], true, &mut violations);
         }
     }

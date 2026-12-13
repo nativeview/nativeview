@@ -287,7 +287,6 @@ pub const fn transform_group(channel: MotionChannel) -> Option<usize> {
 
 /// Formats `value` for `channel` as a CSS value (`"12.5px"`, `"0.4"`, `"rgba(255,0,0,0.5)"`).
 pub fn format_channel_value(channel: MotionChannel, value: WaapiValue, out: &mut String) {
-    use std::fmt::Write as _;
     match value {
         WaapiValue::Scalar(v) => {
             let v = match channel {
@@ -296,10 +295,19 @@ pub fn format_channel_value(channel: MotionChannel, value: WaapiValue, out: &mut
                 _ => v,
             };
             let v = if v.is_finite() { v } else { 0.0 };
-            let _ = write!(out, "{v}{}", channel_css(channel).unit);
+            nativeview_abi::num::write_f32(out, v);
+            out.push_str(channel_css(channel).unit);
         }
         WaapiValue::Color(c) => {
-            let _ = write!(out, "rgba({},{},{},{})", c.r, c.g, c.b, f32::from(c.a) / 255.0);
+            out.push_str("rgba(");
+            nativeview_abi::num::write_u64(out, u64::from(c.r));
+            out.push(',');
+            nativeview_abi::num::write_u64(out, u64::from(c.g));
+            out.push(',');
+            nativeview_abi::num::write_u64(out, u64::from(c.b));
+            out.push(',');
+            nativeview_abi::num::write_f32(out, f32::from(c.a) / 255.0);
+            out.push(')');
         }
     }
 }

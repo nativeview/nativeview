@@ -15,9 +15,10 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-# Slim default highlighting pack (systems, web, data, docs, shell) keeping wasm32 builds lean.
+# Lean default highlighting subset (13 common languages via direct lazy grammar refs; zero `limn::lang::all()`).
 default = ["highlight-core"]
-# Core highlighting languages: Rust, C/C++/ObjC, Go, Zig, Bash, Diff, TOML, JSON, YAML, CMake, SQL, HTML, CSS, Markdown.
+# Core highlighting languages: Rust, C/C++, Bash, Diff, TOML, JSON, YAML, SQL, HTML, XML, CSS, Markdown.
+# `limn-hl` gates grammars by pack; only the 13 core grammar functions are referenced here so LTO drops the rest.
 highlight-core = [
     "limn-hl/lang-systems",
     "limn-hl/lang-web",
@@ -25,7 +26,8 @@ highlight-core = [
     "limn-hl/lang-docs",
     "limn-hl/lang-shell",
 ]
-# Full highlighting pack adding mobile/JVM/Dart (`lang-app`), JS/TS/JSX/TSX (`lang-js`), and scripting (`lang-scripting`).
+# Full highlighting pack enabling every grammar in `limn::lang::all()` plus mobile/JVM/Dart (`lang-app`),
+# JS/TS/JSX/TSX (`lang-js`), and scripting (`lang-scripting`).
 highlight-full = [
     "highlight-core",
     "limn-hl/lang-app",

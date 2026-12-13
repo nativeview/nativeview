@@ -9,7 +9,7 @@ mod app_sessions;
 pub mod apps;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod close_bridge_session_tests;
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 pub mod host;
 #[cfg(all(test, feature = "dev", not(target_arch = "wasm32")))]
 mod pairing_tests;
@@ -19,7 +19,7 @@ pub(crate) mod tests;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 pub use host as host_services;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm::appearance as wasm_appearance;
@@ -73,7 +73,7 @@ pub use app_sessions::WebAppSessionExt;
 pub use apps::kitchen_sink::KitchenSinkWebAppSessionExt;
 #[cfg(feature = "app-studio")]
 pub use apps::studio::StudioWebAppSessionExt;
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 pub use host_services::WebHostServices;
 #[cfg(feature = "dev")]
 pub use nativeview_backend_web_runtime::{HotReloadAction, PairClientMachine, PairClientState, PairInboundOutcome, PairedWebSession};
@@ -108,11 +108,21 @@ pub use wasm_shell::{hydrate_web_app, hydrate_web_app_on_surface};
 pub use wasm_shell::{render_web_app_ssr_bundle, render_web_app_ssr_document};
 #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
 pub use apps::kitchen_sink::wasm_exports::{
-    hydrate_kitchen_sink_app, hydrate_kitchen_sink_app_on_surface, render_kitchen_sink_ssr_bundle,
     start_kitchen_sink_app, start_kitchen_sink_app_on_surface,
 };
+#[cfg(all(target_arch = "wasm32", feature = "hydrate", feature = "app-kitchen-sink"))]
+pub use apps::kitchen_sink::wasm_exports::{
+    hydrate_kitchen_sink_app, hydrate_kitchen_sink_app_on_surface,
+};
+#[cfg(all(target_arch = "wasm32", feature = "ssr", feature = "app-kitchen-sink"))]
+pub use apps::kitchen_sink::wasm_exports::render_kitchen_sink_ssr_bundle;
 #[cfg(all(target_arch = "wasm32", feature = "app-studio"))]
 pub use apps::studio::wasm_exports::{
-    hydrate_studio_workspace_app, hydrate_studio_workspace_app_on_surface, render_studio_ssr_bundle,
-    render_studio_ssr_document, start_studio_workspace_app, start_studio_workspace_app_on_surface,
+    start_studio_workspace_app, start_studio_workspace_app_on_surface,
 };
+#[cfg(all(target_arch = "wasm32", feature = "hydrate", feature = "app-studio"))]
+pub use apps::studio::wasm_exports::{
+    hydrate_studio_workspace_app, hydrate_studio_workspace_app_on_surface,
+};
+#[cfg(all(target_arch = "wasm32", feature = "ssr", feature = "app-studio"))]
+pub use apps::studio::wasm_exports::{render_studio_ssr_bundle, render_studio_ssr_document};

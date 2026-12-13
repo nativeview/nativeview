@@ -38,49 +38,67 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
     }
     let lower = core::str::from_utf8(&buf[..bytes.len()]).ok()?;
     let g = match lower {
-        // lang-systems
+        // Core languages (always enabled under `highlight-core`)
         "rs" | "rust" => limn::lang::rs(),
         "c" | "h" => limn::lang::c(),
         "cpp" | "c++" | "cxx" | "cc" | "hpp" => limn::lang::cpp(),
-        "objc" | "objective-c" | "obj-c" => limn::lang::objc(),
-        "objcpp" | "objective-c++" | "obj-c++" | "mm" => limn::lang::objcpp(),
-        "go" | "golang" => limn::lang::go(),
-        "zig" => limn::lang::zig(),
-        "glsl" => limn::lang::glsl(),
-        "wgsl" => limn::lang::wgsl(),
-        "asm" => limn::lang::asm(),
-        // lang-shell
         "sh" | "bash" | "zsh" | "shell" | "console" => limn::lang::bash(),
         "diff" | "patch" => limn::lang::diff(),
-        "docker" | "dockerfile" => limn::lang::docker(),
-        "make" | "makefile" => limn::lang::make(),
-        "powershell" | "ps1" | "pwsh" => limn::lang::powershell(),
-        "http" => limn::lang::http(),
-        "log" => limn::lang::log(),
-        // lang-data
         "toml" => limn::lang::toml(),
         "json" | "jsonc" | "json5" | "jsonl" | "ndjson" => limn::lang::json(),
         "yaml" | "yml" => limn::lang::yaml(),
-        "cmake" => limn::lang::cmake(),
         "sql" | "postgres" | "postgresql" | "psql" | "plsql" | "tsql" | "sqlite" | "mysql" => {
             limn::lang::sql()
         }
-        "ini" => limn::lang::ini(),
-        "proto" | "protobuf" => limn::lang::proto(),
-        "graphql" | "gql" => limn::lang::graphql(),
-        // lang-web
         "html" | "htm" | "xhtml" => limn::lang::html(),
         "xml" | "plist" => limn::lang::xml(),
-        "svg" => limn::lang::svg(),
         "css" => limn::lang::css(),
-        "scss" => limn::lang::scss(),
-        "sass" => limn::lang::sass(),
-        // lang-docs
         "md" | "markdown" | "mdx" => limn::lang::md(),
+        // Extended languages (gated behind `highlight-full` so slim `wasm32` builds LTO-strip them)
+        #[cfg(feature = "highlight-full")]
+        "objc" | "objective-c" | "obj-c" => limn::lang::objc(),
+        #[cfg(feature = "highlight-full")]
+        "objcpp" | "objective-c++" | "obj-c++" | "mm" => limn::lang::objcpp(),
+        #[cfg(feature = "highlight-full")]
+        "go" | "golang" => limn::lang::go(),
+        #[cfg(feature = "highlight-full")]
+        "zig" => limn::lang::zig(),
+        #[cfg(feature = "highlight-full")]
+        "glsl" => limn::lang::glsl(),
+        #[cfg(feature = "highlight-full")]
+        "wgsl" => limn::lang::wgsl(),
+        #[cfg(feature = "highlight-full")]
+        "asm" => limn::lang::asm(),
+        #[cfg(feature = "highlight-full")]
+        "docker" | "dockerfile" => limn::lang::docker(),
+        #[cfg(feature = "highlight-full")]
+        "make" | "makefile" => limn::lang::make(),
+        #[cfg(feature = "highlight-full")]
+        "powershell" | "ps1" | "pwsh" => limn::lang::powershell(),
+        #[cfg(feature = "highlight-full")]
+        "http" => limn::lang::http(),
+        #[cfg(feature = "highlight-full")]
+        "log" => limn::lang::log(),
+        #[cfg(feature = "highlight-full")]
+        "cmake" => limn::lang::cmake(),
+        #[cfg(feature = "highlight-full")]
+        "ini" => limn::lang::ini(),
+        #[cfg(feature = "highlight-full")]
+        "proto" | "protobuf" => limn::lang::proto(),
+        #[cfg(feature = "highlight-full")]
+        "graphql" | "gql" => limn::lang::graphql(),
+        #[cfg(feature = "highlight-full")]
+        "svg" => limn::lang::svg(),
+        #[cfg(feature = "highlight-full")]
+        "scss" => limn::lang::scss(),
+        #[cfg(feature = "highlight-full")]
+        "sass" => limn::lang::sass(),
+        #[cfg(feature = "highlight-full")]
         "mermaid" => limn::lang::mermaid(),
+        #[cfg(feature = "highlight-full")]
         "tex" | "latex" => limn::lang::tex(),
+        #[cfg(feature = "highlight-full")]
         "typst" | "typ" => limn::lang::typst(),
-        // lang-app / lang-js / lang-scripting (gated behind `highlight-full`)
         #[cfg(feature = "highlight-full")]
         "swift" => limn::lang::swift(),
         #[cfg(feature = "highlight-full")]
@@ -116,6 +134,34 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
     Some(g)
 }
 
+/// Eagerly initializes every grammar enabled by the current Cargo feature set without pulling
+/// `limn::lang::all()` into lean `highlight-core` builds.
+#[cfg(feature = "highlight-core")]
+pub(super) fn warm_grammars() {
+    #[cfg(feature = "highlight-full")]
+    {
+        let _ = limn::lang::all();
+    }
+    #[cfg(not(feature = "highlight-full"))]
+    {
+        let _ = (
+            limn::lang::rs(),
+            limn::lang::c(),
+            limn::lang::cpp(),
+            limn::lang::bash(),
+            limn::lang::diff(),
+            limn::lang::toml(),
+            limn::lang::json(),
+            limn::lang::yaml(),
+            limn::lang::sql(),
+            limn::lang::html(),
+            limn::lang::xml(),
+            limn::lang::css(),
+            limn::lang::md(),
+        );
+    }
+}
+
 /// Resolve a fence language tag to a compiled `limn-hl` [`Grammar`] with zero allocations.
 #[cfg(feature = "highlight-core")]
 #[inline]
@@ -135,8 +181,15 @@ pub(super) fn resolve_grammar(lang_tag: Option<&str>) -> Option<&'static Grammar
     if let Some(g) = resolve_direct_grammar(norm) {
         return Some(g);
     }
-    // Fallback for uncommon enabled grammars (e.g. `hcl`, `nginx`, `svelte`, `fortran`).
-    limn::lang::all().lookup(norm)
+    // Fallback for uncommon enabled grammars (e.g. `hcl`, `nginx`, `svelte`, `fortran`) in full builds.
+    #[cfg(feature = "highlight-full")]
+    {
+        limn::lang::all().lookup(norm)
+    }
+    #[cfg(not(feature = "highlight-full"))]
+    {
+        None
+    }
 }
 
 /// Branchless lookup table from `limn::TokenKind::index()` (`0..limn::KIND_COUNT`) to

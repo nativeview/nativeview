@@ -1,18 +1,18 @@
 //! App-agnostic [`WebAppSessionExt`] constructors & host-service binding helpers.
 
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 use std::sync::Arc;
 
 use nativeview_abi::SurfaceId;
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_backend_web_runtime::WebAppSession;
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 use nativeview_engine::{BackendError, FrameTiming};
 use nativeview_engine::Viewport;
 use nativeview_view::View;
 
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 use crate::host_services::{WebHostBridgeOwner, WebHostServices};
 
 /// App-agnostic extension constructors and host-service wiring on [`WebAppSession`].
@@ -21,9 +21,9 @@ pub trait WebAppSessionExt {
     fn new_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self;
     fn new_registered_app(slug: &str, surface_id: SurfaceId, backend: WebBackend, viewport: Viewport) -> Option<Self> where Self: Sized;
     fn new_registered_app_with_state(slug: &str, surface_id: SurfaceId, backend: WebBackend, viewport: Viewport, state_bytes: Option<&[u8]>) -> Option<(Self, bool)> where Self: Sized;
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     fn bind_web_host_services(&mut self, services: Arc<WebHostServices>) -> bool;
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     fn drain_direct_host_events(&mut self, services: &WebHostServices) -> Result<Option<FrameTiming>, BackendError>;
 }
 
@@ -42,13 +42,13 @@ impl WebAppSessionExt for WebAppSession {
     fn new_registered_app_with_state(slug: &str, surface_id: SurfaceId, backend: WebBackend, viewport: Viewport, state_bytes: Option<&[u8]>) -> Option<(Self, bool)> {
         crate::registry::find_app(slug).map(|d| (d.build_session_with_state)(surface_id, backend, viewport, state_bytes))
     }
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     fn bind_web_host_services(&mut self, services: Arc<WebHostServices>) -> bool {
         let bridge = services.into_bridge();
         let (callbacks, direct_env) = (bridge.callbacks(), services.direct_env());
         self.bind_owned_host_bridge(callbacks, direct_env, Box::new(WebHostBridgeOwner::new(services, bridge)))
     }
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     fn drain_direct_host_events(&mut self, services: &WebHostServices) -> Result<Option<FrameTiming>, BackendError> {
         let (mut completions, mut events) = (Vec::new(), Vec::new());
         if services.drain_direct_into(&mut completions, &mut events) == 0 { return Ok(None); }

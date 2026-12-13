@@ -20,6 +20,7 @@ export { capturePng, setViewport };
 
 export async function runKitchenSinkBehavioralSuite({
   cdp,
+  baseUrl,
   evalJs,
   waitForCondition,
   clickElement,
@@ -55,6 +56,19 @@ export async function runKitchenSinkBehavioralSuite({
     capturePng,
     qaDir,
   });
+
+  // Inspector is opt-in (`inspector` feature, included in `dev`, omitted from production bundles).
+  if (baseUrl) {
+    await cdp.send("Page.navigate", { url: `${baseUrl}/?app=kitchen-sink&ws=off&bundle=dev` });
+    await waitForCondition(
+      cdp,
+      "dev bundle mounted KitchenSinkApp for Inspector behavioral suite",
+      () =>
+        window.__nvBundle === "dev" &&
+        window.__nvController?.app_name === "KitchenSinkApp" &&
+        typeof window.__nvController?.inspector_flags === "function"
+    );
+  }
 
   await runInspectorBehavioralSuite({
     cdp,

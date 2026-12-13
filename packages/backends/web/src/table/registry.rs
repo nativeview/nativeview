@@ -5,11 +5,13 @@ use std::ops::BitOr;
 use std::sync::Arc;
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nativeview_engine::ext::slot_registry::{SlotRegistry, SlotRegistryIter};
+#[cfg(target_arch = "wasm32")]
+use nativeview_engine::ext::slot_registry::SlotRegistryIter;
+use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
 use nativeview_store::{NodeId, NodeStore, TableSet, TableSlot};
 
-use super::WebSystemCommitCtx;
+use super::{WebSystemCommitCtx, WebTableEntry};
 use crate::stylesheet::ResolvedNodeStyle;
 
 /// Marker attribute set on plugin-owned trailing decoration children (`WebTableCaps::DECORATION`).
@@ -281,13 +283,14 @@ pub trait WebTableSystem: Send + Sync + 'static {
     fn native_event_sweep(&self) -> Option<crate::native_events::NativeEventSweep> { None }
 }
 
-/// Zero-allocation iterator over registered [`WebTableSystem`]s in descending `priority()` order.
-pub type WebTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn WebTableSystem>>;
+/// Zero-allocation iterator over registered [`WebTableEntry`]s in descending `priority()` order.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type WebTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn WebTableEntry>>;
 
 /// Slot-indexed registry of [`WebTableSystem`] plugins installed on a web renderer
 /// (`[INV:zero-overhead-component-dispatch]`).
 pub struct WebTableRegistry {
-    slots: SlotRegistry<Arc<dyn WebTableSystem>>,
+    slots: SlotRegistry<Arc<dyn WebTableEntry>>,
     owns_children: u128,
     tag_providers: u128,
     inline_css: u128,
@@ -348,7 +351,7 @@ impl WebTableRegistry {
         let owns_children = system.owns_children();
         let tracked_events = system.tracked_events_word().is_some();
         self.slots
-            .register_ordered(slot, Arc::new(system), watched, |existing| existing.priority() < prio);
+            .register_ordered(slot, Arc::new(system) as Arc<dyn WebTableEntry>, watched, |existing| existing.priority() < prio);
         let bit = slot.bit();
         self.owns_children = (self.owns_children & !bit) | if owns_children { bit } else { 0 };
         self.tag_providers = (self.tag_providers & !bit) | if caps.contains(WebTableCaps::TAG) { bit } else { 0 };
@@ -445,7 +448,7 @@ impl WebTableRegistry {
     }
 
     #[inline]
-    fn any_in_mask(&self, mask: u128, mut f: impl FnMut(&dyn WebTableSystem) -> bool) -> bool {
+    fn any_in_mask(&self, mask: u128, mut f: impl FnMut(&dyn WebTableEntry) -> bool) -> bool {
         mask != 0 && self.find_map_in_mask(mask, |sys| f(sys.as_ref()).then_some(())).is_some()
     }
 
@@ -468,11 +471,14 @@ impl WebTableRegistry {
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
     /// Returns all registered plugin slots in descending priority order.
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
+    /// Returns `true` when a plugin is registered for `slot`.
+    #[inline] pub fn contains(&self, slot: TableSlot) -> bool { self.slots.get(slot).is_some() }
     /// Looks up the plugin registered for `slot`, if any.
-    #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableSystem>> { self.slots.get(slot) }
+    #[inline] pub(crate) fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableEntry>> { self.slots.get(slot) }
 
     /// Calls `f` for every system declaring [`WebTableCaps::FRAME_HOOKS`] (priority order).
-    pub fn for_each_frame_hook(&self, mut f: impl FnMut(&dyn WebTableSystem)) {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn for_each_frame_hook(&self, mut f: impl FnMut(&dyn WebTableEntry)) {
         if self.frame_hooks == 0 {
             return;
         }
@@ -485,7 +491,8 @@ impl WebTableRegistry {
         }
     }
     /// Iterates over registered plugins in descending priority order.
-    #[inline] pub fn iter(&self) -> WebTableSystemsIter<'_> { self.slots.iter() }
+    #[cfg(target_arch = "wasm32")]
+    #[inline] pub(crate) fn iter(&self) -> WebTableSystemsIter<'_> { self.slots.iter() }
 
     /// Returns the bitmask of registered plugin slots currently attached to `node`.
     #[inline]
@@ -500,6 +507,7 @@ impl WebTableRegistry {
     }
 
     /// Resolves `node`'s streaming SSR slot ID across registered [`WebTableCaps::SSR_SLOT`] plugins.
+    #[cfg(feature = "ssr")]
     #[inline]
     pub fn ssr_stream_slot<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let mask = self.ssr_slot;
@@ -515,6 +523,7 @@ impl WebTableRegistry {
 
     /// Whether any registered [`WebTableCaps::SSR_SLOT`] plugin marks `node` as a transparent
     /// streaming boundary wrapper.
+    #[cfg(feature = "ssr")]
     #[inline]
     pub fn is_ssr_stream_wrapper(&self, store: &NodeStore, node: NodeId) -> bool {
         let mask = self.ssr_slot;
@@ -530,13 +539,13 @@ impl WebTableRegistry {
 
     /// Invokes `f` for each plugin in `mask` in descending `priority()` order, fast-pathing 0/1-bit masks.
     #[inline]
-    pub fn for_each_in_mask(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableSystem>)) {
+    pub(crate) fn for_each_in_mask(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableEntry>)) {
         self.slots.for_each_in_mask(mask, f);
     }
 
     /// First `Some(R)` returned by `f` across `mask` in descending `priority()` order (0/1-bit fast path).
     #[inline]
-    pub fn find_map_in_mask<R>(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableSystem>) -> Option<R>) -> Option<R> {
+    pub(crate) fn find_map_in_mask<R>(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableEntry>) -> Option<R>) -> Option<R> {
         self.slots.find_map_in_mask(mask, f)
     }
 

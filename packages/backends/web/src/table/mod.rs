@@ -25,13 +25,15 @@ mod trait_impl;
 pub mod css_lock;
 mod ctx;
 mod decoration;
+mod entry;
 mod overlay;
 mod registry;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod shadow;
 mod slot_store;
 mod ssr;
-use ssr::write_transform_css;
+use crate::css::write_transform_css;
+pub(crate) use entry::WebTableEntry;
 
 #[cfg(any(feature = "ssr", all(target_arch = "wasm32", feature = "hydrate"), test))]
 pub(crate) use ctx::INNER_HTML_HASH_ATTR;
@@ -275,7 +277,7 @@ impl WebStoreRenderer {
     fn for_each_slot_in_mask(
         &mut self,
         mask: u128,
-        mut f: impl FnMut(&mut Self, TableSlot, &Arc<dyn WebTableSystem>),
+        mut f: impl FnMut(&mut Self, TableSlot, &Arc<dyn WebTableEntry>),
     ) {
         if mask == 0 {
             return;
@@ -404,7 +406,7 @@ impl WebStoreRenderer {
     pub(super) fn commit_one_plugin_node(
         &mut self,
         store: &NodeStore,
-        sys: &dyn WebTableSystem,
+        sys: &dyn WebTableEntry,
         slot: TableSlot,
         nid: NodeId,
         dirty_words: u32,
@@ -453,7 +455,7 @@ impl WebStoreRenderer {
             if owner.is_none() && watchers == 0 {
                 continue;
             }
-            let mut dispatch_sys = |this: &mut Self, sys: &Arc<dyn WebTableSystem>, own: bool| {
+            let mut dispatch_sys = |this: &mut Self, sys: &Arc<dyn WebTableEntry>, own: bool| {
                 let slot = sys.slot();
                 let detached: &[NodeId] = if own { &[] } else { &tc.detached };
                 for (nid, mask) in tc.iter().chain(detached.iter().map(|&nid| (nid, 0))) {
@@ -498,7 +500,7 @@ impl WebStoreRenderer {
         #[cfg(target_arch = "wasm32")] live_dom: Option<&HashMap<NodeId, web_sys::Element>>,
         retag_live: Option<&HashMap<NodeId, E>>,
         retagged: &[NodeId],
-        on_sync: impl FnMut(&dyn WebTableSystem, NodeId, &E),
+        on_sync: impl FnMut(&dyn WebTableEntry, NodeId, &E),
     ) -> u32 {
         let written_after = self.write_seq;
         let mut mutations = self.detach_plugins_step1(changes, id_scope, #[cfg(target_arch = "wasm32")] live_dom);
@@ -530,7 +532,7 @@ impl WebStoreRenderer {
         store: &NodeStore,
         live: &HashMap<NodeId, E>,
         retagged: &[NodeId],
-        on_sync: impl FnMut(&dyn WebTableSystem, NodeId, &E),
+        on_sync: impl FnMut(&dyn WebTableEntry, NodeId, &E),
     ) {
         if retagged.is_empty() {
             return;

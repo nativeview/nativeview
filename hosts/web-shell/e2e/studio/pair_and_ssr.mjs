@@ -157,7 +157,7 @@ export async function runPairAndSsrSuites({ cdp, baseUrl, setPairServer }) {
         invalidStyleAttrs,
         ssrHtmlBytes: pre.htmlBytes,
         ssrCssBytes: pre.cssBytes,
-        legacyHtmlBytes: ctrl.render_html().length,
+        legacyHtmlBytes: typeof ctrl.render_html === "function" ? ctrl.render_html().length : 0,
       };
     })()`
   );

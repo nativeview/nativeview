@@ -26,7 +26,7 @@ use crate::events::{
 };
 use crate::key_events::{parse_dom_node_id, WebKeyDown, WebKeyHooks};
 use crate::pointer_dom::{PointerCaptures, SharedCaptures};
-use crate::table_system::{WebTableRegistry, WebTableSystem};
+use crate::table_system::{WebTableEntry, WebTableRegistry};
 
 pub(crate) use crate::events::EventSinks;
 
@@ -205,7 +205,7 @@ pub(crate) struct RootEventDelegator {
     root: web_sys::Element,
     sinks: EventSinks,
     key_hooks: Rc<WebKeyHooks>,
-    control_systems: Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
+    control_systems: Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>,
     synced_registry_rev: u32,
     plugin_listeners: HashMap<TableSlot, Vec<DomListenerGuard>>,
     programmatic_scroll_guard: Rc<RefCell<ProgrammaticScrollGuard>>,

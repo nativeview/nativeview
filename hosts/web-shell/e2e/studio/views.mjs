@@ -94,6 +94,7 @@ export async function runKitchenSinkAndStudioViewSuites({ cdp, baseUrl }) {
   // pointer-captured SplitPane & BottomSheet drags, controlled VirtualList scroll).
   await runKitchenSinkBehavioralSuite({
     cdp,
+    baseUrl,
     evalJs,
     waitForCondition,
     clickElement,

@@ -3,9 +3,9 @@
 //! Provides both an owned line-oriented API ([`highlight_code`]) for compiled AST [`CodeBlock`](crate::CodeBlock)
 //! nodes and a zero-allocation streaming API ([`each_highlight_token`]) for live/streaming renderers.
 //!
-//! Feature flags control which `limn-hl` language packs are compiled in:
-//! - `highlight-core` (default): systems, web, data, docs, and shell packs (lean `wasm32` footprint).
-//! - `highlight-full`: adds mobile/JVM/Dart (`lang-app`), JS/TS/JSX/TSX (`lang-js`), and scripting (`lang-scripting`).
+//! Feature flags control which `limn-hl` grammars are compiled in:
+//! - `highlight-core` (default): 13 core languages (Rust, C/C++, Bash, Diff, TOML, JSON, YAML, SQL, HTML, XML, CSS, Markdown).
+//! - `highlight-full`: full `limn::lang::all()` grammar registry including mobile/JVM/Dart (`lang-app`), JS/TS/JSX/TSX (`lang-js`), and scripting (`lang-scripting`).
 //! - `--no-default-features`: falls back to zero-alloc plain text spans with zero grammar tables.
 
 mod grammar;
@@ -258,7 +258,7 @@ pub struct HighlightTokenRef<'a> {
 pub fn warm_highlighter() {
     #[cfg(feature = "highlight-core")]
     {
-        let _ = limn::lang::all();
+        grammar::warm_grammars();
     }
 }
 

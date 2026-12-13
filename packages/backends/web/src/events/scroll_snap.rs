@@ -108,12 +108,12 @@ pub fn compute_scroll_prepare_rect(
     let ch = if content_h.is_finite() { content_h.max(viewport_h) } else { viewport_h };
     let max_x = (cw - viewport_w).max(0.0);
     let max_y = (ch - viewport_h).max(0.0);
-    let ox = if offset_x.is_finite() { offset_x.clamp(0.0, max_x) } else { 0.0 };
-    let oy = if offset_y.is_finite() { offset_y.clamp(0.0, max_y) } else { 0.0 };
+    let ox = if offset_x.is_finite() { offset_x.max(0.0).min(max_x) } else { 0.0 };
+    let oy = if offset_y.is_finite() { offset_y.max(0.0).min(max_y) } else { 0.0 };
     let dx = if delta_x.is_finite() { delta_x } else { 0.0 };
     let dy = if delta_y.is_finite() { delta_y } else { 0.0 };
-    let lx = if dx != 0.0 { (dx.abs() * 3.0).clamp(viewport_w, 2.0 * viewport_w) } else { 0.0 };
-    let ly = if dy != 0.0 { (dy.abs() * 3.0).clamp(viewport_h, 2.0 * viewport_h) } else { 0.0 };
+    let lx = if dx != 0.0 { (dx.abs() * 3.0).max(viewport_w).min(2.0 * viewport_w) } else { 0.0 };
+    let ly = if dy != 0.0 { (dy.abs() * 3.0).max(viewport_h).min(2.0 * viewport_h) } else { 0.0 };
     let rx0 = if dx < 0.0 { (ox - lx).max(0.0) } else { ox };
     let rx1 = if dx > 0.0 { (ox + viewport_w + lx).min(cw) } else { (ox + viewport_w).min(cw) };
     let ry0 = if dy < 0.0 { (oy - ly).max(0.0) } else { oy };

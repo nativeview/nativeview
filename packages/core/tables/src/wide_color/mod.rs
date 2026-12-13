@@ -466,26 +466,18 @@ impl WideColor {
     /// intermediate allocations.
     pub fn write_css(self, out: &mut impl fmt::Write) -> fmt::Result {
         let s = self.sanitized();
-        if (s.a - 1.0).abs() < 1e-4 {
-            write!(
-                out,
-                "color({} {:.5} {:.5} {:.5})",
-                s.space.css_name(),
-                s.r,
-                s.g,
-                s.b
-            )
-        } else {
-            write!(
-                out,
-                "color({} {:.5} {:.5} {:.5} / {:.4})",
-                s.space.css_name(),
-                s.r,
-                s.g,
-                s.b,
-                s.a
-            )
+        let mut buf = [0u8; 24];
+        out.write_str("color(")?;
+        out.write_str(s.space.css_name())?;
+        for c in [s.r, s.g, s.b] {
+            out.write_char(' ')?;
+            out.write_str(nativeview_abi::num::format_f64_fixed(&mut buf, f64::from(c), 5))?;
         }
+        if (s.a - 1.0).abs() >= 1e-4 {
+            out.write_str(" / ")?;
+            out.write_str(nativeview_abi::num::format_f64_fixed(&mut buf, f64::from(s.a), 4))?;
+        }
+        out.write_char(')')
     }
 
     /// Formats a sanitized CSS Color 4 `color(<space> r g b / a)` string.

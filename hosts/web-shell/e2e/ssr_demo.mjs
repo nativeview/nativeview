@@ -3,8 +3,20 @@
  * `hosts/web-shell/index.html` only when `?ssr=1` or `?ssr=true` is requested.
  */
 
-export function preRenderSsrDemo(wasmMod, slug, appEl) {
-	const ssr = wasmMod.render_web_app_ssr_bundle(slug);
+export async function preRenderSsrDemo(wasmMod, slug, appEl) {
+	let ssrMod = wasmMod;
+	if (typeof ssrMod.render_web_app_ssr_bundle !== "function") {
+		// Production bundles omit SSR code; load the dev bundle solely to synthesize server SSR HTML.
+		const devUrl = new URL("./pkg/dev/", window.location.href);
+		const manifestRes = await fetch(new URL("manifest.json", devUrl), { cache: "no-cache" });
+		if (!manifestRes.ok) throw new Error(`pkg/dev/manifest.json: HTTP ${manifestRes.status}`);
+		const manifest = await manifestRes.json();
+		const wasmResponse = fetch(new URL(manifest.wasm, devUrl));
+		wasmResponse.catch(() => {});
+		ssrMod = await import(new URL(manifest.js, devUrl).href);
+		await ssrMod.default({ module_or_path: wasmResponse });
+	}
+	const ssr = ssrMod.render_web_app_ssr_bundle(slug);
 	const baseStyle = document.createElement("style");
 	baseStyle.setAttribute("data-nv-base", "");
 	baseStyle.textContent = ssr.base_css;

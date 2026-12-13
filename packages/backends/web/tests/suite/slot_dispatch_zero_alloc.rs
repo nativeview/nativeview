@@ -237,9 +237,9 @@ fn web_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
     use nativeview_backend_web::WebTableRegistry;
 
     let reg = WebTableRegistry::new();
-    assert!(reg.get(TableSlot::NONE).is_none());
+    assert!(!reg.contains(TableSlot::NONE));
     assert_eq!(reg.watchers_of(TableSlot::NONE), 0);
-    assert!(reg.get(TableSlot(128)).is_none());
+    assert!(!reg.contains(TableSlot(128)));
     assert_eq!(reg.watchers_of(TableSlot(128)), 0);
 
     struct BroadWebSys(Arc<AtomicU32>);
@@ -315,7 +315,7 @@ fn web_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
     assert_eq!(renderer.registry().structural_css_mask() & bit, 0);
     assert_eq!(renderer.registry().remove_node_mask() & bit, 0);
     assert_eq!(renderer.registry().watchers_of(Accessibility::slot()) & bit, 0);
-    assert!(renderer.registry().get(TableSlot::NONE).is_none());
+    assert!(!renderer.registry().contains(TableSlot::NONE));
     assert_eq!(renderer.registry().watchers_of(TableSlot::NONE), 0);
 
     let n2 = {

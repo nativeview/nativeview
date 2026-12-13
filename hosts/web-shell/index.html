@@ -453,7 +453,7 @@
 
 						if (wantSsrDemo && appEl) {
 							const { preRenderSsrDemo } = await import(new URL("./e2e/ssr_demo.mjs", window.location.href).href);
-							preRenderSsrDemo(wasmMod, slug, appEl);
+							await preRenderSsrDemo(wasmMod, slug, appEl);
 						}
 
 						while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;
