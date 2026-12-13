@@ -212,6 +212,7 @@ final class NvAssetManifest {
             if (scheme == null) return false;
             final String lowerScheme = scheme.toLowerCase(Locale.ROOT);
             if (!"http".equals(lowerScheme) && !"https".equals(lowerScheme)) return false;
+            if (uri.getRawUserInfo() != null) return false;
             final String host = uri.getHost();
             if (host == null || host.isEmpty()) return false;
             if ("localhost".equalsIgnoreCase(host) || "::1".equals(host) || "[::1]".equals(host)) {

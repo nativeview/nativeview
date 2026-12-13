@@ -315,7 +315,7 @@ class NvSceneImageCache {
     } catch (_) {
       // Local AssetBundle miss: fall back to linked Rust HybridAssetSource C ABI if present.
     }
-    final remote = resolveHybridAssetBytes('asset://$rel', NvAssetPath.maxBytes);
+    final remote = await resolveHybridAssetBytes('asset://$rel', NvAssetPath.maxBytes);
     if (remote == null || remote.isEmpty || remote.length > NvAssetPath.maxBytes) return null;
     return decodeEncodedBytes(remote);
   }

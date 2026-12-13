@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:ffi' as ffi;
+import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 typedef _NvBytesCbNative = ffi.Void Function(
@@ -25,8 +28,15 @@ typedef _NvResolveDefaultDart = int Function(
   ffi.Pointer<ffi.Void> ctx,
 );
 
+typedef _MallocFn = ffi.Pointer<ffi.Uint8> Function(int);
+typedef _FreeFn = void Function(ffi.Pointer<ffi.Uint8>);
+
 _NvResolveDefaultDart? _resolvedFn;
 bool _lookedUp = false;
+
+_MallocFn? _mallocFn;
+_FreeFn? _freeFn;
+bool _allocatorLookedUp = false;
 
 _NvResolveDefaultDart? _lookupHybridResolve() {
   if (_lookedUp) return _resolvedFn;
@@ -42,6 +52,26 @@ _NvResolveDefaultDart? _lookupHybridResolve() {
   return _resolvedFn;
 }
 
+bool _ensureAllocator() {
+  if (_allocatorLookedUp) return _mallocFn != null && _freeFn != null;
+  _allocatorLookedUp = true;
+  try {
+    final lib = Platform.isWindows
+        ? ffi.DynamicLibrary.open('ucrtbase.dll')
+        : ffi.DynamicLibrary.process();
+    _mallocFn = lib.lookupFunction<
+        ffi.Pointer<ffi.Uint8> Function(ffi.Size),
+        _MallocFn>('malloc');
+    _freeFn = lib.lookupFunction<
+        ffi.Void Function(ffi.Pointer<ffi.Uint8>),
+        _FreeFn>('free');
+  } catch (_) {
+    _mallocFn = null;
+    _freeFn = null;
+  }
+  return _mallocFn != null && _freeFn != null;
+}
+
 Uint8List? _capturedBytes;
 
 void _onAssetBytes(
@@ -53,14 +83,14 @@ void _onAssetBytes(
   _capturedBytes = Uint8List.fromList(ptr.asTypedList(len));
 }
 
-/// Resolves `asset://<rel>` via the linked Rust `nv_assets_hybrid_resolve_default` C ABI
-/// (`HybridAssetSource`: `NVAM0001` manifest + SSRF-hardened HTTP + SHA-256 + disk cache).
-/// Returns `null` when the native library is not linked or the asset cannot be resolved.
-Uint8List? resolveHybridAssetBytes(String uri, int maxBytes) {
+Uint8List? _resolveHybridAssetBytesSync(String uri, int maxBytes) {
   final fn = _lookupHybridResolve();
-  if (fn == null || uri.isEmpty) return null;
-  final utf8Bytes = Uint8List.fromList(uri.codeUnits);
-  final uriPtr = _malloc(utf8Bytes.length);
+  if (fn == null || !_ensureAllocator() || uri.isEmpty) return null;
+  final malloc = _mallocFn!;
+  final free = _freeFn!;
+  final utf8Bytes = utf8.encode(uri);
+  if (utf8Bytes.isEmpty) return null;
+  final uriPtr = malloc(utf8Bytes.length);
   if (uriPtr == ffi.nullptr) return null;
   try {
     uriPtr.asTypedList(utf8Bytes.length).setAll(0, utf8Bytes);
@@ -78,12 +108,17 @@ Uint8List? resolveHybridAssetBytes(String uri, int maxBytes) {
     _capturedBytes = null;
     return result;
   } finally {
-    _free(uriPtr);
+    free(uriPtr);
   }
 }
 
-final ffi.Pointer<ffi.Uint8> Function(int) _malloc = ffi.DynamicLibrary.process()
-    .lookupFunction<ffi.Pointer<ffi.Uint8> Function(ffi.Size), ffi.Pointer<ffi.Uint8> Function(int)>('malloc');
-
-final void Function(ffi.Pointer<ffi.Uint8>) _free = ffi.DynamicLibrary.process()
-    .lookupFunction<ffi.Void Function(ffi.Pointer<ffi.Uint8>), void Function(ffi.Pointer<ffi.Uint8>)>('free');
+/// Resolves `asset://<rel>` off the UI isolate via the linked Rust
+/// `nv_assets_hybrid_resolve_default` C ABI (`HybridAssetSource`: `NVAM0001` manifest +
+/// SSRF-hardened HTTP + SHA-256 + disk cache).
+/// Returns `null` when the native library is not linked or the asset cannot be resolved.
+Future<Uint8List?> resolveHybridAssetBytes(String uri, int maxBytes) async {
+  if (uri.isEmpty || _lookupHybridResolve() == null || !_ensureAllocator()) {
+    return null;
+  }
+  return Isolate.run(() => _resolveHybridAssetBytesSync(uri, maxBytes));
+}

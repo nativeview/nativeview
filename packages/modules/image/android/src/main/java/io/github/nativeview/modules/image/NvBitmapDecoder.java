@@ -19,7 +19,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -135,13 +139,12 @@ final class NvBitmapDecoder {
                 final NvAssetPath.Decoded asset = NvAssetPath.decodeRelative(assetRel);
                 if (appContext == null || asset.status != NvAssetPath.Status.OK) return null;
                 try {
-                    final Decoded local = decodeAssetScaled(appContext.getAssets(), asset.path, reqW, reqH, fit);
-                    if (local != null) return local;
+                    return decodeAssetScaled(appContext.getAssets(), asset.path, reqW, reqH, fit);
                 } catch (FileNotFoundException ignored) {
                     // Local APK miss: fall through to NVAM0001 remote manifest lookup.
+                    final byte[] remoteBytes = loadRemoteManifestAsset(appContext, asset.path);
+                    return remoteBytes != null ? decodeByteArrayScaled(remoteBytes, reqW, reqH, fit) : null;
                 }
-                final byte[] remoteBytes = loadRemoteManifestAsset(appContext, asset.path);
-                return remoteBytes != null ? decodeByteArrayScaled(remoteBytes, reqW, reqH, fit) : null;
             }
             if (url.startsWith("file://")) {
                 return decodeFileScaled(url.substring("file://".length()), reqW, reqH, fit);
@@ -164,15 +167,17 @@ final class NvBitmapDecoder {
             try (InputStream in = appContext.getAssets().open(ASSET_MANIFEST_FILENAME)) {
                 final ByteArrayOutputStream out = new ByteArrayOutputStream(4096);
                 final byte[] buf = new byte[8192];
+                final int limit = (int) Math.min(Integer.MAX_VALUE, NvAssetPath.MAX_BYTES);
+                boolean overflow = false;
                 int n;
                 while ((n = in.read(buf)) >= 0) {
-                    if (out.size() + n > (int) Math.min(Integer.MAX_VALUE, NvAssetPath.MAX_BYTES)) {
-                        parsed = null;
+                    if (out.size() + n > limit) {
+                        overflow = true;
                         break;
                     }
                     out.write(buf, 0, n);
                 }
-                if (out.size() > 0) {
+                if (!overflow && out.size() > 0) {
                     parsed = NvAssetManifest.parse(out.toByteArray());
                 }
             } catch (IOException ignored) {
@@ -211,11 +216,72 @@ final class NvBitmapDecoder {
         return fetched;
     }
 
+    private static boolean isAllowedInetAddress(InetAddress addr, boolean allowLoopback) {
+        if (addr == null) return false;
+        if (addr.isLoopbackAddress()) return allowLoopback;
+        if (addr.isAnyLocalAddress()
+                || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress()
+                || addr.isMulticastAddress()) {
+            return false;
+        }
+        final byte[] raw = addr.getAddress();
+        if (addr instanceof Inet4Address && raw.length == 4) {
+            final int a = raw[0] & 0xFF;
+            final int b = raw[1] & 0xFF;
+            final int c = raw[2] & 0xFF;
+            if (a == 0 || a == 10 || a == 127) return false;
+            if (a == 100 && b >= 64 && b <= 127) return false; // CGNAT 100.64.0.0/10
+            if (a == 169 && b == 254) return false; // link-local / cloud metadata
+            if (a == 172 && b >= 16 && b <= 31) return false;
+            if (a == 192 && b == 168) return false;
+            if (a == 192 && b == 0 && (c == 0 || c == 2)) return false;
+            if (a == 198 && (b == 18 || b == 19)) return false;
+            if (a == 198 && b == 51 && c == 100) return false;
+            if (a == 203 && b == 0 && c == 113) return false;
+            if (a >= 224) return false;
+            return true;
+        }
+        if (addr instanceof Inet6Address && raw.length == 16) {
+            final int b0 = raw[0] & 0xFF;
+            final int b1 = raw[1] & 0xFF;
+            // Unique-local fc00::/7, link-local fe80::/10, deprecated site-local fec0::/10, multicast ff00::/8.
+            if ((b0 & 0xFE) == 0xFC) return false;
+            if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return false;
+            if (b0 == 0xFE && (b1 & 0xC0) == 0xC0) return false;
+            if (b0 == 0xFF) return false;
+            boolean isV4Mapped = (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF;
+            for (int i = 0; i < 10 && isV4Mapped; i++) {
+                if (raw[i] != 0) isV4Mapped = false;
+            }
+            if (isV4Mapped) return false;
+            return true;
+        }
+        return false;
+    }
+
     private static boolean isAllowedRemoteAssetUrl(URL url, boolean allowLoopback) {
-        if (url == null) return false;
+        if (url == null || url.getUserInfo() != null) return false;
         final String proto = url.getProtocol() != null ? url.getProtocol().toLowerCase(Locale.ROOT) : "";
-        if ("https".equals(proto)) return true;
-        return allowLoopback && "http".equals(proto) && NvAssetManifest.isLoopbackUrl(url.toString());
+        final boolean schemeOk = "https".equals(proto)
+                || (allowLoopback && "http".equals(proto) && NvAssetManifest.isLoopbackUrl(url.toString()));
+        if (!schemeOk) return false;
+        String host = url.getHost();
+        if (host == null || host.isEmpty()) return false;
+        if (host.startsWith("[") && host.endsWith("]") && host.length() > 2) {
+            host = host.substring(1, host.length() - 1);
+        }
+        if ("localhost".equalsIgnoreCase(host) && !allowLoopback) return false;
+        try {
+            final InetAddress[] addrs = InetAddress.getAllByName(host);
+            if (addrs == null || addrs.length == 0) return false;
+            for (InetAddress addr : addrs) {
+                if (!isAllowedInetAddress(addr, allowLoopback)) return false;
+            }
+            return true;
+        } catch (UnknownHostException ignored) {
+            return false;
+        }
     }
 
     private static byte[] fetchRemoteAssetBytes(String initialUrl, int maxBytes, boolean allowLoopback) {
@@ -225,6 +291,7 @@ final class NvBitmapDecoder {
             try {
                 final URL parsed = new URL(current);
                 if (!isAllowedRemoteAssetUrl(parsed, allowLoopback)) return null;
+                final String prevProto = parsed.getProtocol() != null ? parsed.getProtocol().toLowerCase(Locale.ROOT) : "";
                 conn = (HttpURLConnection) parsed.openConnection();
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
@@ -234,6 +301,8 @@ final class NvBitmapDecoder {
                     final String loc = conn.getHeaderField("Location");
                     if (loc == null || loc.isEmpty()) return null;
                     final URL next = new URL(parsed, loc);
+                    final String nextProto = next.getProtocol() != null ? next.getProtocol().toLowerCase(Locale.ROOT) : "";
+                    if ("https".equals(prevProto) && !"https".equals(nextProto)) return null;
                     if (!isAllowedRemoteAssetUrl(next, allowLoopback)) return null;
                     current = next.toString();
                     continue;
@@ -297,9 +366,7 @@ final class NvBitmapDecoder {
             return;
         }
         if (!tmp.renameTo(dst)) {
-            if (!dst.delete() || !tmp.renameTo(dst)) {
-                tmp.delete();
-            }
+            tmp.delete();
         }
     }
 
