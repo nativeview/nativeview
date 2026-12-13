@@ -3,6 +3,7 @@
 //! and quoted strings must never be treated as paint keywords.
 
 use simplecss::{Declaration, DeclarationTokenizer, StyleSheet};
+use std::borrow::Cow;
 use std::ops::Range;
 use usvg::roxmltree::Document;
 
@@ -25,7 +26,7 @@ fn keyword(property: &str, value: &str) -> Option<&'static str> {
 
 /// Keep the authored token boundaries (including !important and comments). Rule
 /// selectors can share a declaration and the parser orders rules by specificity.
-fn css(text: &str, sheet: bool) -> Option<String> {
+fn css(text: &str, sheet: bool, uses_current_color: &mut bool) -> Option<String> {
     let mut edits = Vec::new();
     let mut visit = |d: Declaration<'_>| {
         let Some(&key) = PAINT_PROPERTIES
@@ -37,9 +38,13 @@ fn css(text: &str, sheet: bool) -> Option<String> {
         let Some(value) = keyword(key, d.value) else {
             return;
         };
-        if let (Some(k), Some(v)) = (text.substr_range(d.name), text.substr_range(d.value)) {
-            edits.push((k, key));
-            edits.push((v, value));
+        *uses_current_color |= value == "currentColor";
+        for (original, canonical) in [(d.name, key), (d.value, value)] {
+            if original != canonical
+                && let Some(range) = text.substr_range(original)
+            {
+                edits.push((range, canonical));
+            }
         }
     };
     if sheet {
@@ -82,7 +87,15 @@ fn escape_xml(out: &mut String, text: &str) {
     }
 }
 
-pub(crate) fn normalize(doc: &Document<'_>) -> Option<String> {
+pub(crate) struct NormalizedPaint {
+    pub(crate) rewritten: Option<String>,
+    pub(crate) uses_current_color: bool,
+}
+
+pub(crate) fn normalize(doc: &Document<'_>) -> NormalizedPaint {
+    // Detect tint in decoded declarations. A canonical keyword can contain an
+    // XML character reference that would be missed by searching the raw bytes.
+    let mut uses_current_color = false;
     let xml = doc.input_text();
     let mut out = String::new();
     let mut cursor = 0;
@@ -104,14 +117,15 @@ pub(crate) fn normalize(doc: &Document<'_>) -> Option<String> {
         for attr in node.attributes().filter(|a| a.namespace().is_none()) {
             let name = attr.name();
             if let Some(paint) = keyword(name, attr.value()) {
+                uses_current_color |= paint == "currentColor";
                 // Inherited root color comes from the two probe values.
                 if node == root && name == "color" {
                     replace(attr.range(), "");
-                } else {
+                } else if attr.value() != paint {
                     replace(attr.range_value(), paint);
                 }
             } else if name == "style"
-                && let Some(s) = css(attr.value(), false)
+                && let Some(s) = css(attr.value(), false, &mut uses_current_color)
             {
                 replace(attr.range_value(), &s);
             }
@@ -123,19 +137,30 @@ pub(crate) fn normalize(doc: &Document<'_>) -> Option<String> {
             && let Some(first) = node.first_child()
             && let Some(end) = xml[node.range()].rfind("</")
         {
-            let text: String = node
-                .children()
-                .filter(|n| n.is_text())
-                .filter_map(|n| n.text())
-                .collect();
-            if let Some(value) = css(&text, true) {
+            let text = if let Some(value) = first
+                .text()
+                .filter(|_| first.is_text() && first.next_sibling().is_none())
+            {
+                Cow::Borrowed(value)
+            } else {
+                Cow::Owned(
+                    node.children()
+                        .filter(|n| n.is_text())
+                        .filter_map(|n| n.text())
+                        .collect::<String>(),
+                )
+            };
+            if let Some(value) = css(&text, true, &mut uses_current_color) {
                 replace(first.range().start..node.range().start + end, &value);
             }
         }
     }
-    if cursor == 0 {
-        return None;
+    let rewritten = (cursor != 0).then(|| {
+        out.push_str(&xml[cursor..]);
+        out
+    });
+    NormalizedPaint {
+        rewritten,
+        uses_current_color,
     }
-    out.push_str(&xml[cursor..]);
-    Some(out)
 }

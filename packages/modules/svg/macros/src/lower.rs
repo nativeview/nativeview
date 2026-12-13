@@ -29,8 +29,12 @@ const SENTINEL_B_HEX: &str = "#fe01fd";
 pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
     let parsed = parse_xml(markup)?;
     let normalized = crate::css_paint::normalize(&parsed);
-    let markup = normalized.as_deref().unwrap_or(markup);
-    let doc = if normalized.is_some() { parse_xml(markup)? } else { parsed };
+    let markup = normalized.rewritten.as_deref().unwrap_or(markup);
+    let doc = if normalized.rewritten.is_some() {
+        parse_xml(markup)?
+    } else {
+        parsed
+    };
     let root = doc.root_element();
     if root.tag_name().name() != "svg"
         || !matches!(root.tag_name().namespace(), None | Some(SVG_NS))
@@ -43,7 +47,7 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
         .map(parse_view_box)
         .transpose()
         .map_err(|e| e.to_string())?;
-    let (tree, probe_b) = if !root.has_attribute("color") && contains_ascii_ci(markup, b"currentcolor") {
+    let (tree, probe_b) = if !root.has_attribute("color") && normalized.uses_current_color {
         // A presentation attribute has lower priority than inline and stylesheet colors.
         // Probe one document at a time and never enable usvg's default DTD parsing.
         let start = root.range().start;
@@ -70,8 +74,13 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
     // picture at draw time, so undo that fit exactly once for paths, paints and scopes.
     // A non-default alignment or slice has already been applied by usvg. Keep its
     // rendered viewport: undoing a centered meet here would shift or clip the art.
-    let centered = matches!(root.attribute("preserveAspectRatio").map(str::trim),
-        None | Some("xMidYMid" | "xMidYMid meet"));
+    let aspect = root
+        .attribute("preserveAspectRatio")
+        .and_then(|value| value.parse::<svgtypes::AspectRatio>().ok())
+        .unwrap_or_default();
+    let centered = aspect.align == svgtypes::Align::XMidYMid && !aspect.slice;
+    let clip_viewport =
+        authored_box.is_some() && aspect.slice && aspect.align != svgtypes::Align::None;
     let view_box = authored_box.filter(|_| centered).unwrap_or((0.0, 0.0, w, h));
     let (scale, x, y) = view_box_transform(view_box, 0.0, 0.0, w, h)
         .ok_or("invalid SVG viewBox transform")?;
@@ -80,7 +89,30 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
         shape_count: 0,
         path_commands: 0,
     };
-    let items = ctx.lower_group(tree.root(), probe_b.as_ref().map(Tree::root), 0)?;
+    let items = ctx.lower_group(
+        tree.root(),
+        probe_b.as_ref().map(Tree::root),
+        usize::from(clip_viewport),
+    )?;
+    // A renderer can fit this viewport inside a larger box. Cropping at the node
+    // bounds would expose the overscan in the margins when those ratios differ.
+    if clip_viewport && !items.is_empty() {
+        use VectorPathCmd::{Close, LineTo, MoveTo};
+        let path = [
+            MoveTo(0.0, 0.0),
+            LineTo(w, 0.0),
+            LineTo(w, h),
+            LineTo(0.0, h),
+            Close,
+        ];
+        ctx.count_commands(path.len())?;
+        let clip = SvgItem::Clip {
+            path: Arc::from(path),
+            fill_rule: FillRule::NonZero,
+            children: Arc::from(items),
+        };
+        return Ok(SvgPicture::from_items(view_box, vec![clip]));
+    }
 
     if items.iter().all(|it| matches!(it, SvgItem::Shape(_))) {
         let mut shapes = Vec::with_capacity(items.len());
@@ -148,13 +180,6 @@ fn prescan_node(node: usvg::roxmltree::Node<'_, '_>, depth: usize) -> Result<(),
         prescan_node(child, depth + 1)?;
     }
     Ok(())
-}
-
-fn contains_ascii_ci(haystack: &str, needle_lower: &[u8]) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle_lower.len())
-        .any(|w| w.eq_ignore_ascii_case(needle_lower))
 }
 
 struct LowerCtx {

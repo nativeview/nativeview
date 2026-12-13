@@ -13,6 +13,7 @@ proc-macro = true
 nativeview-store = { workspace = true }
 nativeview-svg = { workspace = true, features = ["markup", "proc-macro"] }
 simplecss = { workspace = true }
+svgtypes = { workspace = true }
 usvg = { workspace = true }
 
 [dev-dependencies]

@@ -179,10 +179,7 @@ fn invalid_large_documents_report_the_file_and_the_reason() {
         if matches!(reason, "nodes" | "nesting" | "shape" | "command") {
             assert!(e.contains("limit"), "{e}");
             let fallback = crate::lower::lower_via_usvg(&large).expect_err(reason);
-            assert!(
-                fallback.to_ascii_lowercase().contains(reason),
-                "{reason}: {fallback}"
-            );
+            assert!(fallback.contains(reason), "{reason}: {fallback}");
         } else {
             assert!(e.contains(reason), "{e}");
         }
@@ -339,5 +336,71 @@ fn fallback_preserves_tint_in_decoded_css_and_presentation_attributes() {
             Some(Paint::Color(ColorRgba::rgb(255, 0, 0))),
             "{xml}"
         );
+    }
+}
+
+#[test]
+fn fallback_fits_default_spelling_and_clips_slices_to_their_viewport() {
+    let source = |mode: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"
+        width="200" height="100" viewBox="0 0 100 100" preserveAspectRatio="{mode}">
+        <style>.box {{ fill: red }}</style>
+        <path class="box" d="M0 0H100V100H0Z"/></svg>"#
+        )
+    };
+    for mode in [
+        "xMidYMid  meet",
+        "defer xMidYMid",
+        "xMidYMid\tmeet",
+        "defer  xMidYMid  meet",
+    ] {
+        let p = picture("centered.svg", &source(mode));
+        assert_eq!(p.view_box, (0.0, 0.0, 100.0, 100.0), "{mode}");
+        assert_eq!(p.shapes()[0].path[0], VectorPathCmd::MoveTo(0.0, 0.0));
+    }
+    for (mode, top) in [
+        ("xMinYMin slice", 0.0),
+        ("xMidYMid slice", -50.0),
+        ("defer xMaxYMax slice", -100.0),
+    ] {
+        let p = picture("slice.svg", &source(mode));
+        assert_eq!(p.view_box, (0.0, 0.0, 200.0, 100.0), "{mode}");
+        let items = p.items();
+        let [SvgItem::Clip { path, children, .. }] = items.as_ref() else {
+            panic!("slice must clip at the fitted viewport for {mode}");
+        };
+        use VectorPathCmd::{Close, LineTo, MoveTo};
+        assert_eq!(
+            path.as_ref(),
+            &[
+                MoveTo(0.0, 0.0),
+                LineTo(200.0, 0.0),
+                LineTo(200.0, 100.0),
+                LineTo(0.0, 100.0),
+                Close
+            ]
+        );
+        let [SvgItem::Shape(shape)] = children.as_ref() else {
+            panic!("missing sliced art")
+        };
+        assert_eq!(shape.path[0], MoveTo(0.0, top), "{mode}");
+        assert_eq!(shape.path[2], LineTo(200.0, top + 200.0), "{mode}");
+    }
+}
+
+#[test]
+fn canonical_decoded_css_does_not_rewrite_the_xml() {
+    for paint in [
+        "<![CDATA[.edge { fill: currentColor }]]>",
+        ".edge { fill: current&#67;olor }",
+    ] {
+        let xml = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+            <style>{paint}</style><path d="M0 0H1V1Z" class="edge"/></svg>"#
+        );
+        let doc = usvg::roxmltree::Document::parse(&xml).unwrap();
+        assert!(crate::css_paint::normalize(&doc).rewritten.is_none());
+        assert!(picture("unchanged.svg", &xml).has_current_color());
     }
 }
