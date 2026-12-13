@@ -547,11 +547,7 @@ pub fn check_ui_minimal_deps(graph: &PackageGraph) -> Vec<Violation> {
         check_no_banned_deps(graph, ui_id, "default features", inv, UI_DEFAULT_BANNED_DEPS, false, StandardFeatures::Default, &mut violations);
     }
 
-<<<<<<< HEAD
-    if let Some(md_id) = require_crate(&by_name, "nativeview-markdown", inv, &mut violations) {
-        check_no_banned_deps(graph, md_id, "default features", inv, MARKDOWN_DEFAULT_BANNED_DEPS, false, StandardFeatures::Default, &mut violations);
-=======
-    if let Some(&prim_id) = by_name.get("nativeview-primitives") {
+    if let Some(prim_id) = require_crate(&by_name, "nativeview-primitives", inv, &mut violations) {
         check_no_banned_deps(
             graph,
             prim_id,
@@ -562,16 +558,9 @@ pub fn check_ui_minimal_deps(graph: &PackageGraph) -> Vec<Violation> {
             StandardFeatures::None,
             &mut violations,
         );
-    } else {
-        violations.push(Violation::new(
-            "Cargo.toml",
-            1,
-            "nativeview-primitives",
-            format!("expected workspace crate `nativeview-primitives` for {inv}"),
-        ));
     }
 
-    if let Some(&md_id) = by_name.get("nativeview-markdown") {
+    if let Some(md_id) = require_crate(&by_name, "nativeview-markdown", inv, &mut violations) {
         check_no_banned_deps(
             graph,
             md_id,
@@ -582,14 +571,6 @@ pub fn check_ui_minimal_deps(graph: &PackageGraph) -> Vec<Violation> {
             StandardFeatures::Default,
             &mut violations,
         );
-    } else {
-        violations.push(Violation::new(
-            "Cargo.toml",
-            1,
-            "nativeview-markdown",
-            format!("expected workspace crate `nativeview-markdown` for {inv}"),
-        ));
->>>>>>> cd251a4bb (fix(ui,arch-invariants,core): address all 11 Phase 1C review findings)
     }
 
     violations
