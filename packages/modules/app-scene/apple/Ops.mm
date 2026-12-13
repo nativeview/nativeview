@@ -28,14 +28,12 @@ void AppleAppSceneHost::set_event_sink(NvDirectEventSink sink) noexcept {
     std::lock_guard<std::mutex> lock(impl_->mu);
     if (impl_->alive) impl_->sink = sink;
   }
-  if (sink.emit_fn != nullptr && impl_->core != nullptr) {
-    nv_as_apple_core_set_callbacks(impl_->core, NvAsAppleCallbacks{
-                                                     .ctx = impl_.get(),
-                                                     .on_displays_changed =
-                                                         &Impl::on_displays_changed_trampoline,
-                                                     .on_flyout_dismissed =
-                                                         &Impl::on_flyout_dismissed_trampoline,
-                                                 });
+  if (sink.emit_fn != nullptr) {
+    if (auto* c = impl_->core.load(std::memory_order_acquire); c != nullptr) {
+      nv_as_apple_core_set_callbacks(
+          c, NvAsAppleCallbacks{impl_.get(), &Impl::on_displays_changed_trampoline,
+                                &Impl::on_flyout_dismissed_trampoline});
+    }
   }
 }
 
@@ -345,7 +343,7 @@ size_t AppleAppSceneHost::visible_surface_count() const noexcept {
 }
 
 nv::host::WindowManagerHost& AppleAppSceneHost::window_manager() noexcept { return impl_->wm; }
-void* AppleAppSceneHost::raw_apple_core() const noexcept { return impl_ ? impl_->core : nullptr; }
+void* AppleAppSceneHost::raw_apple_core() const noexcept { return impl_ ? impl_->ensure_core() : nullptr; }
 
 AppSceneCapabilities AppleAppSceneHost::capabilities(NvSurfaceToken) {
   NvAsAppleCapabilities raw{};
@@ -382,7 +380,7 @@ void AppleAppSceneHost::setAppBadge(NvSurfaceToken, const std::optional<std::str
     throw nv::host::DirectError(NV_MOD_INVALID_ARG, "badge label contains NUL");
   }
   const int32_t rc = nv_as_apple_set_badge(
-      impl_->core, label.has_value() ? 1u : 0u,
+      impl_->core.load(std::memory_order_acquire), label.has_value() ? 1u : 0u,
       (label.has_value() && !label->empty()) ? reinterpret_cast<const uint8_t*>(label->data())
                                              : nullptr,
       label.has_value() ? label->size() : 0u);
@@ -618,7 +616,10 @@ void AppleAppSceneHost::respondCloseRequest(NvSurfaceToken, uint32_t surfaceId, 
   for (uint32_t cid : closed) impl_->emit_lifecycle(cid, SurfaceLifecycleKind::Closed);
 }
 
-std::vector<DisplayInfo> AppleAppSceneHost::listDisplays(NvSurfaceToken) { return detail::query_displays_vec(); }
+std::vector<DisplayInfo> AppleAppSceneHost::listDisplays(NvSurfaceToken) {
+  if (impl_) (void)impl_->ensure_core();
+  return detail::query_displays_vec();
+}
 uint8_t AppleAppSceneHost::activation_policy() const noexcept { return nv_as_apple_activation_policy(); }
 
 std::optional<std::string> AppleAppSceneHost::badge_label() const {
@@ -636,7 +637,9 @@ void AppleAppSceneHost::set_synthetic_clock_ns(std::optional<uint64_t> now_ns) n
 }
 
 void AppleAppSceneHost::notify_screen_parameters_changed_for_test() noexcept {
-  if (impl_ && impl_->core != nullptr) nv_as_apple_notify_screen_parameters_changed_for_test(impl_->core);
+  if (auto* c = impl_ ? impl_->ensure_core() : nullptr; c != nullptr) {
+    nv_as_apple_notify_screen_parameters_changed_for_test(c);
+  }
 }
 
 }  // namespace nv::app_scene

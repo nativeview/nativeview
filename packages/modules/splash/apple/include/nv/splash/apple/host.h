@@ -2,6 +2,8 @@
 
 #include <nv/splash/SplashHybridSpec.generated.hpp>
 
+#include <atomic>
+
 struct NvSplashAppleHandle;
 
 namespace nv::splash::apple {
@@ -34,7 +36,9 @@ class AppleSplashHost final : public nv::hybrid::HybridSplashHost {
   void notifyFirstFrame() noexcept;
 
  private:
-  NvSplashAppleHandle* handle_ = nullptr;
+  NvSplashAppleHandle* ensureHandle() noexcept;
+
+  std::atomic<NvSplashAppleHandle*> handle_{nullptr};
   bool owns_handle_ = false;
 };
 

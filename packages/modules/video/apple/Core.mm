@@ -36,24 +36,54 @@ inline NvSurfaceToken make_token(uint32_t surfaceId, uint32_t reloadGen) noexcep
 }  // namespace
 
 AppleVideoHost::AppleVideoHost(NvVideoAppleRegistryRef registry) noexcept
-    : registry_(registry != nullptr ? registry : nv_video_apple_shared_registry()),
-      owns_registry_(false) {
-  nv_video_apple_registry_retain(registry_);
+    : registry_(registry), owns_registry_(false) {
+  if (registry != nullptr) nv_video_apple_registry_retain(registry);
 }
 
 AppleVideoHost::AppleVideoHost(bool isolated) noexcept
-    : registry_(isolated ? nv_video_apple_registry_create() : nv_video_apple_shared_registry()),
+    : registry_(isolated ? nv_video_apple_registry_create() : nullptr),
       owns_registry_(isolated) {}
+
+NvVideoAppleRegistryRef AppleVideoHost::ensureRegistry() const noexcept {
+  if (auto* reg = registry_.load(std::memory_order_acquire); reg != nullptr) return reg;
+  std::lock_guard<std::mutex> lock(init_mu_);
+  if (auto* reg = registry_.load(std::memory_order_relaxed); reg != nullptr) return reg;
+  auto* created = nv_video_apple_shared_registry();
+  nv_video_apple_registry_retain(created);
+  const auto sink = loadSink();
+  if (sink.emit_fn != nullptr) {
+    const_cast<AppleVideoHost*>(this)->bindCallbacks(created, sink);
+  }
+  registry_.store(created, std::memory_order_release);
+  return created;
+}
+
+NvVideoAppleRegistryRef AppleVideoHost::registry() const noexcept { return ensureRegistry(); }
+
+void AppleVideoHost::bindCallbacks(NvVideoAppleRegistryRef reg, NvDirectEventSink sink) noexcept {
+  if (reg == nullptr) return;
+  if (sink.emit_fn != nullptr) {
+    NvVideoAppleEventCallbacks cb{};
+    cb.ctx = this;
+    cb.on_ready = &AppleVideoHost::cbReady;
+    cb.on_state_changed = &AppleVideoHost::cbStateChanged;
+    cb.on_progress = &AppleVideoHost::cbProgress;
+    cb.on_ended = &AppleVideoHost::cbEnded;
+    cb.on_error = &AppleVideoHost::cbError;
+    nv_video_apple_set_callbacks(reg, &cb);
+  } else {
+    nv_video_apple_clear_callbacks(reg, this);
+  }
+}
 
 AppleVideoHost::~AppleVideoHost() {
   setEventSink(NvDirectEventSink{nullptr, nullptr});
-  if (registry_ != nullptr) {
+  if (auto* reg = registry_.exchange(nullptr, std::memory_order_acq_rel); reg != nullptr) {
     if (owns_registry_) {
-      nv_video_apple_registry_destroy(registry_);
+      nv_video_apple_registry_destroy(reg);
     } else {
-      nv_video_apple_registry_release(registry_);
+      nv_video_apple_registry_release(reg);
     }
-    registry_ = nullptr;
   }
 }
 
@@ -67,17 +97,8 @@ void AppleVideoHost::setEventSink(NvDirectEventSink sink) noexcept {
     std::lock_guard<std::mutex> lock(sink_mu_);
     sink_ = sink;
   }
-  if (sink.emit_fn != nullptr) {
-    NvVideoAppleEventCallbacks cb{};
-    cb.ctx = this;
-    cb.on_ready = &AppleVideoHost::cbReady;
-    cb.on_state_changed = &AppleVideoHost::cbStateChanged;
-    cb.on_progress = &AppleVideoHost::cbProgress;
-    cb.on_ended = &AppleVideoHost::cbEnded;
-    cb.on_error = &AppleVideoHost::cbError;
-    nv_video_apple_set_callbacks(registry_, &cb);
-  } else {
-    nv_video_apple_clear_callbacks(registry_, this);
+  if (auto* reg = registry_.load(std::memory_order_acquire); reg != nullptr) {
+    bindCallbacks(reg, sink);
   }
 }
 
@@ -160,75 +181,75 @@ uint32_t AppleVideoHost::createSession(NvSurfaceToken surface,
   raw.progress_interval_ms = config.progressIntervalMs;
   uint32_t sid = 0u;
   throw_if_err(nv_video_apple_create_session(
-                   registry_, surface.surface_id, surface.reload_gen, &raw, &sid),
+                   ensureRegistry(), surface.surface_id, surface.reload_gen, &raw, &sid),
                "Apple video createSession failed");
   return sid;
 }
 
 void AppleVideoHost::closeSession(NvSurfaceToken surface, uint32_t sessionId) {
   throw_if_err(
-      nv_video_apple_close_session(registry_, surface.surface_id, surface.reload_gen, sessionId),
+      nv_video_apple_close_session(ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId),
       "Apple video closeSession failed");
 }
 
 void AppleVideoHost::setSource(NvSurfaceToken surface, uint32_t sessionId,
                                std::string_view uri) {
   throw_if_err(nv_video_apple_set_source(
-                   registry_, surface.surface_id, surface.reload_gen, sessionId, uri.data(), uri.size()),
+                   ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, uri.data(), uri.size()),
                "Apple video setSource failed");
 }
 
 void AppleVideoHost::play(NvSurfaceToken surface, uint32_t sessionId) {
-  throw_if_err(nv_video_apple_play(registry_, surface.surface_id, surface.reload_gen, sessionId),
+  throw_if_err(nv_video_apple_play(ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId),
                "Apple video play failed");
 }
 
 void AppleVideoHost::pause(NvSurfaceToken surface, uint32_t sessionId) {
-  throw_if_err(nv_video_apple_pause(registry_, surface.surface_id, surface.reload_gen, sessionId),
+  throw_if_err(nv_video_apple_pause(ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId),
                "Apple video pause failed");
 }
 
 void AppleVideoHost::seekMs(NvSurfaceToken surface, uint32_t sessionId, uint64_t positionMs) {
   throw_if_err(
-      nv_video_apple_seek_ms(registry_, surface.surface_id, surface.reload_gen, sessionId, positionMs),
+      nv_video_apple_seek_ms(ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, positionMs),
       "Apple video seekMs failed");
 }
 
 void AppleVideoHost::setVolume(NvSurfaceToken surface, uint32_t sessionId, float volume) {
   throw_if_err(
-      nv_video_apple_set_volume(registry_, surface.surface_id, surface.reload_gen, sessionId, volume),
+      nv_video_apple_set_volume(ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, volume),
       "Apple video setVolume failed");
 }
 
 void AppleVideoHost::setMuted(NvSurfaceToken surface, uint32_t sessionId, bool muted) {
   throw_if_err(
-      nv_video_apple_set_muted(registry_, surface.surface_id, surface.reload_gen, sessionId, muted),
+      nv_video_apple_set_muted(ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, muted),
       "Apple video setMuted failed");
 }
 
 void AppleVideoHost::setLooping(NvSurfaceToken surface, uint32_t sessionId, bool looping) {
   throw_if_err(
-      nv_video_apple_set_looping(registry_, surface.surface_id, surface.reload_gen, sessionId, looping),
+      nv_video_apple_set_looping(ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, looping),
       "Apple video setLooping failed");
 }
 
 void AppleVideoHost::setPlaybackRate(NvSurfaceToken surface, uint32_t sessionId, float rate) {
   throw_if_err(nv_video_apple_set_playback_rate(
-                   registry_, surface.surface_id, surface.reload_gen, sessionId, rate),
+                   ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, rate),
                "Apple video setPlaybackRate failed");
 }
 
 void AppleVideoHost::setAllowBackgroundAudio(NvSurfaceToken surface, uint32_t sessionId,
                                              bool allow) {
   throw_if_err(nv_video_apple_set_allow_background_audio(
-                   registry_, surface.surface_id, surface.reload_gen, sessionId, allow),
+                   ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, allow),
                "Apple video setAllowBackgroundAudio failed");
 }
 
 void AppleVideoHost::setProgressIntervalMs(NvSurfaceToken surface, uint32_t sessionId,
                                            uint32_t intervalMs) {
   throw_if_err(nv_video_apple_set_progress_interval_ms(
-                   registry_, surface.surface_id, surface.reload_gen, sessionId, intervalMs),
+                   ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, intervalMs),
                "Apple video setProgressIntervalMs failed");
 }
 
@@ -236,7 +257,7 @@ nv::hybrid::VideoPlaybackSnapshot AppleVideoHost::playbackState(NvSurfaceToken s
                                                                  uint32_t sessionId) {
   NvVideoAppleSnapshot raw{};
   throw_if_err(nv_video_apple_playback_state(
-                   registry_, surface.surface_id, surface.reload_gen, sessionId, &raw),
+                   ensureRegistry(), surface.surface_id, surface.reload_gen, sessionId, &raw),
                "Apple video playbackState failed");
   nv::hybrid::VideoPlaybackSnapshot out{};
   out.positionMs = raw.position_ms;
@@ -255,7 +276,9 @@ nv::hybrid::VideoPlaybackSnapshot AppleVideoHost::playbackState(NvSurfaceToken s
 }
 
 void AppleVideoHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
-  nv_video_apple_on_surface_teardown(registry_, surface.surface_id, surface.reload_gen);
+  if (auto* reg = registry_.load(std::memory_order_acquire); reg != nullptr) {
+    nv_video_apple_on_surface_teardown(reg, surface.surface_id, surface.reload_gen);
+  }
 }
 
 }  // namespace nv::video::apple

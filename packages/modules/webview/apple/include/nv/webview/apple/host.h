@@ -4,6 +4,7 @@
 
 #include <nv/webview/WebviewHybridSpec.generated.hpp>
 
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -28,7 +29,7 @@ class AppleWebViewHost final : public nv::hybrid::HybridWebViewHost {
   AppleWebViewHost(const AppleWebViewHost&) = delete;
   AppleWebViewHost& operator=(const AppleWebViewHost&) = delete;
 
-  NvWebViewAppleRegistry* registry() const noexcept { return registry_; }
+  NvWebViewAppleRegistry* registry() const noexcept;
 
   void setEventSink(NvDirectEventSink sink) noexcept;
 
@@ -54,6 +55,8 @@ class AppleWebViewHost final : public nv::hybrid::HybridWebViewHost {
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
  private:
+  NvWebViewAppleRegistry* ensureRegistry() const noexcept;
+  void bindCallbacks(NvWebViewAppleRegistry* reg, NvDirectEventSink sink) noexcept;
   NvDirectEventSink snapshotSink() const noexcept;
 
   static void onLoadStartCb(void* ctx, uint32_t sid, uint32_t rgen, uint32_t session_id,
@@ -65,7 +68,8 @@ class AppleWebViewHost final : public nv::hybrid::HybridWebViewHost {
   static void onMessageCb(void* ctx, uint32_t sid, uint32_t rgen, uint32_t session_id,
                           const char* body, size_t body_len) noexcept;
 
-  NvWebViewAppleRegistry* registry_{nullptr};
+  mutable std::mutex init_mu_;
+  mutable std::atomic<NvWebViewAppleRegistry*> registry_{nullptr};
   bool owns_registry_{false};
   mutable std::mutex sink_mu_;
   NvDirectEventSink event_sink_{nullptr, nullptr};

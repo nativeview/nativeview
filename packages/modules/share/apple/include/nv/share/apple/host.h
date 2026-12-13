@@ -3,9 +3,11 @@
 #include <nv/share/ShareHybridSpec.generated.hpp>
 #include <nv/share/host_helpers.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 
 struct NvShareAppleHost;
 
@@ -29,7 +31,12 @@ class AppleShareHost final : public nv::hybrid::HybridShareHost {
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
  private:
-  NvShareAppleHost* raw_ = nullptr;
+  NvShareAppleHost* ensure_raw() noexcept;
+  std::shared_ptr<nv::share_detail::ShareCancelTracker> ensure_cancel_tracker();
+
+  std::mutex mu_;
+  std::atomic<NvShareAppleHost*> raw_{nullptr};
+  bool destroyed_ = false;
   std::shared_ptr<nv::share_detail::ShareCancelTracker> cancel_tracker_;
 };
 

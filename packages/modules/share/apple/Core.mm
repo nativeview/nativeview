@@ -64,21 +64,44 @@ void on_apple_share_done(void* ctx,
 
 }  // namespace
 
-AppleShareHost::AppleShareHost() : cancel_tracker_(std::make_shared<ShareCancelTracker>()) {
-  raw_ = nv_share_apple_create();
-}
+AppleShareHost::AppleShareHost() = default;
 
 AppleShareHost::~AppleShareHost() {
-  cancel_tracker_->mark_destroyed();
-  if (raw_ != nullptr) {
-    nv_share_apple_destroy(raw_);
-    raw_ = nullptr;
+  NvShareAppleHost* raw = nullptr;
+  std::shared_ptr<ShareCancelTracker> tracker;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    destroyed_ = true;
+    raw = raw_.exchange(nullptr, std::memory_order_acq_rel);
+    tracker = cancel_tracker_;
   }
+  if (tracker) tracker->mark_destroyed();
+  if (raw != nullptr) nv_share_apple_destroy(raw);
+}
+
+NvShareAppleHost* AppleShareHost::ensure_raw() noexcept {
+  if (NvShareAppleHost* existing = raw_.load(std::memory_order_acquire); existing != nullptr) {
+    return existing;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  if (NvShareAppleHost* existing = raw_.load(std::memory_order_relaxed); existing != nullptr) {
+    return existing;
+  }
+  if (destroyed_) return nullptr;
+  NvShareAppleHost* created = nv_share_apple_create();
+  raw_.store(created, std::memory_order_release);
+  return created;
+}
+
+std::shared_ptr<ShareCancelTracker> AppleShareHost::ensure_cancel_tracker() {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!cancel_tracker_) cancel_tracker_ = std::make_shared<ShareCancelTracker>();
+  return cancel_tracker_;
 }
 
 bool AppleShareHost::canShare(NvSurfaceToken /*surface*/) {
   uint8_t can = 0u;
-  const int32_t rc = nv_share_apple_can_share(raw_, &can);
+  const int32_t rc = nv_share_apple_can_share(ensure_raw(), &can);
   throw_if_status_error(rc, "Apple share can_share failed");
   return can != 0u;
 }
@@ -87,13 +110,14 @@ void AppleShareHost::share(NvSurfaceToken /*surface*/,
                            uint64_t request_id,
                            const nv::hybrid::SharePayload& payload,
                            std::function<void(int32_t, nv::hybrid::ShareResult)> on_done) {
-  auto flag = cancel_tracker_->register_or_suppress(request_id);
+  auto tracker = ensure_cancel_tracker();
+  auto flag = tracker->register_or_suppress(request_id);
   if (!flag) return;
   nv::share_detail::FileSlicePack files{};
   try {
     files = validate_payload_or_throw(payload);
   } catch (const nv::host::DirectError& err) {
-    if (!cancel_tracker_->finish_and_check_suppressed(request_id, flag) && on_done) {
+    if (!tracker->finish_and_check_suppressed(request_id, flag) && on_done) {
       on_done(err.code(), nv::hybrid::ShareResult{});
     }
     return;
@@ -123,14 +147,14 @@ void AppleShareHost::share(NvSurfaceToken /*surface*/,
 
   auto state = std::make_unique<ShareCallbackState>();
   state->request_id = request_id;
-  state->tracker = cancel_tracker_;
+  state->tracker = std::move(tracker);
   state->cancelled = std::move(flag);
   state->on_done = std::move(on_done);
-  nv_share_apple_share(raw_, &c_payload, &on_apple_share_done, state.release());
+  nv_share_apple_share(ensure_raw(), &c_payload, &on_apple_share_done, state.release());
 }
 
 void AppleShareHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
-  cancel_tracker_->cancel(request_id);
+  ensure_cancel_tracker()->cancel(request_id);
 }
 
 }  // namespace nv::share::apple

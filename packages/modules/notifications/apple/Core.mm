@@ -161,21 +161,47 @@ void on_apple_register_done(void* ctx, int32_t status, NvNotificationsAppleStr t
 
 }  // namespace
 
-AppleNotificationsHost::AppleNotificationsHost()
-    : cancel_tracker_(std::make_shared<PermCancelTracker>()) {
-  const NvNotificationsAppleCallbacks callbacks{&events_, &on_apple_event, &on_apple_push_token,
-                                                &on_apple_push_message};
-  raw_ = nv_notifications_apple_create(&callbacks);
-}
+AppleNotificationsHost::AppleNotificationsHost() = default;
 
 AppleNotificationsHost::~AppleNotificationsHost() {
   events_.set_event_sink(NvDirectEventSink{nullptr, nullptr});
-  cancel_tracker_->mark_destroyed();
-  if (raw_ != nullptr) {
-    // Blocks until in-flight core callbacks return before `events_` is destroyed.
-    nv_notifications_apple_destroy(raw_);
-    raw_ = nullptr;
+  NvNotificationsAppleHost* raw = nullptr;
+  std::shared_ptr<PermCancelTracker> tracker;
+  {
+    std::lock_guard<std::mutex> lock(raw_mu_);
+    destroyed_ = true;
+    raw = raw_.exchange(nullptr, std::memory_order_acq_rel);
+    tracker = cancel_tracker_;
   }
+  if (tracker) tracker->mark_destroyed();
+  if (raw != nullptr) {
+    // Blocks until in-flight core callbacks return before `events_` is destroyed.
+    nv_notifications_apple_destroy(raw);
+  }
+}
+
+NvNotificationsAppleHost* AppleNotificationsHost::ensure_raw() noexcept {
+  if (NvNotificationsAppleHost* existing = raw_.load(std::memory_order_acquire);
+      existing != nullptr) {
+    return existing;
+  }
+  std::lock_guard<std::mutex> lock(raw_mu_);
+  if (NvNotificationsAppleHost* existing = raw_.load(std::memory_order_relaxed);
+      existing != nullptr) {
+    return existing;
+  }
+  if (destroyed_) return nullptr;
+  const NvNotificationsAppleCallbacks callbacks{&events_, &on_apple_event, &on_apple_push_token,
+                                                &on_apple_push_message};
+  NvNotificationsAppleHost* created = nv_notifications_apple_create(&callbacks);
+  raw_.store(created, std::memory_order_release);
+  return created;
+}
+
+std::shared_ptr<PermCancelTracker> AppleNotificationsHost::ensure_cancel_tracker() {
+  std::lock_guard<std::mutex> lock(raw_mu_);
+  if (!cancel_tracker_) cancel_tracker_ = std::make_shared<PermCancelTracker>();
+  return cancel_tracker_;
 }
 
 bool AppleNotificationsHost::is_bundled() noexcept {
@@ -183,6 +209,7 @@ bool AppleNotificationsHost::is_bundled() noexcept {
 }
 
 nv::hybrid::NotificationsCapabilities AppleNotificationsHost::capabilities(NvSurfaceToken /*surface*/) {
+  (void)ensure_raw();
   NvNotificationsAppleCapabilities raw{};
   nv_notifications_apple_capabilities(&raw);
   nv::hybrid::NotificationsCapabilities caps{};
@@ -205,7 +232,7 @@ nv::hybrid::NotificationsCapabilities AppleNotificationsHost::capabilities(NvSur
 
 nv::hybrid::NotificationPermission AppleNotificationsHost::checkPermission(NvSurfaceToken /*surface*/) {
   uint8_t perm_raw = 0u;
-  throw_if_status_error(nv_notifications_apple_check_permission(raw_, &perm_raw),
+  throw_if_status_error(nv_notifications_apple_check_permission(ensure_raw(), &perm_raw),
                         "Apple notifications check_permission failed");
   return nv::hybrid::decode_NotificationPermission(perm_raw);
 }
@@ -214,8 +241,10 @@ void AppleNotificationsHost::requestPermission(
     NvSurfaceToken /*surface*/,
     uint64_t request_id,
     std::function<void(int32_t, nv::hybrid::NotificationPermission)> on_done) {
-  if (auto state = track(cancel_tracker_, request_id, std::move(on_done))) {
-    track_seq(request_id, nv_notifications_apple_request_permission(raw_, &on_apple_perm_done, state.release()));
+  if (auto state = track(ensure_cancel_tracker(), request_id, std::move(on_done))) {
+    track_seq(request_id,
+              nv_notifications_apple_request_permission(ensure_raw(), &on_apple_perm_done,
+                                                        state.release()));
   }
 }
 
@@ -258,25 +287,27 @@ void AppleNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
   c_req.has_badge = request.badge.has_value() ? 1u : 0u;
   c_req.urgency = static_cast<uint8_t>(request.urgency);
   c_req.silent = request.silent ? 1u : 0u;
-  throw_if_status_error(nv_notifications_apple_show(raw_, &c_req),
+  throw_if_status_error(nv_notifications_apple_show(ensure_raw(), &c_req),
                         "Apple notifications schedule_or_show failed");
 }
 
 void AppleNotificationsHost::cancelNotification(NvSurfaceToken /*surface*/, std::string_view id) {
   throw_if_status_error(
-      nv_notifications_apple_cancel(raw_, reinterpret_cast<const uint8_t*>(id.data()), id.size()),
+      nv_notifications_apple_cancel(ensure_raw(), reinterpret_cast<const uint8_t*>(id.data()),
+                                    id.size()),
       "Apple notifications cancel_notification failed");
 }
 
 void AppleNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
-  throw_if_status_error(nv_notifications_apple_cancel_all(raw_), "Apple notifications cancel_all failed");
+  throw_if_status_error(nv_notifications_apple_cancel_all(ensure_raw()),
+                        "Apple notifications cancel_all failed");
 }
 
 std::vector<nv::hybrid::PendingNotificationInfo> AppleNotificationsHost::listPending(
     NvSurfaceToken /*surface*/) {
   nv::notifications_detail::PendingList out;
   const int32_t rc = nv_notifications_apple_list_pending(
-      raw_,
+      ensure_raw(),
       [](void* ctx, const NvNotificationsApplePending* p) {
         nv::notifications_detail::append_pending(ctx, [p] {
           nv::hybrid::PendingNotificationInfo info{};
@@ -296,7 +327,7 @@ std::vector<nv::hybrid::PendingNotificationInfo> AppleNotificationsHost::listPen
 std::vector<std::string> AppleNotificationsHost::listDelivered(NvSurfaceToken /*surface*/) {
   std::vector<std::string> out;
   const int32_t rc = nv_notifications_apple_list_delivered(
-      raw_,
+      ensure_raw(),
       [](void* ctx, NvNotificationsAppleStr id) {
         try {
           static_cast<std::vector<std::string>*>(ctx)->push_back(owned(id).value_or(""));
@@ -322,7 +353,8 @@ void AppleNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/, std::stri
 void AppleNotificationsHost::setBadgeCount(NvSurfaceToken /*surface*/,
                                            const std::optional<uint32_t>& count) {
   throw_if_status_error(
-      nv_notifications_apple_set_badge_count(raw_, count.has_value() ? 1u : 0u, count.value_or(0u)),
+      nv_notifications_apple_set_badge_count(ensure_raw(), count.has_value() ? 1u : 0u,
+                                             count.value_or(0u)),
       "Apple notifications set_badge_count failed");
 }
 
@@ -332,7 +364,7 @@ void AppleNotificationsHost::setForegroundPresentation(NvSurfaceToken /*surface*
                         (policy.playSound ? NV_NOTIFICATIONS_FG_SOUND : 0u) |
                         (policy.updateBadge ? NV_NOTIFICATIONS_FG_BADGE : 0u) |
                         (policy.addToList ? NV_NOTIFICATIONS_FG_LIST : 0u);
-  throw_if_status_error(nv_notifications_apple_set_foreground_presentation(raw_, flags),
+  throw_if_status_error(nv_notifications_apple_set_foreground_presentation(ensure_raw(), flags),
                         "Apple notifications set_foreground_presentation failed");
 }
 
@@ -347,37 +379,44 @@ void AppleNotificationsHost::registerPush(
     if (on_done) on_done(NV_MOD_INVALID_ARG, nv::hybrid::PushRegistration{});
     return;
   }
-  if (auto state = track(cancel_tracker_, request_id, std::move(on_done))) {
-    track_seq(request_id, nv_notifications_apple_register_push(raw_, config.requestProvisional ? 1u : 0u,
-                                                               &on_apple_register_done, state.release()));
+  if (auto state = track(ensure_cancel_tracker(), request_id, std::move(on_done))) {
+    track_seq(request_id,
+              nv_notifications_apple_register_push(ensure_raw(),
+                                                   config.requestProvisional ? 1u : 0u,
+                                                   &on_apple_register_done, state.release()));
   }
 }
 
 void AppleNotificationsHost::unregisterPush(NvSurfaceToken /*surface*/,
                                             uint64_t /*request_id*/,
                                             std::function<void(int32_t)> on_done) {
-  const int32_t rc = nv_notifications_apple_unregister_push(raw_);
+  const int32_t rc = nv_notifications_apple_unregister_push(ensure_raw());
   if (rc == NV_MOD_OK) events_.clear_registration();
   if (on_done) on_done(rc);
 }
 
 std::optional<nv::hybrid::PushRegistration> AppleNotificationsHost::currentPushRegistration(
     NvSurfaceToken /*surface*/) {
+  (void)ensure_raw();
   return events_.registration();
 }
 
 std::vector<nv::hybrid::NotificationEventRecord> AppleNotificationsHost::pollEvents(
     NvSurfaceToken /*surface*/) {
+  (void)ensure_raw();
   return events_.drain();
 }
 
 std::vector<nv::hybrid::PushMessageRecord> AppleNotificationsHost::pollPushMessages(
     NvSurfaceToken /*surface*/) {
+  (void)ensure_raw();
   return events_.drain_push();
 }
 
 void AppleNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
-  cancel_tracker_->cancel(request_id);
+  ensure_cancel_tracker()->cancel(request_id);
+  NvNotificationsAppleHost* raw = raw_.load(std::memory_order_acquire);
+  if (raw == nullptr) return;
   std::vector<uint64_t> seqs;
   {
     std::lock_guard<std::mutex> lock(seq_mu_);
@@ -387,7 +426,7 @@ void AppleNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request
     std::erase_if(core_seqs_, [request_id](const auto& e) { return e.first == request_id; });
   }
   // Frees the core's pending node now; the suppressed completion releases its state.
-  for (uint64_t seq : seqs) nv_notifications_apple_cancel_request(raw_, seq);
+  for (uint64_t seq : seqs) nv_notifications_apple_cancel_request(raw, seq);
 }
 
 void AppleNotificationsHost::track_seq(uint64_t request_id, uint64_t seq) {

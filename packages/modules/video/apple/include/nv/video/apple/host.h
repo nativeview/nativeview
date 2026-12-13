@@ -2,6 +2,7 @@
 
 #include <nv/video/VideoHybridSpec.generated.hpp>
 
+#include <atomic>
 #include <mutex>
 
 struct NvVideoAppleRegistryOpaque;
@@ -21,7 +22,7 @@ class AppleVideoHost final : public nv::hybrid::HybridVideoHost {
   AppleVideoHost& operator=(const AppleVideoHost&) = delete;
 
   void setEventSink(NvDirectEventSink sink) noexcept;
-  NvVideoAppleRegistryRef registry() const noexcept { return registry_; }
+  NvVideoAppleRegistryRef registry() const noexcept;
 
   nv::hybrid::VideoCapabilities capabilities(NvSurfaceToken surface) override;
   uint32_t createSession(NvSurfaceToken surface,
@@ -44,6 +45,8 @@ class AppleVideoHost final : public nv::hybrid::HybridVideoHost {
   void onSurfaceTeardown(NvSurfaceToken surface) noexcept override;
 
  private:
+  NvVideoAppleRegistryRef ensureRegistry() const noexcept;
+  void bindCallbacks(NvVideoAppleRegistryRef reg, NvDirectEventSink sink) noexcept;
   NvDirectEventSink loadSink() const noexcept;
 
   static void cbReady(void* ctx, uint32_t surfaceId, uint32_t reloadGen, uint32_t sessionId,
@@ -57,7 +60,8 @@ class AppleVideoHost final : public nv::hybrid::HybridVideoHost {
   static void cbError(void* ctx, uint32_t surfaceId, uint32_t reloadGen, uint32_t sessionId,
                       int32_t code, const char* msgUtf8, size_t msgLen) noexcept;
 
-  NvVideoAppleRegistryRef registry_;
+  mutable std::mutex init_mu_;
+  mutable std::atomic<NvVideoAppleRegistryRef> registry_{nullptr};
   bool owns_registry_{false};
   mutable std::mutex sink_mu_;
   NvDirectEventSink sink_{nullptr, nullptr};

@@ -68,7 +68,15 @@
 
 struct NativeViewCameraAppleCore {
   NvModCameraHostOps ops;
-  void* retained_obj;
+  os_unfair_lock init_lock;
+  _Atomic(void*) retained_obj;
+  bool destroyed;
+  bool has_pending_sink;
+  NvDirectEventSink pending_sink;
+  NvCameraAppleFrameFn pending_frame_cb;
+  void* pending_frame_ctx;
+  NvCameraAppleSessionClosedFn pending_session_closed_cb;
+  void* pending_session_closed_ctx;
 };
 
 struct NvCameraAppleRecorder {

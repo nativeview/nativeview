@@ -133,7 +133,16 @@ void validate_open_spec(const nv::hybrid::SurfaceOpenSpec& spec) {
 
 }  // namespace
 
-UiKitAppSceneHost::UiKitAppSceneHost() : core_host_(nv_app_scene_uikit_host_create()) {}
+UiKitAppSceneHost::UiKitAppSceneHost() = default;
+
+NvAppSceneUiKitHost* UiKitAppSceneHost::ensureCoreHost() noexcept {
+  if (auto* h = core_host_.load(std::memory_order_acquire); h != nullptr) return h;
+  std::lock_guard<std::mutex> lock(core_init_mu_);
+  if (auto* h = core_host_.load(std::memory_order_relaxed); h != nullptr) return h;
+  auto* created = nv_app_scene_uikit_host_create();
+  core_host_.store(created, std::memory_order_release);
+  return created;
+}
 
 UiKitAppSceneHost::~UiKitAppSceneHost() {
   {
@@ -142,9 +151,8 @@ UiKitAppSceneHost::~UiKitAppSceneHost() {
     surfaces_.clear();
     singletons_.clear();
   }
-  if (core_host_ != nullptr) {
-    nv_app_scene_uikit_host_destroy(core_host_);
-    core_host_ = nullptr;
+  if (auto* h = core_host_.exchange(nullptr, std::memory_order_acq_rel); h != nullptr) {
+    nv_app_scene_uikit_host_destroy(h);
   }
 }
 
@@ -204,7 +212,7 @@ int32_t UiKitAppSceneHost::realizeSurface(
     case nv::hybrid::SurfaceRole::AnchoredFlyout: {
       const nv::hybrid::ScreenRect a = rec.anchorRect.value_or(rec.bounds);
       return nv_app_scene_uikit_present_popover(
-          core_host_,
+          ensureCoreHost(),
           surface_id,
           NvAppSceneUiKitRect{a.x, a.y, a.width, a.height},
           rec.bounds.width,
@@ -216,7 +224,7 @@ int32_t UiKitAppSceneHost::realizeSurface(
     }
     case nv::hybrid::SurfaceRole::Sheet:
       return nv_app_scene_uikit_present_sheet(
-          core_host_,
+          ensureCoreHost(),
           surface_id,
           rec.title.data(),
           rec.title.size(),
@@ -441,13 +449,17 @@ void UiKitAppSceneHost::closeSurface(
     }
   }
   if (should_hibernate) {
-    (void)nv_app_scene_uikit_dismiss_presented(core_host_, surfaceId);
+    if (auto* h = core_host_.load(std::memory_order_acquire); h != nullptr) {
+      (void)nv_app_scene_uikit_dismiss_presented(h, surfaceId);
+    }
     emitState(surfaceId, nv::hybrid::SceneState::Hibernated);
     emitLifecycle(surfaceId, nv::hybrid::SurfaceLifecycleKind::Hibernated);
   } else if (should_request) {
     emitLifecycle(surfaceId, nv::hybrid::SurfaceLifecycleKind::CloseRequested);
   } else if (should_close) {
-    (void)nv_app_scene_uikit_dismiss_presented(core_host_, surfaceId);
+    if (auto* h = core_host_.load(std::memory_order_acquire); h != nullptr) {
+      (void)nv_app_scene_uikit_dismiss_presented(h, surfaceId);
+    }
     emitLifecycle(surfaceId, nv::hybrid::SurfaceLifecycleKind::Closed);
   }
 }
@@ -510,7 +522,9 @@ void UiKitAppSceneHost::setSurfaceState(
     if (it != surfaces_.end()) it->second.state = state;
   }
   if (state == nv::hybrid::SceneState::Hibernated && !was_hibernated) {
-    (void)nv_app_scene_uikit_dismiss_presented(core_host_, surfaceId);
+    if (auto* h = core_host_.load(std::memory_order_acquire); h != nullptr) {
+      (void)nv_app_scene_uikit_dismiss_presented(h, surfaceId);
+    }
   }
   if (changed) {
     emitState(surfaceId, state);
@@ -541,7 +555,7 @@ void UiKitAppSceneHost::reanchorFlyout(
   const auto& r = *spec.anchorRect;
   throw_if_error(
       nv_app_scene_uikit_reanchor_popover(
-          core_host_,
+          ensureCoreHost(),
           spec.surfaceId,
           NvAppSceneUiKitRect{r.x, r.y, r.width, r.height},
           static_cast<uint8_t>(spec.preferredEdge)),

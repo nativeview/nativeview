@@ -188,19 +188,31 @@ void AppleAppSceneHost::Impl::on_displays_changed_trampoline(void* ctx,
 }
 
 AppleAppSceneHost::Impl::Impl(AppleAppSceneHost* host_owner, NvDirectEventSink initial_sink)
-    : sink(initial_sink), owner(host_owner) {
-  core = nv_as_apple_core_create(NvAsAppleCallbacks{
+    : sink(initial_sink), owner(host_owner) {}
+
+NativeViewAsAppleCore* AppleAppSceneHost::Impl::ensure_core() noexcept {
+  if (auto* c = core.load(std::memory_order_acquire); c != nullptr) return c;
+  std::lock_guard<std::mutex> lock(core_init_mu);
+  if (auto* c = core.load(std::memory_order_relaxed); c != nullptr) return c;
+  bool is_alive = true;
+  {
+    std::lock_guard<std::mutex> mlock(mu);
+    is_alive = alive;
+  }
+  if (!is_alive) return nullptr;
+  NativeViewAsAppleCore* created = nv_as_apple_core_create(NvAsAppleCallbacks{
       .ctx = this,
       .on_displays_changed = &Impl::on_displays_changed_trampoline,
       .on_flyout_dismissed = &Impl::on_flyout_dismissed_trampoline,
   });
+  core.store(created, std::memory_order_release);
+  return created;
 }
 
 AppleAppSceneHost::Impl::~Impl() {
   shutdown();
-  if (core != nullptr) {
-    nv_as_apple_core_destroy(core);
-    core = nullptr;
+  if (auto* c = core.exchange(nullptr, std::memory_order_acq_rel); c != nullptr) {
+    nv_as_apple_core_destroy(c);
   }
 }
 
@@ -211,7 +223,10 @@ void AppleAppSceneHost::Impl::shutdown() noexcept {
     sink = NvDirectEventSink{nullptr, nullptr};
     delegate = HostDelegate{};
   }
-  if (core != nullptr) nv_as_apple_core_shutdown(core);
+  std::lock_guard<std::mutex> clock(core_init_mu);
+  if (auto* c = core.load(std::memory_order_acquire); c != nullptr) {
+    nv_as_apple_core_shutdown(c);
+  }
 }
 
 uint64_t AppleAppSceneHost::Impl::now_ns_locked() const noexcept {
@@ -244,7 +259,8 @@ PresenceSyncArgs AppleAppSceneHost::Impl::presence_sync_args_locked() const noex
 }
 
 int32_t AppleAppSceneHost::Impl::apply_presence_unlocked(PresenceSyncArgs args) noexcept {
-  return nv_as_apple_set_presence(core, static_cast<uint8_t>(args.requested), args.has_promoting);
+  return nv_as_apple_set_presence(
+      core.load(std::memory_order_acquire), static_cast<uint8_t>(args.requested), args.has_promoting);
 }
 
 void AppleAppSceneHost::Impl::emit_lifecycle(uint32_t sid, SurfaceLifecycleKind kind) {

@@ -29,22 +29,30 @@ void force_hide() noexcept {
   nv_splash_apple_force_hide();
 }
 
-AppleSplashHost::AppleSplashHost() noexcept
-    : handle_(nv_splash_apple_shared()), owns_handle_(false) {}
+AppleSplashHost::AppleSplashHost() noexcept = default;
 
 AppleSplashHost::AppleSplashHost(NvSplashAppleHandle* handle, bool owns_handle) noexcept
-    : handle_(handle != nullptr ? handle : nv_splash_apple_shared()),
-      owns_handle_(handle != nullptr && owns_handle) {}
+    : handle_(handle), owns_handle_(handle != nullptr && owns_handle) {}
+
+NvSplashAppleHandle* AppleSplashHost::ensureHandle() noexcept {
+  if (auto* h = handle_.load(std::memory_order_acquire); h != nullptr) return h;
+  auto* shared = nv_splash_apple_shared();
+  NvSplashAppleHandle* expected = nullptr;
+  if (handle_.compare_exchange_strong(expected, shared, std::memory_order_acq_rel)) {
+    return shared;
+  }
+  return expected;
+}
 
 AppleSplashHost::~AppleSplashHost() {
-  if (owns_handle_ && handle_ != nullptr) {
-    nv_splash_apple_destroy(handle_);
-    handle_ = nullptr;
+  auto* h = handle_.exchange(nullptr, std::memory_order_acq_rel);
+  if (owns_handle_ && h != nullptr) {
+    nv_splash_apple_destroy(h);
   }
 }
 
 void AppleSplashHost::preventAutoHide(NvSurfaceToken /*surface*/) {
-  const int32_t rc = nv_splash_apple_prevent_auto_hide(handle_);
+  const int32_t rc = nv_splash_apple_prevent_auto_hide(ensureHandle());
   if (rc < 0) {
     throw nv::host::DirectError(rc, "AppleSplashHost::preventAutoHide failed");
   }
@@ -55,7 +63,7 @@ void AppleSplashHost::hide(NvSurfaceToken /*surface*/, const nv::hybrid::SplashE
     throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid splash exit parameters");
   }
   const int32_t rc = nv_splash_apple_hide(
-      handle_, static_cast<uint8_t>(exit.kind), exit.durationMs, exit.scaleX1000);
+      ensureHandle(), static_cast<uint8_t>(exit.kind), exit.durationMs, exit.scaleX1000);
   if (rc < 0) {
     throw nv::host::DirectError(rc, "AppleSplashHost::hide failed");
   }
@@ -63,7 +71,7 @@ void AppleSplashHost::hide(NvSurfaceToken /*surface*/, const nv::hybrid::SplashE
 
 nv::hybrid::SplashState AppleSplashHost::state(NvSurfaceToken /*surface*/) {
   uint8_t raw = NV_SPLASH_STATE_HIDDEN;
-  const int32_t rc = nv_splash_apple_state(handle_, &raw);
+  const int32_t rc = nv_splash_apple_state(ensureHandle(), &raw);
   if (rc < 0) {
     throw nv::host::DirectError(rc, "AppleSplashHost::state failed");
   }
@@ -72,7 +80,7 @@ nv::hybrid::SplashState AppleSplashHost::state(NvSurfaceToken /*surface*/) {
 
 nv::hybrid::SplashMetrics AppleSplashHost::metrics(NvSurfaceToken /*surface*/) {
   NvSplashAppleMetrics raw{};
-  const int32_t rc = nv_splash_apple_metrics(handle_, &raw);
+  const int32_t rc = nv_splash_apple_metrics(ensureHandle(), &raw);
   if (rc < 0) {
     throw nv::host::DirectError(rc, "AppleSplashHost::metrics failed");
   }
@@ -89,11 +97,11 @@ nv::hybrid::SplashMetrics AppleSplashHost::metrics(NvSurfaceToken /*surface*/) {
 }
 
 void AppleSplashHost::attachWindow(void* native_window) noexcept {
-  nv_splash_apple_attach_window_handle(handle_, native_window);
+  nv_splash_apple_attach_window_handle(ensureHandle(), native_window);
 }
 
 void AppleSplashHost::notifyFirstFrame() noexcept {
-  nv_splash_apple_notify_first_frame_handle(handle_);
+  nv_splash_apple_notify_first_frame_handle(ensureHandle());
 }
 
 }  // namespace nv::splash::apple

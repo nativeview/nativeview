@@ -47,11 +47,25 @@ void on_save_done(
 
 }  // namespace
 
-AppleFilesystemHost::AppleFilesystemHost() : core_(nv_fs_apple_host_create()) {}
+AppleFilesystemHost::AppleFilesystemHost() = default;
 
 AppleFilesystemHost::~AppleFilesystemHost() {
-  nv_fs_apple_host_destroy(core_);
-  core_ = nullptr;
+  if (NvFsAppleHost* core = core_.exchange(nullptr, std::memory_order_acq_rel); core != nullptr) {
+    nv_fs_apple_host_destroy(core);
+  }
+}
+
+NvFsAppleHost* AppleFilesystemHost::ensure_core() noexcept {
+  if (NvFsAppleHost* existing = core_.load(std::memory_order_acquire); existing != nullptr) {
+    return existing;
+  }
+  std::lock_guard<std::mutex> lock(core_mu_);
+  if (NvFsAppleHost* existing = core_.load(std::memory_order_relaxed); existing != nullptr) {
+    return existing;
+  }
+  NvFsAppleHost* created = nv_fs_apple_host_create();
+  core_.store(created, std::memory_order_release);
+  return created;
 }
 
 std::string AppleFilesystemHost::standardPath(
@@ -84,7 +98,7 @@ void AppleFilesystemHost::pickFiles(
       .parent_handle = parent_handle_.load(std::memory_order_acquire),
   };
   auto* box = new PickDoneBox{std::move(on_done)};
-  nv_fs_apple_pick_files_async(core_, request_id, &c_opts, &on_pick_done, box);
+  nv_fs_apple_pick_files_async(ensure_core(), request_id, &c_opts, &on_pick_done, box);
 }
 
 void AppleFilesystemHost::saveFile(
@@ -105,11 +119,13 @@ void AppleFilesystemHost::saveFile(
       .parent_handle = parent_handle_.load(std::memory_order_acquire),
   };
   auto* box = new SaveDoneBox{std::move(on_done)};
-  nv_fs_apple_save_file_async(core_, request_id, &c_opts, &on_save_done, box);
+  nv_fs_apple_save_file_async(ensure_core(), request_id, &c_opts, &on_save_done, box);
 }
 
 void AppleFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
-  nv_fs_apple_cancel(core_, request_id);
+  if (NvFsAppleHost* core = core_.load(std::memory_order_acquire); core != nullptr) {
+    nv_fs_apple_cancel(core, request_id);
+  }
 }
 
 }  // namespace nv::filesystem::apple

@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 
 struct NvFsAppleHost;
 
@@ -39,7 +40,10 @@ class AppleFilesystemHost final : public nv::hybrid::HybridFilesystemHost {
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
  private:
-  NvFsAppleHost* core_ = nullptr;
+  NvFsAppleHost* ensure_core() noexcept;
+
+  std::mutex core_mu_;
+  std::atomic<NvFsAppleHost*> core_{nullptr};
   std::atomic<void*> parent_handle_{nullptr};
 };
 

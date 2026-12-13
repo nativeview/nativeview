@@ -7,6 +7,7 @@
 #include <nv/app_scene/policy.h>
 #include <nv/host/ascii.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -66,7 +67,8 @@ struct AppleAppSceneHost::Impl {
   std::unordered_map<std::string, uint32_t> singletons;
   std::optional<uint64_t> synthetic_now_ns;
   AppleAppSceneHost* owner = nullptr;
-  NativeViewAsAppleCore* core = nullptr;
+  std::mutex core_init_mu;
+  std::atomic<NativeViewAsAppleCore*> core{nullptr};
 
   struct ResolvedFlyout {
     nv::hybrid::ScreenRect bounds{};
@@ -83,6 +85,7 @@ struct AppleAppSceneHost::Impl {
   static void on_displays_changed_trampoline(void* ctx, const NvAsAppleDisplayInfo* raw,
                                              size_t count);
 
+  [[nodiscard]] NativeViewAsAppleCore* ensure_core() noexcept;
   void shutdown() noexcept;
   [[nodiscard]] uint64_t now_ns_locked() const noexcept;
   [[nodiscard]] NvDirectEventSink snapshot_sink();
