@@ -3,8 +3,10 @@
 
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
 use nativeview_abi::ColorScheme;
 use nativeview_backend_skia::PixelBuffer;
+#[cfg(target_os = "macos")]
 use nativeview_interop::AppPresence;
 use winit::window::{Window, WindowAttributes};
 
@@ -149,6 +151,8 @@ pub fn prestart_fast_launch(options: &DesktopPreviewOptions) -> FastLaunchGuard 
 pub(crate) struct MacosFastLaunch {
     #[cfg(target_os = "macos")]
     handle: *mut core::ffi::c_void,
+    #[cfg(target_os = "macos")]
+    handed_off: core::cell::Cell<bool>,
 }
 
 impl MacosFastLaunch {
@@ -193,7 +197,7 @@ impl MacosFastLaunch {
             };
             // SAFETY: `cfg` and its borrowed slices stay alive across the synchronous C call.
             let handle = unsafe { ffi::nv_macos_fast_launch_begin(&cfg) };
-            Self { handle }
+            Self { handle, handed_off: core::cell::Cell::new(false) }
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -210,11 +214,13 @@ impl MacosFastLaunch {
         Self::begin(options, prewarmed)
     }
 
-    pub(crate) fn is_enabled(&self) -> bool {
+    pub(crate) fn is_awaiting_handoff(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
             // SAFETY: `self.handle` is owned by `Self` until `Drop`.
-            !self.handle.is_null() && unsafe { ffi::nv_macos_fast_launch_is_enabled(self.handle) }
+            !self.handed_off.get()
+                && !self.handle.is_null()
+                && unsafe { ffi::nv_macos_fast_launch_is_enabled(self.handle) }
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -269,6 +275,7 @@ impl MacosFastLaunch {
     pub(crate) fn handoff(&self, window: &Window, activate: bool) {
         #[cfg(target_os = "macos")]
         {
+            self.handed_off.set(true);
             if !self.handle.is_null() {
                 let ns_win = ns_window_ptr(window);
                 // SAFETY: `ns_win` is a live `NSWindow*` on the main thread.
@@ -286,9 +293,12 @@ impl MacosFastLaunch {
 
     pub(crate) fn complete_deferred_init(&self) {
         #[cfg(target_os = "macos")]
-        if !self.handle.is_null() {
-            // SAFETY: idempotent main-thread completion call.
-            unsafe { ffi::nv_macos_fast_launch_complete_deferred_init(self.handle) };
+        {
+            self.handed_off.set(true);
+            if !self.handle.is_null() {
+                // SAFETY: idempotent main-thread completion call.
+                unsafe { ffi::nv_macos_fast_launch_complete_deferred_init(self.handle) };
+            }
         }
     }
 

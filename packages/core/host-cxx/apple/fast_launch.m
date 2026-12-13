@@ -11,6 +11,7 @@
 
 #include <ctype.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -144,8 +145,9 @@ typedef BOOL (*NvBoolClassMsgSend)(id, SEL);
 
 static _Atomic bool g_defer_appkit_init = false;
 static _Atomic bool g_ui_intelligence_deferred = false;
-static NvVoidMsgSend g_orig_ui_intelligence = NULL;
-static NvBoolClassMsgSend g_orig_writing_tools = NULL;
+static _Atomic(IMP) g_orig_ui_intelligence = NULL;
+static _Atomic(IMP) g_orig_writing_tools = NULL;
+static _Atomic uint64_t g_snap_tmp_seq = 0u;
 static bool g_swizzles_hooked = false;
 
 static void nv_swizzled_ui_intelligence(id self, SEL _cmd) {
@@ -153,26 +155,35 @@ static void nv_swizzled_ui_intelligence(id self, SEL _cmd) {
     atomic_store_explicit(&g_ui_intelligence_deferred, true, memory_order_release);
     return;
   }
-  if (g_orig_ui_intelligence) g_orig_ui_intelligence(self, _cmd);
+  IMP imp = atomic_load_explicit(&g_orig_ui_intelligence, memory_order_acquire);
+  if (imp) ((NvVoidMsgSend)imp)(self, _cmd);
 }
 
 static BOOL nv_swizzled_writing_tools_available(id self, SEL _cmd) {
   if (atomic_load_explicit(&g_defer_appkit_init, memory_order_acquire)) return NO;
-  return g_orig_writing_tools ? g_orig_writing_tools(self, _cmd) : NO;
+  IMP imp = atomic_load_explicit(&g_orig_writing_tools, memory_order_acquire);
+  return imp ? ((NvBoolClassMsgSend)imp)(self, _cmd) : NO;
 }
 
 static bool nv_install_appkit_swizzles(void) {
+  os_unfair_lock_lock(&g_lock);
   atomic_store_explicit(&g_defer_appkit_init, true, memory_order_release);
-  if (g_swizzles_hooked) return true;
+  if (g_swizzles_hooked) {
+    os_unfair_lock_unlock(&g_lock);
+    return true;
+  }
   bool any = false;
   Method m1 = class_getInstanceMethod([NSApplication class],
                                       sel_registerName("_registerApplicationWithUIIntelligence"));
   if (m1 && method_getNumberOfArguments(m1) == 2u) {
     const char* enc = method_getTypeEncoding(m1);
     if (enc && enc[0] == 'v') {
-      g_orig_ui_intelligence =
-          (NvVoidMsgSend)method_setImplementation(m1, (IMP)&nv_swizzled_ui_intelligence);
-      any = any || (g_orig_ui_intelligence != NULL);
+      IMP orig1 = method_getImplementation(m1);
+      if (orig1 && orig1 != (IMP)&nv_swizzled_ui_intelligence) {
+        atomic_store_explicit(&g_orig_ui_intelligence, orig1, memory_order_release);
+        (void)method_setImplementation(m1, (IMP)&nv_swizzled_ui_intelligence);
+        any = true;
+      }
     }
   }
   Class wtCls = NSClassFromString(@"NSWritingToolsCoordinator");
@@ -181,14 +192,29 @@ static bool nv_install_appkit_swizzles(void) {
     if (m2 && method_getNumberOfArguments(m2) == 2u) {
       const char* enc = method_getTypeEncoding(m2);
       if (enc && (enc[0] == 'B' || enc[0] == 'c')) {
-        g_orig_writing_tools = (NvBoolClassMsgSend)method_setImplementation(
-            m2, (IMP)&nv_swizzled_writing_tools_available);
-        any = any || (g_orig_writing_tools != NULL);
+        IMP orig2 = method_getImplementation(m2);
+        if (orig2 && orig2 != (IMP)&nv_swizzled_writing_tools_available) {
+          atomic_store_explicit(&g_orig_writing_tools, orig2, memory_order_release);
+          (void)method_setImplementation(m2, (IMP)&nv_swizzled_writing_tools_available);
+          any = true;
+        }
       }
     }
   }
   g_swizzles_hooked = any;
+  os_unfair_lock_unlock(&g_lock);
   return any;
+}
+
+static void nv_activate_app(void) {
+  if (@available(macOS 14.0, *)) {
+    [NSApp activate];
+  } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+  }
 }
 
 /* Phase 0: Parallel display-mode + Metal prewarm (never touches CFPreferences off-main). */
@@ -282,8 +308,12 @@ NvMacosFastLaunchHandle nv_macos_fast_launch_begin(const NvMacosFastLaunchConfig
   bool snap_hit = false;
   double titlebar_h = nv_default_titlebar_height();
 
-  if (config->initial_pixels && config->initial_pixels_w > 0u && config->initial_pixels_h > 0u &&
-      config->initial_pixels_bpr >= config->initial_pixels_w * 4u) {
+  if (config->initial_pixels && config->initial_pixels_w > 0u &&
+      config->initial_pixels_w <= kNvSnapMaxDim && config->initial_pixels_h > 0u &&
+      config->initial_pixels_h <= kNvSnapMaxDim &&
+      (uint64_t)config->initial_pixels_bpr >= (uint64_t)config->initial_pixels_w * 4ULL &&
+      (uint64_t)config->initial_pixels_bpr * (uint64_t)config->initial_pixels_h <=
+          kNvSnapMaxPixelsBytes) {
     pixels = config->initial_pixels;
     px_w = config->initial_pixels_w;
     px_h = config->initial_pixels_h;
@@ -351,7 +381,6 @@ NvMacosFastLaunchHandle nv_macos_fast_launch_begin(const NvMacosFastLaunchConfig
 
   nv_paint_skylight_surface(ctx, frame_w, frame_h, content_h, titlebar_h, dark, pixels, px_w,
                             px_h, bpr, pix_fmt);
-  nv_unmap_snapshot(&disk_snap);
   CGContextFlush(ctx);
 
   const CGRect local_rect = CGRectMake(0.0, 0.0, frame_w, frame_h);
@@ -361,6 +390,7 @@ NvMacosFastLaunchHandle nv_macos_fast_launch_begin(const NvMacosFastLaunchConfig
     (void)g_sl.release_region(local_reg);
   }
   CGContextRelease(ctx);
+  nv_unmap_snapshot(&disk_snap);
 
   (void)g_sl.order_window(cid, wid, kNvCgsOrderAbove, 0u);
   os_unfair_lock_lock(&g_lock);
@@ -393,14 +423,10 @@ NvMacosFastLaunchRect nv_macos_fast_launch_planned_rect(NvMacosFastLaunchHandle 
 
 void nv_macos_fast_launch_prepare_window(NvMacosFastLaunchHandle handle, void* ns_window) {
   if (!ns_window) return;
-  bool suppress = false;
-  if (handle) {
-    suppress = handle->disable_initial_anim;
-  } else {
-    os_unfair_lock_lock(&g_lock);
-    suppress = g_active_handle && g_active_handle->disable_initial_anim;
-    os_unfair_lock_unlock(&g_lock);
-  }
+  os_unfair_lock_lock(&g_lock);
+  NvMacosFastLaunchState* s = handle ? handle : g_active_handle;
+  const bool suppress = s && s->disable_initial_anim;
+  os_unfair_lock_unlock(&g_lock);
   if (!suppress) return;
   NSWindow* win = (__bridge NSWindow*)ns_window;
   win.animationBehavior = NSWindowAnimationBehaviorNone;
@@ -419,6 +445,7 @@ void nv_macos_fast_launch_handoff(NvMacosFastLaunchHandle handle, void* ns_windo
     s->planned.skylight_active = 0u;
     if (g_orphan_wid == wid) { g_orphan_cid = 0u; g_orphan_wid = 0u; }
     suppress = s->disable_initial_anim;
+    s->disable_initial_anim = false;
     can_atomic = (cid != 0u && wid != 0u && nv_sl_ready(&g_sl));
   }
   os_unfair_lock_unlock(&g_lock);
@@ -430,13 +457,13 @@ void nv_macos_fast_launch_handoff(NvMacosFastLaunchHandle handle, void* ns_windo
   if (can_atomic) {
     (void)g_sl.disable_update(cid);
     [win makeKeyAndOrderFront:nil];
-    if (activate) [NSApp activate];
+    if (activate) nv_activate_app();
     (void)g_sl.order_window(cid, wid, kNvCgsOrderOut, 0u);
     (void)g_sl.reenable_update(cid);
     (void)g_sl.release_window(cid, wid);
   } else {
     [win makeKeyAndOrderFront:nil];
-    if (activate) [NSApp activate];
+    if (activate) nv_activate_app();
   }
 
   if (suppress) {
@@ -464,9 +491,10 @@ void nv_macos_fast_launch_handoff(NvMacosFastLaunchHandle handle, void* ns_windo
 void nv_macos_fast_launch_complete_deferred_init(NvMacosFastLaunchHandle handle) {
   (void)handle;
   atomic_store_explicit(&g_defer_appkit_init, false, memory_order_release);
+  IMP orig_imp = atomic_load_explicit(&g_orig_ui_intelligence, memory_order_acquire);
   if (atomic_exchange_explicit(&g_ui_intelligence_deferred, false, memory_order_acq_rel) &&
-      g_orig_ui_intelligence) {
-    NvVoidMsgSend orig = g_orig_ui_intelligence;
+      orig_imp) {
+    NvVoidMsgSend orig = (NvVoidMsgSend)orig_imp;
     dispatch_async(dispatch_get_main_queue(), ^{
       if (NSApp != nil) orig(NSApp, sel_registerName("_registerApplicationWithUIIntelligence"));
     });
@@ -480,7 +508,10 @@ bool nv_macos_fast_launch_save_snapshot(const char* frame0_path, const uint8_t* 
                                         uint64_t app_build_id, uint64_t env_hash, bool dark_mode,
                                         void* ns_window) {
   if (!frame0_path || !frame0_path[0] || !pixels || !px_w || !px_h ||
-      bytes_per_row < px_w * 4u || content_w_dips < 1 || content_h_dips < 1) {
+      px_w > kNvSnapMaxDim || px_h > kNvSnapMaxDim ||
+      (uint64_t)bytes_per_row < (uint64_t)px_w * 4ULL ||
+      (uint64_t)bytes_per_row * (uint64_t)px_h > kNvSnapMaxPixelsBytes ||
+      content_w_dips < 1 || content_h_dips < 1) {
     return false;
   }
   float tb = titlebar_h;
@@ -507,11 +538,13 @@ bool nv_macos_fast_launch_save_snapshot(const char* frame0_path, const uint8_t* 
 
   const size_t n = strlen(frame0_path);
   char* snap_path = (char*)malloc(n + 6u);
-  char* tmp_path = (char*)malloc(n + 32u);
+  char* tmp_path = (char*)malloc(n + 64u);
   if (!snap_path || !tmp_path) { free(snap_path); free(tmp_path); return false; }
+  const uint64_t seq = atomic_fetch_add_explicit(&g_snap_tmp_seq, 1u, memory_order_relaxed);
   snprintf(snap_path, n + 6u, "%s.snap", frame0_path);
-  snprintf(tmp_path, n + 32u, "%s.snap.tmp.%ld", frame0_path, (long)getpid());
-  const int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  snprintf(tmp_path, n + 64u, "%s.snap.tmp.%ld.%llu", frame0_path, (long)getpid(),
+           (unsigned long long)seq);
+  const int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
   if (fd < 0) { free(snap_path); free(tmp_path); return false; }
 
   const uint8_t* chunks[2] = {(const uint8_t*)&hdr, pixels};
@@ -520,7 +553,12 @@ bool nv_macos_fast_launch_save_snapshot(const char* frame0_path, const uint8_t* 
   for (int c = 0; c < 2 && ok; ++c) {
     for (size_t off = 0u; off < lens[c];) {
       const ssize_t w = write(fd, chunks[c] + off, lens[c] - off);
-      if (w <= 0) { ok = false; break; }
+      if (w < 0) {
+        if (errno == EINTR) continue;
+        ok = false;
+        break;
+      }
+      if (w == 0) { ok = false; break; }
       off += (size_t)w;
     }
   }

@@ -91,34 +91,36 @@ void headless_runtime_wake_cb(void *ctx) {
   BOOL _frame0Saved;
 }
 
-- (void)setPendingModule:(std::future<std::optional<nv::host::AppModule>>)pendingModule {
-  _pendingModule = std::move(pendingModule);
-}
-
-- (void)setFastLaunchHandle:(NvMacosFastLaunchHandle)handle {
-  _fastLaunch = handle;
-}
+- (void)setPendingModule:(std::future<std::optional<nv::host::AppModule>>)pendingModule { _pendingModule = std::move(pendingModule); }
+- (void)setFastLaunchHandle:(NvMacosFastLaunchHandle)handle { _fastLaunch = handle; }
 
 - (void)_deliverUrl:(nullable NSString *)url {
+  if (url.length == 0) return;
+  if (_osModules == nullptr) _osModules = std::make_unique<nv::macos::DirectOsModules>();
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
   const bool preAttach = !_launchFinished && self.dylibPath.length == 0 &&
                          (self.initialPresence == nv::hybrid::AppPresence::Standard || self.pairConnect.length > 0) &&
                          nv_companion_apple_should_attach_for_pair(self.pairConnect);
   if (nv_companion_apple_route_url(url, preAttach)) return;
 #endif
-  if (const char *utf8 = url.UTF8String; utf8 != nullptr && _osModules != nullptr) {
-    (void)_osModules->linking().handleIncomingUrl(utf8);
-  }
+  if (const char *utf8 = url.UTF8String; utf8 != nullptr) (void)_osModules->linking().handleIncomingUrl(utf8);
 }
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification {
   (void)notification;
   nv_macos_fast_launch_trace(_fastLaunch, "will_finish_launching");
-  _osModules = std::make_unique<nv::macos::DirectOsModules>();
+  if (_osModules == nullptr) _osModules = std::make_unique<nv::macos::DirectOsModules>();
   [self _deliverUrl:self.launchUrl];
   const bool isStandardWindow =
       self.initialPresence == nv::hybrid::AppPresence::Standard || self.pairConnect.length > 0;
-  if (isStandardWindow && nv_macos_fast_launch_is_enabled(_fastLaunch)) {
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION && !(defined(NV_STATIC_APP_LINKED) && NV_STATIC_APP_LINKED) && !(defined(NV_STATIC_APP) && NV_STATIC_APP)
+  const bool deferForColdUrls = (self.dylibPath.length == 0);
+#else
+  NSAppleEventDescriptor *ae = [[NSAppleEventManager sharedAppleEventManager] currentAppleEvent];
+  const AEEventID eid = ae != nil ? ae.eventID : 0u;
+  const bool deferForColdUrls = (eid == 0x4755524Cu /* kAEGetURL */ || eid == 0x6F646F63u /* kAEOpenDocuments */);
+#endif
+  if (isStandardWindow && !deferForColdUrls && nv_macos_fast_launch_is_enabled(_fastLaunch)) {
     const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
     [self _setupWindowManagerWithApi:api];
     [self _bootPrimaryWindowWithApi:api];
@@ -159,12 +161,9 @@ void headless_runtime_wake_cb(void *ctx) {
 }
 
 - (void)_cancelSignalSources {
-  if (self.headlessWakeSource != nil) dispatch_source_cancel(self.headlessWakeSource);
-  if (self.sigintSource != nil) dispatch_source_cancel(self.sigintSource);
-  if (self.sigtermSource != nil) dispatch_source_cancel(self.sigtermSource);
-  self.headlessWakeSource = nil;
-  self.sigintSource = nil;
-  self.sigtermSource = nil;
+  if (self.headlessWakeSource != nil) { dispatch_source_cancel(self.headlessWakeSource); self.headlessWakeSource = nil; }
+  if (self.sigintSource != nil) { dispatch_source_cancel(self.sigintSource); self.sigintSource = nil; }
+  if (self.sigtermSource != nil) { dispatch_source_cancel(self.sigtermSource); self.sigtermSource = nil; }
 }
 
 - (void)_teardownAll {
@@ -187,9 +186,7 @@ void headless_runtime_wake_cb(void *ctx) {
   _fastLaunch = nullptr;
 }
 
-- (void)dealloc {
-  [self _teardownAll];
-}
+- (void)dealloc { [self _teardownAll]; }
 
 - (void)_resolvePendingModuleWithApi:(const NvRuntimeApi *)api {
   if (_pendingModule.valid()) {

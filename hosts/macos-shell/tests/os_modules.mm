@@ -15,6 +15,7 @@
 #include <nv/host/testing/pack_direct_conformance.generated.hpp>
 #include <nv/host/platform/macos_fast_launch.h>
 #include <nv/host/testing/scratch_dir.hpp>
+#include <nv/host/xxh64.h>
 
 #include <atomic>
 #include <cstdio>
@@ -613,6 +614,55 @@ int main() {
           NvMacosFastLaunchHandle hMiss = nv_macos_fast_launch_begin(&warmCfg);
           CHECK(hMiss != nullptr && nv_macos_fast_launch_planned_rect(hMiss).snapshot_hit == 0u);
           nv_macos_fast_launch_destroy(hMiss);
+
+          // Snapshot overflow/cap/corrupt/non-regular rejection + post-handoff animation restore.
+          CHECK(!nv_macos_fast_launch_save_snapshot(f0Path.UTF8String, pixels.data(), 0x40000001u, 1u, 4u,
+              NV_MACOS_FAST_LAUNCH_PIXELS_BGRA8_PREMUL, 400, 300, static_cast<float>(scale), 32.0f, buildA, envLight, false, nullptr));
+          CHECK(!nv_macos_fast_launch_save_snapshot(f0Path.UTF8String, pixels.data(), 16385u, 1u, 16385u * 4u,
+              NV_MACOS_FAST_LAUNCH_PIXELS_BGRA8_PREMUL, 400, 300, static_cast<float>(scale), 32.0f, buildA, envLight, false, nullptr));
+          NSData *validSnap = [NSData dataWithContentsOfFile:[f0Path stringByAppendingString:@".snap"]];
+          CHECK(validSnap != nil && validSnap.length > 64u);
+          auto checkReject = [&](NSData *payload, const char *suffix) {
+            const std::string p = f0Dir.file(suffix);
+            [payload writeToFile:[NSString stringWithUTF8String:(p + ".snap").c_str()] atomically:YES];
+            NvMacosFastLaunchConfig c = warmCfg;
+            c.app_build_id = buildA; c.frame0_path = p.c_str();
+            NvMacosFastLaunchHandle h = nv_macos_fast_launch_begin(&c);
+            CHECK(h != nullptr && nv_macos_fast_launch_planned_rect(h).snapshot_hit == 0u);
+            nv_macos_fast_launch_destroy(h);
+          };
+          checkReject([NSData dataWithBytes:"NVSP" length:4u], "trunc.nv02");
+          if (validSnap.length >= 64u) {
+            auto forge = [&](uint32_t w, uint32_t h, uint32_t bpr, bool badHash) {
+              NSMutableData *d = [NSMutableData dataWithLength:64u + static_cast<size_t>(bpr) * h];
+              auto *hdr = static_cast<uint8_t *>(d.mutableBytes);
+              std::memcpy(hdr, validSnap.bytes, 64u);
+              std::memcpy(hdr + 32, &w, 4); std::memcpy(hdr + 36, &h, 4); std::memcpy(hdr + 40, &bpr, 4);
+              uint64_t hash = nv_xxh64(hdr, 56u, UINT64_C(0x4E56534E41503031)) ^ (badHash ? 1u : 0u);
+              std::memcpy(hdr + 56, &hash, 8);
+              return d;
+            };
+            checkReject(forge(0x40000001u, 1u, 4u, false), "overflow.nv02");
+            checkReject(forge(16385u, 1u, 16385u * 4u, false), "toowide.nv02");
+            checkReject(forge(pxW, pxH, pxW * 4u, true), "badhash.nv02");
+          }
+          const std::string dirBase = f0Dir.file("dirsnap.nv02");
+          [[NSFileManager defaultManager] createDirectoryAtPath:[NSString stringWithUTF8String:(dirBase + ".snap").c_str()]
+                                    withIntermediateDirectories:YES attributes:nil error:nil];
+          warmCfg.app_build_id = buildA; warmCfg.frame0_path = dirBase.c_str();
+          NvMacosFastLaunchHandle hDir = nv_macos_fast_launch_begin(&warmCfg);
+          CHECK(hDir != nullptr && nv_macos_fast_launch_planned_rect(hDir).snapshot_hit == 0u);
+          auto makeWin = [] {
+            return [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
+                styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+          };
+          NSWindow *w1 = makeWin(), *w2 = makeWin();
+          nv_macos_fast_launch_prepare_window(hDir, (__bridge void *)w1);
+          CHECK(w1.animationBehavior == NSWindowAnimationBehaviorNone);
+          nv_macos_fast_launch_handoff(hDir, nullptr, false);
+          nv_macos_fast_launch_prepare_window(hDir, (__bridge void *)w2);
+          CHECK(w2.animationBehavior == NSWindowAnimationBehaviorDefault);
+          nv_macos_fast_launch_destroy(hDir);
           ::unsetenv("NV_DISABLE_SKYLIGHT_LAUNCH");
           ::unsetenv("NV_DISABLE_APPKIT_SWIZZLE");
         }

@@ -21,7 +21,9 @@
 enum {
   kNvSnapMagic = 0x5053564Eu,
   kNvSnapVersion = 1u,
+  kNvSnapMaxDim = 16384u,
 };
+static const uint64_t kNvSnapMaxPixelsBytes = 128ULL * 1024ULL * 1024ULL;
 
 typedef struct NvSnapshotHeader {
   uint32_t magic;
@@ -88,8 +90,11 @@ static bool nv_load_snapshot(const char* frame0_path, const NvMacosFastLaunchCon
   free(snap_path);
   if (fd < 0) return false;
 
+  const uint64_t max_file_size = (uint64_t)sizeof(NvSnapshotHeader) + kNvSnapMaxPixelsBytes;
   struct stat st;
-  if (fstat(fd, &st) != 0 || st.st_size < (off_t)sizeof(NvSnapshotHeader)) {
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+      st.st_size < (off_t)sizeof(NvSnapshotHeader) ||
+      (uint64_t)st.st_size > max_file_size) {
     close(fd);
     return false;
   }
@@ -106,11 +111,13 @@ static bool nv_load_snapshot(const char* frame0_path, const NvMacosFastLaunchCon
       hdr.header_xxh64 == nv_hash_snapshot_header(&hdr) &&
       hdr.content_w_dips == (uint32_t)cfg->content_width &&
       hdr.content_h_dips == (uint32_t)cfg->content_height &&
-      hdr.px_w > 0u && hdr.px_h > 0u && hdr.bytes_per_row >= hdr.px_w * 4u &&
+      hdr.px_w > 0u && hdr.px_w <= kNvSnapMaxDim &&
+      hdr.px_h > 0u && hdr.px_h <= kNvSnapMaxDim &&
+      (uint64_t)hdr.bytes_per_row >= (uint64_t)hdr.px_w * 4ULL &&
       hdr.dark_mode == (dark ? 1u : 0u) && fabs((double)hdr.scale - scale) < 0.05 &&
       (cfg->app_build_id == 0u || hdr.app_build_id == cfg->app_build_id) &&
       (cfg->env_hash == 0u || hdr.env_hash == cfg->env_hash) &&
-      expected_px <= (128ULL * 1024ULL * 1024ULL) &&
+      expected_px <= kNvSnapMaxPixelsBytes &&
       file_size == sizeof(NvSnapshotHeader) + (size_t)expected_px;
   if (!ok) {
     (void)munmap(mapped, file_size);
@@ -136,7 +143,8 @@ static void nv_paint_skylight_surface(CGContextRef ctx, CGFloat frame_w, CGFloat
   CGContextSetRGBFillColor(ctx, bg, bg, dark ? 0.122 : 0.970, 1.0);
   CGContextFillRect(ctx, full);
 
-  if (pixels && px_w > 0u && px_h > 0u && bpr >= px_w * 4u) {
+  if (pixels && px_w > 0u && px_w <= kNvSnapMaxDim && px_h > 0u && px_h <= kNvSnapMaxDim &&
+      (uint64_t)bpr >= (uint64_t)px_w * 4ULL) {
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (!cs) cs = CGColorSpaceCreateDeviceRGB();
     if (cs) {

@@ -388,7 +388,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .clone();
         let is_primary = presentation.is_primary();
         let mut attrs = build_window_attributes(&desc);
-        if is_primary && let Some(fl) = self.macos_fast_launch.as_ref() {
+        let fast_handoff =
+            is_primary && self.macos_fast_launch.as_ref().is_some_and(|fl| fl.is_awaiting_handoff());
+        if fast_handoff && let Some(fl) = self.macos_fast_launch.as_ref() {
             attrs = fl.apply_planned_position(attrs);
         }
         let window = match event_loop.create_window(attrs) {
@@ -406,8 +408,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
         };
         let a11y_adapter = self.host_services.create_a11y_adapter(event_loop, &window, proxy.clone());
-        let fast_handoff = is_primary && self.macos_fast_launch.as_ref().is_some_and(|fl| fl.is_enabled());
-        if let Some(fl) = self.macos_fast_launch.as_ref() { fl.prepare_window(&window, is_primary); }
+        if fast_handoff && let Some(fl) = self.macos_fast_launch.as_ref() { fl.prepare_window(&window, true); }
         if !fast_handoff { window.set_visible(true); }
         let presenter = match create_presenter(&window, self.options.preferred_backend, self.options.vsync) {
             Ok(p) => p,
@@ -487,7 +488,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         sw.sync_ime_state();
         if is_primary {
             let _ = sw.present_pixels();
-            if let Some(fl) = self.macos_fast_launch.as_ref() { fl.handoff(&sw.window, true); }
+            if fast_handoff && let Some(fl) = self.macos_fast_launch.as_ref() { fl.handoff(&sw.window, true); }
         }
         sw.request_redraw();
         self.surface_to_window.insert(surface_id, window_id);
