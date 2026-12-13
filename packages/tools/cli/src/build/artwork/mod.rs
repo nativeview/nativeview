@@ -6,7 +6,7 @@ use std::collections::btree_map::Entry;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nativeview_cli::manifest::AppSection;
+use nativeview_cli::manifest::{AppSection, NvManifest};
 use nativeview_image::cache::{decode_png, encode_rgb_png, encode_rgba_png};
 use nativeview_resources::{AssetBytes, DEFAULT_MAX_ASSET_BYTES, read_contained_file};
 use tiny_skia::{BlendMode, FilterQuality, Pixmap, PixmapPaint, Transform};
@@ -31,7 +31,7 @@ struct Source {
 impl<'a> Artwork<'a> {
     pub(crate) fn new(root: &'a Path) -> Self {
         Self {
-            root,
+            root: NvManifest::app_dir_for(root),
             files: BTreeMap::new(),
         }
     }
@@ -53,6 +53,11 @@ impl<'a> Artwork<'a> {
                 }))
             }
         }
+    }
+
+    /// Web launch images are served directly from their original source bytes.
+    pub(crate) fn bytes(&mut self, rel: &str) -> Result<&[u8], String> {
+        Ok(&self.source(rel)?.bytes)
     }
 
     pub(crate) fn image(&mut self, rel: &str) -> Result<&Image, String> {

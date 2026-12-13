@@ -15,7 +15,7 @@ pub(crate) fn linux_icon_png(manifest_dir: &Path, app: &AppSection) -> Result<Ve
         return artwork.image(rel)?.icon(256);
     }
     if let Some(rel) = app.splash.as_ref().and_then(|s| s.image.as_deref())
-        && manifest_dir.join(rel).is_file()
+        && artwork.root.join(rel).is_file()
     {
         return Ok(artwork.image(rel)?.splash(256, 1.0)?.bytes);
     }

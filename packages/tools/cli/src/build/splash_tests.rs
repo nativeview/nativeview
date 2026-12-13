@@ -278,7 +278,7 @@ fn stages_macos_resources_and_web_splash_assets_and_xcode_resources_phase() {
         "<!doctype html><html><head><title>App</title></head><body><main></main></body></html>",
     )
     .unwrap();
-    stage_web_splash(dir.path(), &web_stage, "index.html", &splash).expect("stage web splash");
+    stage_web_splash(&mut artwork, &web_stage, "index.html", &splash).expect("stage web splash");
     assert!(web_stage.join("assets/branding/logo.svg").is_file());
     assert!(web_stage.join("assets/branding/logo-dark.png").is_file());
     let staged_html = fs::read_to_string(web_stage.join("index.html")).unwrap();

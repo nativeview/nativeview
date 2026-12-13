@@ -453,22 +453,24 @@ impl NvManifest {
         Self::parse_toml(&raw)
     }
 
-    /// Strictly loads `<manifest_dir>/nativeview.toml` if present (or `../nativeview.toml` when
-    /// `manifest_dir` is a leaf `cdylib/` crate), else returns [`Self::default`].
-    pub fn load_for_dir(manifest_dir: &Path) -> Result<Self, ManifestError> {
-        let path = manifest_dir.join("nativeview.toml");
-        if path.is_file() {
-            return Self::load_file(&path);
-        }
-        if manifest_dir.file_name().and_then(|n| n.to_str()) == Some("cdylib")
-            && let Some(parent) = manifest_dir.parent()
+    /// The directory containing the app manifest and its relative artwork. A leaf
+    /// `cdylib/` crate can inherit the enclosing app's manifest unless it has its own.
+    #[must_use]
+    pub fn app_dir_for(crate_dir: &Path) -> &Path {
+        if crate_dir.file_name().and_then(|n| n.to_str()) == Some("cdylib")
+            && !crate_dir.join("nativeview.toml").is_file()
+            && let Some(parent) = crate_dir.parent()
+            && parent.join("nativeview.toml").is_file()
         {
-            let parent_path = parent.join("nativeview.toml");
-            if parent_path.is_file() {
-                return Self::load_file(&parent_path);
-            }
+            return parent;
         }
-        Ok(Self::default())
+        crate_dir
+    }
+
+    /// Loads the app's `nativeview.toml` if present, otherwise returns [`Self::default`].
+    pub fn load_for_dir(manifest_dir: &Path) -> Result<Self, ManifestError> {
+        let path = Self::app_dir_for(manifest_dir).join("nativeview.toml");
+        if path.is_file() { Self::load_file(&path) } else { Ok(Self::default()) }
     }
 
     /// Resolved human-readable app display name (defaults to `info.package_name`).

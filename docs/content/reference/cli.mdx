@@ -136,7 +136,7 @@ cargo nv build packages/modules/app-scene/example -t web
 
 ### App icons
 
-Set `icon` in the `[app]` section of `nativeview.toml`. The path is relative to the app directory. Use a self-contained SVG or PNG. A square source fills the icon. Other shapes are centered and scaled to fit without stretching.
+Set `icon` in the `[app]` section of `nativeview.toml`. The path is relative to the directory containing `nativeview.toml`, including when a `cdylib/` crate inherits its parent’s manifest. Use a self-contained SVG or PNG. A square source fills the icon. Other shapes are centered and scaled to fit without stretching.
 
 ```toml
 [app]

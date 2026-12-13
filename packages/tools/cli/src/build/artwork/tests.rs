@@ -447,3 +447,39 @@ fn web_manifests_resolve_to_png_files_without_a_splash() {
         assert!(manifest.get("icons").is_none());
     }
 }
+
+#[test]
+fn inherited_manifest_owns_artwork_until_the_leaf_declares_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let leaf = root.join("cdylib");
+    fs::create_dir(&leaf).unwrap();
+    let manifest =
+        "[app]\nicon = 'mark.svg'\n[app.splash]\nbackground = '#112233'\nimage = 'mark.svg'";
+    fs::write(root.join("nativeview.toml"), manifest).unwrap();
+    fs::write(root.join("mark.svg"), WIDE).unwrap();
+    fs::write(leaf.join("mark.svg"), "bad").unwrap();
+    let inherited = NvManifest::load_for_dir(&leaf).unwrap();
+    let bytes = linux_icon_png(&leaf, &inherited.app).unwrap();
+    assert_eq!(decode_png(&bytes).unwrap().width(), 256);
+    let mut stamp = Vec::new();
+    let mut artwork = Artwork::new(&leaf);
+    artwork.append_stamp(&inherited.app, &mut stamp).unwrap();
+    assert_eq!(artwork.files.len(), 1);
+    fs::write(leaf.join("nativeview.toml"), manifest).unwrap();
+    let local = NvManifest::load_for_dir(&leaf).unwrap();
+    assert!(
+        linux_icon_png(&leaf, &local.app)
+            .unwrap_err()
+            .contains("mark.svg")
+    );
+    fs::remove_file(leaf.join("mark.svg")).unwrap();
+    assert!(
+        linux_icon_png(&leaf, &local.app)
+            .unwrap_err()
+            .contains("not found")
+    );
+    fs::remove_file(leaf.join("nativeview.toml")).unwrap();
+    fs::remove_file(root.join("nativeview.toml")).unwrap();
+    assert_eq!(NvManifest::app_dir_for(&leaf), leaf);
+}

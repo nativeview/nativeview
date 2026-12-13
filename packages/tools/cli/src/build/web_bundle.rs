@@ -126,15 +126,18 @@ pub(crate) fn stage_app_assets(manifest_dir: &Path, stage: &Path) -> Result<(), 
 /// Stages `[app.splash]` image assets under `<stage>/assets/...` and injects `#nv-splash` markup
 /// and CSS into the staged `index.html` (idempotent if `#nv-splash` is already authored).
 pub(crate) fn stage_web_splash(
-    manifest_dir: &Path,
+    artwork: &mut Artwork<'_>,
     stage: &Path,
     index_rel: &str,
     splash: &SplashSection,
 ) -> Result<(), String> {
     for rel in [splash.image.as_deref(), splash.dark_image.as_deref()].into_iter().flatten() {
-        let src = manifest_dir.join(rel);
+        let bytes = artwork.bytes(rel)?;
         let dst = stage.join(SplashSection::web_asset_rel_path(rel));
-        copy_file_ensuring_parent(&src, &dst)?;
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
+        }
+        fs::write(&dst, bytes).map_err(|e| format!("failed to write '{}': {e}", dst.display()))?;
     }
     let index_path = stage.join(index_rel);
     let html = fs::read_to_string(&index_path)
@@ -267,13 +270,12 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         &pwa_guard.path().join(&manifest.web.index),
     )?;
     let mut artwork = Artwork::new(&app.manifest_dir);
-    let icon = manifest.app.icon.as_deref().map(|rel| artwork.image(rel)).transpose()?;
+    if let Some(rel) = &manifest.app.icon {
+        stage_web_icons(pwa_guard.path(), artwork.image(rel)?, &WebSection::PWA_ICON_SIZES)?;
+    }
     stage_app_assets(&app.manifest_dir, pwa_guard.path())?;
     if let Some(splash) = &manifest.app.splash {
-        stage_web_splash(&app.manifest_dir, pwa_guard.path(), &manifest.web.index, splash)?;
-    }
-    if let Some(image) = icon {
-        stage_web_icons(pwa_guard.path(), image, &WebSection::PWA_ICON_SIZES)?;
+        stage_web_splash(&mut artwork, pwa_guard.path(), &manifest.web.index, splash)?;
     }
     if manifest.app.has_package_artwork() {
         stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &app.manifest_app_info())?;
@@ -300,8 +302,8 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         for asset in &ext.assets {
             copy_file_ensuring_parent(&web_src.join(asset), &guard.path().join(asset))?;
         }
-        if let Some(image) = icon {
-            stage_web_icons(guard.path(), image, &WebSection::EXTENSION_ICON_SIZES)?;
+        if let Some(rel) = &manifest.app.icon {
+            stage_web_icons(guard.path(), artwork.image(rel)?, &WebSection::EXTENSION_ICON_SIZES)?;
         }
         copy_dir_contents(&pwa_pkg, &guard.path().join("pkg"))?;
         Some(guard)
