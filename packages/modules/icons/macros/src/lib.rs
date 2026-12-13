@@ -45,7 +45,7 @@ use std::path::{Path, PathBuf};
 use nativeview_icons::{split_icon_id, IconPack};
 use nativeview_svg::macro_support::{
     compile_error, group, ident, parse_plain_string, path, punct, single_string_arg,
-    static_words_block, svg_picture_block,
+    static_words_block, svg_picture_block, PictureBinding,
 };
 use proc_macro::{Delimiter, Literal, TokenStream, TokenTree};
 
@@ -146,7 +146,7 @@ fn emit_baked_icon(baked: BakedIcon) -> TokenStream {
     tail.push(punct(';'));
     tail.push(ident("ICON"));
 
-    svg_picture_block(&baked.path, &baked.words, tail)
+    svg_picture_block(&baked.path, &baked.words, PictureBinding::Static, tail)
 }
 
 fn emit_baked_pack(baked: BakedPack) -> TokenStream {

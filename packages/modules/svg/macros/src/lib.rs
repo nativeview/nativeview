@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use nativeview_store::FlatResource;
 use nativeview_svg::macro_support::{
-    compile_error, ident, parse_svg_file, single_string_arg, svg_picture_block,
+    compile_error, ident, parse_svg_file, single_string_arg, svg_picture_block, PictureBinding,
 };
 use nativeview_svg::{SvgMarkupError, SvgPicture};
 use proc_macro::TokenStream;
@@ -48,7 +48,7 @@ struct BakedPicture {
 }
 
 fn emit_baked_picture(baked: BakedPicture) -> TokenStream {
-    svg_picture_block(&baked.path, &baked.words, vec![ident("PIC")])
+    svg_picture_block(&baked.path, &baked.words, PictureBinding::Value, vec![ident("PIC")])
 }
 
 /// Decodes and validates the SVG file at `path` into canonical flat `SvgPicture` words.

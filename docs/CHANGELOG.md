@@ -8,7 +8,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 `svg_picture!` accepts local UTF-8 files up to 8 MiB and ignores the standard SVG 1.1 public doctype offline. Bundled artwork can use up to 65,536 commands per path. Larger illustrations and CSS-styled exports preserve the authored `viewBox` origin, transformed geometry and `currentColor` tint. Runtime markup stays limited to 1 MiB and rejects DTDs.
 
-`svg_picture!` and `icon!` now validate and hash static pictures on the build host. Dense drawings can be used in a Rust `const` without increasing the compiler's constant evaluation budget. The same picture and resource limits apply.
+`svg_picture!` and `icon!` now validate and hash static pictures on the build host. Dense drawings can be used in a Rust `const` without increasing the compiler's constant evaluation budget. A `const IconDef` from `icon!` borrows its picture from static storage. The same picture and resource limits apply.
 
 ---
 

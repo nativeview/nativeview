@@ -104,11 +104,24 @@ pub fn path(segments: &[&str]) -> Vec<TokenTree> {
     out
 }
 
-/// Validates the exact words embedded in a `const PIC` block and computes both hashes on
+/// How a macro consumes the validated picture in its result expression.
+pub enum PictureBinding {
+    /// Move the picture out of a constant, as in `svg_picture!`.
+    Value,
+    /// Give the picture a stable address so `icon!` can borrow it for `'static`.
+    Static,
+}
+
+/// Validates the exact words embedded in the `PIC` block and computes both hashes on
 /// the macro host. Running the same loops again in the caller's const evaluator can exceed
 /// rustc's evaluation budget for large pictures.
 #[must_use]
-pub fn svg_picture_block(source_path: &str, words: &[u32], tail: Vec<TokenTree>) -> TokenStream {
+pub fn svg_picture_block(
+    source_path: &str,
+    words: &[u32],
+    binding: PictureBinding,
+    tail: Vec<TokenTree>,
+) -> TokenStream {
     let Some(meta) = validate_svg_words_const(words) else {
         return compile_error(&format!("{source_path}: invalid canonical SVG picture"));
     };
@@ -133,7 +146,10 @@ pub fn svg_picture_block(source_path: &str, words: &[u32], tail: Vec<TokenTree>)
         ident(if meta.has_defs { "true" } else { "false" }),
     ];
     let mut out = Vec::with_capacity(28 + tail.len());
-    out.push(ident("const"));
+    out.push(ident(match binding {
+        PictureBinding::Value => "const",
+        PictureBinding::Static => "static",
+    }));
     out.push(ident("PIC"));
     out.push(punct(':'));
     out.extend(path(&["nativeview_svg", "SvgPicture"]));
