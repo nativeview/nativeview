@@ -5,7 +5,10 @@ use std::borrow::Cow;
 use nativeview_reactive::{FlatStr, Memo, ReadSignal, Signal};
 use nativeview_store::{NodeId, Transaction};
 
-use crate::prop::{OptProp, OptTextProp, Prop, TextProp};
+use crate::prop::{
+    memo_as_str, memo_opt_str, read_signal_as_str, read_signal_opt_str, OptProp, OptTextProp, Prop,
+    TextProp,
+};
 
 use super::FastPayload;
 
@@ -63,7 +66,7 @@ pub(super) struct PropCopy<T: Copy + 'static>(
 impl<T: Copy + 'static> FastPayload for PropCopy<T> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        let v = self.0.with(|val| *val);
+        let v = self.0.get_reactive();
         (self.1)(tx, node, v);
     }
 }
@@ -123,7 +126,7 @@ pub(super) struct OptPropCopy<T: Copy + 'static>(
 impl<T: Copy + 'static> FastPayload for OptPropCopy<T> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        let v = self.0.with(|opt| opt.copied());
+        let v = self.0.get_reactive();
         (self.1)(tx, node, v);
     }
 }
@@ -179,7 +182,7 @@ pub(super) struct SignalText<S: AsRef<str> + 'static>(
 impl<S: AsRef<str> + 'static> FastPayload for SignalText<S> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.0.with(|s| (self.1)(tx, node, s.as_ref()));
+        read_signal_as_str(self.0, &mut |s| (self.1)(tx, node, s));
     }
 }
 
@@ -190,7 +193,7 @@ pub(super) struct MemoText<S: AsRef<str> + 'static>(
 impl<S: AsRef<str> + 'static> FastPayload for MemoText<S> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.0.with(|s| (self.1)(tx, node, s.as_ref()));
+        memo_as_str(self.0, &mut |s| (self.1)(tx, node, s));
     }
 }
 
@@ -213,7 +216,7 @@ pub(super) struct TextPropPayload(
 impl FastPayload for TextPropPayload {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.0.with_str(|s| (self.1)(tx, node, s));
+        self.0.with_str_reactive_dyn(&mut |s| (self.1)(tx, node, s));
     }
 }
 
@@ -257,7 +260,7 @@ pub(super) struct SignalSomeText<S: AsRef<str> + 'static>(
 impl<S: AsRef<str> + 'static> FastPayload for SignalSomeText<S> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.0.with(|s| (self.1)(tx, node, Some(s.as_ref())));
+        read_signal_as_str(self.0, &mut |s| (self.1)(tx, node, Some(s)));
     }
 }
 
@@ -268,8 +271,7 @@ pub(super) struct SignalOptText<S: AsRef<str> + 'static>(
 impl<S: AsRef<str> + 'static> FastPayload for SignalOptText<S> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.0
-            .with(|opt| (self.1)(tx, node, opt.as_ref().map(AsRef::as_ref)));
+        read_signal_opt_str(self.0, &mut |opt| (self.1)(tx, node, opt));
     }
 }
 
@@ -280,7 +282,7 @@ pub(super) struct MemoSomeText<S: AsRef<str> + 'static>(
 impl<S: AsRef<str> + 'static> FastPayload for MemoSomeText<S> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.0.with(|s| (self.1)(tx, node, Some(s.as_ref())));
+        memo_as_str(self.0, &mut |s| (self.1)(tx, node, Some(s)));
     }
 }
 
@@ -291,8 +293,7 @@ pub(super) struct MemoOptText<S: AsRef<str> + 'static>(
 impl<S: AsRef<str> + 'static> FastPayload for MemoOptText<S> {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.0
-            .with(|opt| (self.1)(tx, node, opt.as_ref().map(AsRef::as_ref)));
+        memo_opt_str(self.0, &mut |opt| (self.1)(tx, node, opt));
     }
 }
 
@@ -331,6 +332,6 @@ pub(super) struct OptTextPropPayload(
 impl FastPayload for OptTextPropPayload {
     const IS_REACTIVE: bool = true;
     fn apply(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.0.with_str(|s| (self.1)(tx, node, s));
+        self.0.with_str_reactive_dyn(&mut |s| (self.1)(tx, node, s));
     }
 }
