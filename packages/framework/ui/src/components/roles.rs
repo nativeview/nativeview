@@ -6,7 +6,9 @@
 
 use nativeview_abi::ColorRgba;
 
-use crate::components::actions::{BadgeVariant, ButtonVariant};
+use crate::components::actions::BadgeVariant;
+#[cfg(feature = "button")]
+use crate::components::actions::ButtonVariant;
 #[cfg(feature = "overlays")]
 use crate::components::toast::ToastVariant;
 use crate::theme::{wcag_contrast, Theme, Tone};
@@ -75,6 +77,7 @@ impl ControlColors {
 }
 
 /// [`crate::Button`] / [`crate::IconButton`] paint.
+#[cfg(feature = "button")]
 pub const fn button_colors(theme: &Theme, variant: ButtonVariant, focused: bool, disabled: bool) -> ControlColors {
     let hc = theme.is_high_contrast();
     let filled_width = if hc { 2.0 } else { 1.0 };

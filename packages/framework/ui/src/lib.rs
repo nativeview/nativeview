@@ -83,12 +83,27 @@
 //!
 //! # Feature Flags
 //!
+//! All optional widget crates are strictly opt-in behind individual features (e.g. `button`,
+//! `text-input`, `icons`, `linking`, `shortcuts`, `checkbox`, `toggle`, `select`, `slider`,
+//! `stepper`, `segmented-control`, `progress`, `base64`, `date-picker`, `date-text`,
+//! `time-picker`, `color-picker`, `charts`, `gauge`, `svg`, `image`, `adaptive-paint`,
+//! `haptics`, `context-menu`) and ergonomic group features. Core theming, layout (`Theme`,
+//! `ThemeProvider`, `UiProvider`, `Card`, `Stack`, `Row`, `Col`, `Table`, `SplitPane`,
+//! `FormState`, `Form`) work even with `--no-default-features`.
+//!
 //! | Feature | Default | Description |
 //! | --- | --- | --- |
-//! | `virtual-list` | Yes | Re-exports [`nativeview_virtual_list`] (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CommandPalette`, and `CodeEditor` |
-//! | `overlays` | Yes | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
-//! | `motion` | Yes | Spring-driven disclosure and accordion components |
+//! | `core-controls` | Yes | Everyday interactive controls: `button`, `text-input`, `icons`, `linking`, and `shortcuts` |
 //! | `web-html` | Yes | Semantic HTML5 `<form>`, `<dialog>`, `<details>`, `<table>`, and `popover` attributes on Web |
+//! | `web-dom` | Yes | Browser DOM bindings (`wasm-bindgen`, `web-sys`) on `wasm32`; disable for non-browser WASM guests |
+//! | `forms` | No | Form controls & KV draft encoding: `checkbox`, `toggle`, `select`, `slider`, `stepper`, `segmented-control`, `progress`, `base64` |
+//! | `pickers` | No | Native date, time, live date-text, and color pickers: `date-picker`, `date-text`, `time-picker`, `color-picker` |
+//! | `data-viz` | No | Data visualization & vector graphics: `charts`, `gauge`, `svg` |
+//! | `media` | No | Images, adaptive OS paint colors, and declarative haptics: `image`, `adaptive-paint`, `haptics` |
+//! | `virtual-list` | No | Re-exports `nativeview-virtual-list` (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CommandPalette`, and `CodeEditor` |
+//! | `overlays` | No | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
+//! | `motion` | No | Spring-driven disclosure and accordion components |
+//! | `all-widgets` | No | Enables all widget groups (`core-controls`, `forms`, `pickers`, `data-viz`, `media`) plus `virtual-list`, `overlays`, `motion`, and `web-html` |
 //! | `spatial-focus` | No | Re-exports 2D geometric TV/D-pad spatial focus navigation from `nativeview-tv` |
 //!
 //! # Architecture & Key Modules
@@ -130,6 +145,7 @@ pub mod presentation;
 pub use nativeview_primitives as primitives;
 pub mod provider;
 pub mod recipes;
+#[cfg(feature = "shortcuts")]
 pub mod shortcuts;
 #[cfg(feature = "spatial-focus")]
 pub mod spatial_focus {
@@ -170,7 +186,7 @@ pub use components::{
     CodeEditorConfig, CodeEditorHandle, CodeEditorState, CodeSelection, CodeSpan, CodeTokenKind,
     LineTokenizer, PieceTable,
 };
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 pub use components::CommandPalette;
 pub use components::{
     fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState, COMMAND_PALETTE_PAGE_STEP,
@@ -205,71 +221,110 @@ pub use nativeview_virtual_list::{
 };
 #[cfg(feature = "motion")]
 pub use components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
+#[cfg(all(feature = "overlays", feature = "text-input"))]
+pub use components::Combobox;
 #[cfg(feature = "overlays")]
 pub use components::{
     add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
     days_in_month, default_combobox_filter, enabled_index_of, end_of_week, start_of_week,
-    use_toast, BottomSheet, BottomSheetState, CalendarCell, CalendarMonthGrid, Combobox,
-    ComboboxAction, ComboboxOption, ComboboxState, ContextMenu, DateConstraints, DatePicker,
-    DatePickerAction, DatePickerState, DateRange, DateRangeAction, DateRangePicker,
-    DateRangePickerState, DateSegment, DateSegmentInput, DateSegmentOrder, Dialog,
-    DisabledDatePredicate, DragHandoff, DropdownMenu, HourCycle, HoverCard, MenuItem, Modal,
-    Popover, RangeEndpoint, SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet,
-    SheetDetent, SheetSide, SheetSnapOutcome, TimeOfDay, ToastController, ToastItem, ToastLive,
-    ToastOptions, ToastProvider, ToastQueue, ToastVariant, ToastViewport, Tooltip,
-    TooltipDelayAction, TooltipDelayState, TooltipTriggerState, DEFAULT_OPEN_DELAY_MS,
-    HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HOVER_GRACE_MS, SELECT_PAGE_STEP,
-    WARM_GROUP_WINDOW_MS,
+    use_toast, BottomSheet, BottomSheetState, CalendarCell, CalendarMonthGrid, ComboboxAction,
+    ComboboxOption, ComboboxState, ContextMenu, DateConstraints, DatePicker, DatePickerAction,
+    DatePickerState, DateRange, DateRangeAction, DateRangePicker, DateRangePickerState,
+    DateSegment, DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff,
+    DropdownMenu, HourCycle, HoverCard, MenuItem, Modal, Popover, RangeEndpoint, SegmentKeyOutcome,
+    Select, SelectAction, SelectState, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, TimeOfDay,
+    ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue, ToastVariant,
+    ToastViewport, Tooltip, TooltipDelayAction, TooltipDelayState, TooltipTriggerState,
+    DEFAULT_OPEN_DELAY_MS, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HOVER_GRACE_MS,
+    SELECT_PAGE_STEP, WARM_GROUP_WINDOW_MS,
 };
 pub use components::{
     active_bg, compute_safe_panes, effective_bottom_inset, estimate_text_width,
-    export_document_pdf, export_pdf, external_link_modifier, first_enabled_index, hover_bg,
-    icon_modifier, last_enabled_index, link_href_modifier, link_modifier, open_external_url,
-    paginate_document, parse_slider_key, pick_range_thumb, pressure_to_stroke_width,
-    provide_icon_registry, provide_linking_backend, radio_nav_index, radio_tab_stop,
-    step_enabled_index, throw_error, throw_ui_error, tilt_to_azimuth_altitude, ui_error,
+    export_document_pdf, export_pdf, first_enabled_index, hit_test_drop_zone, hover_bg,
+    last_enabled_index, paginate_document, parse_slider_key, pick_range_thumb,
+    pressure_to_stroke_width, step_enabled_index, tilt_to_azimuth_altitude,
     use_default_time_travel, use_display_feature, use_dock_state, use_effective_bottom_inset,
     use_form_context, use_keyboard_insets, use_safe_area_insets, use_time_travel,
     use_titlebar_insets, use_tooltip_trigger, use_window_safe_area_insets, use_workbench_state,
-    with_input_states, with_pressable_states, with_subtle_nav_states, wrap_text_lines,
-    hit_test_drop_zone, AppShell, AttachmentItem, AttachmentList, AttachmentPicker,
-    AttachmentStatus, AttributedText, Badge,
-    BadgeVariant, Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, CapturedError, Card,
-    CardVariant, ChartSelection, ChartView, Checkbox, CheckboxState, CheckboxValue, Col,
-    Collapsible, ColorPickerEvent, ColorPickerValue, ComponentWorkbench, ControlAction, DatePickerEvent, DatePickerValue, DateText,
-    DateTextMode, DiffSpan, DiffSpanKind,
-    DisplayFeature, DockAction, DockGroupId, DockHandle, DockLayout, DockNode, DockPanel,
-    DockPanelRenderer, DockSplitId, DockTreeState, DockZone, DocumentBlock, DocumentSpec,
-    Draggable, DropZone, ErrorBoundary, ErrorBoundaryReset, FoldKind, FoldOrientation, FoldPosture,
-    FoldablePanes, FoldableProvider, FoldableRect, PageMargins, PagePrimitive, PageSpec,
-    PageTextAlign, PaginatedDocument, PaginatedPage, PalmRejectionConfig, PalmRejectionFilter,
-    PdfFont, PredictedStylusSample, PrintPreview, SinglePaneMode, StylusEventDecision,
-    StylusPredictorConfig, StylusSample, StylusStrokePredictor, StylusTracker, TimeTravelFrame,
-    TimeTravelHandle, TimeTravelInspector, TimeTravelLoadError, TimeTravelTimeline,
-    TitlebarInsetsProvider, TwoPaneFoldable, WindowTitlebar, WorkbenchHandle, WorkbenchPreset,
-    DEFAULT_MAX_TIMELINE_FRAMES, DEFAULT_MIN_FOLDABLE_PANE_DP, MAX_DECODE_TIMELINE_FRAMES,
-    MAX_DOCK_DEPTH, MAX_FRAME_LABEL_BYTES, MAX_FRAME_SNAPSHOT_BYTES, MAX_SPLIT_RATIO,
-    MIN_SPLIT_RATIO, TIMELINE_MAGIC, TIMELINE_VERSION,
-    ErrorContext, ErrorFallback, Form, FormField, FormHiddenField, FormSubmitButton,
-    FormSubmitMethod, FormSubmitPayload, Gauge, GaugeStyle, Icon, IconButton, IconDef, IconFlags,
-    IconPack, IconRegistry, IconSize, IconSource, Image, ImageFit, ImageSampling, ImageSrc, Input,
-    KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, Link, LinkRel, LinkTarget, LinkValue,
-    LinkingBackend, LinkingService, ListOption, Navbar, NativeButton, NativeCheckbox,
-    NativeColorPicker, NativeDatePicker, NativeProgress, NativeSegmentedControl, NativeSelect,
-    NativeSlider, NativeStepper, NativeSwitch, NativeTextInput, NativeTimePicker,
-    OwnedIconPack, PanEvent, PanNodeExt, PanPhase, PressAction, PressActivationKeys, Pressable,
-    PressableValue, Progress,
-    ProgressValue, RadioGroup, RangeSlider, ResolvedIcon, Row, SafeArea, SafeAreaEdges,
-    SafeAreaInsets, ScaledRow,
-    SegmentOptionItem, SegmentedControlEvent, SegmentedControlValue, SegmentedOptions,
-    SelectEvent, SelectOptionItem, SelectOptions, SelectValue, Separator, Slider, SliderEvent, SliderKeyStep, SliderRange, SliderValue, Spacer, SpanIndicator, SplitBound, SplitPane,
-    SplitPaneState, Stack, StaticIconPack, StepperEvent, StepperValue, Switch, TabList, TabPanel, TabTrigger, Table,
-    TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
-    TableRow, TabsRoot, TextInputEvent, TextInputSpan, TextInputSpanFlags,
-    TextInputSpans, TextInputTable, TextInputValue, TextSelection, TextSpan,
-    TextSpanTone, ThemeStudio, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
-    TooltipTriggerContext, UiError, UiErrorReport, ZStack,
+    with_input_states, with_pressable_states, with_subtle_nav_states, wrap_text_lines, AppShell,
+    AttributedText, Badge, BadgeVariant, Card, CardVariant, Col, Collapsible, ControlAction,
+    DiffSpan, DiffSpanKind, DisplayFeature, DockAction, DockGroupId, DockHandle, DockLayout,
+    DockNode, DockPanel, DockPanelRenderer, DockSplitId, DockTreeState, DockZone, DocumentBlock,
+    DocumentSpec, Draggable, DropZone, FoldKind, FoldOrientation, FoldPosture, FoldablePanes,
+    FoldableProvider, FoldableRect, Form, FormSubmitMethod, FormSubmitPayload,
+    KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, ListOption, Navbar, PageMargins,
+    PagePrimitive, PageSpec, PageTextAlign, PaginatedDocument, PaginatedPage, PalmRejectionConfig,
+    PalmRejectionFilter, PanEvent, PanNodeExt, PanPhase, PdfFont, PredictedStylusSample,
+    PressAction, PressActivationKeys, PrintPreview, RangeSlider, Row, SafeArea, SafeAreaEdges,
+    SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderKeyStep, SliderRange,
+    Spacer, SpanIndicator, SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision,
+    StylusPredictorConfig, StylusSample, StylusStrokePredictor, StylusTracker, Table, TableAlign,
+    TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow,
+    TextSpan, TextSpanTone, TimeTravelFrame, TimeTravelHandle, TimeTravelInspector,
+    TimeTravelLoadError, TimeTravelTimeline, TitlebarInsetsProvider, ToggleAction, Toolbar,
+    ToolbarGroup, ToolbarVariant, TooltipTrigger, TooltipTriggerContext, TwoPaneFoldable,
+    WindowTitlebar, WorkbenchHandle, WorkbenchPreset, ZStack, DEFAULT_MAX_TIMELINE_FRAMES,
+    DEFAULT_MIN_FOLDABLE_PANE_DP, MAX_DECODE_TIMELINE_FRAMES, MAX_DOCK_DEPTH,
+    MAX_FRAME_LABEL_BYTES, MAX_FRAME_SNAPSHOT_BYTES, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+    TIMELINE_MAGIC, TIMELINE_VERSION,
 };
+#[cfg(feature = "button")]
+pub use components::{
+    radio_nav_index, radio_tab_stop, throw_error, throw_ui_error, ui_error, AttachmentItem,
+    AttachmentList, AttachmentPicker, AttachmentStatus, Button, ButtonRole, ButtonSize,
+    ButtonValue, ButtonVariant, CapturedError, ErrorBoundary, ErrorBoundaryReset, ErrorContext,
+    ErrorFallback, FormSubmitButton, IconButton, NativeButton, Pressable, PressableValue,
+    RadioGroup, TabList, TabPanel, TabTrigger, TabsRoot, UiError, UiErrorReport,
+};
+#[cfg(feature = "text-input")]
+pub use components::{
+    AutofillHint, FormField, FormHiddenField, Input, InputKind, InputMode, NativeTextInput,
+    TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputTable,
+    TextInputValue, TextSelection,
+};
+#[cfg(feature = "checkbox")]
+pub use components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};
+#[cfg(feature = "toggle")]
+pub use components::{NativeSwitch, Switch, ToggleValue};
+#[cfg(all(feature = "button", feature = "toggle"))]
+pub use components::ThemeStudio;
+#[cfg(feature = "color-picker")]
+pub use components::{ColorPickerEvent, ColorPickerValue, NativeColorPicker};
+#[cfg(feature = "slider")]
+pub use components::{NativeSlider, SliderEvent, SliderValue};
+#[cfg(feature = "stepper")]
+pub use components::{NativeStepper, StepperEvent, StepperValue};
+#[cfg(feature = "date-picker")]
+pub use components::{DatePickerEvent, DatePickerValue, NativeDatePicker};
+#[cfg(feature = "time-picker")]
+pub use components::{NativeTimePicker, TimePickerEvent, TimePickerValue};
+#[cfg(feature = "segmented-control")]
+pub use components::{
+    NativeSegmentedControl, SegmentOptionItem, SegmentedControlEvent, SegmentedControlValue,
+    SegmentedOptions,
+};
+#[cfg(feature = "select")]
+pub use components::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
+#[cfg(feature = "charts")]
+pub use components::{ChartSelection, ChartView};
+#[cfg(feature = "date-text")]
+pub use components::{DateText, DateTextMode};
+#[cfg(feature = "gauge")]
+pub use components::{Gauge, GaugeStyle};
+#[cfg(feature = "icons")]
+pub use components::{
+    icon_modifier, provide_icon_registry, Icon, IconDef, IconFlags, IconPack, IconRegistry,
+    IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
+};
+#[cfg(feature = "image")]
+pub use components::{Image, ImageFit, ImageSampling, ImageSrc};
+#[cfg(feature = "linking")]
+pub use components::{
+    external_link_modifier, link_href_modifier, link_modifier, open_external_url,
+    provide_linking_backend, Link, LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService,
+};
+#[cfg(feature = "progress")]
+pub use components::{NativeProgress, Progress, ProgressValue};
 pub use nativeview_accessibility::{
     AriaSortDirection, SetSemantics, TableSemantics, TableSortDirection,
 };
@@ -278,7 +333,6 @@ pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierLi
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
 };
-pub use components::{AutofillHint, InputKind, InputMode};
 pub use focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusScopeProvider,
     FocusTrap, FocusTrapAction, FocusableEntry, Orientation, RovingFocus,
@@ -287,11 +341,13 @@ pub use components::interactive::{clear_monotonic_clock_hook, set_monotonic_cloc
 pub use form::{FieldHandle, FieldState, FormState, ValidationToken};
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 pub use form_draft::BrowserLocalStorageFormDraftStorage;
+#[cfg(feature = "base64")]
+pub use form_draft::StringKeyValueFormDraftStorage;
 pub use form_draft::{
     decode_form_draft, encode_form_draft, FormController, FormDraftError, FormDraftStorage,
     FormDraftStore, MemoryFormDraftStorage, NativeFileFormDraftStorage,
-    StringKeyValueDraftBackend, StringKeyValueFormDraftStorage, DEFAULT_MAX_FORM_DRAFT_BYTES,
-    FORM_DRAFT_KEY_PREFIX, FORM_DRAFT_MAGIC, FORM_DRAFT_SCHEMA_VERSION,
+    StringKeyValueDraftBackend, DEFAULT_MAX_FORM_DRAFT_BYTES, FORM_DRAFT_KEY_PREFIX,
+    FORM_DRAFT_MAGIC, FORM_DRAFT_SCHEMA_VERSION,
 };
 pub use undo_redo::{
     coalesce_key, handle_undo_redo_key, match_undo_redo_key, use_undo_redo, use_undo_redo_with,
@@ -303,6 +359,7 @@ pub use positioning::{
     compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement, Point,
     PositionOptions, Rect, Side, Size, Viewport,
 };
+#[cfg(feature = "shortcuts")]
 pub use shortcuts::{
     detect_platform_key_style, use_is_apple_platform, use_platform_key_style, use_shortcut,
     KeyMatchKind, KeyTrigger, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
@@ -311,17 +368,20 @@ pub use shortcuts::{
 };
 #[cfg(feature = "spatial-focus")]
 pub use spatial_focus::*;
+#[cfg(feature = "adaptive-paint")]
 pub use surface::{
     AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt,
-    SemanticTone, SurfaceStyleExt, SystemColor, TypedStyleAdaptiveExt, TypedSurfaceStyle,
-    TypedTextStyle,
+    SemanticTone, SystemColor, TypedStyleAdaptiveExt,
 };
+pub use surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "overlays")]
 pub use components::roles::toast_tone;
+#[cfg(feature = "button")]
+pub use components::roles::button_colors;
 pub use components::roles::{
-    accent_indicator, badge_colors, badge_subtle_colors, button_colors, calendar_day_colors,
-    checkbox_colors, error_indicator, error_text, radio_colors, select_colors, selected_text,
-    slider_colors, switch_colors, tab_colors, ControlColors,
+    accent_indicator, badge_colors, badge_subtle_colors, calendar_day_colors, checkbox_colors,
+    error_indicator, error_text, radio_colors, select_colors, selected_text, slider_colors,
+    switch_colors, tab_colors, ControlColors,
 };
 pub use nativeview_interop::traits::UiDensity;
 #[cfg(feature = "overlays")]
@@ -339,12 +399,15 @@ pub use recipes::{
     ToastRecipeSlots, ToastSlots, TooltipRecipe, TooltipRecipeProps, TooltipRecipeResolved,
     TooltipRecipeSlots, TooltipSlots,
 };
+#[cfg(feature = "button")]
+pub use recipes::{
+    ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved, ButtonRecipeSlots, ButtonSlots,
+};
 pub use recipes::{
     try_use_recipe_theme, use_recipe_theme, AccordionRecipe, AccordionRecipeProps,
     AccordionRecipeResolved, AccordionRecipeSlots, AccordionSlots, AppShellRecipe,
     AppShellRecipeProps, AppShellRecipeResolved, AppShellRecipeSlots, AppShellSlots, BadgeRecipe,
-    BadgeRecipeProps, BadgeRecipeResolved, BadgeRecipeSlots, BadgeSlots, ButtonRecipe,
-    ButtonRecipeProps, ButtonRecipeResolved, ButtonRecipeSlots, ButtonSlots, CardRecipe,
+    BadgeRecipeProps, BadgeRecipeResolved, BadgeRecipeSlots, BadgeSlots, CardRecipe,
     CardRecipeProps, CardRecipeResolved, CardRecipeSlots, CardSlots, CheckboxRecipe,
     CheckboxRecipeProps, CheckboxRecipeResolved, CheckboxRecipeSlots, CheckboxSlots,
     CollapsibleRecipe, CollapsibleRecipeProps, CollapsibleRecipeResolved, CollapsibleRecipeSlots,
@@ -364,203 +427,15 @@ pub use recipes::{
     TabsRecipeResolved, TabsRecipeSlots, TabsSlots, ToolbarRecipe, ToolbarRecipeProps,
     ToolbarRecipeResolved, ToolbarRecipeSlots, ToolbarSlots,
 };
+#[cfg(feature = "charts")]
+pub use theme::ChartPalette;
 pub use theme::{
     apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
     use_theme_signal, wcag_contrast, with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint,
-    ChartPalette, ColorHex, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch,
-    PlatformLook, Polarity, PresentationPresetKey, PresetCodeError, Radius, Scale, Spacing,
-    SpringSpec, StateLayer, Status, Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode,
-    ThemePresetCode, ThemeProvider, Tone, TypeStyle, Typography,
+    ColorHex, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch, PlatformLook, Polarity,
+    PresentationPresetKey, PresetCodeError, Radius, Scale, Spacing, SpringSpec, StateLayer, Status,
+    Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider, Tone,
+    TypeStyle, Typography,
 };
 
-/// Curated re-exports of the most commonly used `nativeview-ui` components, hooks, and theme tokens.
-pub mod prelude {
-    pub use nativeview_interop::traits::UiDensity;
-    pub use nativeview_style::{ThemeOverride, TypedStyle};
-    pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
-    pub use crate::components::{
-        use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,
-        CanvasPoint, CanvasRect, CanvasWheelBehavior, HasCanvasBounds, InfiniteCanvas,
-        InfiniteCanvasHandle, InfiniteCanvasState, DEFAULT_KEYBOARD_PAN_STEP,
-        DEFAULT_KEYBOARD_ZOOM_FACTOR, DEFAULT_MAX_ZOOM, DEFAULT_MIN_ZOOM,
-        DEFAULT_WHEEL_ZOOM_SENSITIVITY,
-    };
-    #[cfg(feature = "virtual-list")]
-    pub use crate::components::CodeEditor;
-    pub use crate::components::{
-        resolve_line_spans, use_code_editor, use_code_editor_with, CodeEditorAction,
-        CodeEditorConfig, CodeEditorHandle, CodeEditorState, CodeSelection, CodeSpan,
-        CodeTokenKind, LineTokenizer, PieceTable,
-    };
-    #[cfg(all(feature = "overlays", feature = "virtual-list"))]
-    pub use crate::components::CommandPalette;
-    pub use crate::components::{
-        fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState,
-        COMMAND_PALETTE_PAGE_STEP,
-    };
-    #[cfg(feature = "virtual-list")]
-    pub use crate::components::TreeView;
-    pub use crate::components::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
-    #[cfg(feature = "virtual-list")]
-    pub use crate::components::{
-        encode_range_csv, encode_range_delimited, encode_range_tsv, parse_csv_grid,
-        parse_delimited_grid, parse_tsv_grid, use_data_grid, CellCoord, CellRange, DataGrid,
-        DataGridAction, DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort,
-        DataGridState, DataGridViewportSlice, DEFAULT_DATA_GRID_COL_WIDTH,
-        DEFAULT_DATA_GRID_ROW_HEIGHT, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
-    };
-    #[cfg(feature = "virtual-list")]
-    pub use nativeview_virtual_list::{
-        sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, InlineDirection,
-        EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig, Grid2DControllerConfig,
-        Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor, ItemKey,
-        ItemLoadState, ItemType, LifecycleMode, LinearLayout, LinearLayoutConfig, MasonryLayout,
-        MasonryLayoutConfig, MasonryPlacement, MvcpConfig, NavDirection, OverscanConfig,
-        PositioningMode, PrefetchConfig, Px16, Px16Sum, RecycleMode, RecyclePoolConfig,
-        RecycledSlot, RevealPhase, ScrollAlign, SizeModel, SizeModelConfig, Sliver,
-        SliverController, SliverControllerConfig, SliverCoordinator, SliverScrollView,
-        StickToEndConfig, StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySpec,
-        UserScrollState, ViewabilityConfig, ViewabilityEvent, VirtualGrid, VirtualGrid2D,
-        VirtualGrid2DController, VirtualGridController, VirtualLayout, VirtualList,
-        VirtualListController, VirtualListControllerConfig, VirtualMasonry,
-        VirtualMasonryController, WebAnchorLockConfig,
-    };
-    #[cfg(feature = "motion")]
-    pub use crate::components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
-    #[cfg(feature = "overlays")]
-    pub use crate::components::{
-        add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
-        days_in_month, default_combobox_filter, end_of_week, start_of_week, use_toast, BottomSheet,
-        BottomSheetState, CalendarCell, CalendarMonthGrid, Combobox, ComboboxAction,
-        ComboboxOption, ComboboxState, DateConstraints, DatePicker, DatePickerAction,
-        DatePickerState, DateRange, DateRangeAction, DateRangePicker, DateRangePickerState,
-        DateSegment, DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate,
-        DragHandoff, DropdownMenu, HourCycle, HoverCard, MenuItem, Modal, Popover, RangeEndpoint,
-        SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet, SheetDetent, SheetSide,
-        SheetSnapOutcome, TimeOfDay, ToastController, ToastItem, ToastLive, ToastOptions,
-        ToastProvider, ToastQueue, ToastVariant, ToastViewport, Tooltip, TooltipDelayAction,
-        TooltipDelayState, TooltipTriggerState, HOVER_CARD_CLOSE_DELAY_MS,
-        HOVER_CARD_OPEN_DELAY_MS,
-    };
-    pub use crate::components::{
-        active_bg, compute_safe_panes, effective_bottom_inset, estimate_text_width,
-        export_document_pdf, export_pdf, external_link_modifier, hit_test_drop_zone, hover_bg,
-        icon_modifier, link_href_modifier, link_modifier, open_external_url, paginate_document,
-        pressure_to_stroke_width, provide_icon_registry, provide_linking_backend, throw_error,
-        throw_ui_error, tilt_to_azimuth_altitude, ui_error, use_default_time_travel,
-        use_display_feature, use_dock_state, use_effective_bottom_inset, use_form_context,
-        use_keyboard_insets, use_safe_area_insets, use_time_travel, use_tooltip_trigger,
-        use_window_safe_area_insets, use_workbench_state, with_input_states,
-        with_pressable_states, with_subtle_nav_states, wrap_text_lines, AppShell, AttachmentItem,
-        AttachmentList, AttachmentPicker, AttachmentStatus, AttributedText,
-        Badge, BadgeVariant, Button, ButtonRole, ButtonSize, ButtonValue,
-        ButtonVariant, CapturedError, Card, CardVariant, ChartSelection, ChartView, Checkbox,
-        CheckboxState, CheckboxValue, Col, Collapsible, ColorPickerEvent, ColorPickerValue, ComponentWorkbench, ControlAction,
-        DatePickerEvent, DatePickerValue, DateText, DateTextMode,
-        DiffSpan, DiffSpanKind, DisplayFeature, DockAction, DockGroupId, DockHandle, DockLayout,
-        DockNode, DockPanel, DockPanelRenderer, DockSplitId, DockTreeState, DockZone,
-        DocumentBlock, DocumentSpec, Draggable, DropZone, FoldKind, FoldOrientation, FoldPosture,
-        FoldablePanes, FoldableProvider, FoldableRect, PageMargins, PagePrimitive, PageSpec,
-        PageTextAlign, PaginatedDocument, PaginatedPage, PalmRejectionConfig, PalmRejectionFilter,
-        PdfFont, PredictedStylusSample, PrintPreview,
-        SinglePaneMode, StylusEventDecision, StylusPredictorConfig, StylusSample,
-        StylusStrokePredictor, StylusTracker, TimeTravelFrame, TimeTravelHandle,
-        TimeTravelInspector, TimeTravelTimeline, TwoPaneFoldable, WorkbenchHandle, WorkbenchPreset,
-        DEFAULT_MAX_TIMELINE_FRAMES, DEFAULT_MIN_FOLDABLE_PANE_DP, MAX_DECODE_TIMELINE_FRAMES,
-        MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, TIMELINE_MAGIC, TIMELINE_VERSION,
-        ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form,
-        FormField, FormHiddenField, FormSubmitButton, FormSubmitMethod, FormSubmitPayload, Gauge,
-        GaugeStyle, Icon, IconButton, IconDef, IconFlags, IconPack, IconRegistry, IconSize,
-        IconSource, Image, ImageFit, ImageSampling, ImageSrc, Input, KeyboardAvoidingView,
-        KeyboardInsetFlags, KeyboardInsets, Link, LinkRel, LinkTarget, LinkValue, ListOption,
-        Navbar, NativeButton, NativeCheckbox, NativeColorPicker, NativeDatePicker, NativeProgress, NativeSegmentedControl, NativeSelect, NativeSlider, NativeStepper, NativeSwitch, NativeTextInput, NativeTimePicker, OwnedIconPack, PressAction, PressActivationKeys, Pressable,
-        PressableValue, Progress, ProgressValue, RadioGroup, RangeSlider, ResolvedIcon, Row,
-        SafeArea, SafeAreaEdges, SafeAreaInsets, ScaledRow, SegmentOptionItem, SegmentedControlEvent, SegmentedControlValue, SegmentedOptions, SelectEvent, SelectOptionItem, SelectOptions, SelectValue, Separator, Slider, SliderEvent, SliderRange, SliderValue, Spacer, SpanIndicator, SplitBound, SplitPane,
-        SplitPaneState, Stack, StaticIconPack, StepperEvent, StepperValue, Switch, TabList, TabPanel, TabTrigger, Table,
-        TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
-        TableRow, TabsRoot, TextInputEvent, TextInputSpan, TextInputSpanFlags,
-        TextInputSpans, TextInputTable, TextInputValue, TextSelection, TextSpan,
-        TextSpanTone, ThemeStudio, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
-        TooltipTriggerContext, UiError, UiErrorReport, ZStack,
-    };
-    pub use nativeview_accessibility::{
-    AriaSortDirection, SetSemantics, TableSemantics, TableSortDirection,
-};
-    pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
-    pub use crate::components::{AutofillHint, InputKind, InputMode};
-    pub use crate::focus::{
-        use_focus_scope, FocusScope, FocusScopeProvider, FocusTrap, FocusTrapAction,
-        FocusableEntry, Orientation, RovingFocus,
-    };
-    pub use crate::form::{FieldHandle, FieldState, FormState, ValidationToken};
-    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
-    pub use crate::form_draft::BrowserLocalStorageFormDraftStorage;
-    pub use crate::form_draft::{
-        decode_form_draft, encode_form_draft, FormController, FormDraftError, FormDraftStorage,
-        FormDraftStore, MemoryFormDraftStorage, NativeFileFormDraftStorage,
-        StringKeyValueDraftBackend, StringKeyValueFormDraftStorage,
-    };
-    pub use crate::undo_redo::{
-        coalesce_key, handle_undo_redo_key, match_undo_redo_key, use_undo_redo, use_undo_redo_with,
-        UndoRedoHandle, UndoRedoKeyAction, UndoRedoStack, DEFAULT_COALESCE_WINDOW_MS,
-        DEFAULT_UNDO_MAX_DEPTH,
-    };
-    #[cfg(feature = "overlays")]
-    pub use crate::positioning::{
-        compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement,
-        Point, PositionOptions, Rect, Side, Size, Viewport,
-    };
-    pub use crate::shortcuts::{
-        use_is_apple_platform, use_platform_key_style, use_shortcut, KeyTrigger, ModFlags,
-        NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint, ShortcutInputPolicy,
-        ShortcutProvider, ShortcutScope, ShortcutSpec,
-    };
-    #[cfg(feature = "spatial-focus")]
-    pub use crate::spatial_focus::*;
-    pub use crate::surface::{
-        AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt,
-        SemanticTone, SurfaceStyleExt, SystemColor, TypedStyleAdaptiveExt, TypedSurfaceStyle,
-        TypedTextStyle,
-    };
-    #[cfg(feature = "overlays")]
-    pub use crate::recipes::{
-        BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetSlots, ComboboxRecipe,
-        ComboboxRecipeProps, ComboboxSlots, ContextMenuRecipe, ContextMenuRecipeProps,
-        ContextMenuSlots, DropdownMenuRecipe, DropdownMenuRecipeProps, DropdownMenuSlots,
-        HoverCardRecipe, HoverCardRecipeProps, HoverCardSlots, PopoverRecipe, PopoverRecipeProps,
-        PopoverSlots, SelectRecipe, SelectRecipeProps, SelectSlots, SheetRecipe, SheetRecipeProps,
-        SheetSlots, ToastRecipe, ToastRecipeProps, ToastSlots, TooltipRecipe, TooltipRecipeProps,
-        TooltipSlots,
-    };
-    pub use crate::recipes::{
-        try_use_recipe_theme, use_recipe_theme, AccordionRecipe, AccordionRecipeProps,
-        AccordionSlots, AppShellRecipe, AppShellRecipeProps, AppShellSlots, BadgeRecipe,
-        BadgeRecipeProps, BadgeSlots, ButtonRecipe, ButtonRecipeProps, ButtonSlots, CardRecipe,
-        CardRecipeProps, CardSlots, CheckboxRecipe, CheckboxRecipeProps, CheckboxSlots,
-        CollapsibleRecipe, CollapsibleRecipeProps, CollapsibleSlots, DatePickerRecipe,
-        DatePickerRecipeProps, DatePickerSlots, DialogRecipe, DialogRecipeProps, DialogSlots,
-        GaugeRecipe, GaugeRecipeProps, GaugeSlots, InputRecipe, InputRecipeProps, InputSlots,
-        NavbarRecipe, NavbarRecipeProps, NavbarSlots, ProgressRecipe, ProgressRecipeProps,
-        ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps, RadioGroupSlots, RecipeTheme,
-        RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps, SeparatorSlots, SliderRecipe,
-        SliderRecipeProps, SliderSlots, StylePreset, SwitchRecipe, SwitchRecipeProps, SwitchSlots,
-        TableRecipe, TableRecipeProps, TableSlots, TabsRecipe, TabsRecipeProps, TabsSlots,
-        ToolbarRecipe, ToolbarRecipeProps, ToolbarSlots,
-    };
-    pub use crate::presentation::{
-        use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
-        PresentationMode, PresentationPolicy, PresentationPolicyProvider, PresentationRule,
-        MAX_PRESENTATION_RULES,
-    };
-    pub use nativeview_primitives as primitives;
-    pub use nativeview_primitives::{
-        use_selection_controller, SelectableParagraph, SelectionArea, SelectionController,
-        SelectionHandle, SelectionPoint, SelectionRange,
-    };
-    pub use crate::provider::UiProvider;
-    pub use crate::theme::{
-        use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,
-        ChartPalette, ColorHex, FontStack, PlatformLook, PresentationPresetKey, PresetCodeError,
-        Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
-    };
-}
+pub mod prelude;

@@ -8,7 +8,10 @@ use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text,
 };
 
+#[cfg(feature = "button")]
 use crate::components::actions::Pressable;
+#[cfg(not(feature = "button"))]
+use crate::components::interactive::InteractionProps;
 use crate::recipes::{merge_slot_and_class, TableRecipeProps};
 use crate::theme::use_theme;
 
@@ -128,18 +131,38 @@ pub fn TableHeaderCell(
                     .color(glyph_color)
             });
 
-        AnyView::new(
-            Pressable::builder()
-                .button_type("button")
-                .with(btn_mods)
-                .nv_style(nativeview_view::OptProp::Derived(Box::new(move || {
-                    let theme = use_theme();
-                    Some(sort_button_style(&theme, align.get()))
-                })))
-                .on_press(handler)
-                .children((children, glyph))
-                .build(),
-        )
+        #[cfg(feature = "button")]
+        {
+            AnyView::new(
+                Pressable::builder()
+                    .button_type("button")
+                    .with(btn_mods)
+                    .nv_style(nativeview_view::OptProp::Derived(Box::new(move || {
+                        let theme = use_theme();
+                        Some(sort_button_style(&theme, align.get()))
+                    })))
+                    .on_press(handler)
+                    .children((children, glyph))
+                    .build(),
+            )
+        }
+        #[cfg(not(feature = "button"))]
+        {
+            AnyView::new(
+                Node::new()
+                    .aria(AriaProps::new().role(AriaRole::Button))
+                    .with(InteractionProps::new().focusable(true))
+                    .with(btn_mods)
+                    .style(move || {
+                        let theme = use_theme();
+                        sort_button_style(&theme, align.get())
+                    })
+                    .on_press(move |_| {
+                        let _ = handler.try_call(());
+                    })
+                    .child((children, glyph)),
+            )
+        }
     } else {
         children
     };

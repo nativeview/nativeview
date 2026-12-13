@@ -5,6 +5,7 @@
 
 use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, Signal, StoredValue};
 
+#[cfg(feature = "shortcuts")]
 use crate::shortcuts::{use_modal_shortcut_barrier, ModalShortcutBarrier};
 
 /// Latched open state of an overlay, synchronized with its reactive `open` prop via a fine-grained
@@ -20,6 +21,7 @@ pub(crate) struct CloseLatch {
     close_pending: StoredValue<bool>,
     reconcile_tick: Signal<u32>,
     /// A modal's shortcut barrier ([`use_modal_close_latch`]), released by [`Self::close`].
+    #[cfg(feature = "shortcuts")]
     barrier: Option<ModalShortcutBarrier>,
 }
 
@@ -50,6 +52,7 @@ pub(crate) fn use_close_latch_with(
         open,
         close_pending,
         reconcile_tick,
+        #[cfg(feature = "shortcuts")]
         barrier: None,
     }
 }
@@ -66,8 +69,12 @@ pub(crate) fn use_modal_close_latch_with(
     open: CopyProp<bool>,
     on_transition: impl Fn(bool) + 'static,
 ) -> CloseLatch {
+    #[cfg_attr(not(feature = "shortcuts"), allow(unused_mut))]
     let mut latch = use_close_latch_with(open, on_transition);
-    latch.barrier = Some(use_modal_shortcut_barrier(open));
+    #[cfg(feature = "shortcuts")]
+    {
+        latch.barrier = Some(use_modal_shortcut_barrier(open));
+    }
     latch
 }
 
@@ -86,6 +93,7 @@ impl CloseLatch {
             return false;
         }
         self.close_pending.set(true);
+        #[cfg(feature = "shortcuts")]
         if let Some(barrier) = self.barrier {
             barrier.release();
         }

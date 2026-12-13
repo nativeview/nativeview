@@ -18,7 +18,9 @@ use nativeview_view::{
 
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::control_chrome::use_is_rtl;
-use crate::components::form_view::{use_choice_form_value, HiddenInput};
+use crate::components::form_view::use_choice_form_value;
+#[cfg(feature = "text-input")]
+use crate::components::form_view::HiddenInput;
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::listbox::{
     first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
@@ -178,6 +180,7 @@ pub fn RadioGroup(
         },
     );
 
+    #[cfg(feature = "text-input")]
     let hidden_field = name.map(|field_name| {
         Show::new(
             move || value_copy.get().is_some(),
@@ -191,6 +194,10 @@ pub fn RadioGroup(
             },
         )
     });
+    #[cfg(not(feature = "text-input"))]
+    let hidden_field = {
+        let _ = name;
+    };
 
     let base_id_items = base_id.clone();
     let items_list = For::new(

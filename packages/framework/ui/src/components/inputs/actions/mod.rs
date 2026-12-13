@@ -1,34 +1,49 @@
 //! Action and display components: [`Pressable`], [`NativeButton`], [`Button`], [`IconButton`],
 //! [`Badge`], [`ControlAction`], [`PressAction`], and [`ToggleAction`].
 
+#[cfg(feature = "button")]
 mod native_button;
+#[cfg(feature = "button")]
 mod pressable;
 mod types;
 
+#[cfg(feature = "button")]
 use nativeview_abi::{FlexAlign, FlexJustify};
+#[cfg(feature = "button")]
 use nativeview_reactive::{Callback, CopyProp};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign};
-use nativeview_view::{
-    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, View,
-};
+#[cfg(feature = "button")]
+use nativeview_tables::tables::{AriaTriState, TextAlign};
+use nativeview_tables::tables::AriaRole;
+#[cfg(feature = "button")]
+use nativeview_view::{AnyView, Show};
+use nativeview_view::{component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View};
 
+#[cfg(feature = "button")]
 use crate::components::interactive::with_pressable_states;
+#[cfg(feature = "button")]
 use crate::components::roles::{button_colors, ControlColors};
-use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, BadgeRecipe, BadgeRecipeProps, BadgeSlots,
-    ButtonRecipe, ButtonRecipeProps, ButtonSlots,
-};
+#[cfg(feature = "button")]
+use crate::recipes::{ButtonRecipe, ButtonRecipeProps, ButtonSlots};
+use crate::recipes::{merge_slot_and_class, try_use_recipe_theme, BadgeRecipe, BadgeRecipeProps, BadgeSlots};
+#[cfg(feature = "button")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+#[cfg(feature = "button")]
 use crate::theme::use_theme;
+#[cfg(feature = "button")]
 pub use native_button::NativeButton;
-pub(crate) use pressable::{is_activation_key, is_space_key};
-pub use pressable::{PressActivationKeys, Pressable};
+#[cfg(feature = "button")]
+pub use pressable::Pressable;
+pub(crate) use types::is_activation_key;
+#[cfg(feature = "checkbox")]
+pub(crate) use types::is_space_key;
+#[cfg(feature = "button")]
+pub use types::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant, PressableValue};
 pub use types::{
-    BadgeVariant, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction, PressAction,
-    PressableValue, ToggleAction,
+    BadgeVariant, ControlAction, PressAction, PressActivationKeys, ToggleAction,
 };
+#[cfg(feature = "toggle")]
+pub(crate) use types::PressHapticProp;
 
 /// Accessible styled button built on [`Pressable`] supporting 5 variants, 3 sizes, loading/disabled
 /// guards, focus ring, declarative [`PressAction`] / `with: ModifierList` composition, and
@@ -46,6 +61,7 @@ pub use types::{
 ///     }
 /// };
 /// ```
+#[cfg(feature = "button")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Button(
@@ -158,6 +174,7 @@ pub fn Button(
 
 /// Square icon-only button built on [`Pressable`] that **requires** `accessibility_label` for
 /// screen-reader clarity.
+#[cfg(feature = "button")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn IconButton(

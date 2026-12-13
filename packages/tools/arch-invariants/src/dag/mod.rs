@@ -36,8 +36,10 @@ pub use wasm_guest::{
 pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
 pub use web_no_taffy::{check_web_no_taffy, WEB_NO_TAFFY_CRATES};
 pub use web_slim::{
-    check_core_view_minimal_deps, check_web_client_no_ssr, CORE_VIEW_BANNED_DEPS,
-    CORE_VIEW_MINIMAL_CRATES, WEB_CLIENT_NO_SSR_CRATES, WEB_ZERO_BASE64_AND_SSR_CRATES,
+    check_core_view_minimal_deps, check_ui_minimal_deps, check_web_client_no_ssr,
+    CORE_VIEW_BANNED_DEPS, CORE_VIEW_MINIMAL_CRATES, MARKDOWN_DEFAULT_BANNED_DEPS,
+    UI_DEFAULT_BANNED_DEPS, UI_MINIMAL_CRATES, UI_NO_DEFAULT_BANNED_DEPS,
+    WEB_CLIENT_NO_SSR_CRATES, WEB_ZERO_BASE64_AND_SSR_CRATES,
 };
 pub use zero_dioxus::{check_zero_dioxus, BANNED_DIOXUS_PACKAGE_PREFIXES};
 

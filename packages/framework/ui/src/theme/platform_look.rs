@@ -295,7 +295,10 @@ impl Theme {
             t.text.link = reference.text.link;
             t.text.on_accent = reference.text.on_accent;
             t.border.focus = reference.border.focus;
-            t.charts.focus = reference.charts.focus;
+            #[cfg(feature = "charts")]
+            {
+                t.charts.focus = reference.charts.focus;
+            }
             t.state.selected = reference.state.selected;
             return t.with_radius(reference.base_radius());
         };
@@ -305,8 +308,11 @@ impl Theme {
         t.look = look;
         if matches!(polarity, Polarity::Light) {
             t.surface = light_surface(spec.layering, spec.tint, &n, reference.surface);
-            t.charts.bg = super::presets::to_rgba(t.surface.base);
-            t.charts.surface = super::presets::to_rgba(t.surface.raised);
+            #[cfg(feature = "charts")]
+            {
+                t.charts.bg = super::presets::to_rgba(t.surface.base);
+                t.charts.surface = super::presets::to_rgba(t.surface.raised);
+            }
         }
         if !polarity.is_high_contrast() {
             let ink = t.text.primary;
@@ -317,7 +323,10 @@ impl Theme {
             };
             t.border.subtle = with_alpha(ink, subtle);
             t.border.default = with_alpha(ink, default);
-            t.charts.grid = super::presets::to_rgba(t.border.default);
+            #[cfg(feature = "charts")]
+            {
+                t.charts.grid = super::presets::to_rgba(t.border.default);
+            }
         }
         t.elevation = if polarity.is_high_contrast() {
             Elevation::FLAT

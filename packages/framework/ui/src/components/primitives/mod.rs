@@ -6,48 +6,81 @@
 //! [`ModifierList`]s via `.with(with)` with zero extra wrapper nodes.
 
 pub mod attributed_text;
+#[cfg(feature = "icons")]
 pub mod icon;
 pub mod indicators;
 
+#[cfg(any(feature = "image", feature = "charts"))]
 use std::borrow::Cow;
-use nativeview_abi::{ColorRgba, InteractionEvent};
+#[cfg(feature = "image")]
+use nativeview_abi::ColorRgba;
+#[cfg(any(feature = "linking", feature = "charts"))]
+use nativeview_abi::InteractionEvent;
+#[cfg(feature = "charts")]
 use nativeview_charts::ChartValue;
+#[cfg(feature = "charts")]
 pub use nativeview_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartEvent, ChartHeatmapCell, ChartKind, ChartPalette,
     ChartPoint, ChartReferenceLine, ChartSelection, ChartSeries, ChartSpec, ChartTreemapGroup,
     ChartTreemapItem, TreemapWeighting,
 };
+#[cfg(feature = "image")]
 use nativeview_image::ImageValue;
+#[cfg(feature = "image")]
 pub use nativeview_image::{ImageFit, ImageSampling, ImageSrc};
+#[cfg(feature = "linking")]
 use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+#[cfg(feature = "linking")]
 use nativeview_linking::DirectLinkingClient;
+#[cfg(feature = "linking")]
 pub use nativeview_linking::{LinkRel, LinkValue, LinkTarget, LinkingBackend, LinkingService};
-use nativeview_reactive::{
-    provide_context, try_use_context, untrack, Callback, LocalSignal, Memo, ReadSignal,
-};
+#[cfg(feature = "linking")]
+use nativeview_reactive::{provide_context, try_use_context};
+#[cfg(any(feature = "linking", feature = "charts"))]
+use nativeview_reactive::{untrack, Callback};
+#[cfg(any(feature = "charts", feature = "image"))]
+use nativeview_reactive::LocalSignal;
+#[cfg(feature = "image")]
+use nativeview_reactive::{Memo, ReadSignal};
+#[cfg(feature = "image")]
 use nativeview_store::Rgba;
+#[cfg(any(feature = "linking", feature = "image", feature = "charts"))]
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, CursorKind};
-use nativeview_view::{
-    component, table_value, table_fn, AnyModifier, AnyView, AriaProps, IntoProp, LeafNode,
-    ModifierList, Node, OptProp, OptTextProp, Prop, TextProp, View,
-};
+#[cfg(any(feature = "linking", feature = "image", feature = "charts"))]
+use nativeview_tables::tables::AriaRole;
+#[cfg(feature = "linking")]
+use nativeview_tables::tables::CursorKind;
+#[cfg(feature = "linking")]
+use nativeview_view::{table_fn, AnyModifier, AnyView, Node, TextProp};
+#[cfg(feature = "image")]
+use nativeview_view::IntoProp;
+#[cfg(any(feature = "image", feature = "charts"))]
+use nativeview_view::LeafNode;
+#[cfg(any(feature = "linking", feature = "image", feature = "charts"))]
+use nativeview_view::{component, table_value, AriaProps, ModifierList, OptProp, OptTextProp, Prop, View};
 
 pub use self::attributed_text::{
     AttributedText, DiffSpan, DiffSpanKind, SpanIndicator, TextSpan, TextSpanTone,
 };
+#[cfg(feature = "icons")]
 pub use self::icon::{
     icon_modifier, provide_icon_registry, Icon, IconDef, IconFlags, IconPack, IconRegistry,
     IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
 };
-pub use self::indicators::{
-    DateText, DateTextMode, Gauge, GaugeStyle, NativeProgress, Progress, ProgressValue,
-};
+#[cfg(feature = "date-text")]
+pub use self::indicators::{DateText, DateTextMode};
+#[cfg(feature = "gauge")]
+pub use self::indicators::{Gauge, GaugeStyle};
+#[cfg(feature = "progress")]
+pub use self::indicators::{NativeProgress, Progress, ProgressValue};
+#[cfg(feature = "linking")]
 use crate::components::interactive::InteractionProps;
+#[cfg(feature = "charts")]
 use crate::theme::use_theme;
 
 /// [`AnyModifier`] attaching `nv.link` (`nativeview_linking::Link`) onto any node with zero extra
 /// wrapper nodes.
+#[cfg(feature = "linking")]
 #[inline]
 pub fn link_modifier(
     href: impl Into<String>,
@@ -65,6 +98,7 @@ pub fn link_modifier(
 }
 
 /// Convenience shorthand for [`link_modifier`] with default target and empty `rel`.
+#[cfg(feature = "linking")]
 #[inline]
 pub fn link_href_modifier(href: impl Into<String>) -> AnyModifier {
     link_modifier(href, LinkTarget::Default, LinkRel::EMPTY)
@@ -72,6 +106,7 @@ pub fn link_href_modifier(href: impl Into<String>) -> AnyModifier {
 
 /// Provides a [`LinkingService`] into the current reactive scope for [`Link`] and
 /// [`open_external_url`].
+#[cfg(feature = "linking")]
 #[inline]
 pub fn provide_linking_backend(service: LinkingService) {
     provide_context(service);
@@ -85,6 +120,7 @@ pub fn provide_linking_backend(service: LinkingService) {
 ///
 /// Rejects unsafe or non-external URLs and no-ops gracefully (returning `false`) when no linking
 /// backend is registered.
+#[cfg(feature = "linking")]
 pub fn open_external_url(url: &str) -> bool {
     let Ok(url) = nativeview_linking::validate_external_link_url(url) else {
         return false;
@@ -100,6 +136,7 @@ pub fn open_external_url(url: &str) -> bool {
 /// Returns a [`ModifierList`] attaching a native `InteractionEvent::Press` listener opening `href`
 /// via [`open_external_url`] when `href` is a safe external URL on non-Web hosts (empty on browser
 /// Web targets, where `<a href>` uses native browser navigation).
+#[cfg(feature = "linking")]
 pub fn external_link_modifier(href: &str) -> ModifierList {
     if !nativeview_style::PlatformKind::runtime().is_web()
         && nativeview_linking::is_safe_external_link_url(href)
@@ -123,6 +160,7 @@ pub fn external_link_modifier(href: &str) -> ModifierList {
 /// `Accessibility { role: Some(AriaRole::Link) }` on a single node, composing caller modifiers via
 /// `with`. When `on_press` is `None` on native targets and `href` is a safe external URL, attaches
 /// a default press handler calling [`open_external_url`].
+#[cfg(feature = "linking")]
 #[component]
 pub fn Link(
     href: TextProp,
@@ -195,19 +233,26 @@ pub fn Link(
     node.child(children)
 }
 
+#[cfg(feature = "image")]
 #[doc(hidden)]
 pub struct ImageSrcStrMarker;
+#[cfg(feature = "image")]
 #[doc(hidden)]
 pub struct ImageSrcStringMarker;
+#[cfg(feature = "image")]
 #[doc(hidden)]
 pub struct ImageSrcCowMarker;
+#[cfg(feature = "image")]
 #[doc(hidden)]
 pub struct ImageSrcLocalStringMarker;
+#[cfg(feature = "image")]
 #[doc(hidden)]
 pub struct ImageSrcReadStringMarker;
+#[cfg(feature = "image")]
 #[doc(hidden)]
 pub struct ImageSrcMemoStringMarker;
 
+#[cfg(feature = "image")]
 impl IntoProp<ImageSrc, ImageSrcStrMarker> for &str {
     #[inline]
     fn into_prop(self) -> Prop<ImageSrc> {
@@ -215,6 +260,7 @@ impl IntoProp<ImageSrc, ImageSrcStrMarker> for &str {
     }
 }
 
+#[cfg(feature = "image")]
 impl IntoProp<ImageSrc, ImageSrcStringMarker> for String {
     #[inline]
     fn into_prop(self) -> Prop<ImageSrc> {
@@ -222,6 +268,7 @@ impl IntoProp<ImageSrc, ImageSrcStringMarker> for String {
     }
 }
 
+#[cfg(feature = "image")]
 impl IntoProp<ImageSrc, ImageSrcCowMarker> for Cow<'static, str> {
     #[inline]
     fn into_prop(self) -> Prop<ImageSrc> {
@@ -229,6 +276,7 @@ impl IntoProp<ImageSrc, ImageSrcCowMarker> for Cow<'static, str> {
     }
 }
 
+#[cfg(feature = "image")]
 impl IntoProp<ImageSrc, ImageSrcLocalStringMarker> for LocalSignal<String> {
     #[inline]
     fn into_prop(self) -> Prop<ImageSrc> {
@@ -236,6 +284,7 @@ impl IntoProp<ImageSrc, ImageSrcLocalStringMarker> for LocalSignal<String> {
     }
 }
 
+#[cfg(feature = "image")]
 impl IntoProp<ImageSrc, ImageSrcReadStringMarker> for ReadSignal<String> {
     #[inline]
     fn into_prop(self) -> Prop<ImageSrc> {
@@ -243,6 +292,7 @@ impl IntoProp<ImageSrc, ImageSrcReadStringMarker> for ReadSignal<String> {
     }
 }
 
+#[cfg(feature = "image")]
 impl IntoProp<ImageSrc, ImageSrcMemoStringMarker> for Memo<String> {
     #[inline]
     fn into_prop(self) -> Prop<ImageSrc> {
@@ -251,6 +301,7 @@ impl IntoProp<ImageSrc, ImageSrcMemoStringMarker> for Memo<String> {
 }
 
 /// Cross-platform raster image (`nv.image`) backed by `nativeview-image`.
+#[cfg(feature = "image")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Image(
@@ -314,6 +365,7 @@ pub fn Image(
 }
 
 /// Cross-platform data visualization (`nv.chart`) backed by `nativeview-charts` across Web & Skia.
+#[cfg(feature = "charts")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn ChartView(
@@ -432,5 +484,5 @@ pub fn ChartView(
     node
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "image", feature = "charts", feature = "linking"))]
 mod tests;

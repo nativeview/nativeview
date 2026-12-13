@@ -1,18 +1,29 @@
 //! Interactive input, action, form, and drag-and-drop components.
 
 pub mod actions;
+#[cfg(feature = "button")]
 pub mod attachment_picker;
 pub mod drag_drop;
+pub(crate) mod form_bindings;
 pub mod form_view;
 pub mod forms;
+#[cfg(feature = "text-input")]
 pub mod input;
 pub mod native;
-pub use native::{
-    checkbox as native_checkbox, color_picker as native_color_picker, slider as native_slider,
-    stepper as native_stepper, switch as native_switch,
-};
+#[cfg(feature = "checkbox")]
+pub use native::checkbox as native_checkbox;
+#[cfg(feature = "color-picker")]
+pub use native::color_picker as native_color_picker;
+#[cfg(feature = "slider")]
+pub use native::slider as native_slider;
+#[cfg(feature = "stepper")]
+pub use native::stepper as native_stepper;
+#[cfg(feature = "toggle")]
+pub use native::switch as native_switch;
+#[cfg(feature = "button")]
 pub mod radio;
 pub mod range_slider;
 pub mod slider;
 pub mod slider_state;
+#[cfg(feature = "text-input")]
 pub mod text;

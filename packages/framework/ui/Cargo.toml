@@ -15,11 +15,70 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["virtual-list", "overlays", "motion", "web-html", "web-dom"]
+default = ["core-controls", "web-html", "web-dom"]
+
+# Ergonomic widget group features
+core-controls = ["button", "text-input", "icons", "linking", "shortcuts"]
+forms = [
+    "checkbox",
+    "toggle",
+    "select",
+    "slider",
+    "stepper",
+    "segmented-control",
+    "progress",
+    "base64",
+]
+pickers = ["date-picker", "date-text", "time-picker", "color-picker"]
+data-viz = ["charts", "gauge", "svg"]
+media = ["image", "adaptive-paint", "haptics"]
+all-widgets = [
+    "core-controls",
+    "forms",
+    "pickers",
+    "data-viz",
+    "media",
+    "virtual-list",
+    "overlays",
+    "motion",
+    "web-html",
+]
+
+# Individual opt-in widget / capability features
+button = ["dep:nativeview-button", "nativeview-primitives/button"]
+text-input = ["dep:nativeview-text-input", "nativeview-primitives/text-input"]
+icons = ["dep:nativeview-icons", "svg"]
+linking = ["dep:nativeview-linking"]
+shortcuts = ["dep:nativeview-shortcuts"]
+checkbox = ["dep:nativeview-checkbox", "button", "nativeview-primitives/checkbox"]
+toggle = ["dep:nativeview-toggle", "button"]
+select = ["dep:nativeview-select"]
+slider = ["dep:nativeview-slider"]
+stepper = ["dep:nativeview-stepper"]
+segmented-control = ["dep:nativeview-segmented-control"]
+progress = ["dep:nativeview-progress"]
+base64 = ["dep:base64"]
+date-picker = ["dep:nativeview-date-picker"]
+date-text = ["dep:nativeview-date-text"]
+time-picker = ["dep:nativeview-time-picker"]
+color-picker = ["dep:nativeview-color-picker"]
+charts = ["dep:nativeview-charts"]
+gauge = ["dep:nativeview-gauge"]
+svg = ["dep:nativeview-svg"]
+image = ["dep:nativeview-image"]
+adaptive-paint = ["dep:nativeview-adaptive-paint"]
+haptics = ["dep:nativeview-haptics", "nativeview-primitives/haptics"]
+context-menu = ["dep:nativeview-context-menu", "button", "nativeview-primitives/context-menu"]
 virtual-list = ["dep:nativeview-virtual-list"]
-overlays = ["dep:nativeview-layout", "dep:nativeview-timer"]
+overlays = [
+    "dep:nativeview-layout",
+    "dep:nativeview-timer",
+    "nativeview-primitives/overlays",
+    "context-menu",
+    "button",
+]
 motion = ["dep:nativeview-motion"]
-web-html = ["dep:nativeview-web-html"]
+web-html = ["dep:nativeview-web-html", "nativeview-primitives/web-html"]
 spatial-focus = ["dep:nativeview-tv"]
 # Browser DOM bindings (`wasm-bindgen` / `web-sys`) on `wasm32`. Disable for non-browser
 # WASM guests to compile with zero `wasm-bindgen`/`web-sys`/`js-sys` dependencies.
@@ -33,37 +92,37 @@ web-dom = [
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
-nativeview-adaptive-paint = { workspace = true, features = ["view"] }
+nativeview-adaptive-paint = { workspace = true, features = ["view"], optional = true }
 nativeview-app = { workspace = true }
-nativeview-button = { workspace = true }
-nativeview-charts = { workspace = true }
-nativeview-checkbox = { workspace = true }
+nativeview-button = { workspace = true, optional = true }
+nativeview-charts = { workspace = true, optional = true }
+nativeview-checkbox = { workspace = true, optional = true }
 nativeview-codec = { workspace = true }
-nativeview-color-picker = { workspace = true }
-nativeview-context-menu = { workspace = true }
-nativeview-date-picker = { workspace = true }
-nativeview-date-text = { workspace = true }
-nativeview-gauge = { workspace = true }
-nativeview-haptics = { workspace = true, features = ["view"] }
-nativeview-icons = { workspace = true }
-nativeview-image = { workspace = true }
+nativeview-color-picker = { workspace = true, optional = true }
+nativeview-context-menu = { workspace = true, optional = true }
+nativeview-date-picker = { workspace = true, optional = true }
+nativeview-date-text = { workspace = true, optional = true }
+nativeview-gauge = { workspace = true, optional = true }
+nativeview-haptics = { workspace = true, features = ["view"], optional = true }
+nativeview-icons = { workspace = true, optional = true }
+nativeview-image = { workspace = true, optional = true }
 nativeview-layout = { workspace = true, optional = true }
-nativeview-linking = { workspace = true }
+nativeview-linking = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
-nativeview-primitives = { workspace = true }
-nativeview-progress = { workspace = true }
+nativeview-primitives = { version = "0.1.0", path = "../primitives", default-features = false }
+nativeview-progress = { workspace = true, optional = true }
 nativeview-reactive = { workspace = true }
-nativeview-segmented-control = { workspace = true }
-nativeview-select = { workspace = true }
-nativeview-shortcuts = { workspace = true }
-nativeview-slider = { workspace = true }
-nativeview-stepper = { workspace = true }
+nativeview-segmented-control = { workspace = true, optional = true }
+nativeview-select = { workspace = true, optional = true }
+nativeview-shortcuts = { workspace = true, optional = true }
+nativeview-slider = { workspace = true, optional = true }
+nativeview-stepper = { workspace = true, optional = true }
 nativeview-style = { workspace = true, features = ["physics"] }
-nativeview-svg = { workspace = true }
+nativeview-svg = { workspace = true, optional = true }
 nativeview-tables = { workspace = true }
-nativeview-text-input = { workspace = true }
-nativeview-time-picker = { workspace = true }
-nativeview-toggle = { workspace = true }
+nativeview-text-input = { workspace = true, optional = true }
+nativeview-time-picker = { workspace = true, optional = true }
+nativeview-toggle = { workspace = true, optional = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-virtual-list = { workspace = true, optional = true }
 nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
@@ -73,7 +132,7 @@ nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-f
 nativeview-motion = { workspace = true, optional = true }
 nativeview-tv = { version = "0.1.0", path = "../../modules/tv", default-features = false, optional = true }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
-base64 = { workspace = true }
+base64 = { workspace = true, optional = true }
 nativeview-timer = { version = "0.1.0", path = "../timer", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -134,6 +193,14 @@ accesskit = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [[test]]
+name = "suite"
+required-features = ["all-widgets"]
+
+[[test]]
+name = "attachment_picker"
+required-features = ["button"]
+
+[[test]]
 name = "spatial_focus"
 required-features = ["spatial-focus"]
 
@@ -147,3 +214,4 @@ harness = false
 [[bench]]
 name = "core_controls"
 harness = false
+required-features = ["button"]

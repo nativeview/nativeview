@@ -6,6 +6,7 @@
 
 use nativeview_style::recipe;
 
+#[cfg(feature = "button")]
 recipe! {
     /// Multi-part slot recipe for [`crate::Button`].
     pub struct ButtonRecipe {
@@ -369,6 +370,7 @@ recipe! {
 }
 
 /// Concise alias for [`ButtonRecipeSlots`] used on [`crate::Button`] `slots:`.
+#[cfg(feature = "button")]
 pub type ButtonSlots = ButtonRecipeSlots;
 /// Concise alias for [`BadgeRecipeSlots`] used on [`crate::Badge`] `slots:`.
 pub type BadgeSlots = BadgeRecipeSlots;

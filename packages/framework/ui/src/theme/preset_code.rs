@@ -453,6 +453,7 @@ mod tests {
             let _m: ThemeMode = ThemeMode::Dark;
             let _a: Accent = Accent::COBALT;
             let _pol: PresentationPolicy = PresentationPolicy::ADAPTIVE;
+            #[cfg(all(feature = "button", feature = "toggle"))]
             let _ = ThemeStudio::builder();
             let _ = UiProvider::builder();
         }

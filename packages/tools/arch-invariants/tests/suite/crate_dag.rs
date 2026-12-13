@@ -316,6 +316,29 @@ fn core_view_minimal_deps_on_wasm32() {
     );
 }
 
+/// Enforces [INV:ui-minimal-deps].
+#[test]
+fn ui_and_markdown_minimal_deps_on_wasm32() {
+    let idx = repo_index();
+    let ws_names: std::collections::BTreeSet<&str> = idx
+        .graph
+        .workspace()
+        .iter()
+        .map(|p| p.name())
+        .collect();
+    for &crate_name in dag::UI_MINIMAL_CRATES {
+        assert!(
+            ws_names.contains(crate_name),
+            "expected `{crate_name}` in workspace so [INV:ui-minimal-deps] cannot pass vacuously"
+        );
+    }
+    let violations = dag::check_ui_minimal_deps(&idx.graph);
+    assert_no_violations(
+        "`nativeview-ui` (`--no-default-features` and default) and `nativeview-markdown` (default) must keep optional widget crates opt-in on wasm32 ([INV:ui-minimal-deps])",
+        &violations,
+    );
+}
+
 /// Enforces [INV:pack-manifest-sync].
 #[test]
 fn pack_manifest_sync() {

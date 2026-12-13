@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_button::{ButtonRole, PressableValue};
+#[cfg(feature = "haptics")]
 use nativeview_haptics::PressHaptic;
 use nativeview_reactive::{untrack, Callback, CopyProp};
-use nativeview_store::ValidatedEvent;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
@@ -16,7 +16,7 @@ use nativeview_view::{
     TypedEventModifier, View,
 };
 
-use super::types::PressAction;
+use super::types::{matches_activation_keys, PressAction, PressActivationKeys, PressHapticProp};
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
@@ -29,57 +29,6 @@ pub(crate) fn fire_press(on_press: Option<Callback<()>>, action_invoke: Option<C
     }
     if let Some(act) = action_invoke {
         let _ = act.try_call(());
-    }
-}
-
-/// Keyboard activation keys handled directly by [`Pressable`].
-///
-/// Matches WAI-ARIA Authoring Practices Guide contracts:
-/// - [`PressActivationKeys::EnterAndSpace`]: default for buttons and switches (`Enter` and `Space`).
-/// - [`PressActivationKeys::SpaceOnly`]: for checkboxes and radios (`Space` only; `Enter` never
-///   activates).
-/// - [`PressActivationKeys::None`]: disables `Pressable`'s built-in `KeyDown` listener so a
-///   specialized composite widget (such as `TabTrigger`, `RadioGroup` options, or `DropdownMenu`
-///   items) can supply one unified `KeyDown` handler covering navigation and activation without
-///   double-firing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PressActivationKeys {
-    /// Activate on `Enter` or `Space` (buttons, switches).
-    #[default]
-    EnterAndSpace,
-    /// Activate on `Space` only (checkboxes, radios).
-    SpaceOnly,
-    /// Do not attach a `KeyDown` handler inside [`Pressable`]; caller handles keyboard input.
-    None,
-}
-
-#[inline]
-pub(crate) fn is_activation_key(ev: &ValidatedEvent<'_>) -> bool {
-    !ev.repeat()
-        && !ev.is_composing()
-        && !ev.meta()
-        && !ev.ctrl()
-        && !ev.alt()
-        && (ev.key() == "Enter" || (!ev.shift() && matches!(ev.key(), " " | "Space")))
-}
-
-#[inline]
-pub(crate) fn is_space_key(ev: &ValidatedEvent<'_>) -> bool {
-    !ev.repeat()
-        && !ev.is_composing()
-        && !ev.meta()
-        && !ev.ctrl()
-        && !ev.alt()
-        && !ev.shift()
-        && matches!(ev.key(), " " | "Space")
-}
-
-#[inline]
-pub(crate) fn matches_activation_keys(ev: &ValidatedEvent<'_>, mode: PressActivationKeys) -> bool {
-    match mode {
-        PressActivationKeys::EnterAndSpace => is_activation_key(ev),
-        PressActivationKeys::SpaceOnly => is_space_key(ev),
-        PressActivationKeys::None => false,
     }
 }
 
@@ -137,7 +86,7 @@ pub fn Pressable(
     #[prop(default = PressActivationKeys::EnterAndSpace)] activation_keys: Prop<PressActivationKeys>,
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
     #[prop(optional, strip_option)] action: Option<PressAction>,
-    #[prop(default)] haptic: OptProp<PressHaptic>,
+    #[prop(default)] haptic: OptProp<PressHapticProp>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] accessibility_hint: OptTextProp,
     #[prop(default)] aria_has_popup: OptProp<AriaHasPopup>,
@@ -205,13 +154,18 @@ pub fn Pressable(
         None
     };
 
+    #[cfg(feature = "haptics")]
     let haptic_copy = haptic.into_copy();
+    #[cfg(feature = "haptics")]
     let reactive_haptic = haptic_copy.is_reactive();
+    #[cfg(feature = "haptics")]
     if !reactive_haptic
         && let Some(h) = haptic_copy.get()
     {
         mods.push(nativeview_haptics::press_haptic_modifier(h));
     }
+    #[cfg(not(feature = "haptics"))]
+    let _ = haptic;
 
     let merged_desc = OptTextProp::Derived(Box::new(move || {
         merge_aria_describedby(aria_desc.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
@@ -260,6 +214,7 @@ pub fn Pressable(
 
     node = node.with(mods);
 
+    #[cfg(feature = "haptics")]
     if reactive_haptic {
         node = node.when(
             move || haptic_copy.get().is_some(),

@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
+#[cfg(feature = "base64")]
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+#[cfg(feature = "base64")]
 use base64::Engine as _;
 use nativeview_abi::xxh64;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS};
@@ -29,6 +31,7 @@ const FORM_DRAFT_TABLE_MAGIC: &[u8; 23] = b"NV_FORM_DRAFT_TABLE_V01";
 pub const FORM_DRAFT_KEY_PREFIX: &str = "nv:form-draft:";
 
 /// Text framing prefix used when storing binary `NV_FORM_DRAFT_V1` inside string KV stores.
+#[cfg(feature = "base64")]
 const FORM_DRAFT_TEXT_PREFIX: &str = "NV_FORM_DRAFT_V1|";
 
 /// Default maximum size (128 KiB) for one serialized form draft payload.
@@ -172,11 +175,13 @@ pub trait StringKeyValueDraftBackend {
 
 /// Adapts any [`StringKeyValueDraftBackend`] (e.g. `MemorySnapshotStorage`, `BrowserLocalStorage`,
 /// `WebSnapshotStore`) into a binary [`FormDraftStorage`].
+#[cfg(feature = "base64")]
 #[derive(Debug, Clone)]
 pub struct StringKeyValueFormDraftStorage<S> {
     backend: S,
 }
 
+#[cfg(feature = "base64")]
 impl<S: StringKeyValueDraftBackend> StringKeyValueFormDraftStorage<S> {
     /// Wraps `backend` as a binary [`FormDraftStorage`].
     pub fn new(backend: S) -> Self {
@@ -199,6 +204,7 @@ impl<S: StringKeyValueDraftBackend> StringKeyValueFormDraftStorage<S> {
     }
 }
 
+#[cfg(feature = "base64")]
 impl<S: StringKeyValueDraftBackend> FormDraftStorage for StringKeyValueFormDraftStorage<S> {
     fn load_draft(&self, key: &str) -> Option<Vec<u8>> {
         let raw = self.backend.get_string(&Self::storage_key(key))?;
@@ -409,7 +415,7 @@ impl<S: FormDraftStorage> FormDraftStore<S> {
 }
 
 pub(crate) fn default_draft_storage() -> Box<dyn FormDraftStorage> {
-    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom", feature = "base64"))]
     if nativeview_style::PlatformKind::runtime().is_web()
         && let Some(ls) = BrowserLocalStorageFormDraftStorage::open()
     {

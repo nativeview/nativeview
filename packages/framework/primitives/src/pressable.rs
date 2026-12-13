@@ -2,17 +2,37 @@
 //! behavior on Web and native button accessibility, focusability, `Enter`/`Space` activation,
 //! and optional haptics across all hosts — with zero visual opinions.
 
+#[cfg(feature = "button")]
 use nativeview_abi::InteractionEvent;
+#[cfg(feature = "button")]
 use nativeview_button::{ButtonRole, PressableValue};
+#[cfg(all(feature = "button", feature = "haptics"))]
 use nativeview_haptics::PressHaptic;
+#[cfg(feature = "button")]
 use nativeview_reactive::{untrack, Callback, CopyProp};
 use nativeview_store::ValidatedEvent;
+#[cfg(feature = "button")]
 use nativeview_style::{StyleSpec, TypedStyle};
+#[cfg(feature = "button")]
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
+#[cfg(feature = "button")]
 use nativeview_view::{
     component, table_effect, table_value, AnyModifier, AnyView, AriaProps, ModifierList, Node,
     OptProp, OptTextProp, Prop, View,
 };
+
+#[cfg(all(feature = "button", feature = "haptics"))]
+type PressHapticProp = PressHaptic;
+
+/// Uninhabited placeholder used on [`Pressable`]'s `haptic` prop when the `haptics` feature is
+/// disabled.
+#[cfg(all(feature = "button", not(feature = "haptics")))]
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisabledPressHaptic {}
+
+#[cfg(all(feature = "button", not(feature = "haptics")))]
+type PressHapticProp = DisabledPressHaptic;
 
 /// Keyboard activation keys handled directly by [`Pressable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,6 +84,7 @@ pub fn matches_activation_keys(ev: &ValidatedEvent<'_>, mode: PressActivationKey
 /// Renders its arbitrary `children` identically across every host while attaching native button
 /// semantics (`<button data-nv-pressable="">` on Web; native button ARIA, focusability, keyboard
 /// activation, and `InteractionEvent::Press` on Skia and native hosts).
+#[cfg(feature = "button")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Pressable(
@@ -75,7 +96,7 @@ pub fn Pressable(
     #[prop(default)] button_role: OptProp<ButtonRole>,
     #[prop(default)] activation_keys: PressActivationKeys,
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
-    #[prop(default)] haptic: OptProp<PressHaptic>,
+    #[prop(default)] haptic: OptProp<PressHapticProp>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] data_slot: OptTextProp,
@@ -98,7 +119,10 @@ pub fn Pressable(
     let tab_index = tab_index.into_copy();
     let role = role.into_copy();
     let button_role = button_role.into_copy();
+    #[cfg(feature = "haptics")]
     let haptic = haptic.into_copy();
+    #[cfg(not(feature = "haptics"))]
+    let _ = haptic;
     let nv_style = nv_style.into_copy();
     let blocked = CopyProp::from_derived(move || disabled.get() || loading.get());
 
@@ -125,6 +149,7 @@ pub fn Pressable(
         },
     )));
 
+    #[cfg(feature = "haptics")]
     if let Some(h) = untrack(|| haptic.get()) {
         mods.push(nativeview_haptics::press_haptic_modifier(h));
     }

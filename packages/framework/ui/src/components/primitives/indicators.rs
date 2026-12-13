@@ -1,30 +1,52 @@
 //! Themed cross-platform indicator & live-time display primitives: [`Gauge`], [`Progress`], and
 //! [`DateText`].
 
+#[cfg(any(feature = "gauge", feature = "date-text"))]
 use std::borrow::Cow;
 
+#[cfg(any(feature = "gauge", feature = "progress"))]
 use nativeview_abi::ColorRgba;
+#[cfg(feature = "date-text")]
 pub use nativeview_date_text::DateTextMode;
+#[cfg(feature = "date-text")]
 use nativeview_date_text::DateTextValue;
+#[cfg(feature = "gauge")]
 use nativeview_gauge::GaugeValue;
+#[cfg(feature = "gauge")]
 pub use nativeview_gauge::GaugeStyle;
+#[cfg(feature = "progress")]
 pub use nativeview_progress::ProgressValue;
+#[cfg(any(feature = "gauge", feature = "progress"))]
 use nativeview_store::Rgba;
-use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, TextAlign};
+#[cfg(any(feature = "gauge", feature = "progress"))]
+use nativeview_style::{SlotRecipe, StyleSpec};
+#[cfg(any(feature = "gauge", feature = "progress", feature = "date-text"))]
+use nativeview_style::TypedStyle;
+#[cfg(any(feature = "gauge", feature = "progress"))]
+use nativeview_tables::tables::AriaRole;
+#[cfg(feature = "date-text")]
+use nativeview_tables::tables::TextAlign;
+#[cfg(any(feature = "gauge", feature = "progress"))]
+use nativeview_view::AriaProps;
+#[cfg(any(feature = "gauge", feature = "progress", feature = "date-text"))]
 use nativeview_view::{
-    component, table_value, AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, View,
+    component, table_value, LeafNode, ModifierList, OptProp, OptTextProp, Prop, View,
 };
 
-use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, GaugeRecipe, GaugeRecipeProps, GaugeSlots,
-    ProgressRecipe, ProgressRecipeProps, ProgressSlots,
-};
+#[cfg(any(feature = "gauge", feature = "progress"))]
+use crate::recipes::{merge_slot_and_class, try_use_recipe_theme};
+#[cfg(feature = "gauge")]
+use crate::recipes::{GaugeRecipe, GaugeRecipeProps, GaugeSlots};
+#[cfg(feature = "progress")]
+use crate::recipes::{ProgressRecipe, ProgressRecipeProps, ProgressSlots};
+#[cfg(feature = "date-text")]
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
+#[cfg(feature = "date-text")]
 use crate::theme::use_theme;
 
 /// Bounded gauge displaying `value` within `[min, max]` as a circular ring or linear bar
 /// (`nv.gauge`).
+#[cfg(feature = "gauge")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Gauge(
@@ -90,6 +112,7 @@ pub fn Gauge(
 }
 
 /// Determinate, indeterminate, or timer-interval progress indicator (`nv.progress`).
+#[cfg(feature = "progress")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Progress(
@@ -153,10 +176,12 @@ pub fn Progress(
 }
 
 /// Alias for [`Progress`], matching [`crate::NativeButton`] and [`crate::NativeSwitch`] naming.
+#[cfg(feature = "progress")]
 pub use Progress as NativeProgress;
 
 /// Live OS-native timer, bounded countdown, relative duration, or wall-clock date/time text
 /// (`nv.date_text`).
+#[cfg(feature = "date-text")]
 #[component]
 pub fn DateText(
     #[prop(default = 0)] start_epoch_s: Prop<i64>,

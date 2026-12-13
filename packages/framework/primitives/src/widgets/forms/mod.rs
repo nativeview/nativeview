@@ -4,6 +4,9 @@
 pub mod combobox;
 pub mod dropzone;
 pub mod field;
+#[cfg(all(feature = "button", feature = "text-input"))]
 pub mod number_field;
+#[cfg(feature = "text-input")]
 pub mod pin_input;
+#[cfg(all(feature = "button", feature = "text-input"))]
 pub mod tag_input;

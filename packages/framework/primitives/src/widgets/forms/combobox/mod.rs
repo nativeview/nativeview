@@ -2,39 +2,55 @@
 //! Item, Empty, ComboboxState, ComboboxOption, ComboboxAction, ListOption,
 //! default_combobox_filter, use_combobox_query, use_combobox_state}`).
 
+#[cfg(all(feature = "button", feature = "text-input"))]
 mod items;
 mod state;
 
+#[cfg(all(feature = "button", feature = "text-input"))]
 use std::borrow::Cow;
+#[cfg(all(feature = "button", feature = "text-input"))]
 use std::cell::RefCell;
+#[cfg(all(feature = "button", feature = "text-input"))]
 use std::collections::BTreeMap;
+#[cfg(all(feature = "button", feature = "text-input"))]
 use std::rc::Rc;
 
+#[cfg(all(feature = "button", feature = "text-input"))]
 use nativeview_abi::InteractionEvent;
+#[cfg(all(feature = "button", feature = "text-input"))]
 use nativeview_reactive::{
     create_effect, provide_context, try_use_context, untrack, Callback, CopyProp, LocalSignal,
     StoredValue,
 };
+#[cfg(all(feature = "button", feature = "text-input"))]
 use nativeview_style::{StyleSpec, TypedStyle};
+#[cfg(all(feature = "button", feature = "text-input"))]
 use nativeview_tables::tables::{
     AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, Interaction, OverlayLayer,
 };
+#[cfg(all(feature = "button", feature = "text-input"))]
 use nativeview_text_input::{TextInput as TextInputTable, TextInputEvent, TextInputValue};
+#[cfg(all(feature = "button", feature = "text-input"))]
 use nativeview_view::{
     component, table_effect, table_fn, table_value, use_controlled_signal, AnyModifier, AnyView,
     AriaProps, ChildrenFn, ControlledSignal, LeafNode, ModifierList, Node, OptProp, OptTextProp,
     Prop, Show, View,
 };
 
+#[cfg(all(feature = "button", feature = "text-input"))]
 use crate::id::use_instance_id;
+#[cfg(all(feature = "button", feature = "text-input"))]
 use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close, CloseLatch};
+#[cfg(all(feature = "button", feature = "text-input"))]
 use crate::pressable::Pressable;
 
+#[cfg(all(feature = "button", feature = "text-input"))]
 pub use items::{Empty, Item};
 pub use state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState, ListOption,
 };
 
+#[cfg(all(feature = "button", feature = "text-input"))]
 #[derive(Clone)]
 pub(super) struct ComboboxContext {
     pub(super) state: LocalSignal<ComboboxState>,
@@ -49,6 +65,7 @@ pub(super) struct ComboboxContext {
     highlight_last_on_open: StoredValue<bool>,
 }
 
+#[cfg(all(feature = "button", feature = "text-input"))]
 impl ComboboxContext {
     fn bump_value_gen(&self) {
         let next = untrack(|| self.value_gen.get()).wrapping_add(1);
@@ -92,12 +109,14 @@ impl ComboboxContext {
 }
 
 /// Reads the live filter query string inside a [`Root`] combobox.
+#[cfg(all(feature = "button", feature = "text-input"))]
 #[inline]
 pub fn use_combobox_query() -> String {
     try_use_context::<ComboboxContext>().map_or_default(|c| c.state.with(|s| s.query().to_owned()))
 }
 
 /// Returns the reactive [`ComboboxState`] signal of the enclosing [`Root`] combobox, if mounted.
+#[cfg(all(feature = "button", feature = "text-input"))]
 #[inline]
 pub fn use_combobox_state() -> Option<LocalSignal<ComboboxState>> {
     try_use_context::<ComboboxContext>().map(|c| c.state)
@@ -105,6 +124,7 @@ pub fn use_combobox_state() -> Option<LocalSignal<ComboboxState>> {
 
 /// Root provider coordinating selected value, live query, keyboard navigation, and popup open
 /// state for a Combobox.
+#[cfg(all(feature = "button", feature = "text-input"))]
 #[component]
 pub fn Root(
     #[prop(default)] value: OptProp<Option<String>>,
@@ -206,6 +226,7 @@ pub fn Root(
 /// Native text input (`nv.text_input`) driving the enclosing [`Root`] combobox filter query,
 /// keyboard navigation (`ArrowDown`/`ArrowUp`/`Home`/`End`/`Enter`/`Escape`), and
 /// `aria-activedescendant`.
+#[cfg(all(feature = "button", feature = "text-input"))]
 #[component]
 pub fn Input(
     #[prop(default)] placeholder: OptTextProp,
@@ -347,6 +368,7 @@ pub fn Input(
 }
 
 /// Toggle button opening or closing the enclosing [`Root`] combobox popup.
+#[cfg(all(feature = "button", feature = "text-input"))]
 #[component]
 pub fn Trigger(
     #[prop(default)] test_id: OptTextProp,
@@ -407,6 +429,7 @@ pub fn Trigger(
 }
 
 /// Listbox popup content mounted while [`Root`] is open.
+#[cfg(all(feature = "button", feature = "text-input"))]
 #[component]
 pub fn Content(
     #[prop(default)] test_id: OptTextProp,
@@ -477,5 +500,5 @@ pub fn Content(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "button", feature = "text-input"))]
 mod tests;

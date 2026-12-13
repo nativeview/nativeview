@@ -503,7 +503,7 @@ nativeview-sync-view = { workspace = true, optional = true }
 nativeview-sync-server = { version = "0.1.0", path = "../framework/sync-server", optional = true }
 nativeview-sync-web = { version = "0.1.0", path = "../framework/sync-web", optional = true }
 nativeview-timer = { version = "0.1.0", path = "../framework/timer", default-features = false, optional = true }
-nativeview-ui = { version = "0.1.0", path = "../framework/ui", default-features = false, features = ["virtual-list", "overlays", "motion", "web-html"], optional = true }
+nativeview-ui = { version = "0.1.0", path = "../framework/ui", default-features = false, features = ["all-widgets"], optional = true }
 nativeview-virtual-list = { workspace = true, optional = true }
 
 # Wave 1 capability modules

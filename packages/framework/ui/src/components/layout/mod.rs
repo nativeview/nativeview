@@ -11,6 +11,7 @@ pub mod navbar;
 pub mod safe_area;
 pub mod split_pane;
 pub mod split_pane_state;
+#[cfg(feature = "button")]
 pub mod tabs;
 pub mod titlebar;
 

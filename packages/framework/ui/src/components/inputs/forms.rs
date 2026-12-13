@@ -1,29 +1,47 @@
 //! Accessible form controls: [`Input`], [`Checkbox`], and [`Switch`].
 
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use std::borrow::Cow;
 
+#[cfg(feature = "toggle")]
 use nativeview_abi::ColorRgba;
+#[cfg(all(feature = "toggle", feature = "haptics"))]
 use nativeview_haptics::PressHaptic;
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_reactive::{untrack, Callback};
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_tables::tables::{AriaRole, AriaTriState};
+#[cfg(feature = "toggle")]
+use nativeview_view::table_value;
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_view::{
-    component, table_value, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    component, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
 };
 
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
+#[cfg(feature = "toggle")]
+use crate::components::actions::PressHapticProp;
+#[cfg(all(any(feature = "checkbox", feature = "toggle"), feature = "text-input"))]
 use crate::components::form_view::CheckedFormField;
+#[cfg(feature = "text-input")]
 pub use crate::components::inputs::input::Input;
-use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, CheckboxRecipe, CheckboxRecipeProps,
-    CheckboxSlots, SwitchRecipe, SwitchRecipeProps, SwitchSlots,
-};
+#[cfg(feature = "checkbox")]
+use crate::recipes::{CheckboxRecipe, CheckboxRecipeProps, CheckboxSlots};
+#[cfg(feature = "toggle")]
+use crate::recipes::{SwitchRecipe, SwitchRecipeProps, SwitchSlots};
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
+use crate::recipes::{merge_slot_and_class, try_use_recipe_theme};
 
+#[cfg(feature = "checkbox")]
 pub use nativeview_checkbox::CheckboxState;
 
 /// Accessible tri-state checkbox (`CheckboxState`, `aria-checked="true"|"false"|"mixed"`,
 /// `Space`-only toggle, draft-safe `FormHiddenField`, and `TooltipTriggerContext` integration)
 /// built on [`Pressable`].
+#[cfg(feature = "checkbox")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Checkbox(
@@ -107,6 +125,7 @@ pub fn Checkbox(
         },
     );
 
+    #[cfg(feature = "text-input")]
     let hidden_field = name.map(|field_name| {
         let mut cf = CheckedFormField::builder()
             .name(field_name)
@@ -120,6 +139,10 @@ pub fn Checkbox(
         }
         cf.build()
     });
+    #[cfg(not(feature = "text-input"))]
+    let hidden_field = {
+        let _ = (name, value);
+    };
 
     let root_class = Prop::Derived(Box::new(move || {
         merge_slot_and_class(resolve_cb_slots().root, slot_root.clone(), class.get())
@@ -167,6 +190,7 @@ pub fn Checkbox(
 /// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle)
 /// built on [`Pressable`], emitting the standalone `nv.toggle` table alongside fallback track/thumb
 /// children.
+#[cfg(feature = "toggle")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Switch(
@@ -176,7 +200,7 @@ pub fn Switch(
     #[prop(optional, strip_option, into)] name: Option<String>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<bool>>,
     #[prop(optional, strip_option)] action: Option<ToggleAction>,
-    #[prop(default)] haptic: OptProp<PressHaptic>,
+    #[prop(default)] haptic: OptProp<PressHapticProp>,
     #[prop(default)] tint: OptProp<ColorRgba>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] aria_describedby: OptTextProp,
@@ -190,7 +214,10 @@ pub fn Switch(
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
+    #[cfg(feature = "haptics")]
     let haptic_copy = haptic.into_copy();
+    #[cfg(not(feature = "haptics"))]
+    let _ = haptic;
     let tint = tint.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let class = class.into_copy();
@@ -264,6 +291,7 @@ pub fn Switch(
         },
     );
 
+    #[cfg(feature = "text-input")]
     let hidden_field = name.map(|field_name| {
         let mut cf = CheckedFormField::builder()
             .name(field_name)
@@ -276,6 +304,10 @@ pub fn Switch(
         }
         cf.build()
     });
+    #[cfg(not(feature = "text-input"))]
+    let hidden_field = {
+        let _ = name;
+    };
 
     let root_class = Prop::Derived(Box::new(move || {
         merge_slot_and_class(resolve_sw_slots().root, slot_root.clone(), class.get())
@@ -304,10 +336,11 @@ pub fn Switch(
         .children((track_view, label_view, hidden_field));
 
     if has_toggle_handler {
-        // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state) unless the caller
-        // passes an explicit `haptic` prop (which stays sticky across toggles).
-        pressable = pressable
-            .haptic(OptProp::Derived(Box::new(move || {
+        #[cfg(feature = "haptics")]
+        {
+            // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state) unless the caller
+            // passes an explicit `haptic` prop (which stays sticky across toggles).
+            pressable = pressable.haptic(OptProp::Derived(Box::new(move || {
                 haptic_copy.get().or_else(|| {
                     Some(if checked.get() {
                         PressHaptic::ToggleOff
@@ -315,21 +348,25 @@ pub fn Switch(
                         PressHaptic::ToggleOn
                     })
                 })
-            })))
-            .on_press(move |()| {
-                if untrack(|| disabled.get()) {
-                    return;
-                }
-                let next = !untrack(|| checked.get());
-                if let Some(handler) = on_change {
-                    let _ = handler.try_call(next);
-                }
-                if let Some(act) = action_invoke {
-                    let _ = act.try_call(next);
-                }
-            });
-    } else if haptic_copy.is_reactive() || haptic_copy.get().is_some() {
-        pressable = pressable.haptic(OptProp::Derived(Box::new(move || haptic_copy.get())));
+            })));
+        }
+        pressable = pressable.on_press(move |()| {
+            if untrack(|| disabled.get()) {
+                return;
+            }
+            let next = !untrack(|| checked.get());
+            if let Some(handler) = on_change {
+                let _ = handler.try_call(next);
+            }
+            if let Some(act) = action_invoke {
+                let _ = act.try_call(next);
+            }
+        });
+    } else {
+        #[cfg(feature = "haptics")]
+        if haptic_copy.is_reactive() || haptic_copy.get().is_some() {
+            pressable = pressable.haptic(OptProp::Derived(Box::new(move || haptic_copy.get())));
+        }
     }
 
     pressable.build()

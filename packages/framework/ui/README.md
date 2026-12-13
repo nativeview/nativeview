@@ -92,12 +92,27 @@ assert_eq!(form.visible_error("name"), Some("Name is required"));
 
 # Feature Flags
 
+All optional widget crates are strictly opt-in behind individual features (e.g. `button`,
+`text-input`, `icons`, `linking`, `shortcuts`, `checkbox`, `toggle`, `select`, `slider`,
+`stepper`, `segmented-control`, `progress`, `base64`, `date-picker`, `date-text`,
+`time-picker`, `color-picker`, `charts`, `gauge`, `svg`, `image`, `adaptive-paint`,
+`haptics`, `context-menu`) and ergonomic group features. Core theming, layout (`Theme`,
+`ThemeProvider`, `UiProvider`, `Card`, `Stack`, `Row`, `Col`, `Table`, `SplitPane`,
+`FormState`, `Form`) work even with `--no-default-features`.
+
 | Feature | Default | Description |
 | --- | --- | --- |
-| `virtual-list` | Yes | Re-exports [`nativeview_virtual_list`](https://docs.rs/nativeview-virtual-list) (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CommandPalette`, and `CodeEditor` |
-| `overlays` | Yes | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
-| `motion` | Yes | Spring-driven disclosure and accordion components |
+| `core-controls` | Yes | Everyday interactive controls: `button`, `text-input`, `icons`, `linking`, and `shortcuts` |
 | `web-html` | Yes | Semantic HTML5 `<form>`, `<dialog>`, `<details>`, `<table>`, and `popover` attributes on Web |
+| `web-dom` | Yes | Browser DOM bindings (`wasm-bindgen`, `web-sys`) on `wasm32`; disable for non-browser WASM guests |
+| `forms` | No | Form controls & KV draft encoding: `checkbox`, `toggle`, `select`, `slider`, `stepper`, `segmented-control`, `progress`, `base64` |
+| `pickers` | No | Native date, time, live date-text, and color pickers: `date-picker`, `date-text`, `time-picker`, `color-picker` |
+| `data-viz` | No | Data visualization & vector graphics: `charts`, `gauge`, `svg` |
+| `media` | No | Images, adaptive OS paint colors, and declarative haptics: `image`, `adaptive-paint`, `haptics` |
+| `virtual-list` | No | Re-exports `nativeview-virtual-list` (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CommandPalette`, and `CodeEditor` |
+| `overlays` | No | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
+| `motion` | No | Spring-driven disclosure and accordion components |
+| `all-widgets` | No | Enables all widget groups (`core-controls`, `forms`, `pickers`, `data-viz`, `media`) plus `virtual-list`, `overlays`, `motion`, and `web-html` |
 | `spatial-focus` | No | Re-exports 2D geometric TV/D-pad spatial focus navigation from `nativeview-tv` |
 
 # Architecture & Key Modules
@@ -116,7 +131,8 @@ assert_eq!(form.visible_error("name"), Some("Name is required"));
   [`ShortcutScope`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=ShortcutScope), [`use_shortcut`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=use_shortcut), [`ShortcutHint`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=ShortcutHint)).
 - [`surface`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=surface) — Zero-allocation atomic [`TypedSurfaceStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedSurfaceStyle) and [`TypedTextStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedTextStyle) helpers on
   [`TypedStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedStyle).
-- [`undo_redo`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=undo_redo) — Bounded, coalescing, transactional [`UndoRedoStack`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=UndoRedoStack) and reactive [`use_undo_redo`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=use_undo_redo).
+- [`undo_redo`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=undo_redo) — Bounded, coalescing, transactional [`UndoRedoStack`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=UndoRedoStack) and reactive
+  [`use_undo_redo`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=use_undo_redo) / [`UndoRedoHandle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=UndoRedoHandle).
 - [`audit`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=audit) — Rendered-tree WCAG contrast and Forced Colors accessibility audits.
 - [`prelude`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=prelude) — Curated re-exports for ergonomic imports in application views.
 

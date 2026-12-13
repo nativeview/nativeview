@@ -1,11 +1,13 @@
 //! Selection controls: listbox, select, native select, native segmented control, and combobox.
 
-#[cfg(feature = "overlays")]
+#[cfg(all(feature = "overlays", feature = "text-input"))]
 pub mod combobox;
 #[cfg(feature = "overlays")]
 pub mod combobox_state;
 pub mod listbox;
+#[cfg(feature = "segmented-control")]
 pub mod native_segmented_control;
+#[cfg(feature = "select")]
 pub mod native_select;
 #[cfg(feature = "overlays")]
 pub mod select;

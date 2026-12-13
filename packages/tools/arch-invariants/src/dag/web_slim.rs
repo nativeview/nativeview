@@ -10,6 +10,8 @@
 //!   its foundational core crates (`nativeview-{store,tables,interop,reactive,style,engine}`) never
 //!   pull `serde`, `unicode-segmentation`, or `nativeview-physics` in their normal
 //!   `wasm32-unknown-unknown` dependency graph.
+//! - `[INV:ui-minimal-deps]`: `nativeview-ui` (`--no-default-features` and default) and
+//!   `nativeview-markdown` (default) keep optional widget crates opt-in on `wasm32-unknown-unknown`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,6 +61,45 @@ pub const CORE_VIEW_BANNED_DEPS: &[&str] = &[
     "serde",
     "unicode-segmentation",
     "nativeview-physics",
+];
+
+/// Workspace crates guarded by `[INV:ui-minimal-deps]`.
+pub const UI_MINIMAL_CRATES: &[&str] = &["nativeview-ui", "nativeview-markdown"];
+
+/// Optional widget/module crates banned from `nativeview-ui --no-default-features` on `wasm32`.
+pub const UI_NO_DEFAULT_BANNED_DEPS: &[&str] = &[
+    "nativeview-charts",
+    "nativeview-gauge",
+    "nativeview-color-picker",
+    "nativeview-date-picker",
+    "nativeview-time-picker",
+    "nativeview-slider",
+    "nativeview-stepper",
+    "nativeview-svg",
+    "nativeview-image",
+    "nativeview-virtual-list",
+    "nativeview-motion",
+    "base64",
+];
+
+/// Heavy data-viz, picker, and virtual/motion crates banned from `nativeview-ui` default features on `wasm32`.
+pub const UI_DEFAULT_BANNED_DEPS: &[&str] = &[
+    "nativeview-charts",
+    "nativeview-gauge",
+    "nativeview-color-picker",
+    "nativeview-date-picker",
+    "nativeview-time-picker",
+    "nativeview-virtual-list",
+    "nativeview-motion",
+];
+
+/// Heavy widget crates banned from `nativeview-markdown` default features on `wasm32`.
+pub const MARKDOWN_DEFAULT_BANNED_DEPS: &[&str] = &[
+    "nativeview-charts",
+    "nativeview-color-picker",
+    "nativeview-date-picker",
+    "nativeview-time-picker",
+    "nativeview-gauge",
 ];
 
 /// Web module leaf crates that intentionally render SSR markup (Studio widget preview adapter).
@@ -380,6 +421,69 @@ pub fn check_core_view_minimal_deps(graph: &PackageGraph) -> Vec<Violation> {
             StandardFeatures::None,
             &mut violations,
         );
+    }
+
+    violations
+}
+
+/// Enforces `[INV:ui-minimal-deps]` across the Cargo workspace graph.
+pub fn check_ui_minimal_deps(graph: &PackageGraph) -> Vec<Violation> {
+    let mut by_name: BTreeMap<&str, &PackageId> = BTreeMap::new();
+    for pkg in graph.workspace().iter() {
+        by_name.insert(pkg.name(), pkg.id());
+    }
+
+    let mut violations = Vec::new();
+    let inv = "[INV:ui-minimal-deps]";
+
+    if let Some(&ui_id) = by_name.get("nativeview-ui") {
+        check_no_banned_deps(
+            graph,
+            ui_id,
+            "--no-default-features",
+            inv,
+            UI_NO_DEFAULT_BANNED_DEPS,
+            false,
+            StandardFeatures::None,
+            &mut violations,
+        );
+        check_no_banned_deps(
+            graph,
+            ui_id,
+            "default features",
+            inv,
+            UI_DEFAULT_BANNED_DEPS,
+            false,
+            StandardFeatures::Default,
+            &mut violations,
+        );
+    } else {
+        violations.push(Violation::new(
+            "Cargo.toml",
+            1,
+            "nativeview-ui",
+            format!("expected workspace crate `nativeview-ui` for {inv}"),
+        ));
+    }
+
+    if let Some(&md_id) = by_name.get("nativeview-markdown") {
+        check_no_banned_deps(
+            graph,
+            md_id,
+            "default features",
+            inv,
+            MARKDOWN_DEFAULT_BANNED_DEPS,
+            false,
+            StandardFeatures::Default,
+            &mut violations,
+        );
+    } else {
+        violations.push(Violation::new(
+            "Cargo.toml",
+            1,
+            "nativeview-markdown",
+            format!("expected workspace crate `nativeview-markdown` for {inv}"),
+        ));
     }
 
     violations

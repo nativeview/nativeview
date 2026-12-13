@@ -15,9 +15,12 @@ use nativeview_reactive::{create_effect, provide_context, try_use_context, untra
 use nativeview_style::{tw, SlotRecipe, StyleSpec};
 use nativeview_view::{component, AnyView, Prop, View};
 
+#[cfg(feature = "button")]
+pub use controls::{
+    ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved, ButtonRecipeSlots, ButtonSlots,
+};
 pub use controls::{
     BadgeRecipe, BadgeRecipeProps, BadgeRecipeResolved, BadgeRecipeSlots, BadgeSlots,
-    ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved, ButtonRecipeSlots, ButtonSlots,
     CardRecipe, CardRecipeProps, CardRecipeResolved, CardRecipeSlots, CardSlots, CheckboxRecipe,
     CheckboxRecipeProps, CheckboxRecipeResolved, CheckboxRecipeSlots, CheckboxSlots, DialogRecipe,
     DialogRecipeProps, DialogRecipeResolved, DialogRecipeSlots, DialogSlots, InputRecipe,
@@ -112,6 +115,7 @@ macro_rules! impl_recipe_theme_builders {
 #[derive(Clone)]
 pub struct RecipeTheme {
     /// Resolver for [`crate::Button`] slots.
+    #[cfg(feature = "button")]
     pub button: RecipeResolver<ButtonRecipeProps, ButtonRecipeSlots>,
     /// Resolver for [`crate::Badge`] slots.
     pub badge: RecipeResolver<BadgeRecipeProps, BadgeRecipeSlots>,
@@ -190,6 +194,7 @@ impl fmt::Debug for RecipeTheme {
 }
 
 static DEFAULT_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(|| RecipeTheme {
+    #[cfg(feature = "button")]
     button: Arc::new(|props| ButtonRecipe.resolve_slots(props)),
     badge: Arc::new(|props| BadgeRecipe.resolve_slots(props)),
     card: Arc::new(|props| CardRecipe.resolve_slots(props)),
@@ -377,35 +382,43 @@ impl RecipeTheme {
     pub fn for_preset(preset: StylePreset) -> Self {
         match preset {
             StylePreset::Precision | StylePreset::HighContrast => Self::default(),
-            StylePreset::Shadcn => Self::default()
-                .extend_button(|_, slots| {
-                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-md shadow-xs"));
-                })
-                .extend_card(|_, slots| {
+            StylePreset::Shadcn => {
+                let theme = Self::default().extend_card(|_, slots| {
                     slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-lg shadow-xs"));
-                }),
-            StylePreset::Editorial => Self::default()
-                .extend_button(|_, slots| {
+                });
+                #[cfg(feature = "button")]
+                let theme = theme.extend_button(|_, slots| {
+                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-md shadow-xs"));
+                });
+                theme
+            }
+            StylePreset::Editorial => {
+                let theme = Self::default()
+                    .extend_card(|_, slots| {
+                        slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-sm"));
+                    })
+                    .extend_badge(|_, slots| {
+                        slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-xs"));
+                    });
+                #[cfg(feature = "button")]
+                let theme = theme.extend_button(|_, slots| {
                     slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-xs"));
                     slots.label = core::mem::take(&mut slots.label).merge(tw!("tracking-wide"));
-                })
-                .extend_card(|_, slots| {
-                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-sm"));
-                })
-                .extend_badge(|_, slots| {
-                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-xs"));
-                }),
+                });
+                theme
+            }
             StylePreset::Soft => {
                 let theme = Self::default()
-                    .extend_button(|_, slots| {
-                        slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-full"));
-                    })
                     .extend_card(|_, slots| {
                         slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-2xl p-5"));
                     })
                     .extend_input(|_, slots| {
                         slots.field = core::mem::take(&mut slots.field).merge(tw!("rounded-xl"));
                     });
+                #[cfg(feature = "button")]
+                let theme = theme.extend_button(|_, slots| {
+                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-full"));
+                });
                 #[cfg(feature = "overlays")]
                 let theme = theme
                     .extend_select(|_, slots| {
@@ -422,6 +435,7 @@ impl RecipeTheme {
 }
 
 impl_recipe_theme_builders! {
+    #[cfg(feature = "button")]
     button => (with_button_recipe, extend_button, ButtonRecipeProps, ButtonRecipeSlots, "[`crate::Button`]"),
     badge => (with_badge_recipe, extend_badge, BadgeRecipeProps, BadgeRecipeSlots, "[`crate::Badge`]"),
     card => (with_card_recipe, extend_card, CardRecipeProps, CardRecipeSlots, "[`crate::Card`]"),
@@ -513,7 +527,7 @@ pub fn try_use_recipe_theme() -> Option<LocalSignal<RecipeTheme>> {
     try_use_context::<LocalSignal<RecipeTheme>>()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "button", feature = "text-input"))]
 mod tests;
 
 /// Helper merging an optional consumer slot override and optional root `class` on top of a recipe

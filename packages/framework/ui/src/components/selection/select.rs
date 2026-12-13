@@ -15,7 +15,9 @@ use nativeview_view::{
 };
 
 use crate::components::control_chrome::join_describedby;
-use crate::components::form_view::{use_choice_form_value, HiddenInput};
+use crate::components::form_view::use_choice_form_value;
+#[cfg(feature = "text-input")]
+use crate::components::form_view::HiddenInput;
 use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
 use crate::components::listbox::{listbox_popover_mod, ListOption};
 use crate::components::select_state::{enabled_index_of, SelectAction, SelectState};
@@ -460,6 +462,7 @@ pub fn Select(
         },
     );
 
+    #[cfg(feature = "text-input")]
     let hidden_field = name.map(|field| {
         Show::new(
             move || value_copy.get().is_some(),
@@ -473,6 +476,10 @@ pub fn Select(
             },
         )
     });
+    #[cfg(not(feature = "text-input"))]
+    let hidden_field = {
+        let _ = name;
+    };
 
     let desc_view = Show::new(
         move || error_copy.get().is_some(),

@@ -17,13 +17,18 @@ use nativeview_reactive::{
 };
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole, TextAlign};
+#[cfg(feature = "text-input")]
+use nativeview_view::TextProp;
 use nativeview_view::{
-    component, AnyView, AriaProps, IntoTextProp, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, TextProp, View,
+    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
+    Show, Text, View,
 };
 
+#[cfg(feature = "button")]
 use crate::components::actions::{Button, ButtonSize, ButtonVariant};
+#[cfg(feature = "text-input")]
 use crate::components::forms::Input;
+#[cfg(feature = "text-input")]
 use crate::components::inputs::text::{AutofillHint, InputKind, InputMode, NativeTextInput};
 use crate::components::roles::error_text;
 use crate::form_draft::FormController;
@@ -61,9 +66,11 @@ pub struct FormSubmitPayload {
 }
 
 #[derive(Clone, Copy)]
-struct FormSubmitContext {
-    controller: LocalSignal<LocalSignal<FormController>>,
+pub(super) struct FormSubmitContext {
+    pub(super) controller: LocalSignal<LocalSignal<FormController>>,
+    #[cfg_attr(not(any(feature = "button", feature = "text-input", feature = "web-html")), allow(dead_code))]
     on_submit: StoredValue<Option<Callback<FormSubmitPayload>>>,
+    #[cfg_attr(not(any(feature = "button", feature = "text-input", feature = "web-html")), allow(dead_code))]
     clear_draft_on_submit: CopyProp<bool>,
 }
 
@@ -73,6 +80,7 @@ pub fn use_form_context() -> Option<LocalSignal<FormController>> {
     try_use_context::<FormSubmitContext>().map(|ctx| ctx.controller.get())
 }
 
+#[cfg(any(feature = "button", feature = "text-input", feature = "web-html"))]
 fn dispatch_form_submit(ctx: FormSubmitContext) {
     let ctrl = ctx.controller.peek();
     let clear_draft = untrack(|| ctx.clear_draft_on_submit.get());
@@ -228,6 +236,7 @@ pub fn Form(
 
 /// Bound text input inside [`Form`]: emits `<input name="...">`, syncs with [`FormController`],
 /// saves dirty drafts automatically, marks touched on blur, and displays visible validation errors.
+#[cfg(feature = "text-input")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn FormField(
@@ -322,220 +331,14 @@ pub fn FormField(
         .build()
 }
 
-/// Mirrors a controlled control's serialized `value` prop into the enclosing [`Form`]'s
-/// [`FormController`] with the prop as the single source of truth
-/// (`[INV:controls-form-draft-safe]`).
-///
-/// Registers `name` (`optional` fields are omitted from submissions while empty), keeps the
-/// controller synchronized whenever `value` changes (comparing borrowed `&str`s before writing),
-/// and claims any restored `<Form persist_key>` draft once, delivering it to `on_draft` after
-/// mount commit.
-pub(crate) fn use_form_value<M>(
-    name: Option<String>,
-    value: impl IntoTextProp<M>,
-    optional: bool,
-    on_draft: impl FnMut(String) + 'static,
-) {
-    let Some(field) = name else {
-        return;
-    };
-    let Some(ctx) = try_use_context::<FormSubmitContext>() else {
-        return;
-    };
-    let value_copy = value.into_text_prop().into_copy();
-    let ctrl_init = untrack(|| ctx.controller.get());
-    let init_val = untrack(|| value_copy.get());
-
-    let draft = ctrl_init.with_mut(|c| {
-        if optional {
-            c.mark_optional(&field);
-        }
-        c.ensure_text_field(&field, init_val.as_ref());
-        let d = c.take_restored_draft(&field).filter(|d| d != init_val.as_ref());
-        if d.is_none() && c.text_ref(&field) != Some(init_val.as_ref()) {
-            c.set_text(&field, init_val.as_ref());
-        }
-        d
-    });
-
-    let on_draft = std::rc::Rc::new(std::cell::RefCell::new(on_draft));
-    if let Some(d) = draft {
-        let cb = std::rc::Rc::clone(&on_draft);
-        apply_restored_draft(d, move |val| (cb.borrow_mut())(val));
-    }
-
-    let bound_ctrl = StoredValue::new(ctrl_init);
-    create_effect(move || {
-        let ctrl = ctx.controller.get();
-        let next = value_copy.get();
-        let mut swapped_draft = None;
-        if bound_ctrl.get() != ctrl {
-            bound_ctrl.set(ctrl);
-            swapped_draft = ctrl.with_mut(|c| {
-                if optional {
-                    c.mark_optional(&field);
-                }
-                c.ensure_text_field(&field, next.as_ref());
-                c.take_restored_draft(&field).filter(|d| d != next.as_ref())
-            });
-        }
-        let target = if let Some(d) = swapped_draft {
-            untrack(|| (on_draft.borrow_mut())(d));
-            untrack(|| value_copy.get())
-        } else {
-            next
-        };
-        let differs = ctrl.with_untracked(|c| c.text_ref(&field) != Some(target.as_ref()));
-        if differs {
-            ctrl.with_mut(|c| c.set_text(&field, target.as_ref()));
-        }
-    });
-}
-
-/// Coordinated two-field variant of [`use_form_value`] (used by [`crate::RangeSlider`]):
-/// claims restored drafts for both optional field names in one step and delivers the combined
-/// `(Option<String>, Option<String>)` pair once (both on mount and on controller swap).
-pub(crate) fn use_form_value_pair(
-    first_name: Option<String>,
-    first_value: CopyProp<Cow<'static, str>>,
-    second_name: Option<String>,
-    second_value: CopyProp<Cow<'static, str>>,
-    on_drafts: impl FnMut(Option<String>, Option<String>) + 'static,
-) {
-    if first_name.is_none() && second_name.is_none() {
-        return;
-    }
-    let Some(ctx) = try_use_context::<FormSubmitContext>() else {
-        return;
-    };
-    let ctrl_init = untrack(|| ctx.controller.get());
-    let init_first = untrack(|| first_value.get());
-    let init_second = untrack(|| second_value.get());
-
-    fn claim_pair(
-        ctrl: LocalSignal<FormController>,
-        first_name: Option<&str>,
-        f_val: &str,
-        second_name: Option<&str>,
-        s_val: &str,
-    ) -> (Option<String>, Option<String>) {
-        ctrl.with_mut(|c| {
-            let d1 = first_name.and_then(|field| {
-                c.ensure_text_field(field, f_val);
-                c.take_restored_draft(field).filter(|d| d != f_val)
-            });
-            let d2 = second_name.and_then(|field| {
-                c.ensure_text_field(field, s_val);
-                c.take_restored_draft(field).filter(|d| d != s_val)
-            });
-            if d1.is_none() && d2.is_none() {
-                if let Some(field) = first_name && c.text_ref(field) != Some(f_val) {
-                    c.set_text(field, f_val);
-                }
-                if let Some(field) = second_name && c.text_ref(field) != Some(s_val) {
-                    c.set_text(field, s_val);
-                }
-            }
-            (d1, d2)
-        })
-    }
-
-    let (d1, d2) = claim_pair(
-        ctrl_init,
-        first_name.as_deref(),
-        init_first.as_ref(),
-        second_name.as_deref(),
-        init_second.as_ref(),
-    );
-    let on_drafts = std::rc::Rc::new(std::cell::RefCell::new(on_drafts));
-    if d1.is_some() || d2.is_some() {
-        let cb = std::rc::Rc::clone(&on_drafts);
-        apply_restored_draft((d1, d2), move |(v1, v2)| (cb.borrow_mut())(v1, v2));
-    }
-
-    let bound_ctrl = StoredValue::new(ctrl_init);
-    create_effect(move || {
-        let ctrl = ctx.controller.get();
-        let next_first = first_value.get();
-        let next_second = second_value.get();
-        let swapped = if bound_ctrl.get() != ctrl {
-            bound_ctrl.set(ctrl);
-            let pair = claim_pair(
-                ctrl,
-                first_name.as_deref(),
-                next_first.as_ref(),
-                second_name.as_deref(),
-                next_second.as_ref(),
-            );
-            (pair.0.is_some() || pair.1.is_some()).then_some(pair)
-        } else {
-            None
-        };
-        let (target_first, target_second) = if let Some((v1, v2)) = swapped {
-            untrack(|| (on_drafts.borrow_mut())(v1, v2));
-            untrack(|| (first_value.get(), second_value.get()))
-        } else {
-            (next_first, next_second)
-        };
-        let (diff1, diff2) = ctrl.with_untracked(|c| {
-            (
-                first_name
-                    .as_deref()
-                    .is_some_and(|f| c.text_ref(f) != Some(target_first.as_ref())),
-                second_name
-                    .as_deref()
-                    .is_some_and(|f| c.text_ref(f) != Some(target_second.as_ref())),
-            )
-        });
-        if diff1 || diff2 {
-            ctrl.with_mut(|c| {
-                if diff1 && let Some(ref field) = first_name {
-                    c.set_text(field, target_first.as_ref());
-                }
-                if diff2 && let Some(ref field) = second_name {
-                    c.set_text(field, target_second.as_ref());
-                }
-            });
-        }
-    });
-}
-
-fn apply_restored_draft<T: 'static>(draft: T, on_draft: impl FnOnce(T) + 'static) {
-    let pending = std::cell::RefCell::new(Some((draft, on_draft)));
-    create_effect(move || {
-        if let Some((draft_val, cb)) = pending.borrow_mut().take() {
-            cb(draft_val);
-        }
-    });
-}
-
-/// [`use_form_value`] for a single-choice control (radio group, select): the field is omitted
-/// while nothing is selected, and a restored draft is applied only when it names an enabled
-/// option.
-pub(crate) fn use_choice_form_value(
-    name: Option<String>,
-    value: CopyProp<Option<Cow<'static, str>>>,
-    options: CopyProp<Vec<crate::components::listbox::ListOption>>,
-    on_change: Option<Callback<String>>,
-) {
-    use_form_value(
-        name,
-        TextProp::Derived(Box::new(move || value.get().unwrap_or(Cow::Borrowed("")))),
-        true,
-        move |draft| {
-            let valid = untrack(|| {
-                options.with(|opts| opts.iter().any(|o| !o.disabled && o.value == draft))
-            });
-            if valid && let Some(handler) = on_change {
-                let _ = handler.try_call(draft);
-            }
-        },
-    );
-}
+#[cfg(any(feature = "button", feature = "overlays"))]
+pub(crate) use super::form_bindings::use_choice_form_value;
+pub(crate) use super::form_bindings::{use_form_value, use_form_value_pair};
 
 /// Native checkable form field (checkbox, switch): submits `value` (default `"on"`, like HTML)
 /// while checked and is omitted from the submission while unchecked; a restored draft re-applies
 /// the checked state through `on_change` (or `action_invoke` when `on_change` is unset).
+#[cfg(all(any(feature = "checkbox", feature = "toggle"), feature = "text-input"))]
 #[component]
 pub(crate) fn CheckedFormField(
     #[prop(into)] name: String,
@@ -575,6 +378,7 @@ pub(crate) fn CheckedFormField(
 
 /// Bare `<input type="hidden" name value>` for 0-JS HTML submissions: a hidden `TextInput` row
 /// that every host prunes from layout, paint, focus and the accessibility tree.
+#[cfg(feature = "text-input")]
 #[component]
 pub(crate) fn HiddenInput(#[prop(into)] name: String, value: TextProp) -> impl View {
     NativeTextInput::builder()
@@ -589,6 +393,7 @@ pub(crate) fn HiddenInput(#[prop(into)] name: String, value: TextProp) -> impl V
 /// Hidden form parameter inside [`Form`]: emits `<input type="hidden" name="..." value="...">`
 /// for 0-JS HTML submissions and mirrors `value` into [`FormController`] for native and hydrated
 /// WASM submissions (the prop always wins over a restored draft).
+#[cfg(feature = "text-input")]
 #[component]
 pub fn FormHiddenField(#[prop(into)] name: String, value: TextProp) -> impl View {
     let value_copy = value.into_copy();
@@ -606,6 +411,7 @@ pub fn FormHiddenField(#[prop(into)] name: String, value: TextProp) -> impl View
 
 /// Submit button inside [`Form`] emitting `<button type="submit" name="..." value="...">` on Web
 /// and triggering [`FormController`] validation + submission on Native/Headless press.
+#[cfg(feature = "button")]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn FormSubmitButton(

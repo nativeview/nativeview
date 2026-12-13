@@ -15,7 +15,7 @@ nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-query = { workspace = true }
 nativeview-query-view = { workspace = true }
 nativeview-ssr = { version = "0.1.0", path = "../../../packages/framework/ssr" }
-nativeview-ui = { workspace = true }
+nativeview-ui = { version = "0.1.0", path = "../../../packages/framework/ui", default-features = false }
 nativeview-view = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-server = { workspace = true }

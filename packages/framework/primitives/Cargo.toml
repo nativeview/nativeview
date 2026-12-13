@@ -15,24 +15,29 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["overlays", "web-html"]
+default = ["button", "checkbox", "context-menu", "haptics", "text-input", "overlays", "web-html"]
+button = ["dep:nativeview-button"]
+checkbox = ["dep:nativeview-checkbox", "button"]
+context-menu = ["dep:nativeview-context-menu", "button"]
+haptics = ["dep:nativeview-haptics"]
+text-input = ["dep:nativeview-text-input"]
 overlays = ["dep:nativeview-layout"]
 web-html = ["dep:nativeview-web-html"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-button = { workspace = true }
-nativeview-checkbox = { workspace = true }
-nativeview-context-menu = { workspace = true }
+nativeview-button = { workspace = true, optional = true }
+nativeview-checkbox = { workspace = true, optional = true }
+nativeview-context-menu = { workspace = true, optional = true }
 nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
-nativeview-haptics = { workspace = true, features = ["view"] }
+nativeview-haptics = { workspace = true, features = ["view"], optional = true }
 nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-text-input = { workspace = true }
+nativeview-text-input = { workspace = true, optional = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 
