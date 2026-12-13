@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nativeview_resources::AssetError;
 
@@ -55,6 +55,12 @@ impl CacheIndex {
             let Some(name) = file_name.to_str() else {
                 continue;
             };
+            if name.starts_with(".tmp.") {
+                if should_sweep_tmp(name, &entry) {
+                    let _ = fs::remove_file(entry.path());
+                }
+                continue;
+            }
             if !is_valid_sha256_hex(name) {
                 continue;
             }
@@ -161,10 +167,12 @@ impl AssetDiskCache {
         let meta = match fs::metadata(&path) {
             Ok(m) if m.is_file() => m,
             Ok(_) => {
-                let _ = fs::remove_file(&path);
                 let mut idx = self.index.lock().unwrap_or_else(|e| e.into_inner());
                 idx.ensure_loaded(&self.dir);
-                idx.remove(&key);
+                if fs::metadata(&path).ok().is_some_and(|m| !m.is_file()) {
+                    let _ = fs::remove_file(&path);
+                    idx.remove(&key);
+                }
                 return Ok(None);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -183,10 +191,17 @@ impl AssetDiskCache {
             return Err(AssetError::TooLarge { size: bytes.len(), limit: max_asset_bytes });
         }
         if sha256_bytes(&bytes) != *sha256 {
-            let _ = fs::remove_file(&path);
             let mut idx = self.index.lock().unwrap_or_else(|e| e.into_inner());
             idx.ensure_loaded(&self.dir);
-            idx.remove(&key);
+            // Re-verify under the index mutex so a concurrent `put` that just atomically
+            // replaced `path` with valid bytes is never unlinked.
+            let still_corrupt = fs::read(&path).ok().is_some_and(|fresh| {
+                fresh.len() > max_asset_bytes || sha256_bytes(&fresh) != *sha256
+            });
+            if still_corrupt {
+                let _ = fs::remove_file(&path);
+                idx.remove(&key);
+            }
             return Ok(None);
         }
         let mut idx = self.index.lock().unwrap_or_else(|e| e.into_inner());
@@ -203,6 +218,12 @@ impl AssetDiskCache {
                 "refusing to cache asset: sha256 digest mismatch".to_owned(),
             ));
         }
+        self.put_verified(sha256, bytes)
+    }
+
+    /// Stores `bytes` whose SHA-256 digest has already been verified by the caller against
+    /// `sha256`, avoiding redundant hashing on the [`crate::RemoteAssetSource`] hot path.
+    pub(crate) fn put_verified(&self, sha256: &[u8; 32], bytes: &[u8]) -> Result<(), AssetError> {
         let len = bytes.len() as u64;
         if self.max_bytes == 0 || len > self.max_bytes {
             return Ok(());
@@ -219,7 +240,8 @@ impl AssetDiskCache {
             let mut file = fs::File::create(&tmp_path)?;
             file.write_all(bytes)?;
             file.sync_data()?;
-            fs::rename(&tmp_path, &final_path)?;
+            // Close handle before renaming (required on Windows to avoid ERROR_SHARING_VIOLATION).
+            drop(file);
             Ok(())
         })();
         if let Err(err) = write_result {
@@ -227,33 +249,59 @@ impl AssetDiskCache {
             return Err(AssetError::Io(format!("cache write failed: {err}")));
         }
 
-        let to_remove = {
-            let mut idx = self.index.lock().unwrap_or_else(|e| e.into_inner());
-            idx.ensure_loaded(&self.dir);
-            idx.touch(&key, len);
-            let mut victims = Vec::new();
-            while idx.total_bytes > self.max_bytes {
-                let oldest = idx
-                    .entries
-                    .iter()
-                    .filter(|(k, _)| k.as_str() != key.as_str())
-                    .min_by(|(ka, ma), (kb, mb)| {
-                        ma.last_used.cmp(&mb.last_used).then_with(|| ka.cmp(kb))
-                    })
-                    .map(|(k, _)| k.clone());
-                let Some(victim) = oldest else {
-                    break;
-                };
-                idx.remove(&victim);
-                victims.push(victim);
+        let mut idx = self.index.lock().unwrap_or_else(|e| e.into_inner());
+        idx.ensure_loaded(&self.dir);
+        if let Err(err) = fs::rename(&tmp_path, &final_path) {
+            // On Windows, renaming over an existing destination (or concurrent put of the same
+            // content-addressed key) can fail with AlreadyExists / PermissionDenied /
+            // ERROR_SHARING_VIOLATION. Tolerate cleanly if `final_path` already holds valid bytes.
+            let already_valid = fs::read(&final_path).ok().is_some_and(|existing| {
+                existing.len() == bytes.len() && sha256_bytes(&existing) == *sha256
+            });
+            let _ = fs::remove_file(&tmp_path);
+            if !already_valid {
+                return Err(AssetError::Io(format!("cache write failed: {err}")));
             }
-            victims
-        };
-        for victim in to_remove {
-            let _ = fs::remove_file(self.dir.join(victim));
+        }
+        idx.touch(&key, len);
+        while idx.total_bytes > self.max_bytes {
+            let oldest = idx
+                .entries
+                .iter()
+                .filter(|(k, _)| k.as_str() != key.as_str())
+                .min_by(|(ka, ma), (kb, mb)| {
+                    ma.last_used.cmp(&mb.last_used).then_with(|| ka.cmp(kb))
+                })
+                .map(|(k, _)| k.clone());
+            let Some(victim) = oldest else {
+                break;
+            };
+            idx.remove(&victim);
+            let _ = fs::remove_file(self.dir.join(&victim));
         }
         Ok(())
     }
+}
+
+fn should_sweep_tmp(name: &str, entry: &fs::DirEntry) -> bool {
+    // Format: `.tmp.<key>.<pid>.<seq>`
+    let mut parts = name.split('.');
+    let _empty = parts.next();
+    let _tmp = parts.next();
+    let _key = parts.next();
+    let pid_matches = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .is_some_and(|pid| pid == std::process::id());
+    if !pid_matches {
+        return true;
+    }
+    entry
+        .metadata()
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age >= Duration::from_secs(60))
 }
 
 fn is_valid_sha256_hex(s: &str) -> bool {

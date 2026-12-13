@@ -39,6 +39,9 @@ pub enum SchemePolicy {
     HttpAndHttps,
     /// Permits only `https://` URLs (rejects `http://` on initial request and redirect downgrade).
     HttpsOnly,
+    /// Permits `https://` for any host and plaintext `http://` strictly for loopback hosts
+    /// (`localhost`, `127.0.0.0/8`, `::1`, and `::ffff:127.0.0.0/104`).
+    HttpsOrLoopbackHttp,
 }
 
 /// Returns `true` when `ip` falls in any non-global IPv4 CIDR block.
@@ -249,6 +252,17 @@ pub fn validate_resolved_addrs(
     Ok(())
 }
 
+/// Returns `true` when `host` is an explicit loopback hostname (`localhost`) or loopback IP
+/// literal (`127.0.0.0/8`, `::1`, or `::ffff:127.0.0.0/104`).
+#[must_use]
+#[inline]
+pub fn is_loopback_host(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<IpAddr>().is_ok_and(is_loopback_ip)
+}
+
 /// Validates that `is_https` is allowed under `policy`.
 pub fn validate_scheme(is_https: bool, policy: SchemePolicy) -> Result<(), HttpError> {
     if !is_https && policy == SchemePolicy::HttpsOnly {
@@ -257,4 +271,30 @@ pub fn validate_scheme(is_https: bool, policy: SchemePolicy) -> Result<(), HttpE
         ));
     }
     Ok(())
+}
+
+/// Validates that `is_https` for `host` is allowed under `policy`.
+pub fn validate_scheme_for_host(
+    is_https: bool,
+    host: &str,
+    policy: SchemePolicy,
+) -> Result<(), HttpError> {
+    if is_https {
+        return Ok(());
+    }
+    match policy {
+        SchemePolicy::HttpAndHttps => Ok(()),
+        SchemePolicy::HttpsOnly => Err(HttpError::SchemeBlocked(
+            "plaintext http:// is disallowed by SchemePolicy::HttpsOnly".into(),
+        )),
+        SchemePolicy::HttpsOrLoopbackHttp => {
+            if is_loopback_host(host) {
+                Ok(())
+            } else {
+                Err(HttpError::SchemeBlocked(format!(
+                    "plaintext http:// is only allowed for loopback hosts (got '{host}')"
+                )))
+            }
+        }
+    }
 }

@@ -30,10 +30,12 @@ pub struct RemoteAssetConfig {
     pub cache_max_bytes: u64,
     /// Maximum single asset payload size in bytes (default [`DEFAULT_MAX_ASSET_BYTES`] = 32 MiB).
     pub max_asset_bytes: usize,
-    /// Allow `http://` and loopback (`127.0.0.1` / `localhost` / `::1`) targets for local dev and
-    /// tests. When `false` (default), enforces [`SsrfPolicy::BlockNonGlobal`] +
-    /// [`SchemePolicy::HttpsOnly`]. Even when `true`, RFC 1918 private IPs, CGNAT, and cloud
-    /// metadata (`169.254.169.254`) remain blocked via [`SsrfPolicy::AllowLoopback`].
+    /// Allow plaintext `http://` **only** for loopback (`127.0.0.1` / `localhost` / `::1`) targets
+    /// for local dev and tests via [`SchemePolicy::HttpsOrLoopbackHttp`] +
+    /// [`SsrfPolicy::AllowLoopback`]. Non-loopback hosts still require `https://` (including on
+    /// redirect hops), and RFC 1918 private IPs, CGNAT, and cloud metadata (`169.254.169.254`)
+    /// remain blocked. When `false` (default), enforces [`SsrfPolicy::BlockNonGlobal`] +
+    /// [`SchemePolicy::HttpsOnly`].
     pub allow_loopback: bool,
 }
 
@@ -91,7 +93,7 @@ impl RemoteAssetSource {
                 SsrfPolicy::BlockNonGlobal
             },
             scheme_policy: if config.allow_loopback {
-                SchemePolicy::HttpAndHttps
+                SchemePolicy::HttpsOrLoopbackHttp
             } else {
                 SchemePolicy::HttpsOnly
             },
@@ -161,7 +163,7 @@ impl RemoteAssetSource {
                 entry.path
             )));
         }
-        let _ = self.cache.put(&entry.sha256, &resp.body);
+        let _ = self.cache.put_verified(&entry.sha256, &resp.body);
         Ok(AssetPayload::new(resp.body))
     }
 }

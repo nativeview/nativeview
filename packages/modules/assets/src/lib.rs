@@ -70,7 +70,8 @@ pub use font::{
 pub use manifest::{
     asset_path_hash, format_sha256_hex, sha256_bytes, validate_manifest_rel_path, AssetManifest,
     AssetManifestEntry, AssetManifestError, ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE,
-    ASSET_MANIFEST_FILENAME, ASSET_MANIFEST_MAGIC, ASSET_MANIFEST_VERSION,
+    ASSET_MANIFEST_ENTRY_STRIDE, ASSET_MANIFEST_FILENAME, ASSET_MANIFEST_HEADER_LEN,
+    ASSET_MANIFEST_MAGIC, ASSET_MANIFEST_VERSION,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use remote::{

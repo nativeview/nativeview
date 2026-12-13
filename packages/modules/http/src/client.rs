@@ -17,7 +17,9 @@ use crate::framing::{
 };
 use crate::policy::{DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, MAX_REDIRECTS, MAX_RESPONSE_BYTES, MAX_URL_BYTES};
 use crate::spec::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
-use crate::ssrf::{SchemePolicy, SsrfPolicy, validate_resolved_addrs, validate_scheme};
+use crate::ssrf::{
+    SchemePolicy, SsrfPolicy, is_loopback_ip, validate_resolved_addrs, validate_scheme_for_host,
+};
 use crate::url::{
     ParsedUrl, is_sensitive_redirect_header, parse_url, resolve_redirect, validate_header_name,
     validate_header_value,
@@ -235,7 +237,7 @@ impl HttpClient {
             if cancel.load(Ordering::Acquire) {
                 return Err(HttpError::Cancelled);
             }
-            validate_scheme(current.is_https, self.config.scheme_policy)?;
+            validate_scheme_for_host(current.is_https, &current.host, self.config.scheme_policy)?;
             #[cfg(not(feature = "https"))]
             if current.is_https {
                 return Err(HttpError::UnsupportedHttps);
@@ -274,7 +276,7 @@ impl HttpClient {
                     )));
                 };
                 let next = resolve_redirect(&current, loc, self.config.max_url_bytes)?;
-                validate_scheme(next.is_https, self.config.scheme_policy)?;
+                validate_scheme_for_host(next.is_https, &next.host, self.config.scheme_policy)?;
 
                 // Cross-origin redirect: strip credential headers unconditionally.
                 if !current.same_origin(&next) {
@@ -330,6 +332,17 @@ impl HttpClient {
 
         // Validate EVERY resolved IP before connecting to any address.
         validate_resolved_addrs(&parsed.host, &addrs, self.config.ssrf_policy)?;
+        if !parsed.is_https && self.config.scheme_policy == SchemePolicy::HttpsOrLoopbackHttp {
+            for addr in &addrs {
+                if !is_loopback_ip(addr.ip()) {
+                    return Err(HttpError::SchemeBlocked(format!(
+                        "plaintext http:// resolved '{}' to non-loopback address {}",
+                        parsed.host,
+                        addr.ip()
+                    )));
+                }
+            }
+        }
 
         let mut last_err = None;
         for addr in addrs {

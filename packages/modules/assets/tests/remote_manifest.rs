@@ -11,9 +11,10 @@ use std::thread;
 use std::time::Duration;
 
 use nativeview_assets::{
-    asset_path_hash, format_sha256_hex, sha256_bytes, AssetManifest, AssetManifestEntry,
-    AssetManifestError, BundleAssetSource, HybridAssetSource, RemoteAssetConfig, RemoteAssetSource,
-    ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE, ASSET_MANIFEST_MAGIC,
+    asset_path_hash, format_sha256_hex, sha256_bytes, AssetDiskCache, AssetManifest,
+    AssetManifestEntry, AssetManifestError, BundleAssetSource, HybridAssetSource,
+    RemoteAssetConfig, RemoteAssetSource, ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE,
+    ASSET_MANIFEST_ENTRY_STRIDE, ASSET_MANIFEST_HEADER_LEN, ASSET_MANIFEST_MAGIC,
 };
 use nativeview_resources::{AssetError, AssetSource};
 
@@ -154,6 +155,21 @@ fn manifest_round_trip_lookup_and_url_derivation() {
 
     let encoded = manifest.encode().unwrap();
     assert_eq!(&encoded[0..8], ASSET_MANIFEST_MAGIC);
+    // Verify frozen 32-byte header + 8-byte-aligned 64-byte entry table + trailing string pool.
+    let entry_count = u32::from_le_bytes(encoded[8..12].try_into().unwrap()) as usize;
+    let base_url_len = u32::from_le_bytes(encoded[12..16].try_into().unwrap()) as usize;
+    let entries_offset = u32::from_le_bytes(encoded[16..20].try_into().unwrap()) as usize;
+    let string_pool_offset = u32::from_le_bytes(encoded[20..24].try_into().unwrap()) as usize;
+    let string_pool_len = u32::from_le_bytes(encoded[24..28].try_into().unwrap()) as usize;
+    let reserved = u32::from_le_bytes(encoded[28..32].try_into().unwrap());
+    assert_eq!(entry_count, 3);
+    assert_eq!(base_url_len, "https://cdn.example.com/assets".len());
+    assert_eq!(entries_offset % 8, 0);
+    assert!(entries_offset >= ASSET_MANIFEST_HEADER_LEN + base_url_len);
+    assert_eq!(string_pool_offset % 8, 0);
+    assert_eq!(string_pool_offset, entries_offset + entry_count * ASSET_MANIFEST_ENTRY_STRIDE);
+    assert_eq!(encoded.len(), string_pool_offset + string_pool_len);
+    assert_eq!(reserved, 0);
     // Deterministic encoding: re-encoding produces byte-identical output.
     assert_eq!(encoded, manifest.encode().unwrap());
 
@@ -201,16 +217,25 @@ fn manifest_rejects_corrupt_truncated_and_traversal_inputs() {
     bad_magic[0] = b'X';
     assert_eq!(AssetManifest::decode(&bad_magic), Err(AssetManifestError::InvalidMagic));
 
-    // Unsupported version
-    let mut bad_ver = encoded.clone();
-    bad_ver[8..12].copy_from_slice(&99u32.to_le_bytes());
-    assert_eq!(
-        AssetManifest::decode(&bad_ver),
-        Err(AssetManifestError::UnsupportedVersion(99))
-    );
+    // Non-zero header reserved field
+    let mut bad_reserved = encoded.clone();
+    bad_reserved[28..32].copy_from_slice(&1u32.to_le_bytes());
+    assert!(matches!(
+        AssetManifest::decode(&bad_reserved),
+        Err(AssetManifestError::InvalidLayout(_))
+    ));
+
+    // Non-zero entry pad field
+    let entries_offset = u32::from_le_bytes(encoded[16..20].try_into().unwrap()) as usize;
+    let mut bad_pad = encoded.clone();
+    bad_pad[entries_offset + 60..entries_offset + 64].copy_from_slice(&1u32.to_le_bytes());
+    assert!(matches!(
+        AssetManifest::decode(&bad_pad),
+        Err(AssetManifestError::InvalidLayout(_))
+    ));
 
     // Truncated buffers at every prefix
-    for cut in [0, 4, 19, encoded.len() - 1] {
+    for cut in [0, 4, 31, encoded.len() - 1] {
         assert_eq!(AssetManifest::decode(&encoded[..cut]), Err(AssetManifestError::Truncated));
     }
 
@@ -440,4 +465,81 @@ fn hybrid_source_serves_bundled_locally_and_remote_from_network() {
 
     // Traversal still rejected.
     assert_eq!(hybrid.load("asset://../etc/passwd"), Some(Err(AssetError::PathTraversal)));
+}
+
+#[test]
+fn manifest_validates_base_url_on_new_and_decode() {
+    let remote = AssetManifestEntry::new("a.bin", sha256_bytes(b"a"), 1, ASSET_FLAG_REMOTE).unwrap();
+    let bundled =
+        AssetManifestEntry::new("b.bin", sha256_bytes(b"b"), 1, ASSET_FLAG_BUNDLED).unwrap();
+
+    // Empty base_url is allowed for bundled-only manifests, rejected when any entry is REMOTE.
+    assert!(AssetManifest::new("", vec![bundled.clone()]).is_ok());
+    assert!(matches!(
+        AssetManifest::new("", vec![remote.clone()]),
+        Err(AssetManifestError::InvalidBaseUrl(_))
+    ));
+
+    // Invalid characters / schemes / hosts rejected on new().
+    for bad in [
+        "https://cdn.example.com/assets?token=1",
+        "https://cdn.example.com/assets#frag",
+        "https://user@cdn.example.com/assets",
+        "https://cdn.example.com/has space",
+        "https://cdn.example.com/ctrl\nline",
+        "ftp://cdn.example.com/assets",
+        "https:///no-host",
+    ] {
+        assert!(
+            matches!(
+                AssetManifest::new(bad, vec![remote.clone()]),
+                Err(AssetManifestError::InvalidBaseUrl(_))
+            ),
+            "expected InvalidBaseUrl for {bad:?}"
+        );
+    }
+
+    // Trailing '/' in raw binary buffer is rejected on decode().
+    let valid = AssetManifest::new("https://cdn.example.com/a", vec![remote]).unwrap();
+    let mut raw = valid.encode().unwrap();
+    // Overwrite last char 'a' of base_url ("https://cdn.example.com/a") with '/'.
+    let base_url_len = u32::from_le_bytes(raw[12..16].try_into().unwrap()) as usize;
+    raw[ASSET_MANIFEST_HEADER_LEN + base_url_len - 1] = b'/';
+    assert!(matches!(
+        AssetManifest::decode(&raw),
+        Err(AssetManifestError::InvalidBaseUrl(_))
+    ));
+}
+
+#[test]
+fn remote_source_allow_loopback_still_rejects_plaintext_non_loopback_http() {
+    let payload = b"non-loopback-plaintext".to_vec();
+    let digest = sha256_bytes(&payload);
+    let entry =
+        AssetManifestEntry::new("logo.png", digest, payload.len() as u64, ASSET_FLAG_REMOTE)
+            .unwrap();
+    let manifest = Arc::new(AssetManifest::new("http://example.com/assets", vec![entry]).unwrap());
+    let cache_dir = TempDir::new("remote_non_loopback_http");
+
+    let source = RemoteAssetSource::new(
+        manifest,
+        RemoteAssetConfig::new(&cache_dir.0).with_allow_loopback(true),
+    );
+    let err = source.load("asset://logo.png").unwrap().unwrap_err();
+    assert!(
+        matches!(err, AssetError::Io(ref msg) if msg.contains("loopback")),
+        "expected scheme/loopback rejection, got {err:?}"
+    );
+}
+
+#[test]
+fn disk_cache_sweeps_stale_tmp_files_on_load() {
+    let cache_dir = TempDir::new("cache_sweep_tmp");
+    let stale_tmp = cache_dir.0.join(".tmp.deadbeef.99999999.1");
+    std::fs::write(&stale_tmp, b"partial-write").unwrap();
+    assert!(stale_tmp.exists());
+
+    let cache = AssetDiskCache::new(&cache_dir.0, 1024);
+    assert_eq!(cache.len(), 0);
+    assert!(!stale_tmp.exists(), "stale .tmp.* file should be swept on ensure_loaded");
 }
