@@ -314,6 +314,9 @@ pub(crate) enum Commands {
         /// Archive and upload directly to App Store Connect / TestFlight (implies `--archive` and `--export app-store-connect`, `--target ios`).
         #[arg(long, default_value_t = false)]
         upload: bool,
+        /// Archive, upload, and submit the build for App Store Review via the App Store Connect API (implies `--archive`, `--export app-store-connect`, and `--upload`; requires `--asc-*` or `NV_ASC_*` / `APP_STORE_CONNECT_*` credentials; `--target ios`).
+        #[arg(long, default_value_t = false)]
+        submit: bool,
         /// Path to an App Store Connect API `.p8` key for `xcodebuild` (env: `NV_ASC_KEY_PATH` / `APP_STORE_CONNECT_KEY_PATH`; `--target ios`).
         #[arg(long, value_name = "PATH")]
         asc_key_path: Option<PathBuf>,
@@ -595,12 +598,12 @@ fn main() {
         Commands::Build {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
             team, pair_only, xcode_only, open, dry_run, companion, app_clip,
-            build_number, archive, export, upload, asc_key_path, asc_key_id, asc_issuer_id,
+            build_number, archive, export, upload, submit, asc_key_path, asc_key_id, asc_issuer_id,
             profile_args, signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
             team, pair_only, xcode_only, open, dry_run, companion, app_clip,
-            build_number, archive, export, upload, asc_key_path, asc_key_id, asc_issuer_id,
+            build_number, archive, export, upload, submit, asc_key_path, asc_key_id, asc_issuer_id,
             profile_args, signing,
         }),
         Commands::Run {

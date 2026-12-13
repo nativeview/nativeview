@@ -112,6 +112,7 @@ pub(crate) struct AppBuildOptions {
     pub archive: bool,
     pub export: Option<String>,
     pub upload: bool,
+    pub submit: bool,
     pub asc_key_path: Option<PathBuf>,
     pub asc_key_id: Option<String>,
     pub asc_issuer_id: Option<String>,
@@ -186,6 +187,7 @@ pub(crate) enum BuiltAppArtifact {
         export_dir: Option<PathBuf>,
         ipa_path: Option<PathBuf>,
         uploaded: bool,
+        submission_id: Option<String>,
         framework_dir: Option<PathBuf>,
         bundle_id: String,
         team_id: Option<String>,
@@ -430,6 +432,7 @@ pub(crate) struct ValidatedIosBuildFlags {
     pub archive: bool,
     pub export_method: Option<IosExportMethod>,
     pub upload: bool,
+    pub submit: bool,
     pub asc_auth: Option<AscAuthKey>,
 }
 
@@ -495,34 +498,38 @@ pub(crate) fn validate_build_target_flags_with_env(
     let has_asc_cli = opts.asc_key_path.is_some()
         || opts.asc_key_id.is_some()
         || opts.asc_issuer_id.is_some();
-    let has_ios_release_flag = opts.archive || opts.export.is_some() || opts.upload || has_asc_cli;
+    let has_ios_release_flag =
+        opts.archive || opts.export.is_some() || opts.upload || opts.submit || has_asc_cli;
     if has_ios_release_flag && target != BuildTarget::Ios {
         return Err(format!(
-            "--archive, --export, --upload, and --asc-* are only supported with --target ios (got --target {})",
+            "--archive, --export, --upload, --submit, and --asc-* are only supported with --target ios (got --target {})",
             target.as_str()
         ));
     }
-    if opts.xcode_only && (opts.archive || opts.export.is_some() || opts.upload) {
+    if opts.xcode_only && (opts.archive || opts.export.is_some() || opts.upload || opts.submit) {
         return Err(
-            "--xcode-only cannot be combined with --archive, --export, or --upload".to_owned(),
+            "--xcode-only cannot be combined with --archive, --export, --upload, or --submit"
+                .to_owned(),
         );
     }
 
+    let effective_upload = opts.upload || opts.submit;
     let parsed_export = match opts.export.as_deref() {
         Some(raw) => {
             let method = IosExportMethod::parse(raw)?;
-            if opts.upload && method != IosExportMethod::AppStoreConnect {
+            if effective_upload && method != IosExportMethod::AppStoreConnect {
+                let flag = if opts.submit { "--submit" } else { "--upload" };
                 return Err(format!(
-                    "--upload requires --export app-store-connect (cannot be combined with --export '{}')",
+                    "{flag} requires --export app-store-connect (cannot be combined with --export '{}')",
                     method.as_str()
                 ));
             }
             Some(method)
         }
-        None if opts.upload => Some(IosExportMethod::AppStoreConnect),
+        None if effective_upload => Some(IosExportMethod::AppStoreConnect),
         None => None,
     };
-    let archive = opts.archive || parsed_export.is_some() || opts.upload;
+    let archive = opts.archive || parsed_export.is_some() || effective_upload;
 
     let asc_auth = if target == BuildTarget::Ios {
         resolve_asc_auth_from(
@@ -535,11 +542,19 @@ pub(crate) fn validate_build_target_flags_with_env(
         None
     };
 
+    if opts.submit && asc_auth.is_none() {
+        return Err(
+            "--submit requires App Store Connect API credentials (--asc-key-path, --asc-key-id, --asc-issuer-id or NV_ASC_* / APP_STORE_CONNECT_* env vars)"
+                .to_owned(),
+        );
+    }
+
     Ok(ValidatedIosBuildFlags {
         build_number,
         archive,
         export_method: parsed_export,
-        upload: opts.upload,
+        upload: effective_upload,
+        submit: opts.submit,
         asc_auth,
     })
 }
@@ -648,6 +663,7 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
             export_dir,
             ipa_path,
             uploaded,
+            submission_id,
             framework_dir,
             bundle_id,
             team_id,
@@ -676,6 +692,11 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
             }
             if *uploaded {
                 summary.push_str("    upload:    App Store Connect (uploaded)\n");
+            }
+            if let Some(sub_id) = submission_id {
+                summary.push_str(&format!(
+                    "    submit:    App Store Review (submission {sub_id})\n"
+                ));
             }
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {

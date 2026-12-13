@@ -1,5 +1,6 @@
 //! Apple macOS `.app`, iOS Simulator `.app`, physical iOS `.xcodeproj`/`.app`, Tier-3 staticlibs, and `.xcframework` build support.
 
+pub(crate) mod asc_api;
 pub(crate) mod assets;
 pub(crate) mod devicectl;
 pub(crate) mod ios_bundle;

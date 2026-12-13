@@ -120,6 +120,7 @@ fn execute_build(
                 export_dir: out.export_dir,
                 ipa_path: out.ipa_path,
                 uploaded: out.uploaded,
+                submission_id: out.submission_id,
                 framework_dir: out.framework_dir,
                 bundle_id: out.bundle_id,
                 team_id: out.team_id,
@@ -398,6 +399,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         archive: validated.archive,
         export_method: validated.export_method,
         upload: validated.upload,
+        submit: validated.submit,
         asc_auth: validated.asc_auth,
     };
 

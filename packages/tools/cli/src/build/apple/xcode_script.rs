@@ -405,13 +405,20 @@ pub(crate) fn format_ios_device_plan(
     let info = app.manifest_app_info();
     let min_ios = manifest.apple.min_ios.as_str();
     let pair_only = ios_opts.pair_only || run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
-    let effective_archive = ios_opts.archive || ios_opts.export_method.is_some() || ios_opts.upload;
-    let effective_export_method = if ios_opts.upload {
+    let effective_upload = ios_opts.upload || ios_opts.submit;
+    let effective_archive = ios_opts.archive || ios_opts.export_method.is_some() || effective_upload;
+    let effective_export_method = if effective_upload {
         Some(IosExportMethod::AppStoreConnect)
     } else {
         ios_opts.export_method
     };
-    let total_steps = if effective_export_method.is_some() { 5 } else { 4 };
+    let total_steps = if ios_opts.submit {
+        6
+    } else if effective_export_method.is_some() {
+        5
+    } else {
+        4
+    };
 
     if pair_only {
         out.push_str(&format!("[1/{total_steps}] App framework\n  skip --pair-only (no embedded NvApp.framework)\n\n"));
@@ -538,7 +545,7 @@ pub(crate) fn format_ios_device_plan(
         ));
         if let Some(method) = effective_export_method {
             let export_plist = plan.out_dir.join("ExportOptions.plist");
-            if ios_opts.upload {
+            if effective_upload {
                 out.push_str(&format!(
                     "\n[5/{total_steps}] xcodebuild -exportArchive (upload -> App Store Connect)\n  plist     {} (method={}, destination=upload)\n  cmd  xcodebuild -exportArchive -archivePath {} -exportOptionsPlist {} -allowProvisioningUpdates{asc_flags}\n",
                     export_plist.display(),
@@ -557,6 +564,21 @@ pub(crate) fn format_ios_device_plan(
                     export_plist.display(),
                     export_dir.display(),
                     export_dir.display(),
+                ));
+            }
+            if ios_opts.submit {
+                let eff_build_num = ios_opts
+                    .build_number
+                    .as_deref()
+                    .unwrap_or(&info.package_version);
+                let app_ref = manifest
+                    .apple
+                    .app_store_id
+                    .as_deref()
+                    .unwrap_or(&bundle_id);
+                out.push_str(&format!(
+                    "\n[6/{total_steps}] App Store Connect API review submission\n  app       {app_ref} (version={}, build={eff_build_num})\n  steps     poll build VALID -> find/create appStoreVersion -> attach build -> submit reviewSubmission\n",
+                    info.package_version,
                 ));
             }
         }

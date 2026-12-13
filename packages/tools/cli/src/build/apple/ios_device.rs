@@ -11,6 +11,7 @@ use nativeview_abi::xxh64;
 use nativeview_cli::manifest::NvManifest;
 use nativeview_codegen::xml_escape;
 
+use super::asc_api::{submit_ios_build_to_app_store, AscSubmitRequest};
 use super::devicectl::resolve_apple_team_id;
 use super::ios_bundle::{
     ios_cargo_env, ios_runtime_staticlib_spec, report_app_clip_size, resolve_apple_sdk,
@@ -241,6 +242,7 @@ pub(crate) struct IosDeviceBuildOptions {
     pub archive: bool,
     pub export_method: Option<IosExportMethod>,
     pub upload: bool,
+    pub submit: bool,
     pub asc_auth: Option<AscAuthKey>,
 }
 
@@ -253,6 +255,7 @@ pub(crate) struct IosDeviceBuildOutput {
     pub export_dir: Option<PathBuf>,
     pub ipa_path: Option<PathBuf>,
     pub uploaded: bool,
+    pub submission_id: Option<String>,
     pub framework_dir: Option<PathBuf>,
     pub bundle_id: String,
     pub team_id: Option<String>,
@@ -888,6 +891,7 @@ pub(crate) fn build_ios_device_app(
             export_dir: None,
             ipa_path: None,
             uploaded: false,
+            submission_id: None,
             framework_dir,
             bundle_id: if opts.app_clip { clip_bid.unwrap_or(bundle_id) } else { bundle_id },
             team_id,
@@ -917,6 +921,7 @@ pub(crate) fn build_ios_device_app(
     } else {
         &executable
     };
+    let parent_bundle_id = bundle_id.clone();
     let result_bundle_id = if opts.app_clip {
         clip_bid.unwrap_or(bundle_id)
     } else {
@@ -924,8 +929,9 @@ pub(crate) fn build_ios_device_app(
     };
     let config = if release { "Release" } else { "Debug" };
     let derived_data = out_dir.join("DerivedData");
-    let effective_archive = opts.archive || opts.export_method.is_some() || opts.upload;
-    let effective_export_method = if opts.upload {
+    let effective_upload = opts.upload || opts.submit;
+    let effective_archive = opts.archive || opts.export_method.is_some() || effective_upload;
+    let effective_export_method = if effective_upload {
         Some(IosExportMethod::AppStoreConnect)
     } else {
         opts.export_method
@@ -1005,9 +1011,10 @@ pub(crate) fn build_ios_device_app(
         let mut export_dir_out = None;
         let mut ipa_path_out = None;
         let mut uploaded = false;
+        let mut submission_id = None;
         if let Some(method) = effective_export_method {
             let export_plist = out_dir.join("ExportOptions.plist");
-            let plist_xml = render_export_options_plist(method, opts.upload, Some(resolved_team));
+            let plist_xml = render_export_options_plist(method, effective_upload, Some(resolved_team));
             fs::write(&export_plist, plist_xml)
                 .map_err(|e| format!("failed to write '{}': {e}", export_plist.display()))?;
             if cfg!(target_os = "macos") {
@@ -1022,7 +1029,7 @@ pub(crate) fn build_ios_device_app(
                 export_plist.display().to_string(),
             ];
             let export_dir = out_dir.join("export");
-            if opts.upload {
+            if effective_upload {
                 println!("==> Uploading {scheme_name}.xcarchive to App Store Connect via xcodebuild -exportArchive...");
             } else {
                 if export_dir.exists() {
@@ -1051,11 +1058,26 @@ pub(crate) fn build_ios_device_app(
                     export_plist.display()
                 ));
             }
-            if opts.upload {
+            if effective_upload {
                 uploaded = true;
             } else {
                 ipa_path_out = find_exported_ipa_optional(&export_dir, scheme_name);
                 export_dir_out = Some(export_dir);
+            }
+            if opts.submit {
+                let auth = opts.asc_auth.as_ref().ok_or_else(|| {
+                    "--submit requires App Store Connect API credentials (--asc-key-path, --asc-key-id, --asc-issuer-id or NV_ASC_* / APP_STORE_CONNECT_* env vars)".to_owned()
+                })?;
+                let effective_build_num =
+                    opts.build_number.as_deref().unwrap_or(&info.package_version);
+                let req = AscSubmitRequest::new(
+                    parent_bundle_id,
+                    manifest.apple.app_store_id.clone(),
+                    info.package_version.clone(),
+                    effective_build_num.to_owned(),
+                );
+                let outcome = submit_ios_build_to_app_store(auth, &req)?;
+                submission_id = Some(outcome.submission_id);
             }
         }
 
@@ -1066,6 +1088,7 @@ pub(crate) fn build_ios_device_app(
             export_dir: export_dir_out,
             ipa_path: ipa_path_out,
             uploaded,
+            submission_id,
             framework_dir,
             bundle_id: result_bundle_id,
             team_id,
@@ -1136,6 +1159,7 @@ pub(crate) fn build_ios_device_app(
         export_dir: None,
         ipa_path: None,
         uploaded: false,
+        submission_id: None,
         framework_dir,
         bundle_id: result_bundle_id,
         team_id,
@@ -1441,6 +1465,40 @@ LINKFLAG:-liconv
         assert_eq!(v_upload.export_method, Some(IosExportMethod::AppStoreConnect));
         assert!(v_upload.upload);
 
+        // --submit requires --target ios, conflicts with --xcode-only / non-ASC export, and requires ASC credentials.
+        let err = validate_build_target_flags_with_env(
+            BuildTarget::Macos,
+            &AppBuildOptions { submit: true, ..Default::default() },
+            &empty,
+        )
+        .expect_err("--submit must reject non-ios target");
+        assert!(err.contains("--target ios"), "{err}");
+
+        let err = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions { submit: true, ..Default::default() },
+            &empty,
+        )
+        .expect_err("--submit without ASC credentials must fail");
+        assert!(err.contains("App Store Connect API credentials"), "{err}");
+
+        let asc_env = MapEnv::with(&[
+            ("NV_ASC_KEY_PATH", "/keys/AuthKey.p8"),
+            ("NV_ASC_KEY_ID", "KEY1234567"),
+            ("NV_ASC_ISSUER_ID", "11111111-2222-3333-4444-555555555555"),
+        ]);
+        let v_submit = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions { submit: true, ..Default::default() },
+            &asc_env,
+        )
+        .unwrap();
+        assert!(v_submit.archive);
+        assert_eq!(v_submit.export_method, Some(IosExportMethod::AppStoreConnect));
+        assert!(v_submit.upload);
+        assert!(v_submit.submit);
+        assert!(v_submit.asc_auth.is_some());
+
         // --export ad-hoc implies archive.
         let v_export = validate_build_target_flags_with_env(
             BuildTarget::Ios,
@@ -1497,6 +1555,7 @@ LINKFLAG:-liconv
             export_dir: Some(PathBuf::from("/out/export")),
             ipa_path: Some(PathBuf::from("/out/export/Demo.ipa")),
             uploaded: true,
+            submission_id: Some("sub-123".to_owned()),
             framework_dir: Some(PathBuf::from("/out/Frameworks/NvApp.framework")),
             bundle_id: "io.example.demo".to_owned(),
             team_id: Some("A1B2C3D4E5".to_owned()),
@@ -1505,5 +1564,6 @@ LINKFLAG:-liconv
         assert!(summary.contains("export:    /out/export"), "{summary}");
         assert!(summary.contains("ipa:       /out/export/Demo.ipa"), "{summary}");
         assert!(summary.contains("upload:    App Store Connect (uploaded)"), "{summary}");
+        assert!(summary.contains("submit:    App Store Review (submission sub-123)"), "{summary}");
     }
 }
