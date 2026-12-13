@@ -27,7 +27,13 @@ fn all_tokens(file: &str) -> String {
         .chain(svg_native_guard::DRIVERS)
         .chain(CALL_SITES)
         .filter(|r| r.file == file)
-        .flat_map(|r| r.tokens.iter().map(|t| format!("x = {t}\n")))
+        .flat_map(|r| r.tokens)
+        .map(|t| {
+            // A required call prefix includes the opening parenthesis. The Rust
+            // comment stripper lexes the whole fixture, so close the call too.
+            let end = if t.ends_with('(') { ")" } else { "" };
+            format!("x = {t}{end}\n")
+        })
         .collect()
 }
 
@@ -59,6 +65,19 @@ fn backends() -> Vec<String> {
 fn synthetic_sources_with_every_token_pass() {
     let v = check_sources(|f| Some(all_tokens(f)), &hosts(), &backends());
     assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn terminal_replay_requires_both_dispatch_and_paint_calls() {
+    for (file, call) in [
+        ("packages/modules/svg/tui/src/record.rs", "paint_svg_path("),
+        ("packages/modules/svg/tui/src/paint.rs", "target.fill_path("),
+        ("packages/modules/svg/tui/src/paint.rs", "target.stroke_path("),
+    ] {
+        let source = all_tokens(file).replace(&format!("{call})"), &format!("/* {call}) */"));
+        let v = check_sources(reader(file, source), &hosts(), &backends());
+        assert!(v.iter().any(|v| v.path == file && v.snippet == call), "{v:?}");
+    }
 }
 
 #[test]
