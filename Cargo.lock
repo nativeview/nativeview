@@ -3798,6 +3798,7 @@ dependencies = [
 name = "nativeview-backend-skia-desktop"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
  "crossbeam-channel",
  "nativeview-abi",

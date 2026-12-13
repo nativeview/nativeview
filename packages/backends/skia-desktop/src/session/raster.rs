@@ -111,6 +111,25 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(())
     }
 
+    /// Captures a CPU [`PixelBuffer`] snapshot of the current scene on demand (reusable for
+    /// Frame-0 pixel cache persistence in both hardware and CPU window modes).
+    pub(crate) fn capture_snapshot_buffer(&mut self) -> Option<PixelBuffer> {
+        let (pw, ph) = self.physical_size;
+        if pw == 0 || ph == 0 {
+            return None;
+        }
+        if self.offscreen_mode != OffscreenMode::Lazy {
+            let mut surface = GpuSurface::new_cpu(pw, ph).ok()?;
+            let mut tmp = PixelBuffer::new(pw, ph);
+            self.render_onto(&mut surface, &mut tmp).ok()?;
+            return Some(tmp);
+        }
+        if self.pixel_buffer_dirty || self.pixel_buffer.width() == 0 || self.pixel_buffer.height() == 0 {
+            self.rasterize_current();
+        }
+        Some(self.pixel_buffer.clone())
+    }
+
     /// Writes a screenshot of the current scene as PNG (for `.png` paths) or `P6` PPM.
     /// In live window modes (`HardwareWindow` and `CpuOnly`), renders on demand onto a temporary
     /// Skia CPU raster surface without retaining a persistent offscreen `DirectContext` or

@@ -110,7 +110,7 @@ pub(crate) use scroll::input as scroll_input;
 pub(crate) use session::raster as session_raster;
 #[cfg(target_os = "macos")]
 pub(crate) use surface::iosurface_presenter;
-pub(crate) use surface::{macos_observers, vsync};
+pub(crate) use surface::{macos_fast_launch, macos_observers, vsync};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -152,6 +152,9 @@ pub use multi_window::{HostWakeEvent, SurfaceWindow};
 pub use nativeview_wire::PairConnectConfig;
 pub use session::{
     new_shell_skia_replica_with_layout, DesktopSession, OffscreenMode, ShellSkiaBackend,
+};
+pub use surface::macos_fast_launch::{
+    now_ns as fast_launch_now_ns, prestart_fast_launch, FastLaunchGuard,
 };
 pub use surface::vsync::VsyncPacerFactory;
 pub use nativeview_engine::{default_text_exchange, InMemoryTextExchange, TextExchange};
@@ -304,6 +307,11 @@ pub struct DesktopPreviewOptions {
     /// Optional launch key-value props (`--prop`, `--demo`, `--theme`, `--chrome`) forwarded via
     /// `NV_IFACE_COMPONENT::set_props` on initial mount and Tier-2 hot reload.
     pub initial_props: Vec<(String, String)>,
+    /// Disables the macOS SkyLight/AppKit Hyper-Fast Launch pipeline (`--no-fast-launch`).
+    pub disable_fast_launch: bool,
+    /// Optional monotonic `CLOCK_UPTIME_RAW` timestamp recorded at process `main()` for
+    /// `NV_TRACE_STARTUP=1` telemetry (`0` = start timing at `fast_launch_begin`).
+    pub fast_launch_start_ns: u64,
 }
 
 impl Default for DesktopPreviewOptions {
@@ -325,6 +333,8 @@ impl Default for DesktopPreviewOptions {
             presence: AppPresence::Standard,
             initial_color_scheme: None,
             initial_props: Vec::new(),
+            disable_fast_launch: false,
+            fast_launch_start_ns: 0,
         }
     }
 }
@@ -493,8 +503,11 @@ pub fn write_pixel_buffer_screenshot(buf: &PixelBuffer, path: &Path) -> std::io:
 
 /// Opens a live cross-platform desktop preview window using `host_bridge`.
 pub fn run_desktop_preview_with_bridge(dylib_path: PathBuf, options: DesktopPreviewOptions, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
+    let fast_launch = macos_fast_launch::MacosFastLaunch::take_or_begin(&options, None);
     nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
-    DesktopWindowHost::new_with_bridge(dylib_path, options, host_bridge)?.run()
+    let mut host = DesktopWindowHost::new_with_bridge(dylib_path, options, host_bridge)?;
+    host.attach_fast_launch(fast_launch);
+    host.run()
 }
 
 /// Headlessly renders one frame of `dylib_path` using `host_bridge` and writes PNG or `P6` PPM.
