@@ -2,6 +2,7 @@
 
 #import <nv/apple/table_plugin.h>
 #include "nv/camera/apple/core.h"
+#include <nv/camera/nv_camera_tables.generated.h>
 
 #include <nv/host/bound_table.hpp>
 
@@ -54,6 +55,8 @@ CameraPreviewError extract_camera_preview_props(const nv::host::RowRef &row,
 std::shared_ptr<NativeViewComponent> make_camera_table_plugin(NativeViewCameraAppleCore *_Nullable core = nullptr);
 
 }  // namespace nv::apple
+
+NV_APPLE_DEFINE_LAZY_PLUGIN_WITH_ARG(nv::apple::make_camera_table_plugin, NV_TABLE_CAMERA_PREVIEW_KEY, nullptr)
 
 NS_ASSUME_NONNULL_BEGIN
 

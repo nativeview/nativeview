@@ -4,6 +4,7 @@
 
 #ifdef __cplusplus
 #include <nv/gpu_canvas/frame_store.hpp>
+#include <nv/gpu_canvas/nv_gpu_canvas_tables.generated.h>
 #include <memory>
 #endif
 
@@ -30,4 +31,5 @@ namespace nv::gpu_canvas::apple {
     nv::gpu_canvas::FrameStore *_Nullable store = nullptr);
 
 }  // namespace nv::gpu_canvas::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN_WITH_ARG(nv::gpu_canvas::apple::make_gpu_surface_plugin, NV_TABLE_GPU_SURFACE_KEY, nullptr)
 #endif

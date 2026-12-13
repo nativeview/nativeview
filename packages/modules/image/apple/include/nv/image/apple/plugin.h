@@ -2,6 +2,7 @@
 
 #import <nv/image/apple/cache.h>
 #import <nv/apple/table_plugin.h>
+#include <nv/image/nv_image_tables.generated.h>
 
 #include <memory>
 
@@ -27,4 +28,5 @@ namespace nv::image::apple {
 std::shared_ptr<nv::apple::NativeViewComponent> make_image_view_component();
 
 }  // namespace nv::image::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::image::apple::make_image_view_component, NV_TABLE_IMAGE_KEY, nullptr)
 #endif

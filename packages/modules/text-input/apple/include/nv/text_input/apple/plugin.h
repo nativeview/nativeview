@@ -4,6 +4,7 @@
 #import <nv/text_input/apple/hints.h>
 
 #include <nv/text_input/offsets.hpp>
+#include <nv/text_input/nv_text_input_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -63,4 +64,5 @@ void apply_text_input_props(NvPlatformView *_Nullable view, const TextInputProps
 std::shared_ptr<nv::apple::NativeViewComponent> make_text_input_view_component();
 
 }  // namespace nv::text_input::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::text_input::apple::make_text_input_view_component, NV_TABLE_TEXT_INPUT_KEY, nullptr)
 #endif

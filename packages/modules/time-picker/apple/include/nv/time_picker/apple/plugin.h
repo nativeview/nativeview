@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/time_picker/nv_time_picker_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -32,6 +33,9 @@ struct TimePickerProps {
 /// When visual children exist (excluding `display: none`), mounts an `NvAppleContainerView` so
 /// custom children are never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_time_picker_view_component();
+bool measure_time_picker_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::time_picker::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::time_picker::apple::make_time_picker_view_component, NV_TABLE_TIME_PICKER_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::time_picker::apple::measure_time_picker_leaf>)
 #endif

@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/toggle/nv_toggle_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -23,6 +24,9 @@ struct ToggleProps {
 /// `InteractionEvent::Press` on user activation. When visual children exist (excluding `display: none`),
 /// mounts an interactive `NvAppleContainerView` so custom switch children are never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_toggle_view_component();
+bool measure_toggle_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::toggle::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::toggle::apple::make_toggle_view_component, NV_TABLE_TOGGLE_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::toggle::apple::measure_toggle_leaf>)
 #endif

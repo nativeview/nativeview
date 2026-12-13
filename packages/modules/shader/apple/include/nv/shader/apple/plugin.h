@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/shader/nv_shader_tables.generated.h>
 
 #include <memory>
 
@@ -13,4 +14,5 @@ namespace nv::shader::apple {
 std::shared_ptr<nv::apple::PaintComponent> make_shader_paint_component();
 
 }  // namespace nv::shader::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::shader::apple::make_shader_paint_component, NV_TABLE_SHADER_KEY, nullptr)
 #endif

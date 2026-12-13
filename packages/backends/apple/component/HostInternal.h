@@ -118,6 +118,8 @@ NS_ASSUME_NONNULL_BEGIN
   BOOL _settlingFocus;
   /// Plugins registered as runtime leaf measurers (kept alive until cleared on teardown).
   std::vector<std::shared_ptr<nv::apple::ComponentPlugin>> _leafMeasurerPlugins;
+  /// Table keys registered with stateless lazy C leaf measurers (cleared on teardown).
+  std::vector<uint64_t> _lazyLeafMeasurerKeys;
 }
 
 /// Attaches `getInterface` (an in-process app; `NULL` detaches), replacing any app or pairing, and pumps.
@@ -154,6 +156,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)_focusVirtualNodeId:(uint32_t)targetId;
 - (void)_pruneStaleVirtualFocus;
 - (BOOL)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+- (BOOL)_registerLazyLeafMeasurer:(uint64_t)tableKey fn:(NvRuntimeMeasureLeafFn _Nullable)fn;
 - (void)_clearPluginLeafMeasurers;
 @end
 

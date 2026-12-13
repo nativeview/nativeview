@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/date_text/nv_date_text_tables.generated.h>
 
 #import <CoreGraphics/CoreGraphics.h>
 #include <cstdint>
@@ -28,4 +29,5 @@ std::shared_ptr<nv::apple::PaintComponent> make_date_text_paint_component(
     std::optional<int64_t> fixed_now_s = std::nullopt);
 
 }  // namespace nv::date_text::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::date_text::apple::make_date_text_paint_component, NV_TABLE_DATE_TEXT_KEY, nullptr)
 #endif

@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/gauge/nv_gauge_tables.generated.h>
 
 #import <CoreGraphics/CoreGraphics.h>
 #include <cstdint>
@@ -25,4 +26,5 @@ bool render_gauge_to_cgcontext(CGContextRef _Nullable ctx, CGRect bounds, float 
 std::shared_ptr<nv::apple::PaintComponent> make_gauge_paint_component();
 
 }  // namespace nv::gauge::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::gauge::apple::make_gauge_paint_component, NV_TABLE_GAUGE_KEY, nullptr)
 #endif

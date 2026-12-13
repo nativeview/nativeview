@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/slider/nv_slider_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -28,6 +29,9 @@ struct SliderProps {
 /// children exist (excluding `display: none`), mounts an `NvAppleContainerView` so custom slider
 /// children are never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_slider_view_component();
+bool measure_slider_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::slider::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::slider::apple::make_slider_view_component, NV_TABLE_SLIDER_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::slider::apple::measure_slider_leaf>)
 #endif

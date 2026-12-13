@@ -349,8 +349,10 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
     const bool vertical = nv::host::leaf_row_bits(input, NV_TABLE_SLIDER_VERTICAL) != 0u;
     const float inset_x = nv::host::leaf_clamp_non_neg(input.padding_x) + nv::host::leaf_clamp_non_neg(input.border_width) * 2.0f;
@@ -614,10 +616,14 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
 std::shared_ptr<nv::apple::NativeViewComponent> make_slider_view_component() {
   return std::make_shared<SliderViewComponent>();
 }
+bool measure_slider_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return SliderViewComponent::measure_leaf_impl(input, out_w, out_h);
+}
 
 }  // namespace nv::slider::apple
 #else
 namespace nv::slider::apple {
 std::shared_ptr<nv::apple::NativeViewComponent> make_slider_view_component() { return nullptr; }
+bool measure_slider_leaf(const NvLeafMeasureInput &, float &, float &) noexcept { return false; }
 }  // namespace nv::slider::apple
 #endif

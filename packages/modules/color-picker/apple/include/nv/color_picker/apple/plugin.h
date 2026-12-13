@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/color_picker/nv_color_picker_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -27,6 +28,9 @@ struct ColorPickerProps {
 /// exist (excluding `display: none`), mounts an `NvAppleContainerView` so custom children are
 /// never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_color_picker_view_component();
+bool measure_color_picker_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::color_picker::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::color_picker::apple::make_color_picker_view_component, NV_TABLE_COLOR_PICKER_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::color_picker::apple::measure_color_picker_leaf>)
 #endif

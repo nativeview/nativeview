@@ -3,6 +3,7 @@
 #import <nv/apple/table_plugin.h>
 
 #include <nv/canvas/draw_list.hpp>
+#include <nv/canvas/nv_canvas_tables.generated.h>
 
 #import <CoreGraphics/CoreGraphics.h>
 #include <cstdint>
@@ -26,4 +27,5 @@ nv::canvas::DrawListDecodeResult render_draw_list_to_cgcontext(
 std::shared_ptr<nv::apple::PaintComponent> make_canvas_paint_component();
 
 }  // namespace nv::canvas::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::canvas::apple::make_canvas_paint_component, NV_TABLE_CANVAS_KEY, nullptr)
 #endif

@@ -4,6 +4,7 @@
 
 #if !TARGET_OS_WATCH
 #import <nv/apple/table_plugin.h>
+#include <nv/video/nv_video_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -23,4 +24,5 @@ std::shared_ptr<nv::apple::NativeViewComponent> make_video_table_plugin(
     NvVideoAppleRegistryRef _Nullable registry = nullptr);
 
 }  // namespace nv::video::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::video::apple::make_video_table_plugin, NV_TABLE_VIDEO_PLAYER_KEY, nullptr)
 #endif

@@ -83,8 +83,10 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
     uint32_t sz = nv::host::leaf_row_bits(input, NV_TABLE_BUTTON_SIZE, 1u);
     if (sz >= NV_BUTTON_HEIGHT_PX_COUNT) sz = 1u;
@@ -288,6 +290,10 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
 
 std::shared_ptr<nv::apple::NativeViewComponent> make_button_view_component() {
   return std::make_shared<ButtonViewComponent>();
+}
+
+bool measure_button_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return ButtonViewComponent::measure_leaf_impl(input, out_w, out_h);
 }
 
 }  // namespace nv::button::apple

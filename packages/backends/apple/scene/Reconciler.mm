@@ -109,6 +109,9 @@ struct NvAppleAdapter {
   void register_plugin(std::shared_ptr<ComponentPlugin> plugin) {
     if (plugins.add(std::move(plugin)) && tree != nullptr) tree->force_resync();
   }
+  void register_lazy_plugin(apple::LazyPluginDescriptor desc) {
+    if (plugins.add_lazy(desc) && tree != nullptr) tree->force_resync();
+  }
 
   void begin_sync(const SceneReader &s, bool incremental) {
     ensure_containers();
@@ -624,6 +627,9 @@ struct NvAppleAdapter {
 - (void)notifyMemoryPressure:(NvMemoryPressureLevel)level { _adapter.prealloc.drain(_adapter.views, true); _adapter.plugins.notify_memory_pressure(level); }
 - (void)forceResync { _tree.force_resync(); }
 - (void)registerTablePlugin:(std::shared_ptr<ComponentPlugin>)plugin { _adapter.register_plugin(std::move(plugin)); }
+- (void)registerLazyTablePlugin:(apple::LazyPluginDescriptor)descriptor { _adapter.register_lazy_plugin(descriptor); }
+- (NSUInteger)registeredPluginCount { return _adapter.plugins.registered_count(); }
+- (NSUInteger)materializedPluginCount { return _adapter.plugins.materialized_count(); }
 
 - (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;

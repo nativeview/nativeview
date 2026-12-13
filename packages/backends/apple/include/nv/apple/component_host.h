@@ -76,6 +76,11 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
 /// `NativeViewComponent`) on this host's reconciler.
 - (void)registerTablePlugin:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+/// Registers (or replaces by `descriptor.table_key`) a lazy component plugin factory (and optional
+/// stateless C leaf measurer) without allocating or loading its Objective-C classes until needed.
+- (void)registerLazyTablePlugin:(nv::apple::LazyPluginDescriptor)descriptor;
+@property (nonatomic, readonly) NSUInteger registeredPluginCount;
+@property (nonatomic, readonly) NSUInteger materializedPluginCount;
 #endif
 /// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
 - (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;

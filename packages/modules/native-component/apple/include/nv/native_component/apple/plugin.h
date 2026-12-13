@@ -8,6 +8,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/native_component/nv_native_component_tables.generated.h>
 
 #ifdef __cplusplus
 #include <memory>
@@ -56,4 +57,5 @@ namespace nv::native_component::apple {
 std::shared_ptr<nv::apple::NativeViewComponent> make_native_component_view_component();
 
 }  // namespace nv::native_component::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::native_component::apple::make_native_component_view_component, NV_TABLE_NATIVE_COMPONENT_KEY, nullptr)
 #endif

@@ -323,6 +323,10 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
   [_nvHost registerTablePlugin:std::move(plugin)];
 }
 
+- (void)registerLazyTablePlugin:(nv::apple::LazyPluginDescriptor)descriptor {
+  [_nvHost registerLazyTablePlugin:descriptor];
+}
+
 - (void)handleNvEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {
   if (self.onNvEvent) self.onNvEvent(eventName, payload);
 }

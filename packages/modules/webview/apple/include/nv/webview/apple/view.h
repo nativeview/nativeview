@@ -4,6 +4,7 @@
 
 #if !TARGET_OS_TV && !TARGET_OS_WATCH
 #import <nv/apple/table_plugin.h>
+#include <nv/webview/nv_webview_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -24,6 +25,7 @@ std::shared_ptr<nv::apple::NativeViewComponent> make_webview_table_plugin(
     NvWebViewAppleRegistry* _Nullable registry = nullptr);
 
 }  // namespace nv::webview::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::webview::apple::make_webview_table_plugin, NV_TABLE_WEB_VIEW_KEY, nullptr)
 
 NS_ASSUME_NONNULL_BEGIN
 

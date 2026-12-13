@@ -180,8 +180,10 @@ class ToggleViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
     static std::atomic<bool> probed{false};
     static CGSize cached = CGSizeZero;
@@ -381,10 +383,14 @@ class ToggleViewComponent final : public nv::apple::NativeViewComponent {
 std::shared_ptr<nv::apple::NativeViewComponent> make_toggle_view_component() {
   return std::make_shared<ToggleViewComponent>();
 }
+bool measure_toggle_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return ToggleViewComponent::measure_leaf_impl(input, out_w, out_h);
+}
 
 }  // namespace nv::toggle::apple
 #else
 namespace nv::toggle::apple {
 std::shared_ptr<nv::apple::NativeViewComponent> make_toggle_view_component() { return nullptr; }
+bool measure_toggle_leaf(const NvLeafMeasureInput &, float &, float &) noexcept { return false; }
 }  // namespace nv::toggle::apple
 #endif

@@ -183,8 +183,10 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
 #if !TARGET_OS_OSX
     if (nv::host::leaf_row_bits(input, NV_TABLE_PROGRESS_INDETERMINATE) != 0u) {
@@ -477,6 +479,10 @@ class ProgressViewComponent final : public nv::apple::NativeViewComponent {
 std::shared_ptr<nv::apple::NativeViewComponent> make_progress_view_component(
     std::optional<int64_t> fixed_now_s) {
   return std::make_shared<ProgressViewComponent>(fixed_now_s);
+}
+
+bool measure_progress_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return ProgressViewComponent::measure_leaf_impl(input, out_w, out_h);
 }
 
 }  // namespace nv::progress::apple

@@ -385,6 +385,19 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   if (_reconciler.mountedViewCount > 0u) { if (measurerChanged) [self renderFrame]; else [self syncNativeViewsFromHost]; }
 }
 
+- (void)registerLazyTablePlugin:(nv::apple::LazyPluginDescriptor)descriptor {
+  if (_reconciling) {
+    [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host registerLazyTablePlugin:descriptor]; }];
+    return;
+  }
+  const BOOL measurerChanged = [self _registerLazyLeafMeasurer:descriptor.table_key fn:descriptor.leaf_measurer];
+  [_reconciler registerLazyTablePlugin:descriptor];
+  if (_reconciler.mountedViewCount > 0u) { if (measurerChanged) [self renderFrame]; else [self syncNativeViewsFromHost]; }
+}
+
+- (NSUInteger)registeredPluginCount { return _reconciler.registeredPluginCount; }
+- (NSUInteger)materializedPluginCount { return _reconciler.materializedPluginCount; }
+
 - (void)_pumpInlineAfterScrollDrain {
   if (_tornDown || _reconciling) return;
   const CFTimeInterval now = CACurrentMediaTime();
