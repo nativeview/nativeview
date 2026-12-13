@@ -341,10 +341,11 @@ bool nv_apple_image_decode_source(const char *src, size_t len, CGSize target, Nv
     }
     if (nv_ci_prefix(src, len, "asset://")) {
       // Bundled resources (`nativeview-assets` policy): NSBundle root, traversal/symlink containment, byte cap,
-      // with automatic `NVAM0001` manifest CDN fallback (HTTPS-only except loopback dev + CC_SHA256 + NSCachesDirectory).
+      // with automatic `NVAM0001` manifest CDN fallback on `NV_ASSET_NOT_FOUND` only.
       NSString *root = nv_asset_apple_root();
-      NSData *bytes = nv_asset_apple_read_in_root(root, src, len, NV_ASSET_DEFAULT_MAX_BYTES, NULL, NULL);
-      if (!bytes.length) {
+      NvAssetStatus status = NV_ASSET_OK;
+      NSData *bytes = nv_asset_apple_read_in_root(root, src, len, NV_ASSET_DEFAULT_MAX_BYTES, &status, NULL);
+      if (!bytes.length && status == NV_ASSET_NOT_FOUND) {
         bytes = nv_asset_apple_read_remote_in_root(root, src, len, NV_ASSET_DEFAULT_MAX_BYTES);
       }
       return bytes.length && nv_apple_image_decode_data((const uint8_t *)bytes.bytes, bytes.length, target, fit, expB, out);
