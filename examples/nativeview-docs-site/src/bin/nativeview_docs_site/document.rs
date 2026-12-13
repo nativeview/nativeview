@@ -226,6 +226,7 @@ mod tests {
                 integrity: Some("sha384-wasmHash".into()),
             }),
             assets: BTreeMap::new(),
+            dictionaries: Vec::new(),
         }
     }
 
