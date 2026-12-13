@@ -1,11 +1,26 @@
 #[doc(hidden)]
 #[macro_export]
+macro_rules! __nv_define_routes_opt_lit {
+    () => {
+        ::core::option::Option::None
+    };
+    ($lit:literal) => {
+        ::core::option::Option::Some($lit)
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
 macro_rules! __nv_define_routes_parse_variant {
     ($name:ident, $variant:ident, $matched:ident, $query:ident, []) => {{
         let _ = (&$matched, &$query);
         ::core::option::Option::Some($name::$variant)
     }};
-    ($name:ident, $variant:ident, $matched:ident, $query:ident, [ $($fields:tt)+ ]) => {{
+    ($name:ident, $variant:ident, $matched:ident, $query:ident, [ {} ]) => {{
+        let _ = (&$matched, &$query);
+        ::core::option::Option::Some($name::$variant {})
+    }};
+    ($name:ident, $variant:ident, $matched:ident, $query:ident, [ { $($fields:tt)+ } ]) => {{
         (|| -> ::core::option::Option<$name> {
             let _ = (&$matched, &$query);
             $crate::__nv_define_routes_parse_fields!(
@@ -115,242 +130,110 @@ macro_rules! __nv_define_routes_parse_fields {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __nv_define_routes_emit_to_path {
-    (self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ], rest []) => {
+    (
+        self_val = $self_val:ident,
+        name = $name:ident,
+        arms [
+            $(
+                arm {
+                    cfgs [ $(#[$cfg:meta])* ]
+                    variant [ $variant:ident ]
+                    pat [ $pat:literal ]
+                    struct_fields [ $( { $( $(#[$fattr:meta])* $f:ident : $ty:ty ),* $(,)? } )? ]
+                    raw_fields [ $($raw_fields:tt)* ]
+                }
+            )*
+        ]
+    ) => {
         match *$self_val {
-            $($arms)*
-        }
-    };
-    (
-        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
-        rest [ arm { cfgs [ $(#[$cfg:meta])* ] variant [ $variant:ident ] pat [ $pat:literal ] fields [] } $($tail:tt)* ]
-    ) => {
-        $crate::__nv_define_routes_emit_to_path! {
-            self_val = $self_val,
-            name = $name,
-            arms [
-                $($arms)*
+            $(
                 $(#[$cfg])*
-                $name::$variant => $crate::route::__private::format_route_pattern(
-                    $pat,
-                    &[],
-                    &$crate::QueryParams::new(),
-                ),
-            ],
-            rest [ $($tail)* ]
-        }
-    };
-    (
-        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
-        rest [ arm { cfgs [ $(#[$cfg:meta])* ] variant [ $variant:ident ] pat [ $pat:literal ] fields [ $($fields:tt)+ ] } $($tail:tt)* ]
-    ) => {
-        $crate::__nv_define_routes_format_fields! {
-            p = __params, q = __query,
-            names [], stmts [], rest [ $($fields)+ ],
-            cont {
-                self_val = $self_val,
-                name = $name,
-                cfgs [ $(#[$cfg])* ],
-                variant = $variant,
-                pat = $pat,
-                arms [ $($arms)* ],
-                tail [ $($tail)* ]
-            }
-        }
-    };
-}
-
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __nv_define_routes_format_fields {
-    (
-        p = $p:ident, q = $q:ident,
-        names [ $($f:ident),* ], stmts [ $($stmts:tt)* ], rest [],
-        cont {
-            self_val = $self_val:ident, name = $name:ident, cfgs [ $(#[$cfg:meta])* ], variant = $variant:ident, pat = $pat:literal,
-            arms [ $($arms:tt)* ], tail [ $($tail:tt)* ]
-        }
-    ) => {
-        $crate::__nv_define_routes_emit_to_path! {
-            self_val = $self_val,
-            name = $name,
-            arms [
-                $($arms)*
-                $(#[$cfg])*
-                $name::$variant { $(ref $f),* } => {
-                    #[allow(unused_mut)]
-                    let mut $p: ::std::vec::Vec<(&'static str, ::std::string::String)> =
-                        ::std::vec::Vec::new();
-                    #[allow(unused_mut)]
-                    let mut $q = $crate::QueryParams::new();
-                    $($stmts)*
-                    $crate::route::__private::format_route_pattern($pat, &$p, &$q)
+                $name::$variant $( { $(ref $f),* } )? => {
+                    $crate::__nv_define_routes_to_path_body!(
+                        $pat,
+                        [ $($raw_fields)* ]
+                    )
                 },
-            ],
-            rest [ $($tail)* ]
-        }
-    };
-    (
-        p = $p:ident, q = $q:ident,
-        names [ $($n:ident),* ], stmts [ $($stmts:tt)* ],
-        rest [ #[query($qkey:literal)] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ],
-        cont $cont:tt
-    ) => {
-        $crate::__nv_define_routes_format_fields! {
-            p = $p, q = $q,
-            names [ $($n,)* $f ],
-            stmts [ $($stmts)* if let ::core::option::Option::Some(v) = $f { $q.push($qkey, ::std::string::ToString::to_string(v)); } ],
-            rest [ $($($rest)*)? ],
-            cont $cont
-        }
-    };
-    (
-        p = $p:ident, q = $q:ident,
-        names [ $($n:ident),* ], stmts [ $($stmts:tt)* ],
-        rest [ #[query($qkey:literal)] $f:ident : $ty:ty $(, $($rest:tt)*)? ],
-        cont $cont:tt
-    ) => {
-        $crate::__nv_define_routes_format_fields! {
-            p = $p, q = $q,
-            names [ $($n,)* $f ],
-            stmts [ $($stmts)* $q.push($qkey, ::std::string::ToString::to_string($f)); ],
-            rest [ $($($rest)*)? ],
-            cont $cont
-        }
-    };
-    (
-        p = $p:ident, q = $q:ident,
-        names [ $($n:ident),* ], stmts [ $($stmts:tt)* ],
-        rest [ #[query] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ],
-        cont $cont:tt
-    ) => {
-        $crate::__nv_define_routes_format_fields! {
-            p = $p, q = $q,
-            names [ $($n,)* $f ],
-            stmts [ $($stmts)* if let ::core::option::Option::Some(v) = $f { $q.push(::core::stringify!($f), ::std::string::ToString::to_string(v)); } ],
-            rest [ $($($rest)*)? ],
-            cont $cont
-        }
-    };
-    (
-        p = $p:ident, q = $q:ident,
-        names [ $($n:ident),* ], stmts [ $($stmts:tt)* ],
-        rest [ #[query] $f:ident : $ty:ty $(, $($rest:tt)*)? ],
-        cont $cont:tt
-    ) => {
-        $crate::__nv_define_routes_format_fields! {
-            p = $p, q = $q,
-            names [ $($n,)* $f ],
-            stmts [ $($stmts)* $q.push(::core::stringify!($f), ::std::string::ToString::to_string($f)); ],
-            rest [ $($($rest)*)? ],
-            cont $cont
-        }
-    };
-    (
-        p = $p:ident, q = $q:ident,
-        names [ $($n:ident),* ], stmts [ $($stmts:tt)* ],
-        rest [ #[fragment] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ],
-        cont $cont:tt
-    ) => {
-        $crate::__nv_define_routes_format_fields! {
-            p = $p, q = $q,
-            names [ $($n,)* $f ],
-            stmts [ $($stmts)* if let ::core::option::Option::Some(v) = $f { $q.set_fragment(::core::option::Option::Some(::std::string::ToString::to_string(v))); } ],
-            rest [ $($($rest)*)? ],
-            cont $cont
-        }
-    };
-    (
-        p = $p:ident, q = $q:ident,
-        names [ $($n:ident),* ], stmts [ $($stmts:tt)* ],
-        rest [ $f:ident : $ty:ty $(, $($rest:tt)*)? ],
-        cont $cont:tt
-    ) => {
-        $crate::__nv_define_routes_format_fields! {
-            p = $p, q = $q,
-            names [ $($n,)* $f ],
-            stmts [ $($stmts)* $p.push((::core::stringify!($f), ::std::string::ToString::to_string($f))); ],
-            rest [ $($($rest)*)? ],
-            cont $cont
+            )*
         }
     };
 }
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nv_define_routes_emit_title {
-    (self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ], rest []) => {
-        match *$self_val {
-            $($arms)*
-        }
+macro_rules! __nv_define_routes_to_path_body {
+    ($pat:literal, []) => {
+        $crate::route::__private::format_route_pattern(
+            $pat,
+            &[],
+            &$crate::QueryParams::new(),
+        )
     };
-    (
-        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
-        rest [ arm { cfgs [ $(#[$cfg:meta])* ] variant [ $variant:ident ] title [ $title:literal ] fields [] } $($tail:tt)* ]
-    ) => {
-        $crate::__nv_define_routes_emit_title! {
-            self_val = $self_val, name = $name,
-            arms [ $($arms)* $(#[$cfg])* $name::$variant => ::core::option::Option::Some($title), ],
-            rest [ $($tail)* ]
-        }
-    };
-    (
-        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
-        rest [ arm { cfgs [ $(#[$cfg:meta])* ] variant [ $variant:ident ] title [] fields [] } $($tail:tt)* ]
-    ) => {
-        $crate::__nv_define_routes_emit_title! {
-            self_val = $self_val, name = $name,
-            arms [ $($arms)* $(#[$cfg])* $name::$variant => ::core::option::Option::None, ],
-            rest [ $($tail)* ]
-        }
-    };
-    (
-        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
-        rest [ arm { cfgs [ $(#[$cfg:meta])* ] variant [ $variant:ident ] title [ $title:literal ] fields [ $($fields:tt)+ ] } $($tail:tt)* ]
-    ) => {
-        $crate::__nv_define_routes_emit_title! {
-            self_val = $self_val, name = $name,
-            arms [ $($arms)* $(#[$cfg])* $name::$variant { .. } => ::core::option::Option::Some($title), ],
-            rest [ $($tail)* ]
-        }
-    };
-    (
-        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
-        rest [ arm { cfgs [ $(#[$cfg:meta])* ] variant [ $variant:ident ] title [] fields [ $($fields:tt)+ ] } $($tail:tt)* ]
-    ) => {
-        $crate::__nv_define_routes_emit_title! {
-            self_val = $self_val, name = $name,
-            arms [ $($arms)* $(#[$cfg])* $name::$variant { .. } => ::core::option::Option::None, ],
-            rest [ $($tail)* ]
-        }
-    };
+    ($pat:literal, [ $($fields:tt)+ ]) => {{
+        #[allow(unused_mut)]
+        let mut __params: ::std::vec::Vec<(&'static str, ::std::string::String)> =
+            ::std::vec::Vec::new();
+        #[allow(unused_mut)]
+        let mut __query = $crate::QueryParams::new();
+        $crate::__nv_define_routes_format_field_stmts!(
+            p = __params,
+            q = __query,
+            rest [ $($fields)+ ]
+        );
+        $crate::route::__private::format_route_pattern($pat, &__params, &__query)
+    }};
 }
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nv_define_routes_emit_pattern {
-    (self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ], rest []) => {
-        match *$self_val {
-            $($arms)*
+macro_rules! __nv_define_routes_format_field_stmts {
+    (p = $p:ident, q = $q:ident, rest []) => {};
+    (
+        p = $p:ident, q = $q:ident,
+        rest [ #[query($qkey:literal)] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
+    ) => {
+        if let ::core::option::Option::Some(v) = $f {
+            $q.push($qkey, ::std::string::ToString::to_string(v));
         }
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
     };
     (
-        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
-        rest [ arm { cfgs [ $(#[$cfg:meta])* ] variant [ $variant:ident ] pat [ $pat:literal ] fields [] } $($tail:tt)* ]
+        p = $p:ident, q = $q:ident,
+        rest [ #[query($qkey:literal)] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
     ) => {
-        $crate::__nv_define_routes_emit_pattern! {
-            self_val = $self_val, name = $name,
-            arms [ $($arms)* $(#[$cfg])* $name::$variant => ::core::option::Option::Some($pat), ],
-            rest [ $($tail)* ]
-        }
+        $q.push($qkey, ::std::string::ToString::to_string($f));
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
     };
     (
-        self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
-        rest [ arm { cfgs [ $(#[$cfg:meta])* ] variant [ $variant:ident ] pat [ $pat:literal ] fields [ $($fields:tt)+ ] } $($tail:tt)* ]
+        p = $p:ident, q = $q:ident,
+        rest [ #[query] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
     ) => {
-        $crate::__nv_define_routes_emit_pattern! {
-            self_val = $self_val, name = $name,
-            arms [ $($arms)* $(#[$cfg])* $name::$variant { .. } => ::core::option::Option::Some($pat), ],
-            rest [ $($tail)* ]
+        if let ::core::option::Option::Some(v) = $f {
+            $q.push(::core::stringify!($f), ::std::string::ToString::to_string(v));
         }
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident,
+        rest [ #[query] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
+    ) => {
+        $q.push(::core::stringify!($f), ::std::string::ToString::to_string($f));
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident,
+        rest [ #[fragment] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ]
+    ) => {
+        if let ::core::option::Option::Some(v) = $f {
+            $q.set_fragment(::core::option::Option::Some(::std::string::ToString::to_string(v)));
+        }
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
+    };
+    (
+        p = $p:ident, q = $q:ident,
+        rest [ $f:ident : $ty:ty $(, $($rest:tt)*)? ]
+    ) => {
+        $p.push((::core::stringify!($f), ::std::string::ToString::to_string($f)));
+        $crate::__nv_define_routes_format_field_stmts!(p = $p, q = $q, rest [ $($($rest)*)? ]);
     };
 }
