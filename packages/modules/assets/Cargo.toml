@@ -10,6 +10,9 @@ description = "Standalone NV `asset://<rel>` bundled and remote asset capability
 keywords = ["nativeview", "assets", "resources", "gui", "cross-platform"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 # Opt-in Apple NSBundle core (`apple/Sources/NativeViewAssetsAppleCore`). Enable only in the host
