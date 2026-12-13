@@ -560,7 +560,7 @@ pub(crate) fn format_ios_device_plan(
     if let Some(bn) = ios_opts.build_number.as_deref() {
         out.push_str(&format!("  build_num {bn}\n"));
     }
-    if !pair_only {
+    if !pair_only && !plan.static_link {
         out.push_str(&format!(
             "  framework {}/Frameworks/{NV_APP_FRAMEWORK_NAME}.framework\n",
             plan.out_dir.display()

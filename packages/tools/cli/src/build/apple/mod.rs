@@ -2,6 +2,9 @@
 
 pub(crate) mod asc_api;
 pub(crate) mod assets;
+pub(crate) mod clip;
+#[cfg(test)]
+mod clip_tests;
 pub(crate) mod devicectl;
 pub(crate) mod ios_bundle;
 pub(crate) mod ios_device;

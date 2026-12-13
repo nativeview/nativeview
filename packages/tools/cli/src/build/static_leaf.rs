@@ -335,7 +335,13 @@ pub(crate) fn static_leaf_expected_archive_path(
 ) -> PathBuf {
     let prefix = if spec.is_windows_msvc { "" } else { "lib" };
     let suffix = staticlib_suffix_for_windows_msvc(spec.is_windows_msvc);
-    let profile_dir = spec.custom_profile.unwrap_or_else(|| spec.profile.dir_name());
+    let profile_dir = if spec.profile.is_release() {
+        spec.custom_profile
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| spec.profile.dir_name())
+    } else {
+        spec.profile.dir_name()
+    };
     let mut base = spec.target_dir.to_path_buf();
     if let Some(triple) = spec.target_triple {
         base = base.join(triple);

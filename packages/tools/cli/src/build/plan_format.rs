@@ -13,9 +13,10 @@ use super::android::bundle::{
 use super::android::compose::compose_project_dir;
 use super::android::run::{android_am_start_args, android_launch_component, extract_pair_ws_port};
 use super::android::tools::NinjaLocation;
+use super::apple::clip::{app_clip_static_leaf_spec, merge_app_clip_features};
 use super::apple::ios_bundle::{
-    ios_sim_app_cdylib_spec, ios_sim_cmake_configure_args, ios_sim_host_cache_dir,
-    ios_sim_runtime_spec, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
+    ios_sim_app_cdylib_spec, ios_sim_app_clip_cdylib_spec, ios_sim_cmake_configure_args,
+    ios_sim_host_cache_dir, ios_sim_runtime_spec, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
 };
 use super::apple::ios_device::IosDeviceBuildOptions;
 use super::apple::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
@@ -121,7 +122,16 @@ pub(crate) fn format_app_plan(
         }
         BuildTarget::IosSim => {
             if let Some(sdk) = sdk_root {
-                format_ios_sim_plan(&mut out, app, sdk, manifest, plan, run_opts, ios_opts.pair_only)?;
+                format_ios_sim_plan(
+                    &mut out,
+                    app,
+                    sdk,
+                    manifest,
+                    plan,
+                    run_opts,
+                    ios_opts.pair_only,
+                    ios_opts.app_clip,
+                )?;
             }
         }
         BuildTarget::Ios => {
@@ -141,6 +151,7 @@ pub(crate) fn format_app_plan(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn format_ios_sim_plan(
     out: &mut String,
     app: &AppContext,
@@ -149,29 +160,60 @@ fn format_ios_sim_plan(
     plan: &ResolvedBuildPlan,
     run_opts: Option<PlanRunOptions<'_>>,
     pair_only_flag: bool,
+    app_clip: bool,
 ) -> Result<(), String> {
     let profile = plan.profile.dir_name();
     let info = app.manifest_app_info();
     let min_ios = manifest.apple.min_ios.as_str();
     let pair_only = pair_only_flag || run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
+    let clip_cfg = manifest.apple.app_clip.as_ref().filter(|_| app_clip);
+    let clip_merged = clip_cfg.map(|c| merge_app_clip_features(c, plan.feature_selection()));
     if pair_only {
         out.push_str("[1/3] App cdylib\n  skip --pair-only (no embedded iOS app cdylib)\n\n");
     } else if plan.static_link {
-        let leaf_spec = StaticLeafSpec::for_app(
-            app,
-            sdk_root.path(),
-            plan.wire_enabled,
-            plan.feature_selection(),
-            plan.profile,
-            Some(IOS_SIM_RUST_TARGET),
-            BTreeMap::new(),
-            false,
-        );
+        let leaf_spec = if let (Some(clip), Some((ndf, feats))) = (clip_cfg, clip_merged.as_ref()) {
+            app_clip_static_leaf_spec(
+                app,
+                sdk_root.path(),
+                clip,
+                plan.wire_enabled,
+                *ndf,
+                feats,
+                plan.profile,
+                IOS_SIM_RUST_TARGET,
+                BTreeMap::new(),
+            )
+        } else {
+            StaticLeafSpec::for_app(
+                app,
+                sdk_root.path(),
+                plan.wire_enabled,
+                plan.feature_selection(),
+                plan.profile,
+                Some(IOS_SIM_RUST_TARGET),
+                BTreeMap::new(),
+                false,
+            )
+        };
         let layout = static_leaf_layout(&leaf_spec);
         let leaf_cmd = static_leaf_artifact_spec(&leaf_spec, &layout).cargo_args().join(" ");
         out.push_str(&format!(
             "[1/3] Unified static runtime+app archive ({IOS_SIM_RUST_TARGET})\n  leaf {}\n  cmd  cargo {leaf_cmd}\n\n",
             layout.crate_dir.display(),
+        ));
+    } else if let Some(clip) = clip_cfg {
+        let app_cmd = ios_sim_app_clip_cdylib_spec(
+            app,
+            clip,
+            plan.profile,
+            plan.feature_selection(),
+            None,
+            min_ios,
+        )
+        .cargo_args()
+        .join(" ");
+        out.push_str(&format!(
+            "[1/3] App Clip cdylib ({IOS_SIM_RUST_TARGET})\n  cmd  cargo {app_cmd}\n\n"
         ));
     } else {
         let app_cmd =
@@ -192,16 +234,30 @@ fn format_ios_sim_plan(
         &app.host_modules,
     );
     let rt_lib = if plan.static_link {
-        let leaf_spec = StaticLeafSpec::for_app(
-            app,
-            sdk_root.path(),
-            plan.wire_enabled,
-            plan.feature_selection(),
-            plan.profile,
-            Some(IOS_SIM_RUST_TARGET),
-            BTreeMap::new(),
-            false,
-        );
+        let leaf_spec = if let (Some(clip), Some((ndf, feats))) = (clip_cfg, clip_merged.as_ref()) {
+            app_clip_static_leaf_spec(
+                app,
+                sdk_root.path(),
+                clip,
+                plan.wire_enabled,
+                *ndf,
+                feats,
+                plan.profile,
+                IOS_SIM_RUST_TARGET,
+                BTreeMap::new(),
+            )
+        } else {
+            StaticLeafSpec::for_app(
+                app,
+                sdk_root.path(),
+                plan.wire_enabled,
+                plan.feature_selection(),
+                plan.profile,
+                Some(IOS_SIM_RUST_TARGET),
+                BTreeMap::new(),
+                false,
+            )
+        };
         static_leaf_expected_archive_path(&leaf_spec, &static_leaf_layout(&leaf_spec))
     } else if sdk_root.is_packaged_sdk() {
         sdk_root.path().join("lib").join(IOS_SIM_RUST_TARGET).join("libnv_runtime.a")
@@ -239,12 +295,21 @@ fn format_ios_sim_plan(
         ));
     }
 
-    let exe = manifest.resolved_executable(&info);
-    let bundle_id = manifest.resolved_id(&info);
+    let exe = if app_clip {
+        manifest.resolved_app_clip_executable(&info)
+    } else {
+        manifest.resolved_executable(&info)
+    };
+    let bundle_id = if app_clip {
+        manifest.resolved_app_clip_id(&info)
+    } else {
+        manifest.resolved_id(&info)
+    };
     let bundle = plan.out_dir.join(format!("{exe}.app"));
     let binary = bundle.join(&exe);
     out.push_str(&format!(
-        "[3/3] iOS Simulator .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n",
+        "[3/3] iOS Simulator {} bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n",
+        if app_clip { "App Clip .app" } else { ".app" },
         bundle.display(),
         binary.display(),
     ));

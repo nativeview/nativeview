@@ -12,6 +12,10 @@ use nativeview_cli::manifest::NvManifest;
 use nativeview_codegen::xml_escape;
 
 use super::asc_api::{submit_ios_build_to_app_store, AscSubmitRequest};
+use super::clip::{
+    app_clip_has_distinct_rust_config, app_clip_static_leaf_spec, merge_app_clip_features,
+    resolve_app_clip_host_modules,
+};
 use super::devicectl::resolve_apple_team_id;
 use super::ios_bundle::{
     ios_cargo_env, ios_runtime_staticlib_spec, report_app_clip_size, resolve_apple_sdk,
@@ -31,6 +35,7 @@ use crate::build::host_cache::{
 use crate::build::options::AppFeatureSelection;
 use crate::build::signing::{resolve_first_env, EnvLookup, OsEnv};
 use crate::build::static_leaf::{build_static_app_lib, StaticLeafSpec};
+use crate::build::target::BuildTarget;
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
     BuildProfile, NvSdkRoot,
@@ -323,18 +328,23 @@ pub(crate) fn ios_device_app_clip_cdylib_spec(
     app: &AppContext,
     clip: &nativeview_cli::manifest::AppleAppClipSection,
     profile: BuildProfile,
+    cli_features: AppFeatureSelection<'_>,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
-    let mut spec =
-        ios_device_app_cdylib_spec(app, profile, AppFeatureSelection::default(), sdkroot, min_ios);
+    let (no_default_features, merged_features) = merge_app_clip_features(clip, cli_features);
+    let mut spec = ios_device_app_cdylib_spec(
+        app,
+        profile,
+        AppFeatureSelection { no_default_features, features: &merged_features },
+        sdkroot,
+        min_ios,
+    );
     if let Some(pkg) = &clip.package {
         spec.package = pkg.clone();
         spec.package_id = String::new();
         spec.artifact_name = pkg.replace('-', "_");
     }
-    spec.no_default_features = clip.no_default_features;
-    spec.features = clip.features.clone();
     spec.custom_profile = clip.profile.clone();
     spec
 }
@@ -633,12 +643,16 @@ pub(crate) fn build_ios_device_app(
     fs::create_dir_all(out_dir)
         .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
 
-    let clip_distinct_fw = manifest.apple.app_clip.as_ref().is_some_and(|c| {
-        c.package.is_some()
-            || c.no_default_features
-            || !c.features.is_empty()
-            || c.profile.is_some()
-    });
+    let clip_merged_features = manifest
+        .apple
+        .app_clip
+        .as_ref()
+        .map(|c| merge_app_clip_features(c, features));
+    let clip_distinct_fw = manifest
+        .apple
+        .app_clip
+        .as_ref()
+        .is_some_and(|c| app_clip_has_distinct_rust_config(c, features));
     let (framework_dir, static_app_lib, clip_static_app_lib) = if opts.pair_only {
         println!(
             "==> Skipping iOS (aarch64-apple-ios) app cross-compile (live-pairing thin client; Rust app runs on Mac)."
@@ -664,23 +678,18 @@ pub(crate) fn build_ios_device_app(
         let clip_static_lib = if let Some(clip) = manifest.apple.app_clip.as_ref()
             && clip_distinct_fw
         {
-            let mut clip_leaf = StaticLeafSpec::for_app(
+            let (clip_ndf, clip_feats) = clip_merged_features.as_ref().unwrap();
+            let clip_leaf = app_clip_static_leaf_spec(
                 app,
                 sdk_root.path(),
+                clip,
                 wire_enabled,
-                AppFeatureSelection {
-                    no_default_features: clip.no_default_features,
-                    features: &clip.features,
-                },
+                *clip_ndf,
+                clip_feats,
                 profile,
-                Some(IOS_DEVICE_RUST_TARGET),
+                IOS_DEVICE_RUST_TARGET,
                 env,
-                false,
             );
-            if let Some(pkg) = clip.package.as_deref() {
-                clip_leaf.app_package_name = pkg;
-            }
-            clip_leaf.custom_profile = clip.profile.as_deref();
             println!(
                 "==> Building unified static App Clip archive '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
                 clip_leaf.app_package_name
@@ -714,7 +723,14 @@ pub(crate) fn build_ios_device_app(
         if let Some(clip) = manifest.apple.app_clip.as_ref()
             && clip_distinct_fw
         {
-            let clip_spec = ios_device_app_clip_cdylib_spec(app, clip, profile, Some(&sdkroot), min_ios);
+            let clip_spec = ios_device_app_clip_cdylib_spec(
+                app,
+                clip,
+                profile,
+                features,
+                Some(&sdkroot),
+                min_ios,
+            );
             let clip_rustc_args = if profile.is_size_opt() {
                 ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, false)
             } else {
@@ -786,13 +802,24 @@ pub(crate) fn build_ios_device_app(
         let _ = fs::copy(&sim_cached, &sim_dest);
     }
 
-    let clip_mods_override = manifest
-        .apple
-        .app_clip
-        .as_ref()
-        .and_then(|c| c.modules.as_deref());
-    let clip_link_manifest = if clip_mods_override.is_some() || clip_static_app_lib.is_some() {
-        let clip_mods = clip_mods_override.unwrap_or(&app.host_modules);
+    let resolved_clip_mods = match manifest.apple.app_clip.as_ref() {
+        Some(clip) => Some(resolve_app_clip_host_modules(
+            app,
+            manifest,
+            clip,
+            BuildTarget::Ios,
+            features,
+            Some(sdk_root.path()),
+            &app.manifest_dir,
+        )?),
+        None => None,
+    };
+    let clip_needs_distinct_host = resolved_clip_mods
+        .as_deref()
+        .is_some_and(|mods| mods != app.host_modules.as_slice())
+        || clip_static_app_lib.is_some();
+    let clip_link_manifest = if clip_needs_distinct_host {
+        let clip_mods = resolved_clip_mods.as_deref().unwrap_or(&app.host_modules);
         let (clip_merged_lib, clip_manifest) = ensure_ios_static_host(
             sdk_root,
             &app.target_directory,
@@ -903,6 +930,7 @@ pub(crate) fn build_ios_device_app(
             Some(cm) => ("libnv_ios_clip_host.a", cm.frameworks.as_slice(), cm.link_flags.as_slice()),
             None => ("libnv_ios_host.a", link_manifest.frameworks.as_slice(), link_manifest.link_flags.as_slice()),
         };
+        let (clip_ndf, clip_feats) = clip_merged_features.as_ref().unwrap();
         IosAppClipXcodeSpec {
             executable: clip_exe.as_deref().unwrap(),
             display_name: clip_disp.as_deref().unwrap(),
@@ -912,8 +940,8 @@ pub(crate) fn build_ios_device_app(
             invocation_url: opts.clip_url.as_deref().or(clip.invocation_url.as_deref()),
             app_package_name: clip_pkg.as_deref().unwrap(),
             app_lib_name: clip_lib.as_deref().unwrap(),
-            no_default_features: clip.no_default_features,
-            features: &clip.features,
+            no_default_features: *clip_ndf,
+            features: clip_feats,
             profile: clip.profile.as_deref(),
             distinct_framework: clip_distinct_fw,
             framework_bundle_id: clip_fw_bid.as_deref().unwrap(),

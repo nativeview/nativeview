@@ -14,6 +14,7 @@ use std::process::Command;
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
+use super::clip::{app_clip_static_leaf_spec, merge_app_clip_features};
 use super::ios_device::apply_plist_build_number;
 use super::macos_bundle::{run_checked, set_mode, sign_apple_bundle};
 use crate::build::host_cache::{
@@ -167,18 +168,23 @@ pub(crate) fn ios_sim_app_clip_cdylib_spec(
     app: &AppContext,
     clip: &nativeview_cli::manifest::AppleAppClipSection,
     profile: BuildProfile,
+    cli_features: AppFeatureSelection<'_>,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
-    let mut spec =
-        ios_sim_app_cdylib_spec(app, profile, AppFeatureSelection::default(), sdkroot, min_ios);
+    let (no_default_features, merged_features) = merge_app_clip_features(clip, cli_features);
+    let mut spec = ios_sim_app_cdylib_spec(
+        app,
+        profile,
+        AppFeatureSelection { no_default_features, features: &merged_features },
+        sdkroot,
+        min_ios,
+    );
     if let Some(pkg) = &clip.package {
         spec.package = pkg.clone();
         spec.package_id = String::new();
         spec.artifact_name = pkg.replace('-', "_");
     }
-    spec.no_default_features = clip.no_default_features;
-    spec.features = clip.features.clone();
     spec.custom_profile = clip.profile.clone();
     spec
 }
@@ -769,33 +775,44 @@ pub(crate) fn build_ios_sim_app(
         (None, None)
     } else if static_link {
         let env = ios_cargo_env(Some(&sdkroot), min_ios);
-        let mut leaf_spec = StaticLeafSpec::for_app(
-            app,
-            sdk_root.path(),
-            wire_enabled,
-            features,
-            profile,
-            Some(IOS_SIM_RUST_TARGET),
-            env,
-            false,
-        );
         if let Some(clip) = manifest.apple.app_clip.as_ref().filter(|_| app_clip) {
-            if let Some(pkg) = clip.package.as_deref() {
-                leaf_spec.app_package_name = pkg;
-            }
-            leaf_spec.features = AppFeatureSelection {
-                no_default_features: clip.no_default_features,
-                features: &clip.features,
-            };
-            leaf_spec.custom_profile = clip.profile.as_deref();
+            let (clip_ndf, clip_features) = merge_app_clip_features(clip, features);
+            let leaf_spec = app_clip_static_leaf_spec(
+                app,
+                sdk_root.path(),
+                clip,
+                wire_enabled,
+                clip_ndf,
+                &clip_features,
+                profile,
+                IOS_SIM_RUST_TARGET,
+                env,
+            );
+            println!(
+                "==> Building unified static runtime+app archive '{}' ({IOS_SIM_RUST_TARGET})...",
+                leaf_spec.app_package_name
+            );
+            (None, Some(build_static_app_lib(&leaf_spec)?))
+        } else {
+            let leaf_spec = StaticLeafSpec::for_app(
+                app,
+                sdk_root.path(),
+                wire_enabled,
+                features,
+                profile,
+                Some(IOS_SIM_RUST_TARGET),
+                env,
+                false,
+            );
+            println!(
+                "==> Building unified static runtime+app archive '{}' ({IOS_SIM_RUST_TARGET})...",
+                leaf_spec.app_package_name
+            );
+            (None, Some(build_static_app_lib(&leaf_spec)?))
         }
-        println!(
-            "==> Building unified static runtime+app archive '{}' ({IOS_SIM_RUST_TARGET})...",
-            leaf_spec.app_package_name
-        );
-        (None, Some(build_static_app_lib(&leaf_spec)?))
     } else if let Some(clip) = manifest.apple.app_clip.as_ref().filter(|_| app_clip) {
-        let spec = ios_sim_app_clip_cdylib_spec(app, clip, profile, Some(&sdkroot), min_ios);
+        let spec =
+            ios_sim_app_clip_cdylib_spec(app, clip, profile, features, Some(&sdkroot), min_ios);
         let rustc_args = if profile.is_size_opt() {
             Vec::new()
         } else {

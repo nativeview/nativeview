@@ -108,7 +108,7 @@ impl LinkMode {
 /// Controls whether release builds use standard `release` or size-optimized `nv-size` / `MinSizeRel`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum SizeProfileMode {
-    /// `min-size` for size-first targets (`wasm-guest`, future `ios-clip`); `release` elsewhere.
+    /// `min-size` for size-first targets (`wasm-guest`, iOS `--app-clip`); `release` elsewhere.
     #[default]
     Auto,
     /// Standard Cargo `--release` + CMake `Release` profile.
