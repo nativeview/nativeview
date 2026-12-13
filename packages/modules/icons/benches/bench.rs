@@ -28,13 +28,7 @@ fn build_1500_icon_pack() -> Vec<u8> {
 fn bench_icons(c: &mut Criterion) {
     let bytes = build_1500_icon_pack();
     let pack = IconPack::parse(&bytes).expect("parse");
-    let words_vec: Vec<u32> = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|w| u32::from_le_bytes(*w))
-        .collect();
-    let static_words: &'static [u32] = Box::leak(words_vec.into_boxed_slice());
+    let static_words = Box::leak(pack.to_words().into_boxed_slice());
     let static_pack = StaticIconPack::from_static_words(static_words, "bench").expect("static");
 
     let target_key = icon_key("bench:icon-0749");

@@ -86,13 +86,8 @@ fn static_icon_pack_and_icon_def_are_strictly_zero_alloc() {
     assert!(probe.allocs >= 1, "CountingAlloc must be active");
 
     let bytes = build_sample_pack();
-    let words_vec: Vec<u32> = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| u32::from_le_bytes(*c))
-        .collect();
-    let static_words: &'static [u32] = Box::leak(words_vec.into_boxed_slice());
+    let words = IconPack::parse(&bytes).expect("sample pack").to_words();
+    let static_words = Box::leak(words.into_boxed_slice());
     let static_pack = StaticIconPack::from_static_words(static_words, "lucide").expect("static pack");
 
     // Extract one icon's static words to build a compile-time style `IconDef`.

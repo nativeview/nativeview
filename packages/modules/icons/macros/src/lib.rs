@@ -306,16 +306,10 @@ fn bake_pack(pack_path: &Path) -> Result<BakedPack, String> {
         .to_str()
         .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
         .to_owned();
-    let words: Vec<u32> = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|chunk| u32::from_le_bytes(*chunk))
-        .collect();
     Ok(BakedPack {
         path: path_str,
         prefix,
-        words,
+        words: pack.to_words(),
     })
 }
 
@@ -360,7 +354,14 @@ mod tests {
 
         let pack_baked = bake_pack(&pack_path).expect("bake pack");
         assert_eq!(pack_baked.prefix, "lucide");
-        assert!(!pack_baked.words.is_empty());
+        let packed = nativeview_icons::StaticIconPack::from_static_words(
+            Box::leak(pack_baked.words.into_boxed_slice()),
+            "lucide",
+        )
+        .expect("complete validated pack");
+        let search = packed.get_name("search").expect("compiled search icon");
+        assert_eq!(search.picture.as_static_words(), Some(baked.words.as_slice()));
+        assert!(packed.get_name("arrow-right").expect("arrow").mirror_rtl());
         assert_eq!(pack_baked.path, pack_path.to_str().expect("utf-8"));
     }
 }

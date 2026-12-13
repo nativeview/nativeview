@@ -50,7 +50,7 @@ fn large_svg11_artwork_preserves_every_path_transform_and_tint() {
         assert_eq!(shape.fill, None);
         assert_eq!(shape.path.len(), 202);
         assert_eq!(shape.path[0], VectorPathCmd::MoveTo(-10.0, 36.0));
-        for pair in shape.path[1..201].chunks_exact(2) {
+        for &pair in shape.path[1..201].as_chunks::<2>().0 {
             assert_eq!(
                 pair,
                 [
