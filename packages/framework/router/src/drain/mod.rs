@@ -34,6 +34,7 @@ use nativeview_reactive::{
 use crate::deeplink::DeepLinkConfig;
 use crate::route::Routable;
 
+use linking::UnmatchedDeepLinkHook;
 use notification::NotificationEventHook;
 
 /// Per-surface record (root-scope context) of the Direct-FFI binding revision whose queue `K`
@@ -164,6 +165,7 @@ pub(crate) struct DeepLinkSetup<R: Routable> {
     pub(crate) slots: Option<Arc<ServiceSlots>>,
     pub(crate) notification_taps: bool,
     pub(crate) on_notification: Option<NotificationEventHook<R>>,
+    pub(crate) on_unmatched: Option<UnmatchedDeepLinkHook<R>>,
 }
 
 impl<R: Routable> Default for DeepLinkSetup<R> {
@@ -173,6 +175,7 @@ impl<R: Routable> Default for DeepLinkSetup<R> {
             slots: None,
             notification_taps: true,
             on_notification: None,
+            on_unmatched: None,
         }
     }
 }
@@ -189,6 +192,7 @@ impl<R: Routable> DeepLinkSetup<R> {
             Rc::clone(&config),
             self.slots.clone(),
             apply.clone(),
+            self.on_unmatched,
         );
         if self.notification_taps {
             let hook = self.on_notification;
@@ -251,6 +255,20 @@ macro_rules! deep_link_builders {
             hook: impl Fn(&$crate::drain::notification::NotificationDeepLinkMatch<R>) -> bool + 'static,
         ) -> Self {
             self.deep_links.on_notification = Some(std::rc::Rc::new(hook));
+            self
+        }
+
+        /// Handles any drained deep-link URL that fails to match a compiled-in route (for example,
+        /// a full-app URL opened inside an App Clip where that route was compiled out via
+        /// `#[cfg(...)]`). Returning `Some(route)` navigates to that fallback route via
+        /// `apply_deep_link`; returning `None` leaves the current route unchanged so the handler
+        /// can present an overlay (e.g. `nativeview_linking::present_app_clip_overlay`) or update
+        /// application state directly.
+        pub fn on_unmatched_deep_link(
+            mut self,
+            hook: impl Fn(&$crate::deeplink::UnmatchedDeepLink) -> ::core::option::Option<R> + 'static,
+        ) -> Self {
+            self.deep_links.on_unmatched = Some(std::rc::Rc::new(hook));
             self
         }
     };

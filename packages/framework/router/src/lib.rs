@@ -99,7 +99,9 @@ pub use channel::{
     NavPacketRef, RouterChannelBridge, NAV_FLAG_CAN_GO_BACK, NAV_FLAG_CAN_GO_FORWARD,
     NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_MIN_BYTES, NAV_PACKET_VERSION,
 };
-pub use deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+pub use deeplink::{
+    DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin, UnmatchedDeepLink,
+};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     router_devtools_plugin, router_devtools_plugin_with_deeplink, track_router_node,
@@ -150,7 +152,9 @@ pub use web::{
 /// Convenient prelude re-exporting everyday router types, macros, hooks, and components.
 pub mod prelude {
     pub use crate::channel::{NavPacket, RouterChannelBridge};
-    pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+    pub use crate::deeplink::{
+        DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin, UnmatchedDeepLink,
+    };
     #[cfg(feature = "devtools")]
     pub use crate::devtools::{
         router_devtools_plugin, router_devtools_plugin_with_deeplink, ReactiveRouterHandle,

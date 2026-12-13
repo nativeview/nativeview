@@ -25,9 +25,9 @@ use nativeview_host_services::ServiceSlots;
 use nativeview_reactive::{batch, try_use_context, FlatStr, LocalSignal, Memo, Signal};
 use nativeview_view::{AnyView, View};
 
-use crate::deeplink::DeepLinkConfig;
+use crate::deeplink::{DeepLinkConfig, UnmatchedDeepLink};
 use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
-use crate::drain::linking::drain_matching_routes;
+use crate::drain::linking::{drain_matching_routes, drain_matching_routes_with_fallback};
 use crate::query::QueryParams;
 use crate::route::Routable;
 use crate::stack::{NavigationError, NavigationTransition};
@@ -250,6 +250,26 @@ impl<R: Routable> Navigator<R> {
         drain_deep_links_into(config, host, slots, |r| self.apply_deep_link(r))
     }
 
+    /// Like [`Self::drain_pending_deep_links`], invoking `on_unmatched` for any URL that fails to
+    /// match a compiled-in route; returning `Some(route)` applies that fallback route.
+    pub fn drain_pending_deep_links_with_fallback(
+        &self,
+        config: &DeepLinkConfig,
+        host: Option<&DirectHostHandle>,
+        slots: Option<&ServiceSlots>,
+        on_unmatched: impl FnMut(&UnmatchedDeepLink) -> Option<R>,
+    ) -> usize {
+        drain_matching_routes_with_fallback::<R>(
+            config,
+            host,
+            slots,
+            |r| {
+                let _ = self.apply_deep_link(r);
+            },
+            on_unmatched,
+        )
+    }
+
     /// Opens `route` inside the isolated modal overlay stack.
     pub fn open_modal(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(|d| d.open_modal(route));
@@ -430,6 +450,26 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
     ) -> usize {
         drain_deep_links_into(config, host, slots, |r| self.apply_deep_link(r))
     }
+
+    /// Like [`Self::drain_pending_deep_links`], invoking `on_unmatched` for any URL that fails to
+    /// match a compiled-in route; returning `Some(route)` applies that fallback route.
+    pub fn drain_pending_deep_links_with_fallback(
+        &self,
+        config: &DeepLinkConfig,
+        host: Option<&DirectHostHandle>,
+        slots: Option<&ServiceSlots>,
+        on_unmatched: impl FnMut(&UnmatchedDeepLink) -> Option<R>,
+    ) -> usize {
+        drain_matching_routes_with_fallback::<R>(
+            config,
+            host,
+            slots,
+            |r| {
+                let _ = self.apply_deep_link(r);
+            },
+            on_unmatched,
+        )
+    }
 }
 
 fn drain_deep_links_into<R: Routable, T>(
@@ -533,7 +573,9 @@ pub mod prelude {
     pub use crate::gesture::{
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };
-    pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+    pub use crate::deeplink::{
+        DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin, UnmatchedDeepLink,
+    };
     pub use crate::drain::{
         drain_notification_routes, drain_pending_urls, match_notification_event,
         poll_notification_events, take_pending_url, LaunchNotificationSync, LaunchSync,

@@ -35,6 +35,26 @@ pub struct DeepLinkMatch<R> {
     pub origin: DeepLinkOrigin,
 }
 
+/// Details of an inbound deep-link URI that failed to match any compiled-in route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmatchedDeepLink {
+    /// Raw URI string delivered by the host linking queue or caller.
+    pub raw_uri: String,
+    /// Specific reason the URI did not match a compiled-in route.
+    pub error: DeepLinkError,
+}
+
+impl UnmatchedDeepLink {
+    /// Returns the normalized application path when the URI passed scheme/host validation
+    /// but matched no compiled-in route variant (e.g. a full-app route compiled out in an App Clip).
+    pub fn unmatched_path(&self) -> Option<&str> {
+        match &self.error {
+            DeepLinkError::UnmatchedRoute(path) => Some(path.as_str()),
+            _ => None,
+        }
+    }
+}
+
 /// Typed rejection reasons for malformed or mismatched deep-link URIs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeepLinkError {
@@ -240,6 +260,22 @@ impl DeepLinkConfig {
             query,
             origin,
         })
+    }
+
+    /// Matches `raw_uri` against this config, invoking `on_unmatched` when the URI fails to match
+    /// any compiled-in route (for example, a full-app URL opened inside an App Clip).
+    pub fn match_uri_or_else<R: Routable>(
+        &self,
+        raw_uri: &str,
+        on_unmatched: impl FnOnce(&UnmatchedDeepLink) -> Option<R>,
+    ) -> Option<R> {
+        match self.match_uri::<R>(raw_uri) {
+            Ok(matched) => Some(matched.route),
+            Err(error) => on_unmatched(&UnmatchedDeepLink {
+                raw_uri: raw_uri.to_owned(),
+                error,
+            }),
+        }
     }
 
     fn extract_with_scheme<'a>(
