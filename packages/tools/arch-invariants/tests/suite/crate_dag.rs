@@ -244,6 +244,29 @@ fn wasm_guest_framework_crates_zero_web_sys() {
     );
 }
 
+/// Enforces [INV:web-no-taffy].
+#[test]
+fn web_crates_zero_taffy_on_wasm32() {
+    let idx = repo_index();
+    let ws_names: std::collections::BTreeSet<&str> = idx
+        .graph
+        .workspace()
+        .iter()
+        .map(|p| p.name())
+        .collect();
+    for &crate_name in dag::WEB_NO_TAFFY_CRATES {
+        assert!(
+            ws_names.contains(crate_name),
+            "expected `{crate_name}` in workspace so [INV:web-no-taffy] cannot pass vacuously"
+        );
+    }
+    let violations = dag::check_web_no_taffy(&idx.graph);
+    assert_no_violations(
+        "Web wasm32 builds (`nativeview-layout` default, `nativeview-backend-web`, `nativeview-primitives`, `nativeview-ui`, `nativeview-web-shell`, `nativeview-docs-site`, `nativeview-inspector-web`) must never pull `taffy` ([INV:web-no-taffy])",
+        &violations,
+    );
+}
+
 /// Enforces [INV:pack-manifest-sync].
 #[test]
 fn pack_manifest_sync() {

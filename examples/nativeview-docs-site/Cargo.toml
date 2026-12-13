@@ -63,7 +63,6 @@ nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-app = { workspace = true }
-nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { version = "0.1.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"], optional = true }
 nativeview-devtools = { version = "0.1.0", path = "../../packages/tools/devtools" }
 nativeview-button-web = { workspace = true, optional = true }
@@ -122,6 +121,7 @@ nativeview-system-env = { workspace = true }
 nativeview-ui = { version = "0.1.0", path = "../../packages/framework/ui", default-features = false, features = ["virtual-list"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-headless = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-canvas-skia = { workspace = true }
 nativeview-example-kitchen-sink-app = { workspace = true, features = ["web"], optional = true }

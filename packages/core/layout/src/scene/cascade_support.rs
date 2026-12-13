@@ -155,6 +155,7 @@ pub(crate) fn state_rules_patch_direction(store: &NodeStore, id: NodeId) -> bool
 }
 
 /// Whether any of `id`'s `StateRules` patches `Transform` (containing-block candidacy).
+#[cfg(feature = "taffy")]
 pub(crate) fn state_rules_patch_transform(store: &NodeStore, id: NodeId) -> bool {
     state_rules_of(store, id)
         .is_some_and(|rules| rules.iter().any(|(_, pv)| pv.has_table::<TransformTable>()))

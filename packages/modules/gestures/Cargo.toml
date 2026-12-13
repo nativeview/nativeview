@@ -44,7 +44,7 @@ nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-gestures = { path = ".", features = ["layout", "view"] }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-test-support = { workspace = true }

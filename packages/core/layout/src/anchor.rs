@@ -167,13 +167,18 @@ pub struct AnchorIndex {
     debug_ids: HashMap<(NodeId, u64), NodeId>,
     debug_ids_built: bool,
     /// Reusable list of in-tree anchored nodes for the current layout pass.
+    #[cfg(feature = "taffy")]
     pub(crate) anchored_list: Vec<NodeId>,
     /// Nested anchored descendants invalidated by a parent subtree relayout, queued for re-resolve.
+    #[cfg(feature = "taffy")]
     pub(crate) re_resolve_list: Vec<NodeId>,
     /// Per-slot resolve epoch mark (`resolve_epoch` = resolved, `resolve_epoch - 1` = in progress).
+    #[cfg(feature = "taffy")]
     pub(crate) resolved_marks: Vec<u32>,
+    #[cfg(feature = "taffy")]
     resolve_epoch: u32,
     /// Reusable DFS stack for subtree translation and fallback propagation.
+    #[cfg(feature = "taffy")]
     pub(crate) dfs_stack: Vec<NodeId>,
 }
 
@@ -189,11 +194,14 @@ impl AnchorIndex {
         self.named.clear();
         self.debug_ids.clear();
         self.debug_ids_built = false;
-        self.anchored_list.clear();
-        self.re_resolve_list.clear();
-        self.resolved_marks.clear();
-        self.resolve_epoch = 0;
-        self.dfs_stack.clear();
+        #[cfg(feature = "taffy")]
+        {
+            self.anchored_list.clear();
+            self.re_resolve_list.clear();
+            self.resolved_marks.clear();
+            self.resolve_epoch = 0;
+            self.dfs_stack.clear();
+        }
     }
 
     /// Rebuilds the scoped `Responsive::anchor_name` index (0 steady-state allocations).
@@ -318,6 +326,7 @@ impl AnchorIndex {
         None
     }
 
+    #[cfg(feature = "taffy")]
     #[inline]
     pub(crate) fn begin_resolve_pass(&mut self, cap: usize) -> (u32, u32) {
         if self.resolved_marks.len() < cap {

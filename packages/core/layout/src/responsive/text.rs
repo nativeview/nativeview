@@ -3,13 +3,18 @@
 //! [`ResolvedTextStyle`] under a [`ResponsiveTextEnv`].
 
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
+#[cfg(any(feature = "taffy", test))]
 use nativeview_tables::container::ContainerRules;
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
-use nativeview_tables::tables::{Layout, Responsive, ResponsiveRules, Typography, Visual};
+use nativeview_tables::tables::{Responsive, Typography};
+#[cfg(any(feature = "taffy", test))]
+use nativeview_tables::tables::{Layout, ResponsiveRules, Visual};
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
-use super::super::container::scope::{ContainerRecord, ContainerScope, GenSlots};
-use super::{is_node_show_on_hidden, mix64, visit_node_responsive_patches};
+use super::scope::{ContainerRecord, ContainerScope, GenSlots};
+#[cfg(feature = "taffy")]
+use super::mix64;
+use super::{is_node_show_on_hidden, visit_node_responsive_patches};
 
 /// Active responsive environment threaded into paragraph compilation: the `@media` environment
 /// plus the `@container` scope and container records each node resolves against.
@@ -48,6 +53,7 @@ impl crate::scene::ResponsivePatches for ResponsiveTextEnv<'_> {
 /// start the fold from the default style at the topmost recorded node.
 const MAX_STYLED_ANCESTORS: usize = 128;
 
+#[cfg(any(feature = "taffy", test))]
 #[inline]
 fn patch_touches_typography(pv: RowPatchView<'_>) -> bool {
     pv.has_table::<Typography>()
@@ -56,6 +62,7 @@ fn patch_touches_typography(pv: RowPatchView<'_>) -> bool {
 }
 
 /// Returns `true` if `id` carries a `Responsive` rule patching any `Typography` property.
+#[cfg(any(feature = "taffy", test))]
 pub(crate) fn node_has_own_responsive_typo(store: &NodeStore, id: NodeId) -> bool {
     let Some(resp) = store.try_row::<Responsive>(id) else {
         return false;
@@ -71,6 +78,7 @@ pub(crate) fn node_has_own_responsive_typo(store: &NodeStore, id: NodeId) -> boo
                 .is_some_and(|r| r.iter().any(|(_, pv)| patch_touches_typography(pv))))
 }
 
+#[cfg(any(feature = "taffy", test))]
 #[inline]
 fn patch_touches_inline_content(pv: RowPatchView<'_>) -> bool {
     pv.has_table::<Typography>()
@@ -82,6 +90,7 @@ fn patch_touches_inline_content(pv: RowPatchView<'_>) -> bool {
 /// Returns `true` if inline descendant `id` carries a `Responsive` gate or rule affecting
 /// paragraph compilation (`show_on`, `Typography`, `Layout::DISPLAY`, `Visual::BACKGROUND`, or
 /// `Visual::VISIBILITY`).
+#[cfg(any(feature = "taffy", test))]
 fn inline_node_has_responsive_content(store: &NodeStore, id: NodeId) -> bool {
     let Some(resp) = store.try_row::<Responsive>(id) else {
         return false;
@@ -105,6 +114,7 @@ fn inline_node_has_responsive_content(store: &NodeStore, id: NodeId) -> bool {
 /// `background`/`visibility`). Out-of-flow subtrees (an overlay card under a link) are boxes with
 /// their own paragraphs and are skipped. Zero allocations: inline subtrees deeper than the fixed
 /// stack answer `true` (conservative: it only costs a scratch compile per measure).
+#[cfg(any(feature = "taffy", test))]
 pub(crate) fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeId) -> bool {
     const CAP: usize = 64;
     if node_has_own_responsive_typo(store, pid) {
@@ -253,6 +263,7 @@ pub(crate) fn responsive_inherited_text(
 
 /// Recompile key of a responsive paragraph: the `MediaEnv` plus the committed `@container` scope of
 /// `pid` and of every `Responsive` ancestor whose typography it may inherit.
+#[cfg(feature = "taffy")]
 pub(crate) fn paragraph_env_hash(
     store: &NodeStore,
     pid: NodeId,
@@ -274,14 +285,16 @@ pub(crate) fn paragraph_env_hash(
 /// Responsive paragraphs compiled under a live layout env (the committed store holds the runs
 /// of the last committed env), each compiled once per env and pass: Taffy measures a paragraph
 /// several times per pass under the same env.
+#[cfg(feature = "taffy")]
 #[derive(Debug, Default)]
 pub(crate) struct MeasureParagraphs {
     pub(crate) store: crate::ParagraphStore,
     /// Per paragraph root: `(pass_gen, env_key)` its scratch runs were compiled under.
-    compiled: super::super::container::scope::GenSlots<(u64, u64)>,
+    compiled: GenSlots<(u64, u64)>,
     pass_gen: u64,
 }
 
+#[cfg(feature = "taffy")]
 impl MeasureParagraphs {
     /// Advances the pass epoch in O(1) so base-row edits invalidate scratch compiles without
     /// sweeping every node slot.

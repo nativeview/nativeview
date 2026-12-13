@@ -67,7 +67,7 @@ nativeview-gestures = { workspace = true, features = ["layout", "view"] }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
-nativeview-layout = { version = "0.1.0", path = "../../core/layout" }
+nativeview-layout = { version = "0.1.0", path = "../../core/layout", features = ["taffy"] }
 nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false }
 nativeview-test-support = { workspace = true }
 

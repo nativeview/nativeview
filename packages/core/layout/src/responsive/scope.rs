@@ -8,13 +8,20 @@
 //! per-container [`ContainerRecord`]s ([`nearest_container_record`]).
 
 use nativeview_abi::Key64;
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::container::{ContainerEnv, container_name_key};
-use nativeview_tables::tables::{ContainerType, ResolvedAnchorFallback, Responsive};
+use nativeview_store::NodeId;
+#[cfg(feature = "taffy")]
+use nativeview_store::NodeStore;
+use nativeview_tables::container::ContainerEnv;
+#[cfg(feature = "taffy")]
+use nativeview_tables::container::container_name_key;
+use nativeview_tables::tables::ContainerType;
+#[cfg(feature = "taffy")]
+use nativeview_tables::tables::{ResolvedAnchorFallback, Responsive};
 
 use crate::MAX_TREE_DEPTH;
 
-use super::super::responsive::{container_env_hash, mix64};
+#[cfg(feature = "taffy")]
+use super::{container_env_hash, mix64};
 
 /// Occupancy tag of a [`GenSlots`] slot: `EMPTY`, or the writing node's generation + 1 (node
 /// generations start at 0, so the generation alone cannot double as the empty marker).
@@ -23,6 +30,7 @@ use super::super::responsive::{container_env_hash, mix64};
 struct SlotTag(u16);
 
 impl SlotTag {
+    #[cfg(any(feature = "taffy", test))]
     const EMPTY: Self = Self(0);
 
     #[inline(always)]
@@ -47,6 +55,7 @@ impl<T: Copy + Default> GenSlots<T> {
             .map(|&(_, v)| v)
     }
 
+    #[cfg(any(feature = "taffy", test))]
     #[inline]
     pub(crate) fn set(&mut self, id: NodeId, value: T) {
         if let Some(slot) = self.slots.get_mut(id.index()) {
@@ -55,6 +64,7 @@ impl<T: Copy + Default> GenSlots<T> {
     }
 
     /// Forgets the value at slot `index` regardless of generation.
+    #[cfg(any(feature = "taffy", test))]
     #[inline]
     pub(crate) fn clear_slot(&mut self, index: usize) {
         if let Some(slot) = self.slots.get_mut(index) {
@@ -62,6 +72,7 @@ impl<T: Copy + Default> GenSlots<T> {
         }
     }
 
+    #[cfg(any(feature = "taffy", test))]
     #[inline]
     pub(crate) fn ensure_len(&mut self, cap: usize) {
         if self.slots.len() < cap {
@@ -69,16 +80,19 @@ impl<T: Copy + Default> GenSlots<T> {
         }
     }
 
+    #[cfg(feature = "taffy")]
     #[inline]
     pub(crate) fn len(&self) -> usize {
         self.slots.len()
     }
 
+    #[cfg(any(feature = "taffy", test))]
     #[inline]
     pub(crate) fn reset_all(&mut self) {
         self.slots.fill((SlotTag::EMPTY, T::default()));
     }
 
+    #[cfg(feature = "taffy")]
     #[inline]
     pub(crate) fn release(&mut self) {
         self.slots.clear();
@@ -114,6 +128,7 @@ mod gen_slots_tests {
 }
 
 /// A container's resolved `padding + border` widths along both axes.
+#[cfg(feature = "taffy")]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct PaddingBorder {
     pub(crate) x: f32,
@@ -128,13 +143,16 @@ pub(crate) struct PaddingBorder {
 pub(crate) struct ContainerScope {
     pub(crate) env: ContainerEnv,
     /// Full cache-key chain hash (enclosing size containers + active anchored fallback).
+    #[cfg(feature = "taffy")]
     pub(crate) chain: u64,
     /// Size-container-only chain hash (independent of `env.anchored_fallback`), so updating or
     /// clearing `anchored_fallback` is idempotent and never double-mixes `chain`.
+    #[cfg(feature = "taffy")]
     pub(crate) size_chain: u64,
     pub(crate) nearest: NodeId,
 }
 
+#[cfg(feature = "taffy")]
 #[inline]
 fn apply_anchored_fallback_hash(size_chain: u64, env: ContainerEnv) -> u64 {
     if env.anchored_fallback.is_some() {
@@ -144,6 +162,7 @@ fn apply_anchored_fallback_hash(size_chain: u64, env: ContainerEnv) -> u64 {
     }
 }
 
+#[cfg(feature = "taffy")]
 impl ContainerScope {
     /// The scope inside a `ct` container `owner` (with optional `name_key`) whose border box is
     /// `(w, h)` sitting in `self`.
@@ -209,7 +228,9 @@ impl ContainerScope {
 /// padding+border its own layout resolved.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ContainerRecord {
+    #[cfg(feature = "taffy")]
     pub(crate) inner: ContainerScope,
+    #[cfg(feature = "taffy")]
     pub(crate) padding_border: PaddingBorder,
     pub(crate) self_type: ContainerType,
     pub(crate) self_size: (f32, f32),
@@ -218,6 +239,7 @@ pub(crate) struct ContainerRecord {
 }
 
 /// Reads `id`'s validated `Responsive::container_name` hash (`Key64(0)` when unnamed/invalid).
+#[cfg(feature = "taffy")]
 #[inline]
 pub(crate) fn container_name_key_of(store: &NodeStore, id: NodeId) -> Key64 {
     store
@@ -265,6 +287,7 @@ pub(crate) fn resolve_named_container(
 
 /// The innermost container whose children are being laid out, and the scope it itself sees
 /// (a container never queries itself).
+#[cfg(feature = "taffy")]
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ActiveContainer {
     pub(crate) owner: NodeId,
@@ -272,6 +295,7 @@ pub(crate) struct ActiveContainer {
     pub(crate) enclosing: ContainerScope,
 }
 
+#[cfg(feature = "taffy")]
 impl ActiveContainer {
     pub(crate) const ROOT: Self = Self {
         owner: NodeId::NULL,
@@ -320,6 +344,7 @@ impl ActiveContainer {
 }
 
 /// Walks strict flat-tree ancestors of `id` to return the nearest slot entry in `slots`.
+#[cfg(feature = "taffy")]
 #[inline]
 fn nearest_ancestor_slot<T: Copy + Default>(
     store: &NodeStore,
@@ -339,6 +364,7 @@ fn nearest_ancestor_slot<T: Copy + Default>(
 
 /// The scope `id` resolves `@container` rules against: its nearest flat-tree ancestor container's
 /// recorded inner scope (CSS queries follow the flat tree, never the containing block).
+#[cfg(feature = "taffy")]
 #[inline]
 pub(crate) fn nearest_container_record(
     store: &NodeStore,
@@ -348,6 +374,7 @@ pub(crate) fn nearest_container_record(
     nearest_ancestor_slot(store, records, id)
 }
 
+#[cfg(feature = "taffy")]
 #[inline]
 pub(crate) fn scope_of(
     store: &NodeStore,
@@ -358,6 +385,7 @@ pub(crate) fn scope_of(
 }
 
 /// Returns the nearest strict flat-tree ancestor's [`ResolvedAnchorFallback`], or `None`.
+#[cfg(feature = "taffy")]
 #[inline]
 pub(crate) fn enclosing_anchor_fallback(
     store: &NodeStore,
@@ -370,6 +398,7 @@ pub(crate) fn enclosing_anchor_fallback(
 /// Like [`scope_of`], also incorporating the nearest flat-tree ancestor's [`ResolvedAnchorFallback`]
 /// so out-of-flow descendants (such as `position: absolute` tooltip carets) inherit their enclosing
 /// anchored element's resolved fallback even when it has `ContainerType::Normal`.
+#[cfg(feature = "taffy")]
 pub(crate) fn scope_with_anchors(
     store: &NodeStore,
     records: &GenSlots<ContainerRecord>,
@@ -398,6 +427,7 @@ pub(crate) fn committed_container_scope(
 }
 
 /// Committed env a node resolved its `@container` rules against (`NONE` when stale/unset).
+#[cfg(feature = "taffy")]
 #[inline]
 pub(crate) fn committed_container_env(
     scopes: &GenSlots<ContainerScope>,

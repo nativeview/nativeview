@@ -232,8 +232,11 @@ impl<'s> LayoutView<'s> {
         let ctx = LeafMeasureContext {
             store: self.store,
             node: id,
-            known_dimensions: known,
-            available_space: available,
+            known_dimensions: known.into(),
+            available_space: crate::Size {
+                width: available.width.into(),
+                height: available.height.into(),
+            },
             text_measurer: self.measurer,
             resolved_text,
             aspect_ratio,

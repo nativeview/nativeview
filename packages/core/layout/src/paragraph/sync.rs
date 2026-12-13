@@ -7,7 +7,7 @@ use nativeview_store::{ChangeSet, NodeStore, NvTable, ResourceId};
 use nativeview_tables::tables::Typography;
 
 use crate::measure::ResolvedTextStyle;
-use crate::taffy_store::responsive::text::ResponsiveTextEnv;
+use crate::responsive::text::ResponsiveTextEnv;
 
 use super::InheritedText;
 use crate::MAX_TREE_DEPTH;

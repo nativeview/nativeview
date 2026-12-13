@@ -12,6 +12,7 @@ use std::sync::Arc;
 use nativeview_abi::{
     EventBatchBuf, FlexAlign, FlexJustify, FrameId, NodeId, SurfaceId, TimestampUs,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_devtools::{
     devtools_view, DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport,
@@ -20,11 +21,13 @@ use nativeview_engine::devtools::{
     DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore, NodeHeatInfo,
     PluginSurfaceFrame, PluginUiEvent, PluginUiEventKind, ReadOnlyStore,
 };
-use nativeview_engine::{StoreBackend, Viewport};
+#[cfg(target_arch = "wasm32")]
+use nativeview_engine::{BackendApplyStats, BackendError};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_interop::traits::{
     BuiltinTraits, HostToolkit, PlatformOs, ReactiveTraitStore, ScaleFactor, TraitStore,
 };
-use nativeview_layout::compute_node_diagnostics;
+use nativeview_layout::{ResolvedBoxEdges, compute_node_diagnostics};
 use nativeview_reactive::LocalSignal;
 use nativeview_router::devtools::router_devtools_plugin;
 use nativeview_router::RouterState;
@@ -97,9 +100,97 @@ session.register_devtools_plugin(Box::new(theme_env_devtools_plugin(theme_handle
 session.register_devtools_plugin(Box::new(console_devtools_plugin(console_log)));
 session.register_devtools_plugin(Box::new(cart_plugin));"#;
 
+/// Native builds run `HeadlessBackend` (Taffy layout + hit-testing); `wasm32` builds use a
+/// zero-cost no-op `StoreBackend` so the browser docs bundle never links `taffy` (`[INV:web-no-taffy]`),
+/// while `PluginSurfaceView` renders the mini-app directly in the live browser DOM.
+struct SandboxBackend {
+    #[cfg(not(target_arch = "wasm32"))]
+    inner: HeadlessBackend,
+}
+
+impl SandboxBackend {
+    fn new() -> Self {
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            inner: HeadlessBackend::new(),
+        }
+    }
+
+    fn box_edges_of(&self, _id: NodeId) -> Option<ResolvedBoxEdges> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.inner.layout_engine().box_edges_of(_id)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    }
+
+    fn hit_test_painted(&self, _store: &NodeStore, _x: f32, _y: f32) -> Option<NodeId> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.inner.scene().hit_test_painted(_store, _x, _y)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    }
+}
+
+impl StoreBackend for SandboxBackend {
+    fn name(&self) -> &'static str {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.inner.name()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            "sandbox-wasm"
+        }
+    }
+
+    fn set_viewport(&mut self, _surface_id: SurfaceId, _viewport: Viewport) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.inner.set_viewport(_surface_id, _viewport);
+    }
+
+    fn commit(
+        &mut self,
+        _store: &NodeStore,
+        _changes: &ChangeSet,
+    ) -> Result<nativeview_engine::BackendApplyStats, nativeview_engine::BackendError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.inner.commit(_store, _changes)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(BackendApplyStats::default())
+        }
+    }
+
+    fn layout_of(&self, _node_id: NodeId) -> Option<LayoutRect> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.inner.layout_of(_node_id)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    }
+
+    fn reset(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.inner.reset();
+    }
+}
+
 struct SandboxEngine {
     surface: ReactiveSurface,
-    backend: HeadlessBackend,
+    backend: SandboxBackend,
     agent: DevToolsAgent,
     viewport: Viewport,
     frame_seq: u64,
@@ -168,7 +259,7 @@ impl SandboxEngine {
         });
         surface.set_component_trace_enabled(true);
 
-        let mut backend = HeadlessBackend::new();
+        let mut backend = SandboxBackend::new();
         backend.set_viewport(SurfaceId::ROOT, viewport);
         let _ = surface.commit_to(FrameId(1), &mut backend);
 
@@ -239,7 +330,7 @@ impl SandboxEngine {
     fn handle_request(&mut self, req: &DevToolsRequest) -> (DevToolsResponse, bool) {
         struct SurfaceMut<'a> {
             surface: &'a mut ReactiveSurface,
-            backend: &'a mut HeadlessBackend,
+            backend: &'a mut SandboxBackend,
         }
         impl DevToolsStore for SurfaceMut<'_> {
             fn store(&self) -> &NodeStore {
@@ -296,10 +387,10 @@ impl SandboxEngine {
                         id,
                         rect,
                         vp,
-                        backend.layout_engine().box_edges_of(id),
+                        backend.box_edges_of(id),
                     )
                 },
-                hit_test: &|s, x, y| backend.scene().hit_test_painted(s, x, y),
+                hit_test: &|s, x, y| backend.hit_test_painted(s, x, y),
                 heat_of: &|_| NodeHeatInfo::default(),
                 anchor_of: &|_| 0,
                 component_stack_of: &|id| {

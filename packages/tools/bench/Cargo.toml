@@ -31,7 +31,7 @@ nativeview-cli = { path = "../cli" }
 nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 nativeview-backend-headless = { workspace = true }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-backend-skia = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-canvas = { workspace = true }

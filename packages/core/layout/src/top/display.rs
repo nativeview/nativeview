@@ -10,10 +10,10 @@ use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{Direction, Display};
 
 use crate::scene::{EffectiveBox, ResponsivePatches, StyleCascade};
-use crate::taffy_store::container::scope::{
+use crate::responsive::scope::{
     ContainerRecord, ContainerScope, GenSlots, committed_container_scope,
 };
-use crate::taffy_store::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
+use crate::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
 
 /// Committed cascade inputs. `Default` resolves the static rows only (engines without
 /// responsive support, store-only callers).

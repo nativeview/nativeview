@@ -18,7 +18,7 @@ use nativeview_tables::transform::Transform2D;
 use crate::overlay::{
     PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
 };
-use crate::taffy_store::container::anchor::AnchorIndex;
+use crate::anchor::AnchorIndex;
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;

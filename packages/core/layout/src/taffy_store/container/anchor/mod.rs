@@ -2,7 +2,6 @@
 //! `Overlay::size_match` localized relayout, and `@container anchored(fallback: ...)` propagation
 //! for [`TaffyStoreLayout`].
 
-pub(crate) mod index;
 mod relayout;
 
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
@@ -12,14 +11,13 @@ use nativeview_tables::tables::{
     Responsive,
 };
 
-use crate::overlay::{
-    PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
-};
-
-pub(crate) use index::AnchorIndex;
-use index::{
+use crate::anchor::{
     AnchoredFallbackSubtreeRules, is_ancestor_of, is_scroll_container,
     subtree_has_anchored_fallback_rules,
+};
+pub(crate) use crate::anchor::AnchorIndex;
+use crate::overlay::{
+    PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
 };
 use super::super::responsive::sync::NodeStyleFlags;
 use super::super::{TaffyStoreLayout, gen_tag};
@@ -470,8 +468,8 @@ impl TaffyStoreLayout {
                     &opts,
                 );
                 (
-                    crate::taffy_store::round_to_pixel_grid(computed.x + clip_x, scale),
-                    crate::taffy_store::round_to_pixel_grid(computed.y + clip_y, scale),
+                    crate::pixel_grid::round_to_pixel_grid(computed.x + clip_x, scale),
+                    crate::pixel_grid::round_to_pixel_grid(computed.y + clip_y, scale),
                     computed.fallback,
                 )
             }

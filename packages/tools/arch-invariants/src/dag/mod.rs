@@ -18,6 +18,7 @@ pub mod rpc;
 pub mod style_syntax;
 pub mod wasm_guest;
 mod web_backend;
+pub mod web_no_taffy;
 mod zero_dioxus;
 
 pub use os_native::{
@@ -32,6 +33,7 @@ pub use wasm_guest::{
     check_wasm_guest_zero_web_sys, BANNED_WASM_GUEST_CRATES, WASM_GUEST_CLEAN_CRATES,
 };
 pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
+pub use web_no_taffy::{check_web_no_taffy, WEB_NO_TAFFY_CRATES};
 pub use zero_dioxus::{check_zero_dioxus, BANNED_DIOXUS_PACKAGE_PREFIXES};
 
 pub const BANNED_PLATFORM_CRATES: &[&str] = &["web-sys", "js-sys", "wasm-bindgen", "skia-safe"];

@@ -16,6 +16,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Opt-in direct Taffy 0.16 layout engine (`TaffyStoreLayout`); disabled on Web (`wasm32`)
+# builds so browsers never compile or link `taffy` ([INV:web-no-taffy]).
+taffy = ["dep:taffy"]
 # Opt-in host-agnostic DevTools agent (excluded from release builds).
 devtools = ["nativeview-store/devtools", "nativeview-engine/devtools"]
 
@@ -24,7 +27,7 @@ nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
 nativeview-store = { workspace = true }
-taffy = { workspace = true }
+taffy = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -51,6 +54,7 @@ name = "scroll_viewport_band"
 harness = false
 
 [dev-dependencies]
+nativeview-layout = { path = ".", features = ["taffy"] }
 nativeview-test-support = { workspace = true }
 
 [lints]

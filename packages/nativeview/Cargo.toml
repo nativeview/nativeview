@@ -123,12 +123,14 @@ router = [
 headless = [
     "core",
     "dep:nativeview-layout",
+    "nativeview-layout/taffy",
     "dep:nativeview-backend-headless",
 ]
 
 desktop = [
     "core",
     "dep:nativeview-layout",
+    "nativeview-layout/taffy",
     "dep:nativeview-resources",
     "dep:nativeview-runtime",
     "dep:nativeview-backend-skia",
@@ -185,6 +187,7 @@ gpu-canvas-skia = [
 tui = [
     "core",
     "dep:nativeview-layout",
+    "nativeview-layout/taffy",
     "dep:nativeview-backend-tui",
     "dep:nativeview-motion",
     "nativeview-motion/compositor",

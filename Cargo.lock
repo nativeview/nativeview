@@ -5962,6 +5962,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-engine",
+ "nativeview-layout",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",

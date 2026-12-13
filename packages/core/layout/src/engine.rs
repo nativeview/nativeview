@@ -15,7 +15,7 @@ use nativeview_tables::tables::ResolvedAnchorFallback;
 
 use crate::{LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
 
-/// Direct `NodeStore` layout engine trait implemented by [`crate::TaffyStoreLayout`], real
+/// Direct `NodeStore` layout engine trait implemented by `TaffyStoreLayout` (behind `feature = "taffy"`), real
 /// React Native Yoga (`packages/modules/layout-yoga`), custom layout engines,
 /// and [`DynLayoutEngine`] (`Box<dyn StoreLayoutEngine>`).
 ///

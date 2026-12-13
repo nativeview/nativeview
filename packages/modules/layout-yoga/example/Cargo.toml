@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
 nativeview-engine = { path = "../../../core/engine" }
-nativeview-layout = { path = "../../../core/layout" }
+nativeview-layout = { path = "../../../core/layout", features = ["taffy"] }
 nativeview-layout-yoga = { path = ".." }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }

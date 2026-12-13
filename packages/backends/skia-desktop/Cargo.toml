@@ -32,7 +32,7 @@ nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-resources = { workspace = true }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-backend-skia = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-view = { workspace = true }

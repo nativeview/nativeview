@@ -24,6 +24,7 @@ nativeview-tables = { workspace = true }
 criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-backend-skia-desktop = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 winit = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
