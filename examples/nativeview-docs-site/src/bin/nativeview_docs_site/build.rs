@@ -454,6 +454,7 @@ fn emit_ssr_page(
             body_scripts: body_scripts.map(str::to_string),
             enable_event_replay: body_scripts.is_some(),
             style_nonce: None,
+            ..Default::default()
         },
     );
 
@@ -555,6 +556,7 @@ fn render_404_page(
             body_scripts: body_scripts.map(str::to_string),
             enable_event_replay: body_scripts.is_some(),
             style_nonce: None,
+            ..Default::default()
         },
     ))
 }

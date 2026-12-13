@@ -15,9 +15,9 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["ssr", "hydrate"]
-ssr = []
-hydrate = ["ssr"]
+default = []
+ssr = ["dep:base64"]
+hydrate = []
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -27,7 +27,7 @@ nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-store = { workspace = true }
-base64 = { workspace = true }
+base64 = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
@@ -86,6 +86,7 @@ web-sys = { workspace = true, features = [
 oxc = { version = "0.162.0", default-features = false, features = ["codegen", "mangler", "minifier", "semantic", "transformer"] }
 
 [dev-dependencies]
+nativeview-backend-web = { path = ".", features = ["ssr", "hydrate"] }
 nativeview-rpc = { workspace = true }
 nativeview-test-support = { workspace = true }
 

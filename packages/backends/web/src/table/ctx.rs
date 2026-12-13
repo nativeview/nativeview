@@ -10,14 +10,14 @@ use super::slot_store::{DenseNodeSlotStore, NodeSlotAttrs, OwnedAttr};
 
 /// SSR attribute carrying the 16-hex XXH64 digest of plugin-owned inner HTML so the first
 /// hydrated commit skips clobbering matching server-rendered DOM subtrees.
-#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
+#[cfg(any(target_arch = "wasm32", feature = "ssr", feature = "hydrate", test))]
 pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nv-html-hash";
 
 /// Whether `set_inner_html` must write to the live DOM element: skips when non-retagged and
 /// either (a) the Rust `inner_html` mirror already equals `html`, or (b) an adopted SSR element's
 /// `data-nv-html-hash` (parsed by [`parse_ssr_inner_hash`] at adoption) matches
 /// `xxh64(html.as_bytes(), 0)`.
-#[cfg(any(target_arch = "wasm32", all(test, feature = "hydrate")))]
+#[cfg(any(target_arch = "wasm32", all(test, feature = "hydrate", feature = "ssr")))]
 #[inline]
 pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, ssr_hash: Option<u64>, html: &str) -> bool {
     is_retagged || (mirror != Some(html) && ssr_hash != Some(nativeview_abi::xxh64(html.as_bytes(), 0)))

@@ -25,6 +25,7 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-engine = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }

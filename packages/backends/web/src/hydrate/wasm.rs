@@ -296,8 +296,8 @@ fn listbox_markup_value(select: &web_sys::Element) -> String {
 /// Consume the one-shot marker and split the owned prefix from any tokens the
 /// component appended before adoption. Never read classes during live updates.
 fn take_server_classes(el: &web_sys::Element) -> Option<(String, usize)> {
-    let hex = el.get_attribute(crate::ssr::CUSTOM_CLASS_HASH_ATTR)?;
-    let _ = el.remove_attribute(crate::ssr::CUSTOM_CLASS_HASH_ATTR);
+    let hex = el.get_attribute(crate::html::CUSTOM_CLASS_HASH_ATTR)?;
+    let _ = el.remove_attribute(crate::html::CUSTOM_CLASS_HASH_ATTR);
     let hash = u64::from_str_radix(&hex, 16).ok()?;
     let classes = el.get_attribute("class")?;
     let owned = super::server_class_prefix(&classes, hash)?.len();

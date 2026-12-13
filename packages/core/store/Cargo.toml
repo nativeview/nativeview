@@ -18,9 +18,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = []
 # Opt-in runtime table reflection and ephemeral field overrides for DevTools (excluded from release builds).
 devtools = []
+serde = ["nativeview-abi/serde"]
+wire = ["nativeview-abi/wire"]
 
 [dependencies]
-nativeview-abi = { workspace = true }
+nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
 nativeview-abi-macros = { workspace = true }

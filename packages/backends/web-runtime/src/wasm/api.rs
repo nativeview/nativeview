@@ -407,10 +407,19 @@ where
         !restored_from_snapshot && hydrate
     };
 
-    let backend = if should_hydrate {
-        WebBackend::hydrate_into(container.clone())
-    } else {
-        WebBackend::mount_into(container.clone())
+    let backend = {
+        #[cfg(feature = "hydrate")]
+        {
+            if should_hydrate {
+                WebBackend::hydrate_into(container.clone())
+            } else {
+                WebBackend::mount_into(container.clone())
+            }
+        }
+        #[cfg(not(feature = "hydrate"))]
+        {
+            WebBackend::mount_into(container.clone())
+        }
     };
     session_val.replace_backend_with_viewport(backend, viewport);
     if let Some(pre_boot) = hooks.on_pre_boot_session.take() {
@@ -645,6 +654,7 @@ pub fn mount_reactive_app_with<V: nativeview_view::View + 'static>(
 
 /// Hydrates a standalone reactive root [`nativeview_view::View`] into `mount_id` with a web table
 /// registrar, adopting matching server-rendered DOM nodes and stylesheets without replacing them.
+#[cfg(feature = "hydrate")]
 pub fn hydrate_reactive_app_with<V: nativeview_view::View + 'static>(
     root: impl FnOnce() -> V + 'static,
     mount_id: &str,

@@ -39,8 +39,22 @@ use crate::playgrounds::nv_docs_playground_registry;
 use crate::site::nv_docs_site_config_with_theme;
 
 /// `localStorage` key of the persisted user [`ThemeMode`] (read before first paint by
-/// [`crate::ssr::THEME_MODE_BOOT_SCRIPT`]).
+/// `ssr::THEME_MODE_BOOT_SCRIPT`).
 pub const THEME_MODE_STORAGE_KEY: &str = "nv-docs-theme-mode";
+
+/// Marker attribute of the node-override `<style>` the client removes after hydrating.
+pub const APPEARANCE_STYLE_ATTR: &str = "data-nv-docs-appearance";
+
+/// `<html data-nv-appearance>` value of an appearance (`light`, `dark`, `light-hc`, `dark-hc`).
+pub const fn appearance_token(appearance: nativeview_ui::Appearance) -> &'static str {
+    use nativeview_system_env::{ColorScheme, ContrastLevel};
+    match (appearance.scheme, appearance.contrast) {
+        (ColorScheme::Light, ContrastLevel::Standard) => "light",
+        (ColorScheme::Dark, ContrastLevel::Standard) => "dark",
+        (ColorScheme::Light, ContrastLevel::High) => "light-hc",
+        (ColorScheme::Dark, ContrastLevel::High) => "dark-hc",
+    }
+}
 
 /// `localStorage` key of the persisted SDK [`DocsLanguage`].
 pub const LANGUAGE_STORAGE_KEY: &str = "nv-docs-language";

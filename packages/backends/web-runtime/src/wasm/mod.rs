@@ -16,7 +16,7 @@ pub mod popup;
 pub mod safe_area;
 #[cfg(target_arch = "wasm32")]
 pub mod snapshot;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub mod ssr;
 #[cfg(target_arch = "wasm32")]
 pub mod wake;

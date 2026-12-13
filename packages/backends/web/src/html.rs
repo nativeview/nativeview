@@ -3,6 +3,9 @@
 #[cfg(feature = "ssr")]
 use core::fmt::Write as _;
 
+/// Marks the class list emitted on a custom element before it upgrades and appends tokens.
+pub const CUSTOM_CLASS_HASH_ATTR: &str = "data-nv-class-hash";
+
 /// Appends `val` escaped for a quoted attribute value (`&`, `"`, `'`, `<`, `>`, and NUL as
 /// U+FFFD), copying unescaped runs as whole slices.
 pub fn push_attr_escaped(val: &str, out: &mut String) {

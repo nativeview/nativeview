@@ -75,8 +75,8 @@ assert!(doc.starts_with("<!doctype html>"));
 
 | Feature | Enables | Key Items |
 | :--- | :--- | :--- |
-| `ssr` *(default)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
-| `hydrate` *(default)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
+| `ssr` *(opt-in)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
+| `hydrate` *(opt-in)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
 
 ## Key Modules
 

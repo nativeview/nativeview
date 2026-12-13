@@ -34,18 +34,20 @@
 //! state machine ([`GestureState`]), typed input samples ([`PointerSample`], [`TrackpadSample`])
 //! and lazily armed frame-clock deadlines ([`Deadline`], [`MultiDeadline`]).
 
+#[cfg(feature = "physics")]
 mod arena;
 mod deadline;
 mod pinch;
 mod sample;
 mod state;
-#[cfg(test)]
+#[cfg(all(test, feature = "physics"))]
 mod tests;
 #[cfg(test)]
 mod tests_vocabulary;
 
 use nativeview_abi::NodeId;
 
+#[cfg(feature = "physics")]
 pub use arena::{ArenaDecision, GestureArenas, PointerArena, MAX_ARENA_MEMBERS};
 pub use deadline::{Deadline, MultiDeadline};
 pub use pinch::{PinchConfig, PinchPhase, PinchSample, PinchTransformRecognizer, PinchUpdate};

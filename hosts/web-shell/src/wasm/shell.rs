@@ -7,10 +7,11 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorScheme, ContrastLevel, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
 use nativeview_backend_web::WebBackend;
+#[cfg(feature = "ssr")]
+use nativeview_backend_web_runtime::SsrRenderResult;
 use nativeview_backend_web_runtime::{
     active_shell_count_raw, active_surface_ids_raw, start_surface_app_with_mode, MountHook,
-    MountMode, SsrRenderResult, SurfaceRuntimeHooks, WebAppSession, WebSurfaceController,
-    DEFAULT_SURFACE_ID,
+    MountMode, SurfaceRuntimeHooks, WebAppSession, WebSurfaceController, DEFAULT_SURFACE_ID,
 };
 use nativeview_engine::Viewport;
 use nativeview_inspector_web::{InspectorFlags, WebBackendInspectorExt};
@@ -123,6 +124,7 @@ delegate_wasm!(WebAppController, inner, {
     #[wasm_bindgen(getter)] surface_id() -> u32;
     node_count() -> usize;
     render_html() -> String;
+    #[cfg(feature = "ssr")]
     render_ssr_bundle() -> SsrRenderResult;
     is_hydrated() -> bool;
     hydration_mismatch_count() -> usize;
@@ -349,6 +351,7 @@ fn boot_web_app(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>, hy
     start_shell_surface(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv, app.on_live_mount, launch_props)
 }
 
+#[cfg(feature = "ssr")]
 fn render_ssr_session(slug: &str, kind: &str) -> Result<WebAppSession, JsValue> {
     let app = resolve_app(slug)?;
     let mut s = app.build_session(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
@@ -372,10 +375,12 @@ pub fn hydrate_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Re
 pub fn hydrate_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     boot_web_app(slug, sid, mount_id, ws_url, true)
 }
+#[cfg(feature = "ssr")]
 #[wasm_bindgen]
 pub fn render_web_app_ssr_bundle(slug: &str) -> Result<SsrRenderResult, JsValue> {
     Ok(SsrRenderResult::from_output(render_ssr_session(slug, "SSR")?.render_ssr()))
 }
+#[cfg(feature = "ssr")]
 #[wasm_bindgen]
 pub fn render_web_app_ssr_document(slug: &str, title: &str) -> Result<String, JsValue> {
     Ok(render_ssr_session(slug, "SSR document")?.render_ssr_document(&nativeview_backend_web::SsrDocumentOptions { title: title.to_owned(), ..Default::default() }))

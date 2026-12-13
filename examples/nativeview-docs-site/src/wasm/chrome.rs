@@ -8,7 +8,7 @@ use wasm_bindgen::prelude::JsValue;
 
 use crate::{LANGUAGE_STORAGE_KEY, THEME_MODE_STORAGE_KEY};
 use crate::site::{custom_route_meta, embedded_compiled_site, nv_docs_site_config};
-use crate::ssr::APPEARANCE_STYLE_ATTR;
+use crate::host::{APPEARANCE_STYLE_ATTR, appearance_token};
 
 fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
@@ -75,7 +75,7 @@ pub(super) fn sync_document_theme(mode: ThemeMode, theme: &Theme) {
         let _ = root.set_attribute("data-theme", if theme.is_dark() { "dark" } else { "light" });
         let _ = root.set_attribute(
             "data-nv-appearance",
-            crate::ssr::appearance_token(appearance),
+            appearance_token(appearance),
         );
     }
     if let Some(body) = doc.body() {

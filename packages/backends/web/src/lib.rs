@@ -61,8 +61,8 @@
 //!
 //! | Feature | Enables | Key Items |
 //! | :--- | :--- | :--- |
-//! | `ssr` *(default)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
-//! | `hydrate` *(default)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
+//! | `ssr` *(opt-in)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
+//! | `hydrate` *(opt-in)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
 //!
 //! ## Key Modules
 //!
@@ -107,7 +107,7 @@ pub(crate) use events::{dom as events_dom, drag as drag_dom, drag_targets as dra
 /// Pen / touch `NvPointerExt` of a DOM `PointerEvent` (`None` for mice), as the backend reports it.
 #[cfg(target_arch = "wasm32")]
 pub use events::pointer::pointer_ext as pointer_event_ext;
-#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
 pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
 #[cfg(feature = "ssr")]
 pub use ssr::{ssg, stream as ssr_stream, streaming, variants as ssr_variants};
@@ -256,7 +256,7 @@ pub struct WebBackend {
     pub(crate) hydration_report: HydrationReport,
     #[cfg(feature = "hydrate")]
     pub(crate) pre_hydration_events: Vec<CapturedPreHydrationEvent>,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
     pub(crate) native_dom: Option<hydrate_native::NativeDom>,
     #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
     pub(crate) hydrate_root: Option<web_sys::Element>,
@@ -380,7 +380,7 @@ impl WebBackend {
             hydration_report: HydrationReport::default(),
             #[cfg(feature = "hydrate")]
             pre_hydration_events: Vec::new(),
-            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
+            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
             native_dom: None,
             #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
             hydrate_root: None,

@@ -20,7 +20,7 @@ web = [
 
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
-nativeview-backend-web = { path = "../../../backends/web" }
+nativeview-backend-web = { path = "../../../backends/web", features = ["ssr", "hydrate"] }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
 nativeview-style = { path = "../../../core/style" }

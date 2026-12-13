@@ -45,7 +45,7 @@ devtools = ["nativeview-compositor/devtools", "nativeview-engine/devtools"]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-engine = { workspace = true }
+nativeview-engine = { workspace = true, features = ["editing"] }
 nativeview-store = { workspace = true }
 nativeview-backend-headless = { workspace = true }
 nativeview-compositor = { workspace = true }

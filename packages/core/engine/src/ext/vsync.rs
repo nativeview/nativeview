@@ -11,6 +11,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
+#[cfg(feature = "physics")]
 use nativeview_physics::VrrTier;
 
 use super::frame::TickDemand;
@@ -71,6 +72,7 @@ pub enum FrameRateHint {
 
 impl FrameRateHint {
     /// Maps a [`VrrTier`] into the closest [`FrameRateHint`] for `VsyncPacer::set_frame_rate_hint`.
+    #[cfg(feature = "physics")]
     #[inline]
     pub const fn from_vrr_tier(tier: VrrTier) -> Self {
         match tier {

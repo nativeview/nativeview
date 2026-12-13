@@ -7,22 +7,30 @@
 //! reported as structured [`HydrationMismatch`]es and rebuilt. Adopted form controls go through 3-way
 //! `PreferLocal` reconciliation, and pre-hydration events are remapped from SSR to client IDs.
 
-#[cfg(not(target_arch = "wasm32"))] pub(crate) mod native;
-#[cfg(not(target_arch = "wasm32"))] pub(crate) mod native_parse;
-#[cfg(all(test, feature = "hydrate", not(target_arch = "wasm32")))] mod tests;
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))] pub(crate) mod native;
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))] pub(crate) mod native_parse;
+#[cfg(all(test, feature = "hydrate", feature = "ssr", not(target_arch = "wasm32")))] mod tests;
 #[cfg(target_arch = "wasm32")] pub(crate) mod wasm;
 
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 use std::rc::Rc;
 
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{InteractionEvent, NodeId, TimestampUs};
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
+use nativeview_abi::{InteractionEvent, TimestampUs};
+use nativeview_abi::NodeId;
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 use nativeview_tables::tables::Interaction;
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 use nativeview_store::NodeStore;
 
-use crate::event_replay::{
-    drain_valid_pre_hydration_events, push_pre_hydration_event, CapturedPreHydrationEvent,
-};
+use crate::event_replay::CapturedPreHydrationEvent;
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
+use crate::event_replay::{drain_valid_pre_hydration_events, push_pre_hydration_event};
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 use crate::events::WebEventState;
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 use crate::table_system::WebTableRegistry;
 use crate::WebBackend;
 
@@ -87,6 +95,7 @@ impl HydrationReport {
 
     /// Starts a hydration report from seeded SSR CSS hashes and the SSR root's
     /// `data-nv-ssr-hash` (16 hex digits).
+    #[cfg(any(target_arch = "wasm32", feature = "ssr"))]
     pub(crate) fn begin(seeded_rules: usize, root_hash_hex: Option<&str>) -> Self {
         Self {
             hydrated: true,
@@ -98,6 +107,7 @@ impl HydrationReport {
 }
 
 /// SSR baseline (`base`) and pre-hydration DOM value (`local`) of an adopted form control.
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HydratedControlState {
     pub(crate) base: String,
@@ -106,7 +116,7 @@ pub(crate) struct HydratedControlState {
 
 /// One `<option>` in a `<select>`'s list of options (a direct child, or a child of a direct
 /// `<optgroup>` child), as authored in SSR markup.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct SsrOptionElement {
     /// `[selected]` (`defaultSelected`).
@@ -122,6 +132,7 @@ pub(crate) struct SsrOptionElement {
 /// leading ASCII whitespace and one `+` / `-` sign are skipped, leading digits are read and
 /// trailing garbage (`3px`, `3 x`, `1.9`) is ignored. No digits, a negative value, or `u32`
 /// overflow is a parse error (Chrome: `size="4294967296"` renders a drop-down).
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 fn parse_non_negative_u32(s: &str) -> Option<u32> {
     let s = s.trim_start_matches(|c: char| c.is_ascii_whitespace());
     let (negative, rest) = match s.as_bytes().first() {
@@ -141,6 +152,7 @@ fn parse_non_negative_u32(s: &str) -> Option<u32> {
 }
 
 /// Whether `<select size>` implies display size 1 (`size` absent, invalid, `0`, or `1`).
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 #[inline]
 pub(crate) fn listbox_display_size_is_one(size: Option<&str>) -> bool {
     size.and_then(parse_non_negative_u32).is_none_or(|n| n <= 1)
@@ -148,6 +160,7 @@ pub(crate) fn listbox_display_size_is_one(size: Option<&str>) -> bool {
 
 /// Strips leading/trailing ASCII whitespace and collapses internal runs to a single space
 /// (`HTMLOptionElement.value` text fallback) without intermediate `Vec` allocations.
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 pub(crate) fn collapse_ascii_whitespace(s: &str) -> String {
     let trimmed = s.trim_matches(|c: char| c.is_ascii_whitespace());
     if trimmed.is_empty() {
@@ -166,7 +179,7 @@ pub(crate) fn collapse_ascii_whitespace(s: &str) -> String {
 /// `select.value` implied by SSR markup alone (the HTML selectedness setting algorithm): the
 /// first `[selected]` option for `multiple`; otherwise the last `[selected]` one, else the first
 /// enabled option when the display size is 1 (`size` absent, invalid, `0`, or `1`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
 pub(crate) fn ssr_listbox_base_value(
     options: &[SsrOptionElement],
     multiple: bool,
@@ -190,6 +203,7 @@ pub(crate) fn ssr_listbox_base_value(
 }
 
 /// Read-only view of an SSR-rendered element tree (live browser DOM or parsed native HTML).
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 pub(crate) trait SsrDomTree {
     type El: Clone;
     /// Lowercase tag name.
@@ -203,6 +217,7 @@ pub(crate) trait SsrDomTree {
 }
 
 /// Result of pairing one SSR element tree against the first hydrated commit.
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 pub(crate) struct HydrationPairing<El> {
     /// `(client node, SSR element)` pairs adopted in place.
     pub(crate) adopted: Vec<(NodeId, El)>,
@@ -212,6 +227,7 @@ pub(crate) struct HydrationPairing<El> {
 }
 
 /// Per-commit hydration outcome consumed by [`WebBackend::finish_hydration`].
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 #[derive(Default)]
 pub(crate) struct HydrationPass {
     /// SSR `data-nv-id` -> client `NodeId`.
@@ -220,6 +236,7 @@ pub(crate) struct HydrationPass {
 }
 
 /// Top-down positional pairing of `root` against `store` starting at `NodeId::ROOT`.
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
     tree: &T,
     root: T::El,
@@ -290,6 +307,7 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
 /// Preserves `local` whenever the user edited the control before hydration (`local != base`),
 /// emitting an upstream change when `local != incoming`; otherwise adopts `incoming` with zero
 /// upstream event.
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 #[inline]
 pub(crate) fn reconcile_control_value<'a>(
     base: &str,
@@ -303,6 +321,7 @@ pub(crate) fn reconcile_control_value<'a>(
     }
 }
 
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 fn remap_pre_hydration_event(
     ev: CapturedPreHydrationEvent,
     remap: &HashMap<NodeId, NodeId>,
@@ -332,6 +351,7 @@ impl WebBackend {
     /// Completes a commit: 3-way `PreferLocal` reconciliation of adopted form controls (their
     /// `TextChange` events are enqueued BEFORE replayed actions so typed input reaches app state
     /// first), then ID-remapped pre-hydration event replay.
+    #[cfg(any(target_arch = "wasm32", feature = "ssr"))]
     pub(crate) fn finish_hydration(&mut self, store: &NodeStore, pass: Option<HydrationPass>) {
         let pending = Rc::clone(&self.pending_events);
         let mut events = pending.borrow_mut();
@@ -399,6 +419,7 @@ impl WebBackend {
 /// event (`Press`, `KeyDown`, `Submit`/text input), falling back to the original target.
 /// `Press`/`Submit` are dropped (`None`) when any node on that path is `Interaction::disabled`,
 /// matching the browser, which never dispatches activation on disabled controls.
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 pub(crate) fn resolve_replay_target(
     store: &NodeStore,
     state: &WebEventState,

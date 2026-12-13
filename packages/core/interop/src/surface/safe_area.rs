@@ -4,6 +4,7 @@
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Sub};
 
 use nativeview_abi::{EdgeInsets, NvAbi};
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use crate::error::InteropError;
@@ -13,7 +14,8 @@ use crate::error::InteropError;
 /// Defaults to [`Self::ALL`], making containers safe-by-default while allowing 1-line opt-outs
 /// (`SafeAreaEdges::NONE`, `SafeAreaEdges::TOP | SafeAreaEdges::HORIZONTAL`, etc.).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct SafeAreaEdges(u8);
 
 impl SafeAreaEdges {
@@ -143,7 +145,8 @@ const fn sanitize_inset(v: f32) -> f32 {
 
 /// Safe-area insets (in logical points/dp) propagated from host windows into child surfaces.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default, NvAbi)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[nativeview_abi(size = 16)]
 pub struct SafeAreaInsets {
     /// Top inset (status bar / notch / dynamic island).

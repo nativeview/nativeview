@@ -86,8 +86,8 @@ assert_eq!(key.key(), "Enter");
 
 | Feature | Default | Description |
 |---|---|---|
-| `wire` | Yes | Enables binary `NvBinValue` codecs (`BinValueView`, `BinWriter`, `NvValueTree`), the `hybrid` binding runtime, and implies `serde`. |
-| `serde` | Via `wire` | Adds `serde::Serialize` / `serde::Deserialize` derives on handles, events, appearance, and style types. |
+| `wire` | Yes | Enables binary `NvBinValue` codecs (`BinValueView`, `BinWriter`, `NvValueTree`) and the `hybrid` binding runtime (zero `serde`). |
+| `serde` | Yes | Adds `serde::Serialize` / `serde::Deserialize` derives on handles, events, appearance, and style types. |
 
 ## License
 

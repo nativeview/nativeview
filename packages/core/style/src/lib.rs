@@ -75,6 +75,7 @@ mod layout;
 mod layout_ext;
 mod mask;
 mod merge;
+#[cfg(feature = "physics")]
 mod transition;
 mod override_mask;
 mod paint;
@@ -108,6 +109,7 @@ pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
 };
 pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
+#[cfg(feature = "physics")]
 pub use transition::{
     register_motion_style_hook, AnimationPreset, MotionApplierFn, MotionClearerFn,
     MotionStyleSpec, TransitionTarget, DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,

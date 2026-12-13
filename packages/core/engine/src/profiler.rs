@@ -1,12 +1,14 @@
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use nativeview_abi::{DurationUs, FrameId};
 
 /// Exact microsecond breakdown across every pipeline stage so performance stays measurable.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct FrameTiming {
     /// Monotonic frame identifier for this sample.
     pub frame_id: FrameId,

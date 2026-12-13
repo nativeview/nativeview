@@ -24,12 +24,13 @@ traits = []
 window = []
 channel = []
 reactive = ["dep:nativeview-reactive", "traits"]
+serde = ["dep:serde", "nativeview-abi/serde"]
 
 [dependencies]
-nativeview-abi = { workspace = true }
+nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
 nativeview-tables = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
-serde = { workspace = true }
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

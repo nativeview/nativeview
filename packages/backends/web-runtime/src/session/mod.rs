@@ -8,7 +8,9 @@ use nativeview_abi::{
     ROOT_NODE_ID,
 };
 use nativeview_app::ReactiveRuntimeApp;
-use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
+#[cfg(feature = "ssr")]
+use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebSnapshotPayload};
+use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_engine::ext::frame::FrameClock;
 use nativeview_engine::{
     BackendError, FrameTickHook, FrameTickRegistry, FrameTiming, FrameWaker, SlotWaker,
@@ -196,15 +198,26 @@ impl WebAppSession {
 
     /// Renders the live mirror tree as an HTML fragment string.
     pub fn render_html(&self) -> String {
-        self.backend.render_html(self.app.store())
+        #[cfg(feature = "ssr")]
+        {
+            self.backend.render_html(self.app.store())
+        }
+        #[cfg(not(feature = "ssr"))]
+        {
+            self.backend
+                .renderer()
+                .render_ssr(self.app.store(), nativeview_abi::NodeId::ROOT)
+        }
     }
 
     /// Renders a complete [`SsrOutput`] (HTML, CSS, hash, and rule hashes) from the live store.
+    #[cfg(feature = "ssr")]
     pub fn render_ssr(&self) -> SsrOutput {
         self.backend.render_ssr(self.app.store())
     }
 
     /// Renders a complete standalone HTML5 document using `opts`.
+    #[cfg(feature = "ssr")]
     pub fn render_ssr_document(&self, opts: &SsrDocumentOptions) -> String {
         self.backend.render_ssr_document(self.app.store(), opts)
     }
@@ -244,6 +257,7 @@ impl WebAppSession {
 
     /// Captures binary state + a **canonical Frame-0 SSR snapshot** whose `data-nv-id`s,
     /// `data-nv-ssr-hash`, and `rule_hashes` match fresh restored Frame-0 WASM boot bit-for-bit.
+    #[cfg(feature = "ssr")]
     pub fn capture_canonical_snapshot(
         &mut self,
         scroll_offsets: Vec<(u32, u32)>,
@@ -254,6 +268,7 @@ impl WebAppSession {
     }
 
     /// Renders a canonical Frame-0 [`WebSnapshotPayload`] from pre-captured `state_bytes`.
+    #[cfg(feature = "ssr")]
     pub fn render_canonical_snapshot_for_state(
         &self,
         state_bytes: &[u8],

@@ -48,7 +48,7 @@ nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-backend-headless = { path = "../../../backends/headless" }
-nativeview-backend-web = { path = "../../../backends/web" }
+nativeview-backend-web = { path = "../../../backends/web", features = ["ssr", "hydrate"] }
 nativeview-engine = { path = "../../../core/engine" }
 nativeview-linking-web = { path = "../web" }
 

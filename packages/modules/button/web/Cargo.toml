@@ -20,6 +20,7 @@ nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 
 [dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-engine = { workspace = true }
 nativeview-test-support = { workspace = true }
 

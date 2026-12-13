@@ -11,6 +11,7 @@ nativeview-store = { workspace = true }
 nativeview-svg = { workspace = true }
 
 [dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

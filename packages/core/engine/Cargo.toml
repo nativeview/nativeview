@@ -17,17 +17,23 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = ["dynamic-loader"]
 dynamic-loader = ["dep:libloading"]
+# Opt-in serde derives for profiler and layout types.
+serde = ["dep:serde", "nativeview-abi/serde"]
+# Opt-in UAX #29 grapheme & BiDi text-editing helpers (`editing::grapheme`, `editing::bidi`).
+editing = ["dep:unicode-segmentation"]
+# Opt-in physics-backed VRR pacing and gesture arena velocity tracking (`ext::vrr`, `ext::gesture::arena`).
+physics = ["dep:nativeview-physics"]
 # Opt-in binary DevTools protocol types and codec (excluded from release builds).
-devtools = ["nativeview-store/devtools"]
+devtools = ["nativeview-store/devtools", "serde"]
 
 [dependencies]
-nativeview-abi = { workspace = true }
+nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false, features = ["wire"] }
 nativeview-codec = { workspace = true }
-nativeview-physics = { workspace = true }
+nativeview-physics = { workspace = true, optional = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
-serde = { workspace = true }
-unicode-segmentation = { workspace = true }
+serde = { workspace = true, optional = true }
+unicode-segmentation = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libloading = { workspace = true, optional = true }
@@ -36,6 +42,7 @@ libloading = { workspace = true, optional = true }
 libc = { workspace = true }
 
 [dev-dependencies]
+nativeview-engine = { path = ".", features = ["editing", "physics", "serde"] }
 nativeview-test-support = { workspace = true }
 serde_json = { workspace = true }
 

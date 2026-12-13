@@ -27,7 +27,7 @@ use crate::table_system::write_plugin_and_core_ssr_attrs;
 use crate::WebBackend;
 
 /// Marks the class list emitted on a custom element before it upgrades and appends tokens.
-pub const CUSTOM_CLASS_HASH_ATTR: &str = "data-nv-class-hash";
+pub use crate::html::CUSTOM_CLASS_HASH_ATTR;
 
 /// Output produced by [`WebBackend::render_ssr`].
 #[derive(Debug, Clone, PartialEq, Eq)]

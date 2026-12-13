@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 
 pub use nativeview_abi::{ColorScheme, ContrastLevel};
 use nativeview_abi::SurfaceId;
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 pub use super::safe_area::SafeAreaInsets;
 
 /// UI framework hosting or rendered within an orchestrated surface.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum FrameworkKind {
     /// Native View Engine standalone surface.
     Nv = 0,
@@ -49,8 +51,9 @@ impl FrameworkKind {
 
 /// Lifecycle state of an orchestrated surface across framework boundaries.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum LifecycleState {
     /// Surface is allocated and attached to its host container.
     Mounted = 0,
@@ -82,17 +85,18 @@ impl LifecycleState {
 ///
 /// `color_scheme: None` explicitly means "follow the host system scheme" (never silently coerced
 /// to light when applied to a live `crate::traits::TraitStore`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ThemeContext {
     /// Explicit light/dark scheme, or `None` to follow the host system color scheme.
     pub color_scheme: Option<ColorScheme>,
     /// Accessibility contrast preference (`Standard` or `High`).
-    #[serde(default)]
+    #[cfg_attr(feature = "serde", serde(default))]
     pub contrast: ContrastLevel,
     /// Accent color packed as `0xRRGGBBAA`.
     pub accent_rgba: u32,
     /// Arbitrary semantic design tokens (e.g. `"surface.bg" -> "#0F172A"`).
-    #[serde(default)]
+    #[cfg_attr(feature = "serde", serde(default))]
     pub tokens: BTreeMap<String, String>,
 }
 
@@ -157,7 +161,8 @@ impl ThemeContext {
 }
 
 /// Inherited environment context propagated across framework boundaries.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct SurfaceEnvironment {
     /// Active theme and semantic token table.
     pub theme: ThemeContext,
@@ -275,7 +280,8 @@ impl SurfaceEnvironment {
 }
 
 /// Optional per-surface overrides that stop parent propagation for the overridden fields.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct EnvironmentOverrides {
     /// Optional local theme override.
     pub theme: Option<ThemeContext>,
@@ -284,12 +290,12 @@ pub struct EnvironmentOverrides {
     /// Optional local scale factor override.
     pub scale_factor: Option<f32>,
     /// Optional local text scale factor override.
-    #[serde(default)]
+    #[cfg_attr(feature = "serde", serde(default))]
     pub text_scale_factor: Option<f32>,
     /// Optional local BCP-47 locale override.
     pub locale: Option<String>,
     /// Optional local reduced-motion override.
-    #[serde(default)]
+    #[cfg_attr(feature = "serde", serde(default))]
     pub reduced_motion: Option<bool>,
 }
 
@@ -447,7 +453,8 @@ impl SurfaceDescriptor {
 }
 
 /// Metadata stored for every registered surface in the hierarchy.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct SurfaceRecord {
     /// Generational [`SurfaceId`] assigned to this surface.
     pub id: SurfaceId,
@@ -468,7 +475,8 @@ pub struct SurfaceRecord {
 }
 
 /// Record describing one surface torn down during cascading destruction (bottom-up order).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct TeardownRecord {
     /// Destroyed surface identifier.
     pub surface_id: SurfaceId,
@@ -481,7 +489,8 @@ pub struct TeardownRecord {
 }
 
 /// Lifecycle/environment notification emitted by [`super::SurfaceOrchestrator`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum SurfaceEvent {
     /// A new surface was registered and mounted.
     Mounted {

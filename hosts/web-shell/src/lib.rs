@@ -85,7 +85,7 @@ pub use registry::{find_app, register_web_app, registered_apps, registered_apps_
 pub use wasm::devtools::{mount_devtools_dock, WebDevToolsController};
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub use wasm_shell::NvWebHost;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub use nativeview_backend_web_runtime::SsrRenderResult;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
 pub use nativeview_backend_web_runtime::{broadcast_window_commands, close_popup_window, open_popup_window, WebPopupController};
@@ -100,9 +100,10 @@ pub use nativeview_web_probes::*;
 #[cfg(target_arch = "wasm32")]
 pub use wasm_shell::{
     active_shell_count, active_surface_ids, hydrate_web_app, hydrate_web_app_on_surface,
-    registered_web_apps, render_web_app_ssr_bundle, render_web_app_ssr_document, start_web_app,
-    start_web_app_on_surface, WebAppController,
+    registered_web_apps, start_web_app, start_web_app_on_surface, WebAppController,
 };
+#[cfg(all(target_arch = "wasm32", feature = "ssr"))]
+pub use wasm_shell::{render_web_app_ssr_bundle, render_web_app_ssr_document};
 #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
 pub use apps::kitchen_sink::wasm_exports::{
     hydrate_kitchen_sink_app, hydrate_kitchen_sink_app_on_surface, render_kitchen_sink_ssr_bundle,

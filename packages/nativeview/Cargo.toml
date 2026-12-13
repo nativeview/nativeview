@@ -318,8 +318,16 @@ web = [
     "web-controls",
 ]
 
+web-hydrate = [
+    "web-core",
+    "nativeview-backend-web/hydrate",
+    "nativeview-backend-web-runtime/hydrate",
+]
+
 ssr = [
     "web",
+    "nativeview-backend-web/ssr",
+    "nativeview-backend-web-runtime/ssr",
     "dep:nativeview-ssr",
     "dep:nativeview-http-hyper",
     "dep:nativeview-server",

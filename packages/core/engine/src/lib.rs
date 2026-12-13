@@ -136,6 +136,7 @@ pub use ext::frame::{
     OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSFORM_CHANNELS_MASK,
     OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_VISUAL_MASK,
 };
+#[cfg(feature = "physics")]
 pub use ext::vrr::VrrVsyncController;
 pub use ext::vsync::{
     interval_us_from_millihertz, sanitize_refresh_rate_millihertz, FrameRateHint,
@@ -189,7 +190,7 @@ impl Default for Viewport {
 
 /// Axis-aligned layout rectangle in logical coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[cfg_attr(feature = "devtools", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LayoutRect {
     /// Left X coordinate in logical points.
     pub x: f32,

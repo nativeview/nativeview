@@ -113,7 +113,7 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     assert!(after.style_css.contains("letter-spacing:1px;"));
 }
 
-#[cfg(all(feature = "hydrate", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "hydrate", feature = "ssr", not(target_arch = "wasm32")))]
 #[test]
 fn pre_hydration_press_on_child_text_bubbles_to_interactive_parent_and_drops_stale() {
     use nativeview_abi::{EventBatchBuf, InteractionEvent};

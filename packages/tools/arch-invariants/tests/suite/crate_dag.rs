@@ -267,6 +267,55 @@ fn web_crates_zero_taffy_on_wasm32() {
     );
 }
 
+/// Enforces [INV:web-client-no-ssr].
+#[test]
+fn web_clients_zero_ssr_and_base64_on_wasm32() {
+    let idx = repo_index();
+    let ws_names: std::collections::BTreeSet<&str> = idx
+        .graph
+        .workspace()
+        .iter()
+        .map(|p| p.name())
+        .collect();
+    for &crate_name in dag::WEB_ZERO_BASE64_AND_SSR_CRATES
+        .iter()
+        .chain(dag::WEB_CLIENT_NO_SSR_CRATES.iter())
+    {
+        assert!(
+            ws_names.contains(crate_name),
+            "expected `{crate_name}` in workspace so [INV:web-client-no-ssr] cannot pass vacuously"
+        );
+    }
+    let violations = dag::check_web_client_no_ssr(&idx.graph);
+    assert_no_violations(
+        "Web backend/runtime default & hydrate builds (`nativeview-backend-web`, `nativeview-backend-web-runtime`, `nativeview` web-core/web-hydrate) must pull zero `base64`/`ssr`, and hydrating/CSR web clients must never enable `nativeview-backend-web/ssr` on wasm32 ([INV:web-client-no-ssr])",
+        &violations,
+    );
+}
+
+/// Enforces [INV:core-view-minimal-deps].
+#[test]
+fn core_view_minimal_deps_on_wasm32() {
+    let idx = repo_index();
+    let ws_names: std::collections::BTreeSet<&str> = idx
+        .graph
+        .workspace()
+        .iter()
+        .map(|p| p.name())
+        .collect();
+    for &crate_name in dag::CORE_VIEW_MINIMAL_CRATES {
+        assert!(
+            ws_names.contains(crate_name),
+            "expected `{crate_name}` in workspace so [INV:core-view-minimal-deps] cannot pass vacuously"
+        );
+    }
+    let violations = dag::check_core_view_minimal_deps(&idx.graph);
+    assert_no_violations(
+        "Minimal `nativeview-view` and foundational core crates (`nativeview-{view,reactive,store,tables,interop,style,engine}`) must have zero `serde`, `unicode-segmentation`, or `nativeview-physics` in normal wasm32 builds ([INV:core-view-minimal-deps])",
+        &violations,
+    );
+}
+
 /// Enforces [INV:pack-manifest-sync].
 #[test]
 fn pack_manifest_sync() {

@@ -40,7 +40,7 @@ nativeview-router = { version = "0.1.0", path = "../router", default-features = 
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-store = { workspace = true }
-nativeview-style = { workspace = true }
+nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-svg = { workspace = true }
 nativeview-svg-macros = { workspace = true }
 nativeview-system-env = { workspace = true }
@@ -56,7 +56,7 @@ nativeview-engine = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-backend-headless = { workspace = true }
-nativeview-backend-web = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-image = { workspace = true }
 nativeview-image-web = { workspace = true }
 nativeview-linking = { workspace = true }

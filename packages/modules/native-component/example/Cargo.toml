@@ -51,7 +51,7 @@ skia-safe = "0.157.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-backend-headless = { path = "../../../backends/headless" }
-nativeview-backend-web = { path = "../../../backends/web" }
+nativeview-backend-web = { path = "../../../backends/web", features = ["ssr", "hydrate"] }
 nativeview-codegen = { path = "../../../core/codegen" }
 nativeview-native-component-web = { path = "../web" }
 

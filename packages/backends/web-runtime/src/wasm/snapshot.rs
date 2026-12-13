@@ -2,17 +2,28 @@
 //! debounced commit writes (200ms), and immediate flush on `visibilitychange` (hidden) and
 //! `pagehide`.
 
+#[cfg(feature = "ssr")]
 use std::cell::{Cell, RefCell};
+#[cfg(not(feature = "ssr"))]
+use std::cell::RefCell;
+#[cfg(feature = "ssr")]
 use std::rc::{Rc, Weak};
+#[cfg(not(feature = "ssr"))]
+use std::rc::Rc;
 
+#[cfg(feature = "ssr")]
 use nativeview_backend_web::{query_has_reset_param, WebSnapshotStore};
+#[cfg(feature = "ssr")]
 use wasm_bindgen::closure::Closure;
+#[cfg(feature = "ssr")]
 use wasm_bindgen::JsCast;
 
 use crate::session::WebAppSession;
 
+#[cfg(feature = "ssr")]
 const SNAPSHOT_DEBOUNCE_MS: i32 = 200;
 
+#[cfg(feature = "ssr")]
 type DebounceCallbackSlot = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
 pub fn window_search(window: &web_sys::Window) -> String {
@@ -20,7 +31,19 @@ pub fn window_search(window: &web_sys::Window) -> String {
 }
 
 pub fn query_has_reset(window: &web_sys::Window) -> bool {
-    query_has_reset_param(&window_search(window))
+    #[cfg(feature = "ssr")]
+    {
+        query_has_reset_param(&window_search(window))
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let search = window_search(window);
+        let trimmed = search.trim_start_matches('?');
+        trimmed.split('&').any(|pair| {
+            pair.split_once('=')
+                .is_some_and(|(k, v)| k == "reset" && (v == "1" || v == "true"))
+        })
+    }
 }
 
 pub fn query_has_ssr_demo(window: &web_sys::Window) -> bool {
@@ -41,6 +64,7 @@ pub fn query_has_sync(window: &web_sys::Window) -> bool {
     })
 }
 
+#[cfg(feature = "ssr")]
 pub fn load_persisted_state(
     app_slug: &str,
     schema_version: u32,
@@ -54,12 +78,28 @@ pub fn load_persisted_state(
     store.load_state()
 }
 
+/// Returns `None` when `feature = "ssr"` is disabled.
+#[cfg(not(feature = "ssr"))]
+pub fn load_persisted_state(
+    _app_slug: &str,
+    _schema_version: u32,
+    _is_reset: bool,
+) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(feature = "ssr")]
 pub fn clear_persisted_snapshot(app_slug: &str, schema_version: u32) {
     if let Some(mut store) = WebSnapshotStore::browser(app_slug, schema_version) {
         store.clear();
     }
 }
 
+/// No-op when `feature = "ssr"` is disabled.
+#[cfg(not(feature = "ssr"))]
+pub fn clear_persisted_snapshot(_app_slug: &str, _schema_version: u32) {}
+
+#[cfg(feature = "ssr")]
 pub fn collect_scroll_offsets(container: &web_sys::Element) -> Vec<(u32, u32)> {
     let mut offsets = Vec::new();
     let Ok(list) = container.query_selector_all(".nv-s") else {
@@ -79,6 +119,7 @@ pub fn collect_scroll_offsets(container: &web_sys::Element) -> Vec<(u32, u32)> {
     offsets
 }
 
+#[cfg(feature = "ssr")]
 fn persist_session_snapshot_inner(
     session: &mut WebAppSession,
     container: &web_sys::Element,
@@ -111,6 +152,7 @@ fn persist_session_snapshot_inner(
 }
 
 /// Shared handle used by event callbacks and surface controllers to schedule or flush snapshots.
+#[cfg(feature = "ssr")]
 #[derive(Clone)]
 pub struct SnapshotTrigger {
     session: Weak<RefCell<WebAppSession>>,
@@ -123,6 +165,7 @@ pub struct SnapshotTrigger {
     timer_cb: DebounceCallbackSlot,
 }
 
+#[cfg(feature = "ssr")]
 impl SnapshotTrigger {
     /// Marks state dirty and schedules a debounced snapshot save (`200ms` after the latest commit).
     pub fn schedule_debounced(&self) {
@@ -206,12 +249,14 @@ impl SnapshotTrigger {
 }
 
 /// Owns `visibilitychange` + `pagehide` browser listeners and cleans them up on drop/unmount.
+#[cfg(feature = "ssr")]
 pub(crate) struct SnapshotPersistenceGuard {
     trigger: SnapshotTrigger,
     on_visibility: Option<Closure<dyn FnMut(web_sys::Event)>>,
     on_pagehide: Option<Closure<dyn FnMut(web_sys::Event)>>,
 }
 
+#[cfg(feature = "ssr")]
 impl SnapshotPersistenceGuard {
     pub(crate) fn install(
         window: &web_sys::Window,
@@ -270,6 +315,7 @@ impl SnapshotPersistenceGuard {
     }
 }
 
+#[cfg(feature = "ssr")]
 impl Drop for SnapshotPersistenceGuard {
     fn drop(&mut self) {
         if let Some(id) = self.trigger.timer_id.take()
@@ -294,5 +340,38 @@ impl Drop for SnapshotPersistenceGuard {
                 );
             }
         }
+    }
+}
+
+/// No-op snapshot trigger handle when `feature = "ssr"` is disabled.
+#[cfg(not(feature = "ssr"))]
+#[derive(Clone, Default)]
+pub struct SnapshotTrigger;
+
+#[cfg(not(feature = "ssr"))]
+impl SnapshotTrigger {
+    /// No-op when `feature = "ssr"` is disabled.
+    pub fn schedule_debounced(&self) {}
+    /// Returns `false` when `feature = "ssr"` is disabled.
+    pub fn flush_now(&self, _force: bool) -> bool {
+        false
+    }
+    /// No-op when `feature = "ssr"` is disabled.
+    pub fn clear(&self) {}
+}
+
+#[cfg(not(feature = "ssr"))]
+pub(crate) struct SnapshotPersistenceGuard;
+
+#[cfg(not(feature = "ssr"))]
+impl SnapshotPersistenceGuard {
+    pub(crate) fn install(
+        _window: &web_sys::Window,
+        _session: &Rc<RefCell<WebAppSession>>,
+        _container: web_sys::Element,
+        _snapshot_key: String,
+        _initial_dirty: bool,
+    ) -> Option<(Self, SnapshotTrigger)> {
+        None
     }
 }

@@ -9,6 +9,7 @@ mod manager;
 mod protocol;
 
 use nativeview_abi::SurfaceId;
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 pub use flyout::{
@@ -28,7 +29,8 @@ pub(crate) const MAX_WINDOW_TITLE_BYTES: usize = 16_384;
 
 /// C-compatible logical window position and size rectangle.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct WindowRect {
     /// Left X origin in logical points.
     pub x: f32,
@@ -75,8 +77,9 @@ impl WindowRect {
 
 /// Window / scene lifecycle state (discriminants match `app_scene.nv.rs::SceneState`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum WindowState {
     /// Standard visible window.
     #[default]
@@ -97,8 +100,9 @@ pub type SceneState = WindowState;
 /// Process presence in OS app switchers, Dock, taskbar, and 0-window lifetime
 /// (discriminants match `app_scene.nv.rs::AppPresence`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum AppPresence {
     /// Regular foreground application visible in Dock / taskbar; exits when last window closes.
     #[default]
@@ -111,8 +115,9 @@ pub enum AppPresence {
 
 /// Preferred edge relative to a flyout anchor (discriminants match `app_scene.nv.rs::FlyoutEdge`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum FlyoutEdge {
     /// Pick edge automatically based on available screen work area and bar edge.
     #[default]
@@ -129,8 +134,9 @@ pub enum FlyoutEdge {
 
 /// Native window chrome style for an anchored flyout (discriminants match `app_scene.nv.rs::FlyoutChrome`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum FlyoutChrome {
     /// Borderless floating panel positioned near the anchor.
     #[default]
@@ -141,8 +147,9 @@ pub enum FlyoutChrome {
 
 /// Sizing mode for an anchored flyout (discriminants match `app_scene.nv.rs::FlyoutSizing`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum FlyoutSizing {
     /// Use the explicit dimensions from `WindowDescriptor::bounds`.
     #[default]
@@ -153,8 +160,9 @@ pub enum FlyoutSizing {
 
 /// Dismissal policy for flyouts/panels/sheets (discriminants match `app_scene.nv.rs::DismissPolicy`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum DismissPolicy {
     /// Stay open until explicitly dismissed by application logic.
     #[default]
@@ -165,8 +173,9 @@ pub enum DismissPolicy {
 
 /// Surface backdrop/translucency material (discriminants match `app_scene.nv.rs::SurfaceMaterial`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum SurfaceMaterial {
     /// Standard opaque window background.
     #[default]
@@ -180,8 +189,9 @@ pub enum SurfaceMaterial {
 }
 
 /// Semantic anchor for [`SurfacePresentation::AnchoredFlyout`].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum FlyoutAnchor {
     /// Anchored to an OS menu-bar / system-tray status item.
     StatusItem {
@@ -226,7 +236,7 @@ impl FlyoutAnchor {
 
 nativeview_abi::define_bitflags! {
     /// Bitmask of native OS window behavioral and chrome flags.
-    #[derive(Serialize, Deserialize)]
+    #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
     pub struct WindowFlags(u32) {
         /// User can interactively resize the window.
         const RESIZABLE = 1 << 0;
@@ -267,7 +277,8 @@ impl Default for WindowFlags {
 }
 
 /// Initial and mutable configuration of a managed OS window.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct WindowDescriptor {
     /// Window title string (bounded to `16 KiB`).
     pub title: String,
@@ -361,8 +372,9 @@ pub(crate) fn validate_constraints(
 }
 
 /// How a surface is presented by the host shell (embedded, headless, main window, panel, flyout, or sheet).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum SurfacePresentation {
     /// Embedded inline inside another framework's view hierarchy (no OS window).
     #[default]

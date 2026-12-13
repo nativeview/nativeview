@@ -89,8 +89,10 @@ pub use wake as wake_sched;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{
     api as wasm_api, controller as wasm_controller, drag as wasm_drag, snapshot as wasm_snapshot,
-    ssr as wasm_ssr, wake as wasm_wake,
+    wake as wasm_wake,
 };
+#[cfg(all(target_arch = "wasm32", feature = "ssr"))]
+pub use wasm::ssr as wasm_ssr;
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub use wasm::{hotreload as wasm_hotreload, pair as wasm_pair};
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
@@ -121,11 +123,12 @@ pub use wake_sched::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use wasm_api::{
-    active_shell_count_raw, active_surface_ids_raw, hydrate_reactive_app_with, mount_reactive_app,
-    mount_reactive_app_with, remove_active_shell, set_hud_status, start_surface_app_with_mode,
-    AttachGuardsHook, BootReadyHook, MountHook, MountMode, MountedSurface, PreBootSessionHook,
-    SurfaceRuntimeHooks,
+    active_shell_count_raw, active_surface_ids_raw, mount_reactive_app, mount_reactive_app_with,
+    remove_active_shell, set_hud_status, start_surface_app_with_mode, AttachGuardsHook,
+    BootReadyHook, MountHook, MountMode, MountedSurface, PreBootSessionHook, SurfaceRuntimeHooks,
 };
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub use wasm_api::hydrate_reactive_app_with;
 #[cfg(target_arch = "wasm32")]
 pub use wasm_controller::WebSurfaceController;
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
@@ -139,7 +142,7 @@ pub use wasm_snapshot::{
     clear_persisted_snapshot, load_persisted_state, query_has_reset, query_has_ssr_demo,
     query_has_sync, window_search, SnapshotTrigger,
 };
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub use wasm_ssr::SsrRenderResult;
 #[cfg(target_arch = "wasm32")]
 pub use wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};

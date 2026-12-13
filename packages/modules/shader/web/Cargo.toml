@@ -34,6 +34,7 @@ web-sys = { workspace = true, features = [
 
 [dev-dependencies]
 nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-engine = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

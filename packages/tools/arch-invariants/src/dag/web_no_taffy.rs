@@ -119,7 +119,7 @@ fn check_profile<'g>(
     }
 }
 
-fn named_features_filter<'g>(
+pub(crate) fn named_features_filter<'g>(
     feature_names: &'static [&'static str],
 ) -> impl FeatureFilter<'g> {
     FeatureFilterFn::new(move |_, feature_id| match feature_id.label() {
