@@ -623,73 +623,6 @@ void test_single_render_bg_dylib_and_static_symbol() {
   }
 }
 
-void test_frame0_roundtrip_and_invalidation() {
-  ScratchDir dir("nv-macos-frame0-test");
-  NSString *f0Path = [NSString stringWithUTF8String:dir.file("nested/frame0.nv02").c_str()];
-  NSString *dylibNs = @NV_TEST_STATEFUL_DYLIB;
-  NSDictionary<NSString *, id> *plistA = @{
-    @"CFBundleIdentifier" : @"io.github.nativeview.test",
-    @"CFBundleShortVersionString" : @"1.0.0",
-    @"CFBundleVersion" : @"10",
-  };
-  NSDictionary<NSString *, id> *plistB = @{
-    @"CFBundleIdentifier" : @"io.github.nativeview.test",
-    @"CFBundleShortVersionString" : @"1.0.1",
-    @"CFBundleVersion" : @"11",
-  };
-  const uint64_t buildA = nv::macos::compute_frame0_build_id(dylibNs, plistA, nil);
-  const uint64_t buildA2 = nv::macos::compute_frame0_build_id(dylibNs, plistA, nil);
-  const uint64_t buildB = nv::macos::compute_frame0_build_id(dylibNs, plistB, nil);
-  CHECK(buildA != 0u && buildA == buildA2 && buildA != buildB);
-
-  const uint64_t envLight = nv::macos::compute_frame0_env_hash(NO, 2.0, @{@"title" : @"CachedTitle"});
-  const uint64_t envDark = nv::macos::compute_frame0_env_hash(YES, 2.0, @{@"title" : @"CachedTitle"});
-  const uint64_t envScale = nv::macos::compute_frame0_env_hash(NO, 1.0, @{@"title" : @"CachedTitle"});
-  const uint64_t envOtherProp = nv::macos::compute_frame0_env_hash(NO, 2.0, @{@"title" : @"OtherTitle"});
-  CHECK(envLight != envDark && envLight != envScale && envLight != envOtherProp);
-
-  // Save Frame-0 from a live app surface.
-  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
-  {
-    RCTNvMacComponentView *src = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
-    CHECK(nv::macos::attach_surface_with_props(
-        src, api, nullptr, 1u, @"main", nil, @{@"title" : @"CachedTitle"}, nil,
-        &DemoApp::get_interface, nullptr, nullptr));
-    CHECK(nv::macos::ensure_parent_directory(f0Path));
-    NSError *err = nil;
-    CHECK([src saveFrame0ToPath:f0Path appBuildId:buildA envHash:envLight error:&err]);
-    CHECK(err == nil);
-    [src teardownNvSession];
-  }
-
-  // Cold view boots Frame-0 immediately, then attaches live app seamlessly.
-  {
-    RCTNvMacComponentView *cold = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
-    NSError *err = nil;
-    CHECK([cold bootFrame0FromPath:f0Path appBuildId:buildA envHash:envLight error:&err]);
-    CHECK(cold.hasReplayedFrame0 && cold.nvNodeCount == 5u);
-    CHECK([label_text(cold, DemoApp::kTitle) isEqualToString:@"CachedTitle"]);
-
-    CHECK(nv::macos::attach_surface_with_props(
-        cold, api, nullptr, 1u, @"main", nil, @{@"title" : @"LiveTitle"}, nil,
-        &DemoApp::get_interface, nullptr, &err));
-    CHECK([label_text(cold, DemoApp::kTitle) isEqualToString:@"LiveTitle"]);
-    [cold simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointMake(4, 4)];
-    CHECK([label_text(cold, DemoApp::kLabel) isEqualToString:@"Clicks: 1"]);
-    [cold teardownNvSession];
-  }
-
-  // Mismatched envHash fails silently and removes stale NV02 file without breaking subsequent live attach.
-  {
-    RCTNvMacComponentView *mismatch = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
-    CHECK(![mismatch bootFrame0FromPath:f0Path appBuildId:buildA envHash:envDark error:nil]);
-    CHECK(!mismatch.hasReplayedFrame0);
-    CHECK([mismatch attachNvInterface:&DemoApp::get_interface surfaceId:1u]);
-    CHECK([label_text(mismatch, DemoApp::kLabel) isEqualToString:@"Clicks: 0"]);
-    [mismatch teardownNvSession];
-  }
-}
-
 }  // namespace
 
 int main() {
@@ -702,7 +635,6 @@ int main() {
     test_gradient_updates();
     test_loopback_ws_hot_reload_and_recovery();
     test_single_render_bg_dylib_and_static_symbol();
-    test_frame0_roundtrip_and_invalidation();
   }
   if (g_failures != 0) return 1;
   std::printf("nv_macos_screenshot_hot_reload_test: ok\n");

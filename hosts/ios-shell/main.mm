@@ -70,13 +70,13 @@ NvIosPairConfig NvParsePairURL(NSURL * _Nullable url) {
   return parsed ? NvPairConfigFromCpp(*parsed) : NvIosPairConfig{};
 }
 
-constexpr bool NvIsStaticAppLinked(void) noexcept {
 #if (defined(NV_STATIC_APP) && NV_STATIC_APP) || (defined(NV_STATIC_APP_LINKED) && NV_STATIC_APP_LINKED)
-  return true;
+constexpr bool kStaticAppLinked = true;
 #else
-  return false;
+constexpr bool kStaticAppLinked = false;
 #endif
-}
+
+constexpr bool NvIsStaticAppLinked(void) noexcept { return kStaticAppLinked; }
 
 bool NvIsE2EProbeEnabled(void) noexcept {
 #if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
@@ -88,8 +88,7 @@ bool NvIsE2EProbeEnabled(void) noexcept {
 
 [[maybe_unused]] bool NvShouldUseCompanionForLaunch(void) {
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  if (NvIsStaticAppLinked() || NvIsE2EProbeEnabled()) return false;
-  return NvResolveAppDylibPath().length == 0;
+  return !kStaticAppLinked && !NvIsE2EProbeEnabled() && NvResolveAppDylibPath().length == 0;
 #else
   return false;
 #endif
@@ -141,8 +140,7 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 @implementation NvIosRootViewController
 
 - (instancetype)initWithSurfaceId:(uint32_t)surfaceId {
-  self = [super initWithNibName:nil bundle:nil];
-  if (self) {
+  if ((self = [super initWithNibName:nil bundle:nil])) {
     _surfaceId = surfaceId > 0u ? surfaceId : NvAllocateIosSurfaceId();
   }
   return self;
@@ -153,17 +151,13 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 // surfaces (shown before the app paints, and behind its error label) follow it too.
 - (void)viewDidLoad {
   [super viewDidLoad];
-  if (self.surfaceId == 0u) {
-    self.surfaceId = NvAllocateIosSurfaceId();
-  }
+  if (self.surfaceId == 0u) self.surfaceId = NvAllocateIosSurfaceId();
   self.view.backgroundColor = UIColor.systemBackgroundColor;
   if (self.pairEndpoint.length == 0) {
     const NvIosPairConfig launchPair = NvResolveLaunchPairConfig();
     self.pairEndpoint = launchPair.endpoint;
     self.pairToken = launchPair.token;
-    if (self.pairTransport.length == 0) {
-      self.pairTransport = launchPair.transport;
-    }
+    if (self.pairTransport.length == 0) self.pairTransport = launchPair.transport;
   }
 
   CGRect initialFrame = CGRectZero;
