@@ -423,6 +423,7 @@ pub(crate) fn launch_paired_ios_target(
                 open_xcode: false,
                 app_clip: false,
                 clip_url: None,
+                ..IosDeviceBuildOptions::default()
             };
             let built = build_ios_device_app(app, sdk, manifest, &out_dir, false, &ios_opts)?;
             let bundle = built
@@ -435,7 +436,7 @@ pub(crate) fn launch_paired_ios_target(
                 &app.target_directory, &app.lib_name, BuildTarget::IosSim, None, None, &app.workspace_root,
             );
             let built = build_ios_sim_app(
-                app, sdk, manifest, &out_dir, false, true, false, &SigningCliArgs::default(),
+                app, sdk, manifest, &out_dir, false, true, false, None, &SigningCliArgs::default(),
             )?;
             launch_ios_sim_app(&built.app_bundle, &built.bundle_id, device, headless, Some(pair_uri), None, &[])
         }

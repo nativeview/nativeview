@@ -18,6 +18,7 @@ use std::time::UNIX_EPOCH;
 use nativeview_abi::xxh64;
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
+use super::ios_device::apply_plist_build_number;
 use crate::build::artwork::Artwork;
 use crate::build::host_cache::HostShell;
 use crate::build::signing::apple::{
@@ -124,6 +125,7 @@ pub(crate) struct MacosBundleSpec<'a> {
     pub shell: HostShell,
     pub shell_binary: &'a Path,
     pub app_dylib: Option<&'a Path>,
+    pub build_number: Option<&'a str>,
     pub signing: &'a ResolvedAppleSigning,
 }
 
@@ -257,6 +259,7 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         shell,
         shell_binary,
         app_dylib: None,
+        build_number: None,
         signing: &signing,
     }, &mut artwork)?;
     fs::write(&stamp_path, format!("{stamp}\n"))
@@ -276,6 +279,7 @@ fn package_macos_app_bundle_inner(
         shell,
         shell_binary,
         app_dylib,
+        build_number,
         signing,
     } = *spec;
     let executable = manifest.resolved_executable(info);
@@ -332,7 +336,10 @@ fn package_macos_app_bundle_inner(
 
     // 3. Emit and lint Contents/Info.plist, then stage app artwork.
     let plist_path = contents_dir.join("Info.plist");
-    let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
+    let plist_xml = apply_plist_build_number(
+        &manifest.emit_macos_info_plist(info, Some(&bundle_id)),
+        build_number,
+    );
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;

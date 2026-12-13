@@ -96,6 +96,7 @@ pub(crate) fn build_macos_companion(
         shell: HostShell::Macos,
         shell_binary: &shell_bin,
         app_dylib: None,
+        build_number: None,
         signing: &app_signing,
     })?;
 
@@ -218,6 +219,7 @@ pub(crate) fn build_ios_sim_companion(
         None,
         &signing,
         false,
+        None,
     )?;
     let zip = ios_sim_zip_path(&plan.out_dir, &manifest.resolved_executable(&info), &info.package_version);
     run_resolved_command(&build_ios_sim_zip_command(&bundle.app_bundle, &zip), &BTreeMap::new())?;
@@ -323,6 +325,7 @@ pub(crate) fn build_ios_companion(
         display_name: &display_name,
         bundle_id: &bundle_id,
         version: &info.package_version,
+        build_number: None,
         min_ios,
         team_id: team_id.as_deref(),
         info_plist_xml: &info_plist_xml,

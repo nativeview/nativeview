@@ -302,6 +302,27 @@ pub(crate) enum Commands {
         /// Build the iOS App Clip target configured in `[apple.app_clip]` (`--target ios` or `--target ios-sim`).
         #[arg(long, default_value_t = false)]
         app_clip: bool,
+        /// Monotonically increasing Apple build number (`CFBundleVersion` / `CURRENT_PROJECT_VERSION`, ASCII `[0-9.]`; supported on `ios`, `ios-sim`, `macos`).
+        #[arg(long, value_name = "BUILD_NUMBER")]
+        build_number: Option<String>,
+        /// Run `xcodebuild archive` producing `<out_dir>/<Scheme>.xcarchive` instead of a plain build (`--target ios`).
+        #[arg(long, default_value_t = false)]
+        archive: bool,
+        /// Export the `.xcarchive` via `xcodebuild -exportArchive` (`app-store-connect`, `ad-hoc`, `development`, `enterprise`; implies `--archive`, `--target ios`).
+        #[arg(long, value_name = "METHOD")]
+        export: Option<String>,
+        /// Archive and upload directly to App Store Connect / TestFlight (implies `--archive` and `--export app-store-connect`, `--target ios`).
+        #[arg(long, default_value_t = false)]
+        upload: bool,
+        /// Path to an App Store Connect API `.p8` key for `xcodebuild` (env: `NV_ASC_KEY_PATH` / `APP_STORE_CONNECT_KEY_PATH`; `--target ios`).
+        #[arg(long, value_name = "PATH")]
+        asc_key_path: Option<PathBuf>,
+        /// App Store Connect API Key ID for `xcodebuild` (env: `NV_ASC_KEY_ID` / `APP_STORE_CONNECT_KEY_ID`; `--target ios`).
+        #[arg(long, value_name = "KEY_ID")]
+        asc_key_id: Option<String>,
+        /// App Store Connect API Issuer ID UUID for `xcodebuild` (env: `NV_ASC_ISSUER_ID` / `APP_STORE_CONNECT_ISSUER_ID`; `--target ios`).
+        #[arg(long, value_name = "ISSUER_ID")]
+        asc_issuer_id: Option<String>,
         #[command(flatten)]
         signing: SigningCliArgs,
     },
@@ -589,10 +610,14 @@ fn main() {
         }),
         Commands::Build {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run, companion, app_clip, signing,
+            team, pair_only, xcode_only, open, dry_run, companion, app_clip,
+            build_number, archive, export, upload, asc_key_path, asc_key_id, asc_issuer_id,
+            signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run, companion, app_clip, signing,
+            team, pair_only, xcode_only, open, dry_run, companion, app_clip,
+            build_number, archive, export, upload, asc_key_path, asc_key_id, asc_issuer_id,
+            signing,
         }),
         Commands::Run {
             app_path, package, target, shell, release, sdk_root, http_port, direct,

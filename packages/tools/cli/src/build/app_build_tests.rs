@@ -666,6 +666,7 @@ executable = "PkgTest"
             None,
             &signing,
             false,
+            None,
         )
         .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");
         assert!(out.dylib_path.is_none());
@@ -866,4 +867,96 @@ fn linux_de_detection_matrix_and_shell_override_precedence() {
         .unwrap(),
         (BuildTarget::Linux, Some(HostShell::Qt))
     );
+}
+
+#[test]
+fn ios_archive_upload_build_number_and_asc_auth_dry_run_plan() {
+    let root = cargo_env::find_workspace_root();
+    let scene_dir = root.join("packages/modules/app-scene/example");
+
+    // 1. --archive + --build-number
+    let archive_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(scene_dir.clone()),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            team: Some("A1B2C3D4E5".into()),
+            release: true,
+            build_number: Some("20260416.1".into()),
+            archive: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios --archive --build-number dry-run");
+    assert!(archive_plan.contains("build_num 20260416.1"), "plan:\n{archive_plan}");
+    assert!(archive_plan.contains("[4/4] xcodebuild archive"), "plan:\n{archive_plan}");
+    assert!(archive_plan.contains("-archivePath"), "plan:\n{archive_plan}");
+    assert!(archive_plan.contains(".xcarchive"), "plan:\n{archive_plan}");
+    assert!(archive_plan.contains("NV_SKIP_CARGO_PHASE=1 archive"), "plan:\n{archive_plan}");
+
+    // 2. --upload + --build-number + ASC auth
+    let upload_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(scene_dir.clone()),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            team: Some("A1B2C3D4E5".into()),
+            release: true,
+            build_number: Some("42".into()),
+            upload: true,
+            asc_key_path: Some(PathBuf::from("/tmp/AuthKey_ABC123.p8")),
+            asc_key_id: Some("ABC123DEF4".into()),
+            asc_issuer_id: Some("11111111-2222-3333-4444-555555555555".into()),
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios --upload dry-run");
+    assert!(upload_plan.contains("build_num 42"), "plan:\n{upload_plan}");
+    assert!(upload_plan.contains("[4/5] xcodebuild archive"), "plan:\n{upload_plan}");
+    assert!(
+        upload_plan.contains("[5/5] xcodebuild -exportArchive (upload -> App Store Connect)"),
+        "plan:\n{upload_plan}"
+    );
+    assert!(
+        upload_plan.contains("ExportOptions.plist (method=app-store-connect, destination=upload)"),
+        "plan:\n{upload_plan}"
+    );
+    assert!(
+        upload_plan.contains("-authenticationKeyPath /tmp/AuthKey_ABC123.p8"),
+        "plan:\n{upload_plan}"
+    );
+    assert!(upload_plan.contains("-authenticationKeyID ABC123DEF4"), "plan:\n{upload_plan}");
+    assert!(
+        upload_plan.contains("-authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555"),
+        "plan:\n{upload_plan}"
+    );
+
+    // 3. --export ad-hoc
+    let export_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(scene_dir),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            team: Some("A1B2C3D4E5".into()),
+            release: true,
+            export: Some("ad-hoc".into()),
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios --export ad-hoc dry-run");
+    assert!(
+        export_plan.contains("[5/5] xcodebuild -exportArchive (method=ad-hoc)"),
+        "plan:\n{export_plan}"
+    );
+    assert!(
+        export_plan.contains("ExportOptions.plist (method=ad-hoc, destination=export)"),
+        "plan:\n{export_plan}"
+    );
+    assert!(export_plan.contains("-exportPath"), "plan:\n{export_plan}");
 }

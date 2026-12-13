@@ -500,6 +500,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
              \t\t\t\t\t}};\n"
         ));
 
+        let build_ver = spec.build_number.unwrap_or(spec.version);
         let clip_cfg_common = |is_release: bool| {
             let opt = if is_release { "s" } else { "0" };
             format!(
@@ -508,7 +509,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
                  \t\t\t\tCLANG_ENABLE_OBJC_ARC = YES;\n\
                  \t\t\t\tCODE_SIGN_ENTITLEMENTS = {cent};\n\
                  \t\t\t\tCODE_SIGN_STYLE = Automatic;\n\
-                 \t\t\t\tCURRENT_PROJECT_VERSION = {ver};\n\
+                 \t\t\t\tCURRENT_PROJECT_VERSION = {bver};\n\
                  {team_line}\
                  \t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = NO;\n\
                  \t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n\
@@ -531,6 +532,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
                  \t\t\t\tSUPPORTED_PLATFORMS = \"iphoneos iphonesimulator\";\n\
                  \t\t\t\tTARGETED_DEVICE_FAMILY = \"1,2\";\n",
                 cent = pbx_quote(&clip_ent_filename),
+                bver = pbx_quote(build_ver),
                 ver = pbx_quote(spec.version),
                 disp = pbx_quote(clip.display_name),
                 min_ios = pbx_quote(spec.min_ios),
@@ -601,6 +603,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         )
     };
 
+    let main_build_ver = spec.build_number.unwrap_or(spec.version);
     let target_cfg_common = |is_release: bool| {
         let opt = if is_release { "s" } else { "0" };
         format!(
@@ -609,7 +612,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
              \t\t\t\tCLANG_ENABLE_OBJC_ARC = YES;\n\
              {ent_line}\
              \t\t\t\tCODE_SIGN_STYLE = Automatic;\n\
-             \t\t\t\tCURRENT_PROJECT_VERSION = {ver};\n\
+             \t\t\t\tCURRENT_PROJECT_VERSION = {bver};\n\
              {team_line}\
              \t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = NO;\n\
              \t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n\
@@ -630,6 +633,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
              \t\t\t\tSDKROOT = iphoneos;\n\
              \t\t\t\tSUPPORTED_PLATFORMS = \"iphoneos iphonesimulator\";\n\
              \t\t\t\tTARGETED_DEVICE_FAMILY = \"1,2\";\n",
+            bver = pbx_quote(main_build_ver),
             ver = pbx_quote(spec.version),
             disp = pbx_quote(spec.display_name),
             min_ios = pbx_quote(spec.min_ios),
@@ -957,6 +961,7 @@ mod tests {
             display_name: "Studio App",
             bundle_id: "io.github.nativeview.studio",
             version: "0.1.0",
+            build_number: None,
             min_ios: "17.0",
             team_id: Some("A1B2C3D4E5"),
             info_plist_xml: info_plist,
@@ -1007,6 +1012,7 @@ mod tests {
             display_name: "NV Pair Shell",
             bundle_id: "io.github.nativeview.pair",
             version: "0.1.0",
+            build_number: None,
             min_ios: "17.0",
             team_id: None,
             info_plist_xml: "",
@@ -1045,6 +1051,7 @@ mod tests {
             display_name: "Demo",
             bundle_id: "io.example.demo",
             version: "0.1.0",
+            build_number: Some("42"),
             min_ios: "17.0",
             team_id: Some("A1B2C3D4E5"),
             info_plist_xml: info_plist,
@@ -1086,6 +1093,8 @@ mod tests {
         assert!(pbx.contains("ClipFrameworks"));
         assert!(pbx.contains("SKIP_INSTALL = YES;"));
         assert!(pbx.contains("INFOPLIST_FILE = ClipInfo.plist;"));
+        assert!(pbx.contains("CURRENT_PROJECT_VERSION = \"42\";"));
+        assert!(pbx.contains("MARKETING_VERSION = \"0.1.0\";"));
 
         let clip_scheme = fs::read_to_string(out.clip_scheme_path.unwrap()).unwrap();
         assert!(clip_scheme.contains("_XCAppClipURL"));
@@ -1095,6 +1104,8 @@ mod tests {
         assert!(clip_script.contains("--no-default-features"));
         assert!(clip_script.contains("--features 'native-clip'"));
         assert!(clip_script.contains("ClipFrameworks/NvApp.framework"));
+        assert!(clip_script.contains("<key>CFBundleVersion</key>\n  <string>42</string>"));
+        assert!(clip_script.contains("<key>CFBundleShortVersionString</key>\n  <string>0.1.0</string>"));
 
         let _ = fs::remove_dir_all(&dir);
     }

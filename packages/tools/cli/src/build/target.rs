@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
+use super::apple::ios_device::{
+    resolve_asc_auth_from, validate_build_number, AscAuthKey, IosExportMethod,
+};
 use super::host_cache::HostShell;
-use super::signing::SigningCliArgs;
+use super::signing::{EnvLookup, OsEnv, SigningCliArgs};
 use crate::cargo_env::{
     absolutize_path_from, host_target_triple, AppContext, ArtifactKind, BuildArtifactSpec,
 };
@@ -107,6 +110,13 @@ pub(crate) struct AppBuildOptions {
     pub dry_run: bool,
     pub companion: bool,
     pub app_clip: bool,
+    pub build_number: Option<String>,
+    pub archive: bool,
+    pub export: Option<String>,
+    pub upload: bool,
+    pub asc_key_path: Option<PathBuf>,
+    pub asc_key_id: Option<String>,
+    pub asc_issuer_id: Option<String>,
     pub signing: SigningCliArgs,
 }
 
@@ -158,6 +168,10 @@ pub(crate) enum BuiltAppArtifact {
     IosDeviceApp {
         xcodeproj_dir: PathBuf,
         app_bundle: Option<PathBuf>,
+        archive_path: Option<PathBuf>,
+        export_dir: Option<PathBuf>,
+        ipa_path: Option<PathBuf>,
+        uploaded: bool,
         framework_dir: Option<PathBuf>,
         bundle_id: String,
         team_id: Option<String>,
@@ -434,28 +448,42 @@ pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpe
     }
 }
 
+/// Validated Apple build-number and iOS archive/export/upload/ASC options returned by
+/// [`validate_build_target_flags`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ValidatedIosBuildFlags {
+    pub build_number: Option<String>,
+    pub archive: bool,
+    pub export_method: Option<IosExportMethod>,
+    pub upload: bool,
+    pub asc_auth: Option<AscAuthKey>,
+}
+
 pub(crate) fn validate_build_target_flags(
     target: BuildTarget,
-    has_platforms: bool,
-    xcode_only: bool,
-    open: bool,
-    has_team: bool,
-    pair_only: bool,
-    app_clip: bool,
-) -> Result<(), String> {
-    if has_platforms {
+    opts: &AppBuildOptions,
+) -> Result<ValidatedIosBuildFlags, String> {
+    validate_build_target_flags_with_env(target, opts, &OsEnv)
+}
+
+pub(crate) fn validate_build_target_flags_with_env(
+    target: BuildTarget,
+    opts: &AppBuildOptions,
+    env: &dyn EnvLookup,
+) -> Result<ValidatedIosBuildFlags, String> {
+    if opts.platforms.is_some() {
         return Err(format!(
             "--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg (got --target {})",
             target.as_str()
         ));
     }
-    if (xcode_only || open) && target != BuildTarget::Ios {
+    if (opts.xcode_only || opts.open) && target != BuildTarget::Ios {
         return Err(format!(
             "--xcode-only and --open are only supported with --target ios (got --target {})",
             target.as_str()
         ));
     }
-    if has_team
+    if opts.team.is_some()
         && !matches!(target, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
     {
         return Err(format!(
@@ -463,7 +491,7 @@ pub(crate) fn validate_build_target_flags(
             target.as_str()
         ));
     }
-    if pair_only
+    if opts.pair_only
         && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Android)
     {
         return Err(format!(
@@ -471,13 +499,75 @@ pub(crate) fn validate_build_target_flags(
             target.as_str()
         ));
     }
-    if app_clip && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim) {
+    if opts.app_clip && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim) {
         return Err(format!(
             "--app-clip is only supported with --target ios or --target ios-sim (got --target {})",
             target.as_str()
         ));
     }
-    Ok(())
+    let build_number = match opts.build_number.as_deref() {
+        Some(raw) => {
+            if !matches!(target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Macos) {
+                return Err(format!(
+                    "--build-number is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
+                    target.as_str()
+                ));
+            }
+            Some(validate_build_number(raw)?)
+        }
+        None => None,
+    };
+
+    let has_asc_cli = opts.asc_key_path.is_some()
+        || opts.asc_key_id.is_some()
+        || opts.asc_issuer_id.is_some();
+    let has_ios_release_flag = opts.archive || opts.export.is_some() || opts.upload || has_asc_cli;
+    if has_ios_release_flag && target != BuildTarget::Ios {
+        return Err(format!(
+            "--archive, --export, --upload, and --asc-* are only supported with --target ios (got --target {})",
+            target.as_str()
+        ));
+    }
+    if opts.xcode_only && (opts.archive || opts.export.is_some() || opts.upload) {
+        return Err(
+            "--xcode-only cannot be combined with --archive, --export, or --upload".to_owned(),
+        );
+    }
+
+    let parsed_export = match opts.export.as_deref() {
+        Some(raw) => {
+            let method = IosExportMethod::parse(raw)?;
+            if opts.upload && method != IosExportMethod::AppStoreConnect {
+                return Err(format!(
+                    "--upload requires --export app-store-connect (cannot be combined with --export '{}')",
+                    method.as_str()
+                ));
+            }
+            Some(method)
+        }
+        None if opts.upload => Some(IosExportMethod::AppStoreConnect),
+        None => None,
+    };
+    let archive = opts.archive || parsed_export.is_some() || opts.upload;
+
+    let asc_auth = if target == BuildTarget::Ios {
+        resolve_asc_auth_from(
+            opts.asc_key_path.as_deref(),
+            opts.asc_key_id.as_deref(),
+            opts.asc_issuer_id.as_deref(),
+            env,
+        )?
+    } else {
+        None
+    };
+
+    Ok(ValidatedIosBuildFlags {
+        build_number,
+        archive,
+        export_method: parsed_export,
+        upload: opts.upload,
+        asc_auth,
+    })
 }
 
 pub(crate) fn validate_run_target_flags(
@@ -580,6 +670,10 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
         BuiltAppArtifact::IosDeviceApp {
             xcodeproj_dir,
             app_bundle,
+            archive_path,
+            export_dir,
+            ipa_path,
+            uploaded,
             framework_dir,
             bundle_id,
             team_id,
@@ -596,6 +690,18 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
             }
             if let Some(b) = app_bundle {
                 summary.push_str(&format!("    bundle:    {}\n", b.display()));
+            }
+            if let Some(arch) = archive_path {
+                summary.push_str(&format!("    archive:   {}\n", arch.display()));
+            }
+            if let Some(exp) = export_dir {
+                summary.push_str(&format!("    export:    {}\n", exp.display()));
+            }
+            if let Some(ipa) = ipa_path {
+                summary.push_str(&format!("    ipa:       {}\n", ipa.display()));
+            }
+            if *uploaded {
+                summary.push_str("    upload:    App Store Connect (uploaded)\n");
             }
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {

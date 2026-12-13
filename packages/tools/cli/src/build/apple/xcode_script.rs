@@ -10,7 +10,7 @@ use nativeview_codegen::xml_escape;
 use super::ios_bundle::ios_runtime_staticlib_spec;
 use super::ios_device::{
     ios_device_app_cdylib_spec, ios_static_host_cache_dir, ios_static_host_cmake_configure_args,
-    IosDeviceBuildOptions, IOS_STATIC_HOST_CMAKE_TARGET, NV_APP_FRAMEWORK_NAME,
+    IosDeviceBuildOptions, IosExportMethod, IOS_STATIC_HOST_CMAKE_TARGET, NV_APP_FRAMEWORK_NAME,
 };
 use crate::build::export_pkg::native_libs::{ios_dynamic_framework_rustc_args, IOS_DEVICE_RUST_TARGET};
 use crate::build::host_cache::cmake_build_args;
@@ -46,6 +46,7 @@ pub(crate) struct IosXcodeProjectSpec<'a> {
     pub display_name: &'a str,
     pub bundle_id: &'a str,
     pub version: &'a str,
+    pub build_number: Option<&'a str>,
     pub min_ios: &'a str,
     pub team_id: Option<&'a str>,
     pub info_plist_xml: &'a str,
@@ -109,6 +110,7 @@ pub(crate) fn render_xcode_rust_build_script(spec: &IosXcodeProjectSpec<'_>) -> 
         spec.cargo_target_dir,
         spec.framework_bundle_id,
         spec.version,
+        spec.build_number.unwrap_or(spec.version),
         spec.min_ios,
         false,
         &[],
@@ -128,6 +130,7 @@ pub(crate) fn render_xcode_rust_clip_build_script(
         spec.cargo_target_dir,
         clip.framework_bundle_id,
         spec.version,
+        spec.build_number.unwrap_or(spec.version),
         spec.min_ios,
         clip.no_default_features,
         clip.features,
@@ -143,6 +146,7 @@ fn render_xcode_rust_build_script_for(
     cargo_target_dir: &Path,
     framework_bundle_id: &str,
     version: &str,
+    build_version: &str,
     min_ios: &str,
     no_default_features: bool,
     features: &[String],
@@ -154,6 +158,7 @@ fn render_xcode_rust_build_script_for(
     let target_dir_q = sh_single_quote(&cargo_target_dir.display().to_string());
     let fw_id_xml = xml_escape(framework_bundle_id);
     let version_xml = xml_escape(version);
+    let build_version_xml = xml_escape(build_version);
     let min_ios_xml = xml_escape(min_ios);
     let min_ios_q = sh_single_quote(min_ios);
     let mut feature_flags = String::new();
@@ -263,7 +268,7 @@ cat > "$FW_DIR/Info.plist" <<EOF
     <string>$SUPPORTED_PLATFORM</string>
   </array>
   <key>CFBundleVersion</key>
-  <string>{version_xml}</string>
+  <string>{build_version_xml}</string>
   <key>MinimumOSVersion</key>
   <string>{min_ios_xml}</string>
 </dict>
@@ -372,15 +377,23 @@ pub(crate) fn format_ios_device_plan(
     let info = app.manifest_app_info();
     let min_ios = manifest.apple.min_ios.as_str();
     let pair_only = ios_opts.pair_only || run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
+    let effective_archive = ios_opts.archive || ios_opts.export_method.is_some() || ios_opts.upload;
+    let effective_export_method = if ios_opts.upload {
+        Some(IosExportMethod::AppStoreConnect)
+    } else {
+        ios_opts.export_method
+    };
+    let total_steps = if effective_export_method.is_some() { 5 } else { 4 };
+
     if pair_only {
-        out.push_str("[1/4] App framework\n  skip --pair-only (no embedded NvApp.framework)\n\n");
+        out.push_str(&format!("[1/{total_steps}] App framework\n  skip --pair-only (no embedded NvApp.framework)\n\n"));
     } else {
         let rustc = ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, plan.release);
         let app_cmd = ios_device_app_cdylib_spec(app, plan.release, None, min_ios)
             .cargo_args_with_rustc(&rustc)
             .join(" ");
         out.push_str(&format!(
-            "[1/4] App framework ({IOS_DEVICE_RUST_TARGET} -> Frameworks/{NV_APP_FRAMEWORK_NAME}.framework)\n  cmd  cargo {app_cmd}\n\n"
+            "[1/{total_steps}] App framework ({IOS_DEVICE_RUST_TARGET} -> Frameworks/{NV_APP_FRAMEWORK_NAME}.framework)\n  cmd  cargo {app_cmd}\n\n"
         ));
     }
 
@@ -412,7 +425,7 @@ pub(crate) fn format_ios_device_plan(
     let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.release, false);
     if sdk_root.is_packaged_sdk() {
         out.push_str(&format!(
-            "[2/4] Physical iOS static host archive (packaged SDK prebuilt runtime)\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n  merge xcrun libtool -static -o {}/libnv_ios_host.a <manifest libs>\n\n",
+            "[2/{total_steps}] Physical iOS static host archive (packaged SDK prebuilt runtime)\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n  merge xcrun libtool -static -o {}/libnv_ios_host.a <manifest libs>\n\n",
             build_dir.display(),
             cfg.join(" "),
             bld.join(" "),
@@ -428,7 +441,7 @@ pub(crate) fn format_ios_device_plan(
             min_ios,
         );
         out.push_str(&format!(
-            "[2/4] Physical iOS static host archive\n  cmd  cargo {}\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n  merge xcrun libtool -static -o {}/libnv_ios_host.a <manifest libs>\n\n",
+            "[2/{total_steps}] Physical iOS static host archive\n  cmd  cargo {}\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n  merge xcrun libtool -static -o {}/libnv_ios_host.a <manifest libs>\n\n",
             rt_spec.cargo_args().join(" "),
             build_dir.display(),
             cfg.join(" "),
@@ -438,6 +451,11 @@ pub(crate) fn format_ios_device_plan(
     }
 
     let exe = manifest.resolved_executable(&info);
+    let scheme_name = if ios_opts.app_clip && manifest.apple.app_clip.is_some() {
+        manifest.resolved_app_clip_executable(&info)
+    } else {
+        exe.clone()
+    };
     let bundle_id = manifest.resolved_id(&info);
     let xcodeproj = plan.out_dir.join(format!("{exe}.xcodeproj"));
     let team_display = ios_opts
@@ -451,11 +469,23 @@ pub(crate) fn format_ios_device_plan(
         .out_dir
         .join("DerivedData/Build/Products")
         .join(format!("{config}-iphoneos"))
-        .join(format!("{exe}.app"));
+        .join(format!("{scheme_name}.app"));
+    let asc_flags = match &ios_opts.asc_auth {
+        Some(auth) => format!(
+            " -authenticationKeyPath {} -authenticationKeyID {} -authenticationKeyIssuerID {}",
+            auth.key_path.display(),
+            auth.key_id,
+            auth.issuer_id,
+        ),
+        None => String::new(),
+    };
     out.push_str(&format!(
-        "[3/4] Xcode project\n  xcodeproj {}\n  bundle_id {bundle_id}\n  team_id   {team_display}\n",
+        "[3/{total_steps}] Xcode project\n  xcodeproj {}\n  bundle_id {bundle_id}\n  team_id   {team_display}\n",
         xcodeproj.display(),
     ));
+    if let Some(bn) = ios_opts.build_number.as_deref() {
+        out.push_str(&format!("  build_num {bn}\n"));
+    }
     if !pair_only {
         out.push_str(&format!(
             "  framework {}/Frameworks/{NV_APP_FRAMEWORK_NAME}.framework\n",
@@ -463,10 +493,45 @@ pub(crate) fn format_ios_device_plan(
         ));
     }
     if ios_opts.xcode_only {
-        out.push_str("\n[4/4] xcodebuild\n  skip --xcode-only (open .xcodeproj in Xcode to sign & run)\n");
+        out.push_str(&format!(
+            "\n[4/{total_steps}] xcodebuild\n  skip --xcode-only (open .xcodeproj in Xcode to sign & run)\n"
+        ));
+    } else if effective_archive {
+        let archive_path = plan.out_dir.join(format!("{scheme_name}.xcarchive"));
+        out.push_str(&format!(
+            "\n[4/{total_steps}] xcodebuild archive (Automatic Signing)\n  cmd  xcodebuild -project {} -scheme {scheme_name} -configuration {config} -sdk iphoneos -destination generic/platform=iOS -derivedDataPath {}/DerivedData -archivePath {} -allowProvisioningUpdates{asc_flags} DEVELOPMENT_TEAM={team_display} NV_SKIP_CARGO_PHASE=1 archive\n  archive   {}\n",
+            xcodeproj.display(),
+            plan.out_dir.display(),
+            archive_path.display(),
+            archive_path.display(),
+        ));
+        if let Some(method) = effective_export_method {
+            let export_plist = plan.out_dir.join("ExportOptions.plist");
+            if ios_opts.upload {
+                out.push_str(&format!(
+                    "\n[5/{total_steps}] xcodebuild -exportArchive (upload -> App Store Connect)\n  plist     {} (method={}, destination=upload)\n  cmd  xcodebuild -exportArchive -archivePath {} -exportOptionsPlist {} -allowProvisioningUpdates{asc_flags}\n",
+                    export_plist.display(),
+                    method.as_str(),
+                    archive_path.display(),
+                    export_plist.display(),
+                ));
+            } else {
+                let export_dir = plan.out_dir.join("export");
+                out.push_str(&format!(
+                    "\n[5/{total_steps}] xcodebuild -exportArchive (method={})\n  plist     {} (method={}, destination=export)\n  cmd  xcodebuild -exportArchive -archivePath {} -exportOptionsPlist {} -exportPath {} -allowProvisioningUpdates{asc_flags}\n  export    {}\n",
+                    method.as_str(),
+                    export_plist.display(),
+                    method.as_str(),
+                    archive_path.display(),
+                    export_plist.display(),
+                    export_dir.display(),
+                    export_dir.display(),
+                ));
+            }
+        }
     } else {
         out.push_str(&format!(
-            "\n[4/4] xcodebuild (Automatic Signing)\n  cmd  xcodebuild -project {} -scheme {exe} -configuration {config} -sdk iphoneos -destination generic/platform=iOS -derivedDataPath {}/DerivedData -allowProvisioningUpdates DEVELOPMENT_TEAM={team_display} NV_SKIP_CARGO_PHASE=1 build\n  bundle    {}\n",
+            "\n[4/{total_steps}] xcodebuild (Automatic Signing)\n  cmd  xcodebuild -project {} -scheme {scheme_name} -configuration {config} -sdk iphoneos -destination generic/platform=iOS -derivedDataPath {}/DerivedData -allowProvisioningUpdates{asc_flags} DEVELOPMENT_TEAM={team_display} NV_SKIP_CARGO_PHASE=1 build\n  bundle    {}\n",
             xcodeproj.display(),
             plan.out_dir.display(),
             app_bundle.display(),

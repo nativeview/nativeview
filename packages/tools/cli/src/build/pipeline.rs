@@ -91,6 +91,7 @@ fn execute_build(
                 plan.release,
                 ios_opts.pair_only,
                 ios_opts.app_clip,
+                ios_opts.build_number.as_deref(),
                 &plan.signing,
             )?;
             Ok(BuiltAppArtifact::IosSimApp {
@@ -107,6 +108,10 @@ fn execute_build(
             Ok(BuiltAppArtifact::IosDeviceApp {
                 xcodeproj_dir: out.xcodeproj_dir,
                 app_bundle: out.app_bundle,
+                archive_path: out.archive_path,
+                export_dir: out.export_dir,
+                ipa_path: out.ipa_path,
+                uploaded: out.uploaded,
                 framework_dir: out.framework_dir,
                 bundle_id: out.bundle_id,
                 team_id: out.team_id,
@@ -194,6 +199,7 @@ fn execute_build(
                 shell,
                 shell_binary: &host.binary_path,
                 app_dylib: Some(&dylib),
+                build_number: ios_opts.build_number.as_deref(),
                 signing: &apple_signing,
             })?;
             Ok(BuiltAppArtifact::MacosApp {
@@ -369,7 +375,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         );
     }
 
-    let selector = AppSelector { app_path: opts.app_path, package: opts.package };
+    let selector = AppSelector { app_path: opts.app_path.clone(), package: opts.package.clone() };
     let (app, sdk_root, manifest, plan) = prepare_build_plan(
         &selector,
         opts.target.as_deref(),
@@ -377,7 +383,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         opts.sdk_root.as_deref(),
         opts.out.as_deref(),
         opts.release,
-        opts.signing,
+        opts.signing.clone(),
         cwd,
     )?;
 
@@ -393,15 +399,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
             build_export_package(&app, sdk, &manifest, &plan, opts.platforms.as_deref())?;
         return Ok(built.format_summary());
     }
-    validate_build_target_flags(
-        plan.target,
-        opts.platforms.is_some(),
-        opts.xcode_only,
-        opts.open,
-        opts.team.is_some(),
-        opts.pair_only,
-        opts.app_clip,
-    )?;
+    let validated = validate_build_target_flags(plan.target, &opts)?;
 
     let ios_opts = IosDeviceBuildOptions {
         pair_only: opts.pair_only,
@@ -411,6 +409,11 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         open_xcode: opts.open,
         app_clip: opts.app_clip,
         clip_url: None,
+        build_number: validated.build_number,
+        archive: validated.archive,
+        export_method: validated.export_method,
+        upload: validated.upload,
+        asc_auth: validated.asc_auth,
     };
 
     if opts.dry_run {
@@ -526,6 +529,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         open_xcode: false,
         app_clip,
         clip_url: resolved_clip_url.clone(),
+        ..IosDeviceBuildOptions::default()
     };
 
     if opts.dry_run {

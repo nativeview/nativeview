@@ -9,6 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use nativeview_abi::xxh64;
 use nativeview_cli::manifest::NvManifest;
+use nativeview_codegen::xml_escape;
 
 use super::devicectl::resolve_apple_team_id;
 use super::ios_bundle::{
@@ -25,6 +26,7 @@ use crate::build::host_cache::{
     cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
     modules_cache_key, push_apple_clang_pins, reset_stale_cmake_cache,
 };
+use crate::build::signing::{resolve_first_env, EnvLookup, OsEnv};
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
     NvSdkRoot,
@@ -33,6 +35,195 @@ use crate::cargo_env::{
 pub(crate) const IOS_STATIC_HOST_CMAKE_TARGET: &str = "nv_ios_shell_core";
 pub(crate) const NV_APP_FRAMEWORK_NAME: &str = "NvApp";
 const MERGED_HOST_STAMP_SEED: u64 = 0x4E56_494F_5348_4F53;
+
+/// Supported `xcodebuild -exportArchive` distribution methods for `--export <METHOD>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IosExportMethod {
+    AppStoreConnect,
+    AdHoc,
+    Development,
+    Enterprise,
+}
+
+impl IosExportMethod {
+    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        match trimmed.to_ascii_lowercase().as_str() {
+            "app-store-connect" => Ok(Self::AppStoreConnect),
+            "ad-hoc" => Ok(Self::AdHoc),
+            "development" => Ok(Self::Development),
+            "enterprise" => Ok(Self::Enterprise),
+            _ => Err(format!(
+                "unknown --export method '{trimmed}' (expected one of: app-store-connect, ad-hoc, development, enterprise)"
+            )),
+        }
+    }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::AppStoreConnect => "app-store-connect",
+            Self::AdHoc => "ad-hoc",
+            Self::Development => "development",
+            Self::Enterprise => "enterprise",
+        }
+    }
+}
+
+/// App Store Connect API key credentials passed to `xcodebuild` (`-authenticationKey*`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AscAuthKey {
+    pub key_path: PathBuf,
+    pub key_id: String,
+    pub issuer_id: String,
+}
+
+/// Validates `--build-number <STR>` as a non-empty dotted ASCII `[0-9.]` version string.
+pub(crate) fn validate_build_number(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || !trimmed.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        || trimmed.starts_with('.')
+        || trimmed.ends_with('.')
+        || trimmed.contains("..")
+    {
+        return Err(format!(
+            "invalid --build-number '{raw}': expected a non-empty ASCII [0-9.] value (e.g. '1', '42', or '1.2.3')"
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Resolves App Store Connect API credentials from CLI flags and environment fallbacks
+/// (`NV_ASC_*` / `APP_STORE_CONNECT_*`), rejecting partial configurations (1 or 2 of 3 set).
+pub(crate) fn resolve_asc_auth_from(
+    cli_key_path: Option<&Path>,
+    cli_key_id: Option<&str>,
+    cli_issuer_id: Option<&str>,
+    env: &dyn EnvLookup,
+) -> Result<Option<AscAuthKey>, String> {
+    let key_path = cli_key_path
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            resolve_first_env(env, &["NV_ASC_KEY_PATH", "APP_STORE_CONNECT_KEY_PATH"])
+                .map(|(_, v)| PathBuf::from(v))
+        });
+    let key_id = cli_key_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            resolve_first_env(env, &["NV_ASC_KEY_ID", "APP_STORE_CONNECT_KEY_ID"])
+                .map(|(_, v)| v)
+        });
+    let issuer_id = cli_issuer_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            resolve_first_env(env, &["NV_ASC_ISSUER_ID", "APP_STORE_CONNECT_ISSUER_ID"])
+                .map(|(_, v)| v)
+        });
+
+    match (key_path, key_id, issuer_id) {
+        (None, None, None) => Ok(None),
+        (Some(key_path), Some(key_id), Some(issuer_id)) => {
+            Ok(Some(AscAuthKey { key_path, key_id, issuer_id }))
+        }
+        (kp, ki, ii) => {
+            let mut missing = Vec::new();
+            if kp.is_none() {
+                missing.push("--asc-key-path (or NV_ASC_KEY_PATH / APP_STORE_CONNECT_KEY_PATH)");
+            }
+            if ki.is_none() {
+                missing.push("--asc-key-id (or NV_ASC_KEY_ID / APP_STORE_CONNECT_KEY_ID)");
+            }
+            if ii.is_none() {
+                missing.push("--asc-issuer-id (or NV_ASC_ISSUER_ID / APP_STORE_CONNECT_ISSUER_ID)");
+            }
+            Err(format!(
+                "incomplete App Store Connect API credentials; all 3 values are required, missing: {}",
+                missing.join(", ")
+            ))
+        }
+    }
+}
+
+/// Resolves App Store Connect API credentials using process environment variables.
+pub(crate) fn resolve_asc_auth(
+    cli_key_path: Option<&Path>,
+    cli_key_id: Option<&str>,
+    cli_issuer_id: Option<&str>,
+) -> Result<Option<AscAuthKey>, String> {
+    resolve_asc_auth_from(cli_key_path, cli_key_id, cli_issuer_id, &OsEnv)
+}
+
+/// Replaces `<key>CFBundleVersion</key><string>...</string>` in an Apple XML plist when
+/// `build_number` is `Some(...)`.
+pub(crate) fn apply_plist_build_number(plist_xml: &str, build_number: Option<&str>) -> String {
+    let Some(bn) = build_number.map(str::trim).filter(|s| !s.is_empty()) else {
+        return plist_xml.to_owned();
+    };
+    const KEY: &str = "<key>CFBundleVersion</key>";
+    let Some(key_pos) = plist_xml.find(KEY) else {
+        return plist_xml.to_owned();
+    };
+    let after_key = &plist_xml[key_pos + KEY.len()..];
+    let Some(open_rel) = after_key.find("<string>") else {
+        return plist_xml.to_owned();
+    };
+    let val_start = key_pos + KEY.len() + open_rel + "<string>".len();
+    let Some(close_rel) = plist_xml[val_start..].find("</string>") else {
+        return plist_xml.to_owned();
+    };
+    let val_end = val_start + close_rel;
+    let escaped = xml_escape(bn);
+    let mut out = String::with_capacity(plist_xml.len() + escaped.len());
+    out.push_str(&plist_xml[..val_start]);
+    out.push_str(&escaped);
+    out.push_str(&plist_xml[val_end..]);
+    out
+}
+
+/// Renders an Apple `ExportOptions.plist` for `xcodebuild -exportArchive`.
+pub(crate) fn render_export_options_plist(
+    method: IosExportMethod,
+    upload: bool,
+    team_id: Option<&str>,
+) -> String {
+    let destination = if upload { "upload" } else { "export" };
+    let mut out = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \x20 <key>destination</key>\n\
+         \x20 <string>{destination}</string>\n\
+         \x20 <key>method</key>\n\
+         \x20 <string>{}</string>\n\
+         \x20 <key>signingStyle</key>\n\
+         \x20 <string>automatic</string>\n\
+         \x20 <key>stripSwiftSymbols</key>\n\
+         \x20 <true/>\n",
+        xml_escape(method.as_str()),
+    );
+    if let Some(tid) = team_id.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str(&format!(
+            "  <key>teamID</key>\n  <string>{}</string>\n",
+            xml_escape(tid),
+        ));
+    }
+    if method == IosExportMethod::AppStoreConnect {
+        out.push_str(
+            "  <key>manageAppVersionAndBuildNumber</key>\n\
+             \x20 <false/>\n\
+             \x20 <key>uploadSymbols</key>\n\
+             \x20 <true/>\n",
+        );
+    }
+    out.push_str("</dict>\n</plist>\n");
+    out
+}
 
 /// Options controlling `nv build/run -t ios`.
 #[derive(Debug, Clone, Default)]
@@ -44,6 +235,11 @@ pub(crate) struct IosDeviceBuildOptions {
     pub open_xcode: bool,
     pub app_clip: bool,
     pub clip_url: Option<String>,
+    pub build_number: Option<String>,
+    pub archive: bool,
+    pub export_method: Option<IosExportMethod>,
+    pub upload: bool,
+    pub asc_auth: Option<AscAuthKey>,
 }
 
 /// Output produced by [`build_ios_device_app`].
@@ -51,6 +247,10 @@ pub(crate) struct IosDeviceBuildOptions {
 pub(crate) struct IosDeviceBuildOutput {
     pub xcodeproj_dir: PathBuf,
     pub app_bundle: Option<PathBuf>,
+    pub archive_path: Option<PathBuf>,
+    pub export_dir: Option<PathBuf>,
+    pub ipa_path: Option<PathBuf>,
+    pub uploaded: bool,
     pub framework_dir: Option<PathBuf>,
     pub bundle_id: String,
     pub team_id: Option<String>,
@@ -395,6 +595,7 @@ pub(crate) fn build_ios_device_app(
             NV_APP_FRAMEWORK_NAME,
             &framework_bundle_id,
             &info.package_version,
+            opts.build_number.as_deref(),
             min_ios,
             "iPhoneOS",
             &dylib,
@@ -415,6 +616,7 @@ pub(crate) fn build_ios_device_app(
                 NV_APP_FRAMEWORK_NAME,
                 &clip_fw_id,
                 &info.package_version,
+                opts.build_number.as_deref(),
                 min_ios,
                 "iPhoneOS",
                 &clip_dylib,
@@ -480,6 +682,7 @@ pub(crate) fn build_ios_device_app(
     } else {
         manifest.emit_ios_info_plist(&info)
     };
+    info_plist_xml = apply_plist_build_number(&info_plist_xml, opts.build_number.as_deref());
     if let Some(uri) = opts.pair_uri.as_deref().map(str::trim).filter(|s| !s.is_empty())
         && let Some(pos) = info_plist_xml.rfind("</dict>")
     {
@@ -502,11 +705,12 @@ pub(crate) fn build_ios_device_app(
         c.package.as_deref().map(|p| p.replace('-', "_")).unwrap_or_else(|| app.lib_name.clone())
     });
     let clip_plist = manifest.apple.app_clip.as_ref().and_then(|_| {
-        if !release || opts.pair_only {
+        let raw = if !release || opts.pair_only {
             manifest.emit_ios_app_clip_sim_info_plist(&info)
         } else {
             manifest.emit_ios_app_clip_info_plist(&info)
-        }
+        };
+        raw.map(|xml| apply_plist_build_number(&xml, opts.build_number.as_deref()))
     });
     let clip_ent = manifest
         .emit_ios_app_clip_entitlements_plist_with_team(&info, team_id.as_deref());
@@ -532,6 +736,7 @@ pub(crate) fn build_ios_device_app(
         display_name: &display_name,
         bundle_id: &bundle_id,
         version: &info.package_version,
+        build_number: opts.build_number.as_deref(),
         min_ios,
         team_id: team_id.as_deref(),
         info_plist_xml: &info_plist_xml,
@@ -557,6 +762,10 @@ pub(crate) fn build_ios_device_app(
         return Ok(IosDeviceBuildOutput {
             xcodeproj_dir: xcode_out.xcodeproj_dir,
             app_bundle: None,
+            archive_path: None,
+            export_dir: None,
+            ipa_path: None,
+            uploaded: false,
             framework_dir,
             bundle_id: if opts.app_clip { clip_bid.unwrap_or(bundle_id) } else { bundle_id },
             team_id,
@@ -593,28 +802,179 @@ pub(crate) fn build_ios_device_app(
     };
     let config = if release { "Release" } else { "Debug" };
     let derived_data = out_dir.join("DerivedData");
+    let effective_archive = opts.archive || opts.export_method.is_some() || opts.upload;
+    let effective_export_method = if opts.upload {
+        Some(IosExportMethod::AppStoreConnect)
+    } else {
+        opts.export_method
+    };
+
+    if effective_archive {
+        let archive_path = out_dir.join(format!("{scheme_name}.xcarchive"));
+        if archive_path.exists() {
+            fs::remove_dir_all(&archive_path).map_err(|e| {
+                format!("failed to clean previous archive '{}': {e}", archive_path.display())
+            })?;
+        }
+        println!(
+            "==> Archiving {scheme_name}.xcarchive via xcodebuild ({config}, team={resolved_team})..."
+        );
+        let mut archive_args = vec![
+            "-project".to_owned(),
+            xcode_out.xcodeproj_dir.display().to_string(),
+            "-scheme".to_owned(),
+            scheme_name.to_owned(),
+            "-configuration".to_owned(),
+            config.to_owned(),
+            "-sdk".to_owned(),
+            "iphoneos".to_owned(),
+            "-destination".to_owned(),
+            "generic/platform=iOS".to_owned(),
+            "-derivedDataPath".to_owned(),
+            derived_data.display().to_string(),
+            "-archivePath".to_owned(),
+            archive_path.display().to_string(),
+            "-allowProvisioningUpdates".to_owned(),
+        ];
+        push_asc_auth_args(&mut archive_args, opts.asc_auth.as_ref());
+        archive_args.push(format!("DEVELOPMENT_TEAM={resolved_team}"));
+        archive_args.push("NV_SKIP_CARGO_PHASE=1".to_owned());
+        archive_args.push("archive".to_owned());
+
+        let status = Command::new("xcodebuild")
+            .args(&archive_args)
+            .status()
+            .map_err(|e| format!("failed to run `xcodebuild archive`: {e}"))?;
+        if !status.success() {
+            return Err(format!(
+                "`xcodebuild archive` failed with {status}.\n\
+                 Tip: open '{}' in Xcode to inspect signing/provisioning or verify your Apple Team & Bundle ID ('{result_bundle_id}').",
+                xcode_out.xcodeproj_dir.display()
+            ));
+        }
+
+        if !archive_path.is_dir() {
+            return Err(format!(
+                "`xcodebuild archive` succeeded but expected archive was not found at '{}'",
+                archive_path.display()
+            ));
+        }
+        let archived_app = archive_path
+            .join("Products")
+            .join("Applications")
+            .join(format!("{scheme_name}.app"));
+        if !archived_app.is_dir() {
+            return Err(format!(
+                "`xcodebuild archive` succeeded but expected app bundle was not found at '{}'",
+                archived_app.display()
+            ));
+        }
+        if let Some(cexe) = clip_exe.as_deref() {
+            let clip_bundle = if opts.app_clip {
+                archived_app.clone()
+            } else {
+                archived_app.join("AppClips").join(format!("{cexe}.app"))
+            };
+            if clip_bundle.is_dir() {
+                report_app_clip_size(&clip_bundle);
+            }
+        }
+
+        let mut export_dir_out = None;
+        let mut ipa_path_out = None;
+        let mut uploaded = false;
+        if let Some(method) = effective_export_method {
+            let export_plist = out_dir.join("ExportOptions.plist");
+            let plist_xml = render_export_options_plist(method, opts.upload, Some(resolved_team));
+            fs::write(&export_plist, plist_xml)
+                .map_err(|e| format!("failed to write '{}': {e}", export_plist.display()))?;
+            if cfg!(target_os = "macos") {
+                run_checked("plutil", &["-lint".to_owned(), export_plist.display().to_string()])?;
+            }
+
+            let mut export_args = vec![
+                "-exportArchive".to_owned(),
+                "-archivePath".to_owned(),
+                archive_path.display().to_string(),
+                "-exportOptionsPlist".to_owned(),
+                export_plist.display().to_string(),
+            ];
+            let export_dir = out_dir.join("export");
+            if opts.upload {
+                println!("==> Uploading {scheme_name}.xcarchive to App Store Connect via xcodebuild -exportArchive...");
+            } else {
+                if export_dir.exists() {
+                    fs::remove_dir_all(&export_dir).map_err(|e| {
+                        format!("failed to clean previous export '{}': {e}", export_dir.display())
+                    })?;
+                }
+                println!(
+                    "==> Exporting {scheme_name}.xcarchive (method={}) to {}...",
+                    method.as_str(),
+                    export_dir.display()
+                );
+                export_args.push("-exportPath".to_owned());
+                export_args.push(export_dir.display().to_string());
+            }
+            export_args.push("-allowProvisioningUpdates".to_owned());
+            push_asc_auth_args(&mut export_args, opts.asc_auth.as_ref());
+
+            let exp_status = Command::new("xcodebuild")
+                .args(&export_args)
+                .status()
+                .map_err(|e| format!("failed to run `xcodebuild -exportArchive`: {e}"))?;
+            if !exp_status.success() {
+                return Err(format!(
+                    "`xcodebuild -exportArchive` failed with {exp_status} (ExportOptions: '{}').",
+                    export_plist.display()
+                ));
+            }
+            if opts.upload {
+                uploaded = true;
+            } else {
+                ipa_path_out = find_exported_ipa_optional(&export_dir, scheme_name);
+                export_dir_out = Some(export_dir);
+            }
+        }
+
+        return Ok(IosDeviceBuildOutput {
+            xcodeproj_dir: xcode_out.xcodeproj_dir,
+            app_bundle: Some(archived_app),
+            archive_path: Some(archive_path),
+            export_dir: export_dir_out,
+            ipa_path: ipa_path_out,
+            uploaded,
+            framework_dir,
+            bundle_id: result_bundle_id,
+            team_id,
+        });
+    }
+
     println!(
         "==> Building & signing {scheme_name}.app via xcodebuild ({config}, team={resolved_team})..."
     );
+    let mut build_args = vec![
+        "-project".to_owned(),
+        xcode_out.xcodeproj_dir.display().to_string(),
+        "-scheme".to_owned(),
+        scheme_name.to_owned(),
+        "-configuration".to_owned(),
+        config.to_owned(),
+        "-sdk".to_owned(),
+        "iphoneos".to_owned(),
+        "-destination".to_owned(),
+        "generic/platform=iOS".to_owned(),
+        "-derivedDataPath".to_owned(),
+        derived_data.display().to_string(),
+        "-allowProvisioningUpdates".to_owned(),
+    ];
+    push_asc_auth_args(&mut build_args, opts.asc_auth.as_ref());
+    build_args.push(format!("DEVELOPMENT_TEAM={resolved_team}"));
+    build_args.push("NV_SKIP_CARGO_PHASE=1".to_owned());
+    build_args.push("build".to_owned());
+
     let status = Command::new("xcodebuild")
-        .args([
-            "-project",
-            &xcode_out.xcodeproj_dir.display().to_string(),
-            "-scheme",
-            scheme_name,
-            "-configuration",
-            config,
-            "-sdk",
-            "iphoneos",
-            "-destination",
-            "generic/platform=iOS",
-            "-derivedDataPath",
-            &derived_data.display().to_string(),
-            "-allowProvisioningUpdates",
-            &format!("DEVELOPMENT_TEAM={resolved_team}"),
-            "NV_SKIP_CARGO_PHASE=1",
-            "build",
-        ])
+        .args(&build_args)
         .status()
         .map_err(|e| format!("failed to run `xcodebuild`: {e}"))?;
     if !status.success() {
@@ -650,15 +1010,67 @@ pub(crate) fn build_ios_device_app(
     Ok(IosDeviceBuildOutput {
         xcodeproj_dir: xcode_out.xcodeproj_dir,
         app_bundle: Some(app_bundle),
+        archive_path: None,
+        export_dir: None,
+        ipa_path: None,
+        uploaded: false,
         framework_dir,
         bundle_id: result_bundle_id,
         team_id,
     })
 }
 
+fn push_asc_auth_args(args: &mut Vec<String>, auth: Option<&AscAuthKey>) {
+    if let Some(auth) = auth {
+        args.push("-authenticationKeyPath".to_owned());
+        args.push(auth.key_path.display().to_string());
+        args.push("-authenticationKeyID".to_owned());
+        args.push(auth.key_id.clone());
+        args.push("-authenticationKeyIssuerID".to_owned());
+        args.push(auth.issuer_id.clone());
+    }
+}
+
+fn find_exported_ipa_optional(export_dir: &Path, scheme_name: &str) -> Option<PathBuf> {
+    let preferred = export_dir.join(format!("{scheme_name}.ipa"));
+    if preferred.is_file() {
+        return Some(preferred);
+    }
+    let mut ipas: Vec<PathBuf> = fs::read_dir(export_dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("ipa"))
+        .collect();
+    ipas.sort();
+    ipas.into_iter().next()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::time::SystemTime;
+
     use super::*;
+    use crate::build::target::{
+        format_built_app_summary, validate_build_target_flags_with_env, AppBuildOptions,
+        BuildTarget, BuiltAppArtifact,
+    };
+
+    #[derive(Default)]
+    struct MapEnv(BTreeMap<String, String>);
+
+    impl MapEnv {
+        fn with(pairs: &[(&str, &str)]) -> Self {
+            Self(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect())
+        }
+    }
+
+    impl EnvLookup for MapEnv {
+        fn get_var(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+    }
 
     #[test]
     fn parses_ios_link_manifest_deduplicating_libs_frameworks_and_flags() {
@@ -680,5 +1092,296 @@ LINKFLAG:-liconv
         );
         assert_eq!(m.frameworks, vec!["UIKit", "Foundation", "Security"]);
         assert_eq!(m.link_flags, vec!["-liconv"]);
+    }
+
+    #[test]
+    fn export_options_plist_covers_all_methods_upload_export_and_plutil_lint() {
+        let asc_upload = render_export_options_plist(
+            IosExportMethod::AppStoreConnect,
+            true,
+            Some("A1B2C3D4E5"),
+        );
+        assert!(asc_upload.contains("<key>destination</key>\n  <string>upload</string>"));
+        assert!(asc_upload.contains("<key>method</key>\n  <string>app-store-connect</string>"));
+        assert!(asc_upload.contains("<key>signingStyle</key>\n  <string>automatic</string>"));
+        assert!(asc_upload.contains("<key>teamID</key>\n  <string>A1B2C3D4E5</string>"));
+        assert!(asc_upload.contains("<key>manageAppVersionAndBuildNumber</key>\n  <false/>"));
+        assert!(asc_upload.contains("<key>uploadSymbols</key>\n  <true/>"));
+
+        let asc_export = render_export_options_plist(
+            IosExportMethod::AppStoreConnect,
+            false,
+            Some("A1B2C3D4E5"),
+        );
+        assert!(asc_export.contains("<key>destination</key>\n  <string>export</string>"));
+        assert!(asc_export.contains("<key>method</key>\n  <string>app-store-connect</string>"));
+        assert!(asc_export.contains("<key>uploadSymbols</key>\n  <true/>"));
+
+        let ad_hoc = render_export_options_plist(
+            IosExportMethod::AdHoc,
+            false,
+            Some("A1B2C3D4E5"),
+        );
+        assert!(ad_hoc.contains("<key>destination</key>\n  <string>export</string>"));
+        assert!(ad_hoc.contains("<key>method</key>\n  <string>ad-hoc</string>"));
+        assert!(!ad_hoc.contains("uploadSymbols"));
+
+        let dev = render_export_options_plist(IosExportMethod::Development, false, None);
+        assert!(dev.contains("<key>destination</key>\n  <string>export</string>"));
+        assert!(dev.contains("<key>method</key>\n  <string>development</string>"));
+        assert!(!dev.contains("teamID"));
+
+        let ent = render_export_options_plist(
+            IosExportMethod::Enterprise,
+            false,
+            Some("TEAM999999"),
+        );
+        assert!(ent.contains("<key>method</key>\n  <string>enterprise</string>"));
+        assert!(ent.contains("<key>teamID</key>\n  <string>TEAM999999</string>"));
+
+        #[cfg(target_os = "macos")]
+        {
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let tmp = env::temp_dir().join(format!("nv-export-options-lint-{nanos}"));
+            fs::create_dir_all(&tmp).unwrap();
+            for (name, xml) in [
+                ("asc-upload.plist", &asc_upload),
+                ("asc-export.plist", &asc_export),
+                ("ad-hoc.plist", &ad_hoc),
+                ("development.plist", &dev),
+                ("enterprise.plist", &ent),
+            ] {
+                let p = tmp.join(name);
+                fs::write(&p, xml).unwrap();
+                run_checked("plutil", &["-lint".to_owned(), p.display().to_string()])
+                    .unwrap_or_else(|e| panic!("plutil -lint failed for {name}: {e}"));
+            }
+            let _ = fs::remove_dir_all(&tmp);
+        }
+    }
+
+    #[test]
+    fn ios_build_number_validation_and_plist_override() {
+        for ok in ["1", "42", "1.2.3", "20260416.1", " 7 "] {
+            assert!(validate_build_number(ok).is_ok(), "expected valid build number: {ok:?}");
+        }
+        for bad in ["", "   ", "abc", "1.0-beta", ".1", "1.", "1..2", "1 2"] {
+            assert!(validate_build_number(bad).is_err(), "expected invalid build number: {bad:?}");
+        }
+
+        let plist = "\
+<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<plist version=\"1.0\">
+<dict>
+  <key>CFBundleShortVersionString</key>
+  <string>1.2.3</string>
+  <key>CFBundleVersion</key>
+  <string>1.2.3</string>
+</dict>
+</plist>
+";
+        let updated = apply_plist_build_number(plist, Some("20260416.1"));
+        assert!(updated.contains("<key>CFBundleShortVersionString</key>\n  <string>1.2.3</string>"));
+        assert!(updated.contains("<key>CFBundleVersion</key>\n  <string>20260416.1</string>"));
+        assert_eq!(apply_plist_build_number(plist, None), plist);
+    }
+
+    #[test]
+    fn ios_asc_auth_resolution_env_fallbacks_and_partial_errors() {
+        let empty = MapEnv::default();
+        assert_eq!(resolve_asc_auth_from(None, None, None, &empty).unwrap(), None);
+
+        let full_cli = resolve_asc_auth_from(
+            Some(Path::new("/keys/AuthKey.p8")),
+            Some("KEY1234567"),
+            Some("11111111-2222-3333-4444-555555555555"),
+            &empty,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(full_cli.key_path, PathBuf::from("/keys/AuthKey.p8"));
+        assert_eq!(full_cli.key_id, "KEY1234567");
+        assert_eq!(full_cli.issuer_id, "11111111-2222-3333-4444-555555555555");
+
+        let nv_env = MapEnv::with(&[
+            ("NV_ASC_KEY_PATH", "/env/nv.p8"),
+            ("NV_ASC_KEY_ID", "NVKEYID"),
+            ("NV_ASC_ISSUER_ID", "nv-issuer-uuid"),
+        ]);
+        let from_nv = resolve_asc_auth_from(None, None, None, &nv_env).unwrap().unwrap();
+        assert_eq!(from_nv.key_path, PathBuf::from("/env/nv.p8"));
+        assert_eq!(from_nv.key_id, "NVKEYID");
+        assert_eq!(from_nv.issuer_id, "nv-issuer-uuid");
+
+        let asc_env = MapEnv::with(&[
+            ("APP_STORE_CONNECT_KEY_PATH", "/env/asc.p8"),
+            ("APP_STORE_CONNECT_KEY_ID", "ASCKEYID"),
+            ("APP_STORE_CONNECT_ISSUER_ID", "asc-issuer-uuid"),
+        ]);
+        let from_asc = resolve_asc_auth_from(None, Some("CLIOVERRIDE"), None, &asc_env)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_asc.key_path, PathBuf::from("/env/asc.p8"));
+        assert_eq!(from_asc.key_id, "CLIOVERRIDE");
+        assert_eq!(from_asc.issuer_id, "asc-issuer-uuid");
+
+        // Partial credentials (1 of 3 or 2 of 3) must fail with a clear error.
+        let err_one = resolve_asc_auth_from(Some(Path::new("/keys/AuthKey.p8")), None, None, &empty)
+            .expect_err("1 of 3 ASC args must fail");
+        assert!(err_one.contains("--asc-key-id") && err_one.contains("--asc-issuer-id"), "{err_one}");
+
+        let err_two = resolve_asc_auth_from(
+            Some(Path::new("/keys/AuthKey.p8")),
+            Some("KEY1234567"),
+            None,
+            &empty,
+        )
+        .expect_err("2 of 3 ASC args must fail");
+        assert!(err_two.contains("--asc-issuer-id") && !err_two.contains("--asc-key-id"), "{err_two}");
+    }
+
+    #[test]
+    fn ios_archive_export_upload_and_build_number_flag_validation() {
+        let empty = MapEnv::default();
+
+        // --archive / --export / --upload / --asc-* require --target ios.
+        for bad_target in [BuildTarget::Macos, BuildTarget::IosSim, BuildTarget::Android, BuildTarget::Web] {
+            let err = validate_build_target_flags_with_env(
+                bad_target,
+                &AppBuildOptions { archive: true, ..Default::default() },
+                &empty,
+            )
+            .expect_err("--archive must reject non-ios target");
+            assert!(err.contains("--target ios"), "{err}");
+
+            let err = validate_build_target_flags_with_env(
+                bad_target,
+                &AppBuildOptions { export: Some("ad-hoc".into()), ..Default::default() },
+                &empty,
+            )
+            .expect_err("--export must reject non-ios target");
+            assert!(err.contains("--target ios"), "{err}");
+
+            let err = validate_build_target_flags_with_env(
+                bad_target,
+                &AppBuildOptions { upload: true, ..Default::default() },
+                &empty,
+            )
+            .expect_err("--upload must reject non-ios target");
+            assert!(err.contains("--target ios"), "{err}");
+
+            let err = validate_build_target_flags_with_env(
+                bad_target,
+                &AppBuildOptions { asc_key_id: Some("ABC".into()), ..Default::default() },
+                &empty,
+            )
+            .expect_err("--asc-* must reject non-ios target");
+            assert!(err.contains("--target ios"), "{err}");
+        }
+
+        // --xcode-only conflicts with --archive, --export, --upload.
+        for opts in [
+            AppBuildOptions { xcode_only: true, archive: true, ..Default::default() },
+            AppBuildOptions { xcode_only: true, export: Some("ad-hoc".into()), ..Default::default() },
+            AppBuildOptions { xcode_only: true, upload: true, ..Default::default() },
+        ] {
+            let err = validate_build_target_flags_with_env(BuildTarget::Ios, &opts, &empty)
+                .expect_err("--xcode-only must conflict with archive/export/upload");
+            assert!(err.contains("--xcode-only"), "{err}");
+        }
+
+        // Invalid --export method rejected.
+        let err = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions { export: Some("bogus".into()), ..Default::default() },
+            &empty,
+        )
+        .expect_err("invalid --export method must fail");
+        assert!(err.contains("app-store-connect"), "{err}");
+
+        // --upload conflicts with non-app-store-connect --export.
+        let err = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions { upload: true, export: Some("ad-hoc".into()), ..Default::default() },
+            &empty,
+        )
+        .expect_err("--upload + --export ad-hoc must fail");
+        assert!(err.contains("app-store-connect"), "{err}");
+
+        // --upload implies archive + app-store-connect.
+        let v_upload = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions { upload: true, ..Default::default() },
+            &empty,
+        )
+        .unwrap();
+        assert!(v_upload.archive);
+        assert_eq!(v_upload.export_method, Some(IosExportMethod::AppStoreConnect));
+        assert!(v_upload.upload);
+
+        // --export ad-hoc implies archive.
+        let v_export = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions { export: Some("ad-hoc".into()), ..Default::default() },
+            &empty,
+        )
+        .unwrap();
+        assert!(v_export.archive);
+        assert_eq!(v_export.export_method, Some(IosExportMethod::AdHoc));
+        assert!(!v_export.upload);
+
+        // Partial ASC args rejected.
+        let err = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions { asc_key_id: Some("K1".into()), ..Default::default() },
+            &empty,
+        )
+        .expect_err("partial ASC credentials must fail");
+        assert!(err.contains("incomplete App Store Connect API credentials"), "{err}");
+
+        // --build-number allowed on Apple targets, rejected on non-Apple and invalid values.
+        for apple in [BuildTarget::Ios, BuildTarget::IosSim, BuildTarget::Macos] {
+            let v = validate_build_target_flags_with_env(
+                apple,
+                &AppBuildOptions { build_number: Some("100.2".into()), ..Default::default() },
+                &empty,
+            )
+            .unwrap();
+            assert_eq!(v.build_number.as_deref(), Some("100.2"));
+        }
+        let err = validate_build_target_flags_with_env(
+            BuildTarget::Android,
+            &AppBuildOptions { build_number: Some("100".into()), ..Default::default() },
+            &empty,
+        )
+        .expect_err("--build-number on android must fail");
+        assert!(err.contains("Apple targets"), "{err}");
+
+        let err = validate_build_target_flags_with_env(
+            BuildTarget::Ios,
+            &AppBuildOptions { build_number: Some("1.0-rc1".into()), ..Default::default() },
+            &empty,
+        )
+        .expect_err("invalid --build-number must fail");
+        assert!(err.contains("invalid --build-number"), "{err}");
+    }
+
+    #[test]
+    fn ios_archive_summary_includes_archive_export_ipa_and_upload() {
+        let summary = format_built_app_summary(&BuiltAppArtifact::IosDeviceApp {
+            xcodeproj_dir: PathBuf::from("/out/Demo.xcodeproj"),
+            app_bundle: Some(PathBuf::from("/out/Demo.xcarchive/Products/Applications/Demo.app")),
+            archive_path: Some(PathBuf::from("/out/Demo.xcarchive")),
+            export_dir: Some(PathBuf::from("/out/export")),
+            ipa_path: Some(PathBuf::from("/out/export/Demo.ipa")),
+            uploaded: true,
+            framework_dir: Some(PathBuf::from("/out/Frameworks/NvApp.framework")),
+            bundle_id: "io.example.demo".to_owned(),
+            team_id: Some("A1B2C3D4E5".to_owned()),
+        });
+        assert!(summary.contains("archive:   /out/Demo.xcarchive"), "{summary}");
+        assert!(summary.contains("export:    /out/export"), "{summary}");
+        assert!(summary.contains("ipa:       /out/export/Demo.ipa"), "{summary}");
+        assert!(summary.contains("upload:    App Store Connect (uploaded)"), "{summary}");
     }
 }

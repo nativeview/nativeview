@@ -14,6 +14,7 @@ use std::process::Command;
 
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
+use super::ios_device::apply_plist_build_number;
 use super::macos_bundle::{run_checked, set_mode, sign_apple_bundle};
 use crate::build::host_cache::{
     cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
@@ -493,6 +494,7 @@ pub(crate) fn package_ios_sim_app_bundle(
     app_dylib: Option<&Path>,
     signing: &ResolvedAppleSigning,
     app_clip: bool,
+    build_number: Option<&str>,
 ) -> Result<IosSimBundleOutput, String> {
     let executable = if app_clip {
         manifest.resolved_app_clip_executable(info)
@@ -552,6 +554,7 @@ pub(crate) fn package_ios_sim_app_bundle(
     } else {
         manifest.emit_ios_sim_info_plist(info)
     };
+    let plist_xml = apply_plist_build_number(&plist_xml, build_number);
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     if manifest.app.has_package_artwork() {
@@ -601,6 +604,7 @@ pub(crate) fn build_ios_sim_app(
     release: bool,
     pair_only: bool,
     app_clip: bool,
+    build_number: Option<&str>,
     signing_cli: &SigningCliArgs,
 ) -> Result<IosSimBundleOutput, String> {
     if app_clip && manifest.apple.app_clip.is_none() {
@@ -659,6 +663,7 @@ pub(crate) fn build_ios_sim_app(
         dylib.as_deref(),
         &signing,
         app_clip,
+        build_number,
     )
 }
 

@@ -22,6 +22,7 @@ use crate::build::android::bundle::{
     android_runtime_spec_for_target, ANDROID_JNI_CMAKE_DIR,
 };
 use crate::build::apple::ios_bundle::{ios_cargo_env, resolve_apple_sdk, IOS_SIM_RUST_TARGET};
+use crate::build::apple::ios_device::apply_plist_build_number;
 use crate::build::apple::macos_bundle::{run_checked, set_mode};
 use crate::build::host_cache::{
     cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
@@ -289,11 +290,13 @@ pub(crate) fn has_rust_target_installed(triple: &str, workspace_root: &Path) -> 
 
 /// Wraps one iOS dynamic binary (`dylib_path`) into `<slice_dir>/<framework_name>.framework/` with
 /// an executable binary, `@rpath` install name, and valid `Info.plist`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_ios_framework_slice(
     slice_dir: &Path,
     framework_name: &str,
     bundle_id: &str,
     version: &str,
+    build_number: Option<&str>,
     min_ios: &str,
     platform_name: &str,
     dylib_path: &Path,
@@ -320,6 +323,7 @@ pub(crate) fn assemble_ios_framework_slice(
         platform_name,
     })
     .map_err(|e| e.to_string())?;
+    let plist = apply_plist_build_number(&plist, build_number);
     let plist_path = fw_dir.join("Info.plist");
     write_text_file(&plist_path, &plist)?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
@@ -383,7 +387,7 @@ pub(super) fn build_ios_dynamic_xcframework(spec: &IosXcframeworkBuild<'_>) -> R
             };
         let sim_fw = assemble_ios_framework_slice(
             &spec.staging_root.join("ios-sim"), spec.framework_name, spec.bundle_id, spec.version,
-            spec.min_ios, "iPhoneSimulator", &sim_dylib,
+            None, spec.min_ios, "iPhoneSimulator", &sim_dylib,
         )?;
         xcf_args.extend(["-framework".to_owned(), sim_fw.display().to_string()]);
     }
@@ -395,7 +399,7 @@ pub(super) fn build_ios_dynamic_xcframework(spec: &IosXcframeworkBuild<'_>) -> R
         )?;
         let dev_fw = assemble_ios_framework_slice(
             &spec.staging_root.join("ios-device"), spec.framework_name, spec.bundle_id,
-            spec.version, spec.min_ios, "iPhoneOS", &device_dylib,
+            spec.version, None, spec.min_ios, "iPhoneOS", &device_dylib,
         )?;
         xcf_args.extend(["-framework".to_owned(), dev_fw.display().to_string()]);
     }

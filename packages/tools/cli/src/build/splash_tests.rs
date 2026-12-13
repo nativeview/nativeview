@@ -339,6 +339,7 @@ background = "#1E40FF"
         display_name: "Splash App",
         bundle_id: "io.github.nativeview.splashapp",
         version: "0.1.0",
+        build_number: None,
         min_ios: "17.0",
         team_id: None,
         info_plist_xml: info_plist,
@@ -495,6 +496,7 @@ hold = "manual"
         None,
         &signing,
         false,
+        None,
     )
     .expect("package_ios_sim_app_bundle with [app.splash]");
     assert!(bundle.app_bundle.join("Assets.car").is_file(), "Assets.car must be compiled into .app");

@@ -752,6 +752,7 @@ team_id = "A1B2C3D4E5"
         shell: HostShell::Macos,
         shell_binary: &shell_bin,
         app_dylib: Some(&app_dylib),
+        build_number: None,
         signing: &signing,
     })
     .expect("live macOS package + bottom-up ad-hoc sign + verify must succeed");
