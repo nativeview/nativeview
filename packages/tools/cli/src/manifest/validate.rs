@@ -93,8 +93,8 @@ pub(crate) fn validate_hex_rgb(field: &'static str, value: &str) -> Result<Strin
     Ok(trimmed.to_ascii_uppercase())
 }
 
-/// Validates a relative splash image path (safe relative path with `.svg` or `.png` extension).
-pub(crate) fn validate_splash_image_path(
+/// Validates a relative app icon or splash image path (safe relative path with `.svg` or `.png` extension).
+pub(crate) fn validate_artwork_path(
     field: &'static str,
     value: &str,
 ) -> Result<String, ManifestError> {
@@ -109,7 +109,7 @@ pub(crate) fn validate_splash_image_path(
         Err(ManifestError::InvalidField {
             field,
             reason: format!(
-                "unsupported splash image '{value}' (expected a relative .svg or .png file path)"
+                "unsupported artwork '{value}' (expected a relative .svg or .png file path)"
             ),
         })
     }

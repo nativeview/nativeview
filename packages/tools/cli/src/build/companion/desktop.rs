@@ -27,7 +27,7 @@ use crate::build::signing::windows::{
     resolve_windows_signing, sign_windows_artifacts, ResolvedWindowsSigning,
 };
 use crate::build::signing::{find_tool_on_path, run_resolved_command, OsEnv};
-use crate::build::splash_assets::write_windows_logos;
+use crate::build::artwork::write_windows_logos;
 use crate::build::target::{
     ensure_matching_host_os, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
 };
@@ -151,7 +151,7 @@ pub(crate) fn build_windows_companion(
     let appx_xml = manifest.emit_windows_appxmanifest(&info, &exe_filename, arch);
     fs::write(stage_dir.join("Package.appxmanifest"), appx_xml)
         .map_err(|e| format!("failed to write Package.appxmanifest: {e}"))?;
-    write_windows_logos(&app.manifest_dir, manifest.app.splash.as_ref(), &stage_dir)?;
+    write_windows_logos(&app.manifest_dir, &manifest.app, &stage_dir)?;
 
     let signed = !matches!(signing, ResolvedWindowsSigning::Disabled);
     if signed {

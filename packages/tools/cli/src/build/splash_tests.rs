@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use nativeview_cli::manifest::{
-    AndroidShell, ManifestAppInfo, NvManifest, SplashHold, SplashSection,
+    AndroidShell, AppSection, ManifestAppInfo, NvManifest, SplashHold, SplashSection,
 };
 use nativeview_image::cache::{decode_png, encode_rgba_png};
 
@@ -11,13 +11,14 @@ use super::android::compose::synthesize_compose_project;
 use super::android::tools::{detect_android_jar, detect_android_sdk_root, detect_build_tools};
 use super::apple::xcode_proj::{emit_ios_xcode_project, render_pbxproj};
 use super::apple::xcode_script::IosXcodeProjectSpec;
-use super::splash_assets::{
-    compile_ios_xcassets, generate_android_splash_res, generate_ios_xcassets,
-    hash_macos_splash_assets, rasterize_android_splash_icon, rasterize_splash_image,
-    render_android_colors_xml, render_android_layer_xml, render_android_styles_v31_xml,
-    render_android_styles_xml, stage_macos_splash_resources, write_windows_logos,
-    SplashImageFormat, ANDROID_SPLASH_DENSITIES,
+use super::android::splash::{
+    generate_android_splash_res, render_android_colors_xml, render_android_layer_xml,
+    render_android_styles_v31_xml, render_android_styles_xml, ANDROID_SPLASH_DENSITIES,
 };
+#[cfg(target_os = "macos")]
+use super::apple::assets::{compile_ios_xcassets, generate_ios_xcassets};
+use super::apple::assets::stage_macos_resources;
+use super::artwork::{Artwork, Image, ImageFormat, write_windows_logos};
 use super::web_bundle::{stage_web_pwa_manifest, stage_web_splash};
 
 const SAMPLE_RECT_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
@@ -53,9 +54,9 @@ fn non_transparent_pixels(png_bytes: &[u8]) -> usize {
 fn rasterizes_svg_and_png_deterministically_at_1x_2x_3x() {
     // 2:1 aspect ratio SVG at logical width 120 -> 120x60, 240x120, 360x180
     for (scale, expected_w, expected_h) in [(1.0_f32, 120, 60), (2.0, 240, 120), (3.0, 360, 180)] {
-        let a = rasterize_splash_image(SAMPLE_RECT_SVG, SplashImageFormat::Svg, 120, scale)
+        let a = Image::decode(SAMPLE_RECT_SVG, ImageFormat::Svg).unwrap().splash(120, scale)
             .expect("rasterize SVG");
-        let b = rasterize_splash_image(SAMPLE_RECT_SVG, SplashImageFormat::Svg, 120, scale)
+        let b = Image::decode(SAMPLE_RECT_SVG, ImageFormat::Svg).unwrap().splash(120, scale)
             .expect("rasterize SVG repeat");
         assert_eq!(a.width, expected_w);
         assert_eq!(a.height, expected_h);
@@ -68,9 +69,9 @@ fn rasterizes_svg_and_png_deterministically_at_1x_2x_3x() {
     // 4:2 PNG source scaled to logical width 100 -> 100x50, 200x100, 300x150
     let src_png = make_sample_png(80, 40, [0x22, 0xCC, 0x88, 0xFF]);
     for (scale, expected_w, expected_h) in [(1.0_f32, 100, 50), (2.0, 200, 100), (3.0, 300, 150)] {
-        let a = rasterize_splash_image(&src_png, SplashImageFormat::Png, 100, scale)
+        let a = Image::decode(&src_png, ImageFormat::Png).unwrap().splash(100, scale)
             .expect("rasterize PNG");
-        let b = rasterize_splash_image(&src_png, SplashImageFormat::Png, 100, scale)
+        let b = Image::decode(&src_png, ImageFormat::Png).unwrap().splash(100, scale)
             .expect("rasterize PNG repeat");
         assert_eq!((a.width, a.height), (expected_w, expected_h));
         assert_eq!(a.bytes, b.bytes, "PNG scaling must be byte-deterministic");
@@ -85,7 +86,7 @@ fn rasterizes_svg_and_png_deterministically_at_1x_2x_3x() {
 #[test]
 fn android_adaptive_splash_icon_pads_inside_circular_safe_zone() {
     for &(qual, scale) in ANDROID_SPLASH_DENSITIES {
-        let out = rasterize_android_splash_icon(SAMPLE_SQUARE_SVG, SplashImageFormat::Svg, 120, scale)
+        let out = Image::decode(SAMPLE_SQUARE_SVG, ImageFormat::Svg).unwrap().android_splash(120, scale)
             .expect("rasterize android splash icon");
         let expected_side = (288.0 * scale).round() as u32;
         assert_eq!((out.width, out.height), (expected_side, expected_side), "density {qual}");
@@ -213,7 +214,8 @@ fn writes_windows_logos_from_splash_or_plain_squares() {
     };
 
     let with_image = dir.path().join("with-image");
-    write_windows_logos(dir.path(), Some(&splash), &with_image).expect("logos");
+    let mut app = AppSection { splash: Some(splash), ..Default::default() };
+    write_windows_logos(dir.path(), &app, &with_image).expect("logos");
     for (rel, side) in WINDOWS_LOGOS {
         let png = logo(&with_image, rel);
         assert_eq!((png.width(), png.height()), (*side, *side), "{rel}");
@@ -223,12 +225,13 @@ fn writes_windows_logos_from_splash_or_plain_squares() {
     }
 
     let plain = dir.path().join("plain");
-    write_windows_logos(dir.path(), Some(&SplashSection { image: None, ..splash }), &plain).expect("logos");
+    app.splash.as_mut().unwrap().image = None;
+    write_windows_logos(dir.path(), &app, &plain).expect("logos");
     let png = logo(&plain, WINDOWS_LOGOS[0].0);
     assert!(png.rgba().as_chunks::<4>().0.iter().all(|p| *p == [0x1E, 0x40, 0xFF, 255]));
 
     let bare = dir.path().join("bare");
-    write_windows_logos(dir.path(), None, &bare).expect("logos");
+    write_windows_logos(dir.path(), &AppSection::default(), &bare).expect("logos");
     assert_eq!(non_transparent_pixels(&fs::read(bare.join("Assets/StoreLogo.png")).unwrap()), 0);
 }
 
@@ -254,14 +257,17 @@ fn stages_macos_resources_and_web_splash_assets_and_xcode_resources_phase() {
 
     // macOS Contents/Resources/
     let res_dir = dir.path().join("App.app/Contents/Resources");
-    stage_macos_splash_resources(dir.path(), &splash, &res_dir).expect("stage macos resources");
+    let app = AppSection { splash: Some(splash.clone()), ..Default::default() };
+    let mut artwork = Artwork::new(dir.path());
+    stage_macos_resources(&mut artwork, &app, &res_dir).expect("stage macos resources");
     let img_1x = decode_png(&fs::read(res_dir.join("NvSplashImage.png")).unwrap()).unwrap();
     let img_2x = decode_png(&fs::read(res_dir.join("NvSplashImage@2x.png")).unwrap()).unwrap();
     assert_eq!((img_1x.width(), img_1x.height()), (120, 60));
     assert_eq!((img_2x.width(), img_2x.height()), (240, 120));
     assert!(res_dir.join("NvSplashImageDark.png").is_file());
     assert!(res_dir.join("NvSplashImageDark@2x.png").is_file());
-    let h1 = hash_macos_splash_assets(dir.path(), &splash).unwrap();
+    let mut h1 = Vec::new();
+    artwork.append_stamp(&app, &mut h1).unwrap();
     assert!(!h1.is_empty());
 
     // Web staging copies non-assets/ splash images under assets/ and injects index.html.

@@ -7,7 +7,7 @@ use nativeview_splash::contract::{
 };
 use serde::Deserialize;
 
-use super::{validate_hex_rgb, validate_splash_image_path, ManifestError};
+use super::{validate_hex_rgb, validate_artwork_path, ManifestError};
 
 /// Default logical width (in dp/pt/px) for the centered splash artwork.
 pub const DEFAULT_SPLASH_IMAGE_WIDTH: u32 = DEFAULT_IMAGE_WIDTH_DP;
@@ -216,12 +216,12 @@ pub(super) fn parse_splash_section(
     let image = raw
         .image
         .as_deref()
-        .map(|v| validate_splash_image_path("app.splash.image", v))
+        .map(|v| validate_artwork_path("app.splash.image", v))
         .transpose()?;
     let dark_image = raw
         .dark_image
         .as_deref()
-        .map(|v| validate_splash_image_path("app.splash.dark_image", v))
+        .map(|v| validate_artwork_path("app.splash.dark_image", v))
         .transpose()?;
     let image_width = raw.image_width.unwrap_or(DEFAULT_SPLASH_IMAGE_WIDTH);
     if !(MIN_SPLASH_IMAGE_WIDTH..=MAX_SPLASH_IMAGE_WIDTH).contains(&image_width) {

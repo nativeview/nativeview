@@ -2,6 +2,9 @@
 //! deterministic platform manifest emitters (macOS/iOS `Info.plist`, Apple entitlements,
 //! Android `AndroidManifest.xml`, Windows `Package.appxmanifest`, and Web MV3 `manifest.json`).
 
+/// Compiled macOS icon in `Contents/Resources`, referenced by `CFBundleIconFile`.
+pub const MACOS_ICON_FILE: &str = "AppIcon.icns";
+
 mod docs;
 mod emit;
 mod export;
@@ -62,7 +65,7 @@ pub(crate) use validate::{
     is_java_or_kotlin_keyword, merge_url_schemes, sanitize_android_package_id, to_pascal_case,
     validate_android_abi, validate_android_package_id, validate_app_id, validate_apple_team_id,
     validate_hex_rgb, validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
-    validate_shell_choice, validate_single_filename, validate_splash_image_path,
+    validate_shell_choice, validate_single_filename, validate_artwork_path,
     validate_url_scheme,
 };
 
@@ -214,7 +217,7 @@ impl NvManifest {
             .app
             .icon
             .as_deref()
-            .map(|v| validate_splash_image_path("app.icon", v))
+            .map(|v| validate_artwork_path("app.icon", v))
             .transpose()?;
         let mut app_url_schemes = Vec::with_capacity(raw.app.url_schemes.len());
         for s in raw.app.url_schemes {

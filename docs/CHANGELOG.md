@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## App icons in desktop packages
+
+`nv build` uses `[app].icon` from `nativeview.toml` for macOS AppKit and Skia bundles, Windows package logos, and Linux Companion AppDirs. SVG and PNG artwork can be shared with the splash screen. Changing the icon invalidates cached macOS development bundles.
+
+---
+
 ## Gradient backgrounds on AppKit and UIKit
 
 `TypedStyle::linear_gradient` and `TypedStyle::radial_gradient` now paint ordinary and rounded views without an explicit border shape. The gradient follows the view’s size and corner curve, stays behind text and children, and respects clipping. Transparent stops reveal the backdrop. Removing the fill restores the background color.

@@ -75,6 +75,9 @@ pub(super) fn emit_macos_info_plist(
     push_plist_str(&mut out, "  ", "CFBundlePackageType", "APPL");
     push_plist_str(&mut out, "  ", "CFBundleShortVersionString", &info.package_version);
     push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
+    if manifest.app.icon.is_some() {
+        push_plist_str(&mut out, "  ", "CFBundleIconFile", super::MACOS_ICON_FILE);
+    }
     push_plist_str(&mut out, "  ", "LSMinimumSystemVersion", &manifest.apple.min_macos);
     push_plist_bool(&mut out, "  ", "NSHighResolutionCapable", true);
     if manifest.app.presence.requires_macos_ls_ui_element() {

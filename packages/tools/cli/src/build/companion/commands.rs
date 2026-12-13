@@ -10,7 +10,7 @@ use nativeview_codegen::xml_escape;
 use crate::build::apple::macos_bundle::set_mode;
 use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform, ResolvedAppleMode};
 use crate::build::signing::{resolve_first_env, EnvLookup, ResolvedCommand};
-use crate::build::splash_assets::{rasterize_splash_image, SplashImageFormat};
+use crate::build::artwork::linux_icon_png;
 use crate::build::target::ResolvedBuildPlan;
 use crate::build::web_bundle::copy_file_ensuring_parent;
 
@@ -487,7 +487,7 @@ pub(crate) fn stage_linux_appdir(
     fs::write(&root_desktop_path, &desktop_content)
         .map_err(|e| format!("failed to write '{}': {e}", root_desktop_path.display()))?;
 
-    let icon_png_bytes = resolve_linux_icon_png(manifest_dir, manifest)?;
+    let icon_png_bytes = linux_icon_png(manifest_dir, &manifest.app)?;
     let icon_filename = format!("{app_id}.png");
     let icon_path = icons_dir.join(&icon_filename);
     let root_icon_path = appdir.join(&icon_filename);
@@ -504,24 +504,4 @@ pub(crate) fn stage_linux_appdir(
         root_desktop_path,
         icon_path,
     })
-}
-
-fn resolve_linux_icon_png(manifest_dir: &Path, manifest: &NvManifest) -> Result<Vec<u8>, String> {
-    let icon_rel = manifest
-        .app
-        .icon
-        .as_deref()
-        .or_else(|| manifest.app.splash.as_ref().and_then(|s| s.image.as_deref()));
-    if let Some(rel) = icon_rel {
-        let src = manifest_dir.join(rel);
-        if src.is_file() {
-            let bytes = fs::read(&src)
-                .map_err(|e| format!("failed to read icon '{}': {e}", src.display()))?;
-            let fmt = SplashImageFormat::from_path(&src)?;
-            return Ok(rasterize_splash_image(&bytes, fmt, 256, 1.0)?.bytes);
-        }
-    }
-    let solid_rgba = [0x0B, 0x0F, 0x19, 0xFF].repeat(64 * 64);
-    nativeview_image::cache::encode_rgba_png(64, 64, &solid_rgba)
-        .map_err(|e| format!("failed to encode fallback icon PNG: {e}"))
 }

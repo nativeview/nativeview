@@ -169,7 +169,7 @@ pub(crate) fn synthesize_companion_compose_project(
         &manifest_xml,
         &render_companion_android_manifest(manifest, info),
     )?;
-    crate::build::splash_assets::sync_android_splash_res(
+    crate::build::android::splash::sync_android_splash_res(
         manifest_dir,
         manifest.app.splash.as_ref(),
         &project_dir.join("src/main/res"),

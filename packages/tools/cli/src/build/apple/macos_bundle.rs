@@ -18,6 +18,7 @@ use std::time::UNIX_EPOCH;
 use nativeview_abi::xxh64;
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
+use crate::build::artwork::Artwork;
 use crate::build::host_cache::HostShell;
 use crate::build::signing::apple::{
     apple_signing_stamp_bytes, resolve_apple_signing, sign_apple_bundle_with_config, ApplePlatform,
@@ -128,7 +129,7 @@ pub(crate) struct MacosBundleSpec<'a> {
 
 /// Packages `shell_binary` and `app_dylib` into a real signed Mach-O `<Executable>.app` bundle.
 pub(crate) fn package_macos_app_bundle(spec: &MacosBundleSpec<'_>) -> Result<MacosBundleOutput, String> {
-    package_macos_app_bundle_inner(spec)
+    package_macos_app_bundle_inner(spec, &mut Artwork::new(spec.manifest_dir))
 }
 
 /// Computes a deterministic 16-hex cache stamp for a dev macOS `.app` bundle from `shell_binary`
@@ -215,10 +216,8 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
     let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());
     let mut signing_bytes = apple_signing_stamp_bytes(&signing)?;
-    if let Some(splash) = &manifest.app.splash {
-        let splash_bytes = crate::build::splash_assets::hash_macos_splash_assets(manifest_dir, splash)?;
-        signing_bytes.extend_from_slice(&splash_bytes);
-    }
+    let mut artwork = Artwork::new(manifest_dir);
+    artwork.append_stamp(&manifest.app, &mut signing_bytes)?;
     let stamp = compute_dev_bundle_stamp(
         &executable,
         &bundle_id,
@@ -234,6 +233,8 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
     let stamp_path = out_dir.join(".bundle-stamp");
     if executable_path.is_file()
         && plist_path.is_file()
+        && (manifest.app.icon.is_none()
+            || app_bundle.join("Contents/Resources").join(nativeview_cli::manifest::MACOS_ICON_FILE).is_file())
         && fs::read_to_string(&stamp_path)
             .ok()
             .is_some_and(|cached| cached.trim() == stamp)
@@ -250,16 +251,19 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         shell_binary,
         app_dylib: None,
         signing: &signing,
-    })?;
+    }, &mut artwork)?;
     fs::write(&stamp_path, format!("{stamp}\n"))
         .map_err(|e| format!("failed to write '{}': {e}", stamp_path.display()))?;
     Ok((bundle.executable_path, false))
 }
 
-fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBundleOutput, String> {
+fn package_macos_app_bundle_inner(
+    spec: &MacosBundleSpec<'_>,
+    artwork: &mut Artwork<'_>,
+) -> Result<MacosBundleOutput, String> {
     let MacosBundleSpec {
         out_dir,
-        manifest_dir,
+        manifest_dir: _,
         manifest,
         info,
         shell,
@@ -319,20 +323,14 @@ fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBun
         )?;
     }
 
-    // 3. Emit and lint Contents/Info.plist, then stage splash resources (if configured).
+    // 3. Emit and lint Contents/Info.plist, then stage app artwork.
     let plist_path = contents_dir.join("Info.plist");
     let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
-    if let Some(splash) = &manifest.app.splash {
-        crate::build::splash_assets::stage_macos_splash_resources(
-            manifest_dir,
-            splash,
-            &contents_dir.join("Resources"),
-        )?;
-    }
+    super::assets::stage_macos_resources(artwork, &manifest.app, &contents_dir.join("Resources"))?;
 
     // 4. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());

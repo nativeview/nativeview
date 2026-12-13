@@ -317,7 +317,7 @@ pub(crate) fn build_ios_companion(
     let info_plist_xml = manifest.emit_ios_info_plist(&info);
     let entitlements_xml = manifest.emit_ios_entitlements_plist_with_team(team_id.as_deref());
     if let Some(splash) = &manifest.app.splash {
-        crate::build::splash_assets::generate_ios_xcassets(
+        crate::build::apple::assets::generate_ios_xcassets(
             &app.manifest_dir,
             splash,
             &plan.out_dir.join("Assets.xcassets"),

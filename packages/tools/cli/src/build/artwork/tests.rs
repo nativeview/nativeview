@@ -1,0 +1,207 @@
+use std::fs;
+
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest, WINDOWS_LOGOS, WindowsArch};
+use nativeview_image::cache::{decode_png, encode_rgba_png};
+
+use super::{Artwork, linux_icon_png, write_windows_logos};
+
+const WIDE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4">
+<rect width="8" height="4" fill="#204060"/></svg>"##;
+
+#[test]
+fn desktop_logos_prefer_the_icon_and_fit_without_stretching() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("50% blue.SVG"), WIDE).unwrap();
+    let manifest = NvManifest::parse_toml(
+        r##"
+[app]
+icon = "50% blue.SVG"
+[app.splash]
+background = "#FACED0"
+image = "other.png"
+"##,
+    )
+    .unwrap();
+    let info = ManifestAppInfo::new("probe", "1.0.0", "probe");
+    let xml = manifest.emit_windows_appxmanifest(&info, "probe.exe", WindowsArch::X64);
+    write_windows_logos(root, &manifest.app, root).unwrap();
+
+    let check = |png: &[u8], side| {
+        let image = decode_png(png).unwrap();
+        assert_eq!((image.width(), image.height()), (side, side));
+        let pixels = image.rgba().as_chunks::<4>().0;
+        let edge = (side * (side / 2)) as usize;
+        assert_eq!(pixels[edge], [32, 64, 96, 255]);
+        assert_eq!(pixels[edge - 1], [32, 64, 96, 255]);
+        assert_eq!(pixels[(side * (side / 8)) as usize][3], 0);
+        assert_eq!(pixels[(side * (side * 7 / 8)) as usize][3], 0);
+    };
+    for &(path, side) in WINDOWS_LOGOS {
+        assert!(xml.contains(path));
+        check(&fs::read(root.join(path.replace('\\', "/"))).unwrap(), side);
+    }
+    check(&linux_icon_png(root, &manifest.app).unwrap(), 256);
+}
+
+#[test]
+fn cached_artwork_uses_one_snapshot_for_icon_and_splash() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut artwork = Artwork::new(root);
+    let file = root.join("tall.pNg");
+    fs::write(
+        &file,
+        encode_rgba_png(4, 8, &[20, 40, 60, 128].repeat(32)).unwrap(),
+    )
+    .unwrap();
+    let first = artwork.image("tall.pNg").unwrap();
+    let png = decode_png(&first.icon(64).unwrap()).unwrap();
+    let pixels = png.rgba().as_chunks::<4>().0;
+    assert_eq!(pixels[32 * 64][3], 0);
+    assert_eq!(pixels[32 * 64 + 32], [20, 40, 60, 128]);
+    fs::remove_file(file).unwrap();
+    let splash = artwork.image("tall.pNg").unwrap().splash(64, 1.0).unwrap();
+    assert_eq!((splash.width, splash.height), (64, 128));
+    assert_eq!(artwork.files.len(), 1);
+    assert!(Artwork::new(root).image("tall.pNg").is_err());
+}
+
+#[test]
+fn app_artwork_rejects_missing_invalid_or_external_inputs() {
+    for invalid in [
+        "../escape.svg",
+        "/abs.png",
+        "C:/bad.png",
+        "a\\b.svg",
+        "mark.jpg",
+        "mark.svg?1",
+        "",
+    ] {
+        let err = NvManifest::parse_toml(&format!("[app]\nicon = {invalid:?}")).unwrap_err();
+        assert!(err.to_string().contains("app.icon"), "{err}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut artwork = Artwork::new(root);
+    for rel in ["missing.svg", "bad.svg", "bad.png", "external.svg"] {
+        if rel == "external.svg" {
+            fs::write(
+                root.join(rel),
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+<image href="../escape.png" width="10" height="10"/></svg>"#,
+            )
+            .unwrap();
+        } else if rel != "missing.svg" {
+            fs::write(root.join(rel), b"invalid").unwrap();
+        }
+        let err = artwork.image(rel).err().expect("broken artwork must fail");
+        assert!(err.contains(rel), "{err}");
+        if rel == "external.svg" {
+            assert!(err.contains("external image"), "{err}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn artwork_symlinks_must_stay_inside_the_app() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    fs::create_dir(&root).unwrap();
+    fs::write(dir.path().join("outside.svg"), WIDE).unwrap();
+    fs::write(root.join("inside.svg"), WIDE).unwrap();
+    symlink("../outside.svg", root.join("escape.svg")).unwrap();
+    symlink("inside.svg", root.join("safe.svg")).unwrap();
+    symlink("..", root.join("link")).unwrap();
+    let mut artwork = Artwork::new(&root);
+    artwork.image("safe.svg").unwrap();
+    for rel in ["escape.svg", "link/outside.svg", "../outside.svg"] {
+        let err = artwork.image(rel).err().expect("escaped the app");
+        assert!(err.contains("traversal"), "{err}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_dev_cache_tracks_icon_contents_and_signed_resources() {
+    use crate::build::apple::macos_bundle::{package_or_reuse_macos_dev_bundle, run_checked};
+    use crate::build::host_cache::HostShell;
+    use std::path::Path;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let out = root.join("out");
+    let icon = root.join("icon.svg");
+    fs::write(&icon, WIDE).unwrap();
+    let info = ManifestAppInfo::new("probe", "1.0.0", "probe");
+    let app = NvManifest::parse_toml("[app]\nexecutable = 'Probe'\nicon = 'icon.svg'").unwrap();
+    let package = |manifest| {
+        package_or_reuse_macos_dev_bundle(
+            &out,
+            root,
+            manifest,
+            &info,
+            HostShell::Skia,
+            Path::new("/usr/bin/true"),
+        )
+        .unwrap()
+        .1
+    };
+    assert!(!package(&app));
+    let bundle = out.join("Probe.app");
+    let contents = bundle.join("Contents");
+    let plist = fs::read_to_string(contents.join("Info.plist")).unwrap();
+    assert!(plist.contains("<key>CFBundleIconFile</key>\n  <string>AppIcon.icns</string>"));
+    let file = contents.join("Resources/AppIcon.icns");
+    let original = fs::read(&file).unwrap();
+    assert!(original.starts_with(b"icns"));
+    assert!(!contents.join("Resources/AppIcon.iconset").exists());
+    let unpack = root.join("Probe.iconset");
+    run_checked(
+        "iconutil",
+        &[
+            "-c".into(),
+            "iconset".into(),
+            "-o".into(),
+            unpack.display().to_string(),
+            file.display().to_string(),
+        ],
+    )
+    .unwrap();
+    for (name, side) in [("icon_16x16.png", 16), ("icon_512x512@2x.png", 1024)] {
+        let image = decode_png(&fs::read(unpack.join(name)).unwrap()).unwrap();
+        assert_eq!((image.width(), image.height()), (side, side));
+        let pixels = image.rgba().as_chunks::<4>().0;
+        assert_eq!(pixels[0][3], 0);
+        assert_eq!(
+            pixels[(side * side / 2 + side / 2) as usize],
+            [32, 64, 96, 255]
+        );
+    }
+    assert!(package(&app));
+    fs::write(&icon, WIDE.replace("#204060", "#008040")).unwrap();
+    assert!(!package(&app));
+    assert_ne!(original, fs::read(&file).unwrap());
+    assert!(package(&app));
+    fs::remove_file(&file).unwrap();
+    assert!(!package(&app));
+    run_checked(
+        "codesign",
+        &[
+            "--verify".into(),
+            "--deep".into(),
+            "--strict".into(),
+            bundle.display().to_string(),
+        ],
+    )
+    .unwrap();
+    let plain = NvManifest::parse_toml("[app]\nexecutable = 'Probe'").unwrap();
+    assert!(!package(&plain));
+    assert!(!file.exists());
+    assert!(
+        !fs::read_to_string(contents.join("Info.plist"))
+            .unwrap()
+            .contains("CFBundleIcon")
+    );
+}

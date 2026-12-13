@@ -10,9 +10,7 @@ use nativeview_cli::manifest::{
 };
 use nativeview_codegen::xml_escape;
 
-use crate::build::splash_assets::{
-    rasterize_android_splash_icon, read_splash_asset, transparent_1x1_png,
-};
+use crate::build::artwork::{Artwork, transparent_1x1_png};
 
 /// Android splash screen density buckets `(qualifier, scale_factor)`.
 pub(crate) const ANDROID_SPLASH_DENSITIES: &[(&str, f32)] = &[
@@ -143,10 +141,11 @@ pub(crate) fn sync_android_splash_res(
             render_android_colors_xml(dark_bg).into_bytes(),
         ));
     }
+    let mut artwork = Artwork::new(manifest_dir);
     if let Some(light_rel) = &splash.image {
-        let (raw, fmt) = read_splash_asset(manifest_dir, light_rel)?;
+        let source = artwork.image(light_rel)?;
         for &(qual, scale) in ANDROID_SPLASH_DENSITIES {
-            let png = rasterize_android_splash_icon(&raw, fmt, splash.image_width, scale)?;
+            let png = source.android_splash(splash.image_width, scale)?;
             desired.push((
                 PathBuf::from(format!("drawable-{qual}/{ANDROID_DRAWABLE_ICON}.png")),
                 png.bytes,
@@ -159,9 +158,9 @@ pub(crate) fn sync_android_splash_res(
         ));
     }
     if let Some(dark_rel) = &splash.dark_image {
-        let (raw, fmt) = read_splash_asset(manifest_dir, dark_rel)?;
+        let source = artwork.image(dark_rel)?;
         for &(qual, scale) in ANDROID_SPLASH_DENSITIES {
-            let png = rasterize_android_splash_icon(&raw, fmt, splash.image_width, scale)?;
+            let png = source.android_splash(splash.image_width, scale)?;
             desired.push((
                 PathBuf::from(format!("drawable-night-{qual}/{ANDROID_DRAWABLE_ICON}.png")),
                 png.bytes,

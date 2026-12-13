@@ -508,7 +508,7 @@ pub(crate) fn synthesize_compose_project(
         &manifest_xml,
         &manifest.emit_android_manifest_xml_for(info, AndroidShell::Compose),
     )?;
-    crate::build::splash_assets::sync_android_splash_res(
+    crate::build::android::splash::sync_android_splash_res(
         manifest_dir,
         manifest.app.splash.as_ref(),
         &project_dir.join("src/main/res"),

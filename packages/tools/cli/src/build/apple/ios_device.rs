@@ -440,7 +440,7 @@ pub(crate) fn build_ios_device_app(
     let entitlements_xml = manifest.emit_ios_entitlements_plist_with_team(team_id.as_deref());
 
     if let Some(splash) = &manifest.app.splash {
-        crate::build::splash_assets::generate_ios_xcassets(
+        crate::build::apple::assets::generate_ios_xcassets(
             &app.manifest_dir,
             splash,
             &out_dir.join("Assets.xcassets"),

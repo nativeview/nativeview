@@ -134,6 +134,20 @@ cargo nv build packages/modules/app-scene/example -t android --shell compose
 cargo nv build packages/modules/app-scene/example -t web
 ```
 
+### App icons
+
+Set `icon` in the `[app]` section of `nativeview.toml`. The path is relative to the app directory. Use a self-contained SVG or PNG. A square source fills the icon. Other shapes are centered and scaled to fit without stretching.
+
+```toml
+[app]
+icon = "assets/mark.svg"
+```
+
+- macOS app bundles include a multi-resolution `AppIcon.icns`. This applies to the AppKit and Skia shells.
+- Windows packages use the icon for the logos in `Package.appxmanifest`. Linux Companion AppDirs use it for the desktop entry.
+
+The icon and `[app.splash]` are independent. You can point both at the same file. Omitting `icon` keeps the platform defaults.
+
 ### Declarative Splash Screen (`[app.splash]` in `nativeview.toml`)
 
 When `nativeview.toml` declares an `[app.splash]` section, `cargo nv build` validates the configuration and generates native OS launch screen artifacts automatically (see the [Splash Screen module docs](/modules/splash) for runtime hold and handoff APIs):
@@ -154,7 +168,7 @@ hold = "first-frame"            # "first-frame" (default) or "manual"
 | **Android (`-t android`)** | Emits `Theme.NvSplash`, `values`/`values-night` colors, `values-v31/styles.xml`, `drawable/nv_splash_layer.xml`, `nv.splash.*` `<meta-data>`, and `mdpi`–`xxxhdpi` adaptive splash PNGs packaged with `aapt2` (View shell) or Gradle/AGP (Compose shell). |
 | **Web (`-t web`)** | Stages splash images under `assets/`, emits `manifest.webmanifest` (`background_color` and `theme_color`) with `<link rel="manifest">`, and injects `#nv-splash` (`data-nv-splash-hold`) + `#nv-splash-style` into `index.html`. |
 | **macOS (`-t macos`)** | Rasterizes `@1x`/`@2x` PNGs (`NvSplashImage`, optional `NvSplashImageDark`) into `Contents/Resources/` and writes `NvSplash*` keys into `Contents/Info.plist`. |
-| **Windows (`-t windows`)** | Draws the image centered on `background` into the `Assets\*.png` logos that `Package.appxmanifest` references. |
+| **Windows (`-t windows`)** | Without `app.icon`, draws the image centered on `background` into the `Assets\*.png` logos that `Package.appxmanifest` references. |
 
 ### Permissions (`[permissions]` in `nativeview.toml`)
 

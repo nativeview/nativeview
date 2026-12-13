@@ -296,7 +296,7 @@ pub(crate) fn build_android_view_apk(
         let res_dir = work_dir.join("res");
         let zip_path = work_dir.join("compiled_res.zip");
         println!("==> Generating Android splash resources and compiling with aapt2...");
-        crate::build::splash_assets::generate_android_splash_res(
+        crate::build::android::splash::generate_android_splash_res(
             &app.manifest_dir,
             splash,
             &res_dir,

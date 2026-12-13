@@ -480,7 +480,7 @@ pub(crate) fn package_ios_sim_app_bundle(
 
     if let Some(splash) = &manifest.app.splash {
         let min_ios = &manifest.apple.min_ios;
-        crate::build::splash_assets::stage_ios_splash_assets_car(manifest_dir, splash, &app_bundle, "iphonesimulator", min_ios)?;
+        crate::build::apple::assets::stage_ios_splash_assets_car(manifest_dir, splash, &app_bundle, "iphonesimulator", min_ios)?;
     }
 
     let ent_xml = manifest.emit_ios_entitlements_plist_with_team(signing.team_id.as_deref());

@@ -69,7 +69,7 @@ fn stage_windows_package_manifest(
     let path = out_dir.join("Package.appxmanifest");
     fs::write(&path, manifest.emit_windows_appxmanifest(&app.manifest_app_info(), executable, arch))
         .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
-    super::splash_assets::write_windows_logos(&app.manifest_dir, manifest.app.splash.as_ref(), out_dir)
+    super::artwork::write_windows_logos(&app.manifest_dir, &manifest.app, out_dir)
 }
 
 fn execute_build(
