@@ -1,0 +1,201 @@
+name: Setup NativeView CLI (nv)
+description: >-
+  Installs optional Rust compilation targets and native build tools (cmake, ninja),
+  optionally caches Cargo and target artifacts, builds the NativeView CLI (`nv`) from
+  an SDK checkout or submodule, and adds it to PATH.
+
+inputs:
+  sdk-root:
+    description: Path to the NativeView SDK checkout or submodule.
+    required: false
+    default: "."
+  target:
+    description: >-
+      Optional Rust target triple(s) to install via `rustup target add`
+      (e.g. `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `wasm32-unknown-unknown`,
+      `aarch64-linux-android`, or a comma/space-separated list).
+    required: false
+    default: ""
+  profile:
+    description: Cargo build profile for `nv` (`release` or `debug`).
+    required: false
+    default: "release"
+  install-cmake-ninja:
+    description: >-
+      When `'true'`, ensures `cmake` and `ninja` are installed on macOS and Linux runners.
+    required: false
+    default: "true"
+  cache:
+    description: >-
+      When `'true'`, caches `~/.cargo/registry`, `~/.cargo/git`, and `<sdk-root>/target`
+      keyed on `<sdk-root>/Cargo.lock` and runner OS/architecture.
+    required: false
+    default: "true"
+
+outputs:
+  nv-path:
+    description: Absolute path to the built `nv` binary (`<sdk-root>/target/<profile>/nv`).
+    value: ${{ steps.build.outputs.nv-path }}
+  sdk-root:
+    description: Resolved absolute path to `sdk-root`.
+    value: ${{ steps.resolve.outputs.sdk-root }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve SDK path and validate inputs
+      id: resolve
+      shell: bash
+      env:
+        INPUT_SDK_ROOT: ${{ inputs.sdk-root }}
+        INPUT_PROFILE: ${{ inputs.profile }}
+      run: |
+        set -euo pipefail
+
+        if [ ! -d "$INPUT_SDK_ROOT" ]; then
+          echo "::error::sdk-root directory does not exist: ${INPUT_SDK_ROOT}"
+          exit 1
+        fi
+
+        SDK_ROOT="$(cd "$INPUT_SDK_ROOT" && pwd -P)"
+        if [ ! -f "${SDK_ROOT}/Cargo.toml" ]; then
+          echo "::error::Cargo.toml not found under sdk-root: ${SDK_ROOT}"
+          exit 1
+        fi
+
+        case "$INPUT_PROFILE" in
+          release|debug)
+            PROFILE="$INPUT_PROFILE"
+            ;;
+          *)
+            echo "::error::Unsupported profile '${INPUT_PROFILE}'. Expected 'release' or 'debug'."
+            exit 1
+            ;;
+        esac
+
+        LOCK_HASH="no-lockfile"
+        if [ -f "${SDK_ROOT}/Cargo.lock" ]; then
+          if command -v sha256sum >/dev/null 2>&1; then
+            LOCK_HASH="$(sha256sum "${SDK_ROOT}/Cargo.lock" | awk '{print $1}')"
+          elif command -v shasum >/dev/null 2>&1; then
+            LOCK_HASH="$(shasum -a 256 "${SDK_ROOT}/Cargo.lock" | awk '{print $1}')"
+          elif command -v openssl >/dev/null 2>&1; then
+            LOCK_HASH="$(openssl dgst -sha256 "${SDK_ROOT}/Cargo.lock" | awk '{print $NF}')"
+          else
+            echo "::warning::No SHA-256 tool found; falling back to unhashed cache key."
+          fi
+        fi
+
+        {
+          echo "sdk-root=${SDK_ROOT}"
+          echo "profile=${PROFILE}"
+          echo "lock-hash=${LOCK_HASH}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Install requested Rust target(s)
+      if: inputs.target != ''
+      shell: bash
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+
+        normalized="$(printf '%s' "$INPUT_TARGET" | tr ',\r\n\t' '    ')"
+        targets=()
+        read -r -a targets <<< "$normalized" || true
+
+        if [ "${#targets[@]}" -gt 0 ]; then
+          echo "Adding Rust target(s): ${targets[*]}"
+          rustup target add "${targets[@]}"
+        fi
+
+    - name: Ensure cmake and ninja are installed
+      if: inputs.install-cmake-ninja == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        need_cmake=false
+        need_ninja=false
+        command -v cmake >/dev/null 2>&1 || need_cmake=true
+        command -v ninja >/dev/null 2>&1 || need_ninja=true
+
+        if [ "$need_cmake" = false ] && [ "$need_ninja" = false ]; then
+          echo "cmake and ninja are already installed."
+          exit 0
+        fi
+
+        os_name="$(uname -s)"
+        case "$os_name" in
+          Darwin)
+            pkgs=()
+            [ "$need_cmake" = true ] && pkgs+=(cmake)
+            [ "$need_ninja" = true ] && pkgs+=(ninja)
+            echo "Installing via Homebrew: ${pkgs[*]}"
+            brew install "${pkgs[@]}"
+            ;;
+          Linux)
+            pkgs=()
+            [ "$need_cmake" = true ] && pkgs+=(cmake)
+            [ "$need_ninja" = true ] && pkgs+=(ninja-build)
+            echo "Installing via apt-get: ${pkgs[*]}"
+            if [ "$(id -u)" -eq 0 ]; then
+              apt-get update
+              apt-get install -y --no-install-recommends "${pkgs[@]}"
+            else
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+            fi
+            ;;
+          *)
+            echo "::warning::Automatic cmake/ninja installation is only supported on macOS and Linux (detected: ${os_name})."
+            ;;
+        esac
+
+    - name: Cache Cargo and NativeView target directory
+      if: inputs.cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          ${{ steps.resolve.outputs.sdk-root }}/target
+        key: nv-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.profile }}-${{ steps.resolve.outputs.lock-hash }}
+        restore-keys: |
+          nv-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.profile }}-
+          nv-cargo-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Build nv CLI and add to PATH
+      id: build
+      shell: bash
+      env:
+        SDK_ROOT: ${{ steps.resolve.outputs.sdk-root }}
+        PROFILE: ${{ steps.resolve.outputs.profile }}
+      run: |
+        set -euo pipefail
+
+        build_args=(build --manifest-path "${SDK_ROOT}/Cargo.toml" -p nativeview-cli --bin nv)
+        if [ "$PROFILE" = "release" ]; then
+          build_args+=(--release)
+        fi
+
+        echo "Running: cargo ${build_args[*]}"
+        cargo "${build_args[@]}"
+
+        BIN_DIR="${SDK_ROOT}/target/${PROFILE}"
+        BIN_NAME="nv"
+        case "$(uname -s)" in
+          MINGW*|MSYS*|CYGWIN*)
+            BIN_NAME="nv.exe"
+            ;;
+        esac
+        NV_PATH="${BIN_DIR}/${BIN_NAME}"
+
+        if [ ! -f "$NV_PATH" ]; then
+          echo "::error::Expected nv binary not found at: ${NV_PATH}"
+          exit 1
+        fi
+
+        echo "${BIN_DIR}" >> "$GITHUB_PATH"
+        echo "nv-path=${NV_PATH}" >> "$GITHUB_OUTPUT"
+        echo "Built nv at ${NV_PATH}"
