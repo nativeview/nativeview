@@ -167,6 +167,7 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
     assert!(css.contains(":where(span.nv){display:inline;"));
     assert!(css.contains("max-width:100%}"));
     assert!(css.contains(":where(.nv-sx span.nv){max-width:none}"));
+    assert!(css.contains(":where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv,p.nv,pre.nv){margin:0}"));
     assert!(css.contains(":where(a.nv)"));
     assert!(css.contains(":where(button.nv)"));
     assert!(!css.contains("}span.nv{"));

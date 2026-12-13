@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web base CSS margin reset for headings and paragraphs
+
+Extended `NV_BASE_RESET_CSS` to reset default user-agent margins on `.nv` heading (`h1`–`h6`) and paragraph (`p`) elements alongside `pre` (`:where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv,p.nv,pre.nv){margin:0}`).
+
+---
+
 ## Backdrop filters (`nv.backdrop_filter`) & conditional `box-shadow` patches
 
 Added the sparse `BackdropFilter` table (`nv.backdrop_filter` with `blur_radius` and `saturate`), `TypedStyle::{backdrop_blur, backdrop_filter}`, `StylePatchExt::{backdrop_blur, backdrop_filter}`, and `PendingStylePatch::{box_shadow, box_shadows, clear_box_shadows}`, with Web CSS emission for `backdrop-filter` / `-webkit-backdrop-filter` and `:hover` / `@media` `box-shadow` overrides.
