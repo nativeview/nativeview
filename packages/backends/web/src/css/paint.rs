@@ -6,7 +6,8 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, ColorSchemeHint, CornerCurve, FontStyle, Interaction,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, ColorSchemeHint, CornerCurve,
+    DropShadow, FontStyle, Interaction,
     InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration,
     Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace, WordBreak,
@@ -20,6 +21,31 @@ use crate::css::box_shape::{
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
+
+pub(crate) fn write_drop_shadow_css(
+    offset_x: f32,
+    offset_y: f32,
+    blur_radius: f32,
+    color: Rgba,
+    out: &mut String,
+) {
+    let c = ColorRgba::from(color);
+    if c.a == 0 {
+        return;
+    }
+    let ox = if offset_x.is_finite() { offset_x } else { 0.0 };
+    let oy = if offset_y.is_finite() { offset_y } else { 0.0 };
+    let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+    out.push_str("filter:drop-shadow(");
+    crate::css::write_px(ox, out);
+    out.push(' ');
+    crate::css::write_px(oy, out);
+    out.push(' ');
+    crate::css::write_px(blur, out);
+    out.push(' ');
+    c.write_css(out);
+    out.push_str(");");
+}
 
 pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &mut String) {
     if !len_dp.is_finite() || len_dp <= 0.0 || axes == ScrollAxes::None {
@@ -311,6 +337,10 @@ pub(super) fn write_visual_and_typography_css(
         if include_compositor {
             write_visual_compositor_decls(v, out);
         }
+    }
+
+    if let Some(ds) = store.try_row::<DropShadow>(id) {
+        write_drop_shadow_css(ds.offset_x(), ds.offset_y(), ds.blur_radius(), ds.color(), out);
     }
 
     if let Some(sc) = store.try_row::<Scroll>(id) {

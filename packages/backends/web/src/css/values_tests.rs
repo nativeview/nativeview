@@ -208,3 +208,57 @@ fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
     );
 }
 
+#[test]
+fn drop_shadow_emits_filter_in_base_and_hover_and_omits_transparent() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, RowPatch};
+    use nativeview_tables::StylePatchExt;
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{DropShadow, Interaction, StateRules};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let visible = tx.create();
+    let transparent = tx.create();
+    tx.set_children(NodeId::ROOT, &[visible, transparent]);
+    tx.edit::<DropShadow>(visible)
+        .offset_x(-12.0)
+        .offset_y(22.0)
+        .blur_radius(18.0)
+        .color(Rgba::new(175, 64, 18, 41));
+    let hover = StateStyleRule::new(
+        InteractionState::HOVER,
+        RowPatch::new().drop_shadow(0.0, 28.0, 24.0, Rgba::new(175, 64, 18, 80)),
+    );
+    tx.edit::<Interaction>(visible)
+        .state_rules(Some(&StateRules::new(vec![hover])));
+    tx.edit::<DropShadow>(transparent)
+        .offset_x(4.0)
+        .offset_y(8.0)
+        .blur_radius(10.0)
+        .color(Rgba::TRANSPARENT);
+    tx.commit_into(&mut changes);
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    assert!(
+        ssr.style_css.contains("filter:drop-shadow(-12px 22px 18px rgba(175,64,18,"),
+        "base CSS missing filter:drop-shadow: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("filter:drop-shadow(0 28px 24px rgba(175,64,18,"),
+        "hover CSS missing filter:drop-shadow: {}",
+        ssr.style_css
+    );
+    assert_eq!(
+        ssr.style_css.matches("filter:drop-shadow(").count(),
+        2,
+        "transparent drop shadow should not emit filter: {}",
+        ssr.style_css
+    );
+}
+
+

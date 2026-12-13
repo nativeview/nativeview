@@ -638,4 +638,23 @@ pub struct Transform {
     pub origin_y: f32,
 }
 
+/// Alpha-channel drop shadow (`filter: drop-shadow(...)` on web; alpha-aware layer shadow on
+/// native hosts). Follows transparent image/SVG silhouettes instead of the rectangular border box.
+#[derive(NvTable)]
+#[nv_table(name = "nv.drop_shadow", storage = "sparse", flags = "publish")]
+pub struct DropShadow {
+    /// Horizontal shadow offset in logical pixels.
+    #[effect(paint)]
+    pub offset_x: f32,
+    /// Vertical shadow offset in logical pixels.
+    #[effect(paint)]
+    pub offset_y: f32,
+    /// Non-negative Gaussian blur radius in logical pixels.
+    #[effect(paint)]
+    pub blur_radius: f32,
+    /// Shadow fill color (`a == 0` disables the drop shadow).
+    #[effect(paint)]
+    pub color: Rgba,
+}
+
 pub use super::responsive::{Responsive, ResponsiveMut, ResponsiveRef};

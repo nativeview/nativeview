@@ -247,6 +247,15 @@ impl TypedStyle {
             if axes & OV_Y != 0 { vis = vis.overflow_y(oy); }
             let _ = vis;
         }
+        if let Some((ox, oy, blur, color)) = self.drop_shadow
+            && !prev.is_some_and(|p| p.drop_shadow == Some((ox, oy, blur, color)))
+        {
+            tx.edit::<nativeview_tables::tables::DropShadow>(node)
+                .offset_x(ox)
+                .offset_y(oy)
+                .blur_radius(blur)
+                .color(Rgba::from(color));
+        }
         if (ov_sm & S_BG == 0)
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
             && let Some(ref fill) = self.background_fill

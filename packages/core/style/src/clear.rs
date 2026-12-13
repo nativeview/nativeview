@@ -448,6 +448,9 @@ impl TypedStyle {
             | (u8::from(ov_extra & OVERRIDE_OVERFLOW_Y != 0) * OV_Y);
         let next_ov = next.map_or(0, |n| n.overflow_axes);
         let dropped_ov = (self.overflow_axes & !next_ov) & !ov_axes;
+        if self.drop_shadow.is_some() && next.is_none_or(|n| n.drop_shadow.is_none()) {
+            tx.detach::<nativeview_tables::tables::DropShadow>(node);
+        }
         let drop_shadows = (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
             && self.box_shadows.is_some()
             && next.is_none_or(|n| n.box_shadows.is_none());

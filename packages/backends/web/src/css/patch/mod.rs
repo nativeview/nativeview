@@ -9,8 +9,8 @@ use nativeview_store::{
     prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, Word,
 };
 use nativeview_tables::tables::{
-    BackgroundFillRes, GridItem, GridLayout, GridTracks, Interaction, Isolation, Layout, Scroll,
-    Transform, Typography, Visual,
+    BackgroundFillRes, DropShadow, GridItem, GridLayout, GridTracks, Interaction, Isolation,
+    Layout, Scroll, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -76,6 +76,8 @@ struct PatchedTables<'a> {
     scw: &'a [Word],
     scm: &'a [u32],
     has_sc: bool,
+    dsw: &'a [Word],
+    has_ds: bool,
     bg_fill_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
     border_shape_id: Option<ResourceId>,
@@ -326,6 +328,21 @@ fn emit_row_patch_decls(
         crate::css::write_transform_decls(&tf, true, out);
     }
 
+    if t.has_ds {
+        let color = DropShadow::COLOR.get(t.dsw);
+        if color.a() == 0 {
+            out.push_str("filter:none;");
+        } else {
+            crate::css::paint::write_drop_shadow_css(
+                DropShadow::OFFSET_X.get(t.dsw),
+                DropShadow::OFFSET_Y.get(t.dsw),
+                DropShadow::BLUR_RADIUS.get(t.dsw),
+                color,
+                out,
+            );
+        }
+    }
+
     if t.has_i && prop_written(t.im, Interaction::CURSOR) {
         out.push_str("cursor:");
         out.push_str(Interaction::CURSOR.get(t.iw).keyword());
@@ -341,6 +358,7 @@ const _: () = {
     assert!(GridItem::DESC.words() <= 8);
     assert!(Interaction::DESC.words() <= 8);
     assert!(Scroll::DESC.words() <= 16);
+    assert!(DropShadow::DESC.words() <= 8);
 };
 
 /// Emits compact CSS declarations for every patched field in a zero-copy [`RowPatchView`],
@@ -407,6 +425,11 @@ pub(crate) fn write_patch_decls_opts(
     scw[..scn].copy_from_slice(Scroll::DESC.defaults);
     let has_sc = patch.apply_table_with_mask::<Scroll>(&mut scw[..scn], &mut scm[..scn]);
 
+    let dsn = DropShadow::DESC.words();
+    let mut dsw = [0u32; 8];
+    dsw[..dsn].copy_from_slice(DropShadow::DESC.defaults);
+    let has_ds = patch.apply_table::<DropShadow>(&mut dsw[..dsn]);
+
     emit_row_patch_decls(
         PatchedTables {
             lw: &lw[..ln],
@@ -429,6 +452,8 @@ pub(crate) fn write_patch_decls_opts(
             scw: &scw[..scn],
             scm: &scm[..scn],
             has_sc,
+            dsw: &dsw[..dsn],
+            has_ds,
             bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
             border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),

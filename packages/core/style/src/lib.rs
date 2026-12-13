@@ -260,6 +260,8 @@ pub struct TypedStyle {
     pub transform: Option<Transform2D>,
     /// Gradient or multi-layer background fill overriding flat color.
     pub background_fill: Option<BackgroundFill>,
+    /// Alpha-channel drop shadow `(offset_x, offset_y, blur_radius, color)`.
+    pub drop_shadow: Option<(f32, f32, f32, ColorRgba)>,
     /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
     pub clip_path: Option<BoxShape>,
     /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
@@ -335,6 +337,7 @@ impl TypedStyle {
             extension: ext::StyleExtensions::Empty,
             transform: None,
             background_fill: None,
+            drop_shadow: None,
             clip_path: None,
             border_shape: None,
             show_on: None,

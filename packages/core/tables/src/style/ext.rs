@@ -17,10 +17,10 @@ use crate::snapshots::{
 use crate::style_layers::dim_to_length;
 use crate::tables::{
     AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction, Display,
-    FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation, JustifyContent, Layout,
-    Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents,
-    Scroll, TextAlign, TextDecoration, TextTransform, TouchAction, Transform, Typography,
-    UserSelect, Visibility, Visual, WhiteSpace,
+    DropShadow, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation, JustifyContent,
+    Layout, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerCaptureMode,
+    PointerEvents, Scroll, TextAlign, TextDecoration, TextTransform, TouchAction, Transform,
+    Typography, UserSelect, Visibility, Visual, WhiteSpace,
 };
 use crate::transform::Transform2D;
 
@@ -574,6 +574,23 @@ pub trait StylePatchExt: Sized {
         self.row_patch_mut()
             .set(Transform::ORIGIN_X, if ox.is_finite() { ox } else { 0.5 })
             .set(Transform::ORIGIN_Y, if oy.is_finite() { oy } else { 0.5 });
+        self
+    }
+    /// Sets an alpha-channel drop shadow (`DropShadow` / `filter: drop-shadow(...)`).
+    #[inline]
+    fn drop_shadow(
+        mut self,
+        offset_x: f32,
+        offset_y: f32,
+        blur_radius: f32,
+        color: impl Into<Rgba>,
+    ) -> Self {
+        let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+        self.row_patch_mut()
+            .set(DropShadow::OFFSET_X, sanitize(offset_x))
+            .set(DropShadow::OFFSET_Y, sanitize(offset_y))
+            .set(DropShadow::BLUR_RADIUS, blur)
+            .set(DropShadow::COLOR, color.into());
         self
     }
 

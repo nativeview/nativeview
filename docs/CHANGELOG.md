@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Alpha-channel drop shadows (`nv.drop_shadow`)
+
+Added the sparse `DropShadow` table (`nv.drop_shadow`), `TypedStyle::drop_shadow(offset_x, offset_y, blur_radius, color)`, and `StylePatchExt::drop_shadow(...)` so transparent images and SVGs can cast silhouette-following drop shadows (`filter: drop-shadow(...)` on web, including `:hover` and conditional patches).
+
+---
+
 ## Web SSR CSS minification, view transitions and soft-navigation hook
 
 `nativeview-backend-web` now exports `minify_css` for spec-safe CSS minification, enables cross-document `@view-transition{navigation:auto}` by default on emitted SSR/static documents (opt-out via `SsrDocumentOptions::disable_view_transitions`), and dispatches `nv:navigate` on `window` (and syncs `documentElement.lang`) when the built-in soft-navigation script swaps `#nv-root`.

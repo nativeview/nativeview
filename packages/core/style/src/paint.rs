@@ -30,6 +30,23 @@ impl TypedStyle {
         self
     }
 
+    /// Sets an alpha-channel drop shadow (`filter: drop-shadow(...)` on web; alpha-aware layer
+    /// shadow on native hosts). Non-finite offsets become `0.0`; `blur_radius` is clamped `>= 0.0`.
+    #[inline]
+    pub fn drop_shadow(
+        mut self,
+        offset_x: f32,
+        offset_y: f32,
+        blur_radius: f32,
+        color: ColorRgba,
+    ) -> Self {
+        let ox = if offset_x.is_finite() { offset_x } else { 0.0 };
+        let oy = if offset_y.is_finite() { offset_y } else { 0.0 };
+        let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+        self.drop_shadow = Some((ox, oy, blur, color));
+        self
+    }
+
     /// Sets a wide-gamut or HDR solid background fill (`Display P3`, `Rec.2020`, `Linear sRGB`,
     /// `Linear Display P3`) with zero dense-table word overhead.
     #[inline]
