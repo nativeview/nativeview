@@ -73,11 +73,13 @@ pub const RENDERERS: &[Required] = &[
             "PathBuilder",
             "quad_to",
             "cubic_to",
-            "FillRule::EvenOdd",
-            "fill_path",
-            "stroke_path",
+            "paint_svg_path(",
             "visit_ops",
         ],
+    },
+    Required {
+        file: "packages/modules/svg/tui/src/paint.rs",
+        tokens: &["FillRule::EvenOdd", "target.fill_path(", "target.stroke_path("],
     },
     Required {
         file: "packages/modules/svg/windows/D2D.cpp",
