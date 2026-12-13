@@ -12,14 +12,17 @@ use std::sync::{Mutex, OnceLock, RwLock};
 
 use nativeview_abi::xxh64;
 use skia_safe::gpu::ContextOptions;
+#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+use skia_safe::wrapper::PointerWrapper;
+#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+use skia_safe::Data;
 
 const MAGIC: &[u8; 4] = b"NVPC";
 const FORMAT_VERSION: u32 = 1;
 const MAX_ENTRIES: usize = 512;
 const MAX_TOTAL_BYTES: usize = 8 * 1024 * 1024;
-const CONTEXT_OPTIONS_PERSISTENT_CACHE_OFFSET: usize = 24;
-const SKIA_DATA_SPAN_PTR_OFFSET: usize = 24;
-const SKIA_DATA_SPAN_SIZE_OFFSET: usize = 32;
+const CONTEXT_OPTIONS_PERSISTENT_CACHE_OFFSET: usize = 3 * std::mem::size_of::<*const c_void>();
+const CONTEXT_OPTIONS_MIN_STAGING_OFFSET: usize = 5 * std::mem::size_of::<*const c_void>();
 
 /// Runtime statistics for the persistent Skia shader cache.
 #[cfg(test)]
@@ -33,8 +36,9 @@ pub(crate) struct PersistentCacheStats {
 
 #[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
 unsafe extern "C" {
-    fn C_SkData_MakeWithCopy(data: *const c_void, length: usize) -> *mut c_void;
+    fn C_SkData_ref(data: *const c_void);
     fn C_SkData_unref(data: *const c_void);
+    fn C_SkData_unique(data: *const c_void) -> bool;
     fn nv_skia_persistent_cache_create(
         ctx: *mut c_void,
         load_fn: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void,
@@ -319,49 +323,77 @@ fn decode_cache_file(
 mod native_bridge {
     use super::*;
 
-    /// Reads the byte slice from a live `const SkData*` after ABI self-probe verification.
+    /// Borrows a live `const SkData*` as a ref-counted [`Data`] handle via `skia-safe`'s
+    /// bindgen-backed [`PointerWrapper`] (zero hardcoded `SkData` field offsets).
+    ///
+    /// Acquires one extra ref via `C_SkData_ref` before wrapping so dropping the returned
+    /// [`Data`] decrements only our temporary ref and leaves Skia's own reference intact.
     ///
     /// # Safety
-    /// `sk_data` must be a valid, live `const SkData*` whose `fSpan` layout was verified by
-    /// [`verify_skia_abi`].
-    unsafe fn sk_data_as_slice<'a>(sk_data: *const c_void) -> &'a [u8] {
+    /// `sk_data` must be null or a valid, live `const SkData*` for the duration of the call.
+    unsafe fn borrow_sk_data(sk_data: *const c_void) -> Option<Data> {
         if sk_data.is_null() {
-            return &[];
+            return None;
         }
-        let base = sk_data.cast::<u8>();
-        // SAFETY: Verified by `verify_skia_abi()` that `SkData::fSpan` holds `{ fPtr, fSize }`
-        // at offsets 24 and 32.
-        let (ptr, len) = unsafe {
-            (
-                *base.add(SKIA_DATA_SPAN_PTR_OFFSET).cast::<*const u8>(),
-                *base.add(SKIA_DATA_SPAN_SIZE_OFFSET).cast::<usize>(),
-            )
-        };
-        if ptr.is_null() || len == 0 {
-            return &[];
+        // SAFETY: `sk_data` is a live `const SkData*`; incrementing its refcount transfers one
+        // balanced reference into `Data`, whose `Drop` calls `C_SkData_unref`.
+        unsafe {
+            C_SkData_ref(sk_data);
+            Data::wrap(sk_data.cast_mut().cast())
         }
-        // SAFETY: `SkData` owns immutable bytes `[ptr..ptr+len]` for the duration of the callback.
-        unsafe { std::slice::from_raw_parts(ptr, len) }
     }
 
     pub(super) fn verify_skia_abi() -> bool {
         static OK: OnceLock<bool> = OnceLock::new();
         *OK.get_or_init(|| {
-            if std::mem::size_of::<ContextOptions>() != 144
-                || std::mem::offset_of!(ContextOptions, minimum_staging_buffer_size) != 40
+            if std::mem::offset_of!(ContextOptions, minimum_staging_buffer_size)
+                != CONTEXT_OPTIONS_MIN_STAGING_OFFSET
             {
                 return false;
             }
+            #[cfg(target_pointer_width = "64")]
+            if std::mem::size_of::<ContextOptions>() != 144 {
+                return false;
+            }
+            let default_opts = ContextOptions::new();
+            // SAFETY: `CONTEXT_OPTIONS_PERSISTENT_CACHE_OFFSET` sits two pointer slots before
+            // `minimum_staging_buffer_size` (verified above) in `#[repr(C)]` `ContextOptions`.
+            let initial_slot = unsafe {
+                *std::ptr::from_ref(&default_opts)
+                    .cast::<u8>()
+                    .add(CONTEXT_OPTIONS_PERSISTENT_CACHE_OFFSET)
+                    .cast::<*mut c_void>()
+            };
+            if !initial_slot.is_null() {
+                return false;
+            }
+
             const PROBE: &[u8] = b"NV_SKIA_ABI_PROBE";
-            // SAFETY: Creates a temporary SkData copy, inspects its fSpan offsets, and releases it.
+            let raw = PointerWrapper::unwrap(Data::new_copy(PROBE)).cast::<c_void>();
+            if raw.is_null() {
+                return false;
+            }
+            // SAFETY: `raw` is a newly created refcount-1 `SkData*` owned by this probe.
+            // `borrow_sk_data` increments the refcount (so `C_SkData_unique` becomes false),
+            // reads bytes via bindgen-backed `Data::as_bytes()`, and drops its handle (restoring
+            // `C_SkData_unique` to true) before `C_SkData_unref` frees the original reference.
             unsafe {
-                let raw = C_SkData_MakeWithCopy(PROBE.as_ptr().cast(), PROBE.len());
-                if raw.is_null() {
+                if !C_SkData_unique(raw) {
+                    C_SkData_unref(raw);
                     return false;
                 }
-                let matched = sk_data_as_slice(raw) == PROBE;
+                let (matched, shared_while_borrowed) = match borrow_sk_data(raw) {
+                    Some(borrowed) => {
+                        let shared = !C_SkData_unique(raw);
+                        let eq = borrowed.as_bytes() == PROBE;
+                        drop(borrowed);
+                        (eq, shared)
+                    }
+                    None => (false, false),
+                };
+                let unique_after_drop = C_SkData_unique(raw);
                 C_SkData_unref(raw);
-                matched
+                matched && shared_while_borrowed && unique_after_drop
             }
         })
     }
@@ -371,13 +403,16 @@ mod native_bridge {
             return std::ptr::null_mut();
         }
         std::panic::catch_unwind(|| {
-            // SAFETY: `ctx` is a leaked `'static` `DiskShaderCache` pointer; `key` is a valid SkData.
-            let (cache, key_bytes) = unsafe { (&*ctx.cast::<DiskShaderCache>(), sk_data_as_slice(key)) };
-            let Some(val) = cache.load_bytes(key_bytes) else {
+            // SAFETY: `ctx` is a leaked `'static` `DiskShaderCache` pointer; `key` is a live `SkData*`.
+            let (cache, key_data) = unsafe { (&*ctx.cast::<DiskShaderCache>(), borrow_sk_data(key)) };
+            let Some(key_data) = key_data else {
                 return std::ptr::null_mut();
             };
-            // SAFETY: Returns a newly allocated refcount-1 `SkData*` owned by caller's `sk_sp<SkData>`.
-            unsafe { C_SkData_MakeWithCopy(val.as_ptr().cast(), val.len()) }
+            let Some(val) = cache.load_bytes(key_data.as_bytes()) else {
+                return std::ptr::null_mut();
+            };
+            // Transfers a refcount-1 `SkData*` owned by caller's `NvSkDataSp` (`sk_sp<SkData>`).
+            PointerWrapper::unwrap(Data::new_copy(&val)).cast::<c_void>()
         })
         .unwrap_or(std::ptr::null_mut())
     }
@@ -387,11 +422,14 @@ mod native_bridge {
             return;
         }
         let _ = std::panic::catch_unwind(|| {
-            // SAFETY: `ctx` is a leaked `'static` `DiskShaderCache`; `key`/`data` are valid SkData.
-            let (cache, key_bytes, val_bytes) = unsafe {
-                (&*ctx.cast::<DiskShaderCache>(), sk_data_as_slice(key), sk_data_as_slice(data))
+            // SAFETY: `ctx` is a leaked `'static` `DiskShaderCache`; `key`/`data` are live `SkData*`.
+            let (cache, key_data, val_data) = unsafe {
+                (&*ctx.cast::<DiskShaderCache>(), borrow_sk_data(key), borrow_sk_data(data))
             };
-            cache.store_bytes(key_bytes, val_bytes);
+            let (Some(key_data), Some(val_data)) = (key_data, val_data) else {
+                return;
+            };
+            cache.store_bytes(key_data.as_bytes(), val_data.as_bytes());
         });
     }
 
@@ -427,11 +465,11 @@ mod native_bridge {
         Some((cache, cpp_ptr))
     }
 
-    /// Attaches `cpp_ptr` to `opts.persistent_cache` (private field at verified offset 24).
+    /// Attaches `cpp_ptr` to `opts.persistent_cache` (verified private slot in `ContextOptions`).
     pub(super) fn attach_to_options(opts: &mut ContextOptions, cpp_ptr: *mut c_void) {
-        // SAFETY: `ContextOptions` is `#[repr(C)]`, `verify_skia_abi()` verified struct size (144)
-        // and `minimum_staging_buffer_size` offset (40), confirming `fPersistentCache` sits at
-        // offset 24 (`skia-bindings` `GrContextOptions::fPersistentCache`).
+        // SAFETY: `ContextOptions` is `#[repr(C)]`, and `verify_skia_abi()` verified that
+        // `minimum_staging_buffer_size` sits at `5 * ptr_size` and the slot at `3 * ptr_size`
+        // starts null, matching `skia-bindings` `GrContextOptions::fPersistentCache`.
         unsafe {
             let slot = std::ptr::from_mut(opts)
                 .cast::<u8>()
@@ -502,6 +540,11 @@ pub(crate) fn attach_persistent_cache_at_path(
     let (cache, cpp_ptr) = native_bridge::get_or_open_native(path)?;
     native_bridge::attach_to_options(opts, cpp_ptr);
     Some(cache)
+}
+
+#[cfg(all(test, any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+pub(crate) fn verify_skia_abi() -> bool {
+    native_bridge::verify_skia_abi()
 }
 
 #[cfg(all(test, any(feature = "skia-metal", feature = "skia-vulkan"), unix))]

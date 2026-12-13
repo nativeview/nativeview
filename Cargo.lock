@@ -3765,6 +3765,7 @@ dependencies = [
  "ash",
  "base64",
  "block2 0.6.2",
+ "cc",
  "cosmic-text",
  "criterion",
  "flate2",

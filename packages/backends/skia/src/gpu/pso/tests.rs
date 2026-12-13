@@ -18,6 +18,15 @@ fn tuned_context_options_sets_expected_ganesh_defaults() {
     assert!(opts.suppress_prints);
 }
 
+#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+#[test]
+fn skia_abi_probe_verifies_data_roundtrip_and_refcount_balance() {
+    assert!(
+        super::disk_cache::verify_skia_abi(),
+        "Skia ContextOptions + Data PointerWrapper ABI probe must succeed"
+    );
+}
+
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 mod metal_bench {
     use std::time::Instant;
@@ -156,7 +165,7 @@ mod metal_bench {
     fn median_u128(mut v: Vec<u128>) -> u128 {
         v.sort_unstable();
         let mid = v.len() / 2;
-        if v.len() % 2 == 0 {
+        if v.len().is_multiple_of(2) {
             (v[mid - 1] + v[mid]) / 2
         } else {
             v[mid]

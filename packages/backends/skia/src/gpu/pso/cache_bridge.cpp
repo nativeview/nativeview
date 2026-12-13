@@ -55,6 +55,8 @@ public:
         return NvSkDataSp(load_fn_ ? load_fn_(ctx_, &key) : nullptr);
     }
 
+    using NvGrPersistentCacheBase::store;
+
     void store(const SkData& key, const SkData& data) override {
         if (store_fn_) {
             store_fn_(ctx_, &key, &data);
