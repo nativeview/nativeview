@@ -217,6 +217,7 @@ pub(crate) fn build_ios_sim_companion(
         &shell_bin,
         None,
         &signing,
+        false,
     )?;
     let zip = ios_sim_zip_path(&plan.out_dir, &manifest.resolved_executable(&info), &info.package_version);
     run_resolved_command(&build_ios_sim_zip_command(&bundle.app_bundle, &zip), &BTreeMap::new())?;
@@ -335,6 +336,7 @@ pub(crate) fn build_ios_companion(
         cargo_target_dir: &app.target_directory,
         framework_bundle_id: &format!("{bundle_id}.nvapp"),
         app: &manifest.app,
+        app_clip: None,
     })?;
     if open_xcode {
         let _ = Command::new("open").arg(&xcode_out.xcodeproj_dir).status();

@@ -11,10 +11,12 @@ use nativeview_abi::xxh64;
 use nativeview_cli::manifest::NvManifest;
 
 use super::devicectl::resolve_apple_team_id;
-use super::ios_bundle::{ios_cargo_env, ios_runtime_staticlib_spec, resolve_apple_sdk};
+use super::ios_bundle::{
+    ios_cargo_env, ios_runtime_staticlib_spec, report_app_clip_size, resolve_apple_sdk,
+};
 use super::macos_bundle::run_checked;
 use super::xcode_proj::emit_ios_xcode_project;
-use super::xcode_script::IosXcodeProjectSpec;
+use super::xcode_script::{IosAppClipXcodeSpec, IosXcodeProjectSpec};
 use crate::build::export_pkg::native_libs::{
     assemble_ios_framework_slice, has_rust_target_installed, ios_dynamic_framework_rustc_args,
     IOS_DEVICE_RUST_TARGET,
@@ -40,6 +42,8 @@ pub(crate) struct IosDeviceBuildOptions {
     pub team_id: Option<String>,
     pub xcode_only: bool,
     pub open_xcode: bool,
+    pub app_clip: bool,
+    pub clip_url: Option<String>,
 }
 
 /// Output produced by [`build_ios_device_app`].
@@ -100,6 +104,25 @@ pub(crate) fn ios_device_app_cdylib_spec(
         env: ios_cargo_env(sdkroot, min_ios),
         expected_suffix: ".dylib".to_owned(),
     }
+}
+
+/// Cargo spec to cross-compile an App Clip `cdylib` for `aarch64-apple-ios`.
+pub(crate) fn ios_device_app_clip_cdylib_spec(
+    app: &AppContext,
+    clip: &nativeview_cli::manifest::AppleAppClipSection,
+    release: bool,
+    sdkroot: Option<&str>,
+    min_ios: &str,
+) -> BuildArtifactSpec {
+    let mut spec = ios_device_app_cdylib_spec(app, release, sdkroot, min_ios);
+    if let Some(pkg) = &clip.package {
+        spec.package = pkg.clone();
+        spec.package_id = String::new();
+        spec.artifact_name = pkg.replace('-', "_");
+    }
+    spec.no_default_features = clip.no_default_features;
+    spec.features = clip.features.clone();
+    spec
 }
 
 /// Deterministic CMake configure args for `hosts/ios-shell` static host archive (`iphoneos` / `iphonesimulator`).
@@ -327,6 +350,11 @@ pub(crate) fn build_ios_device_app(
     release: bool,
     opts: &IosDeviceBuildOptions,
 ) -> Result<IosDeviceBuildOutput, String> {
+    if opts.app_clip && manifest.apple.app_clip.is_none() {
+        return Err(
+            "--app-clip requires an `[apple.app_clip]` section in nativeview.toml".to_owned(),
+        );
+    }
     if !has_rust_target_installed(IOS_DEVICE_RUST_TARGET, &app.workspace_root) {
         return Err(format!(
             "Rust target '{IOS_DEVICE_RUST_TARGET}' is not installed. Run: rustup target add {IOS_DEVICE_RUST_TARGET}"
@@ -343,6 +371,9 @@ pub(crate) fn build_ios_device_app(
     fs::create_dir_all(out_dir)
         .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
 
+    let clip_distinct_fw = manifest.apple.app_clip.as_ref().is_some_and(|c| {
+        c.package.is_some() || c.no_default_features || !c.features.is_empty()
+    });
     let framework_dir = if opts.pair_only {
         println!(
             "==> Skipping iOS (aarch64-apple-ios) app cross-compile (live-pairing thin client; Rust app runs on Mac)."
@@ -368,6 +399,27 @@ pub(crate) fn build_ios_device_app(
             "iPhoneOS",
             &dylib,
         )?;
+        if let Some(clip) = manifest.apple.app_clip.as_ref()
+            && clip_distinct_fw
+        {
+            let clip_spec = ios_device_app_clip_cdylib_spec(app, clip, release, Some(&sdkroot), min_ios);
+            println!(
+                "==> Building App Clip cdylib '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
+                clip_spec.package
+            );
+            let clip_dylib = build_artifact_with_rustc_args(&clip_spec, &rustc_args)?;
+            let clip_fw_root = out_dir.join("ClipFrameworks");
+            let clip_fw_id = format!("{}.nvapp", manifest.resolved_app_clip_id(&info));
+            let _ = assemble_ios_framework_slice(
+                &clip_fw_root,
+                NV_APP_FRAMEWORK_NAME,
+                &clip_fw_id,
+                &info.package_version,
+                min_ios,
+                "iPhoneOS",
+                &clip_dylib,
+            )?;
+        }
         Some(fw)
     };
 
@@ -439,6 +491,40 @@ pub(crate) fn build_ios_device_app(
     }
     let entitlements_xml = manifest.emit_ios_entitlements_plist_with_team(team_id.as_deref());
 
+    let clip_exe = manifest.apple.app_clip.as_ref().map(|_| manifest.resolved_app_clip_executable(&info));
+    let clip_disp = manifest.apple.app_clip.as_ref().map(|_| manifest.resolved_app_clip_name(&info));
+    let clip_bid = manifest.apple.app_clip.as_ref().map(|_| manifest.resolved_app_clip_id(&info));
+    let clip_fw_bid = clip_bid.as_deref().map(|id| format!("{id}.nvapp"));
+    let clip_pkg = manifest.apple.app_clip.as_ref().map(|c| {
+        c.package.clone().unwrap_or_else(|| app.package_name.clone())
+    });
+    let clip_lib = manifest.apple.app_clip.as_ref().map(|c| {
+        c.package.as_deref().map(|p| p.replace('-', "_")).unwrap_or_else(|| app.lib_name.clone())
+    });
+    let clip_plist = manifest.apple.app_clip.as_ref().and_then(|_| {
+        if !release || opts.pair_only {
+            manifest.emit_ios_app_clip_sim_info_plist(&info)
+        } else {
+            manifest.emit_ios_app_clip_info_plist(&info)
+        }
+    });
+    let clip_ent = manifest
+        .emit_ios_app_clip_entitlements_plist_with_team(&info, team_id.as_deref());
+    let app_clip_spec = manifest.apple.app_clip.as_ref().map(|clip| IosAppClipXcodeSpec {
+        executable: clip_exe.as_deref().unwrap(),
+        display_name: clip_disp.as_deref().unwrap(),
+        bundle_id: clip_bid.as_deref().unwrap(),
+        info_plist_xml: clip_plist.as_deref().unwrap(),
+        entitlements_xml: clip_ent.as_deref().unwrap(),
+        invocation_url: opts.clip_url.as_deref().or(clip.invocation_url.as_deref()),
+        app_package_name: clip_pkg.as_deref().unwrap(),
+        app_lib_name: clip_lib.as_deref().unwrap(),
+        no_default_features: clip.no_default_features,
+        features: &clip.features,
+        distinct_framework: clip_distinct_fw,
+        framework_bundle_id: clip_fw_bid.as_deref().unwrap(),
+    });
+
     println!("==> Generating {executable}.xcodeproj...");
     let xcode_out = emit_ios_xcode_project(&IosXcodeProjectSpec {
         out_dir,
@@ -459,6 +545,7 @@ pub(crate) fn build_ios_device_app(
         cargo_target_dir: &app.target_directory,
         framework_bundle_id: &framework_bundle_id,
         app: &manifest.app,
+        app_clip: app_clip_spec,
     })?;
 
     if opts.open_xcode {
@@ -471,7 +558,7 @@ pub(crate) fn build_ios_device_app(
             xcodeproj_dir: xcode_out.xcodeproj_dir,
             app_bundle: None,
             framework_dir,
-            bundle_id,
+            bundle_id: if opts.app_clip { clip_bid.unwrap_or(bundle_id) } else { bundle_id },
             team_id,
         });
     }
@@ -494,17 +581,27 @@ pub(crate) fn build_ios_device_app(
         ));
     };
 
+    let scheme_name = if opts.app_clip {
+        clip_exe.as_deref().unwrap_or(&executable)
+    } else {
+        &executable
+    };
+    let result_bundle_id = if opts.app_clip {
+        clip_bid.unwrap_or(bundle_id)
+    } else {
+        bundle_id
+    };
     let config = if release { "Release" } else { "Debug" };
     let derived_data = out_dir.join("DerivedData");
     println!(
-        "==> Building & signing {executable}.app via xcodebuild ({config}, team={resolved_team})..."
+        "==> Building & signing {scheme_name}.app via xcodebuild ({config}, team={resolved_team})..."
     );
     let status = Command::new("xcodebuild")
         .args([
             "-project",
             &xcode_out.xcodeproj_dir.display().to_string(),
             "-scheme",
-            &executable,
+            scheme_name,
             "-configuration",
             config,
             "-sdk",
@@ -523,28 +620,38 @@ pub(crate) fn build_ios_device_app(
     if !status.success() {
         return Err(format!(
             "`xcodebuild` failed with {status}.\n\
-             Tip: open '{}' in Xcode to inspect signing/provisioning or verify your Apple Team & Bundle ID ('{bundle_id}').",
+             Tip: open '{}' in Xcode to inspect signing/provisioning or verify your Apple Team & Bundle ID ('{result_bundle_id}').",
             xcode_out.xcodeproj_dir.display()
         ));
     }
 
-    let app_bundle = derived_data
+    let products_dir = derived_data
         .join("Build")
         .join("Products")
-        .join(format!("{config}-iphoneos"))
-        .join(format!("{executable}.app"));
+        .join(format!("{config}-iphoneos"));
+    let app_bundle = products_dir.join(format!("{scheme_name}.app"));
     if !app_bundle.is_dir() {
         return Err(format!(
             "`xcodebuild` succeeded but expected app bundle was not found at '{}'",
             app_bundle.display()
         ));
     }
+    if let Some(cexe) = clip_exe.as_deref() {
+        let clip_bundle = if opts.app_clip {
+            app_bundle.clone()
+        } else {
+            app_bundle.join("AppClips").join(format!("{cexe}.app"))
+        };
+        if clip_bundle.is_dir() {
+            report_app_clip_size(&clip_bundle);
+        }
+    }
 
     Ok(IosDeviceBuildOutput {
         xcodeproj_dir: xcode_out.xcodeproj_dir,
         app_bundle: Some(app_bundle),
         framework_dir,
-        bundle_id,
+        bundle_id: result_bundle_id,
         team_id,
     })
 }

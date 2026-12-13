@@ -419,6 +419,7 @@ pub(crate) fn launch_ios_device_app(
     bundle_id: &str,
     device_query: Option<&str>,
     pair_uri: Option<&str>,
+    clip_url: Option<&str>,
     shell_args: &[String],
 ) -> Result<(), String> {
     let nanos = SystemTime::now()
@@ -475,11 +476,18 @@ pub(crate) fn launch_ios_device_app(
         "--device",
         &device.identifier,
     ]);
+    let mut env_map = serde_json::Map::new();
     if let Some(uri) = pair_uri {
         if uri.starts_with("nv://") {
             launch.args(["--payload-url", uri]);
         }
-        let env_json = serde_json::json!({ "NV_PAIR_CONNECT": uri }).to_string();
+        env_map.insert("NV_PAIR_CONNECT".to_owned(), serde_json::Value::String(uri.to_owned()));
+    }
+    if let Some(url) = clip_url {
+        env_map.insert("_XCAppClipURL".to_owned(), serde_json::Value::String(url.to_owned()));
+    }
+    if !env_map.is_empty() {
+        let env_json = serde_json::Value::Object(env_map).to_string();
         launch.args(["--environment-variables", &env_json]);
     }
     launch.arg(bundle_id);

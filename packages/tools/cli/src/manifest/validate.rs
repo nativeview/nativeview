@@ -76,6 +76,62 @@ pub(crate) fn validate_app_id(field: &'static str, value: &str) -> Result<String
     Ok(trimmed)
 }
 
+/// Validates an Apple Associated Domains entry (e.g. `applinks:example.com`,
+/// `appclips:example.com`, `webcredentials:example.com`, `activitycontinuation:example.com`).
+/// When `default_service` is provided and `value` has no `:` prefix, prepends `<default_service>:`.
+pub(crate) fn validate_associated_domain(
+    field: &'static str,
+    value: &str,
+    default_service: Option<&str>,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if trimmed.chars().any(char::is_whitespace) || trimmed.contains('/') {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid associated domain '{value}' (expected '<service>:<domain>' with no whitespace or '/')"
+            ),
+        });
+    }
+    let (service, domain) = match trimmed.split_once(':') {
+        Some((s, d)) => (s, d),
+        None => match default_service {
+            Some(s) => (s, trimmed.as_str()),
+            None => {
+                return Err(ManifestError::InvalidField {
+                    field,
+                    reason: format!(
+                        "invalid associated domain '{value}' (expected '<service>:<domain>', e.g. 'applinks:example.com')"
+                    ),
+                });
+            }
+        },
+    };
+    const VALID_SERVICES: &[&str] = &[
+        "applinks",
+        "appclips",
+        "webcredentials",
+        "activitycontinuation",
+        "managedapp",
+    ];
+    if !VALID_SERVICES.contains(&service) {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "unsupported associated domain service '{service}' in '{value}' (expected one of: applinks, appclips, webcredentials, activitycontinuation)"
+            ),
+        });
+    }
+    let host_part = domain.split('?').next().unwrap_or("");
+    if host_part.is_empty() || !host_part.contains('.') {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!("invalid associated domain host in '{value}'"),
+        });
+    }
+    Ok(format!("{service}:{domain}"))
+}
+
 pub(crate) fn validate_rel_asset_path(field: &'static str, value: &str) -> Result<String, ManifestError> {
     validate_rel_path_inner(field, value, false)
 }

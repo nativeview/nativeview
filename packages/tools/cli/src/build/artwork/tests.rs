@@ -255,6 +255,7 @@ fn signed_simulator_icon_matches_actool_plist_with_and_without_splash() {
             Path::new("/usr/bin/true"),
             None,
             &signing,
+            false,
         )
         .unwrap();
         let plist = Command::new("plutil")

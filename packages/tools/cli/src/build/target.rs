@@ -106,6 +106,7 @@ pub(crate) struct AppBuildOptions {
     pub open: bool,
     pub dry_run: bool,
     pub companion: bool,
+    pub app_clip: bool,
     pub signing: SigningCliArgs,
 }
 
@@ -126,6 +127,8 @@ pub(crate) struct AppRunOptions {
     pub pair_only: bool,
     pub pair_uri: Option<String>,
     pub pair_dev: bool,
+    pub app_clip: bool,
+    pub clip_url: Option<String>,
     pub dry_run: bool,
     pub shell_args: Vec<String>,
     pub signing: SigningCliArgs,
@@ -438,6 +441,7 @@ pub(crate) fn validate_build_target_flags(
     open: bool,
     has_team: bool,
     pair_only: bool,
+    app_clip: bool,
 ) -> Result<(), String> {
     if has_platforms {
         return Err(format!(
@@ -467,6 +471,12 @@ pub(crate) fn validate_build_target_flags(
             target.as_str()
         ));
     }
+    if app_clip && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim) {
+        return Err(format!(
+            "--app-clip is only supported with --target ios or --target ios-sim (got --target {})",
+            target.as_str()
+        ));
+    }
     Ok(())
 }
 
@@ -492,6 +502,14 @@ pub(crate) fn validate_run_target_flags(
     {
         return Err(format!(
             "--device is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
+            target.as_str()
+        ));
+    }
+    if (opts.app_clip || opts.clip_url.is_some())
+        && !matches!(target, BuildTarget::IosSim | BuildTarget::Ios)
+    {
+        return Err(format!(
+            "--app-clip and --clip-url are only supported with --target ios or --target ios-sim (got --target {})",
             target.as_str()
         ));
     }

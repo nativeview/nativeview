@@ -46,8 +46,8 @@ pub use splash::{
 pub use linux::LinuxSection;
 pub use types::{
     AndroidAppLink, AndroidFeature, AndroidPermission, AndroidSection, AndroidShell,
-    AppPresenceConfig, AppSection, AppShellSection, AppleSection, EntitlementValue,
-    ManifestAppInfo, ManifestError, NvManifest, WebExtensionSection, WebSection,
+    AppPresenceConfig, AppSection, AppShellSection, AppleAppClipSection, AppleSection,
+    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, WebExtensionSection, WebSection,
 };
 pub use ui::{
     RegistryTarget, UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
@@ -66,9 +66,9 @@ use serde::Deserialize;
 pub(crate) use validate::{
     is_java_or_kotlin_keyword, merge_url_schemes, sanitize_android_package_id, to_pascal_case,
     validate_android_abi, validate_android_package_id, validate_app_id, validate_apple_team_id,
-    validate_hex_rgb, validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
-    validate_shell_choice, validate_single_filename, validate_artwork_path,
-    validate_url_scheme,
+    validate_associated_domain, validate_hex_rgb, validate_non_empty_label,
+    validate_rel_asset_path, validate_rel_path_inner, validate_shell_choice,
+    validate_single_filename, validate_artwork_path, validate_url_scheme,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -131,6 +131,30 @@ struct RawAppSection {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawAppleAppClipSection {
+    name: Option<String>,
+    id: Option<String>,
+    executable: Option<String>,
+    #[serde(default)]
+    associated_domains: Vec<String>,
+    invocation_url: Option<String>,
+    package: Option<String>,
+    #[serde(default)]
+    no_default_features: bool,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default)]
+    ephemeral_notifications: bool,
+    #[serde(default)]
+    location_confirmation: bool,
+    #[serde(default)]
+    url_schemes: Vec<String>,
+    #[serde(default)]
+    entitlements: BTreeMap<String, EntitlementValue>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawAppleSection {
     min_macos: Option<String>,
     min_ios: Option<String>,
@@ -138,9 +162,13 @@ struct RawAppleSection {
     #[serde(default)]
     url_schemes: Vec<String>,
     #[serde(default)]
+    associated_domains: Vec<String>,
+    #[serde(default)]
     usage_descriptions: BTreeMap<String, String>,
     #[serde(default)]
     entitlements: BTreeMap<String, EntitlementValue>,
+    #[serde(default)]
+    app_clip: Option<RawAppleAppClipSection>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -290,6 +318,129 @@ impl NvManifest {
             .as_deref()
             .map(|v| validate_apple_team_id("apple.team_id", v))
             .transpose()?;
+        let mut associated_domains = Vec::with_capacity(raw.apple.associated_domains.len());
+        for d in raw.apple.associated_domains {
+            let clean = validate_associated_domain("apple.associated_domains", &d, None)?;
+            if !associated_domains.contains(&clean) {
+                associated_domains.push(clean);
+            }
+        }
+        let app_clip = match raw.apple.app_clip {
+            Some(raw_clip) => {
+                let clip_name = raw_clip
+                    .name
+                    .as_deref()
+                    .map(|v| validate_non_empty_label("apple.app_clip.name", v))
+                    .transpose()?;
+                let clip_id = raw_clip
+                    .id
+                    .as_deref()
+                    .map(|v| validate_app_id("apple.app_clip.id", v))
+                    .transpose()?;
+                if let (Some(parent_id), Some(cid)) = (id.as_deref(), clip_id.as_deref()) {
+                    let prefix = format!("{parent_id}.");
+                    if !cid.starts_with(&prefix) || cid.len() == prefix.len() {
+                        return Err(ManifestError::InvalidField {
+                            field: "apple.app_clip.id",
+                            reason: format!(
+                                "App Clip bundle ID '{cid}' must be a child of parent app ID '{parent_id}' (e.g. '{parent_id}.Clip')"
+                            ),
+                        });
+                    }
+                }
+                let clip_exe = raw_clip
+                    .executable
+                    .as_deref()
+                    .map(|v| validate_single_filename("apple.app_clip.executable", v))
+                    .transpose()?;
+                let mut clip_domains = Vec::with_capacity(raw_clip.associated_domains.len());
+                for d in raw_clip.associated_domains {
+                    let clean = validate_associated_domain(
+                        "apple.app_clip.associated_domains",
+                        &d,
+                        Some("appclips"),
+                    )?;
+                    if !clip_domains.contains(&clean) {
+                        clip_domains.push(clean);
+                    }
+                }
+                let invocation_url = raw_clip
+                    .invocation_url
+                    .as_deref()
+                    .map(|v| {
+                        let clean = validate_non_empty_label("apple.app_clip.invocation_url", v)?;
+                        if !(clean.starts_with("https://") || clean.starts_with("http://")) {
+                            return Err(ManifestError::InvalidField {
+                                field: "apple.app_clip.invocation_url",
+                                reason: format!(
+                                    "invalid invocation_url '{clean}' (must start with 'https://' or 'http://')"
+                                ),
+                            });
+                        }
+                        Ok(clean)
+                    })
+                    .transpose()?;
+                let clip_package = raw_clip
+                    .package
+                    .as_deref()
+                    .map(|v| validate_non_empty_label("apple.app_clip.package", v))
+                    .transpose()?;
+                let mut clip_features = Vec::with_capacity(raw_clip.features.len());
+                for f in raw_clip.features {
+                    let clean = validate_non_empty_label("apple.app_clip.features", &f)?;
+                    if !clip_features.contains(&clean) {
+                        clip_features.push(clean);
+                    }
+                }
+                let mut clip_url_schemes = Vec::with_capacity(raw_clip.url_schemes.len());
+                for s in raw_clip.url_schemes {
+                    let clean = validate_url_scheme("apple.app_clip.url_schemes", &s)?;
+                    if !clip_url_schemes.contains(&clean) {
+                        clip_url_schemes.push(clean);
+                    }
+                }
+                let mut clip_entitlements = BTreeMap::new();
+                for (k, v) in raw_clip.entitlements {
+                    let key = validate_non_empty_label("apple.app_clip.entitlements", &k)?;
+                    let val = match v {
+                        EntitlementValue::Bool(b) => EntitlementValue::Bool(b),
+                        EntitlementValue::String(s) => EntitlementValue::String(
+                            validate_non_empty_label("apple.app_clip.entitlements", &s)?,
+                        ),
+                        EntitlementValue::Array(items) => {
+                            let mut clean = Vec::with_capacity(items.len());
+                            for item in items {
+                                clean.push(validate_non_empty_label(
+                                    "apple.app_clip.entitlements",
+                                    &item,
+                                )?);
+                            }
+                            EntitlementValue::Array(clean)
+                        }
+                    };
+                    if matches!(val, EntitlementValue::Bool(false)) {
+                        clip_entitlements.remove(&key);
+                        continue;
+                    }
+                    clip_entitlements.insert(key, val);
+                }
+                Some(AppleAppClipSection {
+                    name: clip_name,
+                    id: clip_id,
+                    executable: clip_exe,
+                    associated_domains: clip_domains,
+                    invocation_url,
+                    package: clip_package,
+                    no_default_features: raw_clip.no_default_features,
+                    features: clip_features,
+                    ephemeral_notifications: raw_clip.ephemeral_notifications,
+                    location_confirmation: raw_clip.location_confirmation,
+                    url_schemes: clip_url_schemes,
+                    entitlements: clip_entitlements,
+                })
+            }
+            None => None,
+        };
         let apple = AppleSection {
             min_macos: match raw.apple.min_macos.as_deref() {
                 Some(v) => emit::validate_apple_version("apple.min_macos", v)?,
@@ -302,8 +453,10 @@ impl NvManifest {
             min_ios_explicit: raw.apple.min_ios.is_some(),
             team_id,
             url_schemes,
+            associated_domains,
             usage_descriptions,
             entitlements,
+            app_clip,
         };
 
         let mut android_permissions = lowered.android_permissions.clone();
@@ -577,6 +730,76 @@ impl NvManifest {
             .or(self.signing.apple.team_id.as_deref())
             .or(self.apple.team_id.as_deref());
         emit::emit_apple_entitlements_plist(self, true, team)
+    }
+
+    /// Resolved iOS App Clip display name (defaults to parent app display name).
+    #[must_use]
+    pub fn resolved_app_clip_name(&self, info: &ManifestAppInfo) -> String {
+        self.apple
+            .app_clip
+            .as_ref()
+            .and_then(|c| c.name.clone())
+            .unwrap_or_else(|| self.resolved_name(info))
+    }
+
+    /// Resolved iOS App Clip bundle ID (defaults to `<parent_bundle_id>.Clip`).
+    #[must_use]
+    pub fn resolved_app_clip_id(&self, info: &ManifestAppInfo) -> String {
+        self.apple
+            .app_clip
+            .as_ref()
+            .and_then(|c| c.id.clone())
+            .unwrap_or_else(|| format!("{}.Clip", self.resolved_id(info)))
+    }
+
+    /// Resolved iOS App Clip executable name (defaults to `<parent_executable>Clip`).
+    #[must_use]
+    pub fn resolved_app_clip_executable(&self, info: &ManifestAppInfo) -> String {
+        self.apple
+            .app_clip
+            .as_ref()
+            .and_then(|c| c.executable.clone())
+            .unwrap_or_else(|| format!("{}Clip", self.resolved_executable(info)))
+    }
+
+    /// Emits a complete iOS App Clip XML `Info.plist` (including `NSAppClip` and `NvIosSceneDelegate`).
+    #[must_use]
+    pub fn emit_ios_app_clip_info_plist(&self, info: &ManifestAppInfo) -> Option<String> {
+        emit::emit_ios_app_clip_info_plist(self, info, false)
+    }
+
+    /// Emits an iOS Simulator App Clip XML `Info.plist`.
+    #[must_use]
+    pub fn emit_ios_app_clip_sim_info_plist(&self, info: &ManifestAppInfo) -> Option<String> {
+        emit::emit_ios_app_clip_info_plist(self, info, true)
+    }
+
+    /// Emits iOS App Clip `.entitlements` XML including `com.apple.developer.parent-application-identifiers`
+    /// and `com.apple.developer.associated-domains`.
+    #[must_use]
+    pub fn emit_ios_app_clip_entitlements_plist_with_team(
+        &self,
+        info: &ManifestAppInfo,
+        team_id: Option<&str>,
+    ) -> Option<String> {
+        let team = team_id
+            .or(self.signing.apple.team_id.as_deref())
+            .or(self.apple.team_id.as_deref());
+        emit::emit_ios_app_clip_entitlements_plist(self, info, team)
+    }
+
+    /// Emits `.well-known/apple-app-site-association` JSON when `[apple.app_clip]` or
+    /// `applinks:` associated domains are configured and a team ID is available.
+    #[must_use]
+    pub fn emit_apple_app_site_association(
+        &self,
+        info: &ManifestAppInfo,
+        team_id: Option<&str>,
+    ) -> Option<String> {
+        let team = team_id
+            .or(self.signing.apple.team_id.as_deref())
+            .or(self.apple.team_id.as_deref())?;
+        emit::emit_apple_app_site_association(self, info, team)
     }
 
     /// Resolved Android `applicationId` / Java & Kotlin package identifier.

@@ -621,3 +621,79 @@ categories = ["Development", "Utility"]
         );
     }
 }
+
+#[test]
+fn parses_and_emits_apple_app_clip_and_associated_domains() {
+    let manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Samuel Scheit"
+id = "com.samuelscheit.portfolio"
+executable = "SamuelScheit"
+
+[apple]
+team_id = "Y4P7CCCTTK"
+associated_domains = ["applinks:samuelscheit.com"]
+
+[apple.app_clip]
+associated_domains = ["samuelscheit.com", "appclips:samuelscheit.com"]
+invocation_url = "https://samuelscheit.com/projects/tenorm/"
+no_default_features = true
+features = ["native-clip"]
+ephemeral_notifications = true
+"#,
+    )
+    .expect("valid app clip manifest");
+
+    let info = ManifestAppInfo::new("portfolio", "0.1.0", "portfolio");
+    assert_eq!(manifest.resolved_app_clip_id(&info), "com.samuelscheit.portfolio.Clip");
+    assert_eq!(manifest.resolved_app_clip_name(&info), "Samuel Scheit");
+    assert_eq!(manifest.resolved_app_clip_executable(&info), "SamuelScheitClip");
+    let clip = manifest.apple.app_clip.as_ref().unwrap();
+    assert_eq!(clip.associated_domains, vec!["appclips:samuelscheit.com"]);
+    assert!(clip.no_default_features);
+    assert_eq!(clip.features, vec!["native-clip"]);
+
+    let parent_ent = manifest.emit_ios_entitlements_plist().unwrap();
+    assert!(parent_ent.contains("<key>com.apple.developer.associated-domains</key>"));
+    assert!(parent_ent.contains("<string>applinks:samuelscheit.com</string>"));
+
+    let clip_plist = manifest.emit_ios_app_clip_info_plist(&info).unwrap();
+    assert!(clip_plist.contains("<key>NSAppClip</key>"));
+    assert!(clip_plist.contains("<key>NSAppClipRequestEphemeralUserNotification</key>\n    <true/>"));
+    assert!(clip_plist.contains("<key>NSAppClipRequestLocationConfirmation</key>\n    <false/>"));
+    assert!(clip_plist.contains("<string>com.samuelscheit.portfolio.Clip</string>"));
+    assert!(clip_plist.contains("<string>SamuelScheitClip</string>"));
+    assert!(clip_plist.contains("<string>NvIosSceneDelegate</string>"));
+
+    let clip_ent = manifest
+        .emit_ios_app_clip_entitlements_plist_with_team(&info, None)
+        .unwrap();
+    assert!(clip_ent.contains("<key>com.apple.developer.parent-application-identifiers</key>"));
+    assert!(clip_ent.contains("<string>Y4P7CCCTTK.com.samuelscheit.portfolio</string>"));
+    assert!(clip_ent.contains("<string>appclips:samuelscheit.com</string>"));
+
+    let aasa = manifest.emit_apple_app_site_association(&info, None).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&aasa).unwrap();
+    assert_eq!(
+        parsed["appclips"]["apps"][0].as_str(),
+        Some("Y4P7CCCTTK.com.samuelscheit.portfolio.Clip")
+    );
+    assert_eq!(
+        parsed["applinks"]["details"][0]["appIDs"][0].as_str(),
+        Some("Y4P7CCCTTK.com.samuelscheit.portfolio")
+    );
+
+    // Reject an App Clip bundle ID that is not a child of the parent app ID.
+    assert!(matches!(
+        NvManifest::parse_toml(
+            "[app]\nid = \"com.example.app\"\n[apple.app_clip]\nid = \"com.other.Clip\"\n"
+        ),
+        Err(ManifestError::InvalidField { field: "apple.app_clip.id", .. })
+    ));
+    // Reject invalid associated domain service.
+    assert!(matches!(
+        NvManifest::parse_toml("[apple]\nassociated_domains = [\"badsvc:example.com\"]\n"),
+        Err(ManifestError::InvalidField { field: "apple.associated_domains", .. })
+    ));
+}

@@ -352,6 +352,7 @@ background = "#1E40FF"
         cargo_target_dir: dir.path(),
         framework_bundle_id: "io.github.nativeview.splashapp.nvapp",
         app: &app,
+        app_clip: None,
     };
     let out = emit_ios_xcode_project(&spec).expect("emit xcodeproj with Assets.xcassets");
     let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();
@@ -493,6 +494,7 @@ hold = "manual"
         std::path::Path::new("/usr/bin/true"),
         None,
         &signing,
+        false,
     )
     .expect("package_ios_sim_app_bundle with [app.splash]");
     assert!(bundle.app_bundle.join("Assets.car").is_file(), "Assets.car must be compiled into .app");

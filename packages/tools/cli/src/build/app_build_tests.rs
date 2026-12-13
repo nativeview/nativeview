@@ -665,6 +665,7 @@ executable = "PkgTest"
             fake_bin,
             None,
             &signing,
+            false,
         )
         .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");
         assert!(out.dylib_path.is_none());

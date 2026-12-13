@@ -90,6 +90,7 @@ fn execute_build(
                 &plan.out_dir,
                 plan.release,
                 ios_opts.pair_only,
+                ios_opts.app_clip,
                 &plan.signing,
             )?;
             Ok(BuiltAppArtifact::IosSimApp {
@@ -399,6 +400,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         opts.open,
         opts.team.is_some(),
         opts.pair_only,
+        opts.app_clip,
     )?;
 
     let ios_opts = IosDeviceBuildOptions {
@@ -407,6 +409,8 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         team_id: opts.team.clone(),
         xcode_only: opts.xcode_only,
         open_xcode: opts.open,
+        app_clip: opts.app_clip,
+        clip_url: None,
     };
 
     if opts.dry_run {
@@ -506,12 +510,22 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         cwd,
     )?;
 
+    let app_clip = opts.app_clip || opts.clip_url.is_some();
+    let resolved_clip_url = if app_clip {
+        opts.clip_url
+            .clone()
+            .or_else(|| manifest.apple.app_clip.as_ref().and_then(|c| c.invocation_url.clone()))
+    } else {
+        None
+    };
     let ios_opts = IosDeviceBuildOptions {
         pair_only,
         pair_uri: resolved_pair_uri.clone(),
         team_id: opts.team.clone(),
         xcode_only: false,
         open_xcode: false,
+        app_clip,
+        clip_url: resolved_clip_url.clone(),
     };
 
     if opts.dry_run {
@@ -551,6 +565,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                 opts.device.as_deref(),
                 opts.headless,
                 resolved_pair_uri.as_deref(),
+                resolved_clip_url.as_deref(),
                 &opts.shell_args,
             )?;
             Ok(String::new())
@@ -563,6 +578,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                 &bundle_id,
                 opts.device.as_deref(),
                 resolved_pair_uri.as_deref(),
+                resolved_clip_url.as_deref(),
                 &opts.shell_args,
             )?;
             Ok(String::new())

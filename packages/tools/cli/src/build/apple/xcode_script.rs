@@ -21,6 +21,23 @@ use crate::cargo_env::{AppContext, NvSdkRoot};
 const PBX_ID_SEED_LO: u64 = 0x4E56_5843_4F44_4531;
 const PBX_ID_SEED_HI: u64 = 0x4E56_5843_4F44_4532;
 
+/// Optional iOS App Clip target specification embedded inside [`IosXcodeProjectSpec`].
+#[derive(Debug, Clone)]
+pub(crate) struct IosAppClipXcodeSpec<'a> {
+    pub executable: &'a str,
+    pub display_name: &'a str,
+    pub bundle_id: &'a str,
+    pub info_plist_xml: &'a str,
+    pub entitlements_xml: &'a str,
+    pub invocation_url: Option<&'a str>,
+    pub app_package_name: &'a str,
+    pub app_lib_name: &'a str,
+    pub no_default_features: bool,
+    pub features: &'a [String],
+    pub distinct_framework: bool,
+    pub framework_bundle_id: &'a str,
+}
+
 /// Inputs required to emit a ready-to-open iOS Xcode project under `out_dir`.
 #[derive(Debug, Clone)]
 pub(crate) struct IosXcodeProjectSpec<'a> {
@@ -42,6 +59,7 @@ pub(crate) struct IosXcodeProjectSpec<'a> {
     pub cargo_target_dir: &'a Path,
     pub framework_bundle_id: &'a str,
     pub app: &'a AppSection,
+    pub app_clip: Option<IosAppClipXcodeSpec<'a>>,
 }
 
 /// Files emitted by [`super::xcode_proj::emit_ios_xcode_project`].
@@ -54,6 +72,10 @@ pub(crate) struct IosXcodeProjectOutput {
     pub entitlements_path: Option<PathBuf>,
     pub main_m_path: PathBuf,
     pub build_script_path: Option<PathBuf>,
+    pub clip_scheme_path: Option<PathBuf>,
+    pub clip_info_plist_path: Option<PathBuf>,
+    pub clip_entitlements_path: Option<PathBuf>,
+    pub clip_build_script_path: Option<PathBuf>,
 }
 
 /// Deterministic 24-uppercase-hex Xcode object identifier derived via `xxh64`.
@@ -80,20 +102,74 @@ fn sh_single_quote(s: &str) -> String {
 /// Renders `Scripts/build-rust-app.sh` so hitting ⌘R or Archive in Xcode automatically rebuilds
 /// the Rust app crate for `$PLATFORM_NAME` (`iphoneos` or `iphonesimulator`) into `Frameworks/NvApp.framework`.
 pub(crate) fn render_xcode_rust_build_script(spec: &IosXcodeProjectSpec<'_>) -> String {
-    let manifest_q = sh_single_quote(&spec.app_manifest_path.display().to_string());
-    let pkg_q = sh_single_quote(spec.app_package_name);
-    let lib_q = sh_single_quote(spec.app_lib_name);
-    let target_dir_q = sh_single_quote(&spec.cargo_target_dir.display().to_string());
-    let fw_id_xml = xml_escape(spec.framework_bundle_id);
-    let version_xml = xml_escape(spec.version);
-    let min_ios_xml = xml_escape(spec.min_ios);
-    let min_ios_q = sh_single_quote(spec.min_ios);
+    render_xcode_rust_build_script_for(
+        spec.app_manifest_path,
+        spec.app_package_name,
+        spec.app_lib_name,
+        spec.cargo_target_dir,
+        spec.framework_bundle_id,
+        spec.version,
+        spec.min_ios,
+        false,
+        &[],
+        "Frameworks",
+    )
+}
+
+/// Renders `Scripts/build-rust-app-clip.sh` for an App Clip target with its own Cargo package/features.
+pub(crate) fn render_xcode_rust_clip_build_script(
+    spec: &IosXcodeProjectSpec<'_>,
+    clip: &IosAppClipXcodeSpec<'_>,
+) -> String {
+    render_xcode_rust_build_script_for(
+        spec.app_manifest_path,
+        clip.app_package_name,
+        clip.app_lib_name,
+        spec.cargo_target_dir,
+        clip.framework_bundle_id,
+        spec.version,
+        spec.min_ios,
+        clip.no_default_features,
+        clip.features,
+        "ClipFrameworks",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_xcode_rust_build_script_for(
+    app_manifest_path: &Path,
+    app_package_name: &str,
+    app_lib_name: &str,
+    cargo_target_dir: &Path,
+    framework_bundle_id: &str,
+    version: &str,
+    min_ios: &str,
+    no_default_features: bool,
+    features: &[String],
+    fw_parent_dir: &str,
+) -> String {
+    let manifest_q = sh_single_quote(&app_manifest_path.display().to_string());
+    let pkg_q = sh_single_quote(app_package_name);
+    let lib_q = sh_single_quote(app_lib_name);
+    let target_dir_q = sh_single_quote(&cargo_target_dir.display().to_string());
+    let fw_id_xml = xml_escape(framework_bundle_id);
+    let version_xml = xml_escape(version);
+    let min_ios_xml = xml_escape(min_ios);
+    let min_ios_q = sh_single_quote(min_ios);
+    let mut feature_flags = String::new();
+    if no_default_features {
+        feature_flags.push_str("  --no-default-features \\\n");
+    }
+    if !features.is_empty() {
+        let joined = sh_single_quote(&features.join(","));
+        feature_flags.push_str(&format!("  --features {joined} \\\n"));
+    }
 
     format!(
         r#"#!/bin/sh
 set -eu
 
-# Skipped when `cargo nv build/run -t ios` already built Frameworks/NvApp.framework.
+# Skipped when `cargo nv build/run -t ios` already built {fw_parent_dir}/NvApp.framework.
 if [ "${{NV_SKIP_CARGO_PHASE:-0}}" = "1" ]; then
   exit 0
 fi
@@ -147,7 +223,7 @@ cargo rustc \
   --crate-type cdylib \
   --target "$RUST_TRIPLE" \
   --target-dir "$TARGET_DIR" \
-  $CARGO_PROFILE_FLAG \
+{feature_flags}  $CARGO_PROFILE_FLAG \
   -- \
   -C link-arg=-Wl,-install_name,@rpath/NvApp.framework/NvApp \
   $STRIP_ARGS
@@ -158,7 +234,7 @@ if [ ! -f "$BUILT_DYLIB" ]; then
   exit 1
 fi
 
-FW_DIR="$PROJECT_DIR/Frameworks/NvApp.framework"
+FW_DIR="$PROJECT_DIR/{fw_parent_dir}/NvApp.framework"
 mkdir -p "$FW_DIR"
 cp "$BUILT_DYLIB" "$FW_DIR/NvApp"
 chmod 755 "$FW_DIR/NvApp"
@@ -197,10 +273,35 @@ EOF
     )
 }
 
-/// Renders the shared `.xcscheme` so `xcodebuild -scheme <Executable>` and Xcode GUI work immediately.
-pub(crate) fn render_xcscheme(executable: &str, target_id: &str) -> String {
+/// Renders a shared `.xcscheme` so `xcodebuild -scheme <target>` and Xcode GUI work immediately.
+pub(crate) fn render_xcscheme(project_name: &str, executable: &str, target_id: &str) -> String {
+    render_xcscheme_with_env(project_name, executable, target_id, &[])
+}
+
+/// Renders a shared `.xcscheme` with optional launch environment variables (e.g. `_XCAppClipURL`).
+pub(crate) fn render_xcscheme_with_env(
+    project_name: &str,
+    executable: &str,
+    target_id: &str,
+    env_vars: &[(&str, &str)],
+) -> String {
+    let proj_xml = xml_escape(project_name);
     let exe_xml = xml_escape(executable);
-    let container = format!("container:{exe_xml}.xcodeproj");
+    let container = format!("container:{proj_xml}.xcodeproj");
+    let env_block = if env_vars.is_empty() {
+        String::new()
+    } else {
+        let mut s = String::from("      <EnvironmentVariables>\n");
+        for (k, v) in env_vars {
+            s.push_str(&format!(
+                "         <EnvironmentVariable\n            key = \"{}\"\n            value = \"{}\"\n            isEnabled = \"YES\">\n         </EnvironmentVariable>\n",
+                xml_escape(k),
+                xml_escape(v)
+            ));
+        }
+        s.push_str("      </EnvironmentVariables>\n");
+        s
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <Scheme
@@ -246,7 +347,7 @@ pub(crate) fn render_xcscheme(executable: &str, target_id: &str) -> String {
             ReferencedContainer = "{container}">
          </BuildableReference>
       </BuildableProductRunnable>
-   </LaunchAction>
+{env_block}   </LaunchAction>
    <ArchiveAction
       buildConfiguration = "Release"
       revealArchiveInOrganizer = "YES">

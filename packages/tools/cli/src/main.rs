@@ -299,6 +299,9 @@ pub(crate) enum Commands {
         /// Build & package the unified 5-OS Native View Companion Shell (`-DNV_ENABLE_COMPANION=ON`).
         #[arg(long, default_value_t = false)]
         companion: bool,
+        /// Build the iOS App Clip target configured in `[apple.app_clip]` (`--target ios` or `--target ios-sim`).
+        #[arg(long, default_value_t = false)]
+        app_clip: bool,
         #[command(flatten)]
         signing: SigningCliArgs,
     },
@@ -346,6 +349,12 @@ pub(crate) enum Commands {
         /// Auto-discover the active worktree's `nv dev --pair` URI from `session.json` (uses LAN IP on `--target ios`; implies `--pair-only`).
         #[arg(long, default_value_t = false)]
         pair_dev: bool,
+        /// Build and launch the iOS App Clip configured in `[apple.app_clip]` (`--target ios` or `--target ios-sim`).
+        #[arg(long, default_value_t = false)]
+        app_clip: bool,
+        /// Invocation URL passed via `_XCAppClipURL` when launching an App Clip (`--app-clip`; defaults to `[apple.app_clip].invocation_url`).
+        #[arg(long, value_name = "URL")]
+        clip_url: Option<String>,
         /// Print the deterministic build + launch plan without executing.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
@@ -580,17 +589,19 @@ fn main() {
         }),
         Commands::Build {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run, companion, signing,
+            team, pair_only, xcode_only, open, dry_run, companion, app_clip, signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dry_run, companion, signing,
+            team, pair_only, xcode_only, open, dry_run, companion, app_clip, signing,
         }),
         Commands::Run {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
-            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args, signing,
+            device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,
+            dry_run, shell_args, signing,
         } => build::cmd_run(AppRunOptions {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
-            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args, signing,
+            device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,
+            dry_run, shell_args, signing,
         }),
         Commands::Xcframework {
             targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,

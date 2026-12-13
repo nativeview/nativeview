@@ -429,6 +429,15 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
   for (NSUserActivity *activity in connectionOptions.userActivities) {
     [self _handleUserActivity:activity rootVC:rootVC];
   }
+  if (connectionOptions.URLContexts.count == 0 && connectionOptions.userActivities.count == 0) {
+    NSString *clipUrlEnv = NSProcessInfo.processInfo.environment[@"_XCAppClipURL"];
+    if (clipUrlEnv.length > 0) {
+      NSURL *clipUrl = [NSURL URLWithString:clipUrlEnv];
+      if (clipUrl != nil) {
+        [self _handleIncomingURL:clipUrl rootVC:rootVC];
+      }
+    }
+  }
   window.rootViewController = rootVC;
   self.window = window;
   [window makeKeyAndVisible];

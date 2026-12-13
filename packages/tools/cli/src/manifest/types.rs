@@ -188,6 +188,35 @@ impl AppSection {
     }
 }
 
+/// `[apple.app_clip]` section of `nativeview.toml` configuring an iOS App Clip target.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AppleAppClipSection {
+    /// Optional App Clip display name (defaults to parent `[app].name`).
+    pub name: Option<String>,
+    /// Optional App Clip bundle ID (defaults to `<parent_bundle_id>.Clip`).
+    pub id: Option<String>,
+    /// Optional App Clip executable name (defaults to `<parent_executable>Clip`).
+    pub executable: Option<String>,
+    /// Associated domains for the App Clip (e.g. `["appclips:example.com"]`).
+    pub associated_domains: Vec<String>,
+    /// Optional default invocation URL used for `_XCAppClipURL` in Xcode & `nv run --app-clip`.
+    pub invocation_url: Option<String>,
+    /// Optional Cargo package override for a separate App Clip crate.
+    pub package: Option<String>,
+    /// Disable default Cargo features when compiling the App Clip cdylib.
+    pub no_default_features: bool,
+    /// Extra Cargo features enabled when compiling the App Clip cdylib.
+    pub features: Vec<String>,
+    /// `NSAppClipRequestEphemeralUserNotification` (default `false`).
+    pub ephemeral_notifications: bool,
+    /// `NSAppClipRequestLocationConfirmation` (default `false`).
+    pub location_confirmation: bool,
+    /// Optional custom URL schemes registered in the App Clip `Info.plist`.
+    pub url_schemes: Vec<String>,
+    /// Extra Apple entitlements for the App Clip (merged with parent-application-identifiers & associated-domains).
+    pub entitlements: BTreeMap<String, EntitlementValue>,
+}
+
 /// `[apple]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppleSection {
@@ -201,10 +230,14 @@ pub struct AppleSection {
     pub team_id: Option<String>,
     /// Custom URL schemes registered in `CFBundleURLTypes`.
     pub url_schemes: Vec<String>,
+    /// Associated domains emitted into `com.apple.developer.associated-domains` on iOS (e.g. `applinks:example.com`).
+    pub associated_domains: Vec<String>,
     /// Privacy usage description keys (e.g. `NSCameraUsageDescription`) emitted to `Info.plist`.
     pub usage_descriptions: BTreeMap<String, String>,
     /// Key-value entries emitted to the Apple `.entitlements` plist.
     pub entitlements: BTreeMap<String, EntitlementValue>,
+    /// Optional iOS App Clip target configuration (`[apple.app_clip]`).
+    pub app_clip: Option<AppleAppClipSection>,
 }
 
 impl Default for AppleSection {
@@ -215,8 +248,10 @@ impl Default for AppleSection {
             min_ios_explicit: false,
             team_id: None,
             url_schemes: Vec::new(),
+            associated_domains: Vec::new(),
             usage_descriptions: BTreeMap::new(),
             entitlements: BTreeMap::new(),
+            app_clip: None,
         }
     }
 }

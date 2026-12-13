@@ -142,6 +142,68 @@ pub(crate) fn ios_sim_app_cdylib_spec(
     }
 }
 
+/// Cargo spec to cross-compile an App Clip `cdylib` for `aarch64-apple-ios-sim`.
+pub(crate) fn ios_sim_app_clip_cdylib_spec(
+    app: &AppContext,
+    clip: &nativeview_cli::manifest::AppleAppClipSection,
+    release: bool,
+    sdkroot: Option<&str>,
+    min_ios: &str,
+) -> BuildArtifactSpec {
+    let mut spec = ios_sim_app_cdylib_spec(app, release, sdkroot, min_ios);
+    if let Some(pkg) = &clip.package {
+        spec.package = pkg.clone();
+        spec.package_id = String::new();
+        spec.artifact_name = pkg.replace('-', "_");
+    }
+    spec.no_default_features = clip.no_default_features;
+    spec.features = clip.features.clone();
+    spec
+}
+
+/// Recursively computes the uncompressed byte size of a bundle directory.
+pub(crate) fn directory_size_bytes(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&p) {
+            if meta.is_dir() {
+                total = total.saturating_add(directory_size_bytes(&p));
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// Reports the uncompressed App Clip bundle size against Apple's 15 MB (physical/NFC/QR)
+/// and 50 MB (digital) limits.
+pub(crate) fn report_app_clip_size(bundle_dir: &Path) {
+    const PHYSICAL_LIMIT: u64 = 15 * 1024 * 1024;
+    const DIGITAL_LIMIT: u64 = 50 * 1024 * 1024;
+    let bytes = directory_size_bytes(bundle_dir);
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if bytes > DIGITAL_LIMIT {
+        println!(
+            "warning: App Clip bundle '{}' is {mb:.2} MB uncompressed (exceeds Apple's 50 MB digital limit and 15 MB physical/QR/NFC limit).",
+            bundle_dir.display()
+        );
+    } else if bytes > PHYSICAL_LIMIT {
+        println!(
+            "note: App Clip bundle '{}' is {mb:.2} MB uncompressed (within Apple's 50 MB digital limit, exceeds 15 MB physical/QR/NFC limit).",
+            bundle_dir.display()
+        );
+    } else {
+        println!(
+            "==> App Clip uncompressed size: {mb:.2} MB (within Apple's 15 MB physical/QR/NFC limit)"
+        );
+    }
+}
+
 /// Deterministic CMake configure args for `hosts/ios-shell` targeting `iphonesimulator` arm64.
 pub(crate) fn ios_sim_cmake_configure_args(
     source_dir: &Path,
@@ -421,6 +483,7 @@ fn ensure_ios_sim_host_shell(
 }
 
 /// Packages `shell_binary` and optional `app_dylib` into a signed iOS Simulator `<Executable>.app`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn package_ios_sim_app_bundle(
     out_dir: &Path,
     manifest_dir: &Path,
@@ -429,9 +492,18 @@ pub(crate) fn package_ios_sim_app_bundle(
     shell_binary: &Path,
     app_dylib: Option<&Path>,
     signing: &ResolvedAppleSigning,
+    app_clip: bool,
 ) -> Result<IosSimBundleOutput, String> {
-    let executable = manifest.resolved_executable(info);
-    let bundle_id = manifest.resolved_id(info);
+    let executable = if app_clip {
+        manifest.resolved_app_clip_executable(info)
+    } else {
+        manifest.resolved_executable(info)
+    };
+    let bundle_id = if app_clip {
+        manifest.resolved_app_clip_id(info)
+    } else {
+        manifest.resolved_id(info)
+    };
     let app_bundle = out_dir.join(format!("{executable}.app"));
 
     if app_bundle.exists() {
@@ -473,7 +545,13 @@ pub(crate) fn package_ios_sim_app_bundle(
     };
 
     let plist_path = app_bundle.join("Info.plist");
-    let plist_xml = manifest.emit_ios_sim_info_plist(info);
+    let plist_xml = if app_clip {
+        manifest
+            .emit_ios_app_clip_sim_info_plist(info)
+            .ok_or_else(|| "App Clip requested but [apple.app_clip] is not configured in nativeview.toml".to_owned())?
+    } else {
+        manifest.emit_ios_sim_info_plist(info)
+    };
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     if manifest.app.has_package_artwork() {
@@ -484,7 +562,17 @@ pub(crate) fn package_ios_sim_app_bundle(
     }
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
-    let ent_xml = manifest.emit_ios_entitlements_plist_with_team(signing.team_id.as_deref());
+    // Ad-hoc Simulator signing has no provisioning profile; attaching restricted
+    // `com.apple.developer.*` entitlements (such as associated-domains or App Clip
+    // parent-application-identifiers) causes `launchd_sim` to reject launch with
+    // SimXPCErrorDomain code 163 ("Security policy issue").
+    let ent_xml = if signing.provisioning_profile.is_none() {
+        None
+    } else if app_clip {
+        manifest.emit_ios_app_clip_entitlements_plist_with_team(info, signing.team_id.as_deref())
+    } else {
+        manifest.emit_ios_entitlements_plist_with_team(signing.team_id.as_deref())
+    };
     sign_apple_bundle(
         out_dir,
         &app_bundle,
@@ -495,11 +583,16 @@ pub(crate) fn package_ios_sim_app_bundle(
         signing,
     )?;
 
+    if app_clip {
+        report_app_clip_size(&app_bundle);
+    }
+
     Ok(IosSimBundleOutput { app_bundle, executable_path, dylib_path, plist_path, bundle_id })
 }
 
 /// Full end-to-end iOS Simulator build: prebuilds runtime + app cdylib (unless `pair_only`),
 /// builds cached `hosts/ios-shell`, and packages + signs `<Executable>.app`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_ios_sim_app(
     app: &AppContext,
     sdk_root: &NvSdkRoot,
@@ -507,8 +600,14 @@ pub(crate) fn build_ios_sim_app(
     out_dir: &Path,
     release: bool,
     pair_only: bool,
+    app_clip: bool,
     signing_cli: &SigningCliArgs,
 ) -> Result<IosSimBundleOutput, String> {
+    if app_clip && manifest.apple.app_clip.is_none() {
+        return Err(
+            "--app-clip requires an `[apple.app_clip]` section in nativeview.toml".to_owned(),
+        );
+    }
     let signing = resolve_apple_signing(
         manifest,
         signing_cli,
@@ -527,6 +626,10 @@ pub(crate) fn build_ios_sim_app(
             "==> Skipping iOS Simulator (aarch64-apple-ios-sim) app cross-compile (live-pairing thin client; Rust app runs on Mac)."
         );
         None
+    } else if let Some(clip) = manifest.apple.app_clip.as_ref().filter(|_| app_clip) {
+        let spec = ios_sim_app_clip_cdylib_spec(app, clip, release, Some(&sdkroot), min_ios);
+        println!("==> Building App Clip cdylib '{}' ({IOS_SIM_RUST_TARGET})...", spec.package);
+        Some(build_artifact(&spec)?)
     } else {
         println!("==> Building app cdylib '{}' ({IOS_SIM_RUST_TARGET})...", app.package_name);
         let spec = ios_sim_app_cdylib_spec(app, release, Some(&sdkroot), min_ios);
@@ -542,8 +645,21 @@ pub(crate) fn build_ios_sim_app(
         &sdkroot,
     )?;
     let info = app.manifest_app_info();
-    println!("==> Packaging iOS Simulator .app bundle (signing: {})...", signing.mode_summary());
-    package_ios_sim_app_bundle(out_dir, &app.manifest_dir, manifest, &info, &shell_bin, dylib.as_deref(), &signing)
+    println!(
+        "==> Packaging iOS Simulator {} bundle (signing: {})...",
+        if app_clip { "App Clip .app" } else { ".app" },
+        signing.mode_summary()
+    );
+    package_ios_sim_app_bundle(
+        out_dir,
+        &app.manifest_dir,
+        manifest,
+        &info,
+        &shell_bin,
+        dylib.as_deref(),
+        &signing,
+        app_clip,
+    )
 }
 
 /// Resolves an iOS Simulator device, boots it, optionally opens Simulator/DeviceHub GUI,
@@ -554,6 +670,7 @@ pub(crate) fn launch_ios_sim_app(
     device_query: Option<&str>,
     headless: bool,
     pair_uri: Option<&str>,
+    clip_url: Option<&str>,
     shell_args: &[String],
 ) -> Result<(), String> {
     let list_out = Command::new("xcrun")
@@ -628,6 +745,9 @@ pub(crate) fn launch_ios_sim_app(
     launch.args(["simctl", "launch", &device.udid, bundle_id]).args(shell_args);
     if let Some(uri) = pair_uri {
         launch.env("SIMCTL_CHILD_NV_PAIR_CONNECT", uri);
+    }
+    if let Some(url) = clip_url {
+        launch.env("SIMCTL_CHILD__XCAppClipURL", url);
     }
     let status = launch
         .status()
