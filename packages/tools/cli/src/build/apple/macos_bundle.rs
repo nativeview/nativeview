@@ -334,6 +334,12 @@ fn package_macos_app_bundle_inner(
         )?;
         Some(dest)
     } else {
+        // Remove any stale loose `libnv_app.dylib` from an earlier dynamic build so host
+        // auto-discovery cannot load it over a statically linked executable.
+        let stale = out_dir.join("libnv_app.dylib");
+        if stale.exists() {
+            let _ = fs::remove_file(&stale);
+        }
         None
     };
 

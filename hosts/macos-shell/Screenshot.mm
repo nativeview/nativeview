@@ -62,7 +62,13 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
   }
 #if defined(NV_STATIC_APP) && NV_STATIC_APP
   else if (opts.pair_uri.empty()) {
-    if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) sharedModule = std::move(*mod);
+    if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) {
+      sharedModule = std::move(*mod);
+    } else {
+      std::fprintf(stderr, "[nv-macos-shell] failed to initialize static app module\n");
+      osModules.reset();
+      return 1;
+    }
   }
 #endif
 

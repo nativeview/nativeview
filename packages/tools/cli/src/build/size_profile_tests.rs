@@ -244,37 +244,37 @@ fn runtime_specs_wire_gating_and_isolated_cmake_cache_keys() {
     );
     assert!(and_nowire.no_default_features);
 
-    assert_eq!(host_variant_suffix(true, false, false), "");
-    assert_eq!(host_variant_suffix(false, false, false), "-nowire");
-    assert_eq!(host_variant_suffix(true, true, false), "-size");
-    assert_eq!(host_variant_suffix(false, true, false), "-nowire-size");
-    assert_eq!(host_variant_suffix(true, false, true), "-static");
-    assert_eq!(host_variant_suffix(false, false, true), "-nowire-static");
-    assert_eq!(host_variant_suffix(true, true, true), "-size-static");
-    assert_eq!(host_variant_suffix(false, true, true), "-nowire-size-static");
+    assert_eq!(host_variant_suffix(true, false, None), "");
+    assert_eq!(host_variant_suffix(false, false, None), "-nowire");
+    assert_eq!(host_variant_suffix(true, true, None), "-size");
+    assert_eq!(host_variant_suffix(false, true, None), "-nowire-size");
+    assert_eq!(host_variant_suffix(true, false, Some("demo-12345678")), "-static-demo-12345678");
+    assert_eq!(host_variant_suffix(false, false, Some("demo-12345678")), "-nowire-static-demo-12345678");
+    assert_eq!(host_variant_suffix(true, true, Some("demo-12345678")), "-size-static-demo-12345678");
+    assert_eq!(host_variant_suffix(false, true, Some("demo-12345678")), "-nowire-size-static-demo-12345678");
 
     assert_eq!(
-        host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, false, &mods),
+        host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, None, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-camera")
     );
     assert_eq!(
-        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, false, &mods),
+        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, None, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-size-camera")
     );
     assert_eq!(
-        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, true, &mods),
-        PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-size-static-camera")
+        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, Some("demo-12345678"), &mods),
+        PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-size-static-demo-12345678-camera")
     );
     assert_eq!(
-        ios_sim_host_cache_dir(td, BuildProfile::NvSize, false, false, "17.0", &mods),
+        ios_sim_host_cache_dir(td, BuildProfile::NvSize, false, None, "17.0", &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/ios-sim-shell-release-nowire-size-ios17.0-camera")
     );
     assert_eq!(
-        ios_static_host_cache_dir(td, "iphoneos", BuildProfile::NvSize, false, false, "17.0", &mods),
+        ios_static_host_cache_dir(td, "iphoneos", BuildProfile::NvSize, false, None, "17.0", &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/ios-host-iphoneos-release-nowire-size-ios17.0-camera")
     );
     assert_eq!(
-        android_shell_cache_dir(td, 26, BuildProfile::NvSize, false, false, &mods),
+        android_shell_cache_dir(td, 26, BuildProfile::NvSize, false, None, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/android-shell-arm64-v8a-api26-release-nowire-size-camera")
     );
 }

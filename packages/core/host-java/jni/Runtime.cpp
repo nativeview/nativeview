@@ -190,8 +190,10 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_attachApp(JN
   if (probe != nullptr) {
     std::fclose(probe);
     st = s->session.load_app_module(path, carry_state == JNI_TRUE);
-  } else {
+  } else if (path.empty() || path.ends_with("/libnv_app.so")) {
     st = s->session.attach_app_interface(&nv_get_interface);
+  } else {
+    st = s->session.load_app_module(path, carry_state == JNI_TRUE);
   }
 #else
   const NvRuntimeStatus st = s->session.load_app_module(path, carry_state == JNI_TRUE);

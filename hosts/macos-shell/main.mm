@@ -363,7 +363,11 @@ void headless_runtime_wake_cb(void *ctx) {
   }
 #if defined(NV_STATIC_APP) && NV_STATIC_APP
   else if (self.pairConnect.length == 0) {
-    if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) _sharedModule = std::move(*mod);
+    if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) {
+      _sharedModule = std::move(*mod);
+    } else {
+      NSLog(@"Failed to initialize static NV app module");
+    }
   }
 #endif
 

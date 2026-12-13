@@ -375,7 +375,35 @@ pub(crate) fn prepare_build_plan(
         !sdk.is_packaged_sdk()
             && sdk.path().join("packages").join("core").join("runtime").join("Cargo.toml").is_file()
     });
-    let link_policy = resolve_link_policy(
+    if !target.is_export_package() {
+        app.apply_manifest_host_modules(&manifest);
+    }
+    let clip_crate = if matches!(target, BuildTarget::IosSim | BuildTarget::Ios)
+        && (target == BuildTarget::Ios || app_clip)
+        && let Some(clip) = manifest.apple.app_clip.as_ref()
+    {
+        Some(super::apple::clip::resolve_app_clip_crate(
+            &app,
+            &manifest,
+            clip,
+            target,
+            AppFeatureSelection { no_default_features, features: &features },
+            sdk_root_opt,
+            cwd,
+        )?)
+    } else {
+        None
+    };
+
+    let (link_has_rlib, link_pkg, link_manifest) =
+        if target == BuildTarget::IosSim && app_clip
+            && let Some(ref cc) = clip_crate
+        {
+            (cc.has_rlib, cc.package_name.as_str(), cc.manifest_path.as_path())
+        } else {
+            (app.has_rlib, app.package_name.as_str(), app.manifest_path.as_path())
+        };
+    let mut link_policy = resolve_link_policy(
         profile_cli.link.as_deref(),
         manifest.build.link,
         target,
@@ -383,12 +411,42 @@ pub(crate) fn prepare_build_plan(
         release,
         is_pair,
         has_runtime_sources,
-        app.has_rlib,
-        &app.package_name,
-        &app.manifest_path,
+        link_has_rlib,
+        link_pkg,
+        link_manifest,
     )?;
-    if let Some(warning) = link_policy.warning {
+    if let Some(warning) = link_policy.warning.take() {
         eprintln!("warning: {warning}");
+    }
+    // Physical iOS projects share static vs dynamic linking across the main app and embedded App Clip
+    // target; validate the App Clip crate's `has_rlib` with the same auto-fallback / explicit-error
+    // semantics whenever it builds a distinct Rust artifact.
+    if target == BuildTarget::Ios
+        && link_policy.static_link
+        && let Some(ref cc) = clip_crate
+        && let Some(clip) = manifest.apple.app_clip.as_ref()
+        && super::apple::clip::app_clip_has_distinct_rust_config(
+            clip,
+            AppFeatureSelection { no_default_features, features: &features },
+        )
+        && !cc.has_rlib
+    {
+        let mut clip_link = resolve_link_policy(
+            profile_cli.link.as_deref(),
+            manifest.build.link,
+            target,
+            shell,
+            release,
+            is_pair,
+            has_runtime_sources,
+            cc.has_rlib,
+            &cc.package_name,
+            &cc.manifest_path,
+        )?;
+        if let Some(warning) = clip_link.warning.take() {
+            eprintln!("warning: {warning}");
+        }
+        link_policy = clip_link;
     }
     let profile = resolve_build_profile(
         release,
@@ -398,22 +456,11 @@ pub(crate) fn prepare_build_plan(
         app_clip,
     );
 
-    if !target.is_export_package() {
-        app.apply_manifest_host_modules(&manifest);
-    }
     if app_clip
         && target == BuildTarget::IosSim
-        && let Some(clip) = manifest.apple.app_clip.as_ref()
+        && let Some(ref cc) = clip_crate
     {
-        app.host_modules = super::apple::clip::resolve_app_clip_host_modules(
-            &app,
-            &manifest,
-            clip,
-            target,
-            AppFeatureSelection { no_default_features, features: &features },
-            sdk_root_opt,
-            cwd,
-        )?;
+        app.host_modules = cc.host_modules.clone();
     }
     let out_dir =
         resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
@@ -428,6 +475,7 @@ pub(crate) fn prepare_build_plan(
         static_link: link_policy.static_link,
         no_default_features,
         features,
+        clip_crate,
         companion: false,
         signing,
     };

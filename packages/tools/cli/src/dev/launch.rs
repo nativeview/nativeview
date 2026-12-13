@@ -434,7 +434,7 @@ pub(crate) fn launch_paired_ios_target(
                 BuildProfile::Debug,
                 true,
                 false,
-                AppFeatureSelection::default(),
+                AppFeatureSelection::default(), None,
                 &ios_opts,
             )?;
             let bundle = built
@@ -454,7 +454,7 @@ pub(crate) fn launch_paired_ios_target(
                 BuildProfile::Debug,
                 true,
                 false,
-                AppFeatureSelection::default(),
+                AppFeatureSelection::default(), None,
                 true,
                 false,
                 None,
