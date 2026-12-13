@@ -240,8 +240,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **GPU Renderer Evolution — Skia PSO Warmup & Pure-Rust `wgpu` / Vello Evaluation**
   - Add startup Skia shader/PSO warmup and persistent pipeline caching to eliminate first-frame Metal/Vulkan/DX12 hitches, and evaluate a pure-Rust GPU backend (`wgpu` / Vello) long-term for smaller binaries and zero C++ toolchain friction.
 
-- [ ] **Web WASM Bundle Size & Route-Level Code Splitting**
-  - Add automated WASM bundle-size budgets in `nv build --target web` along with route-level lazy chunking and streaming SSR island hydration splitting so large web apps keep initial downloads small.
+- [ ] **Web WASM Phase 4 (Stage-3 `nv_dom.js` Raw `NV02` Boundary) & Route-Level Code Splitting**
+  - **Stage-3 raw `NV02` boundary (`nv_dom.js`)**: replace per-op `wasm-bindgen`/`web-sys` DOM glue on production web bundles with a 0-import / 5-export WASM boundary (`memory`, `nv_init`, `nv_events`, `nv_dispatch`, `nv_frame_len`) and a minimal JS interpreter decoding `NV02` directly from linear memory with a delegated `EventRing`, pinned to `WebDomMirror` parity tests ([docs/research/wasm-size/boundary.md](./research/wasm-size/boundary.md)).
+  - **Route-level & island code splitting**: add lazy per-route WASM/JS chunks and streaming SSR island hydration splitting so large web apps keep initial downloads small (per-bundle brotli budgets and pure-Rust packing via `nativeview-web-pack` are shipped).
 
 ---
 

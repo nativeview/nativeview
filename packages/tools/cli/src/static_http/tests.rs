@@ -526,3 +526,106 @@ fn release_http_handles_repeated_headers_qvalues_duplicate_dict_and_crlf_sanitiz
     );
     assert_eq!(q0_resp.header("Content-Encoding"), None);
 }
+
+#[test]
+fn release_mode_resolves_nested_bundle_manifests_for_web_shell_layout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let src = tmp.path().join("src");
+    let history = tmp.path().join("dict-history");
+    let root = tmp.path().join("web-shell");
+    let bundle_v1 = tmp.path().join("studio-v1");
+    let bundle_dir = root.join("pkg/studio");
+    fs::create_dir_all(&src).expect("mkdir src");
+    fs::create_dir_all(&bundle_dir).expect("mkdir bundle");
+    fs::write(
+        root.join("index.html"),
+        "<!doctype html><html><head><title>Shell</title></head><body>ok</body></html>\n",
+    )
+    .expect("write shell index.html");
+
+    let entry_js = src.join("nativeview_web_shell.js");
+    fs::write(
+        &entry_js,
+        "export default function boot(){ return new URL('nativeview_web_shell_bg.wasm', import.meta.url); }\n",
+    )
+    .expect("write js");
+
+    let wasm_src = src.join("nativeview_web_shell_bg.wasm");
+    let v1_bytes = synthetic_wasm(16 * 1024, 0x3333_4444);
+    fs::write(&wasm_src, &v1_bytes).expect("write v1 wasm");
+
+    let make_opts = |out: PathBuf| {
+        let mut opts = PackOptions::release(out);
+        opts.assets_subdir = "dist".to_owned();
+        opts.wasm_opt = WasmOptOptions {
+            sort_funcs: false,
+            run_wasm_opt: false,
+            strict_tools: false,
+            ..Default::default()
+        };
+        opts.dictionary_history_dir = Some(history.clone());
+        opts
+    };
+
+    let input = BundleInput::single_wasm_bindgen(entry_js, wasm_src.clone());
+    pack_web_bundle(&input, &make_opts(bundle_v1)).expect("pack v1");
+
+    let mut v2_bytes = v1_bytes.clone();
+    for (i, b) in v2_bytes[2048..2560].iter_mut().enumerate() {
+        *b = b.wrapping_add((i as u8).wrapping_mul(7).wrapping_add(3));
+    }
+    fs::write(&wasm_src, &v2_bytes).expect("write v2 wasm");
+
+    let packed = pack_web_bundle(&input, &make_opts(bundle_dir.clone())).expect("pack v2");
+    fs::write(bundle_dir.join("manifest.json"), "{}\n").expect("write shell manifest");
+
+    let addr = spawn_test_server(&root, ServeMode::Release);
+    let js_url = format!("/pkg/studio/{}", packed.manifest.entry.path);
+    let wasm_url = format!("/pkg/studio/{}", packed.manifest.wasm.as_ref().expect("wasm").path);
+    let expected_uad = packed
+        .manifest
+        .use_as_dictionary_header("/pkg/studio")
+        .expect("subpath use-as-dictionary");
+
+    // 1. Root HTML revalidates with strong ETag.
+    let html = send_http_get(addr, "/", &[]);
+    assert_eq!(html.status_line, "HTTP/1.1 200 OK");
+    assert_eq!(html.header("Cache-Control"), Some("public, max-age=0, must-revalidate"));
+    assert!(html.header("ETag").is_some());
+
+    // 2. Bundle manifest revalidates (not marked immutable).
+    let manifest_resp = send_http_get(addr, "/pkg/studio/manifest.json", &[]);
+    assert_eq!(manifest_resp.status_line, "HTTP/1.1 200 OK");
+    assert_eq!(
+        manifest_resp.header("Cache-Control"),
+        Some("public, max-age=0, must-revalidate")
+    );
+
+    // 3. Nested hashed JS under pkg/studio/dist/ gets immutable caching + brotli.
+    let js_resp = send_http_get(addr, &js_url, &[("Accept-Encoding", "br, gzip")]);
+    assert_eq!(js_resp.status_line, "HTTP/1.1 200 OK");
+    assert_eq!(js_resp.header("Content-Encoding"), Some("br"));
+    assert_eq!(
+        js_resp.header("Cache-Control"),
+        Some("public, max-age=31536000, immutable")
+    );
+
+    // 4. Nested hashed WASM gets immutable caching, subpath Use-As-Dictionary, and .dcb delta.
+    let avail = available_dictionary_header(&v1_bytes);
+    let wasm_dcb = send_http_get(
+        addr,
+        &wasm_url,
+        &[
+            ("Accept-Encoding", "dcb, br"),
+            ("Available-Dictionary", &avail),
+        ],
+    );
+    assert_eq!(wasm_dcb.status_line, "HTTP/1.1 200 OK");
+    assert_eq!(wasm_dcb.header("Content-Encoding"), Some("dcb"));
+    assert_eq!(
+        wasm_dcb.header("Cache-Control"),
+        Some("public, max-age=31536000, immutable")
+    );
+    assert_eq!(wasm_dcb.header("Use-As-Dictionary"), Some(expected_uad.as_str()));
+    assert_eq!(decode_dcb(&wasm_dcb.body, &v1_bytes).expect("decode dcb"), v2_bytes);
+}

@@ -56,14 +56,27 @@ pub(super) fn write_release_response(
     let Some(resolved) = resolved else {
         return write_not_found(stream, is_head);
     };
-    let manifest = load_asset_manifest(root);
-    let rel_path = relative_slash_path(root, resolved);
+    let manifest_ctx = find_nearest_asset_manifest(root, resolved);
+    let manifest_dir = manifest_ctx.as_ref().map_or(root, |(d, _)| d.as_path());
+    let manifest = manifest_ctx.as_ref().map(|(_, m)| m);
+    let rel_path = relative_slash_path(manifest_dir, resolved);
+    let base_path = match relative_slash_path(root, manifest_dir) {
+        Some(rel) if !rel.is_empty() => format!("/{rel}"),
+        _ => "/".to_owned(),
+    };
     let mime = mime_type_for(resolved);
     let is_html = mime.starts_with("text/html");
     let is_ok = status.starts_with("200");
 
     let (body, encoding) = if is_ok {
-        match negotiate_body(root, resolved, rel_path.as_deref(), manifest.as_ref(), req_headers) {
+        match negotiate_body(
+            root,
+            manifest_dir,
+            resolved,
+            rel_path.as_deref(),
+            manifest,
+            req_headers,
+        ) {
             Some(pair) => pair,
             None => return write_not_found(stream, is_head),
         }
@@ -74,7 +87,7 @@ pub(super) fn write_release_response(
         }
     };
 
-    let cache_control = if is_ok && is_immutable_asset(path_only, rel_path.as_deref(), manifest.as_ref()) {
+    let cache_control = if is_ok && is_immutable_asset(path_only, rel_path.as_deref(), manifest) {
         IMMUTABLE_CACHE_CONTROL
     } else {
         REVALIDATE_CACHE_CONTROL
@@ -93,15 +106,13 @@ pub(super) fn write_release_response(
     };
 
     let use_as_dict = manifest
-        .as_ref()
         .filter(|m| is_manifest_wasm(m, rel_path.as_deref()))
-        .and_then(|m| m.use_as_dictionary_header("/"))
+        .and_then(|m| m.use_as_dictionary_header(&base_path))
         .filter(|s| !contains_header_control_chars(s));
 
     let link_header = if is_html {
         manifest
-            .as_ref()
-            .map(|m| m.early_hints_link_header("/"))
+            .map(|m| m.early_hints_link_header(&base_path))
             .filter(|s| !s.is_empty() && !contains_header_control_chars(s))
     } else {
         None
@@ -162,6 +173,7 @@ pub(super) fn write_release_response(
 
 fn negotiate_body(
     root: &Path,
+    manifest_dir: &Path,
     resolved: &Path,
     rel_path: Option<&str>,
     manifest: Option<&AssetManifest>,
@@ -177,7 +189,8 @@ fn negotiate_body(
                     && let Some(m) = manifest
                     && is_manifest_wasm(m, rel_path)
                     && let Some(dict_rec) = m.find_dictionary(&dict_sha256)
-                    && let Some(dcb_file) = resolve_confined_dcb_path(root, &dict_rec.dcb_path)
+                    && let Some(dcb_file) =
+                        resolve_confined_dcb_path(manifest_dir, root, &dict_rec.dcb_path)
                     && let Ok(dcb_bytes) = fs::read(dcb_file)
                 {
                     return Some((dcb_bytes, Some("dcb")));
@@ -200,7 +213,7 @@ fn negotiate_body(
     fs::read(resolved).ok().map(|raw| (raw, None))
 }
 
-fn resolve_confined_dcb_path(root: &Path, dcb_path: &str) -> Option<PathBuf> {
+fn resolve_confined_dcb_path(manifest_dir: &Path, root: &Path, dcb_path: &str) -> Option<PathBuf> {
     if dcb_path.is_empty()
         || dcb_path.starts_with('/')
         || dcb_path.starts_with('\\')
@@ -210,20 +223,42 @@ fn resolve_confined_dcb_path(root: &Path, dcb_path: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let ("200 OK", Some(resolved)) = resolve_static_file(root, dcb_path) else {
+    let ("200 OK", Some(resolved)) = resolve_static_file(manifest_dir, dcb_path) else {
         return None;
     };
-    let expected = root.join(dcb_path);
+    let expected = manifest_dir.join(dcb_path);
     if resolved != expected || !resolved.is_file() {
         return None;
     }
     let canon_root = fs::canonicalize(root).ok()?;
+    let canon_manifest_dir = fs::canonicalize(manifest_dir).ok()?;
     let canon_resolved = fs::canonicalize(&resolved).ok()?;
-    canon_resolved.starts_with(&canon_root).then_some(canon_resolved)
+    (canon_resolved.starts_with(&canon_manifest_dir) && canon_resolved.starts_with(&canon_root))
+        .then_some(canon_resolved)
 }
 
-fn load_asset_manifest(root: &Path) -> Option<AssetManifest> {
-    let raw = fs::read_to_string(root.join(ASSET_MANIFEST_FILENAME)).ok()?;
+/// Finds the nearest `assets.manifest.json` from `resolved`'s parent directory up to `root`
+/// (inclusive), supporting both root single-app outputs and nested multi-bundle directories such
+/// as `hosts/web-shell/pkg/<bundle>/assets.manifest.json`.
+fn find_nearest_asset_manifest(root: &Path, resolved: &Path) -> Option<(PathBuf, AssetManifest)> {
+    if let Some(mut dir) = resolved.parent()
+        && dir.starts_with(root)
+    {
+        loop {
+            if let Some(manifest) = load_asset_manifest(dir) {
+                return Some((dir.to_path_buf(), manifest));
+            }
+            if dir == root {
+                return None;
+            }
+            dir = dir.parent()?;
+        }
+    }
+    load_asset_manifest(root).map(|m| (root.to_path_buf(), m))
+}
+
+fn load_asset_manifest(dir: &Path) -> Option<AssetManifest> {
+    let raw = fs::read_to_string(dir.join(ASSET_MANIFEST_FILENAME)).ok()?;
     AssetManifest::from_json(&raw).ok()
 }
 

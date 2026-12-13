@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web bundle slimming & `nativeview-web-pack` delivery pipeline (Phases 1A–3B)
+
+- **Crate-graph slimming (`[INV:web-no-taffy]`, `[INV:web-client-no-ssr]`, `[INV:core-view-minimal-deps]`, `[INV:ui-minimal-deps]`)**:
+  - Gated `taffy` behind an opt-in `taffy` feature (off by default) on `nativeview-layout` and decoupled pixel-grid, anchor, and responsive helpers so normal `wasm32-unknown-unknown` builds pull zero `taffy`.
+  - Decoupled `hydrate` from `ssr` and `base64` on `nativeview-backend-web` and `nativeview-backend-web-runtime`, and gated `serde`, `unicode-segmentation` (`editing`), and `nativeview-physics` (`physics`) out of minimal `nativeview-view` and core crate builds.
+  - Added per-widget and grouped (`core-controls`, `forms`, `pickers`, `data-viz`, `media`, `all-widgets`) opt-in features on `nativeview-ui` and `nativeview-primitives` (`wasm32-unknown-unknown` normal crate graph: `nativeview-ui --no-default-features` 70 → 33 crates, default 85 → 56, `nativeview-markdown` default 89 → 65) and removed eager `register_core_tables()` from in-process `ReactiveSurface::new` in favor of lazy `NvTable::slot()` registration.
+- **View & style WASM codegen de-bloating (Phase 2)**:
+  - Replaced the 13-variant `FastOp` enum with 40-byte inline-storage monomorphic vtables, split `ElementCore` static/reactive/class mount hooks (`mount_static_style_only`, `mount_style_only`, `mount_class_and_style`), added `TypedStyle::apply_initial_to_tx` with lazy `ApplyHook` pointers for `LayoutExt` and conditional rules, and marked `RowWriter` mutators `#[cfg_attr(target_arch = "wasm32", inline(never))]`.
+  - Reduced a minimal `nativeview-view` counter (`opt-level = "z"`, `lto = "fat"`, `panic = "abort"`) from 582,680 B to 203,303 B stripped raw (−65.1%), 497,602 B to 177,881 B after `wasm-opt -Oz` (−64.3%), and 129,381 B to 63,078 B brotli q11 (−51.2%).
+- **Pure-Rust web packer, SSR integration & `nv serve --release` (Phases 3A–3B)**:
+  - Added `packages/tools/web-pack` (`nativeview-web-pack`): `oxc` ESM glue flattening and minification (zero `snippets/` files), `wasm-tools` function size-sorting + `wasm-opt` optimization, independent per-file 12-hex `xxh64` content hashes, brotli q11 / gzip l9 precompression, RFC 9842 `.dcb` compression dictionaries with rolling `.wasm` history, `xxh64`-keyed step caching (`target/nv-web-cache`), schema-v1 `assets.manifest.json` with SHA-384 integrity digests and brotli budgets, and hosting config emitters (`_headers` for Cloudflare/Netlify, `vercel.json` for Vercel).
+  - Wired `nativeview-web-pack`'s `manifest` feature into `nativeview-ssr` (`SsrPageOptions::{with_asset_manifest, with_wasm_preload_src, with_early_hints_link}`) for WASM `<link rel="preload" as="fetch" crossorigin>` tags and HTTP `Link` Early Hints across Hyper and WASI P2, migrated `nv build -t web`, `examples/nativeview-docs-site`, and `hosts/web-shell/build.sh` (`nv-repo --features web-pack wasm pack`), and added `nv serve --release` with `.dcb`/`.br`/`.gz` negotiation, `immutable` / `must-revalidate` `Cache-Control`, strong `ETag`/`304 Not Modified`, `Use-As-Dictionary`, Early Hints `Link`, and nested multi-bundle `assets.manifest.json` lookup.
+
+---
+
 ## Web base CSS margin reset for headings and paragraphs
 
 Extended `NV_BASE_RESET_CSS` to reset default user-agent margins on `.nv` heading (`h1`–`h6`) and paragraph (`p`) elements alongside `pre` (`:where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv,p.nv,pre.nv){margin:0}`).
