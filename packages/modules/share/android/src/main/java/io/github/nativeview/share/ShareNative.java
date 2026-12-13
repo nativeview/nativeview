@@ -20,7 +20,6 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Pure-Java Direct-FFI bridge for {@code packages/modules/share/android/jni/Core.cpp} (linked into
@@ -29,8 +28,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * completion and {@code onActivityResult} dismissal reporting.
  */
 public final class ShareNative implements NativeShareHost.ActivityResultDelegate {
-    private static final int REQUEST_CODE_BASE = 0x5300;
-    private static final int REQUEST_CODE_MAX = 0x7EFF;
     private static final int MAX_CANCEL_TOMBSTONES = 256;
     private static final int MAX_RECENT_CHOSEN = 64;
     private static final String ACTION_CHOSEN_PREFIX = "io.github.nativeview.share.JAVA_CHOSEN";
@@ -48,7 +45,6 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
     private final Map<Long, Integer> codeByRequestId = new HashMap<>();
     private final LinkedHashSet<Integer> recentlyChosenCodes = new LinkedHashSet<>();
     private final LinkedHashSet<Long> cancelled = new LinkedHashSet<>();
-    private final AtomicInteger nextReqCode = new AtomicInteger(REQUEST_CODE_BASE);
     private final String chosenAction;
     private volatile WeakReference<Activity> activityRef;
     private volatile boolean disposed;
@@ -215,7 +211,7 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
         if (!ShareValidator.isValidPayload(title, text, url, filePaths, subject)) {
             return NativeShareHost.STATUS_INVALID_ARG;
         }
-        final int reqCode = allocateRequestCode();
+        final int reqCode = NativeShareHost.allocateRequestCode();
         Long superseded = null;
         synchronized (lock) {
             if (disposed || cancelled.remove(requestId)) {
@@ -364,14 +360,6 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
         try {
             nativeHost.appContext().unregisterReceiver(chosenTargetReceiver);
         } catch (Throwable ignored) {
-        }
-    }
-
-    private int allocateRequestCode() {
-        while (true) {
-            final int cur = nextReqCode.get();
-            final int next = cur >= REQUEST_CODE_MAX ? REQUEST_CODE_BASE : cur + 1;
-            if (nextReqCode.compareAndSet(cur, next)) return cur;
         }
     }
 

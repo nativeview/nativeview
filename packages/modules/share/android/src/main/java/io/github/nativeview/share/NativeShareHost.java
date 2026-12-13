@@ -45,6 +45,9 @@ public final class NativeShareHost {
     }
 
     private static final Object HOST_LOCK = new Object();
+    private static final int REQUEST_CODE_BASE = 0x5300;
+    private static final int REQUEST_CODE_MAX = 0x7EFF;
+    private static int nextRequestCode = REQUEST_CODE_BASE;
     private static WeakReference<Activity> hostActivityRef;
     private static WeakReference<ActivityResultDelegate> activeDelegateRef;
     private static AutoCloseable activeRegistration;
@@ -58,6 +61,19 @@ public final class NativeShareHost {
         }
         Context app = context.getApplicationContext();
         this.appContext = app != null ? app : context;
+    }
+
+    /**
+     * Activity results can arrive after Android recreates the Activity and its last host.
+     * Keep the chooser sequence alive across both Java and Kotlin host lifetimes so a late
+     * result cannot immediately reuse the first code of the replacement host.
+     */
+    static int allocateRequestCode() {
+        synchronized (HOST_LOCK) {
+            final int code = nextRequestCode;
+            nextRequestCode = code == REQUEST_CODE_MAX ? REQUEST_CODE_BASE : code + 1;
+            return code;
+        }
     }
 
     /** Registers the active Kotlin {@code AndroidShareHost} delegate to receive Activity results. */

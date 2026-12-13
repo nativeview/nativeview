@@ -100,6 +100,31 @@ class ActivityLeaseTest {
     }
 
     @Test
+    fun lateChooserResultCannotDismissANewShareAfterActivityRecreation() {
+        val controller = Robolectric.buildActivity(Owner::class.java).setup()
+        val original = controller.get()
+        registerChooser(original)
+        val statuses = mutableListOf<Int>()
+        original.lease.hosts.share.share(0, 1, SharePayload(text = "Original")) { status, _ ->
+            statuses.add(status)
+        }
+        val stale = original.requests.single()
+        controller.recreate()
+        assertEquals(listOf(WireCodec.ModStatus.CANCELLED.code), statuses)
+        val replacement = controller.get()
+        val share = replacement.lease.hosts.share
+        val outcomes = mutableListOf<ShareOutcome?>()
+        share.share(0, 1, SharePayload(text = "Replacement")) { _, result ->
+            outcomes.add(result?.outcome)
+        }
+        assertFalse(share.onActivityResult(stale, Activity.RESULT_CANCELED, null))
+        assertTrue(outcomes.isEmpty())
+        assertTrue(share.onActivityResult(replacement.requests.single(), Activity.RESULT_OK, null))
+        assertEquals(listOf(ShareOutcome.Completed), outcomes)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun eachRuntimeSurfaceCanResolveVideoIndependently() {
         val owner = Robolectric.buildActivity(Owner::class.java).create()
         val hosts = owner.get().lease.hosts

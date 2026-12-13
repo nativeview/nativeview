@@ -18,7 +18,6 @@ import io.github.nativeview.hybrid.SharePayload
 import io.github.nativeview.hybrid.ShareResult
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Native Android Direct-FFI Share leaf implementing [HybridShareHost] on top of [NativeShareHost]
@@ -64,7 +63,6 @@ class AndroidShareHost(
     private val codeByRequestId = HashMap<Long, Int>()
     private val recentlyChosenCodes = LinkedHashSet<Int>()
     private val cancelled = LinkedHashSet<Long>()
-    private val nextReqCode = AtomicInteger(REQUEST_CODE_BASE)
 
     private val chosenAction: String =
         "$ACTION_CHOSEN_PREFIX.${System.identityHashCode(this)}"
@@ -213,7 +211,7 @@ class AndroidShareHost(
             return
         }
 
-        val reqCode = allocateRequestCode()
+        val reqCode = NativeShareHost.allocateRequestCode()
         var superseded: PendingShare? = null
         val alreadyCancelled = synchronized(lock) {
             if (disposed || cancelled.remove(requestId)) {
@@ -340,17 +338,7 @@ class AndroidShareHost(
         }
     }
 
-    private fun allocateRequestCode(): Int {
-        while (true) {
-            val cur = nextReqCode.get()
-            val next = if (cur >= REQUEST_CODE_MAX) REQUEST_CODE_BASE else cur + 1
-            if (nextReqCode.compareAndSet(cur, next)) return cur
-        }
-    }
-
     companion object {
-        private const val REQUEST_CODE_BASE = 0x5300
-        private const val REQUEST_CODE_MAX = 0x7EFF
         private const val MAX_CANCEL_TOMBSTONES = 256
         private const val MAX_RECENT_CHOSEN = 64
         private const val ACTION_CHOSEN_PREFIX = "io.github.nativeview.share.CHOSEN"
