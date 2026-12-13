@@ -45,55 +45,20 @@ unsafe extern "C" {
     static kCFTypeDictionaryValueCallBacks: c_void;
 
     fn CFRelease(cf: CFTypeRef);
-    fn CFStringCreateWithBytes(
-        alloc: CFTypeRef,
-        bytes: *const u8,
-        num_bytes: isize,
-        encoding: u32,
-        is_external_representation: bool,
-    ) -> CFStringRef;
+    fn CFStringCreateWithBytes(alloc: CFTypeRef, bytes: *const u8, num_bytes: isize, encoding: u32, is_ext: bool) -> CFStringRef;
     fn CFStringGetLength(the_string: CFStringRef) -> isize;
-    fn CFURLGetFileSystemRepresentation(
-        url: CFURLRef,
-        resolve_against_base: bool,
-        buffer: *mut u8,
-        max_buf_len: isize,
-    ) -> bool;
-    fn CFDictionaryCreate(
-        allocator: CFTypeRef,
-        keys: *const CFTypeRef,
-        values: *const CFTypeRef,
-        num_values: isize,
-        key_callbacks: *const c_void,
-        value_callbacks: *const c_void,
-    ) -> *mut c_void;
+    fn CFURLGetFileSystemRepresentation(url: CFURLRef, resolve: bool, buffer: *mut u8, max_buf_len: isize) -> bool;
+    fn CFDictionaryCreate(alloc: CFTypeRef, keys: *const CFTypeRef, values: *const CFTypeRef, num_values: isize, key_cb: *const c_void, val_cb: *const c_void) -> *mut c_void;
     fn CFArrayGetCount(the_array: CFArrayRef) -> isize;
     fn CFArrayGetValueAtIndex(the_array: CFArrayRef, idx: isize) -> CFTypeRef;
-
     fn CTFontCreateUIFontForLanguage(ui_type: u32, size: f64, language: CFStringRef) -> CTFontRef;
-    fn CTFontCreateCopyWithSymbolicTraits(
-        font: CTFontRef,
-        size: f64,
-        matrix: *const c_void,
-        sym_trait_value: u32,
-        sym_trait_mask: u32,
-    ) -> CTFontRef;
+    fn CTFontCreateCopyWithSymbolicTraits(font: CTFontRef, size: f64, matrix: *const c_void, val: u32, mask: u32) -> CTFontRef;
     fn CTFontCreateWithName(name: CFStringRef, size: f64, matrix: *const c_void) -> CTFontRef;
-    fn CTFontCreateForString(
-        current_font: CTFontRef,
-        string: CFStringRef,
-        range: CFRange,
-    ) -> CTFontRef;
+    fn CTFontCreateForString(current_font: CTFontRef, string: CFStringRef, range: CFRange) -> CTFontRef;
     fn CTFontCopyAttribute(font: CTFontRef, attribute: CFStringRef) -> CFTypeRef;
     fn CTFontDescriptorCreateWithAttributes(attributes: CFDictionaryRef) -> CTFontDescriptorRef;
-    fn CTFontDescriptorCreateMatchingFontDescriptors(
-        descriptor: CTFontDescriptorRef,
-        mandatory_attributes: CFSetRef,
-    ) -> CFArrayRef;
-    fn CTFontDescriptorCopyAttribute(
-        descriptor: CTFontDescriptorRef,
-        attribute: CFStringRef,
-    ) -> CFTypeRef;
+    fn CTFontDescriptorCreateMatchingFontDescriptors(descriptor: CTFontDescriptorRef, mandatory: CFSetRef) -> CFArrayRef;
+    fn CTFontDescriptorCopyAttribute(descriptor: CTFontDescriptorRef, attribute: CFStringRef) -> CFTypeRef;
 }
 
 /// RAII wrapper ensuring every owned CoreFoundation / CoreText object is released once.
@@ -214,18 +179,28 @@ fn query_coretext_family_paths(family: &str) -> Vec<PathBuf> {
         )
         .cast_const()
     });
-    if let Some(dict) = dict
-        && let Some(desc) = CfRef::new(unsafe { CTFontDescriptorCreateWithAttributes(dict.as_ptr()) })
-        && let Some(arr) = CfRef::new(unsafe {
-            CTFontDescriptorCreateMatchingFontDescriptors(desc.as_ptr(), std::ptr::null())
-        })
-    {
-        // SAFETY: `arr` is a valid CFArrayRef of borrowed CTFontDescriptorRef elements.
-        for i in 0..unsafe { CFArrayGetCount(arr.as_ptr()) } {
-            if let Some(p) = ct_descriptor_path(unsafe { CFArrayGetValueAtIndex(arr.as_ptr(), i) })
-                && !paths.contains(&p)
-            {
-                paths.push(p);
+    if let Some(dict) = dict {
+        // SAFETY: `dict` is a valid CFDictionaryRef of CTFont attributes; CoreText returns owned
+        // descriptor & matching array objects released via `CfRef`.
+        let arr = unsafe {
+            CfRef::new(CTFontDescriptorCreateWithAttributes(dict.as_ptr())).and_then(|desc| {
+                CfRef::new(CTFontDescriptorCreateMatchingFontDescriptors(
+                    desc.as_ptr(),
+                    std::ptr::null(),
+                ))
+            })
+        };
+        if let Some(arr) = arr {
+            // SAFETY: `arr` is a valid CFArrayRef of borrowed CTFontDescriptorRef elements.
+            let count = unsafe { CFArrayGetCount(arr.as_ptr()) };
+            for i in 0..count {
+                // SAFETY: `0 <= i < count` for `arr`.
+                let item = unsafe { CFArrayGetValueAtIndex(arr.as_ptr(), i) };
+                if let Some(p) = ct_descriptor_path(item)
+                    && !paths.contains(&p)
+                {
+                    paths.push(p);
+                }
             }
         }
     }
@@ -243,13 +218,19 @@ fn resolve_char_path_via_coretext(ch: char) -> Option<PathBuf> {
     let mut utf8 = [0u8; 4];
     let cf_str = make_cf_string(ch.encode_utf8(&mut utf8))?;
     // SAFETY: Standard CoreText UI font + string lookup; all returned CF objects are RAII-released.
-    let base = CfRef::new(unsafe {
-        CTFontCreateUIFontForLanguage(K_CT_FONT_UI_FONT_SYSTEM, 16.0, std::ptr::null())
-    })?;
-    let utf16_len = unsafe { CFStringGetLength(cf_str.as_ptr()) };
-    let matched = CfRef::new(unsafe {
-        CTFontCreateForString(base.as_ptr(), cf_str.as_ptr(), CFRange { location: 0, length: utf16_len })
-    })?;
+    let matched = unsafe {
+        let base = CfRef::new(CTFontCreateUIFontForLanguage(
+            K_CT_FONT_UI_FONT_SYSTEM,
+            16.0,
+            std::ptr::null(),
+        ))?;
+        let utf16_len = CFStringGetLength(cf_str.as_ptr());
+        CfRef::new(CTFontCreateForString(
+            base.as_ptr(),
+            cf_str.as_ptr(),
+            CFRange { location: 0, length: utf16_len },
+        ))?
+    };
     ct_font_path(matched.as_ptr())
 }
 
@@ -313,19 +294,26 @@ pub(crate) fn seed_macos_core_fonts() -> fontdb::Database {
         &["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/SFNSItalic.ttf"],
         || {
             let mut out = Vec::new();
-            // SAFETY: CoreText UI font lookup with NULL language (active OS UI font).
-            if let Some(f) = CfRef::new(unsafe {
-                CTFontCreateUIFontForLanguage(K_CT_FONT_UI_FONT_SYSTEM, 0.0, std::ptr::null())
-            }) {
-                if let Some(p) = ct_font_path(f.as_ptr()) { out.push(p); }
-                if let Some(it) = CfRef::new(unsafe {
-                    CTFontCreateCopyWithSymbolicTraits(
-                        f.as_ptr(), 0.0, std::ptr::null(), K_CT_FONT_TRAIT_ITALIC, K_CT_FONT_TRAIT_ITALIC,
-                    )
-                }) && let Some(p) = ct_font_path(it.as_ptr()) {
-                    out.push(p);
-                }
-            }
+            // SAFETY: CoreText UI font lookup with NULL language (active OS UI font) + italic copy.
+            let (base, ital) = unsafe {
+                let base = CfRef::new(CTFontCreateUIFontForLanguage(
+                    K_CT_FONT_UI_FONT_SYSTEM,
+                    0.0,
+                    std::ptr::null(),
+                ));
+                let ital = base.as_ref().and_then(|f| {
+                    CfRef::new(CTFontCreateCopyWithSymbolicTraits(
+                        f.as_ptr(),
+                        0.0,
+                        std::ptr::null(),
+                        K_CT_FONT_TRAIT_ITALIC,
+                        K_CT_FONT_TRAIT_ITALIC,
+                    ))
+                });
+                (base, ital)
+            };
+            if let Some(f) = base && let Some(p) = ct_font_path(f.as_ptr()) { out.push(p); }
+            if let Some(it) = ital && let Some(p) = ct_font_path(it.as_ptr()) { out.push(p); }
             out
         },
     );

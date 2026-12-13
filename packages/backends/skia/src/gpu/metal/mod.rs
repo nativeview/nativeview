@@ -74,11 +74,11 @@ mod imp {
     use objc2_app_kit::NSView;
 
     #[cfg(test)]
-    use super::setup::create_metal_context_with_warmup;
+    use super::setup::{create_metal_context_with_options, create_metal_context_with_warmup};
     use super::setup::{
         acquire_metal_drawable_surface, commit_cmd_buf_with_retired, create_and_attach_metal_layer,
-        create_metal_context, detach_metal_layer, render_mtk_view_with_overlays, GpuDropToken,
-        PendingCmdRing,
+        create_metal_context_for_offscreen, create_metal_context_for_window, detach_metal_layer,
+        render_mtk_view_with_overlays, GpuDropToken, PendingCmdRing,
     };
     use super::{
         classify_metal_cmd_error_code, MetalSwapchainConfig, MTL_CMD_BUF_ERR_DEVICE_REMOVED,
@@ -128,6 +128,7 @@ mod imp {
         command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         _device: Retained<ProtocolObject<dyn MTLDevice>>,
         consecutive_drawable_misses: u8,
+        deferred_pso_warmed: bool,
         context_lost: bool,
         loss_reason: Option<GpuContextLossReason>,
         loss_code: i32,
@@ -141,10 +142,12 @@ mod imp {
             command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
             device: Retained<ProtocolObject<dyn MTLDevice>>,
         ) -> Self {
+            let deferred_pso_warmed = matches!(target, MetalTarget::Offscreen { .. });
             Self {
                 target, pending_cmd_bufs: PendingCmdRing::new(), staged_retired: Vec::new(),
                 direct_context, command_queue, _device: device, consecutive_drawable_misses: 0,
-                context_lost: false, loss_reason: None, loss_code: 0, loss_detail: None,
+                deferred_pso_warmed, context_lost: false, loss_reason: None, loss_code: 0,
+                loss_detail: None,
             }
         }
 
@@ -262,6 +265,7 @@ mod imp {
             } else {
                 self.direct_context.release_resources_and_abandon();
             }
+            crate::gpu::pso::flush_persistent_cache();
         }
     }
 
@@ -507,6 +511,10 @@ mod imp {
                 let committed = commit_cmd_buf_with_retired(&self.command_queue, Some(&drawable), retired)?;
                 self.push_pending_command_buffer(committed)?;
                 self.poll_pending_command_buffers()?;
+                if !self.deferred_pso_warmed {
+                    self.deferred_pso_warmed = true;
+                    crate::gpu::pso::maybe_warmup_deferred_ui_pipelines(&mut self.direct_context);
+                }
             }
             Ok(())
         }
@@ -538,7 +546,7 @@ mod imp {
 
         /// Creates an offscreen hardware Metal GPU context and GPU-backed Skia render target.
         pub fn new_offscreen(config: GpuSurfaceConfig) -> Result<Self, GpuSurfaceError> {
-            Self::build_offscreen(config, create_metal_context())
+            Self::build_offscreen(config, create_metal_context_for_offscreen())
         }
 
         #[cfg(test)]
@@ -546,20 +554,19 @@ mod imp {
             Self::build_offscreen(config, create_metal_context_with_warmup(warmup))
         }
 
+        #[cfg(test)]
+        pub(crate) fn new_offscreen_with_options(config: GpuSurfaceConfig, opts: skia_safe::gpu::ContextOptions) -> Result<Self, GpuSurfaceError> {
+            Self::build_offscreen(config, create_metal_context_with_options(opts))
+        }
+
         /// Attaches a `CAMetalLayer` swapchain directly to a `raw-window-handle` window (`NSView`
         /// on macOS, `UIView` on iOS) with HiDPI backing scale factor and VSync configuration.
-        pub fn from_window<W: HasWindowHandle>(
-            window: &W,
-            config: GpuSurfaceConfig,
-        ) -> Result<Self, GpuSurfaceError> {
+        pub fn from_window<W: HasWindowHandle>(window: &W, config: GpuSurfaceConfig) -> Result<Self, GpuSurfaceError> {
             let mtl_cfg = MetalSwapchainConfig::from_surface_config(config)?;
-            let handle = window
-                .window_handle()
-                .map_err(|e| GpuSurfaceError::WindowHandleError(e.to_string()))?;
-            let (device, command_queue, direct_context) = create_metal_context()?;
+            let handle = window.window_handle().map_err(|e| GpuSurfaceError::WindowHandleError(e.to_string()))?;
+            let (device, command_queue, direct_context) = create_metal_context_for_window()?;
             #[cfg(target_os = "macos")]
-            let (layer, ns_view) =
-                create_and_attach_metal_layer(&device, handle.as_raw(), mtl_cfg)?;
+            let (layer, ns_view) = create_and_attach_metal_layer(&device, handle.as_raw(), mtl_cfg)?;
             #[cfg(target_os = "ios")]
             let layer = create_and_attach_metal_layer(&device, handle.as_raw(), mtl_cfg)?;
             Ok(Self::new(
@@ -586,20 +593,13 @@ mod imp {
         /// `mtk_view` must be a valid, live `MTKView*` pointer on the main thread whose
         /// `currentDrawable` is ready for rendering.
         pub unsafe fn render_to_mtk_view(
-            &mut self,
-            mtk_view: mtl::Handle,
-            display_list: &DisplayList,
-            scale_factor: f32,
-            clear_color: ColorRgba,
-            hud_banner: Option<&str>,
+            &mut self, mtk_view: mtl::Handle, display_list: &DisplayList,
+            scale_factor: f32, clear_color: ColorRgba, hud_banner: Option<&str>,
         ) -> Result<(), GpuSurfaceError> {
             // SAFETY: Caller upholds `render_to_mtk_view`'s contract (`mtk_view` is a live main-thread `MTKView*`).
             unsafe {
                 self.render_to_mtk_view_with_overlays(
-                    mtk_view,
-                    display_list,
-                    scale_factor,
-                    clear_color,
+                    mtk_view, display_list, scale_factor, clear_color,
                     crate::FramePaintLayers::hud(hud_banner),
                 )
             }
@@ -610,12 +610,8 @@ mod imp {
         /// # Safety
         /// `mtk_view` must be a valid, live `MTKView*` pointer on the main thread.
         pub unsafe fn render_to_mtk_view_with_overlays(
-            &mut self,
-            mtk_view: mtl::Handle,
-            display_list: &DisplayList,
-            scale_factor: f32,
-            clear_color: ColorRgba,
-            overlays: crate::FramePaintLayers<'_>,
+            &mut self, mtk_view: mtl::Handle, display_list: &DisplayList,
+            scale_factor: f32, clear_color: ColorRgba, overlays: crate::FramePaintLayers<'_>,
         ) -> Result<(), GpuSurfaceError> {
             if self.inner.is_context_lost() {
                 return Err(self.inner.context_lost_error());
@@ -623,13 +619,8 @@ mod imp {
             // SAFETY: Caller guarantees `mtk_view` is a live main-thread `MTKView*`.
             let abandoned = unsafe {
                 render_mtk_view_with_overlays(
-                    &mut self.inner.direct_context,
-                    &mut self.renderer,
-                    mtk_view,
-                    display_list,
-                    scale_factor,
-                    clear_color,
-                    overlays,
+                    &mut self.inner.direct_context, &mut self.renderer,
+                    mtk_view, display_list, scale_factor, clear_color, overlays,
                 )
             }?;
             if abandoned {

@@ -46,10 +46,18 @@ pub(super) type AttachedMetalLayer = (Retained<CAMetalLayer>, Option<Retained<NS
 #[cfg(target_os = "ios")]
 pub(super) type AttachedMetalLayer = Retained<CAMetalLayer>;
 
-pub(super) fn create_metal_context() -> Result<MetalContextInit, GpuSurfaceError> {
+pub(super) fn create_metal_context_for_window() -> Result<MetalContextInit, GpuSurfaceError> {
     let mut ctx = create_metal_context_cold()?;
-    crate::gpu::pso::maybe_warmup_ui_pipelines(&mut ctx.2);
+    // Warm only Frame-1 critical primitives (solid rect/rrect/drrect/stroke); heavier shaders
+    // (blur, mipmaps, gradients, save_layer) defer until after Frame 1 is presented.
+    crate::gpu::pso::maybe_warmup_critical_ui_pipelines(&mut ctx.2);
     Ok(ctx)
+}
+
+pub(super) fn create_metal_context_for_offscreen() -> Result<MetalContextInit, GpuSurfaceError> {
+    // Offscreen contexts (e.g. headless `--screenshot`) rely on the persistent shader cache and
+    // compile only the shaders the scene actually draws (zero speculative warmup stall).
+    create_metal_context_cold()
 }
 
 #[cfg(test)]
@@ -63,7 +71,20 @@ pub(super) fn create_metal_context_with_warmup(
     Ok(ctx)
 }
 
+#[cfg(test)]
+pub(super) fn create_metal_context_with_options(
+    opts: skia_safe::gpu::ContextOptions,
+) -> Result<MetalContextInit, GpuSurfaceError> {
+    create_metal_context_with_custom_opts(Some(opts))
+}
+
 fn create_metal_context_cold() -> Result<MetalContextInit, GpuSurfaceError> {
+    create_metal_context_with_custom_opts(None)
+}
+
+fn create_metal_context_with_custom_opts(
+    explicit_opts: Option<skia_safe::gpu::ContextOptions>,
+) -> Result<MetalContextInit, GpuSurfaceError> {
     let device = MTLCreateSystemDefaultDevice().ok_or_else(|| {
         GpuSurfaceError::DeviceUnavailable(
             "MTLCreateSystemDefaultDevice returned None".to_string(),
@@ -79,7 +100,10 @@ fn create_metal_context_cold() -> Result<MetalContextInit, GpuSurfaceError> {
             Retained::as_ptr(&command_queue) as mtl::Handle,
         )
     };
-    let opts = crate::gpu::pso::tuned_context_options();
+    let opts = explicit_opts.unwrap_or_else(|| {
+        let device_name = device.name().to_string();
+        crate::gpu::pso::tuned_context_options_for_device("metal", &device_name)
+    });
     let direct_context = direct_contexts::make_metal(&backend, &opts).ok_or_else(|| {
         GpuSurfaceError::SurfaceCreationFailed(
             "skia_safe::gpu::direct_contexts::make_metal returned None".to_string(),
