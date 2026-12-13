@@ -207,7 +207,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
             26,
             crate::cargo_env::BuildProfile::Release,
             true,
-            false,
+            None,
             &[],
         ),
         Path::new("/ndk/android.toolchain.cmake"),

@@ -29,26 +29,18 @@ pub(crate) enum HostShell {
 impl HostShell {
     pub(crate) fn parse(raw: &str) -> Result<Self, String> {
         let s = raw.trim();
-        if s.eq_ignore_ascii_case("macos") {
-            Ok(Self::Macos)
-        } else if s.eq_ignore_ascii_case("skia") {
-            Ok(Self::Skia)
-        } else if s.eq_ignore_ascii_case("tui") {
-            Ok(Self::Tui)
-        } else if s.eq_ignore_ascii_case("gtk") {
-            Ok(Self::Gtk)
-        } else if s.eq_ignore_ascii_case("qt") {
-            Ok(Self::Qt)
-        } else if s.eq_ignore_ascii_case("windows") {
-            Ok(Self::Windows)
-        } else if s.eq_ignore_ascii_case("view") {
-            Ok(Self::View)
-        } else if s.eq_ignore_ascii_case("compose") {
-            Ok(Self::Compose)
-        } else {
-            Err(format!(
+        match s.to_ascii_lowercase().as_str() {
+            "macos" => Ok(Self::Macos),
+            "skia" => Ok(Self::Skia),
+            "tui" => Ok(Self::Tui),
+            "gtk" => Ok(Self::Gtk),
+            "qt" => Ok(Self::Qt),
+            "windows" => Ok(Self::Windows),
+            "view" => Ok(Self::View),
+            "compose" => Ok(Self::Compose),
+            _ => Err(format!(
                 "unknown --shell '{s}' (expected one of: macos, skia, tui, gtk, qt, windows, view, compose)"
-            ))
+            )),
         }
     }
 
@@ -120,37 +112,42 @@ pub(crate) fn modules_cache_key(modules: &[String]) -> String {
     }
 }
 
-/// Cache key suffix isolating `-nowire`, `-size` (`MinSizeRel`), and `-static` (`NV_STATIC_APP=1`)
-/// variants so CMake host caches never collide across `wire`/`nowire`, `release`/`min-size`, or
-/// `dynamic`/`static` builds.
+/// Cache key suffix isolating `-nowire`, `-size` (`MinSizeRel`), and per-app
+/// `-static-<app_key>` (`NV_STATIC_APP=1`) variants so CMake host caches never collide across
+/// `wire`/`nowire`, `release`/`min-size`, `dynamic`/`static`, or distinct static apps.
 pub(crate) fn host_variant_suffix(
     wire_enabled: bool,
     size_opt: bool,
-    static_app: bool,
-) -> &'static str {
-    match (wire_enabled, size_opt, static_app) {
-        (true, false, false) => "",
-        (false, false, false) => "-nowire",
-        (true, true, false) => "-size",
-        (false, true, false) => "-nowire-size",
-        (true, false, true) => "-static",
-        (false, false, true) => "-nowire-static",
-        (true, true, true) => "-size-static",
-        (false, true, true) => "-nowire-size-static",
+    static_app_key: Option<&str>,
+) -> String {
+    let mut out = String::new();
+    if !wire_enabled {
+        out.push_str("-nowire");
     }
+    if size_opt {
+        out.push_str("-size");
+    }
+    if let Some(key) = static_app_key {
+        out.push_str("-static");
+        if !key.is_empty() {
+            out.push('-');
+            out.push_str(key);
+        }
+    }
+    out
 }
 
-/// Shared host CMake build directory: `<target_dir>/nv-hosts/<shell>-<profile>[-nowire][-size][-static]-<modules_key>/`.
+/// Shared host CMake build directory: `<target_dir>/nv-hosts/<shell>-<profile>[-nowire][-size][-static-<key>]-<modules_key>/`.
 pub(crate) fn host_cache_dir(
     target_dir: &Path,
     shell: HostShell,
     profile: BuildProfile,
     wire_enabled: bool,
-    static_app: bool,
+    static_app_key: Option<&str>,
     modules: &[String],
 ) -> PathBuf {
     let prof = if profile.is_release() { "release" } else { "debug" };
-    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt(), static_app);
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt(), static_app_key);
     let key = modules_cache_key(modules);
     target_dir
         .join("nv-hosts")
@@ -325,14 +322,7 @@ pub(crate) fn has_ninja_on_path() -> bool {
 }
 
 fn has_cl_on_path() -> bool {
-    #[cfg(all(windows, target_env = "msvc"))]
-    {
-        Command::new("cl.exe").output().is_ok()
-    }
-    #[cfg(not(all(windows, target_env = "msvc")))]
-    {
-        false
-    }
+    cfg!(all(windows, target_env = "msvc")) && Command::new("cl.exe").output().is_ok()
 }
 
 /// Builds the deterministic `cmake --build` argument list (shared between live builds and `--dry-run`).
@@ -556,8 +546,8 @@ fn build_cargo_host_shell(
 }
 
 /// Ensures the requested host shell binary is built in the shared cache (zero recursive Cargo
-/// from CMake). When `static_app_lib` is `Some`, links the unified runtime+app `staticlib` with
-/// `-DNV_STATIC_APP=1` instead of prebuilding standalone `libnv_runtime`.
+/// from CMake). When `static_app` is `Some((archive_path, cache_key))`, links the unified
+/// runtime+app `staticlib` with `-DNV_STATIC_APP=1` in an app-isolated cache directory.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ensure_host_shell(
     sdk_root: &NvSdkRoot,
@@ -566,7 +556,7 @@ pub(crate) fn ensure_host_shell(
     profile: BuildProfile,
     wire_enabled: bool,
     modules: &[String],
-    static_app_lib: Option<&Path>,
+    static_app: Option<(&Path, &str)>,
 ) -> Result<BuiltHostShell, String> {
     if shell.cargo_shell_package().is_some() {
         return build_cargo_host_shell(sdk_root, target_dir, shell, profile);
@@ -589,9 +579,9 @@ pub(crate) fn ensure_host_shell(
 
     // 2. Resolve or prebuild libnv_runtime staticlib (or reuse unified static app archive),
     //    and Windows a11y DLL when building windows-shell.
-    let static_app = static_app_lib.is_some();
-    let runtime_lib = match static_app_lib {
-        Some(lib) => lib.to_path_buf(),
+    let static_app_key = static_app.map(|(_, key)| key);
+    let runtime_lib = match static_app {
+        Some((lib, _)) => lib.to_path_buf(),
         None => {
             println!("==> Resolving nativeview-runtime staticlib...");
             prebuild_nv_runtime(sdk_root, target_dir, profile, wire_enabled)?
@@ -605,7 +595,8 @@ pub(crate) fn ensure_host_shell(
     };
 
     // 3. Configure + build CMake host shell in the shared cache.
-    let build_dir = host_cache_dir(target_dir, shell, profile, wire_enabled, static_app, modules);
+    let build_dir =
+        host_cache_dir(target_dir, shell, profile, wire_enabled, static_app_key, modules);
     let use_ninja = should_use_ninja_for_host(
         cfg!(all(windows, target_env = "msvc")),
         has_ninja_on_path(),
@@ -619,16 +610,15 @@ pub(crate) fn ensure_host_shell(
         profile,
         modules,
         &runtime_lib,
-        static_app,
+        static_app_key.is_some(),
         win_a11y.as_ref().map(|(d, i)| (d.as_path(), i.as_path())),
         use_ninja,
         cfg!(target_os = "macos"),
     );
-    println!(
-        "==> Configuring '{}' (modules={})...",
-        target_name,
-        modules_cache_key(modules)
-    );
+    if cfg_args.is_empty() {
+        unreachable!();
+    }
+    println!("==> Configuring '{target_name}' (modules={})...", modules_cache_key(modules));
     let cfg_status = Command::new("cmake")
         .args(&cfg_args)
         .status()
@@ -638,8 +628,7 @@ pub(crate) fn ensure_host_shell(
     }
 
     println!("==> Building '{target_name}'...");
-    let multi_config = cfg!(windows) && !use_ninja;
-    let build_args = cmake_build_args(&build_dir, target_name, profile, multi_config);
+    let build_args = cmake_build_args(&build_dir, target_name, profile, cfg!(windows) && !use_ninja);
     let build_status = Command::new("cmake")
         .args(&build_args)
         .status()

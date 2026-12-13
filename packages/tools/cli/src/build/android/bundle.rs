@@ -52,17 +52,17 @@ pub(crate) struct AndroidNativeLibs {
 }
 
 /// Shared CMake build cache dir for `libnv_android_shell.so`:
-/// `<target_dir>/nv-hosts/android-shell-arm64-v8a-api<min_sdk>-<profile>[-nowire][-size][-static][-<modules_key>]/`.
+/// `<target_dir>/nv-hosts/android-shell-arm64-v8a-api<min_sdk>-<profile>[-nowire][-size][-static-<key>][-<modules_key>]/`.
 pub(crate) fn android_shell_cache_dir(
     target_dir: &Path,
     min_sdk: u32,
     profile: BuildProfile,
     wire_enabled: bool,
-    static_app: bool,
+    static_app_key: Option<&str>,
     modules: &[String],
 ) -> PathBuf {
     let prof = if profile.is_release() { "release" } else { "debug" };
-    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt(), static_app);
+    let variant = host_variant_suffix(wire_enabled, profile.is_size_opt(), static_app_key);
     let mod_suffix = if modules.is_empty() {
         String::new()
     } else {
@@ -377,7 +377,7 @@ fn build_shared_android_native_libs(
         });
     }
 
-    let runtime_lib = if static_link && !pair_only {
+    let (runtime_lib, static_app_key) = if static_link && !pair_only {
         let leaf_spec = StaticLeafSpec::for_app(
             app,
             sdk_root.path(),
@@ -392,16 +392,18 @@ fn build_shared_android_native_libs(
             "==> Building unified static runtime+app archive '{}' ({ANDROID_RUST_TARGET})...",
             app.package_name
         );
-        build_static_app_lib(&leaf_spec)?
+        let built = build_static_app_lib(&leaf_spec)?;
+        (built.archive_path, Some(built.cache_key))
     } else {
         println!("==> Prebuilding nativeview-runtime staticlib ({ANDROID_RUST_TARGET})...");
-        build_artifact(&android_runtime_spec(
+        let rt = build_artifact(&android_runtime_spec(
             sdk_root.path(),
             &app.target_directory,
             profile,
             wire_enabled,
             env.clone(),
-        ))?
+        ))?;
+        (rt, None)
     };
 
     println!("==> Prebuilding nativeview-image c-api cdylib ({ANDROID_RUST_TARGET})...");
@@ -428,13 +430,12 @@ fn build_shared_android_native_libs(
         );
     }
     let use_ninja = ninja != NinjaLocation::Missing;
-    let static_app = static_link && !pair_only;
     let cache_dir = android_shell_cache_dir(
         &app.target_directory,
         min_sdk,
         profile,
         wire_enabled,
-        static_app,
+        static_app_key.as_deref(),
         &app.host_modules,
     );
     reset_stale_android_cmake_cache(
@@ -453,7 +454,7 @@ fn build_shared_android_native_libs(
         profile,
         &app.host_modules,
         &runtime_lib,
-        static_app,
+        static_app_key.is_some(),
         &image_so,
         &ninja,
     );
@@ -633,23 +634,16 @@ pub(crate) fn build_android_apk(
     }
 
     let libs = build_shared_android_native_libs(
-        app,
-        sdk_root,
-        manifest.android.min_sdk,
-        profile,
-        wire_enabled,
-        static_link,
-        features,
-        pair_only,
-        &toolchain,
+        app, sdk_root, manifest.android.min_sdk, profile, wire_enabled, static_link, features,
+        pair_only, &toolchain,
     )?;
     let apk_path = match shell {
-        AndroidShell::View => build_android_view_apk(
-            app, sdk_root, manifest, out_dir, release, &toolchain, &libs, &signing,
-        )?,
-        AndroidShell::Compose => build_android_compose_apk(
-            app, sdk_root, manifest, out_dir, release, &toolchain, &libs, &signing,
-        )?,
+        AndroidShell::View => {
+            build_android_view_apk(app, sdk_root, manifest, out_dir, release, &toolchain, &libs, &signing)?
+        }
+        AndroidShell::Compose => {
+            build_android_compose_apk(app, sdk_root, manifest, out_dir, release, &toolchain, &libs, &signing)?
+        }
     };
     Ok(BuiltAndroidApk { apk_path, app_id, shell })
 }

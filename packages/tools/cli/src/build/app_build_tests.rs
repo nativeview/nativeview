@@ -42,7 +42,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         HostShell::Macos,
         BuildProfile::Debug,
         true,
-        false,
+        None,
         &["camera".into()],
     );
     assert_eq!(cache, PathBuf::from("/opt/nv/target/nv-hosts/macos-debug-camera"));
@@ -602,12 +602,12 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     // Cache dir isolates `min_ios` + CMake configure args lock (including Apple Clang pins).
     let mods = vec!["camera".to_owned()];
     assert_eq!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, false, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, None, "17.0", &mods),
         PathBuf::from("/tmp/t/nv-hosts/ios-sim-shell-debug-ios17.0-camera")
     );
     assert_ne!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, false, "17.0", &mods),
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, false, "18.0", &mods)
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, None, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, None, "18.0", &mods)
     );
     let cfg = ios_sim_cmake_configure_args(
         Path::new("/sdk/hosts/ios-shell"),

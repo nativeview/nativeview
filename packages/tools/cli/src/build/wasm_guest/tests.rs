@@ -494,6 +494,7 @@ fn standalone_crate_resolution_without_lockfile_uses_guest_features_for_required
         static_link: false,
         no_default_features: false,
         features: Vec::new(),
+        clip_crate: None,
         companion: false,
         signing: SigningCliArgs::default(),
     };

@@ -155,6 +155,7 @@ fn app_clip_static_leaf_forwards_merged_features_and_custom_profile() {
 
     let leaf = app_clip_static_leaf_spec(
         &app,
+        None,
         Path::new("/opt/sdk"),
         &clip,
         false,
@@ -189,6 +190,7 @@ fn app_clip_static_leaf_forwards_merged_features_and_custom_profile() {
     };
     let nv_leaf = app_clip_static_leaf_spec(
         &app,
+        None,
         Path::new("/opt/sdk"),
         &default_clip,
         false,
@@ -271,4 +273,107 @@ fn app_clip_explicit_modules_override_takes_precedence() {
     assert!(plan.contains("modules:  haptics"), "{plan}");
     assert!(plan.contains("-DNV_MODULES=haptics"), "{plan}");
     assert!(!plan.contains("linking"), "{plan}");
+}
+
+#[test]
+fn app_clip_separate_package_resolves_manifest_dir_and_validates_rlib() {
+    let tmp = tempdir().unwrap();
+    let sdk = create_fake_sdk(tmp.path());
+
+    // Workspace with main app (rlib + cdylib) and two separate App Clip crates:
+    // `clip-rlib` (valid for static linking) and `clip-cdylib-only` (missing rlib).
+    let ws = tmp.path().join("ws");
+    let main_dir = ws.join("main-app");
+    let clip_rlib_dir = ws.join("clip-rlib");
+    let clip_dyn_dir = ws.join("clip-dyn");
+    for d in [&main_dir, &clip_rlib_dir, &clip_dyn_dir] {
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::write(d.join("src/lib.rs"), "").unwrap();
+    }
+    fs::write(
+        ws.join("Cargo.toml"),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"main-app\", \"clip-rlib\", \"clip-dyn\"]\n\n\
+         [profile.clip-opt]\ninherits = \"release\"\nopt-level = \"z\"\n",
+    )
+    .unwrap();
+    fs::write(
+        main_dir.join("Cargo.toml"),
+        "[package]\nname = \"main-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        clip_rlib_dir.join("Cargo.toml"),
+        "[package]\nname = \"clip-rlib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        clip_dyn_dir.join("Cargo.toml"),
+        "[package]\nname = \"clip-dyn\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [lib]\ncrate-type = [\"cdylib\"]\n",
+    )
+    .unwrap();
+
+    // 1. Separate clip package with rlib + custom profile -> static link points at `clip-rlib`'s dir.
+    fs::write(
+        main_dir.join("nativeview.toml"),
+        "[app]\nname = \"MainApp\"\nid = \"org.nativeview.mainapp\"\n\n\
+         [apple.app_clip]\nname = \"MainApp Clip\"\npackage = \"clip-rlib\"\nprofile = \"clip-opt\"\n",
+    )
+    .unwrap();
+    let plan_rlib = run_build_command(
+        AppBuildOptions {
+            app_path: Some(main_dir.clone()),
+            target: Some("ios-sim".into()),
+            sdk_root: Some(sdk.clone()),
+            release: true,
+            app_clip: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        &ws,
+    )
+    .expect("separate rlib clip dry-run");
+    assert!(plan_rlib.contains("link:     static"), "{plan_rlib}");
+    assert!(plan_rlib.contains("nv-static-app/clip-rlib-"), "{plan_rlib}");
+    assert!(plan_rlib.contains("--profile clip-opt"), "{plan_rlib}");
+
+    // 2. Separate clip package without rlib -> auto falls back to dynamic; `--link static` errors.
+    fs::write(
+        main_dir.join("nativeview.toml"),
+        "[app]\nname = \"MainApp\"\nid = \"org.nativeview.mainapp\"\n\n\
+         [apple.app_clip]\nname = \"MainApp Clip\"\npackage = \"clip-dyn\"\n",
+    )
+    .unwrap();
+    let plan_fallback = run_build_command(
+        AppBuildOptions {
+            app_path: Some(main_dir.clone()),
+            target: Some("ios-sim".into()),
+            sdk_root: Some(sdk.clone()),
+            release: true,
+            app_clip: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        &ws,
+    )
+    .expect("separate cdylib-only clip auto fallback");
+    assert!(plan_fallback.contains("link:     dynamic"), "{plan_fallback}");
+
+    let err = run_build_command(
+        AppBuildOptions {
+            app_path: Some(main_dir),
+            target: Some("ios-sim".into()),
+            sdk_root: Some(sdk),
+            release: true,
+            app_clip: true,
+            dry_run: true,
+            profile_args: BuildProfileCliArgs { link: Some("static".into()), ..Default::default() },
+            ..Default::default()
+        },
+        &ws,
+    )
+    .unwrap_err();
+    assert!(err.contains("clip-dyn") && err.contains("rlib"), "err: {err}");
 }

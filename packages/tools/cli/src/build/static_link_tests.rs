@@ -296,24 +296,55 @@ fn static_cmake_cache_keys_and_flags_are_isolated_from_dynamic() {
     let td = Path::new("/opt/nv/target");
     let mods = vec!["camera".to_owned()];
 
-    let dyn_mac = host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, false, &mods);
-    let sta_mac = host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, true, &mods);
+    let dyn_mac = host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, None, &mods);
+    let sta_mac =
+        host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, Some("demo-11111111"), &mods);
+    let sta_mac_b =
+        host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, Some("other-22222222"), &mods);
     assert_ne!(dyn_mac, sta_mac);
-    assert!(sta_mac.to_string_lossy().ends_with("macos-release-nowire-static-camera"));
+    assert_ne!(sta_mac, sta_mac_b);
+    assert!(sta_mac.to_string_lossy().ends_with("macos-release-nowire-static-demo-11111111-camera"));
 
-    let sta_sim = ios_sim_host_cache_dir(td, BuildProfile::Release, false, true, "17.0", &mods);
-    assert!(sta_sim.to_string_lossy().ends_with("ios-sim-shell-release-nowire-static-ios17.0-camera"));
+    let sta_sim =
+        ios_sim_host_cache_dir(td, BuildProfile::Release, false, Some("demo-11111111"), "17.0", &mods);
+    let sta_sim_b =
+        ios_sim_host_cache_dir(td, BuildProfile::Release, false, Some("other-22222222"), "17.0", &mods);
+    assert_ne!(sta_sim, sta_sim_b);
+    assert!(sta_sim
+        .to_string_lossy()
+        .ends_with("ios-sim-shell-release-nowire-static-demo-11111111-ios17.0-camera"));
 
-    let sta_ios =
-        ios_static_host_cache_dir(td, "iphoneos", BuildProfile::NvSize, false, true, "17.0", &mods);
+    let sta_ios = ios_static_host_cache_dir(
+        td,
+        "iphoneos",
+        BuildProfile::NvSize,
+        false,
+        Some("demo-11111111"),
+        "17.0",
+        &mods,
+    );
+    let sta_ios_b = ios_static_host_cache_dir(
+        td,
+        "iphoneos",
+        BuildProfile::NvSize,
+        false,
+        Some("other-22222222"),
+        "17.0",
+        &mods,
+    );
+    assert_ne!(sta_ios, sta_ios_b);
     assert!(sta_ios
         .to_string_lossy()
-        .ends_with("ios-host-iphoneos-release-nowire-size-static-ios17.0-camera"));
+        .ends_with("ios-host-iphoneos-release-nowire-size-static-demo-11111111-ios17.0-camera"));
 
-    let sta_and = android_shell_cache_dir(td, 26, BuildProfile::Release, false, true, &mods);
+    let sta_and =
+        android_shell_cache_dir(td, 26, BuildProfile::Release, false, Some("demo-11111111"), &mods);
+    let sta_and_b =
+        android_shell_cache_dir(td, 26, BuildProfile::Release, false, Some("other-22222222"), &mods);
+    assert_ne!(sta_and, sta_and_b);
     assert!(sta_and
         .to_string_lossy()
-        .ends_with("android-shell-arm64-v8a-api26-release-nowire-static-camera"));
+        .ends_with("android-shell-arm64-v8a-api26-release-nowire-static-demo-11111111-camera"));
 
     let mac_cfg = cmake_configure_args(
         Path::new("/sdk/hosts/macos-shell"),
@@ -442,7 +473,7 @@ fn release_dry_run_switches_between_static_and_dynamic_based_on_rlib() {
     .expect("static macos release dry-run");
     assert!(plan_static.contains("link:     static"), "plan:\n{plan_static}");
     assert!(plan_static.contains("-DNV_STATIC_APP=1"), "plan:\n{plan_static}");
-    assert!(plan_static.contains("macos-release-nowire-static-base"), "plan:\n{plan_static}");
+    assert!(plan_static.contains("macos-release-nowire-static-static-demo-"), "plan:\n{plan_static}");
     assert!(!plan_static.contains("libnv_app.dylib"), "plan:\n{plan_static}");
 
     // Explicit `--link dynamic` forces dynamic even when `rlib` is present.
@@ -510,4 +541,84 @@ fn release_dry_run_switches_between_static_and_dynamic_based_on_rlib() {
     )
     .unwrap_err();
     assert!(err.contains("rlib"), "err: {err}");
+}
+
+#[test]
+fn static_leaf_syncs_cargo_lock_and_forwards_workspace_patches() {
+    let dir = tempdir().expect("tempdir");
+    let sdk = dir.path().join("sdk");
+    let target = dir.path().join("target");
+    let app_dir = dir.path().join("my-app");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"my-app\"]\n\n\
+         [patch.crates-io]\n\
+         foo = { path = \"vendor/foo\" }\n\
+         bar = { git = \"https://example.com/bar.git\", rev = \"deadbeef\" }\n",
+    )
+    .unwrap();
+    let lock_path = dir.path().join("Cargo.lock");
+    fs::write(&lock_path, "# lock v1\n").unwrap();
+
+    let spec = StaticLeafSpec {
+        sdk_root: &sdk,
+        target_dir: &target,
+        workspace_root: dir.path(),
+        app_package_name: "my-app",
+        app_manifest_dir: &app_dir,
+        wire_enabled: false,
+        features: AppFeatureSelection::default(),
+        profile: BuildProfile::Release,
+        custom_profile: None,
+        target_triple: None,
+        env: BTreeMap::new(),
+        is_windows_msvc: false,
+    };
+
+    let layout = materialize_static_leaf(&spec).expect("first materialize");
+    let dst_lock = layout.crate_dir.join("Cargo.lock");
+    assert_eq!(fs::read_to_string(&dst_lock).unwrap(), "# lock v1\n");
+
+    let rendered = fs::read_to_string(&layout.manifest_path).unwrap();
+    assert!(rendered.contains("[patch.crates-io.foo]"), "rendered:\n{rendered}");
+    assert!(
+        rendered.contains(&dir.path().join("vendor/foo").display().to_string()),
+        "relative patch path must be absolutized:\n{rendered}"
+    );
+    assert!(rendered.contains("https://example.com/bar.git"), "rendered:\n{rendered}");
+
+    // Re-materializing with unchanged Cargo.lock preserves mtime.
+    let mtime_before = fs::metadata(&dst_lock).unwrap().modified().unwrap();
+    materialize_static_leaf(&spec).expect("second materialize");
+    assert_eq!(fs::metadata(&dst_lock).unwrap().modified().unwrap(), mtime_before);
+
+    // Updating workspace Cargo.lock syncs the new bytes to the synthetic leaf.
+    fs::write(&lock_path, "# lock v2\n").unwrap();
+    materialize_static_leaf(&spec).expect("third materialize");
+    assert_eq!(fs::read_to_string(&dst_lock).unwrap(), "# lock v2\n");
+}
+
+#[test]
+fn stale_staged_app_shared_libs_are_removed_on_static_rebuild() {
+    let dir = tempdir().expect("tempdir");
+    let stale_files = [
+        dir.path().join("libnv_app.dylib"),
+        dir.path().join("libnv_app.so"),
+        dir.path().join("nv_app.dll"),
+        dir.path().join("libdemo_app.dylib"),
+        dir.path().join("libdemo_app.so"),
+        dir.path().join("demo_app.dll"),
+    ];
+    let keep = dir.path().join("nv_gtk_shell");
+    for f in &stale_files {
+        fs::write(f, b"stale").unwrap();
+    }
+    fs::write(&keep, b"shell").unwrap();
+
+    super::pipeline::remove_stale_staged_app_libs(dir.path(), "demo_app");
+    for f in &stale_files {
+        assert!(!f.exists(), "stale shared lib must be removed: {}", f.display());
+    }
+    assert!(keep.is_file(), "host shell binary must be preserved");
 }

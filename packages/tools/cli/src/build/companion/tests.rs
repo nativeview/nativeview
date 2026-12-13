@@ -174,6 +174,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         static_link: false,
         no_default_features: false,
         features: Vec::new(),
+        clip_crate: None,
         companion: true,
         signing: SigningCliArgs::default(),
     };
@@ -225,6 +226,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         static_link: false,
         no_default_features: false,
         features: Vec::new(),
+        clip_crate: None,
         companion: true,
         signing: SigningCliArgs::default(),
     };
@@ -301,6 +303,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         static_link: false,
         no_default_features: false,
         features: Vec::new(),
+        clip_crate: None,
         companion: true,
         signing: SigningCliArgs::default(),
     };
@@ -357,6 +360,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         static_link: false,
         no_default_features: false,
         features: Vec::new(),
+        clip_crate: None,
         companion: true,
         signing: SigningCliArgs::default(),
     };
@@ -401,6 +405,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         static_link: false,
         no_default_features: false,
         features: Vec::new(),
+        clip_crate: None,
         companion: true,
         signing: SigningCliArgs::default(),
     };

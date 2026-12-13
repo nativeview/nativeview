@@ -158,6 +158,7 @@ pub(crate) struct ResolvedBuildPlan {
     pub static_link: bool,
     pub no_default_features: bool,
     pub features: Vec<String>,
+    pub clip_crate: Option<super::apple::clip::ResolvedAppClipCrate>,
     pub companion: bool,
     pub signing: SigningCliArgs,
 }

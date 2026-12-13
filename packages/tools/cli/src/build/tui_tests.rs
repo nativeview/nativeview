@@ -36,7 +36,7 @@ fn host_shell_tui_parses_resolves_package_and_cache_key() {
         HostShell::Tui,
         BuildProfile::Debug,
         true,
-        false,
+        None,
         &[],
     );
     assert_eq!(cache, Path::new("/tmp/target/nv-hosts/tui-debug-base"));
@@ -45,7 +45,7 @@ fn host_shell_tui_parses_resolves_package_and_cache_key() {
         HostShell::Tui,
         BuildProfile::Release,
         true,
-        false,
+        None,
         &["camera".into()],
     );
     assert_eq!(cache_rel, Path::new("/tmp/target/nv-hosts/tui-release-camera"));
