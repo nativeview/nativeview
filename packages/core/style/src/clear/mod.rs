@@ -1,13 +1,14 @@
 //! Diff-clearing of dropped [`TypedStyle`] properties and tables from `NodeStore` while
 //! preserving every standalone fast-lane modifier recorded in [`StyleOverrideMask`].
 
+mod extras;
+
 use nativeview_abi::FlexDirection;
 use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
-use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
-    AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction, Display, FlexWrap, GridItem,
-    GridLayout, Interaction, JustifyContent, Layout, Overflow, OverflowAnchor, OverscrollBehavior,
-    PointerCaptureMode, Position, Responsive, Scroll, TouchAction, Transform, Typography, Visual,
+    AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction, Display,
+    FlexWrap, GridItem, GridLayout, JustifyContent, Layout, Overflow, Position, Transform,
+    Typography, Visual,
 };
 
 use crate::mask::{
@@ -16,22 +17,18 @@ use crate::mask::{
     E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
     E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
     E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF,
-    L_FLEX_DIR,
-    L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
-    L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
-    L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
-    S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
+    L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT,
+    L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM,
+    L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
+    S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
+    S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::override_mask::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
-    OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR,
-    OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE,
-    OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_IS_GROUP, OVERRIDE_LETTER_SPACING,
-    OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
-    OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
-    OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
-    OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
+    OVERRIDE_CLIP_PATH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE,
+    OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
+    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_TEXT_ALIGN,
+    OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::TypedStyle;
 
@@ -49,84 +46,21 @@ impl TypedStyle {
         self.clear_layout_diff(next, tx, node, overrides);
         self.clear_visual_diff(next, tx, node, overrides);
         self.clear_typography_diff(next, tx, node, overrides);
-        if !self.semantic_colors.is_empty()
-            && let Some(mut cur) = tx.store().semantic_color_bindings(node)
-        {
-            let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
-            let next_sem = next.map_or(
-                nativeview_store::SemanticColorBindings::EMPTY,
-                |n| n.semantic_colors,
-            );
-            let mut changed = false;
-            if self.semantic_colors.background.is_some()
-                && next_sem.background.is_none()
-                && ov_sm & S_BG == 0
-            {
-                cur.background = nativeview_store::SemanticColorSlot::NONE;
-                changed = true;
-            }
-            if self.semantic_colors.text_color.is_some()
-                && next_sem.text_color.is_none()
-                && ov_sm & S_TEXT_COLOR == 0
-            {
-                cur.text_color = nativeview_store::SemanticColorSlot::NONE;
-                changed = true;
-            }
-            if self.semantic_colors.border_color.is_some()
-                && next_sem.border_color.is_none()
-                && ov_sm & S_BORDER_COLOR == 0
-            {
-                cur.border_color = nativeview_store::SemanticColorSlot::NONE;
-                changed = true;
-            }
-            if self.semantic_colors.outline_color.is_some()
-                && next_sem.outline_color.is_none()
-                && ov_sm & S_OUTLINE_COLOR == 0
-            {
-                cur.outline_color = nativeview_store::SemanticColorSlot::NONE;
-                changed = true;
-            }
-            if changed {
-                tx.set_semantic_colors(node, cur);
-            }
+        if !self.semantic_colors.is_empty() {
+            self.clear_semantic_colors_diff(next, tx, node, overrides);
         }
 
         let ov_extra = overrides.map_or(0, |o| o.extra);
 
-        if (self.overscroll_behavior_x.is_some()
+        if self.overscroll_behavior_x.is_some()
             || self.overscroll_behavior_y.is_some()
             || self.overflow_anchor.is_some()
-            || self.fading_edge_length.is_some())
-            && tx.store().has::<Scroll>(node)
+            || self.fading_edge_length.is_some()
         {
-            let drop_ox = (ov_extra & OVERRIDE_OVERSCROLL_X == 0)
-                && self.overscroll_behavior_x.is_some()
-                && next.is_none_or(|n| n.overscroll_behavior_x.is_none());
-            let drop_oy = (ov_extra & OVERRIDE_OVERSCROLL_Y == 0)
-                && self.overscroll_behavior_y.is_some()
-                && next.is_none_or(|n| n.overscroll_behavior_y.is_none());
-            let drop_oa = (ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0)
-                && self.overflow_anchor.is_some()
-                && next.is_none_or(|n| n.overflow_anchor.is_none());
-            let drop_fe = (ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0)
-                && self.fading_edge_length.is_some()
-                && next.is_none_or(|n| n.fading_edge_length.is_none());
-            if drop_ox || drop_oy || drop_oa || drop_fe {
-                let mut sc = tx.edit::<Scroll>(node);
-                if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
-                if drop_oy { sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto); }
-                if drop_oa { sc = sc.overflow_anchor(OverflowAnchor::Auto); }
-                if drop_fe { sc = sc.fading_edge_length(0.0); }
-                let _ = sc;
-            }
+            self.clear_scroll_diff(next, tx, node, ov_extra);
         }
         if !self.extension.is_empty() {
-            let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
-            for ext in self.extension.as_slice() {
-                if next.is_none_or(|n| !n.extension.contains_type_id(ext.ext_type_id())) {
-                    ext.0.clear_from(tx, node, ov_channels);
-                }
-            }
+            self.clear_extensions_diff(next, tx, node, overrides);
         }
         if self.transform.is_some()
             && next.is_none_or(|n| n.transform.is_none())
@@ -134,144 +68,22 @@ impl TypedStyle {
         {
             tx.detach::<Transform>(node);
         }
-        if (ov_extra & OVERRIDE_CURSOR == 0)
-            && self.cursor.is_some()
-            && next.is_none_or(|n| n.cursor.is_none())
-            && tx.store().has::<Interaction>(node)
+        if self.cursor.is_some()
+            || self.capture_mode.is_some()
+            || self.touch_action.is_some()
+            || self.pointer_events.is_some()
+            || self.is_group.is_some()
+            || !self.state_rules().is_empty()
         {
-            tx.edit::<Interaction>(node).cursor(CursorKind::Auto);
-        }
-        if (ov_extra & OVERRIDE_CAPTURE_MODE == 0)
-            && self.capture_mode.is_some()
-            && next.is_none_or(|n| n.capture_mode.is_none())
-            && tx.store().has::<Interaction>(node)
-        {
-            tx.edit::<Interaction>(node)
-                .capture_mode(PointerCaptureMode::None);
-        }
-        if (ov_extra & OVERRIDE_TOUCH_ACTION == 0)
-            && self.touch_action.is_some()
-            && next.is_none_or(|n| n.touch_action.is_none())
-            && tx.store().has::<Interaction>(node)
-        {
-            tx.edit::<Interaction>(node).touch_action(TouchAction::AUTO);
-        }
-        if (ov_extra & OVERRIDE_POINTER_EVENTS == 0)
-            && self.pointer_events.is_some()
-            && next.is_none_or(|n| n.pointer_events.is_none())
-            && tx.store().has::<Interaction>(node)
-        {
-            tx.edit::<Interaction>(node).pointer_events(None);
-        }
-        if (ov_extra & OVERRIDE_IS_GROUP == 0)
-            && self.is_group.is_some()
-            && next.is_none_or(|n| n.is_group.is_none())
-            && tx.store().has::<Interaction>(node)
-        {
-            tx.edit::<Interaction>(node).is_group(false);
-        }
-        if (ov_extra & OVERRIDE_STATE_RULES == 0)
-            && !self.state_rules().is_empty()
-            && next.is_none_or(|n| n.state_rules().is_empty())
-            && tx.store().has::<Interaction>(node)
-        {
-            tx.edit::<Interaction>(node).state_rules(None);
+            self.clear_interaction_diff(next, tx, node, ov_extra);
         }
         if self.show_on.is_some()
-            && next.is_none_or(|n| n.show_on.is_none())
-            && overrides.is_none_or(|o| !o.has_show_on())
-            && tx.store().has::<Responsive>(node)
+            || !self.responsive_rules().is_empty()
+            || self.container_name.is_some()
+            || self.anchor.is_some()
+            || !self.container_rules().is_empty()
         {
-            tx.edit::<Responsive>(node)
-                .show_on_widths(0)
-                .show_on_env(0);
-        }
-        if (ov_extra & OVERRIDE_RESPONSIVE == 0)
-            && !self.responsive_rules().is_empty()
-            && next.is_none_or(|n| n.responsive_rules().is_empty())
-            && tx.store().has::<Responsive>(node)
-        {
-            tx.edit::<Responsive>(node).rules(None);
-        }
-        if self.container_name.is_some()
-            && next.is_none_or(|n| n.container_name.is_none())
-            && tx.store().has::<Responsive>(node)
-        {
-            tx.edit::<Responsive>(node).container_name("");
-        }
-        if let Some(ref a) = self.anchor
-            && tx.store().has::<Responsive>(node)
-        {
-            let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
-            let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
-            if allow_decl || allow_pos {
-                let next_a = next.and_then(|n| n.anchor.as_deref());
-                let drop_scope = allow_decl
-                    && a.anchor_scope_all.is_some()
-                    && next_a.is_none_or(|n| n.anchor_scope_all.is_none());
-                let drop_flip = allow_pos
-                    && a.anchor_flip.is_some()
-                    && next_a.is_none_or(|n| n.anchor_flip.is_none());
-                let drop_shift = allow_pos
-                    && a.anchor_shift.is_some()
-                    && next_a.is_none_or(|n| n.anchor_shift.is_none());
-                let cur_flags = (drop_scope || drop_flip || drop_shift).then(|| {
-                    tx.store()
-                        .try_row::<Responsive>(node)
-                        .map_or(nativeview_tables::tables::AnchorFlags::EMPTY, |r| {
-                            r.anchor_flags()
-                        })
-                });
-                let mut row = tx.edit::<Responsive>(node);
-                if allow_decl
-                    && a.anchor_name.is_some()
-                    && next_a.is_none_or(|n| n.anchor_name.is_none())
-                {
-                    row = row.anchor_name("");
-                }
-                if allow_pos {
-                    if a.anchor_target.is_some()
-                        && next_a.is_none_or(|n| n.anchor_target.is_none())
-                    {
-                        row = row.anchor_target("");
-                    }
-                    if a.anchor_offset_px.is_some()
-                        && next_a.is_none_or(|n| n.anchor_offset_px.is_none())
-                    {
-                        row = row.anchor_offset_px(0.0);
-                    }
-                    if a.anchor_placement.is_some()
-                        && next_a.is_none_or(|n| n.anchor_placement.is_none())
-                    {
-                        row = row.anchor_placement(nativeview_tables::tables::AnchorPlacement::Inset);
-                    }
-                    if a.anchor_size_match.is_some()
-                        && next_a.is_none_or(|n| n.anchor_size_match.is_none())
-                    {
-                        row = row.anchor_size_match(nativeview_tables::tables::AnchorSizeMatch::None);
-                    }
-                }
-                if let Some(mut flags) = cur_flags {
-                    if drop_scope {
-                        flags.set(nativeview_tables::tables::AnchorFlags::SCOPE_ALL, false);
-                    }
-                    if drop_flip {
-                        flags.set(nativeview_tables::tables::AnchorFlags::FLIP, false);
-                    }
-                    if drop_shift {
-                        flags.set(nativeview_tables::tables::AnchorFlags::SHIFT, false);
-                    }
-                    row = row.anchor_flags(flags);
-                }
-                let _ = row;
-            }
-        }
-        if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
-            && !self.container_rules().is_empty()
-            && next.is_none_or(|n| n.container_rules().is_empty())
-            && tx.store().has::<Responsive>(node)
-        {
-            tx.edit::<Responsive>(node).container_rules(None);
+            self.clear_responsive_diff(next, tx, node, overrides, ov_extra);
         }
     }
 
@@ -293,12 +105,8 @@ impl TypedStyle {
                 tx.detach::<GridLayout>(node);
             } else if (dropped_em & E_GRID_LAYOUT_ANY) != 0 && tx.store().has::<GridLayout>(node) {
                 let mut gl = tx.edit::<GridLayout>(node);
-                if dropped_em & E_GRID_COLS != 0 {
-                    gl = gl.template_columns(None);
-                }
-                if dropped_em & E_GRID_ROWS != 0 {
-                    gl = gl.template_rows(None);
-                }
+                if dropped_em & E_GRID_COLS != 0 { gl = gl.template_columns(None); }
+                if dropped_em & E_GRID_ROWS != 0 { gl = gl.template_rows(None); }
                 let _ = gl;
             }
         }
@@ -358,12 +166,8 @@ impl TypedStyle {
         if dropped & L_FLEX_GROW != 0 { row = row.flex_grow(0.0); }
         if dropped & L_FLEX_SHRINK != 0 { row = row.flex_shrink(1.0); }
         if dropped & L_GAP != 0 {
-            if keep_em & E_ROW_GAP == 0 {
-                row = row.row_gap(Length::ZERO);
-            }
-            if keep_em & E_COL_GAP == 0 {
-                row = row.column_gap(Length::ZERO);
-            }
+            if keep_em & E_ROW_GAP == 0 { row = row.row_gap(Length::ZERO); }
+            if keep_em & E_COL_GAP == 0 { row = row.column_gap(Length::ZERO); }
         }
         if dropped & L_PAD_TOP != 0 { row = row.padding_top(Length::ZERO); }
         if dropped & L_PAD_RIGHT != 0 && keep_em & E_PAD_INLINE_END == 0 {
@@ -397,18 +201,14 @@ impl TypedStyle {
         if dropped_ext & E_PAD_INLINE_END != 0 && keep_lm & L_PAD_RIGHT == 0 {
             row = row.padding_right(Length::ZERO);
         }
-        if drop_pad_logical {
-            row = row.padding_inline_logical(false);
-        }
+        if drop_pad_logical { row = row.padding_inline_logical(false); }
         if dropped_ext & E_MAR_INLINE_START != 0 && keep_lm & L_MAR_LEFT == 0 {
             row = row.margin_left(Length::ZERO);
         }
         if dropped_ext & E_MAR_INLINE_END != 0 && keep_lm & L_MAR_RIGHT == 0 {
             row = row.margin_right(Length::ZERO);
         }
-        if drop_mar_logical {
-            row = row.margin_inline_logical(false);
-        }
+        if drop_mar_logical { row = row.margin_inline_logical(false); }
         if dropped_ext & E_COL_GAP != 0 && keep_lm & L_GAP == 0 {
             row = row.column_gap(Length::ZERO);
         }
@@ -451,7 +251,8 @@ impl TypedStyle {
         if self.drop_shadow.is_some() && next.is_none_or(|n| n.drop_shadow.is_none()) {
             tx.detach::<nativeview_tables::tables::DropShadow>(node);
         }
-        if self.background_pattern.is_some() && next.is_none_or(|n| n.background_pattern.is_none()) {
+        if self.background_pattern.is_some() && next.is_none_or(|n| n.background_pattern.is_none())
+        {
             tx.detach::<nativeview_tables::tables::BackgroundPattern>(node);
         }
         if self.backdrop_filter.is_some() && next.is_none_or(|n| n.backdrop_filter.is_none()) {
@@ -528,14 +329,12 @@ impl TypedStyle {
             return;
         }
         let next_sm = next.map_or(0, |n| n.style_mask.bits());
-        let dropped_color =
-            (self.style_mask.bits() & S_TEXT_COLOR != 0)
-                && (next_sm & S_TEXT_COLOR == 0)
-                && (ov_sm & S_TEXT_COLOR == 0);
-        let dropped_size =
-            (self.style_mask.bits() & S_FONT_SIZE != 0)
-                && (next_sm & S_FONT_SIZE == 0)
-                && (ov_sm & S_FONT_SIZE == 0);
+        let dropped_color = (self.style_mask.bits() & S_TEXT_COLOR != 0)
+            && (next_sm & S_TEXT_COLOR == 0)
+            && (ov_sm & S_TEXT_COLOR == 0);
+        let dropped_size = (self.style_mask.bits() & S_FONT_SIZE != 0)
+            && (next_sm & S_FONT_SIZE == 0)
+            && (ov_sm & S_FONT_SIZE == 0);
         let drop_ff = (ov_extra & OVERRIDE_FONT_FAMILY == 0)
             && self.font_family.is_some()
             && next.is_none_or(|n| n.font_family.is_none());

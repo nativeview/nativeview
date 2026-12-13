@@ -59,6 +59,7 @@ impl TypedStyle {
         state: InteractionState,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
+        self.enable_rules_hook();
         let rules = self.state_rules.get_or_insert_with(|| Arc::new(Vec::new()));
         Arc::make_mut(rules).push(PendingStateRule {
             state,

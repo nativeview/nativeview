@@ -5,28 +5,87 @@ mod class;
 mod fast_lanes;
 mod fast_ops;
 
-use nativeview_reactive::{current_scope_id, on_node_cleanup_in_scope};
+use core::mem::ManuallyDrop;
+use core::ptr::NonNull;
+
+use nativeview_reactive::{
+    create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope, ScopeId,
+};
 use nativeview_store::NodeId;
-use nativeview_style::{StyleOverrideMask, StyleSpec, TypedStyle};
+use nativeview_style::{StyleOverrideMask, TypedStyle};
 use nativeview_tables::tables::TextContent;
 use smallvec::SmallVec;
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::modifier::{AnyModifier, Modifier};
-use crate::prop::{IntoTextProp, OptProp, Prop, TextProp};
+use crate::prop::{IntoTextProp, OptProp, Prop};
 use crate::region::RegionId;
 use crate::view::{AnyView, View};
 
-use self::fast_ops::{flush_reactive_fast_batch, ElementOp, FastOp, ReactiveFastBatch};
+#[doc(hidden)]
+pub use self::fast_ops::FastOp;
+use self::fast_ops::{flush_reactive_fast_batch, ElementOp, ReactiveFastBatch};
 
 /// Static, required-reactive, or optional-reactive style slot on [`ElementCore`].
 #[derive(Default)]
 pub(crate) enum ElementStyle {
     #[default]
     None,
+    Static(TypedStyle),
     Required(Prop<TypedStyle>),
     Optional(OptProp<TypedStyle>),
 }
+
+/// Type-erased `Box<Prop<StyleSpec>>` owned by [`ElementCore`] so nodes that never call
+/// `.class(...)` do not statically reference `StyleSpec`, `PackedStyle`, or theme resolution.
+pub(crate) struct ErasedClass {
+    ptr: NonNull<()>,
+    drop_fn: unsafe fn(NonNull<()>),
+}
+
+impl ErasedClass {
+    #[inline]
+    pub(crate) fn from_boxed<T: 'static>(value: T) -> Self {
+        unsafe fn drop_boxed<T>(ptr: NonNull<()>) {
+            // SAFETY: `ptr` was allocated via `Box::into_raw(Box::new(value))` for type `T`.
+            drop(unsafe { Box::from_raw(ptr.cast::<T>().as_ptr()) });
+        }
+        let raw = Box::into_raw(Box::new(value));
+        // SAFETY: `Box::into_raw` is guaranteed non-null.
+        let ptr = unsafe { NonNull::new_unchecked(raw.cast::<()>()) };
+        Self {
+            ptr,
+            drop_fn: drop_boxed::<T>,
+        }
+    }
+
+    /// Reclaims the boxed `T` stored by [`Self::from_boxed`].
+    ///
+    /// # Safety
+    /// `self` must have been constructed by [`Self::from_boxed`] with the exact same type `T`.
+    #[inline]
+    pub(crate) unsafe fn into_inner<T: 'static>(self) -> T {
+        let this = ManuallyDrop::new(self);
+        // SAFETY: Caller guarantees `T` matches `from_boxed::<T>`; `ManuallyDrop` suppresses `Drop`.
+        *unsafe { Box::from_raw(this.ptr.cast::<T>().as_ptr()) }
+    }
+}
+
+impl Drop for ErasedClass {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: `self.ptr` was allocated by `from_boxed` matching `self.drop_fn` and is dropped once.
+        unsafe { (self.drop_fn)(self.ptr) };
+    }
+}
+
+pub(crate) type MountStyleHook = fn(
+    Option<ErasedClass>,
+    ElementStyle,
+    &mut MountCx<'_>,
+    NodeId,
+    ScopeId,
+);
 
 pub(crate) fn apply_reactive_style_cx(
     cx: &mut MountCx<'_>,
@@ -82,10 +141,74 @@ pub(crate) fn apply_reactive_style_opt(
     });
 }
 
+/// Static-only `.style(TypedStyle::...)` mount hook: calls [`TypedStyle::apply_initial_to_tx`]
+/// directly and never references `clear_diff_from`, reactive effects, `ThemeScope`, or `.class`.
+pub(crate) fn mount_static_style_only(
+    _class: Option<ErasedClass>,
+    style: ElementStyle,
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    _scope: ScopeId,
+) {
+    if let ElementStyle::Static(style) = style {
+        let overrides = cx.style_overrides(node).copied();
+        style.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
+    }
+}
+
+/// Static or reactive `.style(...)` / `.style_opt(...)` mount hook with zero `.class(...)`
+/// or `ThemeScope` references.
+pub(crate) fn mount_style_only(
+    _class: Option<ErasedClass>,
+    style: ElementStyle,
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    scope: ScopeId,
+) {
+    match style {
+        ElementStyle::None | ElementStyle::Optional(OptProp::Static(None)) => {}
+        ElementStyle::Static(style)
+        | ElementStyle::Required(Prop::Static(style))
+        | ElementStyle::Optional(OptProp::Static(Some(style))) => {
+            let overrides = cx.style_overrides(node).copied();
+            style.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
+        }
+        ElementStyle::Required(reactive_style) => {
+            let mut prev: Option<TypedStyle> = None;
+            let mut prev_overrides: Option<StyleOverrideMask> = None;
+            let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
+                reactive_style.with(|next| {
+                    apply_reactive_style_opt(
+                        payload,
+                        node,
+                        Some(next),
+                        &mut prev,
+                        &mut prev_overrides,
+                    );
+                });
+            });
+            #[cfg(feature = "devtools")]
+            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
+        }
+        ElementStyle::Optional(reactive_style) => {
+            let mut prev: Option<TypedStyle> = None;
+            let mut prev_overrides: Option<StyleOverrideMask> = None;
+            let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
+                reactive_style.with(|next| {
+                    apply_reactive_style_opt(payload, node, next, &mut prev, &mut prev_overrides);
+                });
+            });
+            #[cfg(feature = "devtools")]
+            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
+        }
+    }
+}
+
 /// Shared configuration backing [`Node`], [`LeafNode`], and [`TextView`] with zero duplicated logic.
 #[derive(Default)]
 pub(crate) struct ElementCore {
-    pub(crate) class: Option<Prop<StyleSpec>>,
+    pub(crate) style_hook: Option<MountStyleHook>,
+    pub(crate) class: Option<ErasedClass>,
     pub(crate) style: ElementStyle,
     pub(crate) override_mask: StyleOverrideMask,
     pub(crate) ops: SmallVec<[ElementOp; 2]>,
@@ -168,15 +291,10 @@ impl ElementCore {
             return node;
         }
 
-        Self::mount_class_and_style(
-            self.class,
-            self.style,
-            &mut reactive_batch,
-            cx,
-            node,
-            scope,
-        );
         flush_reactive_fast_batch(&mut reactive_batch, node, scope);
+        if let Some(mount_style) = self.style_hook {
+            mount_style(self.class, self.style, cx, node, scope);
+        }
 
         node
     }
@@ -268,26 +386,27 @@ impl View for LeafNode {
 /// Shares every fast-lane style, layout, ARIA, identity, ref, conditional modifier, and event
 /// builder with [`LeafNode`] and [`Node`] via `ElementCore`.
 pub struct TextView {
-    content: TextProp,
+    content: FastOp,
     pub(crate) core: ElementCore,
 }
 
 impl View for TextView {
     fn mount(mut self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        self.core.push_fast(FastOp::Text(self.content, |tx, n, s| {
-            tx.edit::<TextContent>(n).text(s);
-        }));
+        self.core.push_fast(self.content);
         let _ = self.core.mount_node(cx, target);
     }
 }
 
 /// Convenience helper mounting a single [`LeafNode`] + [`TextContent::text`] (reactive when
-/// [`TextProp`] is reactive, static when static — 1 `NodeStore` node, zero wrapper!).
+/// [`TextProp`](crate::prop::TextProp) is reactive, static when static — 1 `NodeStore` node,
+/// zero wrapper!).
 #[allow(non_snake_case)]
 #[inline]
 pub fn Text<M>(content: impl IntoTextProp<M>) -> TextView {
     TextView {
-        content: content.into_text_prop(),
+        content: content.into_text_fast_op(|tx, n, s| {
+            tx.edit::<TextContent>(n).text(s);
+        }),
         core: ElementCore::default(),
     }
 }

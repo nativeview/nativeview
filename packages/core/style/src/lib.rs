@@ -257,6 +257,24 @@ pub struct AnchorStyle {
     pub anchor_shift: Option<bool>,
 }
 
+/// Internal function-pointer hook ignored by `PartialEq` so lazy apply paths stay invisible
+/// to style equality while letting LTO dead-strip unused subsystems (`LayoutExt`/Grid, staged rules).
+#[derive(Clone, Copy)]
+pub(crate) struct ApplyHook<F: Copy>(pub(crate) Option<F>);
+
+impl<F: Copy> PartialEq for ApplyHook<F> {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl<F: Copy> core::fmt::Debug for ApplyHook<F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(if self.0.is_some() { "Some(..)" } else { "None" })
+    }
+}
+
 /// Direct binary layout + visual + typography + interaction + responsive style payload.
 ///
 /// Writes directly into `NodeStore` word tables (`Layout`, `Visual`, `Typography`, `Transform`,
@@ -347,6 +365,8 @@ pub struct TypedStyle {
     pub isolation: Option<Isolation>,
     pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
     pub(crate) semantic_colors: SemanticColorBindings,
+    pub(crate) layout_ext_hook: ApplyHook<apply::ApplyLayoutExtFn>,
+    pub(crate) rules_hook: ApplyHook<apply::ApplyRulesFn>,
 }
 
 impl Default for TypedStyle {
@@ -413,6 +433,8 @@ impl TypedStyle {
             isolation: None,
             state_rules: None,
             semantic_colors: SemanticColorBindings::EMPTY,
+            layout_ext_hook: ApplyHook(None),
+            rules_hook: ApplyHook(None),
         }
     }
 
@@ -537,10 +559,16 @@ impl TypedStyle {
 
     #[inline]
     pub(crate) fn ext_mut(&mut self) -> &mut LayoutExt {
+        self.layout_ext_hook = ApplyHook(Some(apply::apply_layout_ext_hook));
         Arc::make_mut(
             self.layout_ext
                 .get_or_insert_with(|| Arc::new(LayoutExt::default())),
         )
+    }
+
+    #[inline]
+    pub(crate) fn enable_rules_hook(&mut self) {
+        self.rules_hook = ApplyHook(Some(apply::apply_staged_rules));
     }
 }
 

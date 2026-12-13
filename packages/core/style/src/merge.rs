@@ -225,6 +225,9 @@ impl TypedStyle {
         if let Some(v) = other.visibility { self.visibility = Some(v); }
         if let Some(v) = other.isolation { self.isolation = Some(v); }
         merge_arc_rules(&mut self.state_rules, &other.state_rules);
+        if other.rules_hook.0.is_some() {
+            self.rules_hook = other.rules_hook;
+        }
         self
     }
 

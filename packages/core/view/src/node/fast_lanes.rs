@@ -30,8 +30,9 @@ use crate::hooks::NodeRef;
 use crate::modifier::{AriaProps, Modifier, WhenModifier, WhenTableModifier};
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, Prop};
 
-use super::fast_ops::FastOp;
-use super::{ElementCore, ElementStyle, LeafNode, Node, TextView};
+use super::{
+    mount_static_style_only, mount_style_only, ElementCore, ElementStyle, LeafNode, Node, TextView,
+};
 
 #[inline]
 fn color_to_rgba(c: ColorRgba) -> Rgba {
@@ -72,12 +73,44 @@ fn write_show_on(tx: &mut Transaction<'_>, node: NodeId, q: Option<MediaQuery>) 
 impl ElementCore {
     #[inline]
     pub(crate) fn set_style<M>(&mut self, prop: impl IntoProp<TypedStyle, M>) {
-        self.style = ElementStyle::Required(prop.into_prop());
+        match prop.into_static_or_prop() {
+            Ok(style) => {
+                self.style = ElementStyle::Static(style);
+                if self.class.is_none() {
+                    self.style_hook = Some(mount_static_style_only);
+                }
+            }
+            Err(prop) => {
+                self.style = ElementStyle::Required(prop);
+                if self.class.is_none() {
+                    self.style_hook = Some(mount_style_only);
+                }
+            }
+        }
     }
 
     #[inline]
     pub(crate) fn set_style_opt<M>(&mut self, prop: impl IntoOptProp<TypedStyle, M>) {
-        self.style = ElementStyle::Optional(prop.into_opt_prop());
+        match prop.into_static_or_opt_prop() {
+            Ok(Some(style)) => {
+                self.style = ElementStyle::Static(style);
+                if self.class.is_none() {
+                    self.style_hook = Some(mount_static_style_only);
+                }
+            }
+            Ok(None) => {
+                self.style = ElementStyle::None;
+                if self.class.is_none() {
+                    self.style_hook = None;
+                }
+            }
+            Err(prop) => {
+                self.style = ElementStyle::Optional(prop);
+                if self.class.is_none() {
+                    self.style_hook = Some(mount_style_only);
+                }
+            }
+        }
     }
 }
 
@@ -163,7 +196,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn opacity<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_opacity();
-                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Visual>(n).opacity(v);
                 }));
                 self
@@ -173,8 +206,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn transform<M>(mut self, value: impl IntoProp<Transform2D, M>) -> Self {
                 self.core.override_mask.mark_transform();
-                self.core
-                    .push_fast(FastOp::Transform(value.into_prop(), write_transform));
+                self.core.push_fast(value.into_fast_op(write_transform));
                 self
             }
 
@@ -182,7 +214,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn bg<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_bg();
-                self.core.push_fast(FastOp::Color(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Visual>(n).background(color_to_rgba(v));
                 }));
                 self
@@ -192,7 +224,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_color();
-                self.core.push_fast(FastOp::Color(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Typography>(n).color(color_to_rgba(v));
                 }));
                 self
@@ -202,7 +234,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn border_color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_border_color();
-                self.core.push_fast(FastOp::Color(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Visual>(n).border_color(color_to_rgba(v));
                 }));
                 self
@@ -212,7 +244,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn border_width<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_BORDER_WIDTH);
-                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Visual>(n).border_width(v);
                 }));
                 self
@@ -222,7 +254,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn border_radius<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_BORDER_RADIUS);
-                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Visual>(n).border_radius(v);
                 }));
                 self
@@ -232,7 +264,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn outline_color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_COLOR);
-                self.core.push_fast(FastOp::Color(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Visual>(n).outline_color(color_to_rgba(v));
                 }));
                 self
@@ -242,7 +274,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn outline_width<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_WIDTH);
-                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Visual>(n).outline_width(if v.is_finite() { v.max(0.0) } else { 0.0 });
                 }));
                 self
@@ -252,7 +284,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn outline_offset<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_OFFSET);
-                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Visual>(n).outline_offset(if v.is_finite() { v } else { 0.0 });
                 }));
                 self
@@ -262,10 +294,9 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn z_index<M>(mut self, value: impl IntoOptProp<i32, M>) -> Self {
                 self.core.override_mask.mark_style(S_Z_INDEX);
-                self.core
-                    .push_fast(FastOp::OptI32(value.into_opt_prop(), |tx, n, v| {
-                        tx.edit::<Visual>(n).z_index(v);
-                    }));
+                self.core.push_fast(value.into_opt_fast_op(|tx, n, v| {
+                    tx.edit::<Visual>(n).z_index(v);
+                }));
                 self
             }
 
@@ -273,7 +304,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn font_size<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_FONT_SIZE);
-                self.core.push_fast(FastOp::F32(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Typography>(n).font_size(v);
                 }));
                 self
@@ -283,7 +314,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn width<M>(mut self, value: impl IntoProp<Length, M>) -> Self {
                 self.core.override_mask.mark_width();
-                self.core.push_fast(FastOp::Length(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Layout>(n).width(v);
                 }));
                 self
@@ -293,7 +324,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn height<M>(mut self, value: impl IntoProp<Length, M>) -> Self {
                 self.core.override_mask.mark_height();
-                self.core.push_fast(FastOp::Length(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Layout>(n).height(v);
                 }));
                 self
@@ -303,7 +334,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn display<M>(mut self, value: impl IntoProp<Display, M>) -> Self {
                 self.core.override_mask.mark_display();
-                self.core.push_fast(FastOp::Display(value.into_prop(), |tx, n, v| {
+                self.core.push_fast(value.into_fast_op(|tx, n, v| {
                     tx.edit::<Layout>(n).display(v);
                 }));
                 self
@@ -314,7 +345,7 @@ macro_rules! impl_element_builders {
             pub fn show_on<M>(mut self, value: impl IntoOptProp<MediaQuery, M>) -> Self {
                 self.core.override_mask.mark_show_on();
                 self.core
-                    .push_fast(FastOp::OptMedia(value.into_opt_prop(), write_show_on));
+                    .push_fast(value.into_opt_fast_op(write_show_on));
                 self
             }
 
@@ -515,7 +546,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn test_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
                 self.core
-                    .push_fast(FastOp::OptText(id.into_opt_text_prop(), |tx, n, v| {
+                    .push_fast(id.into_opt_text_fast_op(|tx, n, v| {
                         if v.is_some() || tx.store().has::<DebugId>(n) {
                             tx.edit::<DebugId>(n).test_id(v.unwrap_or(""));
                         }
@@ -527,7 +558,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn debug_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
                 self.core
-                    .push_fast(FastOp::OptText(id.into_opt_text_prop(), |tx, n, v| {
+                    .push_fast(id.into_opt_text_fast_op(|tx, n, v| {
                         if v.is_some() || tx.store().has::<DebugId>(n) {
                             tx.edit::<DebugId>(n).id(v.unwrap_or(""));
                         }
@@ -539,7 +570,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn slot<M>(mut self, slot: impl IntoOptTextProp<M>) -> Self {
                 self.core
-                    .push_fast(FastOp::OptText(slot.into_opt_text_prop(), |tx, n, v| {
+                    .push_fast(slot.into_opt_text_fast_op(|tx, n, v| {
                         if v.is_some() || tx.store().has::<DebugId>(n) {
                             tx.edit::<DebugId>(n).slot(v.unwrap_or(""));
                         }
@@ -569,12 +600,9 @@ impl Node {
         mut self,
         value: impl IntoOptProp<MaintainVisibleContentPosition, M>,
     ) -> Self {
-        self.core.push_fast(FastOp::OptMvcp(
-            value.into_opt_prop(),
-            |tx, n, v| {
-                tx.edit::<Scroll>(n).set_maintain_visible_content_position(v);
-            },
-        ));
+        self.core.push_fast(value.into_opt_fast_op(|tx, n, v| {
+            tx.edit::<Scroll>(n).set_maintain_visible_content_position(v);
+        }));
         self
     }
 }
