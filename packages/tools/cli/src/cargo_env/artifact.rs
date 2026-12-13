@@ -101,6 +101,53 @@ pub enum ArtifactKind {
     Bin,
 }
 
+/// Cargo build profile for [`BuildArtifactSpec`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum BuildProfile {
+    /// Default unoptimized Cargo `dev` profile (`target/<triple>/debug/`).
+    #[default]
+    Debug,
+    /// Standard Cargo `release` profile (`--release`, `target/<triple>/release/`).
+    Release,
+    /// Size-optimized `nv-size` profile (`--profile nv-size` + `--config` overrides,
+    /// writing to `target/<triple>/nv-size/` without invalidating `release/`).
+    NvSize,
+}
+
+impl BuildProfile {
+    /// Maps `(release, size_opt)` to a [`BuildProfile`] (debug builds always stay [`Self::Debug`]).
+    #[must_use]
+    pub const fn from_release(release: bool, size_opt: bool) -> Self {
+        match (release, size_opt) {
+            (false, _) => Self::Debug,
+            (true, false) => Self::Release,
+            (true, true) => Self::NvSize,
+        }
+    }
+
+    /// Returns `true` for optimized release profiles (`Release` or `NvSize`).
+    #[must_use]
+    pub const fn is_release(self) -> bool {
+        !matches!(self, Self::Debug)
+    }
+
+    /// Returns `true` when size-optimized (`NvSize`).
+    #[must_use]
+    pub const fn is_size_opt(self) -> bool {
+        matches!(self, Self::NvSize)
+    }
+
+    /// Cargo target output directory segment (`"debug"`, `"release"`, or `"nv-size"`).
+    #[must_use]
+    pub const fn dir_name(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Release => "release",
+            Self::NvSize => "nv-size",
+        }
+    }
+}
+
 /// Declarative specification for building any Cargo `cdylib`, `staticlib`, or `bin` artifact.
 #[derive(Debug, Clone)]
 pub struct BuildArtifactSpec {
@@ -124,8 +171,8 @@ pub struct BuildArtifactSpec {
     pub no_default_features: bool,
     /// Feature names passed via `--features`.
     pub features: Vec<String>,
-    /// Whether to build with `--release`.
-    pub release: bool,
+    /// Cargo build profile (`Debug`, `Release`, or `NvSize`).
+    pub profile: BuildProfile,
     /// Whether to pass `--locked`.
     pub locked: bool,
     /// Optional `CARGO_TARGET_DIR` override.
@@ -137,6 +184,12 @@ pub struct BuildArtifactSpec {
 }
 
 impl BuildArtifactSpec {
+    /// Returns the Cargo target output directory segment (`"debug"`, `"release"`, or `"nv-size"`).
+    #[must_use]
+    pub const fn output_dir_profile_name(&self) -> &'static str {
+        self.profile.dir_name()
+    }
+
     /// Builds the `cargo` argument list (excluding `cargo` itself and `--message-format=...`).
     pub fn cargo_args(&self) -> Vec<String> {
         self.cargo_base_args(false)
@@ -162,8 +215,32 @@ impl BuildArtifactSpec {
         if self.locked {
             args.push("--locked".to_owned());
         }
-        if self.release {
-            args.push("--release".to_owned());
+        match self.profile {
+            BuildProfile::Debug => {}
+            BuildProfile::Release => {
+                args.push("--release".to_owned());
+            }
+            BuildProfile::NvSize => {
+                let is_wasm = self
+                    .target_triple
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("wasm32"));
+                let strip = if is_wasm { "debuginfo" } else { "symbols" };
+                args.push("--profile".to_owned());
+                args.push("nv-size".to_owned());
+                args.push("--config".to_owned());
+                args.push("profile.nv-size.inherits=\"release\"".to_owned());
+                args.push("--config".to_owned());
+                args.push("profile.nv-size.opt-level=\"z\"".to_owned());
+                args.push("--config".to_owned());
+                args.push("profile.nv-size.lto=\"fat\"".to_owned());
+                args.push("--config".to_owned());
+                args.push("profile.nv-size.codegen-units=1".to_owned());
+                args.push("--config".to_owned());
+                args.push("profile.nv-size.panic=\"abort\"".to_owned());
+                args.push("--config".to_owned());
+                args.push(format!("profile.nv-size.strip=\"{strip}\""));
+            }
         }
         args.push("-p".to_owned());
         args.push(self.package.clone());
@@ -499,7 +576,7 @@ pub fn build_package_cdylib_in(
         target_triple: None,
         no_default_features: false,
         features: Vec::new(),
-        release,
+        profile: BuildProfile::from_release(release, false),
         locked: locked && meta.workspace_root.join("Cargo.lock").is_file(),
         target_dir: None,
         env: BTreeMap::new(),
@@ -544,7 +621,7 @@ pub fn build_workspace_bin_in(
         target_triple: None,
         no_default_features: false,
         features: Vec::new(),
-        release: false,
+        profile: BuildProfile::Debug,
         locked: meta.workspace_root.join("Cargo.lock").is_file(),
         target_dir: None,
         env: BTreeMap::new(),

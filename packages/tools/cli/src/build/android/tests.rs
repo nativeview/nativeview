@@ -192,10 +192,17 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
 
     let cfg = android_cmake_configure_args(
         &Path::new("/sdk").join(ANDROID_JNI_CMAKE_DIR),
-        &android_shell_cache_dir(Path::new("/target"), 26, true),
+        &android_shell_cache_dir(
+            Path::new("/target"),
+            26,
+            crate::cargo_env::BuildProfile::Release,
+            true,
+            &[],
+        ),
         Path::new("/ndk/android.toolchain.cmake"),
         26,
-        true,
+        crate::cargo_env::BuildProfile::Release,
+        &[],
         Path::new("/target/libnv_runtime.a"),
         Path::new("/target/libnativeview_image.so"),
         &NinjaLocation::Bundled(found_ninja.clone()),

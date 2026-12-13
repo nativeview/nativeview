@@ -374,6 +374,9 @@ fn launch_all(inst: u64, r: &mut Running, animations: &[ProjectionAnimation]) {
 /// `currentTime`) and restore lifted and ghost elements, then advance the engine and apply the
 /// commit against the previous frame.
 pub(crate) fn before_live_commit(proj: &WebProjection, store: &NodeStore, changes: &ChangeSet, live: &HashMap<NodeId, Element>) {
+    if proj.try_skip_commit(store, changes) {
+        return;
+    }
     let elapsed = with(proj.id(), |r| {
         let elapsed = r.cancel_animations();
         r.restore_all();
@@ -385,6 +388,9 @@ pub(crate) fn before_live_commit(proj: &WebProjection, store: &NodeStore, change
 
 /// Frame hook after the DOM is reconciled: measure, plan, and launch before paint.
 pub(crate) fn after_live_commit(proj: &WebProjection, store: &NodeStore, live: &HashMap<NodeId, Element>) {
+    if proj.take_skipped_commit() {
+        return;
+    }
     let animations = measure_layout(proj, live, |m| proj.after_commit(store, m));
     let inst = proj.id();
     with(inst, |r| {

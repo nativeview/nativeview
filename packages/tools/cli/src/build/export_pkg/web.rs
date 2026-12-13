@@ -11,7 +11,7 @@ use super::manifests::{
 };
 use super::{prepare_clean_out_dir, write_text_file, BuiltExportPackage, ExportContext};
 use crate::build::pipeline::{app_wasm_spec, BuildTarget, ResolvedBuildPlan, WASM_TARGET};
-use crate::cargo_env::{build_artifact, AppContext, NvSdkRoot};
+use crate::cargo_env::{build_artifact, AppContext, BuildProfile, NvSdkRoot};
 use crate::web_shell;
 
 /// Runs `wasm-bindgen --target web --out-dir <out_dir> --out-name <out_name> <wasm_input>`
@@ -41,8 +41,8 @@ pub(crate) fn format_web_pkg_plan(
     ctx: &ExportContext,
     plan: &ResolvedBuildPlan,
 ) -> String {
-    let profile = if plan.release { "release" } else { "debug" };
-    let wasm_cmd = app_wasm_spec(app, plan.release).cargo_args().join(" ");
+    let profile = plan.profile.dir_name();
+    let wasm_cmd = app_wasm_spec(app, plan.profile, &plan.features).cargo_args().join(" ");
     let out_name = format!("{}_web", ctx.crate_lib_stem);
     let mut out = format!(
         "Native View Engine — Export Package Plan (web-pkg)\n  app:      {} (lib={})\n  spec:     {}\n  views:    {}\n  package:  {}@{}\n  runtime:  @nativeview/web (peerDependency)\n  sdk_root: {}\n  profile:  {profile}\n  out_dir:  {}\n\n",
@@ -92,7 +92,7 @@ pub(crate) fn build_web_pkg(
     web_shell::ensure_wasm32_target(&app.manifest_dir)?;
 
     println!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name);
-    let wasm_path = build_artifact(&app_wasm_spec(app, release))?;
+    let wasm_path = build_artifact(&app_wasm_spec(app, BuildProfile::from_release(release, false), &[]))?;
 
     prepare_clean_out_dir(out_dir, app, sdk_root)?;
     let pkg_dir = out_dir.join("pkg");

@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{DocsSection, ExportSection, SigningSection, UiSection};
+use super::{BuildSection, DocsSection, ExportSection, SigningSection, UiSection};
 
 /// Cargo package metadata passed to platform manifest emitters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -332,6 +332,8 @@ impl Default for WebSection {
 pub struct NvManifest {
     /// Core `[app]` identity, window, and shell configuration.
     pub app: AppSection,
+    /// `[build]` wire-pairing, link mode, and size-optimization defaults.
+    pub build: BuildSection,
     /// `[apple]` deployment targets, URL schemes, usage descriptions, and entitlements.
     pub apple: AppleSection,
     /// `[android]` SDK levels and permissions.

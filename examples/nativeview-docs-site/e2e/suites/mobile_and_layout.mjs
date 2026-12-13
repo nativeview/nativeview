@@ -204,6 +204,120 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
   );
   console.log(`    ✓ Pre-hydration Meta+K replayed upon WASM load (replayed_events=${cmdKReplay.replayed})`);
 
+  // 3d-bis. Pre-hydration <a href> JS-SPA navigation (zero full reload, same-link dedup,
+  //         different-link abort, in-flight fetch reuse on WASM handoff with 0 mismatches)
+  {
+    const { cdp: navCdp } = await createPageCdp(debugPort);
+    await navCdp.setViewport(1440, 900, false, 1);
+    const heldWasm = [];
+    const heldNav = [];
+    let navFetchCount = 0;
+    let resolveWasmHeld;
+    const wasmHeld = new Promise((r) => { resolveWasmHeld = r; });
+    let resolveNavHeld;
+    const navHeld = new Promise((r) => { resolveNavHeld = r; });
+
+    navCdp.ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString());
+      if (msg.method === "Fetch.requestPaused") {
+        const url = msg.params.request.url;
+        const reqId = msg.params.requestId;
+        if (url.includes("nativeview_docs_site.js")) {
+          heldWasm.push(reqId);
+          if (resolveWasmHeld) { resolveWasmHeld(); resolveWasmHeld = null; }
+        } else if (url.includes("/getting-started/quickstart")) {
+          navFetchCount += 1;
+          heldNav.push(reqId);
+          if (resolveNavHeld) { resolveNavHeld(); resolveNavHeld = null; }
+        } else {
+          navCdp.send("Fetch.continueRequest", { requestId: reqId }).catch(() => {});
+        }
+      }
+    });
+
+    await navCdp.send("Fetch.enable", {
+      patterns: [
+        { urlPattern: "*nativeview_docs_site.js*", requestStage: "Request" },
+        { urlPattern: "*/getting-started/quickstart*", requestStage: "Request" },
+      ],
+    });
+    await navCdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `
+        window.__NV_HYDRATED_DETAIL__ = null;
+        window.addEventListener("nv:docs-hydrated", (ev) => {
+          window.__NV_HYDRATED_DETAIL__ = ev.detail;
+        });
+      `,
+    });
+    await navCdp.send("Page.navigate", { url: `${origin}/docs/reference/benchmarks/` });
+    await Promise.race([
+      wasmHeld,
+      new Promise((_, rej) => setTimeout(() => rej(new Error("Timed out holding WASM for pre-hydration nav test")), 8000)),
+    ]);
+    await navCdp.waitFor(
+      `typeof document.__nvHost?.replay?.app === "function" && !!document.querySelector('[data-testid="docs-nav-getting-started-quickstart"]')`,
+      8000,
+      "pre-hydration nav SSR DOM ready"
+    );
+    await navCdp.eval(`window.__nvPreHydrationSpaMarker = 99;`);
+
+    // Click quickstart twice while its HTML fetch is paused: second click must NOT abort/re-fetch.
+    await navCdp.eval(`document.querySelector('[data-testid="docs-nav-getting-started-quickstart"]').click()`);
+    await Promise.race([
+      navHeld,
+      new Promise((_, rej) => setTimeout(() => rej(new Error("Timed out intercepting pre-hydration quickstart fetch")), 5000)),
+    ]);
+    const inFlightState = await navCdp.eval(`({
+      hasNavPromise: !!document.__nvHost?.nav?.app,
+      nvNavAttr: document.documentElement.dataset.nvNav,
+      ariaBusy: document.getElementById("app").getAttribute("aria-busy"),
+      marker: window.__nvPreHydrationSpaMarker,
+      hydrated: !!window.__NV_DOCS__,
+    })`);
+    assert(inFlightState.hasNavPromise, "expected document.__nvHost.nav.app promise while fetch in-flight");
+    assert(inFlightState.nvNavAttr === "1", `expected data-nv-nav="1", got ${inFlightState.nvNavAttr}`);
+    assert(inFlightState.ariaBusy === "true", `expected aria-busy="true", got ${inFlightState.ariaBusy}`);
+    assert(inFlightState.marker === 99, "pre-hydration click must not reload page");
+    assert(!inFlightState.hydrated, "WASM must still be held");
+
+    // Second click on same link must reuse the in-flight fetch (no second request).
+    await navCdp.eval(`document.querySelector('[data-testid="docs-nav-getting-started-quickstart"]').click()`);
+    await new Promise((r) => setTimeout(r, 100));
+    assert(navFetchCount === 1, `same-link double-click must not re-fetch (got ${navFetchCount})`);
+
+    // Release WASM *while* quickstart HTML fetch is still in-flight: bootstrap must await and reuse it!
+    for (const requestId of heldWasm) {
+      await navCdp.send("Fetch.continueRequest", { requestId });
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    for (const requestId of heldNav) {
+      await navCdp.send("Fetch.continueRequest", { requestId });
+    }
+    await navCdp.send("Fetch.disable");
+
+    await navCdp.waitFor(`!!window.__NV_HYDRATED_DETAIL__`, 12000, "hydration after reusing in-flight pre-hydration nav");
+    const afterNav = await navCdp.eval(`({
+      path: location.pathname,
+      marker: window.__nvPreHydrationSpaMarker,
+      mismatches: window.__NV_DOCS__.mismatches,
+      adopted: window.__NV_DOCS__.adopted_nodes,
+      navAttr: document.documentElement.dataset.nvNav ?? null,
+      ariaBusy: document.getElementById("app").getAttribute("aria-busy"),
+      hasNavPromise: !!document.__nvHost?.nav?.app,
+    })`);
+    assert(afterNav.path.includes("/getting-started/quickstart"), `expected quickstart route, got ${afterNav.path}`);
+    assert(afterNav.marker === 99, `pre-hydration SPA nav caused full page reload! marker=${afterNav.marker}`);
+    assert(afterNav.mismatches === 0, `expected 0 mismatches after pre-hydration SPA swap, got ${afterNav.mismatches}`);
+    assert(afterNav.adopted > 0, `expected adopted_nodes > 0, got ${afterNav.adopted}`);
+    assert(afterNav.navAttr === null && afterNav.ariaBusy === null && !afterNav.hasNavPromise, "nav pending state not cleaned up");
+    assert(navCdp.consoleErrors.length === 0, `pre-hydration nav console errors: ${navCdp.consoleErrors.join(" | ")}`);
+    assert(navCdp.pageErrors.length === 0, `pre-hydration nav page errors: ${navCdp.pageErrors.join(" | ")}`);
+    navCdp.close();
+    console.log(
+      `    ✓ Pre-hydration <a href> JS-SPA nav preserved window marker (0 reloads), deduped same-link click, reused in-flight fetch on WASM handoff (adopted=${afterNav.adopted}, mismatches=0)`
+    );
+  }
+
   // 3e. Desktop (1440×900) /docs/reference/benchmarks screenshot + Post-hydration <a href> SPA Navigation
   const { cdp: deskBench } = await createPageCdp(debugPort);
   await deskBench.setViewport(1440, 900, false, 1);

@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Fast Local Android `apksim` Runner (`android-sim`) (`packages/tools/cli`, `scripts/lib/android-emu-e2e.sh`)
+
+- **CLI `android-sim` target (`packages/tools/cli/src/build/android/apksim.rs`, `build/{target,pipeline,plan_format}.rs`, `dev/launch.rs`, `doctor.rs`)**: added `--target android-sim` to `nv build`, `nv run`, and `nv dev` (plus `android` CLI detection in `nv doctor`). Runs built View/Compose APKs directly on macOS arm64 and Linux x86_64 via `ANDROID_CLI_APKSIM=1 android apksim` without booting an AVD/emulator, forwarding `--device <profile>`, `--headless`, extra `apksim` args after `--`, and `pair_connect` / `pair_token` launch intent extras (detached in `nv dev` so the hot-reload watch loop keeps running).
+- **Android kit E2E fast-path (`scripts/lib/android-emu-e2e.sh`)**: added opt-in `NV_ANDROID_RUNNER=apksim|auto` support to `nv_android_ensure_emulator` and `nv_android_kit_e2e_run` to run `ProbeActivity` headless under `apksim` instead of booting a full AVD.
+
+---
+
 ## Companion Shell Core Framework & Unified Runtime Staticlib (Phase 2.1) (`packages/framework/companion`, `packages/framework/companion/runtime`, `packages/core/{engine,runtime}`, `packages/framework/guest-wasm`)
 
 - **Canonical URI Router (`packages/framework/companion/src/uri.rs`)**: added `CompanionUri::parse` and zero-alloc `classify_uri_scheme` unifying `nv://open?url=...`, `nv://pair?...` (delegating to `nativeview-wire-core`), `nv://home`, `https://...` Universal/App Links, and local-dev gated loopback `http://`, with strict UTF-8 percent-decoding and `userinfo@` rejection.

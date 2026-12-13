@@ -103,7 +103,11 @@ impl ControllerEngine {
             layout,
             sizes,
             anchor,
-            velocity: VelocityTracker::new(),
+            velocity: {
+                let mut v = VelocityTracker::new();
+                v.seed_offset(Px16Sum::ZERO);
+                v
+            },
             coord_mapper,
             render_stack,
             sticky_specs: Vec::new(),
@@ -344,6 +348,7 @@ impl ControllerEngine {
         {
             self.anchor.set_user_state(UserScrollState::Idle);
             self.velocity.reset();
+            self.velocity.seed_offset(self.anchor.session().scroll_clamped());
         }
 
         if matches!(

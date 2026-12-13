@@ -7,15 +7,21 @@ use nativeview_abi::xxh64;
 use nativeview_cli::manifest::NvManifest;
 use nativeview_codegen::xml_escape;
 
-use super::ios_bundle::ios_runtime_staticlib_spec;
+use super::ios_bundle::{
+    ios_runtime_staticlib_spec, ios_sim_app_cdylib_spec, ios_sim_cmake_configure_args,
+    ios_sim_host_cache_dir, ios_sim_runtime_spec, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
+};
 use super::ios_device::{
     ios_device_app_cdylib_spec, ios_static_host_cache_dir, ios_static_host_cmake_configure_args,
     IosDeviceBuildOptions, IOS_STATIC_HOST_CMAKE_TARGET, NV_APP_FRAMEWORK_NAME,
 };
 use crate::build::export_pkg::native_libs::{ios_dynamic_framework_rustc_args, IOS_DEVICE_RUST_TARGET};
 use crate::build::host_cache::cmake_build_args;
+use crate::build::options::PlanRunOptions;
 use crate::build::pipeline::ResolvedBuildPlan;
-use crate::build::plan_format::PlanRunOptions;
+use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform};
+use crate::build::signing::plan::append_apple_signing_plan;
+use crate::build::signing::OsEnv;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 const PBX_ID_SEED_LO: u64 = 0x4E56_5843_4F44_4531;
@@ -42,6 +48,7 @@ pub(crate) struct IosXcodeProjectSpec<'a> {
     pub cargo_target_dir: &'a Path,
     pub framework_bundle_id: &'a str,
     pub has_assets_catalog: bool,
+    pub size_opt: bool,
 }
 
 /// Files emitted by [`super::xcode_proj::emit_ios_xcode_project`].
@@ -256,6 +263,110 @@ pub(crate) fn render_xcscheme(executable: &str, target_id: &str) -> String {
     )
 }
 
+/// Formats the deterministic `--dry-run` plan for `--target ios-sim`.
+pub(crate) fn format_ios_sim_plan(
+    out: &mut String,
+    app: &AppContext,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
+    plan: &ResolvedBuildPlan,
+    run_opts: Option<PlanRunOptions<'_>>,
+    pair_only_flag: bool,
+) -> Result<(), String> {
+    let profile = plan.profile.dir_name();
+    let info = app.manifest_app_info();
+    let min_ios = manifest.apple.min_ios.as_str();
+    let pair_only = pair_only_flag || run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
+    if pair_only {
+        out.push_str("[1/3] App cdylib\n  skip --pair-only (no embedded iOS app cdylib)\n\n");
+    } else {
+        let app_cmd =
+            ios_sim_app_cdylib_spec(app, plan.profile, plan.feature_selection(), None, min_ios)
+                .cargo_args()
+                .join(" ");
+        out.push_str(&format!("[1/3] App cdylib ({IOS_SIM_RUST_TARGET})\n  cmd  cargo {app_cmd}\n\n"));
+    }
+
+    let build_dir = ios_sim_host_cache_dir(
+        &app.target_directory,
+        plan.profile,
+        plan.wire_enabled,
+        min_ios,
+        &app.host_modules,
+    );
+    let rt_lib = if sdk_root.is_packaged_sdk() {
+        sdk_root.path().join("lib").join(IOS_SIM_RUST_TARGET).join("libnv_runtime.a")
+    } else {
+        app.target_directory.join(IOS_SIM_RUST_TARGET).join(profile).join("libnv_runtime.a")
+    };
+    let cfg = ios_sim_cmake_configure_args(
+        &sdk_root.path().join("hosts").join("ios-shell"),
+        &build_dir,
+        plan.profile,
+        &app.host_modules,
+        &rt_lib,
+        min_ios,
+        true,
+    );
+    let bld = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, plan.profile, false);
+    if sdk_root.is_packaged_sdk() {
+        out.push_str(&format!(
+            "[2/3] iOS Simulator host shell (packaged SDK prebuilt runtime)\n  prebuilt libnv_runtime.a ({IOS_SIM_RUST_TARGET})\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n\n",
+            build_dir.display(), cfg.join(" "), bld.join(" "),
+        ));
+    } else {
+        let rt_spec = ios_sim_runtime_spec(
+            sdk_root.path(), &app.target_directory, plan.profile, plan.wire_enabled, None, min_ios,
+        );
+        out.push_str(&format!(
+            "[2/3] iOS Simulator host shell\n  cmd  cargo {}\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n\n",
+            rt_spec.cargo_args().join(" "), build_dir.display(), cfg.join(" "), bld.join(" "),
+        ));
+    }
+
+    let exe = manifest.resolved_executable(&info);
+    let bundle_id = manifest.resolved_id(&info);
+    let bundle = plan.out_dir.join(format!("{exe}.app"));
+    let binary = bundle.join(&exe);
+    out.push_str(&format!(
+        "[3/3] iOS Simulator .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n",
+        bundle.display(), binary.display(),
+    ));
+    let sim_dylib = (!pair_only).then(|| bundle.join("libnv_app.dylib"));
+    if let Some(ref d) = sim_dylib {
+        out.push_str(&format!("  dylib     {}\n", d.display()));
+    }
+    let sim_signing = resolve_apple_signing(
+        manifest, &plan.signing, None, ApplePlatform::IosSim, plan.release, &app.manifest_dir, &OsEnv,
+    )?;
+    append_apple_signing_plan(
+        out,
+        &sim_signing,
+        &bundle,
+        &bundle_id,
+        sim_dylib.as_deref(),
+        manifest.emit_ios_entitlements_plist_with_team(sim_signing.team_id.as_deref()).is_some(),
+    );
+
+    if let Some(run) = run_opts {
+        let dev = run.device.unwrap_or("<auto-booted-or-newest-iPhone>");
+        let extra = if run.shell_args.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", run.shell_args.join(" "))
+        };
+        let env_prefix = match run.pair_uri {
+            Some(uri) => format!("SIMCTL_CHILD_NV_PAIR_CONNECT={uri} "),
+            None => String::new(),
+        };
+        out.push_str(&format!(
+            "\n[run]\n  device   {dev} (headless={})\n  cmd  xcrun simctl install {dev} {}\n  cmd  {env_prefix}xcrun simctl launch {dev} {bundle_id}{extra}\n",
+            run.headless, bundle.display(),
+        ));
+    }
+    Ok(())
+}
+
 /// Formats the deterministic `--dry-run` plan for `--target ios`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn format_ios_device_plan(
@@ -275,7 +386,7 @@ pub(crate) fn format_ios_device_plan(
         out.push_str("[1/4] App framework\n  skip --pair-only (no embedded NvApp.framework)\n\n");
     } else {
         let rustc = ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, plan.release);
-        let app_cmd = ios_device_app_cdylib_spec(app, plan.release, None, min_ios)
+        let app_cmd = ios_device_app_cdylib_spec(app, plan.profile, plan.feature_selection(), None, min_ios)
             .cargo_args_with_rustc(&rustc)
             .join(" ");
         out.push_str(&format!(
@@ -286,7 +397,8 @@ pub(crate) fn format_ios_device_plan(
     let build_dir = ios_static_host_cache_dir(
         &app.target_directory,
         "iphoneos",
-        plan.release,
+        plan.profile,
+        plan.wire_enabled,
         min_ios,
         &app.host_modules,
     );
@@ -302,13 +414,13 @@ pub(crate) fn format_ios_device_plan(
         &sdk_root.path().join("hosts").join("ios-shell"),
         &build_dir,
         "iphoneos",
-        plan.release,
+        plan.profile,
         &app.host_modules,
         &rt_lib,
         min_ios,
         true,
     );
-    let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.release, false);
+    let bld = cmake_build_args(&build_dir, IOS_STATIC_HOST_CMAKE_TARGET, plan.profile, false);
     if sdk_root.is_packaged_sdk() {
         out.push_str(&format!(
             "[2/4] Physical iOS static host archive (packaged SDK prebuilt runtime)\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n  merge xcrun libtool -static -o {}/libnv_ios_host.a <manifest libs>\n\n",
@@ -322,7 +434,8 @@ pub(crate) fn format_ios_device_plan(
             sdk_root.path(),
             &app.target_directory,
             IOS_DEVICE_RUST_TARGET,
-            plan.release,
+            plan.profile,
+            plan.wire_enabled,
             None,
             min_ios,
         );

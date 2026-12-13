@@ -393,6 +393,9 @@ fn parses_dev_launch_targets_and_resolves_os_native_desktop_defaults() {
     assert_eq!(DevLaunchTarget::parse("android").unwrap(), DevLaunchTarget::Android);
     assert_eq!(DevLaunchTarget::parse("apk").unwrap(), DevLaunchTarget::Android);
     assert!(DevLaunchTarget::Android.uses_pairing());
+    assert_eq!(DevLaunchTarget::parse("android-sim").unwrap(), DevLaunchTarget::AndroidSim);
+    assert_eq!(DevLaunchTarget::parse("apksim").unwrap(), DevLaunchTarget::AndroidSim);
+    assert!(DevLaunchTarget::AndroidSim.uses_pairing());
     assert_eq!(DevLaunchTarget::parse("desktop").unwrap(), DevLaunchTarget::Desktop);
     assert_eq!(DevLaunchTarget::parse("macos").unwrap(), DevLaunchTarget::Macos);
     assert_eq!(DevLaunchTarget::parse("windows").unwrap(), DevLaunchTarget::Windows);

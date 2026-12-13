@@ -224,6 +224,12 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
 
     let target_cfg_common = |is_release: bool| {
         let opt = if is_release { "s" } else { "0" };
+        let size_lines = if is_release && spec.size_opt {
+            "\t\t\t\tDEAD_CODE_STRIPPING = YES;\n\
+             \t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;\n"
+        } else {
+            ""
+        };
         format!(
             "\t\t\t\tASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\
              \t\t\t\tCLANG_ENABLE_MODULES = YES;\n\
@@ -231,6 +237,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
              {ent_line}\
              \t\t\t\tCODE_SIGN_STYLE = Automatic;\n\
              \t\t\t\tCURRENT_PROJECT_VERSION = {ver};\n\
+             {size_lines}\
              {team_line}\
              \t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = NO;\n\
              \t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n\
@@ -549,6 +556,7 @@ mod tests {
             cargo_target_dir: Path::new("/repo/target"),
             framework_bundle_id: "io.github.nativeview.studio.nvapp",
             has_assets_catalog: false,
+            size_opt: false,
         };
         let out = emit_ios_xcode_project(&spec).expect("emit xcodeproj");
         assert!(out.pbxproj_path.is_file());
@@ -598,6 +606,7 @@ mod tests {
             cargo_target_dir: Path::new("/repo/target"),
             framework_bundle_id: "io.github.nativeview.pair.nvapp",
             has_assets_catalog: false,
+            size_opt: false,
         };
         let (pbx, _) = render_pbxproj(&spec);
         assert!(!pbx.contains("NvApp.framework"));

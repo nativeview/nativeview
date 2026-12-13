@@ -1,16 +1,14 @@
 //! Target resolution, CLI build/run options, output paths, and Cargo artifact specs for `nv build`/`nv run`.
 
-use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
 
-use nativeview_cli::manifest::{AndroidShell, NvManifest};
+use nativeview_cli::manifest::{AndroidShell, LinkMode, NvManifest};
 
 use super::host_cache::HostShell;
+use super::options::{AppFeatureSelection, BuildProfileCliArgs};
 use super::signing::SigningCliArgs;
-use crate::cargo_env::{
-    absolutize_path_from, host_target_triple, AppContext, ArtifactKind, BuildArtifactSpec,
-};
+use crate::cargo_env::{absolutize_path_from, host_target_triple, BuildProfile};
 
 pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
@@ -25,6 +23,7 @@ pub(crate) enum BuildTarget {
     IosSim,
     Ios,
     Android,
+    AndroidSim,
     WebPkg,
     RnPkg,
     NitroUiPkg,
@@ -41,6 +40,7 @@ impl BuildTarget {
             ("ios-sim", BuildTarget::IosSim),
             ("ios", BuildTarget::Ios),
             ("android", BuildTarget::Android),
+            ("android-sim", BuildTarget::AndroidSim),
             ("web-pkg", BuildTarget::WebPkg),
             ("rn-pkg", BuildTarget::RnPkg),
             ("nitro-ui-pkg", BuildTarget::NitroUiPkg),
@@ -51,7 +51,7 @@ impl BuildTarget {
             .find_map(|(name, target)| trimmed.eq_ignore_ascii_case(name).then_some(*target))
             .ok_or_else(|| {
                 format!(
-                    "unknown --target '{trimmed}' (expected one of: macos, linux, windows, web, wasm-guest, ios-sim, ios, android, web-pkg, rn-pkg, nitro-ui-pkg)"
+                    "unknown --target '{trimmed}' (expected one of: macos, linux, windows, web, wasm-guest, ios-sim, ios, android, android-sim, web-pkg, rn-pkg, nitro-ui-pkg)"
                 )
             })
     }
@@ -81,6 +81,7 @@ impl BuildTarget {
             Self::IosSim => "ios-sim",
             Self::Ios => "ios",
             Self::Android => "android",
+            Self::AndroidSim => "android-sim",
             Self::WebPkg => "web-pkg",
             Self::RnPkg => "rn-pkg",
             Self::NitroUiPkg => "nitro-ui-pkg",
@@ -106,6 +107,7 @@ pub(crate) struct AppBuildOptions {
     pub open: bool,
     pub dmg: bool,
     pub dry_run: bool,
+    pub profile_args: BuildProfileCliArgs,
     pub signing: SigningCliArgs,
 }
 
@@ -128,6 +130,7 @@ pub(crate) struct AppRunOptions {
     pub pair_dev: bool,
     pub dry_run: bool,
     pub shell_args: Vec<String>,
+    pub profile_args: BuildProfileCliArgs,
     pub signing: SigningCliArgs,
 }
 
@@ -138,8 +141,22 @@ pub(crate) struct ResolvedBuildPlan {
     pub shell: Option<HostShell>,
     pub out_dir: PathBuf,
     pub release: bool,
+    pub profile: BuildProfile,
+    pub wire_enabled: bool,
+    pub link_mode: LinkMode,
+    pub no_default_features: bool,
+    pub features: Vec<String>,
     pub dmg: bool,
     pub signing: SigningCliArgs,
+}
+
+impl ResolvedBuildPlan {
+    pub(crate) fn feature_selection(&self) -> AppFeatureSelection<'_> {
+        AppFeatureSelection {
+            no_default_features: self.no_default_features,
+            features: &self.features,
+        }
+    }
 }
 
 /// Concrete artifacts emitted by a live `nv build`.
@@ -193,7 +210,7 @@ pub(crate) fn filter_platform_for_target(target: BuildTarget) -> Option<&'static
         }
         BuildTarget::IosSim => Some("aarch64-apple-ios-sim"),
         BuildTarget::Ios => Some("aarch64-apple-ios"),
-        BuildTarget::Android => Some("aarch64-linux-android"),
+        BuildTarget::Android | BuildTarget::AndroidSim => Some("aarch64-linux-android"),
         BuildTarget::RnPkg | BuildTarget::NitroUiPkg => None,
     }
 }
@@ -339,7 +356,7 @@ pub(crate) fn resolve_target_and_shell_with_linux_default(
             &[HostShell::Windows, HostShell::Skia, HostShell::Tui],
             "windows, skia, tui",
         )?),
-        BuildTarget::Android => Some(select(
+        BuildTarget::Android | BuildTarget::AndroidSim => Some(select(
             target,
             explicit_shell,
             manifest.app.shell.android.map(|s| match s {
@@ -390,46 +407,6 @@ pub(crate) fn resolved_out_dir(
     target_dir.join(root).join(lib_name).join(seg)
 }
 
-pub(crate) fn app_cdylib_spec(app: &AppContext, release: bool, suffix: &str) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
-        target_triple: None,
-        no_default_features: false,
-        features: Vec::new(),
-        release,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env: BTreeMap::new(),
-        expected_suffix: suffix.to_owned(),
-    }
-}
-
-pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
-        target_triple: Some(WASM_TARGET.to_owned()),
-        no_default_features: true,
-        features: vec!["web".to_owned()],
-        release,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env: BTreeMap::new(),
-        expected_suffix: ".wasm".to_owned(),
-    }
-}
-
 pub(crate) fn validate_build_target_flags(
     target: BuildTarget,
     shell: Option<HostShell>,
@@ -461,8 +438,10 @@ pub(crate) fn validate_build_target_flags(
         ));
     }
     if pair_only
+        && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Android | BuildTarget::AndroidSim)
     {
         return Err(format!(
+            "--pair-only is only supported with --target ios, --target ios-sim, --target android, or --target android-sim (got --target {})",
             target.as_str()
         ));
     }
@@ -498,10 +477,10 @@ pub(crate) fn validate_run_target_flags(
         );
     }
     if opts.device.is_some()
-        && !matches!(target, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android)
+        && !matches!(target, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android | BuildTarget::AndroidSim)
     {
         return Err(format!(
-            "--device is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
+            "--device is only supported with --target ios, --target ios-sim, --target android, or --target android-sim (got --target {})",
             target.as_str()
         ));
     }
@@ -513,17 +492,17 @@ pub(crate) fn validate_run_target_flags(
             target.as_str()
         ));
     }
-    if opts.headless && target != BuildTarget::IosSim {
+    if opts.headless && !matches!(target, BuildTarget::IosSim | BuildTarget::AndroidSim) {
         return Err(format!(
-            "--headless is only supported with --target ios-sim (got --target {})",
+            "--headless is only supported with --target ios-sim or --target android-sim (got --target {})",
             target.as_str()
         ));
     }
-    if !matches!(target, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android)
+    if !matches!(target, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android | BuildTarget::AndroidSim)
         && (opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev)
     {
         return Err(format!(
-            "--pair-only, --pair-uri, and --pair-dev are only supported with --target ios, --target ios-sim, or --target android (got --target {})",
+            "--pair-only, --pair-uri, and --pair-dev are only supported with --target ios, --target ios-sim, --target android, or --target android-sim (got --target {})",
             target.as_str()
         ));
     }

@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, Stdio};
 use std::sync::Arc;
 
+use crate::build::options::AppFeatureSelection;
 use crate::build::pipeline::app_cdylib_spec;
-use crate::cargo_env::{self, AppContext};
+use crate::cargo_env::{self, AppContext, BuildProfile};
 use crate::dev::session::CompilerDiagnostic;
 use crate::dev::tty::DevLogSink;
 
@@ -167,7 +168,12 @@ pub(crate) fn build_package_cdylib_detailed(
     app: &AppContext,
     dev_log: &Arc<DevLogSink>,
 ) -> Result<PathBuf, (String, Vec<CompilerDiagnostic>)> {
-    let spec = app_cdylib_spec(app, false, std::env::consts::DLL_SUFFIX);
+    let spec = app_cdylib_spec(
+        app,
+        BuildProfile::Debug,
+        AppFeatureSelection::default(),
+        std::env::consts::DLL_SUFFIX,
+    );
     let mut cmd = ProcessCommand::new("cargo");
     if spec.working_dir.is_dir() {
         cmd.current_dir(&spec.working_dir);

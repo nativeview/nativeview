@@ -14,7 +14,7 @@ use nativeview_abi::{
     NV_POINTER_TYPE_MOUSE, SERVICE_WINDOW,
 };
 use nativeview_engine::{RuntimeApp, TickDemand, Viewport};
-use nativeview_guest_wasm::{PermissionStore, WasmGuestApp, WasmGuestConfig};
+use nativeview_guest_wasm::{GuestEngineKind, PermissionStore, WasmGuestApp, WasmGuestConfig};
 use nv_runtime::SurfaceRuntime;
 
 use e2e_fixture::{compile_real_guest_wasm, leb_i64, SyntheticGuestSpec};
@@ -54,8 +54,9 @@ fn emit_host_call(
     out.extend_from_slice(&[0x10, 0x00]); // call 0 (nv_host_call)
 }
 
-#[test]
-fn p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap() {
+fn run_p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap(
+    engine: GuestEngineKind,
+) {
     // 1. `nv_guest_set_props` traps (`unreachable`); `nv_hybrid_free` logs "FREE_AFTER_TRAP".
     // Verify `nv_hybrid_free` is NEVER invoked after `nv_guest_set_props` traps!
     let mut free_logs = vec![0x00]; // 0 locals
@@ -73,7 +74,9 @@ fn p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap() {
         ..SyntheticGuestSpec::default()
     };
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
+    let mut cfg =
+        WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
+    cfg.engine = engine;
     let mut app1 = WasmGuestApp::load(&spec1.build(), cfg.clone()).expect("load spec1");
     // `validate_abi_handshake` legitimately called `free(ptr, 16)` once during load.
     let free_logs_before_trap = app1
@@ -118,11 +121,27 @@ fn p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap() {
     assert_eq!(app2.trap_state().unwrap().operation, "nv_hybrid_free");
 }
 
+#[cfg(feature = "engine-wasmi")]
 #[test]
-fn p1_1_user_gesture_granted_only_on_explicit_activation_events() {
+fn p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap() {
+    run_p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap(
+        GuestEngineKind::Wasmi,
+    );
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap_jsc() {
+    run_p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap(
+        GuestEngineKind::Jsc,
+    );
+}
+
+fn run_p1_1_user_gesture_granted_only_on_explicit_activation_events(engine: GuestEngineKind) {
     let wasm = compile_real_guest_wasm();
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(4, 0), "https://nativeview.org", perms);
+    let mut cfg = WasmGuestConfig::new(SurfaceId::new(4, 0), "https://nativeview.org", perms);
+    cfg.engine = engine;
     let mut app = WasmGuestApp::load(wasm, cfg).expect("load guest");
 
     // 1. Dispatch passive PointerMove & Focus -> clipboard write MUST be denied with PermissionDenied!
@@ -163,8 +182,21 @@ fn p1_1_user_gesture_granted_only_on_explicit_activation_events() {
     );
 }
 
+#[cfg(feature = "engine-wasmi")]
 #[test]
-fn p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected() {
+fn p1_1_user_gesture_granted_only_on_explicit_activation_events() {
+    run_p1_1_user_gesture_granted_only_on_explicit_activation_events(GuestEngineKind::Wasmi);
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn p1_1_user_gesture_granted_only_on_explicit_activation_events_jsc() {
+    run_p1_1_user_gesture_granted_only_on_explicit_activation_events(GuestEngineKind::Jsc);
+}
+
+fn run_p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected(
+    engine: GuestEngineKind,
+) {
     // Guest calls SERVICE_WINDOW METHOD_WINDOW_SET_INSPECTOR in set_props and returns the status!
     // Pass resp_ptr=0, resp_cap=16*1024*1024 (way beyond 64 KiB linear memory).
     let mut body = vec![0x00]; // 0 locals
@@ -229,7 +261,9 @@ fn p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected() {
     }];
 
     // 1. Non-dev mode: METHOD_WINDOW_SET_INSPECTOR MUST return PermissionDenied.
-    let cfg_prod = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
+    let mut cfg_prod =
+        WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
+    cfg_prod.engine = engine;
     let mut app_prod = WasmGuestApp::load(&wasm, cfg_prod).unwrap();
     // SAFETY: valid slice for this call.
     let _ = app_prod.set_props(unsafe { NvPropsRef::from_slice(&entry) });
@@ -242,6 +276,7 @@ fn p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected() {
     // 2. Local dev mode with host_callbacks bound: oversized resp_cap (> linear memory) MUST return
     // InvalidArg BEFORE allocating 16 MiB scratch!
     let mut cfg_dev = WasmGuestConfig::new(SurfaceId::new(1, 0), "http://127.0.0.1:8080", perms);
+    cfg_dev.engine = engine;
     cfg_dev.policy.allow_local_dev = true;
     cfg_dev.sanitizer.allow_local_dev = true;
     let mut app_dev = WasmGuestApp::load(&wasm, cfg_dev).unwrap();
@@ -259,8 +294,21 @@ fn p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected() {
     );
 }
 
+#[cfg(feature = "engine-wasmi")]
 #[test]
-fn p1_5_wasm_start_section_host_call_blocked_before_abi_handshake() {
+fn p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected() {
+    run_p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected(
+        GuestEngineKind::Wasmi,
+    );
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected_jsc() {
+    run_p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected(GuestEngineKind::Jsc);
+}
+
+fn run_p1_5_wasm_start_section_host_call_blocked_before_abi_handshake(engine: GuestEngineKind) {
     // WASM `start` section attempts `nv_host_call(0x0016, ...)` (auto-granted haptics!) BEFORE
     // `nv_guest_abi_info` runs. If `rc != PermissionDenied (-2)`, it executes `unreachable`!
     let mut start_body = vec![0x00]; // 0 locals
@@ -275,14 +323,26 @@ fn p1_5_wasm_start_section_host_call_blocked_before_abi_handshake() {
     }
     .build();
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
+    let mut cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
+    cfg.engine = engine;
     // Loads cleanly ONLY because `start` observed `PermissionDenied`!
     let app = WasmGuestApp::load(&wasm, cfg).expect("start must receive PermissionDenied");
     assert!(!app.is_trapped());
 }
 
+#[cfg(feature = "engine-wasmi")]
 #[test]
-fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap() {
+fn p1_5_wasm_start_section_host_call_blocked_before_abi_handshake() {
+    run_p1_5_wasm_start_section_host_call_blocked_before_abi_handshake(GuestEngineKind::Wasmi);
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn p1_5_wasm_start_section_host_call_blocked_before_abi_handshake_jsc() {
+    run_p1_5_wasm_start_section_host_call_blocked_before_abi_handshake(GuestEngineKind::Jsc);
+}
+
+fn run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(engine: GuestEngineKind) {
     // 1. Guest returns `AfterMs(500)` from `nv_guest_tick` BEFORE any host `tick()` call.
     let tick_after_500 = GuestTickResult {
         dirty: false,
@@ -300,7 +360,9 @@ fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap() {
     }
     .build();
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
+    let mut cfg =
+        WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
+    cfg.engine = engine;
     let mut app1 = WasmGuestApp::load(&wasm1, cfg.clone()).unwrap();
     // `render_frame` refreshes demand before any `tick()` has established `last_now_ms`.
     let _ = app1.render_frame(nativeview_abi::FrameId(1));
@@ -350,6 +412,18 @@ fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap() {
     assert!(out2.demand.is_idle(), "expected Idle demand after corrupt overrides trap: {out2:?}");
 }
 
+#[cfg(feature = "engine-wasmi")]
+#[test]
+fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap() {
+    run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(GuestEngineKind::Wasmi);
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap_jsc() {
+    run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(GuestEngineKind::Jsc);
+}
+
 #[repr(C)]
 struct AsyncMockOps {
     hdr: DirectOpsHeader,
@@ -362,6 +436,7 @@ struct PendingAsyncSlot {
 }
 
 static ASYNC_PENDING: OnceLock<Mutex<Vec<PendingAsyncSlot>>> = OnceLock::new();
+static P0_3_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 unsafe extern "C" fn mock_async_haptics_bridge(
     _ops: *const c_void,
@@ -389,8 +464,11 @@ unsafe extern "C" fn mock_async_haptics_bridge(
     0
 }
 
-#[test]
-fn p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id() {
+fn run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(engine: GuestEngineKind) {
+    let _guard = P0_3_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .expect("lock p0_3");
     // Register an async mock bridge on `0x0016` (haptics, auto-granted).
     let iid = InterfaceId(0x0016);
     let schema = 0xCAFE_BABE_0016u64;
@@ -429,7 +507,8 @@ fn p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id() {
     }
     .build();
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(8, 0), "https://nativeview.org", perms);
+    let mut cfg = WasmGuestConfig::new(SurfaceId::new(8, 0), "https://nativeview.org", perms);
+    cfg.engine = engine;
     let mut app = WasmGuestApp::load(&wasm, cfg).unwrap();
 
     let entry = [NvMapEntry {
@@ -459,4 +538,16 @@ fn p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id() {
     }
     let _ = app.poll_async_work();
     assert!(!app.is_trapped());
+}
+
+#[cfg(feature = "engine-wasmi")]
+#[test]
+fn p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id() {
+    run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(GuestEngineKind::Wasmi);
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id_jsc() {
+    run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(GuestEngineKind::Jsc);
 }

@@ -174,6 +174,7 @@ impl VirtualListController {
             let target = Px16Sum::from_f64(clamped_px).min(max_scroll);
             eng.anchor.cancel_scroll_to_index();
             eng.velocity.reset();
+            eng.velocity.seed_offset(target);
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 target.raw().min(i64::MAX as u64) as i64,
@@ -200,6 +201,7 @@ impl VirtualListController {
             let max_scroll = total.saturating_sub_px16(eng.viewport_main_px16);
             eng.anchor.cancel_scroll_to_index();
             eng.velocity.reset();
+            eng.velocity.seed_offset(max_scroll);
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 max_scroll.raw().min(i64::MAX as u64) as i64,

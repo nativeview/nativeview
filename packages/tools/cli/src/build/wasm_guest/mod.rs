@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use super::target::{ResolvedBuildPlan, WASM_TARGET};
 use crate::cargo_env::sdk::sha256_file_hex;
-use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec};
+use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, BuildProfile};
 use crate::web_shell::{atomic_replace_file, ensure_wasm32_target};
 
 /// Metadata JSON schema version emitted into `wasm-guest-meta.json`.
@@ -56,18 +56,6 @@ pub(crate) const WASM_OPT_PASSES: &[&str] = &[
     "--precompute",
     "--reorder-locals",
     "--converge",
-];
-
-/// Cargo `[profile.release]` environment overrides applied on `--release` guest builds.
-///
-/// Uses `strip = "debuginfo"` (not `"symbols"`) so `wasm-ld` preserves the `target_features`
-/// section needed by `wasm-opt` (`docs/research/wasm-size/boundary.md` §1.3).
-pub(crate) const RELEASE_PROFILE_ENV: &[(&str, &str)] = &[
-    ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "z"),
-    ("CARGO_PROFILE_RELEASE_LTO", "fat"),
-    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"),
-    ("CARGO_PROFILE_RELEASE_PANIC", "abort"),
-    ("CARGO_PROFILE_RELEASE_STRIP", "debuginfo"),
 ];
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -221,31 +209,22 @@ fn next_temp_path(out_dir: &Path, stem: &str) -> PathBuf {
 /// Builds the Cargo [`BuildArtifactSpec`] for a Companion WASM guest (`wasm32-unknown-unknown`).
 ///
 /// Always passes `--no-default-features` so browser (`web`/`web-dom`/`wasm-bindgen`) or native
-/// defaults never leak into the guest binary. Enables `--features wasm-guest` only when the
-/// package explicitly declares it under `[features]`. Preserves any caller-set
-/// `CARGO_PROFILE_RELEASE_*` environment overrides on `--release`.
-pub(crate) fn app_wasm_guest_spec(app: &AppContext, release: bool) -> BuildArtifactSpec {
-    app_wasm_guest_spec_with_env(app, release, |k| {
-        env::var_os(k).is_some_and(|v| !v.is_empty())
-    })
-}
-
-pub(crate) fn app_wasm_guest_spec_with_env(
+/// defaults never leak into the guest binary. Enables `--features wasm-guest` when the package
+/// explicitly declares it under `[features]`, plus any unique `extra_features`. Uses
+/// [`BuildProfile::NvSize`] (`--profile nv-size` + `strip="debuginfo"` for `wasm32`) by default on
+/// release builds so `target/wasm32-unknown-unknown/release/` is never invalidated.
+pub(crate) fn app_wasm_guest_spec(
     app: &AppContext,
-    release: bool,
-    has_env: impl Fn(&str) -> bool,
+    profile: BuildProfile,
+    extra_features: &[String],
 ) -> BuildArtifactSpec {
-    let features = if app.has_wasm_guest_feature {
-        vec![WASM_GUEST_FEATURE.to_owned()]
-    } else {
-        Vec::new()
-    };
-    let mut env = BTreeMap::new();
-    if release {
-        for &(k, v) in RELEASE_PROFILE_ENV {
-            if !has_env(k) {
-                env.insert(k.to_owned(), v.to_owned());
-            }
+    let mut features = Vec::new();
+    if app.has_wasm_guest_feature {
+        features.push(WASM_GUEST_FEATURE.to_owned());
+    }
+    for f in extra_features {
+        if !features.iter().any(|existing| existing == f) {
+            features.push(f.clone());
         }
     }
     BuildArtifactSpec {
@@ -259,10 +238,10 @@ pub(crate) fn app_wasm_guest_spec_with_env(
         target_triple: Some(WASM_TARGET.to_owned()),
         no_default_features: true,
         features,
-        release,
+        profile,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
-        env,
+        env: BTreeMap::new(),
         expected_suffix: ".wasm".to_owned(),
     }
 }
@@ -274,7 +253,7 @@ pub(crate) fn format_wasm_guest_plan(
     manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
 ) {
-    let spec = app_wasm_guest_spec(app, plan.release);
+    let spec = app_wasm_guest_spec(app, plan.profile, &plan.features);
     let wasm_cmd = spec.cargo_args().join(" ");
     let wasm_name = format!("{}.wasm", app.lib_name);
     let wasm_path = plan.out_dir.join(&wasm_name);
@@ -285,11 +264,6 @@ pub(crate) fn format_wasm_guest_plan(
     let table_hash = format!("0x{:016x}", nativeview_tables::tables::core_tables_schema_hash());
 
     out.push_str(&format!("[1/4] WASM guest cdylib ({WASM_TARGET})\n"));
-    if plan.release {
-        out.push_str(
-            "  env  CARGO_PROFILE_RELEASE_{OPT_LEVEL=z,LTO=fat,CODEGEN_UNITS=1,PANIC=abort,STRIP=debuginfo} (defaults; existing env preserved)\n",
-        );
-    }
     out.push_str(&format!("  cmd  cargo {wasm_cmd}\n\n"));
 
     if plan.release {
@@ -551,12 +525,13 @@ pub(crate) fn build_wasm_guest(
     app: &AppContext,
     manifest: &NvManifest,
     out_dir: &Path,
-    release: bool,
+    profile: BuildProfile,
+    extra_features: &[String],
 ) -> Result<BuiltWasmGuest, String> {
     validate_lib_name(&app.lib_name)?;
     ensure_wasm32_target(&app.manifest_dir)?;
 
-    let spec = app_wasm_guest_spec(app, release);
+    let spec = app_wasm_guest_spec(app, profile, extra_features);
     let feature_desc = if spec.features.is_empty() {
         "--no-default-features".to_owned()
     } else {
@@ -568,7 +543,7 @@ pub(crate) fn build_wasm_guest(
     );
     let wasm_src = build_artifact(&spec)?;
 
-    let opts = WasmGuestPostProcessOptions::from_env(release);
+    let opts = WasmGuestPostProcessOptions::from_env(profile.is_release());
     post_process_wasm_guest(&wasm_src, app, manifest, out_dir, &opts)
 }
 

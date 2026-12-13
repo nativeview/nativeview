@@ -13,7 +13,7 @@ use nativeview_cli::manifest::NvManifest;
 use crate::build::apple::macos_bundle::{macos_bundle_id, package_or_reuse_macos_dev_bundle};
 use crate::build::host_cache::{ensure_host_shell, HostShell};
 use crate::build::pipeline::append_manifest_shell_args;
-use crate::cargo_env::{AppContext, NvSdkRoot};
+use crate::cargo_env::{AppContext, BuildProfile, NvSdkRoot};
 
 use super::shutdown::{emit_tui_terminal_reset, DevShutdownCoordinator};
 use super::tui::tui_shell_args;
@@ -91,12 +91,12 @@ pub(crate) fn resolve_desktop_shell_binary(
             return resolve_explicit_shell_bin(env_var, &explicit);
         }
         println!("[dev] ensuring binary-only host `{pkg}` is up to date...");
-        let host = ensure_host_shell(sdk_root, target_dir, shell, false, &[])?;
+        let host = ensure_host_shell(sdk_root, target_dir, shell, BuildProfile::Debug, true, &[])?;
         return Ok(host.binary_path);
     }
     let target_name = shell.cmake_target_name().unwrap_or(shell.as_str());
     println!("[dev] ensuring native host shell `{target_name}` is up to date...");
-    let host = ensure_host_shell(sdk_root, target_dir, shell, false, host_modules)?;
+    let host = ensure_host_shell(sdk_root, target_dir, shell, BuildProfile::Debug, true, host_modules)?;
     Ok(host.binary_path)
 }
 

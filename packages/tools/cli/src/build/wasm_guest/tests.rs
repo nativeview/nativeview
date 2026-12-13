@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use nativeview_abi::NV_GUEST_ABI_VERSION;
-use nativeview_cli::manifest::NvManifest;
+use nativeview_cli::manifest::{LinkMode, NvManifest};
 use tempfile::tempdir;
 
 use super::{
-    app_wasm_guest_spec, app_wasm_guest_spec_with_env, post_process_wasm_guest, safe_cli_path,
-    validate_lib_name, ExternalTool, WasmGuestMetadata, WasmGuestPostProcessOptions,
-    WASM_GUEST_FEATURE, WASM_GUEST_META_FILENAME,
+    app_wasm_guest_spec, post_process_wasm_guest, safe_cli_path, validate_lib_name, ExternalTool,
+    WasmGuestMetadata, WasmGuestPostProcessOptions, WASM_GUEST_FEATURE, WASM_GUEST_META_FILENAME,
 };
 use crate::build::apple::ios_device::IosDeviceBuildOptions;
 use crate::build::pipeline::{
@@ -24,7 +23,8 @@ use crate::build::pipeline::{
 use crate::build::plan_format::format_app_plan;
 use crate::build::signing::SigningCliArgs;
 use crate::cargo_env::{
-    self, resolve_app_and_optional_sdk_with_features, AppContext, AppMetadataFeatures, AppSelector,
+    self, resolve_app_and_optional_sdk_with_features, AppContext, AppMetadataFeatures,
+    AppSelector, BuildProfile,
 };
 use crate::{Cli, Commands};
 
@@ -132,41 +132,36 @@ fn target_parsing_shell_validation_cli_and_out_dir() {
 }
 
 #[test]
-fn cargo_spec_strips_default_features_sets_release_profile_env_and_never_enables_web() {
+fn cargo_spec_strips_default_features_uses_nv_size_profile_and_never_enables_web() {
     // Package without an explicit `wasm-guest` feature: `--no-default-features` only.
     let app_plain = sample_app(false);
-    let dbg_spec = app_wasm_guest_spec(&app_plain, false);
+    let dbg_spec = app_wasm_guest_spec(&app_plain, BuildProfile::Debug, &[]);
     assert_eq!(dbg_spec.target_triple.as_deref(), Some(WASM_TARGET));
     assert!(dbg_spec.no_default_features);
     assert!(dbg_spec.features.is_empty());
-    assert!(!dbg_spec.release);
+    assert_eq!(dbg_spec.profile, BuildProfile::Debug);
     assert!(dbg_spec.env.is_empty());
     let dbg_args = dbg_spec.cargo_args();
     assert!(dbg_args.contains(&"--no-default-features".to_owned()));
     assert!(!dbg_args.contains(&"--features".to_owned()));
     assert!(!dbg_args.iter().any(|a| a == "web" || a == "web-dom"));
 
-    // Release build applies the `wasm-size` profile overrides including `strip = "debuginfo"`.
-    let rel_spec = app_wasm_guest_spec_with_env(&app_plain, true, |_| false);
-    assert!(rel_spec.release);
-    assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_OPT_LEVEL").map(String::as_str), Some("z"));
-    assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_LTO").map(String::as_str), Some("fat"));
-    assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_CODEGEN_UNITS").map(String::as_str), Some("1"));
-    assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_PANIC").map(String::as_str), Some("abort"));
-    assert_eq!(rel_spec.env.get("CARGO_PROFILE_RELEASE_STRIP").map(String::as_str), Some("debuginfo"));
-
-    // Caller-set `CARGO_PROFILE_RELEASE_*` overrides must be preserved while unset keys get defaults.
-    let overridden = app_wasm_guest_spec_with_env(&app_plain, true, |k| {
-        k == "CARGO_PROFILE_RELEASE_OPT_LEVEL" || k == "CARGO_PROFILE_RELEASE_LTO"
-    });
-    assert!(!overridden.env.contains_key("CARGO_PROFILE_RELEASE_OPT_LEVEL"));
-    assert!(!overridden.env.contains_key("CARGO_PROFILE_RELEASE_LTO"));
-    assert_eq!(overridden.env.get("CARGO_PROFILE_RELEASE_STRIP").map(String::as_str), Some("debuginfo"));
-    assert_eq!(overridden.env.len(), 3);
+    // Release build uses `BuildProfile::NvSize` with `strip="debuginfo"` for wasm32 so
+    // `target/wasm32-unknown-unknown/release/` is never invalidated and `target_features` stays intact.
+    let size_spec = app_wasm_guest_spec(&app_plain, BuildProfile::NvSize, &[]);
+    assert_eq!(size_spec.profile, BuildProfile::NvSize);
+    assert_eq!(size_spec.output_dir_profile_name(), "nv-size");
+    let size_args = size_spec.cargo_args();
+    assert!(size_args.windows(2).any(|w| w == ["--profile", "nv-size"]));
+    assert!(size_args.contains(&"profile.nv-size.opt-level=\"z\"".to_owned()));
+    assert!(size_args.contains(&"profile.nv-size.lto=\"fat\"".to_owned()));
+    assert!(size_args.contains(&"profile.nv-size.codegen-units=1".to_owned()));
+    assert!(size_args.contains(&"profile.nv-size.panic=\"abort\"".to_owned()));
+    assert!(size_args.contains(&"profile.nv-size.strip=\"debuginfo\"".to_owned()));
 
     // Package with explicit `[features] wasm-guest`: passes `--no-default-features --features wasm-guest`.
     let app_feat = sample_app(true);
-    let feat_args = app_wasm_guest_spec(&app_feat, true).cargo_args();
+    let feat_args = app_wasm_guest_spec(&app_feat, BuildProfile::NvSize, &[]).cargo_args();
     assert!(feat_args.contains(&"--no-default-features".to_owned()));
     assert!(feat_args.contains(&"--features".to_owned()));
     assert!(feat_args.contains(&"wasm-guest".to_owned()));
@@ -193,7 +188,8 @@ fn dry_run_plan_and_nv_run_rejection_on_real_workspace_apps() {
     assert!(rel_plan.contains("--target wasm32-unknown-unknown"), "plan:\n{rel_plan}");
     assert!(rel_plan.contains("--no-default-features"), "plan:\n{rel_plan}");
     assert!(!rel_plan.contains("--features web"), "plan must not enable web feature:\n{rel_plan}");
-    assert!(rel_plan.contains("STRIP=debuginfo"), "plan:\n{rel_plan}");
+    assert!(rel_plan.contains("profile:  nv-size"), "plan:\n{rel_plan}");
+    assert!(rel_plan.contains("profile.nv-size.strip=\"debuginfo\""), "plan:\n{rel_plan}");
     assert!(rel_plan.contains("wasm-opt --strip-debug"), "plan:\n{rel_plan}");
     assert!(rel_plan.contains("brotli -q 11"), "plan:\n{rel_plan}");
     assert!(rel_plan.contains(WASM_GUEST_META_FILENAME), "plan:\n{rel_plan}");
@@ -481,7 +477,7 @@ fn standalone_crate_resolution_without_lockfile_uses_guest_features_for_required
         "guest metadata must exclude default feature's camera and include wasm-guest's haptics"
     );
 
-    let spec = app_wasm_guest_spec(&app, true);
+    let spec = app_wasm_guest_spec(&app, BuildProfile::NvSize, &[]);
     assert!(!spec.locked);
     assert!(spec.no_default_features);
     assert_eq!(spec.features, vec![WASM_GUEST_FEATURE]);
@@ -495,6 +491,11 @@ fn standalone_crate_resolution_without_lockfile_uses_guest_features_for_required
         shell: None,
         out_dir: app.target_directory.join("nv-apps/standalone_guest/wasm-guest"),
         release: true,
+        profile: BuildProfile::NvSize,
+        wire_enabled: false,
+        link_mode: LinkMode::Auto,
+        no_default_features: false,
+        features: Vec::new(),
         dmg: false,
         signing: SigningCliArgs::default(),
     };

@@ -39,7 +39,9 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::add::AddArgs;
-use crate::build::{AppBuildOptions, AppRunOptions, SigningCliArgs, XcframeworkOptions};
+use crate::build::{
+    AppBuildOptions, AppRunOptions, BuildProfileCliArgs, SigningCliArgs, XcframeworkOptions,
+};
 use crate::cache::CacheAction;
 use crate::cargo_env::sdk::CLI_VERSION;
 use crate::codegen::CodegenAction;
@@ -144,7 +146,7 @@ pub(crate) enum Commands {
         /// Launch the live cross-platform Skia desktop preview window (`nativeview-skia-shell`) instead of the OS-native shell.
         #[arg(long, default_value_t = false)]
         skia: bool,
-        /// Desktop host shell override (`macos`, `windows`, `gtk`, `qt`, `skia`, `tui`; or `view`/`compose` with `--target android`).
+        /// Desktop host shell override (`macos`, `windows`, `gtk`, `qt`, `skia`, `tui`; or `view`/`compose` with `--target android` / `android-sim`).
         #[arg(long, value_name = "SHELL")]
         shell: Option<String>,
         /// Enable live `NvWireFrame` device pairing (now on by default; kept for explicitness, use `--no-pair` to disable).
@@ -165,10 +167,10 @@ pub(crate) enum Commands {
         /// Bind ephemeral OS-assigned ports (`:0`) for WS, HTTP, and Pair so parallel worktrees never collide.
         #[arg(long, default_value_t = false)]
         auto_ports: bool,
-        /// Automatically launch a connected preview target once the dev server is ready (`ios`, `ios-sim`, `android`, `desktop`, `macos`, `windows`, `gtk`, `qt`, `skia`, `tui`, `web`).
+        /// Automatically launch a connected preview target once the dev server is ready (`ios`, `ios-sim`, `android`, `android-sim`, `desktop`, `macos`, `windows`, `gtk`, `qt`, `skia`, `tui`, `web`).
         #[arg(long, short = 't', value_name = "TARGET")]
         target: Option<String>,
-        /// Target iPhone / iOS Simulator name or UDID, or Android `adb` serial when launching `--target ios`, `ios-sim`, or `android`.
+        /// Target iPhone / iOS Simulator name or UDID, Android `adb` serial (`--target android`), or `apksim` profile (`--target android-sim`).
         #[arg(long, value_name = "DEVICE")]
         device: Option<String>,
         /// Apple Development Team ID (10-char `DEVELOPMENT_TEAM`) when launching `--target ios`.
@@ -260,7 +262,7 @@ pub(crate) enum Commands {
         /// Cargo package name of the `cdylib` app to build.
         #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Target platform (`macos`, `linux`, `windows`, `web`, `wasm-guest`, `ios-sim`, `ios`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
+        /// Target platform (`macos`, `linux`, `windows`, `web`, `wasm-guest`, `ios-sim`, `ios`, `android`, `android-sim`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
         /// Host shell (`macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
@@ -300,6 +302,8 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = false)]
         dry_run: bool,
         #[command(flatten)]
+        profile_args: BuildProfileCliArgs,
+        #[command(flatten)]
         signing: SigningCliArgs,
     },
     /// Build and launch an NV app on desktop, iOS Simulator, physical iPhone (`devicectl`), Android (`adb`), or serve its Web PWA over localhost.
@@ -310,7 +314,7 @@ pub(crate) enum Commands {
         /// Cargo package name of the `cdylib` app to run.
         #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`; defaults to host OS).
+        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`, `android-sim`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
         /// Host shell (`macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
@@ -328,13 +332,13 @@ pub(crate) enum Commands {
         /// Exec macOS `Contents/MacOS/<Executable>` directly instead of `open -W -n` (auto-enabled for `--screenshot` / `--help`).
         #[arg(long, default_value_t = false)]
         direct: bool,
-        /// Target iOS Simulator/iPhone UDID/name (`--target ios-sim`/`ios`) or Android `adb` serial (`--target android`).
+        /// Target iOS Simulator/iPhone UDID/name (`--target ios-sim`/`ios`), Android `adb` serial (`--target android`), or `apksim` profile (`--target android-sim`).
         #[arg(long, value_name = "DEVICE")]
         device: Option<String>,
         /// Apple Development Team ID (10-char `DEVELOPMENT_TEAM`) for `--target ios` signing.
         #[arg(long, value_name = "TEAM_ID")]
         team: Option<String>,
-        /// Do not open the Simulator GUI app when launching `--target ios-sim`.
+        /// Run headless without opening a Simulator/apksim GUI window (`--target ios-sim` or `--target android-sim`).
         #[arg(long, default_value_t = false)]
         headless: bool,
         /// Build/launch `--target ios-sim` or `--target ios` without bundling a local iOS Rust library (connect via pairing).
@@ -352,6 +356,8 @@ pub(crate) enum Commands {
         /// Extra arguments passed through to the launched host shell (after `--`).
         #[arg(last = true, value_name = "SHELL_ARGS")]
         shell_args: Vec<String>,
+        #[command(flatten)]
+        profile_args: BuildProfileCliArgs,
         #[command(flatten)]
         signing: SigningCliArgs,
     },
@@ -580,17 +586,19 @@ fn main() {
         }),
         Commands::Build {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dmg, dry_run, signing,
+            team, pair_only, xcode_only, open, dmg, dry_run, profile_args, signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dmg, dry_run, signing,
+            team, pair_only, xcode_only, open, dmg, dry_run, profile_args, signing,
         }),
         Commands::Run {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
-            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args, signing,
+            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args,
+            profile_args, signing,
         } => build::cmd_run(AppRunOptions {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
-            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args, signing,
+            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args,
+            profile_args, signing,
         }),
         Commands::Xcframework {
             targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,

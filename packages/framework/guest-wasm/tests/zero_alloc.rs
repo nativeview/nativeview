@@ -6,7 +6,8 @@ use std::sync::Arc;
 use nativeview_abi::{SurfaceId, NV_GUEST_ABI_VERSION};
 use nativeview_engine::{RuntimeApp, Viewport};
 use nativeview_guest_wasm::{
-    Nv02Sanitizer, Nv02SanitizerConfig, PermissionStore, WasmGuestApp, WasmGuestConfig,
+    GuestEngineKind, Nv02Sanitizer, Nv02SanitizerConfig, PermissionStore, WasmGuestApp,
+    WasmGuestConfig,
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::NodeStore;
@@ -143,8 +144,7 @@ fn build_minimal_guest_wasm() -> Vec<u8> {
     out
 }
 
-#[test]
-fn idle_guest_tick_demand_and_surface_tick_are_zero_alloc() {
+fn run_idle_guest_tick_demand_and_surface_tick_zero_alloc(engine: GuestEngineKind) {
     // Positive control: prove CountingAlloc catches real heap allocations.
     let ((), ctrl) = measure_allocs(|| {
         let b = std::hint::black_box(Box::new([1u64; 8]));
@@ -154,7 +154,8 @@ fn idle_guest_tick_demand_and_surface_tick_are_zero_alloc() {
 
     let wasm = build_minimal_guest_wasm();
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
+    let mut cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
+    cfg.engine = engine;
     let mut app = WasmGuestApp::load(&wasm, cfg).expect("load guest");
 
     // Warm up initial poll & tick.
@@ -170,7 +171,7 @@ fn idle_guest_tick_demand_and_surface_tick_are_zero_alloc() {
     });
     assert_eq!(
         demand_stats.allocs, 0,
-        "steady-state tick_demand + idle poll_async_work must allocate 0 times (got {demand_stats:?})"
+        "steady-state tick_demand + idle poll_async_work must allocate 0 times on {engine:?} (got {demand_stats:?})"
     );
 
     // Attach to a real SurfaceRuntime and warm up initial attach tick.
@@ -195,8 +196,20 @@ fn idle_guest_tick_demand_and_surface_tick_are_zero_alloc() {
     });
     assert_eq!(
         rt_stats.allocs, 0,
-        "steady-state SurfaceRuntime::tick_ex with idle WasmGuestApp must allocate 0 times (got {rt_stats:?})"
+        "steady-state SurfaceRuntime::tick_ex with idle WasmGuestApp must allocate 0 times on {engine:?} (got {rt_stats:?})"
     );
+}
+
+#[cfg(feature = "engine-wasmi")]
+#[test]
+fn idle_guest_tick_demand_and_surface_tick_are_zero_alloc() {
+    run_idle_guest_tick_demand_and_surface_tick_zero_alloc(GuestEngineKind::Wasmi);
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn idle_guest_tick_demand_and_surface_tick_are_zero_alloc_jsc() {
+    run_idle_guest_tick_demand_and_surface_tick_zero_alloc(GuestEngineKind::Jsc);
 }
 
 #[test]

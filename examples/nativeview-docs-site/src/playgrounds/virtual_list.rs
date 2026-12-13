@@ -9,7 +9,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
     AriaConfig, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, LifecycleMode,
-    OverscanConfig, Px16, RecyclePoolConfig, RecycledSlot, ScrollAlign, VirtualList,
+    PositioningMode, RecyclePoolConfig, RecycledSlot, ScrollAlign, VirtualList,
     VirtualListController, VirtualListControllerConfig, use_theme,
 };
 use nativeview_view::{AnyView, Match, Node, Text, View, component};
@@ -17,7 +17,6 @@ use nativeview_view::{AnyView, Match, Node, Text, View, component};
 pub const VIRTUAL_LIST_TOTAL_ROWS: usize = 100_000;
 const ROW_HEIGHT_PX: f32 = 34.0;
 const VIEWPORT_HEIGHT_PX: f32 = 204.0;
-const OVERSCAN_ROWS: u32 = 2;
 
 pub const VIRTUAL_LIST_SOURCE: &str = r#"use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::Signal;
@@ -113,16 +112,14 @@ impl RowFilter {
 }
 
 fn make_controller(item_count: usize, recycled: bool) -> VirtualListController {
-    let ov_px = Px16::from_px_u32((ROW_HEIGHT_PX as u32) * OVERSCAN_ROWS);
     VirtualListController::new(VirtualListControllerConfig {
         item_count,
         item_size_estimate: ROW_HEIGHT_PX,
         fixed_item_size: Some(ROW_HEIGHT_PX),
-        overscan: OverscanConfig {
-            base_px16: ov_px,
-            trailing_px16: ov_px,
-            max_leading_px16: ov_px,
-            lookahead_secs: 0.0,
+        positioning: if recycled {
+            PositioningMode::PositionedCanvas
+        } else {
+            PositioningMode::FlowSpacers
         },
         lifecycle: if recycled {
             LifecycleMode::Recycled(RecyclePoolConfig::default())

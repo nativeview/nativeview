@@ -17,6 +17,59 @@ include("${NV_REPO_ROOT}/packages/modules/image/cxx/NvImageCacheCAbi.cmake")
 # `NV_ANDROID_DIRECT_KOTLIN_SPECS`.
 include("${NV_REPO_ROOT}/cxx/cmake/NvAndroidDirectJni.generated.cmake")
 
+# Optional semicolon-separated NV module list (`-DNV_MODULES=image;linking;...`).
+# When unset or empty (standalone CMake / JVM suites), defaults to the full Android JNI set.
+set(NV_MODULES "" CACHE STRING "Optional semicolon-separated NV modules to compile into nv_android_shell (empty = full set)")
+
+set(_nv_android_selected_modules "")
+foreach(_raw_mod IN LISTS NV_MODULES)
+  string(STRIP "${_raw_mod}" _mod)
+  string(TOLOWER "${_mod}" _mod)
+  string(REPLACE "_" "-" _mod "${_mod}")
+  if(NOT _mod STREQUAL "")
+    list(APPEND _nv_android_selected_modules "${_mod}")
+  endif()
+endforeach()
+list(REMOVE_DUPLICATES _nv_android_selected_modules)
+
+set(_nv_android_prune_modules FALSE)
+if(_nv_android_selected_modules)
+  set(_nv_android_prune_modules TRUE)
+endif()
+
+set(_nv_android_module_jni_sources "")
+if(_nv_android_prune_modules)
+  foreach(_src IN LISTS NV_ANDROID_DIRECT_JNI_SOURCES)
+    if(_src MATCHES "/packages/modules/([^/]+)/")
+      string(TOLOWER "${CMAKE_MATCH_1}" _src_mod)
+      string(REPLACE "_" "-" _src_mod "${_src_mod}")
+      if(_src_mod IN_LIST _nv_android_selected_modules)
+        list(APPEND _nv_android_module_jni_sources "${_src}")
+      endif()
+    endif()
+  endforeach()
+else()
+  list(APPEND _nv_android_module_jni_sources ${NV_ANDROID_DIRECT_JNI_SOURCES})
+endif()
+
+# Extra handwritten JNI module leaves (image cache, linking, share, splash, web-auth, gpu-canvas).
+foreach(_entry
+  "image:${NV_REPO_ROOT}/packages/modules/image/android/jni/Cache.cpp"
+  "linking:${NV_REPO_ROOT}/packages/modules/linking/android/jni/Core.cpp"
+  "share:${NV_REPO_ROOT}/packages/modules/share/android/jni/Core.cpp"
+  "splash:${NV_REPO_ROOT}/packages/modules/splash/android/jni/Core.cpp"
+  "web-auth:${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/Core.cpp"
+  "gpu-canvas:${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/jni/Core.cpp"
+)
+  string(FIND "${_entry}" ":" _sep_idx)
+  string(SUBSTRING "${_entry}" 0 ${_sep_idx} _entry_mod)
+  math(EXPR _path_idx "${_sep_idx} + 1")
+  string(SUBSTRING "${_entry}" ${_path_idx} -1 _entry_src)
+  if(NOT _nv_android_prune_modules OR _entry_mod IN_LIST _nv_android_selected_modules)
+    list(APPEND _nv_android_module_jni_sources "${_entry_src}")
+  endif()
+endforeach()
+
 add_library(nv_android_shell SHARED
   Runtime.cpp
   Scene.cpp
@@ -24,15 +77,7 @@ add_library(nv_android_shell SHARED
   Events.cpp
   LeafMeasurer.cpp
   Direct.cpp
-  "${NV_REPO_ROOT}/packages/modules/image/android/jni/Cache.cpp"
-  ${NV_ANDROID_DIRECT_JNI_SOURCES}
-  # The Android Linking leaf (`io.github.nativeview.linking.LinkingNative`), shared with `packages/packs/standard-android`.
-  "${NV_REPO_ROOT}/packages/modules/linking/android/jni/Core.cpp"
-  # Pure-Java Android Share, Splash & WebAuth Direct-FFI leaves (`ShareNative`, `SplashNative`, `WebAuthNative`) for zero-Kotlin `android-view`.
-  "${NV_REPO_ROOT}/packages/modules/share/android/jni/Core.cpp"
-  "${NV_REPO_ROOT}/packages/modules/splash/android/jni/Core.cpp"
-  "${NV_REPO_ROOT}/packages/modules/web-auth/android/jni/Core.cpp"
-  "${NV_REPO_ROOT}/packages/modules/gpu-canvas/android/jni/Core.cpp"
+  ${_nv_android_module_jni_sources}
 )
 add_library(nv::host_java_jni ALIAS nv_android_shell)
 add_library(nativeview::host_java_jni ALIAS nv_android_shell)

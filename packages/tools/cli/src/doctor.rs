@@ -34,6 +34,7 @@ pub(crate) fn cmd_doctor() {
         ("swift", &["--version"]),
         ("flutter", &["--version"]),
         ("adb", &["version"]),
+        ("android", &["--version"]),
         ("wasm-bindgen", &["--version"]),
     ];
 

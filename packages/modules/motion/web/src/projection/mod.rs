@@ -26,6 +26,7 @@
 mod dom;
 #[cfg(target_arch = "wasm32")]
 mod lift;
+mod skip;
 #[cfg(test)]
 mod tests;
 
@@ -273,6 +274,9 @@ struct State {
     clock_ms: Option<f64>,
     /// Commands sent before their flight existed, with when they were sent.
     pending: Vec<(ProjectionCommand, f64)>,
+    /// Set by `before_commit` when the current commit cannot affect any tracked projection node,
+    /// so `after_commit` skips its DOM measurement pass too.
+    skipped_commit: bool,
 }
 
 impl State {
@@ -327,6 +331,25 @@ impl WebProjection {
         self.id
     }
 
+    /// Returns `true` and marks this commit skipped when `changes` cannot affect any tracked
+    /// projection node, avoiding `getBoundingClientRect()` / `element.animate()` layout thrashing.
+    pub fn try_skip_commit(&self, store: &NodeStore, changes: &ChangeSet) -> bool {
+        let mut st = self.state();
+        if skip::commit_can_skip(store, changes, &st.engine, !st.pending.is_empty()) {
+            st.skipped_commit = true;
+            true
+        } else {
+            st.skipped_commit = false;
+            false
+        }
+    }
+
+    /// Consumes the skip flag set by [`Self::try_skip_commit`] / [`Self::before_commit`].
+    pub fn take_skipped_commit(&self) -> bool {
+        let mut st = self.state();
+        std::mem::take(&mut st.skipped_commit)
+    }
+
     /// Advances the engine by `animation_s` (the cancelled projection animations' `currentTime`,
     /// or wall time when none ran), re-reads resting boxes of the previous frame through
     /// `measure` (scrolling since the last commit), and applies the commit.
@@ -339,6 +362,11 @@ impl WebProjection {
         measure: &dyn Fn(NodeId) -> Option<LayoutRect>,
     ) {
         let mut st = self.state();
+        if skip::commit_can_skip(store, changes, &st.engine, !st.pending.is_empty()) {
+            st.skipped_commit = true;
+            return;
+        }
+        st.skipped_commit = false;
         st.advance(now_ms, animation_s);
         st.engine.refresh_rects(measure);
         let detached = changes.table(Motion::slot()).map_or(&[][..], |t| t.detached.as_slice());
@@ -348,6 +376,9 @@ impl WebProjection {
     /// Measures the committed DOM and plans the animations to launch now.
     pub fn after_commit(&self, store: &NodeStore, measure: &dyn Fn(NodeId) -> Option<LayoutRect>) -> Vec<ProjectionAnimation> {
         let mut st = self.state();
+        if std::mem::take(&mut st.skipped_commit) {
+            return Vec::new();
+        }
         if st.engine.tracked_len() == 0 {
             st.pending.clear();
             return Vec::new();

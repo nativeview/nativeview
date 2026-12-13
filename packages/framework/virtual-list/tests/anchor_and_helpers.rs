@@ -410,6 +410,14 @@ fn scroll_helpers_10m_coord_mapper_velocity_edge_latch_and_viewability() {
     assert_eq!(vel.record(Px16Sum::from_px_u64(1500), 1100), 0.0);
     let post_pause = vel.record(Px16Sum::from_px_u64(1580), 1116);
     assert!(post_pause > 4000.0, "post-pause fling velocity must recover immediately: {post_pause}");
+    // Duplicate-millisecond scroll events mid-fling preserve velocity instead of collapsing to 0.
+    let dup_ms = vel.record(Px16Sum::from_px_u64(1660), 1116);
+    assert!(dup_ms > 4000.0, "same-ms scroll event must not collapse velocity to 0: {dup_ms}");
+    // Seeded resting offset reacts immediately on frame 1 of a flick.
+    let mut onset = VelocityTracker::new();
+    onset.seed_offset(Px16Sum::from_px_u64(0));
+    let frame1 = onset.record(Px16Sum::from_px_u64(240), 16);
+    assert!(frame1 > 10_000.0, "frame-1 flick onset must react immediately: {frame1}");
 
     // EdgeLatch hysteresis and dataset-growth re-arm.
     let mut latch = EdgeLatch::new(EdgeLatchConfig {

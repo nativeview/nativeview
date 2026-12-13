@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
+use crate::build::android::apksim::spawn_android_apksim_detached;
 use crate::build::android::bundle::build_android_apk;
 use crate::build::android::run::run_android_apk;
 use crate::build::apple::devicectl::launch_ios_device_app;
@@ -16,7 +17,8 @@ use crate::build::apple::ios_device::{build_ios_device_app, IosDeviceBuildOption
 use crate::build::host_cache::HostShell;
 use crate::build::pipeline::{detect_linux_default_shell, resolved_out_dir, BuildTarget};
 use crate::build::signing::SigningCliArgs;
-use crate::cargo_env::{AppContext, NvSdkRoot};
+use crate::build::options::AppFeatureSelection;
+use crate::cargo_env::{AppContext, BuildProfile, NvSdkRoot};
 
 use super::session::{discover_live_session, DevSessionInfo};
 use super::shutdown::DevShutdownCoordinator;
@@ -30,6 +32,7 @@ pub(crate) enum DevLaunchTarget {
     Ios,
     IosSim,
     Android,
+    AndroidSim,
     Desktop,
     Macos,
     Windows,
@@ -52,6 +55,8 @@ impl DevLaunchTarget {
             Ok(Self::IosSim)
         } else if s.eq_ignore_ascii_case("android") || s.eq_ignore_ascii_case("apk") {
             Ok(Self::Android)
+        } else if s.eq_ignore_ascii_case("android-sim") || s.eq_ignore_ascii_case("apksim") {
+            Ok(Self::AndroidSim)
         } else if s.eq_ignore_ascii_case("desktop") {
             Ok(Self::Desktop)
         } else if s.eq_ignore_ascii_case("macos") {
@@ -70,7 +75,7 @@ impl DevLaunchTarget {
             Ok(Self::Web)
         } else {
             Err(format!(
-                "unknown `nv dev --target` '{raw}' (expected one of: ios, ios-sim, android, desktop, macos, windows, gtk, qt, skia, tui, web)"
+                "unknown `nv dev --target` '{raw}' (expected one of: ios, ios-sim, android, android-sim, desktop, macos, windows, gtk, qt, skia, tui, web)"
             ))
         }
     }
@@ -80,6 +85,7 @@ impl DevLaunchTarget {
             Self::Ios => "iPhone (ios)",
             Self::IosSim => "iOS Simulator (ios-sim)",
             Self::Android => "Android (android)",
+            Self::AndroidSim => "Android apksim (android-sim)",
             Self::Desktop => "Desktop (OS-native)",
             Self::Macos => "macOS Desktop (macos)",
             Self::Windows => "Windows Desktop (windows)",
@@ -92,7 +98,7 @@ impl DevLaunchTarget {
     }
 
     pub(crate) const fn uses_pairing(self) -> bool {
-        matches!(self, Self::Ios | Self::IosSim | Self::Android)
+        matches!(self, Self::Ios | Self::IosSim | Self::Android | Self::AndroidSim)
     }
 
     pub(crate) const fn is_desktop(self) -> bool {
@@ -246,13 +252,13 @@ pub(crate) fn resolve_dev_mode_for_os(
     let mut android_shell: Option<AndroidShell> = None;
     if let Some(raw_shell) = shell_opt {
         let parsed = HostShell::parse(raw_shell)?;
-        if parsed_target == Some(DevLaunchTarget::Android) {
+        if matches!(parsed_target, Some(DevLaunchTarget::Android | DevLaunchTarget::AndroidSim)) {
             match parsed {
                 HostShell::View => android_shell = Some(AndroidShell::View),
                 HostShell::Compose => android_shell = Some(AndroidShell::Compose),
                 other => {
                     return Err(format!(
-                        "`--shell {}` is not valid with `--target android` (expected: view, compose)",
+                        "`--shell {}` is not valid with `--target android`/`android-sim` (expected: view, compose)",
                         other.as_str()
                     ));
                 }
@@ -419,7 +425,16 @@ pub(crate) fn launch_paired_ios_target(
                 pair_only: true, pair_uri: Some(pair_uri.to_owned()),
                 team_id: team.map(str::to_owned), xcode_only: false, open_xcode: false,
             };
-            let built = build_ios_device_app(app, sdk, manifest, &out_dir, false, &ios_opts)?;
+            let built = build_ios_device_app(
+                app,
+                sdk,
+                manifest,
+                &out_dir,
+                BuildProfile::Debug,
+                true,
+                AppFeatureSelection::default(),
+                &ios_opts,
+            )?;
             let bundle = built
                 .app_bundle
                 .ok_or_else(|| "no signed iOS .app bundle was built for launch".to_owned())?;
@@ -430,7 +445,15 @@ pub(crate) fn launch_paired_ios_target(
                 &app.target_directory, &app.lib_name, BuildTarget::IosSim, None, None, &app.workspace_root,
             );
             let built = build_ios_sim_app(
-                app, sdk, manifest, &out_dir, false, true, &SigningCliArgs::default(),
+                app,
+                sdk,
+                manifest,
+                &out_dir,
+                BuildProfile::Debug,
+                true,
+                AppFeatureSelection::default(),
+                true,
+                &SigningCliArgs::default(),
             )?;
             launch_ios_sim_app(&built.app_bundle, &built.bundle_id, device, headless, Some(pair_uri), &[])
         }
@@ -438,43 +461,36 @@ pub(crate) fn launch_paired_ios_target(
     }
 }
 
-/// Builds and launches a thin-client `--pair-only` Android APK connected to `pair_uri` via `adb reverse`.
+/// Builds and launches a thin-client `--pair-only` Android APK connected to `pair_uri` via `adb` or `apksim`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn launch_paired_android_target(
-    app: &AppContext,
-    sdk_root: Option<&NvSdkRoot>,
-    manifest: &NvManifest,
-    pair_uri: &str,
-    device: Option<&str>,
-    shell_override: Option<AndroidShell>,
+    target: DevLaunchTarget, app: &AppContext, sdk_root: Option<&NvSdkRoot>, manifest: &NvManifest,
+    pair_uri: &str, device: Option<&str>, headless: bool, shell_override: Option<AndroidShell>,
 ) -> Result<(), String> {
     let sdk = sdk_root.ok_or_else(|| {
-        "NV SDK root is required to launch Android targets (run `nv sdk install` or set NV_SDK_ROOT)"
-            .to_owned()
+        "NV SDK root is required to launch Android targets (run `nv sdk install` or set NV_SDK_ROOT)".to_owned()
     })?;
     let shell = shell_override.or(manifest.app.shell.android).unwrap_or(AndroidShell::View);
-    let host_shell = match shell {
-        AndroidShell::View => HostShell::View,
-        AndroidShell::Compose => HostShell::Compose,
-    };
-    let out_dir = resolved_out_dir(
-        &app.target_directory,
-        &app.lib_name,
-        BuildTarget::Android,
-        Some(host_shell),
-        None,
-        &app.workspace_root,
-    );
+    let host_shell = match shell { AndroidShell::View => HostShell::View, AndroidShell::Compose => HostShell::Compose };
+    let build_target = if target == DevLaunchTarget::AndroidSim { BuildTarget::AndroidSim } else { BuildTarget::Android };
+    let out_dir = resolved_out_dir(&app.target_directory, &app.lib_name, build_target, Some(host_shell), None, &app.workspace_root);
     let built = build_android_apk(
         app,
         sdk,
         manifest,
         shell,
         &out_dir,
-        false,
+        BuildProfile::Debug,
+        true,
+        AppFeatureSelection::default(),
         true,
         &SigningCliArgs::default(),
     )?;
-    run_android_apk(&built.apk_path, &built.app_id, built.shell, device, Some(pair_uri))
+    if target == DevLaunchTarget::AndroidSim {
+        spawn_android_apksim_detached(&built.apk_path, device, headless, Some(pair_uri))
+    } else {
+        run_android_apk(&built.apk_path, &built.app_id, built.shell, device, Some(pair_uri))
+    }
 }
 
 /// Launches `target` against the active in-process `nv dev` session.
@@ -517,19 +533,14 @@ pub(crate) fn launch_target_for_session(
                 ctx.headless,
             )
         }
-        DevLaunchTarget::Android => {
+        DevLaunchTarget::Android | DevLaunchTarget::AndroidSim => {
             let info = ctx.session_info.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let uri = info.pair_uri.ok_or_else(|| {
-                "pairing server is not running (restart `nv dev` without `--no-pair` or wait for initial build)"
-                    .to_owned()
+                "pairing server is not running (restart `nv dev` without `--no-pair` or wait for initial build)".to_owned()
             })?;
             launch_paired_android_target(
-                &ctx.app,
-                ctx.sdk_root.as_ref(),
-                &ctx.manifest,
-                &uri,
-                ctx.device.as_deref(),
-                ctx.android_shell,
+                target, &ctx.app, ctx.sdk_root.as_ref(), &ctx.manifest, &uri,
+                ctx.device.as_deref(), ctx.headless, ctx.android_shell,
             )
         }
         DevLaunchTarget::Tui => {
@@ -617,7 +628,7 @@ pub(crate) fn try_reuse_running_session_for_target(
         discover_live_session(&app.target_directory, session_root, Some(&app.package_name)).ok()?;
     let uri = match target {
         DevLaunchTarget::Ios => session.pair_lan_uri.or(session.pair_uri)?,
-        DevLaunchTarget::IosSim | DevLaunchTarget::Android => session.pair_uri?,
+        DevLaunchTarget::IosSim | DevLaunchTarget::Android | DevLaunchTarget::AndroidSim => session.pair_uri?,
         _ => return None,
     };
     println!(
@@ -627,13 +638,8 @@ pub(crate) fn try_reuse_running_session_for_target(
         target.label(),
     );
     match target {
-        DevLaunchTarget::Android => Some(launch_paired_android_target(
-            app,
-            sdk_root,
-            manifest,
-            &uri,
-            device,
-            android_shell,
+        DevLaunchTarget::Android | DevLaunchTarget::AndroidSim => Some(launch_paired_android_target(
+            target, app, sdk_root, manifest, &uri, device, headless, android_shell,
         )),
         _ => Some(launch_paired_ios_target(
             target, app, sdk_root, manifest, &uri, device, team, headless,

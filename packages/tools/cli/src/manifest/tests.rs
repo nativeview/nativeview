@@ -570,3 +570,93 @@ auto_install = false
         Err(ManifestError::InvalidField { field: "apple.dmg.background", .. })
     ));
 }
+
+#[test]
+fn parses_and_validates_build_section_wire_link_and_size_profile() {
+    use super::{BuildSection, LinkMode, SizeProfileMode, WireMode};
+
+    // Defaults when `[build]` is omitted.
+    let def = NvManifest::parse_toml("").expect("default manifest");
+    assert_eq!(
+        def.build,
+        BuildSection {
+            wire: WireMode::Auto,
+            link: LinkMode::Auto,
+            size_profile: SizeProfileMode::Auto,
+        }
+    );
+
+    // Explicit `wire = false`, `link = "static"`, `size_profile = "min-size"`.
+    let m1 = NvManifest::parse_toml(
+        r#"
+[build]
+wire = false
+link = "static"
+size_profile = "min-size"
+"#,
+    )
+    .expect("valid [build] with bool wire=false");
+    assert_eq!(m1.build.wire, WireMode::Disabled);
+    assert_eq!(m1.build.link, LinkMode::Static);
+    assert_eq!(m1.build.size_profile, SizeProfileMode::MinSize);
+
+    // Explicit `wire = true`, `link = "dynamic"`, `size_profile = "release"`.
+    let m2 = NvManifest::parse_toml(
+        r#"
+[build]
+wire = true
+link = "dynamic"
+size_profile = "release"
+"#,
+    )
+    .expect("valid [build] with bool wire=true");
+    assert_eq!(m2.build.wire, WireMode::Enabled);
+    assert_eq!(m2.build.link, LinkMode::Dynamic);
+    assert_eq!(m2.build.size_profile, SizeProfileMode::Release);
+
+    // Explicit `wire = "auto"`.
+    let m3 = NvManifest::parse_toml("[build]\nwire = \"auto\"\n").expect("wire = auto");
+    assert_eq!(m3.build.wire, WireMode::Auto);
+
+    // Resolution matrix for `WireMode` and `SizeProfileMode`.
+    assert!(WireMode::Auto.resolve(false, false));
+    assert!(WireMode::Auto.resolve(true, true));
+    assert!(!WireMode::Auto.resolve(true, false));
+    assert!(WireMode::Enabled.resolve(true, false));
+    assert!(!WireMode::Disabled.resolve(false, true));
+    assert_eq!(WireMode::parse_cli("auto").unwrap(), WireMode::Auto);
+    assert_eq!(WireMode::parse_cli("ON").unwrap(), WireMode::Enabled);
+    assert_eq!(WireMode::parse_cli("off").unwrap(), WireMode::Disabled);
+    assert!(WireMode::parse_cli("maybe").is_err());
+
+    assert!(!SizeProfileMode::Auto.resolve_size_opt(false, false, true));
+    assert!(!SizeProfileMode::Auto.resolve_size_opt(false, true, true));
+    assert!(SizeProfileMode::Auto.resolve_size_opt(true, false, true));
+    assert!(!SizeProfileMode::Auto.resolve_size_opt(true, false, false));
+    assert!(SizeProfileMode::Auto.resolve_size_opt(true, true, false));
+    assert!(!SizeProfileMode::Release.resolve_size_opt(true, false, true));
+    assert!(SizeProfileMode::Release.resolve_size_opt(true, true, false));
+    assert!(SizeProfileMode::MinSize.resolve_size_opt(true, false, false));
+
+    // Rejects unknown fields and invalid values.
+    assert!(matches!(
+        NvManifest::parse_toml("[build]\nunknown = true\n"),
+        Err(ManifestError::TomlParse(_))
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[build]\nwire = \"yes\"\n"),
+        Err(ManifestError::InvalidField { field: "build.wire", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[build]\nwire = 42\n"),
+        Err(ManifestError::TomlParse(_))
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[build]\nlink = \"bundle\"\n"),
+        Err(ManifestError::InvalidField { field: "build.link", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[build]\nsize_profile = \"tiny\"\n"),
+        Err(ManifestError::InvalidField { field: "build.size_profile", .. })
+    ));
+}

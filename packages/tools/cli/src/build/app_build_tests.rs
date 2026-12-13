@@ -15,9 +15,9 @@ use super::pipeline::{
     resolve_target_and_shell_with_linux_default, resolved_out_dir, run_build_command,
     run_run_command, AppBuildOptions, AppRunOptions, BuildTarget,
 };
-use super::plan_format::desktop_shell_launch_args;
+use super::options::desktop_shell_launch_args;
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, stage_app_assets};
-use crate::cargo_env::{self, AppContext, NvSdkRoot};
+use crate::cargo_env::{self, AppContext, BuildProfile, NvSdkRoot};
 use crate::static_http::mime_type_for;
 
 #[test]
@@ -40,7 +40,8 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
     let cache = host_cache_dir(
         Path::new("/opt/nv/target"),
         HostShell::Macos,
-        false,
+        BuildProfile::Debug,
+        true,
         &["camera".into()],
     );
     assert_eq!(cache, PathBuf::from("/opt/nv/target/nv-hosts/macos-debug-camera"));
@@ -49,7 +50,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         Path::new("/opt/nv/hosts/macos-shell"),
         &cache,
         HostShell::Macos,
-        false,
+        BuildProfile::Debug,
         &["blur".into(), "camera".into()],
         Path::new("/opt/nv/target/debug/libnv_runtime.a"),
         None,
@@ -69,7 +70,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         Path::new("/opt/nv/hosts/windows-shell"),
         Path::new("/opt/nv/target/nv-hosts/windows-release-base"),
         HostShell::Windows,
-        true,
+        BuildProfile::Release,
         &[],
         Path::new("/opt/nv/target/release/nv_runtime.lib"),
         Some((
@@ -106,7 +107,7 @@ fn stale_cmake_cache_detection_and_multiconfig_binary_probe() {
     fs::write(build_dir.join("Release/nv_windows_shell.exe"), b"mz").unwrap();
 
     assert_eq!(
-        locate_cmake_shell_binary(&build_dir, "nv_windows_shell", true, ".exe"),
+        locate_cmake_shell_binary(&build_dir, "nv_windows_shell", BuildProfile::Release, ".exe"),
         Some(build_dir.join("Release/nv_windows_shell.exe"))
     );
     assert!(!reset_stale_cmake_cache(&build_dir, &src_a, Some("Ninja")).unwrap());
@@ -598,17 +599,17 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     // Cache dir isolates `min_ios` + CMake configure args lock (including Apple Clang pins).
     let mods = vec!["camera".to_owned()];
     assert_eq!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), false, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "17.0", &mods),
         PathBuf::from("/tmp/t/nv-hosts/ios-sim-shell-debug-ios17.0-camera")
     );
     assert_ne!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), false, "17.0", &mods),
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), false, "18.0", &mods)
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "18.0", &mods)
     );
     let cfg = ios_sim_cmake_configure_args(
         Path::new("/sdk/hosts/ios-shell"),
         Path::new("/tmp/b"),
-        false,
+        BuildProfile::Debug,
         &mods,
         Path::new("/tmp/t/aarch64-apple-ios-sim/debug/libnv_runtime.a"),
         "17.0",
@@ -699,7 +700,8 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         Some(&NvSdkRoot(PathBuf::from("/opt/nv"))),
         &NvManifest::default(),
         Path::new("/tmp/out"),
-        false,
+        BuildProfile::Debug,
+        &[],
     )
     .expect_err("must reject package without [features] web");
     assert!(err.contains("web"), "got: {err}");

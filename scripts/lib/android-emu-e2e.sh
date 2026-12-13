@@ -74,6 +74,34 @@ NV_ANDROID_SERIAL=""
 NV_ANDROID_WE_BOOTED_EMU=0
 NV_ANDROID_EMU_PID=""
 NV_ANDROID_EMU_LOG=""
+NV_ANDROID_USE_APKSIM=0
+
+# Prints the `android` CLI binary path if the host supports `apksim` (macOS arm64 / Linux x86_64).
+nv_android_find_apksim_cli() {
+  local os arch
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  if ! { { [ "$os" = "Darwin" ] && [ "$arch" = "arm64" ]; } || { [ "$os" = "Linux" ] && [ "$arch" = "x86_64" ]; }; }; then
+    return 1
+  fi
+  if command -v android >/dev/null 2>&1; then
+    command -v android
+    return 0
+  fi
+  if [ "$os" = "Darwin" ] && [ -x /opt/homebrew/bin/android ]; then
+    printf '%s\n' "/opt/homebrew/bin/android"
+    return 0
+  fi
+  return 1
+}
+
+nv_android_apksim_abi() {
+  case "$(uname -s):$(uname -m)" in
+    Darwin:arm64) printf 'arm64-v8a\n' ;;
+    Linux:x86_64) printf 'x86_64\n' ;;
+    *) return 1 ;;
+  esac
+}
 
 nv_android_wake_emulator() {
   local adb_bin="$1"
@@ -95,6 +123,17 @@ nv_android_ensure_emulator() {
   NV_ANDROID_WE_BOOTED_EMU=0
   NV_ANDROID_EMU_PID=""
   NV_ANDROID_EMU_LOG=""
+  NV_ANDROID_USE_APKSIM=0
+
+  local runner="${NV_ANDROID_RUNNER:-adb}"
+  if [ "$runner" = "apksim" ]; then
+    if ! nv_android_find_apksim_cli >/dev/null; then
+      echo "error: NV_ANDROID_RUNNER=apksim requested but 'android' CLI or host (macOS arm64 / Linux x86_64) is unavailable" >&2
+      return 1
+    fi
+    NV_ANDROID_USE_APKSIM=1
+    return 0
+  fi
 
   local serial="${ANDROID_SERIAL:-}"
   if [ -z "$serial" ]; then
@@ -103,6 +142,11 @@ nv_android_ensure_emulator() {
   if [ -n "$serial" ]; then
     NV_ANDROID_SERIAL="$serial"
     nv_android_wake_emulator "$adb_bin" "$NV_ANDROID_SERIAL"
+    return 0
+  fi
+  if [ "$runner" = "auto" ] && nv_android_find_apksim_cli >/dev/null; then
+    echo "No online adb device; using 'android apksim' fast-path (NV_ANDROID_RUNNER=auto)..."
+    NV_ANDROID_USE_APKSIM=1
     return 0
   fi
   if [ ! -x "$emu_bin" ]; then
@@ -252,27 +296,45 @@ nv_android_kit_e2e_run() {
   local kit_jni_dir="$5"
   local embed_card_so="$6"
 
-  local sdk_dir java_home adb_bin serial
+  local sdk_dir java_home adb_bin serial="" android_cli="" use_apksim=0
   sdk_dir="$(nv_android_find_sdk)"
   java_home="$(nv_android_find_java_home)"
   adb_bin="$sdk_dir/platform-tools/adb"
-  if [ ! -x "$adb_bin" ]; then
-    echo "error: adb not found at $adb_bin" >&2
-    return 1
-  fi
 
-  serial="${ANDROID_SERIAL:-}"
-  if [ -z "$serial" ]; then
-    serial="$("$adb_bin" devices | awk '$2 == "device" { print $1; exit }')"
-  fi
-  if [ -z "$serial" ]; then
-    echo "error: no booted Android device/emulator found via 'adb devices' (boot an AVD first)" >&2
-    return 1
+  local runner="${NV_ANDROID_RUNNER:-adb}"
+  if [ "$runner" = "apksim" ] || [ "${NV_ANDROID_USE_APKSIM:-0}" -eq 1 ]; then
+    android_cli="$(nv_android_find_apksim_cli)" || {
+      echo "error: NV_ANDROID_RUNNER=apksim requested but 'android' CLI or host is unavailable" >&2
+      return 1
+    }
+    use_apksim=1
+  else
+    if [ ! -x "$adb_bin" ]; then
+      echo "error: adb not found at $adb_bin" >&2
+      return 1
+    fi
+    serial="${ANDROID_SERIAL:-}"
+    if [ -z "$serial" ]; then
+      serial="$("$adb_bin" devices | awk '$2 == "device" { print $1; exit }')"
+    fi
+    if [ -z "$serial" ]; then
+      if [ "$runner" = "auto" ] && android_cli="$(nv_android_find_apksim_cli)"; then
+        use_apksim=1
+      else
+        echo "error: no booted Android device/emulator found via 'adb devices' (boot an AVD first or set NV_ANDROID_RUNNER=apksim)" >&2
+        return 1
+      fi
+    fi
   fi
 
   local abi
-  abi="$("$adb_bin" -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r\n')"
-  echo "${kit_label} Android Emulator E2E: serial=$serial abi=$abi"
+  if [ "$use_apksim" -eq 1 ]; then
+    abi="$(nv_android_apksim_abi)"
+    echo "${kit_label} Android apksim E2E: cli=$android_cli abi=$abi"
+  else
+    abi="$("$adb_bin" -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r\n')"
+    echo "${kit_label} Android Emulator E2E: serial=$serial abi=$abi"
+  fi
 
   local kit_abi_dir="$kit_jni_dir/$abi"
   if [ ! -f "$kit_abi_dir/libnv_android_shell.so" ]; then
@@ -286,7 +348,11 @@ nv_android_kit_e2e_run() {
 
   local tmp_dir
   tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nv-android-kit-e2e.XXXXXX")"
-  trap 'rm -rf "$tmp_dir"; "$adb_bin" -s "$serial" uninstall "$app_id" >/dev/null 2>&1 || true' RETURN
+  if [ "$use_apksim" -eq 1 ]; then
+    trap 'rm -rf "$tmp_dir"' RETURN
+  else
+    trap 'rm -rf "$tmp_dir"; "$adb_bin" -s "$serial" uninstall "$app_id" >/dev/null 2>&1 || true' RETURN
+  fi
 
   mkdir -p "$tmp_dir/app/src/main/java/io/github/nativeview/kite2e"
   mkdir -p "$tmp_dir/app/src/main/jniLibs/$abi"
@@ -384,28 +450,57 @@ EOF
     return 1
   fi
 
-  "$adb_bin" -s "$serial" uninstall "$app_id" >/dev/null 2>&1 || true
-  "$adb_bin" -s "$serial" install -r "$apk"
-  "$adb_bin" -s "$serial" logcat -c
-  "$adb_bin" -s "$serial" shell am start -W -n "$app_id/io.github.nativeview.kite2e.ProbeActivity" \
-    --es kit_label "$kit_label" --es lib_name "embed_card"
-
   local timeout_sec="${NV_ANDROID_E2E_TIMEOUT_SEC:-45}"
   local elapsed=0
   local result_line=""
-  while [ "$elapsed" -lt "$timeout_sec" ]; do
-    result_line="$("$adb_bin" -s "$serial" logcat -d -s NvAndroidKitE2E:* | grep 'NV_ANDROID_KIT_E2E_RESULT:' | tail -n 1 || true)"
-    if [ -n "$result_line" ]; then
-      break
-    fi
-    sleep 1
-    elapsed=$((elapsed + 1))
-  done
 
-  if [ -z "$result_line" ]; then
-    echo "error: timed out after ${timeout_sec}s waiting for NV_ANDROID_KIT_E2E_RESULT" >&2
-    "$adb_bin" -s "$serial" logcat -d -t 80 >&2 || true
-    return 1
+  if [ "$use_apksim" -eq 1 ]; then
+    local apksim_log="$tmp_dir/apksim.log"
+    ANDROID_CLI_APKSIM=1 "$android_cli" apksim -- "$apk" --headless --fresh --timeout "$timeout_sec" \
+      -- --es kit_label "$kit_label" --es lib_name "embed_card" >"$apksim_log" 2>&1 &
+    local apksim_pid=$!
+    while [ "$elapsed" -lt "$timeout_sec" ]; do
+      result_line="$(grep 'NV_ANDROID_KIT_E2E_RESULT:' "$apksim_log" | tail -n 1 || true)"
+      if [ -n "$result_line" ] || ! kill -0 "$apksim_pid" 2>/dev/null; then
+        break
+      fi
+      sleep 1
+      elapsed=$((elapsed + 1))
+    done
+    if kill -0 "$apksim_pid" 2>/dev/null; then
+      ANDROID_CLI_APKSIM=1 "$android_cli" apksim -- ctl "$app_id" quit >/dev/null 2>&1 || true
+      kill "$apksim_pid" >/dev/null 2>&1 || true
+    fi
+    wait "$apksim_pid" >/dev/null 2>&1 || true
+    if [ -z "$result_line" ]; then
+      result_line="$(grep 'NV_ANDROID_KIT_E2E_RESULT:' "$apksim_log" | tail -n 1 || true)"
+    fi
+    if [ -z "$result_line" ]; then
+      echo "error: timed out after ${timeout_sec}s waiting for NV_ANDROID_KIT_E2E_RESULT (apksim)" >&2
+      tail -n 80 "$apksim_log" >&2 || true
+      return 1
+    fi
+  else
+    "$adb_bin" -s "$serial" uninstall "$app_id" >/dev/null 2>&1 || true
+    "$adb_bin" -s "$serial" install -r "$apk"
+    "$adb_bin" -s "$serial" logcat -c
+    "$adb_bin" -s "$serial" shell am start -W -n "$app_id/io.github.nativeview.kite2e.ProbeActivity" \
+      --es kit_label "$kit_label" --es lib_name "embed_card"
+
+    while [ "$elapsed" -lt "$timeout_sec" ]; do
+      result_line="$("$adb_bin" -s "$serial" logcat -d -s NvAndroidKitE2E:* | grep 'NV_ANDROID_KIT_E2E_RESULT:' | tail -n 1 || true)"
+      if [ -n "$result_line" ]; then
+        break
+      fi
+      sleep 1
+      elapsed=$((elapsed + 1))
+    done
+
+    if [ -z "$result_line" ]; then
+      echo "error: timed out after ${timeout_sec}s waiting for NV_ANDROID_KIT_E2E_RESULT" >&2
+      "$adb_bin" -s "$serial" logcat -d -t 80 >&2 || true
+      return 1
+    fi
   fi
 
   local payload="${result_line#*NV_ANDROID_KIT_E2E_RESULT: }"

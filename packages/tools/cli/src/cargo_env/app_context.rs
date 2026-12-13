@@ -325,7 +325,7 @@ fn resolve_manifest_path_from_app_path(app_path: &Path, cwd: &Path) -> Result<Pa
 }
 
 /// Feature selection policy when resolving an [`AppContext`]'s dependency graph via `cargo metadata`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum AppMetadataFeatures<'a> {
     /// Resolve with Cargo's default features (standard desktop/mobile/web builds).
     #[default]
@@ -333,6 +333,40 @@ pub enum AppMetadataFeatures<'a> {
     /// Resolve with `--no-default-features`, plus `--features <feature>` only when the selected
     /// package declares that feature under `[features]` (used by `--target wasm-guest`).
     NoDefaultWithOptional(&'a str),
+    /// Resolve with explicit `--no-default-features` and `--features <...>` flags targeting the
+    /// selected member's `manifest_path` so feature-gated host modules are pruned accurately.
+    Explicit {
+        /// Whether to pass `--no-default-features` to `cargo metadata`.
+        no_default_features: bool,
+        /// Explicit Cargo feature names passed via `--features`.
+        features: Vec<String>,
+    },
+}
+
+fn resolve_member_metadata_with_features(
+    query_manifest: Option<&Path>,
+    explicit_manifest: Option<&Path>,
+    package: Option<&str>,
+    cwd: &Path,
+    filter_platform: Option<&str>,
+    select_features: impl FnOnce(&CargoPackageInfo) -> (bool, Vec<String>),
+) -> Result<(CargoMetadata, CargoPackageInfo, bool), String> {
+    let discovery = load_cargo_metadata_in(query_manifest, cwd)?;
+    let pre_lockfile = discovery.workspace_root.join("Cargo.lock").is_file();
+    let selected = select_app_package(&discovery, package, explicit_manifest, cwd)?;
+    let (no_default_features, owned_features) = select_features(selected);
+    let feature_refs: Vec<&str> = owned_features.iter().map(String::as_str).collect();
+    let meta = load_full_cargo_metadata_with_features_in(
+        Some(&selected.manifest_path),
+        cwd,
+        filter_platform,
+        CargoMetadataFeatures { no_default_features, features: &feature_refs },
+    )?;
+    if !pre_lockfile {
+        let _ = std::fs::remove_file(meta.workspace_root.join("Cargo.lock"));
+    }
+    let pkg = select_app_package(&meta, None, Some(&selected.manifest_path), cwd)?.clone();
+    Ok((meta, pkg, pre_lockfile))
 }
 
 /// Resolves [`AppContext`] and an optional [`NvSdkRoot`] using explicit Cargo metadata feature flags
@@ -369,28 +403,31 @@ pub fn resolve_app_and_optional_sdk_with_features(
             (meta, pkg, has_lock)
         }
         AppMetadataFeatures::NoDefaultWithOptional(opt_feature) => {
-            let discovery = load_cargo_metadata_in(query_manifest, cwd)?;
-            let pre_lockfile = discovery.workspace_root.join("Cargo.lock").is_file();
-            let selected = select_app_package(
-                &discovery,
-                selector.package.as_deref(),
+            resolve_member_metadata_with_features(
+                query_manifest,
                 explicit_manifest.as_deref(),
-                cwd,
-            )?;
-            let features_buf = [opt_feature];
-            let features: &[&str] =
-                if selected.has_feature(opt_feature) { &features_buf } else { &[] };
-            let meta = load_full_cargo_metadata_with_features_in(
-                Some(&selected.manifest_path),
+                selector.package.as_deref(),
                 cwd,
                 filter_platform,
-                CargoMetadataFeatures { no_default_features: true, features },
-            )?;
-            if !pre_lockfile {
-                let _ = std::fs::remove_file(meta.workspace_root.join("Cargo.lock"));
-            }
-            let pkg = select_app_package(&meta, None, Some(&selected.manifest_path), cwd)?.clone();
-            (meta, pkg, pre_lockfile)
+                |selected| {
+                    let features = if selected.has_feature(opt_feature) {
+                        vec![opt_feature.to_owned()]
+                    } else {
+                        Vec::new()
+                    };
+                    (true, features)
+                },
+            )?
+        }
+        AppMetadataFeatures::Explicit { no_default_features, features } => {
+            resolve_member_metadata_with_features(
+                query_manifest,
+                explicit_manifest.as_deref(),
+                selector.package.as_deref(),
+                cwd,
+                filter_platform,
+                |_| (no_default_features, features),
+            )?
         }
     };
     let manifest_dir = pkg

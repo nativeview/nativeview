@@ -1,5 +1,6 @@
-//! Android APK build, tooling discovery, Compose/View packaging, and `adb` launch support.
+//! Android APK build, tooling discovery, Compose/View packaging, `adb`, and `apksim` launch support.
 
+pub(crate) mod apksim;
 pub(crate) mod bundle;
 pub(crate) mod compose;
 pub(crate) mod jdk;

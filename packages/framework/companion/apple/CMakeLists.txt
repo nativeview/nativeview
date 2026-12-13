@@ -34,6 +34,7 @@ if(NOT TARGET nv_companion_apple)
   target_link_libraries(nv_companion_apple PUBLIC
     nv::backend_apple
     nv::runtime
+    "-framework JavaScriptCore"
   )
   target_link_options(nv_companion_apple INTERFACE -ObjC)
 endif()

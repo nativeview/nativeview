@@ -9,7 +9,8 @@ use nativeview_abi::{
 };
 use nativeview_engine::RuntimeApp;
 use nativeview_guest_wasm::{
-    Nv02Sanitizer, Nv02SanitizerConfig, OriginId, PermissionStore, WasmGuestApp, WasmGuestConfig,
+    GuestEngineKind, Nv02Sanitizer, Nv02SanitizerConfig, OriginId, PermissionStore, WasmGuestApp,
+    WasmGuestConfig,
 };
 use nativeview_tables::tables::core_tables_schema_hash;
 
@@ -192,30 +193,35 @@ fn build_minimal_guest_wasm(abi_version: u32, schema_hash: u64) -> Vec<u8> {
     out
 }
 
-fn bench_guest_wasm(c: &mut Criterion) {
-    let wasm = build_minimal_guest_wasm(NV_GUEST_ABI_VERSION, core_tables_schema_hash());
-    let perms = Arc::new(PermissionStore::in_memory());
-
-    c.bench_function("guest_wasm/instantiate", |b| {
+fn bench_engine(
+    c: &mut Criterion,
+    prefix: &str,
+    engine: GuestEngineKind,
+    wasm: &[u8],
+    perms: &Arc<PermissionStore>,
+) {
+    c.bench_function(&format!("{prefix}/instantiate"), |b| {
         b.iter(|| {
-            let cfg = WasmGuestConfig::new(
+            let mut cfg = WasmGuestConfig::new(
                 SurfaceId::new(1, 0),
                 "https://nativeview.org",
-                Arc::clone(&perms),
+                Arc::clone(perms),
             );
-            let app = WasmGuestApp::load(black_box(&wasm), cfg).expect("load guest");
+            cfg.engine = engine;
+            let app = WasmGuestApp::load(black_box(wasm), cfg).expect("load guest");
             black_box(app.origin_id().as_hex().len());
         });
     });
 
-    let cfg = WasmGuestConfig::new(
+    let mut cfg = WasmGuestConfig::new(
         SurfaceId::new(1, 0),
         "https://nativeview.org",
-        Arc::clone(&perms),
+        Arc::clone(perms),
     );
-    let mut app = WasmGuestApp::load(&wasm, cfg).expect("load guest");
+    cfg.engine = engine;
+    let mut app = WasmGuestApp::load(wasm, cfg).expect("load guest");
 
-    c.bench_function("guest_wasm/render_clean", |b| {
+    c.bench_function(&format!("{prefix}/render_clean"), |b| {
         let mut frame = 1u64;
         b.iter(|| {
             frame += 1;
@@ -224,7 +230,7 @@ fn bench_guest_wasm(c: &mut Criterion) {
         });
     });
 
-    c.bench_function("guest_wasm/dispatch_empty", |b| {
+    c.bench_function(&format!("{prefix}/dispatch_empty"), |b| {
         let empty = EventBatchBuf::new();
         b.iter(|| {
             let dirty = app.dispatch_events(black_box(empty.as_validated()));
@@ -232,7 +238,7 @@ fn bench_guest_wasm(c: &mut Criterion) {
         });
     });
 
-    c.bench_function("guest_wasm/idle_tick_demand", |b| {
+    c.bench_function(&format!("{prefix}/idle_tick_demand"), |b| {
         let mut now = 1000u64;
         b.iter(|| {
             now += 16;
@@ -241,6 +247,17 @@ fn bench_guest_wasm(c: &mut Criterion) {
             black_box((d, polled));
         });
     });
+}
+
+fn bench_guest_wasm(c: &mut Criterion) {
+    let wasm = build_minimal_guest_wasm(NV_GUEST_ABI_VERSION, core_tables_schema_hash());
+    let perms = Arc::new(PermissionStore::in_memory());
+
+    #[cfg(feature = "engine-wasmi")]
+    bench_engine(c, "guest_wasm/wasmi", GuestEngineKind::Wasmi, &wasm, &perms);
+
+    #[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+    bench_engine(c, "guest_wasm/jsc", GuestEngineKind::Jsc, &wasm, &perms);
 
     c.bench_function("guest_wasm/origin_id_sha256", |b| {
         b.iter(|| {

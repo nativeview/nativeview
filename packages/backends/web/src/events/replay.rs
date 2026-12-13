@@ -1,16 +1,28 @@
-//! Pre-hydration global event capture (`<script data-nv-replay>`) and atomic replay into
-//! [`EventBatchBuf`] on hydration handoff.
+//! Pre-hydration global event capture (`<script data-nv-replay>`), pre-hydration JS-SPA
+//! navigation for `ReplayScope::Page`, and atomic replay into [`EventBatchBuf`] on hydration
+//! handoff.
 //!
 //! Policy before WASM boots:
-//! - `<a href="...">` links (with non-empty href != `#`) are NEVER intercepted: browser navigates
-//!   natively at 0ms.
+//! - Same-origin `<a href="...">` links inside a `ReplayScope::Page` mount (primary button, no
+//!   modifiers, no `download`, no `data-nv-hard-nav="true"`, `target` empty/`_self`) are
+//!   intercepted with `e.preventDefault()`, fetched in-place via `fetch` + `DOMParser` while
+//!   WASM continues downloading/compiling uninterrupted, and swapped into `#mount_id` along with
+//!   `style[data-nv-ssr]` / `style[data-nv-ssr-chunk]`, `script[data-nv-state=snapshot]`, and
+//!   `document.title`. Clicking the same in-flight target keeps the existing `fetch` (updating
+//!   only its hash); clicking a different target aborts the previous `AbortController`. Any fetch
+//!   error, non-HTML response, cross-origin redirect, or missing mount falls back to
+//!   `location.assign(href)`.
+//! - `document.__nvHost.nav[mountId]` exposes the in-flight navigation `Promise` so the WASM
+//!   bootstrap can `while (document.__nvHost?.nav?.[id]) await document.__nvHost.nav[id]` before
+//!   `hydrate_into`, reusing the in-flight fetch and hydrating directly onto the target page.
 //! - `<input>` / `<textarea>` / `<select>` typing is NEVER `preventDefault()`'d: browser updates
 //!   `.value` at 0ms and 3-way `PreferLocal` control reconciliation preserves dirty controls on hydration.
 //! - Interactive non-link clicks, form submits, and keyboard shortcuts (`Meta`/`Ctrl`/`Escape`/
 //!   `Enter`) are captured in a bounded queue (`MAX_REPLAY_QUEUE_LEN = 64`).
 //! - `document.__nvHost.replay[mountId]()` ([`crate::document_host`]) atomically detaches every
-//!   listener of that mount, freezes & clears its queue, and returns the captured events once —
-//!   guaranteeing zero double-firing across hydration, independently per mount.
+//!   listener of that mount (including `popstate`), aborts any unawaited navigation fetch, freezes
+//!   & clears its queue, and returns the captured events once — guaranteeing zero double-firing
+//!   across hydration, independently per mount.
 
 use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
 
@@ -24,65 +36,40 @@ pub const MAX_REPLAY_QUEUE_LEN: usize = 64;
 /// What a mount's pre-hydration script captures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayScope {
-    /// The page's root surface: clicks, submits, keys inside the mount, and shortcut keys aimed
-    /// at `<body>`.
+    /// The page's root surface: clicks, pre-hydration JS-SPA `<a href>` navigation + `popstate`,
+    /// submits, keys inside the mount, and shortcut keys aimed at `<body>`.
     Page,
     /// A lazily hydrated island inside a live host page: clicks and submits inside the mount
-    /// only. Keys stay with the hydrated host, which routes them child-first once the island is
-    /// live; replaying them later would fire them twice.
+    /// only. Keys and page navigation stay with the hydrated host, which routes them once the
+    /// island is live; intercepting them here would conflict with the host.
     Island,
 }
 
 /// Upper bound of [`pre_hydration_replay_script_tag`]'s output for a 64-byte mount id.
-pub const REPLAY_SCRIPT_MAX_BYTES: usize = 1200;
+pub const REPLAY_SCRIPT_MAX_BYTES: usize = 3500;
 
-/// Minified, self-contained inline `<script data-nv-replay>` tag capturing pre-hydration
-/// interactions inside `#mount_id` (emitted right after the mount element) and registering its
-/// drain as `document.__nvHost.replay[mount_id]`. Non-identifier characters of `mount_id` are
-/// dropped.
+const REPLAY_PAGE_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/replay_page.min.js"));
+const REPLAY_ISLAND_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/replay_island.min.js"));
+
+/// Minified, self-contained inline `<script data-nv-replay>` tag compiled from
+/// `packages/backends/web/js/replay_{page,island}.ts` at build time via `oxc`. Captures
+/// pre-hydration interactions inside `#mount_id` (emitted right after the mount element) and
+/// registers its drain as `document.__nvHost.replay[mount_id]` (plus
+/// `document.__nvHost.nav[mount_id]` for in-flight pre-hydration JS-SPA navigations in
+/// `ReplayScope::Page`). Non-identifier characters of `mount_id` are dropped.
 pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> String {
     let id: String = mount_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         .take(64)
         .collect();
-    let (key_vars, key_handler_pre, esc, key_handler_post, keys, body_keys) = match scope {
-        ReplayScope::Page => (
-            "W=window,K='keydown',",
-            "R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;(m||c||k=='",
-            nativeview_abi::CLOSE_KEY_ESCAPE,
-            "'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},",
-            "[K,e=>R(e,I(G(e))||1,1)],",
-            ",[K,e=>!e.__n&&R(e,1),W]",
+    match scope {
+        ReplayScope::Page => format!(
+            "<script data-nv-replay>({REPLAY_PAGE_FN})('{id}','{esc}');</script>",
+            esc = nativeview_abi::CLOSE_KEY_ESCAPE,
         ),
-        ReplayScope::Island => ("", "", "", "", "", ""),
-    };
-    format!(
-        concat!(
-            "<script data-nv-replay>",
-            "(()=>{{let {key_vars}D=document,a=D.getElementById('{id}'),q=[],d=0;if(a){{",
-            "let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,",
-            "I=t=>(t=t?.closest('[data-nv-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nvId:0,",
-            "P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),",
-            "{key_handler_pre}{esc}{key_handler_post}",
-            "L=[['click',e=>{{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);",
-            "(!h||h=='#')&&n&&P({{k:'p',id:n,x:e.clientX||0,y:e.clientY||0}})}}],",
-            "{keys}",
-            "['submit',e=>{{e.preventDefault();e=G(e);",
-            "P({{k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''}})}}],",
-            "['change',e=>{{e=G(e)?.dataset;e&&(e.nvDirty=1)}}]{body_keys}],",
-            "T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));",
-            "T('add');((D.__nvHost??={{}}).replay??={{}})['{id}']=()=>d?[]:(d=1,T('remove'),q.splice(0))}}}})();",
-            "</script>"
-        ),
-        id = id,
-        key_vars = key_vars,
-        key_handler_pre = key_handler_pre,
-        esc = esc,
-        key_handler_post = key_handler_post,
-        keys = keys,
-        body_keys = body_keys,
-    )
+        ReplayScope::Island => format!("<script data-nv-replay>({REPLAY_ISLAND_FN})('{id}');</script>"),
+    }
 }
 
 /// Typed pre-hydration user interaction drained atomically from `window.__nvReplayDrain()`.

@@ -7,9 +7,9 @@ use super::pipeline::{
     resolve_target_and_shell_with_linux_default, resolved_out_dir, run_build_command,
     run_run_command, AppBuildOptions, AppRunOptions, BuildTarget,
 };
-use super::plan_format::desktop_shell_launch_args;
+use super::options::desktop_shell_launch_args;
 use super::signing::SigningCliArgs;
-use crate::cargo_env::{self, ArtifactKind};
+use crate::cargo_env::{self, ArtifactKind, BuildProfile};
 
 #[test]
 fn host_shell_tui_parses_resolves_package_and_cache_key() {
@@ -31,23 +31,30 @@ fn host_shell_tui_parses_resolves_package_and_cache_key() {
     let err = HostShell::parse("bogus").unwrap_err();
     assert!(err.contains("tui"), "error should list tui: {err}");
 
-    let cache = host_cache_dir(Path::new("/tmp/target"), HostShell::Tui, false, &[]);
+    let cache = host_cache_dir(
+        Path::new("/tmp/target"),
+        HostShell::Tui,
+        BuildProfile::Debug,
+        true,
+        &[],
+    );
     assert_eq!(cache, Path::new("/tmp/target/nv-hosts/tui-debug-base"));
     let cache_rel = host_cache_dir(
         Path::new("/tmp/target"),
         HostShell::Tui,
+        BuildProfile::Release,
         true,
         &["camera".into()],
     );
     assert_eq!(cache_rel, Path::new("/tmp/target/nv-hosts/tui-release-camera"));
 
     let root = cargo_env::find_workspace_root();
-    let spec = cargo_host_shell_spec(&root, &root.join("target"), HostShell::Tui, true)
+    let spec = cargo_host_shell_spec(&root, &root.join("target"), HostShell::Tui, BuildProfile::Release)
         .expect("tui cargo shell spec");
     assert_eq!(spec.package, "nativeview-tui-shell");
     assert_eq!(spec.artifact_name, "nativeview-tui-shell");
     assert_eq!(spec.kind, ArtifactKind::Bin);
-    assert!(spec.release);
+    assert_eq!(spec.profile, BuildProfile::Release);
     assert!(spec.cargo_args().contains(&"nativeview-tui-shell".to_owned()));
 }
 
@@ -155,7 +162,8 @@ fn build_and_run_dry_run_plans_stage_tui_binary_without_macos_app_bundle() {
     .expect("macos tui dry-run build plan");
     assert!(build_plan.contains("target:   macos (shell=tui)"), "{build_plan}");
     assert!(
-        build_plan.contains("cargo build -p nativeview-tui-shell --bin nativeview-tui-shell"),
+        build_plan.contains("cargo build")
+            && build_plan.contains("-p nativeview-tui-shell --bin nativeview-tui-shell"),
         "{build_plan}"
     );
     assert!(build_plan.contains("[3/3] Stage desktop bundle"), "{build_plan}");

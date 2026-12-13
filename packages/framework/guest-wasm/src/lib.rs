@@ -32,8 +32,8 @@ pub use policy::{
     DEFAULT_ORIGIN_STORAGE_QUOTA_BYTES, ORIGIN_POLICY_TABLE,
 };
 pub use runner::{
-    WasmGuestApp, WasmGuestConfig, WasmGuestLimits, WasmGuestTelemetry, DEFAULT_CALL_FUEL,
-    DEFAULT_CREATE_FUEL, DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_TABLE_ELEMENTS,
+    GuestEngineKind, WasmGuestApp, WasmGuestConfig, WasmGuestLimits, WasmGuestTelemetry,
+    DEFAULT_CALL_FUEL, DEFAULT_CREATE_FUEL, DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_TABLE_ELEMENTS,
     MAX_CONFIGURABLE_MEMORY_BYTES,
 };
 pub use sanitize::{
