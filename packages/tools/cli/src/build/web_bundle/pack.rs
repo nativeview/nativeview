@@ -56,7 +56,7 @@ pub(crate) fn pack_release_web_pwa(
     if let Some(root) = state_root {
         opts.cache_dir = Some(root.join("nv-web-cache"));
         if web.dictionaries {
-            opts.dictionary_history_dir = Some(root.join("nv-web-dict-history"));
+            opts.dictionary_history_dir = Some(root.join("nv-web-dict-history").join(lib_name));
             opts.dictionary_history_limit = web.dictionary_history;
         }
     }
@@ -257,7 +257,10 @@ export default async function init(url) {{
         )
         .expect("write index.html");
 
-        let web_cfg = WebSection::default();
+        let web_cfg = WebSection {
+            dictionaries: true,
+            ..WebSection::default()
+        };
         let manifest = pack_release_web_pwa(&raw_dir, &pwa_dir, "demo_app", &web_cfg, None, None)
             .expect("pack release pwa");
 
@@ -338,5 +341,46 @@ export default async function init(url) {{
         assert!(js.contains("dev_app_bg.wasm"));
         assert!(!pkg_dir.join("dev_app.js.br").exists());
         assert!(!pkg_dir.join("dev_app.js.gz").exists());
+    }
+
+    #[test]
+    fn dictionary_history_is_namespaced_per_app_lib_name() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state_root = tmp.path().join("state");
+        let raw_a = tmp.path().join("raw-a");
+        let raw_b = tmp.path().join("raw-b");
+        let pwa_a = tmp.path().join("pwa-a");
+        let pwa_b = tmp.path().join("pwa-b");
+        fs::create_dir_all(&pwa_a).expect("pwa_a");
+        fs::create_dir_all(&pwa_b).expect("pwa_b");
+        write_fake_bindgen(&raw_a, "app_alpha");
+        write_fake_bindgen(&raw_b, "app_beta");
+        // Valid distinct wasm (1-page exported memory) so cross-contamination would emit a `.dcb`.
+        fs::write(
+            raw_b.join("app_beta_bg.wasm"),
+            [
+                0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // wasm header
+                0x05, 0x03, 0x01, 0x00, 0x01, // memory section: 1 memory, min 1 page
+                0x07, 0x05, 0x01, 0x01, b'm', 0x02, 0x00, // export section: export "m" (memory 0)
+            ],
+        )
+        .expect("write beta wasm");
+
+        let web_cfg = WebSection {
+            dictionaries: true,
+            ..WebSection::default()
+        };
+        let m_a = pack_release_web_pwa(&raw_a, &pwa_a, "app_alpha", &web_cfg, Some(&state_root), None)
+            .expect("pack alpha");
+        let m_b = pack_release_web_pwa(&raw_b, &pwa_b, "app_beta", &web_cfg, Some(&state_root), None)
+            .expect("pack beta");
+
+        assert!(m_a.dictionaries.is_empty());
+        assert!(
+            m_b.dictionaries.is_empty(),
+            "app_beta must not generate deltas against app_alpha's history"
+        );
+        assert!(state_root.join("nv-web-dict-history/app_alpha").is_dir());
+        assert!(state_root.join("nv-web-dict-history/app_beta").is_dir());
     }
 }

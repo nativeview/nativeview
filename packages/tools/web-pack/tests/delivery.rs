@@ -231,3 +231,77 @@ fn pack_web_bundle_emits_rfc9842_dcb_and_hosting_headers_end_to_end() {
     assert!(headers_file.contains("Use-As-Dictionary: match=\"/assets/app.*.wasm\""));
     assert!(headers_file.contains("Link: </assets/app."));
 }
+
+#[test]
+fn step_cache_does_not_cache_skipped_wasm_opt_or_bypass_strict_tools() {
+    if std::env::var_os("NV_TEST_EMPTY_PATH_CHILD").is_none() {
+        let exe = std::env::current_exe().expect("current_exe");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "step_cache_does_not_cache_skipped_wasm_opt_or_bypass_strict_tools",
+                "--nocapture",
+            ])
+            .env("PATH", "")
+            .env_remove("WASM_OPT")
+            .env_remove("WASM_TOOLS")
+            .env("NV_TEST_EMPTY_PATH_CHILD", "1")
+            .output()
+            .expect("spawn child test");
+        assert!(
+            out.status.success(),
+            "child test failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        return;
+    }
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let src = tmp.path().join("src");
+    let cache_dir = tmp.path().join("nv-web-cache");
+    fs::create_dir_all(&src).expect("mkdir");
+    let entry = write_js_entry(&src);
+    let wasm = src.join("app_bg.wasm");
+    fs::write(&wasm, synthetic_wasm(1024, 0x42)).expect("write wasm");
+    let input = BundleInput::single_wasm_bindgen(entry, wasm);
+
+    let make_opts = |out: std::path::PathBuf, strict_tools: bool| {
+        let mut opts = PackOptions::release(out);
+        opts.cache_dir = Some(cache_dir.clone());
+        opts.wasm_opt = WasmOptOptions {
+            sort_funcs: true,
+            run_wasm_opt: true,
+            strict_tools,
+            ..Default::default()
+        };
+        opts
+    };
+
+    // 1. Non-strict build with missing tools succeeds with skipped-tool warnings and does NOT cache.
+    let first = pack_web_bundle(&input, &make_opts(tmp.path().join("dist1"), false))
+        .expect("non-strict 1");
+    assert_eq!(first.cache_stats.wasm_opt_hits, 0);
+    assert_eq!(first.cache_stats.wasm_opt_misses, 1);
+    assert!(
+        first.warnings.iter().any(|w| w.contains("wasm-tools"))
+            && first.warnings.iter().any(|w| w.contains("wasm-opt")),
+        "expected skipped-tool warnings, got: {:?}",
+        first.warnings
+    );
+
+    // 2. Repeating non-strict build still misses cache and still emits skipped-tool warnings.
+    let second = pack_web_bundle(&input, &make_opts(tmp.path().join("dist2"), false))
+        .expect("non-strict 2");
+    assert_eq!(second.cache_stats.wasm_opt_hits, 0);
+    assert_eq!(second.cache_stats.wasm_opt_misses, 1);
+    assert!(!second.warnings.is_empty(), "must still emit skipped-tool warnings");
+
+    // 3. Subsequent strict_tools=true build MUST fail instead of hitting a skipped-tool cache entry.
+    let strict_err = pack_web_bundle(&input, &make_opts(tmp.path().join("dist3"), true))
+        .expect_err("strict_tools=true must fail when tools are missing");
+    assert!(
+        strict_err.to_string().contains("wasm-tools") || strict_err.to_string().contains("wasm-opt"),
+        "unexpected error: {strict_err}"
+    );
+}

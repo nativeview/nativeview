@@ -19,16 +19,29 @@ use nativeview_web_pack::dictionary::parse_available_dictionary_header;
 use nativeview_web_pack::hosting::{
     IMMUTABLE_CACHE_CONTROL, REVALIDATE_CACHE_CONTROL, VARY_ENCODING_AND_DICTIONARY,
 };
-use nativeview_web_pack::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest};
+use nativeview_web_pack::manifest::{
+    ASSET_MANIFEST_FILENAME, AssetManifest, contains_header_control_chars,
+};
 
-use super::{mime_type_for, write_not_found};
+use super::{mime_type_for, resolve_static_file, write_not_found};
 
 #[derive(Debug, Default)]
 pub(super) struct RequestHeaders {
     pub host: Option<String>,
     pub accept_encoding: Option<String>,
     pub available_dictionary: Option<String>,
+    pub available_dictionary_duplicate: bool,
     pub if_none_match: Option<String>,
+}
+
+impl RequestHeaders {
+    fn effective_available_dictionary(&self) -> Option<&str> {
+        if self.available_dictionary_duplicate {
+            None
+        } else {
+            self.available_dictionary.as_deref()
+        }
+    }
 }
 
 pub(super) fn write_release_response(
@@ -82,13 +95,14 @@ pub(super) fn write_release_response(
     let use_as_dict = manifest
         .as_ref()
         .filter(|m| is_manifest_wasm(m, rel_path.as_deref()))
-        .and_then(|m| m.use_as_dictionary_header("/"));
+        .and_then(|m| m.use_as_dictionary_header("/"))
+        .filter(|s| !contains_header_control_chars(s));
 
     let link_header = if is_html {
         manifest
             .as_ref()
             .map(|m| m.early_hints_link_header("/"))
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && !contains_header_control_chars(s))
     } else {
         None
     };
@@ -108,7 +122,7 @@ pub(super) fn write_release_response(
         if let Some(ref link) = link_header {
             let _ = write!(hdr, "Link: {link}\r\n");
         }
-        hdr.push_str("Content-Length: 0\r\nConnection: close\r\n\r\n");
+        hdr.push_str("Connection: close\r\n\r\n");
         return stream.write_all(hdr.as_bytes());
     }
 
@@ -155,35 +169,57 @@ fn negotiate_body(
 ) -> Option<(Vec<u8>, Option<&'static str>)> {
     let accept = req_headers.accept_encoding.as_deref().unwrap_or("");
 
-    // 1. RFC 9842 Dictionary-Compressed Brotli (`dcb`) when client advertises both `dcb` and a
-    //    matching `Available-Dictionary` SHA-256 present in `assets.manifest.json`.
-    if accepts_encoding(accept, "dcb")
-        && let Some(raw_dict) = req_headers.available_dictionary.as_deref()
-        && let Some(dict_sha256) = parse_available_dictionary_header(raw_dict)
-        && let Some(m) = manifest
-        && is_manifest_wasm(m, rel_path)
-        && let Some(dict_rec) = m.find_dictionary(&dict_sha256)
-        && let Ok(dcb_bytes) = fs::read(root.join(&dict_rec.dcb_path))
-    {
-        return Some((dcb_bytes, Some("dcb")));
+    for enc in ranked_encodings(accept) {
+        match enc {
+            CandidateEncoding::Dcb => {
+                if let Some(raw_dict) = req_headers.effective_available_dictionary()
+                    && let Some(dict_sha256) = parse_available_dictionary_header(raw_dict)
+                    && let Some(m) = manifest
+                    && is_manifest_wasm(m, rel_path)
+                    && let Some(dict_rec) = m.find_dictionary(&dict_sha256)
+                    && let Some(dcb_file) = resolve_confined_dcb_path(root, &dict_rec.dcb_path)
+                    && let Ok(dcb_bytes) = fs::read(dcb_file)
+                {
+                    return Some((dcb_bytes, Some("dcb")));
+                }
+            }
+            CandidateEncoding::Br => {
+                if let Ok(br_bytes) = fs::read(append_ext(resolved, ".br")) {
+                    return Some((br_bytes, Some("br")));
+                }
+            }
+            CandidateEncoding::Gzip => {
+                if let Ok(gz_bytes) = fs::read(append_ext(resolved, ".gz")) {
+                    return Some((gz_bytes, Some("gzip")));
+                }
+            }
+        }
     }
 
-    // 2. Precompressed Brotli (`.br`).
-    if accepts_encoding(accept, "br")
-        && let Ok(br_bytes) = fs::read(append_ext(resolved, ".br"))
-    {
-        return Some((br_bytes, Some("br")));
-    }
-
-    // 3. Precompressed Gzip (`.gz`).
-    if accepts_encoding(accept, "gzip")
-        && let Ok(gz_bytes) = fs::read(append_ext(resolved, ".gz"))
-    {
-        return Some((gz_bytes, Some("gzip")));
-    }
-
-    // 4. Uncompressed raw file.
+    // Uncompressed raw file fallback.
     fs::read(resolved).ok().map(|raw| (raw, None))
+}
+
+fn resolve_confined_dcb_path(root: &Path, dcb_path: &str) -> Option<PathBuf> {
+    if dcb_path.is_empty()
+        || dcb_path.starts_with('/')
+        || dcb_path.starts_with('\\')
+        || dcb_path.contains(['\\', '\0'])
+        || Path::new(dcb_path).is_absolute()
+        || dcb_path.split('/').any(|s| s.is_empty() || s == "." || s == "..")
+    {
+        return None;
+    }
+    let ("200 OK", Some(resolved)) = resolve_static_file(root, dcb_path) else {
+        return None;
+    };
+    let expected = root.join(dcb_path);
+    if resolved != expected || !resolved.is_file() {
+        return None;
+    }
+    let canon_root = fs::canonicalize(root).ok()?;
+    let canon_resolved = fs::canonicalize(&resolved).ok()?;
+    canon_resolved.starts_with(&canon_root).then_some(canon_resolved)
 }
 
 fn load_asset_manifest(root: &Path) -> Option<AssetManifest> {
@@ -234,7 +270,50 @@ fn is_immutable_asset(
             .any(|d| d.dcb_path.trim_start_matches('/') == rel)
 }
 
-fn accepts_encoding(header: &str, target: &str) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CandidateEncoding {
+    Dcb,
+    Br,
+    Gzip,
+}
+
+/// Parses RFC 9110 §12.4.2 `qvalue` (`0`..`1`, up to 3 decimal places) into milli-units `0..=1000`.
+pub(super) fn parse_rfc9110_qvalue(raw: &str) -> Option<u16> {
+    let s = raw.trim();
+    if s == "0" {
+        return Some(0);
+    }
+    if s == "1" {
+        return Some(1000);
+    }
+    if let Some(frac) = s.strip_prefix("0.") {
+        if frac.len() > 3 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let mut scale = 100u16;
+        let mut val = 0u16;
+        for b in frac.bytes() {
+            val += u16::from(b - b'0') * scale;
+            scale /= 10;
+        }
+        return Some(val);
+    }
+    if let Some(frac) = s.strip_prefix("1.") {
+        if frac.len() > 3 || !frac.bytes().all(|b| b == b'0') {
+            return None;
+        }
+        return Some(1000);
+    }
+    None
+}
+
+/// Evaluates the effective non-zero q-value (`1..=1000`) for `target` in `Accept-Encoding`.
+///
+/// Rejects malformed `q` parameters (`NaN`, `abc`, negative, `> 1`) and honors explicit `q=0`
+/// even if `target` is listed multiple times.
+pub(super) fn encoding_qvalue(header: &str, target: &str) -> Option<u16> {
+    let mut best: Option<u16> = None;
+    let mut explicit_zero = false;
     for part in header.split(',') {
         let mut segments = part.split(';');
         let Some(token) = segments.next().map(str::trim) else {
@@ -243,21 +322,58 @@ fn accepts_encoding(header: &str, target: &str) -> bool {
         if !token.eq_ignore_ascii_case(target) {
             continue;
         }
-        let mut rejected = false;
+        let mut q = 1000u16;
+        let mut seen_q = false;
+        let mut valid = true;
         for param in segments {
-            if let Some((k, v)) = param.split_once('=')
+            let p = param.trim();
+            if p.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = p.split_once('=')
                 && k.trim().eq_ignore_ascii_case("q")
-                && let Ok(q) = v.trim().parse::<f32>()
-                && q <= 0.0
             {
-                rejected = true;
+                if seen_q {
+                    valid = false;
+                    break;
+                }
+                seen_q = true;
+                match parse_rfc9110_qvalue(v) {
+                    Some(parsed) => q = parsed,
+                    None => {
+                        valid = false;
+                        break;
+                    }
+                }
             }
         }
-        if !rejected {
-            return true;
+        if !valid {
+            continue;
+        }
+        if q == 0 {
+            explicit_zero = true;
+        } else {
+            best = Some(best.map_or(q, |prev| prev.max(q)));
         }
     }
-    false
+    if explicit_zero { None } else { best }
+}
+
+/// Ranks supported encodings (`dcb`, `br`, `gzip`) by highest non-zero q-value, breaking ties as
+/// `dcb > br > gzip`.
+pub(super) fn ranked_encodings(header: &str) -> Vec<CandidateEncoding> {
+    let mut scored: Vec<(u16, u8, CandidateEncoding)> = Vec::with_capacity(3);
+    for (priority, token, enc) in [
+        (0u8, "dcb", CandidateEncoding::Dcb),
+        (1u8, "br", CandidateEncoding::Br),
+        (2u8, "gzip", CandidateEncoding::Gzip),
+    ] {
+        if let Some(q) = encoding_qvalue(header, token) {
+            scored.push((q, priority, enc));
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, enc)| enc).collect()
 }
 
 fn etag_matches(if_none_match: &str, current_etag: &str) -> bool {

@@ -16,10 +16,13 @@ Mounts any `native-view-engine` reactive app directly into browser DOM via `nati
 
 - Rust target: `rustup target add wasm32-unknown-unknown` (`--dev` builds on stable)
 - `wasm-bindgen` CLI matching the workspace `wasm-bindgen` crate version (`cargo install wasm-bindgen-cli --version <ver>`)
+- Node.js (used by `build.sh` to query `apps.json` and by `e2e/run.mjs`)
 - Release builds additionally need: the pinned nightly with `rust-src` (auto-installed; override with
-  `NV_WASM_TOOLCHAIN`), binaryen `wasm-opt`, `wasm-tools`, `brotli`, and optionally `npx`
-  (terser JS minification). The release pipeline and its measured savings are documented in
-  `docs/research/wasm-size/toolchain.md`; `pkg/` contains precompressed `.br`/`.gz` files to serve.
+  `NV_WASM_TOOLCHAIN`), binaryen `wasm-opt`, and `wasm-tools`. JS snippet flattening/minification
+  (`oxc`), per-file `xxh64` content hashing, and `.br`/`.gz` precompression are handled in pure Rust
+  by `nativeview-web-pack` (no `npx`/terser or CLI `brotli` required). The release pipeline and its
+  measured savings are documented in `docs/research/wasm-size/toolchain.md`; `pkg/<bundle>/dist/`
+  contains precompressed `.br`/`.gz` files to serve.
   Release bundles keep panic messages and locations: a production panic logs
   `[NV Web Panic] panicked at <file>:<line>:<col>: <message>` (the hook is installed when the module
   is instantiated, in every bundle).
@@ -35,8 +38,8 @@ Mounts any `native-view-engine` reactive app directly into browser DOM via `nati
 ./hosts/web-shell/build.sh kitchen-sink
 ./hosts/web-shell/build.sh --dev
 
-# Serve locally
-cargo nv serve hosts/web-shell --port 8080
+# Serve locally (add `--release` for immutable caching, strong ETag/304, and .br/.gz negotiation)
+cargo nv serve hosts/web-shell --release --port 8080
 ```
 
 Open `http://127.0.0.1:8080` (studio) or `?app=kitchen-sink` in any modern browser; each loads its own
@@ -52,44 +55,42 @@ never rewritten.
 
 ## Caching
 
-`build.sh` publishes every bundle (release and `--dev`) under a content-hashed directory:
+`build.sh` packs every bundle (release and `--dev`) via `nativeview-web-pack` into `pkg/<bundle>/dist/` with independent per-file 12-hex `xxh64` content hashes and zero `snippets/` directory:
 
 ```text
-pkg/<bundle>/manifest.json                  {"js":"<hash>/nativeview_web_shell.js","wasm":"<hash>/nativeview_web_shell_bg.wasm"}
-pkg/<bundle>/<hash>/nativeview_web_shell.js        JS glue        (+ .br / .gz in release builds)
-pkg/<bundle>/<hash>/nativeview_web_shell_bg.wasm   module         (+ .br / .gz)
-pkg/<bundle>/<hash>/snippets/...            wasm-bindgen inline JS, imported relative to the glue
+pkg/<bundle>/manifest.json                          {"js":"dist/nativeview_web_shell.<hash>.js","wasm":"dist/nativeview_web_shell.<hash>.wasm","hash":"<hash>"}
+pkg/<bundle>/assets.manifest.json                   canonical nativeview-web-pack schema v1 manifest (sizes, SRI hashes)
+pkg/<bundle>/dist/nativeview_web_shell.<hash>.js    single-file flattened JS glue (minified + .br/.gz in release builds, zero snippets/)
+pkg/<bundle>/dist/nativeview_web_shell.<hash>.wasm  WASM binary (wasm-opt + .br/.gz in release builds)
 ```
 
-`<hash>` is the first 16 hex digits of a SHA-256 over the path and bytes of every shipped file, so
-any change to the glue, the wasm or a snippet yields a new directory, and a directory's content never
-changes. `index.html` fetches `pkg/<bundle>/manifest.json` with `cache: "no-cache"` (always
-revalidated), then starts the wasm download in parallel with the glue import and compiles it while
-streaming. There is no `?v=` cache-buster.
+Each JS and WASM file carries its own `xxh64` content hash in its filename, so a JS glue edit does not invalidate the cached `.wasm` binary (and vice versa). `index.html` fetches `pkg/<bundle>/manifest.json` with `cache: "no-cache"` (always revalidated), then starts the wasm download in parallel with the glue import and compiles it while streaming. There is no `?v=` cache-buster.
 
 Serve it like this in production:
 
 | Path | `Cache-Control` |
 | --- | --- |
-| `pkg/<bundle>/<hash>/**` | `public, max-age=31536000, immutable` |
-| `index.html`, `pair_client.mjs`, `pkg/<bundle>/manifest.json` | `no-cache` (revalidate with `ETag`/`Last-Modified`) |
+| `pkg/<bundle>/dist/**` | `public, max-age=31536000, immutable` |
+| `index.html`, `pair_client.mjs`, `pkg/<bundle>/manifest.json`, `pkg/<bundle>/assets.manifest.json` | `public, max-age=0, must-revalidate` (revalidate with `ETag`) |
 
 `pair_client.mjs` is loaded lazily by `index.html` when `?pair=` is set for live `nv pair` clients (keep `e2e/` out of production deploys; `e2e/ssr_demo.mjs` is E2E-only).
 
 Serve the precompressed siblings instead of compressing per request: when `Accept-Encoding` lists
 `br`, answer with `<file>.br` and `Content-Encoding: br`, else with `gzip` and `<file>.gz`, else the
 file itself. Always send the original type (`application/wasm` for `.wasm`, which streaming
-compilation requires, `text/javascript` for `.js`) and `Vary: Accept-Encoding`. For example, nginx:
-`brotli_static on; gzip_static on;` plus a `location ~ ^/pkg/[^/]+/[0-9a-f]{16}/` block with the
-immutable header; Caddy: `file_server { precompressed br gzip }`.
+compilation requires, `application/javascript; charset=utf-8` for `.js`) and `Vary: Accept-Encoding`.
+For example, nginx: `brotli_static on; gzip_static on;` plus a `location ~ ^/pkg/[^/]+/dist/` block
+with the immutable header; Caddy: `file_server { precompressed br gzip }`; or test locally with
+`cargo nv serve hosts/web-shell --release --port 8080`.
 
 `nv dev` and the E2E server send `Cache-Control: no-store` for everything, and every `--dev` rebuild
-publishes a new hash directory, so the browser always loads the fresh build.
+publishes fresh hashed filenames in `pkg/<bundle>/dist/`, so the browser always loads the latest build.
 
 ## Budgets
 
 Release bundles are checked against per-bundle brotli budgets (wasm + JS, override with
-`WASM_BROTLI_BUDGET_{STUDIO,COUNTER,DEV}`); `build.sh` fails when one is exceeded.
+`WASM_BROTLI_BUDGET_{STUDIO,COUNTER,DEV}`) and print a size summary table. By default, exceeding a
+budget logs a warning; set `WASM_BUDGET_STRICT=1` to fail `build.sh` when a budget is exceeded.
 
 ## Host Unit Tests & Headless Browser E2E
 

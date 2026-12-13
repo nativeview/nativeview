@@ -73,6 +73,7 @@ enum Wasm {
     SortFuncs { input: PathBuf, output: PathBuf },
     /// Pack a `wasm-bindgen --target web` bundle via `nativeview-web-pack` (oxc flatten/minify,
     /// wasm-opt, xxh64 content hashing, `.br`/`.gz`/`.dcb`, step cache, and manifests).
+    #[cfg(feature = "web-pack")]
     Pack {
         /// Primary `wasm-bindgen` entry JS file (e.g. `nativeview_web_shell.js`).
         #[arg(long)]
@@ -355,6 +356,7 @@ fn run(cmd: Cmd) -> Res<()> {
         },
         Cmd::Seed { mode, force } => run_seed(mode, force),
         Cmd::Wasm(Wasm::SortFuncs { input, output }) => dev::wasm_sort::sort_funcs(&input, &output),
+        #[cfg(feature = "web-pack")]
         Cmd::Wasm(Wasm::Pack {
             entry_js,
             wasm,

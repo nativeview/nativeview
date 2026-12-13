@@ -169,11 +169,29 @@ pub(crate) fn handle_connection(
             if name.eq_ignore_ascii_case("host") {
                 req_headers.host = Some(value.to_owned());
             } else if name.eq_ignore_ascii_case("accept-encoding") {
-                req_headers.accept_encoding = Some(value.to_owned());
+                if !value.is_empty() {
+                    match &mut req_headers.accept_encoding {
+                        Some(existing) => {
+                            existing.push_str(", ");
+                            existing.push_str(value);
+                        }
+                        None => req_headers.accept_encoding = Some(value.to_owned()),
+                    }
+                }
             } else if name.eq_ignore_ascii_case("available-dictionary") {
-                req_headers.available_dictionary = Some(value.to_owned());
-            } else if name.eq_ignore_ascii_case("if-none-match") {
-                req_headers.if_none_match = Some(value.to_owned());
+                if req_headers.available_dictionary.is_some() {
+                    req_headers.available_dictionary_duplicate = true;
+                } else {
+                    req_headers.available_dictionary = Some(value.to_owned());
+                }
+            } else if name.eq_ignore_ascii_case("if-none-match") && !value.is_empty() {
+                match &mut req_headers.if_none_match {
+                    Some(existing) => {
+                        existing.push_str(", ");
+                        existing.push_str(value);
+                    }
+                    None => req_headers.if_none_match = Some(value.to_owned()),
+                }
             }
         }
     }
@@ -182,7 +200,9 @@ pub(crate) fn handle_connection(
     let target = parts.next().unwrap_or("/");
     let is_head = method.eq_ignore_ascii_case("HEAD");
 
-    if let Some(location) = redirect.and_then(|r| r(target, req_headers.host.as_deref())) {
+    if let Some(location) = redirect.and_then(|r| r(target, req_headers.host.as_deref()))
+        && !nativeview_web_pack::manifest::contains_header_control_chars(&location)
+    {
         let header = format!(
             "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         );

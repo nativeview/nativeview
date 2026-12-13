@@ -197,23 +197,31 @@ impl AssetManifest {
     /// Formats an RFC 8288 `Link` header suitable for HTTP `103 Early Hints` and HTML responses:
     ///
     /// `</assets/app.<h>.js>; rel=modulepreload; crossorigin, </assets/app.<h>.wasm>; rel=preload; as=fetch; crossorigin`
+    ///
+    /// Rejects any entry whose resolved URI contains ASCII control characters (`< 0x20` / `0x7f`)
+    /// and percent-encodes `<`, `>`, and spaces inside RFC 8288 `<target-URI>`.
     pub fn early_hints_link_header(&self, base_path: &str) -> String {
         let mut entries = Vec::with_capacity(1 + self.chunks.len() + usize::from(self.wasm.is_some()));
-        let entry_url = resolve_asset_url(base_path, &self.entry.path);
-        entries.push(format!("<{entry_url}>; rel=modulepreload; crossorigin"));
-        for chunk in &self.chunks {
-            let chunk_url = resolve_asset_url(base_path, &chunk.path);
-            entries.push(format!("<{chunk_url}>; rel=modulepreload; crossorigin"));
+        if let Some(uri) = format_link_target_uri(base_path, &self.entry.path) {
+            entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
         }
-        if let Some(wasm) = &self.wasm {
-            let wasm_url = resolve_asset_url(base_path, &wasm.path);
-            entries.push(format!("<{wasm_url}>; rel=preload; as=fetch; crossorigin"));
+        for chunk in &self.chunks {
+            if let Some(uri) = format_link_target_uri(base_path, &chunk.path) {
+                entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
+            }
+        }
+        if let Some(wasm) = &self.wasm
+            && let Some(uri) = format_link_target_uri(base_path, &wasm.path)
+        {
+            entries.push(format!("<{uri}>; rel=preload; as=fetch; crossorigin"));
         }
         entries.join(", ")
     }
 
     /// Returns the RFC 9842 `Use-As-Dictionary` `match` URLPattern for this bundle's `.wasm`
     /// binary (e.g. `"/assets/app.*.wasm"`), or `None` when the bundle has no `.wasm`.
+    ///
+    /// Always normalizes `base_path` to a root-relative path starting with `/`.
     pub fn wasm_dictionary_match_pattern(&self, base_path: &str) -> Option<String> {
         let wasm = self.wasm.as_ref()?;
         let rel = wasm.path.trim_start_matches('/');
@@ -230,15 +238,20 @@ impl AssetManifest {
         } else {
             format!("{dir}/{stem}.*.wasm")
         };
-        Some(resolve_asset_url(base_path, &pattern_rel))
+        Some(resolve_root_asset_url(base_path, &pattern_rel))
     }
 
     /// Returns the RFC 9842 `Use-As-Dictionary` header value for this bundle's `.wasm` asset:
     /// `match="/assets/<stem>.*.wasm", id="<hash>"`.
+    ///
+    /// Escapes `\` and `"` per RFC 8941 §3.3.3 and returns `None` if `pattern` or `hash`
+    /// contains ASCII control characters (`< 0x20` / `0x7f`).
     pub fn use_as_dictionary_header(&self, base_path: &str) -> Option<String> {
         let wasm = self.wasm.as_ref()?;
         let pattern = self.wasm_dictionary_match_pattern(base_path)?;
-        Some(format!("match=\"{pattern}\", id=\"{}\"", wasm.hash))
+        let escaped_pattern = escape_rfc8941_string(&pattern)?;
+        let escaped_id = escape_rfc8941_string(&wasm.hash)?;
+        Some(format!("match=\"{escaped_pattern}\", id=\"{escaped_id}\""))
     }
 
     /// Looks up a precompressed `.dcb` dictionary record by lowercase/case-insensitive SHA-256 hex.
@@ -364,10 +377,149 @@ fn escape_attr(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Returns `true` if `value` contains any ASCII control byte (`< 0x20` or `0x7f`), including
+/// `\r` and `\n`, which must never appear in HTTP headers or `_headers` files.
+#[must_use]
+pub fn contains_header_control_chars(value: &str) -> bool {
+    value.bytes().any(|b| b < 0x20 || b == 0x7f)
+}
+
+/// Normalizes a public URL `base_path` into a root-relative prefix (either `""` for root or
+/// `"/<segment/path>"` without a trailing slash), stripping leading `.` / `./` and ensuring a
+/// leading `/`.
+pub(crate) fn normalize_root_base_path(base_path: &str) -> String {
+    let mut s = base_path.trim();
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest;
+    }
+    if s == "." {
+        s = "";
+    }
+    let trimmed = s.trim_matches('/');
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("/{trimmed}")
+    }
+}
+
+/// Joins a normalized root-relative `base_path` with `rel_path`, always starting with `/`.
+pub(crate) fn resolve_root_asset_url(base_path: &str, rel_path: &str) -> String {
+    let base = normalize_root_base_path(base_path);
+    let rel = rel_path.trim_start_matches('/');
+    if rel.is_empty() {
+        if base.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("{base}/")
+        }
+    } else {
+        format!("{base}/{rel}")
+    }
+}
+
+fn format_link_target_uri(base_path: &str, rel_path: &str) -> Option<String> {
+    if contains_header_control_chars(base_path) || contains_header_control_chars(rel_path) {
+        return None;
+    }
+    let trimmed = base_path.trim();
+    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        resolve_asset_url(trimmed, rel_path)
+    } else {
+        resolve_root_asset_url(trimmed, rel_path)
+    };
+    if contains_header_control_chars(&url) {
+        return None;
+    }
+    let mut escaped = String::with_capacity(url.len());
+    for ch in url.chars() {
+        match ch {
+            '<' => escaped.push_str("%3C"),
+            '>' => escaped.push_str("%3E"),
+            ' ' => escaped.push_str("%20"),
+            _ => escaped.push(ch),
+        }
+    }
+    Some(escaped)
+}
+
+fn escape_rfc8941_string(value: &str) -> Option<String> {
+    if contains_header_control_chars(value) {
+        return None;
+    }
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(ch),
+        }
+    }
+    Some(out)
+}
+
 fn fmt_bytes(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else {
         format!("{:.1} KiB", bytes as f64 / 1024.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_manifest(entry_path: &str, wasm_path: &str, wasm_hash: &str) -> AssetManifest {
+        AssetManifest {
+            schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
+            entry: AssetRecord {
+                path: entry_path.to_owned(),
+                hash: "112233445566".to_owned(),
+                raw_bytes: 100,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: None,
+            },
+            chunks: Vec::new(),
+            wasm: Some(AssetRecord {
+                path: wasm_path.to_owned(),
+                hash: wasm_hash.to_owned(),
+                raw_bytes: 200,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: None,
+            }),
+            assets: BTreeMap::new(),
+            dictionaries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn early_hints_and_dictionary_headers_reject_crlf_and_escape_rfc8288_and_rfc8941() {
+        let crlf = sample_manifest("assets/a\r\nX-Evil: 1.js", "assets/b\nX-Evil: 1.wasm", "abc\r\ndef");
+        assert!(crlf.early_hints_link_header("/").is_empty());
+        assert!(crlf.use_as_dictionary_header("/").is_none());
+
+        let normal = sample_manifest("assets/app.112233445566.js", "assets/app.aabbccddeeff.wasm", "aabbccddeeff");
+        assert!(normal.early_hints_link_header("/ok\r\nX-Bad: 1").is_empty());
+        assert!(normal.early_hints_link_header("/ok\x7f").is_empty());
+        assert!(normal.use_as_dictionary_header("/ok\nX-Bad: 1").is_none());
+
+        // RFC 8288 `<target-URI>` escapes `<`, `>`, and spaces; RFC 8941 escapes `\` and `"`.
+        let spaced = sample_manifest(
+            "assets/my <app> 1.js",
+            "assets/a\"b\\c.dead\"beef\\00.wasm",
+            "dead\"beef\\00",
+        );
+        let link = spaced.early_hints_link_header("/");
+        assert!(link.contains("</assets/my%20%3Capp%3E%201.js>; rel=modulepreload; crossorigin"), "link={link}");
+        let uad = spaced.use_as_dictionary_header("/").expect("escaped uad");
+        assert_eq!(uad, "match=\"/assets/a\\\"b\\\\c.*.wasm\", id=\"dead\\\"beef\\\\00\"");
+
+        // `wasm_dictionary_match_pattern` normalizes `.` and `docs` to root-relative paths.
+        assert_eq!(normal.wasm_dictionary_match_pattern(".").as_deref(), Some("/assets/app.*.wasm"));
+        assert_eq!(normal.wasm_dictionary_match_pattern("./").as_deref(), Some("/assets/app.*.wasm"));
+        assert_eq!(normal.wasm_dictionary_match_pattern("docs").as_deref(), Some("/docs/assets/app.*.wasm"));
     }
 }

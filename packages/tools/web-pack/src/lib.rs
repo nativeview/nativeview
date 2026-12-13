@@ -1,16 +1,17 @@
 //! Pure-Rust web asset packer for Native View Engine (`nativeview-web-pack`).
 //!
 //! Provides:
-//! - [`wasm_opt`]: single-source WAT function size-sorting (`sort_wat`/`sort_funcs`) and
-//!   compression-tuned `wasm-opt` pass list (`WASM_OPT_PASSES`), available even with
-//!   `default-features = false`.
-//! - [`js_bundle`]: `oxc`-based pure-Rust ESM glue flattener & minifier (zero Node/Bun/terser).
-//! - [`compress`]: per-file `xxh64` 12-hex content hashing, `sha384-` SRI, and pure-Rust `.br`
+//! - `wasm_opt` (`wasm-opt` feature): single-source WAT function size-sorting (`sort_wat`/`sort_funcs`)
+//!   and compression-tuned `wasm-opt` pass list (`WASM_OPT_PASSES`), without `oxc` or compression.
+//! - `js_bundle`: `oxc`-based pure-Rust ESM glue flattener & minifier (zero Node/Bun/terser).
+//! - `compress`: per-file `xxh64` 12-hex content hashing, `sha384-` SRI, and pure-Rust `.br`
 //!   (q11) / `.gz` (level 9) precompression.
-//! - [`manifest`]: backend-agnostic canonical `AssetManifest` (`assets.manifest.json`, schema v1),
-//!   HTML preload/script tag helpers, brotli budget checking, and size table formatting.
-//! - [`html`]: standalone HTML entry URL rewriting and preload tag injection.
+//! - `manifest` (`manifest` feature): backend-agnostic canonical `AssetManifest`
+//!   (`assets.manifest.json`, schema v1), HTML preload/script tag helpers, brotli budget checking,
+//!   and size table formatting.
+//! - `html`: standalone HTML entry URL rewriting and preload tag injection.
 
+#[cfg(feature = "wasm-opt")]
 pub mod wasm_opt;
 
 #[cfg(feature = "manifest")]
@@ -507,6 +508,8 @@ mod pack {
 
         if let (Some(c), Some(key)) = (cache, cache_key.as_deref())
             && let Some((cached_bytes, meta)) = c.get_wasm_opt(key)
+            && (!wasm_opts.sort_funcs || meta.sorted_funcs.is_some())
+            && (!wasm_opts.run_wasm_opt || meta.wasm_opt_applied)
         {
             stats.wasm_opt_hits += 1;
             let output_bytes = cached_bytes.len() as u64;
@@ -543,7 +546,12 @@ mod pack {
         })?;
         let _ = fs::remove_file(&tmp_wasm);
 
-        if let (Some(c), Some(key)) = (cache, cache_key.as_deref()) {
+        let all_requested_tools_ran = (!wasm_opts.sort_funcs || report.sorted_funcs.is_some())
+            && (!wasm_opts.run_wasm_opt || report.wasm_opt_applied);
+        if all_requested_tools_ran
+            && report.warnings.is_empty()
+            && let (Some(c), Some(key)) = (cache, cache_key.as_deref())
+        {
             let meta = CachedWasmOptMeta {
                 sorted_funcs: report.sorted_funcs,
                 wasm_opt_applied: report.wasm_opt_applied,

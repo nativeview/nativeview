@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -21,9 +22,24 @@ use brotli::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::cache::{BuildCache, CacheStats, step_cache_key};
+use crate::cache::{BuildCache, CacheStats, step_cache_key, write_atomic};
 use crate::compress::BROTLI_LGWIN;
 use crate::manifest::DictionaryRecord;
+
+static HISTORY_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Maximum Brotli `lgwin` used for RFC 9842 `.dcb` streams (16 MiB window).
+pub const DCB_MAX_LGWIN: u32 = 24;
+
+/// Computes the Brotli `lgwin` (`22..=24`) needed so the LZ77 window covers `dictionary_len`.
+#[must_use]
+pub fn effective_dcb_lgwin(dictionary_len: usize) -> u32 {
+    let mut lgwin = BROTLI_LGWIN;
+    while lgwin < DCB_MAX_LGWIN && dictionary_len > ((1usize << lgwin) - 16) {
+        lgwin += 1;
+    }
+    lgwin.clamp(BROTLI_LGWIN, DCB_MAX_LGWIN)
+}
 
 /// RFC 9842 §4 magic prefix for Dictionary-Compressed Brotli (`dcb`).
 pub const DCB_MAGIC: [u8; 4] = [0xff, 0x44, 0x43, 0x42];
@@ -85,12 +101,17 @@ pub fn available_dictionary_header(dict_bytes: &[u8]) -> String {
 
 /// Parses an HTTP `Available-Dictionary` header value into a lowercase 64-hex SHA-256 string.
 ///
-/// Accepts RFC 9842 / RFC 8941 Byte Sequence syntax (`:<base64>:`) as well as raw 64-hex digests.
+/// Accepts RFC 9842 / RFC 8941 §3.3.5 Byte Sequence Items (`:<base64>:` with optional RFC 8941
+/// parameters like `:base64:;foo=bar`, rejecting inner whitespace) as well as raw 64-hex digests.
 #[must_use]
 pub fn parse_available_dictionary_header(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if let Some(inner) = trimmed.strip_prefix(':').and_then(|s| s.strip_suffix(':')) {
-        let decoded = base64::engine::general_purpose::STANDARD.decode(inner.trim()).ok()?;
+    if let Some(after_open) = trimmed.strip_prefix(':') {
+        let (inner, after_close) = after_open.split_once(':')?;
+        if inner.bytes().any(|b| b.is_ascii_whitespace()) || !valid_sf_parameters(after_close) {
+            return None;
+        }
+        let decoded = base64::engine::general_purpose::STANDARD.decode(inner).ok()?;
         if decoded.len() == 32 {
             let mut arr = [0u8; 32];
             arr.copy_from_slice(&decoded);
@@ -109,6 +130,62 @@ pub fn parse_available_dictionary_header(raw: &str) -> Option<String> {
     None
 }
 
+fn valid_sf_parameters(mut rest: &str) -> bool {
+    while !rest.is_empty() {
+        let Some(after_semi) = rest.strip_prefix(';') else {
+            return false;
+        };
+        let after_sp = after_semi.trim_start_matches(' ');
+        let Some(&first) = after_sp.as_bytes().first() else {
+            return false;
+        };
+        if !(first.is_ascii_lowercase() || first == b'*') {
+            return false;
+        }
+        let key_len = after_sp
+            .bytes()
+            .take_while(|b| {
+                b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || matches!(b, b'_' | b'-' | b'.' | b'*')
+            })
+            .count();
+        rest = &after_sp[key_len..];
+        if let Some(after_eq) = rest.strip_prefix('=') {
+            if let Some(after_q) = after_eq.strip_prefix('"') {
+                let bytes = after_q.as_bytes();
+                let mut i = 0;
+                let mut closed = false;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'\\' if i + 1 < bytes.len() && matches!(bytes[i + 1], b'"' | b'\\') => {
+                            i += 2;
+                        }
+                        b'"' => {
+                            rest = &after_q[i + 1..];
+                            closed = true;
+                            break;
+                        }
+                        0x20..=0x7e => i += 1,
+                        _ => return false,
+                    }
+                }
+                if !closed {
+                    return false;
+                }
+            } else {
+                let end = after_eq.find(';').unwrap_or(after_eq.len());
+                let val = &after_eq[..end];
+                if val.is_empty() || !val.bytes().all(|b| (0x21..=0x7e).contains(&b) && b != b',') {
+                    return false;
+                }
+                rest = &after_eq[end..];
+            }
+        }
+    }
+    true
+}
+
 /// Compresses `target` against `dictionary` into an RFC 9842 `.dcb` payload, returning
 /// `(dcb_bytes, dict_sha256_hex)`.
 pub fn encode_dcb(target: &[u8], dictionary: &[u8], quality: u32) -> io::Result<(Vec<u8>, String)> {
@@ -119,9 +196,10 @@ pub fn encode_dcb(target: &[u8], dictionary: &[u8], quality: u32) -> io::Result<
     out.extend_from_slice(&DCB_MAGIC);
     out.extend_from_slice(&dict_hash);
 
+    let lgwin = effective_dcb_lgwin(dictionary.len());
     let params = BrotliEncoderParams {
         quality: quality.min(11) as i32,
-        lgwin: BROTLI_LGWIN as i32,
+        lgwin: lgwin as i32,
         size_hint: target.len(),
         ..Default::default()
     };
@@ -232,13 +310,13 @@ pub fn generate_wasm_dictionaries(
     })?;
 
     let new_sha256 = sha256_hex(new_wasm);
-    let prior = load_history_entries(&opts.history_dir)?;
+    let mut prior = load_history_entries(&opts.history_dir)?;
 
     let mut records = Vec::new();
     let mut seen_hashes = BTreeSet::new();
     seen_hashes.insert(new_sha256.clone());
 
-    for entry in prior.iter() {
+    for entry in &prior {
         if records.len() >= opts.max_history {
             break;
         }
@@ -280,7 +358,7 @@ pub fn generate_wasm_dictionaries(
         });
     }
 
-    record_history_entry(&opts.history_dir, new_wasm, &new_sha256, opts.max_history)?;
+    record_history_entry(&opts.history_dir, &mut prior, new_wasm, &new_sha256, opts.max_history)?;
 
     Ok(records)
 }
@@ -297,7 +375,8 @@ fn encode_dcb_cached(
         let (dcb, _) = encode_dcb(target, dictionary, quality)?;
         return Ok(dcb);
     };
-    let fingerprint = format!("dcb-v1-q{}-w{BROTLI_LGWIN}-dict:{dict_sha256}", quality.min(11));
+    let lgwin = effective_dcb_lgwin(dictionary.len());
+    let fingerprint = format!("dcb-v1-q{}-w{lgwin}-dict:{dict_sha256}", quality.min(11));
     let key = step_cache_key("dcb", target, &fingerprint);
     if let Some(hit) = cache.get("dcb", &key) {
         stats.dcb_hits += 1;
@@ -324,51 +403,56 @@ fn load_history_entries(history_dir: &Path) -> Result<Vec<HistoryEntry>, String>
     for item in dir {
         let item = item.map_err(|e| format!("failed to read history entry: {e}"))?;
         let path = item.path();
-        if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("wasm") {
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if file_name.starts_with('.')
+            || !path.is_file()
+            || path.extension().and_then(|e| e.to_str()) != Some("wasm")
+        {
             continue;
         }
         let bytes = fs::read(&path)
             .map_err(|e| format!("failed to read history wasm '{}': {e}", path.display()))?;
         let sha256 = sha256_hex(&bytes);
-        let sort_key = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .to_owned();
         entries.push(HistoryEntry {
-            sort_key,
+            sort_key: file_name.to_owned(),
             path,
             sha256,
             bytes,
         });
     }
-    // Newest first (descending timestamp-prefixed filename).
     entries.sort_by(|a, b| b.sort_key.cmp(&a.sort_key));
     Ok(entries)
 }
 
 fn record_history_entry(
     history_dir: &Path,
+    entries: &mut Vec<HistoryEntry>,
     new_wasm: &[u8],
     new_sha256: &str,
     max_history: usize,
 ) -> Result<(), String> {
-    let existing = load_history_entries(history_dir)?;
-    let already_saved = existing.iter().any(|e| e.sha256 == new_sha256);
-    if !already_saved {
+    if !entries.iter().any(|e| e.sha256 == new_sha256) {
         let ts_nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
+        let seq = HISTORY_SEQ.fetch_add(1, Ordering::Relaxed);
         let short = &new_sha256[..16];
-        let name = format!("{ts_nanos:020}-{short}.wasm");
-        let dst = history_dir.join(name);
-        fs::write(&dst, new_wasm)
+        let name = format!("{ts_nanos:020}-{seq:08}-{short}.wasm");
+        let dst = history_dir.join(&name);
+        write_atomic(&dst, new_wasm)
             .map_err(|e| format!("failed to record history wasm '{}': {e}", dst.display()))?;
+        entries.push(HistoryEntry {
+            sort_key: name,
+            path: dst,
+            sha256: new_sha256.to_owned(),
+            bytes: Vec::new(),
+        });
+        entries.sort_by(|a, b| b.sort_key.cmp(&a.sort_key));
     }
 
-    // Prune oldest entries beyond `max_history`.
-    let updated = load_history_entries(history_dir)?;
-    for stale in updated.into_iter().skip(max_history) {
+    for stale in entries.iter().skip(max_history) {
         let _ = fs::remove_file(&stale.path);
     }
     Ok(())
@@ -455,7 +539,24 @@ mod tests {
             parse_available_dictionary_header(&sha256_hex(dict)),
             Some(sha256_hex(dict))
         );
+        // RFC 8941 §3.3.5: accept Item parameters after closing `:`, reject inner whitespace & lists.
+        assert_eq!(
+            parse_available_dictionary_header(&format!("{header};foo=bar;flag;q=\"a;b\"")),
+            Some(sha256_hex(dict))
+        );
+        let inner = &header[1..header.len() - 1];
+        assert!(parse_available_dictionary_header(&format!(": {inner}:")).is_none());
+        assert!(parse_available_dictionary_header(&format!(":{inner} :")).is_none());
+        assert!(parse_available_dictionary_header(&format!(":{} {}:", &inner[..4], &inner[4..])).is_none());
+        assert!(parse_available_dictionary_header(&format!("{header}, {header}")).is_none());
+        assert!(parse_available_dictionary_header(&format!("{header} trailing")).is_none());
         assert!(parse_available_dictionary_header(":not-valid-base64:").is_none());
+        // `effective_dcb_lgwin` scales across 4 MiB / 8 MiB boundaries clamped to 22..=24.
+        assert_eq!(effective_dcb_lgwin(1024), 22);
+        assert_eq!(effective_dcb_lgwin((1 << 22) - 16), 22);
+        assert_eq!(effective_dcb_lgwin((1 << 22) + 1), 23);
+        assert_eq!(effective_dcb_lgwin((1 << 23) + 1), 24);
+        assert_eq!(effective_dcb_lgwin(64 * 1024 * 1024), 24);
     }
 
     #[test]
@@ -478,65 +579,21 @@ mod tests {
         v3[2000] ^= 0xff;
 
         let mut stats = CacheStats::default();
-        // First build: no prior history -> 0 deltas, v1 saved.
-        let r1 = generate_wasm_dictionaries(
-            &v1,
-            "app",
-            "111111111111",
-            &out_dir,
-            "assets",
-            &opts,
-            Some(&cache),
-            &mut stats,
-        )
-        .expect("v1");
+        let r1 = generate_wasm_dictionaries(&v1, "app", "111111111111", &out_dir, "assets", &opts, Some(&cache), &mut stats).expect("v1");
         assert!(r1.is_empty());
 
-        // Second build: 1 delta against v1, cache miss.
-        let r2 = generate_wasm_dictionaries(
-            &v2,
-            "app",
-            "222222222222",
-            &out_dir,
-            "assets",
-            &opts,
-            Some(&cache),
-            &mut stats,
-        )
-        .expect("v2");
+        let r2 = generate_wasm_dictionaries(&v2, "app", "222222222222", &out_dir, "assets", &opts, Some(&cache), &mut stats).expect("v2");
         assert_eq!(r2.len(), 1);
         assert_eq!(r2[0].dict_sha256, sha256_hex(&v1));
         assert_eq!(stats.dcb_misses, 1);
         let dcb_disk = fs::read(out_dir.join(&r2[0].dcb_path)).expect("read dcb");
         assert_eq!(decode_dcb(&dcb_disk, &v1).expect("decode"), v2);
 
-        // Re-running v2 hits the .dcb cache cleanly!
-        let r2_again = generate_wasm_dictionaries(
-            &v2,
-            "app",
-            "222222222222",
-            &out_dir,
-            "assets",
-            &opts,
-            Some(&cache),
-            &mut stats,
-        )
-        .expect("v2 repeat");
+        let r2_again = generate_wasm_dictionaries(&v2, "app", "222222222222", &out_dir, "assets", &opts, Some(&cache), &mut stats).expect("v2 repeat");
         assert_eq!(r2_again, r2);
         assert_eq!(stats.dcb_hits, 1);
 
-        // Third build: generates 2 deltas (v2, v1), and prunes history to max_history = 2.
-        let r3 = generate_wasm_dictionaries(
-            &v3,
-            "app",
-            "333333333333",
-            &out_dir,
-            "assets",
-            &opts,
-            Some(&cache),
-            &mut stats,
-        )
-        .expect("v3");
+        let r3 = generate_wasm_dictionaries(&v3, "app", "333333333333", &out_dir, "assets", &opts, Some(&cache), &mut stats).expect("v3");
         assert_eq!(r3.len(), 2);
         let remaining_wasm = fs::read_dir(&history_dir)
             .expect("read history")

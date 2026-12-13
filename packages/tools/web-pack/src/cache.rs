@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use nativeview_hash::xxh64;
 use serde::{Deserialize, Serialize};
 
-use crate::wasm_opt::{WASM_OPT_PASSES, WasmOptOptions};
+use crate::wasm_opt::{WASM_OPT_FEATURE_FLAGS, WASM_OPT_PASSES, WasmOptOptions};
 
 const CACHE_SEED_LO: u64 = 0x4E56_5743_4143_4845; // "NVWCACHE"
 const CACHE_SEED_HI: u64 = 0x5750_5354_4550_4B32; // "WPSTEPK2"
@@ -102,9 +102,10 @@ pub fn wasm_opt_fingerprint(opts: &WasmOptOptions) -> String {
     };
 
     format!(
-        "v1|sort={}:{sort_ver}|opt={}:{opt_ver}|passes={}|extra={}",
+        "v2|sort={}:{sort_ver}|opt={}:{opt_ver}|features={}|passes={}|extra={}",
         opts.sort_funcs,
         opts.run_wasm_opt,
+        WASM_OPT_FEATURE_FLAGS.join(","),
         WASM_OPT_PASSES.join(","),
         opts.extra_passes.join(","),
     )
@@ -183,7 +184,7 @@ impl BuildCache {
     }
 }
 
-fn write_atomic(dst: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(dst: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = dst.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -246,5 +247,21 @@ mod tests {
         let (bytes, got_meta) = cache.get_wasm_opt("k1").expect("get wasm opt");
         assert_eq!(bytes, b"\0asm\x01\0\0\0");
         assert_eq!(got_meta, meta);
+    }
+
+    #[test]
+    fn wasm_opt_fingerprint_includes_feature_flags_and_passes() {
+        let opts = WasmOptOptions {
+            sort_funcs: false,
+            run_wasm_opt: false,
+            ..Default::default()
+        };
+        let fp = wasm_opt_fingerprint(&opts);
+        for flag in WASM_OPT_FEATURE_FLAGS {
+            assert!(fp.contains(flag), "fingerprint missing feature flag {flag}: {fp}");
+        }
+        for pass in WASM_OPT_PASSES {
+            assert!(fp.contains(pass), "fingerprint missing pass {pass}: {fp}");
+        }
     }
 }

@@ -223,6 +223,7 @@ fn release_mode_serves_br_gz_dcb_304_immutable_use_as_dictionary_and_early_hints
     let not_mod = send_http_get(addr, "/", &[("If-None-Match", &html_etag)]);
     assert_eq!(not_mod.status_line, "HTTP/1.1 304 Not Modified");
     assert!(not_mod.body.is_empty());
+    assert_eq!(not_mod.header("Content-Length"), None);
     assert_eq!(not_mod.header("ETag"), Some(html_etag.as_str()));
     assert_eq!(not_mod.header("Link"), Some(expected_link.as_str()));
 
@@ -308,4 +309,220 @@ fn release_mode_serves_br_gz_dcb_304_immutable_use_as_dictionary_and_early_hints
     let dev_resp = send_http_get(dev_addr, &js_path, &[("Accept-Encoding", "br, gzip")]);
     assert_eq!(dev_resp.header("Cache-Control"), Some("no-store"));
     assert_eq!(dev_resp.header("Content-Encoding"), None);
+}
+
+#[test]
+fn dcb_path_traversal_is_rejected_and_falls_back_cleanly() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("dist");
+    fs::create_dir_all(root.join("assets")).expect("mkdir assets");
+    fs::write(tmp.path().join("secret.txt"), b"TOP-SECRET-OUTSIDE-ROOT").expect("secret");
+
+    let wasm_raw = synthetic_wasm(1024, 0x55);
+    let wasm_br = nativeview_web_pack::compress::compress_brotli(&wasm_raw, 6).expect("br");
+    let wasm_rel = "assets/app.aabbccddeeff.wasm";
+    fs::write(root.join(wasm_rel), &wasm_raw).expect("wasm");
+    fs::write(root.join(format!("{wasm_rel}.br")), &wasm_br).expect("wasm.br");
+
+    let dict_bytes = b"prior-wasm-dict";
+    let dict_sha = nativeview_web_pack::dictionary::sha256_hex(dict_bytes);
+    let avail_dict = available_dictionary_header(dict_bytes);
+
+    let addr = spawn_test_server(&root, ServeMode::Release);
+    for evil_path in ["/etc/passwd", "../../secret.txt", "../secret.txt", "assets/../../secret.txt"]
+    {
+        let manifest = nativeview_web_pack::manifest::AssetManifest {
+            schema_version: 1,
+            entry: nativeview_web_pack::manifest::AssetRecord {
+                path: "assets/app.112233445566.js".to_owned(),
+                hash: "112233445566".to_owned(),
+                raw_bytes: 10,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: None,
+            },
+            chunks: Vec::new(),
+            wasm: Some(nativeview_web_pack::manifest::AssetRecord {
+                path: wasm_rel.to_owned(),
+                hash: "aabbccddeeff".to_owned(),
+                raw_bytes: wasm_raw.len() as u64,
+                gz_bytes: None,
+                br_bytes: Some(wasm_br.len() as u64),
+                integrity: None,
+            }),
+            assets: std::collections::BTreeMap::new(),
+            dictionaries: vec![nativeview_web_pack::manifest::DictionaryRecord {
+                dict_sha256: dict_sha.clone(),
+                dcb_path: evil_path.to_owned(),
+                dcb_bytes: 99,
+            }],
+        };
+        fs::write(
+            root.join("assets.manifest.json"),
+            manifest.to_json_pretty().expect("json"),
+        )
+        .expect("write manifest");
+
+        let resp = send_http_get(
+            addr,
+            &format!("/{wasm_rel}"),
+            &[
+                ("Accept-Encoding", "dcb, br"),
+                ("Available-Dictionary", &avail_dict),
+            ],
+        );
+        assert_eq!(resp.status_line, "HTTP/1.1 200 OK", "evil={evil_path}");
+        assert_eq!(
+            resp.header("Content-Encoding"),
+            Some("br"),
+            "traversal {evil_path} must fall back to br"
+        );
+        assert_eq!(resp.body, wasm_br);
+    }
+}
+
+#[test]
+fn release_http_handles_repeated_headers_qvalues_duplicate_dict_and_crlf_sanitization() {
+    use release::{CandidateEncoding, encoding_qvalue, parse_rfc9110_qvalue, ranked_encodings};
+
+    // Strict RFC 9110 qvalue parsing.
+    assert_eq!(parse_rfc9110_qvalue("0"), Some(0));
+    assert_eq!(parse_rfc9110_qvalue("0.000"), Some(0));
+    assert_eq!(parse_rfc9110_qvalue("0.5"), Some(500));
+    assert_eq!(parse_rfc9110_qvalue("0.025"), Some(25));
+    assert_eq!(parse_rfc9110_qvalue("1"), Some(1000));
+    assert_eq!(parse_rfc9110_qvalue("1.000"), Some(1000));
+    for bad in ["NaN", "abc", "-0.5", "1.5", "1.001", "0.1234", "inf", ""] {
+        assert_eq!(parse_rfc9110_qvalue(bad), None, "bad qvalue: {bad}");
+    }
+
+    // Explicit q=0 overrides duplicate listing; invalid qvalues are rejected; ranking honors q then dcb > br > gzip.
+    assert_eq!(encoding_qvalue("br, br;q=0", "br"), None);
+    assert_eq!(encoding_qvalue("br;q=0, br;q=1", "br"), None);
+    assert_eq!(encoding_qvalue("br;q=NaN, br;q=abc", "br"), None);
+    assert_eq!(
+        ranked_encodings("gzip;q=1.0, br;q=0.5, dcb;q=0.2"),
+        vec![CandidateEncoding::Gzip, CandidateEncoding::Br, CandidateEncoding::Dcb]
+    );
+    assert_eq!(
+        ranked_encodings("gzip;q=0.8, br;q=0.8, dcb;q=0.8"),
+        vec![CandidateEncoding::Dcb, CandidateEncoding::Br, CandidateEncoding::Gzip]
+    );
+
+    // Live HTTP test: repeated Accept-Encoding / If-None-Match, duplicate Available-Dictionary,
+    // RFC 8941 Item parameters on Available-Dictionary, q-value preference, and CRLF manifest payloads.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("dist");
+    fs::create_dir_all(root.join("assets")).expect("mkdir");
+    fs::write(root.join("index.html"), "<!doctype html><html><body>hi</body></html>").expect("html");
+
+    let dict_bytes = b"dict-v1";
+    let wasm_raw = synthetic_wasm(2048, 0x77);
+    let wasm_br = nativeview_web_pack::compress::compress_brotli(&wasm_raw, 6).expect("br");
+    let wasm_gz = nativeview_web_pack::compress::compress_gzip(&wasm_raw, 6).expect("gz");
+    let (wasm_dcb, dict_sha) = nativeview_web_pack::dictionary::encode_dcb(&wasm_raw, dict_bytes, 6)
+        .expect("dcb");
+
+    let wasm_rel = "assets/app.aabbccddeeff.wasm";
+    let dcb_rel = "assets/app.aabbccddeeff.1234567890ab.dcb";
+    fs::write(root.join(wasm_rel), &wasm_raw).expect("wasm");
+    fs::write(root.join(format!("{wasm_rel}.br")), &wasm_br).expect("br");
+    fs::write(root.join(format!("{wasm_rel}.gz")), &wasm_gz).expect("gz");
+    fs::write(root.join(dcb_rel), &wasm_dcb).expect("dcb");
+
+    let manifest = nativeview_web_pack::manifest::AssetManifest {
+        schema_version: 1,
+        entry: nativeview_web_pack::manifest::AssetRecord {
+            path: "assets/evil\r\nX-Injected: pwn.js".to_owned(),
+            hash: "112233445566".to_owned(),
+            raw_bytes: 10,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: None,
+        },
+        chunks: Vec::new(),
+        wasm: Some(nativeview_web_pack::manifest::AssetRecord {
+            path: wasm_rel.to_owned(),
+            hash: "aabb\r\nX-Bad: 1".to_owned(),
+            raw_bytes: wasm_raw.len() as u64,
+            gz_bytes: Some(wasm_gz.len() as u64),
+            br_bytes: Some(wasm_br.len() as u64),
+            integrity: None,
+        }),
+        assets: std::collections::BTreeMap::new(),
+        dictionaries: vec![nativeview_web_pack::manifest::DictionaryRecord {
+            dict_sha256: dict_sha,
+            dcb_path: dcb_rel.to_owned(),
+            dcb_bytes: wasm_dcb.len() as u64,
+        }],
+    };
+    fs::write(
+        root.join("assets.manifest.json"),
+        manifest.to_json_pretty().expect("json"),
+    )
+    .expect("manifest");
+
+    let addr = spawn_test_server(&root, ServeMode::Release);
+    let avail = available_dictionary_header(dict_bytes);
+
+    // 1. CRLF payloads in manifest never inject raw HTTP/1.1 headers.
+    let html_resp = send_http_get(addr, "/", &[]);
+    assert_eq!(html_resp.header("X-Injected"), None);
+    let html_etag = html_resp.header("ETag").expect("etag").to_owned();
+
+    // 2. Repeated If-None-Match headers are combined (second line matches -> 304 without Content-Length).
+    let inm_resp = send_http_get(
+        addr,
+        "/",
+        &[("If-None-Match", "\"other\""), ("If-None-Match", &html_etag)],
+    );
+    assert_eq!(inm_resp.status_line, "HTTP/1.1 304 Not Modified");
+    assert_eq!(inm_resp.header("Content-Length"), None);
+
+    // 3. Repeated Accept-Encoding headers combine; gzip;q=1 beats br;q=0.5.
+    let q_resp = send_http_get(
+        addr,
+        &format!("/{wasm_rel}"),
+        &[
+            ("Accept-Encoding", "br;q=0.5"),
+            ("Accept-Encoding", "gzip;q=1.0"),
+        ],
+    );
+    assert_eq!(q_resp.header("Content-Encoding"), Some("gzip"));
+    assert_eq!(q_resp.header("X-Bad"), None);
+    assert_eq!(q_resp.header("Use-As-Dictionary"), None);
+
+    // 4. Duplicate Available-Dictionary headers are rejected -> falls back to br.
+    let dup_dict = send_http_get(
+        addr,
+        &format!("/{wasm_rel}"),
+        &[
+            ("Accept-Encoding", "dcb, br"),
+            ("Available-Dictionary", &avail),
+            ("Available-Dictionary", &avail),
+        ],
+    );
+    assert_eq!(dup_dict.header("Content-Encoding"), Some("br"));
+
+    // 5. Available-Dictionary with RFC 8941 Item parameters (`;foo=bar`) is accepted.
+    let param_dict = send_http_get(
+        addr,
+        &format!("/{wasm_rel}"),
+        &[
+            ("Accept-Encoding", "dcb, br"),
+            ("Available-Dictionary", &format!("{avail};foo=bar")),
+        ],
+    );
+    assert_eq!(param_dict.header("Content-Encoding"), Some("dcb"));
+
+    // 6. Explicit br;q=0 across repeated Accept-Encoding rejects br and serves raw.
+    let q0_resp = send_http_get(
+        addr,
+        &format!("/{wasm_rel}"),
+        &[
+            ("Accept-Encoding", "br"),
+            ("Accept-Encoding", "br;q=0"),
+        ],
+    );
+    assert_eq!(q0_resp.header("Content-Encoding"), None);
 }

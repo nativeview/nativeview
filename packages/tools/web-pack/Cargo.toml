@@ -15,13 +15,15 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-# `wasm_opt` (including `sort_wat` / `sort_funcs`) compiles with `default-features = false`
-# so lightweight repo tooling can share WAT sorting without pulling in `oxc` or compression.
+# `wasm-opt` (`sort_wat` / `sort_funcs` / `optimize_wasm`) compiles without `oxc` or compression
+# so lightweight repo tooling can share WAT sorting.
 # `manifest` exposes `AssetManifest`, `early_hints_link_header`, and hosting config emitters
-# without pulling in `oxc`, `brotli`, `flate2`, or `sha2` (used by `nativeview-ssr`).
+# without pulling in `regex`, `oxc`, `brotli`, `flate2`, or `sha2` (used by `nativeview-ssr`).
 default = ["bundle"]
+wasm-opt = ["dep:regex"]
 manifest = ["dep:serde", "dep:serde_json"]
 bundle = [
+    "wasm-opt",
     "manifest",
     "dep:base64",
     "dep:brotli",
@@ -32,7 +34,7 @@ bundle = [
 ]
 
 [dependencies]
-regex = { workspace = true }
+regex = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 brotli = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }

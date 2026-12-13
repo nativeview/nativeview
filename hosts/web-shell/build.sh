@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build nativeview-web-shell browser bundles into hosts/web-shell/pkg/<bundle>/ from apps.json.
 #
-# Each bundle is packed via `nativeview-web-pack` (`nv-repo wasm pack`) into
-# pkg/<bundle>/dist/ (flattened & minified single-file JS glue with zero snippets/,
+# Each bundle is packed via `nativeview-web-pack` (`nv-repo --features web-pack` -> `wasm pack`)
+# into pkg/<bundle>/dist/ (flattened & minified single-file JS glue with zero snippets/,
 # xxh64-hashed wasm/js, pure-Rust precompressed .br/.gz) plus pkg/<bundle>/assets.manifest.json
 # and pkg/<bundle>/manifest.json naming the entry files. Everything under dist/ is immutable;
 # only index.html, apps.json, and manifests change between builds (see README.md "Caching").
@@ -193,7 +193,8 @@ pack_and_publish_bundle() {
     fi
   fi
 
-  repo_tool "${pack_args[@]}"
+  nv_cargo run --locked --quiet --manifest-path "${REPO_ROOT}/Cargo.toml" \
+    -p nativeview-repo-tools --features web-pack -- "${pack_args[@]}"
   rm -rf "${stage_dir}"
   rm -rf "${out_dir}"
   mv "${tmp_out}" "${out_dir}"

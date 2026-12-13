@@ -188,6 +188,11 @@ fn clean_stale_docs_wasm_assets(
             keep_names.insert(format!("{name}.gz"));
         }
     }
+    for dict in &manifest.dictionaries {
+        if let Some(name) = Path::new(&dict.dcb_path).file_name().and_then(|n| n.to_str()) {
+            keep_names.insert(name.to_owned());
+        }
+    }
 
     let snippets = assets_dir.join("snippets");
     if snippets.exists() {
@@ -210,7 +215,8 @@ fn clean_stale_docs_wasm_assets(
             || name_str.ends_with(".js.gz")
             || name_str.ends_with(".wasm")
             || name_str.ends_with(".wasm.br")
-            || name_str.ends_with(".wasm.gz");
+            || name_str.ends_with(".wasm.gz")
+            || name_str.ends_with(".dcb");
         if is_bundle_file && entry.path().is_file() {
             fs::remove_file(entry.path())
                 .map_err(|e| format!("failed to remove stale {}: {e}", entry.path().display()))?;
@@ -355,6 +361,48 @@ export default async function init(p) {{
             prev_entry_path.is_file(),
             "existing packed entry must remain intact when a subsequent pack fails"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clean_stale_docs_wasm_assets_retains_manifest_dcb_and_prunes_stale_dcb() {
+        let root = std::env::temp_dir().join(format!(
+            "nv_docs_wasm_dcb_keep_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let assets = root.join("assets");
+        fs::create_dir_all(&assets).expect("mkdir");
+
+        let active_dcb = format!("{BUNDLE_STEM}.222222222222.111111111111.dcb");
+        let stale_dcb = format!("{BUNDLE_STEM}.000000000000.999999999999.dcb");
+        fs::write(assets.join(&active_dcb), b"active-dcb").expect("write active");
+        fs::write(assets.join(&stale_dcb), b"stale-dcb").expect("write stale");
+
+        let manifest = AssetManifest {
+            schema_version: 1,
+            entry: nativeview_web_pack::manifest::AssetRecord {
+                path: format!("assets/{BUNDLE_STEM}.222222222222.js"),
+                hash: "222222222222".to_owned(),
+                raw_bytes: 10,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: None,
+            },
+            chunks: Vec::new(),
+            wasm: None,
+            assets: std::collections::BTreeMap::new(),
+            dictionaries: vec![nativeview_web_pack::manifest::DictionaryRecord {
+                dict_sha256: "a".repeat(64),
+                dcb_path: format!("assets/{active_dcb}"),
+                dcb_bytes: 10,
+            }],
+        };
+
+        clean_stale_docs_wasm_assets(&assets, &manifest).expect("clean stale");
+        assert!(assets.join(&active_dcb).is_file(), "active .dcb must be retained");
+        assert!(!assets.join(&stale_dcb).exists(), "stale .dcb must be pruned");
 
         let _ = fs::remove_dir_all(&root);
     }
