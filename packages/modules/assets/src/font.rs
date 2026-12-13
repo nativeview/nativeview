@@ -18,22 +18,46 @@ pub const DEFAULT_BUNDLE_FONTS_DIR: &str = "fonts";
 
 const FONT_EXTS: &[&str] = &["ttf", "otf", "ttc"];
 
-/// Resolves bundled font assets (`asset://fonts/<family>.{ttf,otf,ttc}` and direct `asset://`
-/// font URIs) using [`BundleAssetSource`]'s traversal-safe file containment.
-#[derive(Debug, Clone)]
+/// Resolves bundled (or hybrid/remote) font assets (`asset://fonts/<family>.{ttf,otf,ttc}` and
+/// direct `asset://` font URIs) using [`BundleAssetSource`] or any [`AssetSource`] (such as
+/// [`crate::HybridAssetSource`]).
+#[derive(Clone)]
 pub struct BundleFontSource {
-    assets: BundleAssetSource,
+    assets: Arc<dyn AssetSource>,
     fonts_dir: String,
 }
 
+impl std::fmt::Debug for BundleFontSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BundleFontSource")
+            .field("source", &self.assets.name())
+            .field("fonts_dir", &self.fonts_dir)
+            .finish()
+    }
+}
+
 impl BundleFontSource {
-    /// Discovers the platform bundle root and searches `<root>/fonts/`.
+    /// Discovers the platform bundle root (auto-mounting [`crate::HybridAssetSource`] when
+    /// `assets.nvmanifest` is present) and searches `<root>/fonts/`.
     pub fn discover() -> Self {
-        Self::new(BundleAssetSource::discover())
+        let bundle = BundleAssetSource::discover();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(root) = bundle.root()
+            && let Ok(Some(hybrid)) =
+                crate::remote::HybridAssetSource::try_from_bundle_root(root, None)
+        {
+            return Self::with_asset_source(Arc::new(hybrid));
+        }
+        Self::new(bundle)
     }
 
     /// Wraps an explicit [`BundleAssetSource`] searching `<root>/fonts/`.
     pub fn new(assets: BundleAssetSource) -> Self {
+        Self::with_asset_source(Arc::new(assets))
+    }
+
+    /// Wraps any [`AssetSource`] (for example [`crate::HybridAssetSource`]) searching `fonts/`.
+    pub fn with_asset_source(assets: Arc<dyn AssetSource>) -> Self {
         Self {
             assets,
             fonts_dir: DEFAULT_BUNDLE_FONTS_DIR.to_owned(),
@@ -47,9 +71,10 @@ impl BundleFontSource {
         self
     }
 
+    /// Returns the underlying [`AssetSource`].
     #[inline]
-    pub fn assets(&self) -> &BundleAssetSource {
-        &self.assets
+    pub fn assets(&self) -> &dyn AssetSource {
+        &*self.assets
     }
 
     fn try_load_variant(

@@ -51,6 +51,8 @@ mod mdx_doctests {
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
 #[cfg(not(target_arch = "wasm32"))]
+mod async_font;
+#[cfg(not(target_arch = "wasm32"))]
 mod cache;
 #[cfg(feature = "devtools")]
 pub mod devtools;
@@ -62,6 +64,8 @@ mod source;
 mod status;
 mod web;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use async_font::{AsyncFontLoader, AsyncFontStatus, FontRegisterFn};
 #[cfg(not(target_arch = "wasm32"))]
 pub use cache::{AssetDiskCache, DEFAULT_ASSET_CACHE_MAX_BYTES};
 pub use font::{
@@ -75,12 +79,19 @@ pub use manifest::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use remote::{
-    HybridAssetSource, RemoteAssetConfig, RemoteAssetSource, HYBRID_ASSET_SOURCE_NAME,
-    REMOTE_ASSET_SOURCE_NAME,
+    default_asset_cache_dir, discover_manifest_for_root, is_loopback_base_url, HybridAssetSource,
+    RemoteAssetConfig, RemoteAssetSource, HYBRID_ASSET_SOURCE_NAME, REMOTE_ASSET_SOURCE_NAME,
 };
-pub use source::{bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME};
+#[cfg(not(target_arch = "wasm32"))]
+pub use source::register_assets_from_dir;
+pub use source::{
+    bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME,
+};
 pub use status::{asset_status_result, NV_ASSET_STATUS_NAMES};
-pub use web::{asset_web_url, WEB_ASSET_BASE};
+pub use web::{
+    asset_web_url, asset_web_url_with_base, load_web_asset_manifest_bytes, set_web_asset_manifest,
+    web_asset_manifest, WEB_ASSET_BASE,
+};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     assets_devtools_plugin, register_assets_devtools_plugin, AssetKind, AssetLoadEvent,

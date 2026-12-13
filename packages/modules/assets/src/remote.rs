@@ -2,7 +2,8 @@
 //! manifest-driven remote & hybrid asset delivery with SHA-256 verification, SSRF protection,
 //! and bounded on-disk caching.
 
-use std::path::PathBuf;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nativeview_http::{HttpClient, HttpClientConfig, HttpRequest, SchemePolicy, SsrfPolicy};
@@ -11,7 +12,7 @@ use nativeview_resources::{
 };
 
 use crate::cache::{AssetDiskCache, DEFAULT_ASSET_CACHE_MAX_BYTES};
-use crate::manifest::{sha256_bytes, AssetManifest};
+use crate::manifest::{sha256_bytes, AssetManifest, ASSET_MANIFEST_FILENAME};
 use crate::source::BundleAssetSource;
 use crate::strip_asset_scheme;
 
@@ -225,6 +226,107 @@ impl HybridAssetSource {
     pub fn remote(&self) -> &RemoteAssetSource {
         &self.remote
     }
+
+    /// Probes for `assets.nvmanifest` inside `bundle_root` or its parent directory (beside
+    /// `assets/`), decodes it, and constructs a [`HybridAssetSource`] backed by
+    /// `default_asset_cache_dir()` (or `cache_dir_override`).
+    ///
+    /// Automatically enables `allow_loopback` **only** when `manifest.base_url()` targets a
+    /// loopback dev host (`localhost`, `127.0.0.0/8`, `[::1]`).
+    ///
+    /// Returns `Ok(None)` when no `assets.nvmanifest` file is present.
+    pub fn try_from_bundle_root(
+        bundle_root: &Path,
+        cache_dir_override: Option<PathBuf>,
+    ) -> Result<Option<Self>, AssetError> {
+        let Some(manifest_path) = discover_manifest_for_root(bundle_root) else {
+            return Ok(None);
+        };
+        let raw = std::fs::read(&manifest_path).map_err(|e| {
+            AssetError::Io(format!("failed to read '{}': {e}", manifest_path.display()))
+        })?;
+        let manifest = Arc::new(AssetManifest::decode(&raw)?);
+        let cache_dir = cache_dir_override.unwrap_or_else(default_asset_cache_dir);
+        let allow_loopback = is_loopback_base_url(manifest.base_url());
+        let config = RemoteAssetConfig::new(cache_dir).with_allow_loopback(allow_loopback);
+        Ok(Some(Self::new(
+            BundleAssetSource::from_dir(bundle_root),
+            manifest,
+            config,
+        )))
+    }
+}
+
+/// Returns `true` when `base_url` is an `http://` or `https://` URL whose host is strictly a
+/// loopback address (`localhost`, `127.0.0.0/8`, or `[::1]`).
+#[must_use]
+pub fn is_loopback_base_url(base_url: &str) -> bool {
+    let bytes = base_url.as_bytes();
+    let rest = if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://") {
+        &base_url[7..]
+    } else if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
+        &base_url[8..]
+    } else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return false;
+    }
+    if let Some(after_open) = authority.strip_prefix('[') {
+        let Some(close) = after_open.find(']') else {
+            return false;
+        };
+        return after_open[..close]
+            .parse::<Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Locates `assets.nvmanifest` either directly inside `bundle_root` (e.g. macOS
+/// `Contents/Resources/assets.nvmanifest`) or in its parent directory beside `assets/`
+/// (e.g. `<exe dir>/assets.nvmanifest` or iOS `<App>.app/assets.nvmanifest`).
+#[must_use]
+pub fn discover_manifest_for_root(bundle_root: &Path) -> Option<PathBuf> {
+    let direct = bundle_root.join(ASSET_MANIFEST_FILENAME);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let sibling = bundle_root.parent()?.join(ASSET_MANIFEST_FILENAME);
+    if sibling.is_file() {
+        return Some(sibling);
+    }
+    None
+}
+
+/// Returns the platform-appropriate on-disk cache directory for remote assets:
+/// - macOS / iOS: `$HOME/Library/Caches/nativeview-assets`
+/// - Windows: `%LOCALAPPDATA%\nativeview-assets`
+/// - Linux / Unix: `$XDG_CACHE_HOME/nativeview-assets` or `$HOME/.cache/nativeview-assets`
+/// - Fallback: `<temp_dir>/nativeview-assets-cache`
+#[must_use]
+pub fn default_asset_cache_dir() -> PathBuf {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home).join("Library/Caches/nativeview-assets");
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        return PathBuf::from(local).join("nativeview-assets");
+    }
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(xdg).join("nativeview-assets");
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(home).join(".cache/nativeview-assets");
+        }
+    }
+    std::env::temp_dir().join("nativeview-assets-cache")
 }
 
 impl AssetSource for HybridAssetSource {

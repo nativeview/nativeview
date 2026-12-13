@@ -65,12 +65,52 @@ pub fn bundle_asset_root() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(|dir| dir.join(crate::APP_ASSET_DIR))
 }
 
-/// Registers [`BundleAssetSource::discover`] in [`AssetSourceChain::global`] (replacing an earlier
-/// registration) and returns it.
+/// Registers the discovered asset source in [`AssetSourceChain::global`] (replacing an earlier
+/// registration) and returns the underlying [`BundleAssetSource`].
+///
+/// When `assets.nvmanifest` exists beside `assets/` (or inside the discovered bundle root) on
+/// non-`wasm32` targets, mounts a [`crate::HybridAssetSource`] (local bundle fast path +
+/// SHA-256-verified CDN fallback with bounded disk cache, enabling loopback HTTP only for loopback
+/// dev URLs). Otherwise mounts [`BundleAssetSource::discover`] directly.
 pub fn register_bundle_assets() -> Arc<BundleAssetSource> {
     let source = Arc::new(BundleAssetSource::discover());
-    AssetSourceChain::global().register(Arc::clone(&source) as Arc<dyn AssetSource>);
+    let chain = AssetSourceChain::global();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(root) = source.root()
+        && let Ok(Some(hybrid)) = crate::remote::HybridAssetSource::try_from_bundle_root(root, None)
+    {
+        chain.unregister(BUNDLE_ASSET_SOURCE_NAME);
+        chain.register(Arc::new(hybrid) as Arc<dyn AssetSource>);
+        return source;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    chain.unregister(crate::remote::HYBRID_ASSET_SOURCE_NAME);
+    chain.register(Arc::clone(&source) as Arc<dyn AssetSource>);
     source
+}
+
+/// Registers an asset source rooted at `root` in [`AssetSourceChain::global`], automatically
+/// mounting [`crate::HybridAssetSource`] when `assets.nvmanifest` is present inside or beside
+/// `root` (and falling back to [`BundleAssetSource::from_dir`] otherwise).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn register_assets_from_dir(
+    root: impl AsRef<Path>,
+    cache_dir_override: Option<PathBuf>,
+) -> Arc<dyn AssetSource> {
+    let root = root.as_ref();
+    let chain = AssetSourceChain::global();
+    if let Ok(Some(hybrid)) =
+        crate::remote::HybridAssetSource::try_from_bundle_root(root, cache_dir_override)
+    {
+        chain.unregister(BUNDLE_ASSET_SOURCE_NAME);
+        let src: Arc<dyn AssetSource> = Arc::new(hybrid);
+        chain.register(Arc::clone(&src));
+        return src;
+    }
+    chain.unregister(crate::remote::HYBRID_ASSET_SOURCE_NAME);
+    let src: Arc<dyn AssetSource> = Arc::new(BundleAssetSource::from_dir(root));
+    chain.register(Arc::clone(&src));
+    src
 }
 
 /// Validates `rel`, then reports that this platform has no filesystem root for `asset://`.
