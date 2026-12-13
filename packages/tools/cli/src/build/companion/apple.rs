@@ -97,6 +97,7 @@ pub(crate) fn build_macos_companion(
         shell_binary: &shell_bin,
         app_dylib: None,
         build_number: None,
+        strip_symbols: plan.release,
         signing: &app_signing,
     })?;
 

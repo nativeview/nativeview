@@ -203,11 +203,7 @@ fn render_xcode_rust_build_script_for(
     } else {
         "  PROFILE=\"release\"\n  CARGO_PROFILE_FLAG=\"--release\"\n  STRIP_ARGS=\"-C strip=debuginfo\"".to_owned()
     };
-    let post_copy_strip = if is_app_clip {
-        "\nif [ \"${CONFIGURATION:-Debug}\" = \"Release\" ]; then\n  strip -x \"$FW_DIR/NvApp\"\nfi"
-    } else {
-        ""
-    };
+    let post_copy_strip = "\nif [ \"${CONFIGURATION:-Debug}\" = \"Release\" ]; then\n  strip -x \"$FW_DIR/NvApp\"\nfi";
 
     format!(
         r#"#!/bin/sh

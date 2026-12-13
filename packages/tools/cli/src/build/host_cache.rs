@@ -170,10 +170,12 @@ pub(crate) enum CmakeDeadStripTarget {
     WindowsMsvc,
 }
 
-/// Appends compiler and linker dead-strip flags when `MinSizeRel` / `--size-opt` is active.
+/// Appends compiler and linker dead-strip flags (all release builds on Apple; `MinSizeRel` elsewhere).
 pub(crate) fn push_cmake_dead_strip_args(args: &mut Vec<String>, target: CmakeDeadStripTarget) {
     match target {
         CmakeDeadStripTarget::Apple => {
+            args.push("-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned());
+            args.push("-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned());
             args.push("-DCMAKE_EXE_LINKER_FLAGS_MINSIZEREL=-Wl,-dead_strip".to_owned());
             args.push("-DCMAKE_SHARED_LINKER_FLAGS_MINSIZEREL=-Wl,-dead_strip".to_owned());
         }
@@ -239,7 +241,7 @@ pub(crate) fn cmake_configure_args(
     if is_macos_host {
         push_apple_clang_pins(&mut args);
     }
-    if profile.is_size_opt() {
+    if profile.is_size_opt() || (profile.is_release() && shell == HostShell::Macos) {
         let strip_target = match shell {
             HostShell::Macos => CmakeDeadStripTarget::Apple,
             HostShell::Windows => CmakeDeadStripTarget::WindowsMsvc,
@@ -615,9 +617,6 @@ pub(crate) fn ensure_host_shell(
         use_ninja,
         cfg!(target_os = "macos"),
     );
-    if cfg_args.is_empty() {
-        unreachable!();
-    }
     println!("==> Configuring '{target_name}' (modules={})...", modules_cache_key(modules));
     let cfg_status = Command::new("cmake")
         .args(&cfg_args)

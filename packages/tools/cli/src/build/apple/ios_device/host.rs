@@ -172,7 +172,7 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNV_MODULES={}", modules.join(";")));
     push_apple_clang_pins(&mut args);
-    if profile.is_size_opt() {
+    if profile.is_release() {
         push_cmake_dead_strip_args(&mut args, CmakeDeadStripTarget::Apple);
     }
     args

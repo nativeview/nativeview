@@ -70,6 +70,9 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         "-lc++".to_owned(),
         "$(PROJECT_DIR)/HostLibs/$(PLATFORM_NAME)/libnv_ios_host.a".to_owned(),
     ];
+    if spec.static_app {
+        ldflags.push("-Wl,-u,_nv_get_interface".to_owned());
+    }
     for fw in spec.frameworks {
         ldflags.push("-framework".to_owned());
         ldflags.push(fw.clone());
@@ -641,6 +644,9 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
             "-lc++".to_owned(),
             format!("$(PROJECT_DIR)/HostLibs/$(PLATFORM_NAME)/{}", clip.host_lib_name),
         ];
+        if spec.static_app {
+            clip_ldflags.push("-Wl,-u,_nv_get_interface".to_owned());
+        }
         for fw in clip.frameworks {
             clip_ldflags.push("-framework".to_owned());
             clip_ldflags.push(fw.clone());
@@ -655,10 +661,12 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
 
         let build_ver = spec.build_number.unwrap_or(spec.version);
         let clip_cfg_common = |is_release: bool| {
-            let opt = if is_release { "s" } else { "0" };
-            let size_lines = if is_release && spec.size_opt {
+            let opt = if !is_release { "0" } else if spec.size_opt { "s" } else { "3" };
+            let release_strip_lines = if is_release {
                 "\t\t\t\tDEAD_CODE_STRIPPING = YES;\n\
-                 \t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;\n"
+                 \t\t\t\tDEPLOYMENT_POSTPROCESSING = YES;\n\
+                 \t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;\n\
+                 \t\t\t\tSTRIP_STYLE = \"non-global\";\n"
             } else {
                 ""
             };
@@ -669,7 +677,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
                  \t\t\t\tCODE_SIGN_ENTITLEMENTS = {cent};\n\
                  \t\t\t\tCODE_SIGN_STYLE = Automatic;\n\
                  \t\t\t\tCURRENT_PROJECT_VERSION = {bver};\n\
-                 {size_lines}\
+                 {release_strip_lines}\
                  {team_line}\
                  \t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = NO;\n\
                  \t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n\
@@ -765,10 +773,12 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
 
     let main_build_ver = spec.build_number.unwrap_or(spec.version);
     let target_cfg_common = |is_release: bool| {
-        let opt = if is_release { "s" } else { "0" };
-        let size_lines = if is_release && spec.size_opt {
+        let opt = if !is_release { "0" } else if spec.size_opt { "s" } else { "3" };
+        let release_strip_lines = if is_release {
             "\t\t\t\tDEAD_CODE_STRIPPING = YES;\n\
-             \t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;\n"
+             \t\t\t\tDEPLOYMENT_POSTPROCESSING = YES;\n\
+             \t\t\t\tSTRIP_INSTALLED_PRODUCT = YES;\n\
+             \t\t\t\tSTRIP_STYLE = \"non-global\";\n"
         } else {
             ""
         };
@@ -779,7 +789,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
              {ent_line}\
              \t\t\t\tCODE_SIGN_STYLE = Automatic;\n\
              \t\t\t\tCURRENT_PROJECT_VERSION = {bver};\n\
-             {size_lines}\
+             {release_strip_lines}\
              {team_line}\
              \t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = NO;\n\
              \t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n\

@@ -12,6 +12,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(NV_MODULES "svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth" CACHE STRING "Semicolon-separated optional NV modules to link into host shells (e.g. svg;canvas;gpu-canvas;image;text-input;button;toggle;progress;checkbox;slider;select;date-picker;time-picker;stepper;segmented-control;color-picker;notifications;share;splash;web-auth;camera;blur;video;webview)")
 
 option(NV_ENABLE_COMPANION "Build macOS shell in Native View Companion mode" OFF)
+set(NV_STATIC_APP_LIB "" CACHE FILEPATH "Optional static app archive linked directly into nv_macos_shell")
 if(NV_ENABLE_COMPANION)
   include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/apple/Setup.cmake")
 endif()
@@ -44,7 +45,20 @@ target_link_libraries(nv_macos_shell PRIVATE
   nv::backend_apple
   ${NV_APPLE_OS_MODULE_TARGETS}
 )
+target_link_options(nv_macos_shell PRIVATE
+  $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-dead_strip>
+)
 nv_configure_host_modules(TARGET nv_macos_shell HOST macos SCOPE PRIVATE)
+if(NV_STATIC_APP_LIB)
+  if(NOT EXISTS "${NV_STATIC_APP_LIB}")
+    message(FATAL_ERROR "nv_macos_shell: NV_STATIC_APP_LIB does not exist: '${NV_STATIC_APP_LIB}'")
+  endif()
+  target_link_libraries(nv_macos_shell PRIVATE "${NV_STATIC_APP_LIB}")
+  target_compile_definitions(nv_macos_shell PRIVATE NV_STATIC_APP_LINKED=1)
+endif()
+if(NV_STATIC_APP_LIB OR NV_STATIC_APP)
+  target_link_options(nv_macos_shell PRIVATE -Wl,-u,_nv_get_interface)
+endif()
 if(NV_ENABLE_COMPANION)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/apple" "${CMAKE_BINARY_DIR}/nv_companion_apple")
   target_compile_definitions(nv_macos_shell PRIVATE NV_ENABLE_COMPANION=1)

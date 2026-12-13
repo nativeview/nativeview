@@ -209,6 +209,12 @@ pub(crate) fn build_ios_device_app(
             "iPhoneOS",
             &dylib,
         )?;
+        if release && cfg!(target_os = "macos") {
+            run_checked(
+                "strip",
+                &["-x".to_owned(), fw.join(NV_APP_FRAMEWORK_NAME).display().to_string()],
+            )?;
+        }
         if let Some(clip) = manifest.apple.app_clip.as_ref()
             && clip_distinct_fw
         {

@@ -566,3 +566,50 @@ fn android_jni_cmakelists_supports_optional_nv_modules_pruning_with_full_default
     assert!(cmake.contains("_nv_android_prune_modules"), "missing pruning branch");
     assert!(cmake.contains("NV_ANDROID_DIRECT_JNI_SOURCES"), "missing generated JNI list");
 }
+
+#[test]
+fn apple_release_builds_enable_dead_strip_and_xcode_stripping_without_size_opt() {
+    let p = Path::new;
+    let mac_rel = cmake_configure_args(
+        p("/sdk/hosts/macos-shell"), p("/t/b"), HostShell::Macos, BuildProfile::Release,
+        &[], p("/t/release/libnv_runtime.a"), false, None, true, true,
+    );
+    assert!(mac_rel.contains(&"-DCMAKE_BUILD_TYPE=Release".to_owned()));
+    assert!(mac_rel.contains(&"-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+    assert!(mac_rel.contains(&"-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+
+    let mac_dbg = cmake_configure_args(
+        p("/sdk/hosts/macos-shell"), p("/t/b"), HostShell::Macos, BuildProfile::Debug,
+        &[], p("/t/debug/libnv_runtime.a"), false, None, true, true,
+    );
+    assert!(!mac_dbg.iter().any(|a| a.contains("-Wl,-dead_strip")));
+
+    let sim_rel = ios_sim_cmake_configure_args(
+        p("/sdk/hosts/ios-shell"), p("/t/b"), BuildProfile::Release,
+        &[], p("/t/release/libnv_runtime.a"), false, "17.0", true,
+    );
+    assert!(sim_rel.contains(&"-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+
+    let dev_rel = ios_static_host_cmake_configure_args(
+        p("/sdk/hosts/ios-shell"), p("/t/b"), "iphoneos", BuildProfile::Release,
+        &[], p("/t/release/libnv_runtime.a"), false, "17.0", true,
+    );
+    assert!(dev_rel.contains(&"-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+
+    let app_section = AppSection::default();
+    let (pbx, _, _) = render_pbxproj(&IosXcodeProjectSpec {
+        out_dir: p("/tmp/unused"), executable: "RelApp", display_name: "Rel App",
+        bundle_id: "io.github.nativeview.rel", version: "0.1.0", build_number: None,
+        min_ios: "17.0", team_id: None, info_plist_xml: "", entitlements_xml: None,
+        pair_only: false, static_app: true, frameworks: &["UIKit".to_owned()], link_flags: &[],
+        app_manifest_path: p("/repo/Cargo.toml"), app_package_name: "rel-app",
+        app_lib_name: "rel_app", cargo_target_dir: p("/repo/target"),
+        framework_bundle_id: "io.github.nativeview.rel.nvapp", app: &app_section,
+        app_clip: None, size_opt: false,
+    });
+    assert!(pbx.contains("DEAD_CODE_STRIPPING = YES;"));
+    assert!(pbx.contains("DEPLOYMENT_POSTPROCESSING = YES;"));
+    assert!(pbx.contains("STRIP_INSTALLED_PRODUCT = YES;"));
+    assert!(pbx.contains("STRIP_STYLE = \"non-global\";"));
+    assert!(pbx.contains("\"-Wl,-u,_nv_get_interface\""));
+}

@@ -438,6 +438,18 @@ fn static_ios_xcodeproj_omits_nvapp_framework_and_build_script() {
     assert!(out.build_script_path.is_none(), "static iOS app must omit build-rust-app.sh");
     let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();
     assert!(!pbx.contains("NvApp.framework"), "static iOS xcodeproj must not embed NvApp.framework");
+    assert!(pbx.contains("\"-Wl,-u,_nv_get_interface\""), "static iOS xcodeproj must keep nv_get_interface");
+
+    // Both Apple shell CMakeLists support NV_STATIC_APP_LIB, NV_STATIC_APP_LINKED=1,
+    // `-Wl,-u,_nv_get_interface`, and Release/MinSizeRel `-Wl,-dead_strip`.
+    let root = crate::cargo_env::find_workspace_root();
+    for rel in ["hosts/macos-shell/CMakeLists.txt", "hosts/ios-shell/CMakeLists.txt"] {
+        let cmake = fs::read_to_string(root.join(rel)).expect(rel);
+        assert!(cmake.contains("NV_STATIC_APP_LIB"), "{rel} missing NV_STATIC_APP_LIB");
+        assert!(cmake.contains("NV_STATIC_APP_LINKED=1"), "{rel} missing NV_STATIC_APP_LINKED=1");
+        assert!(cmake.contains("-Wl,-u,_nv_get_interface"), "{rel} missing -Wl,-u,_nv_get_interface");
+        assert!(cmake.contains("-Wl,-dead_strip"), "{rel} missing -Wl,-dead_strip");
+    }
 }
 
 #[test]

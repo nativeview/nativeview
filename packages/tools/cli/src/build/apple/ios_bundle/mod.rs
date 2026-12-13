@@ -279,7 +279,7 @@ pub(crate) fn package_ios_sim_app_bundle(
         bundle_is_assets_dir: false,
     })?;
 
-    if app_clip && release && cfg!(target_os = "macos") {
+    if release && cfg!(target_os = "macos") {
         run_checked("strip", &["-x".to_owned(), executable_path.display().to_string()])?;
         if let Some(dylib) = dylib_path.as_deref() {
             run_checked("strip", &["-x".to_owned(), dylib.display().to_string()])?;

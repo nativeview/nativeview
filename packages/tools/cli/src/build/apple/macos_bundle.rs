@@ -126,6 +126,7 @@ pub(crate) struct MacosBundleSpec<'a> {
     pub shell_binary: &'a Path,
     pub app_dylib: Option<&'a Path>,
     pub build_number: Option<&'a str>,
+    pub strip_symbols: bool,
     pub signing: &'a ResolvedAppleSigning,
 }
 
@@ -260,6 +261,7 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         shell_binary,
         app_dylib: None,
         build_number: None,
+        strip_symbols: false,
         signing: &signing,
     }, &mut artwork)?;
     fs::write(&stamp_path, format!("{stamp}\n"))
@@ -280,6 +282,7 @@ fn package_macos_app_bundle_inner(
         shell_binary,
         app_dylib,
         build_number,
+        strip_symbols,
         signing,
     } = *spec;
     let executable = manifest.resolved_executable(info);
@@ -363,7 +366,16 @@ fn package_macos_app_bundle_inner(
         bundle_is_assets_dir: false,
     })?;
 
-    // 4. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
+    // 4. Strip non-global symbols on release builds before code signing so `__LINKEDIT` shrinks
+    //    while external symbols (`nv_get_interface`, ObjC metadata) stay intact.
+    if strip_symbols && cfg!(target_os = "macos") {
+        run_checked("strip", &["-x".to_owned(), executable_path.display().to_string()])?;
+        if let Some(dylib) = dylib_path.as_deref() {
+            run_checked("strip", &["-x".to_owned(), dylib.display().to_string()])?;
+        }
+    }
+
+    // 5. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());
     let outcome = sign_apple_bundle(
         out_dir,
@@ -411,4 +423,84 @@ pub(crate) fn launch_macos_app(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_macos_bundle_strips_local_symbols_preserving_nv_get_interface() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let src = dir.path().join("stub.c");
+        let bin = dir.path().join("nv_macos_shell");
+        fs::write(
+            &src,
+            "static int local_helper_symbol(int x) { return x + 41; }\n\
+             void *nv_get_interface(unsigned id) { return (void *)(long)(id + local_helper_symbol(1)); }\n\
+             int main(void) { return nv_get_interface(0) != 0 ? 0 : 1; }\n",
+        )
+        .unwrap();
+        let compile = Command::new("/usr/bin/clang")
+            .args([
+                "-g",
+                "-O0",
+                "-Wl,-dead_strip",
+                "-Wl,-u,_nv_get_interface",
+                "-o",
+                bin.to_str().unwrap(),
+                src.to_str().unwrap(),
+            ])
+            .status()
+            .expect("invoke clang");
+        assert!(compile.success(), "clang failed to compile test Mach-O");
+
+        let unstripped_nm = Command::new("nm").arg(&bin).output().expect("nm unstripped");
+        assert!(
+            String::from_utf8_lossy(&unstripped_nm.stdout).contains("_local_helper_symbol"),
+            "pre-strip binary should contain local symbol"
+        );
+
+        let manifest = NvManifest::parse_toml("[app]\nname = \"StripCheck\"\n").unwrap();
+        let info = ManifestAppInfo::new("strip-check", "0.1.0", "strip_check");
+        let signing = ResolvedAppleSigning {
+            platform: ApplePlatform::Macos,
+            mode: ResolvedAppleMode::Adhoc,
+            team_id: None,
+            provisioning_profile: None,
+            entitlements_file: None,
+            notarize: None,
+        };
+        let out_dir = dir.path().join("out");
+        let bundle = package_macos_app_bundle(&MacosBundleSpec {
+            out_dir: &out_dir,
+            manifest_dir: dir.path(),
+            manifest: &manifest,
+            info: &info,
+            shell: HostShell::Macos,
+            shell_binary: &bin,
+            app_dylib: None,
+            build_number: None,
+            strip_symbols: true,
+            signing: &signing,
+        })
+        .expect("package stripped macos .app bundle");
+
+        let stripped_nm =
+            Command::new("nm").arg(&bundle.executable_path).output().expect("nm stripped");
+        let syms = String::from_utf8_lossy(&stripped_nm.stdout);
+        assert!(
+            !syms.contains("_local_helper_symbol"),
+            "strip -x must remove local symbols; got:\n{syms}"
+        );
+        assert!(
+            syms.contains(" T _nv_get_interface"),
+            "strip -x must preserve exported _nv_get_interface; got:\n{syms}"
+        );
+        assert!(
+            bundle.dylib_path.is_none()
+                && !bundle.app_bundle.join("Contents/Frameworks").exists(),
+            "static release bundle must omit Contents/Frameworks"
+        );
+    }
 }

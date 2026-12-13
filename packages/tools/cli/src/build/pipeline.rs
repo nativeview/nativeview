@@ -244,6 +244,7 @@ fn execute_build(
                 shell_binary: &host.binary_path,
                 app_dylib: dylib.as_deref(),
                 build_number: ios_opts.build_number.as_deref(),
+                strip_symbols: plan.release,
                 signing: &apple_signing,
             })?;
             Ok(BuiltAppArtifact::MacosApp {
