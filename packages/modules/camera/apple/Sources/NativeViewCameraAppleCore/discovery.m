@@ -400,6 +400,9 @@ int32_t nv_cam_apple_list_devices_impl(
   if (host_ctx == NULL || on_ok == NULL) return NV_MOD_INVALID_ARG;
   if (@available(macOS 13.0, iOS 16.0, tvOS 17.0, *)) {
     @autoreleasepool {
+      /* Materialize the core so hot-plug observers (`AVCaptureDeviceWasConnected/Disconnected`)
+       * are installed for apps enumerating devices and waiting on `device_list_changed`. */
+      (void)nv_cam_apple_core_obj((const NativeViewCameraAppleCore*)host_ctx);
       NSArray<AVCaptureDevice*>* devices = nv_cam_apple_all_devices();
       const size_t dev_count =
           devices.count < (NSUInteger)NV_C11_WIRE_MAX_ITEMS

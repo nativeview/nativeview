@@ -46,6 +46,7 @@ class AppleVideoHost final : public nv::hybrid::HybridVideoHost {
 
  private:
   NvVideoAppleRegistryRef ensureRegistry() const noexcept;
+  NvVideoAppleRegistryRef requireRegistry() const;
   void bindCallbacks(NvVideoAppleRegistryRef reg, NvDirectEventSink sink) noexcept;
   NvDirectEventSink loadSink() const noexcept;
 
@@ -62,6 +63,7 @@ class AppleVideoHost final : public nv::hybrid::HybridVideoHost {
 
   mutable std::mutex init_mu_;
   mutable std::atomic<NvVideoAppleRegistryRef> registry_{nullptr};
+  bool destroyed_{false};
   bool owns_registry_{false};
   mutable std::mutex sink_mu_;
   NvDirectEventSink sink_{nullptr, nullptr};

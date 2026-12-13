@@ -27,7 +27,7 @@ class AppleNotificationsHost final : public nv::hybrid::HybridNotificationsHost 
   AppleNotificationsHost& operator=(const AppleNotificationsHost&) = delete;
 
   [[nodiscard]] static bool is_bundled() noexcept;
-  void set_event_sink(NvDirectEventSink sink) noexcept { events_.set_event_sink(sink); }
+  void set_event_sink(NvDirectEventSink sink) noexcept;
 
   nv::hybrid::NotificationsCapabilities capabilities(NvSurfaceToken surface) override;
   nv::hybrid::NotificationPermission checkPermission(NvSurfaceToken surface) override;

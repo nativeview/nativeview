@@ -120,38 +120,36 @@ enum { kNvCamMaxCancelTombstones = 256u };
 
 static NvCameraAppleCoreObj* nv_cam_apple_core_obj_if_created(const NativeViewCameraAppleCore* core) {
   if (core == NULL) return nil;
-  void* p = atomic_load_explicit((_Atomic(void*)*)&((NativeViewCameraAppleCore*)core)->retained_obj, memory_order_acquire);
-  return p != NULL ? (__bridge NvCameraAppleCoreObj*)p : nil;
+  NativeViewCameraAppleCore* mut = (NativeViewCameraAppleCore*)core;
+  pthread_mutex_lock(&mut->init_lock);
+  NvCameraAppleCoreObj* obj = mut->retained_obj != NULL ? (__bridge NvCameraAppleCoreObj*)mut->retained_obj : nil;
+  pthread_mutex_unlock(&mut->init_lock);
+  return obj;
 }
 
 NvCameraAppleCoreObj* nv_cam_apple_core_obj(const NativeViewCameraAppleCore* core) {
   if (core == NULL) return nil;
   NativeViewCameraAppleCore* mut = (NativeViewCameraAppleCore*)core;
-  void* p = atomic_load_explicit(&mut->retained_obj, memory_order_acquire);
-  if (p != NULL) return (__bridge NvCameraAppleCoreObj*)p;
-  @autoreleasepool {
-    os_unfair_lock_lock(&mut->init_lock);
-    p = atomic_load_explicit(&mut->retained_obj, memory_order_relaxed);
-    if (p == NULL && !mut->destroyed) {
-      NvCameraAppleCoreObj* obj = [[NvCameraAppleCoreObj alloc] init];
+  NvCameraAppleCoreObj* obj = nil;
+  pthread_mutex_lock(&mut->init_lock);
+  if (mut->retained_obj != NULL) {
+    obj = (__bridge NvCameraAppleCoreObj*)mut->retained_obj;
+  } else if (!mut->destroyed) {
+    @autoreleasepool {
+      obj = [[NvCameraAppleCoreObj alloc] init];
       if (obj != nil) {
+        if (mut->has_pending_sink) obj->_sinkState.sink = mut->pending_sink;
+        obj->_frameCb = mut->pending_frame_cb; obj->_frameCtx = mut->pending_frame_ctx;
+        obj->_sessionClosedCb = mut->pending_session_closed_cb; obj->_sessionClosedCtx = mut->pending_session_closed_ctx;
         nv_cam_apple_init_default_video_effects();
         [obj installGlobalObservers];
         obj.effectsObserver = nv_cam_apple_install_effects_observer(obj);
-        if (mut->has_pending_sink) {
-          nv_cam_apple_sink_swap(&obj->_sinkState, (__bridge const void*)obj, mut->pending_sink);
-        }
-        obj->_frameCb = mut->pending_frame_cb;
-        obj->_frameCtx = mut->pending_frame_ctx;
-        obj->_sessionClosedCb = mut->pending_session_closed_cb;
-        obj->_sessionClosedCtx = mut->pending_session_closed_ctx;
-        p = (__bridge_retained void*)obj;
-        atomic_store_explicit(&mut->retained_obj, p, memory_order_release);
+        mut->retained_obj = (__bridge_retained void*)obj;
       }
     }
-    os_unfair_lock_unlock(&mut->init_lock);
   }
-  return p != NULL ? (__bridge NvCameraAppleCoreObj*)p : nil;
+  pthread_mutex_unlock(&mut->init_lock);
+  return obj;
 }
 
 bool nv_cam_apple_core_is_destroyed(NvCameraAppleCoreObj* obj) {
@@ -451,8 +449,11 @@ NativeViewCameraAppleCore* nv_camera_apple_core_create(void) {
   NativeViewCameraAppleCore* core =
       (NativeViewCameraAppleCore*)calloc(1u, sizeof(NativeViewCameraAppleCore));
   if (core == NULL) return NULL;
-  core->init_lock = OS_UNFAIR_LOCK_INIT;
-  atomic_init(&core->retained_obj, NULL);
+  if (pthread_mutex_init(&core->init_lock, NULL) != 0) {
+    free(core);
+    return NULL;
+  }
+  core->retained_obj = NULL;
 
   nv_mod_camera_init_host_ops(&core->ops, core);
   core->ops.on_surface_teardown = &op_on_surface_teardown;
@@ -492,19 +493,22 @@ NativeViewCameraAppleCore* nv_camera_apple_core_create(void) {
 
 void nv_camera_apple_core_destroy(NativeViewCameraAppleCore* core) {
   if (core == NULL) return;
-  os_unfair_lock_lock(&core->init_lock);
+  pthread_mutex_lock(&core->init_lock);
   core->destroyed = true;
-  void* raw = atomic_exchange_explicit(&core->retained_obj, NULL, memory_order_acq_rel);
-  os_unfair_lock_unlock(&core->init_lock);
+  void* raw = core->retained_obj;
+  core->retained_obj = NULL;
+  core->has_pending_sink = false;
+  core->pending_sink = (NvDirectEventSink){NULL, NULL};
+  core->pending_frame_cb = NULL; core->pending_frame_ctx = NULL;
+  core->pending_session_closed_cb = NULL; core->pending_session_closed_ctx = NULL;
+  pthread_mutex_unlock(&core->init_lock);
   if (raw != NULL) {
     @autoreleasepool {
       NvCameraAppleCoreObj* obj = (__bridge_transfer NvCameraAppleCoreObj*)raw;
       os_unfair_lock_lock(&obj->_lock);
       obj->_destroyed = true;
-      obj->_frameCb = NULL;
-      obj->_frameCtx = NULL;
-      obj->_sessionClosedCb = NULL;
-      obj->_sessionClosedCtx = NULL;
+      obj->_frameCb = NULL; obj->_frameCtx = NULL;
+      obj->_sessionClosedCb = NULL; obj->_sessionClosedCtx = NULL;
       NSArray<NvCameraAppleSessionObj*>* activeSessions = [obj.sessions.allValues copy];
       [obj.sessions removeAllObjects];
       NSArray<NvCameraAppleSessionObj*>* pendingOpens = [obj.pendingOpens copy];
@@ -528,6 +532,7 @@ void nv_camera_apple_core_destroy(NativeViewCameraAppleCore* core) {
       }
     }
   }
+  pthread_mutex_destroy(&core->init_lock);
   free(core);
 }
 
@@ -542,72 +547,71 @@ void* nv_camera_apple_core_objc_handle(const NativeViewCameraAppleCore* core) {
 
 void nv_camera_apple_core_set_event_sink(NativeViewCameraAppleCore* core, NvDirectEventSink sink) {
   if (core == NULL) return;
-  os_unfair_lock_lock(&core->init_lock);
-  void* raw = atomic_load_explicit(&core->retained_obj, memory_order_acquire);
-  if (raw == NULL) {
+  NvCameraAppleCoreObj* obj = nil;
+  pthread_mutex_lock(&core->init_lock);
+  if (core->retained_obj != NULL) {
+    obj = (__bridge NvCameraAppleCoreObj*)core->retained_obj;
+  } else if (!core->destroyed) {
     core->pending_sink = sink;
     core->has_pending_sink = true;
-    os_unfair_lock_unlock(&core->init_lock);
-    return;
   }
-  os_unfair_lock_unlock(&core->init_lock);
-  NvCameraAppleCoreObj* obj = (__bridge NvCameraAppleCoreObj*)raw;
-  nv_cam_apple_sink_swap(&obj->_sinkState, (__bridge const void*)obj, sink);
+  pthread_mutex_unlock(&core->init_lock);
+  if (obj != nil) nv_cam_apple_sink_swap(&obj->_sinkState, (__bridge const void*)obj, sink);
 }
 
 bool nv_camera_apple_core_clear_event_sink_if_ctx(
     NativeViewCameraAppleCore* core, const void* expected_ctx) {
   if (core == NULL) return false;
-  os_unfair_lock_lock(&core->init_lock);
-  void* raw = atomic_load_explicit(&core->retained_obj, memory_order_acquire);
-  if (raw == NULL) {
-    bool cleared = false;
-    if (core->has_pending_sink && core->pending_sink.emit_fn != NULL &&
-        core->pending_sink.sink_ctx == expected_ctx) {
-      core->pending_sink = (NvDirectEventSink){NULL, NULL};
-      core->has_pending_sink = false;
-      cleared = true;
-    }
-    os_unfair_lock_unlock(&core->init_lock);
-    return cleared;
+  NvCameraAppleCoreObj* obj = nil;
+  bool cleared = false;
+  pthread_mutex_lock(&core->init_lock);
+  if (core->retained_obj != NULL) {
+    obj = (__bridge NvCameraAppleCoreObj*)core->retained_obj;
+  } else if (!core->destroyed && core->has_pending_sink &&
+             core->pending_sink.emit_fn != NULL && core->pending_sink.sink_ctx == expected_ctx) {
+    core->pending_sink = (NvDirectEventSink){NULL, NULL};
+    core->has_pending_sink = false;
+    cleared = true;
   }
-  os_unfair_lock_unlock(&core->init_lock);
-  NvCameraAppleCoreObj* obj = (__bridge NvCameraAppleCoreObj*)raw;
-  return nv_cam_apple_sink_clear_if_ctx(&obj->_sinkState, (__bridge const void*)obj, expected_ctx);
+  pthread_mutex_unlock(&core->init_lock);
+  if (obj != nil) return nv_cam_apple_sink_clear_if_ctx(&obj->_sinkState, (__bridge const void*)obj, expected_ctx);
+  return cleared;
 }
 
 void nv_camera_apple_core_set_frame_callback(NativeViewCameraAppleCore* core, NvCameraAppleFrameFn cb, void* ctx) {
   if (core == NULL) return;
-  os_unfair_lock_lock(&core->init_lock);
-  void* raw = atomic_load_explicit(&core->retained_obj, memory_order_acquire);
-  if (raw == NULL) {
+  NvCameraAppleCoreObj* obj = nil;
+  pthread_mutex_lock(&core->init_lock);
+  if (core->retained_obj != NULL) {
+    obj = (__bridge NvCameraAppleCoreObj*)core->retained_obj;
+  } else if (!core->destroyed) {
     core->pending_frame_cb = cb;
     core->pending_frame_ctx = cb != NULL ? ctx : NULL;
-    os_unfair_lock_unlock(&core->init_lock);
-    return;
   }
-  os_unfair_lock_unlock(&core->init_lock);
-  NvCameraAppleCoreObj* obj = (__bridge NvCameraAppleCoreObj*)raw;
-  os_unfair_lock_lock(&obj->_lock);
-  if (!obj->_destroyed) { obj->_frameCb = cb; obj->_frameCtx = cb != NULL ? ctx : NULL; }
-  os_unfair_lock_unlock(&obj->_lock);
+  pthread_mutex_unlock(&core->init_lock);
+  if (obj != nil) {
+    os_unfair_lock_lock(&obj->_lock);
+    if (!obj->_destroyed) { obj->_frameCb = cb; obj->_frameCtx = cb != NULL ? ctx : NULL; }
+    os_unfair_lock_unlock(&obj->_lock);
+  }
 }
 
 void nv_camera_apple_core_set_session_closed_callback(NativeViewCameraAppleCore* core, NvCameraAppleSessionClosedFn cb, void* ctx) {
   if (core == NULL) return;
-  os_unfair_lock_lock(&core->init_lock);
-  void* raw = atomic_load_explicit(&core->retained_obj, memory_order_acquire);
-  if (raw == NULL) {
+  NvCameraAppleCoreObj* obj = nil;
+  pthread_mutex_lock(&core->init_lock);
+  if (core->retained_obj != NULL) {
+    obj = (__bridge NvCameraAppleCoreObj*)core->retained_obj;
+  } else if (!core->destroyed) {
     core->pending_session_closed_cb = cb;
     core->pending_session_closed_ctx = cb != NULL ? ctx : NULL;
-    os_unfair_lock_unlock(&core->init_lock);
-    return;
   }
-  os_unfair_lock_unlock(&core->init_lock);
-  NvCameraAppleCoreObj* obj = (__bridge NvCameraAppleCoreObj*)raw;
-  os_unfair_lock_lock(&obj->_lock);
-  if (!obj->_destroyed) { obj->_sessionClosedCb = cb; obj->_sessionClosedCtx = cb != NULL ? ctx : NULL; }
-  os_unfair_lock_unlock(&obj->_lock);
+  pthread_mutex_unlock(&core->init_lock);
+  if (obj != nil) {
+    os_unfair_lock_lock(&obj->_lock);
+    if (!obj->_destroyed) { obj->_sessionClosedCb = cb; obj->_sessionClosedCtx = cb != NULL ? ctx : NULL; }
+    os_unfair_lock_unlock(&obj->_lock);
+  }
 }
 
 uint32_t nv_camera_apple_core_insert_headless_session(

@@ -208,6 +208,17 @@ bool AppleNotificationsHost::is_bundled() noexcept {
   return nv_notifications_apple_is_bundled() != 0u;
 }
 
+void AppleNotificationsHost::set_event_sink(NvDirectEventSink sink) noexcept {
+  events_.set_event_sink(sink);
+  // Apple discards cold-launch notification taps unless `UNUserNotificationCenter.delegate` is
+  // assigned before `applicationDidFinishLaunching:` returns. In a bundled app, materialize the
+  // core (installing the delegate and replaying cold-buffered taps to `sink`); keep unbundled CLI
+  // runs/tests lazy and crash-free.
+  if (sink.emit_fn != nullptr && is_bundled()) {
+    (void)ensure_raw();
+  }
+}
+
 nv::hybrid::NotificationsCapabilities AppleNotificationsHost::capabilities(NvSurfaceToken /*surface*/) {
   (void)ensure_raw();
   NvNotificationsAppleCapabilities raw{};

@@ -11,9 +11,13 @@ int main() {
   using namespace nv::hybrid;
   nv::notifications::apple::AppleNotificationsHost host;
   assert(!nv::notifications::apple::AppleNotificationsHost::is_bundled());
+  auto noop_emit = +[](void*, NvSurfaceToken, NvHostServiceId, uint32_t, uint32_t,
+                       const uint8_t*, size_t) noexcept -> int32_t { return NV_MOD_OK; };
+  host.set_event_sink(NvDirectEventSink{nullptr, noop_emit});
   const NvSurfaceToken surface{1u, 1u};
   assert(host.checkPermission(surface) == NotificationPermission::NotDetermined);
   assert(host.pollEvents(surface).empty());
+  host.set_event_sink(NvDirectEventSink{nullptr, nullptr});
 
   bool perm_called = false;
   int32_t perm_status = 0;

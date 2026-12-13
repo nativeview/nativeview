@@ -56,6 +56,7 @@ class AppleWebViewHost final : public nv::hybrid::HybridWebViewHost {
 
  private:
   NvWebViewAppleRegistry* ensureRegistry() const noexcept;
+  NvWebViewAppleRegistry* requireRegistry() const;
   void bindCallbacks(NvWebViewAppleRegistry* reg, NvDirectEventSink sink) noexcept;
   NvDirectEventSink snapshotSink() const noexcept;
 
@@ -70,6 +71,7 @@ class AppleWebViewHost final : public nv::hybrid::HybridWebViewHost {
 
   mutable std::mutex init_mu_;
   mutable std::atomic<NvWebViewAppleRegistry*> registry_{nullptr};
+  bool destroyed_{false};
   bool owns_registry_{false};
   mutable std::mutex sink_mu_;
   NvDirectEventSink event_sink_{nullptr, nullptr};

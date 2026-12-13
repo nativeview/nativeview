@@ -3,6 +3,7 @@
 // `NSLocale`, `NSHapticFeedbackManager`) through real `libnv_runtime` v8 + a real loaded `cdylib`,
 // including >16 KiB payloads, async cancel, incoming deep-link push, and retained `theme_changed`
 // replay surviving a Tier-2 `cdylib` hot reload.
+#import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <nv/apple/component_host.h>
 #import "../Modules.h"
@@ -82,6 +83,40 @@ int main() {
         CHECK(caps.supports_photo == caps.has_camera);
         CHECK(caps.supports_video_recording == caps.has_camera);
         CHECK((caps.max_concurrent_sessions >= 1u) == caps.has_camera);
+      }
+      // Regression: camera `list_devices` must materialize hot-plug observers and apply pending
+      // sinks installed prior to materialization; re-entrant sink clear inside callback must not deadlock.
+      {
+        struct CamHotplugCtx {
+          NativeViewCameraAppleCore *core = nullptr;
+          std::atomic<int> device_events{0};
+        } hp;
+        NativeViewCameraAppleCore *iso_cam = nv_camera_apple_core_create();
+        CHECK(iso_cam != nullptr);
+        hp.core = iso_cam;
+        auto hp_emit = +[](void *ctx, NvSurfaceToken, NvHostServiceId sid, uint32_t eid, uint32_t,
+                           const uint8_t *, size_t) -> int32_t {
+          auto *st = static_cast<CamHotplugCtx *>(ctx);
+          if (sid == NV_MOD_CAMERA_SERVICE_ID && eid == NV_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED) {
+            st->device_events.fetch_add(1, std::memory_order_relaxed);
+            (void)nv_camera_apple_core_clear_event_sink_if_ctx(st->core, st);
+          }
+          return NV_MOD_OK;
+        };
+        nv_camera_apple_core_set_event_sink(iso_cam, NvDirectEventSink{&hp, hp_emit});
+        const NvModCameraHostOps *iso_ops = nv_camera_apple_core_host_ops(iso_cam);
+        nv::host::BytesSinkCollector dev_sink;
+        CHECK(iso_ops->list_devices(iso_ops->host_ctx, root_tok,
+                                    &nv::host::BytesSinkCollector::callback, &dev_sink) == NV_MOD_OK);
+        CHECK(dev_sink.called() && !dev_sink.violated());
+        [[NSNotificationCenter defaultCenter] postNotificationName:AVCaptureDeviceWasConnectedNotification
+                                                            object:nil];
+        CHECK(hp.device_events.load(std::memory_order_relaxed) == 1);
+        // After re-entrant clear, a second hot-plug notification must not reach the cleared sink.
+        [[NSNotificationCenter defaultCenter] postNotificationName:AVCaptureDeviceWasConnectedNotification
+                                                            object:nil];
+        CHECK(hp.device_events.load(std::memory_order_relaxed) == 1);
+        nv_camera_apple_core_destroy(iso_cam);
       }
       static_assert(NV_MOD_NOTIFICATIONS == 1,
                     "macos_os_modules_test expects notifications enabled");
