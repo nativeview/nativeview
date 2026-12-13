@@ -6,11 +6,12 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BackgroundPattern, BackgroundPatternRef, BoxShadows,
-    ColorSchemeHint, CornerCurve, DropShadow, FontStyle, Interaction, InteractionRef, Isolation,
-    Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PatternKind, PointerEvents, Scroll,
-    ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration, Transform, Typography,
-    UserSelect, Visibility, Visual, WhiteSpace, WordBreak,
+    is_translucent_opacity, BackdropFilter, BackgroundFillRes, BackgroundPattern,
+    BackgroundPatternRef, BoxShadows, ColorSchemeHint, CornerCurve, DropShadow, FontStyle,
+    Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
+    OverscrollBehavior, PatternKind, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
+    TextContent, TextDecoration, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
+    WordBreak,
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
@@ -123,6 +124,33 @@ pub(crate) fn write_background_pattern_css(pat: BackgroundPatternRef<'_>, out: &
             write_compact_num(e_pct, out);
             out.push_str("%);");
         }
+    }
+}
+
+pub(crate) fn write_backdrop_filter_css(blur_radius: f32, saturate: f32, out: &mut String) {
+    let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+    let sat = if saturate.is_finite() { saturate.max(0.0) } else { 1.0 };
+    let has_blur = blur > 0.0;
+    let has_sat = (sat - 1.0).abs() > 1e-4;
+    if !has_blur && !has_sat {
+        return;
+    }
+    for prop in ["backdrop-filter:", "-webkit-backdrop-filter:"] {
+        out.push_str(prop);
+        if has_blur {
+            out.push_str("blur(");
+            crate::css::write_px(blur, out);
+            out.push(')');
+        }
+        if has_sat {
+            if has_blur {
+                out.push(' ');
+            }
+            out.push_str("saturate(");
+            write_compact_num(sat * 100.0, out);
+            out.push_str("%)");
+        }
+        out.push(';');
     }
 }
 
@@ -449,6 +477,10 @@ pub(super) fn write_visual_and_typography_css(
 
     if let Some(pat) = store.try_row::<BackgroundPattern>(id) {
         write_background_pattern_css(pat, out);
+    }
+
+    if let Some(bf) = store.try_row::<BackdropFilter>(id) {
+        write_backdrop_filter_css(bf.blur_radius(), bf.saturate(), out);
     }
 
     if let Some(sc) = store.try_row::<Scroll>(id) {

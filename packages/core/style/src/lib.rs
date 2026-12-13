@@ -308,6 +308,8 @@ pub struct TypedStyle {
     pub drop_shadow: Option<(f32, f32, f32, ColorRgba)>,
     /// Repeating geometric background pattern and/or linear fade mask (`mask-image`).
     pub background_pattern: Option<BackgroundPatternStyle>,
+    /// Backdrop filter `(blur_radius, saturate)` (`backdrop-filter: blur(...) saturate(...)`).
+    pub backdrop_filter: Option<(f32, f32)>,
     /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
     pub clip_path: Option<BoxShape>,
     /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
@@ -385,6 +387,7 @@ impl TypedStyle {
             background_fill: None,
             drop_shadow: None,
             background_pattern: None,
+            backdrop_filter: None,
             clip_path: None,
             border_shape: None,
             show_on: None,

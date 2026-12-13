@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backdrop filters (`nv.backdrop_filter`) & conditional `box-shadow` patches
+
+Added the sparse `BackdropFilter` table (`nv.backdrop_filter` with `blur_radius` and `saturate`), `TypedStyle::{backdrop_blur, backdrop_filter}`, `StylePatchExt::{backdrop_blur, backdrop_filter}`, and `PendingStylePatch::{box_shadow, box_shadows, clear_box_shadows}`, with Web CSS emission for `backdrop-filter` / `-webkit-backdrop-filter` and `:hover` / `@media` `box-shadow` overrides.
+
+---
+
 ## Repeating background patterns & linear fade masks (`nv.background_pattern`)
 
 Added the sparse `BackgroundPattern` table (`nv.background_pattern`) with `PatternKind` (`None`, `Dots`, `Grid`, `Stripes`, `Rings`), `TypedStyle` builders (`pattern_dots`, `pattern_grid`, `pattern_stripes`, `pattern_rings`, `mask_fade`), and Web CSS emission (`radial-gradient` / `linear-gradient` / `repeating-linear-gradient` / `repeating-radial-gradient` + `background-size` and `mask-image` / `-webkit-mask-image`).

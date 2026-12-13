@@ -54,8 +54,9 @@ pub use scroll::{
     fading_edge_mask_stops,
 };
 pub use visual::{
-    BackgroundPattern, BackgroundPatternMut, BackgroundPatternRef, CornerCurve, DropShadow,
-    DropShadowMut, DropShadowRef, FontStyle, Isolation,
+    BackdropFilter, BackdropFilterMut, BackdropFilterRef, BackgroundPattern, BackgroundPatternMut,
+    BackgroundPatternRef, CornerCurve, DropShadow, DropShadowMut, DropShadowRef, FontStyle,
+    Isolation,
     OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow,
     OverflowWrap, PatternKind, TextAlign, TextContent, TextContentMut, TextContentRef,
     TextDecoration, TextTransform, Transform, TransformMut, TransformRef, TransformValue,

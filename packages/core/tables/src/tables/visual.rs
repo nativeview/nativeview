@@ -712,4 +712,17 @@ pub struct BackgroundPattern {
     pub mask_end: f32,
 }
 
+/// Backdrop filter effects (`backdrop-filter: blur(...) saturate(...)` on web; material blur on native).
+#[derive(NvTable)]
+#[nv_table(name = "nv.backdrop_filter", storage = "sparse", flags = "publish")]
+pub struct BackdropFilter {
+    /// Gaussian blur radius in logical pixels (`<= 0` disables blur).
+    #[effect(paint)]
+    pub blur_radius: f32,
+    /// Color saturation multiplier (`1.0` = unchanged, `1.8` = `saturate(180%)`).
+    #[effect(paint)]
+    #[default(1.0)]
+    pub saturate: f32,
+}
+
 pub use super::responsive::{Responsive, ResponsiveMut, ResponsiveRef};

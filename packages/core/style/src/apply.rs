@@ -271,6 +271,13 @@ impl TypedStyle {
                 .mask_start(pat.mask_start)
                 .mask_end(pat.mask_end);
         }
+        if let Some((blur, sat)) = self.backdrop_filter
+            && !prev.is_some_and(|p| p.backdrop_filter == Some((blur, sat)))
+        {
+            tx.edit::<nativeview_tables::tables::BackdropFilter>(node)
+                .blur_radius(blur)
+                .saturate(sat);
+        }
         if (ov_sm & S_BG == 0)
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
             && let Some(ref fill) = self.background_fill

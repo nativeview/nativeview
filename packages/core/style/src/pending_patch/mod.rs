@@ -20,7 +20,7 @@ use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, Rad
 use nativeview_tables::shape::{
     BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
 };
-use nativeview_tables::tables::Side;
+use nativeview_tables::tables::{BoxShadow, BoxShadows, Side};
 use nativeview_tables::wide_color::WideColor;
 use nativeview_tables::StylePatchExt;
 
@@ -48,6 +48,8 @@ pub struct PendingStylePatch {
     pub grid_template_columns: Option<Arc<[GridTrack]>>,
     /// Optional uninterned CSS Grid row tracks interned on apply.
     pub grid_template_rows: Option<Arc<[GridTrack]>>,
+    /// Optional uninterned `box-shadow` list (`Some(empty)` clears shadows on hover/media).
+    pub box_shadows: Option<Arc<[BoxShadow]>>,
 }
 
 impl PendingStylePatch {
@@ -63,6 +65,7 @@ impl PendingStylePatch {
             font_variations: None,
             grid_template_columns: None,
             grid_template_rows: None,
+            box_shadows: None,
         }
     }
 
@@ -76,6 +79,7 @@ impl PendingStylePatch {
             || self.font_variations.is_some()
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
+            || self.box_shadows.is_some()
     }
 
     /// Returns `true` if neither the row patch nor staged resources have any changes.
@@ -240,6 +244,27 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages a single `box-shadow` override on this patch (e.g. hover elevation).
+    #[inline]
+    pub fn box_shadow(mut self, shadow: BoxShadow) -> Self {
+        self.box_shadows = Some(Arc::from([shadow]));
+        self
+    }
+
+    /// Stages multiple `box-shadow` layers on this patch (`empty` clears shadows to `none`).
+    #[inline]
+    pub fn box_shadows(mut self, shadows: impl Into<Vec<BoxShadow>>) -> Self {
+        self.box_shadows = Some(Arc::from(shadows.into()));
+        self
+    }
+
+    /// Explicitly clears `box-shadow` to `none` when this patch is active.
+    #[inline]
+    pub fn clear_box_shadows(mut self) -> Self {
+        self.box_shadows = Some(Arc::from([]));
+        self
+    }
+
     pub(crate) fn lower_into(
         &self,
         base: ShapeBase<'_>,
@@ -282,6 +307,14 @@ impl PendingStylePatch {
         if let Some(ref rows) = self.grid_template_rows {
             patch.set_res_id(GridLayout::TEMPLATE_ROWS, scope.intern(&GridTracks(Arc::clone(rows))));
         }
+        if let Some(ref shadows) = self.box_shadows {
+            let id = if shadows.is_empty() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                scope.intern(&BoxShadows::new(shadows.to_vec()))
+            };
+            patch.set_res_id(Visual::BOX_SHADOWS, id);
+        }
         patch
     }
 }
@@ -298,6 +331,7 @@ impl From<RowPatch> for PendingStylePatch {
             font_variations: None,
             grid_template_columns: None,
             grid_template_rows: None,
+            box_shadows: None,
         }
     }
 }

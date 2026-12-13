@@ -187,6 +187,7 @@ impl TypedStyle {
         if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
         if let Some(v) = other.drop_shadow { self.drop_shadow = Some(v); }
         if let Some(v) = other.background_pattern { self.background_pattern = Some(v); }
+        if let Some(v) = other.backdrop_filter { self.backdrop_filter = Some(v); }
         if let Some(ref v) = other.clip_path { self.clip_path = Some(v.clone()); }
         match (&mut self.border_shape, &other.border_shape) {
             (dst, Some(v)) => *dst = Some(v.clone()),

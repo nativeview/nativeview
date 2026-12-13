@@ -358,5 +358,73 @@ fn background_patterns_and_mask_fade_emit_expected_css() {
     );
 }
 
+#[test]
+fn backdrop_filter_hover_box_shadow_and_responsive_grid_span_emit_css() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, RowPatch};
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{
+        BackdropFilter, BoxShadow, BoxShadows, Interaction, Responsive, ResponsiveRules,
+        StateRules, Visual,
+    };
+    use nativeview_tables::StylePatchExt;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+
+    tx.edit::<BackdropFilter>(card).blur_radius(14.0).saturate(1.8);
+    tx.with_temp_resources(|scope| {
+        let shadow_id = scope.intern(&BoxShadows::new(vec![BoxShadow {
+            offset_x: 0.0,
+            offset_y: 12.0,
+            blur_radius: 28.0,
+            spread_radius: 0.0,
+            color: Rgba::new(15, 23, 42, 32),
+            inset: false,
+        }]));
+        let mut hover_patch = RowPatch::new().backdrop_blur(0.0);
+        hover_patch.set_res_id(Visual::BOX_SHADOWS, shadow_id);
+        let hover_rule = StateStyleRule::new(InteractionState::HOVER, hover_patch);
+        scope
+            .tx()
+            .edit::<Interaction>(card)
+            .state_rules(Some(&StateRules::new(vec![hover_rule])));
+    });
+    let media_rule = ResponsiveRule::new(
+        MediaQuery::max_width(720),
+        RowPatch::new().grid_column_span(12),
+    );
+    tx.edit::<Responsive>(card)
+        .rules(Some(&ResponsiveRules::new(vec![media_rule])));
+    tx.commit_into(&mut changes);
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    let css = &ssr.style_css;
+
+    assert!(
+        css.contains("backdrop-filter:blur(14px) saturate(180%);-webkit-backdrop-filter:blur(14px) saturate(180%);"),
+        "missing base backdrop-filter: {css}"
+    );
+    assert!(
+        css.contains("box-shadow:0 12px 28px rgba(15,23,42,"),
+        "missing hover box-shadow: {css}"
+    );
+    assert!(
+        css.contains("backdrop-filter:none;-webkit-backdrop-filter:none;"),
+        "missing hover backdrop-filter clear: {css}"
+    );
+    assert!(
+        css.contains("grid-column:span 12;"),
+        "missing responsive grid-column span 12: {css}"
+    );
+}
+
+
 
 

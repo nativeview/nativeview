@@ -117,6 +117,21 @@ impl TypedStyle {
         self
     }
 
+    /// Sets a backdrop Gaussian blur (`backdrop-filter: blur(<px>)`) for frosted-glass surfaces.
+    #[inline]
+    pub fn backdrop_blur(self, blur_radius: f32) -> Self {
+        self.backdrop_filter(blur_radius, 1.0)
+    }
+
+    /// Sets a backdrop blur and saturation multiplier (`backdrop-filter: blur(<px>) saturate(<pct>%)`).
+    #[inline]
+    pub fn backdrop_filter(mut self, blur_radius: f32, saturate: f32) -> Self {
+        let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+        let sat = if saturate.is_finite() { saturate.max(0.0) } else { 1.0 };
+        self.backdrop_filter = Some((blur, sat));
+        self
+    }
+
     /// Sets a wide-gamut or HDR solid background fill (`Display P3`, `Rec.2020`, `Linear sRGB`,
     /// `Linear Display P3`) with zero dense-table word overhead.
     #[inline]
