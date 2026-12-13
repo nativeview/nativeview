@@ -13,7 +13,7 @@ use nativeview_tables::tables::{
     Scroll, ScrollAxes, register_core_tables,
 };
 
-fn settle(scene: &mut LaidOutScene, store: &NodeStore) {
+fn settle(scene: &mut LaidOutScene<TaffyStoreLayout>, store: &NodeStore) {
     for _ in 0..600 {
         let (active, _) = scene.step_scroll_physics(store, 1.0 / 120.0);
         if !active {

@@ -53,7 +53,7 @@
 //! - [`LaidOutScene`] — Per-surface laid-out view combining a [`StoreLayoutEngine`], viewport,
 //!   [`TextMeasurer`], scroll offsets & [`ScrollPhysicsEngine`], top-layer [`OverlayState`],
 //!   CSS 2.1 Appendix E [`StackingPlan`], hit-testing, and [`FocusTraversalPolicy`].
-//! - `TaffyStoreLayout` (behind `feature = "taffy"`) — Default incremental Taffy 0.16 layout
+//! - `TaffyStoreLayout` (behind `feature = "taffy"`) — Opt-in incremental Taffy 0.16 layout
 //!   engine operating directly over `NodeStore` word columns with zero tree copies.
 //! - [`ParagraphStore`] — Zero-allocation steady-state inline paragraph compiler and run slabs.
 //! - [`overlay`] — Pure-Rust anchored overlay flip/shift/auto-size solver and submenu safe-polygon
@@ -160,7 +160,6 @@ pub use anchor::{
 };
 pub use pixel_grid::{round_to_pixel_grid, sanitize_scale_factor};
 pub use responsive::text::ResponsiveTextEnv;
-pub use scene::DefaultLayoutEngine;
 #[cfg(feature = "taffy")]
 pub use taffy_store::TaffyStoreLayout;
 pub use top::TopLayerIndex;

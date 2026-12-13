@@ -117,6 +117,7 @@ nativeview-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-backend-skia = { workspace = true }
 nativeview-button-skia = { workspace = true }
 nativeview-checkbox-skia = { workspace = true }

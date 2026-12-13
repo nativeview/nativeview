@@ -2,9 +2,9 @@
 //!
 //! Verifies via `guppy`'s `CargoSet` resolver for `wasm32-unknown-unknown` (normal edges,
 //! `include_dev = false`) that `nativeview-layout` keeps `taffy` opt-in (off in `default`) and
-//! that Web crates (`nativeview-backend-web`, `nativeview-primitives`, `nativeview-ui`,
-//! `nativeview-web-shell`, `nativeview-docs-site`, `nativeview-inspector-web`) never pull `taffy`
-//! into browser WASM builds.
+//! that Web crates (`nativeview`, `nativeview-backend-web`, `nativeview-primitives`,
+//! `nativeview-ui`, `nativeview-web-shell`, `nativeview-docs-site`, `nativeview-inspector-web`)
+//! never pull `taffy` into browser WASM builds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,6 +21,7 @@ use super::{platform_spec, rel_manifest};
 /// Workspace crates that must never pull `taffy` in their normal `wasm32-unknown-unknown`
 /// dependency closure (`[INV:web-no-taffy]`).
 pub const WEB_NO_TAFFY_CRATES: &[&str] = &[
+    "nativeview",
     "nativeview-layout",
     "nativeview-backend-web",
     "nativeview-primitives",
@@ -118,12 +119,65 @@ fn check_profile<'g>(
     }
 }
 
-fn single_feature_filter<'g>(feature_name: &'static str) -> impl FeatureFilter<'g> {
+fn named_features_filter<'g>(
+    feature_names: &'static [&'static str],
+) -> impl FeatureFilter<'g> {
     FeatureFilterFn::new(move |_, feature_id| match feature_id.label() {
         FeatureLabel::Base => true,
-        FeatureLabel::Named(name) => name == feature_name,
+        FeatureLabel::Named(name) => feature_names.contains(&name),
         FeatureLabel::OptionalDependency(_) => false,
     })
+}
+
+fn check_named_features<'g>(
+    graph: &'g PackageGraph,
+    pkg_id: &'g PackageId,
+    feature_names: &'static [&'static str],
+    violations: &mut Vec<Violation>,
+) {
+    let pkg = match graph.metadata(pkg_id) {
+        Ok(pkg) => pkg,
+        Err(err) => {
+            violations.push(Violation::new(
+                "Cargo.toml",
+                1,
+                pkg_id.repr(),
+                format!(
+                    "failed to read package metadata for `{}` in [INV:web-no-taffy]: {err}",
+                    pkg_id.repr()
+                ),
+            ));
+            return;
+        }
+    };
+    let manifest = rel_manifest(&pkg);
+    let known: BTreeSet<&str> = pkg.named_features().collect();
+    let mut missing = false;
+    for &feat in feature_names {
+        if !known.contains(feat) {
+            missing = true;
+            violations.push(Violation::new(
+                manifest.clone(),
+                1,
+                feat,
+                format!(
+                    "expected named feature `{feat}` on `{}` in [INV:web-no-taffy]; update WEB_NO_TAFFY_CRATES checks if the feature was renamed or removed",
+                    pkg.name()
+                ),
+            ));
+        }
+    }
+    if missing {
+        return;
+    }
+    let joined = feature_names.join(",");
+    check_profile(
+        graph,
+        pkg_id,
+        &format!("--no-default-features --features {joined}"),
+        named_features_filter(feature_names),
+        violations,
+    );
 }
 
 /// Enforces `[INV:web-no-taffy]` across the Cargo workspace graph.
@@ -159,9 +213,22 @@ pub fn check_web_no_taffy(graph: &PackageGraph) -> Vec<Violation> {
             &mut violations,
         );
         match crate_name {
+            "nativeview" => {
+                for feats in [
+                    &["web-core"][..],
+                    &["web"][..],
+                    &["web", "ui", "tv"][..],
+                ] {
+                    check_named_features(graph, pkg_id, feats, &mut violations);
+                }
+            }
+            "nativeview-layout" => {
+                check_named_features(graph, pkg_id, &["devtools"], &mut violations);
+            }
             "nativeview-backend-web"
             | "nativeview-primitives"
             | "nativeview-ui"
+            | "nativeview-docs-site"
             | "nativeview-inspector-web" => {
                 check_profile(
                     graph,
@@ -172,15 +239,21 @@ pub fn check_web_no_taffy(graph: &PackageGraph) -> Vec<Violation> {
                 );
             }
             "nativeview-web-shell" => {
-                for feat in ["app-studio", "app-kitchen-sink", "app-issues"] {
-                    check_profile(
-                        graph,
-                        pkg_id,
-                        &format!("--no-default-features --features {feat}"),
-                        single_feature_filter(feat),
-                        &mut violations,
-                    );
+                for feats in [
+                    &["app-studio"][..],
+                    &["app-kitchen-sink"][..],
+                    &["app-issues"][..],
+                    &["issues-probes"][..],
+                ] {
+                    check_named_features(graph, pkg_id, feats, &mut violations);
                 }
+                check_profile(
+                    graph,
+                    pkg_id,
+                    "--all-features",
+                    StandardFeatures::All,
+                    &mut violations,
+                );
             }
             _ => {}
         }

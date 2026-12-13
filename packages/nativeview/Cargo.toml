@@ -176,6 +176,7 @@ desktop = [
     "dep:nativeview-toggle",
     "nativeview-toggle/layout",
     "dep:nativeview-toggle-skia",
+    "nativeview-tv?/runtime",
 ]
 
 gpu-canvas-skia = [
@@ -583,7 +584,7 @@ nativeview-toggle = { workspace = true, optional = true }
 nativeview-toggle-skia = { workspace = true, optional = true }
 nativeview-toggle-tui = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }
-nativeview-tv = { workspace = true, optional = true }
+nativeview-tv = { version = "0.1.0", path = "../modules/tv", default-features = false, optional = true }
 nativeview-web-auth = { workspace = true, optional = true }
 nativeview-web-html = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }

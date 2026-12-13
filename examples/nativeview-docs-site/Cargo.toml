@@ -143,6 +143,7 @@ nativeview-system-env-web = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = [
     "AddEventListenerOptions",
+    "CssStyleDeclaration",
     "Document",
     "DomRect",
     "Element",
@@ -154,6 +155,7 @@ web-sys = { workspace = true, optional = true, features = [
     "Location",
     "MediaQueryList",
     "MouseEvent",
+    "Node",
     "NodeList",
     "Performance",
     "Response",

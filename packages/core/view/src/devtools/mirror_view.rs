@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_engine::devtools::{PluginSurfaceFrame, PluginUiEvent, PluginUiEventKind};
 use nativeview_reactive::{create_effect_with_payload_in_scope, current_scope_id, LocalSignal};
 use nativeview_store::wire::SubtreeMirror;
@@ -15,6 +15,42 @@ use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::events::EventListener;
 use crate::view::View;
 
+/// Read-only shared handle to a mounted [`PluginSurfaceView`]'s `remote <-> local` [`NodeId`] map.
+#[derive(Clone, Default)]
+pub struct PluginSurfaceMirrorHandle {
+    inner: Rc<RefCell<Option<(NodeId, Rc<RefCell<SubtreeMirror>>)>>>,
+}
+
+impl PluginSurfaceMirrorHandle {
+    /// Creates an unbound handle; pass it to [`PluginSurfaceView::with_mirror_handle`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Maps a remote plugin [`NodeId`] to its mirrored host [`NodeId`] (`NodeId::ROOT` maps to the
+    /// mounted preview anchor).
+    pub fn remote_to_local(&self, remote: NodeId) -> Option<NodeId> {
+        let guard = self.inner.borrow();
+        let (anchor, mirror) = guard.as_ref()?;
+        if remote == NodeId::ROOT {
+            Some(*anchor)
+        } else {
+            mirror.borrow().remote_to_local(remote)
+        }
+    }
+
+    /// Maps a mirrored host [`NodeId`] back to its remote plugin [`NodeId`].
+    pub fn local_to_remote(&self, local: NodeId) -> Option<NodeId> {
+        let guard = self.inner.borrow();
+        let (anchor, mirror) = guard.as_ref()?;
+        if local == *anchor {
+            Some(NodeId::ROOT)
+        } else {
+            mirror.borrow().local_to_remote(local)
+        }
+    }
+}
+
 /// NativeView [`View`] that mirrors an isolated plugin's `NV02` [`PluginSurfaceFrame`] stream
 /// directly into the host `NodeStore` and forwards bubbling input events via `on_event`.
 pub struct PluginSurfaceView {
@@ -22,6 +58,7 @@ pub struct PluginSurfaceView {
     frame: LocalSignal<Option<PluginSurfaceFrame>>,
     on_event: Rc<dyn Fn(PluginUiEvent)>,
     fill_available: bool,
+    mirror_handle: Option<PluginSurfaceMirrorHandle>,
 }
 
 impl PluginSurfaceView {
@@ -36,7 +73,14 @@ impl PluginSurfaceView {
             frame,
             on_event: Rc::new(on_event),
             fill_available: true,
+            mirror_handle: None,
         }
+    }
+
+    /// Binds a [`PluginSurfaceMirrorHandle`] to inspect this view's `remote <-> local` node mapping.
+    pub fn with_mirror_handle(mut self, handle: PluginSurfaceMirrorHandle) -> Self {
+        self.mirror_handle = Some(handle);
+        self
     }
 
     /// Configures this surface host as an intrinsic-height inline section (e.g. inside `Elements`).
@@ -71,6 +115,9 @@ impl View for PluginSurfaceView {
         target.push_node(cx, anchor);
 
         let mirror: Rc<RefCell<SubtreeMirror>> = Rc::new(RefCell::new(SubtreeMirror::new()));
+        if let Some(handle) = self.mirror_handle {
+            *handle.inner.borrow_mut() = Some((anchor, Rc::clone(&mirror)));
+        }
 
         // Forward bubbling events from any mirrored child node back to the plugin's ReactiveSurface.
         {
@@ -404,14 +451,20 @@ mod tests {
             Rc::new(Cell::new(None));
         let frame_slot_init = Rc::clone(&frame_slot);
 
+        let mirror_handle = PluginSurfaceMirrorHandle::new();
+        let mirror_handle_view = mirror_handle.clone();
         let mut host = ReactiveSurface::new(SurfaceId::from_raw_or_null(1), move || {
             let sig = LocalSignal::new_in_scope(ScopeId::ROOT, Some(frame0));
             frame_slot_init.set(Some(sig));
             PluginSurfaceView::new("plugin-host", sig, move |ev| {
                 *ev_sink.borrow_mut() = Some(ev);
             })
+            .with_mirror_handle(mirror_handle_view)
         });
         host.reconcile(FrameId(1));
+
+        let anchor = mirror_handle.remote_to_local(NodeId::ROOT).expect("root maps to anchor");
+        assert_eq!(mirror_handle.local_to_remote(anchor), Some(NodeId::ROOT));
 
         // Verify mirrored text and button exist in host NodeStore.
         let has_zero = host
@@ -425,6 +478,8 @@ mod tests {
             .live_nodes()
             .find(|&id| host.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == "inc-btn"))
             .expect("mirrored inc-btn");
+        let btn_remote = mirror_handle.local_to_remote(btn_local).expect("btn local->remote");
+        assert_eq!(mirror_handle.remote_to_local(btn_remote), Some(btn_local));
 
         // Simulate clicking the mirrored button in the host DevTools surface.
         let mut batch = EventBatchBuf::new();

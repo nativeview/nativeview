@@ -15,7 +15,7 @@ use InteractionEvent::{PointerCancel as Cancel, PointerDown as Down, PointerMove
 
 struct Fx {
     store: NodeStore,
-    scene: LaidOutScene,
+    scene: LaidOutScene<TaffyStoreLayout>,
     list: NodeId,
     raw: EventBatchBuf,
     out: EventBatchBuf,

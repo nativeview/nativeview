@@ -44,24 +44,12 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, SurfaceEventTracke
 use nativeview_tables::tables::{Interaction, Layout as NvLayout, Scroll};
 
 use crate::{
-    HeuristicTextMeasurer, LeafHitTestHook, LeafMeasureHook,
+    DynLayoutEngine, HeuristicTextMeasurer, LeafHitTestHook, LeafMeasureHook,
     ParagraphStore, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
     TextMeasurer, TopLayerIndex,
 };
-#[cfg(not(feature = "taffy"))]
-use crate::DynLayoutEngine;
 #[cfg(feature = "taffy")]
 use crate::TaffyStoreLayout;
-
-/// Default [`StoreLayoutEngine`] type parameter for [`LaidOutScene`]: [`TaffyStoreLayout`] when
-/// the `taffy` feature is enabled, or [`DynLayoutEngine`] otherwise.
-#[cfg(feature = "taffy")]
-pub type DefaultLayoutEngine = TaffyStoreLayout;
-
-/// Default [`StoreLayoutEngine`] type parameter for [`LaidOutScene`]: `TaffyStoreLayout` when
-/// the `taffy` feature is enabled, or [`DynLayoutEngine`] otherwise.
-#[cfg(not(feature = "taffy"))]
-pub type DefaultLayoutEngine = DynLayoutEngine;
 
 pub use close_request::CloseRequestAction;
 pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
@@ -110,7 +98,7 @@ pub use stacking::{
 /// One surface's laid-out view of a `NodeStore`.
 ///
 /// Holds zero copies of the tree: every query reads `&NodeStore` plus the engine's rects.
-pub struct LaidOutScene<L: StoreLayoutEngine = DefaultLayoutEngine> {
+pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) layout: L,
     pub(crate) viewport: Viewport,
     pub(crate) text_measurer: Arc<dyn TextMeasurer>,

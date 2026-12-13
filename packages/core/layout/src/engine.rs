@@ -2,8 +2,8 @@
 //! boxed form (`DynLayoutEngine`).
 //!
 //! Backends such as `HeadlessBackend<L>` and `SkiaBackend<L>` are generic over
-//! [`StoreLayoutEngine`] (defaulting to `TaffyStoreLayout` for zero dynamic-dispatch overhead)
-//! while also supporting dynamic runtime switching via [`DynLayoutEngine`].
+//! [`StoreLayoutEngine`] (using the opt-in `TaffyStoreLayout` behind `feature = "taffy"` for zero
+//! dynamic-dispatch overhead) while also supporting dynamic runtime switching via [`DynLayoutEngine`].
 
 use std::sync::Arc;
 

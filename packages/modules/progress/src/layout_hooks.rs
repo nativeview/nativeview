@@ -76,7 +76,7 @@ impl LeafMeasureHook for ProgressMeasureHook {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::sync::Arc;
 

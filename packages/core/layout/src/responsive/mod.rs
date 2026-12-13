@@ -1,6 +1,6 @@
 //! Engine-agnostic `@media` / `@container` cascade visitors, query-container scope tables, and
 //! responsive typography helpers shared by [`crate::DisplayEnv`], [`crate::ParagraphStore`],
-//! [`crate::scene`], and (when `feature = "taffy"` is enabled) [`crate::TaffyStoreLayout`].
+//! [`crate::scene`], and (when `feature = "taffy"` is enabled) `TaffyStoreLayout`.
 
 pub(crate) mod scope;
 pub(crate) mod text;

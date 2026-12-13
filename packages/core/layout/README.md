@@ -69,7 +69,7 @@ assert_eq!((rect.x, rect.y, rect.width, rect.height), (16.0, 16.0, 120.0, 40.0))
 - [`LaidOutScene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=LaidOutScene) — Per-surface laid-out view combining a [`StoreLayoutEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=StoreLayoutEngine), viewport,
   [`TextMeasurer`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=TextMeasurer), scroll offsets & [`ScrollPhysicsEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=ScrollPhysicsEngine), top-layer [`OverlayState`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=OverlayState),
   CSS 2.1 Appendix E [`StackingPlan`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=StackingPlan), hit-testing, and [`FocusTraversalPolicy`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=FocusTraversalPolicy).
-- `TaffyStoreLayout` (behind `feature = "taffy"`) — Default incremental Taffy 0.16 layout
+- `TaffyStoreLayout` (behind `feature = "taffy"`) — Opt-in incremental Taffy 0.16 layout
   engine operating directly over `NodeStore` word columns with zero tree copies.
 - [`ParagraphStore`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=ParagraphStore) — Zero-allocation steady-state inline paragraph compiler and run slabs.
 - [`overlay`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=overlay) — Pure-Rust anchored overlay flip/shift/auto-size solver and submenu safe-polygon

@@ -99,14 +99,14 @@ impl From<AvailableSpace> for taffy::style::AvailableSpace {
     }
 }
 
-/// Compact, zero-allocation context passed to [`LeafMeasureHook::measure`] during Taffy leaf
+/// Compact, zero-allocation context passed to [`LeafMeasureHook::measure`] during leaf
 /// measurement.
 pub struct LeafMeasureContext<'a> {
     /// Live `NodeStore` for reading the leaf's own word tables and strings.
     pub store: &'a NodeStore,
     /// The leaf node being measured.
     pub node: NodeId,
-    /// Definite border-box dimensions already known by Taffy (if any).
+    /// Definite border-box dimensions already known by the layout engine (if any).
     pub known_dimensions: Size<Option<f32>>,
     /// Available space from the parent container on each axis.
     pub available_space: Size<AvailableSpace>,
