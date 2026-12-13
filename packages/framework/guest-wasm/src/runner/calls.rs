@@ -1,4 +1,4 @@
-//! Typed `wasmi` guest export invocation wrappers, fuel refill, scratch buffers, and
+//! Engine-agnostic guest export invocation wrappers, fuel refill, scratch buffers, and
 //! unconditional trap/detach teardown ([`GuestVm`]).
 
 use std::borrow::Cow;
@@ -7,16 +7,14 @@ use std::sync::Arc;
 
 use nativeview_abi::{
     unpack_wasm_slice, DirectHostRegistry, DispatchResult, EventBatchBuf, FrameId, GuestTickDemand,
-    GuestTickResult, NvHostCallbacks, SurfaceToken, ValidatedEvents, MAX_HOST_RPC_PAYLOAD_BYTES,
-    NV_GUEST_PROPS_COLOR_SCHEME,
+    GuestTickResult, NvHostCallbacks, SurfaceToken, ValidatedEvents, NV_GUEST_PROPS_COLOR_SCHEME,
 };
 use nativeview_engine::ext::frame::TickDemand;
-use wasmi::{Memory, Store, TrapCode, TypedFunc};
 
 use crate::error::{GuestTrapKind, GuestTrapState};
 use crate::sanitize::Nv02Sanitizer;
 
-use super::imports::HostState;
+use super::backend::{BackendInstance, BackendTrap, GuestBackend};
 use super::telemetry::GuestTelemetryState;
 use super::WasmGuestLimits;
 
@@ -78,31 +76,9 @@ impl CachedTickDemand {
     }
 }
 
-type DirectMsgFn = TypedFunc<(u32, u32, u64, i32, u32, u32, u32), u32>;
-
-/// Resolved `nv_guest` v1 exports from the instantiated WASM module.
-pub(crate) struct GuestExports {
-    pub(crate) abi_info: TypedFunc<u32, u32>,
-    pub(crate) alloc: TypedFunc<u32, u32>,
-    pub(crate) free: TypedFunc<(u32, u32), ()>,
-    pub(crate) create: TypedFunc<(u32, u32, u32, u32, u32), u32>,
-    pub(crate) destroy: TypedFunc<u32, ()>,
-    pub(crate) render: TypedFunc<(u32, u64), u64>,
-    pub(crate) dispatch: TypedFunc<(u32, u32, u32), u32>,
-    pub(crate) drain_captures: TypedFunc<u32, u64>,
-    pub(crate) tick: TypedFunc<(u32, u64, u32), u64>,
-    pub(crate) collect_overrides: TypedFunc<(u32, u64), u64>,
-    pub(crate) set_props: TypedFunc<(u32, u32, u32, u32), u32>,
-    pub(crate) snapshot: TypedFunc<u32, u64>,
-    pub(crate) direct_msg: DirectMsgFn,
-    pub(crate) drain_emitted: Option<TypedFunc<u32, u64>>,
-}
-
-/// Owned `wasmi` 2.0.x sandbox VM driving one `nv_guest` instance.
+/// Owned sandbox VM driving one `nv_guest` instance over a [`BackendInstance`].
 pub(crate) struct GuestVm {
-    pub(crate) store: Store<HostState>,
-    pub(crate) memory: Memory,
-    pub(crate) exports: GuestExports,
+    pub(crate) backend: BackendInstance,
     pub(crate) handle: u32,
     pub(crate) limits: WasmGuestLimits,
     pub(crate) surface_token: SurfaceToken,
@@ -121,25 +97,6 @@ pub(crate) struct GuestVm {
     pub(crate) ev_wire_buf: Vec<u8>,
 }
 
-/// Bounds-checked linear-memory read helper keeping disjoint borrows from `GuestVm`'s scratch buffers.
-#[inline]
-pub(crate) fn read_linear_mem(
-    store: &Store<HostState>,
-    memory: Memory,
-    ptr: u32,
-    len: u32,
-) -> Option<&[u8]> {
-    if len == 0 {
-        return Some(&[]);
-    }
-    if ptr == 0 || (len as usize) > MAX_HOST_RPC_PAYLOAD_BYTES {
-        return None;
-    }
-    let start = ptr as usize;
-    let end = start.checked_add(len as usize)?;
-    memory.data(store).get(start..end)
-}
-
 impl GuestVm {
     #[inline]
     pub(crate) fn is_trapped(&self) -> bool {
@@ -149,17 +106,17 @@ impl GuestVm {
     #[inline]
     pub(crate) fn set_fuel(&mut self, fuel: u64) {
         self.last_fuel_budget = fuel;
-        let _ = self.store.set_fuel(fuel);
+        self.backend.set_fuel(fuel);
     }
 
     #[inline]
     pub(crate) fn fuel_remaining(&self) -> u64 {
-        self.store.get_fuel().unwrap_or(0)
+        self.backend.fuel_remaining()
     }
 
     #[inline]
     pub(crate) fn memory_bytes(&self) -> usize {
-        self.memory.data(&self.store).len()
+        self.backend.memory_bytes()
     }
 
     #[inline]
@@ -173,10 +130,10 @@ impl GuestVm {
             return Some((0, 0));
         }
         let len = u32::try_from(bytes.len()).ok()?;
-        let ptr = match self.exports.alloc.call(&mut self.store, len) {
+        let ptr = match self.backend.call_alloc(len) {
             Ok(p) => p,
-            Err(e) => {
-                self.record_wasmi_trap(op, &e);
+            Err(trap) => {
+                self.record_backend_trap(op, trap);
                 return None;
             }
         };
@@ -188,20 +145,14 @@ impl GuestVm {
             );
             return None;
         }
-        let start = ptr as usize;
-        let Some(end) = start.checked_add(bytes.len()) else {
-            self.record_custom_trap(GuestTrapKind::InvalidAbiOutput, op, "alloc pointer overflow");
-            return None;
-        };
-        let Some(dst) = self.memory.data_mut(&mut self.store).get_mut(start..end) else {
+        if !self.backend.write_linear_mem(ptr, bytes) {
             self.record_custom_trap(
                 GuestTrapKind::InvalidAbiOutput,
                 op,
                 "alloc pointer out of linear memory bounds",
             );
             return None;
-        };
-        dst.copy_from_slice(bytes);
+        }
         Some((ptr, len))
     }
 
@@ -209,8 +160,8 @@ impl GuestVm {
         if ptr == 0 || len == 0 || self.is_trapped() {
             return !self.is_trapped();
         }
-        if let Err(e) = self.exports.free.call(&mut self.store, (ptr, len)) {
-            self.record_wasmi_trap("nv_hybrid_free", &e);
+        if let Err(trap) = self.backend.call_free(ptr, len) {
+            self.record_backend_trap("nv_hybrid_free", trap);
             return false;
         }
         true
@@ -232,13 +183,13 @@ impl GuestVm {
             self.limits.call_fuel
         };
         self.set_fuel(budget);
-        let packed = match self.exports.render.call(&mut self.store, (self.handle, frame_id.raw())) {
+        let packed = match self.backend.call_render(self.handle, frame_id.raw()) {
             Ok(v) => {
                 self.needs_keyframe_fuel = false;
                 v
             }
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_render", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_render", trap);
                 return false;
             }
         };
@@ -247,7 +198,7 @@ impl GuestVm {
         if len == 0 {
             return false;
         }
-        let Some(raw) = read_linear_mem(&self.store, self.memory, ptr, len) else {
+        let Some(raw) = self.backend.read_linear_mem(ptr, len) else {
             self.record_custom_trap(
                 GuestTrapKind::InvalidAbiOutput,
                 "nv_guest_render",
@@ -294,11 +245,7 @@ impl GuestVm {
             return DispatchResult::empty();
         };
         self.ev_wire_buf = wire_copy;
-        let res = self
-            .exports
-            .dispatch
-            .call(&mut self.store, (self.handle, ptr, len));
-        match res {
+        match self.backend.call_dispatch(self.handle, ptr, len) {
             Ok(bits) => {
                 if !self.free_in_guest(ptr, len) {
                     return DispatchResult::empty();
@@ -306,8 +253,8 @@ impl GuestVm {
                 self.sync_telemetry(self.limits.call_fuel);
                 DispatchResult::from_bits_truncate(bits)
             }
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_dispatch", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_dispatch", trap);
                 DispatchResult::empty()
             }
         }
@@ -319,10 +266,10 @@ impl GuestVm {
             return &[];
         }
         self.set_fuel(self.limits.call_fuel);
-        let packed = match self.exports.drain_captures.call(&mut self.store, self.handle) {
+        let packed = match self.backend.call_drain_captures(self.handle) {
             Ok(v) => v,
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_drain_captures", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_drain_captures", trap);
                 return &[];
             }
         };
@@ -330,7 +277,7 @@ impl GuestVm {
         if len == 0 {
             return &[];
         }
-        let Some(raw) = read_linear_mem(&self.store, self.memory, ptr, len) else {
+        let Some(raw) = self.backend.read_linear_mem(ptr, len) else {
             self.record_custom_trap(
                 GuestTrapKind::InvalidAbiOutput,
                 "nv_guest_drain_captures",
@@ -347,14 +294,10 @@ impl GuestVm {
             return None;
         }
         self.set_fuel(self.limits.call_fuel);
-        let raw = match self
-            .exports
-            .tick
-            .call(&mut self.store, (self.handle, now_ms, phase_flags))
-        {
+        let raw = match self.backend.call_tick(self.handle, now_ms, phase_flags) {
             Ok(v) => v,
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_tick", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_tick", trap);
                 return None;
             }
         };
@@ -390,14 +333,10 @@ impl GuestVm {
             return &[];
         }
         self.set_fuel(self.limits.call_fuel);
-        let packed = match self
-            .exports
-            .collect_overrides
-            .call(&mut self.store, (self.handle, now_ms))
-        {
+        let packed = match self.backend.call_collect_overrides(self.handle, now_ms) {
             Ok(v) => v,
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_collect_overrides", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_collect_overrides", trap);
                 return &[];
             }
         };
@@ -408,7 +347,7 @@ impl GuestVm {
                 .store(false, Ordering::Release);
             return &[];
         }
-        let Some(raw) = read_linear_mem(&self.store, self.memory, ptr, len) else {
+        let Some(raw) = self.backend.read_linear_mem(ptr, len) else {
             self.record_custom_trap(
                 GuestTrapKind::InvalidAbiOutput,
                 "nv_guest_collect_overrides",
@@ -433,11 +372,7 @@ impl GuestVm {
             };
             (p, l, l != 0)
         };
-        let res = self
-            .exports
-            .set_props
-            .call(&mut self.store, (self.handle, kind, ptr, len));
-        match res {
+        match self.backend.call_set_props(self.handle, kind, ptr, len) {
             Ok(v) => {
                 if allocated && !self.free_in_guest(ptr, len) {
                     return false;
@@ -448,8 +383,8 @@ impl GuestVm {
                 }
                 dirty
             }
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_set_props", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_set_props", trap);
                 false
             }
         }
@@ -461,10 +396,10 @@ impl GuestVm {
             return &[];
         }
         self.set_fuel(self.limits.call_fuel);
-        let packed = match self.exports.snapshot.call(&mut self.store, self.handle) {
+        let packed = match self.backend.call_snapshot(self.handle) {
             Ok(v) => v,
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_snapshot", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_snapshot", trap);
                 return &[];
             }
         };
@@ -472,7 +407,7 @@ impl GuestVm {
         if len == 0 {
             return &[];
         }
-        let Some(raw) = read_linear_mem(&self.store, self.memory, ptr, len) else {
+        let Some(raw) = self.backend.read_linear_mem(ptr, len) else {
             self.record_custom_trap(
                 GuestTrapKind::InvalidAbiOutput,
                 "nv_guest_snapshot",
@@ -499,19 +434,23 @@ impl GuestVm {
         let Some((ptr, len)) = self.copy_to_guest("nv_guest_direct_msg", payload) else {
             return false;
         };
-        let res = self.exports.direct_msg.call(
-            &mut self.store,
-            (self.handle, msg_kind, id_or_service, status_or_event, flags, ptr, len),
-        );
-        match res {
+        match self.backend.call_direct_msg(
+            self.handle,
+            msg_kind,
+            id_or_service,
+            status_or_event,
+            flags,
+            ptr,
+            len,
+        ) {
             Ok(v) => {
                 if !self.free_in_guest(ptr, len) {
                     return false;
                 }
                 v != 0
             }
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_direct_msg", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_direct_msg", trap);
                 false
             }
         }
@@ -519,15 +458,14 @@ impl GuestVm {
 
     pub(crate) fn drain_emitted(&mut self) -> Option<&[u8]> {
         self.emitted_buf.clear();
-        if self.is_trapped() || self.handle == 0 {
+        if self.is_trapped() || self.handle == 0 || !self.backend.has_drain_emitted() {
             return None;
         }
-        let func = self.exports.drain_emitted?;
         self.set_fuel(self.limits.call_fuel);
-        let packed = match func.call(&mut self.store, self.handle) {
+        let packed = match self.backend.call_drain_emitted(self.handle) {
             Ok(v) => v,
-            Err(e) => {
-                self.record_wasmi_trap("nv_guest_drain_emitted", &e);
+            Err(trap) => {
+                self.record_backend_trap("nv_guest_drain_emitted", trap);
                 return None;
             }
         };
@@ -535,7 +473,7 @@ impl GuestVm {
         if len == 0 {
             return Some(&[]);
         }
-        let Some(raw) = read_linear_mem(&self.store, self.memory, ptr, len) else {
+        let Some(raw) = self.backend.read_linear_mem(ptr, len) else {
             self.record_custom_trap(
                 GuestTrapKind::InvalidAbiOutput,
                 "nv_guest_drain_emitted",
@@ -548,7 +486,7 @@ impl GuestVm {
     }
 
     pub(crate) fn set_host_callbacks(&mut self, callbacks: Option<NvHostCallbacks>) {
-        self.store.data_mut().host_callbacks = callbacks;
+        self.backend.host_core_mut().host_callbacks = callbacks;
     }
 
     /// Cleanly destroys the guest instance (only when not trapped) and unconditionally tears down
@@ -557,32 +495,19 @@ impl GuestVm {
         if self.handle != 0 && !self.is_trapped() {
             let h = core::mem::take(&mut self.handle);
             self.set_fuel(self.limits.call_fuel);
-            let _ = self.exports.destroy.call(&mut self.store, h);
+            let _ = self.backend.call_destroy(h);
         } else {
             self.handle = 0;
         }
         self.teardown_host_resources();
     }
 
-    pub(crate) fn record_wasmi_trap(
+    pub(crate) fn record_backend_trap(
         &mut self,
         operation: &'static str,
-        err: &wasmi::Error,
+        trap: BackendTrap,
     ) -> GuestTrapState {
-        let kind = match err.as_trap_code() {
-            Some(TrapCode::OutOfFuel) => GuestTrapKind::FuelExhausted,
-            _ => {
-                let msg = err.to_string();
-                if msg.contains("fuel") {
-                    GuestTrapKind::FuelExhausted
-                } else if msg.contains("memory") || msg.contains("grow") {
-                    GuestTrapKind::MemoryLimit
-                } else {
-                    GuestTrapKind::WasmTrap
-                }
-            }
-        };
-        self.record_custom_trap(kind, operation, err.to_string())
+        self.record_custom_trap(trap.kind, operation, trap.message)
     }
 
     pub(crate) fn record_custom_trap(
@@ -593,8 +518,8 @@ impl GuestVm {
     ) -> GuestTrapState {
         let fuel_remaining = self.fuel_remaining();
         let memory_bytes = self.memory_bytes();
-        let origin_id = self.store.data().proxy.origin_id().as_hex().to_owned();
-        let reload_gen = self.store.data().proxy.reload_gen();
+        let origin_id = self.backend.host_core().proxy.origin_id().as_hex().to_owned();
+        let reload_gen = self.backend.host_core().proxy.reload_gen();
         let state = GuestTrapState {
             kind,
             operation,
@@ -624,7 +549,7 @@ impl GuestVm {
             return;
         }
         self.torn_down = true;
-        let data = self.store.data_mut();
+        let data = self.backend.host_core_mut();
         data.stashed_reply = None;
         let _ = data.proxy.advance_reload_gen();
         data.dispatcher.shutdown();

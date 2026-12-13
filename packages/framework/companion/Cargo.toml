@@ -18,7 +18,6 @@ nativeview-camera = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
-nativeview-guest-wasm = { workspace = true }
 nativeview-haptics = { workspace = true }
 nativeview-http = { workspace = true, features = ["https"] }
 nativeview-interop = { workspace = true }
@@ -37,6 +36,12 @@ nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }
 tempfile = { workspace = true }
+
+[target.'cfg(all(target_vendor = "apple", not(target_os = "watchos")))'.dependencies]
+nativeview-guest-wasm = { version = "0.1.0", path = "../guest-wasm", default-features = false, features = ["engine-jsc"] }
+
+[target.'cfg(not(all(target_vendor = "apple", not(target_os = "watchos"))))'.dependencies]
+nativeview-guest-wasm = { version = "0.1.0", path = "../guest-wasm", default-features = false, features = ["engine-wasmi"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -1,5 +1,5 @@
-//! `wasmi` 2.0.x module compilation, `StoreLimits` setup, `nv_host` import linking,
-//! `nv_guest_abi_info` handshake validation, and `nv_guest_create` instantiation.
+//! Engine-agnostic guest instantiation, `nv_guest_abi_info` handshake validation, and
+//! `nv_guest_create` setup ([`GuestVm::instantiate`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -10,23 +10,24 @@ use nativeview_abi::{
 };
 use nativeview_tables::tables::core_tables_schema_hash;
 use nv_runtime::direct::wire_dispatch::{DirectWireDispatchConfig, DirectWireDispatcher};
-use wasmi::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder};
 
 use crate::error::{GuestLoadError, GuestLogBuffer};
 use crate::policy::OriginPolicyProxy;
 use crate::sanitize::Nv02Sanitizer;
 
-use super::calls::{read_linear_mem, GuestExports, GuestVm, OverrideSyncState};
-use super::imports::{register_nv_host_imports, HostState};
+use super::backend::{BackendInstance, GuestBackend, GuestEngineKind};
+use super::calls::{GuestVm, OverrideSyncState};
+use super::host_core::GuestHostCore;
 use super::queues::{GuestAsyncQueues, GuestWireSink};
 use super::telemetry::GuestTelemetryState;
 use super::WasmGuestLimits;
 
 impl GuestVm {
-    /// Compiles `wasm_bytes`, wires all 5 `nv_host` imports, enforces `nv_guest_abi_info` BEFORE
-    /// `nv_guest_create`, and returns a ready [`GuestVm`].
+    /// Compiles `wasm_bytes` on the selected [`GuestEngineKind`], wires all 5 `nv_host` imports,
+    /// enforces `nv_guest_abi_info` BEFORE `nv_guest_create`, and returns a ready [`GuestVm`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn instantiate(
+        engine_kind: GuestEngineKind,
         wasm_bytes: &[u8],
         surface_id: SurfaceId,
         platform_os: u32,
@@ -42,13 +43,6 @@ impl GuestVm {
         telemetry: Arc<GuestTelemetryState>,
     ) -> Result<Self, GuestLoadError> {
         limits.validate()?;
-
-        let mut engine_cfg = Config::default();
-        engine_cfg.consume_fuel(true);
-        let engine = Engine::new(&engine_cfg);
-
-        let module = Module::new(&engine, wasm_bytes)
-            .map_err(|e| GuestLoadError::Compile(e.to_string()))?;
 
         let reload_gen = proxy.reload_gen();
         let surface_token = SurfaceToken::new(surface_id, reload_gen as u32);
@@ -74,89 +68,21 @@ impl GuestVm {
             queues: Arc::clone(&queues),
         };
 
-        let store_limits = StoreLimitsBuilder::new()
-            .memory_size(limits.max_memory_bytes)
-            .table_elements(limits.max_table_elements)
-            .instances(1)
-            .build();
-
-        let host_state = HostState {
-            limits: store_limits,
-            proxy: Arc::clone(&proxy),
-            dispatcher: Arc::clone(&dispatcher),
+        let host_core = GuestHostCore {
+            proxy,
+            dispatcher,
             queues,
             logs,
             start_instant: Instant::now(),
             stashed_reply: None,
             host_callbacks: None,
-            memory: None,
             abi_validated: false,
         };
-        let mut store = Store::new(&engine, host_state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(limits.create_fuel)
-            .map_err(|e| GuestLoadError::Instantiate(e.to_string()))?;
 
-        let mut linker = Linker::new(&engine);
-        register_nv_host_imports(&mut linker)?;
-
-        let instance = linker
-            .instantiate_and_start(&mut store, &module)
-            .map_err(|e| GuestLoadError::Instantiate(e.to_string()))?;
-
-        let memory = instance
-            .get_memory(&store, "memory")
-            .ok_or(GuestLoadError::MissingExport("memory"))?;
-        store.data_mut().memory = Some(memory);
-
-        let exports = GuestExports {
-            abi_info: instance
-                .get_typed_func(&store, "nv_guest_abi_info")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_abi_info"))?,
-            alloc: instance
-                .get_typed_func(&store, "nv_hybrid_alloc")
-                .map_err(|_| GuestLoadError::MissingExport("nv_hybrid_alloc"))?,
-            free: instance
-                .get_typed_func(&store, "nv_hybrid_free")
-                .map_err(|_| GuestLoadError::MissingExport("nv_hybrid_free"))?,
-            create: instance
-                .get_typed_func(&store, "nv_guest_create")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_create"))?,
-            destroy: instance
-                .get_typed_func(&store, "nv_guest_destroy")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_destroy"))?,
-            render: instance
-                .get_typed_func(&store, "nv_guest_render")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_render"))?,
-            dispatch: instance
-                .get_typed_func(&store, "nv_guest_dispatch")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_dispatch"))?,
-            drain_captures: instance
-                .get_typed_func(&store, "nv_guest_drain_captures")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_drain_captures"))?,
-            tick: instance
-                .get_typed_func(&store, "nv_guest_tick")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_tick"))?,
-            collect_overrides: instance
-                .get_typed_func(&store, "nv_guest_collect_overrides")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_collect_overrides"))?,
-            set_props: instance
-                .get_typed_func(&store, "nv_guest_set_props")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_set_props"))?,
-            snapshot: instance
-                .get_typed_func(&store, "nv_guest_snapshot")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_snapshot"))?,
-            direct_msg: instance
-                .get_typed_func(&store, "nv_guest_direct_msg")
-                .map_err(|_| GuestLoadError::MissingExport("nv_guest_direct_msg"))?,
-            drain_emitted: instance.get_typed_func(&store, "nv_guest_drain_emitted").ok(),
-        };
+        let backend = BackendInstance::instantiate(engine_kind, wasm_bytes, limits, host_core)?;
 
         let mut vm = Self {
-            store,
-            memory,
-            exports,
+            backend,
             handle: 0,
             limits,
             surface_token,
@@ -181,23 +107,20 @@ impl GuestVm {
             return Err(err);
         }
         // Only unlock `nv_host_call` / `nv_host_take_reply` after `nv_guest_abi_info` succeeds.
-        vm.store.data_mut().abi_validated = true;
+        vm.backend.host_core_mut().abi_validated = true;
 
         vm.set_fuel(vm.limits.create_fuel);
-        let handle = match vm.exports.create.call(
-            &mut vm.store,
-            (
-                surface_id.raw(),
-                platform_os,
-                platform_kind,
-                color_scheme,
-                dpr.to_bits(),
-            ),
+        let handle = match vm.backend.call_create(
+            surface_id.raw(),
+            platform_os,
+            platform_kind,
+            color_scheme,
+            dpr.to_bits(),
         ) {
             Ok(h) => h,
-            Err(e) => {
-                let trap = vm.record_wasmi_trap("nv_guest_create", &e);
-                return Err(GuestLoadError::Trap(trap));
+            Err(trap) => {
+                let state = vm.record_backend_trap("nv_guest_create", trap);
+                return Err(GuestLoadError::Trap(state));
             }
         };
         if handle == 0 {
@@ -215,29 +138,28 @@ impl GuestVm {
     fn validate_abi_handshake(&mut self) -> Result<(), GuestLoadError> {
         self.set_fuel(self.limits.call_fuel);
         let ptr = self
-            .exports
-            .alloc
-            .call(&mut self.store, NV_GUEST_ABI_INFO_BYTES as u32)
-            .map_err(|e| GuestLoadError::AbiHandshakeFailed(e.to_string()))?;
+            .backend
+            .call_alloc(NV_GUEST_ABI_INFO_BYTES as u32)
+            .map_err(|e| GuestLoadError::AbiHandshakeFailed(e.message))?;
         if ptr == 0 {
             return Err(GuestLoadError::AbiHandshakeFailed(
                 "nv_hybrid_alloc(16) returned null".into(),
             ));
         }
         let written = self
-            .exports
-            .abi_info
-            .call(&mut self.store, ptr)
-            .map_err(|e| GuestLoadError::AbiHandshakeFailed(e.to_string()))?;
+            .backend
+            .call_abi_info(ptr)
+            .map_err(|e| GuestLoadError::AbiHandshakeFailed(e.message))?;
 
-        let raw_header = read_linear_mem(&self.store, self.memory, ptr, NV_GUEST_ABI_INFO_BYTES as u32)
+        let raw_header = self
+            .backend
+            .read_linear_mem(ptr, NV_GUEST_ABI_INFO_BYTES as u32)
             .map(<[u8; NV_GUEST_ABI_INFO_BYTES]>::try_from)
             .and_then(Result::ok);
 
-        self.exports
-            .free
-            .call(&mut self.store, (ptr, NV_GUEST_ABI_INFO_BYTES as u32))
-            .map_err(|e| GuestLoadError::AbiHandshakeFailed(e.to_string()))?;
+        self.backend
+            .call_free(ptr, NV_GUEST_ABI_INFO_BYTES as u32)
+            .map_err(|e| GuestLoadError::AbiHandshakeFailed(e.message))?;
 
         if written != NV_GUEST_ABI_INFO_BYTES as u32 {
             return Err(GuestLoadError::AbiHandshakeFailed(format!(

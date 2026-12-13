@@ -2,13 +2,19 @@
 //! `StoreLimits` memory/table caps, `OriginPolicyProxy`, `NV02` sanitization, host
 //! `DeclarativeMotionTickHook` + lazy `nv_guest_collect_overrides`, and unconditional trap teardown.
 
+mod backend;
 mod calls;
 mod hooks;
-mod imports;
+mod host_core;
 mod loader;
 mod queues;
 mod telemetry;
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+pub(crate) mod jsc;
+#[cfg(feature = "engine-wasmi")]
+mod wasmi;
 
+pub use backend::GuestEngineKind;
 pub use telemetry::WasmGuestTelemetry;
 
 use std::sync::atomic::Ordering;
@@ -65,6 +71,10 @@ pub struct WasmGuestLimits {
     pub max_memory_bytes: usize,
     /// Maximum WebAssembly table elements (default 10,000).
     pub max_table_elements: usize,
+    /// Injects deterministic WASM fuel-metering instrumentation on the Apple JSC backend
+    /// (default `true`). Verified first-party signed bundles may opt out when zero loop
+    /// overhead is desired while retaining Memory/Table cap enforcement.
+    pub jsc_fuel_instrumentation: bool,
 }
 
 impl Default for WasmGuestLimits {
@@ -74,6 +84,7 @@ impl Default for WasmGuestLimits {
             call_fuel: DEFAULT_CALL_FUEL,
             max_memory_bytes: DEFAULT_MAX_MEMORY_BYTES,
             max_table_elements: DEFAULT_MAX_TABLE_ELEMENTS,
+            jsc_fuel_instrumentation: true,
         }
     }
 }
@@ -116,6 +127,8 @@ pub struct WasmGuestConfig {
     pub dpr: f32,
     /// Fuel & memory limits.
     pub limits: WasmGuestLimits,
+    /// WebAssembly execution engine selection (default [`GuestEngineKind::Auto`]).
+    pub engine: GuestEngineKind,
     /// `NV02` `ImageSrc` / font URI sanitizer configuration.
     pub sanitizer: Nv02SanitizerConfig,
     /// Per-origin Direct-FFI policy configuration.
@@ -147,6 +160,7 @@ impl WasmGuestConfig {
             color_scheme: ColorScheme::Light,
             dpr: 1.0,
             limits: WasmGuestLimits::default(),
+            engine: GuestEngineKind::Auto,
             sanitizer,
             policy,
             permissions,
@@ -192,6 +206,7 @@ impl WasmGuestApp {
         ));
 
         let vm = GuestVm::instantiate(
+            config.engine,
             wasm_bytes,
             config.surface_id,
             u32::from(config.platform_os as u8),

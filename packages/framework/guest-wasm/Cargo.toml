@@ -11,6 +11,11 @@ readme = "README.md"
 keywords = ["nativeview", "wasm", "wasmi", "sandbox", "companion"]
 categories = ["wasm", "gui"]
 
+[features]
+default = ["engine-wasmi", "engine-jsc"]
+engine-wasmi = ["dep:wasmi"]
+engine-jsc = ["dep:wasmparser"]
+
 [dependencies]
 base64 = { workspace = true }
 brotli-decompressor = { workspace = true }
@@ -29,7 +34,8 @@ nativeview-http = { workspace = true, features = ["https"] }
 nativeview-storage = { workspace = true }
 ring = { workspace = true }
 sha2 = { workspace = true }
-wasmi = { workspace = true }
+wasmi = { workspace = true, optional = true }
+wasmparser = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-layout = { workspace = true }

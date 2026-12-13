@@ -1,5 +1,7 @@
-//! The 5 strictly non-re-entrant `nv_host` WASM imports (`nv_host_call`, `nv_host_take_reply`,
-//! `nv_host_wake`, `nv_host_clock_ms`, `nv_host_log`) and `wasmi` [`HostState`].
+//! Engine-agnostic guest host state ([`GuestHostCore`]), linear memory abstraction
+//! ([`GuestMemoryAccess`]), and the 5 strictly non-re-entrant `nv_host` import handlers.
+
+#![cfg_attr(not(feature = "engine-wasmi"), allow(dead_code))]
 
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -12,16 +14,14 @@ use nativeview_abi::{
 };
 use nativeview_codec::{ByteSink, ByteWriter};
 use nv_runtime::direct::wire_dispatch::{DirectCallTag, DirectWireDispatcher};
-use wasmi::{Caller, Linker, Memory, StoreLimits};
 
-use crate::error::{GuestLoadError, GuestLogBuffer, GuestLogLevel, MAX_LOG_MESSAGE_BYTES};
+use crate::error::{GuestLogBuffer, GuestLogLevel, MAX_LOG_MESSAGE_BYTES};
 use crate::policy::{OriginPolicyProxy, ProxyAction, SVC_NOTIFICATIONS};
 
 use super::queues::{GuestAsyncQueues, PendingAsyncCall, MAX_PENDING_ASYNC_CALLS};
 
-/// Mutable host state owned by the `wasmi::Store<HostState>`.
-pub(crate) struct HostState {
-    pub(crate) limits: StoreLimits,
+/// Engine-agnostic mutable host state shared by all WASM execution backends.
+pub(crate) struct GuestHostCore {
     pub(crate) proxy: Arc<OriginPolicyProxy>,
     pub(crate) dispatcher: Arc<DirectWireDispatcher>,
     pub(crate) queues: Arc<GuestAsyncQueues>,
@@ -29,101 +29,48 @@ pub(crate) struct HostState {
     pub(crate) start_instant: Instant,
     pub(crate) stashed_reply: Option<Vec<u8>>,
     pub(crate) host_callbacks: Option<NvHostCallbacks>,
-    pub(crate) memory: Option<Memory>,
     pub(crate) abi_validated: bool,
 }
 
 // SAFETY: `NvHostCallbacks` is a plain C function-pointer table whose `host_ctx` is only
 // dereferenced on the surface owner thread while `WasmGuestApp` is bound to `SurfaceRuntime`.
-unsafe impl Send for HostState {}
+unsafe impl Send for GuestHostCore {}
 
-impl HostState {
+impl GuestHostCore {
+    #[inline]
     pub(crate) fn monotonic_ms(&self) -> u64 {
         self.start_instant.elapsed().as_millis() as u64
     }
 }
 
-/// Registers all 5 strictly non-re-entrant `nv_host` imports on `linker`.
-pub(crate) fn register_nv_host_imports(linker: &mut Linker<HostState>) -> Result<(), GuestLoadError> {
-    linker
-        .func_wrap(
-            "nv_host",
-            "nv_host_call",
-            |mut caller: Caller<'_, HostState>,
-             service_id: u32,
-             schema_hash: u64,
-             method_id: u32,
-             req_ptr: u32,
-             req_len: u32,
-             resp_ptr: u32,
-             resp_cap: u32,
-             resp_len_out: u32,
-             async_req_id: u64|
-             -> i32 {
-                handle_nv_host_call(
-                    &mut caller,
-                    service_id,
-                    schema_hash,
-                    method_id,
-                    req_ptr,
-                    req_len,
-                    resp_ptr,
-                    resp_cap,
-                    resp_len_out,
-                    async_req_id,
-                )
-            },
-        )
-        .map_err(|e| GuestLoadError::Instantiate(e.to_string()))?;
+/// Engine-agnostic view over a guest instance's linear memory during an `nv_host_*` import call.
+pub(crate) trait GuestMemoryAccess {
+    /// Total byte length of guest linear memory (0 if memory is not yet bound).
+    fn byte_len(&self) -> usize;
 
-    linker
-        .func_wrap(
-            "nv_host",
-            "nv_host_take_reply",
-            |mut caller: Caller<'_, HostState>, resp_ptr: u32, resp_len: u32| -> i32 {
-                handle_nv_host_take_reply(&mut caller, resp_ptr, resp_len)
-            },
-        )
-        .map_err(|e| GuestLoadError::Instantiate(e.to_string()))?;
+    /// Copies `len` bytes starting at `ptr` out of guest linear memory.
+    fn read_bytes(&self, ptr: u32, len: u32) -> Result<Vec<u8>, NvModStatus>;
 
-    linker
-        .func_wrap("nv_host", "nv_host_wake", |caller: Caller<'_, HostState>| {
-            caller.data().queues.trigger_wake();
-        })
-        .map_err(|e| GuestLoadError::Instantiate(e.to_string()))?;
+    /// Borrows `len` bytes starting at `ptr` from guest linear memory.
+    fn read_slice(&self, ptr: u32, len: u32) -> Result<&[u8], NvModStatus>;
 
-    linker
-        .func_wrap(
-            "nv_host",
-            "nv_host_clock_ms",
-            |caller: Caller<'_, HostState>, kind: u32| -> u64 {
-                match kind {
-                    NV_HOST_CLOCK_MONOTONIC => caller.data().monotonic_ms(),
-                    NV_HOST_CLOCK_WALL_UTC => SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis() as u64),
-                    _ => 0,
-                }
-            },
-        )
-        .map_err(|e| GuestLoadError::Instantiate(e.to_string()))?;
+    /// Copies `bytes` into guest linear memory starting at `ptr`.
+    fn write_bytes(&mut self, ptr: u32, bytes: &[u8]) -> Result<(), NvModStatus>;
 
-    linker
-        .func_wrap(
-            "nv_host",
-            "nv_host_log",
-            |caller: Caller<'_, HostState>, level: u32, ptr: u32, len: u32| {
-                handle_nv_host_log(&caller, level, ptr, len);
-            },
-        )
-        .map_err(|e| GuestLoadError::Instantiate(e.to_string()))?;
-
-    Ok(())
+    /// Writes a little-endian `u32` to `ptr`, ignoring null (`ptr == 0`).
+    fn write_u32(&mut self, ptr: u32, val: u32) -> Result<(), NvModStatus> {
+        if ptr == 0 {
+            return Ok(());
+        }
+        self.write_bytes(ptr, &val.to_le_bytes())
+    }
 }
 
+/// Handles `nv_host.nv_host_call` against `core` and `mem`.
 #[allow(clippy::too_many_arguments)]
-fn handle_nv_host_call(
-    caller: &mut Caller<'_, HostState>,
+pub(crate) fn handle_nv_host_call(
+    core: &mut GuestHostCore,
+    mem: &mut impl GuestMemoryAccess,
     service_id: u32,
     schema_hash: u64,
     method_id: u32,
@@ -135,10 +82,10 @@ fn handle_nv_host_call(
     async_req_id: u64,
 ) -> i32 {
     // Clearing any forgotten stashed sync reply prevents stale replies from leaking across calls.
-    caller.data_mut().stashed_reply = None;
+    core.stashed_reply = None;
 
     // Reject any host call attempted during WASM `start` or before `nv_guest_abi_info` passes.
-    if !caller.data().abi_validated {
+    if !core.abi_validated {
         return NvModStatus::PermissionDenied.as_i32();
     }
 
@@ -147,7 +94,7 @@ fn handle_nv_host_call(
     }
 
     // Read request bytes out of guest linear memory (non-re-entrant, bounds-checked).
-    let req_bytes = match read_guest_bytes(caller, req_ptr, req_len) {
+    let req_bytes = match mem.read_bytes(req_ptr, req_len) {
         Ok(b) => b,
         Err(st) => return st.as_i32(),
     };
@@ -155,7 +102,8 @@ fn handle_nv_host_call(
     // Policy-checked `NV_IFACE_HOST = 5` `SERVICE_WINDOW` calls (block arbitrary `SERVICE_CHANNEL`).
     if service_id == SERVICE_WINDOW {
         return handle_service_window(
-            caller,
+            core,
+            mem,
             method_id,
             async_req_id,
             &req_bytes,
@@ -170,8 +118,8 @@ fn handle_nv_host_call(
     // (meaning `on_reply` will never fire) or `on_reply` consumes it on completion.
     if method_id == 0 {
         if async_req_id != 0 {
-            let dispatcher = Arc::clone(&caller.data().dispatcher);
-            let queues = Arc::clone(&caller.data().queues);
+            let dispatcher = Arc::clone(&core.dispatcher);
+            let queues = Arc::clone(&core.queues);
             let matching_ids: Vec<u64> = queues
                 .pending_calls
                 .lock()
@@ -193,15 +141,23 @@ fn handle_nv_host_call(
         return NvModStatus::Ok.as_i32();
     }
 
-    let proxy = Arc::clone(&caller.data().proxy);
-    let dispatcher = Arc::clone(&caller.data().dispatcher);
-    let queues = Arc::clone(&caller.data().queues);
+    let proxy = Arc::clone(&core.proxy);
+    let dispatcher = Arc::clone(&core.dispatcher);
+    let queues = Arc::clone(&core.queues);
 
     match proxy.evaluate_call(service_id, method_id, &req_bytes) {
         ProxyAction::Deny(status) => status.as_i32(),
         ProxyAction::LocalReply { status, payload } => {
             if async_req_id == 0 {
-                write_sync_reply(caller, status.as_i32(), &payload, resp_ptr, resp_cap, resp_len_out)
+                write_sync_reply(
+                    core,
+                    mem,
+                    status.as_i32(),
+                    &payload,
+                    resp_ptr,
+                    resp_cap,
+                    resp_len_out,
+                )
             } else {
                 queues.push_completion(async_req_id, status.as_i32(), payload);
                 NvModStatus::Ok.as_i32()
@@ -221,7 +177,15 @@ fn handle_nv_host_call(
                 }
             }
             if async_req_id == 0 {
-                write_sync_reply(caller, NvModStatus::Ok.as_i32(), &[], resp_ptr, resp_cap, resp_len_out)
+                write_sync_reply(
+                    core,
+                    mem,
+                    NvModStatus::Ok.as_i32(),
+                    &[],
+                    resp_ptr,
+                    resp_cap,
+                    resp_len_out,
+                )
             } else {
                 queues.push_completion(async_req_id, NvModStatus::Ok.as_i32(), Vec::new());
                 NvModStatus::Ok.as_i32()
@@ -240,11 +204,22 @@ fn handle_nv_host_call(
                         (st, filtered.into_owned())
                     },
                 );
-                write_sync_reply(caller, status, &reply_owned, resp_ptr, resp_cap, resp_len_out)
+                write_sync_reply(
+                    core,
+                    mem,
+                    status,
+                    &reply_owned,
+                    resp_ptr,
+                    resp_cap,
+                    resp_len_out,
+                )
             } else {
                 let internal_call_id = queues.next_call_id();
                 {
-                    let mut map = queues.pending_calls.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut map = queues
+                        .pending_calls
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
                     if map.len() >= MAX_PENDING_ASYNC_CALLS {
                         return NvModStatus::IoError.as_i32();
                     }
@@ -260,15 +235,25 @@ fn handle_nv_host_call(
                     group: proxy.reload_gen(),
                     call_id: internal_call_id,
                 };
-                dispatcher.call(tag, InterfaceId(service_id), expected_schema, method_id, &req);
+                dispatcher.call(
+                    tag,
+                    InterfaceId(service_id),
+                    expected_schema,
+                    method_id,
+                    &req,
+                );
                 NvModStatus::Ok.as_i32()
             }
         }
     }
 }
 
-fn handle_service_window(
-    caller: &mut Caller<'_, HostState>,
+/// Handles `SERVICE_WINDOW` calls (`METHOD_WINDOW_REQUEST_FRAME` and local-dev
+/// `METHOD_WINDOW_SET_INSPECTOR`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn handle_service_window(
+    core: &mut GuestHostCore,
+    mem: &mut impl GuestMemoryAccess,
     method_id: u32,
     request_id: u64,
     req: &[u8],
@@ -277,15 +262,15 @@ fn handle_service_window(
     resp_len_out: u32,
 ) -> i32 {
     if method_id == METHOD_WINDOW_REQUEST_FRAME {
-        caller.data().queues.trigger_wake();
-        let _ = write_u32_to_guest(caller, resp_len_out, 0);
+        core.queues.trigger_wake();
+        let _ = mem.write_u32(resp_len_out, 0);
         return NvModStatus::Ok.as_i32();
     }
     // `METHOD_WINDOW_SET_INSPECTOR` is restricted to explicit local dev mode.
     if method_id != METHOD_WINDOW_SET_INSPECTOR {
         return NvModStatus::PermissionDenied.as_i32();
     }
-    if !caller.data().proxy.allow_local_dev() {
+    if !core.proxy.allow_local_dev() {
         return NvModStatus::PermissionDenied.as_i32();
     }
     // Validate guest response buffer range BEFORE allocating any host scratch buffer.
@@ -294,17 +279,14 @@ fn handle_service_window(
         return NvModStatus::InvalidArg.as_i32();
     }
     if cap > 0 {
-        let Some(mem) = caller.data().memory else {
-            return NvModStatus::InternalError.as_i32();
-        };
         let Some(end) = (resp_ptr as usize).checked_add(cap) else {
             return NvModStatus::InvalidArg.as_i32();
         };
-        if end > mem.data(&*caller).len() {
+        if end > mem.byte_len() {
             return NvModStatus::InvalidArg.as_i32();
         }
     }
-    let Some(cb) = caller.data().host_callbacks else {
+    let Some(cb) = core.host_callbacks else {
         return NvModStatus::Unsupported.as_i32();
     };
     let Some(invoke) = cb.invoke else {
@@ -340,54 +322,80 @@ fn handle_service_window(
         _ => NvModStatus::InternalError.as_i32(),
     };
     let written = out_len.min(out_buf.len());
-    write_sync_reply(caller, status, &out_buf[..written], resp_ptr, resp_cap, resp_len_out)
+    write_sync_reply(
+        core,
+        mem,
+        status,
+        &out_buf[..written],
+        resp_ptr,
+        resp_cap,
+        resp_len_out,
+    )
 }
 
-fn handle_nv_host_take_reply(
-    caller: &mut Caller<'_, HostState>,
+/// Handles `nv_host.nv_host_take_reply`.
+pub(crate) fn handle_nv_host_take_reply(
+    core: &mut GuestHostCore,
+    mem: &mut impl GuestMemoryAccess,
     resp_ptr: u32,
     resp_len: u32,
 ) -> i32 {
-    if !caller.data().abi_validated {
+    if !core.abi_validated {
         return NvModStatus::PermissionDenied.as_i32();
     }
     // Always clear stash immediately even if caller passes a mismatched length.
-    let Some(stashed) = caller.data_mut().stashed_reply.take() else {
+    let Some(stashed) = core.stashed_reply.take() else {
         return NvModStatus::InvalidArg.as_i32();
     };
     if resp_len as usize != stashed.len() {
         return NvModStatus::InvalidArg.as_i32();
     }
-    match write_guest_bytes(caller, resp_ptr, &stashed) {
+    match mem.write_bytes(resp_ptr, &stashed) {
         Ok(()) => NvModStatus::Ok.as_i32(),
         Err(st) => st.as_i32(),
     }
 }
 
-fn handle_nv_host_log(caller: &Caller<'_, HostState>, level: u32, ptr: u32, len: u32) {
-    let clamped_len = (len as usize).min(MAX_LOG_MESSAGE_BYTES);
-    let monotonic_ms = caller.data().monotonic_ms();
-    let Some(mem) = caller.data().memory else {
+/// Handles `nv_host.nv_host_wake`.
+pub(crate) fn handle_nv_host_wake(core: &GuestHostCore) {
+    core.queues.trigger_wake();
+}
+
+/// Handles `nv_host.nv_host_clock_ms`.
+pub(crate) fn handle_nv_host_clock_ms(core: &GuestHostCore, kind: u32) -> u64 {
+    match kind {
+        NV_HOST_CLOCK_MONOTONIC => core.monotonic_ms(),
+        NV_HOST_CLOCK_WALL_UTC => SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64),
+        _ => 0,
+    }
+}
+
+/// Handles `nv_host.nv_host_log`.
+pub(crate) fn handle_nv_host_log(
+    core: &GuestHostCore,
+    mem: &impl GuestMemoryAccess,
+    level: u32,
+    ptr: u32,
+    len: u32,
+) {
+    let clamped_len = (len as usize).min(MAX_LOG_MESSAGE_BYTES) as u32;
+    let monotonic_ms = core.monotonic_ms();
+    let Ok(slice) = mem.read_slice(ptr, clamped_len) else {
         return;
     };
-    let data = mem.data(caller);
-    let start = ptr as usize;
-    let Some(end) = start.checked_add(clamped_len) else {
-        return;
-    };
-    let Some(slice) = data.get(start..end) else {
-        return;
-    };
-    caller
-        .data()
-        .logs
+    core.logs
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(GuestLogLevel::from_raw(level), monotonic_ms, slice);
 }
 
-fn write_sync_reply(
-    caller: &mut Caller<'_, HostState>,
+/// Writes a synchronous reply into guest linear memory, stashing overflow replies for
+/// `nv_host_take_reply`.
+pub(crate) fn write_sync_reply(
+    core: &mut GuestHostCore,
+    mem: &mut impl GuestMemoryAccess,
     status: i32,
     payload: &[u8],
     resp_ptr: u32,
@@ -395,82 +403,26 @@ fn write_sync_reply(
     resp_len_out: u32,
 ) -> i32 {
     if payload.len() > MAX_HOST_RPC_PAYLOAD_BYTES {
-        let _ = write_u32_to_guest(caller, resp_len_out, 0);
+        let _ = mem.write_u32(resp_len_out, 0);
         return NvModStatus::InvalidArg.as_i32();
     }
     if payload.len() > (resp_cap as usize) {
         if status == NvModStatus::Ok.as_i32() {
-            caller.data_mut().stashed_reply = Some(payload.to_vec());
-            if write_u32_to_guest(caller, resp_len_out, payload.len() as u32).is_err() {
-                caller.data_mut().stashed_reply = None;
+            core.stashed_reply = Some(payload.to_vec());
+            if mem.write_u32(resp_len_out, payload.len() as u32).is_err() {
+                core.stashed_reply = None;
                 return NvModStatus::InvalidArg.as_i32();
             }
             return NV_GUEST_STATUS_BUFFER_TOO_SMALL;
         }
-        let _ = write_u32_to_guest(caller, resp_len_out, 0);
+        let _ = mem.write_u32(resp_len_out, 0);
         return status;
     }
-    if !payload.is_empty() && write_guest_bytes(caller, resp_ptr, payload).is_err() {
+    if !payload.is_empty() && mem.write_bytes(resp_ptr, payload).is_err() {
         return NvModStatus::InvalidArg.as_i32();
     }
-    if resp_len_out != 0 && write_u32_to_guest(caller, resp_len_out, payload.len() as u32).is_err() {
+    if resp_len_out != 0 && mem.write_u32(resp_len_out, payload.len() as u32).is_err() {
         return NvModStatus::InvalidArg.as_i32();
     }
     status
-}
-
-fn read_guest_bytes(
-    caller: &Caller<'_, HostState>,
-    ptr: u32,
-    len: u32,
-) -> Result<Vec<u8>, NvModStatus> {
-    if len == 0 {
-        return Ok(Vec::new());
-    }
-    let Some(mem) = caller.data().memory else {
-        return Err(NvModStatus::InternalError);
-    };
-    let start = ptr as usize;
-    let end = start
-        .checked_add(len as usize)
-        .ok_or(NvModStatus::InvalidArg)?;
-    let slice = mem
-        .data(caller)
-        .get(start..end)
-        .ok_or(NvModStatus::InvalidArg)?;
-    Ok(slice.to_vec())
-}
-
-fn write_guest_bytes(
-    caller: &mut Caller<'_, HostState>,
-    ptr: u32,
-    bytes: &[u8],
-) -> Result<(), NvModStatus> {
-    if bytes.is_empty() {
-        return Ok(());
-    }
-    let Some(mem) = caller.data().memory else {
-        return Err(NvModStatus::InternalError);
-    };
-    let start = ptr as usize;
-    let end = start
-        .checked_add(bytes.len())
-        .ok_or(NvModStatus::InvalidArg)?;
-    let dst = mem
-        .data_mut(caller)
-        .get_mut(start..end)
-        .ok_or(NvModStatus::InvalidArg)?;
-    dst.copy_from_slice(bytes);
-    Ok(())
-}
-
-fn write_u32_to_guest(
-    caller: &mut Caller<'_, HostState>,
-    ptr: u32,
-    val: u32,
-) -> Result<(), NvModStatus> {
-    if ptr == 0 {
-        return Ok(());
-    }
-    write_guest_bytes(caller, ptr, &val.to_le_bytes())
 }

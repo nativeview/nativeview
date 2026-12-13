@@ -17,7 +17,8 @@ use nativeview_abi::{
 use nativeview_codec::{ByteReader, DEFAULT_MAX_BYTES};
 use nativeview_engine::{RuntimeApp, Viewport};
 use nativeview_guest_wasm::{
-    GuestLoadError, GuestTrapKind, PermissionStore, WasmGuestApp, WasmGuestConfig, WasmGuestLimits,
+    GuestEngineKind, GuestLoadError, GuestTrapKind, PermissionStore, WasmGuestApp, WasmGuestConfig,
+    WasmGuestLimits,
 };
 use nativeview_tables::tables::core_tables_schema_hash;
 use nv_runtime::SurfaceRuntime;
@@ -26,8 +27,7 @@ use e2e_fixture::{
     compile_real_guest_wasm, read_root_opacity, read_root_text, SyntheticGuestSpec,
 };
 
-#[test]
-fn incompatible_abi_is_rejected_before_guest_create() {
+fn run_incompatible_abi_is_rejected_before_guest_create(engine: GuestEngineKind) {
     let spec = SyntheticGuestSpec {
         abi_version: 999,
         schema_hash: 0xDEAD_BEEF,
@@ -38,7 +38,8 @@ fn incompatible_abi_is_rejected_before_guest_create() {
     let wasm = spec.build();
 
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
+    let mut cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
+    cfg.engine = engine;
     let err = match WasmGuestApp::load(&wasm, cfg) {
         Err(e) => e,
         Ok(_) => panic!("incompatible ABI must be rejected"),
@@ -54,11 +55,26 @@ fn incompatible_abi_is_rejected_before_guest_create() {
     );
 }
 
+#[cfg(feature = "engine-wasmi")]
 #[test]
-fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery() {
+fn incompatible_abi_is_rejected_before_guest_create() {
+    run_incompatible_abi_is_rejected_before_guest_create(GuestEngineKind::Wasmi);
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn incompatible_abi_is_rejected_before_guest_create_jsc() {
+    run_incompatible_abi_is_rejected_before_guest_create(GuestEngineKind::Jsc);
+}
+
+fn run_real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
+    engine: GuestEngineKind,
+) {
     let wasm = compile_real_guest_wasm();
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
+    let mut cfg =
+        WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
+    cfg.engine = engine;
     let mut trap_cfg = cfg.clone();
     trap_cfg.limits = WasmGuestLimits {
         call_fuel: 2_000_000,
@@ -194,6 +210,22 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
     assert!(read_root_text(&rt).contains("route=/|scheme=light|clicks=0"));
 }
 
+#[cfg(feature = "engine-wasmi")]
+#[test]
+fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery() {
+    run_real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
+        GuestEngineKind::Wasmi,
+    );
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery_jsc() {
+    run_real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
+        GuestEngineKind::Jsc,
+    );
+}
+
 #[repr(C)]
 struct MockHostOps {
     hdr: DirectOpsHeader,
@@ -292,14 +324,17 @@ fn register_mock_service(
     let _ = DirectWireBridgeRegistry::global().register_wire_bridge(iid, schema, bridge);
 }
 
-#[test]
-fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher() {
+fn run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(
+    engine: GuestEngineKind,
+) {
     register_mock_service(0x0012, mock_secure_store_bridge);
     register_mock_service(0x001C, mock_video_bridge);
 
     let wasm = compile_real_guest_wasm();
     let perms = Arc::new(PermissionStore::in_memory());
-    let cfg = WasmGuestConfig::new(SurfaceId::new(2, 0), "https://nativeview.org", Arc::clone(&perms));
+    let mut cfg =
+        WasmGuestConfig::new(SurfaceId::new(2, 0), "https://nativeview.org", Arc::clone(&perms));
+    cfg.engine = engine;
     let mut app = WasmGuestApp::load(wasm, cfg).expect("load guest");
 
     let entry = [NvMapEntry {
@@ -338,4 +373,16 @@ fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher() {
     // Verify video::close_session reached the mock host bridge with session_id 77!
     let closed = RECORDED_VIDEO_CLOSED.get().unwrap().lock().unwrap().clone();
     assert!(closed.contains(&77), "expected video session 77 closed, got {closed:?}");
+}
+
+#[cfg(feature = "engine-wasmi")]
+#[test]
+fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher() {
+    run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(GuestEngineKind::Wasmi);
+}
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher_jsc() {
+    run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(GuestEngineKind::Jsc);
 }
