@@ -5484,6 +5484,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "wasmi",
+ "wasmparser",
 ]
 
 [[package]]
