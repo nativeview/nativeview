@@ -7403,6 +7403,7 @@ dependencies = [
  "nativeview-svg",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "simplecss",
  "usvg",
 ]
 

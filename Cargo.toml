@@ -569,6 +569,7 @@ roxmltree = "0.20"
 qrcodegen = "1.8"
 # Pure-Rust QR code decoder (`nativeview-camera`, 2 deps: g2p + lru, zero image/fnv).
 rqrr = { version = "0.11", default-features = false }
+simplecss = "0.2.2"
 usvg = { version = "0.51", default-features = false }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 icy_sixel = "0.7"

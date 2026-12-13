@@ -175,7 +175,17 @@ fn invalid_large_documents_report_the_file_and_the_reason() {
     ] {
         let large = padded(&markup, MAX_SVG_MARKUP_BYTES + 1);
         let e = bake_source("invalid-large.svg", &large).expect_err(reason);
-        assert!(e.contains("invalid-large.svg") && e.contains(reason), "{e}");
+        assert!(e.contains("invalid-large.svg"), "{e}");
+        if matches!(reason, "nodes" | "nesting" | "shape" | "command") {
+            assert!(e.contains("limit"), "{e}");
+            let fallback = crate::lower::lower_via_usvg(&large).expect_err(reason);
+            assert!(
+                fallback.to_ascii_lowercase().contains(reason),
+                "{reason}: {fallback}"
+            );
+        } else {
+            assert!(e.contains(reason), "{e}");
+        }
     }
     let e = bake_source("invalid-encoding.svg", [0xff]).expect_err("not UTF-8");
     assert!(
@@ -260,7 +270,7 @@ fn local_paths_use_the_picture_limits_without_relaxing_the_runtime_parser() {
             assert_eq!(p.shapes()[0].path.len(), commands);
         } else {
             let e = bake_source("path.svg", path).expect_err("one over the wire limit");
-            assert!(e.contains("path commands"), "{e}");
+            assert!(e.contains("limit"), "{e}");
         }
     }
 }
@@ -275,9 +285,59 @@ fn repeated_clip_geometry_is_charged_to_the_picture_budget_in_both_parsers() {
             r#"<svg viewBox="0 0 2 2">{css}<defs><clipPath id="c"><path d="M0 0{path}Z"/></clipPath></defs>{copies}</svg>"#
         );
         let e = bake_source("many-clips.svg", xml).expect_err("expanded picture is too large");
-        assert!(
-            e.contains("many-clips.svg") && e.contains("path commands"),
-            "{e}"
+        assert!(e.contains("many-clips.svg") && e.contains("limit"), "{e}");
+    }
+}
+
+#[test]
+fn fallback_keeps_non_default_viewport_alignment() {
+    for (mode, first_x, last_x) in [
+        ("xMinYMin meet", 0.0, 100.0),
+        ("xMaxYMid meet", 100.0, 200.0),
+        ("none", 0.0, 200.0),
+    ] {
+        let xml = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"
+            viewBox="0 0 100 100" preserveAspectRatio="{mode}">
+            <path d="M0 0 H100 V100 Z"/></svg>"#
+        );
+        let art = picture("alignment.svg", &xml);
+        assert_eq!(art.view_box, (0.0, 0.0, 200.0, 100.0), "{mode}");
+        let path = &art.shapes()[0].path;
+        assert_eq!(path[0], VectorPathCmd::MoveTo(first_x, 0.0), "{mode}");
+        assert_eq!(path[1], VectorPathCmd::LineTo(last_x, 0.0), "{mode}");
+    }
+}
+
+#[test]
+fn fallback_preserves_tint_in_decoded_css_and_presentation_attributes() {
+    for (root, style, inline) in [
+        ("", "", r#"style="stroke:current&#67;olor""#),
+        ("", "", r#"style="STROKE: currentcolor !important""#),
+        (r#"color="INHERIT""#, "", r#"stroke="currentColor""#),
+        ("", ".edge { stroke: currentcolor }", ""),
+        ("", ".edge { stroke: current&#67;olor }", ""),
+        ("", ".edge { STROKE: CuRrEnTcOlOr !important; }", ""),
+        ("", "<![CDATA[.edge { stroke: currentcolor }]]>", ""),
+    ] {
+        let xml = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" {root}>
+            <style>.edge {{fill:none}} {style}</style>
+            <path class="edge" {inline} d="M1 1L4 5L8 9Z" />
+            <path class="red" d="M0 0H1V1Z" fill="red"/>
+        </svg>"#
+        );
+        let art = picture("css-tint.svg", &xml);
+        assert_eq!(art.shapes().len(), 2, "{xml}");
+        assert_eq!(
+            art.shapes()[0].stroke,
+            Some(Paint::CurrentColor { alpha: 255 }),
+            "{xml}"
+        );
+        assert_eq!(
+            art.shapes()[1].fill,
+            Some(Paint::Color(ColorRgba::rgb(255, 0, 0))),
+            "{xml}"
         );
     }
 }

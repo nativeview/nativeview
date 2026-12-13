@@ -20,7 +20,7 @@ use crate::paint::{
     build_shape, lower_fill, lower_stroke, to_affine, transform_ts_path,
 };
 
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
+pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const SENTINEL_A_HEX: &str = "#01fe02";
 const SENTINEL_B_HEX: &str = "#fe01fd";
 
@@ -28,7 +28,7 @@ const SENTINEL_B_HEX: &str = "#fe01fd";
 /// into an [`SvgPicture`].
 pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
     let parsed = parse_xml(markup)?;
-    let normalized = normalize_paint_attributes(&parsed);
+    let normalized = crate::css_paint::normalize(&parsed);
     let markup = normalized.as_deref().unwrap_or(markup);
     let doc = if normalized.is_some() { parse_xml(markup)? } else { parsed };
     let root = doc.root_element();
@@ -68,7 +68,11 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
 
     // usvg bakes the root viewport into every absolute transform. NativeView fits the
     // picture at draw time, so undo that fit exactly once for paths, paints and scopes.
-    let view_box = authored_box.unwrap_or((0.0, 0.0, w, h));
+    // A non-default alignment or slice has already been applied by usvg. Keep its
+    // rendered viewport: undoing a centered meet here would shift or clip the art.
+    let centered = matches!(root.attribute("preserveAspectRatio").map(str::trim),
+        None | Some("xMidYMid" | "xMidYMid meet"));
+    let view_box = authored_box.filter(|_| centered).unwrap_or((0.0, 0.0, w, h));
     let (scale, x, y) = view_box_transform(view_box, 0.0, 0.0, w, h)
         .ok_or("invalid SVG viewBox transform")?;
     let mut ctx = LowerCtx {
@@ -113,65 +117,6 @@ fn parse_xml(markup: &str) -> Result<Document<'_>, String> {
         ..Default::default()
     };
     Document::parse_with_options(markup, options).map_err(|e| format!("malformed SVG markup: {e}"))
-}
-
-/// usvg recognizes only the exact paint spelling `currentColor`. On the `color`
-/// property itself it means inheritance. Normalize just these XML values, leaving
-/// IDs, URLs, other styles and path data untouched. Copy at most once in source order.
-fn normalize_paint_attributes(doc: &Document<'_>) -> Option<String> {
-    fn keyword(name: &str, value: &str) -> Option<&'static str> {
-        let canonical = match name {
-            "color" => "inherit",
-            "fill" | "stroke" | "stop-color" | "flood-color" => "currentColor",
-            _ => return None,
-        };
-        value.trim().eq_ignore_ascii_case("currentColor").then_some(canonical)
-    }
-
-    let xml = doc.input_text();
-    let mut out = String::new();
-    let mut cursor = 0;
-    let mut replace = |span: std::ops::Range<usize>, value: &str| {
-        if &xml[span.clone()] != value {
-            out.push_str(&xml[cursor..span.start]);
-            out.push_str(value);
-            cursor = span.end;
-        }
-    };
-    let root = doc.root_element();
-    for node in root.descendants().filter(|n| n.is_element()) {
-        if !matches!(node.tag_name().namespace(), None | Some(SVG_NS)) {
-            continue;
-        }
-        for attr in node.attributes().filter(|a| a.namespace().is_none()) {
-            let name = attr.name();
-            let value = attr.value();
-            if node == root && name == "color"
-                && (value.trim() == "inherit" || keyword(name, value).is_some())
-            {
-                // The probes supply the inherited color as a root presentation attribute.
-                replace(attr.range(), "");
-            } else if let Some(paint) = keyword(name, value) {
-                replace(attr.range_value(), paint);
-            } else if name == "style" {
-                let span = attr.range_value();
-                let mut start = span.start;
-                for decl in xml[span].split(';') {
-                    if let Some((property, raw)) = decl.split_once(':')
-                        && let Some(paint) = keyword(property.trim(), raw)
-                    {
-                        replace(start + property.len() + 1..start + decl.len(), paint);
-                    }
-                    start += decl.len() + 1;
-                }
-            }
-        }
-    }
-    if cursor == 0 {
-        return None;
-    }
-    out.push_str(&xml[cursor..]);
-    Some(out)
 }
 
 /// Scans the raw XML for elements `usvg` would silently discard when built without `text` or

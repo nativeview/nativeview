@@ -7,6 +7,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod color_matrix;
+mod css_paint;
 mod filter;
 mod lower;
 mod paint;
@@ -72,7 +73,7 @@ fn lower_markup(markup: &str) -> Result<SvgPicture, String> {
         Ok(pic) => Ok(pic),
         Err(err @ (SvgMarkupError::Xml(_) | SvgMarkupError::NotSvg)) => Err(err.to_string()),
         Err(SvgMarkupError::TooLarge) => {
-            Err("SVG exceeds the limits for XML nodes, nesting, shapes or path commands".to_owned())
+            Err("SVG exceeds a structural, geometry or paint limit".to_owned())
         }
         Err(_) => lower::lower_via_usvg(markup),
     }
