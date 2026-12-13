@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nativeview_svg::{
     Affine2D, ColorRgba, FillRule, Gradient, GradientStop, LinearGradient, Paint, RadialGradient,
     SpreadMethod, StrokeCap, StrokeDash, StrokeJoin, VectorPathCmd, VectorShape,
-    MAX_SVG_DASH_PAIRS, MAX_SVG_GRADIENT_STOPS,
+    MAX_SVG_CMDS, MAX_SVG_DASH_PAIRS, MAX_SVG_GRADIENT_STOPS,
 };
 use usvg::tiny_skia_path::{Path as TsPath, PathSegment};
 use usvg::{
@@ -345,7 +345,14 @@ pub(crate) fn transform_ts_path(
     path: &TsPath,
     tr: Affine2D,
 ) -> Result<Vec<VectorPathCmd>, String> {
-    let mut cmds = Vec::new();
+    // Each tiny-skia verb produces one command, including for clip geometry.
+    if path.len() > MAX_SVG_CMDS {
+        return Err(format!(
+            "SVG path command count ({}) exceeds {MAX_SVG_CMDS}",
+            path.len()
+        ));
+    }
+    let mut cmds = Vec::with_capacity(path.len());
     for seg in path.segments() {
         let cmd = match seg {
             PathSegment::MoveTo(p) => {

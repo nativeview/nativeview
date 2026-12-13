@@ -157,6 +157,17 @@ struct LowerCtx {
 }
 
 impl LowerCtx {
+    // Clip paths can be referenced by many groups, and stroke-before-fill can emit
+    // two copies of a path. Bound their expansion before retaining the whole tree.
+    // The encoder subsequently checks the exact op count including all paint and scope ops.
+    fn count_commands(&mut self, count: usize) -> Result<(), String> {
+        self.path_commands += count;
+        if self.path_commands > MAX_SVG_OPS {
+            return Err(format!("SVG path commands exceed the picture limit of {MAX_SVG_OPS} ops"));
+        }
+        Ok(())
+    }
+
     fn lower_group(
         &mut self,
         group: &Group,
@@ -246,6 +257,7 @@ impl LowerCtx {
             }
         }
         for (path, fill_rule) in clips {
+            self.count_commands(path.len())?;
             items = vec![SvgItem::Clip {
                 path: Arc::from(path),
                 fill_rule,
@@ -271,13 +283,6 @@ impl LowerCtx {
         if cmds.is_empty() {
             return Ok(());
         }
-        if cmds.len() > MAX_SVG_CMDS {
-            return Err(format!(
-                "SVG path command count ({}) exceeds {MAX_SVG_CMDS}",
-                cmds.len()
-            ));
-        }
-
         let fill_lowered = match path.fill() {
             Some(fill) => Some(lower_fill(
                 fill,
@@ -324,10 +329,7 @@ impl LowerCtx {
         if self.shape_count > MAX_SVG_SHAPES {
             return Err(format!("SVG shape count exceeds {MAX_SVG_SHAPES}"));
         }
-        self.path_commands += shape.path.len();
-        if self.path_commands > MAX_SVG_OPS {
-            return Err(format!("SVG path commands exceed the picture limit of {MAX_SVG_OPS} ops"));
-        }
+        self.count_commands(shape.path.len())?;
         out.push(SvgItem::Shape(shape));
         Ok(())
     }
@@ -355,12 +357,6 @@ fn lower_clip_chain(
         collect_clip_group(cp.root(), base_tr, &mut cmds, &mut fill_rule)?;
         if cmds.is_empty() {
             return Ok(Vec::new());
-        }
-        if cmds.len() > MAX_SVG_CMDS {
-            return Err(format!(
-                "<clipPath> command count ({}) exceeds {MAX_SVG_CMDS}",
-                cmds.len()
-            ));
         }
         chain.push((cmds, fill_rule.unwrap_or(FillRule::NonZero)));
         current = cp.clip_path();
@@ -406,10 +402,10 @@ fn collect_clip_group(
                         );
                     }
                 }
-                out.extend(cmds);
-                if out.len() > MAX_SVG_CMDS {
+                if out.len() + cmds.len() > MAX_SVG_CMDS {
                     return Err(format!("<clipPath> command count exceeds {MAX_SVG_CMDS}"));
                 }
+                out.extend(cmds);
             }
             Node::Image(_) => return Err("unsupported <image> inside <clipPath>".to_owned()),
             Node::Text(_) => return Err("unsupported <text> inside <clipPath>".to_owned()),

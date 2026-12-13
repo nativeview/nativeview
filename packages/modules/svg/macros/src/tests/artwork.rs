@@ -1,11 +1,11 @@
 //! Exercise file intake and host lowering with generated artwork, without storing large assets.
 
-use super::{MAX_SVG_MARKUP_BYTES, SvgMarkupError, SvgPicture, bake, write};
-use crate::source::MAX_FILE_BYTES;
+use super::{SvgMarkupError, SvgPicture, bake_source};
 use nativeview_store::FlatResource;
-use nativeview_svg::macro_support::{MAX_XML_DEPTH, MAX_XML_NODES};
+use nativeview_svg::macro_support::{MAX_SVG_FILE_BYTES, MAX_XML_DEPTH, MAX_XML_NODES};
 use nativeview_svg::{
-    ColorRgba, MAX_SVG_CMDS, MAX_SVG_PATH_COMMANDS, MAX_SVG_SHAPES, Paint, SvgItem, VectorPathCmd,
+    ColorRgba, MAX_SVG_CMDS, MAX_SVG_MARKUP_BYTES, MAX_SVG_OPS, MAX_SVG_PATH_COMMANDS,
+    MAX_SVG_SHAPES, Paint, SvgItem, VectorPathCmd,
 };
 
 const SVG11: &str = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
@@ -16,7 +16,7 @@ fn padded(markup: &str, bytes: usize) -> String {
 }
 
 fn picture(name: &str, markup: &str) -> SvgPicture {
-    let baked = bake(&write(name, markup)).expect("local artwork must bake");
+    let baked = bake_source(name, markup).expect("local artwork must bake");
     assert!(SvgPicture::validate(&baked.words));
     SvgPicture::from_words(&baked.words).expect("canonical picture")
 }
@@ -28,14 +28,14 @@ fn large_svg11_artwork_preserves_every_path_transform_and_tint() {
     let markup = format!(
         r#"<?xml version="1.0"?>
         <!-- export -->{SVG11}
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 12 360 180">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 12 360 180" enable-background="new">
             <g transform="translate(-12 40)" fill="none" stroke="currentColor"
                stroke-width="1.5" stroke-opacity="0.5">
               <g transform="scale(2 -2)">{paths}</g>
             </g>
         </svg>"#
     );
-    assert!((MAX_SVG_MARKUP_BYTES + 1..MAX_FILE_BYTES).contains(&markup.len()));
+    assert!((MAX_SVG_MARKUP_BYTES + 1..MAX_SVG_FILE_BYTES).contains(&markup.len()));
     assert_eq!(
         SvgPicture::from_markup(&markup),
         Err(SvgMarkupError::TooLarge)
@@ -105,12 +105,12 @@ fn build_file_limit_is_inclusive_and_counted_before_xml_processing() {
         SvgPicture::from_markup(&with_header),
         Err(SvgMarkupError::Xml(_))
     ));
-    let mut at_limit = padded(&with_header, MAX_FILE_BYTES);
+    let mut at_limit = padded(&with_header, MAX_SVG_FILE_BYTES);
     assert_eq!(picture("maximum.svg", &at_limit), reference);
     at_limit.push(' ');
-    let e = bake(&write("over-limit.svg", &at_limit)).expect_err("one extra source byte");
+    let e = bake_source("over-limit.svg", &at_limit).expect_err("one extra source byte");
     assert!(
-        e.contains("over-limit.svg") && e.contains(&MAX_FILE_BYTES.to_string()),
+        e.contains("over-limit.svg") && e.contains(&MAX_SVG_FILE_BYTES.to_string()),
         "{e}"
     );
 }
@@ -133,7 +133,7 @@ fn only_the_public_svg11_prolog_is_ignored_offline() {
     ] {
         for size in [1024, MAX_SVG_MARKUP_BYTES + 1] {
             let markup = padded(&format!("{dtd}{graphic}"), size);
-            let e = bake(&write("doctype.svg", &markup)).expect_err("DTD must remain disabled");
+            let e = bake_source("doctype.svg", &markup).expect_err("DTD must remain disabled");
             assert!(e.contains("doctype.svg") && e.contains("DTD"), "{e}");
         }
     }
@@ -163,26 +163,83 @@ fn invalid_large_documents_report_the_file_and_the_reason() {
         (xml(&"<g/>".repeat(MAX_XML_NODES as usize)), "nodes"),
         (
             xml(&r#"<path d="M0 0 H1 V1 Z"/>"#.repeat(MAX_SVG_SHAPES + 1)),
-            "shape count",
+            "shape",
         ),
         (
             xml(&format!(
                 r#"<path d="M0 0 {}"/>"#,
                 "L1 0 L0 1 ".repeat(MAX_SVG_CMDS / 2)
             )),
-            "command count",
+            "command",
         ),
     ] {
         let large = padded(&markup, MAX_SVG_MARKUP_BYTES + 1);
-        let e = bake(&write("invalid-large.svg", &large)).expect_err(reason);
+        let e = bake_source("invalid-large.svg", &large).expect_err(reason);
         assert!(e.contains("invalid-large.svg") && e.contains(reason), "{e}");
     }
+    let e = bake_source("invalid-encoding.svg", [0xff]).expect_err("not UTF-8");
+    assert!(
+        e.contains("invalid-encoding.svg") && e.contains("utf-8"),
+        "{e}"
+    );
+}
 
-    // A structural TooLarge below the byte threshold must not silently retry via usvg.
-    let path = xml(&format!(
-        r#"<path d="M0 0 {}"/>"#,
-        "L1 0 L0 1 ".repeat(MAX_SVG_PATH_COMMANDS / 2)
-    ));
-    let e = bake(&write("path-limit.svg", &path)).expect_err("strict parser command limit");
-    assert!(e.contains(&SvgMarkupError::TooLarge.to_string()), "{e}");
+#[test]
+fn runtime_byte_boundary_never_changes_color_or_geometry() {
+    let xml = r##"<svg viewBox="-8 2 4 4" color="inherit">
+        <path d="M-8 2L-6 2L-7 6Z" fill="current&#67;olor" stroke="cuRRENTcolor"/>
+        <path d="M-7 2L-6 2L-7 4Z" color="#ff0000" fill="currentColor"/>
+    </svg>"##;
+    let expected = SvgPicture::from_markup(xml).expect("native SVG grammar");
+    for len in [MAX_SVG_MARKUP_BYTES, MAX_SVG_MARKUP_BYTES + 1] {
+        let p = picture("colors.svg", &padded(xml, len));
+        assert_eq!(p, expected);
+        assert_eq!(p.shapes()[0].fill, Some(Paint::CurrentColor { alpha: 255 }));
+        assert_eq!(
+            p.shapes()[0].stroke,
+            Some(Paint::CurrentColor { alpha: 255 })
+        );
+        assert_eq!(
+            p.shapes()[1].fill,
+            Some(Paint::Color(ColorRgba::rgb(255, 0, 0)))
+        );
+    }
+}
+
+#[test]
+fn local_paths_use_the_picture_limits_without_relaxing_the_runtime_parser() {
+    for commands in [MAX_SVG_PATH_COMMANDS + 1, MAX_SVG_CMDS, MAX_SVG_CMDS + 1] {
+        let data = "L1 0L0 1".repeat((commands - 1) / 2);
+        let end = if commands.is_multiple_of(2) { "Z" } else { "" };
+        let path = format!(r#"<svg viewBox="0 0 10 10"><path d="M0 0{data}{end}"/></svg>"#);
+        assert!(path.len() < MAX_SVG_MARKUP_BYTES);
+        assert_eq!(
+            SvgPicture::from_markup(&path),
+            Err(SvgMarkupError::TooLarge)
+        );
+        if commands <= MAX_SVG_CMDS {
+            let p = picture("path.svg", &path);
+            assert_eq!(p.shapes()[0].path.len(), commands);
+        } else {
+            let e = bake_source("path.svg", path).expect_err("one over the wire limit");
+            assert!(e.contains("path commands"), "{e}");
+        }
+    }
+}
+
+#[test]
+fn repeated_clip_geometry_is_charged_to_the_picture_budget_in_both_parsers() {
+    let path = "L1 0L0 1".repeat(MAX_SVG_CMDS / 2 - 1);
+    let copies = r##"<g clip-path="url(#c)"><path d="M0 0 H1 V1 Z"/></g>"##
+        .repeat(MAX_SVG_OPS / MAX_SVG_CMDS + 1);
+    for css in ["", "<style>path { fill: blue }</style>"] {
+        let xml = format!(
+            r#"<svg viewBox="0 0 2 2">{css}<defs><clipPath id="c"><path d="M0 0{path}Z"/></clipPath></defs>{copies}</svg>"#
+        );
+        let e = bake_source("many-clips.svg", xml).expect_err("expanded picture is too large");
+        assert!(
+            e.contains("many-clips.svg") && e.contains("path commands"),
+            "{e}"
+        );
+    }
 }

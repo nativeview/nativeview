@@ -1,5 +1,5 @@
 //! Compile-time SVG baking for `nv.svg`: [`svg_picture!`] lowers an SVG file at compile time
-//! (using `SvgPicture::from_markup` on the fast path and full host-only `usvg` lowering as a
+//! (using the shared markup parser with build-time limits and host-only `usvg` lowering as a
 //! fallback for CSS `<style>`, `<symbol>`, complex `<use>`, gradient inheritance, and Figma
 //! drop-shadow/blur filter graphs) into canonical flat picture words, so app binaries and web
 //! bundles never link an XML parser or `usvg`.
@@ -15,8 +15,10 @@ mod source;
 use std::path::{Path, PathBuf};
 
 use nativeview_store::FlatResource;
-use nativeview_svg::macro_support::{compile_error, ident, single_string_arg, svg_picture_block};
-use nativeview_svg::{SvgMarkupError, SvgPicture, MAX_SVG_MARKUP_BYTES};
+use nativeview_svg::macro_support::{
+    compile_error, ident, parse_svg_file, single_string_arg, svg_picture_block,
+};
+use nativeview_svg::{SvgMarkupError, SvgPicture};
 use proc_macro::TokenStream;
 
 /// `svg_picture!("assets/icons/house.svg")`: the [`nativeview_svg::SvgPicture`] of an SVG file (path
@@ -49,8 +51,7 @@ fn emit_baked_picture(baked: BakedPicture) -> TokenStream {
     svg_picture_block(&baked.path, &baked.words, vec![ident("PIC")])
 }
 
-/// Decodes (fast path via `SvgPicture::from_markup`, fallback via host-only `usvg` lowering) and
-/// validates the SVG file at `path` into canonical flat `SvgPicture` words.
+/// Decodes and validates the SVG file at `path` into canonical flat `SvgPicture` words.
 fn bake(path: &Path) -> Result<BakedPicture, String> {
     let shown = path.display();
     let markup = source::read_svg(path).map_err(|e| format!("{shown}: {e}"))?;
@@ -67,16 +68,12 @@ fn bake(path: &Path) -> Result<BakedPicture, String> {
 }
 
 fn lower_markup(markup: &str) -> Result<SvgPicture, String> {
-    // Choose the host parser by source length. A TooLarge from an attempted runtime
-    // parse is a structural limit (nodes, nesting, shapes, etc.), not a retry signal.
-    if markup.len() > MAX_SVG_MARKUP_BYTES {
-        return lower::lower_via_usvg(markup);
-    }
-    match SvgPicture::from_markup(markup) {
+    match parse_svg_file(markup) {
         Ok(pic) => Ok(pic),
-        Err(
-            err @ (SvgMarkupError::Xml(_) | SvgMarkupError::NotSvg | SvgMarkupError::TooLarge),
-        ) => Err(err.to_string()),
+        Err(err @ (SvgMarkupError::Xml(_) | SvgMarkupError::NotSvg)) => Err(err.to_string()),
+        Err(SvgMarkupError::TooLarge) => {
+            Err("SVG exceeds the limits for XML nodes, nesting, shapes or path commands".to_owned())
+        }
         Err(_) => lower::lower_via_usvg(markup),
     }
 }
@@ -86,30 +83,30 @@ mod tests {
     mod artwork;
 
     use super::*;
+    use nativeview_test_support::loader_common::TempDirGuard;
 
-    fn write(name: &str, body: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nv-svg-macros-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join(name);
+    fn bake_source(name: &str, body: impl AsRef<[u8]>) -> Result<BakedPicture, String> {
+        let dir = TempDirGuard::new(&format!("svg-{name}"));
+        let path = dir.path().join(name);
         std::fs::write(&path, body).expect("write svg");
-        path
+        let baked = bake(&path)?;
+        assert_eq!(baked.path, path.to_str().expect("utf-8"));
+        Ok(baked)
     }
 
     #[test]
     fn bake_embeds_the_canonical_words_and_tracks_the_file() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path d="M0 0H4V4Z" fill="currentColor"/></svg>"#;
-        let path = write("ok.svg", svg);
-        let baked = bake(&path).expect("bakes");
+        let baked = bake_source("ok.svg", svg).expect("bakes");
         let mut words = Vec::new();
         assert!(SvgPicture::from_markup(svg).expect("valid").write_words(&mut words));
         assert_eq!(baked.words, words);
-        assert_eq!(baked.path, path.to_str().expect("utf-8"));
     }
 
     #[test]
     fn bake_errors_name_the_file_and_the_reason() {
-        let bad = write("bad.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><text>x</text></svg>"#);
-        let e = bake(&bad).expect_err("unsupported element");
+        let e = bake_source("bad.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><text>x</text></svg>"#)
+            .expect_err("unsupported element");
         assert!(e.contains("bad.svg") && e.contains("unsupported SVG element <text>"), "{e}");
         let missing = bake(Path::new("/nonexistent/icon.svg")).expect_err("missing file");
         assert!(missing.starts_with("/nonexistent/icon.svg: "), "{missing}");
@@ -150,8 +147,7 @@ mod tests {
             ),
         ];
         for (name, body, expected) in cases {
-            let p = write(name, body);
-            let err = bake(&p).expect_err(name);
+            let err = bake_source(name, body).expect_err(name);
             assert!(
                 err.contains(name) && err.contains(expected),
                 "case {name}: expected `{expected}` in error `{err}`"
@@ -169,8 +165,7 @@ mod tests {
             <rect class="icon" x="2" y="2" width="10" height="10"/>
             <rect class="fixed" x="12" y="12" width="10" height="10"/>
         </svg>"##;
-        let path = write("css_current_color.svg", svg);
-        let baked = bake(&path).expect("bakes css currentColor");
+        let baked = bake_source("css_current_color.svg", svg).expect("bakes css currentColor");
         let pic = SvgPicture::from_words(&baked.words).expect("valid words");
         assert!(pic.has_current_color());
         let shapes = pic.shapes();
@@ -193,8 +188,7 @@ mod tests {
             </defs>
             <g filter="url(#ds)"><rect class="i" x="4" y="4" width="16" height="16"/></g>
         </svg>"##;
-        let path = write("css_cc_filter.svg", svg);
-        let baked = bake(&path).expect("bakes css currentColor + filter");
+        let baked = bake_source("css_cc_filter.svg", svg).expect("bakes css currentColor + filter");
         let pic = SvgPicture::from_words(&baked.words).expect("valid words");
         assert!(pic.has_current_color());
         let items = pic.items();
@@ -238,8 +232,7 @@ mod tests {
                 </linearGradient>
             </defs>
         </svg>"##;
-        let path = write("figma_effects.svg", svg);
-        let baked = bake(&path).expect("bakes Figma effects");
+        let baked = bake_source("figma_effects.svg", svg).expect("bakes Figma effects");
         let pic = SvgPicture::from_words(&baked.words).expect("valid words");
         assert!(pic.has_defs());
         let items = pic.items();

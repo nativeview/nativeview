@@ -5,17 +5,19 @@ use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
 
-/// Bound the original file before allocating an XML tree or making color probes.
-pub(crate) const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
+use nativeview_svg::macro_support::MAX_SVG_FILE_BYTES;
 
 pub(crate) fn read_svg(path: &Path) -> Result<String, String> {
     let mut bytes = Vec::new();
     File::open(path)
-        .and_then(|file| file.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .and_then(|file| {
+            file.take(MAX_SVG_FILE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
         .map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_FILE_BYTES {
+    if bytes.len() > MAX_SVG_FILE_BYTES {
         return Err(format!(
-            "SVG file exceeds the build limit of {MAX_FILE_BYTES} bytes"
+            "SVG file exceeds the build limit of {MAX_SVG_FILE_BYTES} bytes"
         ));
     }
     let mut markup = String::from_utf8(bytes).map_err(|e| e.to_string())?;

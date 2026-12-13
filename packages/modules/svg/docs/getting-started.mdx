@@ -40,7 +40,7 @@ pub const HERO_CARD: SvgPicture = svg_picture!("assets/illustrations/card.svg");
 
 Use the same macro for local UTF-8 files up to 8 MiB, including maps with a nonzero `viewBox` origin and strokes tinted through `currentColor`. The macro ignores the standard SVG 1.1 public doctype without loading a DTD. It never fetches external resources. Runtime `SvgPicture::from_markup` keeps its 1 MiB input limit.
 
-The build host handles larger files, CSS `<style>` blocks, `<symbol>`, complex `<use>` trees, gradient inheritance, and Figma drop-shadow and blur effects with `usvg`. The [picture limits](/modules/svg/testing-and-platforms) still apply. Editing the SVG triggers a rebuild. If the file contains an unsupported element such as `<text>` or `<image>`, the compiler reports the file path and reason.
+Bundled paths can use the full [picture limits](/modules/svg/testing-and-platforms). The build host uses `usvg` for CSS `<style>` blocks, `<symbol>`, complex `<use>` trees, gradient inheritance, and Figma drop-shadow and blur effects. Editing the SVG triggers a rebuild. If the file contains an unsupported element such as `<text>` or `<image>`, the compiler reports the file path and reason.
 
 <Callout kind="info" title="Keep runtime bundles lean">
 Prefer `svg_picture!` over enabling the `markup` feature for bundled assets. `const` pictures constructed with `svg_picture!` borrow static data, so nothing is decoded at runtime.

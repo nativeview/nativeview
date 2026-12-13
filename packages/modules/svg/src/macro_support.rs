@@ -13,6 +13,25 @@ use crate::flat::{compute_svg_resource_hash_const, validate_svg_words_const};
 #[cfg(feature = "markup")]
 pub use crate::markup::{parse_view_box, MAX_DEPTH as MAX_XML_DEPTH, MAX_XML_NODES};
 
+/// Maximum local SVG file size, checked before parsing and before allocating color probes.
+#[cfg(feature = "markup")]
+pub const MAX_SVG_FILE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Use the same SVG grammar for bundled artwork of every size. Only this build-host
+/// entry point can spend the file budget and the full picture geometry budget.
+#[cfg(feature = "markup")]
+pub fn parse_svg_file(markup: &str) -> Result<crate::SvgPicture, crate::SvgMarkupError> {
+    crate::SvgPicture::parse_markup(
+        markup,
+        crate::markup::MarkupLimits {
+            bytes: MAX_SVG_FILE_BYTES,
+            path_bytes: MAX_SVG_FILE_BYTES,
+            path_commands: crate::MAX_SVG_CMDS,
+            picture_commands: crate::MAX_SVG_OPS,
+        },
+    )
+}
+
 /// Builds `::core::compile_error!(msg)` at [`Span::call_site`].
 #[must_use]
 pub fn compile_error(msg: &str) -> TokenStream {

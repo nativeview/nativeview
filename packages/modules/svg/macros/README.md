@@ -11,8 +11,8 @@ Compile-time SVG lowering and baking for `nv.svg`.
 - Local UTF-8 files can be up to 8 MiB. The macro ignores the standard SVG 1.1 public doctype
   without loading a DTD or external resources. It preserves the authored `viewBox` origin
   and `currentColor` paints. The runtime markup parser keeps its 1 MiB limit.
-- Uses `SvgPicture::from_markup` for small files and host-only `usvg` lowering for larger
-  files, CSS `<style>` rules, `<symbol>`/`<use>`, gradient inheritance (`xlink:href`,
+- Uses the same SVG grammar for all file sizes with the picture's geometry limits.
+  Host-only `usvg` handles CSS `<style>` rules, `<symbol>`/`<use>`, gradient inheritance (`xlink:href`,
   `objectBoundingBox`, `gradientTransform`), `<clipPath>`, and Figma `<filter>` drop-shadow/blur
   chains.
 - Markup outside the supported vector subset (`<text>`, `<image>`, `<mask>`, `<pattern>`,

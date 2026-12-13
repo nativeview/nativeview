@@ -30,7 +30,16 @@ pub fn parse_svg_path_data(d: &str) -> Vec<VectorPathCmd> {
 /// [`parse_svg_path_data`] plus whether the input exceeded [`MAX_SVG_PATH_INPUT_BYTES`] or
 /// [`MAX_SVG_PATH_COMMANDS`] (so strict callers can reject instead of drawing a truncated path).
 pub(crate) fn parse_svg_path_data_capped(d: &str) -> (Vec<VectorPathCmd>, bool) {
-    if d.len() > MAX_SVG_PATH_INPUT_BYTES {
+    parse_path_with_limits(d, MAX_SVG_PATH_INPUT_BYTES, MAX_SVG_PATH_COMMANDS)
+}
+
+/// Shared parser for the runtime and the host-only artwork compiler.
+pub(crate) fn parse_path_with_limits(
+    d: &str,
+    max_bytes: usize,
+    max_commands: usize,
+) -> (Vec<VectorPathCmd>, bool) {
+    if d.len() > max_bytes {
         return (Vec::new(), true);
     }
     let bytes = d.as_bytes();
@@ -44,7 +53,7 @@ pub(crate) fn parse_svg_path_data_capped(d: &str) -> (Vec<VectorPathCmd>, bool) 
     let mut last_ctrl_quad: Option<(f32, f32)> = None;
     let mut last_ctrl_cubic: Option<(f32, f32)> = None;
 
-    while i < bytes.len() && out.len() < MAX_SVG_PATH_COMMANDS {
+    while i < bytes.len() && out.len() < max_commands {
         skip_separators(bytes, &mut i);
         if i >= bytes.len() {
             break;
@@ -293,8 +302,8 @@ pub(crate) fn parse_svg_path_data_capped(d: &str) -> (Vec<VectorPathCmd>, bool) 
     }
     // One arc appends up to 4 cubics past the loop's bound check.
     skip_separators(bytes, &mut i);
-    let capped = out.len() > MAX_SVG_PATH_COMMANDS || (out.len() == MAX_SVG_PATH_COMMANDS && i < bytes.len());
-    out.truncate(MAX_SVG_PATH_COMMANDS);
+    let capped = out.len() > max_commands || (out.len() == max_commands && i < bytes.len());
+    out.truncate(max_commands);
     (out, capped)
 }
 

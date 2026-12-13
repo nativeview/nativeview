@@ -4,16 +4,17 @@
 use roxmltree::Node;
 
 use super::values::{length, non_negative_length, number_list};
-use super::SvgMarkupError;
+use super::{MarkupLimits, SvgMarkupError};
 use crate::arc::{push_arc, push_ellipse};
 use crate::gradient::Affine2D;
-use crate::path_parser::parse_svg_path_data_capped;
+use crate::path_parser::parse_path_with_limits;
 use crate::shape::VectorPathCmd;
 
 /// Builds local-space [`VectorPathCmd`]s for one SVG geometry element.
 pub(super) fn build_geometry_path(
     n: Node<'_, '_>,
     name: &str,
+    limits: &MarkupLimits,
 ) -> Result<Vec<VectorPathCmd>, SvgMarkupError> {
     let num0 = |attr: &str| n.attribute(attr).map_or(Ok(0.0), |v| length(attr, v));
     let size = |attr: &str| match n.attribute(attr) {
@@ -24,8 +25,11 @@ pub(super) fn build_geometry_path(
     let mut path = Vec::new();
     match name {
         "path" => {
-            let (cmds, capped) =
-                parse_svg_path_data_capped(n.attribute("d").unwrap_or_default());
+            let (cmds, capped) = parse_path_with_limits(
+                n.attribute("d").unwrap_or_default(),
+                limits.path_bytes,
+                limits.path_commands,
+            );
             if capped {
                 return Err(SvgMarkupError::TooLarge);
             }
