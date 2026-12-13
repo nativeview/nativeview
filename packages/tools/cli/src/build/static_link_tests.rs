@@ -249,6 +249,46 @@ fn static_leaf_generation_hashing_and_materialization() {
     assert!(expected_archive
         .to_string_lossy()
         .contains("aarch64-apple-ios-sim/nv-size/libnv_static_"));
+    assert!(toml_a.contains("[profile.nv-size]"));
+}
+
+#[test]
+fn static_leaf_propagates_custom_profile_from_workspace_manifest() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sdk = dir.path().join("sdk");
+    let app_dir = dir.path().join("site");
+    let target = dir.path().join("target");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"site\"]\n\n[profile.clip]\ninherits = \"release\"\nopt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = \"symbols\"\n",
+    )
+    .unwrap();
+
+    let feats = vec!["native-clip".to_owned()];
+    let spec = StaticLeafSpec {
+        sdk_root: &sdk,
+        target_dir: &target,
+        workspace_root: dir.path(),
+        app_package_name: "portfolio",
+        app_manifest_dir: &app_dir,
+        wire_enabled: false,
+        features: AppFeatureSelection { no_default_features: true, features: &feats },
+        profile: BuildProfile::Release,
+        custom_profile: Some("clip"),
+        target_triple: Some("aarch64-apple-ios"),
+        env: BTreeMap::new(),
+        is_windows_msvc: false,
+    };
+    let layout = static_leaf_layout(&spec);
+    let rendered = render_static_leaf_cargo_toml(&spec, &layout);
+    assert!(rendered.contains("[profile.clip]"), "{rendered}");
+    assert!(rendered.contains("opt-level = \"z\""), "{rendered}");
+    assert!(rendered.contains("panic = \"abort\""), "{rendered}");
+    assert!(rendered.contains("strip = \"symbols\""), "{rendered}");
+    // Must parse as valid TOML.
+    let parsed: toml::Value = toml::from_str(&rendered).expect("valid synthetic Cargo.toml");
+    assert_eq!(parsed["profile"]["clip"]["opt-level"].as_str(), Some("z"));
 }
 
 #[test]
