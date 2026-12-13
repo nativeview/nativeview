@@ -242,6 +242,13 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         return Ok((executable_path, true));
     }
 
+    // A rebuild replaces the bundle in place. If artwork compilation or signing
+    // fails, the previous stamp must not validate the partially staged app.
+    if let Err(e) = fs::remove_file(&stamp_path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(format!("failed to invalidate '{}': {e}", stamp_path.display()));
+    }
     let bundle = package_macos_app_bundle_inner(&MacosBundleSpec {
         out_dir,
         manifest_dir,

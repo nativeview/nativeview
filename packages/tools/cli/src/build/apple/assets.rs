@@ -13,7 +13,7 @@ use nativeview_cli::manifest::{
 use serde_json::json;
 
 use super::macos_bundle::run_checked;
-use crate::build::artwork::{Artwork, Image, transparent_1x1_png};
+use crate::build::artwork::{Artwork, Image, check_resource_path, transparent_1x1_png};
 
 pub(crate) const IOS_APP_ICON: &str = "AppIcon";
 const IOS_APP_ICON_SIZE: u32 = 1024;
@@ -49,27 +49,37 @@ pub(crate) fn generate_ios_xcassets(
     let root = xcassets_dir.join("Contents.json");
     let info = json!({ "author": "nativeview", "version": 1 });
     let contents = json!({ "info": info });
-    if xcassets_dir.is_symlink() || root.is_symlink() {
-        return Err(format!(
-            "refusing to write a symlinked catalog '{}'",
-            xcassets_dir.display()
-        ));
-    }
-    if !app.has_package_artwork() {
-        let existing = fs::read(&root)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
-        if existing.as_ref() != Some(&contents) {
-            return Ok(());
-        }
+    let managed = |path: &Path| -> Result<bool, String> {
+        check_resource_path(path)?;
+        Ok(nativeview_resources::read_bounded_file(
+            path,
+            nativeview_resources::DEFAULT_MAX_ASSET_BYTES,
+        )
+        .ok()
+        .and_then(|file| serde_json::from_slice::<serde_json::Value>(&file.bytes).ok())
+        .is_some_and(|meta| meta["info"] == info))
+    };
+    if !managed(&root)? && !app.has_package_artwork() {
+        return Ok(());
     }
 
     let iconset = xcassets_dir.join(format!("{IOS_APP_ICON}.appiconset"));
     let colorset_dir = xcassets_dir.join(format!("{IOS_SPLASH_COLOR_NAME}.colorset"));
     let imageset_dir = xcassets_dir.join(format!("{IOS_SPLASH_IMAGE_NAME}.imageset"));
+    let icon_meta = iconset.join("Contents.json");
+    let generated_icon = managed(&icon_meta)?;
+    if app.icon.is_some() && iconset.exists() && !generated_icon {
+        return Err(format!(
+            "refusing to replace an existing app icon set '{}'",
+            iconset.display()
+        ));
+    }
     // A regenerated Xcode project can reuse its output directory. Discard only
     // generated sets so removed icons and dark variants cannot survive a rebuild.
-    for set in [&iconset, &colorset_dir, &imageset_dir] {
+    for set in [&colorset_dir, &imageset_dir]
+        .into_iter()
+        .chain(generated_icon.then_some(&iconset))
+    {
         if set.exists() {
             fs::remove_dir_all(set)
                 .map_err(|e| format!("failed to clean '{}': {e}", set.display()))?;
@@ -100,7 +110,7 @@ pub(crate) fn generate_ios_xcassets(
         fs::write(iconset.join(&filename), png)
             .map_err(|e| format!("failed to write iOS app icon '{filename}': {e}"))?;
         write_pretty_json(
-            &iconset.join("Contents.json"),
+            &icon_meta,
             &json!({
                 "images": [{
                     "filename": filename, "idiom": "universal", "platform": "ios", "size": format!("{side}x{side}"),

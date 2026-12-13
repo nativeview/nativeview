@@ -10,7 +10,7 @@ use nativeview_cli::manifest::{
 };
 use nativeview_codegen::xml_escape;
 
-use crate::build::artwork::{Artwork, transparent_1x1_png};
+use crate::build::artwork::{Artwork, check_resource_path, transparent_1x1_png};
 
 /// Android resource density buckets `(qualifier, scale_factor)`.
 pub(crate) const ANDROID_DENSITIES: &[(&str, f32)] = &[
@@ -163,12 +163,7 @@ pub(crate) fn sync_android_resources(
 }
 
 fn sync_resource(path: &Path, bytes: Option<&[u8]>) -> Result<(), String> {
-    if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) {
-        return Err(format!(
-            "refusing to update symlinked resource '{}'",
-            path.display()
-        ));
-    }
+    check_resource_path(path)?;
     if let Some(bytes) = bytes {
         write_if_changed(path, bytes)
     } else {

@@ -136,7 +136,7 @@ fn macos_dev_cache_tracks_icon_contents_and_signed_resources() {
     fs::write(&icon, WIDE).unwrap();
     let info = ManifestAppInfo::new("probe", "1.0.0", "probe");
     let app = NvManifest::parse_toml("[app]\nexecutable = 'Probe'\nicon = 'icon.svg'").unwrap();
-    let package = |manifest| {
+    let try_package = |manifest: &NvManifest| {
         package_or_reuse_macos_dev_bundle(
             &out,
             root,
@@ -145,9 +145,8 @@ fn macos_dev_cache_tracks_icon_contents_and_signed_resources() {
             HostShell::Skia,
             Path::new("/usr/bin/true"),
         )
-        .unwrap()
-        .1
     };
+    let package = |manifest| try_package(manifest).unwrap().1;
     assert!(!package(&app));
     let bundle = out.join("Probe.app");
     let contents = bundle.join("Contents");
@@ -199,6 +198,14 @@ fn macos_dev_cache_tracks_icon_contents_and_signed_resources() {
     let plain = NvManifest::parse_toml("[app]\nexecutable = 'Probe'").unwrap();
     assert!(!package(&plain));
     assert!(!file.exists());
+    assert!(package(&plain));
+    fs::write(&icon, b"broken svg").unwrap();
+    assert!(try_package(&app).is_err());
+    assert!(!out.join(".bundle-stamp").exists());
+    assert!(
+        !package(&plain),
+        "a failed rebuild left a reusable unsigned package"
+    );
     assert!(
         !fs::read_to_string(contents.join("Info.plist"))
             .unwrap()
@@ -482,4 +489,43 @@ fn inherited_manifest_owns_artwork_until_the_leaf_declares_its_own() {
     fs::remove_file(leaf.join("nativeview.toml")).unwrap();
     fs::remove_file(root.join("nativeview.toml")).unwrap();
     assert_eq!(NvManifest::app_dir_for(&leaf), leaf);
+}
+
+#[test]
+fn xcode_regeneration_preserves_a_foreign_icon_set() {
+    use crate::build::apple::assets::generate_ios_xcassets;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let catalog = root.join("Assets.xcassets");
+    let icon_set = catalog.join("AppIcon.appiconset");
+    fs::create_dir_all(&icon_set).unwrap();
+    fs::write(icon_set.join("authored.png"), b"keep").unwrap();
+    let app = NvManifest::parse_toml("[app]\nicon = 'mark.svg'").unwrap();
+    fs::write(root.join("mark.svg"), WIDE).unwrap();
+    assert!(generate_ios_xcassets(root, &app.app, &catalog).is_err());
+    let splash = NvManifest::parse_toml("[app.splash]\nbackground = '#112233'").unwrap();
+    generate_ios_xcassets(root, &splash.app, &catalog).unwrap();
+    generate_ios_xcassets(root, &Default::default(), &catalog).unwrap();
+    assert_eq!(fs::read(icon_set.join("authored.png")).unwrap(), b"keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn cached_resource_outputs_do_not_follow_links() {
+    use crate::build::android::resources::sync_android_resources;
+    use crate::build::apple::assets::generate_ios_xcassets;
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let foreign = root.join("foreign");
+    fs::create_dir(&foreign).unwrap();
+    let app = NvManifest::parse_toml("[app]\nicon = 'mark.svg'").unwrap();
+    fs::write(root.join("mark.svg"), WIDE).unwrap();
+    for dir in ["Assets", "mipmap-mdpi", "Assets.xcassets"] {
+        symlink(&foreign, root.join(dir)).unwrap();
+    }
+    assert!(write_windows_logos(root, &app.app, root).is_err());
+    assert!(sync_android_resources(root, &app.app, root).is_err());
+    assert!(generate_ios_xcassets(root, &app.app, &root.join("Assets.xcassets")).is_err());
+    assert_eq!(fs::read_dir(foreign).unwrap().count(), 0);
 }

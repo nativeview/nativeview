@@ -94,6 +94,18 @@ impl<'a> Artwork<'a> {
     }
 }
 
+/// Cached outputs have fixed filenames in one managed subdirectory. Refuse
+/// symlinks before updating or pruning them in a reused build directory.
+pub(crate) fn check_resource_path(path: &Path) -> Result<(), String> {
+    if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) {
+        return Err(format!(
+            "refusing to update symlinked resource '{}'",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Supported package artwork source formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImageFormat {

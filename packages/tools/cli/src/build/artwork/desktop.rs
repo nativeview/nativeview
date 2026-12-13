@@ -6,7 +6,7 @@ use std::path::Path;
 use nativeview_cli::manifest::{AppSection, SplashSection, WINDOWS_LOGOS};
 use tiny_skia::Pixmap;
 
-use super::{Artwork, encode_pixmap_png};
+use super::{Artwork, check_resource_path, encode_pixmap_png};
 
 /// Linux AppDir uses the hicolor 256x256 application icon directory.
 pub(crate) fn linux_icon_png(manifest_dir: &Path, app: &AppSection) -> Result<Vec<u8>, String> {
@@ -60,6 +60,7 @@ pub(crate) fn write_windows_logos(
         }
         let png = encode_pixmap_png(&pm)?;
         let path = package_dir.join(rel.replace('\\', "/"));
+        check_resource_path(&path)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
