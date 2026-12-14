@@ -73,10 +73,16 @@ mod suite {
         let mut session =
             WebAppSession::new_studio_workspace(DEFAULT_SURFACE_ID, WebBackend::new(), vp);
         session.bind_web_host_services(Arc::clone(&web_host));
+        let store_has_text = |s: &WebAppSession, needle: &str| {
+            s.store().live_nodes().any(|id| {
+                s.store()
+                    .try_row::<nativeview_tables::tables::TextContent>(id)
+                    .is_some_and(|t| t.text().contains(needle))
+            })
+        };
         session.render_initial().expect("initial studio render");
-        let html_light = session.render_html();
         assert!(
-            html_light.contains("Light | en-US"),
+            store_has_text(&session, "Light | en-US"),
             "binding WebHostServices must sync initial browser Light theme into Studio"
         );
 
@@ -90,9 +96,8 @@ mod suite {
             timing.is_some(),
             "Studio must re-render on Direct-FFI theme_changed event"
         );
-        let html_dark = session.render_html();
         assert!(
-            html_dark.contains("Dark | en-US"),
+            store_has_text(&session, "Dark | en-US"),
             "Studio must reflect Dark theme pushed via Direct-FFI event"
         );
 
@@ -107,7 +112,7 @@ mod suite {
             "Studio must re-render on Direct-FFI locale_changed event"
         );
         assert!(
-            session.render_html().contains("Dark | de-DE"),
+            store_has_text(&session, "Dark | de-DE"),
             "Studio must reflect de-DE locale pushed via Direct-FFI event"
         );
 

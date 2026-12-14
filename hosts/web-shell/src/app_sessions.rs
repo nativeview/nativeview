@@ -92,6 +92,7 @@ mod reactive_shortcut_tests {
         );
     }
 
+    #[cfg(feature = "ssr")]
     #[test]
     fn reactive_view_gestures_web_writes_touch_action_across_replace_backend() {
         use nativeview_gestures::{NodeGestures, PinchConfig};

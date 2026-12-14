@@ -545,5 +545,6 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     assert!(session.store().find_by_test_id("mobile-top-bar").is_none());
 }
 
+#[cfg(feature = "ssr")]
 #[path = "async_appearance_tests.rs"]
 mod async_appearance_tests;

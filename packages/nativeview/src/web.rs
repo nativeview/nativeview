@@ -149,18 +149,10 @@ impl WebAppConfig {
     }
 
     /// Renders `store` into an HTML fragment using a backend configured with this preset.
+    #[cfg(feature = "ssr")]
     #[must_use]
     pub fn render_html(&self, store: &NodeStore) -> String {
-        #[cfg(feature = "ssr")]
-        {
-            self.build_backend().render_html(store)
-        }
-        #[cfg(not(feature = "ssr"))]
-        {
-            self.build_backend()
-                .renderer()
-                .render_ssr(store, nativeview_abi::NodeId::ROOT)
-        }
+        self.build_backend().render_html(store)
     }
 
     /// Constructs a [`WebAppSession`] hosting `app` with this configuration's web systems and CSS
@@ -304,6 +296,7 @@ mod tests {
         let _ = with_defaults;
     }
 
+    #[cfg(feature = "ssr")]
     #[test]
     fn web_app_config_render_html_emits_root_fragment() {
         let store = nativeview_store::NodeStore::new();

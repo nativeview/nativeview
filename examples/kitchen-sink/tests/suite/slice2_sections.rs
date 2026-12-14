@@ -157,11 +157,11 @@ fn overlays_dropdown_menu_runs_real_inspect_snapshot_and_reset_actions() {
 
     press_test_id(&mut app, &mut headless, "ks-nav-overlays", 3);
 
-    // 1. Inspect Scene Graph toggles layout inspector ON.
+    // 1. Inspect Scene Graph reports unavailability honestly when the host has no inspector service.
     press_test_id(&mut app, &mut headless, "ks-dropdown-trigger", 4);
     press_test_id(&mut app, &mut headless, "ks-dropdown-item-inspect", 5);
     assert!(
-        text_of(&app, "ks-dropdown-feedback").contains("Layout inspector enabled"),
+        text_of(&app, "ks-dropdown-feedback").contains("Layout inspector unavailable in this bundle"),
         "got: {}",
         text_of(&app, "ks-dropdown-feedback")
     );

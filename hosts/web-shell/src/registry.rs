@@ -134,6 +134,13 @@ mod tests {
 
         let mut session = found.build_session(SurfaceId::ROOT, WebBackend::new(), Viewport { width: 640.0, height: 480.0, scale_factor: 1.0 });
         session.render_initial().expect("render custom registered app");
+        assert!(session.store().live_nodes().any(|id| {
+            session
+                .store()
+                .try_row::<nativeview_tables::tables::TextContent>(id)
+                .is_some_and(|t| t.text().contains("Custom App"))
+        }));
+        #[cfg(feature = "ssr")]
         assert!(session.render_html().contains("Custom App"));
     }
 }

@@ -34,7 +34,7 @@ const navigate = (ctx, testId, label) =>
   ctx.clickElement(ctx.cdp, `document.querySelector('#app [data-testid="${testId}"]')`, label);
 
 const ONLY_SUITES = {
-  "kitchen-sink": { ...KITCHEN_SINK, run: (ctx) => runKitchenSinkBehavioralSuite(ctx) },
+  "kitchen-sink": { ...KITCHEN_SINK, bundles: ["kitchen-sink", "dev"], run: (ctx) => runKitchenSinkBehavioralSuite(ctx) },
   "native-controls": {
     ...KITCHEN_SINK,
     async run(ctx) {

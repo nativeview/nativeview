@@ -90,6 +90,7 @@ impl WebSurfaceController {
     pub fn mount_id(&self) -> String { self.mount_id.clone() }
     pub fn surface_id(&self) -> u32 { self.surface_id.raw() }
     pub fn node_count(&self) -> usize { self.session.borrow().node_count() }
+    #[cfg(feature = "ssr")]
     pub fn render_html(&self) -> String { self.session.borrow().render_html() }
     #[cfg(feature = "ssr")]
     pub fn render_ssr_bundle(&self) -> SsrRenderResult { SsrRenderResult::from_output(self.session.borrow().render_ssr()) }

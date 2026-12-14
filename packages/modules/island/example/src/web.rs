@@ -33,11 +33,6 @@ impl IslandShowcaseHandle {
     pub fn flush(&self) {
         let _ = self.controller.pump_events();
     }
-
-    /// Renders the current surface HTML snapshot from `WebBackend`.
-    pub fn render_html(&self) -> String {
-        self.controller.render_html()
-    }
 }
 
 /// Mounts [`IslandShowcaseApp`] into `#<container_id>` with `IslandWebSystem` and

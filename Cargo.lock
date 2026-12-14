@@ -3860,7 +3860,6 @@ dependencies = [
 name = "nativeview-backend-web"
 version = "0.1.0"
 dependencies = [
- "base64",
  "criterion",
  "js-sys",
  "nativeview-abi",

@@ -4,15 +4,26 @@
 //! build-time cold SSR shell HTML injection).
 //!
 //! Works identically in native unit tests ([`MemorySnapshotStorage`]) and browser `wasm32`
-//! (`BrowserLocalStorage` backed by `window.localStorage`).
+//! (`BrowserLocalStorage` backed by `window.localStorage`), with zero `ssr` or external `base64`
+//! dependency under `feature = "hydrate"`.
+
+pub(crate) mod codec;
 
 use core::fmt;
 use std::collections::BTreeMap;
 
+use nativeview_abi::Xxh64Hasher;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::TextContent;
+
+#[cfg(feature = "ssr")]
 use crate::css::NV_BASE_RESET_CSS;
+#[cfg(feature = "ssr")]
 use crate::event_replay::{pre_hydration_replay_script_tag, ReplayScope};
+#[cfg(feature = "ssr")]
 use crate::ssr::SsrOutput;
-pub use crate::ssr::snapshot_codec::{decode_state_envelope, encode_state_envelope};
+use crate::WebBackend;
+pub use codec::{decode_state_envelope, encode_state_envelope};
 
 /// ASCII header magic for serialized 0ms frame snapshots in `localStorage`.
 pub const SNAPSHOT_ENVELOPE_MAGIC: &str = "NV_WEB_SNAPSHOT";
@@ -39,6 +50,7 @@ pub const DEFAULT_MAX_STATE_BYTES: usize = 512 * 1024;
 pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 1024;
 
 /// Which persisted app a mount's snapshot boot script restores.
+#[cfg(feature = "ssr")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotApp<'a> {
     /// Known at build time.
@@ -53,6 +65,7 @@ pub enum SnapshotApp<'a> {
     FromMountAttributes,
 }
 
+#[cfg(feature = "ssr")]
 const SNAPSHOT_BOOT_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/snapshot_boot.min.js"));
 
 /// Generates a deterministic synchronous `<script data-nv-snapshot-boot>` tag compiled from
@@ -63,6 +76,7 @@ const SNAPSHOT_BOOT_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/snapshot_
 ///    `nv:state:<app>:v<ver>` exists and header/UTF-16 slice lengths validate exactly).
 /// 3. Injects `<style data-nv-base>` and `<style data-nv-ssr data-nv-hashes="...">`, sets the
 ///    mount's `innerHTML`, marks `data-nv-restored="1"`, and restores `.nv-s` scroll offsets.
+#[cfg(feature = "ssr")]
 pub fn snapshot_bootstrap_script_tag(mount_id: &str, app: SnapshotApp<'_>) -> String {
     let mount = sanitize_js_single_quoted(mount_id);
     let (slug, ver) = match app {
@@ -84,12 +98,14 @@ pub fn snapshot_bootstrap_script_tag(mount_id: &str, app: SnapshotApp<'_>) -> St
 /// Emits both `<script data-nv-snapshot-boot>` and the page-scope `<script data-nv-replay>`
 /// bound to `mount_id`, so a page's root NV app gets 0ms cached snapshot paint AND
 /// pre-hydration event capture.
+#[cfg(feature = "ssr")]
 pub fn snapshot_and_replay_script_tags(mount_id: &str, app: SnapshotApp<'_>) -> String {
     let boot = snapshot_bootstrap_script_tag(mount_id, app);
     let replay = pre_hydration_replay_script_tag(mount_id, ReplayScope::Page);
     format!("{boot}\n{replay}")
 }
 
+#[cfg(feature = "ssr")]
 fn sanitize_js_single_quoted(raw: &str) -> String {
     raw.chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -150,7 +166,7 @@ impl fmt::Display for SnapshotError {
 
 impl std::error::Error for SnapshotError {}
 
-/// Cached Frame-0 SSR HTML/CSS + optional `.nv-s` scroll offsets persisted for 0ms pre-WASM paint.
+/// Cached Frame-0 HTML/CSS + optional `.nv-s` scroll offsets persisted for 0ms pre-WASM paint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSnapshotPayload {
     /// Persisted schema version number.
@@ -169,6 +185,7 @@ pub struct WebSnapshotPayload {
     pub scroll_offsets: Vec<(u32, u32)>,
 }
 
+#[cfg(feature = "ssr")]
 impl WebSnapshotPayload {
     /// Builds a persistable snapshot payload from an [`SsrOutput`].
     pub fn from_ssr(
@@ -196,6 +213,34 @@ impl WebSnapshotPayload {
             html: self.html.clone(),
             root_hash: self.root_hash,
         }
+    }
+}
+
+impl WebBackend {
+    /// Computes a deterministic XXH64 structural hash of `store` for `data-nv-ssr-hash`.
+    pub fn compute_ssr_tree_hash(&self, store: &NodeStore) -> u64 {
+        let mut hash = Xxh64Hasher::new(0);
+        let mut stack: Vec<(NodeId, bool)> = vec![(NodeId::ROOT, true)];
+        while let Some((id, enter)) = stack.pop() {
+            if !enter {
+                hash.update(&[0xFF]);
+                continue;
+            }
+            if !store.is_live(id) {
+                continue;
+            }
+            let (tag, _) = self.renderer.registry().resolve_tag(store, id);
+            hash.update(&id.raw().to_le_bytes());
+            hash.update(tag.as_bytes());
+            if let Some(t) = store.try_row::<TextContent>(id) {
+                hash.update(t.text().as_bytes());
+            }
+            stack.push((id, false));
+            for &cid in store.children(id).iter().rev() {
+                stack.push((cid, true));
+            }
+        }
+        hash.digest()
     }
 }
 

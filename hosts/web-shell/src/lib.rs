@@ -7,7 +7,7 @@ static ALLOC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocat
 
 mod app_sessions;
 pub mod apps;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "ssr", not(target_arch = "wasm32")))]
 mod close_bridge_session_tests;
 #[cfg(feature = "host-hybrid-web")]
 pub mod host;

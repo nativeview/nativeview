@@ -294,6 +294,12 @@ fn channel_values_format_as_css() {
     format_channel_value(MotionChannel::RotateDeg, WaapiValue::Scalar(-30.0), &mut s);
     assert_eq!(s, "-30deg");
     s.clear();
+    format_channel_value(MotionChannel::ScaleX, WaapiValue::Scalar(1.00025), &mut s);
+    assert_eq!(s, "1.00025");
+    s.clear();
+    format_channel_value(MotionChannel::ScaleY, WaapiValue::Scalar(0.5), &mut s);
+    assert_eq!(s, "0.50000");
+    s.clear();
     format_channel_value(MotionChannel::Background, WaapiValue::Color(ColorRgba::rgba(255, 0, 0, 51)), &mut s);
     assert_eq!(s, "rgba(255,0,0,0.2)");
     assert_eq!(channel_css(MotionChannel::Background).keyframe_key, "backgroundColor");

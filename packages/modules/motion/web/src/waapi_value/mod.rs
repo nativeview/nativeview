@@ -295,7 +295,12 @@ pub fn format_channel_value(channel: MotionChannel, value: WaapiValue, out: &mut
                 _ => v,
             };
             let v = if v.is_finite() { v } else { 0.0 };
-            nativeview_abi::num::write_f32(out, v);
+            match channel {
+                MotionChannel::ScaleX | MotionChannel::ScaleY => {
+                    nativeview_abi::num::write_f32_fixed(out, v, 5);
+                }
+                _ => nativeview_abi::num::write_f32(out, v),
+            }
             out.push_str(channel_css(channel).unit);
         }
         WaapiValue::Color(c) => {

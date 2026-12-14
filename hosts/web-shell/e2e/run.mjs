@@ -81,9 +81,11 @@ function bundleFiles(bundle) {
   }
 }
 
-/** Bundles this run loads (only the selected suite's bundle under `NV_E2E_ONLY`). */
+/** Bundles this run loads (only the selected suite's bundle(s) under `NV_E2E_ONLY`). */
 function neededBundles() {
-  return onlySuite() ? [onlySuite().bundle] : BUNDLES;
+  const only = onlySuite();
+  if (!only) return BUNDLES;
+  return only.bundles || [only.bundle];
 }
 
 /**
