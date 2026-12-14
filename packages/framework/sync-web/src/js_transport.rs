@@ -331,6 +331,7 @@ impl Drop for WsHandle {
 
 pub(crate) fn open_websocket(
     url: &str,
+    protocols: &[String],
     on_open: impl FnMut() + 'static,
     on_binary: impl FnMut(Vec<u8>) + 'static,
     on_close: impl FnMut() + 'static,
@@ -357,8 +358,16 @@ pub(crate) fn open_websocket(
 
     let socket = match claimed_socket {
         Some(ws) => ws,
-        None => WebSocket::new(url)
+        None if protocols.is_empty() => WebSocket::new(url)
             .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?,
+        None => {
+            let proto_arr = Array::new();
+            for p in protocols {
+                proto_arr.push(&JsValue::from_str(p));
+            }
+            WebSocket::new_with_str_sequence(url, &proto_arr)
+                .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?
+        }
     };
     socket.set_binary_type(BinaryType::Arraybuffer);
 

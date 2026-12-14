@@ -42,3 +42,4 @@ mod backpressure;
 mod reconnect;
 mod server_policy;
 mod transport;
+mod zero_rtt_auth;

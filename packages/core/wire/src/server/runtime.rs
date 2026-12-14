@@ -106,6 +106,7 @@ impl NvWireServer {
         let state = Arc::new(SharedServerState {
             bearer_token: config.bearer_token,
             token_verifier: config.token_verifier,
+            auth_cookie_name: config.auth_cookie_name,
             ws_upgrade_policy: config.ws_upgrade_policy,
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
             max_frame_bytes: config

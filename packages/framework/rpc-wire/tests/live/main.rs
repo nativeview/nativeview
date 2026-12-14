@@ -207,6 +207,7 @@ async fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
 }
 
 
+mod pipelining;
 mod reconnect;
 mod security_and_backpressure;
 mod transport;

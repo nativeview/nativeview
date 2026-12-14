@@ -75,6 +75,7 @@ pub mod session;
 #[cfg(test)]
 mod tests;
 pub mod uri;
+pub mod ws_auth;
 
 pub use dispatch_outcome::{
     decode_dispatch_outcome_payload, encode_dispatch_outcome_frame,
@@ -108,6 +109,12 @@ pub use uri::{
     format_cert_hash_hex, format_wire_uri, parse_cert_hash_hex, parse_wire_uri,
     NvWireTransportKind, NvWireUri, DEFAULT_WIRE_QUIC_ALPN, DEFAULT_WIRE_QUIC_PORT,
     DEFAULT_WIRE_WSS_PATH, DEFAULT_WIRE_WSS_PORT,
+};
+pub use ws_auth::{
+    encode_ws_auth_subprotocols, extract_cookie_value, extract_cookie_value_from_headers,
+    is_valid_ws_subprotocol_token, is_ws_subprotocol_tchar, parse_ws_subprotocol_values,
+    parse_ws_subprotocols, WsSubprotocolInfo, MAX_WS_AUTH_TICKET_BYTES,
+    NV_WS_AUTH_SUBPROTOCOL_PREFIX, NV_WS_SUBPROTOCOL,
 };
 
 /// Self-documenting alias for an encoded incremental `NV02` frame batch.

@@ -14,7 +14,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::Message;
 
-use nativeview_wire_core::{NvWireFrame, NvWireTransportKind, NvWireUri};
+use nativeview_wire_core::{
+    encode_ws_auth_subprotocols, NvWireFrame, NvWireTransportKind, NvWireUri, NV_WS_SUBPROTOCOL,
+};
 
 use crate::client::{decode_hello_response, encode_hello, ClientParts, NvWireClient};
 use super::inbound::{run_client_reader, run_client_writer, ClientIo};
@@ -87,7 +89,11 @@ impl NvWireClient {
             let mut ws_req = url_str
                 .into_client_request()
                 .map_err(|e| NvWireTransportError::Connect(format!("WS request build failed: {e}")))?;
+            let mut has_subprotocol_header = false;
             for (k, v) in &config.ws_extra_headers {
+                if k.eq_ignore_ascii_case("sec-websocket-protocol") {
+                    has_subprotocol_header = true;
+                }
                 let name = HeaderName::from_bytes(k.as_bytes()).map_err(|e| {
                     NvWireTransportError::Connect(format!("invalid WS header name {k:?}: {e}"))
                 })?;
@@ -95,6 +101,22 @@ impl NvWireClient {
                     NvWireTransportError::Connect(format!("invalid WS header value for {k:?}: {e}"))
                 })?;
                 ws_req.headers_mut().append(name, val);
+            }
+            if !has_subprotocol_header {
+                let subprotocol_val = if let Some(ticket) = config.ws_auth_ticket.as_deref() {
+                    let [p0, p1] = encode_ws_auth_subprotocols(ticket)?;
+                    HeaderValue::from_str(&format!("{p0}, {p1}")).map_err(|e| {
+                        NvWireTransportError::Connect(format!(
+                            "invalid WS subprotocol header value: {e}"
+                        ))
+                    })?
+                } else {
+                    HeaderValue::from_static(NV_WS_SUBPROTOCOL)
+                };
+                ws_req.headers_mut().insert(
+                    tokio_tungstenite::tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL,
+                    subprotocol_val,
+                );
             }
 
             if is_tls {

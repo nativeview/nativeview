@@ -220,6 +220,7 @@ pub(crate) struct RegisteredPeer {
 pub(crate) struct SharedServerState {
     pub(crate) bearer_token: String,
     pub(crate) token_verifier: Option<TokenVerifier>,
+    pub(crate) auth_cookie_name: Option<String>,
     pub(crate) ws_upgrade_policy: Option<Arc<dyn WsUpgradePolicy>>,
     pub(crate) schema_version: u16,
     pub(crate) max_frame_bytes: usize,
@@ -250,22 +251,45 @@ pub(crate) struct SharedServerState {
 }
 
 impl SharedServerState {
+    #[inline]
+    pub(crate) fn has_token_auth(&self) -> bool {
+        self.token_verifier.is_some() || !self.bearer_token.trim().is_empty()
+    }
+
+    pub(crate) fn verify_token(&self, token: &str) -> bool {
+        if let Some(verify) = &self.token_verifier {
+            verify(token)
+        } else if !self.bearer_token.trim().is_empty() {
+            verify_bearer_token(&self.bearer_token, token)
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn verify_hello(
         &self,
         hello: &NvWireHello,
         ws_upgrade_authenticated: bool,
-    ) -> Result<(), (NvWireRejectReason, &'static str)> {
-        let authorized = if let Some(verify) = &self.token_verifier {
-            verify(&hello.bearer_token)
-        } else if !self.bearer_token.trim().is_empty() {
-            verify_bearer_token(&self.bearer_token, &hello.bearer_token)
+        upgrade_credential: Option<&str>,
+    ) -> Result<String, (NvWireRejectReason, &'static str)> {
+        let effective_token = if let Some(cred) = upgrade_credential {
+            if !hello.bearer_token.is_empty() && !verify_bearer_token(cred, &hello.bearer_token) {
+                self.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
+                return Err((NvWireRejectReason::Unauthorized, "bearer token mismatch"));
+            }
+            cred.to_owned()
         } else {
-            ws_upgrade_authenticated
+            let authorized = if self.has_token_auth() {
+                self.verify_token(&hello.bearer_token)
+            } else {
+                ws_upgrade_authenticated
+            };
+            if !authorized {
+                self.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
+                return Err((NvWireRejectReason::Unauthorized, "invalid bearer token"));
+            }
+            hello.bearer_token.clone()
         };
-        if !authorized {
-            self.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
-            return Err((NvWireRejectReason::Unauthorized, "invalid bearer token"));
-        }
         if hello.schema_version != self.schema_version {
             self.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
             return Err((
@@ -273,7 +297,7 @@ impl SharedServerState {
                 "wire schema version mismatch",
             ));
         }
-        Ok(())
+        Ok(effective_token)
     }
 
     pub(crate) fn make_hello_ack(&self, session_id: u32, transport: NvWireTransportKind) -> Bytes {
@@ -318,11 +342,7 @@ impl SharedServerState {
     }
 
     pub(crate) fn release_reserved_session(&self, session_id: u32) {
-        self.peers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .reserved
-            .remove(&session_id);
+        self.peers.lock().unwrap_or_else(|e| e.into_inner()).reserved.remove(&session_id);
     }
 
     /// Inserts a previously reserved peer into the active broadcast/routing table AFTER
@@ -420,24 +440,13 @@ impl SharedServerState {
 
     /// Current remote peer address (reflects live QUIC NAT-rebinding migration).
     pub(crate) fn peer_remote_addr(&self, session_id: u32) -> Option<SocketAddr> {
-        let sink = self
-            .peers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active
-            .get(&session_id)
-            .map(|p| p.datagram_sink.clone())?;
+        let sink = self.peers.lock().unwrap_or_else(|e| e.into_inner()).active.get(&session_id)?.datagram_sink.clone();
         Some(sink.remote_addr())
     }
 
     /// Clones the bounded `Rpc | Push` sender for `session_id` (never held across `.await`).
     pub(crate) fn peer_rpc_sender(&self, session_id: u32) -> Option<mpsc::Sender<Bytes>> {
-        self.peers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active
-            .get(&session_id)
-            .map(|p| p.rpc_tx.clone())
+        self.peers.lock().unwrap_or_else(|e| e.into_inner()).active.get(&session_id).map(|p| p.rpc_tx.clone())
     }
 
     /// Emits `PeerConnected` on both `peer_events` and `server_events` (whichever are installed).

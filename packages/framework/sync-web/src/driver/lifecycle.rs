@@ -152,6 +152,7 @@ impl WebSyncDriver {
             emit(DriverAction::CloseTransport);
         }
         self.connect_started_ms = None;
+        self.pipelined_join_sent = false;
         self.phase = DriverPhase::Closed;
         Ok(())
     }
@@ -178,6 +179,7 @@ impl WebSyncDriver {
             self.webtransport_failed = true;
         }
         client.on_transport_lost();
+        self.pipelined_join_sent = false;
         self.connect_started_ms = None;
         self.last_ping_sent_ms = None;
         let delay = self.backoff.next_delay_ms();
@@ -197,6 +199,7 @@ impl WebSyncDriver {
             return false;
         }
         client.on_transport_lost();
+        self.pipelined_join_sent = false;
         self.connect_started_ms = None;
         self.last_ping_sent_ms = None;
         self.phase = DriverPhase::Disconnected;
@@ -224,6 +227,7 @@ impl WebSyncDriver {
         ) {
             client.on_transport_lost();
         }
+        self.pipelined_join_sent = false;
         self.last_ping_sent_ms = None;
         self.connect_started_ms = None;
         self.backoff.reset();

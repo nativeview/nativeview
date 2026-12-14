@@ -71,8 +71,9 @@ pub use browser::{detect_browser_capabilities, BrowserSyncClock};
 pub use browser::BrowserSyncClient;
 pub use config::{
     ActiveTransportKind, BrowserCapabilities, ReconnectBackoff, WebSyncConfig, WebSyncError,
-    DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS,
-    DEFAULT_PRESENCE_SWEEP_INTERVAL_MS, DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS,
+    WsAuthMode, DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_HEARTBEAT_INTERVAL_MS,
+    DEFAULT_HEARTBEAT_TIMEOUT_MS, DEFAULT_PRESENCE_SWEEP_INTERVAL_MS, DEFAULT_RECONNECT_BASE_MS,
+    DEFAULT_RECONNECT_MAX_MS,
 };
 pub use deframer::WireStreamDeframer;
 pub use driver::{

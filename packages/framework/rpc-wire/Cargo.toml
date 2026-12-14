@@ -39,6 +39,7 @@ minicbor = { workspace = true }
 criterion = { workspace = true }
 nativeview-http-hyper = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+tokio-tungstenite = { workspace = true }
 
 [[test]]
 name = "live"

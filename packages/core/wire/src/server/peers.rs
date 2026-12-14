@@ -15,9 +15,6 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
 use tokio_rustls::TlsAcceptor;
-use tokio_tungstenite::tungstenite::handshake::server::{
-    Callback, ErrorResponse, Request as WsRequest, Response as WsResponse,
-};
 use tokio_tungstenite::WebSocketStream;
 
 use nativeview_wire_core::{
@@ -29,7 +26,9 @@ use crate::io::{
     is_rpc_stream_bind, recv_rpc_lane, run_rpc_stream_writer, FrameReader, FrameWriter, QuicConn,
     StreamReader, StreamWriter, WsReader, WsWriter, REJECT_LINGER, RPC_STREAM_BIND_TIMEOUT,
 };
-use super::policy::{ws_http, LatestBytesSlot, WsUpgradeDecision, WsUpgradePolicy};
+use super::policy::{
+    clamp_reject_status, ws_http, LatestBytesSlot, WsUpgradeCallback, WsUpgradeDecision,
+};
 use super::state::{
     PeerDatagramSink, RegisteredPeer, SharedServerState, SERVER_CAPABILITIES,
 };
@@ -37,15 +36,6 @@ use crate::tls::{NV_WIRE_QUIC_ALPN_BYTES, WEBTRANSPORT_ALPN};
 
 /// Upper bound on every pre-authenticated handshake step (TLS, WS/WT upgrade, async auth, `Hello`).
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[inline]
-fn clamp_reject_status(status: u16) -> ws_http::StatusCode {
-    if (400..600).contains(&status) {
-        ws_http::StatusCode::from_u16(status).unwrap_or(ws_http::StatusCode::FORBIDDEN)
-    } else {
-        ws_http::StatusCode::FORBIDDEN
-    }
-}
 
 fn negotiated_alpn(conn: &quinn::Connection) -> Option<Vec<u8>> {
     let data = conn.handshake_data()?;
@@ -140,6 +130,7 @@ async fn accept_hello<R: FrameReader, W: FrameWriter>(
     writer: &mut W,
     state: &SharedServerState,
     ws_upgrade_authenticated: bool,
+    upgrade_credential: Option<&str>,
 ) -> Option<NvWireHello> {
     let first = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.read_frame(state.max_frame_bytes))
         .await
@@ -150,7 +141,12 @@ async fn accept_hello<R: FrameReader, W: FrameWriter>(
     } else {
         NvWireHello::decode(&first.payload)
             .map_err(|_| (NvWireRejectReason::Unauthorized, "malformed Hello"))
-            .and_then(|hello| state.verify_hello(&hello, ws_upgrade_authenticated).map(|()| hello))
+            .and_then(|mut hello| {
+                let effective_token =
+                    state.verify_hello(&hello, ws_upgrade_authenticated, upgrade_credential)?;
+                hello.bearer_token = effective_token;
+                Ok(hello)
+            })
     };
     match verdict {
         Ok(hello) => Some(hello),
@@ -335,7 +331,8 @@ async fn serve_quic_peer<Q: QuicConn>(
     };
     let mut writer = StreamWriter(send);
     let mut reader = StreamReader(recv);
-    let Some(hello) = accept_hello(&mut reader, &mut writer, &state, upgrade_authenticated).await
+    let Some(hello) =
+        accept_hello(&mut reader, &mut writer, &state, upgrade_authenticated, None).await
     else {
         let _ = tokio::time::timeout(REJECT_LINGER, conn.closed()).await;
         return;
@@ -424,65 +421,21 @@ async fn serve_quic_peer<Q: QuicConn>(
     conn.close(0, b"bye");
 }
 
-struct CapturedUpgrade {
-    uri: String,
-    headers: ws_http::HeaderMap,
-    sync_ctx: Option<Arc<dyn Any + Send + Sync>>,
-}
+type AcceptedWs<S> = (
+    WebSocketStream<S>,
+    Option<Arc<dyn Any + Send + Sync>>,
+    bool,
+    Option<String>,
+);
 
-struct UpgradePolicyCallback {
-    policy: Arc<dyn WsUpgradePolicy>,
-    state: Arc<SharedServerState>,
-    captured: Arc<Mutex<Option<CapturedUpgrade>>>,
-}
-
-impl Callback for UpgradePolicyCallback {
-    fn on_request(
-        self,
-        request: &WsRequest,
-        response: WsResponse,
-    ) -> Result<WsResponse, ErrorResponse> {
-        let uri = request.uri().to_string();
-        match self.policy.check_upgrade(&uri, request.headers()) {
-            WsUpgradeDecision::Accept(sync_ctx) => {
-                *self.captured.lock().unwrap_or_else(|e| e.into_inner()) = Some(CapturedUpgrade {
-                    uri,
-                    headers: request.headers().clone(),
-                    sync_ctx,
-                });
-                Ok(response)
-            }
-            WsUpgradeDecision::Reject { status, reason } => {
-                self.state
-                    .rejected_handshakes
-                    .fetch_add(1, Ordering::Relaxed);
-                let code = clamp_reject_status(status);
-                let mut err = ErrorResponse::new(Some(reason));
-                *err.status_mut() = code;
-                Err(err)
-            }
-        }
-    }
-}
-
-async fn accept_ws_stream<S>(
-    stream: S,
-    state: &Arc<SharedServerState>,
-) -> Option<(WebSocketStream<S>, Option<Arc<dyn Any + Send + Sync>>, bool)>
+async fn accept_ws_stream<S>(stream: S, state: &Arc<SharedServerState>) -> Option<AcceptedWs<S>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let Some(policy) = state.ws_upgrade_policy.clone() else {
-        let ws = tokio::time::timeout(HANDSHAKE_TIMEOUT, tokio_tungstenite::accept_async(stream))
-            .await
-            .ok()?
-            .ok()?;
-        return Some((ws, None, false));
-    };
-
+    let policy = state.ws_upgrade_policy.clone();
     let captured = Arc::new(Mutex::new(None));
-    let cb = UpgradePolicyCallback {
-        policy: Arc::clone(&policy),
+    let cb = WsUpgradeCallback {
+        policy: policy.clone(),
         state: Arc::clone(state),
         captured: Arc::clone(&captured),
     };
@@ -494,13 +447,16 @@ where
     .ok()?
     .ok()?;
     let cap = captured.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    let Some(policy) = policy else {
+        return Some((ws, None, false, cap.verified_credential));
+    };
     match tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
         policy.verify_async(&cap.uri, &cap.headers, cap.sync_ctx),
     )
     .await
     {
-        Ok(Ok(final_ctx)) => Some((ws, final_ctx, true)),
+        Ok(Ok(final_ctx)) => Some((ws, final_ctx, true, cap.verified_credential)),
         Ok(Err((reason, detail))) => {
             state.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
             let (sink, _stream) = ws.split();
@@ -540,15 +496,37 @@ pub(crate) async fn handle_tcp_ws_connection(
         else {
             return;
         };
-        let Some((ws, upgrade_ctx, ws_authed)) = accept_ws_stream(tls_stream, &state).await else {
+        let Some((ws, upgrade_ctx, ws_authed, upgrade_cred)) =
+            accept_ws_stream(tls_stream, &state).await
+        else {
             return;
         };
-        serve_ws_peer(ws, NvWireTransportKind::Wss, peer_addr, upgrade_ctx, ws_authed, state).await;
+        serve_ws_peer(
+            ws,
+            NvWireTransportKind::Wss,
+            peer_addr,
+            upgrade_ctx,
+            ws_authed,
+            upgrade_cred,
+            state,
+        )
+        .await;
     } else if allow_plain_loopback_ws && peer_addr.ip().is_loopback() {
-        let Some((ws, upgrade_ctx, ws_authed)) = accept_ws_stream(stream, &state).await else {
+        let Some((ws, upgrade_ctx, ws_authed, upgrade_cred)) =
+            accept_ws_stream(stream, &state).await
+        else {
             return;
         };
-        serve_ws_peer(ws, NvWireTransportKind::Ws, peer_addr, upgrade_ctx, ws_authed, state).await;
+        serve_ws_peer(
+            ws,
+            NvWireTransportKind::Ws,
+            peer_addr,
+            upgrade_ctx,
+            ws_authed,
+            upgrade_cred,
+            state,
+        )
+        .await;
     }
 }
 
@@ -558,6 +536,7 @@ async fn serve_ws_peer<S>(
     peer_addr: SocketAddr,
     upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
     ws_upgrade_authenticated: bool,
+    upgrade_credential: Option<String>,
     state: Arc<SharedServerState>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -565,7 +544,14 @@ async fn serve_ws_peer<S>(
     let (sink, stream) = ws.split();
     let mut writer = WsWriter(sink);
     let mut reader = WsReader(stream);
-    let Some(hello) = accept_hello(&mut reader, &mut writer, &state, ws_upgrade_authenticated).await
+    let Some(hello) = accept_hello(
+        &mut reader,
+        &mut writer,
+        &state,
+        ws_upgrade_authenticated,
+        upgrade_credential.as_deref(),
+    )
+    .await
     else {
         return;
     };

@@ -181,6 +181,8 @@ pub struct NvWireServerConfig {
     /// Optional custom `Hello` token verifier; `None` keeps the constant-time comparison against
     /// `bearer_token` (`nv pair`).
     pub token_verifier: Option<TokenVerifier>,
+    /// Optional HTTP `Cookie` name checked for zero-RTT WebSocket upgrade authentication.
+    pub auth_cookie_name: Option<String>,
     /// Extra Subject Alternative Names (hostnames or LAN IPs) embedded in the dev certificate.
     pub cert_sans: Vec<String>,
     /// Per-frame payload limit, clamped to `MIN_WIRE_FRAME_BYTES..=MAX_WIRE_FRAME_BYTES`.
@@ -208,6 +210,7 @@ impl fmt::Debug for NvWireServerConfig {
             .field("quic_bind_addr", &self.quic_bind_addr)
             .field("wss_bind_addr", &self.wss_bind_addr)
             .field("has_token_verifier", &self.token_verifier.is_some())
+            .field("auth_cookie_name", &self.auth_cookie_name)
             .field("has_ws_upgrade_policy", &self.ws_upgrade_policy.is_some())
             .field("cert_sans", &self.cert_sans)
             .field("max_frame_bytes", &self.max_frame_bytes)
@@ -233,6 +236,7 @@ impl NvWireServerConfig {
             wss_bind_addr,
             bearer_token: bearer_token.into(),
             token_verifier: None,
+            auth_cookie_name: None,
             cert_sans: Vec::new(),
             max_frame_bytes: DEFAULT_MAX_WIRE_FRAME_BYTES,
             allow_plain_loopback_ws: true,
@@ -247,6 +251,13 @@ impl NvWireServerConfig {
     /// Replaces the static Bearer token check with `verifier`.
     pub fn with_token_verifier(mut self, verifier: TokenVerifier) -> Self {
         self.token_verifier = Some(verifier);
+        self
+    }
+
+    /// Configures an HTTP `Cookie` name checked for zero-RTT WebSocket upgrade authentication.
+    pub fn with_auth_cookie_name(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        self.auth_cookie_name = (!name.is_empty()).then_some(name);
         self
     }
 
@@ -364,6 +375,8 @@ pub struct NvWireClientConfig {
     /// Optional extra HTTP headers attached on WebSocket (`ws://`/`wss://`) upgrade requests
     /// (e.g. `Origin`, `Sec-Fetch-Site`, `Cookie`).
     pub ws_extra_headers: Vec<(String, String)>,
+    /// Optional opaque upgrade ticket offered via `Sec-WebSocket-Protocol: nv.v2, nv.auth.<ticket>`.
+    pub ws_auth_ticket: Option<String>,
     /// QUIC keep-alive interval (default `5s`; keeps NAT mappings alive on idle sessions).
     pub quic_keep_alive_interval: Option<Duration>,
     /// QUIC max idle timeout (default `30s`; bounds dead-link detection under hard blackholes).
@@ -383,6 +396,7 @@ impl NvWireClientConfig {
             connect_timeout: Duration::from_secs(5),
             fallback_delay: DEFAULT_HAPPY_EYEBALLS_DELAY,
             ws_extra_headers: Vec::new(),
+            ws_auth_ticket: None,
             quic_keep_alive_interval: Some(DEFAULT_QUIC_KEEP_ALIVE),
             quic_max_idle_timeout: Some(DEFAULT_QUIC_MAX_IDLE_TIMEOUT),
         }
@@ -401,6 +415,12 @@ impl NvWireClientConfig {
         value: impl Into<String>,
     ) -> Self {
         self.ws_extra_headers.push((name.into(), value.into()));
+        self
+    }
+
+    /// Configures an opaque upgrade ticket sent via `Sec-WebSocket-Protocol: nv.v2, nv.auth.<ticket>`.
+    pub fn with_ws_auth_ticket(mut self, ticket: impl Into<String>) -> Self {
+        self.ws_auth_ticket = Some(ticket.into());
         self
     }
 

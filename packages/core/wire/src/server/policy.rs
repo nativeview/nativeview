@@ -4,11 +4,20 @@
 use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nativeview_wire_core::NvWireRejectReason;
+use nativeview_wire_core::{
+    extract_cookie_value_from_headers, parse_ws_subprotocol_values, NvWireRejectReason,
+    NV_WS_SUBPROTOCOL,
+};
 use tokio::sync::Notify;
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request as WsRequest, Response as WsResponse,
+};
+
+use super::state::SharedServerState;
 
 /// Re-exported `http` types used by WebSocket HTTP Upgrade callbacks (`tokio-tungstenite`).
 pub use tokio_tungstenite::tungstenite::http as ws_http;
@@ -102,5 +111,122 @@ pub trait WsUpgradePolicy: Send + Sync + 'static {
         sync_ctx: Option<Arc<dyn Any + Send + Sync>>,
     ) -> WsUpgradeVerifyFuture<'a> {
         Box::pin(async move { Ok(sync_ctx) })
+    }
+}
+
+#[inline]
+pub(crate) fn clamp_reject_status(status: u16) -> ws_http::StatusCode {
+    if (400..600).contains(&status) {
+        ws_http::StatusCode::from_u16(status).unwrap_or(ws_http::StatusCode::FORBIDDEN)
+    } else {
+        ws_http::StatusCode::FORBIDDEN
+    }
+}
+
+pub(crate) struct CapturedUpgrade {
+    pub(crate) uri: String,
+    pub(crate) headers: ws_http::HeaderMap,
+    pub(crate) sync_ctx: Option<Arc<dyn Any + Send + Sync>>,
+    pub(crate) verified_credential: Option<String>,
+}
+
+pub(crate) struct WsUpgradeCallback {
+    pub(crate) policy: Option<Arc<dyn WsUpgradePolicy>>,
+    pub(crate) state: Arc<SharedServerState>,
+    pub(crate) captured: Arc<Mutex<Option<CapturedUpgrade>>>,
+}
+
+impl WsUpgradeCallback {
+    fn reject(&self, status: u16, reason: impl Into<String>) -> ErrorResponse {
+        self.state
+            .rejected_handshakes
+            .fetch_add(1, Ordering::Relaxed);
+        let mut err = ErrorResponse::new(Some(reason.into()));
+        *err.status_mut() = clamp_reject_status(status);
+        err
+    }
+}
+
+impl Callback for WsUpgradeCallback {
+    fn on_request(
+        self,
+        request: &WsRequest,
+        mut response: WsResponse,
+    ) -> Result<WsResponse, ErrorResponse> {
+        let mut proto_headers = Vec::new();
+        for val in request
+            .headers()
+            .get_all(ws_http::header::SEC_WEBSOCKET_PROTOCOL)
+        {
+            let Ok(s) = val.to_str() else {
+                return Err(self.reject(401, "invalid Sec-WebSocket-Protocol header"));
+            };
+            proto_headers.push(s);
+        }
+        let subproto = parse_ws_subprotocol_values(proto_headers)
+            .map_err(|_| self.reject(401, "invalid Sec-WebSocket-Protocol token"))?;
+
+        // Echo ONLY `nv.v2` in 101 Switching Protocols — NEVER echo `nv.auth.<ticket>`.
+        if subproto.has_nv_v2 {
+            response.headers_mut().insert(
+                ws_http::header::SEC_WEBSOCKET_PROTOCOL,
+                ws_http::HeaderValue::from_static(NV_WS_SUBPROTOCOL),
+            );
+        }
+
+        let cookie_cred = if let Some(cookie_name) = self.state.auth_cookie_name.as_deref() {
+            let mut cookie_vals = Vec::new();
+            for val in request.headers().get_all(ws_http::header::COOKIE) {
+                if let Ok(s) = val.to_str() {
+                    cookie_vals.push(s);
+                }
+            }
+            if cookie_vals.is_empty() {
+                None
+            } else {
+                extract_cookie_value_from_headers(cookie_vals, cookie_name)
+            }
+        } else {
+            None
+        };
+
+        let upgrade_cred = cookie_cred.or(subproto.auth_ticket);
+        let verified_credential = if let Some(cred) = upgrade_cred {
+            if self.state.has_token_auth() {
+                if !self.state.verify_token(cred) {
+                    return Err(self.reject(401, "unauthorized websocket upgrade credential"));
+                }
+                Some(cred.to_owned())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let uri = request.uri().to_string();
+        if let Some(policy) = &self.policy {
+            match policy.check_upgrade(&uri, request.headers()) {
+                WsUpgradeDecision::Accept(sync_ctx) => {
+                    *self.captured.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(CapturedUpgrade {
+                            uri,
+                            headers: request.headers().clone(),
+                            sync_ctx,
+                            verified_credential,
+                        });
+                    Ok(response)
+                }
+                WsUpgradeDecision::Reject { status, reason } => Err(self.reject(status, reason)),
+            }
+        } else {
+            *self.captured.lock().unwrap_or_else(|e| e.into_inner()) = Some(CapturedUpgrade {
+                uri,
+                headers: ws_http::HeaderMap::new(),
+                sync_ctx: None,
+                verified_credential,
+            });
+            Ok(response)
+        }
     }
 }

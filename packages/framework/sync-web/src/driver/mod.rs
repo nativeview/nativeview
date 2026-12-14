@@ -116,6 +116,7 @@ pub struct WebSyncDriver {
     phase: DriverPhase,
     server_capabilities: u32,
     ever_connected: bool,
+    pipelined_join_sent: bool,
     webtransport_failed: bool,
     transport_datagrams: bool,
     page_hidden: bool,
@@ -134,7 +135,7 @@ impl WebSyncDriver {
     /// Creates a new sans-I/O [`WebSyncDriver`] in [`DriverPhase::Disconnected`].
     pub fn new(config: WebSyncConfig, caps: BrowserCapabilities) -> Self {
         let wire = NvWireClientSession::new(
-            config.bearer_token.clone(),
+            config.hello_bearer_token().to_owned(),
             config.client_name.clone(),
         )
         .with_max_frame_bytes(config.max_frame_bytes);
@@ -151,6 +152,7 @@ impl WebSyncDriver {
             phase: DriverPhase::Disconnected,
             server_capabilities: 0,
             ever_connected: false,
+            pipelined_join_sent: false,
             webtransport_failed: false,
             transport_datagrams: false,
             page_hidden: false,
@@ -246,6 +248,7 @@ impl WebSyncDriver {
         now_ms: u64,
     ) -> Result<Vec<u8>, WebSyncError> {
         self.wire.reset_for_reconnect();
+        self.pipelined_join_sent = false;
         let hello = self.wire.build_hello()?;
         self.phase = DriverPhase::Handshaking { transport };
         self.transport_datagrams =
@@ -255,6 +258,35 @@ impl WebSyncDriver {
         self.last_ping_sent_ms = None;
         self.last_presence_sweep_ms = now_ms;
         Ok(hello)
+    }
+
+    /// Handles transport open and immediately emits `NvWireHello` followed by initial reliable
+    /// `SyncFrame` payloads (`JoinRoom`) in the same flight when `config.pipeline_hello` is `true`.
+    ///
+    /// Keeps `DriverPhase::Handshaking` until `HelloAck` arrives; if the server replies `Reject`
+    /// or disconnects before `HelloAck`, the driver fails closed and preserves local unacked edits
+    /// for room resync on reconnect.
+    pub fn on_transport_open_with_room(
+        &mut self,
+        transport: ActiveTransportKind,
+        transport_datagrams: bool,
+        client: &mut SyncClient,
+        now_ms: u64,
+        mut emit: impl FnMut(&[u8]),
+    ) -> Result<usize, WebSyncError> {
+        let hello = self.on_transport_open_with_datagrams(transport, transport_datagrams, now_ms)?;
+        emit(&hello);
+        let mut sent = 1usize;
+        if self.config.pipeline_hello {
+            if self.ever_connected {
+                client.on_reconnect();
+            } else {
+                client.connect();
+            }
+            self.pipelined_join_sent = true;
+            sent += self.drain_outbound_sync(client, emit)?;
+        }
+        Ok(sent)
     }
 
     fn validate_reliable_header(&self, bytes: &[u8]) -> Result<(), WebSyncError> {
@@ -323,7 +355,10 @@ impl WebSyncDriver {
                 if transport == ActiveTransportKind::WebTransport {
                     self.webtransport_failed = false;
                 }
-                if self.ever_connected {
+                if self.pipelined_join_sent {
+                    self.pipelined_join_sent = false;
+                    self.ever_connected = true;
+                } else if self.ever_connected {
                     client.on_reconnect();
                 } else {
                     self.ever_connected = true;
@@ -336,6 +371,7 @@ impl WebSyncDriver {
                 })
             }
             NvWireIngestRef::Rejected { reason, detail } => {
+                self.pipelined_join_sent = false;
                 self.phase = DriverPhase::Closed;
                 client.disconnect();
                 Ok(DriverIngestResult::HandshakeRejected { reason, detail })
@@ -426,7 +462,11 @@ impl WebSyncDriver {
         client: &mut SyncClient,
         mut emit: impl FnMut(&[u8]),
     ) -> Result<usize, WebSyncError> {
-        if !matches!(self.phase, DriverPhase::Ready { .. }) {
+        let can_send = matches!(self.phase, DriverPhase::Ready { .. })
+            || (self.config.pipeline_hello
+                && self.pipelined_join_sent
+                && matches!(self.phase, DriverPhase::Handshaking { .. }));
+        if !can_send {
             return Ok(0);
         }
         let mut sent = 0usize;

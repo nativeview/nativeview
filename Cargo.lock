@@ -6554,6 +6554,7 @@ dependencies = [
  "nativeview-wire-core",
  "nativeview-workspace-hack",
  "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

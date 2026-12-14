@@ -144,11 +144,12 @@ fn start_transport(
     kind: ActiveTransportKind,
 ) -> Result<(), WebSyncError> {
     let _guard = ShutdownDrainGuard(state);
-    let (gen_id, ws_url, wt_url, cert_hash) = {
+    let (gen_id, ws_url, ws_protocols, wt_url, cert_hash) = {
         let mut st = state.inner.borrow_mut();
         if st.closed || state.pending_shutdown.get() {
             return Ok(());
         }
+        let ws_protocols = st.driver.config().ws_subprotocols()?;
         st.gen_seq = st.gen_seq.wrapping_add(1);
         st.deframer.reset();
         if let Some(old) = st.transport.take() {
@@ -157,6 +158,7 @@ fn start_transport(
         (
             st.gen_seq,
             st.driver.config().ws_url.clone(),
+            ws_protocols,
             st.driver.config().webtransport_url.clone(),
             st.driver.config().cert_hash,
         )
@@ -169,6 +171,7 @@ fn start_transport(
             let i_close = Rc::clone(state);
             let ws = open_websocket(
                 &ws_url,
+                &ws_protocols,
                 move || on_open(&i_open, gen_id, ActiveTransportKind::WebSocket, false),
                 move |bytes| on_ws_binary(&i_bin, gen_id, &bytes),
                 move || on_closed(&i_close, gen_id),
@@ -220,16 +223,36 @@ fn on_open(
     if st.closed || st.gen_seq != gen_id {
         return;
     }
-    match st
-        .driver
-        .on_transport_open_with_datagrams(kind, has_dgrams, now)
+    let mut failed = false;
     {
-        Ok(hello) => {
-            if let Some(ref tr) = st.transport {
-                tr.send_reliable(&hello);
-            }
+        let BrowserSyncInner {
+            driver,
+            room,
+            transport,
+            ..
+        } = &mut *st;
+        let open_res = room.with_client_mut(|c| {
+            driver.on_transport_open_with_room(kind, has_dgrams, c, now, |bytes| {
+                if let Some(tr) = transport.as_ref() {
+                    tr.send_reliable(bytes);
+                }
+            })
+        });
+        match open_res {
+            Some(Ok(_)) => {}
+            Some(Err(_)) => failed = true,
+            None => match driver.on_transport_open_with_datagrams(kind, has_dgrams, now) {
+                Ok(hello) => {
+                    if let Some(tr) = transport.as_ref() {
+                        tr.send_reliable(&hello);
+                    }
+                }
+                Err(_) => failed = true,
+            },
         }
-        Err(_) => close_transport_local(&mut st, now, true),
+    }
+    if failed {
+        close_transport_local(&mut st, now, true);
     }
 }
 

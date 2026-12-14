@@ -4,7 +4,10 @@
 use core::fmt;
 
 use nativeview_sync::{SyncError, DEFAULT_PRESENCE_TTL_MS};
-use nativeview_wire_core::{NvWireError, NvWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BYTES};
+use nativeview_wire_core::{
+    encode_ws_auth_subprotocols, NvWireError, NvWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BYTES,
+    NV_WS_SUBPROTOCOL,
+};
 
 /// Default base reconnect backoff (`250 ms`).
 pub const DEFAULT_RECONNECT_BASE_MS: u64 = 250;
@@ -118,6 +121,20 @@ impl fmt::Display for WebSyncError {
 
 impl std::error::Error for WebSyncError {}
 
+/// Authentication mode for WebSocket (`ws://` / `wss://`) connections.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum WsAuthMode {
+    /// Send `bearer_token` inside `NvWireHello` (default; offers `["nv.v2"]`).
+    #[default]
+    HelloBearer,
+    /// Rely on the browser's automatic same-origin `HttpOnly` cookie during HTTP Upgrade;
+    /// offers `["nv.v2"]` and sends an empty `bearer_token` in `NvWireHello`.
+    Cookie,
+    /// Pass an opaque single-use ticket in `Sec-WebSocket-Protocol: nv.v2, nv.auth.<ticket>`
+    /// during HTTP Upgrade and send an empty `bearer_token` in `NvWireHello`.
+    UpgradeTicket(String),
+}
+
 /// Configuration for [`crate::WebSyncDriver`] and [`crate::BrowserSyncClient`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSyncConfig {
@@ -129,6 +146,11 @@ pub struct WebSyncConfig {
     pub cert_hash: Option<[u8; 32]>,
     /// Bearer token sent inside `NvWireHello` during handshake authentication.
     pub bearer_token: String,
+    /// WebSocket upgrade authentication mode (`HelloBearer`, `Cookie`, or `UpgradeTicket`).
+    pub ws_auth_mode: WsAuthMode,
+    /// When `true` (default), pipeline initial reliable `SyncFrame` payloads (`JoinRoom`)
+    /// immediately behind `NvWireHello` without waiting for `HelloAck` (0 extra RTT).
+    pub pipeline_hello: bool,
     /// Client label reported in `NvWireHello`.
     pub client_name: String,
     /// Maximum accepted `NvWireFrame` payload size in bytes.
@@ -163,6 +185,8 @@ impl WebSyncConfig {
             webtransport_url: None,
             cert_hash: None,
             bearer_token: String::new(),
+            ws_auth_mode: WsAuthMode::HelloBearer,
+            pipeline_hello: true,
             client_name: "nativeview-sync-web".to_owned(),
             max_frame_bytes: DEFAULT_MAX_WIRE_FRAME_BYTES,
             max_delta_bytes: 16 * 1024 * 1024,
@@ -193,7 +217,53 @@ impl WebSyncConfig {
     /// Sets the bearer token presented in the wire `Hello` handshake.
     pub fn with_bearer_token(mut self, token: impl Into<String>) -> Self {
         self.bearer_token = token.into();
+        self.ws_auth_mode = WsAuthMode::HelloBearer;
         self
+    }
+
+    /// Configures same-origin `HttpOnly` cookie WebSocket upgrade authentication (offers `["nv.v2"]`
+    /// and sends an empty `bearer_token` in `NvWireHello`).
+    pub fn with_cookie_auth(mut self) -> Self {
+        self.bearer_token.clear();
+        self.ws_auth_mode = WsAuthMode::Cookie;
+        self
+    }
+
+    /// Configures opaque single-use ticket authentication via `Sec-WebSocket-Protocol`
+    /// (`["nv.v2", "nv.auth.<ticket>"]`) and sends an empty `bearer_token` in `NvWireHello`.
+    pub fn with_upgrade_ticket(mut self, ticket: impl Into<String>) -> Result<Self, WebSyncError> {
+        let ticket = ticket.into();
+        let _ = encode_ws_auth_subprotocols(&ticket)?;
+        self.bearer_token.clear();
+        self.ws_auth_mode = WsAuthMode::UpgradeTicket(ticket);
+        Ok(self)
+    }
+
+    /// Controls whether initial reliable `SyncFrame` payloads are pipelined immediately behind
+    /// `NvWireHello` before `HelloAck` arrives (default `true`).
+    pub fn with_pipeline_hello(mut self, pipeline: bool) -> Self {
+        self.pipeline_hello = pipeline;
+        self
+    }
+
+    /// Computes the `Sec-WebSocket-Protocol` list offered when opening a WebSocket.
+    pub fn ws_subprotocols(&self) -> Result<Vec<String>, WebSyncError> {
+        match &self.ws_auth_mode {
+            WsAuthMode::HelloBearer | WsAuthMode::Cookie => Ok(vec![NV_WS_SUBPROTOCOL.to_owned()]),
+            WsAuthMode::UpgradeTicket(ticket) => {
+                let [p0, p1] = encode_ws_auth_subprotocols(ticket)?;
+                Ok(vec![p0, p1])
+            }
+        }
+    }
+
+    /// Returns the `bearer_token` value to encode in `NvWireHello` (`""` for cookie/ticket modes).
+    #[inline]
+    pub fn hello_bearer_token(&self) -> &str {
+        match self.ws_auth_mode {
+            WsAuthMode::HelloBearer => &self.bearer_token,
+            WsAuthMode::Cookie | WsAuthMode::UpgradeTicket(_) => "",
+        }
     }
 
     /// Sets the client identifier string reported during the wire `Hello` handshake.
