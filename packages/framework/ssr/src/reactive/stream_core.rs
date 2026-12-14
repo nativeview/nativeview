@@ -55,6 +55,12 @@ pub(crate) fn flush_reactive_until_quiescent(
 }
 
 fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
+    if let Some(ref plan) = page.boot_plan {
+        for origin in &plan.preconnect_origins {
+            out.push_str(&origin.head_link_tag());
+            out.push('\n');
+        }
+    }
     push_modulepreload_link(page.modulepreload_src.as_deref(), out);
     for chunk in &page.extra_modulepreload_srcs {
         push_modulepreload_link(Some(chunk.as_str()), out);
@@ -70,6 +76,14 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
     }
     if let Some(css) = page.font_face_css.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         out.push_str(&format_font_style_tag(css, page.style_nonce.as_deref()));
+        out.push('\n');
+    }
+    if let Some(spec) = page
+        .boot_plan
+        .as_ref()
+        .and_then(|plan| plan.speculation_script_tag())
+    {
+        out.push_str(&spec);
         out.push('\n');
     }
 }

@@ -1,6 +1,9 @@
 //! Hosting adapter configuration generators (`_headers` for Cloudflare Pages / Netlify,
 //! `vercel.json` for Vercel, and informational guidance for static / custom server deployments).
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::fs;
@@ -9,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::boot_plan::{PreconnectOrigin, WebBootPlan};
 use crate::manifest::{
     AssetManifest, contains_header_control_chars, normalize_root_base_path, resolve_root_asset_url,
 };
@@ -93,6 +97,8 @@ pub struct HostingConfigOptions {
     pub html_routes: Vec<String>,
     /// Emit RFC 9842 `Use-As-Dictionary` and `Vary: Accept-Encoding, Available-Dictionary` rules.
     pub enable_dictionaries: bool,
+    /// Third-party / API origins emitted as `rel=preconnect` ahead of preloads in `Link` headers.
+    pub preconnect_origins: Vec<PreconnectOrigin>,
 }
 
 impl Default for HostingConfigOptions {
@@ -102,6 +108,7 @@ impl Default for HostingConfigOptions {
             assets_subdir: "assets".to_owned(),
             html_routes: vec!["/".to_owned(), "/index.html".to_owned()],
             enable_dictionaries: true,
+            preconnect_origins: Vec::new(),
         }
     }
 }
@@ -166,6 +173,14 @@ pub fn emit_hosting_config(
             ),
         }),
     }
+}
+
+fn boot_plan_for_hosting(manifest: &AssetManifest, opts: &HostingConfigOptions) -> WebBootPlan {
+    let mut plan = WebBootPlan::from_manifest(manifest, &opts.base_path);
+    for origin in &opts.preconnect_origins {
+        plan.add_preconnect_origin(origin.clone());
+    }
+    plan
 }
 
 /// Renders a Cloudflare Pages / Netlify `_headers` file for `manifest`.
@@ -254,7 +269,7 @@ pub fn render_headers_file(manifest: &AssetManifest, opts: &HostingConfigOptions
         }
     }
 
-    let early_hints = manifest.early_hints_link_header(&opts.base_path);
+    let early_hints = boot_plan_for_hosting(manifest, opts).early_hints_link_header();
     for route in effective_html_routes(&opts.html_routes) {
         let route_path = normalize_route(&opts.base_path, &route);
         let mut hdrs = vec![("Cache-Control", REVALIDATE_CACHE_CONTROL)];
@@ -276,6 +291,13 @@ pub fn render_vercel_json(
         || contains_header_control_chars(&opts.assets_subdir)
     {
         return Err("hosting config base_path/assets_subdir contains control characters".to_owned());
+    }
+    if opts
+        .preconnect_origins
+        .iter()
+        .any(|o| contains_header_control_chars(&o.origin))
+    {
+        return Err("hosting config preconnect_origins contains control characters".to_owned());
     }
 
     let subdir = opts.assets_subdir.trim_matches('/');
@@ -345,7 +367,7 @@ pub fn render_vercel_json(
         }
     }
 
-    let early_hints = manifest.early_hints_link_header(&opts.base_path);
+    let early_hints = boot_plan_for_hosting(manifest, opts).early_hints_link_header();
     for route in effective_html_routes(&opts.html_routes) {
         if contains_header_control_chars(&route) {
             return Err("hosting config html_route contains control characters".to_owned());
@@ -457,184 +479,5 @@ fn normalize_route(base_path: &str, route: &str) -> String {
         format!("{base}/")
     } else {
         format!("{base}/{}", clean_route.trim_start_matches('/'))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::*;
-    use crate::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
-
-    fn sample_manifest() -> AssetManifest {
-        AssetManifest {
-            schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-            entry: AssetRecord {
-                path: "assets/app.112233445566.js".to_owned(),
-                hash: "112233445566".to_owned(),
-                raw_bytes: 1024,
-                gz_bytes: Some(512),
-                br_bytes: Some(400),
-                integrity: None,
-            },
-            chunks: Vec::new(),
-            wasm: Some(AssetRecord {
-                path: "assets/app.aabbccddeeff.wasm".to_owned(),
-                hash: "aabbccddeeff".to_owned(),
-                raw_bytes: 4096,
-                gz_bytes: Some(2048),
-                br_bytes: Some(1600),
-                integrity: None,
-            }),
-            assets: BTreeMap::new(),
-            dictionaries: Vec::new(),
-            fonts: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn cloudflare_and_netlify_emit_headers_with_immutable_dictionary_and_early_hints() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let manifest = sample_manifest();
-        let opts = HostingConfigOptions::default();
-
-        for adapter in [HostingAdapter::Cloudflare, HostingAdapter::Netlify] {
-            let out = tmp.path().join(adapter.as_str());
-            let outcome = emit_hosting_config(&out, &manifest, adapter, &opts).expect("emit");
-            assert_eq!(outcome.written_files, vec![out.join("_headers")]);
-            assert!(outcome.note.is_none());
-
-            let headers = fs::read_to_string(out.join("_headers")).expect("read _headers");
-            assert!(headers.contains("/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n  Vary: Accept-Encoding, Available-Dictionary"));
-            assert!(headers.contains("/assets/app.aabbccddeeff.wasm\n  Use-As-Dictionary: match=\"/assets/app.*.wasm\", id=\"aabbccddeeff\"\n\n"));
-            assert_eq!(headers.matches("Vary:").count(), 1, "no duplicate Vary on .wasm:\n{headers}");
-            assert!(headers.contains("/\n  Cache-Control: public, max-age=0, must-revalidate\n  Link: </assets/app.112233445566.js>; rel=modulepreload; crossorigin, </assets/app.aabbccddeeff.wasm>; rel=preload; as=fetch; crossorigin"));
-            assert!(headers.contains("/index.html\n  Cache-Control: public, max-age=0, must-revalidate"));
-        }
-    }
-
-    #[test]
-    fn vercel_emits_equivalent_json_rules() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let manifest = sample_manifest();
-        let opts = HostingConfigOptions::default();
-
-        let outcome =
-            emit_hosting_config(tmp.path(), &manifest, HostingAdapter::Vercel, &opts).expect("emit");
-        assert_eq!(outcome.written_files, vec![tmp.path().join("vercel.json")]);
-        assert!(outcome.note.is_none());
-
-        let raw = fs::read_to_string(tmp.path().join("vercel.json")).expect("read vercel.json");
-        let doc: Value = serde_json::from_str(&raw).expect("valid json");
-        let rules = doc["headers"].as_array().expect("headers array");
-        assert_eq!(rules.len(), 4);
-        assert_eq!(rules[0]["source"].as_str(), Some("/assets/(.*)"));
-        assert_eq!(rules[0]["headers"][0]["value"].as_str(), Some(IMMUTABLE_CACHE_CONTROL));
-        assert_eq!(rules[1]["source"].as_str(), Some("/assets/app\\.aabbccddeeff\\.wasm"));
-        assert_eq!(rules[1]["headers"].as_array().expect("wasm headers").len(), 1);
-        assert_eq!(rules[1]["headers"][0]["key"].as_str(), Some("Use-As-Dictionary"));
-        assert_eq!(
-            rules[1]["headers"][0]["value"].as_str(),
-            Some("match=\"/assets/app.*.wasm\", id=\"aabbccddeeff\"")
-        );
-        assert_eq!(rules[2]["source"].as_str(), Some("/"));
-        assert_eq!(rules[2]["headers"][1]["key"].as_str(), Some("Link"));
-        assert!(
-            rules[2]["headers"][1]["value"]
-                .as_str()
-                .expect("link")
-                .contains("rel=modulepreload; crossorigin")
-        );
-        assert_eq!(rules[3]["source"].as_str(), Some("/index\\.html"));
-    }
-
-    #[test]
-    fn empty_assets_subdir_emits_per_file_rules_and_normalizes_base_paths_and_escaping() {
-        let mut manifest = sample_manifest();
-        manifest.entry.path = "app.112233445566.js".to_owned();
-        manifest.wasm.as_mut().expect("wasm").path = "app.aabbccddeeff.wasm".to_owned();
-
-        let opts_empty = HostingConfigOptions {
-            base_path: ".".to_owned(),
-            assets_subdir: String::new(),
-            html_routes: vec!["/".to_owned(), "/index.html".to_owned()],
-            enable_dictionaries: true,
-        };
-        let hdrs = render_headers_file(&manifest, &opts_empty);
-        assert!(!hdrs.contains("/*"), "must not emit wildcard immutable rule:\n{hdrs}");
-        assert!(!hdrs.contains("./"), "base_path '.' must normalize to '/':\n{hdrs}");
-        assert!(hdrs.contains("/app.112233445566.js\n  Cache-Control: public, max-age=31536000, immutable\n  Vary: Accept-Encoding"));
-        assert!(hdrs.contains("/app.aabbccddeeff.wasm\n  Cache-Control: public, max-age=31536000, immutable\n  Use-As-Dictionary: match=\"/app.*.wasm\", id=\"aabbccddeeff\"\n  Vary: Accept-Encoding, Available-Dictionary"));
-
-        let vercel_empty: Value =
-            serde_json::from_str(&render_vercel_json(&manifest, &opts_empty).expect("vercel"))
-                .expect("json");
-        let sources: Vec<&str> = vercel_empty["headers"]
-            .as_array()
-            .expect("arr")
-            .iter()
-            .filter_map(|r| r["source"].as_str())
-            .collect();
-        assert!(!sources.contains(&"/(.*)"), "must not emit catch-all immutable rule");
-        assert!(sources.contains(&"/app\\.112233445566\\.js"));
-        assert!(sources.contains(&"/app\\.aabbccddeeff\\.wasm"));
-
-        // `base_path = "docs"` normalizes to `/docs` and metacharacters escape cleanly in vercel.json.
-        let docs_manifest = sample_manifest();
-        let docs_opts = HostingConfigOptions {
-            base_path: "docs".to_owned(),
-            assets_subdir: "assets".to_owned(),
-            html_routes: vec!["/".to_owned(), "/a+b(1)?c:d{e}*f\\g.html".to_owned()],
-            enable_dictionaries: true,
-        };
-        let docs_hdrs = render_headers_file(&docs_manifest, &docs_opts);
-        assert!(docs_hdrs.contains("/docs/assets/*\n"));
-        assert!(docs_hdrs.contains("/docs/assets/app.aabbccddeeff.wasm\n  Use-As-Dictionary: match=\"/docs/assets/app.*.wasm\""));
-        assert!(docs_hdrs.contains("/docs/\n  Cache-Control: public, max-age=0, must-revalidate"));
-
-        let docs_vercel: Value =
-            serde_json::from_str(&render_vercel_json(&docs_manifest, &docs_opts).expect("vercel"))
-                .expect("json");
-        let docs_sources: Vec<&str> = docs_vercel["headers"]
-            .as_array()
-            .expect("arr")
-            .iter()
-            .filter_map(|r| r["source"].as_str())
-            .collect();
-        assert!(docs_sources.contains(&"/docs/assets/(.*)"));
-        assert!(docs_sources.contains(&"/docs/a\\+b\\(1\\)\\?c\\:d\\{e\\}\\*f\\\\g\\.html"));
-
-        // CRLF injection payloads cannot break `_headers` or `vercel.json`.
-        let evil_opts = HostingConfigOptions {
-            base_path: "/ok\r\nX-Injected: 1".to_owned(),
-            assets_subdir: "assets".to_owned(),
-            html_routes: vec!["/\r\nX-Route: 1".to_owned()],
-            enable_dictionaries: true,
-        };
-        let safe_hdrs = render_headers_file(&docs_manifest, &evil_opts);
-        assert!(!safe_hdrs.contains("X-Injected"));
-        assert!(!safe_hdrs.contains("X-Route"));
-        assert!(!safe_hdrs.contains('\r'));
-        assert!(render_vercel_json(&docs_manifest, &evil_opts).is_err());
-    }
-
-    #[test]
-    fn static_adapter_writes_no_files_and_returns_informational_note() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let manifest = sample_manifest();
-        let outcome = emit_hosting_config(
-            tmp.path(),
-            &manifest,
-            HostingAdapter::Static,
-            &HostingConfigOptions::default(),
-        )
-        .expect("static emit");
-        assert!(outcome.written_files.is_empty());
-        assert!(!tmp.path().join("_headers").exists());
-        assert!(!tmp.path().join("vercel.json").exists());
-        let note = outcome.note.expect("informational note");
-        assert!(note.contains("immutable"));
-        assert!(note.contains(".br"));
     }
 }

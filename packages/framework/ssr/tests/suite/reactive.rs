@@ -530,8 +530,13 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
         fonts: Vec::new(),
     };
 
-    let expected_link = manifest.early_hints_link_header("/");
-    let page = SsrPageOptions::new("Manifest SSR", web_backend).with_asset_manifest(&manifest, "/");
+    let expected_link = format!(
+        "<https://api.example.com>; rel=preconnect; crossorigin, {}",
+        manifest.early_hints_link_header("/")
+    );
+    let page = SsrPageOptions::new("Manifest SSR", web_backend)
+        .with_asset_manifest(&manifest, "/")
+        .with_preconnect_url("wss://api.example.com:443/ws", Some("https://app.example.com"));
     assert_eq!(page.early_hints_link_header(), Some(expected_link.as_str()));
 
     let pool = SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(1))
@@ -551,9 +556,11 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
         Some(expected_link.as_str())
     );
     let html = collect_all_html(resp.into_body()).await;
+    assert!(html.contains("<link rel=\"preconnect\" href=\"https://api.example.com\" crossorigin>"), "{html}");
     assert!(html.contains("<link rel=\"modulepreload\" href=\"/assets/app.112233445566.js\">"), "{html}");
     assert!(html.contains("<link rel=\"modulepreload\" href=\"/assets/chunk.77889900aabb.js\">"), "{html}");
     assert!(html.contains("<link rel=\"preload\" href=\"/assets/app.aabbccddeeff.wasm\" as=\"fetch\" crossorigin>"), "{html}");
+    assert!(html.contains("<script type=\"speculationrules\">{\"prefetch\":"), "{html}");
     assert!(html.contains("<script type=\"module\" async src=\"/assets/app.112233445566.js\"></script>"), "{html}");
 
     // Also verify fonts from `AssetManifest`: inlined critical font + external critical font + non-critical font,
@@ -683,5 +690,7 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
     );
     let _ = tx.send(());
     let streamed_html = collect_all_html(resp_stream.into_body()).await;
+    assert!(streamed_html.contains("<link rel=\"preconnect\" href=\"https://api.example.com\" crossorigin>"), "{streamed_html}");
     assert!(streamed_html.contains("<link rel=\"preload\" href=\"/assets/app.aabbccddeeff.wasm\" as=\"fetch\" crossorigin>"), "{streamed_html}");
+    assert!(streamed_html.contains("<script type=\"speculationrules\">{\"prefetch\":"), "{streamed_html}");
 }

@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests;
 
+use nativeview_web_pack::boot_plan::PreconnectOrigin;
 use nativeview_web_pack::dictionary::DEFAULT_DICTIONARY_HISTORY_LIMIT;
 use nativeview_web_pack::font::{
     DEFAULT_FONT_STYLE, DEFAULT_FONT_WEIGHT, DEFAULT_INLINE_FONT_MAX_BYTES, FontDisplay,
@@ -69,7 +70,7 @@ pub struct WebSection {
     pub brotli_budget_bytes: Option<u64>,
     /// Fail release web builds when `brotli_budget_bytes` is exceeded (default `false`).
     pub strict_budget: bool,
-    /// Enable RFC 9842 `.dcb` Compression Dictionaries against prior release `.wasm` builds.
+    /// Enable RFC 9842 `.dcb` Compression Dictionaries against prior release `.wasm` builds (default `true`).
     pub dictionaries: bool,
     /// Number of prior release `.wasm` binaries retained for `.dcb` delta generation (default `5`).
     pub dictionary_history: usize,
@@ -78,6 +79,9 @@ pub struct WebSection {
     pub inline_font_max_bytes: usize,
     /// Declared web font faces (`[[web.fonts]]`).
     pub fonts: Vec<WebFontSpec>,
+    /// Optional third-party / API origins (`https://...`, `wss://...`) emitted as `rel=preconnect`
+    /// in HTML `<head>` and RFC 8288 `Link` Early Hints headers.
+    pub preconnect: Vec<String>,
     /// Optional browser extension (Manifest V3) configuration.
     pub extension: Option<WebExtensionSection>,
 }
@@ -103,10 +107,11 @@ impl Default for WebSection {
             adapter: HostingAdapter::Static,
             brotli_budget_bytes: None,
             strict_budget: false,
-            dictionaries: false,
+            dictionaries: true,
             dictionary_history: DEFAULT_DICTIONARY_HISTORY_LIMIT,
             inline_font_max_bytes: DEFAULT_INLINE_FONT_MAX_BYTES,
             fonts: Vec::new(),
+            preconnect: Vec::new(),
             extension: None,
         }
     }
@@ -122,7 +127,11 @@ pub(super) struct RawWebExtensionSection {
     assets: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+const fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawWebFontSpec {
     family: String,
@@ -135,7 +144,7 @@ pub(super) struct RawWebFontSpec {
     unicode_range: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawWebSection {
     root: Option<String>,
@@ -145,13 +154,33 @@ pub(super) struct RawWebSection {
     brotli_budget_bytes: Option<u64>,
     #[serde(default)]
     strict_budget: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     dictionaries: bool,
     dictionary_history: Option<usize>,
     inline_font_max_bytes: Option<usize>,
     #[serde(default)]
     fonts: Vec<RawWebFontSpec>,
+    #[serde(default)]
+    preconnect: Vec<String>,
     extension: Option<RawWebExtensionSection>,
+}
+
+impl Default for RawWebSection {
+    fn default() -> Self {
+        Self {
+            root: None,
+            index: None,
+            adapter: None,
+            brotli_budget_bytes: None,
+            strict_budget: false,
+            dictionaries: true,
+            dictionary_history: None,
+            inline_font_max_bytes: None,
+            fonts: Vec::new(),
+            preconnect: Vec::new(),
+            extension: None,
+        }
+    }
 }
 
 pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, ManifestError> {
@@ -256,6 +285,21 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         });
     }
 
+    let mut preconnect = Vec::with_capacity(raw.preconnect.len());
+    for raw_origin in raw.preconnect {
+        let Some(parsed) = PreconnectOrigin::from_url(&raw_origin, None) else {
+            return Err(ManifestError::InvalidField {
+                field: "web.preconnect",
+                reason: format!(
+                    "invalid preconnect URL '{raw_origin}' (expected absolute http/https/ws/wss origin)"
+                ),
+            });
+        };
+        if !preconnect.contains(&parsed.origin) {
+            preconnect.push(parsed.origin);
+        }
+    }
+
     Ok(WebSection {
         root,
         index,
@@ -266,6 +310,7 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         dictionary_history,
         inline_font_max_bytes,
         fonts,
+        preconnect,
         extension,
     })
 }

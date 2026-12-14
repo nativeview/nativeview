@@ -26,6 +26,29 @@ dictionary_history = 8
     assert!(manifest.web.dictionaries);
     assert_eq!(manifest.web.dictionary_history, 8);
 
+    // Defaults: RFC 9842 dictionaries enabled by default, preconnect empty.
+    let defaults = NvManifest::parse_toml("").expect("empty manifest");
+    assert!(defaults.web.dictionaries);
+    assert!(defaults.web.preconnect.is_empty());
+
+    // Explicit opt-out of dictionaries and preconnect normalization.
+    let custom = NvManifest::parse_toml(
+        r#"
+[web]
+dictionaries = false
+preconnect = ["wss://API.example.com:443/ws", "https://api.example.com/v1", "http://cdn.example.com:8080"]
+"#,
+    )
+    .expect("custom web config");
+    assert!(!custom.web.dictionaries);
+    assert_eq!(
+        custom.web.preconnect,
+        vec![
+            "https://api.example.com".to_owned(),
+            "http://cdn.example.com:8080".to_owned(),
+        ]
+    );
+
     // Budget alias (`budget = ...`) also parses cleanly.
     let alias_manifest = NvManifest::parse_toml(
         r#"
@@ -57,6 +80,12 @@ fn rejects_invalid_web_adapter_and_zero_budget_or_history() {
     assert!(matches!(
         zero_hist,
         ManifestError::InvalidField { field: "web.dictionary_history", .. }
+    ));
+
+    let bad_preconnect = NvManifest::parse_toml("[web]\npreconnect = [\"/relative\"]\n").unwrap_err();
+    assert!(matches!(
+        bad_preconnect,
+        ManifestError::InvalidField { field: "web.preconnect", .. }
     ));
 }
 

@@ -5,9 +5,12 @@ use std::fs;
 use std::path::Path;
 
 use nativeview_cli::manifest::{WebExtensionSection, WebSection};
+use nativeview_web_pack::boot_plan::{PreconnectOrigin, WebBootPlan};
 use nativeview_web_pack::font::FontAssetSpec;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
-use nativeview_web_pack::html::{rewrite_pkg_entry_specifiers, rewrite_standalone_html};
+use nativeview_web_pack::html::{
+    rewrite_pkg_entry_specifiers, rewrite_standalone_html, rewrite_standalone_html_with_plan,
+};
 use nativeview_web_pack::js_bundle::{JsBundleOptions, bundle_esm_entry};
 use nativeview_web_pack::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest};
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
@@ -77,12 +80,22 @@ pub(crate) fn pack_release_web_pwa(
     opts.brotli_budget_bytes = web.brotli_budget_bytes;
     opts.strict_budget = web.strict_budget;
     opts.inline_font_max_bytes = web.inline_font_max_bytes;
+    let preconnect_origins: Vec<PreconnectOrigin> = web
+        .preconnect
+        .iter()
+        .filter_map(|url| PreconnectOrigin::from_url(url, None))
+        .collect();
     if let Some(root) = state_root {
         opts.cache_dir = Some(root.join("nv-web-cache"));
         if web.dictionaries {
             opts.dictionary_history_dir = Some(root.join("nv-web-dict-history").join(lib_name));
             opts.dictionary_history_limit = web.dictionary_history;
         }
+    } else if web.dictionaries
+        && let Some(parent) = pwa_stage.parent()
+    {
+        opts.dictionary_history_dir = Some(parent.join(".nv-web-dict-history").join(lib_name));
+        opts.dictionary_history_limit = web.dictionary_history;
     }
     if web.adapter != HostingAdapter::Static {
         opts.hosting_adapter = Some(web.adapter);
@@ -96,6 +109,7 @@ pub(crate) fn pack_release_web_pwa(
             assets_subdir: opts.assets_subdir.clone(),
             html_routes: routes,
             enable_dictionaries: web.dictionaries,
+            preconnect_origins: preconnect_origins.clone(),
         };
     }
 
@@ -117,7 +131,11 @@ pub(crate) fn pack_release_web_pwa(
             format!("failed to read staged web index '{}': {e}", index_path.display())
         })?;
         let base_prefix = relative_base_prefix(&web.index);
-        let rewritten = rewrite_standalone_html(&html, lib_name, &packed.manifest, &base_prefix);
+        let mut boot_plan = WebBootPlan::from_manifest(&packed.manifest, &base_prefix);
+        for origin in &preconnect_origins {
+            boot_plan.add_preconnect_origin(origin.clone());
+        }
+        let rewritten = rewrite_standalone_html_with_plan(&html, lib_name, &boot_plan);
         if rewritten != html {
             fs::write(&index_path, rewritten).map_err(|e| {
                 format!(

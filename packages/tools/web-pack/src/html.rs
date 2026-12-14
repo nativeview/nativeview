@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::{NoExpand, Regex};
 
+use crate::boot_plan::WebBootPlan;
 use crate::manifest::AssetManifest;
 
 static LINK_HREF_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -12,6 +13,9 @@ static LINK_HREF_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 static FONT_STYLE_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*\bdata-nv-fonts\b").ok());
+static SPECULATION_SCRIPT_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r#"(?is)<script\b[^>]*\btype\s*=\s*(?:"speculationrules"|'speculationrules'|speculationrules\b)"#).ok()
+});
 static CLOSE_HEAD_RE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)</head>").ok());
 static OPEN_HEAD_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<head(?:\s[^>]*)?>").ok());
@@ -31,35 +35,38 @@ pub fn rewrite_pkg_entry_specifiers(
     rewrite_pkg_quoted_asset(source, &format!("{legacy_stem}.js"), new_entry_url)
 }
 
-/// Rewrites a standalone app's `index.html` for a packed release bundle:
+/// Rewrites a standalone app's `index.html` using a [`WebBootPlan`]:
 /// 1. Replaces `...pkg/<legacy_stem>.js` references (including `../pkg/`, `../../pkg/`, `./pkg/`,
 ///    `/pkg/`, `pkg/`, and optional `?query`/`#hash` suffixes) with the hashed entry URL from
-///    `manifest`.
+///    `plan.manifest` (when present).
 /// 2. Rewrites any existing `...pkg/<legacy_stem>_bg.wasm` preload/URL references to the hashed
-///    `.wasm` URL (when present in `manifest`) so stale unhashed preloads never linger.
-/// 3. Injects each missing preload `<link>` tag from `manifest` individually (idempotently)
-///    before `</head>`, or after `<head ...>`, `<html ...>`, or `<!doctype ...>` when `</head>`
-///    is absent — never before `<!doctype html>`.
-pub fn rewrite_standalone_html(
+///    `.wasm` URL (when present in `plan.manifest`) so stale unhashed preloads never linger.
+/// 3. Injects each missing `preconnect` / `modulepreload` / `preload` `<link>` tag and optional
+///    `<script type="speculationrules">` block from `plan` individually (idempotently) before
+///    `</head>`, or after `<head ...>`, `<html ...>`, or `<!doctype ...>` when `</head>` is
+///    absent — never before `<!doctype html>`.
+pub fn rewrite_standalone_html_with_plan(
     html: &str,
     legacy_stem: &str,
-    manifest: &AssetManifest,
-    base_prefix: &str,
+    plan: &WebBootPlan,
 ) -> String {
-    let entry_url = manifest.entry_url(base_prefix);
-    let mut rewritten = rewrite_pkg_entry_specifiers(html, legacy_stem, &entry_url);
+    let mut rewritten = html.to_owned();
+    if let Some(ref manifest) = plan.manifest {
+        let entry_url = manifest.entry_url(&plan.base_path);
+        rewritten = rewrite_pkg_entry_specifiers(&rewritten, legacy_stem, &entry_url);
 
-    if let Some(wasm_url) = manifest.wasm_url(base_prefix) {
-        rewritten = rewrite_pkg_quoted_asset(
-            &rewritten,
-            &format!("{legacy_stem}_bg.wasm"),
-            &wasm_url,
-        );
+        if let Some(wasm_url) = manifest.wasm_url(&plan.base_path) {
+            rewritten = rewrite_pkg_quoted_asset(
+                &rewritten,
+                &format!("{legacy_stem}_bg.wasm"),
+                &wasm_url,
+            );
+        }
     }
 
     let existing_hrefs = collect_existing_link_hrefs(&rewritten);
-    let mut missing_tags: Vec<String> = manifest
-        .head_preload_entries(base_prefix)
+    let mut missing_tags: Vec<String> = plan
+        .head_link_entries()
         .into_iter()
         .filter(|(raw_href, escaped_href, _)| {
             !existing_hrefs.contains(raw_href.as_str())
@@ -72,9 +79,19 @@ pub fn rewrite_standalone_html(
         .as_ref()
         .is_some_and(|re| re.is_match(&rewritten));
     if !has_font_style
-        && let Some(style_tag) = manifest.font_style_tag(base_prefix, None)
+        && let Some(ref manifest) = plan.manifest
+        && let Some(style_tag) = manifest.font_style_tag(&plan.base_path, None)
     {
         missing_tags.push(style_tag);
+    }
+
+    if let Some(spec_tag) = plan.speculation_script_tag() {
+        let has_speculation = SPECULATION_SCRIPT_RE
+            .as_ref()
+            .is_some_and(|re| re.is_match(&rewritten));
+        if !has_speculation {
+            missing_tags.push(spec_tag);
+        }
     }
 
     if missing_tags.is_empty() {
@@ -87,6 +104,19 @@ pub fn rewrite_standalone_html(
         .collect::<String>();
 
     inject_head_links(&rewritten, &indented)
+}
+
+/// Rewrites a standalone app's `index.html` for a packed release bundle using the default
+/// [`WebBootPlan::from_manifest`] (entry/chunk `modulepreload`, `.wasm` `preload`, and default
+/// `ModeratePrefetch` speculation rules).
+pub fn rewrite_standalone_html(
+    html: &str,
+    legacy_stem: &str,
+    manifest: &AssetManifest,
+    base_prefix: &str,
+) -> String {
+    let plan = WebBootPlan::from_manifest(manifest, base_prefix);
+    rewrite_standalone_html_with_plan(html, legacy_stem, &plan)
 }
 
 fn rewrite_pkg_quoted_asset(source: &str, filename: &str, replacement_url: &str) -> String {

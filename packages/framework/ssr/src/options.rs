@@ -4,7 +4,11 @@ use core::time::Duration;
 
 use http::StatusCode;
 use nativeview_backend_web::WebBackend;
+<<<<<<< HEAD
 use nativeview_web_pack::font::FontPreload;
+=======
+use nativeview_web_pack::boot_plan::{PreconnectOrigin, SpeculationPolicy, WebBootPlan};
+>>>>>>> 9d422bf5d (feat(web-pack,ssr,cli): add universal WebBootPlan, 103 Early Hints, and default .dcb dictionaries)
 use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
 
 /// Default hard ceiling for the entire streaming SSR response (5 seconds).
@@ -169,6 +173,9 @@ pub struct SsrPageOptions {
     pub font_face_css: Option<String>,
     /// Optional RFC 8288 `Link` header value emitted on HTTP responses (and usable for `103 Early Hints`).
     pub early_hints_link: Option<String>,
+    /// Optional universal [`WebBootPlan`] controlling `preconnect` origins, manifest preloads,
+    /// `Link` Early Hints, and `<script type="speculationrules">`.
+    pub boot_plan: Option<WebBootPlan>,
     /// Optional ES module URL emitted as `<script type="module" async src="..."></script>`
     /// strictly after `seq=0` query hydration ack (or `<template data-nv-stream-end>` on fast path).
     pub async_boot_src: Option<String>,
@@ -208,6 +215,7 @@ impl SsrPageOptions {
             font_preloads: Vec::new(),
             font_face_css: None,
             early_hints_link: None,
+            boot_plan: None,
             async_boot_src: None,
             enable_event_replay: false,
             status: StatusCode::OK,
@@ -296,25 +304,99 @@ impl SsrPageOptions {
     #[inline]
     pub fn with_early_hints_link(mut self, link: impl Into<String>) -> Self {
         self.early_hints_link = non_empty(link);
+        self.refresh_early_hints_link();
         self
     }
 
-    /// Populates `modulepreload_src`, chunk preloads, `wasm_preload_src`, `async_boot_src`, and
-    /// `early_hints_link` directly from a packed [`AssetManifest`] under `base_path` (e.g. `"/"`).
-    pub fn with_asset_manifest(mut self, manifest: &AssetManifest, base_path: &str) -> Self {
-        let entry_url = manifest.entry_url(base_path);
-        self.modulepreload_src = non_empty(entry_url.clone());
-        self.extra_modulepreload_srcs = manifest
-            .chunks
-            .iter()
-            .map(|chunk| resolve_asset_url(base_path, &chunk.path))
-            .collect();
-        self.wasm_preload_src = manifest.wasm_url(base_path).and_then(non_empty);
-        self.font_preloads = manifest.font_preloads(base_path);
-        self.font_face_css = manifest.font_face_css(base_path);
-        self.async_boot_src = non_empty(entry_url);
-        self.early_hints_link = non_empty(manifest.early_hints_link_header(base_path));
+    /// Configures this page from a universal [`WebBootPlan`], populating preconnect origins,
+    /// manifest `modulepreload` / `.wasm` `preload` / font preloads / `@font-face` CSS /
+    /// `async_boot_src`, `early_hints_link`, and `<script type="speculationrules">`.
+    pub fn with_boot_plan(mut self, plan: WebBootPlan) -> Self {
+        if let Some(ref manifest) = plan.manifest {
+            let entry_url = manifest.entry_url(&plan.base_path);
+            self.modulepreload_src = non_empty(entry_url.clone());
+            self.extra_modulepreload_srcs = manifest
+                .chunks
+                .iter()
+                .map(|chunk| resolve_asset_url(&plan.base_path, &chunk.path))
+                .collect();
+            self.wasm_preload_src = manifest.wasm_url(&plan.base_path).and_then(non_empty);
+            self.font_preloads = manifest.font_preloads(&plan.base_path);
+            self.font_face_css = manifest.font_face_css(&plan.base_path);
+            self.async_boot_src = non_empty(entry_url);
+        }
+        self.boot_plan = Some(plan);
+        self.refresh_early_hints_link();
         self
+    }
+
+    /// Parses and adds a preconnect origin from `url` (skipping relative, invalid, or same-origin
+    /// URLs), emitting `<link rel="preconnect">` in `<head>` and `rel=preconnect` in `Link` Early Hints.
+    pub fn with_preconnect_url(mut self, url: &str, page_origin: Option<&str>) -> Self {
+        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
+        plan.add_preconnect_url(url, page_origin);
+        self.refresh_early_hints_link();
+        self
+    }
+
+    /// Adds a [`PreconnectOrigin`] to this page's [`WebBootPlan`].
+    pub fn with_preconnect_origin(mut self, origin: PreconnectOrigin) -> Self {
+        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
+        plan.add_preconnect_origin(origin);
+        self.refresh_early_hints_link();
+        self
+    }
+
+    /// Sets the [`SpeculationPolicy`] emitted as `<script type="speculationrules">` in `<head>`.
+    pub fn with_speculation(mut self, speculation: SpeculationPolicy) -> Self {
+        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
+        plan.speculation = speculation;
+        self
+    }
+
+    /// Populates `modulepreload_src`, chunk preloads, `wasm_preload_src`, `async_boot_src`,
+    /// `early_hints_link`, and default `ModeratePrefetch` speculation rules directly from a packed
+    /// [`AssetManifest`] under `base_path` (e.g. `"/"`), preserving any previously configured
+    /// preconnect origins or speculation policy.
+    pub fn with_asset_manifest(mut self, manifest: &AssetManifest, base_path: &str) -> Self {
+        let mut plan = WebBootPlan::from_manifest(manifest, base_path);
+        if let Some(prev) = self.boot_plan.take() {
+            for origin in prev.preconnect_origins {
+                plan.add_preconnect_origin(origin);
+            }
+            plan.speculation = prev.speculation;
+        }
+        self.with_boot_plan(plan)
+    }
+
+    fn refresh_early_hints_link(&mut self) {
+        let Some(ref plan) = self.boot_plan else {
+            return;
+        };
+        let plan_link = plan.early_hints_link_header();
+        if plan.manifest.is_some() {
+            self.early_hints_link = non_empty(plan_link);
+            return;
+        }
+        if plan_link.is_empty() {
+            return;
+        }
+        match self.early_hints_link.as_deref() {
+            None => self.early_hints_link = Some(plan_link),
+            Some(existing) => {
+                let mut entries: Vec<String> = plan_link
+                    .split(',')
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                for part in existing.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    if !entries.iter().any(|e| e == part) {
+                        entries.push(part.to_owned());
+                    }
+                }
+                self.early_hints_link = non_empty(entries.join(", "));
+            }
+        }
     }
 
     /// Returns the configured RFC 8288 `Link` header value for HTTP `103 Early Hints` / response

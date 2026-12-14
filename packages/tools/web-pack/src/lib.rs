@@ -15,11 +15,16 @@
 pub mod wasm_opt;
 
 #[cfg(feature = "manifest")]
+pub mod boot_plan;
+#[cfg(feature = "manifest")]
 pub mod font;
 #[cfg(feature = "manifest")]
 pub mod hosting;
 #[cfg(feature = "manifest")]
 pub mod manifest;
+
+#[cfg(feature = "manifest")]
+pub use boot_plan::{PreconnectOrigin, SpeculationPolicy, WebBootPlan};
 
 #[cfg(feature = "bundle")]
 pub mod cache;
@@ -179,7 +184,9 @@ mod pack {
 
     impl PackOptions {
         /// Production preset: minify JS, sort + optimize WASM (graceful tool skip), precompress
-        /// `.br`/`.gz`, emit SRI hashes and `assets.manifest.json`.
+        /// `.br`/`.gz`, emit SRI hashes and `assets.manifest.json`, and enable RFC 9842 `.dcb`
+        /// dictionary headers in `hosting_options` (`nv build -t web --release` enables `.dcb`
+        /// history generation by default via `web.dictionaries = true` and `dictionary_history_dir`).
         pub fn release(out_dir: PathBuf) -> Self {
             Self {
                 out_dir,
