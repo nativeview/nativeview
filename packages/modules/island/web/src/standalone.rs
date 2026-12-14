@@ -147,7 +147,7 @@ const api={{
   get:(id)=>islands()[id]||null,
   suspend(id){{
     const s=islands()[id];
-    if(!s||s.suspended)return false;
+    if(!s||s.suspended||s.state==="failed"||s.state==="destroyed")return false;
     s.suspended=true;
     if(s.ctrl){{
       try{{s.ctrl.suspend();mark(s,"paused");}}catch(e){{mark(s,"failed");console.error("[nv] island "+s.id+" suspend failed",e);return false;}}
@@ -159,7 +159,7 @@ const api={{
   }},
   resume(id){{
     const s=islands()[id];
-    if(!s||!s.suspended)return false;
+    if(!s||!s.suspended||s.state==="failed"||s.state==="destroyed")return false;
     s.suspended=false;
     if(s.ctrl){{
       try{{s.ctrl.resume();mark(s,"resumed");}}catch(e){{mark(s,"failed");console.error("[nv] island "+s.id+" resume failed",e);return false;}}
@@ -170,7 +170,7 @@ const api={{
   }},
   reset(id){{
     const s=islands()[id];
-    if(!s)return false;
+    if(!s||s.state==="failed"||s.state==="destroyed")return false;
     s.generation=(s.generation+1)>>>0;
     if(s.ctrl){{
       try{{s.ctrl.reset();mark(s,s.suspended?"paused":"mounted");}}catch(e){{mark(s,"failed");console.error("[nv] island "+s.id+" reset failed",e);return false;}}

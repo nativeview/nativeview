@@ -162,6 +162,7 @@ export function nv_island_sync(owner, el, app, src, id, config, trigger, trigger
       if (canAdopt) {
         s.owner = owner;
         s.el = el;
+        s.generation = generation;
       }
     } else {
       drop(s);

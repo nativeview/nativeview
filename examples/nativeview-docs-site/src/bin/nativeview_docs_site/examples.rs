@@ -9,6 +9,15 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+
+#[cfg(feature = "island-frame0")]
+use nativeview_abi::{EventBatchBuf, FrameId, ROOT_NODE_ID, SurfaceId, TimestampUs};
+#[cfg(feature = "island-frame0")]
+use nativeview_backend_web::{ReplayScope, WebBackend, pre_hydration_replay_script_tag};
+#[cfg(feature = "island-frame0")]
+use nativeview_engine::{NvApp, StoreBackend, Viewport};
+use nativeview_island_web::IslandFrame0;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ExampleAppSpec {
@@ -119,10 +128,14 @@ pub(crate) fn stage_example_apps(
                     .island_srcs
                     .insert(spec.slug.to_string(), format!("examples/_islands/{}/{js_rel}", spec.slug));
                 if let Some(wasm_rel) = wasm_rel {
-                    summary.island_wasms.insert(
-                        spec.slug.to_string(),
-                        format!("examples/_islands/{}/{wasm_rel}", spec.slug),
-                    );
+                    let expected_prefix = format!("{hash_dir}/");
+                    let src_wasm = slug_dir.join(&wasm_rel);
+                    if wasm_rel.starts_with(&expected_prefix) && src_wasm.is_file() {
+                        summary.island_wasms.insert(
+                            spec.slug.to_string(),
+                            format!("examples/_islands/{}/{wasm_rel}", spec.slug),
+                        );
+                    }
                 }
                 "hashed"
             }
@@ -160,7 +173,12 @@ fn sanitize_manifest_rel(raw: &str, label: &str, manifest_path: &Path) -> Result
         trimmed = rest;
     }
     let rel = trimmed.to_string();
-    if rel.is_empty() || rel.split('/').any(|seg| seg.is_empty() || seg == "..") {
+    if rel.is_empty()
+        || rel.contains('\\')
+        || rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
         return Err(format!(
             "invalid manifest {label} path '{raw}' in {}",
             manifest_path.display()
@@ -324,6 +342,74 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "island-frame0")]
+pub(crate) fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
+    Arc::new(move |app: &str, instance: &str| {
+        let vp = Viewport {
+            width: 1280.0,
+            height: 800.0,
+            scale_factor: 1.0,
+        };
+        let mut backend = WebBackend::new().with_id_scope(instance);
+        let ssr = match app {
+            "studio" => {
+                let services = Arc::new(nativeview_studio_workspace_app::StudioHostServices::new());
+                let mut module = nativeview_studio_workspace_app::StudioWorkspaceModule::with_services(
+                    SurfaceId::ROOT,
+                    services,
+                );
+                let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
+                layout_ev.push_layout(nativeview_abi::LayoutEventInput {
+                    surface: SurfaceId::ROOT,
+                    node: ROOT_NODE_ID,
+                    timestamp: TimestampUs::ZERO,
+                    x: 0.0,
+                    y: 0.0,
+                    width: vp.width,
+                    height: vp.height,
+                });
+                let _ = module.dispatch_events(layout_ev.as_validated());
+                nativeview_studio_workspace_app::register_web_systems(backend.table_registry_mut());
+                backend.set_viewport(SurfaceId::ROOT, vp);
+                module.commit_to_timed(FrameId(1), &mut backend).ok()?;
+                backend.render_ssr(module.surface().store())
+            }
+            "kitchen-sink" => {
+                let mut module =
+                    nativeview_example_kitchen_sink_app::KitchenSinkModule::create(SurfaceId::ROOT);
+                nativeview_example_kitchen_sink_app::register_web_systems(backend.table_registry_mut());
+                backend.set_viewport(SurfaceId::ROOT, vp);
+                module.commit_to_timed(FrameId(1), &mut backend).ok()?;
+                backend.render_ssr(module.surface().store())
+            }
+            _ => return None,
+        };
+        let mut out = String::with_capacity(ssr.style_css.len() + ssr.html.len() + 512);
+        out.push_str(&ssr.style_tag(None));
+        out.push_str(&ssr.html);
+        if enable_replay {
+            out.push_str(&pre_hydration_replay_script_tag(
+                instance,
+                ReplayScope::Island,
+            ));
+        }
+        Some(out)
+    })
+}
+
+#[cfg(not(feature = "island-frame0"))]
+pub(crate) fn build_island_frame0(_enable_replay: bool) -> IslandFrame0 {
+    Arc::new(|_app: &str, _instance: &str| None)
+}
+
+pub(crate) fn island_slug_for_route(route: &str) -> Option<&'static str> {
+    match route.trim_end_matches('/') {
+        "/examples/studio" => Some("studio"),
+        "/examples/kitchen-sink" => Some("kitchen-sink"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

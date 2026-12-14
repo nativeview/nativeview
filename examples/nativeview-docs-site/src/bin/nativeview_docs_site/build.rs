@@ -9,15 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[cfg(feature = "island-frame0")]
-use nativeview_abi::{EventBatchBuf, FrameId, ROOT_NODE_ID, SurfaceId, TimestampUs};
-#[cfg(feature = "island-frame0")]
-use nativeview_backend_web::{ReplayScope, pre_hydration_replay_script_tag};
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DemoManifest, DocsViewport};
-#[cfg(feature = "island-frame0")]
-use nativeview_engine::{NvApp, StoreBackend, Viewport};
-use nativeview_island_web::IslandFrame0;
 use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
 use nativeview_web_pack::manifest::resolve_asset_url;
 
@@ -32,7 +25,9 @@ use crate::document::{
     hydration_bootstrap_script, island_example_body_scripts, island_head_preloads,
     render_404_page,
 };
-use crate::examples::{ExamplesStageSummary, stage_example_apps};
+use crate::examples::{
+    ExamplesStageSummary, build_island_frame0, island_slug_for_route, stage_example_apps,
+};
 use crate::machine_readable::{
     DocsCorpus, bento_og_url, emit_machine_readable, markdown_alternate_link,
 };
@@ -405,66 +400,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
 
     print_build_summary(&opts.out, &summary, build_started.elapsed());
     Ok(summary)
-}
-
-#[cfg(feature = "island-frame0")]
-fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
-    Arc::new(move |app: &str, instance: &str| {
-        let vp = Viewport {
-            width: 1280.0,
-            height: 800.0,
-            scale_factor: 1.0,
-        };
-        let mut backend = WebBackend::new().with_id_scope(instance);
-        let ssr = match app {
-            "studio" => {
-                let services = Arc::new(nativeview_studio_workspace_app::StudioHostServices::new());
-                let mut module = nativeview_studio_workspace_app::StudioWorkspaceModule::with_services(
-                    SurfaceId::ROOT,
-                    services,
-                );
-                let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
-                layout_ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: vp.width, height: vp.height });
-                let _ = module.dispatch_events(layout_ev.as_validated());
-                nativeview_studio_workspace_app::register_web_systems(backend.table_registry_mut());
-                backend.set_viewport(SurfaceId::ROOT, vp);
-                module.commit_to_timed(FrameId(1), &mut backend).ok()?;
-                backend.render_ssr(module.surface().store())
-            }
-            "kitchen-sink" => {
-                let mut module =
-                    nativeview_example_kitchen_sink_app::KitchenSinkModule::create(SurfaceId::ROOT);
-                nativeview_example_kitchen_sink_app::register_web_systems(backend.table_registry_mut());
-                backend.set_viewport(SurfaceId::ROOT, vp);
-                module.commit_to_timed(FrameId(1), &mut backend).ok()?;
-                backend.render_ssr(module.surface().store())
-            }
-            _ => return None,
-        };
-        let mut out = String::with_capacity(ssr.style_css.len() + ssr.html.len() + 512);
-        out.push_str(&ssr.style_tag(None));
-        out.push_str(&ssr.html);
-        if enable_replay {
-            out.push_str(&pre_hydration_replay_script_tag(
-                instance,
-                ReplayScope::Island,
-            ));
-        }
-        Some(out)
-    })
-}
-
-#[cfg(not(feature = "island-frame0"))]
-fn build_island_frame0(_enable_replay: bool) -> IslandFrame0 {
-    Arc::new(|_app: &str, _instance: &str| None)
-}
-
-fn island_slug_for_route(route: &str) -> Option<&'static str> {
-    match route.trim_end_matches('/') {
-        "/examples/studio" => Some("studio"),
-        "/examples/kitchen-sink" => Some("kitchen-sink"),
-        _ => None,
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -280,15 +280,16 @@ pub(crate) fn island_example_body_scripts(base_path: &str) -> String {
     const islandId=hostEl?.getAttribute("{attr_island}");
     const suspBtn=d.querySelector('[data-testid="portal-suspend-btn"]');
     if(suspBtn&&islandId){{
-      let paused=false;
       suspBtn.addEventListener("click",(e)=>{{
         e.preventDefault();
         const api=host().islandApi;
-        if(!api)return;
-        paused=!paused;
-        if(paused)api.suspend(islandId);else api.resume(islandId);
-        suspBtn.textContent=paused?"Resume":"Suspend";
-        suspBtn.setAttribute("aria-label",paused?"Resume example island":"Suspend example island");
+        const cur=api?.get(islandId);
+        if(!cur)return;
+        const next=!cur.suspended;
+        const ok=next?api.suspend(islandId):api.resume(islandId);
+        if(!ok)return;
+        suspBtn.textContent=next?"Resume":"Suspend";
+        suspBtn.setAttribute("aria-label",next?"Resume example island":"Suspend example island");
       }});
     }}
     const resetBtn=d.querySelector('[data-testid="portal-reset-btn"]');

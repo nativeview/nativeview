@@ -585,12 +585,51 @@ pub fn hydrate_docs_app(
         schedule_session_repaint(Rc::downgrade(&session));
     }
 
+    // Honor `?search=1` (used when clicking Search from standalone island pages) and strip it
+    // from the URL so reloads do not re-open the modal.
+    if consume_initial_search_query_param(&window) {
+        let _ = host.state_handle().write_with(|s| s.open_search());
+        schedule_session_repaint(Rc::downgrade(&session));
+    }
+
     let listeners = events::install(&session, &window, &container);
     ACTIVE_DOCS_APP.with(|slot| {
         *slot.borrow_mut() = Some(ActiveDocsApp { _session: Rc::clone(&session), _listeners: listeners });
     });
 
     Ok(DocsWebController { session })
+}
+
+fn consume_initial_search_query_param(window: &web_sys::Window) -> bool {
+    let Ok(search) = window.location().search() else {
+        return false;
+    };
+    let mut found = false;
+    let mut remaining = Vec::new();
+    for pair in search.trim_start_matches('?').split('&').filter(|p| !p.is_empty()) {
+        if pair == "search=1" || pair == "search=true" {
+            found = true;
+        } else {
+            remaining.push(pair);
+        }
+    }
+    if !found {
+        return false;
+    }
+    if let (Ok(pathname), Ok(hash), Ok(history)) = (
+        window.location().pathname(),
+        window.location().hash(),
+        window.history(),
+    ) {
+        let mut clean = pathname;
+        if !remaining.is_empty() {
+            clean.push('?');
+            clean.push_str(&remaining.join("&"));
+        }
+        clean.push_str(&hash);
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&clean));
+    }
+    true
 }
 
 /// Returns `true` for `/docs` and `/docs/**` routes that render API reference pages or inline
