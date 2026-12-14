@@ -7,9 +7,13 @@ import android.content.ComponentName;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.Chronometer;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.RemoteViews;
@@ -43,6 +47,7 @@ public final class MainActivity extends Activity {
     private TextView liveUpdateStatusText;
     private TextView statusText;
     private int renderCount;
+    private boolean resumedOnce;
 
     private String activeLiveActivityId;
     private boolean celestialMoonMode;
@@ -50,19 +55,23 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
         DemoWidgetsApplication.ensureNativeInitialized(this);
         widgetsHost = new NvWidgetsHost(this);
 
         final ScrollView scroll = new ScrollView(this);
+        scroll.setClipToPadding(false);
         final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         final int pad = dp(16);
         root.setPadding(pad, pad, pad, pad);
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> applySystemBarInsets(v, insets));
 
         final TextView title = new TextView(this);
-        title.setText("NV Widgets Demo (Zero-AndroidX RemoteViews)");
-        title.setTextSize(18f);
+        title.setText("NV Widgets Demo");
+        title.setTextSize(20f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         root.addView(title);
 
         addLiveUpdateSection(root);
@@ -98,6 +107,7 @@ public final class MainActivity extends Activity {
 
         scroll.addView(root);
         setContentView(scroll);
+        configureSystemBarAppearance();
         NvLiveUpdateActionReceiver.setActionListener((actId, actionId, url) -> runOnUiThread(() -> {
             if ("toggle_mode".equals(actionId)) {
                 toggleCelestialLiveUpdate();
@@ -107,6 +117,15 @@ public final class MainActivity extends Activity {
         }));
         NvWidgetsHost.handleLaunchIntent(getIntent());
         rebuildPreviews();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (resumedOnce) {
+            rebuildPreviews();
+        }
+        resumedOnce = true;
     }
 
     @Override
@@ -133,17 +152,23 @@ public final class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
 
         final Button startBtn = new Button(this);
-        startBtn.setText("Start Live Update");
+        startBtn.setText("Start Live");
+        startBtn.setSingleLine(true);
+        startBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         startBtn.setOnClickListener(v -> startCelestialLiveUpdate());
         row.addView(startBtn);
 
         final Button toggleBtn = new Button(this);
-        toggleBtn.setText("Toggle Daytime / Moon");
+        toggleBtn.setText("Day / Moon");
+        toggleBtn.setSingleLine(true);
+        toggleBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         toggleBtn.setOnClickListener(v -> toggleCelestialLiveUpdate());
         row.addView(toggleBtn);
 
         final Button endBtn = new Button(this);
-        endBtn.setText("End Live Update");
+        endBtn.setText("End Live");
+        endBtn.setSingleLine(true);
+        endBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         endBtn.setOnClickListener(v -> endCelestialLiveUpdate());
         row.addView(endBtn);
 
@@ -385,12 +410,32 @@ public final class MainActivity extends Activity {
                         return resStatus[0] == NvRuntimeAbi.STATUS_OK ? payload : null;
                     });
             final View inflated = rv.apply(this, host);
+            clampCountdownChronometers(inflated);
             host.addView(inflated, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             return true;
         } finally {
             reader.detach();
             backend.batchEnd(batch);
+        }
+    }
+
+    private static void clampCountdownChronometers(View view) {
+        if (view instanceof Chronometer) {
+            final Chronometer c = (Chronometer) view;
+            if (Build.VERSION.SDK_INT >= 24 && c.isCountDown()) {
+                c.setOnChronometerTickListener(ch -> {
+                    if (SystemClock.elapsedRealtime() >= ch.getBase()) {
+                        ch.stop();
+                        ch.setText("0:00");
+                    }
+                });
+            }
+        } else if (view instanceof ViewGroup) {
+            final ViewGroup vg = (ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                clampCountdownChronometers(vg.getChildAt(i));
+            }
         }
     }
 
@@ -402,6 +447,32 @@ public final class MainActivity extends Activity {
         if (mgr != null && mgr.isRequestPinAppWidgetSupported()) {
             mgr.requestPinAppWidget(new ComponentName(this, providerClass), null, null);
         }
+    }
+
+    private void configureSystemBarAppearance() {
+        if (Build.VERSION.SDK_INT < 30 || getWindow() == null) return;
+        final android.view.WindowInsetsController ctrl = getWindow().getInsetsController();
+        if (ctrl == null) return;
+        final int night = getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        final int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        ctrl.setSystemBarsAppearance(night == android.content.res.Configuration.UI_MODE_NIGHT_YES ? 0 : mask, mask);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static WindowInsets applySystemBarInsets(View view, WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            final android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+        } else {
+            view.setPadding(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetBottom());
+        }
+        return insets;
     }
 
     private int dp(int value) {

@@ -107,16 +107,79 @@ final class WidgetPrimitiveLowering {
                 context, reqCode, viewIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    static CharSequence applyTextSpans(String text, TableReader typoTable, int tRow) {
-        if (typoTable == null || tRow < 0 || text.isEmpty()) return text;
-        final int weight = typoTable.u32(tRow, NvTables.Typography.FONT_WEIGHT);
-        final int style = typoTable.u32(tRow, NvTables.Typography.FONT_STYLE);
-        final int deco = typoTable.u32(tRow, NvTables.Typography.TEXT_DECORATION);
-        final boolean bold = weight >= 600;
-        final boolean italic = style == NvTables.Values.FontStyle.ITALIC
-                || style == NvTables.Values.FontStyle.OBLIQUE;
-        final boolean underline = (deco & NvTables.Values.TextDecoration.UNDERLINE) != 0;
-        final boolean strike = (deco & NvTables.Values.TextDecoration.LINE_THROUGH) != 0;
+    /** Inherited typography state propagated from ancestor containers (e.g. {@code Button} label slot) to descendant {@code Text} nodes. */
+    static final class InheritedTypo {
+        static final InheritedTypo NONE = new InheritedTypo(
+                WidgetAdaptiveColors.ResolvedColor.NONE, 0f, 0, 0, 0, 0);
+
+        final WidgetAdaptiveColors.ResolvedColor color;
+        final float fontSize;
+        final int fontWeight;
+        final int fontStyle;
+        final int textDecoration;
+        final int textAlign;
+
+        InheritedTypo(
+                WidgetAdaptiveColors.ResolvedColor color,
+                float fontSize,
+                int fontWeight,
+                int fontStyle,
+                int textDecoration,
+                int textAlign) {
+            this.color = color;
+            this.fontSize = fontSize;
+            this.fontWeight = fontWeight;
+            this.fontStyle = fontStyle;
+            this.textDecoration = textDecoration;
+            this.textAlign = textAlign;
+        }
+
+        InheritedTypo merge(
+                Context context,
+                SceneReader reader,
+                TableReader typoTable,
+                TableReader adaptiveTable,
+                int node) {
+            final WidgetAdaptiveColors.ResolvedColor ownFg =
+                    WidgetAdaptiveColors.resolveForeground(context, reader, typoTable, adaptiveTable, node);
+            final WidgetAdaptiveColors.ResolvedColor nextColor = ownFg.hasColor() ? ownFg : color;
+            float nextSize = fontSize;
+            int nextWeight = fontWeight;
+            int nextStyle = fontStyle;
+            int nextDeco = textDecoration;
+            int nextAlign = textAlign;
+            final int tRow = typoTable != null ? reader.rowOf(typoTable, node) : -1;
+            if (tRow >= 0) {
+                final float fs = typoTable.f32(tRow, NvTables.Typography.FONT_SIZE);
+                if (Float.isFinite(fs) && fs > 0f) nextSize = fs;
+                final int fw = typoTable.u32(tRow, NvTables.Typography.FONT_WEIGHT);
+                if (fw > 0) nextWeight = fw;
+                final int st = typoTable.u32(tRow, NvTables.Typography.FONT_STYLE);
+                if (st != 0) nextStyle = st;
+                final int dec = typoTable.u32(tRow, NvTables.Typography.TEXT_DECORATION);
+                if (dec != 0) nextDeco = dec;
+                final int al = typoTable.u32(tRow, NvTables.Typography.TEXT_ALIGN);
+                if (al != 0) nextAlign = al;
+            }
+            if (nextColor == color
+                    && nextSize == fontSize
+                    && nextWeight == fontWeight
+                    && nextStyle == fontStyle
+                    && nextDeco == textDecoration
+                    && nextAlign == textAlign) {
+                return this;
+            }
+            return new InheritedTypo(nextColor, nextSize, nextWeight, nextStyle, nextDeco, nextAlign);
+        }
+    }
+
+    static CharSequence applyTextSpans(String text, InheritedTypo typo) {
+        if (typo == null || text.isEmpty()) return text;
+        final boolean bold = typo.fontWeight >= 600;
+        final boolean italic = typo.fontStyle == NvTables.Values.FontStyle.ITALIC
+                || typo.fontStyle == NvTables.Values.FontStyle.OBLIQUE;
+        final boolean underline = (typo.textDecoration & NvTables.Values.TextDecoration.UNDERLINE) != 0;
+        final boolean strike = (typo.textDecoration & NvTables.Values.TextDecoration.LINE_THROUGH) != 0;
         if (!bold && !italic && !underline && !strike) {
             return text;
         }
@@ -137,8 +200,7 @@ final class WidgetPrimitiveLowering {
         return span;
     }
 
-    static int chooseTextLayout(TableReader typoTable, int tRow) {
-        final int align = (typoTable != null && tRow >= 0) ? typoTable.u32(tRow, NvTables.Typography.TEXT_ALIGN) : 0;
+    static int chooseTextLayout(int align) {
         if (align == NvTables.Values.TextAlign.CENTER) return R.layout.nv_w_text_center;
         if (align == NvTables.Values.TextAlign.END || align == NvTables.Values.TextAlign.RIGHT) {
             return R.layout.nv_w_text_end;
@@ -146,12 +208,11 @@ final class WidgetPrimitiveLowering {
         return R.layout.nv_w_text_start;
     }
 
-    static void applyTypographyMetrics(RemoteViews rv, TableReader typoTable, int tRow) {
-        if (typoTable == null || tRow < 0) return;
-        final float fontSize = typoTable.f32(tRow, NvTables.Typography.FONT_SIZE);
-        if (Float.isFinite(fontSize) && fontSize > 0f) {
-            rv.setTextViewTextSize(R.id.nv_w_text, TypedValue.COMPLEX_UNIT_SP, fontSize);
+    static void applyTypographyMetrics(RemoteViews rv, TableReader typoTable, int tRow, float effectiveFontSize) {
+        if (Float.isFinite(effectiveFontSize) && effectiveFontSize > 0f) {
+            rv.setTextViewTextSize(R.id.nv_w_text, TypedValue.COMPLEX_UNIT_SP, effectiveFontSize);
         }
+        if (typoTable == null || tRow < 0) return;
         final int whiteSpace = typoTable.u32(tRow, NvTables.Typography.WHITE_SPACE);
         final int maxLines = typoTable.isPresent(tRow, NvTables.Typography.MAX_LINES)
                 ? typoTable.u32(tRow, NvTables.Typography.MAX_LINES)
@@ -236,23 +297,35 @@ final class WidgetPrimitiveLowering {
     }
 
     static int chooseLinearLayout(
-            boolean isRow, int alignItems, boolean weighted, boolean parentIsRow, TableReader layoutTable, int lRow) {
-        final boolean wrap = !weighted && isWrapWidth(layoutTable, lRow);
+            boolean isRow,
+            int justify,
+            int alignItems,
+            boolean weighted,
+            boolean parentIsRow,
+            TableReader layoutTable,
+            int lRow) {
+        final boolean wrap = !weighted
+                && (isWrapWidth(layoutTable, lRow) || (parentIsRow && !isExplicitMatchWidth(layoutTable, lRow)));
+        if (isRow) {
+            // In a horizontal LinearLayout, horizontal gravity is controlled by justify-content
+            // (not align-items, which is vertical). SpaceBetween uses weighted spacers + start gravity.
+            final int hBucket = (justify == NvTables.Values.JustifyContent.CENTER)
+                    ? 1
+                    : (justify == NvTables.Values.JustifyContent.FLEX_END ? 2 : 0);
+            if (weighted && parentIsRow) {
+                return hBucket == 1 ? R.layout.nv_w_row_weight_center
+                        : (hBucket == 2 ? R.layout.nv_w_row_weight_end : R.layout.nv_w_row_weight_start);
+            }
+            if (wrap) {
+                return hBucket == 1 ? R.layout.nv_w_row_wrap_center
+                        : (hBucket == 2 ? R.layout.nv_w_row_wrap_end : R.layout.nv_w_row_wrap_start);
+            }
+            return hBucket == 1 ? R.layout.nv_w_row_center
+                    : (hBucket == 2 ? R.layout.nv_w_row_end : R.layout.nv_w_row_start);
+        }
         final int bucket = (alignItems == NvTables.Values.AlignItems.CENTER)
                 ? 1
                 : (alignItems == NvTables.Values.AlignItems.FLEX_END ? 2 : 0);
-        if (isRow) {
-            if (weighted && parentIsRow) {
-                return bucket == 1 ? R.layout.nv_w_row_weight_center
-                        : (bucket == 2 ? R.layout.nv_w_row_weight_end : R.layout.nv_w_row_weight_start);
-            }
-            if (wrap) {
-                return bucket == 1 ? R.layout.nv_w_row_wrap_center
-                        : (bucket == 2 ? R.layout.nv_w_row_wrap_end : R.layout.nv_w_row_wrap_start);
-            }
-            return bucket == 1 ? R.layout.nv_w_row_center
-                    : (bucket == 2 ? R.layout.nv_w_row_end : R.layout.nv_w_row_start);
-        }
         if (weighted && !parentIsRow) {
             return bucket == 1 ? R.layout.nv_w_col_weight_center
                     : (bucket == 2 ? R.layout.nv_w_col_weight_end : R.layout.nv_w_col_weight_start);
@@ -263,6 +336,72 @@ final class WidgetPrimitiveLowering {
         }
         return bucket == 1 ? R.layout.nv_w_col_center
                 : (bucket == 2 ? R.layout.nv_w_col_end : R.layout.nv_w_col_start);
+    }
+
+    static final class ContainerLayoutChoice {
+        final int layoutRes;
+        final int outerId;
+        final int extraDepth;
+
+        ContainerLayoutChoice(int layoutRes, int outerId, int extraDepth) {
+            this.layoutRes = layoutRes;
+            this.outerId = outerId;
+            this.extraDepth = extraDepth;
+        }
+    }
+
+    static ContainerLayoutChoice chooseContainerLayout(
+            boolean mixedOverlay,
+            boolean hasBorder,
+            boolean isActionButton,
+            boolean isRoot,
+            boolean pureZStack,
+            boolean isRow,
+            int justify,
+            int alignItems,
+            boolean weighted,
+            boolean parentIsRow,
+            TableReader layoutTable,
+            int lRow) {
+        final int containerId = R.id.nv_w_container;
+        if (mixedOverlay) {
+            return new ContainerLayoutChoice(
+                    isRow ? R.layout.nv_w_overlay_row : R.layout.nv_w_overlay_col, R.id.nv_w_overlay_root, 2);
+        }
+        if (hasBorder && isActionButton && !pureZStack) {
+            final boolean wrapBtn = parentIsRow && !isExplicitMatchWidth(layoutTable, lRow);
+            return new ContainerLayoutChoice(
+                    wrapBtn ? R.layout.nv_w_button_bordered_wrap : R.layout.nv_w_button_bordered_match,
+                    R.id.nv_w_card_outer,
+                    2);
+        }
+        if (hasBorder) {
+            final int res = pureZStack ? R.layout.nv_w_card_bordered_frame
+                    : (isRow ? R.layout.nv_w_card_bordered_row
+                            : (isRoot ? R.layout.nv_w_root_card : R.layout.nv_w_card_bordered_col));
+            return new ContainerLayoutChoice(res, R.id.nv_w_card_outer, 2);
+        }
+        if (isRoot) {
+            final int res = pureZStack ? R.layout.nv_w_root_frame
+                    : (isRow ? R.layout.nv_w_root_row : R.layout.nv_w_root_col);
+            return new ContainerLayoutChoice(res, containerId, 1);
+        }
+        if (pureZStack) {
+            return new ContainerLayoutChoice(R.layout.nv_w_frame_match_w, containerId, 1);
+        }
+        if (isActionButton) {
+            return new ContainerLayoutChoice(isRow ? R.layout.nv_w_button_row : R.layout.nv_w_button_col, containerId, 1);
+        }
+        return new ContainerLayoutChoice(
+                chooseLinearLayout(isRow, justify, alignItems, weighted, parentIsRow, layoutTable, lRow),
+                containerId,
+                1);
+    }
+
+    static boolean isExplicitMatchWidth(TableReader layoutTable, int lRow) {
+        if (layoutTable == null || lRow < 0) return false;
+        final int wWord = layoutTable.u32(lRow, NvTables.Layout.WIDTH);
+        return Length.unit(wWord) == Length.PERCENT && Length.value(wWord) >= 99f;
     }
 
     static int dpToPx(int lengthWord, float density) {

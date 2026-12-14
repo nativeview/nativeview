@@ -556,6 +556,66 @@ public final class WidgetRemoteViewsLowererTest {
                 WidgetWireCodec.actionDataUri(88, WidgetTypes.WidgetFamily.SYSTEM_MEDIUM, 99L, 2));
     }
 
+    @Test
+    @Config(sdk = 34)
+    public void buttonInheritsLabelTypographyAndSpaceBetweenHeaderWrapsChildren() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final PackedSceneBuilder b = new PackedSceneBuilder(10, 1L, 1);
+        b.node(2, 1, 0f, 0f, 300f, 36f);
+        b.node(3, 2, 0f, 0f, 120f, 36f);
+        b.node(4, 3, 0f, 0f, 80f, 20f);
+        b.node(5, 2, 180f, 0f, 100f, 36f);
+        b.node(6, 5, 0f, 0f, 100f, 36f);
+        b.node(7, 6, 0f, 0f, 80f, 20f);
+        b.node(8, 1, 0f, 40f, 120f, 30f);
+        final PackedTable layout = b.table(NvTables.Layout.KEY, 0, NvTables.Layout.WORDS, true);
+        layout.set(1, NvTables.Layout.FLEX_DIRECTION, NvTables.Values.FlexDirection.COLUMN);
+        layout.set(2, NvTables.Layout.FLEX_DIRECTION, NvTables.Values.FlexDirection.ROW);
+        layout.set(2, NvTables.Layout.ALIGN_ITEMS, NvTables.Values.AlignItems.CENTER);
+        layout.set(2, NvTables.Layout.JUSTIFY_CONTENT, NvTables.Values.JustifyContent.SPACE_BETWEEN);
+        layout.set(3, NvTables.Layout.FLEX_DIRECTION, NvTables.Values.FlexDirection.ROW);
+        layout.set(3, NvTables.Layout.ALIGN_ITEMS, NvTables.Values.AlignItems.CENTER);
+        layout.set(5, NvTables.Layout.FLEX_DIRECTION, NvTables.Values.FlexDirection.ROW);
+        final PackedTable visual = b.table(NvTables.Visual.KEY, 1, NvTables.Visual.WORDS, true);
+        visual.set(5, NvTables.Visual.BACKGROUND, 0x3B82F6FF);
+        visual.set(5, NvTables.Visual.BORDER_WIDTH, 1f);
+        visual.set(5, NvTables.Visual.BORDER_COLOR, 0x3B82F6FF);
+        final PackedTable action = b.table(NvWidgetsTables.WidgetAction.KEY, 2, NvWidgetsTables.WidgetAction.WORDS, false);
+        action.set(5, NvWidgetsTables.WidgetAction.ACTION_ID, 42L);
+        final PackedTable typo = b.table(NvTables.Typography.KEY, 3, NvTables.Typography.WORDS, true);
+        typo.set(6, NvTables.Typography.COLOR, 0xFFFFFFFF);
+        typo.set(6, NvTables.Typography.TEXT_ALIGN, NvTables.Values.TextAlign.CENTER);
+        typo.set(8, NvTables.Typography.FONT_SIZE, 22f);
+        final PackedTable text = b.table(NvTables.Text.KEY, 4, NvTables.Text.WORDS, false);
+        text.set(4, NvTables.Text.TEXT, "NV Tasks");
+        text.set(7, NvTables.Text.TEXT, "+5 min");
+        final PackedTable dt = b.table(NvDateTextTables.DateText.KEY, 5, NvDateTextTables.DateText.WORDS, false);
+        dt.set(8, NvDateTextTables.DateText.TARGET_EPOCH_S, 1700000300L);
+        dt.set(8, NvDateTextTables.DateText.MODE, NvDateTextTables.Values.DateTextMode.BOUNDED_COUNTDOWN);
+        final SceneReader reader = new SceneReader().attach(b.header(), b.slabs());
+        final RemoteViews rv = parcelRoundTrip(new WidgetRemoteViewsLowerer()
+                .lower(ctx, reader, 99, WidgetTypes.WidgetFamily.SYSTEM_MEDIUM, 1700000000L, null));
+        final View root = rv.apply(ctx, new FrameLayout(ctx));
+        final TextView btnText = findTextView(root, "+5 min");
+        assertNotNull(btnText);
+        assertEquals(0xFFFFFFFF, btnText.getCurrentTextColor());
+        final ViewGroup header = (ViewGroup) ((ViewGroup) root).getChildAt(0);
+        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, header.getChildAt(0).getLayoutParams().width);
+        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, header.getChildAt(header.getChildCount() - 1).getLayoutParams().width);
+    }
+
+    private static TextView findTextView(View v, String expected) {
+        if (v instanceof TextView && expected.contentEquals(((TextView) v).getText())) return (TextView) v;
+        if (v instanceof ViewGroup) {
+            final ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                final TextView found = findTextView(vg.getChildAt(i), expected);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private static ProgressBar findProgressBar(View v) {
         if (v instanceof ProgressBar) return (ProgressBar) v;
         if (v instanceof ViewGroup) {

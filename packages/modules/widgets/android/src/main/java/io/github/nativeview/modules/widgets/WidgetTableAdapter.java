@@ -3,6 +3,7 @@ package io.github.nativeview.modules.widgets;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.os.Build;
+import android.util.TypedValue;
 import android.widget.RemoteViews;
 import io.github.nativeview.host.FieldSpec;
 import io.github.nativeview.host.SceneReader;
@@ -76,6 +77,10 @@ public interface WidgetTableAdapter {
 
         WidgetAdaptiveColors.ResolvedColor resolveTextColor(int nodeIndex);
 
+        default float resolveFontSizeSp(int nodeIndex) {
+            return 0f;
+        }
+
         int layoutDimPx(int nodeIndex, FieldSpec field, float defaultDp);
 
         String accessibilityLabel(int nodeIndex);
@@ -137,6 +142,10 @@ public interface WidgetTableAdapter {
             final WidgetAdaptiveColors.ResolvedColor fg = ctx.resolveTextColor(node);
             if (fg.hasColor()) {
                 WidgetAdaptiveColors.applyTextColor(ctx.context(), rv, rootId, fg);
+            }
+            final float fontSizeSp = ctx.resolveFontSizeSp(node);
+            if (Float.isFinite(fontSizeSp) && fontSizeSp > 0f) {
+                rv.setTextViewTextSize(rootId, TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
             }
             return new AdaptedView(rv, rootId, 0, false);
         });

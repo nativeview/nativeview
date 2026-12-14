@@ -243,6 +243,14 @@ public final class WidgetRemoteViewsLowerer {
         }
 
         @Override
+        public float resolveFontSizeSp(int nodeIndex) {
+            final int tRow = typoTable != null ? reader.rowOf(typoTable, nodeIndex) : -1;
+            if (tRow < 0) return 0f;
+            final float fs = typoTable.f32(tRow, NvTables.Typography.FONT_SIZE);
+            return (Float.isFinite(fs) && fs > 0f) ? fs : 0f;
+        }
+
+        @Override
         public int layoutDimPx(int nodeIndex, io.github.nativeview.host.FieldSpec field, float defaultDp) {
             final int row = reader.rowOf(layoutTable, nodeIndex);
             final int px = row >= 0 ? dpToPx(layoutTable.u32(row, field)) : 0;
@@ -266,19 +274,23 @@ public final class WidgetRemoteViewsLowerer {
 
         LoweredNode lowerRoot() {
             if (reader.nodeCapacity() > 1 && reader.isLive(1)) {
-                final LoweredNode lowered = lowerNode(1, 0, true, false);
+                final LoweredNode lowered = lowerNode(1, 0, true, false, WidgetPrimitiveLowering.InheritedTypo.NONE);
                 if (lowered != null) return lowered;
             }
             return new LoweredNode(new RemoteViews(pkg, R.layout.nv_w_root_col), R.id.nv_w_container);
         }
 
-        private LoweredNode lowerNode(int node, int depth, boolean isRoot, boolean parentIsRow) {
+        private LoweredNode lowerNode(
+                int node, int depth, boolean isRoot, boolean parentIsRow, WidgetPrimitiveLowering.InheritedTypo inherited) {
             if (!reader.isLive(node) || isDisplayNone(node)) return null;
             if (depth > WidgetTypes.MAX_WIDGET_DEPTH) {
                 depthCapped = true;
                 return null;
             }
             if (nodesLowered >= WidgetTypes.MAX_WIDGET_NODES) return null;
+
+            final WidgetPrimitiveLowering.InheritedTypo typo =
+                    inherited.merge(context, reader, typoTable, adaptiveTable, node);
 
             final LoweredNode adapted = tryLowerAdapter(node, depth);
             if (adapted != null) {
@@ -287,13 +299,13 @@ public final class WidgetRemoteViewsLowerer {
 
             final List<Integer> visibleChildren = collectVisibleChildren(node);
             if (!isRoot && visibleChildren.size() == 1 && isTransparentWrapper(node)) {
-                return lowerNode(visibleChildren.get(0), depth, false, parentIsRow);
+                return lowerNode(visibleChildren.get(0), depth, false, parentIsRow, typo);
             }
 
             nodesLowered++;
             maxDepthEmitted = Math.max(maxDepthEmitted, depth);
 
-            if (hasTextContent(node)) return lowerText(node, isRoot);
+            if (hasTextContent(node)) return lowerText(node, isRoot, typo);
             if (hasImage(node)) return lowerImage(node);
             if (visibleChildren.isEmpty()) {
                 if (isSeparator(node)) return lowerSeparator(node, parentIsRow);
@@ -303,7 +315,7 @@ public final class WidgetRemoteViewsLowerer {
                             R.id.nv_w_spacer);
                 }
             }
-            return lowerContainer(node, visibleChildren, depth, isRoot, parentIsRow);
+            return lowerContainer(node, visibleChildren, depth, isRoot, parentIsRow, typo);
         }
 
         private LoweredNode tryLowerAdapter(int node, int depth) {
@@ -347,7 +359,7 @@ public final class WidgetRemoteViewsLowerer {
             return new LoweredNode(adapted.remoteViews, adapted.rootViewId);
         }
 
-        private LoweredNode lowerText(int node, boolean isRoot) {
+        private LoweredNode lowerText(int node, boolean isRoot, WidgetPrimitiveLowering.InheritedTypo typo) {
             final int textRow = reader.rowOf(textTable, node);
             String rawText = reader.text(textTable, textRow, NvTables.Text.TEXT);
             if (rawText.isEmpty()) {
@@ -361,17 +373,19 @@ public final class WidgetRemoteViewsLowerer {
                     : rawText;
 
             final int tRow = reader.rowOf(typoTable, node);
-            final RemoteViews rv = new RemoteViews(pkg, WidgetPrimitiveLowering.chooseTextLayout(typoTable, tRow));
-            rv.setTextViewText(R.id.nv_w_text, WidgetPrimitiveLowering.applyTextSpans(content, typoTable, tRow));
-            WidgetPrimitiveLowering.applyTypographyMetrics(rv, typoTable, tRow);
+            final RemoteViews rv = new RemoteViews(pkg, WidgetPrimitiveLowering.chooseTextLayout(typo.textAlign));
+            rv.setTextViewText(R.id.nv_w_text, WidgetPrimitiveLowering.applyTextSpans(content, typo));
+            WidgetPrimitiveLowering.applyTypographyMetrics(rv, typoTable, tRow, typo.fontSize);
 
-            final WidgetAdaptiveColors.ResolvedColor fg = resolveTextColor(node);
-            if (fg.hasColor()) {
-                WidgetAdaptiveColors.applyTextColor(context, rv, R.id.nv_w_text, fg);
+            final WidgetAdaptiveColors.ResolvedColor ownFg = resolveTextColor(node);
+            if (ownFg.hasColor()) {
+                WidgetAdaptiveColors.applyTextColor(context, rv, R.id.nv_w_text, ownFg);
             } else if ((styleFlags & WidgetTypes.WIDGET_STYLE_ACCENTABLE) != 0) {
                 WidgetAdaptiveColors.applyTextColor(
                         context, rv, R.id.nv_w_text,
                         WidgetAdaptiveColors.resolveSystemRole(context, NvAdaptivePaintTables.Values.SystemColor.ACCENT));
+            } else if (typo.color.hasColor()) {
+                WidgetAdaptiveColors.applyTextColor(context, rv, R.id.nv_w_text, typo.color);
             }
 
             applyPadding(node, rv, R.id.nv_w_text);
@@ -411,7 +425,12 @@ public final class WidgetRemoteViewsLowerer {
         }
 
         private LoweredNode lowerContainer(
-                int node, List<Integer> children, int depth, boolean isRoot, boolean parentIsRow) {
+                int node,
+                List<Integer> children,
+                int depth,
+                boolean isRoot,
+                boolean parentIsRow,
+                WidgetPrimitiveLowering.InheritedTypo typo) {
             final int lRow = reader.rowOf(layoutTable, node);
             final int flexDir = lRow >= 0 ? layoutTable.u32(lRow, NvTables.Layout.FLEX_DIRECTION) : 0;
             final boolean isRow = flexDir == NvTables.Values.FlexDirection.ROW
@@ -443,40 +462,13 @@ public final class WidgetRemoteViewsLowerer {
             final boolean isActionButton = !isRoot && reader.rowOf(actionTable, node) >= 0;
             final int styleFlags = widgetStyleFlags(node);
 
-            final int layoutRes;
-            final int outerId;
             final int containerId = R.id.nv_w_container;
-            final int extraDepth;
-
-            if (mixedOverlay) {
-                layoutRes = isRow ? R.layout.nv_w_overlay_row : R.layout.nv_w_overlay_col;
-                outerId = R.id.nv_w_overlay_root;
-                extraDepth = 2;
-            } else if (hasBorder) {
-                layoutRes = pureZStack ? R.layout.nv_w_card_bordered_frame
-                        : (isRow ? R.layout.nv_w_card_bordered_row
-                                : (isRoot ? R.layout.nv_w_root_card : R.layout.nv_w_card_bordered_col));
-                outerId = R.id.nv_w_card_outer;
-                extraDepth = 2;
-            } else if (isRoot) {
-                layoutRes = pureZStack ? R.layout.nv_w_root_frame
-                        : (isRow ? R.layout.nv_w_root_row : R.layout.nv_w_root_col);
-                outerId = containerId;
-                extraDepth = 1;
-            } else if (pureZStack) {
-                layoutRes = R.layout.nv_w_frame_match_w;
-                outerId = containerId;
-                extraDepth = 1;
-            } else if (isActionButton) {
-                layoutRes = isRow ? R.layout.nv_w_button_row : R.layout.nv_w_button_col;
-                outerId = containerId;
-                extraDepth = 1;
-            } else {
-                layoutRes = WidgetPrimitiveLowering.chooseLinearLayout(
-                        isRow, alignItems, flexGrow > 0f, parentIsRow, layoutTable, lRow);
-                outerId = containerId;
-                extraDepth = 1;
-            }
+            final WidgetPrimitiveLowering.ContainerLayoutChoice choice = WidgetPrimitiveLowering.chooseContainerLayout(
+                    mixedOverlay, hasBorder, isActionButton, isRoot, pureZStack, isRow,
+                    justify, alignItems, flexGrow > 0f, parentIsRow, layoutTable, lRow);
+            final int layoutRes = choice.layoutRes;
+            final int outerId = choice.outerId;
+            final int extraDepth = choice.extraDepth;
 
             if (depth + extraDepth - 1 > WidgetTypes.MAX_WIDGET_DEPTH) {
                 depthCapped = true;
@@ -513,13 +505,13 @@ public final class WidgetRemoteViewsLowerer {
                     || justify == NvTables.Values.JustifyContent.SPACE_EVENLY;
 
             if (pureZStack) {
-                final LoweredNode baseChild = lowerNode(flowChildren.get(0), childDepth, false, false);
+                final LoweredNode baseChild = lowerNode(flowChildren.get(0), childDepth, false, false, typo);
                 if (baseChild != null) rv.addView(containerId, baseChild.rv);
-                addOverlayBadges(rv, containerId, absChildren, childDepth);
+                addOverlayBadges(rv, containerId, absChildren, childDepth, typo);
             } else {
                 int addedFlow = 0;
                 for (int c : flowChildren) {
-                    final LoweredNode child = lowerNode(c, childDepth, false, isRow);
+                    final LoweredNode child = lowerNode(c, childDepth, false, isRow, typo);
                     if (child == null) continue;
                     if (addedFlow > 0) {
                         if (spaceBetween) {
@@ -533,19 +525,24 @@ public final class WidgetRemoteViewsLowerer {
                     addedFlow++;
                 }
                 if (mixedOverlay) {
-                    addOverlayBadges(rv, R.id.nv_w_overlay_root, absChildren, depth + 1);
+                    addOverlayBadges(rv, R.id.nv_w_overlay_root, absChildren, depth + 1, typo);
                 }
             }
             return new LoweredNode(rv, outerId);
         }
 
-        private void addOverlayBadges(RemoteViews parentRv, int frameId, List<Integer> absChildren, int badgeDepth) {
+        private void addOverlayBadges(
+                RemoteViews parentRv,
+                int frameId,
+                List<Integer> absChildren,
+                int badgeDepth,
+                WidgetPrimitiveLowering.InheritedTypo typo) {
             if (badgeDepth + 1 > WidgetTypes.MAX_WIDGET_DEPTH) {
                 depthCapped = true;
                 return;
             }
             for (int absNode : absChildren) {
-                final LoweredNode lowered = lowerNode(absNode, badgeDepth + 1, false, false);
+                final LoweredNode lowered = lowerNode(absNode, badgeDepth + 1, false, false, typo);
                 if (lowered == null) continue;
                 final int cornerLayout = WidgetPrimitiveLowering.chooseBadgeCornerLayout(
                         layoutTable, reader.rowOf(layoutTable, absNode));
