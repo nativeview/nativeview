@@ -49,14 +49,29 @@ export async function runLiveExamplesSuite({
     assert(resp.status === 200, `Expected HTTP 200 for /examples/${slug}/, got ${resp.status}`);
     const html = await resp.text();
     assert(html.includes(`data-nv-island="island-${slug}" data-nv-hydrate="load"`), `/examples/${slug}/ missing data-nv-island`);
+    assert(html.includes(`data-nv-app="${slug}"`), `/examples/${slug}/ missing data-nv-app`);
+    assert(html.includes(`data-nv-src="`), `/examples/${slug}/ missing data-nv-src`);
     assert(html.includes(`data-nv-scope="island-${slug}"`), `/examples/${slug}/ missing data-nv-scope`);
     assert(html.includes(needle), `/examples/${slug}/ cold SSR missing Frame-0 content "${needle}"`);
     assert(html.includes("data-nv-ssr"), `/examples/${slug}/ cold SSR missing <style data-nv-ssr>`);
+    assert(!html.includes("hydrate_docs_app"), `/examples/${slug}/ must NOT embed docs_site hydration bootstrap`);
+    assert(!html.includes("nativeview_docs_site."), `/examples/${slug}/ must NOT preload nativeview_docs_site bundle`);
+    assert(html.includes("data-nv-island-boot"), `/examples/${slug}/ missing standalone island boot script`);
+    if (examplesLive) {
+      assert(html.includes(`<link rel="modulepreload" href="/examples/_islands/${slug}/`), `/examples/${slug}/ missing island modulepreload`);
+    }
   }
   console.log("    ✓ Cold Frame-0 SSR + content-hashed staging (zero _runtime/) verified for studio & kitchen-sink");
 
   const { cdp: exCdp } = await createPageCdp(debugPort);
   await exCdp.setViewport(1440, 900, false, 1);
+  const exampleRequests = [];
+  exCdp.ws.addEventListener("message", (ev) => {
+    const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString());
+    if (msg.method === "Network.requestWillBeSent" && msg.params?.request?.url) {
+      exampleRequests.push(msg.params.request.url);
+    }
+  });
 
   await exCdp.navigate(`${origin}/examples/studio/`);
   await exCdp.waitFor(
@@ -97,11 +112,21 @@ export async function runLiveExamplesSuite({
       "Studio Island mount"
     );
     assert(studioFinal === "mounted", `/examples/studio/ island failed to mount (state=${studioFinal})`);
-    const hostCount = await exCdp.eval(`document.__nvHost?.surfaces?.length || 0`);
-    assert(hostCount >= 2, `Expected >= 2 coordinated surfaces in document.__nvHost, got ${hostCount}`);
+    const hostInfo = await exCdp.eval(`({
+      surfaces: document.__nvHost?.surfaces?.length || 0,
+      owner: document.__nvHost?.islands?.["island-studio"]?.owner,
+      hasDocsRuntime: !!window.__NV_DOCS__,
+    })`);
+    assert(hostInfo.surfaces === 1, `Expected 1 standalone island surface in document.__nvHost, got ${hostInfo.surfaces}`);
+    assert(hostInfo.owner === 0, `Expected standalone island owner === 0, got ${hostInfo.owner}`);
+    assert(!hostInfo.hasDocsRuntime, `/examples/studio/ must NOT boot window.__NV_DOCS__`);
+    assert(
+      !exampleRequests.some((u) => u.includes("nativeview_docs_site")),
+      `/examples/studio/ fetched parent docs_site bundle! Requests: ${exampleRequests.join(", ")}`
+    );
     await new Promise((r) => setTimeout(r, 250));
     await exCdp.capturePng(path.join(shotsDir, "example-studio-live.png"));
-    console.log(`    ✓ /examples/studio/ coordinated Island mounted (surfaces=${hostCount}, zero iframes, example-studio-live.png captured)`);
+    console.log(`    ✓ /examples/studio/ standalone Island mounted (surfaces=${hostInfo.surfaces}, owner=0, zero docs_site.wasm, example-studio-live.png captured)`);
 
     // 4c. Child-first key arbitration on Studio: real PRIMARY+K inside Studio opens Studio's
     //     command palette, NEVER the host docs' search dialog; real Escape closes Studio's palette.
@@ -132,13 +157,12 @@ export async function runLiveExamplesSuite({
     );
     console.log("    ✓ Child-first key arbitration verified: Studio consumed Cmd+K without opening host search");
 
-    // 4d. Suspend Studio -> SPA switch to Kitchen Sink -> verify zero leaked suspend state & zero reload
-    await exCdp.eval(`window.__SPA_ALIVE__ = "yes";`);
+    // 4d. Suspend Studio -> navigate to Kitchen Sink -> verify direct standalone boot & zero docs_site.wasm
     await exCdp.eval(`document.querySelector('[data-testid="portal-suspend-btn"]').click()`);
     await exCdp.waitFor(
       `document.getElementById("island-studio")?.dataset?.nvIslandState === "paused"`,
       5000,
-      "Studio Island paused before SPA switch"
+      "Studio Island paused before switch"
     );
     await exCdp.eval(`document.querySelector('[data-testid="portal-switch-kitchen-sink"]').click()`);
     const ksFinal = await exCdp.waitFor(
@@ -151,43 +175,24 @@ export async function runLiveExamplesSuite({
         return false;
       })()`,
       15000,
-      "Kitchen Sink Island SPA switch + Count: 0 render"
+      "Kitchen Sink Island standalone boot + Count: 0 render"
     );
-    assert(ksFinal === "mounted", `/examples/kitchen-sink/ island failed to mount after SPA switch (state=${ksFinal})`);
-    const spaSwitchState = await exCdp.eval(`({
-      alive: window.__SPA_ALIVE__,
+    assert(ksFinal === "mounted", `/examples/kitchen-sink/ island failed to mount (state=${ksFinal})`);
+    const switchState = await exCdp.eval(`({
       staleStudio: !!document.getElementById("island-studio"),
       suspendLabel: (document.querySelector('[data-testid="portal-suspend-btn"]')?.textContent || "").trim(),
+      owner: document.__nvHost?.islands?.["island-kitchen-sink"]?.owner,
+      hasDocsRuntime: !!window.__NV_DOCS__,
     })`);
-    assert(spaSwitchState.alive === "yes", "SPA switch /examples/studio -> /examples/kitchen-sink reloaded the page!");
-    assert(!spaSwitchState.staleStudio, "Stale #island-studio DOM remained after SPA switch!");
-    assert(spaSwitchState.suspendLabel === "Suspend", `Suspend state leaked across SPA switch (button="${spaSwitchState.suspendLabel}")`);
-    console.log("    ✓ SPA switch studio(paused) -> kitchen-sink preserved SPA & isolated suspend state");
-
-    // 4e. Unconsumed key inside Kitchen Sink (alt_mod+K, not bound by Kitchen Sink's FocusAndShortcutsCard)
-    //     bubbles up to the enclosing host docs surface to open docs-search-dialog.
-    const altMod = process.platform === "darwin" ? 2 : 4;
-    await exCdp.eval(`(() => {
-      const root = document.getElementById("island-kitchen-sink");
-      const target = root.querySelector('[data-testid="ks-counter-inc"]') || root.querySelector('button, [tabindex]') || root;
-      if (typeof target.focus === "function") target.focus();
-    })()`);
-    await realKey(exCdp, { key: "k", code: "KeyK", keyCode: 75, modifiers: altMod });
-    await exCdp.waitFor(
-      `document.querySelector('[data-testid="docs-search-dialog"]')?.matches(":modal") === true`,
-      4000,
-      "Unconsumed Kitchen Sink alt+K bubbles to host docs-search-dialog"
+    assert(!switchState.staleStudio, "Stale #island-studio DOM remained after switch!");
+    assert(switchState.suspendLabel === "Suspend", `Suspend label mismatch (button="${switchState.suspendLabel}")`);
+    assert(switchState.owner === 0, `Expected standalone kitchen-sink owner === 0, got ${switchState.owner}`);
+    assert(!switchState.hasDocsRuntime, `/examples/kitchen-sink/ must NOT boot window.__NV_DOCS__`);
+    assert(
+      !exampleRequests.some((u) => u.includes("nativeview_docs_site")),
+      `/examples/kitchen-sink/ fetched parent docs_site bundle! Requests: ${exampleRequests.join(", ")}`
     );
-    await realKey(exCdp, { key: "Escape", code: "Escape", keyCode: 27 });
-    await exCdp.waitFor(
-      `(() => {
-        const dlg = document.querySelector('[data-testid="docs-search-dialog"]');
-        return !dlg || !dlg.matches(":modal");
-      })()`,
-      4000,
-      "Escape closes host docs-search-dialog"
-    );
-    console.log("    ✓ Unconsumed key inside Kitchen Sink bubbled up to host search dialog");
+    console.log("    ✓ Standalone switch studio(paused) -> kitchen-sink verified (owner=0, zero docs_site.wasm)");
 
     // 4f. Live theme propagation (CHANNEL_ID_THEME) from docs host -> Kitchen Sink island
     const ksBgDark = await exCdp.eval(`(() => {

@@ -6,9 +6,14 @@ use std::sync::Arc;
 
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DemoManifest, DocsSiteConfig, DocsViewport};
+use nativeview_interop::CHANNEL_ID_THEME;
+use nativeview_island::attr as island_attr;
 use nativeview_mdx::{API_INDEX_FILE_NAME, CompiledSite};
+use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{AppBrand, Polarity, Theme};
-use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
+use nativeview_web_pack::manifest::{
+    ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord, resolve_asset_url,
+};
 
 /// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
 /// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
@@ -138,6 +143,184 @@ pub(crate) fn docs_head_preloads(
         out.push_str(&font_style);
     }
     out
+}
+
+/// Emits route-scoped `<link rel="modulepreload">` / `<link rel="preload" as="fetch">` tags for
+/// an island-hosted example page (`/examples/kitchen-sink/`, `/examples/studio/`), reusing
+/// [`AssetManifest::head_preload_tags`] so zero `docs_site.wasm` assets are preloaded.
+pub(crate) fn island_head_preloads(
+    base_path: &str,
+    js_rel: &str,
+    wasm_rel: Option<&str>,
+) -> String {
+    let manifest = AssetManifest {
+        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
+        entry: AssetRecord {
+            path: js_rel.trim_start_matches('/').to_string(),
+            hash: String::new(),
+            raw_bytes: 0,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: None,
+        },
+        chunks: Vec::new(),
+        wasm: wasm_rel.map(|w| AssetRecord {
+            path: w.trim_start_matches('/').to_string(),
+            hash: String::new(),
+            raw_bytes: 0,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: None,
+        }),
+        assets: std::collections::BTreeMap::new(),
+        dictionaries: Vec::new(),
+        fonts: Vec::new(),
+    };
+    manifest.head_preload_tags(base_path)
+}
+
+fn theme_snapshot_js_array(scheme: ColorScheme, contrast: ContrastLevel) -> String {
+    let bytes = ThemeSnapshot {
+        color_scheme: Some(scheme),
+        contrast,
+        ..ThemeSnapshot::default()
+    }
+    .to_repr_c_bytes();
+    let mut out = String::with_capacity(48);
+    out.push('[');
+    for (i, b) in bytes.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{b}");
+    }
+    out.push(']');
+    out
+}
+
+/// Body scripts for standalone island-hosted example routes (`/examples/studio/`,
+/// `/examples/kitchen-sink/`): wires static chrome (`?demo=` deep links, appearance toggle +
+/// `CHANNEL_ID_THEME` broadcast, Suspend/Resume/Reset toolbar controls, and Search navigation)
+/// before booting the SSR island directly via [`nativeview_island_web::standalone_island_boot_script`]
+/// with zero `docs_site.wasm`.
+pub(crate) fn island_example_body_scripts(base_path: &str) -> String {
+    let search_href = escape_inline_js_string(&resolve_asset_url(base_path, "docs/?search=1"));
+    let storage_key = escape_inline_js_string(nativeview_docs_site::THEME_MODE_STORAGE_KEY);
+    let light_wire = theme_snapshot_js_array(ColorScheme::Light, ContrastLevel::Standard);
+    let dark_wire = theme_snapshot_js_array(ColorScheme::Dark, ContrastLevel::Standard);
+    let light_hc_wire = theme_snapshot_js_array(ColorScheme::Light, ContrastLevel::High);
+    let dark_hc_wire = theme_snapshot_js_array(ColorScheme::Dark, ContrastLevel::High);
+    let boot = nativeview_island_web::standalone_island_boot_script();
+    format!(
+        r#"<script data-nv-island-chrome>
+(()=>{{
+  const d=document,de=d.documentElement,KEY="{storage_key}",CH={channel_theme};
+  const WIRES={{light:{light_wire},dark:{dark_wire},"light-hc":{light_hc_wire},"dark-hc":{dark_hc_wire}}};
+  const mqDark=window.matchMedia?.("(prefers-color-scheme: dark)");
+  const mqHc=window.matchMedia?.("(prefers-contrast: more)");
+  const host=()=>(d.__nvHost??={{}});
+  function publishTheme(token){{
+    const arr=WIRES[token]||WIRES.dark;
+    const bytes=new Uint8Array(arr);
+    const h=host();
+    h.channels??=new Map();
+    let c=h.channels.get(CH);
+    if(!c)h.channels.set(CH,(c={{last:undefined,subs:new Set()}}));
+    c.last=bytes;
+    for(const f of [...c.subs]){{try{{f(bytes.slice());}}catch(e){{console.error(e);}}}}
+  }}
+  function resolveToken(mode){{
+    const scheme=(mode==="light"||mode==="dark")?mode:(mqDark?.matches?"dark":"light");
+    return scheme+(mqHc?.matches?"-hc":"");
+  }}
+  function currentMode(){{
+    try{{const m=localStorage.getItem(KEY);return(m==="light"||m==="dark")?m:"system";}}catch(_){{return"system";}}
+  }}
+  function applyMode(mode){{
+    try{{if(mode==="system")localStorage.removeItem(KEY);else localStorage.setItem(KEY,mode);}}catch(_){{}}
+    if(mode==="system")de.removeAttribute("data-theme-mode");else de.setAttribute("data-theme-mode",mode);
+    const token=resolveToken(mode);
+    de.setAttribute("data-nv-appearance",token);
+    de.setAttribute("data-theme",token.startsWith("light")?"light":"dark");
+    for(const m of["system","light","dark"]){{
+      const btn=d.querySelector('[data-testid="docs-theme-mode-'+m+'"]');
+      if(btn)btn.setAttribute("aria-pressed",m===mode?"true":"false");
+    }}
+    publishTheme(token);
+  }}
+  const initialToken=de.getAttribute("data-nv-appearance")||resolveToken(currentMode());
+  const isDark=!initialToken.startsWith("light");
+  const demo=(new URLSearchParams(location.search).get("demo")||"").trim();
+  const hostEl=d.querySelector("[{attr_island}][{attr_src}]");
+  if(hostEl){{
+    const app=hostEl.getAttribute("{attr_app}")||"";
+    let cfg="theme="+(isDark?"dark":"light");
+    if(app==="kitchen-sink"&&demo)cfg+="&chrome=minimal";
+    if(demo)cfg+="&demo="+encodeURIComponent(demo);
+    hostEl.setAttribute("{attr_config}",cfg);
+  }}
+  publishTheme(initialToken);
+  function wire(){{
+    for(const m of["system","light","dark"]){{
+      const btn=d.querySelector('[data-testid="docs-theme-mode-'+m+'"]');
+      if(btn){{
+        btn.setAttribute("aria-pressed",m===currentMode()?"true":"false");
+        btn.addEventListener("click",(e)=>{{e.preventDefault();applyMode(m);}});
+      }}
+    }}
+    const tog=d.querySelector('[data-testid="docs-theme-toggle"]');
+    if(tog)tog.addEventListener("click",(e)=>{{
+      e.preventDefault();
+      const darkNow=!(de.getAttribute("data-nv-appearance")||"dark").startsWith("light");
+      applyMode(darkNow?"light":"dark");
+    }});
+    const onMq=()=>{{if(currentMode()==="system")applyMode("system");}};
+    mqDark?.addEventListener?.("change",onMq);
+    mqHc?.addEventListener?.("change",onMq);
+    const islandId=hostEl?.getAttribute("{attr_island}");
+    const suspBtn=d.querySelector('[data-testid="portal-suspend-btn"]');
+    if(suspBtn&&islandId){{
+      let paused=false;
+      suspBtn.addEventListener("click",(e)=>{{
+        e.preventDefault();
+        const api=host().islandApi;
+        if(!api)return;
+        paused=!paused;
+        if(paused)api.suspend(islandId);else api.resume(islandId);
+        suspBtn.textContent=paused?"Resume":"Suspend";
+        suspBtn.setAttribute("aria-label",paused?"Resume example island":"Suspend example island");
+      }});
+    }}
+    const resetBtn=d.querySelector('[data-testid="portal-reset-btn"]');
+    if(resetBtn&&islandId){{
+      resetBtn.addEventListener("click",(e)=>{{
+        e.preventDefault();
+        host().islandApi?.reset(islandId);
+      }});
+    }}
+    const searchBtn=d.getElementById("docs-search-trigger")||d.querySelector('[data-testid="docs-search-trigger"]');
+    if(searchBtn)searchBtn.addEventListener("click",(e)=>{{
+      e.preventDefault();
+      location.assign("{search_href}");
+    }});
+  }}
+  if(d.readyState==="loading")d.addEventListener("DOMContentLoaded",wire,{{once:true}});else wire();
+}})();
+</script>
+{boot}"#,
+        storage_key = storage_key,
+        channel_theme = CHANNEL_ID_THEME,
+        light_wire = light_wire,
+        dark_wire = dark_wire,
+        light_hc_wire = light_hc_wire,
+        dark_hc_wire = dark_hc_wire,
+        attr_island = island_attr::ISLAND,
+        attr_src = island_attr::SRC,
+        attr_app = island_attr::APP,
+        attr_config = island_attr::CONFIG,
+        search_href = search_href,
+        boot = boot,
+    )
 }
 
 pub(crate) fn hydration_bootstrap_script(
@@ -368,6 +551,36 @@ mod tests {
         let root_slash = docs_head_preloads("/", &manifest, true);
         assert!(root_slash.contains(&format!("<link rel=\"preload\" href=\"/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>")));
         assert!(!root_slash.contains(&format!("href=\"//{API_INDEX_FILE_NAME}\"")));
+    }
+
+    #[test]
+    fn island_head_preloads_and_body_scripts_exclude_docs_site_wasm() {
+        let head = island_head_preloads(
+            "/nv",
+            "examples/_islands/kitchen-sink/dist/nativeview_web_shell.abc123.js",
+            Some("examples/_islands/kitchen-sink/dist/nativeview_web_shell.998877.wasm"),
+        );
+        assert!(
+            head.contains("<link rel=\"modulepreload\" href=\"/nv/examples/_islands/kitchen-sink/dist/nativeview_web_shell.abc123.js\">"),
+            "{head}"
+        );
+        assert!(
+            head.contains("<link rel=\"preload\" href=\"/nv/examples/_islands/kitchen-sink/dist/nativeview_web_shell.998877.wasm\" as=\"fetch\" crossorigin>"),
+            "{head}"
+        );
+        assert!(!head.contains("nativeview_docs_site"), "{head}");
+
+        let body = island_example_body_scripts("/nv");
+        assert!(body.contains("data-nv-island-chrome"), "{body}");
+        assert!(body.contains("data-nv-island-boot"), "{body}");
+        assert!(body.contains("location.assign(\"/nv/docs/?search=1\")"), "{body}");
+        assert!(body.contains("portal-suspend-btn"), "{body}");
+        assert!(body.contains("portal-reset-btn"), "{body}");
+        assert!(body.contains("docs-theme-toggle"), "{body}");
+        assert!(body.contains("docs-theme-mode-"), "{body}");
+        assert!(!body.contains("hydrate_docs_app"), "{body}");
+        assert!(!body.contains("nativeview_docs_site"), "{body}");
+        assert_eq!(body.matches("</script>").count(), 2, "script breakout: {body}");
     }
 
     #[test]

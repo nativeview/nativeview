@@ -29,7 +29,8 @@ use crate::check::validate_content_dir;
 use crate::demos::stage_demos;
 use crate::document::{
     build_minimal_favicon_ico, build_sitemap_xml, canonical_url_for, docs_head_chrome,
-    hydration_bootstrap_script, render_404_page,
+    hydration_bootstrap_script, island_example_body_scripts, island_head_preloads,
+    render_404_page,
 };
 use crate::examples::{ExamplesStageSummary, stage_example_apps};
 use crate::machine_readable::{
@@ -137,7 +138,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let site = Arc::new(report.site);
     let site_cfg = nativeview_docs_site::nv_docs_site_config(&base_path);
     let has_wasm = wasm_manifest.is_some();
-    let island_frame0 = build_island_frame0(has_wasm);
+    let island_frame0 = build_island_frame0(has_wasm || !examples.island_srcs.is_empty());
 
     // 1. Emit binary full-text search index + optional cached API reference index (`api.nv-api`).
     let search_bytes = site
@@ -218,6 +219,29 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let t_docs = Instant::now();
     let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend(Some(island_frame0));
     for meta in nativeview_docs_site::CUSTOM_ROUTES {
+        let (page_head_chrome, page_body_scripts, enable_parent_replay) =
+            if let Some(slug) = island_slug_for_route(meta.route) {
+                let js_rel = examples
+                    .island_srcs
+                    .get(slug)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let wasm_rel = examples.island_wasms.get(slug).map(String::as_str);
+                let head = if js_rel.is_empty() {
+                    base_head.clone()
+                } else {
+                    format!("{base_head}\n{}", island_head_preloads(&base_path, js_rel, wasm_rel))
+                };
+                let body = (!opts.skip_wasm || !js_rel.is_empty())
+                    .then(|| island_example_body_scripts(&base_path));
+                (head, body, false)
+            } else {
+                (
+                    custom_head_chrome.clone(),
+                    custom_body_scripts.clone(),
+                    custom_body_scripts.is_some(),
+                )
+            };
         let (html_len, css_len) = emit_ssr_page(
             &custom_backend,
             &site,
@@ -229,8 +253,9 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &site_root,
             meta.title,
             Some(meta.description),
-            &custom_head_chrome,
-            custom_body_scripts.as_deref(),
+            &page_head_chrome,
+            page_body_scripts.as_deref(),
+            enable_parent_replay,
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -259,6 +284,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             desc,
             &page_head,
             docs_body_scripts.as_deref(),
+            docs_body_scripts.is_some(),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -289,6 +315,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     desc,
                     &docs_head_chrome_str,
                     docs_body_scripts.as_deref(),
+                    docs_body_scripts.is_some(),
                 )
             },
         )?;
@@ -432,6 +459,14 @@ fn build_island_frame0(_enable_replay: bool) -> IslandFrame0 {
     Arc::new(|_app: &str, _instance: &str| None)
 }
 
+fn island_slug_for_route(route: &str) -> Option<&'static str> {
+    match route.trim_end_matches('/') {
+        "/examples/studio" => Some("studio"),
+        "/examples/kitchen-sink" => Some("kitchen-sink"),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_ssr_page(
     backend: &WebBackend,
@@ -446,6 +481,7 @@ fn emit_ssr_page(
     description: Option<&str>,
     head_chrome: &str,
     body_scripts: Option<&str>,
+    enable_parent_replay: bool,
 ) -> Result<(usize, usize), String> {
     let (ssr_out, head) = nativeview_docs_site::ssr::render_docs_ssr_with_backend(
         backend,
@@ -474,7 +510,7 @@ fn emit_ssr_page(
             stylesheet_links: Vec::new(),
             head_extra: Some(format!("{head}{head_chrome}")),
             body_scripts: body_scripts.map(str::to_string),
-            enable_event_replay: body_scripts.is_some(),
+            enable_event_replay: enable_parent_replay,
             style_nonce: None,
             ..Default::default()
         },

@@ -35,6 +35,8 @@ pub(crate) struct ExamplesStageSummary {
     pub kitchen_sink_mode: &'static str,
     /// Relative module URLs (`slug -> "examples/_islands/<slug>/<js_rel>"`).
     pub island_srcs: BTreeMap<String, String>,
+    /// Relative WASM URLs (`slug -> "examples/_islands/<slug>/<wasm_rel>"`).
+    pub island_wasms: BTreeMap<String, String>,
 }
 
 /// Discovers and stages ONLY each slug's content-hashed island directory into
@@ -80,7 +82,7 @@ pub(crate) fn stage_example_apps(
         }
         let mode_label = match bundle {
             DiscoveredBundle::Manifest { slug_dir } => {
-                let js_rel = parse_manifest_js(&slug_dir.join("manifest.json"))?;
+                let (js_rel, wasm_rel) = parse_manifest_entries(&slug_dir)?;
                 let (hash_dir, _) = js_rel.split_once('/').ok_or_else(|| {
                     format!(
                         "manifest {} js entry '{js_rel}' must be '<dir>/<entry>.js'",
@@ -116,11 +118,27 @@ pub(crate) fn stage_example_apps(
                 summary
                     .island_srcs
                     .insert(spec.slug.to_string(), format!("examples/_islands/{}/{js_rel}", spec.slug));
+                if let Some(wasm_rel) = wasm_rel {
+                    summary.island_wasms.insert(
+                        spec.slug.to_string(),
+                        format!("examples/_islands/{}/{wasm_rel}", spec.slug),
+                    );
+                }
                 "hashed"
             }
             DiscoveredBundle::Direct { app_dir } => {
                 copy_dir_recursive(&app_dir, &island_out)?;
                 stage_slug_assets(&app_dir.join("assets"), &out_dir.join("examples").join(spec.slug).join("assets"))?;
+                summary.island_srcs.insert(
+                    spec.slug.to_string(),
+                    format!("examples/_islands/{}/nativeview_web_shell.js", spec.slug),
+                );
+                if app_dir.join("nativeview_web_shell_bg.wasm").is_file() {
+                    summary.island_wasms.insert(
+                        spec.slug.to_string(),
+                        format!("examples/_islands/{}/nativeview_web_shell_bg.wasm", spec.slug),
+                    );
+                }
                 "direct"
             }
             DiscoveredBundle::Fallback => "fallback",
@@ -136,22 +154,68 @@ pub(crate) fn stage_example_apps(
     Ok(summary)
 }
 
-fn parse_manifest_js(manifest_path: &Path) -> Result<String, String> {
-    let raw = fs::read_to_string(manifest_path)
+fn sanitize_manifest_rel(raw: &str, label: &str, manifest_path: &Path) -> Result<String, String> {
+    let mut trimmed = raw.trim();
+    while let Some(rest) = trimmed.strip_prefix("./").or_else(|| trimmed.strip_prefix('/')) {
+        trimmed = rest;
+    }
+    let rel = trimmed.to_string();
+    if rel.is_empty() || rel.split('/').any(|seg| seg.is_empty() || seg == "..") {
+        return Err(format!(
+            "invalid manifest {label} path '{raw}' in {}",
+            manifest_path.display()
+        ));
+    }
+    Ok(rel)
+}
+
+fn parse_manifest_entries(slug_dir: &Path) -> Result<(String, Option<String>), String> {
+    let manifest_path = slug_dir.join("manifest.json");
+    let raw = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
     let val: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|e| format!("invalid JSON in {}: {e}", manifest_path.display()))?;
-    val.get("js")
+    let js_rel = val
+        .get("js")
         .and_then(serde_json::Value::as_str)
-        .map(|s| {
-            let mut trimmed = s.trim();
-            while let Some(rest) = trimmed.strip_prefix("./").or_else(|| trimmed.strip_prefix('/')) {
-                trimmed = rest;
+        .map(|s| sanitize_manifest_rel(s, "js", &manifest_path))
+        .transpose()?
+        .ok_or_else(|| format!("manifest {} missing string \"js\" field", manifest_path.display()))?;
+    let mut wasm_rel = val
+        .get("wasm")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| sanitize_manifest_rel(s, "wasm", &manifest_path))
+        .transpose()?;
+    if wasm_rel.is_none() {
+        let dir_prefix = js_rel.split_once('/').map(|(d, _)| d);
+        let candidates = [
+            dir_prefix.map(|d| slug_dir.join(d).join("assets.manifest.json")),
+            Some(slug_dir.join("assets.manifest.json")),
+        ];
+        for cand in candidates.into_iter().flatten() {
+            if let Ok(raw_assets) = fs::read_to_string(&cand)
+                && let Ok(assets_val) = serde_json::from_str::<serde_json::Value>(&raw_assets)
+                && let Some(path) = assets_val
+                    .get("wasm")
+                    .and_then(|w| w.get("path"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+            {
+                let mut trimmed = path.trim();
+                while let Some(rest) = trimmed.strip_prefix("./").or_else(|| trimmed.strip_prefix('/')) {
+                    trimmed = rest;
+                }
+                let rel = match dir_prefix {
+                    Some(d) if !trimmed.starts_with(&format!("{d}/")) => format!("{d}/{trimmed}"),
+                    _ => trimmed.to_string(),
+                };
+                wasm_rel = Some(sanitize_manifest_rel(&rel, "wasm", &cand)?);
+                break;
             }
-            trimmed.to_string()
-        })
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("manifest {} missing string \"js\" field", manifest_path.display()))
+        }
+    }
+    Ok((js_rel, wasm_rel))
 }
 
 fn resolve_all_bundles(
@@ -305,6 +369,14 @@ mod tests {
         assert_eq!(
             summary.island_srcs.get("studio").map(String::as_str),
             Some("examples/_islands/studio/def456/nativeview_web_shell.js")
+        );
+        assert_eq!(
+            summary.island_wasms.get("kitchen-sink").map(String::as_str),
+            Some("examples/_islands/kitchen-sink/dist/nativeview_web_shell.112233445566.wasm")
+        );
+        assert_eq!(
+            summary.island_wasms.get("studio").map(String::as_str),
+            Some("examples/_islands/studio/def456/nativeview_web_shell_bg.wasm")
         );
         assert!(out.join(&summary.island_srcs["kitchen-sink"]).is_file());
         assert!(out.join(&summary.island_srcs["studio"]).is_file());

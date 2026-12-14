@@ -156,10 +156,18 @@ export function nv_island_sync(owner, el, app, src, id, config, trigger, trigger
   root.setAttribute('data-nv-scope', id);
   root.dataset.nvApp = app;
   let s = all[id];
-  if (s && (s.owner !== owner || s.app !== app || s.src !== src || s.config !== config || s.root !== root)) {
-    drop(s);
-    delete all[id];
-    s = null;
+  if (s) {
+    const canAdopt = s.owner === 0 && s.state !== 'destroyed' && s.state !== 'failed';
+    if ((s.owner === owner || canAdopt) && s.app === app && s.src === src && s.config === config && s.root === root) {
+      if (canAdopt) {
+        s.owner = owner;
+        s.el = el;
+      }
+    } else {
+      drop(s);
+      delete all[id];
+      s = null;
+    }
   }
   if (!s) {
     s = all[id] = {

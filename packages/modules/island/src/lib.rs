@@ -60,6 +60,14 @@ pub mod attr {
     pub const ISLAND: &str = "data-nv-island";
     /// [`crate::IslandTrigger::as_str`] of the island.
     pub const HYDRATE: &str = "data-nv-hydrate";
+    /// App slug on the island host and mount root (`data-nv-app`).
+    pub const APP: &str = "data-nv-app";
+    /// Module URL of the island bundle (`data-nv-src`).
+    pub const SRC: &str = "data-nv-src";
+    /// Opaque / percent-encoded island configuration (`data-nv-config`).
+    pub const CONFIG: &str = "data-nv-config";
+    /// Set to `"true"` when the island starts suspended (`data-nv-suspended`).
+    pub const SUSPENDED: &str = "data-nv-suspended";
     /// Set to `"true"` once the island's trigger fired.
     pub const HYDRATED: &str = "data-nv-hydrated";
     /// [`crate::Island`] mount-root lifecycle (`pending`, `loading`, `mounted`, `paused`,

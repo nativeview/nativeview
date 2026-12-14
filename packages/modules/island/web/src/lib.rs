@@ -29,9 +29,11 @@ mod controller;
 #[cfg(target_arch = "wasm32")]
 mod loader;
 mod region;
+mod standalone;
 #[cfg(target_arch = "wasm32")]
 pub use controller::{ClearIslandStorageFn, IslandController, IslandMountHandle, MountIslandFn};
 pub use region::IslandRegionWebSystem;
+pub use standalone::standalone_island_boot_script;
 
 #[cfg(target_arch = "wasm32")]
 static NEXT_OWNER_ID: AtomicU32 = AtomicU32::new(1);
@@ -125,6 +127,16 @@ impl WebTableSystem for IslandWebSystem {
             return;
         };
         write_island_attrs(row.instance(), row.trigger(), out);
+        write_attr(attr::APP, row.app(), out);
+        if !row.src().is_empty() {
+            write_attr(attr::SRC, row.src(), out);
+        }
+        if !row.config().is_empty() {
+            write_attr(attr::CONFIG, row.config(), out);
+        }
+        if row.suspended() {
+            write_attr(attr::SUSPENDED, "true", out);
+        }
     }
 
     fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
@@ -188,7 +200,7 @@ pub fn write_mount_root(app: &str, instance: &str, out: &mut String) {
     out.push_str("<div data-nv-root");
     write_attr("id", instance, out);
     write_attr(nativeview_backend_web::document_host::MOUNT_ROOT_SCOPE_ATTR, instance, out);
-    write_attr("data-nv-app", app, out);
+    write_attr(attr::APP, app, out);
     out.push('>');
 }
 
@@ -289,10 +301,12 @@ mod tests {
     #[test]
     fn ssr_wraps_frame0_in_an_unadopted_mount_root_and_escapes_attributes() {
         let props = IslandValue {
-            app: "kitchen-sink".into(),
-            src: "/x.js".into(),
+            app: "kitchen-\"sink".into(),
+            src: "/x.js?a=1&b=\"2\"".into(),
             instance: "island-\"ks".into(),
+            config: "theme=dark&demo=a&b=\"c\"".into(),
             trigger: IslandTrigger::Visible,
+            suspended: true,
             ..Default::default()
         };
         let store = island_store(&props);
@@ -303,14 +317,76 @@ mod tests {
         register_island_systems(web.renderer_mut().registry_mut(), system);
         let html = web.render_ssr(&store).html;
         assert!(
-            html.contains("data-nv-island=\"island-&quot;ks\" data-nv-hydrate=\"visible\""),
+            html.contains(
+                "data-nv-island=\"island-&quot;ks\" data-nv-hydrate=\"visible\" data-nv-app=\"kitchen-&quot;sink\" data-nv-src=\"/x.js?a=1&amp;b=&quot;2&quot;\" data-nv-config=\"theme=dark&amp;demo=a&amp;b=&quot;c&quot;\" data-nv-suspended=\"true\""
+            ),
             "{html}"
         );
         assert!(
             html.contains(
-                "<div data-nv-root id=\"island-&quot;ks\" data-nv-scope=\"island-&quot;ks\" data-nv-app=\"kitchen-sink\"><p data-nv-id=\"1\">kitchen-sink@island-\"ks</p></div>"
+                "<div data-nv-root id=\"island-&quot;ks\" data-nv-scope=\"island-&quot;ks\" data-nv-app=\"kitchen-&quot;sink\"><p data-nv-id=\"1\">kitchen-\"sink@island-\"ks</p></div>"
             ),
             "{html}"
+        );
+    }
+
+    #[test]
+    fn ssr_omits_optional_config_src_and_suspended_when_empty_or_false() {
+        let props = IslandValue {
+            app: "studio".into(),
+            src: String::new(),
+            instance: "island-studio".into(),
+            config: String::new(),
+            trigger: IslandTrigger::Load,
+            suspended: false,
+            ..Default::default()
+        };
+        let html = render(&island_store(&props));
+        assert!(html.contains("data-nv-app=\"studio\""), "{html}");
+        assert!(!html.contains(attr::SRC), "{html}");
+        assert!(!html.contains(attr::CONFIG), "{html}");
+        assert!(!html.contains(attr::SUSPENDED), "{html}");
+    }
+
+    #[test]
+    fn standalone_boot_script_uses_shared_vocabulary_and_registry() {
+        let script = standalone_island_boot_script();
+        assert!(script.starts_with("<script type=\"module\" data-nv-island-boot>"));
+        assert!(script.ends_with("</script>"));
+        assert_eq!(script.matches("</script>").count(), 1, "no premature script close");
+        for token in [
+            attr::ISLAND,
+            attr::HYDRATE,
+            attr::HYDRATED,
+            attr::STATE,
+            attr::HYDRATED_EVENT,
+            attr::APP,
+            attr::SRC,
+            attr::CONFIG,
+            attr::SUSPENDED,
+            "document.__nvHost",
+            "host().modules",
+            "owner:0",
+            "host().islandApi=api",
+            "mount_island",
+            "IntersectionObserver",
+            "requestIdleCallback",
+            "pointerdown",
+        ] {
+            assert!(script.contains(token), "standalone boot script missing {token}");
+        }
+    }
+
+    #[test]
+    fn loader_implements_parent_adoption_for_owner_zero_entries() {
+        let loader_src = include_str!("loader.rs");
+        assert!(
+            loader_src.contains("s.owner === 0"),
+            "loader.rs must check s.owner === 0 for standalone adoption"
+        );
+        assert!(
+            loader_src.contains("s.owner = owner;") && loader_src.contains("s.el = el;"),
+            "loader.rs must adopt standalone entry in place without remounting"
         );
     }
 
