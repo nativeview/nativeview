@@ -46,7 +46,8 @@ use chrome::{
     sync_document_theme, sync_document_title,
 };
 use search_index::{
-    fetch_and_install_api_index, fetch_and_install_search_index, fetch_and_merge_api_crate_shard,
+    api_crate_for_route, consume_initial_search_query_param, fetch_and_install_api_index,
+    fetch_and_install_search_index, fetch_and_merge_api_crate_shard, route_needs_api_index,
 };
 use toc_scroll::{initial_url_hash, measure_dom_scroll_spy_metrics, sync_url_hash};
 
@@ -636,58 +637,4 @@ pub fn hydrate_docs_app(
     });
 
     Ok(DocsWebController { session })
-}
-
-fn consume_initial_search_query_param(window: &web_sys::Window) -> bool {
-    let Ok(search) = window.location().search() else {
-        return false;
-    };
-    let mut found = false;
-    let mut remaining = Vec::new();
-    for pair in search.trim_start_matches('?').split('&').filter(|p| !p.is_empty()) {
-        if pair == "search=1" || pair == "search=true" {
-            found = true;
-        } else {
-            remaining.push(pair);
-        }
-    }
-    if !found {
-        return false;
-    }
-    if let (Ok(pathname), Ok(hash), Ok(history)) = (
-        window.location().pathname(),
-        window.location().hash(),
-        window.history(),
-    ) {
-        let mut clean = pathname;
-        if !remaining.is_empty() {
-            clean.push('?');
-            clean.push_str(&remaining.join("&"));
-        }
-        clean.push_str(&hash);
-        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&clean));
-    }
-    true
-}
-
-/// Returns `true` for `/docs` and `/docs/**` routes that render API reference pages or inline
-/// API symbol links from `api-manifest.nv-api`.
-fn route_needs_api_index(route: &str) -> bool {
-    let trimmed = route.trim().trim_end_matches('/');
-    let prefix = crate::site::DOCS_ROUTE_PREFIX.trim_end_matches('/');
-    trimmed == prefix
-        || trimmed
-            .strip_prefix(prefix)
-            .is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// Extracts `<crate>` from `/docs/api/<crate>` or `/docs/api/<crate>/...` routes so the browser
-/// can lazily fetch and merge `api/<crate>.nv-api`.
-fn api_crate_for_route(route: &str) -> Option<&str> {
-    let trimmed = route.trim().trim_end_matches('/');
-    let prefix = crate::site::DOCS_ROUTE_PREFIX.trim_end_matches('/');
-    let after_docs = trimmed.strip_prefix(prefix)?;
-    let after_api = after_docs.strip_prefix("/api/")?;
-    let crate_seg = after_api.split('/').next()?;
-    (!crate_seg.is_empty()).then_some(crate_seg)
 }

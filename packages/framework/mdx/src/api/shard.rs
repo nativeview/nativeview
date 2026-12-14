@@ -11,9 +11,10 @@ impl ApiIndex {
     /// Returns a slim projection of this index suitable for `api-manifest.nv-api`.
     ///
     /// Keeps all crates (`name`, `lib_name`, `version`, `summary`, `published`, empty `docs`) and
-    /// all items/members (`crate_idx`, `kind`, `name`, `module_path`, short item `summary`, empty
-    /// `docs`, `signature`, `source_file`, `source_line = 0`, and member `kind` + `name` with
-    /// empty `signature`/`summary`/`docs`).
+    /// all items/members (`crate_idx`, `kind`, `name`, `module_path`, `signature`, short item
+    /// `summary`, empty `docs`/`source_file`, `source_line = 0`, and member `kind`, `name`,
+    /// `signature` with empty `summary`/`docs`). Retaining signatures preserves full
+    /// `resolve_code_refs` type inference, quick-doc hover cards, and `⌘K` search parity with SSR.
     #[must_use]
     pub fn slim_projection(&self) -> ApiIndex {
         let crates = self
@@ -37,7 +38,7 @@ impl ApiIndex {
                 kind: it.kind,
                 name: it.name.clone(),
                 module_path: it.module_path.clone(),
-                signature: String::new(),
+                signature: it.signature.clone(),
                 summary: it.summary.clone(),
                 docs: String::new(),
                 source_file: String::new(),
@@ -48,7 +49,7 @@ impl ApiIndex {
                     .map(|m| ApiMember {
                         kind: m.kind,
                         name: m.name.clone(),
-                        signature: String::new(),
+                        signature: m.signature.clone(),
                         summary: String::new(),
                         docs: String::new(),
                     })
@@ -89,7 +90,12 @@ impl ApiIndex {
         for (shard_crate_idx, shard_crate) in shard.crates.iter().enumerate() {
             let target_idx = crates
                 .iter()
-                .position(|c| c.name == shard_crate.name || c.lib_name == shard_crate.lib_name)
+                .position(|c| c.name == shard_crate.name)
+                .or_else(|| {
+                    (!shard_crate.lib_name.is_empty())
+                        .then(|| crates.iter().position(|c| c.lib_name == shard_crate.lib_name))
+                        .flatten()
+                })
                 .unwrap_or_else(|| {
                     crates.push(shard_crate.clone());
                     crates.len() - 1
@@ -211,11 +217,11 @@ mod tests {
         assert!(decoded_slim.crates.iter().all(|c| c.docs.is_empty()));
         assert!(decoded_slim.items.iter().all(|it| {
             it.docs.is_empty()
-                && it.signature.is_empty()
+                && !it.signature.is_empty()
                 && it.source_file.is_empty()
                 && it.source_line == 0
                 && it.members.iter().all(|m| {
-                    m.docs.is_empty() && m.signature.is_empty() && m.summary.is_empty()
+                    m.docs.is_empty() && !m.signature.is_empty() && m.summary.is_empty()
                 })
         }));
 

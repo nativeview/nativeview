@@ -11,10 +11,7 @@ use std::time::{Duration, Instant};
 
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DemoManifest, DocsViewport};
-use nativeview_mdx::{
-    API_INDEX_FILE_NAME, API_MANIFEST_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME,
-    api_crate_shard_path,
-};
+use nativeview_mdx::{API_MANIFEST_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
 use nativeview_web_pack::manifest::resolve_asset_url;
 
 use crate::api_pages::{
@@ -161,63 +158,18 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     });
     let api_cached = api_inputs
         .as_ref()
-        .is_some_and(|inputs| api_stamp.is_current(&opts.out, inputs, &api_routes));
-    let mut api_manifest_bytes = 0usize;
-    let mut api_shards_bytes = 0usize;
-    if !api_cached {
+        .is_some_and(|inputs| api_stamp.is_current(&opts.out, inputs, &api_routes, api_ref.map(Arc::as_ref)));
+    let (api_manifest_bytes, api_shards_bytes) = if !api_cached {
         // Re-emitted from scratch: pages of crates and items no longer indexed must not linger.
         api_stamp.invalidate();
         remove_api_pages(&opts.out, &api_routes[0].0)?;
-        // Never ship the monolithic `api.nv-api` to browsers; emit `api-manifest.nv-api` +
-        // per-crate `api/<crate>.nv-api` shards instead.
-        let legacy_index_file = opts.out.join(API_INDEX_FILE_NAME);
-        if let Err(e) = fs::remove_file(&legacy_index_file)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(format!("failed to remove {}: {e}", legacy_index_file.display()));
-        }
-        let manifest_file = opts.out.join(API_MANIFEST_FILE_NAME);
-        let shards_dir = opts.out.join("api");
-        if let Err(e) = fs::remove_dir_all(&shards_dir)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(format!("failed to remove {}: {e}", shards_dir.display()));
-        }
-        match &api_index {
-            Some((idx, _)) => {
-                let slim_bytes = idx
-                    .slim_projection()
-                    .encode()
-                    .map_err(|e| format!("failed to encode {API_MANIFEST_FILE_NAME}: {e}"))?;
-                api_manifest_bytes = slim_bytes.len();
-                fs::write(&manifest_file, &slim_bytes)
-                    .map_err(|e| format!("failed to write {API_MANIFEST_FILE_NAME}: {e}"))?;
-                fs::create_dir_all(&shards_dir)
-                    .map_err(|e| format!("failed to create {}: {e}", shards_dir.display()))?;
-                for (crate_idx, krate) in idx.crates.iter().enumerate() {
-                    let Some(shard) = idx.crate_shard(crate_idx) else {
-                        continue;
-                    };
-                    let shard_bytes = shard
-                        .encode()
-                        .map_err(|e| format!("failed to encode API shard {}: {e}", krate.name))?;
-                    api_shards_bytes += shard_bytes.len();
-                    let shard_path = opts.out.join(api_crate_shard_path(&krate.name));
-                    fs::write(&shard_path, &shard_bytes)
-                        .map_err(|e| format!("failed to write {}: {e}", shard_path.display()))?;
-                }
-            }
-            None => {
-                if let Err(e) = fs::remove_file(&manifest_file)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    return Err(format!("failed to remove {}: {e}", manifest_file.display()));
-                }
-            }
-        }
-    } else if let Ok(meta) = fs::metadata(opts.out.join(API_MANIFEST_FILE_NAME)) {
-        api_manifest_bytes = meta.len() as usize;
-    }
+        ApiPagesStamp::emit_index_artifacts(&opts.out, api_ref.map(Arc::as_ref))?
+    } else {
+        let mb = fs::metadata(opts.out.join(API_MANIFEST_FILE_NAME))
+            .map(|m| m.len() as usize)
+            .unwrap_or(0);
+        (mb, 0)
+    };
     if let Some((ref idx, _)) = api_index {
         let shards_summary = if api_cached {
             ", cached".to_owned()

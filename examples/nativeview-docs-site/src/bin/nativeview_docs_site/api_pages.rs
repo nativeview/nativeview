@@ -9,7 +9,9 @@ use std::time::{Instant, UNIX_EPOCH};
 
 use nativeview_docs::DocsSiteConfig;
 use nativeview_hash::{Xxh64Hasher, xxh64};
-use nativeview_mdx::{API_INDEX_FILE_NAME, API_MANIFEST_FILE_NAME, ApiIndex, NavTree};
+use nativeview_mdx::{
+    API_INDEX_FILE_NAME, API_MANIFEST_FILE_NAME, ApiIndex, NavTree, api_crate_shard_path,
+};
 
 pub(crate) type LoadedApiIndex = (Arc<ApiIndex>, Vec<u8>);
 
@@ -151,17 +153,76 @@ impl ApiPagesStamp {
         out_dir: &Path,
         inputs: &ApiPageInputs<'_>,
         routes: &[(String, String, Option<String>)],
+        api_index: Option<&ApiIndex>,
     ) -> bool {
+        let shards_present = api_index.is_none_or(|idx| {
+            idx.crates
+                .iter()
+                .all(|krate| out_dir.join(api_crate_shard_path(&krate.name)).is_file())
+        });
         inputs
             .stamp()
             .is_some_and(|stamp| fs::read_to_string(&self.path).is_ok_and(|s| s == stamp))
             && out_dir.join(API_MANIFEST_FILE_NAME).is_file()
+            && shards_present
             && routes.last().is_some_and(|(route, _, _)| {
                 out_dir
                     .join(route.trim_matches('/'))
                     .join("index.html")
                     .is_file()
             })
+    }
+
+    /// Emits `api-manifest.nv-api` + per-crate `api/<crate>.nv-api` shards (removing any legacy
+    /// monolithic `api.nv-api`), returning `(manifest_bytes, total_shard_bytes)`.
+    pub(crate) fn emit_index_artifacts(
+        out_dir: &Path,
+        api_index: Option<&ApiIndex>,
+    ) -> Result<(usize, usize), String> {
+        let legacy_index_file = out_dir.join(API_INDEX_FILE_NAME);
+        if let Err(e) = fs::remove_file(&legacy_index_file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("failed to remove {}: {e}", legacy_index_file.display()));
+        }
+        let manifest_file = out_dir.join(API_MANIFEST_FILE_NAME);
+        let shards_dir = out_dir.join("api");
+        if let Err(e) = fs::remove_dir_all(&shards_dir)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("failed to remove {}: {e}", shards_dir.display()));
+        }
+        let Some(idx) = api_index else {
+            if let Err(e) = fs::remove_file(&manifest_file)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("failed to remove {}: {e}", manifest_file.display()));
+            }
+            return Ok((0, 0));
+        };
+        let slim_bytes = idx
+            .slim_projection()
+            .encode()
+            .map_err(|e| format!("failed to encode {API_MANIFEST_FILE_NAME}: {e}"))?;
+        let manifest_bytes = slim_bytes.len();
+        fs::write(&manifest_file, &slim_bytes)
+            .map_err(|e| format!("failed to write {API_MANIFEST_FILE_NAME}: {e}"))?;
+        fs::create_dir_all(&shards_dir)
+            .map_err(|e| format!("failed to create {}: {e}", shards_dir.display()))?;
+        let mut shards_bytes = 0usize;
+        for (crate_idx, krate) in idx.crates.iter().enumerate() {
+            let Some(shard) = idx.crate_shard(crate_idx) else {
+                continue;
+            };
+            let shard_bytes = shard
+                .encode()
+                .map_err(|e| format!("failed to encode API shard {}: {e}", krate.name))?;
+            shards_bytes += shard_bytes.len();
+            let shard_path = out_dir.join(api_crate_shard_path(&krate.name));
+            fs::write(&shard_path, &shard_bytes)
+                .map_err(|e| format!("failed to write {}: {e}", shard_path.display()))?;
+        }
+        Ok((manifest_bytes, shards_bytes))
     }
 
     /// Drops the stamp before the API pages are re-emitted, so an interrupted run never looks
@@ -352,16 +413,16 @@ mod tests {
         );
 
         assert!(
-            !stamp.is_current(&out, &inputs, &routes),
+            !stamp.is_current(&out, &inputs, &routes, None),
             "nothing recorded yet"
         );
         fs::write(out.join(API_MANIFEST_FILE_NAME), inputs.api_bytes).expect("manifest");
         fs::write(out.join("docs/api/nativeview-camera/index.html"), "<html>").expect("page");
         stamp.record(&inputs).expect("record");
-        assert!(stamp.is_current(&out, &inputs, &routes));
+        assert!(stamp.is_current(&out, &inputs, &routes, None));
         // The same directory through another spelling shares the stamp.
         let dotted = ApiPagesStamp::new(&target, &out.join("docs/.."));
-        assert!(dotted.is_current(&out, &inputs, &routes));
+        assert!(dotted.is_current(&out, &inputs, &routes, None));
 
         let changed = [
             ApiPageInputs {
@@ -394,7 +455,7 @@ mod tests {
             },
         ];
         for other in &changed {
-            assert!(!stamp.is_current(&out, other, &routes));
+            assert!(!stamp.is_current(&out, other, &routes, None));
         }
         let mut nav2 = NavTree::default();
         nav2.items.push(nativeview_mdx::NavNode::Separator {
@@ -406,12 +467,13 @@ mod tests {
                 nav: &nav2,
                 ..inputs
             },
-            &routes
+            &routes,
+            None
         ));
 
         fs::remove_file(out.join("docs/api/nativeview-camera/index.html")).expect("rm page");
         assert!(
-            !stamp.is_current(&out, &inputs, &routes),
+            !stamp.is_current(&out, &inputs, &routes, None),
             "missing page rebuilds"
         );
         stamp.invalidate();

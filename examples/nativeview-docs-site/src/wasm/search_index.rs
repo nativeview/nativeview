@@ -204,12 +204,10 @@ pub(super) fn fetch_and_merge_api_crate_shard(
     let url = asset_url(base_path, &api_crate_shard_path(crate_name));
 
     let in_flight_err = Rc::clone(&in_flight);
-    let loaded_err = Rc::clone(&loaded);
     let key_err = crate_key.clone();
     let url_err = url.clone();
     let on_err = Closure::once_into_js(move |err: JsValue| {
         in_flight_err.borrow_mut().remove(&key_err);
-        loaded_err.borrow_mut().insert(key_err);
         warn_fetch("api-shard", &format!("fetch '{url_err}' rejected: {err:?}"));
     });
 
@@ -224,32 +222,29 @@ pub(super) fn fetch_and_merge_api_crate_shard(
         }
         let Ok(resp) = val.dyn_into::<web_sys::Response>() else {
             in_flight_resp.borrow_mut().remove(&key_resp);
-            loaded_resp.borrow_mut().insert(key_resp);
             warn_fetch("api-shard", &format!("unexpected non-Response payload from '{url_resp}'"));
             return;
         };
         if !resp.ok() {
             in_flight_resp.borrow_mut().remove(&key_resp);
-            loaded_resp.borrow_mut().insert(key_resp);
-            if resp.status() != 404 {
+            if resp.status() == 404 {
+                loaded_resp.borrow_mut().insert(key_resp);
+            } else {
                 warn_fetch("api-shard", &format!("GET '{url_resp}' returned HTTP {}", resp.status()));
             }
             return;
         }
         let Ok(buf_promise) = resp.array_buffer() else {
             in_flight_resp.borrow_mut().remove(&key_resp);
-            loaded_resp.borrow_mut().insert(key_resp);
             warn_fetch("api-shard", &format!("failed to read ArrayBuffer from '{url_resp}'"));
             return;
         };
 
         let in_flight_buf_err = Rc::clone(&in_flight_resp);
-        let loaded_buf_err = Rc::clone(&loaded_resp);
         let key_buf_err = key_resp.clone();
         let url_buf_err = url_resp.clone();
         let on_buf_err = Closure::once_into_js(move |err: JsValue| {
             in_flight_buf_err.borrow_mut().remove(&key_buf_err);
-            loaded_buf_err.borrow_mut().insert(key_buf_err);
             warn_fetch(
                 "api-shard",
                 &format!("arrayBuffer() for '{url_buf_err}' rejected: {err:?}"),
@@ -280,4 +275,58 @@ pub(super) fn fetch_and_merge_api_crate_shard(
 
     let promise = window.fetch_with_str(&url);
     promise_then2(&promise, &on_resp, &on_err);
+}
+
+pub(super) fn consume_initial_search_query_param(window: &web_sys::Window) -> bool {
+    let Ok(search) = window.location().search() else {
+        return false;
+    };
+    let mut found = false;
+    let mut remaining = Vec::new();
+    for pair in search.trim_start_matches('?').split('&').filter(|p| !p.is_empty()) {
+        if pair == "search=1" || pair == "search=true" {
+            found = true;
+        } else {
+            remaining.push(pair);
+        }
+    }
+    if !found {
+        return false;
+    }
+    if let (Ok(pathname), Ok(hash), Ok(history)) = (
+        window.location().pathname(),
+        window.location().hash(),
+        window.history(),
+    ) {
+        let mut clean = pathname;
+        if !remaining.is_empty() {
+            clean.push('?');
+            clean.push_str(&remaining.join("&"));
+        }
+        clean.push_str(&hash);
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&clean));
+    }
+    true
+}
+
+/// Returns `true` for `/docs` and `/docs/**` routes that render API reference pages or inline
+/// API symbol links from `api-manifest.nv-api`.
+pub(super) fn route_needs_api_index(route: &str) -> bool {
+    let trimmed = route.trim().trim_end_matches('/');
+    let prefix = crate::site::DOCS_ROUTE_PREFIX.trim_end_matches('/');
+    trimmed == prefix
+        || trimmed
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Extracts `<crate>` from `/docs/api/<crate>` or `/docs/api/<crate>/...` routes so the browser
+/// can lazily fetch and merge `api/<crate>.nv-api`.
+pub(super) fn api_crate_for_route(route: &str) -> Option<&str> {
+    let trimmed = route.trim().trim_end_matches('/');
+    let prefix = crate::site::DOCS_ROUTE_PREFIX.trim_end_matches('/');
+    let after_docs = trimmed.strip_prefix(prefix)?;
+    let after_api = after_docs.strip_prefix("/api/")?;
+    let crate_seg = after_api.split('/').next()?;
+    (!crate_seg.is_empty()).then_some(crate_seg)
 }
