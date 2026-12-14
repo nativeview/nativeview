@@ -426,15 +426,9 @@ mod pack {
             let rel_path = join_rel(assets_subdir, &hashed_name);
             let out_path = opts.out_dir.join(&rel_path);
             let sizes = write_asset_with_sidecars_cached(
-                &out_path,
-                &bytes,
-                opts.precompress,
-                cache.as_ref(),
-                &mut cache_stats,
+                &out_path, &bytes, opts.precompress, cache.as_ref(), &mut cache_stats,
             )
-            .map_err(|e| {
-                PackError::Message(format!("failed to write {}: {e}", out_path.display()))
-            })?;
+            .map_err(|e| PackError::Message(format!("failed to write {}: {e}", out_path.display())))?;
             let integrity = opts.emit_sri.then(|| sri_sha384(&bytes));
             assets_map.insert(
                 extra.logical_path.clone(),
@@ -450,14 +444,8 @@ mod pack {
         }
 
         let fonts = pack_font_assets(
-            &input.fonts,
-            &opts.out_dir,
-            assets_subdir,
-            opts.inline_font_max_bytes,
-            opts.precompress,
-            opts.emit_sri,
-            cache.as_ref(),
-            &mut cache_stats,
+            &input.fonts, &opts.out_dir, assets_subdir, opts.inline_font_max_bytes,
+            opts.precompress, opts.emit_sri, cache.as_ref(), &mut cache_stats,
         )?;
 
         let manifest = AssetManifest {
@@ -615,15 +603,9 @@ mod pack {
         let rel_path = join_rel(assets_subdir, &hashed_name);
         let out_path = out_dir.join(&rel_path);
         let sizes = write_asset_with_sidecars_cached(
-            &out_path,
-            bytes,
-            precompress,
-            cache,
-            stats,
+            &out_path, bytes, precompress, cache, stats,
         )
-        .map_err(|e| {
-            PackError::Message(format!("failed to write {}: {e}", out_path.display()))
-        })?;
+        .map_err(|e| PackError::Message(format!("failed to write {}: {e}", out_path.display())))?;
         let integrity = emit_sri.then(|| sri_sha384(bytes));
         Ok((
             AssetRecord {

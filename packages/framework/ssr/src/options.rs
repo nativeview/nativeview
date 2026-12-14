@@ -4,11 +4,8 @@ use core::time::Duration;
 
 use http::StatusCode;
 use nativeview_backend_web::WebBackend;
-<<<<<<< HEAD
-use nativeview_web_pack::font::FontPreload;
-=======
 use nativeview_web_pack::boot_plan::{PreconnectOrigin, SpeculationPolicy, WebBootPlan};
->>>>>>> 9d422bf5d (feat(web-pack,ssr,cli): add universal WebBootPlan, 103 Early Hints, and default .dcb dictionaries)
+use nativeview_web_pack::font::FontPreload;
 use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
 
 /// Default hard ceiling for the entire streaming SSR response (5 seconds).
