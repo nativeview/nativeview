@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::manifest::{AssetManifest, contains_header_control_chars, escape_attr};
 
-pub use self::early_start::{EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec};
+pub use self::early_start::{
+    EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
+};
 
 const SPECULATION_EXCLUDE_SELECTOR: &str =
     r#"[data-nv-hard-nav], [data-nv-hard-nav="true"], [download], [rel~=nofollow]"#;
@@ -387,7 +389,7 @@ pub(crate) fn escape_script_json(json: &str) -> String {
     out
 }
 
-fn normalize_origin_url(raw: &str) -> Option<String> {
+pub(super) fn normalize_origin_url(raw: &str) -> Option<String> {
     if contains_header_control_chars(raw) {
         return None;
     }

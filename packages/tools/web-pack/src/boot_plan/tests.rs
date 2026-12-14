@@ -271,3 +271,124 @@ fn early_start_script_emits_fetches_sync_auto_preconnect_and_escapes_breakout() 
     assert!(evil_tag.contains("\\u003c/script\\u003e"));
     assert!(evil_tag.contains("\\u003c!--evil--\\u003e"));
 }
+
+fn extract_early_json(tag: &str) -> serde_json::Value {
+    let start = tag.rfind("})(").expect("IIFE invocation") + 3;
+    let end = tag.rfind(");</script>").expect("script close");
+    serde_json::from_str(&tag[start..end]).expect("valid early config json")
+}
+
+#[test]
+fn early_start_validates_url_schemes_and_base64_bodies() {
+    let mut plan = WebBootPlan::new("/");
+    for bad_fetch in [
+        "javascript:alert(1)",
+        "JavaScript:void(0)",
+        "data:text/plain,hello",
+        "file:///etc/passwd",
+        "ftp://files.example.com/a",
+        "//evil.example.com/rpc/x",
+        "http:evil.example.com",
+        "https://bad host.com/rpc/x",
+        "wss://sync.example.com/ws",
+    ] {
+        plan.add_early_fetch(EarlyFetchSpec::get(bad_fetch));
+    }
+    // Invalid base64 POST bodies are dropped cleanly.
+    plan.add_early_fetch(EarlyFetchSpec::post_b64("/rpc/bad1", "not!valid!b64!"));
+    plan.add_early_fetch(EarlyFetchSpec::post_b64("/rpc/bad2", "abc"));
+    plan.add_early_fetch(EarlyFetchSpec::post_b64("/rpc/bad3", "A=B="));
+
+    // Invalid sync schemes are rejected (http/ws for webtransport, http/https for ws).
+    plan.set_early_sync(
+        EarlySyncSpec::ws("https://not-a-ws.example.com/room")
+            .with_webtransport_url("http://insecure-wt.example.com/room"),
+    );
+    assert_eq!(plan.early_start_script_tag(), None);
+
+    // Valid fetch URLs (absolute http/https + relative paths) and valid sync schemes pass.
+    let valid = WebBootPlan::new("/")
+        .with_early_get_fetch("https://api.example.com/rpc/a")
+        .with_early_get_fetch("http://localhost:8080/rpc/b")
+        .with_early_get_fetch("/rpc/c?next=http://nested")
+        .with_early_get_fetch("./rpc/d")
+        .with_early_fetch(EarlyFetchSpec::post_b64("/rpc/e", "YQ=="))
+        .with_early_fetch(EarlyFetchSpec::post_b64("/rpc/empty-post", ""))
+        .with_early_sync(
+            EarlySyncSpec::ws("ws://localhost:8080/room")
+                .with_webtransport_url("https://wt.example.com:8443/room"),
+        );
+
+    let tag = valid.early_start_script_tag().expect("valid early tag");
+    let cfg = extract_early_json(&tag);
+    let fetches = cfg["f"].as_array().expect("fetches array");
+    let urls: Vec<&str> = fetches.iter().map(|f| f["u"].as_str().unwrap()).collect();
+    assert_eq!(
+        urls,
+        vec![
+            "https://api.example.com/rpc/a",
+            "http://localhost:8080/rpc/b",
+            "/rpc/c?next=http://nested",
+            "./rpc/d",
+            "/rpc/e",
+            "/rpc/empty-post",
+        ]
+    );
+    assert_eq!(fetches[4]["b"], "YQ==");
+    assert!(fetches[5].get("b").is_none(), "empty POST body omits wire b");
+    assert_eq!(cfg["s"]["wt"], "https://wt.example.com:8443/room");
+    assert_eq!(cfg["s"]["ws"], "ws://localhost:8080/room");
+}
+
+#[test]
+fn early_start_cache_modes_deduplication_and_iife_hardening() {
+    let plan = WebBootPlan::new("/")
+        .with_early_get_fetch("/rpc/dup")
+        .with_early_fetch(
+            EarlyFetchSpec::get("/rpc/dup").with_cache_mode(EarlyCacheMode::Default),
+        )
+        .with_early_fetch(EarlyFetchSpec::post_b64("/rpc/dup", "AQID"))
+        .with_early_fetch(
+            EarlyFetchSpec::get("/rpc/cached").with_cache_mode(EarlyCacheMode::Default),
+        )
+        .with_early_sync(
+            EarlySyncSpec::ws("wss://sync.example.com/room")
+                .with_webtransport_url("https://wt.example.com/room"),
+        );
+
+    let tag = plan.early_start_script_tag().expect("early tag");
+    let cfg = extract_early_json(&tag);
+    let fetches = cfg["f"].as_array().expect("fetches array");
+    // Duplicate (GET, /rpc/dup) collapsed; (POST, /rpc/dup) kept alongside GET.
+    assert_eq!(fetches.len(), 3);
+    assert_eq!(fetches[0]["m"], "GET");
+    assert_eq!(fetches[0]["u"], "/rpc/dup");
+    assert_eq!(fetches[0]["cm"], "no-cache");
+    assert_eq!(fetches[1]["m"], "POST");
+    assert_eq!(fetches[1]["u"], "/rpc/dup");
+    assert_eq!(fetches[1]["cm"], "no-store");
+    assert_eq!(fetches[1]["b"], "AQID");
+    assert_eq!(fetches[2]["m"], "GET");
+    assert_eq!(fetches[2]["u"], "/rpc/cached");
+    assert_eq!(fetches[2]["cm"], "default");
+
+    // IIFE hardening assertions:
+    // - POST always sets content-type and stores cm + b on E.f[k]
+    assert!(tag.contains(r#"if(m!=="GET"){h["content-type"]=a;"#));
+    assert!(tag.contains("E.f[k]={p:p,ac:ac,t:t,c:c,a:a,cm:cm,b:d};"));
+    // - Pre-existing E.f[k] is aborted/cleared before overwrite
+    assert!(tag.contains(r#"prev.ac.abort("replaced")"#));
+    // - WebTransport catches both ready and closed
+    assert!(tag.contains("wt.ready.catch(function(){});wt.closed.catch(function(){});"));
+    // - WS buffer cap and early close/error timer cleanup
+    assert!(tag.contains("q.length<64&&qb+n<=4194304"));
+    assert!(tag.contains("ws.onclose=clr;ws.onerror=clr;"));
+
+    // Backwards-compatible JSON deserialization when `cache_mode` is omitted.
+    let deser: EarlyFetchSpec = serde_json::from_str(
+        r#"{"url":"/rpc/x","method":"Get","credentials":"SameOrigin","accept":"application/cbor","body_b64":null}"#,
+    )
+    .expect("deserialize without cache_mode");
+    assert_eq!(deser.cache_mode, None);
+    assert_eq!(deser.effective_cache_mode(), EarlyCacheMode::NoCache);
+}

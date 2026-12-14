@@ -40,6 +40,8 @@ export function nvClaimEarlyWs(url) {
   const ws = entry.w;
   if (ws.readyState !== 0 && ws.readyState !== 1) return null;
   ws.onmessage = null;
+  ws.onclose = null;
+  ws.onerror = null;
   const queued = Array.isArray(entry.q) ? entry.q : [];
   entry.q = [];
   return [ws, queued];
@@ -86,14 +88,20 @@ export function nvStartWebTransport(url, certHash, onOpen, onStreamChunk, onData
           claimedWt = true;
         }
       }
+      let bidi;
       if (claimedWt) {
         try {
           await wt.ready;
+          if (closed) { try { wt.close(); } catch (_) {} return; }
+          bidi = await wt.createBidirectionalStream();
         } catch (_) {
           if (closed) return;
           try { wt.close(); } catch (_) {}
           wt = new globalThis.WebTransport(url, {});
+          wt.closed.catch(() => {});
           await wt.ready;
+          if (closed) { try { wt.close(); } catch (_) {} return; }
+          bidi = await wt.createBidirectionalStream();
         }
       } else {
         const opts = {};
@@ -101,10 +109,11 @@ export function nvStartWebTransport(url, certHash, onOpen, onStreamChunk, onData
           opts.serverCertificateHashes = [{ algorithm: "sha-256", value: certHash.slice().buffer }];
         }
         wt = new globalThis.WebTransport(url, opts);
+        wt.closed.catch(() => {});
         await wt.ready;
+        if (closed) { try { wt.close(); } catch (_) {} return; }
+        bidi = await wt.createBidirectionalStream();
       }
-      if (closed) { try { wt.close(); } catch (_) {} return; }
-      const bidi = await wt.createBidirectionalStream();
       if (closed) {
         try { bidi.readable.cancel().catch(() => {}); } catch (_) {}
         try { wt.close(); } catch (_) {}

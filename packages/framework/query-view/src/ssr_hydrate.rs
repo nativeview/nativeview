@@ -64,9 +64,11 @@ export function nvAttachSsrQueryHydration(onChunk, onEnd) {
     return null;
   }
   let finished = false;
+  let detached = false;
   const isStreamEnd = () =>
     Boolean(doc.querySelector("template[data-nv-stream-end]"));
   const drain = (forceAll) => {
+    if (detached) return true;
     const nodes = doc.querySelectorAll('script[type="application/x-nv-query"]:not([data-nv-hydrated])');
     const ready = [];
     const streamEnd = forceAll || isStreamEnd();
@@ -77,20 +79,23 @@ export function nvAttachSsrQueryHydration(onChunk, onEnd) {
       const parsed = Number.parseInt(seqStr, 10);
       const seqNum = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
       const hasAck = streamEnd || docDone || Boolean(el.nextSibling) ||
-        Boolean(doc.querySelector('template[data-nv-q-ack="' + seqStr + '"]'));
+        Boolean(doc.querySelector('template[data-nv-q-ack="' + String(seqNum) + '"]'));
       if (!hasAck) continue;
       ready.push([seqNum, el]);
     }
     ready.sort((a, b) => a[0] - b[0]);
     for (let i = 0; i < ready.length; i++) {
+      if (detached) return true;
       const [seqNum, el] = ready[i];
       el.setAttribute("data-nv-hydrated", "1");
       const text = (el.textContent || "").trim();
       try { el.remove(); } catch (_) {}
       if (text.length > 0) {
         onChunk(seqNum, text);
+        if (detached) return true;
       }
     }
+    if (detached) return true;
     const remaining = doc.querySelector('script[type="application/x-nv-query"]:not([data-nv-hydrated])');
     if (!finished && (streamEnd || (docDone && !remaining))) {
       finished = true;
@@ -106,6 +111,7 @@ export function nvAttachSsrQueryHydration(onChunk, onEnd) {
 
   let obs = null;
   const cleanup = () => {
+    detached = true;
     if (obs) {
       try { obs.disconnect(); } catch (_) {}
       obs = null;

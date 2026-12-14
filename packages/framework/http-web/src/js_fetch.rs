@@ -18,12 +18,26 @@ export function nvStartFetch(method, cacheMode, url, body, ct, creds, auth, time
   const ac = new AbortController();
   let timedOut = false;
   const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ac.abort("timeout"); }, timeoutMs) : 0;
+  const bytesEqual = (a, b) => {
+    if (!a || !b || a.byteLength !== b.byteLength) return false;
+    for (let i = 0; i < a.byteLength; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  };
   let claimed = null;
   if (!auth && (isGet || method === "POST")) {
     const map = globalThis.__nvEarly && globalThis.__nvEarly.f;
     const key = method + " " + url;
     const entry = map && map[key];
-    if (entry && entry.p && (!entry.c || entry.c === creds) && (!entry.a || entry.a === ct)) {
+    const bodyMatch = isGet || bytesEqual(entry && entry.b ? entry.b : new Uint8Array(0), body);
+    if (
+      entry && entry.p &&
+      (!entry.c || entry.c === creds) &&
+      (!entry.a || entry.a === ct) &&
+      entry.cm === cacheMode &&
+      bodyMatch
+    ) {
       delete map[key];
       if (entry.t) clearTimeout(entry.t);
       claimed = entry;
@@ -51,9 +65,10 @@ export function nvStartFetch(method, cacheMode, url, body, ct, creds, auth, time
       if (claimed) {
         try {
           res = await claimed.p;
-        } catch (_) {
+        } catch (err) {
           if (timedOut) throw { k: "timeout", m: "fetch timed out" };
           if (ac.signal.aborted) throw { k: "cancelled", m: "fetch aborted" };
+          if (!isGet) throw err;
           res = await globalThis.fetch(url, makeInit());
         }
       } else {

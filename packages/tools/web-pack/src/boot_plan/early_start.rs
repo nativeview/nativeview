@@ -1,23 +1,25 @@
 //! Inline `<head>` early-start specification (`<script data-nv-early>`) for pre-sending initial
 //! RPC queries and pre-opening WebTransport/WebSocket connections in parallel with WASM download.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::contains_header_control_chars;
 
-use super::escape_script_json;
+use super::{escape_script_json, normalize_origin_url};
 
 const DEFAULT_ACCEPT: &str = "application/cbor";
 
-const EARLY_START_IIFE_PREFIX: &str = r#"(function(C){try{var E=window.__nvEarly||(window.__nvEarly={f:Object.create(null),s:Object.create(null)});var F=C.f||[];for(var i=0;i<F.length;i++){(function(x){var m=x.m,u=x.u,a=x.a,c=x.c,b=x.b,ac=new AbortController(),h={accept:a},o={method:m,headers:h,credentials:c,redirect:"manual",cache:m==="GET"?"default":"no-store",signal:ac.signal};if(m!=="GET"&&b){h["content-type"]=a;var s=atob(b),d=new Uint8Array(s.length);for(var j=0;j<s.length;j++)d[j]=s.charCodeAt(j);o.body=d;}var k=m+" "+u,t=setTimeout(function(){if(E.f[k]&&E.f[k].ac===ac){delete E.f[k];try{ac.abort("timeout");}catch(_){}}},15000),p=fetch(u,o);p.catch(function(){});E.f[k]={p:p,ac:ac,t:t,c:c,a:a};})(F[i]);}var S=C.s;if(S){if(S.wt&&typeof WebTransport==="function"){var wt=new WebTransport(S.wt);wt.ready.catch(function(){});var ew={k:"wt",w:wt,t:0};ew.t=setTimeout(function(){if(E.s[S.wt]===ew){delete E.s[S.wt];try{wt.close();}catch(_){}}},15000);E.s[S.wt]=ew;}else if(S.ws&&typeof WebSocket==="function"){var ws=(S.p&&S.p.length)?new WebSocket(S.ws,S.p):new WebSocket(S.ws);ws.binaryType="arraybuffer";var q=[],es={k:"ws",w:ws,q:q,t:0};ws.onmessage=function(ev){if(ev.data instanceof ArrayBuffer)q.push(ev.data);};es.t=setTimeout(function(){if(E.s[S.ws]===es){delete E.s[S.ws];try{ws.close();}catch(_){}}},15000);E.s[S.ws]=es;}}}catch(_){}})("#;
+const EARLY_START_IIFE_PREFIX: &str = r#"(function(C){try{var E=window.__nvEarly||(window.__nvEarly={f:Object.create(null),s:Object.create(null)});var F=C.f||[];for(var i=0;i<F.length;i++){(function(x){try{var m=x.m,u=x.u,a=x.a,c=x.c,b=x.b,cm=x.cm||(m==="GET"?"no-cache":"no-store"),ac=new AbortController(),h={accept:a},o={method:m,headers:h,credentials:c,redirect:"manual",cache:cm,signal:ac.signal},d=null;if(m!=="GET"){h["content-type"]=a;if(b){var s=atob(b);d=new Uint8Array(s.length);for(var j=0;j<s.length;j++)d[j]=s.charCodeAt(j);}else{d=new Uint8Array(0);}o.body=d;}var k=m+" "+u,prev=E.f[k];if(prev){if(prev.t)clearTimeout(prev.t);if(prev.ac)try{prev.ac.abort("replaced");}catch(_){}}var t=setTimeout(function(){if(E.f[k]&&E.f[k].ac===ac){delete E.f[k];try{ac.abort("timeout");}catch(_){}}},15000),p=fetch(u,o);p.catch(function(){});E.f[k]={p:p,ac:ac,t:t,c:c,a:a,cm:cm,b:d};}catch(_){}})(F[i]);}var S=C.s;if(S){var ok=0;if(S.wt&&typeof WebTransport==="function"){try{var wt=new WebTransport(S.wt);wt.ready.catch(function(){});wt.closed.catch(function(){});var ew={k:"wt",w:wt,t:0};ew.t=setTimeout(function(){if(E.s[S.wt]===ew){delete E.s[S.wt];try{wt.close();}catch(_){}}},15000);E.s[S.wt]=ew;ok=1;}catch(_){}}if(!ok&&S.ws&&typeof WebSocket==="function"){try{var ws=(S.p&&S.p.length)?new WebSocket(S.ws,S.p):new WebSocket(S.ws);ws.binaryType="arraybuffer";var q=[],qb=0,es={k:"ws",w:ws,q:q,t:0},clr=function(){if(E.s[S.ws]===es){delete E.s[S.ws];if(es.t){clearTimeout(es.t);es.t=0;}}};ws.onmessage=function(ev){if(ev.data instanceof ArrayBuffer){var n=ev.data.byteLength;if(q.length<64&&qb+n<=4194304){q.push(ev.data);qb+=n;}}};ws.onclose=clr;ws.onerror=clr;es.t=setTimeout(function(){if(E.s[S.ws]===es){delete E.s[S.ws];es.t=0;try{ws.close();}catch(_){}}},15000);E.s[S.ws]=es;}catch(_){}}}}catch(_){}})("#;
 
 /// HTTP method for an early-start `<head>` fetch.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EarlyFetchMethod {
-    /// `GET` request (`cache: "default"`).
+    /// `GET` request (defaults to `cache: "no-cache"`).
     #[default]
     Get,
-    /// `POST` request (`cache: "no-store"`).
+    /// `POST` request (defaults to `cache: "no-store"`).
     Post,
 }
 
@@ -58,6 +60,31 @@ impl EarlyCredentials {
     }
 }
 
+/// Fetch `cache` mode for an early-start `<head>` fetch (mirrors `FetchCacheMode`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EarlyCacheMode {
+    /// Browser `cache: "no-cache"` (default for `GET`): revalidates via `If-None-Match`.
+    #[default]
+    NoCache,
+    /// Browser `cache: "default"`: honors fresh `Cache-Control: max-age` from browser HTTP cache.
+    Default,
+    /// Browser `cache: "no-store"` (default for `POST`): bypasses browser HTTP cache storage.
+    NoStore,
+}
+
+impl EarlyCacheMode {
+    /// Returns the Fetch API cache mode string (`"no-cache"`, `"default"`, or `"no-store"`).
+    #[inline]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoCache => "no-cache",
+            Self::Default => "default",
+            Self::NoStore => "no-store",
+        }
+    }
+}
+
 /// Specification for a single `fetch()` launched in `<head>` before WASM finishes downloading.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EarlyFetchSpec {
@@ -71,11 +98,15 @@ pub struct EarlyFetchSpec {
     pub accept: String,
     /// Optional Standard Base64-encoded request body for `POST` requests.
     pub body_b64: Option<String>,
+    /// Optional Fetch `cache` mode override (defaults to [`EarlyCacheMode::NoCache`] for `GET`
+    /// and [`EarlyCacheMode::NoStore`] for `POST`).
+    #[serde(default)]
+    pub cache_mode: Option<EarlyCacheMode>,
 }
 
 impl EarlyFetchSpec {
-    /// Creates an early `GET` fetch spec with `credentials: "same-origin"` and
-    /// `accept: "application/cbor"`.
+    /// Creates an early `GET` fetch spec with `credentials: "same-origin"`,
+    /// `accept: "application/cbor"`, and `cache: "no-cache"`.
     #[must_use]
     pub fn get(url: impl Into<String>) -> Self {
         Self {
@@ -84,10 +115,12 @@ impl EarlyFetchSpec {
             credentials: EarlyCredentials::SameOrigin,
             accept: DEFAULT_ACCEPT.to_owned(),
             body_b64: None,
+            cache_mode: None,
         }
     }
 
-    /// Creates an early `POST` fetch spec with a Standard Base64-encoded body.
+    /// Creates an early `POST` fetch spec with a Standard Base64-encoded body and
+    /// `cache: "no-store"`.
     #[must_use]
     pub fn post_b64(url: impl Into<String>, body_b64: impl Into<String>) -> Self {
         Self {
@@ -96,6 +129,7 @@ impl EarlyFetchSpec {
             credentials: EarlyCredentials::SameOrigin,
             accept: DEFAULT_ACCEPT.to_owned(),
             body_b64: Some(body_b64.into()),
+            cache_mode: None,
         }
     }
 
@@ -135,6 +169,27 @@ impl EarlyFetchSpec {
     pub fn with_body_b64(mut self, body_b64: impl Into<String>) -> Self {
         self.body_b64 = Some(body_b64.into());
         self
+    }
+
+    /// Overrides the Fetch `cache` mode (defaults to [`EarlyCacheMode::NoCache`] for `GET` and
+    /// [`EarlyCacheMode::NoStore`] for `POST`).
+    #[must_use]
+    pub const fn with_cache_mode(mut self, cache_mode: EarlyCacheMode) -> Self {
+        self.cache_mode = Some(cache_mode);
+        self
+    }
+
+    /// Returns the effective Fetch `cache` mode for this spec.
+    #[inline]
+    #[must_use]
+    pub const fn effective_cache_mode(&self) -> EarlyCacheMode {
+        match self.cache_mode {
+            Some(mode) => mode,
+            None => match self.method {
+                EarlyFetchMethod::Get => EarlyCacheMode::NoCache,
+                EarlyFetchMethod::Post => EarlyCacheMode::NoStore,
+            },
+        }
     }
 }
 
@@ -203,6 +258,7 @@ struct EarlyFetchWire<'a> {
     u: &'a str,
     a: &'a str,
     c: &'static str,
+    cm: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     b: Option<&'a str>,
 }
@@ -258,32 +314,112 @@ fn sanitize_non_empty(raw: &str) -> Option<&str> {
     }
 }
 
+fn validate_fetch_url(raw: &str) -> Option<&str> {
+    let trimmed = sanitize_non_empty(raw)?;
+    if trimmed.starts_with("//") {
+        return None;
+    }
+    let first_delim = trimmed.find([':', '/', '?', '#']);
+    if let Some(idx) = first_delim
+        && trimmed.as_bytes()[idx] == b':'
+    {
+        let is_http = trimmed.len() > 7 && trimmed[..7].eq_ignore_ascii_case("http://");
+        let is_https = trimmed.len() > 8 && trimmed[..8].eq_ignore_ascii_case("https://");
+        if (!is_http && !is_https) || normalize_origin_url(trimmed).is_none() {
+            return None;
+        }
+    }
+    Some(trimmed)
+}
+
+fn validate_webtransport_url(raw: &str) -> Option<&str> {
+    let trimmed = sanitize_non_empty(raw)?;
+    if trimmed.len() > 8
+        && trimmed[..8].eq_ignore_ascii_case("https://")
+        && normalize_origin_url(trimmed).is_some()
+    {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+fn validate_ws_url(raw: &str) -> Option<&str> {
+    let trimmed = sanitize_non_empty(raw)?;
+    let is_ws = trimmed.len() > 5 && trimmed[..5].eq_ignore_ascii_case("ws://");
+    let is_wss = trimmed.len() > 6 && trimmed[..6].eq_ignore_ascii_case("wss://");
+    if (is_ws || is_wss) && normalize_origin_url(trimmed).is_some() {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+fn is_valid_standard_base64(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        return false;
+    }
+    let pad = if bytes.ends_with(b"==") {
+        2
+    } else if bytes.ends_with(b"=") {
+        1
+    } else {
+        0
+    };
+    bytes[..bytes.len() - pad]
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
 pub(crate) fn render_early_start_script(
     fetches: &[EarlyFetchSpec],
     sync: Option<&EarlySyncSpec>,
 ) -> Option<String> {
     let mut wire_fetches = Vec::with_capacity(fetches.len());
+    let mut seen_fetches = BTreeSet::new();
     for spec in fetches {
-        let Some(url) = sanitize_non_empty(&spec.url) else {
+        let Some(url) = validate_fetch_url(&spec.url) else {
             continue;
         };
         let accept = sanitize_non_empty(&spec.accept).unwrap_or(DEFAULT_ACCEPT);
         let body = match spec.method {
             EarlyFetchMethod::Get => None,
-            EarlyFetchMethod::Post => spec.body_b64.as_deref().and_then(sanitize_non_empty),
+            EarlyFetchMethod::Post => match spec.body_b64.as_deref() {
+                None => None,
+                Some(raw) => {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else if contains_header_control_chars(trimmed)
+                        || !is_valid_standard_base64(trimmed)
+                    {
+                        continue;
+                    } else {
+                        Some(trimmed)
+                    }
+                }
+            },
         };
+        if !seen_fetches.insert((spec.method, url)) {
+            continue;
+        }
         wire_fetches.push(EarlyFetchWire {
             m: spec.method.as_str(),
             u: url,
             a: accept,
             c: spec.credentials.as_str(),
+            cm: spec.effective_cache_mode().as_str(),
             b: body,
         });
     }
 
     let wire_sync = sync.and_then(|s| {
-        let wt = s.webtransport_url.as_deref().and_then(sanitize_non_empty);
-        let ws = s.ws_url.as_deref().and_then(sanitize_non_empty);
+        let wt = s
+            .webtransport_url
+            .as_deref()
+            .and_then(validate_webtransport_url);
+        let ws = s.ws_url.as_deref().and_then(validate_ws_url);
         if wt.is_none() && ws.is_none() {
             return None;
         }
