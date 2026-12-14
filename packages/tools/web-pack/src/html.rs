@@ -8,8 +8,13 @@ use regex::{NoExpand, Regex};
 use crate::boot_plan::WebBootPlan;
 use crate::manifest::AssetManifest;
 
-static LINK_HREF_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<link\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#).ok()
+static LINK_TAG_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<link\b[^>]*>").ok());
+static LINK_HREF_ATTR_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r#"(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#).ok()
+});
+static LINK_REL_ATTR_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r#"(?is)\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#).ok()
 });
 static FONT_STYLE_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*\bdata-nv-fonts\b").ok());
@@ -64,13 +69,19 @@ pub fn rewrite_standalone_html_with_plan(
         }
     }
 
-    let existing_hrefs = collect_existing_link_hrefs(&rewritten);
+    let existing_links = collect_existing_link_rel_hrefs(&rewritten);
     let mut missing_tags: Vec<String> = plan
         .head_link_entries()
         .into_iter()
-        .filter(|(raw_href, escaped_href, _)| {
-            !existing_hrefs.contains(raw_href.as_str())
-                && !existing_hrefs.contains(escaped_href.as_str())
+        .filter(|(raw_href, escaped_href, tag)| {
+            let rels = extract_link_rels(tag);
+            if rels.is_empty() {
+                return true;
+            }
+            !rels.into_iter().all(|rel| {
+                existing_links.contains(&(rel.clone(), raw_href.clone()))
+                    || existing_links.contains(&(rel, escaped_href.clone()))
+            })
         })
         .map(|(_, _, tag)| tag)
         .collect();
@@ -140,17 +151,39 @@ fn rewrite_pkg_quoted_asset(source: &str, filename: &str, replacement_url: &str)
     out
 }
 
-fn collect_existing_link_hrefs(html: &str) -> HashSet<String> {
-    let mut hrefs = HashSet::new();
-    let Some(re) = LINK_HREF_RE.as_ref() else {
-        return hrefs;
+fn extract_attr_value<'a>(re: Option<&Regex>, tag: &'a str) -> Option<&'a str> {
+    let caps = re?.captures(tag)?;
+    caps.get(1)
+        .or_else(|| caps.get(2))
+        .or_else(|| caps.get(3))
+        .map(|m| m.as_str())
+}
+
+fn extract_link_rels(tag: &str) -> Vec<String> {
+    extract_attr_value(LINK_REL_ATTR_RE.as_ref(), tag)
+        .map(|raw| {
+            raw.split_ascii_whitespace()
+                .map(str::to_ascii_lowercase)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn collect_existing_link_rel_hrefs(html: &str) -> HashSet<(String, String)> {
+    let mut pairs = HashSet::new();
+    let Some(tag_re) = LINK_TAG_RE.as_ref() else {
+        return pairs;
     };
-    for caps in re.captures_iter(html) {
-        if let Some(m) = caps.get(1).or_else(|| caps.get(2)) {
-            hrefs.insert(m.as_str().to_owned());
+    for m in tag_re.find_iter(html) {
+        let tag = m.as_str();
+        let Some(href) = extract_attr_value(LINK_HREF_ATTR_RE.as_ref(), tag) else {
+            continue;
+        };
+        for rel in extract_link_rels(tag) {
+            pairs.insert((rel, href.to_owned()));
         }
     }
-    hrefs
+    pairs
 }
 
 fn inject_head_links(html: &str, indented: &str) -> String {
@@ -194,4 +227,46 @@ fn inject_head_links(html: &str, indented: &str) -> String {
     }
 
     format!("{indented}{html}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boot_plan::SpeculationPolicy;
+
+    #[test]
+    fn link_idempotency_checks_rel_and_href_pairs_case_insensitively() {
+        let plan = WebBootPlan::new("./")
+            .with_preconnect_url("https://api.example.com", None)
+            .with_preconnect_url("https://cdn.example.com", None)
+            .with_speculation(SpeculationPolicy::Disabled);
+
+        // Existing dns-prefetch / canonical for api.example.com must NOT suppress preconnect;
+        // existing case-insensitive / multi-token preconnect for cdn.example.com MUST suppress it.
+        let html = r#"<!doctype html>
+<html>
+<head>
+  <link rel="dns-prefetch" href="https://api.example.com">
+  <link rel="canonical" href="https://api.example.com">
+  <link href="https://cdn.example.com" rel="dns-prefetch PRECONNECT">
+</head>
+<body></body>
+</html>
+"#;
+
+        let once = rewrite_standalone_html_with_plan(html, "app", &plan);
+        assert!(
+            once.contains(r#"<link rel="preconnect" href="https://api.example.com" crossorigin>"#),
+            "preconnect for api.example.com was wrongly suppressed: {once}"
+        );
+        assert_eq!(
+            once.matches("https://cdn.example.com").count(),
+            1,
+            "existing multi-token PRECONNECT for cdn.example.com should not be duplicated: {once}"
+        );
+
+        // Second pass is strictly idempotent.
+        let twice = rewrite_standalone_html_with_plan(&once, "app", &plan);
+        assert_eq!(twice, once);
+    }
 }

@@ -170,6 +170,8 @@ pub struct SsrPageOptions {
     pub font_face_css: Option<String>,
     /// Optional RFC 8288 `Link` header value emitted on HTTP responses (and usable for `103 Early Hints`).
     pub early_hints_link: Option<String>,
+    /// Explicit caller-provided RFC 8288 `Link` entries preserved across `boot_plan` updates.
+    custom_early_hints_link: Option<String>,
     /// Optional universal [`WebBootPlan`] controlling `preconnect` origins, manifest preloads,
     /// `Link` Early Hints, and `<script type="speculationrules">`.
     pub boot_plan: Option<WebBootPlan>,
@@ -212,6 +214,7 @@ impl SsrPageOptions {
             font_preloads: Vec::new(),
             font_face_css: None,
             early_hints_link: None,
+            custom_early_hints_link: None,
             boot_plan: None,
             async_boot_src: None,
             enable_event_replay: false,
@@ -298,9 +301,12 @@ impl SsrPageOptions {
     }
 
     /// Sets the RFC 8288 `Link` header value emitted on HTTP responses (`103 Early Hints` / `200 OK`).
+    ///
+    /// Explicit custom entries are preserved and merged cleanly with any manifest or preconnect
+    /// entries derived from [`WebBootPlan`].
     #[inline]
     pub fn with_early_hints_link(mut self, link: impl Into<String>) -> Self {
-        self.early_hints_link = non_empty(link);
+        self.custom_early_hints_link = non_empty(link);
         self.refresh_early_hints_link();
         self
     }
@@ -367,33 +373,22 @@ impl SsrPageOptions {
     }
 
     fn refresh_early_hints_link(&mut self) {
-        let Some(ref plan) = self.boot_plan else {
-            return;
-        };
-        let plan_link = plan.early_hints_link_header();
-        if plan.manifest.is_some() {
-            self.early_hints_link = non_empty(plan_link);
-            return;
-        }
-        if plan_link.is_empty() {
-            return;
-        }
-        match self.early_hints_link.as_deref() {
-            None => self.early_hints_link = Some(plan_link),
-            Some(existing) => {
-                let mut entries: Vec<String> = plan_link
-                    .split(',')
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                for part in existing.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    if !entries.iter().any(|e| e == part) {
-                        entries.push(part.to_owned());
-                    }
-                }
-                self.early_hints_link = non_empty(entries.join(", "));
+        let plan_link = self
+            .boot_plan
+            .as_ref()
+            .map(WebBootPlan::early_hints_link_header)
+            .unwrap_or_default();
+        let custom_link = self.custom_early_hints_link.as_deref().unwrap_or("");
+        let mut entries: Vec<&str> = Vec::new();
+        for part in split_rfc8288_link_entries(&plan_link)
+            .into_iter()
+            .chain(split_rfc8288_link_entries(custom_link))
+        {
+            if !entries.contains(&part) {
+                entries.push(part);
             }
         }
+        self.early_hints_link = non_empty(entries.join(", "));
     }
 
     /// Returns the configured RFC 8288 `Link` header value for HTTP `103 Early Hints` / response
@@ -422,5 +417,127 @@ impl SsrPageOptions {
     pub fn with_status(mut self, status: StatusCode) -> Self {
         self.status = status;
         self
+    }
+}
+
+/// Splits an RFC 8288 `Link` header value on top-level commas, ignoring commas inside `<...>`
+/// URI-References and `"..."` quoted parameter values (with `\` escapes).
+fn split_rfc8288_link_entries(header: &str) -> Vec<&str> {
+    let mut entries = Vec::new();
+    let mut start = 0usize;
+    let mut in_angle = false;
+    let mut in_quotes = false;
+    let mut escaped = false;
+
+    for (idx, ch) in header.char_indices() {
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quotes = false;
+            }
+            continue;
+        }
+        if in_angle {
+            if ch == '>' {
+                in_angle = false;
+            }
+            continue;
+        }
+        match ch {
+            '<' => in_angle = true,
+            '"' => in_quotes = true,
+            ',' => {
+                let part = header[start..idx].trim();
+                if !part.is_empty() {
+                    entries.push(part);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = header[start..].trim();
+    if !tail.is_empty() {
+        entries.push(tail);
+    }
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
+
+    use super::*;
+
+    fn dummy_backend() -> WebBackend {
+        WebBackend::new()
+    }
+
+    fn sample_manifest() -> AssetManifest {
+        AssetManifest {
+            schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
+            entry: AssetRecord {
+                path: "assets/app.112233445566.js".to_owned(),
+                hash: "112233445566".to_owned(),
+                raw_bytes: 512,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: None,
+            },
+            chunks: Vec::new(),
+            wasm: None,
+            assets: BTreeMap::new(),
+            dictionaries: Vec::new(),
+            fonts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn custom_early_hints_link_preserved_with_manifest_and_rfc8288_commas() {
+        let manifest = sample_manifest();
+        let custom = r#"<https://cdn.example.com/img/w_400,f_auto/hero.avif>; rel=preload; as=image; imagesrcset="/a.avif 1x, /b.avif 2x"; title="a, \"b\", c""#;
+
+        // Custom set before manifest is preserved.
+        let before = SsrPageOptions::new("Before", dummy_backend)
+            .with_early_hints_link(custom)
+            .with_asset_manifest(&manifest, "/");
+        assert_eq!(
+            before.early_hints_link_header(),
+            Some(
+                format!(
+                    "</assets/app.112233445566.js>; rel=modulepreload; crossorigin, {custom}"
+                )
+                .as_str()
+            )
+        );
+
+        // Custom set after manifest is preserved and deduplicated cleanly.
+        let after = SsrPageOptions::new("After", dummy_backend)
+            .with_asset_manifest(&manifest, "/")
+            .with_early_hints_link(format!(
+                "</assets/app.112233445566.js>; rel=modulepreload; crossorigin, {custom}"
+            ));
+        assert_eq!(after.early_hints_link_header(), before.early_hints_link_header());
+
+        // Clearing custom link leaves only manifest entries.
+        let cleared = after.with_early_hints_link("");
+        assert_eq!(
+            cleared.early_hints_link_header(),
+            Some("</assets/app.112233445566.js>; rel=modulepreload; crossorigin")
+        );
+
+        // Without manifest, preconnect + custom with commas merge without corrupting parameters.
+        let no_manifest = SsrPageOptions::new("NoManifest", dummy_backend)
+            .with_early_hints_link(custom)
+            .with_preconnect_url("https://api.example.com", None);
+        assert_eq!(
+            no_manifest.early_hints_link_header(),
+            Some(format!("<https://api.example.com>; rel=preconnect; crossorigin, {custom}").as_str())
+        );
     }
 }

@@ -113,7 +113,7 @@ pub(super) fn write_release_response(
         .and_then(|m| m.use_as_dictionary_header(&base_path))
         .filter(|s| !contains_header_control_chars(s));
 
-    let link_header = if is_html {
+    let link_header = if is_ok && is_html {
         manifest
             .map(|m| WebBootPlan::from_manifest(m, &base_path).early_hints_link_header())
             .filter(|s| !s.is_empty() && !contains_header_control_chars(s))
@@ -143,6 +143,7 @@ pub(super) fn write_release_response(
     if is_ok
         && is_html
         && is_http_1_1
+        && !is_head
         && let Some(ref link) = link_header
     {
         let interim = format!("HTTP/1.1 103 Early Hints\r\nLink: {link}\r\n\r\n");

@@ -5,11 +5,11 @@ use std::fs;
 use std::path::Path;
 
 use nativeview_cli::manifest::{WebExtensionSection, WebSection};
-use nativeview_web_pack::boot_plan::{PreconnectOrigin, WebBootPlan};
+use nativeview_web_pack::boot_plan::{PreconnectOrigin, SpeculationPolicy, WebBootPlan};
 use nativeview_web_pack::font::FontAssetSpec;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
 use nativeview_web_pack::html::{
-    rewrite_pkg_entry_specifiers, rewrite_standalone_html, rewrite_standalone_html_with_plan,
+    rewrite_pkg_entry_specifiers, rewrite_standalone_html_with_plan,
 };
 use nativeview_web_pack::js_bundle::{JsBundleOptions, bundle_esm_entry};
 use nativeview_web_pack::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest};
@@ -202,7 +202,9 @@ pub(crate) fn stage_release_extension_assets(
         let html = fs::read_to_string(&popup_path)
             .map_err(|e| format!("failed to read extension popup '{}': {e}", popup_path.display()))?;
         let base_prefix = relative_base_prefix(&ext.popup);
-        let rewritten = rewrite_standalone_html(&html, lib_name, manifest, &base_prefix);
+        let boot_plan = WebBootPlan::from_manifest(manifest, &base_prefix)
+            .with_speculation(SpeculationPolicy::Disabled);
+        let rewritten = rewrite_standalone_html_with_plan(&html, lib_name, &boot_plan);
         if rewritten != html {
             fs::write(&popup_path, rewritten).map_err(|e| {
                 format!("failed to write extension popup '{}': {e}", popup_path.display())
@@ -341,6 +343,7 @@ export default async function init(url) {{
             "<link rel=\"preload\" href=\"{}\" as=\"fetch\"",
             manifest.wasm_url("./").expect("wasm url")
         )));
+        assert!(index_html.contains("<script type=\"speculationrules\">"));
 
         // MV3 extension receives raw packed JS/WASM (no .br/.gz) and rewritten popup/script URLs.
         fs::write(
@@ -372,6 +375,10 @@ export default async function init(url) {{
         assert!(popup_js.contains(&entry_url), "popup.js not rewritten: {popup_js}");
         let popup_html = fs::read_to_string(ext_dir.join("popup.html")).expect("read popup.html");
         assert!(popup_html.contains("rel=\"modulepreload\""));
+        assert!(
+            !popup_html.contains("speculationrules"),
+            "MV3 extension popup must not receive inline speculationrules script: {popup_html}"
+        );
     }
 
     #[test]

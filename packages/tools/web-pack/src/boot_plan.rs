@@ -60,14 +60,17 @@ impl PreconnectOrigin {
         }
     }
 
-    /// Formats this origin as an HTML `<link rel="preconnect" ...>` tag.
+    /// Formats this origin as an HTML `<link rel="preconnect" ...>` tag, returning `None` if
+    /// `origin` is not a valid `http(s)` / `ws(s)` origin (e.g. constructed directly or via
+    /// `Deserialize`).
     #[must_use]
-    pub fn head_link_tag(&self) -> String {
-        let escaped = escape_attr(&self.origin);
+    pub fn head_link_tag(&self) -> Option<String> {
+        let canonical = normalize_origin_url(&self.origin)?;
+        let escaped = escape_attr(&canonical);
         if self.crossorigin {
-            format!("<link rel=\"preconnect\" href=\"{escaped}\" crossorigin>")
+            Some(format!("<link rel=\"preconnect\" href=\"{escaped}\" crossorigin>"))
         } else {
-            format!("<link rel=\"preconnect\" href=\"{escaped}\">")
+            Some(format!("<link rel=\"preconnect\" href=\"{escaped}\">"))
         }
     }
 }
@@ -249,9 +252,14 @@ impl WebBootPlan {
     pub fn head_link_entries(&self) -> Vec<(String, String, String)> {
         let mut entries = Vec::with_capacity(self.preconnect_origins.len() + 3);
         for origin in &self.preconnect_origins {
-            let escaped = escape_attr(&origin.origin);
-            let tag = origin.head_link_tag();
-            entries.push((origin.origin.clone(), escaped, tag));
+            let Some(canonical) = normalize_origin_url(&origin.origin) else {
+                continue;
+            };
+            let Some(tag) = origin.head_link_tag() else {
+                continue;
+            };
+            let escaped = escape_attr(&canonical);
+            entries.push((canonical, escaped, tag));
         }
         if let Some(ref manifest) = self.manifest {
             entries.extend(manifest.head_preload_entries(&self.base_path));
@@ -325,14 +333,8 @@ fn normalize_origin_url(raw: &str) -> Option<String> {
     let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
         let close = after_open.find(']')?;
         let ipv6_inner = &after_open[..close];
-        if ipv6_inner.is_empty()
-            || !ipv6_inner
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
-        {
-            return None;
-        }
-        let host = format!("[{}]", ipv6_inner.to_ascii_lowercase());
+        let addr = ipv6_inner.parse::<std::net::Ipv6Addr>().ok()?;
+        let host = format!("[{addr}]");
         let rem = &after_open[close + 1..];
         let port = parse_optional_port(rem)?;
         (host, port)
@@ -534,5 +536,55 @@ mod tests {
             .unwrap();
         let parsed: serde_json::Value = serde_json::from_str(inner).expect("valid json");
         assert!(parsed["prerender"].is_array());
+    }
+
+    #[test]
+    fn ipv6_validation_canonicalization_and_head_link_tag_validation() {
+        // Canonical IPv6 normalization and deduplication.
+        assert_eq!(
+            PreconnectOrigin::from_url("https://[0:0:0:0:0:0:0:1]:443/api", None),
+            Some(PreconnectOrigin {
+                origin: "https://[::1]".to_owned(),
+                crossorigin: true,
+            })
+        );
+        let plan = WebBootPlan::new("/")
+            .with_preconnect_url("https://[0:0:0:0:0:0:0:1]/a", None)
+            .with_preconnect_url("https://[::1]/b", None);
+        assert_eq!(plan.preconnect_origins.len(), 1);
+        assert_eq!(plan.preconnect_origins[0].origin, "https://[::1]");
+
+        // Invalid IPv6 literals are rejected.
+        for bad in [
+            "https://[:::]/",
+            "https://[::1::2]/",
+            "https://[]/",
+            "https://[gggg]/",
+        ] {
+            assert_eq!(PreconnectOrigin::from_url(bad, None), None, "expected None for {bad:?}");
+        }
+
+        // Direct construction or Deserialize with invalid/non-HTTP(S) origin returns None in head_link_tag
+        // and is skipped by head_link_entries().
+        let mut raw_plan = WebBootPlan::new("/");
+        for bad_origin in [
+            "javascript:alert(1)",
+            "ftp://files.example.com",
+            "https://evil.example.com\r\nX-Bad: 1",
+            "https://[:::]/",
+        ] {
+            let direct = PreconnectOrigin {
+                origin: bad_origin.to_owned(),
+                crossorigin: true,
+            };
+            assert_eq!(direct.head_link_tag(), None, "expected None for {bad_origin:?}");
+            raw_plan.preconnect_origins.push(direct);
+        }
+        let deserialized: PreconnectOrigin =
+            serde_json::from_str(r#"{"origin":"javascript:alert(1)","crossorigin":false}"#)
+                .expect("deserialize");
+        assert_eq!(deserialized.head_link_tag(), None);
+        raw_plan.preconnect_origins.push(deserialized);
+        assert!(raw_plan.head_link_entries().is_empty());
     }
 }

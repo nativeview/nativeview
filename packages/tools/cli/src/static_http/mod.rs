@@ -6,6 +6,8 @@
 
 mod release;
 #[cfg(test)]
+mod early_hints_tests;
+#[cfg(test)]
 mod tests;
 
 use std::fs;
@@ -198,9 +200,10 @@ pub(crate) fn handle_connection(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("GET");
     let target = parts.next().unwrap_or("/");
-    let version = parts.next().unwrap_or("HTTP/1.1");
     let is_head = method.eq_ignore_ascii_case("HEAD");
-    let is_http_1_1 = version.eq_ignore_ascii_case("HTTP/1.1");
+    let is_http_1_1 = parts
+        .next()
+        .is_some_and(|v| v.eq_ignore_ascii_case("HTTP/1.1"));
 
     if let Some(location) = redirect.and_then(|r| r(target, req_headers.host.as_deref()))
         && !nativeview_web_pack::manifest::contains_header_control_chars(&location)

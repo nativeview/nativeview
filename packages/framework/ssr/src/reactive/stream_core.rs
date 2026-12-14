@@ -57,8 +57,10 @@ pub(crate) fn flush_reactive_until_quiescent(
 fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
     if let Some(ref plan) = page.boot_plan {
         for origin in &plan.preconnect_origins {
-            out.push_str(&origin.head_link_tag());
-            out.push('\n');
+            if let Some(tag) = origin.head_link_tag() {
+                out.push_str(&tag);
+                out.push('\n');
+            }
         }
     }
     push_modulepreload_link(page.modulepreload_src.as_deref(), out);
