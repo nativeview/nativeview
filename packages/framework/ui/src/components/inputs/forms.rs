@@ -82,7 +82,7 @@ pub fn Checkbox(
             disabled: disabled.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.checkbox)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_checkbox(&props)),
             None => CheckboxRecipe.resolve_slots(&props),
         }
     };
@@ -230,7 +230,7 @@ pub fn Switch(
             disabled: disabled.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.switch)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_switch(&props)),
             None => SwitchRecipe.resolve_slots(&props),
         }
     };

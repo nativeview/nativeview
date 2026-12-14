@@ -11,6 +11,28 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web production bundle slimming (Slices 1–3)
+
+- **Per-capability `web-host-services` & opt-in `inspector` (`hosts/web-shell`)**:
+  - Split `web-host-services` into 12 per-capability features (`host-clipboard`, `host-desktop-menu`, `host-haptics`, `host-linking`, `host-camera`, `host-video`, `host-webview`, `host-app-scene`, `host-web-auth`, `host-splash`, `host-share`, `host-hybrid-web`) so `app-studio` enables only the 4 services it uses.
+  - Made `nativeview-inspector-web` opt-in behind the `inspector` feature (enabled in `dev`, excluded from production `studio`, `issues`, and `kitchen-sink`).
+- **Zero-SSR client bundles & live-DOM 0ms `WebSnapshotStore` (`packages/backends/web`, `packages/backends/web-runtime`)**:
+  - Removed `ssr` from production client bundles (`[INV:web-client-no-ssr]`), gated `render_ssr*` / `render_html` behind `feature = "ssr"`, and backed `WebTableRegistry` with crate-private `WebTableEntry` so plugin SSR vtable methods DCE to 0 B when `ssr` is disabled.
+  - Replaced the `base64` crate in `nativeview-backend-web` with a zero-dependency RFC 4648 codec (`snapshot/codec.rs`) and enabled live-DOM `WebSnapshotStore` capture under `hydrate` so 0ms snapshot restore and zero-mismatch hydration work without Rust SSR.
+- **`limn-hl` core grammar trim & `wasm32` `core::fmt::float` cleanup (`packages/framework/mdx`, `packages/core/abi`)**:
+  - Narrowed `highlight-core` to 13 common direct grammar functions (gating `limn::lang::all()` and remaining grammars behind `highlight-full`), added `format_f64_fixed` / `write_f32_fixed` to `nativeview_abi::num`, and eliminated `core::fmt::float` (`flt2dec`/`dec2flt`) and runtime-bounded `clamp` debug formatting from core and web crates.
+- **`modifier::aria` & `Prop` de-monomorphization (`packages/core/view`)**:
+  - Replaced generic closure parameters on `bind_opt_text`, `bind_opt_prop`, and `bind_prop` with plain function pointers (`modifier::aria` −92.9%, ~232.7 KiB → 15.4 KiB in `issues`) and outlined multi-variant reactive dispatch on `Prop`, `OptProp`, `TextProp`, and `OptTextProp` on `wasm32` while keeping zero-alloc `Static` fast paths and non-wasm `#[inline]` parity.
+- **Lazy zero-alloc `RecipeTheme` (`packages/framework/ui`)**:
+  - Replaced eager `DEFAULT_RECIPE_THEME` and `TERMINAL_RECIPE_THEME` `LazyLock` statics with a 2-word `const fn` `RecipeTheme` and per-widget `resolve_<widget>` helpers so unused widget recipes DCE cleanly (25 unused widget recipes dropped to 0 B in `issues`).
+- **Measured release bundle sizes (`./hosts/web-shell/build.sh --release`, JS+WASM total)** & refreshed `hosts/web-shell/apps.json` brotli regression budgets (~5.6–5.9% 4 KiB-aligned headroom):
+  - `studio`: 4,745,975 → 4,059,220 B raw (−14.5%), 1,663,881 → 1,456,445 B gz (−12.5%), 1,182,367 → 1,045,770 B br (−11.6%); budget 1,105,920 B.
+  - `issues`: 2,496,171 → 2,191,913 B raw (−12.2%), 866,918 → 789,567 B gz (−8.9%), 637,216 → 584,086 B br (−8.3%); budget 618,496 B.
+  - `kitchen-sink`: 7,192,175 B raw / 2,490,760 B gz / 1,697,481 B br; budget 1,794,048 B.
+  - `dev`: 9,457,273 B raw / 3,278,544 B gz / 2,191,769 B br; budget 2,314,240 B.
+
+---
+
 ## Web bundle slimming & `nativeview-web-pack` delivery pipeline (Phases 1A–3B)
 
 - **Crate-graph slimming (`[INV:web-no-taffy]`, `[INV:web-client-no-ssr]`, `[INV:core-view-minimal-deps]`, `[INV:ui-minimal-deps]`)**:

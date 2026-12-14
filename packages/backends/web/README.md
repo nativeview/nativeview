@@ -61,10 +61,9 @@ backend.set_viewport(
 );
 backend.commit(&store, &changes).expect("commit");
 
+// Requires `features = ["ssr"]`:
 let fragment = backend.renderer().render_ssr(&store, NodeId::ROOT);
 assert!(fragment.contains("Hello from WebBackend"));
-
-// Requires `features = ["ssr"]`:
 let doc = backend.render_ssr_document(&store, &nativeview_backend_web::SsrDocumentOptions {
     title: "NativeView Web".into(),
     ..Default::default()
@@ -76,8 +75,8 @@ assert!(doc.starts_with("<!doctype html>"));
 
 | Feature | Enables | Key Items |
 | :--- | :--- | :--- |
-| `ssr` *(opt-in)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
-| `hydrate` *(opt-in)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
+| `ssr` *(opt-in)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and snapshot bootstrap tags | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `snapshot_bootstrap_script_tag` |
+| `hydrate` *(opt-in)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, event replay, and 0ms browser `WebSnapshotStore` persistence | `HydrationReport`, `HydrationMismatch`, `WebSnapshotStore` |
 
 ## Key Modules
 

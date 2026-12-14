@@ -188,7 +188,7 @@ pub fn Popover(
             open: open_copy.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.popover)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_popover(&props)),
             None => PopoverRecipe.resolve_slots(&props),
         }
     };

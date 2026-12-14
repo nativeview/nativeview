@@ -1,0 +1,549 @@
+//! Lazy, zero-allocation [`RecipeTheme`] registry.
+//!
+//! Default, platform-look, and style-preset themes store only a 1-byte [`RecipeBase`] tag and
+//! `overrides: None`, so constructing or cloning a theme performs zero heap allocations and never
+//! references any widget's `*Recipe` type. Each widget resolves its own base recipe (plus any
+//! look/preset tuning) lazily inside its `resolve_<widget>` or `extend_<widget>` method, letting
+//! LLVM LTO dead-code-eliminate every unused widget recipe.
+
+use std::fmt;
+use std::sync::Arc;
+
+use nativeview_style::SlotRecipe;
+
+use super::base_resolve;
+#[cfg(feature = "button")]
+use super::controls::{ButtonRecipeProps, ButtonRecipeSlots};
+use super::controls::{
+    BadgeRecipeProps, BadgeRecipeSlots, CardRecipeProps, CardRecipeSlots, CheckboxRecipe,
+    CheckboxRecipeProps, CheckboxRecipeSlots, DialogRecipe, DialogRecipeProps, DialogRecipeSlots,
+    InputRecipeProps, InputRecipeSlots, SwitchRecipe, SwitchRecipeProps, SwitchRecipeSlots,
+    TabsRecipe, TabsRecipeProps, TabsRecipeSlots,
+};
+use super::data::{
+    AccordionRecipe, AccordionRecipeProps, AccordionRecipeSlots, CollapsibleRecipe,
+    CollapsibleRecipeProps, CollapsibleRecipeSlots, DatePickerRecipe, DatePickerRecipeProps,
+    DatePickerRecipeSlots, SeparatorRecipe, SeparatorRecipeProps, SeparatorRecipeSlots,
+    TableRecipe, TableRecipeProps, TableRecipeSlots,
+};
+use super::forms::{
+    GaugeRecipe, GaugeRecipeProps, GaugeRecipeSlots, ProgressRecipe, ProgressRecipeProps,
+    ProgressRecipeSlots, RadioGroupRecipe, RadioGroupRecipeProps, RadioGroupRecipeSlots,
+    SliderRecipe, SliderRecipeProps, SliderRecipeSlots,
+};
+use super::navigation::{
+    AppShellRecipe, AppShellRecipeProps, AppShellRecipeSlots, NavbarRecipe, NavbarRecipeProps,
+    NavbarRecipeSlots, ToolbarRecipe, ToolbarRecipeProps, ToolbarRecipeSlots,
+};
+#[cfg(feature = "overlays")]
+use super::overlays::{
+    BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetRecipeSlots, ComboboxRecipeProps,
+    ComboboxRecipeSlots, ContextMenuRecipeProps, ContextMenuRecipeSlots, DropdownMenuRecipeProps,
+    DropdownMenuRecipeSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeSlots,
+    PopoverRecipeProps, PopoverRecipeSlots, SelectRecipeProps, SelectRecipeSlots, SheetRecipe,
+    SheetRecipeProps, SheetRecipeSlots, ToastRecipe, ToastRecipeProps, ToastRecipeSlots,
+    TooltipRecipe, TooltipRecipeProps, TooltipRecipeSlots,
+};
+use crate::theme::style_presets::StylePreset;
+use crate::theme::PlatformLook;
+
+/// Shared resolver function type for one component's multi-part slot recipe.
+pub type RecipeResolver<P, S> = Arc<dyn Fn(&P) -> S + Send + Sync>;
+
+/// Lightweight base descriptor identifying built-in look/preset recipe adjustments.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RecipeBase {
+    #[default]
+    Default,
+    Terminal,
+    Shadcn,
+    Editorial,
+    Soft,
+}
+
+#[inline]
+fn opt_resolver_eq<P, S>(
+    a: &Option<RecipeResolver<P, S>>,
+    b: &Option<RecipeResolver<P, S>>,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
+/// Defines `RecipeOverrides` along with `PartialEq`, `Eq`, `is_empty()`, and the per-widget
+/// `.with_<name>_recipe(...)`, `.extend_<name>(...)`, and `.resolve_<name>(...)` methods on
+/// [`RecipeTheme`] from one single-sourced table.
+macro_rules! define_recipe_theme_slots {
+    ($(
+        $(#[$meta:meta])*
+        $field:ident => (
+            $with_fn:ident,
+            $extend_fn:ident,
+            $resolve_fn:ident,
+            $base_fn:expr,
+            $props:ty,
+            $slots:ty,
+            $doc_target:literal
+        )
+    ),* $(,)?) => {
+        #[derive(Clone, Default)]
+        struct RecipeOverrides {
+            $(
+                $(#[$meta])*
+                $field: Option<RecipeResolver<$props, $slots>>,
+            )*
+        }
+
+        impl RecipeOverrides {
+            fn is_empty(&self) -> bool {
+                $(
+                    $(#[$meta])*
+                    if self.$field.is_some() {
+                        return false;
+                    }
+                )*
+                true
+            }
+        }
+
+        impl PartialEq for RecipeOverrides {
+            fn eq(&self, other: &Self) -> bool {
+                $(
+                    $(#[$meta])*
+                    if !opt_resolver_eq(&self.$field, &other.$field) {
+                        return false;
+                    }
+                )*
+                true
+            }
+        }
+
+        impl Eq for RecipeOverrides {}
+
+        impl RecipeTheme {
+            $(
+                $(#[$meta])*
+                #[doc = concat!("Replaces the ", $doc_target, " recipe with any [`SlotRecipe`] matching [`", stringify!($props), "`].")]
+                pub fn $with_fn<R>(mut self, recipe: R) -> Self
+                where
+                    R: SlotRecipe<Variants = $props, Slots = $slots> + Send + Sync + 'static,
+                {
+                    let ov = self.overrides_mut();
+                    ov.$field = Some(Arc::new(move |props| recipe.resolve_slots(props)));
+                    self
+                }
+
+                $(#[$meta])*
+                #[doc = concat!("Layers a customization closure on top of the current ", $doc_target, " recipe.")]
+                pub fn $extend_fn(
+                    mut self,
+                    f: impl Fn(&$props, &mut $slots) + Send + Sync + 'static,
+                ) -> Self {
+                    let base = self.base;
+                    let ov = self.overrides_mut();
+                    let prev = ov.$field.take();
+                    ov.$field = Some(Arc::new(move |props| {
+                        let mut slots = match prev {
+                            Some(ref p) => p(props),
+                            None => ($base_fn)(base, props),
+                        };
+                        f(props, &mut slots);
+                        slots
+                    }));
+                    self
+                }
+
+                $(#[$meta])*
+                #[doc = concat!("Resolves the ", $doc_target, " recipe slots for `props`.")]
+                #[inline]
+                pub fn $resolve_fn(&self, props: &$props) -> $slots {
+                    if let Some(ref ov) = self.overrides
+                        && let Some(ref f) = ov.$field
+                    {
+                        return f(props);
+                    }
+                    ($base_fn)(self.base, props)
+                }
+            )*
+        }
+    };
+}
+
+/// Swappable registry of core component slot recipes provided via [`super::RecipeThemeProvider`].
+///
+/// Default, platform-look, and preset themes perform zero heap allocations and O(1) clones; widget
+/// recipes resolve lazily on first use so unused controls dead-code-eliminate cleanly. Apps can
+/// swap any single control's recipe via `.with_*_recipe(...)`, layer adjustments with
+/// `.extend_*(...)`, or select an entire preset language with [`Self::for_preset`].
+#[derive(Clone, Default)]
+pub struct RecipeTheme {
+    base: RecipeBase,
+    overrides: Option<Arc<RecipeOverrides>>,
+}
+
+impl PartialEq for RecipeTheme {
+    fn eq(&self, other: &Self) -> bool {
+        if self.base != other.base {
+            return false;
+        }
+        match (&self.overrides, &other.overrides) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || *a == *b,
+            (Some(a), None) | (None, Some(a)) => a.is_empty(),
+        }
+    }
+}
+
+impl Eq for RecipeTheme {}
+
+impl fmt::Debug for RecipeTheme {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecipeTheme")
+            .field("base", &self.base)
+            .field("has_overrides", &self.overrides.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecipeTheme {
+    /// Creates the default built-in [`RecipeTheme`] with zero heap allocations.
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            base: RecipeBase::Default,
+            overrides: None,
+        }
+    }
+
+    /// Returns a [`RecipeTheme`] tuned for `look`.
+    ///
+    /// [`PlatformLook::Terminal`] returns cell-aligned single-row badges, triggers, and compact
+    /// bordered popovers with solid highlight bars; all other looks return [`Self::default`].
+    /// Zero heap allocations and O(1) clone.
+    #[inline]
+    pub const fn for_platform_look(look: PlatformLook) -> Self {
+        let base = match look {
+            PlatformLook::Terminal => RecipeBase::Terminal,
+            PlatformLook::Auto
+            | PlatformLook::Apple
+            | PlatformLook::Material
+            | PlatformLook::Fluent
+            | PlatformLook::Adwaita => RecipeBase::Default,
+        };
+        Self {
+            base,
+            overrides: None,
+        }
+    }
+
+    /// Returns a curated [`RecipeTheme`] tuned for `preset` (e.g. pill controls for
+    /// [`StylePreset::Soft`], crisp editorial radii for [`StylePreset::Editorial`]).
+    /// Zero heap allocations and O(1) clone.
+    #[inline]
+    pub const fn for_preset(preset: StylePreset) -> Self {
+        let base = match preset {
+            StylePreset::Precision | StylePreset::HighContrast => RecipeBase::Default,
+            StylePreset::Shadcn => RecipeBase::Shadcn,
+            StylePreset::Editorial => RecipeBase::Editorial,
+            StylePreset::Soft => RecipeBase::Soft,
+        };
+        Self {
+            base,
+            overrides: None,
+        }
+    }
+
+    fn overrides_mut(&mut self) -> &mut RecipeOverrides {
+        let arc = self
+            .overrides
+            .get_or_insert_with(|| Arc::new(RecipeOverrides::default()));
+        Arc::make_mut(arc)
+    }
+}
+
+define_recipe_theme_slots! {
+    #[cfg(feature = "button")]
+    button => (
+        with_button_recipe,
+        extend_button,
+        resolve_button,
+        base_resolve::button,
+        ButtonRecipeProps,
+        ButtonRecipeSlots,
+        "[`crate::Button`]"
+    ),
+    badge => (
+        with_badge_recipe,
+        extend_badge,
+        resolve_badge,
+        base_resolve::badge,
+        BadgeRecipeProps,
+        BadgeRecipeSlots,
+        "[`crate::Badge`]"
+    ),
+    card => (
+        with_card_recipe,
+        extend_card,
+        resolve_card,
+        base_resolve::card,
+        CardRecipeProps,
+        CardRecipeSlots,
+        "[`crate::Card`]"
+    ),
+    input => (
+        with_input_recipe,
+        extend_input,
+        resolve_input,
+        base_resolve::input,
+        InputRecipeProps,
+        InputRecipeSlots,
+        "`Input`"
+    ),
+    dialog => (
+        with_dialog_recipe,
+        extend_dialog,
+        resolve_dialog,
+        |_, props: &DialogRecipeProps| DialogRecipe.resolve_slots(props),
+        DialogRecipeProps,
+        DialogRecipeSlots,
+        "`Dialog`"
+    ),
+    tabs => (
+        with_tabs_recipe,
+        extend_tabs,
+        resolve_tabs,
+        |_, props: &TabsRecipeProps| TabsRecipe.resolve_slots(props),
+        TabsRecipeProps,
+        TabsRecipeSlots,
+        "`TabsRoot`"
+    ),
+    switch => (
+        with_switch_recipe,
+        extend_switch,
+        resolve_switch,
+        |_, props: &SwitchRecipeProps| SwitchRecipe.resolve_slots(props),
+        SwitchRecipeProps,
+        SwitchRecipeSlots,
+        "`Switch`"
+    ),
+    checkbox => (
+        with_checkbox_recipe,
+        extend_checkbox,
+        resolve_checkbox,
+        |_, props: &CheckboxRecipeProps| CheckboxRecipe.resolve_slots(props),
+        CheckboxRecipeProps,
+        CheckboxRecipeSlots,
+        "`Checkbox`"
+    ),
+    slider => (
+        with_slider_recipe,
+        extend_slider,
+        resolve_slider,
+        |_, props: &SliderRecipeProps| SliderRecipe.resolve_slots(props),
+        SliderRecipeProps,
+        SliderRecipeSlots,
+        "[`crate::Slider`]"
+    ),
+    radio_group => (
+        with_radio_group_recipe,
+        extend_radio_group,
+        resolve_radio_group,
+        |_, props: &RadioGroupRecipeProps| RadioGroupRecipe.resolve_slots(props),
+        RadioGroupRecipeProps,
+        RadioGroupRecipeSlots,
+        "`RadioGroup`"
+    ),
+    progress => (
+        with_progress_recipe,
+        extend_progress,
+        resolve_progress,
+        |_, props: &ProgressRecipeProps| ProgressRecipe.resolve_slots(props),
+        ProgressRecipeProps,
+        ProgressRecipeSlots,
+        "`Progress`"
+    ),
+    gauge => (
+        with_gauge_recipe,
+        extend_gauge,
+        resolve_gauge,
+        |_, props: &GaugeRecipeProps| GaugeRecipe.resolve_slots(props),
+        GaugeRecipeProps,
+        GaugeRecipeSlots,
+        "`Gauge`"
+    ),
+    accordion => (
+        with_accordion_recipe,
+        extend_accordion,
+        resolve_accordion,
+        |_, props: &AccordionRecipeProps| AccordionRecipe.resolve_slots(props),
+        AccordionRecipeProps,
+        AccordionRecipeSlots,
+        "`Accordion`"
+    ),
+    collapsible => (
+        with_collapsible_recipe,
+        extend_collapsible,
+        resolve_collapsible,
+        |_, props: &CollapsibleRecipeProps| CollapsibleRecipe.resolve_slots(props),
+        CollapsibleRecipeProps,
+        CollapsibleRecipeSlots,
+        "[`crate::Collapsible`]"
+    ),
+    table => (
+        with_table_recipe,
+        extend_table,
+        resolve_table,
+        |_, props: &TableRecipeProps| TableRecipe.resolve_slots(props),
+        TableRecipeProps,
+        TableRecipeSlots,
+        "[`crate::Table`]"
+    ),
+    date_picker => (
+        with_date_picker_recipe,
+        extend_date_picker,
+        resolve_date_picker,
+        |_, props: &DatePickerRecipeProps| DatePickerRecipe.resolve_slots(props),
+        DatePickerRecipeProps,
+        DatePickerRecipeSlots,
+        "`DatePicker`"
+    ),
+    separator => (
+        with_separator_recipe,
+        extend_separator,
+        resolve_separator,
+        |_, props: &SeparatorRecipeProps| SeparatorRecipe.resolve_slots(props),
+        SeparatorRecipeProps,
+        SeparatorRecipeSlots,
+        "[`crate::Separator`]"
+    ),
+    navbar => (
+        with_navbar_recipe,
+        extend_navbar,
+        resolve_navbar,
+        |_, props: &NavbarRecipeProps| NavbarRecipe.resolve_slots(props),
+        NavbarRecipeProps,
+        NavbarRecipeSlots,
+        "[`crate::Navbar`]"
+    ),
+    toolbar => (
+        with_toolbar_recipe,
+        extend_toolbar,
+        resolve_toolbar,
+        |_, props: &ToolbarRecipeProps| ToolbarRecipe.resolve_slots(props),
+        ToolbarRecipeProps,
+        ToolbarRecipeSlots,
+        "[`crate::Toolbar`]"
+    ),
+    app_shell => (
+        with_app_shell_recipe,
+        extend_app_shell,
+        resolve_app_shell,
+        |_, props: &AppShellRecipeProps| AppShellRecipe.resolve_slots(props),
+        AppShellRecipeProps,
+        AppShellRecipeSlots,
+        "[`crate::AppShell`]"
+    ),
+    #[cfg(feature = "overlays")]
+    select => (
+        with_select_recipe,
+        extend_select,
+        resolve_select,
+        base_resolve::select,
+        SelectRecipeProps,
+        SelectRecipeSlots,
+        "[`crate::Select`]"
+    ),
+    #[cfg(feature = "overlays")]
+    combobox => (
+        with_combobox_recipe,
+        extend_combobox,
+        resolve_combobox,
+        base_resolve::combobox,
+        ComboboxRecipeProps,
+        ComboboxRecipeSlots,
+        "`Combobox`"
+    ),
+    #[cfg(feature = "overlays")]
+    sheet => (
+        with_sheet_recipe,
+        extend_sheet,
+        resolve_sheet,
+        |_, props: &SheetRecipeProps| SheetRecipe.resolve_slots(props),
+        SheetRecipeProps,
+        SheetRecipeSlots,
+        "[`crate::Sheet`]"
+    ),
+    #[cfg(feature = "overlays")]
+    bottom_sheet => (
+        with_bottom_sheet_recipe,
+        extend_bottom_sheet,
+        resolve_bottom_sheet,
+        |_, props: &BottomSheetRecipeProps| BottomSheetRecipe.resolve_slots(props),
+        BottomSheetRecipeProps,
+        BottomSheetRecipeSlots,
+        "[`crate::BottomSheet`]"
+    ),
+    #[cfg(feature = "overlays")]
+    popover => (
+        with_popover_recipe,
+        extend_popover,
+        resolve_popover,
+        base_resolve::popover,
+        PopoverRecipeProps,
+        PopoverRecipeSlots,
+        "[`crate::Popover`]"
+    ),
+    #[cfg(feature = "overlays")]
+    dropdown_menu => (
+        with_dropdown_menu_recipe,
+        extend_dropdown_menu,
+        resolve_dropdown_menu,
+        base_resolve::dropdown_menu,
+        DropdownMenuRecipeProps,
+        DropdownMenuRecipeSlots,
+        "[`crate::DropdownMenu`]"
+    ),
+    #[cfg(feature = "overlays")]
+    context_menu => (
+        with_context_menu_recipe,
+        extend_context_menu,
+        resolve_context_menu,
+        base_resolve::context_menu,
+        ContextMenuRecipeProps,
+        ContextMenuRecipeSlots,
+        "[`crate::ContextMenu`]"
+    ),
+    #[cfg(feature = "overlays")]
+    hover_card => (
+        with_hover_card_recipe,
+        extend_hover_card,
+        resolve_hover_card,
+        |_, props: &HoverCardRecipeProps| HoverCardRecipe.resolve_slots(props),
+        HoverCardRecipeProps,
+        HoverCardRecipeSlots,
+        "[`crate::HoverCard`]"
+    ),
+    #[cfg(feature = "overlays")]
+    tooltip => (
+        with_tooltip_recipe,
+        extend_tooltip,
+        resolve_tooltip,
+        |_, props: &TooltipRecipeProps| TooltipRecipe.resolve_slots(props),
+        TooltipRecipeProps,
+        TooltipRecipeSlots,
+        "[`crate::Tooltip`]"
+    ),
+    #[cfg(feature = "overlays")]
+    toast => (
+        with_toast_recipe,
+        extend_toast,
+        resolve_toast,
+        |_, props: &ToastRecipeProps| ToastRecipe.resolve_slots(props),
+        ToastRecipeProps,
+        ToastRecipeSlots,
+        "[`crate::ToastViewport`]"
+    ),
+}

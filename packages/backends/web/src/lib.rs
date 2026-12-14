@@ -17,8 +17,8 @@
 //!
 //! ## Quick Start
 //!
-//! Render a subtree with [`WebStoreRenderer::render_ssr`] on native servers or `wasm32`.
-//! Enable `features = ["ssr"]` for standalone documents with generated CSS.
+//! Commit a [`NodeStore`] into [`WebBackend`]; enable `features = ["ssr"]` for deterministic HTML5
+//! fragments and standalone documents with generated CSS.
 //!
 //! ```rust
 //! use nativeview_abi::SurfaceId;
@@ -45,11 +45,10 @@
 //! );
 //! backend.commit(&store, &changes).expect("commit");
 //!
-//! let fragment = backend.renderer().render_ssr(&store, NodeId::ROOT);
-//! assert!(fragment.contains("Hello from WebBackend"));
-//!
 //! // Requires `features = ["ssr"]`:
 //! # #[cfg(feature = "ssr")] {
+//! let fragment = backend.renderer().render_ssr(&store, NodeId::ROOT);
+//! assert!(fragment.contains("Hello from WebBackend"));
 //! let doc = backend.render_ssr_document(&store, &nativeview_backend_web::SsrDocumentOptions {
 //!     title: "NativeView Web".into(),
 //!     ..Default::default()
@@ -62,8 +61,8 @@
 //!
 //! | Feature | Enables | Key Items |
 //! | :--- | :--- | :--- |
-//! | `ssr` *(opt-in)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
-//! | `hydrate` *(opt-in)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
+//! | `ssr` *(opt-in)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and snapshot bootstrap tags | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `snapshot_bootstrap_script_tag` |
+//! | `hydrate` *(opt-in)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, event replay, and 0ms browser `WebSnapshotStore` persistence | `HydrationReport`, `HydrationMismatch`, `WebSnapshotStore` |
 //!
 //! ## Key Modules
 //!
@@ -90,7 +89,7 @@ pub mod html;
 pub mod hydrate;
 pub mod overlay_anchor;
 pub mod sanitize;
-#[cfg(feature = "ssr")]
+#[cfg(any(feature = "ssr", feature = "hydrate"))]
 pub mod snapshot;
 #[cfg(feature = "ssr")]
 pub mod ssr;
@@ -194,17 +193,18 @@ pub use key_events::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use native_events::{BridgedEvent, NativeEventBridge, NativeEventMap, NativeEventSweep};
-#[cfg(all(feature = "ssr", target_arch = "wasm32"))]
+#[cfg(all(any(feature = "ssr", feature = "hydrate"), target_arch = "wasm32"))]
 pub use snapshot::BrowserLocalStorage;
-#[cfg(feature = "ssr")]
+#[cfg(any(feature = "ssr", feature = "hydrate"))]
 pub use snapshot::{
-    decode_state_envelope, encode_state_envelope, query_has_reset_param,
-    snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag, snapshot_storage_key, SnapshotApp,
+    decode_state_envelope, encode_state_envelope, query_has_reset_param, snapshot_storage_key,
     state_storage_key, MemorySnapshotStorage, SnapshotError, SnapshotStorage, WebSnapshotPayload,
     WebSnapshotStore, DEFAULT_MAX_SNAPSHOT_BYTES, DEFAULT_MAX_STATE_BYTES,
     SNAPSHOT_BOOTSTRAP_MAX_BYTES, SNAPSHOT_ENVELOPE_MAGIC, SNAPSHOT_KEY_PREFIX,
     STATE_ENVELOPE_MAGIC, STATE_KEY_PREFIX,
 };
+#[cfg(feature = "ssr")]
+pub use snapshot::{snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag, SnapshotApp};
 #[cfg(feature = "ssr")]
 pub use ssg::{
     inject_ssg_into_shell_html, inject_ssg_with_scripts_into_shell_html,

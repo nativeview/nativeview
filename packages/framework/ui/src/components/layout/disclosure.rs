@@ -151,7 +151,7 @@ pub fn Disclosure(
             disabled: disabled.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.accordion)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_accordion(&props)),
             None => AccordionRecipe.resolve_slots(&props),
         }
     };
@@ -313,7 +313,7 @@ pub fn Accordion(
     let resolve_acc = move || {
         let props = AccordionRecipeProps::default();
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.accordion)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_accordion(&props)),
             None => AccordionRecipe.resolve_slots(&props),
         }
     };

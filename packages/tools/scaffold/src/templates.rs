@@ -205,6 +205,7 @@ pub fn render_module(
             ]);
             let mut flags = base_flags.to_vec();
             flags.push(("leaf_tui", leaf == Some(Leaf::Tui)));
+            flags.push(("leaf_web", leaf == Some(Leaf::Web)));
             let ctx = Context { vars: &vars, flags: &flags };
             let rel = render_line(t.path, t.path, &ctx)?;
             let content = render(t.path, t.body, &ctx)?;

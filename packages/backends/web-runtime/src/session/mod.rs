@@ -197,17 +197,9 @@ impl WebAppSession {
     }
 
     /// Renders the live mirror tree as an HTML fragment string.
+    #[cfg(feature = "ssr")]
     pub fn render_html(&self) -> String {
-        #[cfg(feature = "ssr")]
-        {
-            self.backend.render_html(self.app.store())
-        }
-        #[cfg(not(feature = "ssr"))]
-        {
-            self.backend
-                .renderer()
-                .render_ssr(self.app.store(), nativeview_abi::NodeId::ROOT)
-        }
+        self.backend.render_html(self.app.store())
     }
 
     /// Renders a complete [`SsrOutput`] (HTML, CSS, hash, and rule hashes) from the live store.

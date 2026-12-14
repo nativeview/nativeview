@@ -150,3 +150,24 @@ fn use_theme_context_reads_allocate_nothing_across_rerenders() {
         "per-update use_theme() subscription allocated {first} times (max 1)"
     );
 }
+
+#[test]
+fn recipe_theme_default_look_and_preset_construction_allocate_nothing() {
+    use nativeview_ui::{PlatformLook, RecipeTheme, StylePreset};
+
+    let (themes, allocs) = count_allocs(|| {
+        black_box((
+            RecipeTheme::default(),
+            RecipeTheme::new(),
+            RecipeTheme::for_platform_look(PlatformLook::Terminal),
+            RecipeTheme::for_preset(StylePreset::Soft),
+            RecipeTheme::for_preset(StylePreset::Shadcn),
+            RecipeTheme::for_preset(StylePreset::Editorial),
+        ))
+    });
+    drop(themes);
+    assert_eq!(
+        allocs, 0,
+        "lazy RecipeTheme constructors must perform 0 heap allocations"
+    );
+}

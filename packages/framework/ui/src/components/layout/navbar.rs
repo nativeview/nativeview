@@ -74,7 +74,7 @@ pub fn Navbar(
             elevated: elevated.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.navbar)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_navbar(&props)),
             None => NavbarRecipe.resolve_slots(&props),
         }
     };
@@ -216,7 +216,7 @@ pub fn Toolbar(
                 wrap: wrap.get(),
             };
             let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.toolbar)(&props)),
+                Some(sig) => sig.with(|rt| rt.resolve_toolbar(&props)),
                 None => ToolbarRecipe.resolve_slots(&props),
             };
             merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
@@ -264,7 +264,7 @@ pub fn ToolbarGroup(
                 ..ToolbarRecipeProps::default()
             };
             let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.toolbar)(&props)),
+                Some(sig) => sig.with(|rt| rt.resolve_toolbar(&props)),
                 None => ToolbarRecipe.resolve_slots(&props),
             };
             resolved.group.merge(class_copy.get())

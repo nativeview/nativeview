@@ -7,7 +7,9 @@ mod suite {
 
     use nativeview_abi::{LocalAsyncTable, NvHostEventBatchBuilder, NvModStatus};
     use nativeview_clipboard_web::WebClipboard;
-    use nativeview_host_services::{HostServiceProvider, InvokeResult, ServiceError};
+    use nativeview_host_services::{HostServiceProvider, ServiceError};
+    #[cfg(feature = "inspector")]
+    use nativeview_host_services::InvokeResult;
     use nativeview_system_env::{LocaleSnapshot, ThemeSnapshot, NV_MOD_SYSTEM_ENV_SERVICE_ID};
     use nativeview_system_env_web::WebSystemEnv;
 
@@ -198,21 +200,31 @@ mod suite {
         assert!(camera.capabilities().expect("web camera caps").has_camera);
         assert_eq!(camera.close_session(42), Err(NvModStatus::NotFound));
 
-        assert!(matches!(
-            services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]),
-            Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
-        ));
-        assert_eq!(services.take_pending_inspector(), Some(None));
-        assert!(matches!(
-            services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[0x03]),
-            Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
-        ));
-        assert_eq!(services.take_pending_inspector(), Some(Some(0x03)));
-        let err = services
-            .invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[1, 2])
-            .expect_err("multi-byte inspector payload must be rejected");
-        assert!(matches!(err, ServiceError::InvalidArg(_)));
-        assert_eq!(services.take_pending_inspector(), None);
+        #[cfg(feature = "inspector")]
+        {
+            assert!(matches!(
+                services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]),
+                Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
+            ));
+            assert_eq!(services.take_pending_inspector(), Some(None));
+            assert!(matches!(
+                services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[0x03]),
+                Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
+            ));
+            assert_eq!(services.take_pending_inspector(), Some(Some(0x03)));
+            let err = services
+                .invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[1, 2])
+                .expect_err("multi-byte inspector payload must be rejected");
+            assert!(matches!(err, ServiceError::InvalidArg(_)));
+            assert_eq!(services.take_pending_inspector(), None);
+        }
+        #[cfg(not(feature = "inspector"))]
+        {
+            let err = services
+                .invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[])
+                .expect_err("window inspector must return Unsupported without inspector feature");
+            assert!(matches!(err, ServiceError::Unsupported));
+        }
     }
 
     #[test]

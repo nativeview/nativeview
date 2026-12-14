@@ -13,11 +13,15 @@ nativeview_test_support::install_counting_allocator!();
 fn register_installs_the_media_picker_table_system() {
     let mut registry = WebTableRegistry::new();
     nativeview_media_picker_web::register(&mut registry);
-    assert_eq!(registry.iter().len(), 1);
-    let system = registry.get(MediaPicker::slot()).expect("the media-picker web leaf is registered");
-    assert_eq!(system.slot(), MediaPicker::slot());
+    assert_eq!(registry.len(), 1);
+    assert!(
+        registry.contains(MediaPicker::slot()),
+        "the media-picker web leaf is registered"
+    );
+    assert_eq!(registry.order_slots(), &[MediaPicker::slot()]);
 
-    let (found, allocs) = count_allocs(|| (0..64).all(|_| registry.get(black_box(MediaPicker::slot())).is_some()));
+    let (found, allocs) =
+        count_allocs(|| (0..64).all(|_| registry.contains(black_box(MediaPicker::slot()))));
     assert!(found);
     assert_eq!(allocs, 0, "table-system lookup must make 0 heap allocations");
 }

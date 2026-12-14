@@ -217,7 +217,7 @@ pub fn TabsRoot(
             vertical: is_vertical,
         };
         let resolved = match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
             None => TabsRecipe.resolve_slots(&props),
         };
         merge_slot_and_class(resolved.root, root_slot.clone(), class.get())
@@ -259,7 +259,7 @@ pub fn TabList(
             vertical: is_vertical,
         };
         let resolved = match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
             None => TabsRecipe.resolve_slots(&props),
         };
         merge_slot_and_class(resolved.list, slot_list.clone(), class.get())
@@ -403,7 +403,7 @@ pub fn TabTrigger(
             vertical: is_vertical,
         };
         let resolved = match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
             None => TabsRecipe.resolve_slots(&props),
         };
         merge_slot_and_class(resolved.trigger, slot_trigger.clone(), class.get())
@@ -418,7 +418,7 @@ pub fn TabTrigger(
                 vertical: is_vertical,
             };
             let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+                Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
                 None => TabsRecipe.resolve_slots(&props),
             };
             resolved.trigger_label.merge(slot_trigger_label.clone())
@@ -519,7 +519,7 @@ pub fn TabPanel(
                     vertical: is_vertical,
                 };
                 let resolved = match recipe_theme {
-                    Some(sig) => sig.with(|rt| (rt.tabs)(&props)),
+                    Some(sig) => sig.with(|rt| rt.resolve_tabs(&props)),
                     None => TabsRecipe.resolve_slots(&props),
                 };
                 merge_slot_and_class(resolved.panel, sp.clone(), class.get())

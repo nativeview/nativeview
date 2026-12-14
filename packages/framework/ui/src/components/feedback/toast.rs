@@ -318,7 +318,7 @@ pub fn ToastViewport(
         dismiss_label: slot_dismiss_label,
     } = slots;
     let resolve_toast = move |props: &ToastRecipeProps| match recipe_theme {
-        Some(sig) => sig.with(|rt| (rt.toast)(props)),
+        Some(sig) => sig.with(|rt| rt.resolve_toast(props)),
         None => ToastRecipe.resolve_slots(props),
     };
     let base_id = untrack(|| test_id.get())

@@ -161,18 +161,39 @@ pub(super) fn PopoverMenuStage(handle: AppHandle) -> impl View {
                         menu_open.set(false);
                         match id.as_str() {
                             "inspect" => {
-                                let open = handle.toggle_inspector();
-                                let msg = if open {
-                                    "Layout inspector enabled"
-                                } else {
-                                    "Layout inspector disabled"
-                                };
-                                menu_feedback.set(msg.to_owned());
-                                toast.push(
-                                    ToastOptions::new(msg)
-                                        .with_description("Synced with the Workbench Layout Inspector toggle.")
-                                        .with_variant(ToastVariant::Info),
-                                );
+                                match handle.toggle_inspector() {
+                                    Ok(open) => {
+                                        let msg = if open {
+                                            "Layout inspector enabled"
+                                        } else {
+                                            "Layout inspector disabled"
+                                        };
+                                        menu_feedback.set(msg.to_owned());
+                                        toast.push(
+                                            ToastOptions::new(msg)
+                                                .with_description("Synced with the Workbench Layout Inspector toggle.")
+                                                .with_variant(ToastVariant::Info),
+                                        );
+                                    }
+                                    Err(nativeview_host_services::ServiceError::Unsupported) => {
+                                        let msg = "Layout inspector unavailable in this bundle";
+                                        menu_feedback.set(msg.to_owned());
+                                        toast.push(
+                                            ToastOptions::new(msg)
+                                                .with_description("Run the dev bundle or a host with the layout inspector enabled.")
+                                                .with_variant(ToastVariant::Warning),
+                                        );
+                                    }
+                                    Err(err) => {
+                                        let msg = format!("Layout inspector failed: {err}");
+                                        menu_feedback.set(msg.clone());
+                                        toast.push(
+                                            ToastOptions::new("Layout inspector failed")
+                                                .with_description(msg)
+                                                .with_variant(ToastVariant::Danger),
+                                        );
+                                    }
+                                }
                             }
                             "snapshot" => {
                                 let bytes = encode_kitchen_sink_state(&handle.peek_state());

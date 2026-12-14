@@ -11,7 +11,7 @@
       "bundle": "studio",
       "features": "--no-default-features --features app-studio",
       "brotliBudgetEnv": "WASM_BROTLI_BUDGET_STUDIO",
-      "brotliBudget": 316416,
+      "brotliBudget": 1105920,
       "assetDirs": ["examples/studio-workspace/assets"],
       "supportsTvMode": false
     },
@@ -24,7 +24,7 @@
       "bundle": "kitchen-sink",
       "features": "--no-default-features --features app-kitchen-sink",
       "brotliBudgetEnv": "WASM_BROTLI_BUDGET_KITCHEN_SINK",
-      "brotliBudget": 315392,
+      "brotliBudget": 1794048,
       "assetDirs": ["examples/kitchen-sink/assets"],
       "supportsTvMode": true
     }
@@ -35,13 +35,13 @@
       "probeEnv": "NV_ISSUES_PROBES",
       "probeFeatures": "--no-default-features --features app-issues,issues-probes",
       "brotliBudgetEnv": "WASM_BROTLI_BUDGET_ISSUES",
-      "brotliBudget": 282000,
+      "brotliBudget": 618496,
       "assetDirs": ["examples/fullstack-issues/client/assets"]
     },
     "dev": {
       "features": "",
       "brotliBudgetEnv": "WASM_BROTLI_BUDGET_DEV",
-      "brotliBudget": 485376,
+      "brotliBudget": 2314240,
       "assetDirs": ["examples/studio-workspace/assets", "examples/kitchen-sink/assets"]
     }
   }

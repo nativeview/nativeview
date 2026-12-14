@@ -113,7 +113,7 @@ pub fn Button(
             disabled: disabled.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.button)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_button(&props)),
             None => ButtonRecipe.resolve_slots(&props),
         }
     };
@@ -363,7 +363,7 @@ pub fn Badge(
             subtle: subtle.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.badge)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_badge(&props)),
             None => BadgeRecipe.resolve_slots(&props),
         }
     };

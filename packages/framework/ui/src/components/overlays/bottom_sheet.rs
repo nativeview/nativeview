@@ -173,7 +173,7 @@ pub fn BottomSheet(
             dragging: state.with(|s| s.dragging),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.bottom_sheet)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_bottom_sheet(&props)),
             None => BottomSheetRecipe.resolve_slots(&props),
         }
     };

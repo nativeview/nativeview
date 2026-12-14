@@ -16,9 +16,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-# Live `wasm32` positional SSR hydration (zero `ssr` / `base64` dependency).
+# Live `wasm32` positional SSR hydration and 0ms `WebSnapshotStore` persistence (zero `ssr` / `base64` dependency).
 hydrate = ["nativeview-backend-web/hydrate"]
-# Server/client SSR rendering (`SsrOutput`, `SsrRenderResult`) and 0ms `WebSnapshotStore` persistence.
+# Server/client SSR rendering (`SsrOutput`, `SsrRenderResult`).
 ssr = ["nativeview-backend-web/ssr"]
 # Dev hot-reload WebSocket (`HotPatchMsg`) and `NvWireFrame` pairing client.
 dev = [

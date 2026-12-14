@@ -45,7 +45,7 @@ nativeview-view-syntax = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-codegen = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
-nativeview-mdx = { workspace = true }
+nativeview-mdx = { workspace = true, features = ["highlight-full"] }
 nativeview-clipboard = { workspace = true }
 nativeview-icons = { workspace = true }
 nativeview-image = { workspace = true }

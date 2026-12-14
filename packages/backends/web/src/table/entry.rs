@@ -19,7 +19,7 @@ pub(crate) trait WebTableEntry: Send + Sync + 'static {
     fn namespace(&self) -> Option<&'static str>;
     #[cfg(feature = "ssr")]
     fn write_ssr_attrs_for_tag(&self, store: &NodeStore, node: NodeId, tag: &str, id_scope: Option<&str>, out: &mut String);
-    #[cfg(any(feature = "ssr", feature = "hydrate"))]
+    #[cfg(any(feature = "ssr", all(feature = "hydrate", target_arch = "wasm32")))]
     fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool;
     #[cfg(feature = "ssr")]
     fn write_ssr_text(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool;
@@ -39,6 +39,7 @@ pub(crate) trait WebTableEntry: Send + Sync + 'static {
     fn ssr_stream_slot<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str>;
     #[cfg(feature = "ssr")]
     fn is_ssr_stream_wrapper(&self, store: &NodeStore, node: NodeId) -> bool;
+    #[cfg(any(target_arch = "wasm32", feature = "ssr"))]
     fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String);
     fn write_structural_css(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String);
     fn class_tokens<'a>(&self, store: &'a NodeStore, node: NodeId) -> &'a str;
@@ -69,7 +70,7 @@ impl<S: WebTableSystem> WebTableEntry for S {
     #[inline] fn namespace(&self) -> Option<&'static str> { <S as WebTableSystem>::namespace(self) }
     #[cfg(feature = "ssr")]
     #[inline] fn write_ssr_attrs_for_tag(&self, store: &NodeStore, node: NodeId, tag: &str, id_scope: Option<&str>, out: &mut String) { <S as WebTableSystem>::write_ssr_attrs_for_tag(self, store, node, tag, id_scope, out) }
-    #[cfg(any(feature = "ssr", feature = "hydrate"))]
+    #[cfg(any(feature = "ssr", all(feature = "hydrate", target_arch = "wasm32")))]
     #[inline] fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool { <S as WebTableSystem>::write_ssr_inner(self, store, node, out) }
     #[cfg(feature = "ssr")]
     #[inline] fn write_ssr_text(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool { <S as WebTableSystem>::write_ssr_text(self, store, node, out) }
@@ -89,6 +90,7 @@ impl<S: WebTableSystem> WebTableEntry for S {
     #[inline] fn ssr_stream_slot<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> { <S as WebTableSystem>::ssr_stream_slot(self, store, node) }
     #[cfg(feature = "ssr")]
     #[inline] fn is_ssr_stream_wrapper(&self, store: &NodeStore, node: NodeId) -> bool { <S as WebTableSystem>::is_ssr_stream_wrapper(self, store, node) }
+    #[cfg(any(target_arch = "wasm32", feature = "ssr"))]
     #[inline] fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) { <S as WebTableSystem>::write_inline_css(self, store, node, out) }
     #[inline] fn write_structural_css(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String) { <S as WebTableSystem>::write_structural_css(self, store, node, id_scope, out) }
     #[inline] fn class_tokens<'a>(&self, store: &'a NodeStore, node: NodeId) -> &'a str { <S as WebTableSystem>::class_tokens(self, store, node) }

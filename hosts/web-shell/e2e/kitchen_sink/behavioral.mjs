@@ -77,4 +77,36 @@ export async function runKitchenSinkBehavioralSuite({
     clickElement,
     pressKey,
   });
+
+  // Verify `WebAppController::unmount()` tears down an active Inspector ShadowRoot host synchronously
+  // while the `dev` bundle (with `inspector` enabled) is mounted, then restore the production
+  // `kitchen-sink` bundle so subsequent suites verify production code.
+  if (baseUrl) {
+    const unmountInspector = await evalJs(
+      cdp,
+      `(() => {
+        window.__nvController.set_inspector_flags(0x1f);
+        const before = Boolean(document.querySelector('body > [data-nv-inspector-host]'));
+        window.__nvController.unmount();
+        const after = Boolean(document.querySelector('[data-nv-inspector-host]'));
+        const flagsAfter = window.__nvController.inspector_flags();
+        return { before, after, flagsAfter };
+      })()`
+    );
+    if (!unmountInspector.before || unmountInspector.after || unmountInspector.flagsAfter !== 0) {
+      throw new Error(
+        `Expected unmount() to tear down active inspector ShadowRoot, got ${JSON.stringify(unmountInspector)}`
+      );
+    }
+    console.log("    PASS WebAppController.unmount() synchronously tore down active Inspector ShadowRoot");
+
+    await cdp.send("Page.navigate", { url: `${baseUrl}/?app=kitchen-sink&ws=off&reset=1` });
+    await waitForCondition(
+      cdp,
+      "production kitchen-sink bundle restored after Inspector behavioral suite",
+      () =>
+        window.__nvBundle === "kitchen-sink" &&
+        window.__nvController?.app_name === "KitchenSinkApp"
+    );
+  }
 }

@@ -43,11 +43,6 @@ impl WebShortcutsShowcaseHandle {
     pub fn flush(&self) {
         let _ = self.controller.pump_events();
     }
-
-    /// Renders the current surface HTML snapshot from `WebBackend`.
-    pub fn render_html(&self) -> String {
-        self.controller.render_html()
-    }
 }
 
 /// Mounts [`ShowcaseApp`] into `#<container_id>` using the detected browser [`PlatformKeyStyle`].

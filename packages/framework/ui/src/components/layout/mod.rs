@@ -345,7 +345,7 @@ pub fn Separator(
                 vertical: orientation.get() == Orientation::Vertical,
             };
             let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.separator)(&props)),
+                Some(sig) => sig.with(|rt| rt.resolve_separator(&props)),
                 None => crate::recipes::SeparatorRecipe.resolve_slots(&props),
             };
             merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
@@ -398,7 +398,7 @@ pub fn Card(
             variant: variant.get(),
         };
         let resolved = match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.card)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_card(&props)),
             None => CardRecipe.resolve_slots(&props),
         };
         merge_slot_and_class(resolved.root, slot_root.clone(), class.get())

@@ -37,7 +37,7 @@ use crate::theme::use_theme;
 fn resolve_dp(open: bool, disabled: bool) -> DatePickerSlots {
     let props = DatePickerRecipeProps { open, disabled };
     match try_use_recipe_theme() {
-        Some(sig) => sig.with(|rt| (rt.date_picker)(&props)),
+        Some(sig) => sig.with(|rt| rt.resolve_date_picker(&props)),
         None => DatePickerRecipe.resolve_slots(&props),
     }
 }

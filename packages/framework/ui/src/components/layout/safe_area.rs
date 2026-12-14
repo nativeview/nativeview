@@ -60,7 +60,7 @@ pub fn AppShell(
     let resolve_shell = move || {
         let props = AppShellRecipeProps::default();
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.app_shell)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_app_shell(&props)),
             None => AppShellRecipe.resolve_slots(&props),
         }
     };

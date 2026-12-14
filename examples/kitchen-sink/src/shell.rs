@@ -70,17 +70,20 @@ impl AppHandle {
         });
     }
 
-    pub fn toggle_inspector(self) -> bool {
+    pub fn toggle_inspector(self) -> Result<bool, nativeview_host_services::ServiceError> {
         let next = !self.inspector_open.peek();
-        self.inspector_open.set(next);
-        self.host.with(|host| {
-            let _ = host.invoke_sync(
-                nativeview_abi::SERVICE_WINDOW,
-                nativeview_abi::METHOD_WINDOW_SET_INSPECTOR,
-                &[],
-            );
-        });
-        next
+        self.host
+            .with(|host| {
+                host.invoke_sync(
+                    nativeview_abi::SERVICE_WINDOW,
+                    nativeview_abi::METHOD_WINDOW_SET_INSPECTOR,
+                    &[],
+                )
+            })
+            .map(|_| {
+                self.inspector_open.set(next);
+                next
+            })
     }
 }
 

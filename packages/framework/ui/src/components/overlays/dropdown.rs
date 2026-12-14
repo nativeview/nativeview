@@ -152,7 +152,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
             disabled,
         };
         let s = match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.dropdown_menu)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_dropdown_menu(&props)),
             None => DropdownMenuRecipe.resolve_slots(&props),
         };
         (s.content, s.item, s.item_label)
@@ -353,7 +353,7 @@ pub fn DropdownMenu(
             ..DropdownMenuRecipeProps::default()
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.dropdown_menu)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_dropdown_menu(&props)),
             None => DropdownMenuRecipe.resolve_slots(&props),
         }
     };

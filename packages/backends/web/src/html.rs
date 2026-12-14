@@ -51,6 +51,7 @@ pub fn write_attr(name: &str, val: &str, out: &mut String) {
 
 /// The `(name, whole attribute)` pairs of serialized attributes (` name="value"` or ` name`, as
 /// [`write_attr`] and boolean attributes emit them; values are escaped, so `"` only delimits).
+#[cfg(feature = "ssr")]
 pub(crate) fn serialized_attrs(attrs: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut rest = attrs;
     std::iter::from_fn(move || {
@@ -71,6 +72,7 @@ pub(crate) fn serialized_attrs(attrs: &str) -> impl Iterator<Item = (&str, &str)
 }
 
 /// Appends the serialized attributes of `src` whose names `keep` accepts.
+#[cfg(feature = "ssr")]
 pub(crate) fn push_attrs_where(src: &str, keep: impl Fn(&str) -> bool, out: &mut String) {
     for (name, whole) in serialized_attrs(src) {
         if keep(name) {
@@ -79,7 +81,7 @@ pub(crate) fn push_attrs_where(src: &str, keep: impl Fn(&str) -> bool, out: &mut
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ssr"))]
 #[test]
 fn serialized_attrs_split_valued_and_boolean_attributes() {
     let src = r#" a="1" disabled data-x="q &quot;x&quot; y" b="" autofocus"#;

@@ -16,11 +16,23 @@ nativeview_test_support::install_counting_allocator!();
 fn register_installs_the_{{snake}}_table_system() {
     let mut registry = {{registry}}::new();
     nativeview_{{snake}}_{{leaf}}::register(&mut registry);
+{{#leaf_web}}
+    assert_eq!(registry.len(), 1);
+    assert!(
+        registry.contains({{pascal}}::slot()),
+        "the {{cap}} {{leaf}} leaf is registered"
+    );
+    assert_eq!(registry.order_slots(), &[{{pascal}}::slot()]);
+
+    let (found, allocs) = count_allocs(|| (0..64).all(|_| registry.contains(black_box({{pascal}}::slot()))));
+{{/leaf_web}}
+{{^leaf_web}}
     assert_eq!(registry.iter().len(), 1);
     let system = registry.get({{pascal}}::slot()).expect("the {{cap}} {{leaf}} leaf is registered");
     assert_eq!(system.slot(), {{pascal}}::slot());
 
     let (found, allocs) = count_allocs(|| (0..64).all(|_| registry.get(black_box({{pascal}}::slot())).is_some()));
+{{/leaf_web}}
     assert!(found);
     assert_eq!(allocs, 0, "table-system lookup must make 0 heap allocations");
 }

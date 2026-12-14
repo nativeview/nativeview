@@ -2,7 +2,6 @@
 //! (`render_ssr`, `render_ssr_document`, `render_html`) directly over `NodeStore` + `WebTableRegistry`,
 //! sharing one recursive emitter with streaming shells and slot deltas (`crate::ssr_stream`).
 
-pub(crate) mod snapshot_codec;
 pub mod ssg;
 pub mod stream;
 pub mod streaming;
@@ -10,7 +9,6 @@ pub mod variants;
 
 use core::fmt::Write as _;
 
-use nativeview_abi::Xxh64Hasher;
 use nativeview_tables::tables::TextContent;
 use nativeview_store::{NodeId, NodeStore};
 
@@ -228,32 +226,6 @@ pub(crate) fn push_ssr_style_tag(ssr: &SsrOutput, nonce: Option<&str>, out: &mut
 }
 
 impl WebBackend {
-    /// Computes a deterministic XXH64 structural hash of `store` for `data-nv-ssr-hash`.
-    pub fn compute_ssr_tree_hash(&self, store: &NodeStore) -> u64 {
-        let mut hash = Xxh64Hasher::new(0);
-        let mut stack: Vec<(NodeId, bool)> = vec![(NodeId::ROOT, true)];
-        while let Some((id, enter)) = stack.pop() {
-            if !enter {
-                hash.update(&[0xFF]);
-                continue;
-            }
-            if !store.is_live(id) {
-                continue;
-            }
-            let (tag, _) = self.renderer.registry().resolve_tag(store, id);
-            hash.update(&id.raw().to_le_bytes());
-            hash.update(tag.as_bytes());
-            if let Some(t) = store.try_row::<TextContent>(id) {
-                hash.update(t.text().as_bytes());
-            }
-            stack.push((id, false));
-            for &cid in store.children(id).iter().rev() {
-                stack.push((cid, true));
-            }
-        }
-        hash.digest()
-    }
-
     /// Emits a self-contained HTML fragment for `store` (used by tests, benchmarks, and fragments).
     pub fn render_html(&self, store: &NodeStore) -> String {
         self.render_ssr(store).html

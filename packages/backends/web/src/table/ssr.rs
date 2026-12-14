@@ -1,20 +1,28 @@
 //! Deterministic SSR rendering for [`WebStoreRenderer`] and shared core SSR attribute emission.
 
+#[cfg(feature = "ssr")]
 use core::fmt::Write as _;
 
+#[cfg(feature = "ssr")]
 use nativeview_store::{NodeId, NodeStore};
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
+use nativeview_tables::tables::Direction;
+#[cfg(feature = "ssr")]
 use nativeview_tables::tables::{
-    DebugId, Direction, DragDrop, Interaction, Layout, Overlay, PointerCaptureMode, Scroll,
-    TextContent, Transform, Typography, Visibility, Visual,
+    DebugId, DragDrop, Interaction, Layout, Overlay, PointerCaptureMode, Scroll, TextContent,
+    Transform, Typography, Visibility, Visual,
 };
 
+#[cfg(feature = "ssr")]
 use super::WebStoreRenderer;
+#[cfg(feature = "ssr")]
 use crate::html::{close_html_element, is_void_html_tag, push_text_escaped, write_attr};
 
 /// Resolves the HTML `tabindex` emitted for a node with an [`Interaction`] row: explicit
 /// `tab_index` always wins; otherwise a non-disabled `focusable(true)` node on a non-natively-
 /// focusable HTML tag (such as `<div role="tab">` or an `<a>` without a valid non-empty `href`)
 /// gets `tabindex="0"` in both SSR and live DOM.
+#[cfg(any(target_arch = "wasm32", feature = "ssr", test))]
 #[inline]
 pub(crate) fn effective_tab_index(
     tag: &str,
@@ -36,6 +44,7 @@ pub(crate) fn effective_tab_index(
 }
 
 /// Returns `true` when plugin-emitted SSR attribute markup contains a non-empty `href="..."`.
+#[cfg(feature = "ssr")]
 #[inline]
 pub(crate) fn ssr_attrs_has_non_empty_href(attrs: &str) -> bool {
     let bytes = attrs.as_bytes();
@@ -52,6 +61,7 @@ pub(crate) fn ssr_attrs_has_non_empty_href(attrs: &str) -> bool {
 }
 
 /// Maps explicit [`Direction`] to the HTML `dir` attribute value (`None` for `Inherit`).
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 #[inline]
 pub(crate) const fn direction_attr(dir: Direction) -> Option<&'static str> {
     match dir {
@@ -111,6 +121,7 @@ pub(crate) fn write_plugin_ssr_attrs(
 
 /// Emits plugin SSR attributes followed by core table SSR attributes, dropping any core attribute
 /// name already owned by a plugin (matching live DOM ownership in [`WebStoreRenderer`]).
+#[cfg(feature = "ssr")]
 pub(crate) fn write_plugin_and_core_ssr_attrs(
     registry: &crate::table_system::WebTableRegistry,
     store: &NodeStore,
@@ -121,10 +132,7 @@ pub(crate) fn write_plugin_and_core_ssr_attrs(
     out: &mut String,
 ) {
     let plugin_attrs_start = out.len();
-    #[cfg(feature = "ssr")]
     write_plugin_ssr_attrs(registry, store, id, tag, active, id_scope, out);
-    #[cfg(not(feature = "ssr"))]
-    let _ = active;
     let has_href =
         tag.eq_ignore_ascii_case("a") && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
     let skip_tabindex = registry.owns_tabindex(store, id);
@@ -145,6 +153,7 @@ pub(crate) fn write_plugin_and_core_ssr_attrs(
 /// Emits shared core HTML attributes (`DebugId`, `Interaction`, `Accessibility`) for a
 /// single `NodeStore` node, used by both [`crate::WebBackend::render_ssr`] and
 /// [`WebStoreRenderer::render_ssr`].
+#[cfg(feature = "ssr")]
 pub(crate) fn write_core_ssr_attrs(
     store: &NodeStore,
     id: NodeId,
@@ -229,6 +238,7 @@ pub(crate) fn write_core_ssr_attrs(
     }
 }
 
+#[cfg(feature = "ssr")]
 impl WebStoreRenderer {
     /// Renders deterministic SSR HTML directly from `store` + installed [`super::WebTableSystem`] plugins.
     pub fn render_ssr(&self, store: &NodeStore, root: NodeId) -> String {
@@ -323,7 +333,6 @@ impl WebStoreRenderer {
         }
 
         // Uniform plugin SSR inner HTML (e.g. Svg, WebHtml)
-        #[cfg(any(feature = "ssr", feature = "hydrate"))]
         let owned_inner = {
             let inner_mask = active & self.registry.ssr_inner_mask();
             inner_mask != 0
@@ -334,10 +343,7 @@ impl WebStoreRenderer {
                     })
                     .is_some()
         };
-        #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
-        let owned_inner = false;
 
-        #[cfg(feature = "ssr")]
         let owned_text = {
             let text_mask = active & self.registry.ssr_text_mask();
             !owned_inner
@@ -349,8 +355,6 @@ impl WebStoreRenderer {
                     })
                     .is_some()
         };
-        #[cfg(not(feature = "ssr"))]
-        let owned_text = false;
 
         if !owned_inner && !owned_text {
             if let Some(tc) = store.try_row::<TextContent>(node) {
