@@ -234,3 +234,31 @@ fn http_rpc_future_drop_cancels_inflight_backend_request_promptly() {
     release.store(true, Ordering::Release);
     let _ = server.join();
 }
+
+#[test]
+fn http_rpc_transport_does_not_misclassify_304_as_redirect() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf);
+            let resp = "HTTP/1.1 304 Not Modified\r\nETag: \"abc\"\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+
+    let engine = Arc::new(DirectHttpEngine::with_client(HttpClient::with_ssrf_policy(
+        SsrfPolicy::AllowLoopback,
+    )));
+    let cfg = HttpRpcConfig::new(format!("http://{addr}")).with_timeout_ms(5_000);
+    let transport = HttpRpcTransport::new(engine, cfg);
+
+    let err = block_on(call::<Double>(&transport, &1)).expect_err("304 without body is not ok");
+    assert!(
+        !matches!(err, RpcError::Transport(ref te) if te.kind == TransportErrorKind::Redirect),
+        "304 Not Modified must not be classified as TransportErrorKind::Redirect, got {err:?}"
+    );
+    let _ = server.join();
+}

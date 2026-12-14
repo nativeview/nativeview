@@ -208,7 +208,7 @@ fn map_http_response_to_rpc(res: Result<HttpResponse, NvModStatus>) -> Result<Ra
             body,
             ..
         }) => {
-            if (300..400).contains(&status) {
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 return Err(TransportError::redirect(format!(
                     "unexpected HTTP {status} redirect during RPC call",
                 )));

@@ -61,7 +61,7 @@ impl Transport for FetchTransport {
                 let (method, cache_mode, url, body_slice): (&str, &str, String, &[u8]) = if use_get {
                     (
                         "GET",
-                        "default",
+                        self.config.query_cache_mode.as_js_str(),
                         self.config.build_get_url(req.name, &req.body),
                         &[],
                     )

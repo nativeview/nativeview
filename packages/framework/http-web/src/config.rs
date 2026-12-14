@@ -34,6 +34,38 @@ impl CredentialsMode {
     }
 }
 
+/// Browser Fetch `cache` mode for read-only `GET` query RPC requests.
+///
+/// Defaults to [`FetchCacheMode::NoCache`] so every `GET` query revalidates with the server or
+/// CDN via `If-None-Match` / `304 Not Modified`, preventing stale browser-cached `200` responses
+/// after mutations emit `Nv-Invalidate`, while preserving `ETag` bandwidth savings, TLS 1.3 /
+/// QUIC 0-RTT, and shared CDN edge caching for `QueryCachePolicy::Public` endpoints.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FetchCacheMode {
+    /// Browser `cache: "no-cache"` (default): always sends a conditional revalidation request
+    /// (`If-None-Match` -> `304 Not Modified`) so `Nv-Invalidate` never reads stale browser cache.
+    #[default]
+    NoCache = 0,
+    /// Browser `cache: "default"`: honors server `Cache-Control: max-age` directly from the
+    /// browser HTTP cache without network revalidation until fresh lifetime expires.
+    Default = 1,
+    /// Browser `cache: "no-store"`: bypasses browser HTTP cache storage completely.
+    NoStore = 2,
+}
+
+impl FetchCacheMode {
+    /// Returns the JavaScript Fetch API string value (`"no-cache"`, `"default"`, or `"no-store"`).
+    #[inline]
+    pub const fn as_js_str(self) -> &'static str {
+        match self {
+            Self::NoCache => "no-cache",
+            Self::Default => "default",
+            Self::NoStore => "no-store",
+        }
+    }
+}
+
 /// Configuration for [`crate::FetchTransport`].
 ///
 /// # Examples
@@ -62,9 +94,11 @@ pub struct FetchConfig {
     /// (default: `4 MiB`, aligned with [`CborLimits::DEFAULT`]).
     pub max_response_bytes: usize,
     /// When `true` (default), sends read-only `Query` RPCs whose encoded CBOR payload is at most
-    /// [`Self::max_get_query_bytes`] via `GET ?q=<base64url(cbor)>` with `cache: "default"`,
-    /// enabling browser HTTP caching, `ETag`/`304`, and TLS 1.3 / QUIC 0-RTT early data.
+    /// [`Self::max_get_query_bytes`] via `GET ?q=<base64url(cbor)>` using [`Self::query_cache_mode`],
+    /// enabling `ETag`/`304` revalidation, CDN caching, and TLS 1.3 / QUIC 0-RTT early data.
     pub use_get_for_queries: bool,
+    /// Browser Fetch `cache` mode for `GET` query RPCs (default: [`FetchCacheMode::NoCache`]).
+    pub query_cache_mode: FetchCacheMode,
     /// Maximum raw CBOR byte length for `GET` query requests before falling back to `POST`
     /// (default: [`DEFAULT_MAX_GET_QUERY_BYTES`]).
     pub max_get_query_bytes: usize,
@@ -88,6 +122,7 @@ impl FetchConfig {
             timeout_ms: DEFAULT_FETCH_TIMEOUT_MS,
             max_response_bytes: CborLimits::DEFAULT.max_bytes,
             use_get_for_queries: true,
+            query_cache_mode: FetchCacheMode::NoCache,
             max_get_query_bytes: DEFAULT_MAX_GET_QUERY_BYTES,
             auth_header: None,
         }
@@ -132,6 +167,14 @@ impl FetchConfig {
     #[inline]
     pub fn with_get_for_queries(mut self, enabled: bool) -> Self {
         self.use_get_for_queries = enabled;
+        self
+    }
+
+    /// Sets the browser Fetch `cache` mode for `GET` query RPC requests
+    /// (default: [`FetchCacheMode::NoCache`]).
+    #[inline]
+    pub fn with_query_cache_mode(mut self, mode: FetchCacheMode) -> Self {
+        self.query_cache_mode = mode;
         self
     }
 

@@ -59,7 +59,11 @@ export function nvStartFetch(method, cacheMode, url, body, ct, creds, auth, time
       } else {
         res = await globalThis.fetch(url, makeInit());
       }
-      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+      if (
+        res.type === "opaqueredirect" ||
+        res.status === 301 || res.status === 302 || res.status === 303 ||
+        res.status === 307 || res.status === 308
+      ) {
         try { await res.body?.cancel(); } catch (_) {}
         throw { k: "redirect", m: "unexpected HTTP redirect" };
       }

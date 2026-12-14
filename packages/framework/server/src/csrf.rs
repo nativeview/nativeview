@@ -149,6 +149,14 @@ impl CsrfPolicy {
         !self.allowed_origins.is_empty()
     }
 
+    /// Returns `true` when `incoming` matches one of the configured canonical allowed origins.
+    #[inline]
+    pub(crate) fn is_origin_allowed(&self, incoming: &str) -> bool {
+        self.allowed_origins
+            .iter()
+            .any(|allowed| origin_matches_canonical(allowed, incoming))
+    }
+
     /// Validates origin & fetch-metadata rules for a state-changing request without allocating.
     pub fn check_origin(
         &self,
@@ -203,11 +211,7 @@ impl CsrfPolicy {
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
                 return Err(PolicyRejection::forbidden("rejected null or empty Origin"));
             }
-            if !self
-                .allowed_origins
-                .iter()
-                .any(|allowed| origin_matches_canonical(allowed, trimmed))
-            {
+            if !self.is_origin_allowed(trimmed) {
                 return Err(PolicyRejection::forbidden(
                     "Origin does not match configured canonical origins",
                 ));

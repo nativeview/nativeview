@@ -1,7 +1,9 @@
 //! Native contract tests for `FetchConfig`, URL formatting, bearer token validation,
 //! `CredentialsMode`, and `BrowserClock` monotonicity.
 
-use nativeview_http_web::{BrowserClock, CredentialsMode, FetchConfig, FetchTransport};
+use nativeview_http_web::{
+    BrowserClock, CredentialsMode, FetchCacheMode, FetchConfig, FetchTransport,
+};
 use nativeview_query::Clock;
 use nativeview_rpc::{
     call, encode_get_query_param, procedures, Effect, RpcError, TransportErrorKind,
@@ -52,6 +54,13 @@ fn fetch_config_get_query_selection_and_url_formatting() {
     let cfg = FetchConfig::same_origin();
     assert!(cfg.use_get_for_queries);
     assert_eq!(cfg.max_get_query_bytes, DEFAULT_MAX_GET_QUERY_BYTES);
+    assert_eq!(cfg.query_cache_mode, FetchCacheMode::NoCache);
+    assert_eq!(cfg.query_cache_mode.as_js_str(), "no-cache");
+
+    let cached = FetchConfig::same_origin().with_query_cache_mode(FetchCacheMode::Default);
+    assert_eq!(cached.query_cache_mode, FetchCacheMode::Default);
+    assert_eq!(cached.query_cache_mode.as_js_str(), "default");
+    assert_eq!(FetchCacheMode::NoStore.as_js_str(), "no-store");
 
     // Small Query -> GET; large Query (> 2048) -> POST; Action -> always POST.
     assert!(cfg.should_use_get(Effect::Query, 0));

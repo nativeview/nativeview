@@ -14,12 +14,12 @@ use bytes::Bytes;
 use http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
     ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ACCESS_CONTROL_MAX_AGE,
-    ACCESS_CONTROL_REQUEST_METHOD, CONTENT_TYPE, COOKIE, ORIGIN, VARY,
+    ACCESS_CONTROL_REQUEST_METHOD, CONTENT_TYPE, ORIGIN, VARY,
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
 use nativeview_rpc::{RpcStatus, HEADER_ERROR_KIND, HEADER_INVALIDATE};
 
-use crate::auth::extract_bearer_token_strict;
+use crate::cache::strip_cookie_for_auth;
 use crate::csrf::{canonicalize_origin, origin_matches_canonical, single_header_str};
 use crate::response::{protocol_error_response, PreflightError};
 
@@ -264,23 +264,11 @@ impl CorsPolicy {
             )
             .with_cors_origin(Some(origin_idx))
         })?;
-        match extract_bearer_token_strict(headers) {
-            Ok(Some(_)) => {
-                headers.remove(COOKIE);
-            }
-            Err(_) => {
-                return Err(PreflightError::protocol(
-                    RpcStatus::PermissionDenied,
-                    "duplicate or invalid Authorization header",
-                )
-                .with_cors_origin(Some(origin_idx)));
-            }
-            Ok(None) => {
-                if !self.allow_credentials || !csrf_allows_cookies {
-                    headers.remove(COOKIE);
-                }
-            }
-        }
+        strip_cookie_for_auth(
+            headers,
+            self.allow_credentials && csrf_allows_cookies,
+            Some(origin_idx),
+        )?;
         Ok(())
     }
 
@@ -292,7 +280,7 @@ impl CorsPolicy {
     }
 }
 
-fn append_vary_origin(headers: &mut HeaderMap) {
+pub(crate) fn append_vary_origin(headers: &mut HeaderMap) {
     let already_has_origin = headers.get_all(VARY).iter().any(|val| {
         val.to_str().is_ok_and(|s| {
             s.split(',')

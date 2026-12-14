@@ -204,8 +204,9 @@ fn cbor_query_and_action_with_invalidate_tags_and_wildcard() {
     );
     assert_eq!(
         rep.header_values("cache-control"),
-        vec![b"private, no-cache".as_slice()]
+        vec![b"no-store".as_slice()]
     );
+    assert!(rep.header_values("etag").is_empty());
     assert_eq!(decode_cbor::<String>(&rep.body), "bearer-user:hello-edge");
 
     // 2. CBOR action emitting Nv-Invalidate tags.

@@ -6,16 +6,17 @@ use http::header::{
     ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH, ORIGIN,
     VARY,
 };
-use http::{Method, Request, StatusCode};
+use http::{HeaderMap, Method, Request, StatusCode};
 use nativeview_rpc::{
-    encode_get_query_param, format_rpc_get_url, procedures, CborCodec, QueryCachePolicy, RpcCodec,
-    CONTENT_TYPE_CBOR, CONTENT_TYPE_ERROR_JSON, CONTENT_TYPE_FORM_URLENCODED,
+    encode_get_query_param, format_rpc_get_url, procedures, BoxFuture, CborCodec, QueryCachePolicy,
+    RpcCodec, CONTENT_TYPE_CBOR, CONTENT_TYPE_ERROR_JSON, CONTENT_TYPE_FORM_URLENCODED,
 };
 use nativeview_server::{
-    AnonymousAuth, CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig,
+    AnonymousAuth, AuthError, AuthResolver, CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server,
+    ServerConfig,
 };
 
-use crate::{block_on, build_test_server, DemoErr, Ping, Rename, RenameReq};
+use crate::{block_on, build_test_server, DemoErr, Ping, RenameReq};
 
 procedures! {
     query PublicFeed = "demo.v1.Feed/Public" (u64) -> u64, DemoErr;
@@ -304,7 +305,8 @@ fn custom_query_cache_policies_emit_exact_headers_and_cors_get() {
     assert!(!sens_resp.headers().contains_key(ETAG));
     assert!(!sens_resp.headers().contains_key(VARY));
 
-    // 3. PrivateMaxAge policy.
+    // 3. PrivateMaxAge policy without request Origin on a CORS-enabled server still emits
+    //    `Vary: Origin` on both 200 and 304 to prevent shared-cache CORS poisoning.
     let priv_url = format_rpc_get_url("", "/rpc", "demo.v1.Feed/Private", &encode_u64(3));
     let priv_req = Request::builder()
         .method(Method::GET)
@@ -317,9 +319,274 @@ fn custom_query_cache_policies_emit_exact_headers_and_cors_get() {
         priv_resp.headers().get(CACHE_CONTROL).unwrap(),
         "private, max-age=15, stale-while-revalidate=45"
     );
+    let priv_varies: Vec<&str> = priv_resp
+        .headers()
+        .get_all(VARY)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert!(priv_varies.contains(&"Cookie, Authorization, Accept"));
+    assert!(priv_varies.contains(&"Origin"));
+    let priv_etag = priv_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let priv_304_req = Request::builder()
+        .method(Method::GET)
+        .uri(&priv_url)
+        .header(IF_NONE_MATCH, priv_etag.as_str())
+        .body(Bytes::new())
+        .unwrap();
+    let priv_304_resp = block_on(server.handle_request(priv_304_req));
+    assert_eq!(priv_304_resp.status(), StatusCode::NOT_MODIFIED);
+    let priv_304_varies: Vec<&str> = priv_304_resp
+        .headers()
+        .get_all(VARY)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert!(priv_304_varies.contains(&"Cookie, Authorization, Accept"));
+    assert!(priv_304_varies.contains(&"Origin"));
+}
+
+#[test]
+fn non_cors_cookie_get_enforces_sec_fetch_site_and_origin() {
+    let server = build_test_server();
+    let url = format_rpc_get_url("", "/rpc", "demo.v1.Health/Ping", &encode_u64(10));
+
+    // Cross-site and same-site Sec-Fetch-Site with Cookie -> 403 Forbidden.
+    for bad_site in ["cross-site", "same-site"] {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .header(COOKIE, "nv_session=web-cookie")
+            .header("sec-fetch-site", bad_site)
+            .body(Bytes::new())
+            .unwrap();
+        assert_eq!(
+            block_on(server.handle_request(req)).status(),
+            StatusCode::FORBIDDEN,
+            "Sec-Fetch-Site: {bad_site} with Cookie must be rejected"
+        );
+    }
+
+    // Disallowed or null Origin with Cookie -> 403 Forbidden.
+    for bad_origin in ["https://evil.example.com", "null"] {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .header(COOKIE, "nv_session=web-cookie")
+            .header(ORIGIN, bad_origin)
+            .body(Bytes::new())
+            .unwrap();
+        assert_eq!(
+            block_on(server.handle_request(req)).status(),
+            StatusCode::FORBIDDEN,
+            "disallowed Origin {bad_origin} with Cookie must be rejected"
+        );
+    }
+
+    // Same-origin / none Sec-Fetch-Site with Cookie -> 200 OK.
+    for ok_site in ["same-origin", "none"] {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .header(COOKIE, "nv_session=web-cookie")
+            .header("sec-fetch-site", ok_site)
+            .body(Bytes::new())
+            .unwrap();
+        assert_eq!(
+            block_on(server.handle_request(req)).status(),
+            StatusCode::OK,
+            "Sec-Fetch-Site: {ok_site} with Cookie should succeed"
+        );
+    }
+
+    // Bearer auth strips Cookie and is not blocked by cross-site Sec-Fetch-Site.
+    let bearer_req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .header(AUTHORIZATION, "Bearer native-token")
+        .header(COOKIE, "nv_session=web-cookie")
+        .header("sec-fetch-site", "cross-site")
+        .header(ORIGIN, "https://evil.example.com")
+        .body(Bytes::new())
+        .unwrap();
     assert_eq!(
-        priv_resp.headers().get(VARY).unwrap(),
-        "Cookie, Authorization, Accept"
+        block_on(server.handle_request(bearer_req)).status(),
+        StatusCode::OK
     );
-    assert!(priv_resp.headers().contains_key(ETAG));
+}
+
+#[derive(Clone, Copy)]
+struct OptionalPrincipalAuth;
+
+impl AuthResolver<(), Option<String>> for OptionalPrincipalAuth {
+    fn try_resolve_sync(
+        &self,
+        _state: &(),
+        headers: &HeaderMap,
+    ) -> Option<Result<Option<String>, AuthError>> {
+        if let Some(auth) = headers.get(AUTHORIZATION) {
+            return Some(Ok(Some(format!(
+                "auth:{}",
+                auth.to_str().unwrap_or_default()
+            ))));
+        }
+        if let Some(cookie) = headers.get(COOKIE) {
+            return Some(Ok(Some(format!(
+                "cookie:{}",
+                cookie.to_str().unwrap_or_default()
+            ))));
+        }
+        Some(Ok(None))
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        state: &'a (),
+        headers: &'a HeaderMap,
+    ) -> BoxFuture<'a, Result<Option<String>, AuthError>> {
+        let res = self.try_resolve_sync(state, headers).unwrap();
+        Box::pin(async move { res })
+    }
+}
+
+#[test]
+fn public_cache_policy_strips_credentials_before_auth_and_handler() {
+    let mut reg = RpcRegistry::<(), Option<String>>::builder();
+    reg.register::<PublicFeed, _, _>(|cx: Cx<(), Option<String>>, n: u64| async move {
+        assert!(
+            cx.principal.is_none(),
+            "Public query must never receive an authenticated principal"
+        );
+        assert!(
+            !cx.headers.contains_key(COOKIE),
+            "Public query Cx must not see Cookie"
+        );
+        assert!(
+            !cx.headers.contains_key(AUTHORIZATION),
+            "Public query Cx must not see Authorization"
+        );
+        Ok(n + 7)
+    })
+    .with_cache_policy(QueryCachePolicy::Public {
+        max_age_secs: 60,
+        s_maxage_secs: Some(300),
+        stale_while_revalidate_secs: 0,
+    });
+
+    let server = Server::new(
+        (),
+        reg.build(),
+        OptionalPrincipalAuth,
+        CsrfPolicy::allow_origins(["https://app.example.com"]),
+        ServerConfig::default(),
+    );
+
+    let url = format_rpc_get_url("", "/rpc", "demo.v1.Feed/Public", &encode_u64(5));
+
+    // Logged-in browser sending SameOrigin cookie still hits the public endpoint cleanly.
+    let cookie_req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .header(COOKIE, "nv_session=user-a")
+        .header("sec-fetch-site", "same-origin")
+        .body(Bytes::new())
+        .unwrap();
+    let cookie_resp = block_on(server.handle_request(cookie_req));
+    assert_eq!(cookie_resp.status(), StatusCode::OK);
+    let val: u64 = CborCodec::default()
+        .decode_bounded(cookie_resp.body())
+        .unwrap();
+    assert_eq!(val, 12);
+
+    // Caller sending Bearer token also has Authorization stripped before auth & Cx.
+    let bearer_req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .header(AUTHORIZATION, "Bearer secret-user-b")
+        .body(Bytes::new())
+        .unwrap();
+    let bearer_resp = block_on(server.handle_request(bearer_req));
+    assert_eq!(bearer_resp.status(), StatusCode::OK);
+}
+
+#[test]
+fn comma_combined_early_data_rejected_and_uniform_405_allow_and_post_skips_etag() {
+    let server = build_test_server();
+
+    // 1. Comma-combined Early-Data: `0, 1` and `1, 1` -> 425 Too Early; `0` -> not 425.
+    let body = Bytes::from(encode_u64(4));
+    for header_val in ["0, 1", "1, 1"] {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/rpc/demo.v1.Health/Ping")
+            .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
+            .header(AUTHORIZATION, "Bearer native-token")
+            .header("early-data", header_val)
+            .body(body.clone())
+            .unwrap();
+        assert_eq!(
+            block_on(server.handle_request(req)).status(),
+            StatusCode::TOO_EARLY,
+            "Early-Data: {header_val} must be rejected with 425"
+        );
+    }
+    let ok_early_zero = Request::builder()
+        .method(Method::POST)
+        .uri("/rpc/demo.v1.Health/Ping")
+        .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
+        .header(AUTHORIZATION, "Bearer native-token")
+        .header("early-data", "0")
+        .body(body.clone())
+        .unwrap();
+    let post_resp = block_on(server.handle_request(ok_early_zero));
+    assert_eq!(post_resp.status(), StatusCode::OK);
+
+    // 2. POST fallback to a Query skips ETag hashing and emits Cache-Control: no-store.
+    assert_eq!(post_resp.headers().get(CACHE_CONTROL).unwrap(), "no-store");
+    assert!(!post_resp.headers().contains_key(ETAG));
+    assert!(!post_resp.headers().contains_key(VARY));
+
+    // 3. Uniform 405 Allow header on non-GET/POST methods prevents procedure enumeration.
+    for path in [
+        "/rpc/demo.v1.Health/Ping",
+        "/rpc/demo.v1.Issues/Rename",
+        "/rpc/secret.v1.Unknown/Probe",
+    ] {
+        let req = Request::builder()
+            .method(Method::PUT)
+            .uri(path)
+            .body(Bytes::new())
+            .unwrap();
+        let resp = block_on(server.handle_request(req));
+        assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(resp.headers().get(ALLOW).unwrap(), "GET, POST");
+    }
+
+    // Same uniform Allow with CORS enabled -> `GET, POST, OPTIONS`.
+    let mut reg = RpcRegistry::<(), ()>::builder();
+    reg.register::<Ping, _, _>(|_cx: Cx<(), ()>, n: u64| async move { Ok(n) });
+    let cors_server = Server::new(
+        (),
+        reg.build(),
+        AnonymousAuth,
+        CsrfPolicy::allow_origins(["https://app.example.com"]),
+        ServerConfig::default().with_cors(CorsPolicy::allow_origins(["http://localhost:8080"])),
+    );
+    for path in ["/rpc/demo.v1.Health/Ping", "/rpc/secret.v1.Unknown/Probe"] {
+        let req = Request::builder()
+            .method(Method::DELETE)
+            .uri(path)
+            .body(Bytes::new())
+            .unwrap();
+        let resp = block_on(cors_server.handle_request(req));
+        assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(resp.headers().get(ALLOW).unwrap(), "GET, POST, OPTIONS");
+    }
 }

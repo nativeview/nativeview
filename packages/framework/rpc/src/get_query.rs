@@ -329,7 +329,7 @@ impl QueryCachePolicy {
 }
 
 /// Computes a strong `ETag` header value (`"<16-hex-xxh64>"`) over encoded response bytes using
-/// `xxh64` (zero FNV-1a).
+/// `xxh64`.
 pub fn format_etag_xxh64(body: &[u8]) -> String {
     let hash = xxh64(body, ETAG_SEED);
     format!("\"{hash:016x}\"")

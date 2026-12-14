@@ -2,45 +2,95 @@
 //! and RFC 8470 `Early-Data: 1` helpers for `nativeview-server`.
 
 use bytes::Bytes;
-use http::header::{ACCEPT, CACHE_CONTROL, ETAG, IF_NONE_MATCH, VARY};
+use http::header::{ACCEPT, CACHE_CONTROL, COOKIE, ETAG, IF_NONE_MATCH, ORIGIN, VARY};
 use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
-use nativeview_rpc::{if_none_match_matches, QueryCachePolicy};
+use nativeview_rpc::{
+    decode_get_query_param, if_none_match_matches, GetQueryError, QueryCachePolicy, RpcStatus,
+};
 
 use crate::auth::extract_bearer_token_strict;
-use crate::csrf::single_header_str;
+use crate::cors::append_vary_origin;
+use crate::csrf::{single_header_str, CsrfPolicy};
 use crate::response::PreflightError;
-use http::header::COOKIE;
-use nativeview_rpc::{decode_get_query_param, GetQueryError, RpcStatus};
 
 const HDR_EARLY_DATA: HeaderName = HeaderName::from_static("early-data");
 const HDR_SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
-/// Validates non-CORS `GET` RPC headers (no `Content-Type` required, checks `Accept`,
-/// `Sec-Fetch-Site`, and strict `Authorization` / `Cookie` stripping).
-pub(crate) fn check_same_origin_get_headers(
+/// Validates strict single `Authorization: Bearer` semantics and strips `Cookie` whenever Bearer
+/// auth is present or `allow_cookies` is `false`. Returns `Ok(true)` when Bearer auth is present.
+pub(crate) fn strip_cookie_for_auth(
     headers: &mut HeaderMap,
-    csrf_allows_cookies: bool,
-) -> Result<(), PreflightError> {
-    let _ = single_header_str(headers, &HDR_SEC_FETCH_SITE).map_err(|_| {
-        PreflightError::protocol(
-            RpcStatus::PermissionDenied,
-            "duplicate or invalid Sec-Fetch-Site header",
-        )
-    })?;
+    allow_cookies: bool,
+    cors_origin_idx: Option<usize>,
+) -> Result<bool, PreflightError> {
     match extract_bearer_token_strict(headers) {
         Ok(Some(_)) => {
             headers.remove(COOKIE);
+            Ok(true)
         }
+        Err(_) => Err(PreflightError::protocol(
+            RpcStatus::PermissionDenied,
+            "duplicate or invalid Authorization header",
+        )
+        .with_cors_origin(cors_origin_idx)),
+        Ok(None) => {
+            if !allow_cookies {
+                headers.remove(COOKIE);
+            }
+            Ok(false)
+        }
+    }
+}
+
+/// Validates non-CORS `GET` RPC headers (no `Content-Type` required): checks strict single
+/// `Sec-Fetch-Site` / `Origin` / `Authorization`, strips `Cookie` when Bearer auth is present
+/// or `CsrfPolicy::bearer_only()` is active, and enforces same-origin `Sec-Fetch-Site` +
+/// `Origin` rules whenever `Cookie` remains without Bearer auth.
+pub(crate) fn check_same_origin_get_headers(
+    headers: &mut HeaderMap,
+    csrf: &CsrfPolicy,
+) -> Result<(), PreflightError> {
+    let bad_fetch_site = match single_header_str(headers, &HDR_SEC_FETCH_SITE) {
         Err(_) => {
             return Err(PreflightError::protocol(
                 RpcStatus::PermissionDenied,
-                "duplicate or invalid Authorization header",
+                "duplicate or invalid Sec-Fetch-Site header",
             ));
         }
-        Ok(None) => {
-            if !csrf_allows_cookies {
-                headers.remove(COOKIE);
-            }
+        Ok(Some(site)) => {
+            let trimmed = site.trim();
+            !(trimmed.eq_ignore_ascii_case("same-origin") || trimmed.eq_ignore_ascii_case("none"))
+        }
+        Ok(None) => false,
+    };
+    let bad_origin = match single_header_str(headers, ORIGIN) {
+        Err(_) => {
+            return Err(PreflightError::protocol(
+                RpcStatus::PermissionDenied,
+                "duplicate or invalid Origin header",
+            ));
+        }
+        Ok(Some(origin_val)) => {
+            let trimmed = origin_val.trim();
+            trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("null")
+                || !csrf.is_origin_allowed(trimmed)
+        }
+        Ok(None) => false,
+    };
+    let has_bearer = strip_cookie_for_auth(headers, csrf.allows_cookies(), None)?;
+    if !has_bearer && headers.contains_key(COOKIE) {
+        if bad_fetch_site {
+            return Err(PreflightError::protocol(
+                RpcStatus::PermissionDenied,
+                "rejected by Sec-Fetch-Site policy",
+            ));
+        }
+        if bad_origin {
+            return Err(PreflightError::protocol(
+                RpcStatus::PermissionDenied,
+                "Origin does not match configured canonical origins",
+            ));
         }
     }
     Ok(())
@@ -70,10 +120,10 @@ pub(crate) fn decode_get_rpc_body(
 /// (`Early-Data: 1`, RFC 8470 §5.1).
 #[inline]
 pub(crate) fn has_early_data_header(headers: &HeaderMap) -> bool {
-    headers
-        .get_all(&HDR_EARLY_DATA)
-        .iter()
-        .any(|val| val.to_str().is_ok_and(|s| s.trim() == "1"))
+    headers.get_all(&HDR_EARLY_DATA).iter().any(|val| {
+        val.to_str()
+            .is_ok_and(|s| s.split(',').any(|part| part.trim() == "1"))
+    })
 }
 
 /// Validates optional `Accept` header(s) on `GET` RPC requests.
@@ -158,10 +208,13 @@ pub(crate) fn any_if_none_match_matches(values: &[String], strong_etag: &str) ->
 }
 
 /// Applies `Cache-Control`, `Vary`, and optional `ETag` headers for `policy`.
+/// When `cors_enabled` is `true` and the response is cacheable, ensures `Vary` includes `Origin`
+/// even when the request carried no `Origin` header to prevent shared-cache CORS poisoning.
 pub(crate) fn apply_cache_headers(
     headers: &mut HeaderMap,
     policy: QueryCachePolicy,
     etag: Option<&str>,
+    cors_enabled: bool,
 ) {
     let cc = policy.cache_control_header();
     if let Ok(val) = HeaderValue::from_str(&cc) {
@@ -171,6 +224,9 @@ pub(crate) fn apply_cache_headers(
     }
     if let Some(vary) = policy.vary_header() {
         headers.insert(VARY, HeaderValue::from_static(vary));
+        if cors_enabled {
+            append_vary_origin(headers);
+        }
     }
     if let Some(tag) = etag
         && let Ok(val) = HeaderValue::from_str(tag)
@@ -180,11 +236,15 @@ pub(crate) fn apply_cache_headers(
 }
 
 /// Builds a `304 Not Modified` response with `ETag`, `Cache-Control`, `Vary`, and empty body.
-pub(crate) fn not_modified_response(policy: QueryCachePolicy, etag: &str) -> Response<Bytes> {
+pub(crate) fn not_modified_response(
+    policy: QueryCachePolicy,
+    etag: &str,
+    cors_enabled: bool,
+) -> Response<Bytes> {
     let mut resp = Response::builder()
         .status(StatusCode::NOT_MODIFIED)
         .body(Bytes::new())
         .expect("304 response builds cleanly");
-    apply_cache_headers(resp.headers_mut(), policy, Some(etag));
+    apply_cache_headers(resp.headers_mut(), policy, Some(etag), cors_enabled);
     resp
 }

@@ -63,7 +63,7 @@ pub mod transport;
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub use broadcast::{attach_browser_sync, random_browser_sender_id, WebBroadcastTransport};
-pub use config::{CredentialsMode, FetchConfig, DEFAULT_FETCH_TIMEOUT_MS};
+pub use config::{CredentialsMode, FetchCacheMode, FetchConfig, DEFAULT_FETCH_TIMEOUT_MS};
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub use persist::WebStoragePersister;
 pub use transport::{

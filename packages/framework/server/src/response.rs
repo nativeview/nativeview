@@ -159,17 +159,17 @@ pub(crate) fn outcome_to_rpc_response<C: CodecFormat>(
     outcome: RpcHandlerOutcome,
     cache_policy: QueryCachePolicy,
     is_get: bool,
+    cors_enabled: bool,
     if_none_match: &[String],
     sanitizer: Option<&ErrorSanitizer>,
 ) -> Response<Bytes> {
     match outcome {
         RpcHandlerOutcome::Ok { body, invalidated } => {
-            let etag = cache_policy.emits_etag().then(|| format_etag_xxh64(&body));
+            let etag = (is_get && cache_policy.emits_etag()).then(|| format_etag_xxh64(&body));
             if let Some(ref tag) = etag
-                && is_get
                 && any_if_none_match_matches(if_none_match, tag)
             {
-                return not_modified_response(cache_policy, tag);
+                return not_modified_response(cache_policy, tag, cors_enabled);
             }
             let mut builder = Response::builder()
                 .status(StatusCode::OK)
@@ -179,7 +179,17 @@ pub(crate) fn outcome_to_rpc_response<C: CodecFormat>(
             }
             match builder.body(body) {
                 Ok(mut resp) => {
-                    apply_cache_headers(resp.headers_mut(), cache_policy, etag.as_deref());
+                    if is_get {
+                        apply_cache_headers(
+                            resp.headers_mut(),
+                            cache_policy,
+                            etag.as_deref(),
+                            cors_enabled,
+                        );
+                    } else {
+                        resp.headers_mut()
+                            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    }
                     resp
                 }
                 Err(_) => protocol_error_response_sanitized(

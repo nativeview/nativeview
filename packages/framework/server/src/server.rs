@@ -5,9 +5,11 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http::header::COOKIE;
+use http::header::{AUTHORIZATION, COOKIE};
 use http::{HeaderMap, Method, Request, Response};
-use nativeview_rpc::{CborCodec, CodecFormat, Effect, MaybeSend, MaybeSync, RpcStatus};
+use nativeview_rpc::{
+    CborCodec, CodecFormat, Effect, MaybeSend, MaybeSync, QueryCachePolicy, RpcStatus,
+};
 
 use crate::auth::{extract_bearer_token_strict, AuthResolver};
 use crate::cache::{
@@ -254,14 +256,11 @@ where
         let cors_enabled = self.inner.config.cors.is_some();
         let is_get = parts.method == Method::GET;
         if parts.method != Method::POST && !is_get {
-            let allow_get = self
-                .inner
-                .registry
-                .lookup_index(proc_name)
-                .is_some_and(|i| self.inner.registry.entry_at(i).effect == Effect::Query);
+            // Emit a uniform `Allow` header without looking up `proc_name` so unauthenticated
+            // callers cannot probe whether a procedure exists or is a Query vs Action.
             return Err(PreflightError::method_not_allowed(
                 "RPC endpoints require HTTP GET (Query) or POST",
-                allow_get,
+                true,
                 cors_enabled,
             ));
         }
@@ -287,7 +286,7 @@ where
                     self.inner.csrf.allows_cookies(),
                 )?;
             } else {
-                check_same_origin_get_headers(&mut parts.headers, self.inner.csrf.allows_cookies())?;
+                check_same_origin_get_headers(&mut parts.headers, &self.inner.csrf)?;
             }
         } else if let (Some(cors), Some(origin_idx)) = (&self.inner.config.cors, cors_origin_idx) {
             cors.check_rpc_headers(
@@ -339,6 +338,13 @@ where
         } else {
             None
         };
+
+        // Strip credentials before auth and handler execution for `Public` CDN-cacheable
+        // procedures so a logged-in user's response can never poison a shared cache.
+        if matches!(entry.cache_policy, QueryCachePolicy::Public { .. }) {
+            parts.headers.remove(COOKIE);
+            parts.headers.remove(AUTHORIZATION);
+        }
 
         let principal = self
             .resolve_principal(&parts.headers)
@@ -517,6 +523,7 @@ where
             outcome,
             entry.cache_policy,
             is_get,
+            self.inner.config.cors.is_some(),
             &if_none_match,
             self.inner.config.error_sanitizer.as_ref(),
         )
