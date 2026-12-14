@@ -5,6 +5,8 @@ nativeview_test_support::install_counting_allocator!();
 #[cfg(all(feature = "server", feature = "client"))]
 mod axum_adapter;
 #[cfg(all(feature = "server", feature = "client"))]
+mod get_query;
+#[cfg(all(feature = "server", feature = "client"))]
 mod h2c_multiplex;
 #[cfg(all(feature = "server", feature = "client"))]
 mod panic_and_tls;

@@ -75,6 +75,7 @@ pub mod cbor;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod form;
+pub mod get_query;
 pub mod procedure;
 pub mod protocol_json;
 pub mod status;
@@ -90,6 +91,12 @@ pub use devtools::{
 pub use form::{
     decode_form_urlencoded_limited, FieldError, FieldErrors, FormDecode, FormPairs,
     CONTENT_TYPE_FORM_URLENCODED, DEFAULT_MAX_FORM_FIELDS,
+};
+pub use get_query::{
+    decode_get_query_param, encode_get_query_param, encode_get_query_param_into,
+    encoded_base64url_len, format_etag_xxh64, format_rpc_get_url, format_rpc_get_url_into,
+    if_none_match_matches, GetQueryError, QueryCachePolicy, DEFAULT_MAX_GET_QUERY_BYTES,
+    GET_QUERY_PARAM_NAME,
 };
 pub use procedure::{
     assert_valid_procedure_name, is_valid_procedure_name, Action, Effect, EffectKind, ProcId,

@@ -7,30 +7,31 @@ use std::sync::Arc;
 use bytes::Bytes;
 use http::header::COOKIE;
 use http::{HeaderMap, Method, Request, Response};
-use nativeview_rpc::{
-    CborCodec, CodecFormat, Effect, FormPairs, MaybeSend, MaybeSync, RpcStatus,
-    CONTENT_TYPE_FORM_URLENCODED,
-};
+use nativeview_rpc::{CborCodec, CodecFormat, Effect, MaybeSend, MaybeSync, RpcStatus};
 
 use crate::auth::{extract_bearer_token_strict, AuthResolver};
-use crate::config::{normalize_prefix, strip_rpc_prefix, FormRoute, ServerConfig};
+use crate::cache::{
+    check_same_origin_get_headers, decode_get_rpc_body, extract_if_none_match,
+    has_early_data_header, validate_accept_header,
+};
+use crate::config::{normalize_prefix, strip_rpc_prefix, ServerConfig};
 use crate::csrf::CsrfPolicy;
 use crate::prepared::PreparedKind;
 pub use crate::prepared::{PreparedCors, PreparedRequest};
-use crate::registry::{Cx, FormHandlerOutcome, RpcRegistry, TagCollector};
+use crate::registry::{Cx, RpcRegistry, TagCollector};
 use crate::response::{
     form_outcome_to_response, outcome_to_rpc_response, protocol_error_response_sanitized,
-    FormOutcome, PreflightError,
+    PreflightError,
 };
 
 static NEXT_SERVER_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct ServerInner<S, U, A, C> {
-    server_id: u64,
-    state: S,
+    pub(crate) server_id: u64,
+    pub(crate) state: S,
     pub(crate) registry: RpcRegistry<S, U, C>,
     auth: A,
-    csrf: CsrfPolicy,
+    pub(crate) csrf: CsrfPolicy,
     pub(crate) config: ServerConfig,
     rpc_prefix_clean: String,
 }
@@ -251,9 +252,16 @@ where
         }
 
         let cors_enabled = self.inner.config.cors.is_some();
-        if parts.method != Method::POST {
+        let is_get = parts.method == Method::GET;
+        if parts.method != Method::POST && !is_get {
+            let allow_get = self
+                .inner
+                .registry
+                .lookup_index(proc_name)
+                .is_some_and(|i| self.inner.registry.entry_at(i).effect == Effect::Query);
             return Err(PreflightError::method_not_allowed(
-                "RPC endpoints require HTTP POST",
+                "RPC endpoints require HTTP GET (Query) or POST",
+                allow_get,
                 cors_enabled,
             ));
         }
@@ -269,7 +277,19 @@ where
             None
         };
 
-        if let (Some(cors), Some(origin_idx)) = (&self.inner.config.cors, cors_origin_idx) {
+        if is_get {
+            validate_accept_header(&parts.headers, C::CONTENT_TYPE)
+                .map_err(|msg| PreflightError::not_acceptable(msg).with_cors_origin(cors_origin_idx))?;
+            if let (Some(cors), Some(origin_idx)) = (&self.inner.config.cors, cors_origin_idx) {
+                cors.check_get_rpc_headers(
+                    &mut parts.headers,
+                    origin_idx,
+                    self.inner.csrf.allows_cookies(),
+                )?;
+            } else {
+                check_same_origin_get_headers(&mut parts.headers, self.inner.csrf.allows_cookies())?;
+            }
+        } else if let (Some(cors), Some(origin_idx)) = (&self.inner.config.cors, cors_origin_idx) {
             cors.check_rpc_headers(
                 &mut parts.headers,
                 C::CONTENT_TYPE,
@@ -293,6 +313,32 @@ where
                     .with_cors_origin(cors_origin_idx),
             );
         };
+        let entry = self.inner.registry.entry_at(entry_idx);
+
+        if is_get && entry.effect == Effect::Action {
+            return Err(PreflightError::method_not_allowed(
+                "Action RPC procedures require HTTP POST",
+                false,
+                cors_enabled,
+            )
+            .with_cors_origin(cors_origin_idx));
+        }
+        if !is_get && has_early_data_header(&parts.headers) {
+            return Err(
+                PreflightError::too_early("0-RTT Early-Data is not permitted on POST RPC requests")
+                    .with_cors_origin(cors_origin_idx),
+            );
+        }
+
+        let get_body = if is_get {
+            Some(decode_get_rpc_body(
+                parts.uri.query(),
+                self.inner.config.max_body_bytes,
+                cors_origin_idx,
+            )?)
+        } else {
+            None
+        };
 
         let principal = self
             .resolve_principal(&parts.headers)
@@ -305,65 +351,7 @@ where
                 principal,
                 headers: core::mem::take(&mut parts.headers),
                 cors_origin_idx,
-            },
-        })
-    }
-
-    async fn preflight_form_route(
-        &self,
-        parts: &mut http::request::Parts,
-        route: &FormRoute,
-    ) -> Result<(usize, U, HeaderMap), PreflightError> {
-        if parts.method != Method::POST {
-            return Err(PreflightError::method_not_allowed(
-                "form action requires HTTP POST",
-                false,
-            ));
-        }
-        let verdict = self
-            .inner
-            .csrf
-            .check_content_type_and_origin(
-                &parts.method,
-                &parts.headers,
-                CONTENT_TYPE_FORM_URLENCODED,
-            )
-            .map_err(|rej| PreflightError::protocol(rej.status, rej.reason))?;
-        if verdict.bypassed_via_bearer {
-            parts.headers.remove(COOKIE);
-        }
-
-        let Some(entry_idx) = self.inner.registry.lookup_index(route.proc_name()) else {
-            return Err(PreflightError::protocol(
-                RpcStatus::NotFound,
-                "unknown form action procedure",
-            ));
-        };
-        if !self.inner.registry.entry_at(entry_idx).supports_form() {
-            return Err(PreflightError::protocol(
-                RpcStatus::UnsupportedMediaType,
-                "procedure does not accept HTML form submissions",
-            ));
-        }
-
-        let principal = self.resolve_principal(&parts.headers).await?;
-        Ok((entry_idx, principal, core::mem::take(&mut parts.headers)))
-    }
-
-    async fn preflight_form_parts(
-        &self,
-        parts: &mut http::request::Parts,
-        route_idx: usize,
-        route: &FormRoute,
-    ) -> Result<PreparedRequest<U>, PreflightError> {
-        let (entry_idx, principal, headers) = self.preflight_form_route(parts, route).await?;
-        Ok(PreparedRequest {
-            server_id: self.inner.server_id,
-            kind: PreparedKind::Form {
-                entry_idx,
-                route_idx,
-                principal,
-                headers,
+                get_body,
             },
         })
     }
@@ -403,9 +391,12 @@ where
                 principal,
                 headers,
                 cors_origin_idx,
+                get_body,
             } => {
+                let is_get = get_body.is_some();
+                let effective_body = get_body.unwrap_or(body);
                 let mut resp = self
-                    .execute_rpc_entry(entry_idx, principal, headers, body)
+                    .execute_rpc_entry(entry_idx, principal, headers, effective_body, is_get)
                     .await;
                 if let (Some(cors), Some(origin_idx)) = (&self.inner.config.cors, cors_origin_idx) {
                     cors.apply_origin_headers(origin_idx, &mut resp);
@@ -469,86 +460,6 @@ where
         self.resolve_principal(headers).await
     }
 
-    #[inline]
-    fn form_protocol_err(&self, status: RpcStatus, message: &str) -> FormOutcome {
-        FormOutcome::ProtocolError(Box::new(self.protocol_error_response(status, message)))
-    }
-
-    /// Executes a [`PreparedRequest`] previously validated by [`Self::preflight_request`] for a
-    /// registered [`FormRoute`], returning the typed [`FormOutcome`].
-    pub async fn execute_prepared_form(
-        &self,
-        prepared: PreparedRequest<U>,
-        body: Bytes,
-    ) -> FormOutcome {
-        if prepared.server_id != self.inner.server_id {
-            return self.form_protocol_err(
-                RpcStatus::Internal,
-                "PreparedRequest does not belong to this Server instance",
-            );
-        }
-        if body.len() > self.inner.config.max_body_bytes {
-            return self.form_protocol_err(
-                RpcStatus::PayloadTooLarge,
-                "form body exceeds configured max_body_bytes",
-            );
-        }
-        let PreparedKind::Form {
-            entry_idx,
-            route_idx,
-            principal,
-            headers,
-        } = prepared.kind
-        else {
-            return self.form_protocol_err(RpcStatus::Internal, "PreparedRequest is not a FormRoute");
-        };
-        self.execute_prepared_form_fields(entry_idx, route_idx, principal, headers, body)
-            .await
-    }
-
-    async fn execute_prepared_form_fields(
-        &self,
-        entry_idx: usize,
-        route_idx: usize,
-        principal: U,
-        headers: HeaderMap,
-        body: Bytes,
-    ) -> FormOutcome {
-        let Some(route) = self.inner.config.form_routes.get(route_idx) else {
-            return self.form_protocol_err(RpcStatus::Internal, "invalid prepared form route index");
-        };
-        self.execute_form_entry(entry_idx, principal, headers, body, route.success_redirect())
-            .await
-    }
-
-    /// Executes a progressive 0-JS HTML `<form method="post">` submission for a validated
-    /// [`FormRoute`] and returns a typed [`FormOutcome`] (preserving submitted [`FormPairs`] +
-    /// [`nativeview_rpc::FieldErrors`] for SSR HTML re-rendering).
-    pub async fn execute_form_action(
-        &self,
-        route: &FormRoute,
-        req: Request<Bytes>,
-    ) -> FormOutcome {
-        let (mut parts, body) = req.into_parts();
-        let (entry_idx, principal, headers) = match self.preflight_form_route(&mut parts, route).await
-        {
-            Ok(v) => v,
-            Err(err) => {
-                return FormOutcome::ProtocolError(Box::new(
-                    err.into_response_with_sanitizer(self.inner.config.error_sanitizer.as_ref()),
-                ));
-            }
-        };
-        if body.len() > self.inner.config.max_body_bytes {
-            return self.form_protocol_err(
-                RpcStatus::PayloadTooLarge,
-                "form body exceeds configured max_body_bytes",
-            );
-        }
-        self.execute_form_entry(entry_idx, principal, headers, body, route.success_redirect())
-            .await
-    }
-
     pub(crate) async fn resolve_principal(&self, headers: &HeaderMap) -> Result<U, PreflightError> {
         if let Some(res) = self.inner.auth.try_resolve_sync(&self.inner.state, headers) {
             return res.map_err(|err| PreflightError::protocol(err.status, err.message));
@@ -575,6 +486,7 @@ where
         principal: U,
         headers: HeaderMap,
         body: Bytes,
+        is_get: bool,
     ) -> Response<Bytes>
     where
         C: CodecFormat,
@@ -584,6 +496,11 @@ where
                 RpcStatus::Internal,
                 "invalid prepared RPC entry index",
             );
+        };
+        let if_none_match = if is_get && entry.cache_policy.emits_etag() {
+            extract_if_none_match(&headers)
+        } else {
+            Vec::new()
         };
         let tags = match entry.effect {
             Effect::Query => TagCollector::noop(),
@@ -596,51 +513,12 @@ where
         {
             self.fire_invalidation_hook(invalidated);
         }
-        outcome_to_rpc_response::<C>(outcome, self.inner.config.error_sanitizer.as_ref())
-    }
-
-    async fn execute_form_entry(
-        &self,
-        entry_idx: usize,
-        principal: U,
-        headers: HeaderMap,
-        body: Bytes,
-        success_redirect: &str,
-    ) -> FormOutcome {
-        let Ok(body_str) = core::str::from_utf8(&body) else {
-            return self.form_protocol_err(RpcStatus::InvalidArgument, "form body is not valid UTF-8");
-        };
-        let form = match FormPairs::from_urlencoded_limited(body_str, self.inner.config.max_form_fields) {
-            Ok(f) => f,
-            Err(msg) => return self.form_protocol_err(RpcStatus::PayloadTooLarge, msg),
-        };
-        let Some(entry) = self.inner.registry.entry_get(entry_idx) else {
-            return self.form_protocol_err(RpcStatus::Internal, "invalid prepared form entry index");
-        };
-        let cx = Cx::new(self.inner.state.clone(), principal, headers, TagCollector::active());
-        let Some(fut) = entry.call_form(cx, form) else {
-            return self.form_protocol_err(
-                RpcStatus::UnsupportedMediaType,
-                "procedure does not accept HTML form submissions",
-            );
-        };
-        match fut.await {
-            FormHandlerOutcome::Ok { invalidated } => {
-                self.fire_invalidation_hook(&invalidated);
-                FormOutcome::Redirect {
-                    location: success_redirect.to_owned(),
-                    invalidated,
-                }
-            }
-            FormHandlerOutcome::FormDecodeErr { errors, form } => {
-                FormOutcome::ValidationFailed { errors, form }
-            }
-            FormHandlerOutcome::DomainErr { status, body } => {
-                FormOutcome::DomainError { status, body }
-            }
-            FormHandlerOutcome::EncodeFailure(err) => {
-                self.form_protocol_err(RpcStatus::Internal, &err.to_string())
-            }
-        }
+        outcome_to_rpc_response::<C>(
+            outcome,
+            entry.cache_policy,
+            is_get,
+            &if_none_match,
+            self.inner.config.error_sanitizer.as_ref(),
+        )
     }
 }

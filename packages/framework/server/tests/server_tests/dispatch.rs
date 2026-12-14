@@ -24,10 +24,10 @@ use crate::{block_on, build_test_server, BulkTouch, DemoAuth, DemoErr, Ping, Ren
 fn server_handles_404_405_413_415_domain_ok_clamping_and_wildcard_invalidation() {
     let server = build_test_server();
 
-    // 1. GET on RPC -> 405 Method Not Allowed; GET on non-RPC path -> 404 Not Found (RFC 9110).
+    // 1. GET on Action RPC -> 405 Method Not Allowed; GET on non-RPC path -> 404 Not Found (RFC 9110).
     let get_req = Request::builder()
         .method(Method::GET)
-        .uri("/rpc/demo.v1.Health/Ping")
+        .uri("/rpc/demo.v1.Issues/Rename")
         .body(Bytes::new())
         .unwrap();
     assert_eq!(
@@ -457,7 +457,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
     );
     assert_eq!(
         resp.headers().get(ACCESS_CONTROL_EXPOSE_HEADERS).unwrap(),
-        "nv-error-kind, nv-invalidate"
+        "nv-error-kind, nv-invalidate, etag"
     );
     assert_eq!(
         resp.headers().get(ACCESS_CONTROL_ALLOW_CREDENTIALS).unwrap(),
@@ -497,7 +497,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
     );
     assert_eq!(
         rpc_resp.headers().get(ACCESS_CONTROL_EXPOSE_HEADERS).unwrap(),
-        "nv-error-kind, nv-invalidate"
+        "nv-error-kind, nv-invalidate, etag"
     );
 
     // 4. Auth failure (401) from allowed CORS origin STILL carries ACAO + Expose-Headers so
@@ -533,8 +533,8 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
         .headers()
         .contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
 
-    // 6. OPTIONS preflight edge cases: missing/non-POST ACRM -> 403 without ACAO; unknown proc -> 404;
-    //    duplicate Origin -> 403; non-RPC 404 -> no ACAO; GET RPC -> 405 Allow: POST, OPTIONS.
+    // 6. OPTIONS preflight edge cases: missing/disallowed ACRM -> 403 without ACAO; GET ACRM -> 204;
+    //    unknown proc -> 404; duplicate Origin -> 403; GET Action RPC -> 405 Allow: POST, OPTIONS.
     let preflight_no_acrm = Request::builder()
         .method(Method::OPTIONS)
         .uri("/rpc/demo.v1.Health/Ping")
@@ -554,7 +554,24 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
         .header(ACCESS_CONTROL_REQUEST_METHOD, "GET")
         .body(Bytes::new())
         .unwrap();
-    let bad_method_resp = block_on(server.handle_request(preflight_get));
+    let get_preflight_resp = block_on(server.handle_request(preflight_get));
+    assert_eq!(get_preflight_resp.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        get_preflight_resp
+            .headers()
+            .get(http::header::ACCESS_CONTROL_ALLOW_METHODS)
+            .unwrap(),
+        "GET, POST, OPTIONS"
+    );
+
+    let preflight_delete = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/rpc/demo.v1.Health/Ping")
+        .header(ORIGIN, "http://localhost:8080")
+        .header(ACCESS_CONTROL_REQUEST_METHOD, "DELETE")
+        .body(Bytes::new())
+        .unwrap();
+    let bad_method_resp = block_on(server.handle_request(preflight_delete));
     assert_eq!(bad_method_resp.status(), StatusCode::FORBIDDEN);
     assert!(!bad_method_resp
         .headers()
@@ -588,7 +605,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
 
     let rpc_get = Request::builder()
         .method(Method::GET)
-        .uri("/rpc/demo.v1.Health/Ping")
+        .uri("/rpc/demo.v1.Issues/Rename")
         .body(Bytes::new())
         .unwrap();
     let rpc_get_resp = block_on(server.handle_request(rpc_get));

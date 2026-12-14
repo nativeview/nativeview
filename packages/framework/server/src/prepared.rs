@@ -1,5 +1,6 @@
 //! Sealed pre-body dispatch tokens produced by [`crate::Server::preflight_request`].
 
+use bytes::Bytes;
 use http::HeaderMap;
 
 /// Lightweight `Copy` token carrying the validated CORS origin index of a [`PreparedRequest`]
@@ -25,10 +26,15 @@ pub struct PreparedRequest<U> {
 
 impl<U> PreparedRequest<U> {
     /// Returns `false` when the prepared response needs no HTTP request body (e.g. an `OPTIONS`
-    /// CORS preflight) so streaming adapters can skip body polling entirely.
+    /// CORS preflight or a `GET` query whose CBOR args were decoded from `?q=`) so streaming
+    /// adapters can skip body polling entirely.
     #[inline]
     pub fn needs_body(&self) -> bool {
-        !matches!(self.kind, PreparedKind::CorsPreflight { .. })
+        match &self.kind {
+            PreparedKind::CorsPreflight { .. } => false,
+            PreparedKind::Rpc { get_body, .. } => get_body.is_none(),
+            PreparedKind::Form { .. } => true,
+        }
     }
 
     /// Returns `true` when this prepared request matched a registered [`crate::FormRoute`].
@@ -65,6 +71,7 @@ pub(crate) enum PreparedKind<U> {
         principal: U,
         headers: HeaderMap,
         cors_origin_idx: Option<usize>,
+        get_body: Option<Bytes>,
     },
     Form {
         entry_idx: usize,

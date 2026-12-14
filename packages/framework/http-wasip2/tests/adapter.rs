@@ -204,7 +204,7 @@ fn cbor_query_and_action_with_invalidate_tags_and_wildcard() {
     );
     assert_eq!(
         rep.header_values("cache-control"),
-        vec![b"no-store".as_slice()]
+        vec![b"private, no-cache".as_slice()]
     );
     assert_eq!(decode_cbor::<String>(&rep.body), "bearer-user:hello-edge");
 
@@ -275,6 +275,47 @@ fn domain_error_and_nested_rpc_routing() {
 }
 
 #[test]
+fn get_query_preserves_query_string_skips_body_and_supports_etag_304() {
+    let server = build_server(1024 * 1024);
+    let cfg = WasiHttpConfig::new();
+    let encoded_arg = encode_cbor(&"wasi-get".to_owned());
+    let path_q = nativeview_rpc::format_rpc_get_url("", "/rpc", "demo.v1.Items/Echo", &encoded_arg);
+
+    let (ex, handle) = MockWasiExchange::new(WasiMethod::Standard(Method::GET), Some(&path_q));
+    let ex = ex
+        .with_header("accept", CONTENT_TYPE_CBOR)
+        .with_header("authorization", "Bearer secret-bearer")
+        .with_header("early-data", "1");
+    handle_exchange(&server, ex, cfg).unwrap();
+
+    let rep = handle.report();
+    assert_clean(&rep);
+    assert!(
+        !rep.body_consumed,
+        "GET query must not consume incoming request body"
+    );
+    assert_eq!(rep.status, Some(200));
+    assert_eq!(decode_cbor::<String>(&rep.body), "bearer-user:wasi-get");
+    let etag = core::str::from_utf8(rep.header_values("etag")[0])
+        .unwrap()
+        .to_owned();
+
+    // Conditional GET with matching If-None-Match -> 304 Not Modified with empty body.
+    let (ex2, handle2) = MockWasiExchange::new(WasiMethod::Standard(Method::GET), Some(&path_q));
+    let ex2 = ex2
+        .with_header("authorization", "Bearer secret-bearer")
+        .with_header("if-none-match", etag.as_str());
+    handle_exchange(&server, ex2, cfg).unwrap();
+
+    let rep2 = handle2.report();
+    assert_clean(&rep2);
+    assert!(!rep2.body_consumed);
+    assert_eq!(rep2.status, Some(304));
+    assert!(rep2.body.is_empty());
+    assert_eq!(rep2.header_values("etag"), vec![etag.as_bytes()]);
+}
+
+#[test]
 fn preflight_rejections_and_options_never_consume_body() {
     let server = build_server(1024);
     let cfg = WasiHttpConfig::new();
@@ -314,7 +355,7 @@ fn preflight_rejections_and_options_never_consume_body() {
         {
             let (ex, h) = MockWasiExchange::new(
                 WasiMethod::Standard(Method::GET),
-                Some("/rpc/demo.v1.Items/Echo"),
+                Some("/rpc/demo.v1.Items/Create"),
             );
             (ex.with_body(vec![1u8; 64]), h, 405)
         },

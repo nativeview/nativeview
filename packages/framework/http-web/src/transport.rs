@@ -57,11 +57,23 @@ impl Transport for FetchTransport {
         #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
         {
             Box::pin(async move {
-                let url = self.config.build_url(req.name);
+                let use_get = self.config.should_use_get(req.effect, req.body.len());
+                let (method, cache_mode, url, body_slice): (&str, &str, String, &[u8]) = if use_get {
+                    (
+                        "GET",
+                        "default",
+                        self.config.build_get_url(req.name, &req.body),
+                        &[],
+                    )
+                } else {
+                    ("POST", "no-store", self.config.build_url(req.name), &req.body)
+                };
                 let auth = self.config.auth_header().unwrap_or("");
                 crate::js_fetch::execute_js_fetch(
+                    method,
+                    cache_mode,
                     &url,
-                    &req.body,
+                    body_slice,
                     req.content_type,
                     self.config.credentials.as_js_str(),
                     auth,

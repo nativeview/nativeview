@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use nativeview_abi::NvModStatus;
 use nativeview_rpc::{
-    BoxFuture, DEFAULT_RPC_PREFIX, RawCall, RawReply, Transport, TransportError,
-    classify_http_reply, format_rpc_path_into, validate_bearer_token,
+    BoxFuture, DEFAULT_MAX_GET_QUERY_BYTES, DEFAULT_RPC_PREFIX, Effect, RawCall, RawReply,
+    Transport, TransportError, classify_http_reply, format_rpc_get_url, format_rpc_path_into,
+    validate_bearer_token,
 };
 
 use crate::direct::HttpAsyncBackend;
@@ -28,6 +29,11 @@ pub struct HttpRpcConfig {
     pub timeout_ms: u32,
     /// Maximum RPC response size in bytes (`0` uses [`MAX_RESPONSE_BYTES`]).
     pub max_response_bytes: u32,
+    /// When `true` (default), sends small read-only `Query` RPCs via `GET ?q=<base64url(cbor)>`.
+    pub use_get_for_queries: bool,
+    /// Raw CBOR byte threshold above which `Query` RPCs fall back from `GET` to `POST`
+    /// (default: [`DEFAULT_MAX_GET_QUERY_BYTES`]).
+    pub max_get_query_bytes: usize,
     /// Optional `Authorization` header value (e.g. `"Bearer <token>"`).
     pub auth_header: Option<String>,
     /// Additional headers attached to every RPC request.
@@ -43,6 +49,8 @@ impl HttpRpcConfig {
             rpc_prefix: DEFAULT_RPC_PREFIX.to_owned(),
             timeout_ms: DEFAULT_TIMEOUT_MS,
             max_response_bytes: MAX_RESPONSE_BYTES,
+            use_get_for_queries: true,
+            max_get_query_bytes: DEFAULT_MAX_GET_QUERY_BYTES,
             auth_header: None,
             extra_headers: Vec::new(),
         }
@@ -78,6 +86,22 @@ impl HttpRpcConfig {
         validate_bearer_token(token)?;
         self.auth_header = Some(format!("Bearer {token}"));
         Ok(self)
+    }
+
+    /// Enables or disables `GET ?q=<base64url(cbor)>` transport for read-only `Query` RPCs
+    /// (default: `true`).
+    #[must_use]
+    pub const fn with_get_for_queries(mut self, enabled: bool) -> Self {
+        self.use_get_for_queries = enabled;
+        self
+    }
+
+    /// Sets the raw CBOR byte threshold above which `Query` RPCs fall back from `GET` to `POST`
+    /// (default: [`DEFAULT_MAX_GET_QUERY_BYTES`]).
+    #[must_use]
+    pub const fn with_max_get_query_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_get_query_bytes = max_bytes;
+        self
     }
 
     /// Formats the full target URL for procedure `proc_name`.
@@ -223,12 +247,34 @@ fn map_http_response_to_rpc(res: Result<HttpResponse, NvModStatus>) -> Result<Ra
 
 impl<B: HttpAsyncBackend + 'static> Transport for HttpRpcTransport<B> {
     fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
-        let url = self.config.build_url(req.name);
+        let use_get = self.config.use_get_for_queries
+            && req.effect == Effect::Query
+            && req.body.len() <= self.config.max_get_query_bytes;
+        let (method, url, body) = if use_get {
+            (
+                HttpMethod::Get,
+                format_rpc_get_url(
+                    &self.config.base_url,
+                    &self.config.rpc_prefix,
+                    req.name,
+                    &req.body,
+                ),
+                Vec::new(),
+            )
+        } else {
+            (
+                HttpMethod::Post,
+                self.config.build_url(req.name),
+                req.body.to_vec(),
+            )
+        };
         let mut headers = Vec::with_capacity(self.config.extra_headers.len() + 3);
-        headers.push(HttpHeader {
-            name: "Content-Type".to_owned(),
-            value: req.content_type.to_owned(),
-        });
+        if !use_get {
+            headers.push(HttpHeader {
+                name: "Content-Type".to_owned(),
+                value: req.content_type.to_owned(),
+            });
+        }
         headers.push(HttpHeader {
             name: "Accept".to_owned(),
             value: req.content_type.to_owned(),
@@ -242,10 +288,10 @@ impl<B: HttpAsyncBackend + 'static> Transport for HttpRpcTransport<B> {
         headers.extend(self.config.extra_headers.iter().cloned());
 
         let http_req = HttpRequest {
-            method: HttpMethod::Post,
+            method,
             url,
             headers,
-            body: req.body.to_vec(),
+            body,
             timeout_ms: self.config.timeout_ms,
             max_response_bytes: self.config.max_response_bytes,
             follow_redirects: false,

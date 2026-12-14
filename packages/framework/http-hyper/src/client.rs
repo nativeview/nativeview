@@ -8,16 +8,16 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN};
+use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
 use http_body_util::Full;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use nativeview_rpc::{
-    classify_http_reply, format_rpc_path_into, validate_bearer_token, BoxFuture, CborLimits,
-    RawCall, RawReply, Transport, TransportError, DEFAULT_RPC_PREFIX, HEADER_ERROR_KIND,
-    HEADER_INVALIDATE,
+    classify_http_reply, format_rpc_get_url, format_rpc_path_into, validate_bearer_token,
+    BoxFuture, CborLimits, Effect, RawCall, RawReply, Transport, TransportError,
+    DEFAULT_MAX_GET_QUERY_BYTES, DEFAULT_RPC_PREFIX, HEADER_ERROR_KIND, HEADER_INVALIDATE,
 };
 
 use crate::body::{collect_body_limited, BodyReadError};
@@ -213,6 +213,8 @@ pub struct HyperTransport {
     rpc_prefix: String,
     default_headers: HeaderMap,
     max_response_bytes: usize,
+    use_get_for_queries: bool,
+    max_get_query_bytes: usize,
     connect_timeout: Duration,
     request_timeout: Duration,
     protocol: HttpProtocol,
@@ -259,6 +261,8 @@ impl HyperTransport {
             rpc_prefix: DEFAULT_RPC_PREFIX.to_owned(),
             default_headers: HeaderMap::new(),
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            use_get_for_queries: true,
+            max_get_query_bytes: DEFAULT_MAX_GET_QUERY_BYTES,
             connect_timeout,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             protocol,
@@ -359,6 +363,20 @@ impl HyperTransport {
         self
     }
 
+    /// Enables or disables `GET ?q=<base64url(cbor)>` transport for read-only `Query` RPCs
+    /// (default: `true`).
+    pub fn with_get_for_queries(mut self, enabled: bool) -> Self {
+        self.use_get_for_queries = enabled;
+        self
+    }
+
+    /// Sets the raw CBOR byte threshold above which `Query` RPCs fall back from `GET` to `POST`
+    /// (default: [`DEFAULT_MAX_GET_QUERY_BYTES`]).
+    pub fn with_max_get_query_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_get_query_bytes = max_bytes;
+        self
+    }
+
     /// Overrides the end-to-end request and response body timeout.
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = timeout;
@@ -416,25 +434,43 @@ impl Transport for HyperTransport {
         Box::pin(async move {
             validate_base_url_scheme(&self.base_url)?;
 
-            let mut url = String::with_capacity(
-                self.base_url.len() + self.rpc_prefix.len() + req.name.len() + 2,
-            );
-            url.push_str(&self.base_url);
-            format_rpc_path_into(&self.rpc_prefix, req.name, &mut url);
+            let use_get = self.use_get_for_queries
+                && req.effect == Effect::Query
+                && req.body.len() <= self.max_get_query_bytes;
 
-            let mut builder = Request::builder().method(Method::POST).uri(&url);
+            let (method, url, body_bytes) = if use_get {
+                (
+                    Method::GET,
+                    format_rpc_get_url(&self.base_url, &self.rpc_prefix, req.name, &req.body),
+                    Bytes::new(),
+                )
+            } else {
+                let mut url = String::with_capacity(
+                    self.base_url.len() + self.rpc_prefix.len() + req.name.len() + 2,
+                );
+                url.push_str(&self.base_url);
+                format_rpc_path_into(&self.rpc_prefix, req.name, &mut url);
+                (Method::POST, url, req.body)
+            };
+
+            let mut builder = Request::builder().method(method).uri(&url);
             if matches!(self.protocol, HttpProtocol::Http2PriorKnowledge) {
                 builder = builder.version(http::Version::HTTP_2);
             }
             let mut http_req = builder
-                .body(Full::new(req.body))
+                .body(Full::new(body_bytes))
                 .map_err(|err| TransportError::config(format!("failed to build request: {err}")))?;
             if !self.default_headers.is_empty() {
                 *http_req.headers_mut() = self.default_headers.clone();
             }
             http_req
                 .headers_mut()
-                .insert(CONTENT_TYPE, HeaderValue::from_static(req.content_type));
+                .insert(ACCEPT, HeaderValue::from_static(req.content_type));
+            if !use_get {
+                http_req
+                    .headers_mut()
+                    .insert(CONTENT_TYPE, HeaderValue::from_static(req.content_type));
+            }
 
             let max_response_bytes = self.max_response_bytes;
             let request_timeout = self.request_timeout;

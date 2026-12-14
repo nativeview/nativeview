@@ -9,7 +9,7 @@ use http::HeaderMap;
 use nativeview_rpc::{
     assert_valid_procedure_name, Action, BoxFuture, CacheTag, CborCodec, CodecError, DomainStatus,
     Effect, EffectKind, FieldErrors, FormDecode, FormPairs, MaybeSend, MaybeSync, ProcId,
-    Procedure, RpcCodec, RpcStatus, TagSink,
+    Procedure, QueryCachePolicy, RpcCodec, RpcStatus, TagSink,
 };
 
 /// Dynamic invalidation collector carried inside [`Cx`] for [`nativeview_rpc::Action`] procedures.
@@ -132,6 +132,8 @@ pub struct ProcMeta {
     pub effect: Effect,
     /// `true` when registered with [`RpcRegistryBuilder::register_with_form`].
     pub supports_form: bool,
+    /// HTTP cache policy applied to `200 OK` responses (`NoStore` for `Action`).
+    pub cache_policy: QueryCachePolicy,
 }
 
 /// Outcome of invoking a type-erased binary RPC handler.
@@ -187,6 +189,7 @@ pub(crate) struct RegistryEntry<S, U> {
     pub(crate) id: ProcId,
     pub(crate) name: &'static str,
     pub(crate) effect: Effect,
+    pub(crate) cache_policy: QueryCachePolicy,
     rpc: ErasedRpcFn<S, U>,
     form: Option<ErasedFormFn<S, U>>,
 }
@@ -199,6 +202,7 @@ impl<S, U> RegistryEntry<S, U> {
             name: self.name,
             effect: self.effect,
             supports_form: self.form.is_some(),
+            cache_policy: self.cache_policy,
         }
     }
 
@@ -355,16 +359,41 @@ where
         }
         let handler = Arc::new(handler);
         let rpc = erase_rpc::<P, S, U, C, F, Fut>(Arc::clone(&handler), self.codec.clone());
+        let cache_policy = match P::Effect::EFFECT {
+            Effect::Query => QueryCachePolicy::PrivateRevalidate,
+            Effect::Action => QueryCachePolicy::NoStore,
+        };
         self.entries.push((
             P::ID,
             RegistryEntry {
                 id: P::ID,
                 name: P::NAME,
                 effect: P::Effect::EFFECT,
+                cache_policy,
                 rpc,
                 form: None,
             },
         ));
+        self
+    }
+
+    /// Overrides the [`QueryCachePolicy`] of the most recently registered [`nativeview_rpc::Query`]
+    /// procedure.
+    ///
+    /// Panics if called before any [`Self::register`] call or if the last registered procedure is
+    /// an [`Action`] (actions always emit `Cache-Control: no-store`).
+    pub fn with_cache_policy(&mut self, policy: QueryCachePolicy) -> &mut Self {
+        let (_, entry) = self
+            .entries
+            .last_mut()
+            .expect("with_cache_policy must follow register::<P, _, _>(...)");
+        assert_eq!(
+            entry.effect,
+            Effect::Query,
+            "with_cache_policy can only be configured on Query procedures, not Action `{}`",
+            entry.name
+        );
+        entry.cache_policy = policy;
         self
     }
 
@@ -394,6 +423,7 @@ where
                 id: P::ID,
                 name: P::NAME,
                 effect: P::Effect::EFFECT,
+                cache_policy: QueryCachePolicy::NoStore,
                 rpc,
                 form: Some(form),
             },

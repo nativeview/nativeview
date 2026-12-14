@@ -2,7 +2,8 @@
 //! and `wasm32`).
 
 use nativeview_rpc::{
-    format_rpc_path_into, validate_bearer_token, CborLimits, TransportError, DEFAULT_RPC_PREFIX,
+    format_rpc_get_url, format_rpc_path_into, validate_bearer_token, CborLimits, Effect,
+    TransportError, DEFAULT_MAX_GET_QUERY_BYTES, DEFAULT_RPC_PREFIX,
 };
 
 /// Default browser `fetch` timeout in milliseconds (`30s`).
@@ -60,6 +61,13 @@ pub struct FetchConfig {
     /// Hard maximum response body size enforced in JS BEFORE copying into WASM linear memory
     /// (default: `4 MiB`, aligned with [`CborLimits::DEFAULT`]).
     pub max_response_bytes: usize,
+    /// When `true` (default), sends read-only `Query` RPCs whose encoded CBOR payload is at most
+    /// [`Self::max_get_query_bytes`] via `GET ?q=<base64url(cbor)>` with `cache: "default"`,
+    /// enabling browser HTTP caching, `ETag`/`304`, and TLS 1.3 / QUIC 0-RTT early data.
+    pub use_get_for_queries: bool,
+    /// Maximum raw CBOR byte length for `GET` query requests before falling back to `POST`
+    /// (default: [`DEFAULT_MAX_GET_QUERY_BYTES`]).
+    pub max_get_query_bytes: usize,
     /// Optional validated `Authorization: Bearer <token>` header value.
     pub(crate) auth_header: Option<String>,
 }
@@ -79,6 +87,8 @@ impl FetchConfig {
             credentials: CredentialsMode::SameOrigin,
             timeout_ms: DEFAULT_FETCH_TIMEOUT_MS,
             max_response_bytes: CborLimits::DEFAULT.max_bytes,
+            use_get_for_queries: true,
+            max_get_query_bytes: DEFAULT_MAX_GET_QUERY_BYTES,
             auth_header: None,
         }
     }
@@ -115,6 +125,36 @@ impl FetchConfig {
     pub fn with_max_response_bytes(mut self, max_bytes: usize) -> Self {
         self.max_response_bytes = max_bytes;
         self
+    }
+
+    /// Enables or disables `GET ?q=<base64url(cbor)>` transport for read-only `Query` RPCs
+    /// (default: `true`).
+    #[inline]
+    pub fn with_get_for_queries(mut self, enabled: bool) -> Self {
+        self.use_get_for_queries = enabled;
+        self
+    }
+
+    /// Sets the raw CBOR byte threshold above which `Query` RPCs fall back from `GET` to `POST`
+    /// (default: [`DEFAULT_MAX_GET_QUERY_BYTES`]).
+    #[inline]
+    pub fn with_max_get_query_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_get_query_bytes = max_bytes;
+        self
+    }
+
+    /// Returns `true` when an RPC call with `effect` and encoded `body_len` should use `GET`.
+    #[inline]
+    pub const fn should_use_get(&self, effect: Effect, body_len: usize) -> bool {
+        self.use_get_for_queries
+            && matches!(effect, Effect::Query)
+            && body_len <= self.max_get_query_bytes
+    }
+
+    /// Formats the canonical `GET` fetch URL (`<base><prefix>/<proc_name>?q=<b64url>`) for a
+    /// read-only `Query` call.
+    pub fn build_get_url(&self, proc_name: &str, cbor: &[u8]) -> String {
+        format_rpc_get_url(&self.base_url, &self.rpc_prefix, proc_name, cbor)
     }
 
     /// Attaches a validated `Authorization: Bearer <token>` header (and sets `credentials` to

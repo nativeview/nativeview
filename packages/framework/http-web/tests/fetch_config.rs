@@ -3,7 +3,10 @@
 
 use nativeview_http_web::{BrowserClock, CredentialsMode, FetchConfig, FetchTransport};
 use nativeview_query::Clock;
-use nativeview_rpc::{call, procedures, RpcError, TransportErrorKind};
+use nativeview_rpc::{
+    call, encode_get_query_param, procedures, Effect, RpcError, TransportErrorKind,
+    DEFAULT_MAX_GET_QUERY_BYTES,
+};
 
 procedures! {
     query Ping = "demo.v1.Health/Ping" (u64) -> u64, ();
@@ -42,6 +45,33 @@ fn fetch_config_urls_credentials_and_bearer_validation_work() {
     let t0 = clock.now_ms();
     let t1 = clock.now_ms();
     assert!(t1 >= t0);
+}
+
+#[test]
+fn fetch_config_get_query_selection_and_url_formatting() {
+    let cfg = FetchConfig::same_origin();
+    assert!(cfg.use_get_for_queries);
+    assert_eq!(cfg.max_get_query_bytes, DEFAULT_MAX_GET_QUERY_BYTES);
+
+    // Small Query -> GET; large Query (> 2048) -> POST; Action -> always POST.
+    assert!(cfg.should_use_get(Effect::Query, 0));
+    assert!(cfg.should_use_get(Effect::Query, DEFAULT_MAX_GET_QUERY_BYTES));
+    assert!(!cfg.should_use_get(Effect::Query, DEFAULT_MAX_GET_QUERY_BYTES + 1));
+    assert!(!cfg.should_use_get(Effect::Action, 0));
+    assert!(!cfg.should_use_get(Effect::Action, 16));
+
+    // Disabling GET forces POST even for small Query.
+    let post_only = FetchConfig::same_origin().with_get_for_queries(false);
+    assert!(!post_only.should_use_get(Effect::Query, 4));
+
+    let payload = [0x18u8, 0x2a];
+    assert_eq!(
+        cfg.build_get_url("demo.v1.Health/Ping", &payload),
+        format!(
+            "/rpc/demo.v1.Health/Ping?q={}",
+            encode_get_query_param(&payload)
+        )
+    );
 }
 
 #[test]

@@ -17,11 +17,13 @@ use nativeview_http::{
     DirectHttpEngine, HttpClient, HttpRpcConfig, HttpRpcTransport, SsrfPolicy,
 };
 use nativeview_rpc::{
-    CborCodec, RpcCodec, RpcError, RpcStatus, Tag64, TransportErrorKind, call, procedures,
+    CborCodec, RpcCodec, RpcError, RpcStatus, Tag64, TransportErrorKind, call,
+    decode_get_query_param, procedures,
 };
 
 procedures! {
     query Double = "demo.v1.Math/Double" (u32) -> u32, String;
+    action SetVal = "demo.v1.Math/SetVal" (u32) -> u32, String;
 }
 
 struct ThreadWaker(Thread);
@@ -50,7 +52,7 @@ fn http_rpc_transport_executes_cbor_call_domain_error_and_invalidation_headers()
     let addr = listener.local_addr().expect("addr");
     let server = thread::spawn(move || {
         let codec = CborCodec::default();
-        for _ in 0..3 {
+        for idx in 0..4 {
             let Ok((mut stream, _)) = listener.accept() else {
                 break;
             };
@@ -86,11 +88,25 @@ fn http_rpc_transport_executes_cbor_call_domain_error_and_invalidation_headers()
             }
             let body = &raw[split..split + content_len];
 
-            assert!(head.starts_with("POST /rpc/demo.v1.Math/Double HTTP/1.1"));
             let want = b"authorization: bearer tok-123";
             assert!(head.as_bytes().windows(want.len()).any(|w| w.eq_ignore_ascii_case(want)));
 
-            let input: u32 = codec.decode_bounded(body).expect("decode u32 arg");
+            let input: u32 = if idx < 3 {
+                // Small Query uses GET ?q=<base64url(cbor)> without Content-Type.
+                let first_line = head.lines().next().unwrap_or("");
+                assert!(
+                    first_line.starts_with("GET /rpc/demo.v1.Math/Double?q="),
+                    "expected GET query, got: {first_line}"
+                );
+                let target = first_line.split_whitespace().nth(1).unwrap_or("");
+                let query = target.split_once('?').map(|(_, q)| q).unwrap_or("");
+                let decoded_cbor = decode_get_query_param(query, 2048).expect("decode ?q=");
+                codec.decode_bounded(&decoded_cbor).expect("decode u32 arg")
+            } else {
+                // Action always uses POST with CBOR body.
+                assert!(head.starts_with("POST /rpc/demo.v1.Math/SetVal HTTP/1.1"));
+                codec.decode_bounded(body).expect("decode u32 arg")
+            };
             if input == 0 {
                 // Domain error response
                 let mut err_buf = Vec::new();
@@ -153,6 +169,10 @@ fn http_rpc_transport_executes_cbor_call_domain_error_and_invalidation_headers()
         redir,
         RpcError::Transport(ref te) if te.kind == TransportErrorKind::Redirect
     ));
+
+    // 4. Action always uses POST
+    let act_reply = block_on(call::<SetVal>(&transport, &15)).expect("action ok");
+    assert_eq!(act_reply.value, 30);
 
     let _ = server.join();
 }

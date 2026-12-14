@@ -2,6 +2,7 @@
 //! focused and well below the 650-line file limit while sharing a single `CountingAlloc` binary.
 
 mod codec;
+mod get_query;
 mod protocol;
 
 

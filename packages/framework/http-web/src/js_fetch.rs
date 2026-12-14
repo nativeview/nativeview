@@ -13,19 +13,22 @@ use nativeview_rpc::{classify_http_reply, RawReply, TransportError};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
-export function nvStartFetch(url, body, ct, creds, auth, timeoutMs, maxBytes, onDone) {
-  const reqBody = body.slice();
+export function nvStartFetch(method, cacheMode, url, body, ct, creds, auth, timeoutMs, maxBytes, onDone) {
+  const isGet = method === "GET";
   const ac = new AbortController();
   let timedOut = false;
   const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ac.abort("timeout"); }, timeoutMs) : 0;
-  const headers = { "content-type": ct, "accept": ct };
+  const headers = { "accept": ct };
+  if (!isGet) headers["content-type"] = ct;
   if (auth) headers["authorization"] = auth;
+  const init = {
+    method, headers, credentials: creds,
+    redirect: "manual", cache: cacheMode, signal: ac.signal
+  };
+  if (!isGet) init.body = body.slice();
   const promise = (async () => {
     try {
-      const res = await globalThis.fetch(url, {
-        method: "POST", body: reqBody, headers, credentials: creds,
-        redirect: "manual", cache: "no-store", signal: ac.signal
-      });
+      const res = await globalThis.fetch(url, init);
       if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
         try { await res.body?.cancel(); } catch (_) {}
         throw { k: "redirect", m: "unexpected HTTP redirect" };
@@ -127,6 +130,8 @@ export function nvAttachLifecycle(onFocus, onOnline) {
 extern "C" {
     #[wasm_bindgen(js_name = nvStartFetch)]
     fn nv_start_fetch(
+        method: &str,
+        cache_mode: &str,
         url: &str,
         body: &[u8],
         ct: &str,
@@ -178,7 +183,10 @@ impl Future for FetchPromiseFuture {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute_js_fetch(
+    method: &str,
+    cache_mode: &str,
     url: &str,
     body: &[u8],
     content_type: &str,
@@ -205,6 +213,8 @@ pub(crate) async fn execute_js_fetch(
     });
 
     let abort_fn = nv_start_fetch(
+        method,
+        cache_mode,
         url,
         body,
         content_type,

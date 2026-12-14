@@ -26,7 +26,7 @@ use crate::response::{protocol_error_response, PreflightError};
 const HDR_SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
 const EXPOSE_HEADERS_VALUE: &str = const_expose_headers();
-const ALLOW_METHODS_VALUE: &str = "POST, OPTIONS";
+const ALLOW_METHODS_VALUE: &str = "GET, POST, OPTIONS";
 const ALLOW_HEADERS_VALUE: &str = "content-type, authorization";
 const VARY_PREFLIGHT_VALUE: &str =
     "Origin, Access-Control-Request-Method, Access-Control-Request-Headers";
@@ -35,7 +35,7 @@ const fn const_expose_headers() -> &'static str {
     // Keep in sync with `nativeview_rpc::HEADER_ERROR_KIND` & `nativeview_rpc::HEADER_INVALIDATE`.
     assert!(HEADER_ERROR_KIND.len() == 13);
     assert!(HEADER_INVALIDATE.len() == 13);
-    "nv-error-kind, nv-invalidate"
+    "nv-error-kind, nv-invalidate, etag"
 }
 
 /// Opt-in CORS policy for cross-origin browser RPC deployments (e.g. separate dev-server ports).
@@ -152,8 +152,11 @@ impl CorsPolicy {
             .ok_or("CORS preflight Origin is not allowed")?;
         let req_method = single_header_str(headers, ACCESS_CONTROL_REQUEST_METHOD)?
             .ok_or("CORS preflight requires Access-Control-Request-Method")?;
-        if !req_method.trim().eq_ignore_ascii_case(Method::POST.as_str()) {
-            return Err("CORS preflight only permits POST");
+        let trimmed = req_method.trim();
+        if !(trimmed.eq_ignore_ascii_case(Method::POST.as_str())
+            || trimmed.eq_ignore_ascii_case(Method::GET.as_str()))
+        {
+            return Err("CORS preflight only permits GET and POST");
         }
         Ok(origin_idx)
     }
@@ -233,6 +236,27 @@ impl CorsPolicy {
             )
             .with_cors_origin(Some(origin_idx)));
         }
+        self.check_auth_and_fetch_metadata(headers, origin_idx, csrf_allows_cookies)
+    }
+
+    /// Validates `GET` query RPC headers for an admitted cross-origin `origin_idx` (no
+    /// `Content-Type` requirement since `GET` carries no body), stripping `Cookie` when Bearer
+    /// auth is present, `allow_credentials(false)`, or `CsrfPolicy::bearer_only()`.
+    pub(crate) fn check_get_rpc_headers(
+        &self,
+        headers: &mut HeaderMap,
+        origin_idx: usize,
+        csrf_allows_cookies: bool,
+    ) -> Result<(), PreflightError> {
+        self.check_auth_and_fetch_metadata(headers, origin_idx, csrf_allows_cookies)
+    }
+
+    fn check_auth_and_fetch_metadata(
+        &self,
+        headers: &mut HeaderMap,
+        origin_idx: usize,
+        csrf_allows_cookies: bool,
+    ) -> Result<(), PreflightError> {
         let _ = single_header_str(headers, &HDR_SEC_FETCH_SITE).map_err(|_| {
             PreflightError::protocol(
                 RpcStatus::PermissionDenied,

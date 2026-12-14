@@ -67,10 +67,12 @@
 #![warn(missing_docs)]
 
 pub mod auth;
+mod cache;
 pub mod config;
 pub mod cors;
 pub mod csrf;
 pub mod direct;
+mod form_dispatch;
 mod prepared;
 pub mod registry;
 pub mod response;
@@ -86,6 +88,7 @@ pub use csrf::{
     build_session_cookie, validate_same_origin_redirect, CsrfPolicy, CsrfVerdict, PolicyRejection,
 };
 pub use direct::DirectTransport;
+pub use nativeview_rpc::QueryCachePolicy;
 pub use registry::{Cx, ProcMeta, RpcRegistry, RpcRegistryBuilder};
 pub use response::{
     form_outcome_to_response, parse_rpc_http_reply, protocol_error_response, FormOutcome,

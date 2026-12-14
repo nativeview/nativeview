@@ -7,12 +7,13 @@ use bytes::Bytes;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION};
 use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
 use nativeview_rpc::{
-    classify_http_reply, encode_protocol_error_json, format_invalidate_sink, CodecError,
-    CodecFormat, Effect, FieldErrors, FormPairs, RawReply, ReplyKind, RpcStatus, TagSink,
-    CONTENT_TYPE_ERROR_JSON, ERROR_KIND_DOMAIN, ERROR_KIND_FORM_VALIDATION, ERROR_KIND_PROTOCOL,
-    HEADER_ERROR_KIND, HEADER_INVALIDATE,
+    classify_http_reply, encode_protocol_error_json, format_etag_xxh64, format_invalidate_sink,
+    CodecError, CodecFormat, Effect, FieldErrors, FormPairs, QueryCachePolicy, RawReply, ReplyKind,
+    RpcStatus, TagSink, CONTENT_TYPE_ERROR_JSON, ERROR_KIND_DOMAIN, ERROR_KIND_FORM_VALIDATION,
+    ERROR_KIND_PROTOCOL, HEADER_ERROR_KIND, HEADER_INVALIDATE,
 };
 
+use crate::cache::{any_if_none_match_matches, apply_cache_headers, not_modified_response};
 use crate::config::ErrorSanitizer;
 use crate::registry::RpcHandlerOutcome;
 
@@ -56,7 +57,9 @@ pub struct PreflightError {
     pub status: RpcStatus,
     /// `true` when the rejection must emit `405 Method Not Allowed` with an `Allow` header.
     pub method_not_allowed: bool,
+    pub(crate) allow_get: bool,
     pub(crate) allow_options: bool,
+    pub(crate) http_status_override: Option<StatusCode>,
     pub(crate) cors_origin_idx: Option<usize>,
     /// Human-readable error message encoded in the protocol JSON response.
     pub message: Cow<'static, str>,
@@ -68,18 +71,52 @@ impl PreflightError {
         Self {
             status,
             method_not_allowed: false,
+            allow_get: false,
             allow_options: false,
+            http_status_override: None,
             cors_origin_idx: None,
             message: message.into(),
         }
     }
 
     #[inline]
-    pub(crate) fn method_not_allowed(message: &'static str, allow_options: bool) -> Self {
+    pub(crate) fn method_not_allowed(
+        message: &'static str,
+        allow_get: bool,
+        allow_options: bool,
+    ) -> Self {
         Self {
             status: RpcStatus::InvalidArgument,
             method_not_allowed: true,
+            allow_get,
             allow_options,
+            http_status_override: None,
+            cors_origin_idx: None,
+            message: Cow::Borrowed(message),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn too_early(message: &'static str) -> Self {
+        Self {
+            status: RpcStatus::Unavailable,
+            method_not_allowed: false,
+            allow_get: false,
+            allow_options: false,
+            http_status_override: Some(StatusCode::TOO_EARLY),
+            cors_origin_idx: None,
+            message: Cow::Borrowed(message),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn not_acceptable(message: &'static str) -> Self {
+        Self {
+            status: RpcStatus::InvalidArgument,
+            method_not_allowed: false,
+            allow_get: false,
+            allow_options: false,
+            http_status_override: Some(StatusCode::NOT_ACCEPTABLE),
             cors_origin_idx: None,
             message: Cow::Borrowed(message),
         }
@@ -101,33 +138,56 @@ impl PreflightError {
         sanitizer: Option<&ErrorSanitizer>,
     ) -> Response<Bytes> {
         if self.method_not_allowed {
-            method_not_allowed_response(&self.message, self.allow_options, sanitizer)
+            method_not_allowed_response(
+                &self.message,
+                self.allow_get,
+                self.allow_options,
+                sanitizer,
+            )
         } else {
-            protocol_error_response_sanitized(self.status, &self.message, sanitizer)
+            let mut resp =
+                protocol_error_response_sanitized(self.status, &self.message, sanitizer);
+            if let Some(code) = self.http_status_override {
+                *resp.status_mut() = code;
+            }
+            resp
         }
     }
 }
 
 pub(crate) fn outcome_to_rpc_response<C: CodecFormat>(
     outcome: RpcHandlerOutcome,
+    cache_policy: QueryCachePolicy,
+    is_get: bool,
+    if_none_match: &[String],
     sanitizer: Option<&ErrorSanitizer>,
 ) -> Response<Bytes> {
     match outcome {
         RpcHandlerOutcome::Ok { body, invalidated } => {
+            let etag = cache_policy.emits_etag().then(|| format_etag_xxh64(&body));
+            if let Some(ref tag) = etag
+                && is_get
+                && any_if_none_match_matches(if_none_match, tag)
+            {
+                return not_modified_response(cache_policy, tag);
+            }
             let mut builder = Response::builder()
                 .status(StatusCode::OK)
-                .header(CONTENT_TYPE, C::CONTENT_TYPE)
-                .header(CACHE_CONTROL, "no-store");
+                .header(CONTENT_TYPE, C::CONTENT_TYPE);
             if let Some(hdr) = format_invalidate_sink(&invalidated) {
                 builder = builder.header(&HDR_INVALIDATE, hdr);
             }
-            builder.body(body).unwrap_or_else(|_| {
-                protocol_error_response_sanitized(
+            match builder.body(body) {
+                Ok(mut resp) => {
+                    apply_cache_headers(resp.headers_mut(), cache_policy, etag.as_deref());
+                    resp
+                }
+                Err(_) => protocol_error_response_sanitized(
                     RpcStatus::Internal,
                     "failed to build RPC response",
                     sanitizer,
-                )
-            })
+                ),
+            }
         }
         RpcHandlerOutcome::DomainErr { status, body } => {
             typed_error_response(status, C::CONTENT_TYPE, ERROR_KIND_DOMAIN, body, sanitizer)
@@ -221,15 +281,17 @@ fn typed_error_response(
 
 fn method_not_allowed_response(
     message: &str,
+    allow_get: bool,
     allow_options: bool,
     sanitizer: Option<&ErrorSanitizer>,
 ) -> Response<Bytes> {
     let mut resp = protocol_error_response_sanitized(RpcStatus::InvalidArgument, message, sanitizer);
     *resp.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
-    let allow_val = if allow_options {
-        HeaderValue::from_static("POST, OPTIONS")
-    } else {
-        HeaderValue::from_static("POST")
+    let allow_val = match (allow_get, allow_options) {
+        (true, true) => HeaderValue::from_static("GET, POST, OPTIONS"),
+        (true, false) => HeaderValue::from_static("GET, POST"),
+        (false, true) => HeaderValue::from_static("POST, OPTIONS"),
+        (false, false) => HeaderValue::from_static("POST"),
     };
     resp.headers_mut().insert(ALLOW, allow_val);
     resp
