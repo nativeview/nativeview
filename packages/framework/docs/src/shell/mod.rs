@@ -19,7 +19,9 @@ pub use sidebar::{route_test_id_slug, DocsSidebar};
 pub use toc::{DocsToc, DocsTocMobile};
 pub use workbench::DocsWorkbench;
 
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use nativeview_abi::FlexAlign;
 use nativeview_reactive::{
@@ -37,7 +39,7 @@ use nativeview_ui::{
     SafeAreaInsets, Separator, ShortcutProvider, ShortcutSpec, ThemeProvider,
 };
 use nativeview_view::{
-    component, table_effect, with_mount_cx, AnyView, AriaProps, ChildTarget, Match, MountCx, Node,
+    component, table_effect, with_mount_cx, AnyView, AriaProps, Match, Modifier, MountCx, Node,
     Show, TraitValueScope, View,
 };
 
@@ -49,29 +51,41 @@ use crate::render::{html_data_attrs_reactive, scroll_y, DocsMarkdownHostProvider
 use crate::route::DocsRoute;
 use crate::state::{provide_stage_context, use_docs_state, DocsState, StageContext};
 
-/// Scoped per-history-entry view boundary that dehydrates its `StateSlab` subtree (including
-/// `ScrollProps`'s automatic scroll offset) into a bounded 256-entry LRU on exit and rehydrates
-/// via `with_scope_snapshot` on Back / Forward.
-struct EntryScopedView<F> {
+/// Modifier that maintains one child `ScopeId` per `history_entry_id` on a shared scroll
+/// container (`docs-main-scroll` / `docs-custom-scroll`), dehydrating its `StateSlab` scroll
+/// metrics via `dump_scope_subtree` on navigation and rehydrating via `with_scope_snapshot` on
+/// Back / Forward without remounting persistent sibling stages.
+struct EntryScopedScrollModifier {
     state: DocsState,
-    render: F,
+    active_metrics: Rc<Cell<Option<Signal<(f32, f32)>>>>,
 }
 
-impl<F: Fn() -> AnyView + 'static> View for EntryScopedView<F> {
-    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let parent = target.parent();
-        let group = target.push_group(cx);
+impl Modifier for EntryScopedScrollModifier {
+    fn apply(self, cx: &mut MountCx<'_>, node: nativeview_store::NodeId) {
         let parent_scope = current_scope_id();
         let state = self.state;
-        let render = self.render;
+        let active_metrics = self.active_metrics;
         let mut mounted: Option<(u64, ScopeId)> = None;
         let mut snapshots: VecDeque<(u64, Vec<u8>)> = VecDeque::new();
+        let mut local_seq: u32 = 0;
 
+        let bump_seq = move |seq: &mut u32, tx: &mut nativeview_store::Transaction<'_>| -> u32 {
+            let cur = tx
+                .store()
+                .try_row::<Scroll>(node)
+                .map_or(0, |s| s.requested_scroll_seq());
+            let next = cur.max(*seq).wrapping_add(1).max(1);
+            *seq = next;
+            next
+        };
+
+        let _ = cx;
         create_effect_with_payload_in_scope(parent_scope, move |payload| {
             let entry_id = state.history_entry_id();
             if mounted.is_some_and(|(id, _)| id == entry_id) {
                 return;
             }
+            let is_initial = mounted.is_none();
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
                     if let Some((old_id, old_scope)) = mounted.take() {
@@ -85,77 +99,91 @@ impl<F: Fn() -> AnyView + 'static> View for EntryScopedView<F> {
                         snapshots.push_back((old_id, bytes));
                         cx.dispose_scope(old_scope);
                     }
-                    cx.regions_mut().clear_region(group);
                     let Some(child_scope) = create_child_scope(parent_scope) else {
                         return;
                     };
-                    let mut sub = ChildTarget::region(parent, group);
-                    let restored = snapshots
+                    let restored_snap = snapshots
                         .iter()
                         .position(|(id, _)| *id == entry_id)
                         .and_then(|pos| snapshots.remove(pos))
                         .map(|(_, bytes)| bytes);
-                    if let Some(bytes) = restored {
-                        let _ = with_scope_snapshot(child_scope, &bytes, || {
-                            render().mount(cx, &mut sub);
-                        });
+                    let alloc_metrics = || Signal::new((0.0f32, 0.0f32));
+                    let sig = if let Some(bytes) = restored_snap.as_deref() {
+                        with_scope_snapshot(child_scope, bytes, alloc_metrics)
+                            .unwrap_or_else(|_| in_scope(child_scope, alloc_metrics))
                     } else {
-                        in_scope(child_scope, || {
-                            render().mount(cx, &mut sub);
-                        });
-                    }
+                        in_scope(child_scope, alloc_metrics)
+                    };
+                    active_metrics.set(Some(sig));
                     mounted = Some((entry_id, child_scope));
+
+                    if is_initial {
+                        return;
+                    }
+                    let (ry, rh) = sig.peek();
+                    if restored_snap.is_some() {
+                        state.seed_restored_scroll_metrics(ry, rh);
+                        let seq = bump_seq(&mut local_seq, &mut cx.tx);
+                        cx.tx
+                            .edit::<Scroll>(node)
+                            .requested_scroll_y(Some(ry.max(0.0)))
+                            .requested_scroll_seq(seq);
+                    } else if state.requested_scroll().0.is_none_or(|y| y == 0.0) {
+                        let seq = bump_seq(&mut local_seq, &mut cx.tx);
+                        cx.tx
+                            .edit::<Scroll>(node)
+                            .requested_scroll_y(Some(0.0))
+                            .requested_scroll_seq(seq);
+                    }
                 });
             });
         });
     }
 }
 
-/// Wires a page scroll container to [`crate::DocsAppState`]: relies on `ScrollProps` default
-/// `StateSlab` persistence for Back / Forward scroll restoration, mirrors `(scroll_y, content_h)`
-/// in `StateSlab` for immediate scroll-spy highlighting before echo arrival, and applies explicit
-/// ToC / `#anchor` scroll jumps.
+/// Wires a page scroll container to [`crate::DocsAppState`]: delegates per-entry scroll memory to
+/// scoped `StateSlab` dehydration/rehydration (`EntryScopedScrollModifier`), applies explicit ToC
+/// / `#anchor` scroll jumps, and reports live scroll offsets to `DocsScrollSpyState`.
 fn page_scroll(node: Node, state: DocsState) -> Node {
-    let spy_metrics = Signal::new((0.0f32, 0.0f32));
-    let (restored_y, restored_h) = spy_metrics.peek();
-    let initial_seq = untrack(|| state.requested_scroll().1);
-    if restored_y > 0.0 || restored_h > 0.0 {
-        state.seed_restored_scroll_metrics(restored_y, restored_h);
-    }
-    node.with(scroll_y())
+    let active_metrics: Rc<Cell<Option<Signal<(f32, f32)>>>> = Rc::new(Cell::new(None));
+    let metrics_for_req = Rc::clone(&active_metrics);
+    let metrics_for_scroll = Rc::clone(&active_metrics);
+    let mut last_req_seq: u32 = 0;
+
+    node.with(scroll_y().restore_scroll(false))
+        .with(EntryScopedScrollModifier {
+            state,
+            active_metrics,
+        })
         .with(table_effect(
             move || state.requested_scroll(),
             move |tx, node, &(target_y, seq)| {
-                let apply_new = seq != initial_seq && seq != 0;
-                let apply_initial_anchor =
-                    restored_y == 0.0 && seq != 0 && target_y.is_some_and(|y| y > 0.0);
-                if apply_new || apply_initial_anchor {
+                if seq != 0 && seq != last_req_seq {
+                    last_req_seq = seq;
                     if let Some(y) = target_y
                         && y.is_finite()
+                        && let Some(sig) = metrics_for_req.get()
                     {
-                        let cur_h = spy_metrics.peek().1;
-                        spy_metrics.set((y.max(0.0), cur_h));
+                        let cur_h = sig.peek().1;
+                        sig.set((y.max(0.0), cur_h));
                     }
-                    tx.edit::<Scroll>(node)
-                        .requested_scroll_y(target_y)
-                        .requested_scroll_seq(seq);
-                } else if restored_y > 0.0
-                    && tx
+                    let next_seq = tx
                         .store()
                         .try_row::<Scroll>(node)
-                        .is_none_or(|sc| sc.requested_scroll_seq() == 0)
-                {
+                        .map_or(seq, |s| s.requested_scroll_seq().max(seq).wrapping_add(1).max(1));
                     tx.edit::<Scroll>(node)
-                        .requested_scroll_y(Some(restored_y))
-                        .requested_scroll_seq(1);
+                        .requested_scroll_y(target_y)
+                        .requested_scroll_seq(next_seq);
                 }
             },
         ))
         .on_scroll(move |cx| {
             let ev = cx.event();
-            let next = (ev.y().max(0.0), ev.height().max(0.0));
-            if spy_metrics.peek() != next {
-                spy_metrics.set(next);
+            if let Some(sig) = metrics_for_scroll.get() {
+                let next = (ev.y().max(0.0), ev.height().max(0.0));
+                if sig.peek() != next {
+                    sig.set(next);
+                }
             }
             state.on_main_scroll(ev.y(), ev.height());
         })
@@ -343,50 +371,42 @@ fn DocsShellRoot() -> impl View {
                                     RowPatch::new().padding(8.0),
                                 )
                         })
-                        .child(EntryScopedView {
-                            state,
-                            render: move || {
-                                AnyView::new(
-                                    page_scroll(Node::new(), state)
-                                        .test_id("docs-main-scroll")
-                                        .aria(AriaProps::new().role(AriaRole::Main))
-                                        .on_layout(move |cx| {
-                                            let ev = cx.event();
-                                            state.record_main_scroll_layout(ev.y(), ev.height());
-                                        })
-                                        .style(move || {
-                                            let theme = use_theme();
-                                            let inset_border = theme.border.subtle;
-                                            TypedStyle::new()
-                                                .flex_grow(1.0)
-                                                .flex_shrink(1.0)
-                                                .min_width_px(0.0)
-                                                .min_height_px(0.0)
-                                                .height_pct(100.0)
-                                                .flex_col()
-                                                .align_items(FlexAlign::Center)
-                                                .bg(surface::reading(&theme))
-                                                .at(
-                                                    MediaQuery::min_width(DESKTOP_MIN_PX),
-                                                    RowPatch::new()
-                                                        .bg(surface::elevated(&theme))
-                                                        .border(1.0, inset_border)
-                                                        .radius(12.0),
-                                                )
-                                        })
-                                        .child(
-                                            Node::new()
-                                                .test_id("docs-article-container")
-                                                .style(container_style)
-                                                .child(Show::new(
-                                                    toc_enabled_mobile,
-                                                    DocsTocMobile::new,
-                                                ))
-                                                .child(stage_host::PersistentStageArticle::new()),
-                                        ),
-                                )
-                            },
-                        }),
+                        .child(
+                            page_scroll(Node::new(), state)
+                                .test_id("docs-main-scroll")
+                                .aria(AriaProps::new().role(AriaRole::Main))
+                                .on_layout(move |cx| {
+                                    let ev = cx.event();
+                                    state.record_main_scroll_layout(ev.y(), ev.height());
+                                })
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let inset_border = theme.border.subtle;
+                                    TypedStyle::new()
+                                        .flex_grow(1.0)
+                                        .flex_shrink(1.0)
+                                        .min_width_px(0.0)
+                                        .min_height_px(0.0)
+                                        .height_pct(100.0)
+                                        .flex_col()
+                                        .align_items(FlexAlign::Center)
+                                        .bg(surface::reading(&theme))
+                                        .at(
+                                            MediaQuery::min_width(DESKTOP_MIN_PX),
+                                            RowPatch::new()
+                                                .bg(surface::elevated(&theme))
+                                                .border(1.0, inset_border)
+                                                .radius(12.0),
+                                        )
+                                })
+                                .child(
+                                    Node::new()
+                                        .test_id("docs-article-container")
+                                        .style(container_style)
+                                        .child(Show::new(toc_enabled_mobile, DocsTocMobile::new))
+                                        .child(stage_host::PersistentStageArticle::new()),
+                                ),
+                        ),
                     Show::new(toc_enabled_desktop, DocsToc::new),
                 ))
             }
