@@ -4,7 +4,9 @@ use core::time::Duration;
 
 use http::StatusCode;
 use nativeview_backend_web::WebBackend;
-use nativeview_web_pack::boot_plan::{PreconnectOrigin, SpeculationPolicy, WebBootPlan};
+use nativeview_web_pack::boot_plan::{
+    EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin, SpeculationPolicy, WebBootPlan,
+};
 use nativeview_web_pack::font::FontPreload;
 use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
 
@@ -357,15 +359,61 @@ impl SsrPageOptions {
         self
     }
 
+    /// Adds an [`EarlyFetchSpec`] emitted in `<script data-nv-early>` in `<head>` (and
+    /// automatically registers its cross-origin origin in `preconnect` / `Link` Early Hints).
+    pub fn with_early_fetch(mut self, spec: EarlyFetchSpec) -> Self {
+        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
+        plan.add_early_fetch(spec);
+        self.refresh_early_hints_link();
+        self
+    }
+
+    /// Adds an early `GET` fetch URL emitted in `<script data-nv-early>` in `<head>`.
+    pub fn with_early_get_fetch(self, url: impl Into<String>) -> Self {
+        self.with_early_fetch(EarlyFetchSpec::get(url))
+    }
+
+    /// Adds an early `GET` RPC query (`<base><prefix>/<proc_name>?q=<b64url>`) emitted in
+    /// `<script data-nv-early>` in `<head>`.
+    pub fn with_early_rpc_query(
+        self,
+        base_url: &str,
+        rpc_prefix: &str,
+        proc_name: &str,
+        encoded_q_param: &str,
+    ) -> Self {
+        self.with_early_fetch(EarlyFetchSpec::rpc_query(
+            base_url,
+            rpc_prefix,
+            proc_name,
+            encoded_q_param,
+        ))
+    }
+
+    /// Configures an [`EarlySyncSpec`] emitted in `<script data-nv-early>` in `<head>` (and
+    /// automatically registers cross-origin sync origins in `preconnect` / `Link` Early Hints).
+    pub fn with_early_sync(mut self, spec: EarlySyncSpec) -> Self {
+        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
+        plan.set_early_sync(spec);
+        self.refresh_early_hints_link();
+        self
+    }
+
     /// Populates `modulepreload_src`, chunk preloads, `wasm_preload_src`, `async_boot_src`,
     /// `early_hints_link`, and default `ModeratePrefetch` speculation rules directly from a packed
     /// [`AssetManifest`] under `base_path` (e.g. `"/"`), preserving any previously configured
-    /// preconnect origins or speculation policy.
+    /// preconnect origins, early fetches/sync, or speculation policy.
     pub fn with_asset_manifest(mut self, manifest: &AssetManifest, base_path: &str) -> Self {
         let mut plan = WebBootPlan::from_manifest(manifest, base_path);
         if let Some(prev) = self.boot_plan.take() {
             for origin in prev.preconnect_origins {
                 plan.add_preconnect_origin(origin);
+            }
+            for fetch in prev.early_fetches {
+                plan.add_early_fetch(fetch);
+            }
+            if let Some(sync) = prev.early_sync {
+                plan.set_early_sync(sync);
             }
             plan.speculation = prev.speculation;
         }
@@ -539,5 +587,24 @@ mod tests {
             no_manifest.early_hints_link_header(),
             Some(format!("<https://api.example.com>; rel=preconnect; crossorigin, {custom}").as_str())
         );
+    }
+
+    #[test]
+    fn early_fetch_and_sync_flow_through_boot_plan_and_early_hints() {
+        let manifest = sample_manifest();
+        let page = SsrPageOptions::new("Early", dummy_backend)
+            .with_early_rpc_query("https://api.example.com", "/rpc", "demo.v1.Items/List", "GCo")
+            .with_early_sync(EarlySyncSpec::ws("wss://sync.example.com/room/1"))
+            .with_asset_manifest(&manifest, "/");
+
+        let plan = page.boot_plan.as_ref().expect("boot plan");
+        assert_eq!(plan.early_fetches.len(), 1);
+        assert!(plan.early_sync.is_some());
+        assert!(plan.early_start_script_tag().is_some());
+
+        let link = page.early_hints_link_header().expect("early hints");
+        assert!(link.contains("<https://api.example.com>; rel=preconnect; crossorigin"));
+        assert!(link.contains("<https://sync.example.com>; rel=preconnect; crossorigin"));
+        assert!(link.contains("</assets/app.112233445566.js>; rel=modulepreload; crossorigin"));
     }
 }

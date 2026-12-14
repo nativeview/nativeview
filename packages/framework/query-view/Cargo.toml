@@ -16,9 +16,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["web-dom"]
-# Browser timer bindings (`wasm-bindgen` / `js-sys`) forwarded to `nativeview-timer`.
+# Browser timer and SSR query DOM hydration bindings (`wasm-bindgen` / `js-sys` / `base64`).
 # Disable (`default-features = false`) for non-browser WASM guests.
-web-dom = ["nativeview-timer/web-dom"]
+web-dom = ["nativeview-timer/web-dom", "dep:wasm-bindgen", "dep:js-sys", "dep:base64"]
 
 [dependencies]
 nativeview-rpc = { workspace = true }
@@ -30,6 +30,11 @@ nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-web-html = { workspace = true, features = ["view"] }
 bytes = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", not(target_os = "wasi")))'.dependencies]
+base64 = { workspace = true, optional = true }
+js-sys = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

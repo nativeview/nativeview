@@ -18,6 +18,8 @@ static LINK_REL_ATTR_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 static FONT_STYLE_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*\bdata-nv-fonts\b").ok());
+static EARLY_START_SCRIPT_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-early\b").ok());
 static SPECULATION_SCRIPT_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r#"(?is)<script\b[^>]*\btype\s*=\s*(?:"speculationrules"|'speculationrules'|speculationrules\b)"#).ok()
 });
@@ -94,6 +96,15 @@ pub fn rewrite_standalone_html_with_plan(
         && let Some(style_tag) = manifest.font_style_tag(&plan.base_path, None)
     {
         missing_tags.push(style_tag);
+    }
+
+    if let Some(early_tag) = plan.early_start_script_tag() {
+        let has_early = EARLY_START_SCRIPT_RE
+            .as_ref()
+            .is_some_and(|re| re.is_match(&rewritten));
+        if !has_early {
+            missing_tags.push(early_tag);
+        }
     }
 
     if let Some(spec_tag) = plan.speculation_script_tag() {
@@ -266,6 +277,25 @@ mod tests {
         );
 
         // Second pass is strictly idempotent.
+        let twice = rewrite_standalone_html_with_plan(&once, "app", &plan);
+        assert_eq!(twice, once);
+    }
+
+    #[test]
+    fn early_start_script_is_injected_idempotently_and_omitted_when_empty() {
+        let html = "<!doctype html><html><head><title>App</title></head><body></body></html>";
+        let empty = WebBootPlan::new("./").with_speculation(SpeculationPolicy::Disabled);
+        let untouched = rewrite_standalone_html_with_plan(html, "app", &empty);
+        assert!(!untouched.contains("data-nv-early"));
+
+        let plan = WebBootPlan::new("./")
+            .with_early_rpc_query("https://api.example.com", "/rpc", "demo.v1.Items/List", "GCo")
+            .with_speculation(SpeculationPolicy::Disabled);
+        let once = rewrite_standalone_html_with_plan(html, "app", &plan);
+        assert_eq!(once.matches("<script data-nv-early>").count(), 1);
+        assert!(once.contains(r#"<link rel="preconnect" href="https://api.example.com" crossorigin>"#));
+        assert!(!once.contains("speculationrules"));
+
         let twice = rewrite_standalone_html_with_plan(&once, "app", &plan);
         assert_eq!(twice, once);
     }

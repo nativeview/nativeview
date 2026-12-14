@@ -80,6 +80,14 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
         out.push_str(&format_font_style_tag(css, page.style_nonce.as_deref()));
         out.push('\n');
     }
+    if let Some(early) = page
+        .boot_plan
+        .as_ref()
+        .and_then(nativeview_web_pack::boot_plan::WebBootPlan::early_start_script_tag)
+    {
+        out.push_str(&early);
+        out.push('\n');
+    }
     if let Some(spec) = page
         .boot_plan
         .as_ref()

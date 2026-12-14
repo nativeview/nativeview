@@ -18,17 +18,47 @@ export function nvStartFetch(method, cacheMode, url, body, ct, creds, auth, time
   const ac = new AbortController();
   let timedOut = false;
   const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ac.abort("timeout"); }, timeoutMs) : 0;
-  const headers = { "accept": ct };
-  if (!isGet) headers["content-type"] = ct;
-  if (auth) headers["authorization"] = auth;
-  const init = {
-    method, headers, credentials: creds,
-    redirect: "manual", cache: cacheMode, signal: ac.signal
+  let claimed = null;
+  if (!auth && (isGet || method === "POST")) {
+    const map = globalThis.__nvEarly && globalThis.__nvEarly.f;
+    const key = method + " " + url;
+    const entry = map && map[key];
+    if (entry && entry.p && (!entry.c || entry.c === creds) && (!entry.a || entry.a === ct)) {
+      delete map[key];
+      if (entry.t) clearTimeout(entry.t);
+      claimed = entry;
+      if (entry.ac && typeof entry.ac.abort === "function") {
+        ac.signal.addEventListener("abort", () => {
+          try { entry.ac.abort(ac.signal.reason); } catch (_) {}
+        }, { once: true });
+      }
+    }
+  }
+  const makeInit = () => {
+    const headers = { "accept": ct };
+    if (!isGet) headers["content-type"] = ct;
+    if (auth) headers["authorization"] = auth;
+    const init = {
+      method, headers, credentials: creds,
+      redirect: "manual", cache: cacheMode, signal: ac.signal
+    };
+    if (!isGet) init.body = body.slice();
+    return init;
   };
-  if (!isGet) init.body = body.slice();
   const promise = (async () => {
     try {
-      const res = await globalThis.fetch(url, init);
+      let res;
+      if (claimed) {
+        try {
+          res = await claimed.p;
+        } catch (_) {
+          if (timedOut) throw { k: "timeout", m: "fetch timed out" };
+          if (ac.signal.aborted) throw { k: "cancelled", m: "fetch aborted" };
+          res = await globalThis.fetch(url, makeInit());
+        }
+      } else {
+        res = await globalThis.fetch(url, makeInit());
+      }
       if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
         try { await res.body?.cancel(); } catch (_) {}
         throw { k: "redirect", m: "unexpected HTTP redirect" };

@@ -77,7 +77,10 @@ use base64::Engine as _;
 use nativeview_backend_web::StreamingError;
 use nativeview_query::DehydrateError;
 
-pub use nativeview_web_pack::boot_plan::{PreconnectOrigin, SpeculationPolicy, WebBootPlan};
+pub use nativeview_web_pack::boot_plan::{
+    EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin,
+    SpeculationPolicy, WebBootPlan,
+};
 pub use options::{
     SsrLocalPoolConfig, SsrPageOptions, StreamPlan, DEFAULT_CHANNEL_CAPACITY,
     DEFAULT_KEEPALIVE_INTERVAL, DEFAULT_QUEUE_CAPACITY_PER_WORKER, DEFAULT_TOTAL_DEADLINE,

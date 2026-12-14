@@ -76,6 +76,7 @@ pub mod action_form;
 pub mod action_hooks;
 pub mod bridge;
 pub mod hooks;
+pub mod ssr_hydrate;
 pub mod suspense;
 
 /// Portable async retry-backoff timer helpers shared across native and `wasm32`.
@@ -96,6 +97,7 @@ pub use hooks::{use_query, use_query_client, use_query_with, QueryOutcome, UseQu
 pub use nativeview_query::{DehydrateCursor, DehydrateError};
 pub use nativeview_reactive::{ErrorBoundaryReset, UiError, UiErrorReport};
 pub use sleep::{default_sleep_callback, SleepCallback, SleepHandle};
+pub use ssr_hydrate::{attach_ssr_query_hydration, SsrHydrationGuard};
 pub use suspense::{
     BoundaryKey, BoundaryQuerySet, InDeferredSuspense, QuerySuspense, SsrBoundaryEntry,
     SsrBoundaryRegistry, NV_SUSPENSE_ATTR,
@@ -113,6 +115,7 @@ pub mod prelude {
     pub use crate::bridge::{erased_query_client, erased_ssr_query_client};
     pub use crate::hooks::{use_query, use_query_client, use_query_with, QueryOutcome, UseQuery};
     pub use crate::sleep::{default_sleep_callback, SleepCallback, SleepHandle};
+    pub use crate::ssr_hydrate::{attach_ssr_query_hydration, SsrHydrationGuard};
     pub use crate::suspense::{
         BoundaryKey, BoundaryQuerySet, InDeferredSuspense, QuerySuspense, SsrBoundaryEntry,
         SsrBoundaryRegistry, NV_SUSPENSE_ATTR,

@@ -3,10 +3,10 @@
 //! `document` `pagehide` & `visibilitychange` RAII listeners, and `requestAnimationFrame` /
 //! `setInterval` presence tick scheduling.
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use js_sys::{ArrayBuffer, Function, Uint8Array};
+use js_sys::{Array, ArrayBuffer, Function, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{BinaryType, Event, MessageEvent, VisibilityState, WebSocket};
@@ -30,6 +30,29 @@ export function nvSyncMonoNowMs() {
     : Date.now();
 }
 
+export function nvClaimEarlyWs(url) {
+  const map = globalThis.__nvEarly && globalThis.__nvEarly.s;
+  if (!map) return null;
+  const entry = map[url];
+  if (!entry || entry.k !== "ws" || !entry.w) return null;
+  delete map[url];
+  if (entry.t) clearTimeout(entry.t);
+  const ws = entry.w;
+  if (ws.readyState !== 0 && ws.readyState !== 1) return null;
+  ws.onmessage = null;
+  const queued = Array.isArray(entry.q) ? entry.q : [];
+  entry.q = [];
+  return [ws, queued];
+}
+
+export function nvQueueMicrotask(fn) {
+  if (typeof globalThis.queueMicrotask === "function") {
+    globalThis.queueMicrotask(fn);
+  } else {
+    Promise.resolve().then(fn);
+  }
+}
+
 export function nvStartWebTransport(url, certHash, onOpen, onStreamChunk, onDatagram, onClose) {
   let closed = false;
   let wt = null;
@@ -51,12 +74,35 @@ export function nvStartWebTransport(url, certHash, onOpen, onStreamChunk, onData
   };
   (async () => {
     try {
-      const opts = {};
-      if (certHash && certHash.byteLength === 32) {
-        opts.serverCertificateHashes = [{ algorithm: "sha-256", value: certHash.slice().buffer }];
+      const hasCertHash = Boolean(certHash && certHash.byteLength === 32);
+      let claimedWt = false;
+      if (!hasCertHash) {
+        const map = globalThis.__nvEarly && globalThis.__nvEarly.s;
+        const entry = map && map[url];
+        if (entry && entry.k === "wt" && entry.w) {
+          delete map[url];
+          if (entry.t) clearTimeout(entry.t);
+          wt = entry.w;
+          claimedWt = true;
+        }
       }
-      wt = new globalThis.WebTransport(url, opts);
-      await wt.ready;
+      if (claimedWt) {
+        try {
+          await wt.ready;
+        } catch (_) {
+          if (closed) return;
+          try { wt.close(); } catch (_) {}
+          wt = new globalThis.WebTransport(url, {});
+          await wt.ready;
+        }
+      } else {
+        const opts = {};
+        if (hasCertHash) {
+          opts.serverCertificateHashes = [{ algorithm: "sha-256", value: certHash.slice().buffer }];
+        }
+        wt = new globalThis.WebTransport(url, opts);
+        await wt.ready;
+      }
       if (closed) { try { wt.close(); } catch (_) {} return; }
       const bidi = await wt.createBidirectionalStream();
       if (closed) {
@@ -148,6 +194,12 @@ extern "C" {
 
     #[wasm_bindgen(js_name = nvSyncMonoNowMs)]
     fn nv_sync_mono_now_ms() -> f64;
+
+    #[wasm_bindgen(js_name = nvClaimEarlyWs)]
+    fn nv_claim_early_ws(url: &str) -> JsValue;
+
+    #[wasm_bindgen(js_name = nvQueueMicrotask)]
+    fn nv_queue_microtask(cb: &JsValue);
 
     #[wasm_bindgen(js_name = nvStartWebTransport)]
     fn nv_start_webtransport(
@@ -244,6 +296,7 @@ impl LiveBrowserTransport {
 
 pub(crate) struct WsHandle {
     socket: WebSocket,
+    alive: Rc<Cell<bool>>,
     _on_open: Closure<dyn FnMut(Event)>,
     _on_message: Closure<dyn FnMut(MessageEvent)>,
     _on_error: Closure<dyn FnMut(Event)>,
@@ -252,6 +305,7 @@ pub(crate) struct WsHandle {
 
 impl WsHandle {
     pub(crate) fn close_quiet(&self) {
+        self.alive.set(false);
         self.socket.set_onopen(None);
         self.socket.set_onmessage(None);
         self.socket.set_onerror(None);
@@ -268,25 +322,85 @@ impl Drop for WsHandle {
 
 pub(crate) fn open_websocket(
     url: &str,
-    mut on_open: impl FnMut() + 'static,
-    mut on_binary: impl FnMut(Vec<u8>) + 'static,
+    on_open: impl FnMut() + 'static,
+    on_binary: impl FnMut(Vec<u8>) + 'static,
     on_close: impl FnMut() + 'static,
 ) -> Result<WsHandle, WebSyncError> {
-    let socket = WebSocket::new(url)
-        .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?;
+    let mut initial_queued: Vec<Vec<u8>> = Vec::new();
+    let claimed_socket = {
+        let raw = nv_claim_early_ws(url);
+        if raw.is_null() || raw.is_undefined() {
+            None
+        } else if let Ok(pair) = raw.dyn_into::<Array>() {
+            let ws_opt = pair.get(0).dyn_into::<WebSocket>().ok();
+            if let Ok(q) = pair.get(1).dyn_into::<Array>() {
+                for i in 0..q.length() {
+                    if let Ok(ab) = q.get(i).dyn_into::<ArrayBuffer>() {
+                        initial_queued.push(Uint8Array::new(&ab).to_vec());
+                    }
+                }
+            }
+            ws_opt
+        } else {
+            None
+        }
+    };
+
+    let socket = match claimed_socket {
+        Some(ws) => ws,
+        None => WebSocket::new(url)
+            .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?,
+    };
     socket.set_binary_type(BinaryType::Arraybuffer);
 
+    let alive = Rc::new(Cell::new(true));
+    let opened = Rc::new(Cell::new(false));
     let closed_once = Rc::new(RefCell::new(false));
+    let pending_msgs = Rc::new(RefCell::new(initial_queued));
+    let on_open_shared = Rc::new(RefCell::new(on_open));
+    let on_binary_shared = Rc::new(RefCell::new(on_binary));
     let on_close_shared = Rc::new(RefCell::new(on_close));
 
+    let open_alive = Rc::clone(&alive);
+    let open_flag = Rc::clone(&opened);
+    let open_cb_ref = Rc::clone(&on_open_shared);
+    let open_bin_ref = Rc::clone(&on_binary_shared);
+    let open_pending = Rc::clone(&pending_msgs);
     let open_cb = Closure::wrap(Box::new(move |_ev: Event| {
-        on_open();
+        if !open_alive.get() || open_flag.replace(true) {
+            return;
+        }
+        if let Ok(mut cb) = open_cb_ref.try_borrow_mut() {
+            cb();
+        }
+        let drained: Vec<Vec<u8>> = open_pending.borrow_mut().drain(..).collect();
+        for bytes in drained {
+            if !open_alive.get() {
+                break;
+            }
+            if let Ok(mut cb) = open_bin_ref.try_borrow_mut() {
+                cb(bytes);
+            }
+        }
     }) as Box<dyn FnMut(Event)>);
 
+    let msg_alive = Rc::clone(&alive);
+    let msg_opened = Rc::clone(&opened);
+    let msg_pending = Rc::clone(&pending_msgs);
+    let msg_bin_ref = Rc::clone(&on_binary_shared);
     let msg_cb = Closure::wrap(Box::new(move |ev: MessageEvent| {
+        if !msg_alive.get() {
+            return;
+        }
         if let Ok(ab) = ev.data().dyn_into::<ArrayBuffer>() {
-            let arr = Uint8Array::new(&ab);
-            on_binary(arr.to_vec());
+            let bytes = Uint8Array::new(&ab).to_vec();
+            if msg_opened.get() {
+                if let Ok(mut cb) = msg_bin_ref.try_borrow_mut() {
+                    cb(bytes);
+                }
+            } else {
+                msg_pending.borrow_mut().push(bytes);
+            }
         }
     }) as Box<dyn FnMut(MessageEvent)>);
 
@@ -320,8 +434,37 @@ pub(crate) fn open_websocket(
     socket.set_onerror(Some(err_cb.as_ref().unchecked_ref()));
     socket.set_onclose(Some(close_cb.as_ref().unchecked_ref()));
 
+    // If the claimed early WebSocket is already OPEN, defer `on_open` + buffered message drain to
+    // a microtask so callers finish storing `WsHandle` before `on_open` sends handshake frames.
+    if socket.ready_state() == WebSocket::OPEN {
+        let mt_alive = Rc::clone(&alive);
+        let mt_opened = Rc::clone(&opened);
+        let mt_open_cb = Rc::clone(&on_open_shared);
+        let mt_bin_cb = Rc::clone(&on_binary_shared);
+        let mt_pending = Rc::clone(&pending_msgs);
+        let microtask = Closure::once_into_js(move || {
+            if !mt_alive.get() || mt_opened.replace(true) {
+                return;
+            }
+            if let Ok(mut cb) = mt_open_cb.try_borrow_mut() {
+                cb();
+            }
+            let drained: Vec<Vec<u8>> = mt_pending.borrow_mut().drain(..).collect();
+            for bytes in drained {
+                if !mt_alive.get() {
+                    break;
+                }
+                if let Ok(mut cb) = mt_bin_cb.try_borrow_mut() {
+                    cb(bytes);
+                }
+            }
+        });
+        nv_queue_microtask(&microtask);
+    }
+
     Ok(WsHandle {
         socket,
+        alive,
         _on_open: open_cb,
         _on_message: msg_cb,
         _on_error: err_cb,

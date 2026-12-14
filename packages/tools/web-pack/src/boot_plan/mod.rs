@@ -2,12 +2,17 @@
 //! hosting adapters (`_headers`, `vercel.json`), and `nv serve --release`.
 //!
 //! Single-sources RFC 8288 `Link` Early Hints (`preconnect`, `modulepreload`, `.wasm` `preload`),
-//! `<head>` link tags, and `<script type="speculationrules">` so every HTML producer emits the
-//! same boot optimizations by default.
+//! `<head>` link tags, `<script data-nv-early>` early-start fetches/sockets, and
+//! `<script type="speculationrules">` so every HTML producer emits the same boot optimizations by
+//! default.
+
+mod early_start;
 
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{AssetManifest, contains_header_control_chars, escape_attr};
+
+pub use self::early_start::{EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec};
 
 const SPECULATION_EXCLUDE_SELECTOR: &str =
     r#"[data-nv-hard-nav], [data-nv-hard-nav="true"], [download], [rel~=nofollow]"#;
@@ -151,6 +156,10 @@ pub struct WebBootPlan {
     pub preconnect_origins: Vec<PreconnectOrigin>,
     /// Speculation Rules policy for same-origin navigations.
     pub speculation: SpeculationPolicy,
+    /// Optional initial `fetch()` calls launched in `<head>` in parallel with WASM download.
+    pub early_fetches: Vec<EarlyFetchSpec>,
+    /// Optional `WebTransport` / `WebSocket` sync connection pre-opened in `<head>`.
+    pub early_sync: Option<EarlySyncSpec>,
 }
 
 impl WebBootPlan {
@@ -162,6 +171,8 @@ impl WebBootPlan {
             base_path: base_path.into(),
             preconnect_origins: Vec::new(),
             speculation: SpeculationPolicy::default(),
+            early_fetches: Vec::new(),
+            early_sync: None,
         }
     }
 
@@ -174,6 +185,8 @@ impl WebBootPlan {
             base_path: base_path.into(),
             preconnect_origins: Vec::new(),
             speculation: SpeculationPolicy::default(),
+            early_fetches: Vec::new(),
+            early_sync: None,
         }
     }
 
@@ -227,6 +240,66 @@ impl WebBootPlan {
         self
     }
 
+    /// Registers an [`EarlyFetchSpec`] and automatically adds its cross-origin origin (if any) to
+    /// `preconnect_origins`.
+    pub fn add_early_fetch(&mut self, spec: EarlyFetchSpec) -> &mut Self {
+        self.add_preconnect_url(&spec.url, None);
+        self.early_fetches.push(spec);
+        self
+    }
+
+    /// Builder: adds an [`EarlyFetchSpec`] and automatically registers its cross-origin preconnect.
+    #[must_use]
+    pub fn with_early_fetch(mut self, spec: EarlyFetchSpec) -> Self {
+        self.add_early_fetch(spec);
+        self
+    }
+
+    /// Builder: adds an early `GET` fetch for `url` (`Accept: application/cbor`,
+    /// `credentials: "same-origin"`) and automatically registers its cross-origin preconnect.
+    #[must_use]
+    pub fn with_early_get_fetch(self, url: impl Into<String>) -> Self {
+        self.with_early_fetch(EarlyFetchSpec::get(url))
+    }
+
+    /// Builder: adds an early `GET` RPC query matching `<base><prefix>/<proc_name>?q=<b64url>` and
+    /// automatically registers its cross-origin preconnect.
+    #[must_use]
+    pub fn with_early_rpc_query(
+        self,
+        base_url: &str,
+        rpc_prefix: &str,
+        proc_name: &str,
+        encoded_q_param: &str,
+    ) -> Self {
+        self.with_early_fetch(EarlyFetchSpec::rpc_query(
+            base_url,
+            rpc_prefix,
+            proc_name,
+            encoded_q_param,
+        ))
+    }
+
+    /// Configures an [`EarlySyncSpec`] and automatically registers any cross-origin
+    /// `webtransport_url` / `ws_url` origins in `preconnect_origins`.
+    pub fn set_early_sync(&mut self, spec: EarlySyncSpec) -> &mut Self {
+        if let Some(ref wt) = spec.webtransport_url {
+            self.add_preconnect_url(wt, None);
+        }
+        if let Some(ref ws) = spec.ws_url {
+            self.add_preconnect_url(ws, None);
+        }
+        self.early_sync = Some(spec);
+        self
+    }
+
+    /// Builder: configures an [`EarlySyncSpec`] and automatically registers cross-origin preconnects.
+    #[must_use]
+    pub fn with_early_sync(mut self, spec: EarlySyncSpec) -> Self {
+        self.set_early_sync(spec);
+        self
+    }
+
     /// Formats an RFC 8288 `Link` header combining `preconnect` origins first, followed by
     /// `modulepreload` for entry/chunks and `preload; as=fetch; crossorigin` for `.wasm`.
     #[must_use]
@@ -267,14 +340,24 @@ impl WebBootPlan {
         entries
     }
 
+    /// Renders the optional `<script data-nv-early>` block when early fetches or early sync are
+    /// configured.
+    #[must_use]
+    pub fn early_start_script_tag(&self) -> Option<String> {
+        if self.early_fetches.is_empty() && self.early_sync.is_none() {
+            return None;
+        }
+        early_start::render_early_start_script(&self.early_fetches, self.early_sync.as_ref())
+    }
+
     /// Renders the optional `<script type="speculationrules">` block for this plan.
     #[must_use]
     pub fn speculation_script_tag(&self) -> Option<String> {
         self.speculation.script_tag()
     }
 
-    /// Renders all `<head>` boot tags (`preconnect`, `modulepreload`, `.wasm` `preload`, and
-    /// `<script type="speculationrules">`) separated by newlines.
+    /// Renders all `<head>` boot tags (`preconnect`, `modulepreload`, `.wasm` `preload`,
+    /// `<script data-nv-early>`, and `<script type="speculationrules">`) separated by newlines.
     #[must_use]
     pub fn head_html(&self) -> String {
         let mut lines: Vec<String> = self
@@ -282,6 +365,9 @@ impl WebBootPlan {
             .into_iter()
             .map(|(_, _, tag)| tag)
             .collect();
+        if let Some(early) = self.early_start_script_tag() {
+            lines.push(early);
+        }
         if let Some(spec) = self.speculation.script_tag() {
             lines.push(spec);
         }
@@ -289,7 +375,7 @@ impl WebBootPlan {
     }
 }
 
-fn escape_script_json(json: &str) -> String {
+pub(crate) fn escape_script_json(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for ch in json.chars() {
         match ch {
@@ -380,211 +466,4 @@ fn parse_optional_port(rem: &str) -> Option<Option<u16>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::*;
-    use crate::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
-
-    fn sample_manifest() -> AssetManifest {
-        AssetManifest {
-            schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-            entry: AssetRecord {
-                path: "assets/app.112233445566.js".to_owned(),
-                hash: "112233445566".to_owned(),
-                raw_bytes: 1024,
-                gz_bytes: None,
-                br_bytes: None,
-                integrity: None,
-            },
-            chunks: vec![AssetRecord {
-                path: "assets/chunk.77889900aabb.js".to_owned(),
-                hash: "77889900aabb".to_owned(),
-                raw_bytes: 512,
-                gz_bytes: None,
-                br_bytes: None,
-                integrity: None,
-            }],
-            wasm: Some(AssetRecord {
-                path: "assets/app.aabbccddeeff.wasm".to_owned(),
-                hash: "aabbccddeeff".to_owned(),
-                raw_bytes: 4096,
-                gz_bytes: None,
-                br_bytes: None,
-                integrity: None,
-            }),
-            assets: BTreeMap::new(),
-            dictionaries: Vec::new(),
-            fonts: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn preconnect_origin_normalizes_schemes_ports_ipv6_same_origin_and_rejects_bad_urls() {
-        assert_eq!(
-            PreconnectOrigin::from_url("wss://API.Example.COM:443/ws?token=1", None),
-            Some(PreconnectOrigin {
-                origin: "https://api.example.com".to_owned(),
-                crossorigin: true,
-            })
-        );
-        assert_eq!(
-            PreconnectOrigin::from_url("ws://localhost:8080/ws", None),
-            Some(PreconnectOrigin {
-                origin: "http://localhost:8080".to_owned(),
-                crossorigin: true,
-            })
-        );
-        assert_eq!(
-            PreconnectOrigin::from_url("http://example.com:80/api", None),
-            Some(PreconnectOrigin {
-                origin: "http://example.com".to_owned(),
-                crossorigin: true,
-            })
-        );
-        assert_eq!(
-            PreconnectOrigin::from_url("https://[::1]:8443/rpc", None),
-            Some(PreconnectOrigin {
-                origin: "https://[::1]:8443".to_owned(),
-                crossorigin: true,
-            })
-        );
-        // Same-origin skipped (including ws/https equivalence and default port stripping).
-        assert_eq!(
-            PreconnectOrigin::from_url(
-                "wss://app.example.com:443/sync",
-                Some("https://app.example.com/")
-            ),
-            None
-        );
-        // Relative, non-http(s)/ws(s), userinfo, control chars, invalid port all rejected.
-        for bad in [
-            "",
-            "/rpc/users",
-            "./api",
-            "api.example.com",
-            "ftp://files.example.com",
-            "javascript:alert(1)",
-            "https://user:pass@api.example.com",
-            "https://api.example.com\r\nX-Evil: 1",
-            "https://api.example.com:0",
-            "https://api.example.com:99999",
-            "https://api.example.com:abc",
-            "https://bad host.com",
-        ] {
-            assert_eq!(PreconnectOrigin::from_url(bad, None), None, "expected None for {bad:?}");
-        }
-    }
-
-    #[test]
-    fn boot_plan_deduplicates_preconnect_and_orders_link_header_and_head_html() {
-        let manifest = sample_manifest();
-        let plan = WebBootPlan::from_manifest(&manifest, "/")
-            .with_preconnect_url("wss://api.example.com:443/ws", None)
-            .with_preconnect_url("https://api.example.com/v1", None)
-            .with_preconnect_url("http://cdn.example.com:8080/assets", None);
-
-        assert_eq!(plan.preconnect_origins.len(), 2);
-
-        let link = plan.early_hints_link_header();
-        assert_eq!(
-            link,
-            "<https://api.example.com>; rel=preconnect; crossorigin, \
-             <http://cdn.example.com:8080>; rel=preconnect; crossorigin, \
-             </assets/app.112233445566.js>; rel=modulepreload; crossorigin, \
-             </assets/chunk.77889900aabb.js>; rel=modulepreload; crossorigin, \
-             </assets/app.aabbccddeeff.wasm>; rel=preload; as=fetch; crossorigin"
-        );
-
-        let head = plan.head_html();
-        let lines: Vec<&str> = head.lines().collect();
-        assert_eq!(lines[0], "<link rel=\"preconnect\" href=\"https://api.example.com\" crossorigin>");
-        assert_eq!(lines[1], "<link rel=\"preconnect\" href=\"http://cdn.example.com:8080\" crossorigin>");
-        assert!(lines[2].starts_with("<link rel=\"modulepreload\" href=\"/assets/app.112233445566.js\""));
-        assert!(lines[3].starts_with("<link rel=\"modulepreload\" href=\"/assets/chunk.77889900aabb.js\""));
-        assert!(lines[4].starts_with("<link rel=\"preload\" href=\"/assets/app.aabbccddeeff.wasm\" as=\"fetch\""));
-        assert_eq!(
-            lines[5],
-            r#"<script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/rpc/*"}},{"not":{"selector_matches":"[data-nv-hard-nav], [data-nv-hard-nav=\"true\"], [download], [rel~=nofollow]"}}]},"eagerness":"moderate"}]}</script>"#
-        );
-    }
-
-    #[test]
-    fn speculation_policy_escapes_script_breakout_and_supports_prerender_and_disabled() {
-        assert_eq!(SpeculationPolicy::Disabled.script_tag(), None);
-
-        let prerender = SpeculationPolicy::ModeratePrerender {
-            exclude_paths: vec![
-                "/logout".to_owned(),
-                "/evil</script><script>alert(1)</script>".to_owned(),
-                "/bad\r\npath".to_owned(),
-            ],
-        };
-        let tag = prerender.script_tag().expect("prerender tag");
-        assert!(tag.starts_with("<script type=\"speculationrules\">"));
-        assert!(tag.ends_with("</script>"));
-        assert!(!tag.contains("</script><script>"), "script breakout leaked: {tag}");
-        assert!(tag.contains("\\u003c/script\\u003e"));
-        assert!(!tag.contains("bad\r\npath"));
-        assert!(tag.contains("\"/logout\""));
-
-        // Payload inside `<script>` is still valid JSON.
-        let inner = tag
-            .strip_prefix("<script type=\"speculationrules\">")
-            .unwrap()
-            .strip_suffix("</script>")
-            .unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(inner).expect("valid json");
-        assert!(parsed["prerender"].is_array());
-    }
-
-    #[test]
-    fn ipv6_validation_canonicalization_and_head_link_tag_validation() {
-        // Canonical IPv6 normalization and deduplication.
-        assert_eq!(
-            PreconnectOrigin::from_url("https://[0:0:0:0:0:0:0:1]:443/api", None),
-            Some(PreconnectOrigin {
-                origin: "https://[::1]".to_owned(),
-                crossorigin: true,
-            })
-        );
-        let plan = WebBootPlan::new("/")
-            .with_preconnect_url("https://[0:0:0:0:0:0:0:1]/a", None)
-            .with_preconnect_url("https://[::1]/b", None);
-        assert_eq!(plan.preconnect_origins.len(), 1);
-        assert_eq!(plan.preconnect_origins[0].origin, "https://[::1]");
-
-        // Invalid IPv6 literals are rejected.
-        for bad in [
-            "https://[:::]/",
-            "https://[::1::2]/",
-            "https://[]/",
-            "https://[gggg]/",
-        ] {
-            assert_eq!(PreconnectOrigin::from_url(bad, None), None, "expected None for {bad:?}");
-        }
-
-        // Direct construction or Deserialize with invalid/non-HTTP(S) origin returns None in head_link_tag
-        // and is skipped by head_link_entries().
-        let mut raw_plan = WebBootPlan::new("/");
-        for bad_origin in [
-            "javascript:alert(1)",
-            "ftp://files.example.com",
-            "https://evil.example.com\r\nX-Bad: 1",
-            "https://[:::]/",
-        ] {
-            let direct = PreconnectOrigin {
-                origin: bad_origin.to_owned(),
-                crossorigin: true,
-            };
-            assert_eq!(direct.head_link_tag(), None, "expected None for {bad_origin:?}");
-            raw_plan.preconnect_origins.push(direct);
-        }
-        let deserialized: PreconnectOrigin =
-            serde_json::from_str(r#"{"origin":"javascript:alert(1)","crossorigin":false}"#)
-                .expect("deserialize");
-        assert_eq!(deserialized.head_link_tag(), None);
-        raw_plan.preconnect_origins.push(deserialized);
-        assert!(raw_plan.head_link_entries().is_empty());
-    }
-}
+mod tests;

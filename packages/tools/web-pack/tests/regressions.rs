@@ -529,6 +529,18 @@ import keep from "./notpkg/app.js";
     let disabled_plan = plan.with_speculation(SpeculationPolicy::Disabled);
     let disabled_out = rewrite_standalone_html_with_plan(amp_html, "app", &disabled_plan);
     assert!(!disabled_out.contains("speculationrules"));
+    assert!(!disabled_out.contains("data-nv-early"));
+
+    // 6. `<script data-nv-early>` injects idempotently and auto-registers preconnect origins.
+    let early_plan = WebBootPlan::from_manifest(&manifest, "./")
+        .with_early_rpc_query("https://rpc.example.com", "/rpc", "demo.v1.Health/Ping", "GCo");
+    let early_out = rewrite_standalone_html_with_plan(amp_html, "app", &early_plan);
+    assert_eq!(early_out.matches("<script data-nv-early>").count(), 1);
+    assert!(early_out.contains("<link rel=\"preconnect\" href=\"https://rpc.example.com\" crossorigin>"));
+    assert_eq!(
+        rewrite_standalone_html_with_plan(&early_out, "app", &early_plan),
+        early_out
+    );
 }
 
 #[test]

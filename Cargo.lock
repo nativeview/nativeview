@@ -6418,8 +6418,10 @@ dependencies = [
 name = "nativeview-query-view"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytes",
  "criterion",
+ "js-sys",
  "minicbor",
  "nativeview-abi",
  "nativeview-backend-web",
@@ -6435,6 +6437,7 @@ dependencies = [
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-workspace-hack",
+ "wasm-bindgen",
 ]
 
 [[package]]

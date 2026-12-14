@@ -309,17 +309,22 @@ pub(crate) fn consume_bridge() -> QueryBridge {
 pub struct QueryClientProvider<F, V> {
     client: ErasedQueryClient,
     sleep: Option<SleepHandle>,
+    ssr_hydration: bool,
     children: F,
     _marker: PhantomData<fn() -> V>,
 }
 
 impl<V: View + 'static, F: FnOnce() -> V + 'static> QueryClientProvider<F, V> {
     /// Creates a [`QueryClientProvider`] wrapping lazy `children` with `client`.
+    ///
+    /// On browser `wasm32` (`feature = "web-dom"`), automatic `NV0Q` SSR query hydration is
+    /// enabled by default; call [`Self::ssr_hydration`] with `false` to opt out.
     #[inline]
     pub fn new(client: ErasedQueryClient, children: F) -> Self {
         Self {
             client,
             sleep: None,
+            ssr_hydration: true,
             children,
             _marker: PhantomData,
         }
@@ -329,6 +334,13 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> QueryClientProvider<F, V> {
     #[inline]
     pub fn sleep(mut self, sleep: SleepHandle) -> Self {
         self.sleep = Some(sleep);
+        self
+    }
+
+    /// Enables or disables automatic browser `NV0Q` SSR query hydration (enabled by default).
+    #[inline]
+    pub fn ssr_hydration(mut self, enabled: bool) -> Self {
+        self.ssr_hydration = enabled;
         self
     }
 }
@@ -343,6 +355,7 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
         let sleep_handle = self
             .sleep
             .unwrap_or_else(|| SleepHandle(default_sleep_callback()));
+        let ssr_hydration = self.ssr_hydration;
         let children = self.children;
 
         in_scope(provider_scope, || {
@@ -357,9 +370,13 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider
                 let _ = bridge_for_hook.flush_dirty_slots();
             });
 
+            let ssr_guard =
+                ssr_hydration.then(|| crate::ssr_hydrate::attach_ssr_query_hydration(&client));
+
             let bridge_for_drop = bridge.clone();
             let client_for_drop = client.clone();
             on_cleanup_in_scope(provider_scope, move || {
+                drop(ssr_guard);
                 bridge_for_drop.mark_unmounted();
                 client_for_drop.clear_wake_callback(wake_token);
             });
