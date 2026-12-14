@@ -1,9 +1,9 @@
 //! Pluggable `hosts/web-shell` WASM island bundle discovery and content-hashed staging for
 //! `/examples/studio` and `/examples/kitchen-sink`.
 //!
-//! Reads `pkg/<slug>/manifest.json` (`{"js":"<hash>/nativeview_web_shell.js",...}`) and stages ONLY that
-//! slug's `<hash>/` directory into `examples/_islands/<slug>/<hash>/` (zero duplicate copies, zero
-//! `_runtime/` directory).
+//! Reads `pkg/<slug>/manifest.json` (`{"js":"dist/nativeview_web_shell.<hash>.js",...}` or legacy
+//! `{"js":"<hash>/nativeview_web_shell.js",...}`) and stages ONLY that slug's asset directory into
+//! `examples/_islands/<slug>/<dir>/` (zero duplicate copies, zero `_runtime/` directory).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -33,7 +33,7 @@ enum DiscoveredBundle {
 pub(crate) struct ExamplesStageSummary {
     pub studio_mode: &'static str,
     pub kitchen_sink_mode: &'static str,
-    /// Relative module URLs (`slug -> "examples/_islands/<slug>/<hash>/nativeview_web_shell.js"`).
+    /// Relative module URLs (`slug -> "examples/_islands/<slug>/<js_rel>"`).
     pub island_srcs: BTreeMap<String, String>,
 }
 
@@ -83,12 +83,12 @@ pub(crate) fn stage_example_apps(
                 let js_rel = parse_manifest_js(&slug_dir.join("manifest.json"))?;
                 let (hash_dir, _) = js_rel.split_once('/').ok_or_else(|| {
                     format!(
-                        "manifest {} js entry '{js_rel}' must be '<hash>/<entry>.js'",
+                        "manifest {} js entry '{js_rel}' must be '<dir>/<entry>.js'",
                         slug_dir.join("manifest.json").display()
                     )
                 })?;
-                if hash_dir.is_empty() || hash_dir.contains("..") {
-                    return Err(format!("invalid manifest hash dir '{hash_dir}'"));
+                if hash_dir.is_empty() || js_rel.split('/').any(|seg| seg.is_empty() || seg == "..") {
+                    return Err(format!("invalid manifest js path '{js_rel}'"));
                 }
                 let src_hash = slug_dir.join(hash_dir);
                 if !src_hash.is_dir() {
@@ -102,7 +102,7 @@ pub(crate) fn stage_example_apps(
                 stage_slug_assets(&slug_dir.join("assets"), &out_dir.join("examples").join(spec.slug).join("assets"))?;
                 summary
                     .island_srcs
-                    .insert(spec.slug.to_string(), hash_dir.to_string());
+                    .insert(spec.slug.to_string(), format!("examples/_islands/{}/{js_rel}", spec.slug));
                 "hashed"
             }
             DiscoveredBundle::Direct { app_dir } => {
@@ -254,15 +254,21 @@ mod tests {
         let dist = root.join("web-shell");
         let out = root.join("out");
 
-        // Prepare minimal hashed kitchen-sink bundle with `assets/icons/house.svg`.
+        // Prepare minimal web-pack hashed kitchen-sink bundle (`dist/nativeview_web_shell.<hash>.js`)
+        // with `assets/icons/house.svg`.
         let ks = dist.join("pkg/kitchen-sink");
-        fs::create_dir_all(ks.join("abc123")).unwrap();
-        fs::write(ks.join("manifest.json"), r#"{"js":"abc123/nativeview_web_shell.js","wasm":"abc123/nativeview_web_shell_bg.wasm"}"#).unwrap();
-        fs::write(ks.join("abc123/nativeview_web_shell.js"), "export default function() {}").unwrap();
+        fs::create_dir_all(ks.join("dist")).unwrap();
+        fs::write(
+            ks.join("manifest.json"),
+            r#"{"js":"dist/nativeview_web_shell.abc123def456.js","wasm":"dist/nativeview_web_shell.112233445566.wasm"}"#,
+        )
+        .unwrap();
+        fs::write(ks.join("dist/nativeview_web_shell.abc123def456.js"), "export default function() {}").unwrap();
         fs::create_dir_all(ks.join("assets/icons")).unwrap();
         fs::write(ks.join("assets/icons/house.svg"), "<svg/>").unwrap();
 
-        // Prepare minimal hashed studio bundle without assets, plus a stale file at destination.
+        // Prepare minimal legacy hashed studio bundle (`<hash>/nativeview_web_shell.js`) without
+        // assets, plus a stale file at destination.
         let st = dist.join("pkg/studio");
         fs::create_dir_all(st.join("def456")).unwrap();
         fs::write(st.join("manifest.json"), r#"{"js":"def456/nativeview_web_shell.js","wasm":"def456/nativeview_web_shell_bg.wasm"}"#).unwrap();
@@ -273,6 +279,16 @@ mod tests {
         let summary = stage_example_apps(&root, &root, &out, Some(&dist), false, false).unwrap();
         assert_eq!(summary.kitchen_sink_mode, "hashed");
         assert_eq!(summary.studio_mode, "hashed");
+        assert_eq!(
+            summary.island_srcs.get("kitchen-sink").map(String::as_str),
+            Some("examples/_islands/kitchen-sink/dist/nativeview_web_shell.abc123def456.js")
+        );
+        assert_eq!(
+            summary.island_srcs.get("studio").map(String::as_str),
+            Some("examples/_islands/studio/def456/nativeview_web_shell.js")
+        );
+        assert!(out.join(&summary.island_srcs["kitchen-sink"]).is_file());
+        assert!(out.join(&summary.island_srcs["studio"]).is_file());
         assert_eq!(
             fs::read_to_string(out.join("examples/kitchen-sink/assets/icons/house.svg")).unwrap(),
             "<svg/>"

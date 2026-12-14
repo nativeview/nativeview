@@ -124,14 +124,11 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   const err = await cdp.eval(`window.__NV_DOCS_ERROR__ || null`);
   assert(!err, `Pass-2 desktop hydration error: ${err}`);
 
-  // 1. Binary search.nv-idx HTTP 200 fetch + data-search-index-source="binary-fetched"
-  await cdp.waitFor(
-    `document.querySelector('[data-testid="docs-root"]')?.getAttribute("data-search-index-source") === "binary-fetched" && window.__NV_DOCS__.search_index_source === "binary-fetched"`,
-    6000,
-    "binary search.nv-idx fetch upgrade"
-  );
-  const idxResp = netDesktop.find((r) => r.url.includes("search.nv-idx"));
-  assert(idxResp && idxResp.status === 200, `Expected GET /search.nv-idx HTTP 200, got ${JSON.stringify(idxResp)}`);
+  // 1. Verify search.nv-idx is NOT eagerly fetched on boot (lazy-loaded when Search opens)
+  const eagerIdxResp = netDesktop.find((r) => r.url.includes("search.nv-idx"));
+  assert(!eagerIdxResp, `Expected search.nv-idx to be lazy-loaded on Search open, not fetched on boot: ${JSON.stringify(eagerIdxResp)}`);
+  const initialSearchSource = await cdp.eval(`window.__NV_DOCS__.search_index_source`);
+  assert(initialSearchSource === "embedded", `Expected initial search_index_source="embedded", got ${initialSearchSource}`);
   const badHttpDesktop = netDesktop.filter((r) => r.status >= 400 && !(r.status === 404 && r.url.endsWith("/api.nv-api")));
   assert(badHttpDesktop.length === 0, `Desktop HTTP >= 400 responses: ${JSON.stringify(badHttpDesktop)}`);
 
@@ -189,7 +186,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   );
   console.log(`    ✓ Real hover & :focus-visible verified (ring=${focusRing.outlineColor}, search.nv-idx=200)`);
 
-  // 3. Search Modal: trigger click -> <dialog>:modal + immediate autofocus + real typing + match highlight + single-step arrows + empty state + Escape focus restore
+  // 3. Search Modal: trigger click -> lazy binary search.nv-idx fetch + <dialog>:modal + immediate autofocus + real typing + match highlight + single-step arrows + empty state + Escape focus restore
   await realClick(cdp, '[data-testid="docs-search-trigger"]');
   await cdp.waitFor(
     `(() => {
@@ -200,6 +197,13 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     4000,
     "search <dialog>:modal open & input autofocus"
   );
+  await cdp.waitFor(
+    `document.querySelector('[data-testid="docs-root"]')?.getAttribute("data-search-index-source") === "binary-fetched" && window.__NV_DOCS__.search_index_source === "binary-fetched"`,
+    6000,
+    "lazy binary search.nv-idx fetch upgrade on Search open"
+  );
+  const idxResp = netDesktop.find((r) => r.url.includes("search.nv-idx"));
+  assert(idxResp && idxResp.status === 200, `Expected lazy GET /search.nv-idx HTTP 200 on Search open, got ${JSON.stringify(idxResp)}`);
 
   await cdp.send("Input.insertText", { text: "button" });
   await cdp.waitFor(
@@ -526,10 +530,9 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   const netMob = attachNetworkTracker(mob);
   await mob.navigate(`${origin}/docs/getting-started/quickstart/`);
   await mob.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 12000, "Pass-2 mobile hydration");
-  await mob.waitFor(
-    `document.querySelector('[data-testid="docs-root"]')?.getAttribute("data-search-index-source") === "binary-fetched"`,
-    6000,
-    "Mobile binary search index fetch"
+  assert(
+    !netMob.some((r) => r.url.includes("search.nv-idx")),
+    "Expected mobile search.nv-idx to be lazy-loaded on Search open, not fetched on boot"
   );
 
   const mobLayout = await mob.eval(`(() => {
@@ -599,7 +602,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   await realClick(mob, '[data-testid="docs-toc-mobile"] a[data-testid^="docs-toc-mobile-"]');
   await mob.waitFor(`!document.querySelector('[data-testid="docs-toc-mobile"][open]')`, 3000, "DocsTocMobile collapse on click");
 
-  // Mobile search modal fits 390px + autofocus
+  // Mobile search modal fits 390px + autofocus + lazy search.nv-idx fetch
   await realClick(mob, '[data-testid="docs-search-trigger"]');
   await mob.waitFor(
     `(() => {
@@ -609,6 +612,11 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     })()`,
     4000,
     "mobile search modal open & autofocus"
+  );
+  await mob.waitFor(
+    `document.querySelector('[data-testid="docs-root"]')?.getAttribute("data-search-index-source") === "binary-fetched"`,
+    6000,
+    "Mobile lazy binary search index fetch on Search open"
   );
   await mob.send("Input.insertText", { text: "button" });
   await mob.waitFor(`!!document.querySelector('[data-testid="docs-search-hit-0"]')`, 4000, "mobile search hits");

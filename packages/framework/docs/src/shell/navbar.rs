@@ -9,8 +9,8 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
-    external_link_modifier, link_href_modifier, use_safe_area_insets, use_theme, ModFlags,
-    PhysicalKeyCode, SafeAreaEdges, ShortcutHint, ShortcutSpec, ThemeMode,
+    external_link_modifier, link_href_modifier, use_platform_key_style, use_safe_area_insets,
+    use_theme, ModFlags, PhysicalKeyCode, SafeAreaEdges, ShortcutHint, ShortcutSpec, ThemeMode,
 };
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
@@ -114,10 +114,16 @@ fn mobile_theme_toggle(state: DocsState) -> impl View {
 }
 
 fn search_trigger(state: DocsState) -> impl View {
+    let spec = ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK);
+    let platform = use_platform_key_style();
+    let mut shortcut_hint = String::with_capacity(8);
+    spec.format_into(platform, &mut shortcut_hint);
+    let aria_label = format!("Search {shortcut_hint} — documentation");
+
     Node::new()
         .debug_id("docs-search-trigger")
         .test_id("docs-search-trigger")
-        .aria(AriaProps::new().role(AriaRole::Button).label("Search documentation (Command K)"))
+        .aria(AriaProps::new().role(AriaRole::Button).label(aria_label))
         .with(focusable_mod())
         .style(move || {
             let theme = use_theme();
@@ -145,7 +151,7 @@ fn search_trigger(state: DocsState) -> impl View {
         )
         .child(
             Node::new().show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).child(
-                ShortcutHint::new(ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK))
+                ShortcutHint::new(spec)
                     .test_id("docs-search-shortcut-kbd")
                     .nv_style(move || {
                         let theme = use_theme();
@@ -257,9 +263,14 @@ pub fn DocsNavbar() -> impl View {
         },
     );
 
+    let brand_label = if brand_mark.is_empty() {
+        format!("{site_title} home")
+    } else {
+        format!("{brand_mark} — {site_title} home")
+    };
     let brand = Node::new()
         .test_id("docs-brand-link")
-        .aria(AriaProps::new().role(AriaRole::Link).label(format!("{site_title} home")))
+        .aria(AriaProps::new().role(AriaRole::Link).label(brand_label))
         .with(focusable_mod())
         .with(link_href_modifier(home_href))
         .style(move || quiet_row(&use_theme()).gap(8.0).padding_xy(5.0, 3.0).flex_shrink(0.0))

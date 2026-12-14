@@ -134,7 +134,10 @@ fn language_option(state: DocsState, language: DocsLanguage, close: impl Fn() + 
 #[component]
 pub fn LanguageMenu() -> impl View {
     let state = use_docs_state();
-    let popover = Popover::new("docs-language", "SDK language").width(|| 208.0).placement(PopoverPlacement::BelowEnd);
+    let popover = Popover::new("docs-language", "SDK language")
+        .trigger_label(move || Some(format!("{} — SDK language", state.language().label())))
+        .width(|| 208.0)
+        .placement(PopoverPlacement::BelowEnd);
     let open = popover.open_signal();
     let trigger = Node::new()
         .style(move || {

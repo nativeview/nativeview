@@ -1,10 +1,10 @@
-//! Asynchronous binary `search.nv-idx` fetcher that upgrades the mounted docs search index from
-//! `SearchIndexSource::Embedded` to `SearchIndexSource::BinaryFetched` with zero extra crates.
+//! Asynchronous binary index fetchers (`search.nv-idx` and `api.nv-api`) that lazily install
+//! decoded binary indices into the mounted docs session with zero extra crates.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nativeview_mdx::SEARCH_INDEX_FILE_NAME;
+use nativeview_mdx::{API_INDEX_FILE_NAME, SEARCH_INDEX_FILE_NAME};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::JsValue;
@@ -21,33 +21,33 @@ fn promise_then2(promise: &js_sys::Promise, on_fulfilled: &JsValue, on_rejected:
     }
 }
 
-fn warn_fetch(msg: &str) {
-    web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site search-index] {msg}")));
+fn warn_fetch(tag: &str, msg: &str) {
+    web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site {tag}] {msg}")));
 }
 
-/// Fetches `{base_path}/search.nv-idx`, verifies its XXH64 checksum, caches the decoded
-/// `Arc<SearchIndex>` on [`DocsHost`], installs it into the active session, and repaints.
-///
-/// Uses `Closure::once_into_js` + `Weak` session/host guards so remounts or teardowns can never
-/// invoke a dropped closure, logs failures cleanly, and clears `in_flight` on every exit path so
-/// opening search can retry after transient errors.
-pub(super) fn fetch_and_install_search_index(
-    base_path: &str,
+fn asset_url(base_path: &str, file_name: &str) -> String {
+    let trimmed = base_path.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        format!("/{file_name}")
+    } else {
+        format!("/{trimmed}/{file_name}")
+    }
+}
+
+fn fetch_binary_index(
+    tag: &'static str,
+    url: String,
     host: Weak<DocsHost>,
     session: Weak<RefCell<DocsWebSession>>,
     in_flight: Rc<Cell<bool>>,
+    unavailable: Option<Rc<Cell<bool>>>,
+    install: fn(&DocsHost, &[u8]) -> Result<usize, String>,
 ) {
-    if in_flight.get() {
+    if in_flight.get() || unavailable.as_ref().is_some_and(|u| u.get()) {
         return;
     }
     let Some(window) = web_sys::window() else {
         return;
-    };
-    let trimmed = base_path.trim().trim_matches('/');
-    let url = if trimmed.is_empty() {
-        format!("/{SEARCH_INDEX_FILE_NAME}")
-    } else {
-        format!("/{trimmed}/{SEARCH_INDEX_FILE_NAME}")
     };
 
     in_flight.set(true);
@@ -56,7 +56,7 @@ pub(super) fn fetch_and_install_search_index(
     let url_err = url.clone();
     let on_err = Closure::once_into_js(move |err: JsValue| {
         in_flight_err.set(false);
-        warn_fetch(&format!("fetch '{url_err}' rejected: {err:?}"));
+        warn_fetch(tag, &format!("fetch '{url_err}' rejected: {err:?}"));
     });
 
     let in_flight_resp = Rc::clone(&in_flight);
@@ -68,17 +68,23 @@ pub(super) fn fetch_and_install_search_index(
         }
         let Ok(resp) = val.dyn_into::<web_sys::Response>() else {
             in_flight_resp.set(false);
-            warn_fetch(&format!("unexpected non-Response payload from '{url_resp}'"));
+            warn_fetch(tag, &format!("unexpected non-Response payload from '{url_resp}'"));
             return;
         };
         if !resp.ok() {
             in_flight_resp.set(false);
-            warn_fetch(&format!("GET '{url_resp}' returned HTTP {}", resp.status()));
+            if resp.status() == 404
+                && let Some(ref flag) = unavailable
+            {
+                flag.set(true);
+            } else {
+                warn_fetch(tag, &format!("GET '{url_resp}' returned HTTP {}", resp.status()));
+            }
             return;
         }
         let Ok(buf_promise) = resp.array_buffer() else {
             in_flight_resp.set(false);
-            warn_fetch(&format!("failed to read ArrayBuffer from '{url_resp}'"));
+            warn_fetch(tag, &format!("failed to read ArrayBuffer from '{url_resp}'"));
             return;
         };
 
@@ -86,7 +92,7 @@ pub(super) fn fetch_and_install_search_index(
         let url_buf_err = url_resp.clone();
         let on_buf_err = Closure::once_into_js(move |err: JsValue| {
             in_flight_buf_err.set(false);
-            warn_fetch(&format!("arrayBuffer() for '{url_buf_err}' rejected: {err:?}"));
+            warn_fetch(tag, &format!("arrayBuffer() for '{url_buf_err}' rejected: {err:?}"));
         });
 
         let in_flight_buf = Rc::clone(&in_flight_resp);
@@ -99,9 +105,9 @@ pub(super) fn fetch_and_install_search_index(
                 return;
             };
             let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-            match host_strong.install_search_index_bytes(&bytes) {
+            match install(&host_strong, &bytes) {
                 Ok(_) => schedule_session_repaint(session),
-                Err(err) => warn_fetch(&format!("failed to decode '{url_resp}': {err}")),
+                Err(err) => warn_fetch(tag, &format!("failed to decode '{url_resp}': {err}")),
             }
         });
 
@@ -110,4 +116,44 @@ pub(super) fn fetch_and_install_search_index(
 
     let promise = window.fetch_with_str(&url);
     promise_then2(&promise, &on_resp, &on_err);
+}
+
+/// Fetches `{base_path}/search.nv-idx`, verifies its XXH64 checksum, caches the decoded
+/// `Arc<SearchIndex>` on [`DocsHost`], installs it into the active session, and repaints.
+pub(super) fn fetch_and_install_search_index(
+    base_path: &str,
+    host: Weak<DocsHost>,
+    session: Weak<RefCell<DocsWebSession>>,
+    in_flight: Rc<Cell<bool>>,
+) {
+    fetch_binary_index(
+        "search-index",
+        asset_url(base_path, SEARCH_INDEX_FILE_NAME),
+        host,
+        session,
+        in_flight,
+        None,
+        |h, bytes| h.install_search_index_bytes(bytes).map_err(|e| e.to_string()),
+    );
+}
+
+/// Lazily fetches `{base_path}/api.nv-api` when a session that started on a custom non-docs route
+/// SPA-navigates into `/docs/**` or `/docs/api/**` (or opens Search), caches the decoded
+/// `Arc<ApiIndex>` on [`DocsHost`], installs it into the active session, and repaints.
+pub(super) fn fetch_and_install_api_index(
+    base_path: &str,
+    host: Weak<DocsHost>,
+    session: Weak<RefCell<DocsWebSession>>,
+    in_flight: Rc<Cell<bool>>,
+    unavailable: Rc<Cell<bool>>,
+) {
+    fetch_binary_index(
+        "api-index",
+        asset_url(base_path, API_INDEX_FILE_NAME),
+        host,
+        session,
+        in_flight,
+        Some(unavailable),
+        |h, bytes| h.install_api_index_bytes(bytes).map_err(|e| e.to_string()),
+    );
 }

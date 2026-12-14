@@ -10,7 +10,7 @@ mod early_start;
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::{AssetManifest, contains_header_control_chars, escape_attr};
+use crate::manifest::{AssetManifest, contains_header_control_chars, escape_attr, resolve_asset_url};
 
 pub use self::early_start::{
     EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
@@ -162,6 +162,8 @@ pub struct WebBootPlan {
     pub early_fetches: Vec<EarlyFetchSpec>,
     /// Optional `WebTransport` / `WebSocket` sync connection pre-opened in `<head>`.
     pub early_sync: Option<EarlySyncSpec>,
+    /// Optional `<link rel="icon" ...>` URL (relative to `base_path`, root-relative, or absolute).
+    pub favicon: Option<String>,
 }
 
 impl WebBootPlan {
@@ -175,6 +177,7 @@ impl WebBootPlan {
             speculation: SpeculationPolicy::default(),
             early_fetches: Vec::new(),
             early_sync: None,
+            favicon: None,
         }
     }
 
@@ -189,6 +192,7 @@ impl WebBootPlan {
             speculation: SpeculationPolicy::default(),
             early_fetches: Vec::new(),
             early_sync: None,
+            favicon: None,
         }
     }
 
@@ -239,6 +243,17 @@ impl WebBootPlan {
     #[must_use]
     pub fn with_speculation(mut self, speculation: SpeculationPolicy) -> Self {
         self.speculation = speculation;
+        self
+    }
+
+    /// Builder: sets an optional `<link rel="icon" ...>` URL. Blank or control-character URLs are ignored.
+    #[must_use]
+    pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
+        let raw = href.into();
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !contains_header_control_chars(trimmed) {
+            self.favicon = Some(trimmed.to_owned());
+        }
         self
     }
 
@@ -339,6 +354,26 @@ impl WebBootPlan {
         if let Some(ref manifest) = self.manifest {
             entries.extend(manifest.head_preload_entries(&self.base_path));
         }
+        if let Some(ref raw_favicon) = self.favicon {
+            let trimmed = raw_favicon.trim();
+            if !trimmed.is_empty() && !contains_header_control_chars(trimmed) {
+                let href = if trimmed.starts_with("http://")
+                    || trimmed.starts_with("https://")
+                    || trimmed.starts_with('/')
+                    || trimmed.starts_with("./")
+                {
+                    trimmed.to_owned()
+                } else {
+                    resolve_asset_url(&self.base_path, trimmed)
+                };
+                let escaped = escape_attr(&href);
+                let tag = match favicon_mime_type(&href) {
+                    Some(mime) => format!("<link rel=\"icon\" type=\"{mime}\" href=\"{escaped}\">"),
+                    None => format!("<link rel=\"icon\" href=\"{escaped}\">"),
+                };
+                entries.push((href, escaped, tag));
+            }
+        }
         entries
     }
 
@@ -374,6 +409,20 @@ impl WebBootPlan {
             lines.push(spec);
         }
         lines.join("\n")
+    }
+}
+
+fn favicon_mime_type(href: &str) -> Option<&'static str> {
+    let path = href.split(['?', '#']).next().unwrap_or(href);
+    let (_, ext) = path.rsplit_once('.')?;
+    if ext.eq_ignore_ascii_case("svg") {
+        Some("image/svg+xml")
+    } else if ext.eq_ignore_ascii_case("png") {
+        Some("image/png")
+    } else if ext.eq_ignore_ascii_case("ico") {
+        Some("image/x-icon")
+    } else {
+        None
     }
 }
 

@@ -44,7 +44,7 @@ use chrome::{
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
     sync_document_theme, sync_document_title,
 };
-use search_index::fetch_and_install_search_index;
+use search_index::{fetch_and_install_api_index, fetch_and_install_search_index};
 use toc_scroll::{initial_url_hash, measure_dom_scroll_spy_metrics, sync_url_hash};
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
@@ -78,6 +78,8 @@ pub(super) struct DocsWebSession {
     last_route: String,
     last_anchor_seq: u64,
     search_fetch_in_flight: Rc<Cell<bool>>,
+    api_fetch_in_flight: Rc<Cell<bool>>,
+    api_fetch_unavailable: Rc<Cell<bool>>,
     persisted_mode: ThemeMode,
     persisted_language: DocsLanguage,
     rendered_dark_mode: bool,
@@ -226,6 +228,20 @@ impl DocsWebSession {
                 Rc::downgrade(&self.host),
                 self.self_weak.clone(),
                 Rc::clone(&self.search_fetch_in_flight),
+            );
+        }
+
+        if self.host.api_index().is_none()
+            && !self.api_fetch_in_flight.get()
+            && !self.api_fetch_unavailable.get()
+            && (route_needs_api_index(&self.last_route) || search_open)
+        {
+            fetch_and_install_api_index(
+                &self.base_path,
+                Rc::downgrade(&self.host),
+                self.self_weak.clone(),
+                Rc::clone(&self.api_fetch_in_flight),
+                Rc::clone(&self.api_fetch_unavailable),
             );
         }
     }
@@ -466,6 +482,8 @@ pub fn hydrate_docs_app(
     let (app, direct) = mount_app(&host, initial_route.as_str(), base_path, actual_vp);
 
     let search_fetch_in_flight = Rc::new(Cell::new(false));
+    let api_fetch_in_flight = Rc::new(Cell::new(false));
+    let api_fetch_unavailable = Rc::new(Cell::new(false));
     let waker = Waker::from(Arc::new(DocsSessionWaker));
     let session = Rc::new(RefCell::new(DocsWebSession {
         base_path: base_path.to_string(),
@@ -477,7 +495,9 @@ pub fn hydrate_docs_app(
         viewport: actual_vp,
         last_route: initial_route.as_str().to_string(),
         last_anchor_seq: 0,
-        search_fetch_in_flight: Rc::clone(&search_fetch_in_flight),
+        search_fetch_in_flight,
+        api_fetch_in_flight,
+        api_fetch_unavailable,
         persisted_mode,
         persisted_language,
         rendered_dark_mode: host.theme().is_dark(),
@@ -560,17 +580,17 @@ pub fn hydrate_docs_app(
         schedule_session_repaint(Rc::downgrade(&session));
     }
 
-    fetch_and_install_search_index(
-        base_path,
-        Rc::downgrade(&host),
-        Rc::downgrade(&session),
-        search_fetch_in_flight,
-    );
-
     let listeners = events::install(&session, &window, &container);
     ACTIVE_DOCS_APP.with(|slot| {
         *slot.borrow_mut() = Some(ActiveDocsApp { _session: Rc::clone(&session), _listeners: listeners });
     });
 
     Ok(DocsWebController { session })
+}
+
+/// Returns `true` for `/docs` and `/docs/**` routes that render API reference pages or inline
+/// API symbol links from `api.nv-api`.
+fn route_needs_api_index(route: &str) -> bool {
+    let trimmed = route.trim().trim_end_matches('/');
+    trimmed == "/docs" || trimmed.starts_with("/docs/")
 }

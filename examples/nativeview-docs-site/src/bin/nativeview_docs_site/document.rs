@@ -145,11 +145,10 @@ pub(crate) fn hydration_bootstrap_script(
     wasm_manifest: &AssetManifest,
     encoded_island_srcs: &str,
     demos_manifest_json: &str,
+    include_api_index: bool,
 ) -> String {
     let entry_url = wasm_manifest.entry_url(base_path);
-    let api_index_url = resolve_asset_url(base_path, API_INDEX_FILE_NAME);
     let escaped_entry = escape_inline_js_string(&entry_url);
-    let escaped_api_index = escape_inline_js_string(&api_index_url);
     let escaped_base = escape_inline_js_string(base_path);
     let escaped_srcs = escape_inline_js_string(encoded_island_srcs);
     let safe_manifest = if demos_manifest_json.trim().is_empty() {
@@ -157,20 +156,34 @@ pub(crate) fn hydration_bootstrap_script(
     } else {
         escape_inline_script_json(demos_manifest_json)
     };
-    // SSR rendered API links from `api.nv-api` and platform showcases from `demos_manifest_json`:
-    // inline the demos manifest on `window.__NV_DEMOS_MANIFEST__` (zero extra fetch) and hand both
-    // to Frame 0 so hydration adopts every node unchanged.
+    let (api_fetch_stmt, api_arg) = if include_api_index {
+        let api_index_url = resolve_asset_url(base_path, API_INDEX_FILE_NAME);
+        let escaped_api_index = escape_inline_js_string(&api_index_url);
+        (
+            format!(
+                "             const apiIndex = fetch(\"{escaped_api_index}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n"
+            ),
+            "await apiIndex",
+        )
+    } else {
+        (String::new(), "undefined")
+    };
+    // SSR rendered API links from `api.nv-api` (on `/docs/**` and `/docs/api/**` routes) and
+    // platform showcases from `demos_manifest_json`: inline the demos manifest on
+    // `window.__NV_DEMOS_MANIFEST__` (zero extra fetch) and hand `apiIndex` only when this route
+    // requires it so Frame 0 adopts every node unchanged without fetching `api.nv-api` on custom
+    // non-docs routes.
     format!(
         "<script>window.__NV_DEMOS_MANIFEST__={safe_manifest};</script>\n\
          <script type=\"module\">\n\
          import init, {{ hydrate_docs_app }} from \"{escaped_entry}\";\n\
          (async () => {{\n\
            try {{\n\
-             const apiIndex = fetch(\"{escaped_api_index}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n\
+{api_fetch_stmt}\
              await init();\n\
              while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
              const manifestJson = window.__NV_DEMOS_MANIFEST__ ? JSON.stringify(window.__NV_DEMOS_MANIFEST__) : undefined;\n\
-             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", await apiIndex, manifestJson);\n\
+             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", {api_arg}, manifestJson);\n\
              window.__NV_DOCS__ = controller;\n\
              window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
            }} catch (err) {{\n\
@@ -201,6 +214,7 @@ pub(crate) fn render_404_page(
         base_path,
         DocsViewport::desktop_default(),
     )?;
+    let favicon = resolve_asset_url(base_path, "assets/docs/favicon.svg");
     Ok(WebBackend::format_ssr_document(
         &ssr_out,
         &SsrDocumentOptions {
@@ -208,6 +222,7 @@ pub(crate) fn render_404_page(
             description: Some("Native View Engine documentation".to_string()),
             canonical_url: Some(format!("{site_root}/")),
             og_image: None,
+            favicon: Some(favicon),
             lang: Some("en".to_string()),
             stylesheet_links: Vec::new(),
             head_extra: Some(format!("{head}{head_chrome}")),
@@ -217,6 +232,43 @@ pub(crate) fn render_404_page(
             ..Default::default()
         },
     ))
+}
+
+/// Builds a compact, standards-compliant 16×16 1-bit BMP-in-ICO (`/favicon.ico`, 198 bytes)
+/// displaying a crisp white "NV" monogram on a dark slate badge so root `/favicon.ico` requests
+/// never 404.
+pub(crate) fn build_minimal_favicon_ico() -> Vec<u8> {
+    // 16 rows top-to-bottom (bit 15 = leftmost pixel; 1 = light foreground, 0 = dark background).
+    const ROWS_TOP_DOWN: [u16; 16] = [
+        0x0000, 0x0000, 0x0000, 0x0000,
+        0x4242, 0x6242, 0x7242, 0x5A42,
+        0x4E42, 0x4624, 0x4224, 0x4218,
+        0x0000, 0x0000, 0x0000, 0x0000,
+    ];
+    let mut ico = Vec::with_capacity(198);
+    // ICONDIR (6 bytes): reserved=0, type=1 (ICO), count=1.
+    ico.extend_from_slice(&[0, 0, 1, 0, 1, 0]);
+    // ICONDIRENTRY (16 bytes): 16x16, 2 colors, 1 plane, 1 bpp, size=176, offset=22.
+    ico.extend_from_slice(&[16, 16, 2, 0, 1, 0, 1, 0, 176, 0, 0, 0, 22, 0, 0, 0]);
+    // BITMAPINFOHEADER (40 bytes): size=40, w=16, h=32 (XOR+AND), planes=1, bpp=1, img=128.
+    ico.extend_from_slice(&40u32.to_le_bytes());
+    ico.extend_from_slice(&16i32.to_le_bytes());
+    ico.extend_from_slice(&32i32.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&0u32.to_le_bytes());
+    ico.extend_from_slice(&128u32.to_le_bytes());
+    ico.extend_from_slice(&[0u8; 16]);
+    // Color palette (2 entries, BGRA): 0 = #0F172A, 1 = #F8FAFC.
+    ico.extend_from_slice(&[0x2A, 0x17, 0x0F, 0x00, 0xFC, 0xFA, 0xF8, 0x00]);
+    // XOR bitmap (16 rows bottom-up, 4-byte aligned per row).
+    for &row in ROWS_TOP_DOWN.iter().rev() {
+        let [hi, lo] = row.to_be_bytes();
+        ico.extend_from_slice(&[hi, lo, 0, 0]);
+    }
+    // AND mask (16 rows × 4 bytes, all 0 = opaque).
+    ico.extend_from_slice(&[0u8; 64]);
+    ico
 }
 
 #[cfg(test)]
@@ -275,13 +327,16 @@ mod tests {
     #[test]
     fn hydration_bootstrap_script_inlines_safe_manifest_and_hashed_entry() {
         let manifest = sample_manifest();
-        let empty = hydration_bootstrap_script("", &manifest, "", "");
+        let empty = hydration_bootstrap_script("", &manifest, "", "", false);
         assert!(empty.contains("<script>window.__NV_DEMOS_MANIFEST__={};</script>"));
         assert!(empty.contains("from \"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
+        assert!(!empty.contains(API_INDEX_FILE_NAME), "custom route bootstrap must not fetch api.nv-api: {empty}");
+        assert!(empty.contains("hydrate_docs_app(\"app\", \"\", \"\", undefined, manifestJson)"));
 
         let tricky = r#"{"studio":[{"platform":"macos","dark":"/a/</script><!--b-->"}]}"#;
-        let script = hydration_bootstrap_script("/nv", &manifest, "studio=/nv/assets/s.js", tricky);
+        let script = hydration_bootstrap_script("/nv", &manifest, "studio=/nv/assets/s.js", tricky, true);
         assert!(script.contains("from \"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
+        assert!(script.contains(&format!("fetch(\"/nv/{API_INDEX_FILE_NAME}\")")));
         assert!(script.contains("while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;"));
         assert!(script.contains("hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", await apiIndex, manifestJson)"));
         // Exactly two closing </script> tags (one for manifest script, one for module script).
@@ -289,7 +344,7 @@ mod tests {
         assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
 
         // Escapes `<` in `<script type="module">` string interpolations & normalizes base_path == "/".
-        let breakout = hydration_bootstrap_script("/", &manifest, "x=</script><!--y-->", "{}");
+        let breakout = hydration_bootstrap_script("/", &manifest, "x=</script><!--y-->", "{}", true);
         assert!(breakout.contains(&format!("fetch(\"/{API_INDEX_FILE_NAME}\")")));
         assert!(!breakout.contains(&format!("fetch(\"//{API_INDEX_FILE_NAME}\")")));
         assert!(breakout.contains("x=\\u003c/script\\u003e\\u003c!--y--\\u003e"));
@@ -313,5 +368,16 @@ mod tests {
         let root_slash = docs_head_preloads("/", &manifest, true);
         assert!(root_slash.contains(&format!("<link rel=\"preload\" href=\"/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>")));
         assert!(!root_slash.contains(&format!("href=\"//{API_INDEX_FILE_NAME}\"")));
+    }
+
+    #[test]
+    fn minimal_favicon_ico_has_valid_header_and_size() {
+        let ico = build_minimal_favicon_ico();
+        assert_eq!(ico.len(), 198);
+        assert_eq!(&ico[0..6], &[0, 0, 1, 0, 1, 0]);
+        assert_eq!(ico[6], 16);
+        assert_eq!(ico[7], 16);
+        assert_eq!(u32::from_le_bytes(ico[14..18].try_into().unwrap()), 176);
+        assert_eq!(u32::from_le_bytes(ico[18..22].try_into().unwrap()), 22);
     }
 }

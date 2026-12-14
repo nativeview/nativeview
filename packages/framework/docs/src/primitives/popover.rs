@@ -46,6 +46,7 @@ const VIEWPORT_MARGIN_PX: f32 = 16.0;
 pub struct Popover {
     id: String,
     label: String,
+    trigger_label: Option<Rc<dyn Fn() -> Option<String>>>,
     open: LocalSignal<bool>,
     placement: PopoverPlacement,
     width: Rc<dyn Fn() -> f32>,
@@ -57,10 +58,19 @@ impl Popover {
         Self {
             id: id.into(),
             label: label.into(),
+            trigger_label: None,
             open: LocalSignal::new(false),
             placement: PopoverPlacement::default(),
             width: Rc::new(|| 320.0),
         }
+    }
+
+    /// Overrides the trigger button's accessible name reactively (e.g. to include dynamic visible
+    /// text while keeping `label` on the dialog panel).
+    #[must_use]
+    pub fn trigger_label(mut self, label: impl Fn() -> Option<String> + 'static) -> Self {
+        self.trigger_label = Some(Rc::new(label));
+        self
     }
 
     /// The open flag (e.g. to close the panel after a choice).
@@ -90,18 +100,22 @@ impl Popover {
     /// `position-anchor`), so no scrolling or clipping ancestor cuts it off, and it flips to the
     /// other side when the preferred one runs out of viewport.
     pub fn build<V: View + 'static>(self, trigger: Node, panel: impl Fn() -> V + 'static) -> Node {
-        let Self { id, label, open, placement, width } = self;
+        let Self { id, label, trigger_label, open, placement, width } = self;
         let panel = Rc::new(panel);
         let anchor = format!("{id}-anchor");
+        let trigger_aria = {
+            let base = AriaProps::new()
+                .role(AriaRole::Button)
+                .expanded(move || Some(if open.get() { AriaTriState::True } else { AriaTriState::False }));
+            match trigger_label {
+                Some(label_fn) => base.label(move || label_fn()),
+                None => base.label(label.clone()),
+            }
+        };
         let trigger = trigger
             .test_id(format!("{id}-toggle"))
             .anchor_name(anchor.clone())
-            .aria(
-                AriaProps::new()
-                    .role(AriaRole::Button)
-                    .label(label.clone())
-                    .expanded(move || Some(if open.get() { AriaTriState::True } else { AriaTriState::False })),
-            )
+            .aria(trigger_aria)
             .with(focusable_mod())
             .on_press(move |_| open.set(!open.get()));
         let (dismiss_id, panel_id) = (format!("{id}-dismiss"), format!("{id}-panel"));

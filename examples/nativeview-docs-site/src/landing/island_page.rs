@@ -382,4 +382,55 @@ mod tests {
         assert_eq!(extract_demo_query_param("?theme=dark"), None);
         assert_eq!(extract_demo_query_param("?demo="), None);
     }
+
+    #[test]
+    fn resolves_full_relative_hashed_paths_and_legacy_hash_dirs() {
+        set_island_module_srcs([
+            (
+                "studio".to_owned(),
+                "examples/_islands/studio/dist/nativeview_web_shell.a1b2c3d4e5f6.js".to_owned(),
+            ),
+            ("kitchen-sink".to_owned(), "legacy99".to_owned()),
+        ]);
+
+        assert_eq!(
+            resolve_island_src("studio", ""),
+            "/examples/_islands/studio/dist/nativeview_web_shell.a1b2c3d4e5f6.js"
+        );
+        assert_eq!(
+            resolve_island_src("studio", "/"),
+            "/examples/_islands/studio/dist/nativeview_web_shell.a1b2c3d4e5f6.js"
+        );
+        assert_eq!(
+            resolve_island_src("studio", "/nv"),
+            "/nv/examples/_islands/studio/dist/nativeview_web_shell.a1b2c3d4e5f6.js"
+        );
+        assert_eq!(
+            resolve_island_src("kitchen-sink", ""),
+            "/examples/_islands/kitchen-sink/legacy99/nativeview_web_shell.js"
+        );
+        assert_eq!(
+            resolve_island_src("kitchen-sink", "/nv/"),
+            "/nv/examples/_islands/kitchen-sink/legacy99/nativeview_web_shell.js"
+        );
+        assert_eq!(
+            resolve_island_src("unregistered", ""),
+            "/examples/_islands/unregistered/nativeview_web_shell.js"
+        );
+
+        // Round-trip through encode/parse preserves the full hashed filename.
+        let mut map = BTreeMap::new();
+        map.insert(
+            "studio".to_owned(),
+            "examples/_islands/studio/dist/nativeview_web_shell.a1b2c3d4e5f6.js".to_owned(),
+        );
+        let encoded = encode_island_srcs(&map);
+        set_island_module_srcs(std::iter::empty());
+        parse_and_set_island_srcs(&encoded);
+        assert_eq!(
+            resolve_island_src("studio", ""),
+            "/examples/_islands/studio/dist/nativeview_web_shell.a1b2c3d4e5f6.js"
+        );
+        set_island_module_srcs(std::iter::empty());
+    }
 }

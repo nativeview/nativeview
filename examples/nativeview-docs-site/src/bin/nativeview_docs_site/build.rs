@@ -19,6 +19,7 @@ use nativeview_docs::{DemoManifest, DocsViewport};
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_island_web::IslandFrame0;
 use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
+use nativeview_web_pack::manifest::resolve_asset_url;
 
 use crate::api_pages::{
     ApiPageInputs, ApiPagesStamp, collect_api_ssr_routes, emit_api_routes_parallel,
@@ -27,8 +28,8 @@ use crate::api_pages::{
 use crate::check::validate_content_dir;
 use crate::demos::stage_demos;
 use crate::document::{
-    build_sitemap_xml, canonical_url_for, docs_head_chrome, hydration_bootstrap_script,
-    render_404_page,
+    build_minimal_favicon_ico, build_sitemap_xml, canonical_url_for, docs_head_chrome,
+    hydration_bootstrap_script, render_404_page,
 };
 use crate::examples::{ExamplesStageSummary, stage_example_apps};
 use crate::machine_readable::{
@@ -201,18 +202,18 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut total_html_bytes = 0usize;
     let mut total_css_bytes = 0usize;
     let mut pages_emitted = 0usize;
-    let mut head_chrome = docs_head_chrome();
-    if let Some(ref manifest) = wasm_manifest {
-        head_chrome.push('\n');
-        head_chrome.push_str(&crate::document::docs_head_preloads(
-            &base_path,
-            manifest,
-            api_ref.is_some(),
-        ));
-    }
-    let body_scripts = wasm_manifest.as_ref().map(|manifest| {
-        hydration_bootstrap_script(&base_path, manifest, &encoded_island_srcs, &demos_manifest_json)
-    });
+    let base_head = docs_head_chrome();
+    let build_head = |with_api: bool| match &wasm_manifest {
+        Some(m) => format!("{base_head}\n{}", crate::document::docs_head_preloads(&base_path, m, with_api)),
+        None => base_head.clone(),
+    };
+    let build_scripts = |with_api: bool| {
+        wasm_manifest.as_ref().map(|m| {
+            hydration_bootstrap_script(&base_path, m, &encoded_island_srcs, &demos_manifest_json, with_api)
+        })
+    };
+    let (custom_head_chrome, docs_head_chrome_str) = (build_head(false), build_head(api_ref.is_some()));
+    let (custom_body_scripts, docs_body_scripts) = (build_scripts(false), build_scripts(api_ref.is_some()));
 
     let t_docs = Instant::now();
     let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend(Some(island_frame0));
@@ -220,7 +221,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         let (html_len, css_len) = emit_ssr_page(
             &custom_backend,
             &site,
-            api_ref,
+            None,
             demo_manifest_ref,
             &opts.out,
             meta.route,
@@ -228,8 +229,8 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &site_root,
             meta.title,
             Some(meta.description),
-            &head_chrome,
-            body_scripts.as_deref(),
+            &custom_head_chrome,
+            custom_body_scripts.as_deref(),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -242,7 +243,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         let page_title = format!("{} — Native View Engine", page.title);
         let desc = (!page.description.is_empty()).then_some(page.description.as_str());
         let page_head = format!(
-            "{head_chrome}{}",
+            "{docs_head_chrome_str}{}",
             markdown_alternate_link(&site_root, public_route.as_str(), &page.title)
         );
         let (html_len, css_len) = emit_ssr_page(
@@ -257,7 +258,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &page_title,
             desc,
             &page_head,
-            body_scripts.as_deref(),
+            docs_body_scripts.as_deref(),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -286,8 +287,8 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     &site_root,
                     title,
                     desc,
-                    &head_chrome,
-                    body_scripts.as_deref(),
+                    &docs_head_chrome_str,
+                    docs_body_scripts.as_deref(),
                 )
             },
         )?;
@@ -323,11 +324,15 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         demo_manifest_ref,
         &base_path,
         &site_root,
-        &head_chrome,
-        body_scripts.as_deref(),
+        &custom_head_chrome,
+        custom_body_scripts.as_deref(),
     )?;
     fs::write(opts.out.join("404.html"), &not_found_html)
         .map_err(|e| format!("failed to write 404.html: {e}"))?;
+
+    // 6b. Emit a valid root /favicon.ico so unconditional browser requests never 404.
+    fs::write(opts.out.join("favicon.ico"), build_minimal_favicon_ico())
+        .map_err(|e| format!("failed to write favicon.ico: {e}"))?;
 
     // 7. Stage full history JSONL files into `<out>/data/` for lazy full-history access.
     stage_history_data(&repo_root, &opts.out)?;
@@ -456,6 +461,7 @@ fn emit_ssr_page(
     let canonical = canonical_url_for(site_root, public_route);
     let og_image = nativeview_docs_site::bento::og_bento_for_route(public_route)
         .map(|spec| bento_og_url(site_root, spec.id));
+    let favicon = resolve_asset_url(base_path, "assets/docs/favicon.svg");
     let doc_html = WebBackend::format_ssr_document(
         &ssr_out,
         &SsrDocumentOptions {
@@ -463,6 +469,7 @@ fn emit_ssr_page(
             description: description.map(str::to_string),
             canonical_url: Some(canonical),
             og_image,
+            favicon: Some(favicon),
             lang: Some("en".to_string()),
             stylesheet_links: Vec::new(),
             head_extra: Some(format!("{head}{head_chrome}")),

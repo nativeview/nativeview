@@ -63,6 +63,8 @@ pub struct SsrDocumentOptions {
     pub canonical_url: Option<String>,
     /// Optional `<meta property="og:image">` URL.
     pub og_image: Option<String>,
+    /// Optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`).
+    pub favicon: Option<String>,
     /// Optional `<html lang="...">` tag (defaults to `"en"`).
     pub lang: Option<String>,
     /// External stylesheets in cascade order, before `head_extra`.
@@ -87,6 +89,12 @@ impl SsrDocumentOptions {
         self
     }
 
+    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs are ignored.
+    pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
+        self.favicon = non_empty_string(href.into().trim());
+        self
+    }
+
     /// Sets an opt-in per-request CSP `nonce` stamped onto emitted `<style>` elements.
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
         self.style_nonce = non_empty_string(nonce);
@@ -105,6 +113,20 @@ fn add_stylesheet_link(links: &mut Vec<String>, href: impl Into<String>) {
 pub(crate) fn non_empty_string(value: impl Into<String>) -> Option<String> {
     let s = value.into();
     (!s.is_empty()).then_some(s)
+}
+
+fn favicon_mime_type(href: &str) -> Option<&'static str> {
+    let path = href.split(['?', '#']).next().unwrap_or(href);
+    let (_, ext) = path.rsplit_once('.')?;
+    if ext.eq_ignore_ascii_case("svg") {
+        Some("image/svg+xml")
+    } else if ext.eq_ignore_ascii_case("png") {
+        Some("image/png")
+    } else if ext.eq_ignore_ascii_case("ico") {
+        Some("image/x-icon")
+    } else {
+        None
+    }
 }
 
 /// Appends `hashes` comma-joined and attribute-escaped (`data-nv-hashes="..."` payload).
@@ -280,6 +302,17 @@ impl WebBackend {
                 push_attr_escaped(v, &mut doc);
                 doc.push_str("\">");
             }
+        }
+        if let Some(href) = opts.favicon.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            doc.push_str("<link rel=\"icon\"");
+            if let Some(mime) = favicon_mime_type(href) {
+                doc.push_str(" type=\"");
+                doc.push_str(mime);
+                doc.push('"');
+            }
+            doc.push_str(" href=\"");
+            push_attr_escaped(href, &mut doc);
+            doc.push_str("\">");
         }
         push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
         push_ssr_style_tag(ssr, nonce, &mut doc);
@@ -474,6 +507,7 @@ mod format_doc_tests {
             description: Some("A \"quoted\" description".to_owned()),
             canonical_url: Some("https://nativeview.org/docs/".to_owned()),
             og_image: Some("https://nativeview.org/og.png".to_owned()),
+            favicon: Some("/assets/docs/favicon.svg".to_owned()),
             lang: Some("en".to_owned()),
             stylesheet_links: vec!["/site.css".into()],
             head_extra: Some("<style data-extra>body{margin:0}</style>".to_owned()),
@@ -514,5 +548,41 @@ mod format_doc_tests {
             },
         );
         assert!(!opt_out.contains("@view-transition"));
+    }
+
+    #[test]
+    fn favicon_emits_icon_link_with_inferred_mime_type() {
+        let store = NodeStore::new();
+        let web = WebBackend::new();
+
+        let svg = web.render_ssr_document(
+            &store,
+            &SsrDocumentOptions::default().with_favicon("/assets/favicon.svg?v=2"),
+        );
+        assert!(svg.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/favicon.svg?v=2\">"));
+
+        let png = web.render_ssr_document(
+            &store,
+            &SsrDocumentOptions::default().with_favicon("/icon.PNG#top"),
+        );
+        assert!(png.contains("<link rel=\"icon\" type=\"image/png\" href=\"/icon.PNG#top\">"));
+
+        let ico = web.render_ssr_document(
+            &store,
+            &SsrDocumentOptions::default().with_favicon("/favicon.ico"),
+        );
+        assert!(ico.contains("<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\">"));
+
+        let unknown = web.render_ssr_document(
+            &store,
+            &SsrDocumentOptions::default().with_favicon("/icon.webp"),
+        );
+        assert!(unknown.contains("<link rel=\"icon\" href=\"/icon.webp\">"));
+
+        let blank = web.render_ssr_document(
+            &store,
+            &SsrDocumentOptions::default().with_favicon("   "),
+        );
+        assert!(!blank.contains("rel=\"icon\""));
     }
 }

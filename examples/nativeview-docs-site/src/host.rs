@@ -26,7 +26,7 @@ use nativeview_view::ReactiveSurface;
 use nativeview_host_services::ServiceSlots;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use nativeview_host_services::TypedEventBus;
-use nativeview_mdx::{ApiIndex, CompiledSite, SearchIndex, SearchIndexError};
+use nativeview_mdx::{ApiIndex, ApiIndexError, CompiledSite, SearchIndex, SearchIndexError};
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 use nativeview_system_env::SystemEnvEvent;
 use nativeview_system_env::{
@@ -430,6 +430,19 @@ impl DocsHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Decodes a binary `api.nv-api` payload, caches the resulting `Arc<ApiIndex>` across
+    /// future [`Self::mount`] / `popstate` rebuilds, and installs it into the live docs state.
+    pub fn install_api_index_bytes(&self, bytes: &[u8]) -> Result<usize, ApiIndexError> {
+        let index = Arc::new(ApiIndex::decode(bytes)?);
+        let item_count = index.items.len();
+        *self
+            .cached_api_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&index));
+        let _ = self.state_handle.replace_api_index(index);
+        Ok(item_count)
     }
 
     /// Decodes a binary `search.nv-idx` payload, caches the resulting `Arc<SearchIndex>` across

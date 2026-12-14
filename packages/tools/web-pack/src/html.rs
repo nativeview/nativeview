@@ -299,4 +299,16 @@ mod tests {
         let twice = rewrite_standalone_html_with_plan(&once, "app", &plan);
         assert_eq!(twice, once);
     }
+
+    #[test]
+    fn favicon_link_is_injected_idempotently_with_mime_type() {
+        let html = "<!doctype html><html><head><title>App</title></head><body></body></html>";
+        let plan = WebBootPlan::new("/")
+            .with_favicon("assets/favicon.svg")
+            .with_speculation(SpeculationPolicy::Disabled);
+        let once = rewrite_standalone_html_with_plan(html, "app", &plan);
+        assert!(once.contains(r#"<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">"#));
+        let twice = rewrite_standalone_html_with_plan(&once, "app", &plan);
+        assert_eq!(twice, once);
+    }
 }
