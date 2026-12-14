@@ -30,18 +30,26 @@ export function nvSyncMonoNowMs() {
     : Date.now();
 }
 
-export function nvClaimEarlyWs(url) {
+export function nvClaimEarlyWs(url, protocols) {
   const map = globalThis.__nvEarly && globalThis.__nvEarly.s;
   if (!map) return null;
   const entry = map[url];
   if (!entry || entry.k !== "ws" || !entry.w) return null;
+  const want = Array.isArray(protocols) ? protocols : [];
+  const have = Array.isArray(entry.p) ? entry.p : [];
+  let same = want.length === have.length;
+  for (let i = 0; same && i < want.length; i++) if (want[i] !== have[i]) same = false;
   delete map[url];
   if (entry.t) clearTimeout(entry.t);
   const ws = entry.w;
-  if (ws.readyState !== 0 && ws.readyState !== 1) return null;
   ws.onmessage = null;
   ws.onclose = null;
   ws.onerror = null;
+  if (!same) {
+    try { ws.close(); } catch (_) {}
+    return null;
+  }
+  if (ws.readyState !== 0 && ws.readyState !== 1) return null;
   const queued = Array.isArray(entry.q) ? entry.q : [];
   entry.q = [];
   return [ws, queued];
@@ -205,7 +213,7 @@ extern "C" {
     fn nv_sync_mono_now_ms() -> f64;
 
     #[wasm_bindgen(js_name = nvClaimEarlyWs)]
-    fn nv_claim_early_ws(url: &str) -> JsValue;
+    fn nv_claim_early_ws(url: &str, protocols: &Array) -> JsValue;
 
     #[wasm_bindgen(js_name = nvQueueMicrotask)]
     fn nv_queue_microtask(cb: &JsValue);
@@ -336,9 +344,13 @@ pub(crate) fn open_websocket(
     on_binary: impl FnMut(Vec<u8>) + 'static,
     on_close: impl FnMut() + 'static,
 ) -> Result<WsHandle, WebSyncError> {
+    let proto_arr = Array::new();
+    for p in protocols {
+        proto_arr.push(&JsValue::from_str(p));
+    }
     let mut initial_queued: Vec<Vec<u8>> = Vec::new();
     let claimed_socket = {
-        let raw = nv_claim_early_ws(url);
+        let raw = nv_claim_early_ws(url, &proto_arr);
         if raw.is_null() || raw.is_undefined() {
             None
         } else if let Ok(pair) = raw.dyn_into::<Array>() {
@@ -360,14 +372,8 @@ pub(crate) fn open_websocket(
         Some(ws) => ws,
         None if protocols.is_empty() => WebSocket::new(url)
             .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?,
-        None => {
-            let proto_arr = Array::new();
-            for p in protocols {
-                proto_arr.push(&JsValue::from_str(p));
-            }
-            WebSocket::new_with_str_sequence(url, &proto_arr)
-                .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?
-        }
+        None => WebSocket::new_with_str_sequence(url, &proto_arr)
+            .map_err(|e| WebSyncError::Transport(format!("WebSocket::new failed: {e:?}")))?,
     };
     socket.set_binary_type(BinaryType::Arraybuffer);
 

@@ -27,7 +27,8 @@ use crate::io::{
     StreamReader, StreamWriter, WsReader, WsWriter, REJECT_LINGER, RPC_STREAM_BIND_TIMEOUT,
 };
 use super::policy::{
-    clamp_reject_status, ws_http, LatestBytesSlot, WsUpgradeCallback, WsUpgradeDecision,
+    clamp_reject_status, verify_upgrade_credentials, ws_http, LatestBytesSlot, WsUpgradeCallback,
+    WsUpgradeDecision,
 };
 use super::state::{
     PeerDatagramSink, RegisteredPeer, SharedServerState, SERVER_CAPABILITIES,
@@ -57,6 +58,31 @@ pub(crate) async fn handle_quic_or_wt_connection(
                 .await
         else {
             return;
+        };
+        let authority = request.url.host_str().map(|host| {
+            if let Some(port) = request.url.port() {
+                format!("{host}:{port}")
+            } else {
+                host.to_owned()
+            }
+        });
+        let verified_cred = match verify_upgrade_credentials(
+            &request.headers,
+            authority.as_deref(),
+            None,
+            state.ws_upgrade_policy.is_some(),
+            &state,
+        ) {
+            Ok(cred) => cred,
+            Err((status, _)) => {
+                state.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
+                let _ = tokio::time::timeout(
+                    REJECT_LINGER,
+                    request.reject(clamp_reject_status(status)),
+                )
+                .await;
+                return;
+            }
         };
         let (upgrade_ctx, upgrade_authed) = if let Some(policy) = state.ws_upgrade_policy.clone() {
             let uri = request.url.as_str().to_owned();
@@ -113,12 +139,13 @@ pub(crate) async fn handle_quic_or_wt_connection(
             sink,
             upgrade_ctx,
             upgrade_authed,
+            verified_cred,
             state,
         )
         .await;
     } else if alpn.as_deref() == Some(NV_WIRE_QUIC_ALPN_BYTES) {
         let sink = PeerDatagramSink::Quic(conn.clone());
-        serve_quic_peer(conn, NvWireTransportKind::Quic, sink, None, false, state).await;
+        serve_quic_peer(conn, NvWireTransportKind::Quic, sink, None, false, None, state).await;
     } else {
         conn.close(1u32.into(), b"unsupported ALPN");
     }
@@ -323,6 +350,7 @@ async fn serve_quic_peer<Q: QuicConn>(
     datagram_sink: PeerDatagramSink,
     upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
     upgrade_authenticated: bool,
+    upgrade_credential: Option<String>,
     state: Arc<SharedServerState>,
 ) {
     let Ok(Ok((send, recv))) = tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.accept_bi()).await
@@ -331,8 +359,14 @@ async fn serve_quic_peer<Q: QuicConn>(
     };
     let mut writer = StreamWriter(send);
     let mut reader = StreamReader(recv);
-    let Some(hello) =
-        accept_hello(&mut reader, &mut writer, &state, upgrade_authenticated, None).await
+    let Some(hello) = accept_hello(
+        &mut reader,
+        &mut writer,
+        &state,
+        upgrade_authenticated,
+        upgrade_credential.as_deref(),
+    )
+    .await
     else {
         let _ = tokio::time::timeout(REJECT_LINGER, conn.closed()).await;
         return;

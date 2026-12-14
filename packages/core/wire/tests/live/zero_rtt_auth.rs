@@ -8,11 +8,11 @@ use super::*;
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use nativeview_wire::{
-    encode_ws_auth_subprotocols, NvWireHello, NvWireHelloAck, NvWireRejectReason,
-    NvWireServerEvent, NV_WS_SUBPROTOCOL,
+    encode_ws_auth_subprotocols, ws_http, NvWireHello, NvWireHelloAck, NvWireRejectReason,
+    NvWireServerEvent, WsUpgradeDecision, WsUpgradePolicy, NV_WS_SUBPROTOCOL,
 };
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::header::{COOKIE, SEC_WEBSOCKET_PROTOCOL};
+use tokio_tungstenite::tungstenite::http::header::{COOKIE, ORIGIN, SEC_WEBSOCKET_PROTOCOL};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
@@ -328,4 +328,167 @@ async fn ws_pipelined_hello_and_app_frame_succeeds_and_bad_hello_fails_closed() 
             .is_err(),
         "rejected pipelined app frame must NEVER be dispatched"
     );
+}
+
+#[tokio::test]
+async fn ws_cookie_upgrade_enforces_default_cswsh_and_rejects_malformed_or_conflicting_creds() {
+    let token = generate_bearer_token();
+    let mut cfg = NvWireServerConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        "127.0.0.1:0".parse().unwrap(),
+        token.clone(),
+    )
+    .with_auth_cookie_name("nv_session");
+    cfg.allow_plain_loopback_ws = true;
+    let server = NvWireServer::bind_async(cfg).await.expect("bind server");
+    let addr = server.wss_addr();
+    let ws_url = format!("ws://{addr}/nativeview-wire");
+    let cookie_val = HeaderValue::from_str(&format!("nv_session={token}")).unwrap();
+
+    // 1. Cross-site Sec-Fetch-Site -> 403 Forbidden.
+    for bad_sfs in ["cross-site", "same-site"] {
+        let mut req = ws_url.as_str().into_client_request().unwrap();
+        req.headers_mut().insert(COOKIE, cookie_val.clone());
+        req.headers_mut()
+            .insert("sec-fetch-site", HeaderValue::from_static(bad_sfs));
+        match tokio_tungstenite::connect_async(req).await {
+            Err(WsError::Http(resp)) => assert_eq!(
+                resp.status().as_u16(),
+                403,
+                "Sec-Fetch-Site: {bad_sfs} must reject with 403"
+            ),
+            other => panic!("expected 403 for Sec-Fetch-Site={bad_sfs}, got {other:?}"),
+        }
+    }
+
+    // 2. Duplicate Sec-Fetch-Site -> 403 Forbidden.
+    let mut dup_sfs = ws_url.as_str().into_client_request().unwrap();
+    dup_sfs.headers_mut().insert(COOKIE, cookie_val.clone());
+    dup_sfs
+        .headers_mut()
+        .append("sec-fetch-site", HeaderValue::from_static("same-origin"));
+    dup_sfs
+        .headers_mut()
+        .append("sec-fetch-site", HeaderValue::from_static("same-origin"));
+    match tokio_tungstenite::connect_async(dup_sfs).await {
+        Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 403),
+        other => panic!("expected 403 on duplicate Sec-Fetch-Site, got {other:?}"),
+    }
+
+    // 3. Mismatched Origin host or port -> 403 Forbidden.
+    for bad_origin in [
+        "http://evil.example",
+        &format!("http://127.0.0.1:{}", addr.port().wrapping_add(1).max(1)),
+    ] {
+        let mut req = ws_url.as_str().into_client_request().unwrap();
+        req.headers_mut().insert(COOKIE, cookie_val.clone());
+        req.headers_mut()
+            .insert(ORIGIN, HeaderValue::from_str(bad_origin).unwrap());
+        match tokio_tungstenite::connect_async(req).await {
+            Err(WsError::Http(resp)) => assert_eq!(
+                resp.status().as_u16(),
+                403,
+                "Origin {bad_origin} must reject with 403"
+            ),
+            other => panic!("expected 403 for Origin={bad_origin}, got {other:?}"),
+        }
+    }
+
+    // 4. Non-UTF-8 Cookie, duplicate configured cookie, and empty configured cookie -> 401.
+    let mut bad_utf8 = ws_url.as_str().into_client_request().unwrap();
+    bad_utf8
+        .headers_mut()
+        .insert(COOKIE, HeaderValue::from_bytes(b"nv_session=\xff\xfe").unwrap());
+    match tokio_tungstenite::connect_async(bad_utf8).await {
+        Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 401),
+        other => panic!("expected 401 on non-UTF-8 Cookie, got {other:?}"),
+    }
+
+    let mut dup_cookie = ws_url.as_str().into_client_request().unwrap();
+    dup_cookie.headers_mut().insert(
+        COOKIE,
+        HeaderValue::from_str(&format!("nv_session={token}; nv_session={token}")).unwrap(),
+    );
+    match tokio_tungstenite::connect_async(dup_cookie).await {
+        Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 401),
+        other => panic!("expected 401 on duplicate configured cookie, got {other:?}"),
+    }
+
+    let mut empty_cookie = ws_url.as_str().into_client_request().unwrap();
+    empty_cookie
+        .headers_mut()
+        .insert(COOKIE, HeaderValue::from_static("nv_session="));
+    match tokio_tungstenite::connect_async(empty_cookie).await {
+        Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 401),
+        other => panic!("expected 401 on empty configured cookie, got {other:?}"),
+    }
+
+    // 5. Conflicting Cookie + nv.auth.<other> subprotocol ticket -> 401.
+    let [p0, p1_other] = encode_ws_auth_subprotocols("different_ticket_999").unwrap();
+    let mut conflict = ws_url.as_str().into_client_request().unwrap();
+    conflict.headers_mut().insert(COOKIE, cookie_val.clone());
+    conflict.headers_mut().insert(
+        SEC_WEBSOCKET_PROTOCOL,
+        HeaderValue::from_str(&format!("{p0}, {p1_other}")).unwrap(),
+    );
+    match tokio_tungstenite::connect_async(conflict).await {
+        Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 401),
+        other => panic!("expected 401 on conflicting cookie + ticket, got {other:?}"),
+    }
+
+    // 6. Same-origin Sec-Fetch-Site + matching Origin + matching cookie & ticket -> 101 OK.
+    let [p0, p1_same] = encode_ws_auth_subprotocols(&token).unwrap();
+    let mut ok_req = ws_url.as_str().into_client_request().unwrap();
+    ok_req.headers_mut().insert(COOKIE, cookie_val);
+    ok_req
+        .headers_mut()
+        .insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+    ok_req.headers_mut().insert(
+        ORIGIN,
+        HeaderValue::from_str(&format!("http://{addr}")).unwrap(),
+    );
+    ok_req.headers_mut().insert(
+        SEC_WEBSOCKET_PROTOCOL,
+        HeaderValue::from_str(&format!("{p0}, {p1_same}")).unwrap(),
+    );
+    let (mut ws, resp) = tokio_tungstenite::connect_async(ok_req)
+        .await
+        .expect("same-origin cookie + matching ticket must succeed");
+    assert_eq!(
+        resp.headers()
+            .get(SEC_WEBSOCKET_PROTOCOL)
+            .and_then(|v| v.to_str().ok()),
+        Some(NV_WS_SUBPROTOCOL)
+    );
+    let _ = ws.close(None).await;
+}
+
+#[tokio::test]
+async fn ws_custom_upgrade_policy_still_rejects_non_utf8_cookie_with_401() {
+    struct AllowAllPolicy;
+    impl WsUpgradePolicy for AllowAllPolicy {
+        fn check_upgrade(&self, _uri: &str, _headers: &ws_http::HeaderMap) -> WsUpgradeDecision {
+            WsUpgradeDecision::Accept(None)
+        }
+    }
+
+    let token = generate_bearer_token();
+    let mut cfg = NvWireServerConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        "127.0.0.1:0".parse().unwrap(),
+        token,
+    )
+    .with_auth_cookie_name("nv_session")
+    .with_ws_upgrade_policy(std::sync::Arc::new(AllowAllPolicy));
+    cfg.allow_plain_loopback_ws = true;
+    let server = NvWireServer::bind_async(cfg).await.expect("bind server");
+    let ws_url = format!("ws://{}/nativeview-wire", server.wss_addr());
+
+    let mut req = ws_url.as_str().into_client_request().unwrap();
+    req.headers_mut()
+        .insert(COOKIE, HeaderValue::from_bytes(b"nv_session=\x80bad").unwrap());
+    match tokio_tungstenite::connect_async(req).await {
+        Err(WsError::Http(resp)) => assert_eq!(resp.status().as_u16(), 401),
+        other => panic!("expected 401 on non-UTF-8 Cookie even with custom policy, got {other:?}"),
+    }
 }

@@ -232,11 +232,18 @@ impl WebSyncConfig {
     /// Configures opaque single-use ticket authentication via `Sec-WebSocket-Protocol`
     /// (`["nv.v2", "nv.auth.<ticket>"]`) and sends an empty `bearer_token` in `NvWireHello`.
     pub fn with_upgrade_ticket(mut self, ticket: impl Into<String>) -> Result<Self, WebSyncError> {
+        self.set_upgrade_ticket(ticket)?;
+        Ok(self)
+    }
+
+    /// Replaces the opaque single-use `Sec-WebSocket-Protocol` upgrade ticket in-place,
+    /// validating RFC 6455 token rules and clearing any `Hello` bearer token.
+    pub fn set_upgrade_ticket(&mut self, ticket: impl Into<String>) -> Result<(), WebSyncError> {
         let ticket = ticket.into();
         let _ = encode_ws_auth_subprotocols(&ticket)?;
         self.bearer_token.clear();
         self.ws_auth_mode = WsAuthMode::UpgradeTicket(ticket);
-        Ok(self)
+        Ok(())
     }
 
     /// Controls whether initial reliable `SyncFrame` payloads are pipelined immediately behind
@@ -334,6 +341,7 @@ impl WebSyncConfig {
         if self.prefer_webtransport
             && !webtransport_failed
             && caps.has_webtransport
+            && !matches!(self.ws_auth_mode, WsAuthMode::UpgradeTicket(_))
             && self
                 .webtransport_url
                 .as_deref()

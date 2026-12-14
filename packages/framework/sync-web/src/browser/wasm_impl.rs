@@ -5,36 +5,37 @@ use std::rc::Rc;
 
 use nativeview_sync::{OutboundWakeKind, RoomHandle, Shared};
 
+use super::wasm_controls::shutdown_inner;
 use super::BrowserSyncClock;
 use crate::config::{ActiveTransportKind, WebSyncConfig, WebSyncError};
 use crate::deframer::WireStreamDeframer;
-use crate::driver::{DriverAction, DriverIngestResult, DriverPhase, WebSyncDriver};
+use crate::driver::{DriverAction, DriverIngestResult, WebSyncDriver};
 use crate::js_transport::{
     attach_page_lifecycle, detect_wasm_capabilities, open_websocket, open_webtransport,
     start_presence_loop, LiveBrowserTransport, PageLifecycleGuard, PresenceLoopGuard,
 };
 
-pub(crate) struct BrowserSyncState {
-    inner: RefCell<BrowserSyncInner>,
+pub(super) struct BrowserSyncState {
+    pub(super) inner: RefCell<BrowserSyncInner>,
     /// Set whenever `shutdown_inner` is requested (including re-entrantly during an active
     /// `RefCell` borrow) so teardown executes immediately once the outer borrow ends, breaking the
     /// `Rc<BrowserSyncState>` <-> `LiveBrowserTransport` closure cycle.
-    pending_shutdown: Cell<bool>,
+    pub(super) pending_shutdown: Cell<bool>,
 }
 
-struct BrowserSyncInner {
-    driver: WebSyncDriver,
-    deframer: WireStreamDeframer,
-    room: RoomHandle,
-    transport: Option<LiveBrowserTransport>,
-    loop_guard: Option<PresenceLoopGuard>,
-    gen_seq: u64,
-    closed: bool,
+pub(super) struct BrowserSyncInner {
+    pub(super) driver: WebSyncDriver,
+    pub(super) deframer: WireStreamDeframer,
+    pub(super) room: RoomHandle,
+    pub(super) transport: Option<LiveBrowserTransport>,
+    pub(super) loop_guard: Option<PresenceLoopGuard>,
+    pub(super) gen_seq: u64,
+    pub(super) closed: bool,
 }
 
 /// RAII guard declared BEFORE borrowing `state.inner` so its `Drop` runs AFTER `RefMut` releases,
 /// draining any re-entrant `shutdown_inner` request that hit `try_borrow_mut()` contention.
-struct ShutdownDrainGuard<'a>(&'a Rc<BrowserSyncState>);
+pub(super) struct ShutdownDrainGuard<'a>(pub(super) &'a Rc<BrowserSyncState>);
 
 impl Drop for ShutdownDrainGuard<'_> {
     fn drop(&mut self) {
@@ -44,7 +45,7 @@ impl Drop for ShutdownDrainGuard<'_> {
     }
 }
 
-fn ensure_presence_loop_running(state: &Rc<BrowserSyncState>) {
+pub(super) fn ensure_presence_loop_running(state: &Rc<BrowserSyncState>) {
     let _guard = ShutdownDrainGuard(state);
     let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
@@ -102,7 +103,7 @@ pub(crate) fn connect_browser(
     Ok((state, outbound_token, lifecycle))
 }
 
-fn close_transport_local(
+pub(super) fn close_transport_local(
     st: &mut BrowserSyncInner,
     now_ms: u64,
     notify_driver_closed: bool,
@@ -139,7 +140,7 @@ fn start_transport_or_retry(
     }
 }
 
-fn start_transport(
+pub(super) fn start_transport(
     state: &Rc<BrowserSyncState>,
     kind: ActiveTransportKind,
 ) -> Result<(), WebSyncError> {
@@ -497,150 +498,4 @@ fn on_visibility(state: &Rc<BrowserSyncState>, hidden: bool) {
     if let Some(kind) = next_connect {
         start_transport_or_retry(state, kind, now);
     }
-}
-
-pub(crate) fn shutdown_inner(state: &Rc<BrowserSyncState>) {
-    state.pending_shutdown.set(true);
-    let now = BrowserSyncClock::new().monotonic_now_ms();
-    let Ok(mut st) = state.inner.try_borrow_mut() else {
-        return;
-    };
-    state.pending_shutdown.set(false);
-    if st.closed {
-        return;
-    }
-    st.closed = true;
-    {
-        let BrowserSyncInner {
-            driver,
-            room,
-            transport,
-            ..
-        } = &mut *st;
-        let _ = room.with_client_mut(|c| {
-            let _ = driver.on_pagehide(c, now, |act| match act {
-                DriverAction::SendReliable(b) => {
-                    if let Some(tr) = transport.as_ref() {
-                        tr.send_reliable(b);
-                    }
-                }
-                DriverAction::SendDatagram(b) => {
-                    if let Some(tr) = transport.as_ref() {
-                        tr.send_datagram(b);
-                    }
-                }
-                DriverAction::CloseTransport | DriverAction::Connect(_) => {}
-            });
-        });
-    }
-    st.loop_guard.take();
-    close_transport_local(&mut st, now, false);
-}
-
-pub(crate) fn go_offline_inner(state: &Rc<BrowserSyncState>) -> bool {
-    let now = BrowserSyncClock::new().monotonic_now_ms();
-    let _guard = ShutdownDrainGuard(state);
-    let Ok(mut st) = state.inner.try_borrow_mut() else {
-        return false;
-    };
-    if st.closed {
-        return false;
-    }
-    st.loop_guard.take();
-    let paused = {
-        let BrowserSyncInner { driver, room, .. } = &mut *st;
-        room.with_client_mut(|c| driver.go_offline(c))
-            .unwrap_or(false)
-    };
-    close_transport_local(&mut st, now, false);
-    paused
-}
-
-pub(crate) fn reconnect_inner(
-    state: &Rc<BrowserSyncState>,
-) -> Result<(), WebSyncError> {
-    let now = BrowserSyncClock::new().monotonic_now_ms();
-    let kind = {
-        let _guard = ShutdownDrainGuard(state);
-        let mut st = state
-            .inner
-            .try_borrow_mut()
-            .map_err(|_| WebSyncError::Transport("browser sync driver busy".to_owned()))?;
-        if st.closed || state.pending_shutdown.get() {
-            return Err(WebSyncError::Transport(
-                "browser sync client already closed".to_owned(),
-            ));
-        }
-        let BrowserSyncInner { driver, room, .. } = &mut *st;
-        room.with_client_mut(|c| driver.reconnect(c, now))
-            .ok_or(WebSyncError::InvalidConfig(
-                "RoomHandle must wrap a SyncClient for BrowserSyncClient",
-            ))??
-    };
-    if state.pending_shutdown.get() {
-        shutdown_inner(state);
-        return Err(WebSyncError::Transport(
-            "browser sync client already closed".to_owned(),
-        ));
-    }
-    ensure_presence_loop_running(state);
-    if let Err(err) = start_transport(state, kind) {
-        let _guard = ShutdownDrainGuard(state);
-        if let Ok(mut st) = state.inner.try_borrow_mut()
-            && !st.closed
-        {
-            close_transport_local(&mut st, now, true);
-        }
-        return Err(err);
-    }
-    Ok(())
-}
-
-pub(crate) fn phase_inner(state: &Rc<BrowserSyncState>) -> DriverPhase {
-    state
-        .inner
-        .try_borrow()
-        .map(|st| st.driver.phase())
-        .unwrap_or(DriverPhase::Closed)
-}
-
-pub(crate) fn is_offline_inner(state: &Rc<BrowserSyncState>) -> bool {
-    state
-        .inner
-        .try_borrow()
-        .map(|st| st.driver.is_offline())
-        .unwrap_or(false)
-}
-
-pub(crate) fn active_transport_inner(
-    state: &Rc<BrowserSyncState>,
-) -> Option<ActiveTransportKind> {
-    state.inner.try_borrow().ok().and_then(|st| match st.driver.phase() {
-        DriverPhase::Connecting { transport }
-        | DriverPhase::Handshaking { transport }
-        | DriverPhase::Ready { transport, .. } => Some(transport),
-        DriverPhase::Disconnected | DriverPhase::Reconnecting { .. } | DriverPhase::Closed => None,
-    })
-}
-
-pub(crate) fn request_digest_inner(state: &Rc<BrowserSyncState>) {
-    let _guard = ShutdownDrainGuard(state);
-    let Ok(mut st) = state.inner.try_borrow_mut() else {
-        return;
-    };
-    if st.closed {
-        return;
-    }
-    let BrowserSyncInner {
-        driver,
-        room,
-        transport,
-        ..
-    } = &mut *st;
-    let _ = room.with_client_mut(|c| {
-        c.enqueue_digest();
-        if let Some(tr) = transport.as_ref() {
-            let _ = driver.drain_outbound_sync(c, |out| tr.send_reliable(out));
-        }
-    });
 }

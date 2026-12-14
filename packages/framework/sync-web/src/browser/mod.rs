@@ -3,6 +3,8 @@
 //! `RoomHandle`.
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod wasm_controls;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm_impl;
 
 use nativeview_sync::RoomHandle;
@@ -122,7 +124,7 @@ impl BrowserSyncClient {
     pub fn close(&self) {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
-            wasm_impl::shutdown_inner(&self.inner);
+            wasm_controls::shutdown_inner(&self.inner);
         }
     }
 
@@ -130,7 +132,7 @@ impl BrowserSyncClient {
     pub fn go_offline(&self) -> bool {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
-            wasm_impl::go_offline_inner(&self.inner)
+            wasm_controls::go_offline_inner(&self.inner)
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -138,11 +140,27 @@ impl BrowserSyncClient {
         }
     }
 
+    /// Rotates the single-use `Sec-WebSocket-Protocol` upgrade ticket used on the next WebSocket
+    /// reconnect without recreating this [`BrowserSyncClient`].
+    pub fn set_upgrade_ticket(&self, ticket: impl Into<String>) -> Result<(), WebSyncError> {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_controls::set_upgrade_ticket_inner(&self.inner, ticket)
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let _ = ticket;
+            Err(WebSyncError::Transport(
+                "BrowserSyncClient::set_upgrade_ticket requires wasm32-unknown-unknown".to_owned(),
+            ))
+        }
+    }
+
     /// Resumes networking after [`Self::go_offline`] or an unexpected disconnect.
     pub fn reconnect(&self) -> Result<(), WebSyncError> {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
-            wasm_impl::reconnect_inner(&self.inner)
+            wasm_controls::reconnect_inner(&self.inner)
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -156,7 +174,7 @@ impl BrowserSyncClient {
     pub fn is_offline(&self) -> bool {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
-            wasm_impl::is_offline_inner(&self.inner)
+            wasm_controls::is_offline_inner(&self.inner)
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -168,7 +186,7 @@ impl BrowserSyncClient {
     pub fn phase(&self) -> crate::DriverPhase {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
-            wasm_impl::phase_inner(&self.inner)
+            wasm_controls::phase_inner(&self.inner)
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -180,7 +198,7 @@ impl BrowserSyncClient {
     pub fn active_transport(&self) -> Option<crate::config::ActiveTransportKind> {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
-            wasm_impl::active_transport_inner(&self.inner)
+            wasm_controls::active_transport_inner(&self.inner)
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -192,7 +210,7 @@ impl BrowserSyncClient {
     pub fn request_digest(&self) {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
-            wasm_impl::request_digest_inner(&self.inner);
+            wasm_controls::request_digest_inner(&self.inner);
         }
     }
 }
@@ -201,6 +219,6 @@ impl BrowserSyncClient {
 impl Drop for BrowserSyncClient {
     fn drop(&mut self) {
         self.room.clear_outbound_callback(self.outbound_token);
-        wasm_impl::shutdown_inner(&self.inner);
+        wasm_controls::shutdown_inner(&self.inner);
     }
 }

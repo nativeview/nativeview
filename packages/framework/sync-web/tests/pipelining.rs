@@ -229,3 +229,69 @@ fn pipeline_hello_disabled_waits_for_hello_ack_before_join() {
     let sf = SyncFrame::from_wire_frame(f1, 1024 * 1024).unwrap();
     assert!(matches!(sf.body, SyncBody::JoinRoom { .. }));
 }
+
+#[test]
+fn upgrade_ticket_selects_websocket_over_webtransport_and_supports_rotation() {
+    let caps = BrowserCapabilities::webtransport_and_websocket();
+
+    // Cookie mode still prefers WebTransport when configured and supported.
+    let cookie_cfg = WebSyncConfig::new("wss://example.com/wire")
+        .with_webtransport_url("https://example.com/wt")
+        .with_cookie_auth();
+    assert_eq!(
+        cookie_cfg.select_transport(caps, false),
+        Some(ActiveTransportKind::WebTransport)
+    );
+
+    // UpgradeTicket mode MUST select WebSocket (skipping WebTransport) because
+    // `Sec-WebSocket-Protocol` is WebSocket-only.
+    let ticket_cfg = WebSyncConfig::new("wss://example.com/wire")
+        .with_webtransport_url("https://example.com/wt")
+        .with_upgrade_ticket("ticket_v1")
+        .expect("valid ticket");
+    assert_eq!(
+        ticket_cfg.select_transport(caps, false),
+        Some(ActiveTransportKind::WebSocket)
+    );
+
+    // Single-use ticket rotation via `WebSyncDriver::set_upgrade_ticket` updates subprotocols
+    // in-place without recreating the driver or disturbing an active session.
+    let mut driver = WebSyncDriver::new(ticket_cfg, caps);
+    let mut client = make_client();
+    let tr = driver.begin_connect().unwrap();
+    assert_eq!(tr, ActiveTransportKind::WebSocket);
+    let _ = driver
+        .on_transport_open_with_room(tr, false, &mut client, 1_000, |_| {})
+        .unwrap();
+    let _ = driver
+        .on_reliable_bytes(&build_hello_ack(77), &mut client, 1_010)
+        .unwrap();
+    assert!(matches!(driver.phase(), DriverPhase::Ready { .. }));
+
+    // Invalid ticket is rejected and leaves the existing ticket intact.
+    assert!(driver.set_upgrade_ticket("bad ticket").is_err());
+    assert_eq!(
+        driver.config().ws_subprotocols().unwrap(),
+        vec!["nv.v2".to_owned(), "nv.auth.ticket_v1".to_owned()]
+    );
+
+    // Valid rotation preserves Ready phase and updates the ticket for the next reconnect.
+    driver
+        .set_upgrade_ticket("ticket_v2_rotated")
+        .expect("rotate ticket");
+    assert!(matches!(driver.phase(), DriverPhase::Ready { .. }));
+    assert_eq!(
+        driver.config().ws_subprotocols().unwrap(),
+        vec!["nv.v2".to_owned(), "nv.auth.ticket_v2_rotated".to_owned()]
+    );
+    assert_eq!(driver.config().hello_bearer_token(), "");
+
+    // Reconnect uses WebSocket + rotated ticket + empty Hello.bearer_token.
+    let _ = driver.on_transport_closed(&mut client, 1_050);
+    let tr2 = driver.reconnect(&mut client, 2_000).unwrap();
+    assert_eq!(tr2, ActiveTransportKind::WebSocket);
+    let hello_raw = driver.on_transport_open(tr2, 2_010).unwrap();
+    let frame = NvWireFrameRef::decode(&hello_raw, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    let hello = NvWireHello::decode(frame.payload).unwrap();
+    assert_eq!(hello.bearer_token, "");
+}

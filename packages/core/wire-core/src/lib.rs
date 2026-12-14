@@ -111,10 +111,10 @@ pub use uri::{
     DEFAULT_WIRE_WSS_PATH, DEFAULT_WIRE_WSS_PORT,
 };
 pub use ws_auth::{
-    encode_ws_auth_subprotocols, extract_cookie_value, extract_cookie_value_from_headers,
-    is_valid_ws_subprotocol_token, is_ws_subprotocol_tchar, parse_ws_subprotocol_values,
-    parse_ws_subprotocols, WsSubprotocolInfo, MAX_WS_AUTH_TICKET_BYTES,
-    NV_WS_AUTH_SUBPROTOCOL_PREFIX, NV_WS_SUBPROTOCOL,
+    encode_ws_auth_subprotocols, extract_cookie_value, extract_cookie_value_checked,
+    extract_cookie_value_from_headers, is_valid_ws_subprotocol_token, is_ws_subprotocol_tchar,
+    parse_ws_subprotocol_values, parse_ws_subprotocols, CookieAuthError, WsSubprotocolInfo,
+    MAX_WS_AUTH_TICKET_BYTES, NV_WS_AUTH_SUBPROTOCOL_PREFIX, NV_WS_SUBPROTOCOL,
 };
 
 /// Self-documenting alias for an encoded incremental `NV02` frame batch.

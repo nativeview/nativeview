@@ -174,6 +174,14 @@ impl WebSyncDriver {
         &self.config
     }
 
+    /// Rotates the single-use `Sec-WebSocket-Protocol` upgrade ticket used on the next WebSocket
+    /// dial or reconnect without recreating the driver or disturbing an active session.
+    pub fn set_upgrade_ticket(&mut self, ticket: impl Into<String>) -> Result<(), WebSyncError> {
+        self.config.set_upgrade_ticket(ticket)?;
+        self.wire.set_bearer_token("");
+        Ok(())
+    }
+
     /// Returns the runtime [`BrowserCapabilities`] supplied at construction.
     #[inline]
     pub const fn capabilities(&self) -> BrowserCapabilities {

@@ -2,6 +2,8 @@
 //! opaque tickets and `Cookie` extraction) shared across `nativeview-wire`, `nativeview-sync-web`,
 //! `nativeview-sync-server`, and `nativeview-rpc-wire`.
 
+use core::fmt;
+
 use crate::frame::NvWireError;
 
 /// Primary WebSocket subprotocol negotiated for Native View Engine wire v2 connections.
@@ -122,6 +124,25 @@ pub fn parse_ws_subprotocol_values<'a>(
     Ok(info)
 }
 
+/// Failure returned by [`extract_cookie_value_checked`] when a configured auth cookie
+/// appears more than once (cookie tossing) or has an empty value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieAuthError {
+    /// The configured cookie name appeared more than once across `Cookie` headers.
+    Duplicate,
+    /// The configured cookie was present with an empty value.
+    Empty,
+}
+
+impl fmt::Display for CookieAuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Duplicate => f.write_str("duplicate auth cookie"),
+            Self::Empty => f.write_str("empty auth cookie"),
+        }
+    }
+}
+
 /// Extracts `cookie_name`'s value from a single `Cookie` header value without allocating.
 ///
 /// Fails closed (`None`) if `cookie_name` is empty, if `cookie_name` appears more than once
@@ -131,13 +152,14 @@ pub fn extract_cookie_value<'a>(cookie_header: &'a str, cookie_name: &str) -> Op
 }
 
 /// Extracts `cookie_name`'s value across multiple `Cookie` header values without allocating,
-/// failing closed (`None`) on duplicates or empty values.
-pub fn extract_cookie_value_from_headers<'a>(
+/// distinguishing an absent cookie (`Ok(None)`) from a malformed duplicate or empty configured
+/// cookie (`Err(CookieAuthError)`).
+pub fn extract_cookie_value_checked<'a>(
     cookie_headers: impl IntoIterator<Item = &'a str>,
     cookie_name: &str,
-) -> Option<&'a str> {
+) -> Result<Option<&'a str>, CookieAuthError> {
     if cookie_name.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut found: Option<&'a str> = None;
     for header in cookie_headers {
@@ -149,17 +171,28 @@ pub fn extract_cookie_value_from_headers<'a>(
             let key = trim_ascii_ows_str(raw_key);
             if key == cookie_name {
                 if found.is_some() {
-                    return None;
+                    return Err(CookieAuthError::Duplicate);
                 }
                 let val = trim_ascii_ows_str(raw_val);
                 if val.is_empty() {
-                    return None;
+                    return Err(CookieAuthError::Empty);
                 }
                 found = Some(val);
             }
         }
     }
-    found
+    Ok(found)
+}
+
+/// Extracts `cookie_name`'s value across multiple `Cookie` header values without allocating,
+/// failing closed (`None`) on duplicates or empty values.
+pub fn extract_cookie_value_from_headers<'a>(
+    cookie_headers: impl IntoIterator<Item = &'a str>,
+    cookie_name: &str,
+) -> Option<&'a str> {
+    extract_cookie_value_checked(cookie_headers, cookie_name)
+        .ok()
+        .flatten()
 }
 
 #[inline]
@@ -249,6 +282,32 @@ mod tests {
         assert_eq!(
             extract_cookie_value("my_nv_session=nope; nv_session_2=nope", "nv_session"),
             None
+        );
+
+        // Checked extractor distinguishes absent (`Ok(None)`) from empty/duplicate errors.
+        assert_eq!(
+            extract_cookie_value_checked(["a=1; b=2"], "nv_session"),
+            Ok(None)
+        );
+        assert_eq!(
+            extract_cookie_value_checked(["nv_session=tok"], "nv_session"),
+            Ok(Some("tok"))
+        );
+        assert_eq!(
+            extract_cookie_value_checked(["nv_session="], "nv_session"),
+            Err(CookieAuthError::Empty)
+        );
+        assert_eq!(
+            extract_cookie_value_checked(["nv_session=   "], "nv_session"),
+            Err(CookieAuthError::Empty)
+        );
+        assert_eq!(
+            extract_cookie_value_checked(["nv_session=first; nv_session=second"], "nv_session"),
+            Err(CookieAuthError::Duplicate)
+        );
+        assert_eq!(
+            extract_cookie_value_checked(["nv_session=first", "nv_session=second"], "nv_session"),
+            Err(CookieAuthError::Duplicate)
         );
     }
 }

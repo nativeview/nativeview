@@ -380,7 +380,9 @@ fn early_start_cache_modes_deduplication_and_iife_hardening() {
     assert!(tag.contains(r#"prev.ac.abort("replaced")"#));
     // - WebTransport catches both ready and closed
     assert!(tag.contains("wt.ready.catch(function(){});wt.closed.catch(function(){});"));
-    // - WS buffer cap and early close/error timer cleanup
+    // - WS buffer cap, offered subprotocols (`p`), and early close/error timer cleanup
+    assert!(tag.contains("var sp=Array.isArray(S.p)?S.p:[],ws=sp.length?new WebSocket(S.ws,sp):new WebSocket(S.ws);"));
+    assert!(tag.contains("es={k:\"ws\",w:ws,q:q,p:sp,t:0}"));
     assert!(tag.contains("q.length<64&&qb+n<=4194304"));
     assert!(tag.contains("ws.onclose=clr;ws.onerror=clr;"));
 

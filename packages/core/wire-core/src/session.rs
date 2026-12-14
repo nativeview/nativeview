@@ -197,6 +197,13 @@ impl NvWireClientSession {
         self.outbound.pop_front()
     }
 
+    /// Updates the bearer token sent in subsequent `Hello` handshakes without resetting live
+    /// session state or metrics.
+    #[inline]
+    pub fn set_bearer_token(&mut self, bearer_token: impl Into<String>) {
+        self.bearer_token = bearer_token.into();
+    }
+
     /// Resets transient connection state (`Disconnected`, clears pending outbound control queue)
     /// while preserving credentials, limits, and cumulative metrics for reconnects.
     pub fn reset_for_reconnect(&mut self) {
