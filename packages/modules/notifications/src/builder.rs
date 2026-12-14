@@ -1,10 +1,11 @@
 //! Ergonomic Rust builders and constructors for Notifications v2 spec types.
 
 use crate::spec::{
-    ForegroundPresentation, NotificationAction, NotificationActionKind, NotificationAttachment,
-    NotificationAttachmentKind, NotificationChannelSpec, NotificationDataEntry,
-    NotificationRequest, NotificationTrigger, NotificationTriggerKind, NotificationUrgency,
-    PushRegisterConfig,
+    ForegroundPresentation, LiveNotification, LivePhase, LiveProgress, LiveProgressIcons,
+    LiveProgressMilestone, LiveProgressSegment, LiveTimer, NotificationAction,
+    NotificationActionKind, NotificationAttachment, NotificationAttachmentKind,
+    NotificationChannelSpec, NotificationDataEntry, NotificationRequest, NotificationTrigger,
+    NotificationTriggerKind, NotificationUrgency, PushRegisterConfig,
 };
 
 impl ForegroundPresentation {
@@ -320,7 +321,14 @@ impl NotificationRequest {
             actions: Vec::new(),
             attachments: Vec::new(),
             data: Vec::new(),
+            live: None,
         }
+    }
+
+    /// Marks this notification as a live-updating session (`LiveNotification`).
+    pub fn live(mut self, live: LiveNotification) -> Self {
+        self.live = Some(live);
+        self
     }
 
     /// Sets the notification body text.
@@ -396,5 +404,128 @@ impl NotificationRequest {
             value: value.into(),
         });
         self
+    }
+}
+
+impl LiveNotification {
+    /// Starts or updates an active live session at monotonic revision `rev`.
+    pub fn active(rev: u64) -> Self {
+        Self {
+            phase: LivePhase::Active,
+            rev,
+            compact_label: None,
+            progress: None,
+            timer: None,
+            stale_after_epoch_s: None,
+            dismiss_after_epoch_s: None,
+            kind: None,
+            state_bytes: Vec::new(),
+        }
+    }
+
+    /// Marks a live session as ended at monotonic revision `rev`.
+    pub fn ended(rev: u64) -> Self {
+        Self {
+            phase: LivePhase::Ended,
+            ..Self::active(rev)
+        }
+    }
+
+    /// Sets the compact status-bar / Dynamic Island / progress override label.
+    pub fn compact_label(mut self, label: impl Into<String>) -> Self {
+        self.compact_label = Some(label.into());
+        self
+    }
+
+    /// Attaches a [`LiveProgress`] track.
+    pub fn progress(mut self, progress: LiveProgress) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    /// Attaches a [`LiveTimer`] chronometer or countdown.
+    pub fn timer(mut self, timer: LiveTimer) -> Self {
+        self.timer = Some(timer);
+        self
+    }
+
+    /// Sets the auto-dismiss deadline (Unix epoch seconds) when `phase == LivePhase::Ended`.
+    pub fn dismiss_after_epoch_s(mut self, epoch_s: i64) -> Self {
+        self.dismiss_after_epoch_s = Some(epoch_s);
+        self
+    }
+}
+
+impl LiveProgress {
+    /// Creates a determinate progress track (`value` in `0.0..=1.0`).
+    pub fn determinate(value: f32) -> Self {
+        Self {
+            value: Some(value),
+            accent_rgba: None,
+            segments: Vec::new(),
+            milestones: Vec::new(),
+            fill_by_progress: None,
+            icons: None,
+        }
+    }
+
+    /// Creates an indeterminate progress track.
+    pub fn indeterminate() -> Self {
+        Self {
+            value: None,
+            accent_rgba: None,
+            segments: Vec::new(),
+            milestones: Vec::new(),
+            fill_by_progress: None,
+            icons: None,
+        }
+    }
+
+    /// Sets the packed RGBA (`0xRRGGBBAA`) accent color.
+    pub fn accent_rgba(mut self, rgba: u32) -> Self {
+        self.accent_rgba = Some(rgba);
+        self
+    }
+
+    /// Appends a colored track segment.
+    pub fn segment(mut self, length: u32, color_rgba: u32) -> Self {
+        self.segments.push(LiveProgressSegment { length, color_rgba });
+        self
+    }
+
+    /// Appends a normalized milestone point (`position` in `0.0..=1.0`).
+    pub fn milestone(mut self, position: f32, color_rgba: Option<u32>) -> Self {
+        self.milestones.push(LiveProgressMilestone { position, color_rgba });
+        self
+    }
+
+    /// Overrides `ProgressStyle.setStyledByProgress`.
+    pub fn fill_by_progress(mut self, fill: bool) -> Self {
+        self.fill_by_progress = Some(fill);
+        self
+    }
+
+    /// Attaches tracker/start/end icon URIs.
+    pub fn icons(mut self, icons: LiveProgressIcons) -> Self {
+        self.icons = Some(icons);
+        self
+    }
+}
+
+impl LiveTimer {
+    /// Creates a countdown timer targeting `target_unix_ms`.
+    pub const fn countdown(target_unix_ms: i64) -> Self {
+        Self {
+            target_unix_ms,
+            count_down: true,
+        }
+    }
+
+    /// Creates an elapsed count-up timer anchored at `start_unix_ms`.
+    pub const fn elapsed(start_unix_ms: i64) -> Self {
+        Self {
+            target_unix_ms: start_unix_ms,
+            count_down: false,
+        }
     }
 }

@@ -1,5 +1,11 @@
 package io.github.nativeview.notifications
 
+import io.github.nativeview.hybrid.LiveNotification
+import io.github.nativeview.hybrid.LiveProgress
+import io.github.nativeview.hybrid.LiveProgressIcons
+import io.github.nativeview.hybrid.LiveProgressMilestone
+import io.github.nativeview.hybrid.LiveProgressSegment
+import io.github.nativeview.hybrid.LiveTimer
 import io.github.nativeview.hybrid.NotificationAction
 import io.github.nativeview.hybrid.NotificationAttachment
 import io.github.nativeview.hybrid.NotificationChannelSpec
@@ -27,7 +33,43 @@ fun NotificationRequest.toContent(): NotificationContent =
         .actions(actions.map(NotificationAction::toContent))
         .attachments(attachments.map(NotificationAttachment::toContent))
         .data(data.map(NotificationDataEntry::toContent))
+        .live(live?.toContent())
         .build()
+
+fun LiveNotification.toContent(): NotificationContent.Live =
+    NotificationContent.Live(
+        phase.rawValue,
+        rev,
+        compactLabel,
+        progress?.toContent(),
+        timer?.toContent(),
+        staleAfterEpochS,
+        dismissAfterEpochS,
+        kind,
+        stateBytes,
+    )
+
+fun LiveProgress.toContent(): NotificationContent.LiveProgress =
+    NotificationContent.LiveProgress(
+        value,
+        accentRgba,
+        segments.map(LiveProgressSegment::toContent),
+        milestones.map(LiveProgressMilestone::toContent),
+        fillByProgress,
+        icons?.toContent(),
+    )
+
+fun LiveProgressSegment.toContent(): NotificationContent.LiveSegment =
+    NotificationContent.LiveSegment(length, colorRgba)
+
+fun LiveProgressMilestone.toContent(): NotificationContent.LiveMilestone =
+    NotificationContent.LiveMilestone(position, colorRgba)
+
+fun LiveProgressIcons.toContent(): NotificationContent.LiveIcons =
+    NotificationContent.LiveIcons(tracker, start, end)
+
+fun LiveTimer.toContent(): NotificationContent.LiveTimer =
+    NotificationContent.LiveTimer(targetUnixMs, countDown)
 
 fun NotificationTrigger.toContent(): NotificationContent.Trigger =
     NotificationContent.Trigger(kind.rawValue, valueI64, hour, minute, weekday, repeats, exact)

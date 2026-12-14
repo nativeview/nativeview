@@ -59,6 +59,12 @@ static int32_t nv_linux_deliver(NvNotificationsLinuxHost* host, GDBusConnection*
   const NvNotifCShowRequest* req = &r->req;
   uint32_t server_id = 0u;
   int delivered = 0;
+  if (req->live != NULL) {
+    pthread_mutex_lock(&host->mu);
+    const int stale = nv_linux_tracker_is_stale_live(&host->tracker, req);
+    pthread_mutex_unlock(&host->mu);
+    if (stale) return NV_NOTIFICATIONS_LINUX_OK;
+  }
   if (host->backend == NV_NOTIFICATIONS_LINUX_BACKEND_FREEDESKTOP) {
     pthread_mutex_lock(&host->mu);
     const long idx = nv_linux_tracker_find(&host->tracker, req->id.ptr, req->id.len);

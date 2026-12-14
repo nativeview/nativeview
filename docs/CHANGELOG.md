@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Universal Live Notifications Across All 6 Platforms (`packages/modules/notifications`)
+
+- **Universal factorization (`packages/modules/notifications/src/{spec,contract,c_abi,validate,builder,memory}.rs`)**: factored live-updating notifications into one orthogonal `NotificationRequest::live: Option<LiveNotification>` primitive (`LivePhase`, `LiveProgress` with segments/milestones/icons, `LiveTimer`, `LiveSurfaceKind`) plus `live_push_token` / `live_push_to_start_token` events and `NotificationsCapabilities` (`live_surface`, `supports_live_promoted`, `supports_live_progress`, `supports_live_timer`) — reusing every platform's existing `schedule_or_show`, `cancel_notification`, `actions`, `url`, `clicked`, `list_delivered`, and push plumbing with zero duplication.
+- **All-platform native lowering**:
+  - **iOS**: ActivityKit `NvLiveNotificationAttributes` + built-in SwiftUI `LiveSessionView` (segmented progress, milestones, countdown/elapsed timer, `widgetURL`, APNs push tokens) with automatic `UNUserNotificationCenter` fallback.
+  - **macOS**: `UNUserNotificationCenter` silent in-place replacement (monotonic `rev`, `sound = nil` on update, `UNNotificationCategory` actions, `Ended` scheduled dismissal).
+  - **Android**: API 36+ promoted `Notification.ProgressStyle` (`ProgressStyle.Point` milestones, `styledByProgress`, URI-resolved tracker/start/end icons, `setShortCriticalText`, `POST_PROMOTED_NOTIFICATIONS`) + API 24–35 ongoing progress fallback, atomic `NotificationLiveStore` persistence reconciled with `getActiveNotifications()`, and `nv_live_*` FCM push-to-update (`NotificationLivePush`).
+  - **Windows 10/11**: WinRT Toast XML `<progress>` (`value` / `"indeterminate"`, `compact_label` `valueStringOverride`) + silent in-place updates & monotonic `rev`.
+  - **Linux**: C11 GIO D-Bus `org.freedesktop.Notifications` `replaces_id`, `"value"` (`0..100`) progress hint, `"resident"` hint, `"suppress-sound"` on updates, and monotonic `rev`.
+  - **Web & Dart/Flutter**: Service Worker `showNotification` (`tag`, `renotify: false`, `silent: true`, formatted progress/compact label, `Ended` auto-dismiss) and Dart builders/validation/`MemoryNotificationsHost`.
+- **Docs**: added [packages/modules/notifications/docs/live-notifications.mdx](packages/modules/notifications/docs/live-notifications.mdx) (compile-tested doctests) and cross-linked from `packages/modules/widgets/docs/live-activities.mdx`.
+
+---
+
 ## Android Live Updates Full Feature Set & `WidgetsHost` Live Activity Parity (`packages/modules/widgets`, `packages/modules/notifications`)
 
 - **Extended `WidgetsHostSpec` & cross-language ABI (`packages/modules/widgets/src/{spec,lib}.rs`)**: added `LiveActivityPoint`, `LiveActivityTimer`, `LiveActivityAction`, `LiveActivityCapabilities`, `ActiveLiveActivityInfo`, extended `LiveActivitySummary` (`points`, `styled_by_progress`, `tracker/start/end_icon_uri`, `timer`, `url`, `actions`), and added `live_activity_capabilities()`, `active_live_activities()`, and the `live_activity_action` event across Rust, C++, Swift, TypeScript, and Dart.

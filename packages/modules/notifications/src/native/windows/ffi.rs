@@ -104,6 +104,7 @@ pub(super) struct RawShowRequest {
     pub(super) has_badge: u8,
     pub(super) urgency: u8,
     pub(super) silent: u8,
+    pub(super) live: *const crate::c_abi::NvNotifCLive,
 }
 
 #[repr(C)]

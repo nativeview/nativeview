@@ -81,6 +81,25 @@ pub(super) struct RawTrigger {
 }
 
 #[repr(C)]
+pub(super) struct RawLive {
+    pub(super) rev: u64,
+    pub(super) compact_label: RawStr,
+    pub(super) timer_target_unix_ms: i64,
+    pub(super) dismiss_after_epoch_s: i64,
+    pub(super) stale_after_epoch_s: i64,
+    pub(super) progress_value: f32,
+    pub(super) accent_rgba: u32,
+    pub(super) phase: u8,
+    pub(super) has_progress: u8,
+    pub(super) progress_indeterminate: u8,
+    pub(super) has_accent: u8,
+    pub(super) has_timer: u8,
+    pub(super) timer_count_down: u8,
+    pub(super) has_dismiss_after: u8,
+    pub(super) has_stale_after: u8,
+}
+
+#[repr(C)]
 pub(super) struct RawShowRequest {
     pub(super) id: RawStr,
     pub(super) title: RawStr,
@@ -100,6 +119,7 @@ pub(super) struct RawShowRequest {
     pub(super) has_badge: u8,
     pub(super) urgency: u8,
     pub(super) silent: u8,
+    pub(super) live: *const RawLive,
 }
 
 #[repr(C)]
@@ -161,6 +181,10 @@ pub(super) struct RawCapabilities {
     pub(super) max_actions: u8,
     pub(super) max_attachments: u8,
     pub(super) push_transport: u8,
+    pub(super) live_surface: u8,
+    pub(super) supports_live_promoted: u8,
+    pub(super) supports_live_progress: u8,
+    pub(super) supports_live_timer: u8,
 }
 
 pub(super) type PermDoneCb = unsafe extern "C" fn(ctx: *mut c_void, status: i32, perm: u8);

@@ -64,6 +64,8 @@ final class SinkCapture: @unchecked Sendable {
     var dismissedIds: [String] = []
     var pushes: [PushMessageRecord] = []
     var tokens: [PushRegistration] = []
+    var liveTokens: [(id: String, tokenHex: String)] = []
+    var livePushToStartTokens: [String] = []
 
     func snapshot<T>(_ body: (SinkCapture) -> T) -> T {
         lock.withLock { body(self) }
@@ -90,6 +92,12 @@ func makeSink(_ capture: SinkCapture) -> NvDirectEventSink {
             if let ev = try? NotificationsPushReceivedEvent.decodeWire(from: &reader) { c.pushes.append(ev.message) }
         case NotificationsDirectConstants.event_pushTokenChanged:
             if let ev = try? NotificationsPushTokenChangedEvent.decodeWire(from: &reader) { c.tokens.append(ev.registration) }
+        case NotificationsDirectConstants.event_livePushToken:
+            if let ev = try? NotificationsLivePushTokenEvent.decodeWire(from: &reader) {
+                c.liveTokens.append((id: ev.id, tokenHex: ev.tokenHex))
+            }
+        case NotificationsDirectConstants.event_livePushToStartToken:
+            c.livePushToStartTokens.append(String(decoding: bytes, as: UTF8.self))
         default:
             return ModStatus.invalidArg.rawValue
         }

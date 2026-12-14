@@ -128,5 +128,18 @@ int nv_toast_request_validate(const NvNotificationsWinShowRequest* r) {
       return 0;
     }
   }
+  if (r->live != NULL) {
+    const NvNotifCLive* lv = r->live;
+    if (lv->phase > NV_HYBRID_LIVE_PHASE_ENDED) return 0;
+    if (lv->compact_label.len > 0u && lv->compact_label.ptr == NULL) return 0;
+    if (!nv_notif_validate_text(lv->compact_label.ptr, lv->compact_label.len,
+                                NV_MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES, 0)) {
+      return 0;
+    }
+    if (lv->has_progress && !lv->progress_indeterminate &&
+        !(lv->progress_value >= 0.0f && lv->progress_value <= 1.0f)) {
+      return 0;
+    }
+  }
   return 1;
 }

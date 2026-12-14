@@ -1,17 +1,8 @@
 // @ts-check
 /**
- * Browser implementation of the `Notifications` hybrid module (`impl = "host"`), bound to Rust by
- * `nativeview_notifications::export_notifications_web_host!` and type-checked against the
- * generated `HybridNotificationsHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
- *
- * Delivery prefers the page's active Service Worker registration (`showNotification`: action
- * buttons, images, notifications that outlive the tab, and the only path Android Chrome allows)
- * and falls back to `new Notification(...)` without one. Clicks, dismissals, inbound pushes, and
- * subscription rotations from the worker (`service-worker.js`) arrive through `SwBridge`; Web Push
- * subscriptions go through `push.js`, and session-scoped triggers through `Scheduler`.
- *
- * Validation and control-character sanitization run in Rust (`NotificationsRules`) before requests
- * reach this host; policy caps from `NvNotificationsPolicy` are also checked at this boundary.
+ * Browser implementation of the `Notifications` hybrid module (`impl = "host"`), bound by
+ * `export_notifications_web_host!` and type-checked against `HybridNotificationsHost`.
+ * Prefers the active Service Worker (`showNotification`), falling back to `new Notification(...)`.
  */
 
 import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
@@ -50,6 +41,7 @@ import { channelError, isIdentifier, pushConfigError, requestError } from './val
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationRequest} NotificationRequest */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationChannelSpec} NotificationChannelSpec */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationsCapabilities} NotificationsCapabilities */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').LiveSurfaceKind} LiveSurfaceKind */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PendingNotificationInfo} PendingNotificationInfo */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PushRegisterConfig} PushRegisterConfig */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PushRegistration} PushRegistration */
@@ -64,40 +56,25 @@ const EVENT_DISMISSED = /** @type {NotificationEventKind} */ (2);
 const PRESENT_ALL = Object.freeze({ showBanner: true, playSound: true, updateBadge: true, addToList: true });
 
 
-/**
- * Chromium's `getNotifications()` permanently drops stored notifications that are not displayed
- * yet (the display is posted after `showNotification` stores them), so no read starts while a
- * show is in flight or within this window after one (`docs/UPSTREAM.md`).
- */
 const SYNC_QUIET_MS = 2000;
 
-
-/**
- * @param {PushRegistration | null} a
- * @param {PushRegistration} b
- */
+/** @param {PushRegistration | null} a @param {PushRegistration} b */
 function samePush(a, b) {
   return a !== null && a.token === b.token && a.webPushP256dh === b.webPushP256dh && a.webPushAuth === b.webPushAuth;
 }
 
 /** @implements {HybridNotificationsHost} */
 class WebNotificationsHost {
-  /**
-   * @param {HybridNotificationsEvents | undefined} events
-   * @param {HybridHostRuntime} rt
-   */
+  /** @param {HybridNotificationsEvents | undefined} events @param {HybridHostRuntime} rt */
   constructor(events, rt) {
     this.events = events;
     this.rt = rt;
     this.disposed = false;
-    /** Delivered ids: the page `Notification`, or `null` when the Service Worker showed it. */
     /** @type {Map<string, Notification | null>} */
     this.delivered = new Map();
-    /**
-     * Worker shows not settled yet: id -> generation of its latest show (a replacement bumps it,
-     * a cancel removes it, so a settling show knows whether it is still wanted).
-     * @type {Map<string, number>}
-     */
+    /** @type {Map<string, bigint>} */
+    this.liveRevs = new Map();
+    /** @type {Map<string, number>} */
     this.showing = new Map();
     this.showGeneration = 0;
     /** No `getNotifications()` read before this time (see `SYNC_QUIET_MS`). */
@@ -138,13 +115,7 @@ class WebNotificationsHost {
     }
   }
 
-  /**
-   * Starts delivering through `reg` once it has an active worker: sends the foreground policy,
-   * claims cold-launch clicks, syncs delivered ids, and (unless `registerPush` is about to set it)
-   * restores an existing push subscription.
-   * @param {ServiceWorkerRegistration} reg
-   * @param {{ restorePush?: boolean }} [options]
-   */
+  /** @param {ServiceWorkerRegistration} reg @param {{ restorePush?: boolean }} [options] */
   adopt(reg, { restorePush = true } = {}) {
     if (this.disposed || !reg.active || this.registration === reg) return;
     this.registration = reg;
@@ -171,19 +142,12 @@ class WebNotificationsHost {
     );
   }
 
-  /**
-   * Runs `fn` with the worker registration, looking it up when `adopt` has not settled yet.
-   * @param {(reg: ServiceWorkerRegistration) => void} fn
-   */
+  /** @param {(reg: ServiceWorkerRegistration) => void} fn */
   withRegistration(fn) {
     if (this.registration) fn(this.registration);
     else serviceWorkerContainer()?.getRegistration().then((reg) => reg && fn(reg), () => {});
   }
 
-  /**
-   * Refreshes the worker part of `delivered` from `getNotifications()`, unless a worker show may
-   * still be settling (the cached ids are authoritative then).
-   */
   syncDelivered() {
     if (this.showing.size > 0 || Date.now() < this.quietUntil) return;
     const epoch = this.epoch;
@@ -201,10 +165,7 @@ class WebNotificationsHost {
     );
   }
 
-  /**
-   * Queues `record` (evicting the oldest entry on overflow) and pushes it to the bound events sink.
-   * @param {NotificationEventRecord} record
-   */
+  /** @param {NotificationEventRecord} record */
   recordEvent(record) {
     if (this.queue.length >= NvNotificationsPolicy.maxNotificationPendingEvents) this.queue.shift();
     this.queue.push(record);
@@ -217,6 +178,7 @@ class WebNotificationsHost {
   onWorkerEvent(record) {
     this.epoch += 1;
     if (this.delivered.get(record.id) === null) this.delivered.delete(record.id);
+    this.liveRevs.delete(record.id);
     this.recordEvent(record);
   }
 
@@ -229,10 +191,7 @@ class WebNotificationsHost {
     this.events?.pushReceived(message);
   }
 
-  /**
-   * Caches a (rotated) registration and emits `pushTokenChanged` when it differs; `null` clears.
-   * @param {PushRegistration | null} registration
-   */
+  /** @param {PushRegistration | null} registration */
   setPush(registration) {
     if (registration === null) {
       this.push = null;
@@ -273,6 +232,10 @@ class WebNotificationsHost {
       maxActions,
       maxAttachments: worker ? 1 : 0,
       pushTransport: remotePush ? PushTransport.WebPush : PushTransport.None,
+      liveSurface: /** @type {LiveSurfaceKind} */ (canNotify ? 6 : 0),
+      supportsLivePromoted: false,
+      supportsLiveProgress: canNotify,
+      supportsLiveTimer: false,
       reserved0: 0,
       reserved1: 0,
     };
@@ -298,10 +261,7 @@ class WebNotificationsHost {
     }
   }
 
-  /**
-   * Re-checks the shared policy caps at the JS boundary.
-   * @param {NotificationRequest} request
-   */
+  /** @param {NotificationRequest} request */
   validate(request) {
     const error = requestError(request);
     if (error) throw this.rt.fail(this.rt.InvalidArg, error);
@@ -326,11 +286,7 @@ class WebNotificationsHost {
     this.deliver(request);
   }
 
-  /**
-   * Delivers a due scheduled request; failures (permission revoked meanwhile) drop it silently
-   * because no caller is waiting.
-   * @param {NotificationRequest} request
-   */
+  /** @param {NotificationRequest} request */
   fireScheduled(request) {
     if (this.checkPermission() === PERM_DENIED) return;
     try {
@@ -345,12 +301,36 @@ class WebNotificationsHost {
    * @param {NotificationRequest} request
    */
   deliver(request) {
+    let isLiveUpdate = false;
+    if (request.live) {
+      const prevRev = this.liveRevs.get(request.id);
+      if (prevRev !== undefined) {
+        if (request.live.rev < prevRev) return;
+        isLiveUpdate = true;
+      }
+      if (this.liveRevs.size >= 64 && !this.liveRevs.has(request.id)) {
+        const oldestKey = this.liveRevs.keys().next().value;
+        if (oldestKey !== undefined) this.liveRevs.delete(oldestKey);
+      }
+      this.liveRevs.set(request.id, request.live.rev);
+      if (request.live.phase === 1 && request.live.dismissAfterEpochS != null) {
+        const delayMs = request.live.dismissAfterEpochS * 1000 - Date.now();
+        if (delayMs <= 0) {
+          this.cancelNotification(request.id);
+          return;
+        }
+        setTimeout(() => {
+          if (this.liveRevs.get(request.id) === request.live.rev) {
+            this.cancelNotification(request.id);
+          }
+        }, Math.min(delayMs, 2147483647));
+      }
+    }
     const visible = isPageVisible();
     const policy = this.presentation;
     if (request.badge !== null && (!visible || policy.updateBadge)) this.applyBadge(request.badge);
-    // The web has no "list only" delivery: a notification is shown or not at all.
     if (visible && !policy.showBanner && !policy.addToList) return;
-    const silent = request.silent || (visible && !policy.playSound);
+    const silent = request.silent || isLiveUpdate || (visible && !policy.playSound);
 
     this.epoch += 1;
     const previous = this.delivered.get(request.id);
@@ -359,38 +339,33 @@ class WebNotificationsHost {
 
     const reg = this.registration;
     if (reg?.active) {
-      this.showViaWorker(reg, request, silent, this.beginShow(request.id));
+      this.showViaWorker(reg, request, silent, this.beginShow(request.id), isLiveUpdate);
       return;
     }
     const Ctor = getNotificationCtor();
     const container = serviceWorkerContainer();
     try {
       if (!Ctor) throw new TypeError('Notification API is unavailable');
-      this.showInPage(Ctor, request, silent);
+      this.showInPage(Ctor, request, silent, isLiveUpdate);
     } catch (err) {
-      // Android Chrome forbids `new Notification()`; a controlled page reaches its worker instead.
       if (!container?.controller) {
         throw err instanceof TypeError
           ? this.rt.fail(this.rt.Unsupported, `Page notifications are unavailable here; register a Service Worker (${err.message})`)
           : this.rt.fromDomError(err, this.rt.IoError);
       }
-      // Recorded now so a cancel or replacement before `ready` settles wins over this show.
       const generation = this.beginShow(request.id);
       container.ready.then(
         (r) => {
           if (this.disposed || this.showing.get(request.id) !== generation) return;
           this.adopt(r);
-          this.showViaWorker(r, request, silent, generation);
+          this.showViaWorker(r, request, silent, generation, isLiveUpdate);
         },
         () => this.endShow(request.id, generation, false),
       );
     }
   }
 
-  /**
-   * Records a worker show of `id` as delivered and in flight; returns its generation.
-   * @param {string} id
-   */
+  /** @param {string} id */
   beginShow(id) {
     this.epoch += 1;
     this.showGeneration += 1;
@@ -399,13 +374,7 @@ class WebNotificationsHost {
     return this.showGeneration;
   }
 
-  /**
-   * Settles show `generation` of `id`. A show cancelled while in flight is closed again; a
-   * superseded one is left to its replacement (same tag); a failed current one is forgotten.
-   * @param {string} id
-   * @param {number} generation
-   * @param {boolean} shown
-   */
+  /** @param {string} id @param {number} generation @param {boolean} shown */
   endShow(id, generation, shown) {
     this.quietUntil = Date.now() + SYNC_QUIET_MS;
     if (this.showing.get(id) === generation) {
@@ -416,15 +385,10 @@ class WebNotificationsHost {
     }
   }
 
-  /**
-   * @param {ServiceWorkerRegistration} reg
-   * @param {NotificationRequest} request
-   * @param {boolean} silent
-   * @param {number} generation from `beginShow`
-   */
-  showViaWorker(reg, request, silent, generation) {
+  /** @param {ServiceWorkerRegistration} reg @param {NotificationRequest} request @param {boolean} silent @param {number} generation @param {boolean} [isLiveUpdate] */
+  showViaWorker(reg, request, silent, generation, isLiveUpdate = false) {
     const { id } = request;
-    const options = showOptions(request, silent);
+    const options = showOptions(request, silent, isLiveUpdate);
     options.actions = request.actions.slice(0, this.workerMaxActions()).map(workerAction);
     reg.showNotification(request.title, options).then(
       () => this.endShow(id, generation, true),
@@ -432,18 +396,17 @@ class WebNotificationsHost {
     );
   }
 
-  /**
-   * @param {typeof Notification} Ctor
-   * @param {NotificationRequest} request
-   * @param {boolean} silent
-   */
-  showInPage(Ctor, request, silent) {
-    const notif = new Ctor(request.title, showOptions(request, silent));
+  /** @param {typeof Notification} Ctor @param {NotificationRequest} request @param {boolean} silent @param {boolean} [isLiveUpdate] */
+  showInPage(Ctor, request, silent, isLiveUpdate = false) {
+    const notif = new Ctor(request.title, showOptions(request, silent, isLiveUpdate));
     const { id } = request;
     this.delivered.set(id, notif);
     /** @param {NotificationEventKind} kind */
     const settle = (kind) => {
-      if (this.delivered.get(id) === notif) this.delivered.delete(id);
+      if (this.delivered.get(id) === notif) {
+        this.delivered.delete(id);
+        this.liveRevs.delete(id);
+      }
       const clicked = kind === EVENT_CLICKED;
       this.recordEvent({
         kind,
@@ -470,6 +433,7 @@ class WebNotificationsHost {
     this.scheduler.cancel(id);
     this.epoch += 1;
     this.showing.delete(id);
+    this.liveRevs.delete(id);
     const existing = this.delivered.get(id);
     this.delivered.delete(id);
     if (existing) closeQuietly(existing);
@@ -480,6 +444,7 @@ class WebNotificationsHost {
     this.scheduler.clear();
     this.epoch += 1;
     this.showing.clear();
+    this.liveRevs.clear();
     for (const notif of this.delivered.values()) if (notif) closeQuietly(notif);
     this.delivered.clear();
     this.withRegistration((reg) => closeWorkerNotifications(reg));
@@ -622,6 +587,7 @@ class WebNotificationsHost {
     this.disposed = true;
     this.pushEpoch += 1;
     this.showing.clear();
+    this.liveRevs.clear();
     this.scheduler.clear();
     for (const notif of this.delivered.values()) if (notif) closeQuietly(notif);
     this.delivered.clear();

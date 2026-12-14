@@ -89,6 +89,10 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
     maxActions: NvNotificationsPolicy.maxNotificationActions,
     maxAttachments: NvNotificationsPolicy.maxNotificationAttachments,
     pushTransport: PushTransportKind.custom,
+    liveSurface: LiveSurfaceKind.userNotification,
+    supportsLivePromoted: true,
+    supportsLiveProgress: true,
+    supportsLiveTimer: true,
   );
 
   /// Registration returned by the next [registerPushAsync].
@@ -295,6 +299,13 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
         _pending.add(clean);
       }
     } else {
+      if (clean.live case final live?) {
+        final idx = _active.indexWhere((n) => n.id == clean.id);
+        if (idx >= 0) {
+          final prevLive = _active[idx].live;
+          if (prevLive != null && live.rev < prevLive.rev) return;
+        }
+      }
       _pending.removeWhere((n) => n.id == clean.id);
       _upsertById(_active, clean, (n) => n.id);
       _deliveredHistory.add(clean);

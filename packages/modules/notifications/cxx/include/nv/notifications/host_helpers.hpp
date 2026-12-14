@@ -245,6 +245,25 @@ struct SanitizedShowRequest {
   require_valid(request.attachments.size() <= NV_MAX_NOTIFICATION_ATTACHMENTS,
                 "too many notification attachments");
   for (const auto& att : request.attachments) validate_attachment(att);
+  if (request.live.has_value()) {
+    const auto& lv = *request.live;
+    require_valid(!lv.compactLabel.has_value() ||
+                      is_valid_text(*lv.compactLabel, NV_MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES, false),
+                  "invalid live compact_label");
+    if (lv.kind.has_value()) validate_id(*lv.kind);
+    require_valid(lv.stateBytes.size() <= NV_MAX_NOTIFICATION_LIVE_STATE_BYTES,
+                  "live state_bytes exceeds budget");
+    if (lv.progress.has_value()) {
+      const auto& p = *lv.progress;
+      require_valid(!p.value.has_value() || (*p.value >= 0.0f && *p.value <= 1.0f),
+                    "live progress value out of range");
+      require_valid(p.segments.size() <= NV_MAX_NOTIFICATION_LIVE_SEGMENTS, "too many live segments");
+      require_valid(p.milestones.size() <= NV_MAX_NOTIFICATION_LIVE_MILESTONES, "too many live milestones");
+      for (const auto& ms : p.milestones) {
+        require_valid(ms.position >= 0.0f && ms.position <= 1.0f, "live milestone out of range");
+      }
+    }
+  }
 
   SanitizedShowRequest out{};
   out.action_specs.reserve(request.actions.size());

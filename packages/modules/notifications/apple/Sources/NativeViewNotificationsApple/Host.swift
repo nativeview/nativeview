@@ -4,6 +4,9 @@ import NativeViewHost
 import NativeViewNotificationsAppleCore
 import NotificationsHybridAbi
 import NotificationsPolicy
+#if canImport(ActivityKit) && os(iOS)
+import ActivityKit
+#endif
 
 private typealias PermBox = NvCancellableRequestBox<NotificationPermission>
 private typealias RegisterBox = NvCancellableRequestBox<PushRegistration>
@@ -50,6 +53,9 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
     private let pushRequests = NvCancellableRequestTracker<PushRegistration>()
     /// `requestId` -> core sequence number of in-flight async requests (bounded), for `cancel`.
     private let coreRequests = NvLockedState<[(requestId: UInt64, seq: UInt64)]>([])
+    #if canImport(ActivityKit) && os(iOS)
+    private let liveActivityManager: (AnyObject & Sendable)?
+    #endif
     private var raw: OpaquePointer { rawHandle.raw }
 
     /// Returns `true` when the running process has a valid `NSBundle.mainBundle.bundleIdentifier`.
@@ -68,6 +74,13 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         self.rawHandle = NvOpaqueHandle(handle)
         self.eventQueue = queue
         self.eventQueueCtx = NvOpaqueHandle(OpaquePointer(ctx))
+        #if canImport(ActivityKit) && os(iOS)
+        if #available(iOS 16.1, *) {
+            self.liveActivityManager = LiveActivityManager(eventQueue: queue)
+        } else {
+            self.liveActivityManager = nil
+        }
+        #endif
     }
 
     deinit {
@@ -96,6 +109,18 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         eventQueue.clearRegistration()
     }
 
+    /// Internal test hook: exposes the raw core handle for core-level live notification tests.
+    internal var rawHandleForTesting: OpaquePointer { raw }
+
+    /// Internal test hooks: drive `livePushToken` and `livePushToStartToken` emission paths.
+    internal func pushLiveTokenForTesting(id: String, tokenHex: String) {
+        eventQueue.pushLiveToken(id: id, tokenHex: tokenHex)
+    }
+
+    internal func pushLivePushToStartTokenForTesting(_ tokenHex: String) {
+        eventQueue.pushLivePushToStartToken(tokenHex)
+    }
+
     internal func registerPermissionForTesting(
         requestId: UInt64,
         completion: @escaping @Sendable (Result<NotificationPermission, DirectError>) -> Void
@@ -112,6 +137,18 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         _ = surface
         var caps = NvNotificationsAppleCapabilities()
         nv_notifications_apple_capabilities(&caps)
+        var liveSurface = LiveSurfaceKind(rawValue: caps.live_surface) ?? .none
+        var supportsLivePromoted = caps.supports_live_promoted != 0
+        var supportsLiveProgress = caps.supports_live_progress != 0
+        var supportsLiveTimer = caps.supports_live_timer != 0
+        #if canImport(ActivityKit) && os(iOS)
+        if #available(iOS 16.1, *) {
+            liveSurface = .activityKit
+            supportsLivePromoted = LiveActivityManager.isEnabled
+            supportsLiveProgress = true
+            supportsLiveTimer = true
+        }
+        #endif
         return NotificationsCapabilities(
             supportsScheduling: caps.supports_scheduling != 0,
             supportsRepeatingSchedule: caps.supports_repeating_schedule != 0,
@@ -124,7 +161,11 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
             supportsForegroundPolicy: caps.supports_foreground_policy != 0,
             maxActions: caps.max_actions,
             maxAttachments: caps.max_attachments,
-            pushTransport: PushTransportKind(rawValue: caps.push_transport) ?? .none
+            pushTransport: PushTransportKind(rawValue: caps.push_transport) ?? .none,
+            liveSurface: liveSurface,
+            supportsLivePromoted: supportsLivePromoted,
+            supportsLiveProgress: supportsLiveProgress,
+            supportsLiveTimer: supportsLiveTimer
         )
     }
 
@@ -151,18 +192,76 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
 
     public func scheduleOrShow(surface: NvSurfaceToken, request: NotificationRequest) throws {
         _ = surface
+        if let live = request.live {
+            try Self.validateLive(live)
+            #if canImport(ActivityKit) && os(iOS)
+            let idValid = withUtf8(request.id) { nv_notif_validate_id($0.ptr, $0.len) != 0 }
+            let titleValid = withUtf8(request.title) {
+                nv_notif_validate_text($0.ptr, $0.len, Int(NV_MAX_NOTIFICATION_TITLE_BYTES), 1) != 0
+            }
+            let bodyValid = withUtf8(request.body) {
+                nv_notif_validate_text($0.ptr, $0.len, Int(NV_MAX_NOTIFICATION_BODY_BYTES), 0) != 0
+            }
+            let urlValid = request.url.map { u in withUtf8(u) { nv_notif_validate_url($0.ptr, $0.len) != 0 } } ?? true
+            if idValid && titleValid && bodyValid && urlValid,
+               #available(iOS 16.1, *),
+               let manager = liveActivityManager as? LiveActivityManager,
+               manager.handleShow(request, live: live) {
+                return
+            }
+            #endif
+        }
         try checked(withAppleShowRequest(request) { nv_notifications_apple_show(raw, $0) })
     }
 
     public func cancelNotification(surface: NvSurfaceToken, id: String) throws {
         _ = surface
+        #if canImport(ActivityKit) && os(iOS)
+        if #available(iOS 16.1, *), let manager = liveActivityManager as? LiveActivityManager {
+            manager.cancel(id: id)
+        }
+        #endif
         let bytes = Array(id.utf8)
         try checked(bytes.withUnsafeBufferPointer { nv_notifications_apple_cancel(raw, $0.baseAddress, $0.count) })
     }
 
     public func cancelAll(surface: NvSurfaceToken) throws {
         _ = surface
+        #if canImport(ActivityKit) && os(iOS)
+        if #available(iOS 16.1, *), let manager = liveActivityManager as? LiveActivityManager {
+            manager.cancelAll()
+        }
+        #endif
         try checked(nv_notifications_apple_cancel_all(raw))
+    }
+
+    private static func validateLive(_ live: LiveNotification) throws {
+        if let label = live.compactLabel {
+            if label.utf8.count > Int(NV_MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES) || label.utf8.contains(0) {
+                throw DirectError.status(ModStatus.invalidArg.rawValue)
+            }
+        }
+        if let kind = live.kind {
+            let kindValid = withUtf8(kind) { nv_notif_validate_id($0.ptr, $0.len) != 0 }
+            if !kindValid {
+                throw DirectError.status(ModStatus.invalidArg.rawValue)
+            }
+        }
+        if live.stateBytes.count > Int(NV_MAX_NOTIFICATION_LIVE_STATE_BYTES) {
+            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        }
+        if let progress = live.progress {
+            if let v = progress.value, (!v.isFinite || v < 0.0 || v > 1.0) {
+                throw DirectError.status(ModStatus.invalidArg.rawValue)
+            }
+            if progress.segments.count > Int(NV_MAX_NOTIFICATION_LIVE_SEGMENTS) ||
+                progress.milestones.count > Int(NV_MAX_NOTIFICATION_LIVE_MILESTONES) {
+                throw DirectError.status(ModStatus.invalidArg.rawValue)
+            }
+            for ms in progress.milestones where !ms.position.isFinite || ms.position < 0.0 || ms.position > 1.0 {
+                throw DirectError.status(ModStatus.invalidArg.rawValue)
+            }
+        }
     }
 
     public func listPending(surface: NvSurfaceToken) throws -> [PendingNotificationInfo] {

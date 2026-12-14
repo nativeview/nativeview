@@ -6,6 +6,9 @@ order: 4
 
 # Live Activities & Host Control
 
+> [!NOTE]
+> For cross-platform live notifications (progress bars, milestones, timers, interactive actions, and silent in-place updates across iOS, macOS, Android, Windows, Linux, and Web), use `nativeview-notifications` (`NotificationRequest::live(LiveNotification)`). Use `WidgetsHost` below when you need custom Rust `view!` scenes rendered inside an OS WidgetKit / ActivityKit extension.
+
 Your main app communicates with the operating system's widget control plane through the `WidgetsHost` capability (`DirectWidgetsHostClient` in Rust, generated from `nativeview_widgets::spec`). Stateless OS widget extensions do not link `WidgetsHost`; they only expose the provider C ABI.
 
 ## App-Side `WidgetsHost` Operations

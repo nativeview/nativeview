@@ -11,10 +11,10 @@ use super::{
     NativeNotificationsInner, PermCallback, PlatformHost, PushCallback, map_permission, map_status,
 };
 use crate::spec::{
-    ForegroundPresentation, NotificationDataEntry, NotificationEventKind, NotificationEventRecord,
-    NotificationPermission, NotificationRequest, NotificationsCapabilities,
-    PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
-    PushTransportKind,
+    ForegroundPresentation, LiveSurfaceKind, NotificationDataEntry, NotificationEventKind,
+    NotificationEventRecord, NotificationPermission, NotificationRequest,
+    NotificationsCapabilities, PendingNotificationInfo, PushMessageRecord, PushRegisterConfig,
+    PushRegistration, PushTransportKind,
 };
 use crate::{MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ATTACHMENTS};
 
@@ -398,6 +398,25 @@ impl OsHost {
                 repeats: u8::from(t.repeats),
             },
         );
+        let raw_live = req.live.as_ref().map(|lv| RawLive {
+            rev: lv.rev,
+            compact_label: RawStr::opt(lv.compact_label.as_deref()),
+            timer_target_unix_ms: lv.timer.as_ref().map_or(0, |t| t.target_unix_ms),
+            dismiss_after_epoch_s: lv.dismiss_after_epoch_s.unwrap_or(0),
+            stale_after_epoch_s: lv.stale_after_epoch_s.unwrap_or(0),
+            progress_value: lv.progress.as_ref().and_then(|p| p.value).unwrap_or(0.0),
+            accent_rgba: lv.progress.as_ref().and_then(|p| p.accent_rgba).unwrap_or(0),
+            phase: lv.phase as u8,
+            has_progress: u8::from(lv.progress.is_some()),
+            progress_indeterminate: u8::from(
+                lv.progress.as_ref().is_some_and(|p| p.value.is_none()),
+            ),
+            has_accent: u8::from(lv.progress.as_ref().is_some_and(|p| p.accent_rgba.is_some())),
+            has_timer: u8::from(lv.timer.is_some()),
+            timer_count_down: u8::from(lv.timer.as_ref().is_some_and(|t| t.count_down)),
+            has_dismiss_after: u8::from(lv.dismiss_after_epoch_s.is_some()),
+            has_stale_after: u8::from(lv.stale_after_epoch_s.is_some()),
+        });
         let raw_req = RawShowRequest {
             id: RawStr::of(&req.id),
             title: RawStr::of(&req.title),
@@ -417,6 +436,7 @@ impl OsHost {
             has_badge: u8::from(req.badge.is_some()),
             urgency: req.urgency as u8,
             silent: u8::from(req.silent),
+            live: raw_live.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
         };
         // SAFETY: every pointer borrows from `req` or the local vectors for this call.
         check(unsafe { nv_notifications_apple_rs_show(self.raw, &raw_req) })
@@ -478,6 +498,11 @@ impl PlatformHost for OsHost {
             max_attachments: raw.max_attachments,
             push_transport: PushTransportKind::from_repr(raw.push_transport)
                 .unwrap_or(PushTransportKind::None),
+            live_surface: LiveSurfaceKind::from_repr(raw.live_surface)
+                .unwrap_or(LiveSurfaceKind::None),
+            supports_live_promoted: raw.supports_live_promoted != 0,
+            supports_live_progress: raw.supports_live_progress != 0,
+            supports_live_timer: raw.supports_live_timer != 0,
             ..NotificationsCapabilities::default()
         })
     }

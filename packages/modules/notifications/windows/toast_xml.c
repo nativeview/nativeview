@@ -166,6 +166,40 @@ static void buf_args_attr(NvToastBuf* buf, const char* name,
   nv_toast_buf_free(&args);
 }
 
+static void buf_live_progress(NvToastBuf* out, const NvNotificationsWinShowRequest* req) {
+  const NvNotifCLive* lv = req->live;
+  if (lv == NULL || !lv->has_progress || lv->phase != 0u) return;
+  buf_lit(out, "<progress");
+  buf_attr(out, "title", req->title);
+  if (lv->progress_indeterminate != 0u ||
+      !(lv->progress_value >= 0.0f && lv->progress_value <= 1.0f)) {
+    buf_attr_lit(out, "value", "indeterminate");
+  } else {
+    float v = lv->progress_value;
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
+    unsigned pct = (unsigned)(v * 100.0f + 0.5f);
+    if (pct > 100u) pct = 100u;
+    char num[5];
+    num[0] = (char)('0' + (pct / 100u));
+    num[1] = '.';
+    num[2] = (char)('0' + ((pct / 10u) % 10u));
+    num[3] = (char)('0' + (pct % 10u));
+    num[4] = '\0';
+    buf_attr_lit(out, "value", num);
+  }
+  NvNotificationsWinStr compact = {lv->compact_label.ptr, lv->compact_label.len};
+  if (visible(compact)) buf_attr(out, "valueStringOverride", compact);
+  if (visible(req->subtitle)) {
+    buf_attr(out, "status", req->subtitle);
+  } else if (visible(req->body)) {
+    buf_attr(out, "status", req->body);
+  } else {
+    buf_attr_lit(out, "status", "");
+  }
+  buf_lit(out, "/>");
+}
+
 /* `payload`: 2 = url/data in every activation string, 1 = only in `<toast launch>`, 0 = none. */
 static void build_with_budget(const NvNotificationsWinShowRequest* req, int urgent_scenario,
                               int payload, NvToastBuf* out) {
@@ -189,6 +223,7 @@ static void build_with_budget(const NvNotificationsWinShowRequest* req, int urge
   buf_text_element(out, req->title, NV_TEXT_LINE);
   if (visible(req->subtitle)) buf_text_element(out, req->subtitle, NV_TEXT_LINE);
   if (req->body.len > 0u) buf_text_element(out, req->body, NV_TEXT_BODY);
+  buf_live_progress(out, req);
   const NvNotificationsWinAttachment* hero = hero_image(req);
   if (hero != NULL) {
     buf_lit(out, "<image placement=\"hero\"");

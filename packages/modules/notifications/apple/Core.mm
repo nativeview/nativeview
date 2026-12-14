@@ -238,6 +238,12 @@ nv::hybrid::NotificationsCapabilities AppleNotificationsHost::capabilities(NvSur
   caps.pushTransport = raw.push_transport == NV_NOTIFICATIONS_PUSH_TRANSPORT_APNS
                            ? nv::hybrid::PushTransportKind::Apns
                            : nv::hybrid::PushTransportKind::None;
+  caps.liveSurface = nv::hybrid::is_valid_LiveSurfaceKind(raw.live_surface)
+                         ? static_cast<nv::hybrid::LiveSurfaceKind>(raw.live_surface)
+                         : nv::hybrid::LiveSurfaceKind::None;
+  caps.supportsLivePromoted = raw.supports_live_promoted != 0u;
+  caps.supportsLiveProgress = raw.supports_live_progress != 0u;
+  caps.supportsLiveTimer = raw.supports_live_timer != 0u;
   return caps;
 }
 
@@ -298,6 +304,34 @@ void AppleNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
   c_req.has_badge = request.badge.has_value() ? 1u : 0u;
   c_req.urgency = static_cast<uint8_t>(request.urgency);
   c_req.silent = request.silent ? 1u : 0u;
+  NvNotificationsAppleLive c_live{};
+  if (request.live.has_value()) {
+    const auto& lv = *request.live;
+    c_live.rev = lv.rev;
+    c_live.compact_label = opt_slice(lv.compactLabel);
+    c_live.phase = static_cast<uint8_t>(lv.phase);
+    if (lv.progress.has_value()) {
+      c_live.has_progress = 1u;
+      c_live.progress_indeterminate = lv.progress->value.has_value() ? 0u : 1u;
+      c_live.progress_value = lv.progress->value.value_or(0.0f);
+      c_live.has_accent = lv.progress->accentRgba.has_value() ? 1u : 0u;
+      c_live.accent_rgba = lv.progress->accentRgba.value_or(0u);
+    }
+    if (lv.timer.has_value()) {
+      c_live.has_timer = 1u;
+      c_live.timer_target_unix_ms = lv.timer->targetUnixMs;
+      c_live.timer_count_down = lv.timer->countDown ? 1u : 0u;
+    }
+    if (lv.dismissAfterEpochS.has_value()) {
+      c_live.has_dismiss_after = 1u;
+      c_live.dismiss_after_epoch_s = *lv.dismissAfterEpochS;
+    }
+    if (lv.staleAfterEpochS.has_value()) {
+      c_live.has_stale_after = 1u;
+      c_live.stale_after_epoch_s = *lv.staleAfterEpochS;
+    }
+    c_req.live = &c_live;
+  }
   throw_if_status_error(nv_notifications_apple_show(ensure_raw(), &c_req),
                         "Apple notifications schedule_or_show failed");
 }

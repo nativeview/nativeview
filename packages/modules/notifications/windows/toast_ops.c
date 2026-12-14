@@ -52,9 +52,18 @@ static void live_take(NvToastEngine* e, const wchar_t* tag, NvDropList* drops) {
   e->live_count = w;
 }
 
+/* Caller holds `e->lock`; returns NULL when no active toast has `tag`. */
+static const NvLiveToast* live_find(const NvToastEngine* e, const wchar_t* tag) {
+  for (size_t i = 0u; i < e->live_count; ++i) {
+    if (wcscmp(e->live[i].tag, tag) == 0) return &e->live[i];
+  }
+  return NULL;
+}
+
 /* Caller holds `e->lock`; an evicted oldest entry goes to `drops`. */
 static void live_insert(NvToastEngine* e, NvToastNotification* toast, int64_t token,
-                        const wchar_t* tag, NvDropList* drops) {
+                        const wchar_t* tag, uint8_t is_live, uint64_t live_rev,
+                        NvDropList* drops) {
   if (e->live_count == NV_TOAST_LIVE_CAP) {
     drops->items[drops->count++] = e->live[0];
     memmove(&e->live[0], &e->live[1], (NV_TOAST_LIVE_CAP - 1u) * sizeof(NvLiveToast));
@@ -64,6 +73,8 @@ static void live_insert(NvToastEngine* e, NvToastNotification* toast, int64_t to
   entry->toast = toast;
   entry->token = token;
   memcpy(entry->tag, tag, sizeof(entry->tag));
+  entry->is_live = is_live;
+  entry->live_rev = live_rev;
 }
 
 /* Removes our pending schedules with `tag` (all of ours when NULL). Caller holds `e->lock`. */
@@ -110,7 +121,7 @@ static HRESULT apply_tag(NvInspectable* obj, REFIID iid, NvHstring tag, NvHstrin
 
 /* Caller holds `e->lock`. */
 static HRESULT show_now(NvToastEngine* e, NvXmlDocument* doc, NvHstring tag_hs, const wchar_t* tag,
-                        NvDropList* drops) {
+                        uint8_t is_live, uint64_t live_rev, NvDropList* drops) {
   NvToastNotification* toast = NULL;
   int64_t token = 0;
   HRESULT hr = NV_CALL(e->toast_factory, CreateToastNotification, doc, &toast);
@@ -122,7 +133,7 @@ static HRESULT show_now(NvToastEngine* e, NvXmlDocument* doc, NvHstring tag_hs, 
     live_take(e, tag, drops);
     hr = NV_CALL(e->notifier, Show, toast);
     if (SUCCEEDED(hr)) {
-      live_insert(e, toast, token, tag, drops);
+      live_insert(e, toast, token, tag, is_live, live_rev, drops);
       return hr;
     }
     (void)NV_CALL(toast, remove_Dismissed, token);
@@ -155,37 +166,62 @@ int32_t nv_toast_engine_show(NvToastEngine* e, const NvNotificationsWinShowReque
   if (status != NV_MOD_OK) return status;
   if (perm != NV_HYBRID_NOTIFICATION_PERMISSION_GRANTED) return NV_MOD_PERMISSION_DENIED;
 
+  wchar_t tag[17];
+  tag_wide(req->id.ptr, req->id.len, tag);
+  NvNotificationsWinShowRequest effective_req = *req;
+  const uint8_t is_live = req->live != NULL ? 1u : 0u;
+  const uint64_t live_rev = req->live != NULL ? req->live->rev : 0u;
+  if (is_live) {
+    int stale = 0;
+    AcquireSRWLockShared(&e->lock);
+    const NvLiveToast* prev = live_find(e, tag);
+    if (prev != NULL && prev->is_live) {
+      if (live_rev < prev->live_rev) {
+        stale = 1;
+      } else {
+        effective_req.silent = 1u;
+      }
+    }
+    ReleaseSRWLockShared(&e->lock);
+    if (stale) return NV_MOD_OK;
+  }
+
   NvToastBuf xml = {0};
-  if (!nv_toast_xml_build(req, e->urgent, &xml)) {
+  if (!nv_toast_xml_build(&effective_req, e->urgent, &xml)) {
     nv_toast_buf_free(&xml);
     return NV_MOD_INVALID_ARG;
   }
   NvXmlDocument* doc = NULL;
   HRESULT hr = nv_winrt_load_xml(xml.data, xml.len, &doc);
   nv_toast_buf_free(&xml);
-  wchar_t tag[17];
-  tag_wide(req->id.ptr, req->id.len, tag);
   NvHstring tag_hs = NULL;
   NvDropList drops;
   drops.count = 0u;
   if (SUCCEEDED(hr)) hr = nv_winrt_hstring(tag, &tag_hs);
   if (SUCCEEDED(hr)) {
     AcquireSRWLockExclusive(&e->lock);
-    /* Same id replaces: drop a pending schedule; `Show` with the same tag+group replaces the
-     * Action Center entry, and a future schedule removes the delivered one now. */
-    hr = remove_scheduled(e, tag);
-    if (SUCCEEDED(hr) && when == NV_TOAST_TRIGGER_SCHEDULED) {
-      hr = remove_delivered(e, tag_hs);
-      live_take(e, tag, &drops);
-      if (SUCCEEDED(hr)) hr = schedule(e, doc, tag_hs, fire_ms);
-      /* A near-now timestamp can pass while building the payload: deliver it immediately. */
-      if (hr == E_INVALIDARG && fire_ms <= nv_toast_now_unix_ms()) {
-        hr = S_OK;
-        when = NV_TOAST_TRIGGER_NOW;
-      }
+    int stale = 0;
+    if (is_live) {
+      const NvLiveToast* prev = live_find(e, tag);
+      if (prev != NULL && prev->is_live && live_rev < prev->live_rev) stale = 1;
     }
-    if (SUCCEEDED(hr) && when == NV_TOAST_TRIGGER_NOW) {
-      hr = show_now(e, doc, tag_hs, tag, &drops);
+    if (!stale) {
+      /* Same id replaces: drop a pending schedule; `Show` with the same tag+group replaces the
+       * Action Center entry, and a future schedule removes the delivered one now. */
+      hr = remove_scheduled(e, tag);
+      if (SUCCEEDED(hr) && when == NV_TOAST_TRIGGER_SCHEDULED) {
+        hr = remove_delivered(e, tag_hs);
+        live_take(e, tag, &drops);
+        if (SUCCEEDED(hr)) hr = schedule(e, doc, tag_hs, fire_ms);
+        /* A near-now timestamp can pass while building the payload: deliver it immediately. */
+        if (hr == E_INVALIDARG && fire_ms <= nv_toast_now_unix_ms()) {
+          hr = S_OK;
+          when = NV_TOAST_TRIGGER_NOW;
+        }
+      }
+      if (SUCCEEDED(hr) && when == NV_TOAST_TRIGGER_NOW) {
+        hr = show_now(e, doc, tag_hs, tag, is_live, live_rev, &drops);
+      }
     }
     ReleaseSRWLockExclusive(&e->lock);
   }

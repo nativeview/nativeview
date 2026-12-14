@@ -372,6 +372,10 @@ int32_t nv_notifications_linux_capabilities(
     out_caps->max_attachments = 1u;
     out_caps->supports_sandboxed_portal = portal ? 1u : 0u;
     out_caps->supports_inline_reply = (portal && host->portal.inline_reply) ? 1u : 0u;
+    out_caps->live_surface = NV_HYBRID_LIVE_SURFACE_KIND_FREEDESKTOP_NOTIFICATION;
+    out_caps->supports_live_promoted = false;
+    out_caps->supports_live_progress = true;
+    out_caps->supports_live_timer = false;
   }
   out_caps->supports_app_badge = host->desktop_id != NULL ? 1u : 0u;
   gchar* distributor = nv_linux_push_distributor(host, bus);

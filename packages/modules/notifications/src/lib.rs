@@ -113,8 +113,11 @@ pub use contract::{
     MAX_NOTIFICATION_BODY_BYTES, MAX_NOTIFICATION_CHANNEL_DESC_BYTES,
     MAX_NOTIFICATION_CHANNEL_ID_BYTES, MAX_NOTIFICATION_CHANNEL_NAME_BYTES,
     MAX_NOTIFICATION_DATA_ENTRIES, MAX_NOTIFICATION_DATA_KEY_BYTES,
-    MAX_NOTIFICATION_DATA_VALUE_BYTES, MAX_NOTIFICATION_ID_BYTES, MAX_NOTIFICATION_MIME_TYPE_BYTES,
-    MAX_NOTIFICATION_PENDING_EVENTS, MAX_NOTIFICATION_PENDING_LIST,
+    MAX_NOTIFICATION_DATA_VALUE_BYTES, MAX_NOTIFICATION_ID_BYTES,
+    MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES, MAX_NOTIFICATION_LIVE_MILESTONES,
+    MAX_NOTIFICATION_LIVE_SEGMENTS, MAX_NOTIFICATION_LIVE_STATE_BYTES,
+    MAX_NOTIFICATION_MIME_TYPE_BYTES, MAX_NOTIFICATION_PENDING_EVENTS,
+    MAX_NOTIFICATION_PENDING_LIST,
     MAX_NOTIFICATION_PUSH_TOKEN_BYTES, MAX_NOTIFICATION_REPLY_BYTES,
     MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES, MAX_NOTIFICATION_TITLE_BYTES,
     MAX_NOTIFICATION_URL_BYTES, MAX_PENDING_EVENTS, NOTIFICATIONS_POLICY, NotificationsRules,
@@ -142,19 +145,24 @@ pub use native::WindowsToastConfig;
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 pub use native::apple_push;
 pub use spec::{
-    DirectNotificationsClient, ForegroundPresentation, NV_MOD_NOTIFICATIONS_SCHEMA_HASH,
-    NV_MOD_NOTIFICATIONS_SERVICE_ID, NotificationAction, NotificationActionKind,
-    NotificationAttachment, NotificationAttachmentKind, NotificationChannelSpec,
-    NotificationDataEntry, NotificationEventKind, NotificationEventRecord, NotificationPermission,
-    NotificationRequest, NotificationTrigger, NotificationTriggerKind, NotificationUrgency,
-    NotificationsAsyncBackend, NotificationsBackend, NotificationsCapabilities,
-    NotificationsClickedEvent, NotificationsContract, NotificationsDismissedEvent,
-    NotificationsProvider, NotificationsPushReceivedEvent, NotificationsPushTokenChangedEvent,
-    NotificationsService, NvModNotificationsHostOps, PendingNotificationInfo, PushMessageRecord,
-    PushRegisterConfig, PushRegistration, PushTransportKind, box_notifications_host_ops,
-    decode_notifications_clicked, decode_notifications_dismissed,
-    decode_notifications_push_received, decode_notifications_push_token_changed,
-    emit_notifications_clicked, emit_notifications_dismissed, emit_notifications_push_received,
+    DirectNotificationsClient, ForegroundPresentation, LiveNotification, LivePhase, LiveProgress,
+    LiveProgressIcons, LiveProgressMilestone, LiveProgressSegment, LiveSurfaceKind, LiveTimer,
+    NV_MOD_NOTIFICATIONS_SCHEMA_HASH, NV_MOD_NOTIFICATIONS_SERVICE_ID, NotificationAction,
+    NotificationActionKind, NotificationAttachment, NotificationAttachmentKind,
+    NotificationChannelSpec, NotificationDataEntry, NotificationEventKind, NotificationEventRecord,
+    NotificationPermission, NotificationRequest, NotificationTrigger, NotificationTriggerKind,
+    NotificationUrgency, NotificationsAsyncBackend, NotificationsBackend,
+    NotificationsCapabilities, NotificationsClickedEvent, NotificationsContract,
+    NotificationsDismissedEvent, NotificationsLivePushToStartTokenEvent,
+    NotificationsLivePushTokenEvent, NotificationsProvider, NotificationsPushReceivedEvent,
+    NotificationsPushTokenChangedEvent, NotificationsService, NvModNotificationsHostOps,
+    PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
+    PushTransportKind, box_notifications_host_ops, decode_notifications_clicked,
+    decode_notifications_dismissed, decode_notifications_live_push_to_start_token,
+    decode_notifications_live_push_token, decode_notifications_push_received,
+    decode_notifications_push_token_changed, emit_notifications_clicked,
+    emit_notifications_dismissed, emit_notifications_live_push_to_start_token,
+    emit_notifications_live_push_token, emit_notifications_push_received,
     emit_notifications_push_token_changed,
 };
 
@@ -390,6 +398,8 @@ mod mdx_doctests {
     mod scheduling {}
     #[doc = include_str!("../docs/actions-and-content.mdx")]
     mod actions_and_content {}
+    #[doc = include_str!("../docs/live-notifications.mdx")]
+    mod live_notifications {}
     #[doc = include_str!("../docs/deep-links.mdx")]
     mod deep_links {}
     #[doc = include_str!("../docs/remote-push.mdx")]

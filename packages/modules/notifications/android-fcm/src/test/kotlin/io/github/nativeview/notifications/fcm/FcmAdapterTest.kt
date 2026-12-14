@@ -15,7 +15,9 @@ import io.github.nativeview.hybrid.PushRegistration
 import io.github.nativeview.hybrid.PushTransportKind
 import io.github.nativeview.notifications.AndroidNotificationsHost
 import io.github.nativeview.notifications.NativeNotificationsHost
+import io.github.nativeview.notifications.NotificationChannels
 import io.github.nativeview.notifications.NotificationEvents
+import io.github.nativeview.notifications.NotificationLivePush
 import io.github.nativeview.notifications.PushTokenProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -183,5 +185,32 @@ class FcmAdapterTest {
             )
         }
         assertEquals(listOf("myapp://safe/0", "myapp://safe/1", "myapp://safe/2"), host.pollPushMessages().map { it.url })
+    }
+
+    @Test
+    fun liveDataPushUpdatesNotificationDirectlyThroughFcmService() {
+        val service = Robolectric.buildService(NvFirebaseMessagingService::class.java).create().get()
+        val host = NativeNotificationsHost(app)
+
+        service.onMessageReceived(
+            RemoteMessage.Builder("sender@fcm.googleapis.com")
+                .setMessageId("live-fcm-1")
+                .addData(NotificationLivePush.KEY_OP, "start")
+                .addData(NotificationLivePush.KEY_ID, "trip-7")
+                .addData(NotificationLivePush.KEY_REV, "1")
+                .addData(NotificationLivePush.KEY_TITLE, "Driver en route")
+                .addData(NotificationLivePush.KEY_BODY, "ETA 3 min")
+                .addData(NotificationLivePush.KEY_PROGRESS, "0.5")
+                .build(),
+        )
+
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val posted = Shadows.shadowOf(nm).getNotification("trip-7", "trip-7".hashCode() and 0x7FFFFFFF)
+        assertEquals(NotificationChannels.CHANNEL_LIVE, posted.channelId)
+        assertEquals("Driver en route", posted.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertTrue((posted.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertTrue("live push does not enqueue generic push messages", host.pollPushMessages().isEmpty())
+        host.cancel("trip-7")
+        host.dispose()
     }
 }

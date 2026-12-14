@@ -191,6 +191,10 @@ void nv_toast_engine_capabilities(const NvToastEngine* e, NvHybridNotificationsC
   c->max_attachments = 1u;
   c->push_transport = (NvHybridPushTransportKind)(e->packaged ? NV_HYBRID_PUSH_TRANSPORT_KIND_WNS
                                                               : NV_HYBRID_PUSH_TRANSPORT_KIND_NONE);
+  c->live_surface = NV_HYBRID_LIVE_SURFACE_KIND_WIN_RT_LIVE_TOAST;
+  c->supports_live_promoted = false;
+  c->supports_live_progress = true;
+  c->supports_live_timer = false;
 }
 
 int32_t nv_toast_engine_permission(NvToastEngine* e, uint8_t* out_perm) {

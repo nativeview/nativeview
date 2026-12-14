@@ -21,6 +21,14 @@ long nv_linux_tracker_find_server(const NvLinuxTracker* t, uint32_t server_id) {
   return -1;
 }
 
+int nv_linux_tracker_is_stale_live(const NvLinuxTracker* t, const NvNotifCShowRequest* req) {
+  if (t == NULL || req == NULL || req->live == NULL) return 0;
+  const long idx = nv_linux_tracker_find(t, req->id.ptr, req->id.len);
+  if (idx < 0) return 0;
+  const NvNotifCLive* prev = t->entries[idx].owned.req.live;
+  return prev != NULL && req->live->rev < prev->rev;
+}
+
 void nv_linux_tracker_take(NvLinuxTracker* t, size_t idx, NvLinuxTracked* out) {
   *out = t->entries[idx];
   if (idx + 1u < t->count) {

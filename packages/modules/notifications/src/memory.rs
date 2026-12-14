@@ -13,7 +13,7 @@ use crate::contract::{
     validate_push_register_config_if_unchecked,
 };
 use crate::spec::{
-    ForegroundPresentation, NotificationChannelSpec, NotificationEventKind,
+    ForegroundPresentation, LiveSurfaceKind, NotificationChannelSpec, NotificationEventKind,
     NotificationEventRecord, NotificationPermission, NotificationRequest, NotificationTriggerKind,
     NotificationsAsyncBackend, NotificationsBackend, NotificationsCapabilities,
     PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
@@ -73,6 +73,10 @@ impl MemoryNotifications {
                     max_actions: MAX_NOTIFICATION_ACTIONS as u8,
                     max_attachments: MAX_NOTIFICATION_ATTACHMENTS as u8,
                     push_transport: PushTransportKind::Custom,
+                    live_surface: LiveSurfaceKind::WebNotification,
+                    supports_live_promoted: true,
+                    supports_live_progress: true,
+                    supports_live_timer: true,
                     reserved0: 0,
                     reserved1: 0,
                 },
@@ -380,6 +384,12 @@ impl NotificationsBackend for MemoryNotifications {
         } else {
             st.pending.retain(|n| n.id != clean.id);
             if let Some(slot) = st.active.iter_mut().find(|n| n.id == clean.id) {
+                // Enforce monotonic `rev` for live notifications: ignore stale updates.
+                if let (Some(prev_live), Some(next_live)) = (slot.live.as_ref(), clean.live.as_ref())
+                    && next_live.rev < prev_live.rev
+                {
+                    return Ok(());
+                }
                 *slot = clean.clone();
             } else {
                 st.active.push(clean.clone());

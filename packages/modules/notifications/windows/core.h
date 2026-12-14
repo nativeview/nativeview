@@ -88,6 +88,7 @@ typedef struct NvNotificationsWinShowRequest {
   uint8_t has_badge;
   uint8_t urgency;
   uint8_t silent;
+  const NvNotifCLive* live;
 } NvNotificationsWinShowRequest;
 
 /* Toast-mode registration. Unpackaged processes need `aumid`, `display_name`, and

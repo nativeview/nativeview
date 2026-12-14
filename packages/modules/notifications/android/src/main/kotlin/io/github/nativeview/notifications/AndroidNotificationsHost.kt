@@ -9,6 +9,7 @@ import android.os.Looper
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ForegroundPresentation
 import io.github.nativeview.hybrid.HybridNotificationsHost
+import io.github.nativeview.hybrid.LiveSurfaceKind
 import io.github.nativeview.hybrid.NotificationChannelSpec
 import io.github.nativeview.hybrid.NotificationEventKind
 import io.github.nativeview.hybrid.NotificationEventRecord
@@ -178,6 +179,10 @@ class AndroidNotificationsHost(
             maxActions = NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS,
             maxAttachments = 1,
             pushTransport = PushTransportKind.fromRaw(transport),
+            liveSurface = LiveSurfaceKind.AndroidLiveUpdate,
+            supportsLivePromoted = nativeHost.canPostPromotedNotifications(),
+            supportsLiveProgress = true,
+            supportsLiveTimer = true,
         )
     }
 

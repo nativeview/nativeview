@@ -22,6 +22,7 @@ import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationDataEntry} NotificationDataEntry */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationRequest} NotificationRequest */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationTrigger} NotificationTrigger */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').LiveNotification} LiveNotification */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PushRegisterConfig} PushRegisterConfig */
 
 /** @type {Gen['NotificationTriggerKind']} */
@@ -156,6 +157,34 @@ export function isValidTrigger(t) {
 }
 
 /**
+ * Validates `NotificationRequest.live` against the shared policy caps.
+ * @param {LiveNotification} live
+ */
+export function isValidLive(live) {
+  if (live.phase !== 0 && live.phase !== 1) return false;
+  if (typeof live.rev !== 'bigint' || live.rev < 0n) return false;
+  if (live.compactLabel !== null && !isBoundedText(live.compactLabel, NvNotificationsPolicy.maxNotificationLiveCompactLabelBytes)) {
+    return false;
+  }
+  if (live.kind !== null && !isIdentifier(live.kind, NvNotificationsPolicy.maxNotificationIdBytes)) return false;
+  if (live.stateBytes.byteLength > NvNotificationsPolicy.maxNotificationLiveStateBytes) return false;
+  const p = live.progress;
+  if (p !== null) {
+    if (p.value !== null && (typeof p.value !== 'number' || !Number.isFinite(p.value) || p.value < 0 || p.value > 1)) {
+      return false;
+    }
+    if (p.segments.length > NvNotificationsPolicy.maxNotificationLiveSegments) return false;
+    if (p.milestones.length > NvNotificationsPolicy.maxNotificationLiveMilestones) return false;
+    for (const m of p.milestones) {
+      if (typeof m.position !== 'number' || !Number.isFinite(m.position) || m.position < 0 || m.position > 1) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
  * `validate_notification_request`: the reason `request` is invalid, or `null`.
  * @param {NotificationRequest} r
  * @returns {string | null}
@@ -169,6 +198,7 @@ export function requestError(r) {
   if (r.channelId !== null && !isIdentifier(r.channelId, NvNotificationsPolicy.maxNotificationChannelIdBytes)) return 'Invalid notification channel id';
   if (r.url !== null && !isValidUri(r.url, NvNotificationsPolicy.maxNotificationUrlBytes)) return 'Invalid notification url';
   if (r.trigger !== null && !isValidTrigger(r.trigger)) return 'Invalid notification trigger';
+  if (r.live !== null && r.live !== undefined && !isValidLive(r.live)) return 'Invalid live notification';
   if (r.actions.length > NvNotificationsPolicy.maxNotificationActions) return 'Too many notification actions';
   const ids = new Set();
   for (const a of r.actions) {

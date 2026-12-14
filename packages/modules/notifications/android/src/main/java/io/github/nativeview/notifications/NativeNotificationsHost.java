@@ -127,6 +127,11 @@ public final class NativeNotificationsHost {
         setListener(null);
     }
 
+    /** {@code true} on Android 16+ (API 36+) when the app is allowed to post promoted ongoing notifications. */
+    public boolean canPostPromotedNotifications() {
+        return NotificationLivePlatform.canPostPromotedNotifications(manager);
+    }
+
     // ---- Permission ------------------------------------------------------------------------
 
     /** Checks notification permission ({@code POST_NOTIFICATIONS} on API 33+ and channel enablement). */
@@ -252,6 +257,7 @@ public final class NativeNotificationsHost {
         if (manager == null) return STATUS_UNSUPPORTED;
         if (!NotificationValidator.isValidId(id)) return STATUS_INVALID_ARG;
         manager.cancel(id, stableNotificationId(id));
+        NotificationLiveStore.remove(appContext, id);
         return NotificationScheduler.cancel(appContext, id);
     }
 
@@ -259,6 +265,7 @@ public final class NativeNotificationsHost {
     public int cancelAll() {
         if (manager == null) return STATUS_UNSUPPORTED;
         manager.cancelAll();
+        NotificationLiveStore.clear(appContext);
         return NotificationScheduler.cancelAll(appContext);
     }
 
@@ -410,6 +417,10 @@ public final class NativeNotificationsHost {
             boolean silent,
             Map<String, String> data,
             long receivedUnixMs) {
+        if (NotificationLivePush.isLivePush(data)
+                && NotificationLivePush.handle(context, id, title, body, url, data)) {
+            return null;
+        }
         if (data != null && !data.isEmpty() && !remotePushDataHandlers.isEmpty()) {
             for (RemotePushDataHandler handler : remotePushDataHandlers) {
                 try {

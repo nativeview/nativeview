@@ -57,6 +57,15 @@
 #define nvn_center_error_status nvn_rs_center_error_status
 #define nvn_center_error_status_for_testing nvn_rs_center_error_status_for_testing
 #define nvn_work_queue nvn_rs_work_queue
+#define NvnLiveEntry NvnRsLiveEntry
+#define nvn_live_begin nvn_rs_live_begin
+#define nvn_live_clear nvn_rs_live_clear
+#define nvn_live_clear_all nvn_rs_live_clear_all
+#define nvn_live_check_generation nvn_rs_live_check_generation
+#define nvn_live_format_subtitle nvn_rs_live_format_subtitle
+#define nvn_live_plan_for_testing nvn_rs_live_plan_for_testing
+#define nvn_live_clear_for_testing nvn_rs_live_clear_for_testing
+#define nvn_live_clear_all_for_testing nvn_rs_live_clear_all_for_testing
 #endif
 
 /* userInfo keys written by `nv_notifications_apple_show` and read back on interaction. */
@@ -211,5 +220,60 @@ int32_t nvn_center_error_status_for_testing(const char* domain, int64_t code);
 dispatch_queue_t nvn_work_queue(void);
 /* Removes `nv.category.<id>` (or every `nv.category.*` when `notification_id == nil`). */
 void nvn_prune_category(UNUserNotificationCenter* center, NSString* notification_id);
+
+/* Live notification decision for `UNUserNotificationCenter` (macOS & iOS fallback). */
+typedef enum {
+  NVN_LIVE_ACTION_POST = 0,
+  NVN_LIVE_ACTION_IGNORE_STALE = 1,
+  NVN_LIVE_ACTION_CANCEL_NOW = 2,
+} NvnLiveAction;
+
+typedef struct NvnLivePlan {
+  uint8_t action;          /* NvnLiveAction */
+  uint8_t suppress_sound;  /* 1 when updating an already-active live id */
+  uint8_t schedule_dismiss;/* 1 when ended with a future dismiss deadline */
+  double dismiss_delay_s;  /* seconds until scheduled removal (> 0 when schedule_dismiss) */
+  uint64_t host_id;        /* unique host id for safe lookup after dispatch_after */
+  uint64_t generation;     /* per-id generation token for scheduled dismiss cancellation */
+} NvnLivePlan;
+
+/* Evaluates and updates per-host live state for `notif_id` at `now_epoch_s`. */
+NvnLivePlan nvn_live_begin(
+    NvNotificationsAppleHost* host,
+    NSString* notif_id,
+    const NvNotificationsAppleLive* live,
+    int64_t now_epoch_s);
+/* Clears per-host live tracking for `notif_id` (invalidating any pending dismiss timer). */
+void nvn_live_clear(NvNotificationsAppleHost* host, NSString* notif_id);
+/* Clears all per-host live tracking (invalidating all pending dismiss timers). */
+void nvn_live_clear_all(NvNotificationsAppleHost* host);
+/* Returns YES and removes tracking if live host `host_id` still has `notif_id` at `generation`. */
+BOOL nvn_live_check_generation(uint64_t host_id, NSString* notif_id, uint64_t generation);
+/* Formats compact label and progress percentage into `subtitle` without duplicating text already in
+ * `subtitle` or `body`. Returns the formatted subtitle (or nil when empty). */
+NSString* nvn_live_format_subtitle(
+    NSString* subtitle,
+    NSString* body,
+    NSString* compact_label,
+    uint8_t has_progress,
+    uint8_t progress_indeterminate,
+    float progress_value);
+
+/* Test hooks driving the exact per-host live tracker and formatter without UserNotifications. */
+void nvn_live_plan_for_testing(
+    NvNotificationsAppleHost* host,
+    const char* notif_id,
+    const char* subtitle,
+    const char* body,
+    const NvNotificationsAppleLive* live,
+    int64_t now_epoch_s,
+    uint8_t* out_action,
+    uint8_t* out_suppress_sound,
+    uint8_t* out_schedule_dismiss,
+    double* out_dismiss_delay_s,
+    char* out_subtitle,
+    size_t out_subtitle_cap);
+void nvn_live_clear_for_testing(NvNotificationsAppleHost* host, const char* notif_id);
+void nvn_live_clear_all_for_testing(NvNotificationsAppleHost* host);
 
 #endif /* NV_NOTIFICATIONS_APPLE_SHARED_H */

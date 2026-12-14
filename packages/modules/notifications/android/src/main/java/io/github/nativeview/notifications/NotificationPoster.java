@@ -10,7 +10,11 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.os.Bundle;
+
+import java.util.List;
 
 /**
  * Turns a sanitized {@link NotificationContent} into a posted {@link Notification}: channel
@@ -97,6 +101,9 @@ final class NotificationPoster {
         NotificationChannels.ensureBuiltIns(nm);
         if (c.channelId != null && !NotificationChannels.exists(nm, c.channelId)) {
             return NativeNotificationsHost.STATUS_NOT_FOUND;
+        }
+        if (c.live != null) {
+            return postLive(ctx, nm, c, smallIcon);
         }
         final int policy = isAppInForeground() ? presentation : PRESENT_ALL;
         if ((policy & (PRESENT_BANNER | PRESENT_LIST)) == 0) {
@@ -203,5 +210,204 @@ final class NotificationPoster {
             ab.setSemanticAction(Notification.Action.SEMANTIC_ACTION_DELETE);
         }
         return ab.build();
+    }
+
+    private static final Object LIVE_POST_LOCK = new Object();
+
+    private static int postLive(Context ctx, NotificationManager nm, NotificationContent c, int smallIcon) {
+        synchronized (LIVE_POST_LOCK) {
+            final NotificationContent.Live live = c.live;
+            final NotificationLiveStore.RevCheck revCheck = NotificationLiveStore.checkRev(ctx, nm, c.id, live.rev);
+            if (revCheck == NotificationLiveStore.RevCheck.STALE) {
+                return NativeNotificationsHost.STATUS_OK;
+            }
+            final int notifId = NativeNotificationsHost.stableNotificationId(c.id);
+            if (live.isEnded()) {
+                long timeoutAfterMs = 0L;
+                if (live.dismissAfterEpochS != null) {
+                    final long delayMs = NotificationLivePlatform.saturatingDelayMs(
+                            live.dismissAfterEpochS, NotificationLivePlatform.nowMs());
+                    if (delayMs <= 0L) {
+                        nm.cancel(c.id, notifId);
+                        NotificationLiveStore.remove(ctx, c.id);
+                        return NativeNotificationsHost.STATUS_OK;
+                    }
+                    timeoutAfterMs = delayMs;
+                }
+                try {
+                    nm.notify(c.id, notifId, buildLiveEnded(ctx, c, smallIcon, timeoutAfterMs));
+                    NotificationLiveStore.recordActive(ctx, nm, c.id, live.rev);
+                    return NativeNotificationsHost.STATUS_OK;
+                } catch (SecurityException ex) {
+                    return NativeNotificationsHost.STATUS_PERMISSION_DENIED;
+                } catch (RuntimeException ex) {
+                    return NativeNotificationsHost.STATUS_IO_ERROR;
+                }
+            }
+            final boolean isUpdate = revCheck == NotificationLiveStore.RevCheck.UPDATE;
+            try {
+                nm.notify(c.id, notifId, buildLiveActive(ctx, c, smallIcon, isUpdate));
+                NotificationLiveStore.recordActive(ctx, nm, c.id, live.rev);
+                return NativeNotificationsHost.STATUS_OK;
+            } catch (SecurityException ex) {
+                return NativeNotificationsHost.STATUS_PERMISSION_DENIED;
+            } catch (RuntimeException ex) {
+                return NativeNotificationsHost.STATUS_IO_ERROR;
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Notification buildLiveActive(
+            Context ctx, NotificationContent c, int smallIcon, boolean isUpdate) {
+        final NotificationContent.Live live = c.live;
+        final String channelId = c.channelId != null ? c.channelId : NotificationChannels.CHANNEL_LIVE;
+        final Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(ctx, channelId)
+                : new Notification.Builder(ctx);
+        final long nonce = NotificationIntents.newNonce();
+        b.setSmallIcon(smallIcon)
+                .setContentTitle(c.title)
+                .setContentText(c.body)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(isUpdate || c.silent)
+                .setGroupSummary(false)
+                .setContentIntent(NotificationIntents.body(ctx, c, nonce))
+                .setDeleteIntent(NotificationIntents.dismiss(ctx, c, nonce));
+        if (c.subtitle != null) b.setSubText(c.subtitle);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationLivePlatform.Api26Impl.setColorized(b, false);
+        }
+        final NotificationContent.LiveProgress prog = live.progress;
+        if (prog != null && prog.accentRgba != null) {
+            b.setColor(NotificationContent.packedRgbaToArgb(prog.accentRgba));
+        }
+        if (live.timer != null) {
+            b.setWhen(live.timer.targetUnixMs)
+                    .setShowWhen(true)
+                    .setUsesChronometer(true)
+                    .setChronometerCountDown(live.timer.countDown);
+        }
+
+        final boolean isApi36Plus =
+                NotificationLivePlatform.effectiveSdkInt() >= NotificationLivePlatform.API_LEVEL_ANDROID_16;
+        final Bundle extras = new Bundle();
+        extras.putLong(NotificationLivePlatform.EXTRA_LIVE_REV, live.rev);
+        if (live.kind != null) {
+            extras.putString(NotificationLivePlatform.EXTRA_LIVE_KIND, live.kind);
+        }
+        if (isApi36Plus) {
+            extras.putBoolean(NotificationLivePlatform.EXTRA_REQUEST_PROMOTED_ONGOING, true);
+        }
+        b.addExtras(extras);
+
+        final boolean hasProgress = prog != null && prog.value != null && Float.isFinite(prog.value);
+        final float clamped = hasProgress ? NotificationLivePlatform.clamp01(prog.value) : 0f;
+        if (isApi36Plus) {
+            final NotificationLivePlatform.Api36Adapter api36 = NotificationLivePlatform.api36Adapter();
+            if (prog != null) {
+                final List<NotificationLivePlatform.ResolvedSegment> segments =
+                        NotificationLivePlatform.resolveSegmentsForProgressStyle(prog);
+                final int progressMax;
+                if (!segments.isEmpty()) {
+                    int total = 0;
+                    for (NotificationLivePlatform.ResolvedSegment seg : segments) total += seg.length;
+                    progressMax = total;
+                } else {
+                    progressMax = hasProgress ? NotificationLivePlatform.PROGRESS_MAX_DEFAULT : 100;
+                }
+                final List<NotificationLivePlatform.ResolvedPoint> points =
+                        NotificationLivePlatform.resolvePointsForProgressStyle(prog, progressMax);
+                final int progressValue = hasProgress ? Math.round(clamped * progressMax) : 0;
+                final boolean indeterminate = !hasProgress;
+                final Boolean styledByProgress = prog.fillByProgress;
+                Icon trackerIcon = null;
+                Icon startIcon = null;
+                Icon endIcon = null;
+                if (prog.icons != null) {
+                    trackerIcon = NotificationLivePlatform.resolveIcon(ctx, prog.icons.tracker);
+                    startIcon = NotificationLivePlatform.resolveIcon(ctx, prog.icons.start);
+                    endIcon = NotificationLivePlatform.resolveIcon(ctx, prog.icons.end);
+                }
+                api36.applyProgressStyle(
+                        b, segments, points, hasProgress, progressValue, indeterminate,
+                        styledByProgress, trackerIcon, startIcon, endIcon);
+            } else if (!c.body.isEmpty()) {
+                b.setStyle(new Notification.BigTextStyle().bigText(c.body));
+            }
+            if (live.compactLabel != null) {
+                api36.applyShortCriticalText(b, live.compactLabel);
+            }
+        } else {
+            if (prog != null) {
+                if (hasProgress) {
+                    b.setProgress(
+                            NotificationLivePlatform.PROGRESS_MAX_DEFAULT,
+                            Math.round(clamped * NotificationLivePlatform.PROGRESS_MAX_DEFAULT),
+                            false);
+                } else {
+                    b.setProgress(NotificationLivePlatform.PROGRESS_MAX_DEFAULT, 0, true);
+                }
+            }
+            if (!c.body.isEmpty()) {
+                b.setStyle(new Notification.BigTextStyle().bigText(c.body));
+            }
+        }
+
+        for (int i = 0; i < c.actions.size(); i++) {
+            b.addAction(buildAction(ctx, c, i, nonce));
+        }
+        return b.build();
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Notification buildLiveEnded(
+            Context ctx, NotificationContent c, int smallIcon, long timeoutAfterMs) {
+        final NotificationContent.Live live = c.live;
+        final String channelId = c.channelId != null ? c.channelId : NotificationChannels.CHANNEL_LIVE;
+        final Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(ctx, channelId)
+                : new Notification.Builder(ctx);
+        final long nonce = NotificationIntents.newNonce();
+        b.setSmallIcon(smallIcon)
+                .setContentTitle(c.title)
+                .setContentText(c.body)
+                .setOngoing(false)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setGroupSummary(false)
+                .setContentIntent(NotificationIntents.body(ctx, c, nonce))
+                .setDeleteIntent(NotificationIntents.dismiss(ctx, c, nonce));
+        if (c.subtitle != null) b.setSubText(c.subtitle);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationLivePlatform.Api26Impl.setColorized(b, false);
+            if (timeoutAfterMs > 0L) {
+                NotificationLivePlatform.Api26Impl.setTimeoutAfter(b, timeoutAfterMs);
+            }
+        }
+        final NotificationContent.LiveProgress prog = live.progress;
+        if (prog != null && prog.accentRgba != null) {
+            b.setColor(NotificationContent.packedRgbaToArgb(prog.accentRgba));
+        }
+        if (prog != null && prog.value != null && Float.isFinite(prog.value)) {
+            b.setProgress(
+                    NotificationLivePlatform.PROGRESS_MAX_DEFAULT,
+                    Math.round(NotificationLivePlatform.clamp01(prog.value) * NotificationLivePlatform.PROGRESS_MAX_DEFAULT),
+                    false);
+        }
+        if (!c.body.isEmpty()) {
+            b.setStyle(new Notification.BigTextStyle().bigText(c.body));
+        }
+        final Bundle extras = new Bundle();
+        extras.putLong(NotificationLivePlatform.EXTRA_LIVE_REV, live.rev);
+        if (live.kind != null) {
+            extras.putString(NotificationLivePlatform.EXTRA_LIVE_KIND, live.kind);
+        }
+        b.addExtras(extras);
+        for (int i = 0; i < c.actions.size(); i++) {
+            b.addAction(buildAction(ctx, c, i, nonce));
+        }
+        return b.build();
     }
 }

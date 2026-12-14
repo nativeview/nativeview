@@ -391,6 +391,39 @@ void validatePushRegisterConfig(PushRegisterConfig config) {
   }
 }
 
+/// Validates a [LiveNotification] descriptor against [NvNotificationsPolicy].
+void validateLiveNotification(LiveNotification live) {
+  if (live.rev < 0) _invalid('live rev must be non-negative');
+  if (live.compactLabel case final label?) {
+    _validateText(label, NvNotificationsPolicy.maxNotificationLiveCompactLabelBytes, 'live compactLabel');
+  }
+  if (live.kind case final kind?) {
+    _validateIdentifier(kind, NvNotificationsPolicy.maxNotificationIdBytes, 'live kind');
+  }
+  const maxState = NvNotificationsPolicy.maxNotificationLiveStateBytes;
+  if (live.stateBytes.length > maxState) {
+    _invalid('live stateBytes must be <=$maxState bytes');
+  }
+  if (live.progress case final p?) {
+    if (p.value case final v? when !v.isFinite || v < 0.0 || v > 1.0) {
+      _invalid('live progress value must be in 0.0..=1.0');
+    }
+    const maxSeg = NvNotificationsPolicy.maxNotificationLiveSegments;
+    if (p.segments.length > maxSeg) {
+      _invalid('live progress segments must contain at most $maxSeg entries');
+    }
+    const maxMs = NvNotificationsPolicy.maxNotificationLiveMilestones;
+    if (p.milestones.length > maxMs) {
+      _invalid('live progress milestones must contain at most $maxMs entries');
+    }
+    for (final m in p.milestones) {
+      if (!m.position.isFinite || m.position < 0.0 || m.position > 1.0) {
+        _invalid('live milestone position must be in 0.0..=1.0');
+      }
+    }
+  }
+}
+
 /// Validates a [NotificationRequest] against [NvNotificationsPolicy] and the shared contract.
 void validateNotificationRequest(NotificationRequest request) {
   validateNotificationId(request.id);
@@ -428,6 +461,22 @@ void validateNotificationRequest(NotificationRequest request) {
   }
   request.attachments.forEach(validateNotificationAttachment);
   validateNotificationData(request.data);
+  if (request.live case final live?) validateLiveNotification(live);
+}
+
+LiveNotification? _sanitizeLive(LiveNotification? live) {
+  if (live == null) return null;
+  return LiveNotification(
+    phase: live.phase,
+    rev: live.rev,
+    compactLabel: _sanitizeOptionalLine(live.compactLabel),
+    progress: live.progress,
+    timer: live.timer,
+    staleAfterEpochS: live.staleAfterEpochS,
+    dismissAfterEpochS: live.dismissAfterEpochS,
+    kind: live.kind,
+    stateBytes: live.stateBytes,
+  );
 }
 
 /// Validates [request] and strips disallowed control/Bidi characters, normalizing blank
@@ -463,6 +512,7 @@ NotificationRequest sanitizeNotificationRequest(NotificationRequest request) {
     data: List<NotificationDataEntry>.unmodifiable(
       request.data.map((e) => NotificationDataEntry(key: e.key, value: sanitizeBody(e.value))),
     ),
+    live: _sanitizeLive(request.live),
   );
 }
 

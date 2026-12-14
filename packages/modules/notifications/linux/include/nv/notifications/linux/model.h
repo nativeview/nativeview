@@ -68,6 +68,9 @@ typedef struct NvLinuxTracker {
 long nv_linux_tracker_find(const NvLinuxTracker* t, const uint8_t* id, size_t id_len);
 /* Index of the freedesktop `server_id`, or -1 (`server_id == 0` never matches). */
 long nv_linux_tracker_find_server(const NvLinuxTracker* t, uint32_t server_id);
+/* 1 when `req` is a live notification whose `rev` is strictly older than the tracked live
+ * notification for the same id. */
+int nv_linux_tracker_is_stale_live(const NvLinuxTracker* t, const NvNotifCShowRequest* req);
 /* Takes ownership of `owned`, replacing any entry with the same id. When full, the oldest entry
  * is evicted: it is moved into `*out_evicted` (the caller frees `out_evicted->owned`; the server
  * notification stays visible, it is only no longer tracked) and 1 is returned, else 0. */

@@ -1,0 +1,84 @@
+---
+title: "Live Notifications"
+description: "Post ongoing, in-place-updatable progress and timer notifications across iOS, macOS, Android, Windows, Linux, and Web."
+---
+
+# Live Notifications
+
+Attach [`LiveNotification`] to any [`NotificationRequest`] with `.live(...)` to turn it into an ongoing live session that updates silently in place across every supported platform while reusing the same `id`, `actions`, `url`, `clicked` events, `cancel_notification`, and remote push plumbing.
+
+## Starting, Updating, and Ending a Live Notification
+
+Re-post with the same `id` and a monotonically increasing `rev`. Stale updates (`rev < last_rev`) are ignored automatically on every platform.
+
+```rust
+use nativeview_notifications::{
+    LiveNotification, LiveProgress, LiveProgressIcons, LiveTimer, MemoryNotifications,
+    NotificationAction, NotificationPermission, NotificationRequest, NotificationsBackend,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let host = MemoryNotifications::with_permission(NotificationPermission::Granted);
+
+    // 1. Start an active live notification with progress, milestones, timer, and action button.
+    host.schedule_or_show(
+        NotificationRequest::new("order-42", "Order #42")
+            .body("Driver is 12 min away")
+            .url("myapp://orders/42")
+            .action(NotificationAction::button("call", "Call driver").foreground(false))
+            .live(
+                LiveNotification::active(1)
+                    .compact_label("12m")
+                    .progress(
+                        LiveProgress::determinate(0.45)
+                            .accent_rgba(0x2563_EBFF)
+                            .segment(45, 0x2563_EBFF)
+                            .segment(55, 0xCBD5_E1FF)
+                            .milestone(0.5, Some(0x10B9_81FF))
+                            .fill_by_progress(true)
+                            .icons(LiveProgressIcons {
+                                tracker: Some("res://drawable/ic_car".to_owned()),
+                                start: None,
+                                end: None,
+                            }),
+                    )
+                    .timer(LiveTimer::countdown(1_700_000_720_000)),
+            ),
+    )?;
+
+    // 2. Update silently in place with a higher revision.
+    host.schedule_or_show(
+        NotificationRequest::new("order-42", "Order #42")
+            .body("Arriving now")
+            .live(
+                LiveNotification::active(2)
+                    .compact_label("1m")
+                    .progress(LiveProgress::determinate(0.95).accent_rgba(0x10B9_81FF)),
+            ),
+    )?;
+
+    // 3. End with retention (or call `host.cancel_notification("order-42")` to remove immediately).
+    host.schedule_or_show(
+        NotificationRequest::new("order-42", "Order #42 delivered")
+            .body("Left at front door")
+            .live(LiveNotification::ended(3).dismiss_after_epoch_s(1_700_003_600)),
+    )?;
+
+    assert_eq!(host.list_delivered()?, vec!["order-42".to_owned()]);
+    Ok(())
+}
+```
+
+## Platform Surfaces
+
+Inspect `host.capabilities()?.live_surface` (`LiveSurfaceKind`) and `supports_live_promoted` / `supports_live_progress` / `supports_live_timer` at runtime:
+
+| Platform | `LiveSurfaceKind` | Native Rendering |
+| :--- | :--- | :--- |
+| **iOS** | `ActivityKit` | ActivityKit Lock Screen + Dynamic Island (`LiveSessionView` with segmented progress, milestones, native `Text(date, style: .timer)`, `widgetURL`, APNs `live_push_token` / `live_push_to_start_token`), falling back to `UNUserNotificationCenter` when ActivityKit is unavailable. |
+| **Android 16+ (API 36+)** | `AndroidLiveUpdate` | Promoted ongoing `Notification.ProgressStyle` on channel `nv_live_updates` (`IMPORTANCE_DEFAULT`), with segments, `ProgressStyle.Point` milestones, tracker/start/end icons, `setShortCriticalText`, chronometer/countdown, persistent `rev` tracking (`nv-notifications-live.bin`), and FCM `nv_live_*` push-to-update. |
+| **Android 7–15 (API 24–35)** | `AndroidLiveUpdate` | Ongoing `Notification` with `setProgress`, chronometer/countdown, silent in-place replacement, actions, and inline replies. |
+| **macOS** | `UserNotification` | `UNUserNotificationCenter` silent in-place replacement (same identifier, `sound = nil` on update) with formatted compact label/progress and `UNNotificationCategory` actions. |
+| **Windows 10/11** | `WinRtLiveToast` | WinRT Toast XML `<progress>` (determinate or `"indeterminate"`, `valueStringOverride` from `compact_label`) with silent in-place updates and COM actions. |
+| **Linux** | `FreedesktopNotification` | `org.freedesktop.Notifications` D-Bus `replaces_id` in-place replacement with `"value"` (`0..100`) progress hint, `"resident"` hint, `"suppress-sound"` on updates, and `ActionInvoked`. |
+| **Web** | `WebNotification` | Service Worker `showNotification` / `Notification` API with `tag = id`, `renotify: false`, `silent: true` on updates, and formatted progress/compact label. |

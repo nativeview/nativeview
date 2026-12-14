@@ -10,7 +10,7 @@
 /**
  * `NotificationOptions` plus the persistent-notification fields the DOM lib omits.
  * @typedef {{ action: string, title: string, type?: 'text', placeholder?: string }} WorkerAction
- * @typedef {NotificationOptions & { actions?: WorkerAction[], image?: string }} ShowOptions
+ * @typedef {NotificationOptions & { actions?: WorkerAction[], image?: string, renotify?: boolean }} ShowOptions
  */
 
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationPermission} NotificationPermission */
@@ -128,20 +128,46 @@ export function closeWorkerNotifications(reg, tag) {
 }
 
 /**
+ * Formats optional compact label and progress bar for a live notification.
+ * @param {NotificationRequest} request
+ * @returns {string}
+ */
+function formatBody(request) {
+  const { subtitle, body, live } = request;
+  const base = subtitle ? (body ? `${subtitle}\n${body}` : subtitle) : body;
+  if (!live) return base;
+  const parts = [];
+  if (live.compactLabel) parts.push(live.compactLabel);
+  if (live.progress !== null) {
+    if (live.progress.value !== null) {
+      const clamped = Math.max(0, Math.min(1, live.progress.value));
+      const pct = Math.round(clamped * 100);
+      const filled = Math.round(clamped * 10);
+      parts.push(`${'█'.repeat(filled)}${'░'.repeat(10 - filled)} ${pct}%`);
+    } else {
+      parts.push('…');
+    }
+  }
+  const liveLine = parts.join(' · ');
+  if (!liveLine) return base;
+  return base ? `${base}\n${liveLine}` : liveLine;
+}
+
+/**
  * Options shared by worker and in-page delivery (`data` carries what the worker relays back).
  * @param {NotificationRequest} request
  * @param {boolean} silent
+ * @param {boolean} [isLiveUpdate]
  * @returns {ShowOptions}
  */
-export function showOptions(request, silent) {
-  const { subtitle, body } = request;
+export function showOptions(request, silent, isLiveUpdate = false) {
   /** @type {ShowOptions} */
   const options = {
-    body: subtitle ? (body ? `${subtitle}\n${body}` : subtitle) : body,
+    body: formatBody(request),
     // Always bind the browser `tag` to the deterministic `request.id` so distinct ids sharing a
     // logical `request.tag` do not replace each other in the tray.
     tag: request.id,
-    silent,
+    silent: silent || isLiveUpdate,
     requireInteraction: request.urgency === URGENCY_CRITICAL,
     data: {
       nvId: request.id,
@@ -153,6 +179,7 @@ export function showOptions(request, silent) {
       nvTextActions: request.actions.filter((a) => a.kind === ACTION_TEXT_INPUT).map((a) => a.id),
     },
   };
+  if (isLiveUpdate) options.renotify = false;
   const image = imageOf(request);
   if (image) options.image = image;
   return options;

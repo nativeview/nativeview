@@ -65,6 +65,21 @@ static int nvn_validate_request(const NvNotificationsAppleShowRequest* r) {
     const NvNotificationsAppleDataEntry* e = &r->data[i];
     if (!nv_notif_validate_data_entry(e->key.ptr, e->key.len, e->value.ptr, e->value.len)) return 0;
   }
+  if (r->live != NULL) {
+    const NvNotificationsAppleLive* lv = r->live;
+    if (lv->phase != NV_NOTIFICATIONS_LIVE_PHASE_ACTIVE &&
+        lv->phase != NV_NOTIFICATIONS_LIVE_PHASE_ENDED) {
+      return 0;
+    }
+    if (!nvn_valid_opt_text(lv->compact_label, (size_t)NV_MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES)) {
+      return 0;
+    }
+    if (lv->has_progress != 0u && lv->progress_indeterminate == 0u) {
+      if (!isfinite(lv->progress_value) || lv->progress_value < 0.0f || lv->progress_value > 1.0f) {
+        return 0;
+      }
+    }
+  }
   return 1;
 }
 
@@ -293,15 +308,46 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
     NSString* title = nvn_clean(req->title, NO, YES);
     if (notif_id == nil || title == nil) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
 
+    NvnLivePlan live_plan;
+    memset(&live_plan, 0, sizeof(live_plan));
+    if (req->live != NULL) {
+      int64_t now_epoch_s = (int64_t)[NSDate date].timeIntervalSince1970;
+      live_plan = nvn_live_begin(host, notif_id, req->live, now_epoch_s);
+      if (live_plan.action == NVN_LIVE_ACTION_IGNORE_STALE) {
+        return NV_NOTIFICATIONS_APPLE_OK;
+      }
+      if (live_plan.action == NVN_LIVE_ACTION_CANCEL_NOW) {
+        return nvn_submit(^(void (^done)(NSError*)) {
+          [center removePendingNotificationRequestsWithIdentifiers:@[ notif_id ]];
+#if !TARGET_OS_TV
+          [center removeDeliveredNotificationsWithIdentifiers:@[ notif_id ]];
+#endif
+          nvn_prune_category(center, notif_id);
+          done(nil);
+        });
+      }
+    } else {
+      nvn_live_clear(host, notif_id);
+    }
+
     UNMutableNotificationContent* content = [[UNMutableNotificationContent alloc] init];
 #if !TARGET_OS_TV
     content.title = title;
-    content.body = nvn_clean(req->body, YES, NO) ?: @"";
+    NSString* clean_body = nvn_clean(req->body, YES, NO) ?: @"";
+    content.body = clean_body;
     NSString* subtitle = nvn_clean(req->subtitle, NO, YES);
+    if (req->live != NULL) {
+      NSString* compact = nvn_clean(req->live->compact_label, NO, YES);
+      subtitle = nvn_live_format_subtitle(
+          subtitle, clean_body, compact, req->live->has_progress,
+          req->live->progress_indeterminate, req->live->progress_value);
+    }
     if (subtitle != nil) content.subtitle = subtitle;
     NSString* tag = nvn_string(req->tag);
     if (tag != nil) content.threadIdentifier = tag;
-    if (req->silent == 0u) content.sound = [UNNotificationSound defaultSound];
+    if (req->silent == 0u && live_plan.suppress_sound == 0u) {
+      content.sound = [UNNotificationSound defaultSound];
+    }
 #else
     (void)title;
 #endif
@@ -377,6 +423,19 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
       [center addNotificationRequest:un_req withCompletionHandler:done];
     });
 #endif
+    if (rc == NV_NOTIFICATIONS_APPLE_OK && live_plan.schedule_dismiss != 0u && live_plan.dismiss_delay_s > 0.0) {
+      uint64_t host_id = live_plan.host_id;
+      uint64_t gen = live_plan.generation;
+      int64_t delay_ns = (int64_t)(fmin(live_plan.dismiss_delay_s, kNvnMaxDelaySeconds) * (double)NSEC_PER_SEC);
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay_ns), nvn_work_queue(), ^{
+        if (!nvn_live_check_generation(host_id, notif_id, gen)) return;
+        [center removePendingNotificationRequestsWithIdentifiers:@[ notif_id ]];
+#if !TARGET_OS_TV
+        [center removeDeliveredNotificationsWithIdentifiers:@[ notif_id ]];
+#endif
+        nvn_prune_category(center, notif_id);
+      });
+    }
     return rc;
   }
 }
@@ -384,10 +443,11 @@ int32_t nv_notifications_apple_show(NvNotificationsAppleHost* host, const NvNoti
 int32_t nv_notifications_apple_cancel(NvNotificationsAppleHost* host, const uint8_t* id, size_t id_len) {
   if (host == NULL || !nv_notif_validate_id(id, id_len)) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
   @autoreleasepool {
-    UNUserNotificationCenter* center = nvn_center();
-    if (center == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
     NSString* notif_id = nvn_string((NvNotificationsAppleStr){id, id_len});
     if (notif_id == nil) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+    nvn_live_clear(host, notif_id);
+    UNUserNotificationCenter* center = nvn_center();
+    if (center == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
     return nvn_submit(^(void (^done)(NSError*)) {
       [center removePendingNotificationRequestsWithIdentifiers:@[ notif_id ]];
 #if !TARGET_OS_TV
@@ -402,6 +462,7 @@ int32_t nv_notifications_apple_cancel(NvNotificationsAppleHost* host, const uint
 int32_t nv_notifications_apple_cancel_all(NvNotificationsAppleHost* host) {
   if (host == NULL) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
   @autoreleasepool {
+    nvn_live_clear_all(host);
     UNUserNotificationCenter* center = nvn_center();
     if (center == nil) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
     return nvn_submit(^(void (^done)(NSError*)) {

@@ -299,6 +299,38 @@ public final class NotificationValidator {
         return true;
     }
 
+    /** Mirrors {@code validate_live_notification}. */
+    public static boolean isValidLive(NotificationContent.Live live) {
+        if (live == null) return true;
+        if (live.phase != NotificationContent.LIVE_PHASE_ACTIVE
+                && live.phase != NotificationContent.LIVE_PHASE_ENDED) {
+            return false;
+        }
+        if (live.compactLabel != null
+                && !validateText(live.compactLabel, NvNotificationsPolicy.MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES, false)) {
+            return false;
+        }
+        if (live.stateBytesLength() > NvNotificationsPolicy.MAX_NOTIFICATION_LIVE_STATE_BYTES) {
+            return false;
+        }
+        final NotificationContent.LiveProgress prog = live.progress;
+        if (prog != null) {
+            if (prog.value != null && (!Float.isFinite(prog.value) || prog.value < 0.0f || prog.value > 1.0f)) {
+                return false;
+            }
+            if (prog.segments.size() > NvNotificationsPolicy.MAX_NOTIFICATION_LIVE_SEGMENTS
+                    || prog.milestones.size() > NvNotificationsPolicy.MAX_NOTIFICATION_LIVE_MILESTONES) {
+                return false;
+            }
+            for (NotificationContent.LiveMilestone ms : prog.milestones) {
+                if (ms == null || !Float.isFinite(ms.position) || ms.position < 0.0f || ms.position > 1.0f) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** Validates a remote push device token / endpoint (bounded, visible, no control characters). */
     public static boolean isValidPushToken(String token) {
         return token != null
@@ -399,6 +431,7 @@ public final class NotificationValidator {
         if (raw.actions.size() > NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS) return null;
         if (raw.attachments.size() > NvNotificationsPolicy.MAX_NOTIFICATION_ATTACHMENTS) return null;
         if (!isValidData(raw.data)) return null;
+        if (!isValidLive(raw.live)) return null;
 
         final List<NotificationContent.Action> actions = new ArrayList<>(raw.actions.size());
         for (NotificationContent.Action a : raw.actions) {
@@ -422,12 +455,16 @@ public final class NotificationValidator {
         for (NotificationContent.DataEntry e : raw.data) {
             data.add(new NotificationContent.DataEntry(e.key, sanitizeBody(e.value)));
         }
+        final NotificationContent.Live cleanLive = raw.live != null
+                ? raw.live.withCompactLabel(sanitizeOptionalLine(raw.live.compactLabel))
+                : null;
         return raw.toBuilder()
                 .title(sanitizeSingleLine(raw.title))
                 .body(sanitizeBody(raw.body))
                 .subtitle(sanitizeOptionalLine(raw.subtitle))
                 .actions(actions)
                 .data(data)
+                .live(cleanLive)
                 .build();
     }
 }

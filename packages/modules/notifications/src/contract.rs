@@ -88,6 +88,14 @@ nativeview_abi::nv_policy! {
     pub const MAX_NOTIFICATION_MIME_TYPE_BYTES: usize = 128;
     /// Maximum UTF-8 byte length of a remote push token, endpoint, or VAPID key.
     pub const MAX_NOTIFICATION_PUSH_TOKEN_BYTES: usize = 4_096;
+    /// Maximum UTF-8 byte length of a live notification compact label (`compact_label`).
+    pub const MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES: usize = 64;
+    /// Maximum number of segments on a live notification progress track.
+    pub const MAX_NOTIFICATION_LIVE_SEGMENTS: usize = 32;
+    /// Maximum number of milestones on a live notification progress track.
+    pub const MAX_NOTIFICATION_LIVE_MILESTONES: usize = 16;
+    /// Maximum raw byte length of `LiveNotification::state_bytes` (fits APNs 4 KiB base64 budget).
+    pub const MAX_NOTIFICATION_LIVE_STATE_BYTES: usize = 2_400;
     /// Maximum number of scheduled notifications tracked/returned by `list_pending`.
     pub const MAX_NOTIFICATION_PENDING_LIST: usize = 64;
 }

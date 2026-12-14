@@ -51,6 +51,18 @@ int nv_linux_request_validate(const NvNotifCShowRequest* req) {
   }
   if (req->urgency > 2u) return 0;
   if (req->has_trigger && !nv_linux_trigger_valid(&req->trigger)) return 0;
+  if (req->live != NULL) {
+    const NvNotifCLive* lv = req->live;
+    if (lv->phase > NV_HYBRID_LIVE_PHASE_ENDED) return 0;
+    if (!nv_linux_opt_text(lv->compact_label,
+                           (size_t)NV_MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES)) {
+      return 0;
+    }
+    if (lv->has_progress && !lv->progress_indeterminate &&
+        !(lv->progress_value >= 0.0f && lv->progress_value <= 1.0f)) {
+      return 0;
+    }
+  }
   return nv_linux_validate_actions(req) && nv_linux_validate_data(req);
 }
 
@@ -82,6 +94,7 @@ static size_t nv_linux_request_text_bytes(const NvNotifCShowRequest* r) {
              r->image_uri.len;
   for (size_t i = 0u; i < r->action_count; ++i) n += r->actions[i].id.len + r->actions[i].label.len;
   for (size_t i = 0u; i < r->data_count; ++i) n += r->data[i].key.len + r->data[i].value.len;
+  if (r->live != NULL) n += r->live->compact_label.len;
   return n;
 }
 
@@ -91,13 +104,16 @@ static int nv_linux_request_copy(const NvNotifCShowRequest* src, int sanitize,
   memset(out, 0, sizeof(*out));
   const size_t actions_bytes = src->action_count * sizeof(NvNotifCAction);
   const size_t data_bytes = src->data_count * sizeof(NvNotifCDataEntry);
-  const size_t total = actions_bytes + data_bytes + nv_linux_request_text_bytes(src) + 1u;
+  const size_t live_bytes = src->live != NULL ? sizeof(NvNotifCLive) : 0u;
+  const size_t total = actions_bytes + data_bytes + live_bytes + nv_linux_request_text_bytes(src) + 1u;
   uint8_t* blob = (uint8_t*)malloc(total);
   if (blob == NULL) return 0;
 
   NvNotifCAction* actions = (NvNotifCAction*)(void*)blob;
   NvNotifCDataEntry* data = (NvNotifCDataEntry*)(void*)(blob + actions_bytes);
-  NvLinuxBlobWriter w = {blob + actions_bytes + data_bytes};
+  NvNotifCLive* live =
+      src->live != NULL ? (NvNotifCLive*)(void*)(blob + actions_bytes + data_bytes) : NULL;
+  NvLinuxBlobWriter w = {blob + actions_bytes + data_bytes + live_bytes};
   const NvLinuxTextMode line = sanitize ? NV_LINUX_LINE : NV_LINUX_COPY;
   const NvLinuxTextMode body = sanitize ? NV_LINUX_BODY : NV_LINUX_COPY;
 
@@ -105,6 +121,7 @@ static int nv_linux_request_copy(const NvNotifCShowRequest* src, int sanitize,
   *r = *src;
   r->actions = src->action_count > 0u ? actions : NULL;
   r->data = src->data_count > 0u ? data : NULL;
+  r->live = live;
   int ok = nv_linux_blob_put(&w, src->id, NV_LINUX_COPY, &r->id) &&
            nv_linux_blob_put(&w, src->title, line, &r->title) &&
            nv_linux_blob_put(&w, src->body, body, &r->body) &&
@@ -112,6 +129,10 @@ static int nv_linux_request_copy(const NvNotifCShowRequest* src, int sanitize,
            nv_linux_blob_put(&w, src->tag, NV_LINUX_COPY, &r->tag) &&
            nv_linux_blob_put(&w, src->url, NV_LINUX_COPY, &r->url) &&
            nv_linux_blob_put(&w, src->image_uri, NV_LINUX_COPY, &r->image_uri);
+  if (ok && live != NULL) {
+    *live = *src->live;
+    ok = nv_linux_blob_put(&w, src->live->compact_label, line, &live->compact_label);
+  }
   for (size_t i = 0u; ok && i < src->action_count; ++i) {
     memset(&actions[i], 0, sizeof(actions[i]));
     actions[i].foreground = src->actions[i].foreground != 0u ? 1u : 0u;

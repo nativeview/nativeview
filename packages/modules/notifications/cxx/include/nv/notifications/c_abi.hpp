@@ -47,6 +47,40 @@ namespace nv::notifications_detail {
   return out;
 }
 
+[[nodiscard]] inline NvNotifCLive to_c_live(const nv::hybrid::LiveNotification& live) noexcept {
+  NvNotifCLive out{};
+  out.rev = live.rev;
+  out.compact_label = c_opt_str(live.compactLabel);
+  out.phase = static_cast<uint8_t>(live.phase);
+  if (live.progress.has_value()) {
+    out.has_progress = 1u;
+    if (live.progress->value.has_value()) {
+      out.progress_value = *live.progress->value;
+      out.progress_indeterminate = 0u;
+    } else {
+      out.progress_indeterminate = 1u;
+    }
+    if (live.progress->accentRgba.has_value()) {
+      out.has_accent = 1u;
+      out.accent_rgba = *live.progress->accentRgba;
+    }
+  }
+  if (live.timer.has_value()) {
+    out.has_timer = 1u;
+    out.timer_target_unix_ms = live.timer->targetUnixMs;
+    out.timer_count_down = live.timer->countDown ? 1u : 0u;
+  }
+  if (live.dismissAfterEpochS.has_value()) {
+    out.has_dismiss_after = 1u;
+    out.dismiss_after_epoch_s = *live.dismissAfterEpochS;
+  }
+  if (live.staleAfterEpochS.has_value()) {
+    out.has_stale_after = 1u;
+    out.stale_after_epoch_s = *live.staleAfterEpochS;
+  }
+  return out;
+}
+
 /// Borrowed `NvNotifCShowRequest` view over a `NotificationRequest` (valid while it lives). The
 /// first image attachment becomes `image_uri`. The C core performs the full v2 validation; only
 /// fixed-capacity bounds are enforced here.
@@ -99,6 +133,10 @@ class CShowRequest final {
     }
     req_.urgency = static_cast<uint8_t>(r.urgency);
     req_.silent = r.silent ? 1u : 0u;
+    if (r.live.has_value()) {
+      live_ = to_c_live(*r.live);
+      req_.live = &live_;
+    }
   }
 
   CShowRequest(const CShowRequest&) = delete;
@@ -108,6 +146,7 @@ class CShowRequest final {
 
  private:
   NvNotifCShowRequest req_{};
+  NvNotifCLive live_{};
   std::array<NvNotifCAction, NV_MAX_NOTIFICATION_ACTIONS> actions_{};
   std::array<NvNotifCDataEntry, NV_MAX_NOTIFICATION_DATA_ENTRIES> data_{};
 };

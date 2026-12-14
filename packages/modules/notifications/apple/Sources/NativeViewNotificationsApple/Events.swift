@@ -56,6 +56,8 @@ private enum Emission {
     case event(NotificationEventRecord)
     case push(PushMessageRecord)
     case token(PushRegistration)
+    case livePushToken(id: String, tokenHex: String)
+    case livePushToStartToken(tokenHex: String)
 }
 
 extension NvNotificationsAppleStr {
@@ -123,10 +125,16 @@ final class AppleNotificationsEventQueue: @unchecked Sendable {
             pthread_cond_wait(cond, mutex)
         }
         let replay = sink.emit_fn != nil ? backlog : []
+        let retainedStartToken = sink.emit_fn != nil ? latestLivePushToStartToken : nil
         if sink.emit_fn != nil { backlog.removeAll() }
         pthread_mutex_unlock(mutex)
+        var replayedStartToken = false
         for emission in replay {
+            if case .livePushToStartToken = emission { replayedStartToken = true }
             emit(emission)
+        }
+        if !replayedStartToken, let token = retainedStartToken {
+            emit(.livePushToStartToken(tokenHex: token))
         }
     }
 
@@ -157,6 +165,22 @@ final class AppleNotificationsEventQueue: @unchecked Sendable {
         backlog.removeAll { if case .token = $0 { return true } else { return false } }
         pthread_mutex_unlock(mutex)
         emit(.token(reg))
+    }
+
+    func pushLiveToken(id: String, tokenHex: String) {
+        guard !id.isEmpty, !tokenHex.isEmpty else { return }
+        emit(.livePushToken(id: id, tokenHex: tokenHex))
+    }
+
+    private var latestLivePushToStartToken: String?
+
+    func pushLivePushToStartToken(_ tokenHex: String) {
+        guard !tokenHex.isEmpty else { return }
+        pthread_mutex_lock(mutex)
+        latestLivePushToStartToken = tokenHex
+        backlog.removeAll { if case .livePushToStartToken = $0 { return true } else { return false } }
+        pthread_mutex_unlock(mutex)
+        emit(.livePushToStartToken(tokenHex: tokenHex))
     }
 
     /// Forgets the registration, including a not-yet-delivered `push_token_changed`.
@@ -203,6 +227,10 @@ final class AppleNotificationsEventQueue: @unchecked Sendable {
             _ = NotificationsHostRegistration.emitPushReceived(sink: sink, target: broadcast, message: message)
         case .token(let reg):
             _ = NotificationsHostRegistration.emitPushTokenChanged(sink: sink, target: broadcast, registration: reg)
+        case .livePushToken(let id, let tokenHex):
+            _ = NotificationsHostRegistration.emitLivePushToken(sink: sink, target: broadcast, id: id, tokenHex: tokenHex)
+        case .livePushToStartToken(let tokenHex):
+            _ = NotificationsHostRegistration.emitLivePushToStartToken(sink: sink, target: broadcast, tokenHex: tokenHex)
         }
     }
 

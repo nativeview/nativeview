@@ -124,10 +124,62 @@ pub struct NvNotifCTrigger {
     pub reserved1: u8,
 }
 
+/// Borrowed live-session descriptor (`LiveNotification`) attached to [`NvNotifCShowRequest`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 64)]
+pub struct NvNotifCLive {
+    /// Monotonic revision number.
+    #[nativeview_abi(offset = 0)]
+    pub rev: u64,
+    /// Optional compact status-bar / progress-override label (empty = absent).
+    #[nativeview_abi(offset64 = 8)]
+    pub compact_label: NvNotifCStr,
+    /// Timer reference timestamp in Unix epoch milliseconds UTC (valid when `has_timer != 0`).
+    #[nativeview_abi(offset64 = 24)]
+    pub timer_target_unix_ms: i64,
+    /// Auto-dismiss deadline in Unix epoch seconds (valid when `has_dismiss_after != 0`).
+    #[nativeview_abi(offset64 = 32)]
+    pub dismiss_after_epoch_s: i64,
+    /// Stale deadline in Unix epoch seconds (valid when `has_stale_after != 0`).
+    #[nativeview_abi(offset64 = 40)]
+    pub stale_after_epoch_s: i64,
+    /// Normalized progress `0.0..=1.0` (valid when `has_progress != 0 && progress_indeterminate == 0`).
+    #[nativeview_abi(offset64 = 48)]
+    pub progress_value: f32,
+    /// Packed RGBA accent color (`0xRRGGBBAA`, valid when `has_accent != 0`).
+    #[nativeview_abi(offset64 = 52)]
+    pub accent_rgba: u32,
+    /// `LivePhase` discriminant (`0` = Active, `1` = Ended).
+    #[nativeview_abi(offset64 = 56)]
+    pub phase: u8,
+    /// Non-zero when `progress` is present.
+    #[nativeview_abi(offset64 = 57)]
+    pub has_progress: u8,
+    /// Non-zero when progress is indeterminate.
+    #[nativeview_abi(offset64 = 58)]
+    pub progress_indeterminate: u8,
+    /// Non-zero when `accent_rgba` is set.
+    #[nativeview_abi(offset64 = 59)]
+    pub has_accent: u8,
+    /// Non-zero when `timer` is present.
+    #[nativeview_abi(offset64 = 60)]
+    pub has_timer: u8,
+    /// Non-zero when `timer` counts down.
+    #[nativeview_abi(offset64 = 61)]
+    pub timer_count_down: u8,
+    /// Non-zero when `dismiss_after_epoch_s` is set.
+    #[nativeview_abi(offset64 = 62)]
+    pub has_dismiss_after: u8,
+    /// Non-zero when `stale_after_epoch_s` is set.
+    #[nativeview_abi(offset64 = 63)]
+    pub has_stale_after: u8,
+}
+
 /// Borrowed `schedule_or_show` request. Every slice is only valid for the duration of the call.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 168)]
+#[nativeview_abi(size_64 = 176)]
 pub struct NvNotifCShowRequest {
     /// Deterministic notification identifier.
     #[nativeview_abi(offset = 0)]
@@ -180,6 +232,9 @@ pub struct NvNotifCShowRequest {
     /// Non-zero when `badge` is set.
     #[nativeview_abi(offset64 = 167)]
     pub has_badge: u8,
+    /// Optional live-session descriptor (`NULL` for standard notifications).
+    #[nativeview_abi(offset64 = 168)]
+    pub live: *const NvNotifCLive,
 }
 
 /// Interaction event (`NotificationEventRecord`) reported through [`NvNotifCEventCb`].
@@ -325,6 +380,7 @@ pub const NOTIFICATIONS_CORE_ABI_DESC: AbiFileDescriptor = AbiFileDescriptor {
         AbiRecordDescriptor::Struct(<NvNotifCAction as NvStructSchema>::SCHEMA),
         AbiRecordDescriptor::Struct(<NvNotifCDataEntry as NvStructSchema>::SCHEMA),
         AbiRecordDescriptor::Struct(<NvNotifCTrigger as NvStructSchema>::SCHEMA),
+        AbiRecordDescriptor::Struct(<NvNotifCLive as NvStructSchema>::SCHEMA),
         AbiRecordDescriptor::Struct(<NvNotifCShowRequest as NvStructSchema>::SCHEMA),
         AbiRecordDescriptor::Struct(<NvNotifCEvent as NvStructSchema>::SCHEMA),
         AbiRecordDescriptor::Struct(<NvNotifCPendingInfo as NvStructSchema>::SCHEMA),
@@ -434,6 +490,27 @@ mod convert {
             .find(|a| a.kind == NotificationAttachmentKind::Image)
             .map(|a| a.uri.as_str());
         let trigger = req.trigger.as_ref();
+        let c_live = req.live.as_ref().map(|l| {
+            let prog = l.progress.as_ref();
+            let timer = l.timer.as_ref();
+            NvNotifCLive {
+                rev: l.rev,
+                compact_label: NvNotifCStr::borrow_opt(l.compact_label.as_deref()),
+                timer_target_unix_ms: timer.map_or(0, |t| t.target_unix_ms),
+                dismiss_after_epoch_s: l.dismiss_after_epoch_s.unwrap_or(0),
+                stale_after_epoch_s: l.stale_after_epoch_s.unwrap_or(0),
+                progress_value: prog.and_then(|p| p.value).unwrap_or(0.0),
+                accent_rgba: prog.and_then(|p| p.accent_rgba).unwrap_or(0),
+                phase: l.phase as u8,
+                has_progress: u8::from(prog.is_some()),
+                progress_indeterminate: u8::from(prog.is_some_and(|p| p.value.is_none())),
+                has_accent: u8::from(prog.and_then(|p| p.accent_rgba).is_some()),
+                has_timer: u8::from(timer.is_some()),
+                timer_count_down: u8::from(timer.is_some_and(|t| t.count_down)),
+                has_dismiss_after: u8::from(l.dismiss_after_epoch_s.is_some()),
+                has_stale_after: u8::from(l.stale_after_epoch_s.is_some()),
+            }
+        });
         let c_req = NvNotifCShowRequest {
             id: NvNotifCStr::borrow(&req.id),
             title: NvNotifCStr::borrow(&req.title),
@@ -470,6 +547,7 @@ mod convert {
             silent: u8::from(req.silent),
             has_trigger: u8::from(trigger.is_some()),
             has_badge: u8::from(req.badge.is_some()),
+            live: c_live.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
         };
         f(&c_req)
     }

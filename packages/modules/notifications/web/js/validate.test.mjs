@@ -129,6 +129,24 @@ test('requestError mirrors validate_notification_request field by field', () => 
   }
   // Text inputs may carry placeholder / submit labels.
   assert.equal(requestError(sampleReq('id', { actions: [action('r', 'Reply', { kind: 1, inputPlaceholder: 'Say', submitLabel: 'Send' })] })), null);
+
+  // Live notification validation.
+  const validLive = {
+    phase: 0,
+    rev: 1n,
+    compactLabel: '65%',
+    progress: { value: 0.65, accentRgba: null, segments: [], milestones: [{ position: 0.5, colorRgba: null }], fillByProgress: null, icons: null },
+    timer: null,
+    staleAfterEpochS: null,
+    dismissAfterEpochS: null,
+    kind: 'download',
+    stateBytes: new Uint8Array(0),
+  };
+  assert.equal(requestError(sampleReq('live-ok', { live: validLive })), null);
+  assert.notEqual(requestError(sampleReq('live-bad-phase', { live: { ...validLive, phase: 9 } })), null);
+  assert.notEqual(requestError(sampleReq('live-bad-val', { live: { ...validLive, progress: { ...validLive.progress, value: 1.5 } } })), null);
+  assert.notEqual(requestError(sampleReq('live-bad-label', { live: { ...validLive, compactLabel: 'x'.repeat(P.maxNotificationLiveCompactLabelBytes + 1) } })), null);
+  assert.notEqual(requestError(sampleReq('live-bad-state', { live: { ...validLive, stateBytes: new Uint8Array(P.maxNotificationLiveStateBytes + 1) } })), null);
 });
 
 test('the host rejects invalid requests (trigger included) before checking permission', () => {

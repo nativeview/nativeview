@@ -1,6 +1,7 @@
 package io.github.nativeview.notifications;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -31,6 +32,15 @@ public final class NotificationContent {
     public static final int TRIGGER_UNIX_TIMESTAMP_MS = 2;
     public static final int TRIGGER_CALENDAR_DAILY = 3;
     public static final int TRIGGER_CALENDAR_WEEKLY = 4;
+
+    /** {@code LivePhase} raw values. */
+    public static final int LIVE_PHASE_ACTIVE = 0;
+    public static final int LIVE_PHASE_ENDED = 1;
+
+    /** Converts packed {@code 0xRRGGBBAA} color into Android {@code 0xAARRGGBB}. */
+    public static int packedRgbaToArgb(int rgba) {
+        return ((rgba & 0xFF) << 24) | ((rgba >>> 8) & 0x00FF_FFFF);
+    }
 
     /** One interactive notification action mirroring {@code NotificationAction}. */
     public static final class Action {
@@ -136,6 +146,139 @@ public final class NotificationContent {
         }
     }
 
+    /** One segment on a live notification progress track mirroring {@code LiveProgressSegment}. */
+    public static final class LiveSegment {
+        public final int length;
+        public final int colorRgba;
+
+        public LiveSegment(int length, int colorRgba) {
+            this.length = length;
+            this.colorRgba = colorRgba;
+        }
+
+        public int toAndroidArgb() {
+            return packedRgbaToArgb(colorRgba);
+        }
+    }
+
+    /** One milestone point on a live notification progress track mirroring {@code LiveProgressMilestone}. */
+    public static final class LiveMilestone {
+        public final float position;
+        public final Integer colorRgba;
+
+        public LiveMilestone(float position, Integer colorRgba) {
+            this.position = position;
+            this.colorRgba = colorRgba;
+        }
+
+        public Integer toAndroidArgb() {
+            return colorRgba != null ? packedRgbaToArgb(colorRgba) : null;
+        }
+    }
+
+    /** Optional icon URIs for a live notification progress track mirroring {@code LiveProgressIcons}. */
+    public static final class LiveIcons {
+        public final String tracker;
+        public final String start;
+        public final String end;
+
+        public LiveIcons(String tracker, String start, String end) {
+            this.tracker = tracker;
+            this.start = start;
+            this.end = end;
+        }
+    }
+
+    /** Live progress track mirroring {@code LiveProgress}. */
+    public static final class LiveProgress {
+        public final Float value;
+        public final Integer accentRgba;
+        public final List<LiveSegment> segments;
+        public final List<LiveMilestone> milestones;
+        public final Boolean fillByProgress;
+        public final LiveIcons icons;
+
+        public LiveProgress(
+                Float value,
+                Integer accentRgba,
+                List<LiveSegment> segments,
+                List<LiveMilestone> milestones,
+                Boolean fillByProgress,
+                LiveIcons icons) {
+            this.value = value;
+            this.accentRgba = accentRgba;
+            this.segments = freeze(segments);
+            this.milestones = freeze(milestones);
+            this.fillByProgress = fillByProgress;
+            this.icons = icons;
+        }
+    }
+
+    /** Chronometer / countdown timer mirroring {@code LiveTimer}. */
+    public static final class LiveTimer {
+        public final long targetUnixMs;
+        public final boolean countDown;
+
+        public LiveTimer(long targetUnixMs, boolean countDown) {
+            this.targetUnixMs = targetUnixMs;
+            this.countDown = countDown;
+        }
+    }
+
+    /** Universal live notification payload mirroring {@code LiveNotification}. */
+    public static final class Live {
+        public final int phase;
+        public final long rev;
+        public final String compactLabel;
+        public final LiveProgress progress;
+        public final LiveTimer timer;
+        public final Long staleAfterEpochS;
+        public final Long dismissAfterEpochS;
+        public final String kind;
+        private final byte[] stateBytes;
+
+        public Live(
+                int phase,
+                long rev,
+                String compactLabel,
+                LiveProgress progress,
+                LiveTimer timer,
+                Long staleAfterEpochS,
+                Long dismissAfterEpochS,
+                String kind,
+                byte[] stateBytes) {
+            this.phase = phase;
+            this.rev = rev;
+            this.compactLabel = compactLabel;
+            this.progress = progress;
+            this.timer = timer;
+            this.staleAfterEpochS = staleAfterEpochS;
+            this.dismissAfterEpochS = dismissAfterEpochS;
+            this.kind = kind;
+            this.stateBytes = stateBytes != null && stateBytes.length > 0
+                    ? Arrays.copyOf(stateBytes, stateBytes.length)
+                    : new byte[0];
+        }
+
+        public byte[] stateBytes() {
+            return stateBytes.length > 0 ? Arrays.copyOf(stateBytes, stateBytes.length) : new byte[0];
+        }
+
+        public int stateBytesLength() {
+            return stateBytes.length;
+        }
+
+        public boolean isEnded() {
+            return phase == LIVE_PHASE_ENDED;
+        }
+
+        public Live withCompactLabel(String nextCompactLabel) {
+            return new Live(
+                    phase, rev, nextCompactLabel, progress, timer,
+                    staleAfterEpochS, dismissAfterEpochS, kind, stateBytes);
+        }
+    }
+
     public final String id;
     public final String title;
     public final String body;
@@ -154,6 +297,8 @@ public final class NotificationContent {
     public final List<DataEntry> data;
     /** {@code true} when this notification displays a remote push payload. */
     public final boolean isRemote;
+    /** Optional universal live notification payload ({@code null} for standard notifications). */
+    public final Live live;
 
     private NotificationContent(Builder b) {
         this.id = b.id;
@@ -171,6 +316,7 @@ public final class NotificationContent {
         this.attachments = freeze(b.attachments);
         this.data = freeze(b.data);
         this.isRemote = b.isRemote;
+        this.live = b.live;
     }
 
     private static <T> List<T> freeze(List<T> list) {
@@ -210,7 +356,8 @@ public final class NotificationContent {
                 .actions(actions)
                 .attachments(attachments)
                 .data(data)
-                .remote(isRemote);
+                .remote(isRemote)
+                .live(live);
     }
 
     /** Fluent builder for {@link NotificationContent}. */
@@ -230,6 +377,7 @@ public final class NotificationContent {
         private List<Attachment> attachments;
         private List<DataEntry> data;
         private boolean isRemote;
+        private Live live;
 
         Builder(String id, String title) {
             this.id = id;
@@ -251,6 +399,7 @@ public final class NotificationContent {
         public Builder attachments(List<Attachment> v) { this.attachments = v; return this; }
         public Builder data(List<DataEntry> v) { this.data = v; return this; }
         public Builder remote(boolean v) { this.isRemote = v; return this; }
+        public Builder live(Live v) { this.live = v; return this; }
 
         public NotificationContent build() {
             return new NotificationContent(this);

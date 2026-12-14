@@ -279,4 +279,56 @@ void main() {
     expect(client.pollPushMessages(), isEmpty);
     expect(host.pendingRequestCount, 0);
   });
+
+  test('MemoryNotificationsHost live notifications capabilities and monotonic rev', () {
+    final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
+    final client = NotificationsClient(host);
+
+    final caps = client.capabilities();
+    expect(caps.liveSurface, LiveSurfaceKind.userNotification);
+    expect(caps.supportsLivePromoted, isTrue);
+    expect(caps.supportsLiveProgress, isTrue);
+    expect(caps.supportsLiveTimer, isTrue);
+
+    client.scheduleOrShow(
+      notificationRequest(
+        'dl-1',
+        'Downloading',
+        live: liveNotification(
+          rev: 2,
+          compactLabel: '50%',
+          progress: liveProgress(value: 0.5),
+        ),
+      ),
+    );
+    expect(host.activeNotifications.single.live?.rev, 2);
+
+    // Stale rev < last_rev is ignored.
+    client.scheduleOrShow(
+      notificationRequest(
+        'dl-1',
+        'Stale',
+        live: liveNotification(rev: 1, progress: liveProgress(value: 0.1)),
+      ),
+    );
+    expect(host.activeNotifications.single.title, 'Downloading');
+    expect(host.activeNotifications.single.live?.rev, 2);
+
+    // Newer rev updates in place.
+    client.scheduleOrShow(
+      notificationRequest(
+        'dl-1',
+        'Done',
+        live: liveNotification(
+          phase: LivePhase.ended,
+          rev: 3,
+          compactLabel: '100%',
+          progress: liveProgress(value: 1.0),
+        ),
+      ),
+    );
+    expect(host.activeNotifications.single.title, 'Done');
+    expect(host.activeNotifications.single.live?.phase, LivePhase.ended);
+    expect(host.activeNotifications.single.live?.rev, 3);
+  });
 }

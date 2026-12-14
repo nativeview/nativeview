@@ -118,6 +118,7 @@ export function sampleReq(id, overrides = {}) {
     actions: [],
     attachments: [],
     data: [],
+    live: null,
     ...overrides,
   };
 }

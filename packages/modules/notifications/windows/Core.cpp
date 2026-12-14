@@ -182,6 +182,11 @@ void WindowsNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
   c_req.badge = request.badge.value_or(0u);
   c_req.urgency = static_cast<uint8_t>(request.urgency);
   c_req.silent = static_cast<uint8_t>(request.silent ? 1u : 0u);
+  NvNotifCLive c_live{};
+  if (request.live.has_value()) {
+    c_live = nv::notifications_detail::to_c_live(*request.live);
+    c_req.live = &c_live;
+  }
   throw_if_status_error(nv_notifications_win_show(raw_, &c_req),
                         "Windows notifications schedule_or_show failed");
 }

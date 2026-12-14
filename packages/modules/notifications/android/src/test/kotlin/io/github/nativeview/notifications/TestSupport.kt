@@ -22,6 +22,8 @@ internal fun resetNotificationState(ctx: Context) {
         ctx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
     }
     NotificationScheduleStore.save(ctx, emptyList())
+    NotificationLiveStore.clear(ctx)
+    NotificationLivePlatform.resetForTest()
 }
 
 internal fun Application.notificationManager(): NotificationManager =

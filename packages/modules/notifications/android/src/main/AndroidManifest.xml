@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Restores scheduled-notification alarms after a reboot. Exact alarms additionally need the
          app itself to declare SCHEDULE_EXACT_ALARM or USE_EXACT_ALARM; without it schedules fall
          back to inexact alarms. -->

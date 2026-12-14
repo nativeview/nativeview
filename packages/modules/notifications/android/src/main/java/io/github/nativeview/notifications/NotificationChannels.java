@@ -19,6 +19,7 @@ public final class NotificationChannels {
     public static final String CHANNEL_NORMAL = "nv_notifications_normal";
     public static final String CHANNEL_CRITICAL = "nv_notifications_critical";
     public static final String CHANNEL_SILENT = "nv_notifications_silent";
+    public static final String CHANNEL_LIVE = "nv_live_updates";
 
     /** App-defined channel mirroring {@code NotificationChannelSpec}. */
     public static final class Spec {
@@ -61,7 +62,8 @@ public final class NotificationChannels {
 
     static boolean isBuiltIn(String id) {
         return CHANNEL_LOW.equals(id) || CHANNEL_NORMAL.equals(id)
-                || CHANNEL_CRITICAL.equals(id) || CHANNEL_SILENT.equals(id);
+                || CHANNEL_CRITICAL.equals(id) || CHANNEL_SILENT.equals(id)
+                || CHANNEL_LIVE.equals(id);
     }
 
     /** Built-in channel for {@code urgency} / {@code silent} when a request names no channel. */
@@ -76,17 +78,26 @@ public final class NotificationChannels {
         if (readyFor == nm || nm == null || !supported()) return;
         synchronized (LOCK) {
             if (readyFor == nm) return;
-            createIfMissing(nm, CHANNEL_LOW, "Background Notifications", NotificationManager.IMPORTANCE_LOW, false);
-            createIfMissing(nm, CHANNEL_NORMAL, "Notifications", NotificationManager.IMPORTANCE_DEFAULT, false);
-            createIfMissing(nm, CHANNEL_CRITICAL, "Urgent Notifications", NotificationManager.IMPORTANCE_HIGH, false);
-            createIfMissing(nm, CHANNEL_SILENT, "Silent Notifications", NotificationManager.IMPORTANCE_LOW, true);
+            createIfMissing(nm, CHANNEL_LOW, "Background Notifications", null, NotificationManager.IMPORTANCE_LOW, false);
+            createIfMissing(nm, CHANNEL_NORMAL, "Notifications", null, NotificationManager.IMPORTANCE_DEFAULT, false);
+            createIfMissing(nm, CHANNEL_CRITICAL, "Urgent Notifications", null, NotificationManager.IMPORTANCE_HIGH, false);
+            createIfMissing(nm, CHANNEL_SILENT, "Silent Notifications", null, NotificationManager.IMPORTANCE_LOW, true);
+            createIfMissing(
+                    nm,
+                    CHANNEL_LIVE,
+                    "Live Updates",
+                    "Live progress and ongoing activity updates",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                    false);
             readyFor = nm;
         }
     }
 
-    private static void createIfMissing(NotificationManager nm, String id, String name, int importance, boolean silent) {
+    private static void createIfMissing(
+            NotificationManager nm, String id, String name, String description, int importance, boolean silent) {
         if (nm.getNotificationChannel(id) != null) return;
         final NotificationChannel ch = new NotificationChannel(id, name, importance);
+        if (description != null) ch.setDescription(description);
         if (silent) {
             ch.setSound(null, null);
             ch.enableVibration(false);

@@ -12,6 +12,8 @@ typedef struct NvLiveToast {
   NvToastNotification* toast;
   int64_t token;
   wchar_t tag[17];
+  uint64_t live_rev;
+  uint8_t is_live;
 } NvLiveToast;
 
 struct NvToastEngine {

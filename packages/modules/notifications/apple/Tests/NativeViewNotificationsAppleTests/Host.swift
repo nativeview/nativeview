@@ -404,6 +404,16 @@ final class AppleNotificationsHostTests: XCTestCase {
         XCTAssertEqual(caps.maxActions, 4)
         XCTAssertEqual(caps.maxAttachments, 4)
         XCTAssertEqual(caps.pushTransport, .none)
+        #if os(macOS)
+        XCTAssertEqual(caps.liveSurface, .userNotification)
+        XCTAssertFalse(caps.supportsLivePromoted)
+        XCTAssertFalse(caps.supportsLiveProgress)
+        XCTAssertFalse(caps.supportsLiveTimer)
+        #elseif os(iOS)
+        XCTAssertEqual(caps.liveSurface, .activityKit)
+        XCTAssertTrue(caps.supportsLiveProgress)
+        XCTAssertTrue(caps.supportsLiveTimer)
+        #endif
 
         // `swift test` runs unbundled: every OS-backed v2 operation is cleanly unsupported.
         assertStatus(.unsupported) { _ = try host.listPending(surface: surface) }

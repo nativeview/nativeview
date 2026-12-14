@@ -96,9 +96,39 @@ pub mod ffi {
         Custom = 6,
     }
 
+    /// Native OS surface backing live-updating notifications (`NotificationRequest::live`).
+    #[repr(u8)]
+    #[nv_hybrid_enum]
+    pub enum LiveSurfaceKind {
+        /// Live notifications are not supported on this host.
+        None = 0,
+        /// iOS ActivityKit (Lock Screen + Dynamic Island).
+        ActivityKit = 1,
+        /// Android 16+ promoted `Notification.ProgressStyle` Live Updates (API 24–35 ongoing progress fallback).
+        AndroidLiveUpdate = 2,
+        /// Windows 10/11 WinRT Toast with native `<progress>` data-binding updates.
+        WinRtLiveToast = 3,
+        /// macOS `UNUserNotificationCenter` silent in-place replaceable notification.
+        UserNotification = 4,
+        /// Linux `org.freedesktop.Notifications` D-Bus `replaces_id` + `value` progress hint.
+        FreedesktopNotification = 5,
+        /// Web Service Worker `showNotification` / `Notification` API silent `tag` replacement.
+        WebNotification = 6,
+    }
+
+    /// Lifecycle phase of a live notification posted via [`NotificationRequest::live`].
+    #[repr(u8)]
+    #[nv_hybrid_enum]
+    pub enum LivePhase {
+        /// Active ongoing live session (starts if new, updates silently in place if `id` is already active).
+        Active = 0,
+        /// Ended live session — marks non-ongoing and retains until dismissed or `dismiss_after_epoch_s`.
+        Ended = 1,
+    }
+
     /// What the current host supports; check before using a feature.
     #[repr(C)]
-    #[nv_hybrid_struct(size = 16)]
+    #[nv_hybrid_struct(size = 20)]
     pub struct NotificationsCapabilities {
         /// Supports future scheduled notifications (delay / timestamp / calendar).
         #[offset(0)]
@@ -142,11 +172,23 @@ pub mod ffi {
         /// Active remote push transport on this host.
         #[offset(13)]
         pub push_transport: PushTransportKind,
-        /// Reserved; always `0`.
+        /// Native OS surface backing live-updating notifications on this host.
         #[offset(14)]
+        pub live_surface: LiveSurfaceKind,
+        /// OS currently allows promoted live surfaces (Android 16+ `canPostPromotedNotifications()`, iOS `areActivitiesEnabled`).
+        #[offset(15)]
+        pub supports_live_promoted: bool,
+        /// Host renders a native progress track for live notifications.
+        #[offset(16)]
+        pub supports_live_progress: bool,
+        /// Host renders a native live chronometer/countdown timer.
+        #[offset(17)]
+        pub supports_live_timer: bool,
+        /// Reserved; always `0`.
+        #[offset(18)]
         pub reserved0: u8,
         /// Reserved; always `0`.
-        #[offset(15)]
+        #[offset(19)]
         pub reserved1: u8,
     }
 
@@ -226,6 +268,87 @@ pub mod ffi {
         pub value: String,
     }
 
+    /// One colored segment along a live progress track.
+    #[nv_hybrid_struct]
+    pub struct LiveProgressSegment {
+        /// Relative segment length/weight.
+        pub length: u32,
+        /// Packed RGBA color (`0xRRGGBBAA`).
+        pub color_rgba: u32,
+    }
+
+    /// One milestone marker along a live progress track.
+    #[nv_hybrid_struct]
+    pub struct LiveProgressMilestone {
+        /// Normalized position along the track (`0.0..=1.0`).
+        pub position: f32,
+        /// Optional packed RGBA color (`0xRRGGBBAA`).
+        pub color_rgba: Option<u32>,
+    }
+
+    /// Optional progress-track icons (platform-neutral URIs: `res://drawable/<name>`, app-confined `file://`).
+    #[nv_hybrid_struct]
+    pub struct LiveProgressIcons {
+        /// Optional moving tracker icon URI.
+        pub tracker: Option<String>,
+        /// Optional track start icon URI.
+        pub start: Option<String>,
+        /// Optional track end icon URI.
+        pub end: Option<String>,
+    }
+
+    /// Orthogonal progress state for a live notification.
+    #[nv_hybrid_struct]
+    pub struct LiveProgress {
+        /// Normalized progress (`0.0..=1.0`); `None` renders an indeterminate progress bar.
+        pub value: Option<f32>,
+        /// Optional packed RGBA accent color (`0xRRGGBBAA`).
+        pub accent_rgba: Option<u32>,
+        /// Optional segmented progress track breakdown.
+        pub segments: Vec<LiveProgressSegment>,
+        /// Optional milestone markers along the progress track.
+        pub milestones: Vec<LiveProgressMilestone>,
+        /// Optional override for `ProgressStyle.setStyledByProgress` (`None` preserves OS default).
+        pub fill_by_progress: Option<bool>,
+        /// Optional tracker/start/end progress-track icons.
+        pub icons: Option<LiveProgressIcons>,
+    }
+
+    /// Live chronometer or countdown timer attached to a live notification.
+    #[nv_hybrid_struct]
+    pub struct LiveTimer {
+        /// Reference timestamp in Unix epoch milliseconds UTC.
+        pub target_unix_ms: i64,
+        /// `true` for countdown, `false` for elapsed count-up.
+        pub count_down: bool,
+    }
+
+    /// Orthogonal live-session descriptor attached to [`NotificationRequest::live`].
+    ///
+    /// Re-posting with the same [`NotificationRequest::id`] and a non-decreasing `rev` updates
+    /// the active live surface silently in place across iOS, macOS, Android, Windows, Linux, and Web.
+    #[nv_hybrid_struct]
+    pub struct LiveNotification {
+        /// Lifecycle phase (`Active` vs `Ended`).
+        pub phase: LivePhase,
+        /// Monotonic revision number; stale updates (`rev < last_rev`) are ignored.
+        pub rev: u64,
+        /// Optional compact status-bar / Dynamic Island chip / Windows progress override label.
+        pub compact_label: Option<String>,
+        /// Optional progress bar, segmented track, milestones, and icons.
+        pub progress: Option<LiveProgress>,
+        /// Optional live countdown or elapsed timer.
+        pub timer: Option<LiveTimer>,
+        /// Optional UNIX epoch seconds after which the content is considered stale.
+        pub stale_after_epoch_s: Option<i64>,
+        /// Optional UNIX epoch seconds to auto-dismiss an `Ended` live notification.
+        pub dismiss_after_epoch_s: Option<i64>,
+        /// Optional logical activity kind for custom iOS ActivityKit scenes.
+        pub kind: Option<String>,
+        /// Optional compact custom state payload (`<= 2,400 B`) for custom iOS ActivityKit scenes.
+        pub state_bytes: Vec<u8>,
+    }
+
     /// Request to schedule or display a local OS notification.
     ///
     /// Supplying the same `id` replaces an active or pending notification with that identifier
@@ -260,6 +383,8 @@ pub mod ffi {
         pub attachments: Vec<NotificationAttachment>,
         /// Optional bounded key-value application metadata returned on click/reply.
         pub data: Vec<NotificationDataEntry>,
+        /// Optional live-session descriptor enabling silent in-place live updates across all platforms.
+        pub live: Option<LiveNotification>,
     }
 
     /// Custom user-configurable notification channel descriptor (Android `NotificationChannel` / desktop category).
@@ -430,6 +555,12 @@ pub mod ffi {
         /// Push event fired when a foreground or silent background remote push payload arrives.
         #[event]
         fn push_received(&self, message: PushMessageRecord);
+        /// Push event fired when iOS ActivityKit issues or rotates a per-session APNs push token.
+        #[event]
+        fn live_push_token(&self, id: String, token_hex: String);
+        /// Retained push event fired when iOS 17.2+ ActivityKit issues or rotates a push-to-start token.
+        #[event(retained)]
+        fn live_push_to_start_token(&self, token_hex: String);
     }
 }
 pub use ffi::*;

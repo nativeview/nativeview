@@ -541,6 +541,49 @@ static void test_payload_budget(void) {
 }
 
 
+static void test_live_progress(void) {
+  NvNotificationsWinShowRequest req = base_request();
+  NvNotifCLive live;
+  memset(&live, 0, sizeof(live));
+  live.rev = 1u;
+  live.phase = NV_HYBRID_LIVE_PHASE_ACTIVE;
+  live.has_progress = 1u;
+  live.progress_value = 0.65f;
+  live.compact_label.ptr = (const uint8_t*)"65%";
+  live.compact_label.len = 3u;
+  req.subtitle = S("Downloading...");
+  req.live = &live;
+
+  NvToastBuf xml = {0};
+  CHECK(nv_toast_xml_build(&req, 0, &xml));
+  CHECK(contains(&xml, "<progress title=\"Order shipped\" value=\"0.65\" "
+                       "valueStringOverride=\"65%\" status=\"Downloading...\"/>"));
+  CHECK(!contains(&xml, "<audio silent=\"true\"/>"));
+  nv_toast_buf_free(&xml);
+
+  /* Indeterminate progress + silent in-place update + body fallback for status. */
+  req.subtitle = S("");
+  req.silent = 1u;
+  live.progress_indeterminate = 1u;
+  live.compact_label.ptr = NULL;
+  live.compact_label.len = 0u;
+  CHECK(nv_toast_xml_build(&req, 0, &xml));
+  CHECK(contains(&xml, "<progress title=\"Order shipped\" value=\"indeterminate\" "
+                       "status=\"Your parcel is on its way\"/>"));
+  CHECK(!contains(&xml, "valueStringOverride="));
+  CHECK(contains(&xml, "<audio silent=\"true\"/>"));
+  nv_toast_buf_free(&xml);
+
+  /* Validation rejects out-of-range determinate progress and invalid phase. */
+  live.progress_indeterminate = 0u;
+  live.progress_value = 1.5f;
+  CHECK(!nv_toast_request_validate(&req));
+  live.progress_value = 0.5f;
+  CHECK(nv_toast_request_validate(&req));
+  live.phase = 9u;
+  CHECK(!nv_toast_request_validate(&req));
+}
+
 int main(void) {
   test_minimal_payload();
   test_escaping_and_injection();
@@ -551,6 +594,7 @@ int main(void) {
   test_trigger();
   test_single_line_and_blank_optionals();
   test_payload_budget();
+  test_live_progress();
   if (g_failures != 0) {
     fprintf(stderr, "notifications toast_xml tests: %d failure(s)\n", g_failures);
     return 1;

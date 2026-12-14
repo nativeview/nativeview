@@ -230,6 +230,10 @@ test('capabilities without a Service Worker and unsupported operations report ho
   assert.equal(caps.supportsSilentPush, false);
   assert.equal(caps.supportsAppBadge, false);
   assert.equal(caps.pushTransport, 0);
+  assert.equal(caps.liveSurface, 6);
+  assert.equal(caps.supportsLivePromoted, false);
+  assert.equal(caps.supportsLiveProgress, true);
+  assert.equal(caps.supportsLiveTimer, false);
 
   const unsupported = hasCode(rt.Unsupported);
   const channel = { id: 'c', name: 'C', description: null, urgency: 1, silent: false, vibration: true, showBadge: true, groupId: null };
@@ -505,4 +509,40 @@ test('dispose stops scheduled timers; a denied permission at fire time drops the
   mock.timers.tick(1_000);
   assert.equal(created.length, 0);
   assert.deepEqual(other.listPending(), []);
+});
+
+test('live notifications format progress, enforce monotonic rev, and update silently in place', () => {
+  const { created } = installStubNotification('granted');
+  const host = makeHost(undefined);
+  const mkLive = (rev, value, compactLabel = null) => ({
+    phase: 0,
+    rev,
+    compactLabel,
+    progress: { value, accentRgba: null, segments: [], milestones: [], fillByProgress: null, icons: null },
+    timer: null,
+    staleAfterEpochS: null,
+    dismissAfterEpochS: null,
+    kind: null,
+    stateBytes: new Uint8Array(0),
+  });
+
+  host.scheduleOrShow(sampleReq('dl-1', { subtitle: null, body: 'Downloading', live: mkLive(2n, 0.5, '50%') }));
+  assert.equal(created.length, 1);
+  assert.equal(created[0].options.tag, 'dl-1');
+  assert.equal(created[0].options.silent, false);
+  assert.equal(created[0].options.renotify, undefined);
+  assert.ok(created[0].options.body.includes('50%'));
+  assert.ok(created[0].options.body.includes('█████░░░░░ 50%'));
+
+  // Stale rev < last_rev is ignored.
+  host.scheduleOrShow(sampleReq('dl-1', { subtitle: null, body: 'Stale', live: mkLive(1n, 0.1, '10%') }));
+  assert.equal(created.length, 1);
+
+  // Newer rev updates silently in place with tag + renotify: false + silent: true.
+  host.scheduleOrShow(sampleReq('dl-1', { subtitle: null, body: 'Almost done', live: mkLive(3n, 0.8, '80%') }));
+  assert.equal(created.length, 2);
+  assert.equal(created[1].options.tag, 'dl-1');
+  assert.equal(created[1].options.silent, true);
+  assert.equal(created[1].options.renotify, false);
+  assert.ok(created[1].options.body.includes('████████░░ 80%'));
 });

@@ -352,4 +352,32 @@ void main() {
     expect(() => validatePushMessage(msg(title: 'a\u0000b')), throwsInvalid);
     expect(() => validatePushMessage(msg(body: 'lone \uD83D')), throwsInvalid);
   });
+
+  test('live notifications validate rev, progress bounds, compact label, and state bytes', () {
+    validateLiveNotification(
+      liveNotification(
+        rev: 1,
+        compactLabel: '65%',
+        kind: 'download',
+        progress: liveProgress(value: 0.65),
+      ),
+    );
+    expect(() => validateLiveNotification(liveNotification(rev: -1)), throwsInvalid);
+    expect(
+      () => validateLiveNotification(liveNotification(progress: liveProgress(value: 1.5))),
+      throwsInvalid,
+    );
+    expect(
+      () => validateLiveNotification(liveNotification(progress: liveProgress(value: double.nan))),
+      throwsInvalid,
+    );
+    expect(
+      () => validateLiveNotification(
+        liveNotification(
+          compactLabel: 'x' * (NvNotificationsPolicy.maxNotificationLiveCompactLabelBytes + 1),
+        ),
+      ),
+      throwsInvalid,
+    );
+  });
 }

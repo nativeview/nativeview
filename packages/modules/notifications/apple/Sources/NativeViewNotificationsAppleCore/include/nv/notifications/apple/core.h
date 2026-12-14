@@ -48,6 +48,15 @@ extern "C" {
 /* Matches `PushTransportKind::Apns`. */
 #define NV_NOTIFICATIONS_PUSH_TRANSPORT_APNS 1u
 
+/* Matches `LiveSurfaceKind`. */
+#define NV_NOTIFICATIONS_LIVE_SURFACE_NONE 0u
+#define NV_NOTIFICATIONS_LIVE_SURFACE_ACTIVITY_KIT 1u
+#define NV_NOTIFICATIONS_LIVE_SURFACE_USER_NOTIFICATION 4u
+
+/* Matches `LivePhase`. */
+#define NV_NOTIFICATIONS_LIVE_PHASE_ACTIVE 0u
+#define NV_NOTIFICATIONS_LIVE_PHASE_ENDED 1u
+
 /* `ForegroundPresentation` bit flags for `nv_notifications_apple_set_foreground_presentation`. */
 #define NV_NOTIFICATIONS_FG_BANNER 0x1u
 #define NV_NOTIFICATIONS_FG_SOUND 0x2u
@@ -122,6 +131,25 @@ typedef struct NvNotificationsAppleTrigger {
   uint8_t repeats;
 } NvNotificationsAppleTrigger;
 
+/* Borrowed live-session descriptor (`LiveNotification`) attached to `NvNotificationsAppleShowRequest`. */
+typedef struct NvNotificationsAppleLive {
+  uint64_t rev;
+  NvNotificationsAppleStr compact_label;
+  int64_t timer_target_unix_ms;
+  int64_t dismiss_after_epoch_s;
+  int64_t stale_after_epoch_s;
+  float progress_value;
+  uint32_t accent_rgba;
+  uint8_t phase;
+  uint8_t has_progress;
+  uint8_t progress_indeterminate;
+  uint8_t has_accent;
+  uint8_t has_timer;
+  uint8_t timer_count_down;
+  uint8_t has_dismiss_after;
+  uint8_t has_stale_after;
+} NvNotificationsAppleLive;
+
 typedef struct NvNotificationsAppleShowRequest {
   NvNotificationsAppleStr id;
   NvNotificationsAppleStr title;
@@ -141,6 +169,7 @@ typedef struct NvNotificationsAppleShowRequest {
   uint8_t has_badge;
   uint8_t urgency;
   uint8_t silent;
+  const NvNotificationsAppleLive* live;
 } NvNotificationsAppleShowRequest;
 
 /* One interaction (click / action / inline reply / dismissal). All slices are borrowed for the
@@ -196,6 +225,10 @@ typedef struct NvNotificationsAppleCapabilities {
   uint8_t max_actions;
   uint8_t max_attachments;
   uint8_t push_transport;
+  uint8_t live_surface;
+  uint8_t supports_live_promoted;
+  uint8_t supports_live_progress;
+  uint8_t supports_live_timer;
 } NvNotificationsAppleCapabilities;
 
 typedef void (*nv_notifications_apple_event_cb)(void* ctx, const NvNotificationsAppleEvent* ev);

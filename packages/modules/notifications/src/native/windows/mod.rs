@@ -269,6 +269,40 @@ impl OsHost {
                 repeats: t.repeats,
                 exact: t.exact,
             });
+        let raw_live = req.live.as_ref().map(|live| {
+            let (has_progress, progress_value, progress_indeterminate, has_accent, accent_rgba) =
+                match live.progress.as_ref() {
+                    Some(p) => (
+                        1u8,
+                        p.value.unwrap_or(0.0),
+                        u8::from(p.value.is_none()),
+                        u8::from(p.accent_rgba.is_some()),
+                        p.accent_rgba.unwrap_or(0),
+                    ),
+                    None => (0u8, 0.0, 0u8, 0u8, 0u32),
+                };
+            let (has_timer, timer_target_unix_ms, timer_count_down) = match live.timer.as_ref() {
+                Some(t) => (1u8, t.target_unix_ms, u8::from(t.count_down)),
+                None => (0u8, 0i64, 0u8),
+            };
+            crate::c_abi::NvNotifCLive {
+                rev: live.rev,
+                compact_label: crate::c_abi::NvNotifCStr::borrow_opt(live.compact_label.as_deref()),
+                timer_target_unix_ms,
+                dismiss_after_epoch_s: live.dismiss_after_epoch_s.unwrap_or(0),
+                stale_after_epoch_s: live.stale_after_epoch_s.unwrap_or(0),
+                progress_value,
+                accent_rgba,
+                phase: live.phase as u8,
+                has_progress,
+                progress_indeterminate,
+                has_accent,
+                has_timer,
+                timer_count_down,
+                has_dismiss_after: u8::from(live.dismiss_after_epoch_s.is_some()),
+                has_stale_after: u8::from(live.stale_after_epoch_s.is_some()),
+            }
+        });
         let raw_req = RawShowRequest {
             id: RawStr::of(&req.id),
             title: RawStr::of(&req.title),
@@ -286,6 +320,7 @@ impl OsHost {
             has_badge: u8::from(req.badge.is_some()),
             urgency: req.urgency as u8,
             silent: u8::from(req.silent),
+            live: raw_live.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
         };
         // SAFETY: all pointers borrow from `req` and the local vectors for this synchronous call.
         status(unsafe { nv_notifications_win_rs_show(self.handle.raw()?, &raw_req) })
@@ -314,8 +349,8 @@ fn raw_toast_config(config: &WindowsToastConfig) -> RawToastConfig {
 impl PlatformHost for OsHost {
     fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
         // `NvHybridNotificationsCapabilities` byte layout (spec `#[offset]` attributes).
-        let mut b = [0u8; 16];
-        // SAFETY: `b` holds the 16-byte POD written by the core.
+        let mut b = [0u8; 20];
+        // SAFETY: `b` holds the 20-byte POD written by the core.
         status(unsafe {
             nv_notifications_win_rs_capabilities(self.handle.raw()?, b.as_mut_ptr())
         })?;
@@ -334,6 +369,11 @@ impl PlatformHost for OsHost {
             max_actions: b[11],
             max_attachments: b[12],
             push_transport: PushTransportKind::from_repr(b[13]).unwrap_or(PushTransportKind::None),
+            live_surface: crate::spec::LiveSurfaceKind::from_repr(b[14])
+                .unwrap_or(crate::spec::LiveSurfaceKind::None),
+            supports_live_promoted: b[15] != 0,
+            supports_live_progress: b[16] != 0,
+            supports_live_timer: b[17] != 0,
             reserved0: 0,
             reserved1: 0,
         })

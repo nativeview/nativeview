@@ -10,15 +10,17 @@ use crate::contract::{
     MAX_NOTIFICATION_BODY_BYTES, MAX_NOTIFICATION_CHANNEL_DESC_BYTES,
     MAX_NOTIFICATION_CHANNEL_ID_BYTES, MAX_NOTIFICATION_CHANNEL_NAME_BYTES,
     MAX_NOTIFICATION_DATA_ENTRIES, MAX_NOTIFICATION_DATA_KEY_BYTES,
-    MAX_NOTIFICATION_DATA_VALUE_BYTES, MAX_NOTIFICATION_ID_BYTES, MAX_NOTIFICATION_MIME_TYPE_BYTES,
-    MAX_NOTIFICATION_PUSH_TOKEN_BYTES, MAX_NOTIFICATION_REPLY_BYTES,
-    MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES, MAX_NOTIFICATION_TITLE_BYTES,
-    MAX_NOTIFICATION_URL_BYTES,
+    MAX_NOTIFICATION_DATA_VALUE_BYTES, MAX_NOTIFICATION_ID_BYTES,
+    MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES, MAX_NOTIFICATION_LIVE_MILESTONES,
+    MAX_NOTIFICATION_LIVE_SEGMENTS, MAX_NOTIFICATION_LIVE_STATE_BYTES,
+    MAX_NOTIFICATION_MIME_TYPE_BYTES, MAX_NOTIFICATION_PUSH_TOKEN_BYTES,
+    MAX_NOTIFICATION_REPLY_BYTES, MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES,
+    MAX_NOTIFICATION_TITLE_BYTES, MAX_NOTIFICATION_URL_BYTES,
 };
 use crate::spec::{
-    NotificationAction, NotificationActionKind, NotificationAttachment, NotificationChannelSpec,
-    NotificationDataEntry, NotificationRequest, NotificationTrigger, NotificationTriggerKind,
-    PushMessageRecord, PushRegisterConfig,
+    LiveNotification, NotificationAction, NotificationActionKind, NotificationAttachment,
+    NotificationChannelSpec, NotificationDataEntry, NotificationRequest, NotificationTrigger,
+    NotificationTriggerKind, PushMessageRecord, PushRegisterConfig,
 };
 
 #[inline]
@@ -511,6 +513,59 @@ pub fn validate_notification_request(req: &NotificationRequest) -> Result<(), Nv
     }
 
     validate_notification_data(&req.data)?;
+    if let Some(live) = req.live.as_ref() {
+        validate_live_notification(live)?;
+    }
+    Ok(())
+}
+
+/// Validates a [`LiveNotification`] payload (zero allocation).
+pub fn validate_live_notification(live: &LiveNotification) -> Result<(), NvModStatus> {
+    if let Some(label) = live.compact_label.as_deref()
+        && (label.len() > MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES || label.as_bytes().contains(&0))
+    {
+        return Err(NvModStatus::InvalidArg);
+    }
+    if let Some(kind) = live.kind.as_deref() {
+        validate_notification_id(kind)?;
+    }
+    if live.state_bytes.len() > MAX_NOTIFICATION_LIVE_STATE_BYTES {
+        return Err(NvModStatus::InvalidArg);
+    }
+    if let Some(prog) = live.progress.as_ref() {
+        if let Some(v) = prog.value
+            && (!v.is_finite() || !(0.0..=1.0).contains(&v))
+        {
+            return Err(NvModStatus::InvalidArg);
+        }
+        if prog.segments.len() > MAX_NOTIFICATION_LIVE_SEGMENTS
+            || prog.milestones.len() > MAX_NOTIFICATION_LIVE_MILESTONES
+        {
+            return Err(NvModStatus::InvalidArg);
+        }
+        for ms in &prog.milestones {
+            if !ms.position.is_finite() || !(0.0..=1.0).contains(&ms.position) {
+                return Err(NvModStatus::InvalidArg);
+            }
+        }
+        if let Some(icons) = prog.icons.as_ref() {
+            for uri in [
+                icons.tracker.as_deref(),
+                icons.start.as_deref(),
+                icons.end.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if uri.is_empty()
+                    || uri.len() > MAX_NOTIFICATION_ATTACHMENT_URI_BYTES
+                    || uri.bytes().any(is_ascii_control)
+                {
+                    return Err(NvModStatus::InvalidArg);
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -561,6 +616,16 @@ pub fn sanitize_notification_request(
     for entry in &mut req.data {
         if let Cow::Owned(clean) = sanitize_body(&entry.value) {
             entry.value = clean;
+        }
+    }
+    if let Some(live) = req.live.as_mut()
+        && let Some(label) = live.compact_label.as_mut()
+    {
+        if let Cow::Owned(clean) = sanitize_single_line(label) {
+            *label = clean;
+        }
+        if !has_visible_content(label) {
+            live.compact_label = None;
         }
     }
     Ok(req)

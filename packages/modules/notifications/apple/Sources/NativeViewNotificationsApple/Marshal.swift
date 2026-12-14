@@ -36,6 +36,7 @@ func withAppleShowRequest<R>(
     let id = arena.add(request.id), title = arena.add(request.title), text = arena.add(request.body)
     let subtitle = arena.add(request.subtitle), tag = arena.add(request.tag)
     let channel = arena.add(request.channelId), url = arena.add(request.url)
+    let liveCompact = arena.add(request.live?.compactLabel)
     let actions = request.actions.map {
         ActionRanges(
             id: arena.add($0.id), label: arena.add($0.label),
@@ -66,6 +67,25 @@ func withAppleShowRequest<R>(
         return cActions.withUnsafeBufferPointer { actBuf in
             cAttachments.withUnsafeBufferPointer { attBuf in
                 cData.withUnsafeBufferPointer { dataBuf in
+                    let cLive = request.live.map { lv in
+                        NvNotificationsAppleLive(
+                            rev: lv.rev,
+                            compact_label: s(liveCompact),
+                            timer_target_unix_ms: lv.timer?.targetUnixMs ?? 0,
+                            dismiss_after_epoch_s: lv.dismissAfterEpochS ?? 0,
+                            stale_after_epoch_s: lv.staleAfterEpochS ?? 0,
+                            progress_value: lv.progress?.value ?? 0,
+                            accent_rgba: lv.progress?.accentRgba ?? 0,
+                            phase: lv.phase.rawValue,
+                            has_progress: lv.progress != nil ? 1 : 0,
+                            progress_indeterminate: (lv.progress != nil && lv.progress?.value == nil) ? 1 : 0,
+                            has_accent: lv.progress?.accentRgba != nil ? 1 : 0,
+                            has_timer: lv.timer != nil ? 1 : 0,
+                            timer_count_down: lv.timer?.countDown == true ? 1 : 0,
+                            has_dismiss_after: lv.dismissAfterEpochS != nil ? 1 : 0,
+                            has_stale_after: lv.staleAfterEpochS != nil ? 1 : 0
+                        )
+                    }
                     var req = NvNotificationsAppleShowRequest(
                         id: s(id), title: s(title), body: s(text), subtitle: s(subtitle), tag: s(tag),
                         channel_id: s(channel), url: s(url),
@@ -74,8 +94,15 @@ func withAppleShowRequest<R>(
                         data: dataBuf.baseAddress, data_count: dataBuf.count,
                         trigger: trigger,
                         badge: request.badge ?? 0, has_badge: request.badge != nil ? 1 : 0,
-                        urgency: request.urgency.rawValue, silent: request.silent ? 1 : 0
+                        urgency: request.urgency.rawValue, silent: request.silent ? 1 : 0,
+                        live: nil
                     )
+                    if var cLive {
+                        return withUnsafePointer(to: &cLive) { livePtr in
+                            req.live = livePtr
+                            return body(&req)
+                        }
+                    }
                     return body(&req)
                 }
             }

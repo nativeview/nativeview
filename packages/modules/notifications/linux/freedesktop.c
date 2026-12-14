@@ -55,8 +55,21 @@ GVariant* nv_linux_fdo_build_notify(const NvNotifCShowRequest* req, const NvLinu
   g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
   const guchar urgency = (req->urgency <= 2u) ? (guchar)req->urgency : (guchar)1u;
   g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(urgency));
-  if (req->silent != 0u) {
+  if (req->silent != 0u || (req->live != NULL && opts->replaces_id != 0u)) {
     g_variant_builder_add(&hints, "{sv}", "suppress-sound", g_variant_new_boolean(TRUE));
+  }
+  if (req->live != NULL) {
+    const NvNotifCLive* lv = req->live;
+    if (lv->has_progress && !lv->progress_indeterminate &&
+        lv->progress_value >= 0.0f && lv->progress_value <= 1.0f) {
+      gint32 pct = (gint32)(lv->progress_value * 100.0f + 0.5f);
+      if (pct < 0) pct = 0;
+      if (pct > 100) pct = 100;
+      g_variant_builder_add(&hints, "{sv}", "value", g_variant_new_int32(pct));
+    }
+    g_variant_builder_add(
+        &hints, "{sv}", "resident",
+        g_variant_new_boolean(lv->phase == NV_HYBRID_LIVE_PHASE_ACTIVE ? TRUE : FALSE));
   }
   if (req->tag.len > 0u) {
     gchar* tag = g_strndup((const gchar*)req->tag.ptr, (gsize)req->tag.len);

@@ -58,6 +58,25 @@ void nv_notifications_apple_capabilities(NvNotificationsAppleCapabilities* out) 
   out->supports_silent_push = remote_push;
   out->supports_foreground_policy = 1u;
   out->push_transport = remote_push ? (uint8_t)NV_NOTIFICATIONS_PUSH_TRANSPORT_APNS : 0u;
+#if TARGET_OS_IOS
+  if (@available(iOS 16.1, *)) {
+    out->live_surface = NV_NOTIFICATIONS_LIVE_SURFACE_ACTIVITY_KIT;
+    out->supports_live_promoted = 0u;
+    out->supports_live_progress = 1u;
+    out->supports_live_timer = 1u;
+  } else {
+    out->live_surface = NV_NOTIFICATIONS_LIVE_SURFACE_USER_NOTIFICATION;
+  }
+#elif TARGET_OS_OSX
+  out->live_surface = NV_NOTIFICATIONS_LIVE_SURFACE_USER_NOTIFICATION;
+  out->supports_live_promoted = 0u;
+  out->supports_live_progress = 0u;
+  out->supports_live_timer = 0u;
+#elif !TARGET_OS_TV
+  out->live_surface = NV_NOTIFICATIONS_LIVE_SURFACE_USER_NOTIFICATION;
+#else
+  out->live_surface = NV_NOTIFICATIONS_LIVE_SURFACE_NONE;
+#endif
 }
 
 /* ARC-exception-safe thin `@try` wrappers: zero strong locals inside `@try`. */

@@ -4,6 +4,8 @@
 /// The generated spec classes require every field; these helpers fill the same defaults as Rust.
 library;
 
+import 'dart:typed_data';
+
 import 'notifications_hybrid_types.generated.dart';
 
 /// Immediate, normal-urgency notification request with `id` and `title`.
@@ -22,6 +24,7 @@ NotificationRequest notificationRequest(
   List<NotificationAction> actions = const <NotificationAction>[],
   List<NotificationAttachment> attachments = const <NotificationAttachment>[],
   List<NotificationDataEntry> data = const <NotificationDataEntry>[],
+  LiveNotification? live,
 }) =>
     NotificationRequest(
       id: id,
@@ -38,6 +41,49 @@ NotificationRequest notificationRequest(
       actions: actions,
       attachments: attachments,
       data: data,
+      live: live,
+    );
+
+/// Live-session descriptor attached to [NotificationRequest.live].
+LiveNotification liveNotification({
+  LivePhase phase = LivePhase.active,
+  int rev = 0,
+  String? compactLabel,
+  LiveProgress? progress,
+  LiveTimer? timer,
+  int? staleAfterEpochS,
+  int? dismissAfterEpochS,
+  String? kind,
+  Uint8List? stateBytes,
+}) =>
+    LiveNotification(
+      phase: phase,
+      rev: rev,
+      compactLabel: compactLabel,
+      progress: progress,
+      timer: timer,
+      staleAfterEpochS: staleAfterEpochS,
+      dismissAfterEpochS: dismissAfterEpochS,
+      kind: kind,
+      stateBytes: stateBytes ?? Uint8List(0),
+    );
+
+/// Progress descriptor for [LiveNotification.progress].
+LiveProgress liveProgress({
+  double? value,
+  int? accentRgba,
+  List<LiveProgressSegment> segments = const <LiveProgressSegment>[],
+  List<LiveProgressMilestone> milestones = const <LiveProgressMilestone>[],
+  bool? fillByProgress,
+  LiveProgressIcons? icons,
+}) =>
+    LiveProgress(
+      value: value,
+      accentRgba: accentRgba,
+      segments: segments,
+      milestones: milestones,
+      fillByProgress: fillByProgress,
+      icons: icons,
     );
 
 /// Standard action button (foreground by default; set [foreground] `false` to handle in background).
@@ -159,6 +205,10 @@ NotificationsCapabilities notificationsCapabilities({
   int maxActions = 0,
   int maxAttachments = 0,
   PushTransportKind pushTransport = PushTransportKind.none,
+  LiveSurfaceKind liveSurface = LiveSurfaceKind.none,
+  bool supportsLivePromoted = false,
+  bool supportsLiveProgress = false,
+  bool supportsLiveTimer = false,
 }) =>
     NotificationsCapabilities(
       supportsScheduling: supportsScheduling,
@@ -175,6 +225,10 @@ NotificationsCapabilities notificationsCapabilities({
       maxActions: maxActions,
       maxAttachments: maxAttachments,
       pushTransport: pushTransport,
+      liveSurface: liveSurface,
+      supportsLivePromoted: supportsLivePromoted,
+      supportsLiveProgress: supportsLiveProgress,
+      supportsLiveTimer: supportsLiveTimer,
       reserved0: 0,
       reserved1: 0,
     );

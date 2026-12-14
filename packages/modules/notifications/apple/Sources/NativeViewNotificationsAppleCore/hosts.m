@@ -1,10 +1,20 @@
 /* Host registry, event fan-out, cold-launch replay, and per-host pending operations. */
 #import "shared.h"
 
+#import <math.h>
 #import <pthread.h>
 #import <stdatomic.h>
 #import <stdlib.h>
 #import <string.h>
+
+@interface NvnLiveEntry : NSObject
+@property(nonatomic) uint64_t lastRev;
+@property(nonatomic) BOOL active;
+@property(nonatomic) uint64_t generation;
+@end
+
+@implementation NvnLiveEntry
+@end
 
 @implementation NvnEvent
 @end
@@ -26,6 +36,8 @@ struct NvNotificationsAppleHost {
   uint8_t ready;
   /* Items fanned out while the host was still replaying the cold buffer (owned, CF-retained). */
   void* queued;
+  /* Per-host live notification tracking (`NSMutableDictionary<NSString*, NvnLiveEntry*>`, CF-retained). */
+  void* live_map;
 };
 
 typedef struct NvnOp {
@@ -221,6 +233,7 @@ NvNotificationsAppleHost* nv_notifications_apple_create(const NvNotificationsApp
   if (cbs != NULL) host->cbs = *cbs;
   atomic_init(&host->destroyed, 0u);
   host->queued = (void*)CFBridgingRetain([NSMutableArray array]);
+  host->live_map = (void*)CFBridgingRetain([NSMutableDictionary dictionary]);
   nv_notifications_apple_install();
   @autoreleasepool {
     pthread_mutex_lock(&g_mu);
@@ -268,9 +281,12 @@ void nv_notifications_apple_destroy(NvNotificationsAppleHost* host) {
   host->destroy_frees = free_now ? 1u : 0u;
   void* queued = host->queued;
   host->queued = NULL;
+  void* live_map = host->live_map;
+  host->live_map = NULL;
   while (host->in_flight > own) pthread_cond_wait(&g_cond, &g_mu);
   pthread_mutex_unlock(&g_mu);
   if (queued != NULL) CFBridgingRelease(queued);
+  if (live_map != NULL) CFBridgingRelease(live_map);
   /* Destroyed from inside its own callback: the outermost frame frees it in `nvn_unpin`. */
   if (free_now) free(host);
 }
@@ -343,4 +359,178 @@ void nvn_fail_ops_for_host(NvNotificationsAppleHost* host) {
 void nv_notifications_apple_cancel_request(NvNotificationsAppleHost* host, uint64_t seq) {
   if (host == NULL || seq == 0u) return;
   nvn_op_complete(host, seq, NVN_OP_ANY, nvn_op_status(NV_NOTIFICATIONS_APPLE_CANCELLED));
+}
+
+/* ---- per-host live notification state & formatting ----------------------------------------- */
+
+NvnLivePlan nvn_live_begin(
+    NvNotificationsAppleHost* host,
+    NSString* notif_id,
+    const NvNotificationsAppleLive* live,
+    int64_t now_epoch_s) {
+  NvnLivePlan plan;
+  memset(&plan, 0, sizeof(plan));
+  if (host == NULL || notif_id == nil || live == NULL) return plan;
+  pthread_mutex_lock(&g_mu);
+  NSMutableDictionary<NSString*, NvnLiveEntry*>* map =
+      host->live_map != NULL ? (__bridge NSMutableDictionary*)host->live_map : nil;
+  if (map == nil) {
+    pthread_mutex_unlock(&g_mu);
+    return plan;
+  }
+  NvnLiveEntry* entry = map[notif_id];
+  if (entry != nil && live->rev < entry.lastRev) {
+    pthread_mutex_unlock(&g_mu);
+    plan.action = NVN_LIVE_ACTION_IGNORE_STALE;
+    return plan;
+  }
+  BOOL was_active = entry != nil && entry.active;
+  if (entry == nil) {
+    if (map.count >= (NSUInteger)NV_MAX_NOTIFICATION_PENDING_EVENTS) {
+      NSString* firstKey = map.allKeys.firstObject;
+      if (firstKey != nil) [map removeObjectForKey:firstKey];
+    }
+    entry = [[NvnLiveEntry alloc] init];
+    map[notif_id] = entry;
+  }
+  entry.lastRev = live->rev;
+  entry.generation += 1u;
+  plan.host_id = host->id;
+  plan.generation = entry.generation;
+  plan.suppress_sound = was_active ? 1u : 0u;
+  if (live->phase == NV_NOTIFICATIONS_LIVE_PHASE_ENDED) {
+    if (live->has_dismiss_after != 0u) {
+      if (live->dismiss_after_epoch_s <= now_epoch_s) {
+        [map removeObjectForKey:notif_id];
+        plan.action = NVN_LIVE_ACTION_CANCEL_NOW;
+      } else {
+        uint64_t delta = (uint64_t)live->dismiss_after_epoch_s - (uint64_t)now_epoch_s;
+        entry.active = NO;
+        plan.action = NVN_LIVE_ACTION_POST;
+        plan.schedule_dismiss = 1u;
+        plan.dismiss_delay_s = (double)delta;
+      }
+    } else {
+      entry.active = NO;
+      plan.action = NVN_LIVE_ACTION_POST;
+    }
+  } else {
+    entry.active = YES;
+    plan.action = NVN_LIVE_ACTION_POST;
+  }
+  pthread_mutex_unlock(&g_mu);
+  return plan;
+}
+
+void nvn_live_clear(NvNotificationsAppleHost* host, NSString* notif_id) {
+  if (host == NULL || notif_id == nil) return;
+  pthread_mutex_lock(&g_mu);
+  if (host->live_map != NULL) {
+    [(__bridge NSMutableDictionary*)host->live_map removeObjectForKey:notif_id];
+  }
+  pthread_mutex_unlock(&g_mu);
+}
+
+void nvn_live_clear_all(NvNotificationsAppleHost* host) {
+  if (host == NULL) return;
+  pthread_mutex_lock(&g_mu);
+  if (host->live_map != NULL) {
+    [(__bridge NSMutableDictionary*)host->live_map removeAllObjects];
+  }
+  pthread_mutex_unlock(&g_mu);
+}
+
+BOOL nvn_live_check_generation(uint64_t host_id, NSString* notif_id, uint64_t generation) {
+  if (host_id == 0u || notif_id == nil) return NO;
+  pthread_mutex_lock(&g_mu);
+  NvNotificationsAppleHost* host = g_hosts;
+  while (host != NULL && host->id != host_id) host = host->next;
+  if (host == NULL || atomic_load(&host->destroyed) != 0u || host->live_map == NULL) {
+    pthread_mutex_unlock(&g_mu);
+    return NO;
+  }
+  NSMutableDictionary<NSString*, NvnLiveEntry*>* map = (__bridge NSMutableDictionary*)host->live_map;
+  NvnLiveEntry* entry = map[notif_id];
+  BOOL matched = entry != nil && entry.generation == generation;
+  if (matched) [map removeObjectForKey:notif_id];
+  pthread_mutex_unlock(&g_mu);
+  return matched;
+}
+
+static BOOL nvn_contains_piece(NSString* haystack, NSString* needle) {
+  return haystack != nil && needle != nil && needle.length > 0u && [haystack containsString:needle];
+}
+
+NSString* nvn_live_format_subtitle(
+    NSString* subtitle,
+    NSString* body,
+    NSString* compact_label,
+    uint8_t has_progress,
+    uint8_t progress_indeterminate,
+    float progress_value) {
+  NSString* result = subtitle.length > 0u ? subtitle : nil;
+  if (compact_label != nil && compact_label.length > 0u &&
+      !nvn_contains_piece(result, compact_label) && !nvn_contains_piece(body, compact_label)) {
+    result = result != nil ? [NSString stringWithFormat:@"%@ \u00B7 %@", result, compact_label] : compact_label;
+  }
+  if (has_progress != 0u && progress_indeterminate == 0u && isfinite(progress_value)) {
+    double clamped = fmin(1.0, fmax(0.0, (double)progress_value));
+    NSString* pct = [NSString stringWithFormat:@"%lld%%", (long long)llround(clamped * 100.0)];
+    if (!nvn_contains_piece(result, pct) && !nvn_contains_piece(body, pct)) {
+      result = result != nil ? [NSString stringWithFormat:@"%@ \u00B7 %@", result, pct] : pct;
+    }
+  }
+  return result != nil ? nvn_bounded(result, (size_t)NV_MAX_NOTIFICATION_SUBTITLE_BYTES) : nil;
+}
+
+void nvn_live_plan_for_testing(
+    NvNotificationsAppleHost* host,
+    const char* notif_id,
+    const char* subtitle,
+    const char* body,
+    const NvNotificationsAppleLive* live,
+    int64_t now_epoch_s,
+    uint8_t* out_action,
+    uint8_t* out_suppress_sound,
+    uint8_t* out_schedule_dismiss,
+    double* out_dismiss_delay_s,
+    char* out_subtitle,
+    size_t out_subtitle_cap) {
+  @autoreleasepool {
+    NSString* nid = notif_id != NULL ? [NSString stringWithUTF8String:notif_id] : nil;
+    NvnLivePlan plan = nvn_live_begin(host, nid, live, now_epoch_s);
+    if (out_action != NULL) *out_action = plan.action;
+    if (out_suppress_sound != NULL) *out_suppress_sound = plan.suppress_sound;
+    if (out_schedule_dismiss != NULL) *out_schedule_dismiss = plan.schedule_dismiss;
+    if (out_dismiss_delay_s != NULL) *out_dismiss_delay_s = plan.dismiss_delay_s;
+    if (out_subtitle != NULL && out_subtitle_cap > 0u) {
+      out_subtitle[0] = '\0';
+      if (live != NULL && plan.action == NVN_LIVE_ACTION_POST) {
+        NSString* sub = subtitle != NULL ? [NSString stringWithUTF8String:subtitle] : nil;
+        NSString* b = body != NULL ? [NSString stringWithUTF8String:body] : nil;
+        NSString* compact = nvn_string(live->compact_label);
+        NSString* formatted = nvn_live_format_subtitle(
+            sub, b, compact, live->has_progress, live->progress_indeterminate, live->progress_value);
+        if (formatted != nil) {
+          const char* utf8 = formatted.UTF8String;
+          if (utf8 != NULL) {
+            size_t len = strlen(utf8);
+            if (len >= out_subtitle_cap) len = out_subtitle_cap - 1u;
+            memcpy(out_subtitle, utf8, len);
+            out_subtitle[len] = '\0';
+          }
+        }
+      }
+    }
+  }
+}
+
+void nvn_live_clear_for_testing(NvNotificationsAppleHost* host, const char* notif_id) {
+  @autoreleasepool {
+    if (notif_id != NULL) nvn_live_clear(host, [NSString stringWithUTF8String:notif_id]);
+  }
+}
+
+void nvn_live_clear_all_for_testing(NvNotificationsAppleHost* host) {
+  @autoreleasepool { nvn_live_clear_all(host); }
 }
