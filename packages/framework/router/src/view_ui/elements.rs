@@ -13,7 +13,8 @@ use nativeview_view::{AnyView, AriaProps, ChildTarget, Match, MountCx, Node, Vie
 use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
 use crate::route::Routable;
 
-use super::back::{render_edge_swipe_outlet, BackGestureState};
+use super::back::BackGestureState;
+use super::retention::{RetainedOutlet, RetentionPolicy};
 use super::{use_active_modal, use_router, Navigator, RouteRenderer};
 
 #[derive(Clone)]
@@ -47,39 +48,39 @@ impl<V: View> View for TrackRouterNodeView<V> {
     }
 }
 
+fn wrap_outlet_devtools<R: Routable>(route: &R, view: AnyView) -> AnyView {
+    #[cfg(feature = "devtools")]
+    {
+        AnyView::new(TrackRouterNodeView {
+            kind: RouterNodeKind::Outlet,
+            target_path: Some(route.to_path()),
+            inner: view,
+        })
+    }
+    #[cfg(not(feature = "devtools"))]
+    {
+        let _ = route;
+        view
+    }
+}
+
 pub(crate) fn make_outlet_context<R: Routable>(
-    scope: ScopeId,
     nav: Navigator<R>,
     renderer: RouteRenderer<R>,
+    policy: RetentionPolicy,
     edge_swipe_enabled: bool,
     gesture: BackGestureState,
 ) -> OutletContext {
-    let route_memo = Memo::new_in_scope(scope, move || {
-        let _ = nav.rev.get();
-        nav.current_route()
-    });
     OutletContext {
         render: Rc::new(move || {
-            let r = renderer.clone();
-            if edge_swipe_enabled {
-                render_edge_swipe_outlet(scope, nav, r, route_memo, gesture)
-            } else {
-                AnyView::new(Match::new(route_memo, move |route| {
-                    let view = r.render(route);
-                    #[cfg(feature = "devtools")]
-                    {
-                        AnyView::new(TrackRouterNodeView {
-                            kind: RouterNodeKind::Outlet,
-                            target_path: Some(route.to_path()),
-                            inner: view,
-                        })
-                    }
-                    #[cfg(not(feature = "devtools"))]
-                    {
-                        view
-                    }
-                }))
-            }
+            AnyView::new(RetainedOutlet {
+                nav,
+                renderer: renderer.clone(),
+                policy,
+                edge_swipe_enabled,
+                gesture,
+                wrap_devtools: wrap_outlet_devtools::<R>,
+            })
         }),
     }
 }

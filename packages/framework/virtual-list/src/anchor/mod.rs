@@ -55,7 +55,9 @@ impl AnchorEngine {
     pub fn new(config: AnchorConfig, viewport_main_px16: Px16) -> Self {
         let reveal_phase = match config.initial_anchor {
             InitialAnchor::Start => RevealPhase::Revealed,
-            InitialAnchor::End | InitialAnchor::Index(_, _) => RevealPhase::Settling,
+            InitialAnchor::End | InitialAnchor::Index(_, _) | InitialAnchor::Snapshot(_) => {
+                RevealPhase::Settling
+            }
         };
         let stuck_to_end =
             config.stick_to_end.enabled && matches!(config.initial_anchor, InitialAnchor::End);
@@ -322,6 +324,7 @@ impl AnchorEngine {
                 prev_scroll_signed,
                 current_scroll,
                 max_scroll,
+                &resolve_key,
             );
         }
 

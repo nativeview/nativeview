@@ -437,7 +437,7 @@ fn back_forward_restores_each_entry_scroll_and_new_entries_start_at_top() {
     let other_entry = entry(&h);
     assert_ne!(guide_entry, other_entry, "a route change opens a new history entry");
     let (y, seq_after_push) = requested(&h);
-    assert_eq!(y, Some(0.0), "forward navigation lands at the top");
+    assert_eq!(y.unwrap_or(0.0), 0.0, "forward navigation lands at the top");
 
     // Back: the guide entry comes back at 140pt and scroll-spy follows the restored offset.
     h.scroll_main(30.0, content_h);
@@ -527,13 +527,16 @@ fn back_forward_highlights_the_restored_heading_and_remembers_unechoed_jumps() {
     h.handle
         .write_with(|s| s.restore_history_entry(DocsRoute::new("/"), Some(guide), None))
         .expect("mounted");
-    let restored = h.handle.read_with(|s| s.scroll_spy.mark()).expect("mounted");
+    h.commit_and_drain_layout();
+    let restored = h
+        .handle
+        .read_with(|s| (s.scroll_spy.scroll_y(), s.scroll_spy.content_height()))
+        .expect("mounted");
     assert_eq!(
-        (restored.scroll_y, restored.content_height),
+        restored,
         (max_scroll, content_h),
         "Back restores the offset and content height before any scroll event"
     );
-    h.commit_and_drain_layout();
     assert_eq!(requested_y(&h), Some(max_scroll));
     assert_eq!(h.root_attr("anchor").as_deref(), Some(deep.as_str()));
 

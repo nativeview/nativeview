@@ -526,6 +526,18 @@ fn flush_waves(
     }
 }
 
+/// RAII guard ensuring flush-deferred scoped snapshots are drained when `flush_inner` exits
+/// (normally or on unwind).
+struct DeferredScopedSnapshotDrainGuard<'a> {
+    rt: &'a RuntimeInner,
+}
+
+impl Drop for DeferredScopedSnapshotDrainGuard<'_> {
+    fn drop(&mut self) {
+        crate::state_slab::scoped::drain_deferred_scoped_snapshots_inner(self.rt);
+    }
+}
+
 /// Executes the synchronous two-wave ping-pong effect flush, end-of-wave hooks, post-mount hooks,
 /// and Frame-0 hot-reload finalization.
 pub(crate) fn flush_inner(
@@ -535,6 +547,7 @@ pub(crate) fn flush_inner(
     if rt.core.borrow().is_flushing {
         return FlushResult::default();
     }
+    let _deferred_snap_guard = DeferredScopedSnapshotDrainGuard { rt };
 
     let mut result = FlushResult::default();
     flush_waves(rt, &mut payload, &mut result);

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use nativeview_tables::client_hints::{
     SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
+use nativeview_web_pack::boot_plan::WebBootPlan;
 use nativeview_web_pack::compress::content_hash_12;
 use nativeview_web_pack::dictionary::parse_available_dictionary_header;
 use nativeview_web_pack::hosting::{
@@ -44,6 +45,7 @@ impl RequestHeaders {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn write_release_response(
     stream: &mut TcpStream,
     root: &Path,
@@ -52,6 +54,7 @@ pub(super) fn write_release_response(
     resolved: Option<&Path>,
     req_headers: &RequestHeaders,
     is_head: bool,
+    is_http_1_1: bool,
 ) -> io::Result<()> {
     let Some(resolved) = resolved else {
         return write_not_found(stream, is_head);
@@ -112,7 +115,7 @@ pub(super) fn write_release_response(
 
     let link_header = if is_html {
         manifest
-            .map(|m| m.early_hints_link_header(&base_path))
+            .map(|m| WebBootPlan::from_manifest(m, &base_path).early_hints_link_header())
             .filter(|s| !s.is_empty() && !contains_header_control_chars(s))
     } else {
         None
@@ -135,6 +138,16 @@ pub(super) fn write_release_response(
         }
         hdr.push_str("Connection: close\r\n\r\n");
         return stream.write_all(hdr.as_bytes());
+    }
+
+    if is_ok
+        && is_html
+        && is_http_1_1
+        && let Some(ref link) = link_header
+    {
+        let interim = format!("HTTP/1.1 103 Early Hints\r\nLink: {link}\r\n\r\n");
+        stream.write_all(interim.as_bytes())?;
+        stream.flush()?;
     }
 
     let mut hdr = String::with_capacity(384);
@@ -299,6 +312,8 @@ fn is_immutable_asset(
         .any(|(_, r)| r.path.trim_start_matches('/') == rel)
         || m.assets
             .values()
+            .any(|r| r.path.trim_start_matches('/') == rel)
+        || m.external_font_assets()
             .any(|r| r.path.trim_start_matches('/') == rel)
         || m.dictionaries
             .iter()

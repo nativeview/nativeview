@@ -82,6 +82,7 @@ fn non_html_responses_omit_client_hints_headers() {
 struct HttpResponse {
     status_line: String,
     headers: Vec<(String, String)>,
+    early_hints: Vec<Vec<(String, String)>>,
     body: Vec<u8>,
 }
 
@@ -92,6 +93,19 @@ impl HttpResponse {
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
+}
+
+fn parse_header_block(raw: &[u8]) -> (String, Vec<(String, String)>) {
+    let text = std::str::from_utf8(raw).expect("utf8 headers");
+    let mut lines = text.split("\r\n");
+    let status_line = lines.next().expect("status line").to_owned();
+    let mut headers = Vec::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.push((k.trim().to_owned(), v.trim().to_owned()));
+        }
+    }
+    (status_line, headers)
 }
 
 fn spawn_test_server(root: &Path, mode: ServeMode) -> SocketAddr {
@@ -106,8 +120,17 @@ fn spawn_test_server(root: &Path, mode: ServeMode) -> SocketAddr {
 }
 
 fn send_http_get(addr: SocketAddr, path: &str, extra_headers: &[(&str, &str)]) -> HttpResponse {
+    send_http_get_with_version(addr, "HTTP/1.1", path, extra_headers)
+}
+
+fn send_http_get_with_version(
+    addr: SocketAddr,
+    version: &str,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+) -> HttpResponse {
     let mut stream = TcpStream::connect(addr).expect("connect");
-    let mut req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+    let mut req = format!("GET {path} {version}\r\nHost: 127.0.0.1\r\n");
     for &(k, v) in extra_headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -116,23 +139,26 @@ fn send_http_get(addr: SocketAddr, path: &str, extra_headers: &[(&str, &str)]) -
 
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).expect("read response");
-    let split = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .expect("header/body separator");
-    let header_text = std::str::from_utf8(&raw[..split]).expect("utf8 headers");
-    let mut lines = header_text.split("\r\n");
-    let status_line = lines.next().expect("status line").to_owned();
-    let mut headers = Vec::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.push((k.trim().to_owned(), v.trim().to_owned()));
+    let mut cursor = 0usize;
+    let mut early_hints = Vec::new();
+    loop {
+        let rem = &raw[cursor..];
+        let split = rem
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("header/body separator");
+        let (status_line, headers) = parse_header_block(&rem[..split]);
+        cursor += split + 4;
+        if status_line.starts_with("HTTP/1.1 103 ") {
+            early_hints.push(headers);
+            continue;
         }
-    }
-    HttpResponse {
-        status_line,
-        headers,
-        body: raw[split + 4..].to_vec(),
+        return HttpResponse {
+            status_line,
+            headers,
+            early_hints,
+            body: raw[cursor..].to_vec(),
+        };
     }
 }
 
@@ -204,61 +230,56 @@ fn release_mode_serves_br_gz_dcb_304_immutable_use_as_dictionary_and_early_hints
         .use_as_dictionary_header("/")
         .expect("use-as-dictionary");
 
-    // 1. HTML: must-revalidate, strong ETag, Early Hints Link, Vary, then 304 on If-None-Match.
+    // 1. HTML: 103 Early Hints interim response before 200 OK, must-revalidate, strong ETag,
+    //    Early Hints Link, Vary, then clean 304 (no 103) on If-None-Match, and no 103 on HTTP/1.0.
     let html_resp = send_http_get(addr, "/", &[]);
     assert_eq!(html_resp.status_line, "HTTP/1.1 200 OK");
+    assert_eq!(html_resp.early_hints.len(), 1, "expected 103 Early Hints before 200 OK");
     assert_eq!(
-        html_resp.header("Cache-Control"),
-        Some("public, max-age=0, must-revalidate")
+        html_resp.early_hints[0]
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("link"))
+            .map(|(_, v)| v.as_str()),
+        Some(expected_link.as_str())
     );
+    assert_eq!(html_resp.header("Cache-Control"), Some("public, max-age=0, must-revalidate"));
     assert_eq!(html_resp.header("Link"), Some(expected_link.as_str()));
-    assert!(
-        html_resp
-            .header("Vary")
-            .is_some_and(|v| v.contains("Accept-Encoding") && v.contains("Available-Dictionary"))
-    );
+    assert!(html_resp
+        .header("Vary")
+        .is_some_and(|v| v.contains("Accept-Encoding") && v.contains("Available-Dictionary")));
     let html_etag = html_resp.header("ETag").expect("html ETag").to_owned();
     assert!(html_etag.starts_with('"') && html_etag.ends_with('"'));
 
+    let http10_resp = send_http_get_with_version(addr, "HTTP/1.0", "/", &[]);
+    assert_eq!(http10_resp.status_line, "HTTP/1.1 200 OK");
+    assert!(http10_resp.early_hints.is_empty(), "HTTP/1.0 must not receive 103 Early Hints");
+
     let not_mod = send_http_get(addr, "/", &[("If-None-Match", &html_etag)]);
     assert_eq!(not_mod.status_line, "HTTP/1.1 304 Not Modified");
+    assert!(not_mod.early_hints.is_empty(), "304 must not emit 103 Early Hints");
     assert!(not_mod.body.is_empty());
     assert_eq!(not_mod.header("Content-Length"), None);
     assert_eq!(not_mod.header("ETag"), Some(html_etag.as_str()));
     assert_eq!(not_mod.header("Link"), Some(expected_link.as_str()));
 
-    // 2. Hashed JS asset: immutable caching + .br + .gz + raw fallback.
+    // 2. Hashed JS asset: immutable caching + .br + .gz + raw fallback (no 103 Early Hints).
     let js_br = send_http_get(addr, &js_path, &[("Accept-Encoding", "gzip, br")]);
     assert_eq!(js_br.status_line, "HTTP/1.1 200 OK");
+    assert!(js_br.early_hints.is_empty());
     assert_eq!(js_br.header("Content-Encoding"), Some("br"));
-    assert_eq!(
-        js_br.header("Cache-Control"),
-        Some("public, max-age=31536000, immutable")
-    );
-    assert_eq!(
-        js_br.header("Vary"),
-        Some("Accept-Encoding, Available-Dictionary")
-    );
-    assert_eq!(
-        js_br.body,
-        fs::read(dist_v2.join(format!("{}.br", packed.manifest.entry.path))).expect("js.br")
-    );
+    assert_eq!(js_br.header("Cache-Control"), Some("public, max-age=31536000, immutable"));
+    assert_eq!(js_br.header("Vary"), Some("Accept-Encoding, Available-Dictionary"));
+    assert_eq!(js_br.body, fs::read(dist_v2.join(format!("{}.br", packed.manifest.entry.path))).expect("js.br"));
 
     let js_gz = send_http_get(addr, &js_path, &[("Accept-Encoding", "gzip")]);
     assert_eq!(js_gz.status_line, "HTTP/1.1 200 OK");
     assert_eq!(js_gz.header("Content-Encoding"), Some("gzip"));
-    assert_eq!(
-        js_gz.body,
-        fs::read(dist_v2.join(format!("{}.gz", packed.manifest.entry.path))).expect("js.gz")
-    );
+    assert_eq!(js_gz.body, fs::read(dist_v2.join(format!("{}.gz", packed.manifest.entry.path))).expect("js.gz"));
 
     let js_raw = send_http_get(addr, &js_path, &[]);
     assert_eq!(js_raw.status_line, "HTTP/1.1 200 OK");
     assert_eq!(js_raw.header("Content-Encoding"), None);
-    assert_eq!(
-        js_raw.body,
-        fs::read(dist_v2.join(&packed.manifest.entry.path)).expect("raw js")
-    );
+    assert_eq!(js_raw.body, fs::read(dist_v2.join(&packed.manifest.entry.path)).expect("raw js"));
 
     // 3. WASM with RFC 9842 `Accept-Encoding: dcb, br` + `Available-Dictionary` serves `.dcb`
     //    delta + `Use-As-Dictionary` header, and decompresses bit-exact to v2!
@@ -266,25 +287,13 @@ fn release_mode_serves_br_gz_dcb_304_immutable_use_as_dictionary_and_early_hints
     let wasm_dcb = send_http_get(
         addr,
         &wasm_path,
-        &[
-            ("Accept-Encoding", "dcb, br, gzip"),
-            ("Available-Dictionary", &avail_dict),
-        ],
+        &[("Accept-Encoding", "dcb, br, gzip"), ("Available-Dictionary", &avail_dict)],
     );
     assert_eq!(wasm_dcb.status_line, "HTTP/1.1 200 OK");
     assert_eq!(wasm_dcb.header("Content-Encoding"), Some("dcb"));
-    assert_eq!(
-        wasm_dcb.header("Cache-Control"),
-        Some("public, max-age=31536000, immutable")
-    );
-    assert_eq!(
-        wasm_dcb.header("Use-As-Dictionary"),
-        Some(expected_uad.as_str())
-    );
-    assert_eq!(
-        wasm_dcb.header("Vary"),
-        Some("Accept-Encoding, Available-Dictionary")
-    );
+    assert_eq!(wasm_dcb.header("Cache-Control"), Some("public, max-age=31536000, immutable"));
+    assert_eq!(wasm_dcb.header("Use-As-Dictionary"), Some(expected_uad.as_str()));
+    assert_eq!(wasm_dcb.header("Vary"), Some("Accept-Encoding, Available-Dictionary"));
     let decoded_v2 = decode_dcb(&wasm_dcb.body, &v1_bytes).expect("decode served .dcb");
     assert_eq!(decoded_v2, v2_bytes);
 
@@ -293,22 +302,51 @@ fn release_mode_serves_br_gz_dcb_304_immutable_use_as_dictionary_and_early_hints
     let wasm_fallback_br = send_http_get(
         addr,
         &wasm_path,
-        &[
-            ("Accept-Encoding", "dcb, br"),
-            ("Available-Dictionary", &unknown_dict),
-        ],
+        &[("Accept-Encoding", "dcb, br"), ("Available-Dictionary", &unknown_dict)],
     );
     assert_eq!(wasm_fallback_br.header("Content-Encoding"), Some("br"));
-    assert_eq!(
-        wasm_fallback_br.header("Use-As-Dictionary"),
-        Some(expected_uad.as_str())
-    );
+    assert_eq!(wasm_fallback_br.header("Use-As-Dictionary"), Some(expected_uad.as_str()));
 
     // 5. Dev mode stays `no-store` and raw.
     let dev_addr = spawn_test_server(&dist_v2, ServeMode::Dev);
     let dev_resp = send_http_get(dev_addr, &js_path, &[("Accept-Encoding", "br, gzip")]);
     assert_eq!(dev_resp.header("Cache-Control"), Some("no-store"));
     assert_eq!(dev_resp.header("Content-Encoding"), None);
+}
+
+fn make_test_manifest(
+    entry_path: &str,
+    wasm_path: &str,
+    wasm_hash: &str,
+    wasm_raw_len: usize,
+    dict_sha256: String,
+    dcb_path: String,
+    dcb_bytes: u64,
+) -> nativeview_web_pack::manifest::AssetManifest {
+    use nativeview_web_pack::manifest::{AssetManifest, AssetRecord, DictionaryRecord};
+    AssetManifest {
+        schema_version: 1,
+        entry: AssetRecord {
+            path: entry_path.to_owned(),
+            hash: "112233445566".to_owned(),
+            raw_bytes: 10,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: None,
+        },
+        chunks: Vec::new(),
+        wasm: Some(AssetRecord {
+            path: wasm_path.to_owned(),
+            hash: wasm_hash.to_owned(),
+            raw_bytes: wasm_raw_len as u64,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: None,
+        }),
+        assets: std::collections::BTreeMap::new(),
+        dictionaries: vec![DictionaryRecord { dict_sha256, dcb_path, dcb_bytes }],
+        fonts: Vec::new(),
+    }
 }
 
 #[test]
@@ -331,37 +369,17 @@ fn dcb_path_traversal_is_rejected_and_falls_back_cleanly() {
     let addr = spawn_test_server(&root, ServeMode::Release);
     for evil_path in ["/etc/passwd", "../../secret.txt", "../secret.txt", "assets/../../secret.txt"]
     {
-        let manifest = nativeview_web_pack::manifest::AssetManifest {
-            schema_version: 1,
-            entry: nativeview_web_pack::manifest::AssetRecord {
-                path: "assets/app.112233445566.js".to_owned(),
-                hash: "112233445566".to_owned(),
-                raw_bytes: 10,
-                gz_bytes: None,
-                br_bytes: None,
-                integrity: None,
-            },
-            chunks: Vec::new(),
-            wasm: Some(nativeview_web_pack::manifest::AssetRecord {
-                path: wasm_rel.to_owned(),
-                hash: "aabbccddeeff".to_owned(),
-                raw_bytes: wasm_raw.len() as u64,
-                gz_bytes: None,
-                br_bytes: Some(wasm_br.len() as u64),
-                integrity: None,
-            }),
-            assets: std::collections::BTreeMap::new(),
-            dictionaries: vec![nativeview_web_pack::manifest::DictionaryRecord {
-                dict_sha256: dict_sha.clone(),
-                dcb_path: evil_path.to_owned(),
-                dcb_bytes: 99,
-            }],
-        };
-        fs::write(
-            root.join("assets.manifest.json"),
-            manifest.to_json_pretty().expect("json"),
-        )
-        .expect("write manifest");
+        let manifest = make_test_manifest(
+            "assets/app.112233445566.js",
+            wasm_rel,
+            "aabbccddeeff",
+            wasm_raw.len(),
+            dict_sha.clone(),
+            evil_path.to_owned(),
+            99,
+        );
+        fs::write(root.join("assets.manifest.json"), manifest.to_json_pretty().expect("json"))
+            .expect("write manifest");
 
         let resp = send_http_get(
             addr,
@@ -430,37 +448,17 @@ fn release_http_handles_repeated_headers_qvalues_duplicate_dict_and_crlf_sanitiz
     fs::write(root.join(format!("{wasm_rel}.gz")), &wasm_gz).expect("gz");
     fs::write(root.join(dcb_rel), &wasm_dcb).expect("dcb");
 
-    let manifest = nativeview_web_pack::manifest::AssetManifest {
-        schema_version: 1,
-        entry: nativeview_web_pack::manifest::AssetRecord {
-            path: "assets/evil\r\nX-Injected: pwn.js".to_owned(),
-            hash: "112233445566".to_owned(),
-            raw_bytes: 10,
-            gz_bytes: None,
-            br_bytes: None,
-            integrity: None,
-        },
-        chunks: Vec::new(),
-        wasm: Some(nativeview_web_pack::manifest::AssetRecord {
-            path: wasm_rel.to_owned(),
-            hash: "aabb\r\nX-Bad: 1".to_owned(),
-            raw_bytes: wasm_raw.len() as u64,
-            gz_bytes: Some(wasm_gz.len() as u64),
-            br_bytes: Some(wasm_br.len() as u64),
-            integrity: None,
-        }),
-        assets: std::collections::BTreeMap::new(),
-        dictionaries: vec![nativeview_web_pack::manifest::DictionaryRecord {
-            dict_sha256: dict_sha,
-            dcb_path: dcb_rel.to_owned(),
-            dcb_bytes: wasm_dcb.len() as u64,
-        }],
-    };
-    fs::write(
-        root.join("assets.manifest.json"),
-        manifest.to_json_pretty().expect("json"),
-    )
-    .expect("manifest");
+    let manifest = make_test_manifest(
+        "assets/evil\r\nX-Injected: pwn.js",
+        wasm_rel,
+        "aabb\r\nX-Bad: 1",
+        wasm_raw.len(),
+        dict_sha,
+        dcb_rel.to_owned(),
+        wasm_dcb.len() as u64,
+    );
+    fs::write(root.join("assets.manifest.json"), manifest.to_json_pretty().expect("json"))
+        .expect("manifest");
 
     let addr = spawn_test_server(&root, ServeMode::Release);
     let avail = available_dictionary_header(dict_bytes);

@@ -381,6 +381,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
             pwa_guard.path(),
             &app.lib_name,
             &manifest.web,
+            &[web_src.as_path(), app.manifest_dir.as_path()],
             Some(&state_root),
             log_sink,
         )?)

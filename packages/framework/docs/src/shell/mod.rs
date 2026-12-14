@@ -19,7 +19,16 @@ pub use sidebar::{route_test_id_slug, DocsSidebar};
 pub use toc::{DocsToc, DocsTocMobile};
 pub use workbench::DocsWorkbench;
 
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
 use nativeview_abi::FlexAlign;
+use nativeview_reactive::{
+    create_child_scope, create_effect_with_payload_in_scope, current_scope_id, dump_scope_subtree,
+    in_scope, untrack, with_scope_snapshot, ScopeId, Signal,
+};
+use nativeview_router::DEFAULT_SNAPSHOT_LRU_CAPACITY;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
@@ -30,7 +39,8 @@ use nativeview_ui::{
     SafeAreaInsets, Separator, ShortcutProvider, ShortcutSpec, ThemeProvider,
 };
 use nativeview_view::{
-    component, table_effect, AnyView, AriaProps, Match, Node, Show, TraitValueScope, View,
+    component, table_effect, with_mount_cx, AnyView, AriaProps, Match, Modifier, MountCx, Node,
+    Show, TraitValueScope, View,
 };
 
 use crate::primitives::stage::{
@@ -41,21 +51,140 @@ use crate::render::{html_data_attrs_reactive, scroll_y, DocsMarkdownHostProvider
 use crate::route::DocsRoute;
 use crate::state::{provide_stage_context, use_docs_state, DocsState, StageContext};
 
-/// Wires a page scroll container to [`crate::DocsAppState`]: applies its scroll requests (new
-/// entry → top, Back / Forward → restored offset, anchor jumps) and reports the offset for
-/// scroll-spy and the per-history-entry scroll memory.
+/// Modifier that maintains one child `ScopeId` per `history_entry_id` on a shared scroll
+/// container (`docs-main-scroll` / `docs-custom-scroll`), dehydrating its `StateSlab` scroll
+/// metrics via `dump_scope_subtree` on navigation and rehydrating via `with_scope_snapshot` on
+/// Back / Forward without remounting persistent sibling stages.
+struct EntryScopedScrollModifier {
+    state: DocsState,
+    active_metrics: Rc<Cell<Option<Signal<(f32, f32)>>>>,
+}
+
+impl Modifier for EntryScopedScrollModifier {
+    fn apply(self, cx: &mut MountCx<'_>, node: nativeview_store::NodeId) {
+        let parent_scope = current_scope_id();
+        let state = self.state;
+        let active_metrics = self.active_metrics;
+        let mut mounted: Option<(u64, ScopeId)> = None;
+        let mut snapshots: VecDeque<(u64, Vec<u8>)> = VecDeque::new();
+        let mut local_seq: u32 = 0;
+
+        let bump_seq = move |seq: &mut u32, tx: &mut nativeview_store::Transaction<'_>| -> u32 {
+            let cur = tx
+                .store()
+                .try_row::<Scroll>(node)
+                .map_or(0, |s| s.requested_scroll_seq());
+            let next = cur.max(*seq).wrapping_add(1).max(1);
+            *seq = next;
+            next
+        };
+
+        let _ = cx;
+        create_effect_with_payload_in_scope(parent_scope, move |payload| {
+            let entry_id = state.history_entry_id();
+            if mounted.is_some_and(|(id, _)| id == entry_id) {
+                return;
+            }
+            let is_initial = mounted.is_none();
+            untrack(|| {
+                let _ = with_mount_cx(payload, |cx| {
+                    if let Some((old_id, old_scope)) = mounted.take() {
+                        let bytes = dump_scope_subtree(old_scope);
+                        if let Some(pos) = snapshots.iter().position(|(id, _)| *id == old_id) {
+                            snapshots.remove(pos);
+                        }
+                        if snapshots.len() >= DEFAULT_SNAPSHOT_LRU_CAPACITY {
+                            snapshots.pop_front();
+                        }
+                        snapshots.push_back((old_id, bytes));
+                        cx.dispose_scope(old_scope);
+                    }
+                    let Some(child_scope) = create_child_scope(parent_scope) else {
+                        return;
+                    };
+                    let restored_snap = snapshots
+                        .iter()
+                        .position(|(id, _)| *id == entry_id)
+                        .and_then(|pos| snapshots.remove(pos))
+                        .map(|(_, bytes)| bytes);
+                    let alloc_metrics = || Signal::new((0.0f32, 0.0f32));
+                    let sig = if let Some(bytes) = restored_snap.as_deref() {
+                        with_scope_snapshot(child_scope, bytes, alloc_metrics)
+                            .unwrap_or_else(|_| in_scope(child_scope, alloc_metrics))
+                    } else {
+                        in_scope(child_scope, alloc_metrics)
+                    };
+                    active_metrics.set(Some(sig));
+                    mounted = Some((entry_id, child_scope));
+
+                    if is_initial {
+                        return;
+                    }
+                    let (ry, rh) = sig.peek();
+                    if restored_snap.is_some() {
+                        state.seed_restored_scroll_metrics(ry, rh);
+                        let seq = bump_seq(&mut local_seq, &mut cx.tx);
+                        cx.tx
+                            .edit::<Scroll>(node)
+                            .requested_scroll_y(Some(ry.max(0.0)))
+                            .requested_scroll_seq(seq);
+                    } else if state.requested_scroll().0.is_none_or(|y| y == 0.0) {
+                        let seq = bump_seq(&mut local_seq, &mut cx.tx);
+                        cx.tx
+                            .edit::<Scroll>(node)
+                            .requested_scroll_y(Some(0.0))
+                            .requested_scroll_seq(seq);
+                    }
+                });
+            });
+        });
+    }
+}
+
+/// Wires a page scroll container to [`crate::DocsAppState`]: delegates per-entry scroll memory to
+/// scoped `StateSlab` dehydration/rehydration (`EntryScopedScrollModifier`), applies explicit ToC
+/// / `#anchor` scroll jumps, and reports live scroll offsets to `DocsScrollSpyState`.
 fn page_scroll(node: Node, state: DocsState) -> Node {
-    node.with(scroll_y())
+    let active_metrics: Rc<Cell<Option<Signal<(f32, f32)>>>> = Rc::new(Cell::new(None));
+    let metrics_for_req = Rc::clone(&active_metrics);
+    let metrics_for_scroll = Rc::clone(&active_metrics);
+    let mut last_req_seq: u32 = 0;
+
+    node.with(scroll_y().restore_scroll(false))
+        .with(EntryScopedScrollModifier {
+            state,
+            active_metrics,
+        })
         .with(table_effect(
             move || state.requested_scroll(),
-            |tx, node, &(target_y, seq)| {
-                tx.edit::<Scroll>(node)
-                    .requested_scroll_y(target_y)
-                    .requested_scroll_seq(seq);
+            move |tx, node, &(target_y, seq)| {
+                if seq != 0 && seq != last_req_seq {
+                    last_req_seq = seq;
+                    if let Some(y) = target_y
+                        && y.is_finite()
+                        && let Some(sig) = metrics_for_req.get()
+                    {
+                        let cur_h = sig.peek().1;
+                        sig.set((y.max(0.0), cur_h));
+                    }
+                    let next_seq = tx
+                        .store()
+                        .try_row::<Scroll>(node)
+                        .map_or(seq, |s| s.requested_scroll_seq().max(seq).wrapping_add(1).max(1));
+                    tx.edit::<Scroll>(node)
+                        .requested_scroll_y(target_y)
+                        .requested_scroll_seq(next_seq);
+                }
             },
         ))
         .on_scroll(move |cx| {
             let ev = cx.event();
+            if let Some(sig) = metrics_for_scroll.get() {
+                let next = (ev.y().max(0.0), ev.height().max(0.0));
+                if sig.peek() != next {
+                    sig.set(next);
+                }
+            }
             state.on_main_scroll(ev.y(), ev.height());
         })
 }

@@ -28,6 +28,8 @@ pub enum InitialAnchor {
     End,
     /// Start anchored at a specific item index and alignment.
     Index(usize, ScrollAlign),
+    /// Start anchored at a previously captured semantic [`AnchorSnapshot`].
+    Snapshot(AnchorSnapshot),
 }
 
 /// Pre-reveal settling state machine for non-zero [`InitialAnchor`] targets.

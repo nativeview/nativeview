@@ -240,6 +240,20 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         self.active_stack().previous_route()
     }
 
+    /// Returns the [`RouteEntry`] immediately below the active tab's current entry, if any.
+    #[inline]
+    pub fn previous_entry(&self) -> Option<&RouteEntry<R>> {
+        self.active_stack().previous_entry()
+    }
+
+    /// Returns the current top `entry_id` for every registered tab (used by `KeepTabs` retention).
+    pub fn tab_current_entry_ids(&self) -> Vec<u64> {
+        self.tabs
+            .iter()
+            .map(|t| t.stack.current().entry_id)
+            .collect()
+    }
+
     /// Synchronously predicts whether a Back action (`dismiss_modal` or active-tab `pop`) can
     /// succeed without mutating router state, evaluating shared synchronous guards when popping.
     pub fn can_pop_sync(&self) -> bool {

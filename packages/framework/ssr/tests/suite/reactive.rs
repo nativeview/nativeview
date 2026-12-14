@@ -527,10 +527,16 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
         }),
         assets: BTreeMap::new(),
         dictionaries: Vec::new(),
+        fonts: Vec::new(),
     };
 
-    let expected_link = manifest.early_hints_link_header("/");
-    let page = SsrPageOptions::new("Manifest SSR", web_backend).with_asset_manifest(&manifest, "/");
+    let expected_link = format!(
+        "<https://api.example.com>; rel=preconnect; crossorigin, {}",
+        manifest.early_hints_link_header("/")
+    );
+    let page = SsrPageOptions::new("Manifest SSR", web_backend)
+        .with_asset_manifest(&manifest, "/")
+        .with_preconnect_url("wss://api.example.com:443/ws", Some("https://app.example.com"));
     assert_eq!(page.early_hints_link_header(), Some(expected_link.as_str()));
 
     let pool = SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(1))
@@ -550,10 +556,105 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
         Some(expected_link.as_str())
     );
     let html = collect_all_html(resp.into_body()).await;
+    assert!(html.contains("<link rel=\"preconnect\" href=\"https://api.example.com\" crossorigin>"), "{html}");
     assert!(html.contains("<link rel=\"modulepreload\" href=\"/assets/app.112233445566.js\">"), "{html}");
     assert!(html.contains("<link rel=\"modulepreload\" href=\"/assets/chunk.77889900aabb.js\">"), "{html}");
     assert!(html.contains("<link rel=\"preload\" href=\"/assets/app.aabbccddeeff.wasm\" as=\"fetch\" crossorigin>"), "{html}");
+    assert!(html.contains("<script type=\"speculationrules\">{\"prefetch\":"), "{html}");
     assert!(html.contains("<script type=\"module\" async src=\"/assets/app.112233445566.js\"></script>"), "{html}");
+
+    // Also verify fonts from `AssetManifest`: inlined critical font + external critical font + non-critical font,
+    // with CSP nonce stamped onto `<style nonce="..." data-nv-fonts>`.
+    use nativeview_web_pack::font::{FontAssetRecord, FontDelivery, FontDisplay};
+    let mut font_manifest = manifest.clone();
+    font_manifest.fonts = vec![
+        FontAssetRecord {
+            family: "Geist".to_owned(),
+            weight: "100 900".to_owned(),
+            style: "normal".to_owned(),
+            critical: true,
+            display: FontDisplay::Block,
+            unicode_range: Some("U+0000-00FF".to_owned()),
+            mime: "font/woff2".to_owned(),
+            format: "woff2".to_owned(),
+            delivery: FontDelivery::Inlined {
+                data_uri: "data:font/woff2;base64,d09GMg==".to_owned(),
+                raw_bytes: 4,
+            },
+        },
+        FontAssetRecord {
+            family: "DisplaySerif".to_owned(),
+            weight: "700".to_owned(),
+            style: "normal".to_owned(),
+            critical: true,
+            display: FontDisplay::Optional,
+            unicode_range: None,
+            mime: "font/woff2".to_owned(),
+            format: "woff2".to_owned(),
+            delivery: FontDelivery::External {
+                asset: AssetRecord {
+                    path: "assets/display.1234567890ab.woff2".to_owned(),
+                    hash: "1234567890ab".to_owned(),
+                    raw_bytes: 40_000,
+                    gz_bytes: None,
+                    br_bytes: None,
+                    integrity: None,
+                },
+            },
+        },
+        FontAssetRecord {
+            family: "Mono".to_owned(),
+            weight: "400".to_owned(),
+            style: "normal".to_owned(),
+            critical: false,
+            display: FontDisplay::Swap,
+            unicode_range: None,
+            mime: "font/woff2".to_owned(),
+            format: "woff2".to_owned(),
+            delivery: FontDelivery::External {
+                asset: AssetRecord {
+                    path: "assets/mono.abcdef012345.woff2".to_owned(),
+                    hash: "abcdef012345".to_owned(),
+                    raw_bytes: 12_000,
+                    gz_bytes: None,
+                    br_bytes: None,
+                    integrity: None,
+                },
+            },
+        },
+    ];
+    let font_page = SsrPageOptions::new("Font Manifest SSR", web_backend)
+        .with_asset_manifest(&font_manifest, "/")
+        .with_style_nonce("csp-nonce-42");
+    let font_resp = render_reactive_stream(
+        &pool,
+        font_page,
+        StreamPlan::default(),
+        || ReactiveSurface::new(SurfaceId::ROOT, || Text("Fast Font Manifest")),
+    )
+    .await
+    .expect("fast font render");
+    let font_link = font_resp
+        .headers()
+        .get("link")
+        .and_then(|v| v.to_str().ok())
+        .expect("font link header");
+    assert!(
+        font_link.contains("</assets/display.1234567890ab.woff2>; rel=preload; as=font; type=font/woff2; crossorigin; fetchpriority=high"),
+        "font_link={font_link}"
+    );
+    assert!(!font_link.contains("mono.abcdef012345.woff2"), "non-critical font in Link: {font_link}");
+    let font_html = collect_all_html(font_resp.into_body()).await;
+    assert!(
+        font_html.contains("<link rel=\"preload\" href=\"/assets/display.1234567890ab.woff2\" as=\"font\" type=\"font/woff2\" crossorigin fetchpriority=\"high\">"),
+        "{font_html}"
+    );
+    assert!(!font_html.contains("rel=\"preload\" href=\"/assets/mono.abcdef012345.woff2\""), "{font_html}");
+    assert!(font_html.contains("<style nonce=\"csp-nonce-42\" data-nv-fonts>"), "{font_html}");
+    assert!(font_html.contains("data:font/woff2;base64,d09GMg=="), "{font_html}");
+    assert!(font_html.contains("font-display:block"), "{font_html}");
+    assert!(font_html.contains("url(\"/assets/display.1234567890ab.woff2\")"), "{font_html}");
+    assert!(font_html.contains("url(\"/assets/mono.abcdef012345.woff2\")"), "{font_html}");
 
     // Streaming path also carries the Link header and wasm preload in its shell.
     let (tx, rx) = oneshot::channel::<()>();
@@ -589,5 +690,7 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
     );
     let _ = tx.send(());
     let streamed_html = collect_all_html(resp_stream.into_body()).await;
+    assert!(streamed_html.contains("<link rel=\"preconnect\" href=\"https://api.example.com\" crossorigin>"), "{streamed_html}");
     assert!(streamed_html.contains("<link rel=\"preload\" href=\"/assets/app.aabbccddeeff.wasm\" as=\"fetch\" crossorigin>"), "{streamed_html}");
+    assert!(streamed_html.contains("<script type=\"speculationrules\">{\"prefetch\":"), "{streamed_html}");
 }

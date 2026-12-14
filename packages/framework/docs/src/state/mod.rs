@@ -26,7 +26,8 @@ pub use crate::hooks::{
 };
 use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
 use crate::route::DocsRoute;
-use crate::scroll_history::ScrollHistory;
+use nativeview_router::RouterState;
+
 use crate::scroll_spy::{DocsScrollSpyState, PageScroll};
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme, system_appearance};
 
@@ -108,8 +109,9 @@ pub struct DocsAppState {
     pub anchor_nav_seq: u64,
     /// Cross-platform scroll-spy and declarative jump state.
     pub scroll_spy: DocsScrollSpyState,
-    /// Scroll offset remembered per history entry for Back / Forward.
-    pub scroll_history: ScrollHistory,
+    /// Router history stack providing per-entry IDs for `StateSlab` scroll restoration and
+    /// `BrowserHistoryBackend` `history.state` matching.
+    pub router: RouterState<DocsRoute>,
 }
 
 impl DocsAppState {
@@ -180,7 +182,7 @@ impl DocsAppState {
             playgrounds,
             custom_pages,
             host_services,
-            active_route: resolved_route,
+            active_route: resolved_route.clone(),
             theme_mode: ThemeModeCell::default(),
             language: DocsLanguageCell::default(),
             appearance,
@@ -203,7 +205,7 @@ impl DocsAppState {
             active_anchor,
             anchor_nav_seq: 0,
             scroll_spy,
-            scroll_history: ScrollHistory::default(),
+            router: RouterState::new(resolved_route),
         };
         state.adopt_sdk_route_language();
         state
@@ -313,60 +315,58 @@ impl DocsAppState {
         self.navigate_inner(route, PageScroll::Top);
     }
 
-    /// Key of the active history entry (hosts store it with their own entry, e.g. `history.state`).
+    /// Key of the active history entry (`nativeview_router::RouteEntry::entry_id`).
     #[inline]
-    pub const fn history_entry(&self) -> u64 {
-        self.scroll_history.current()
+    pub fn history_entry(&self) -> u64 {
+        self.router.current().entry_id
     }
 
-    /// Adopts the host's active history entry (see [`ScrollHistory::adopt`]); returns its key.
-    pub fn adopt_history_entry(&mut self, existing: Option<u64>, seed: u64) -> u64 {
-        self.scroll_history.adopt(existing, seed)
-    }
-
-    /// Back / Forward to history entry `entry` showing `route` (and optional `#anchor`): restores
-    /// the offset the entry was left at; an entry without one (unknown key, or `None` for an entry
-    /// the host never stamped) lands on `anchor`, else the top.
+    /// Back / Forward to history entry `entry` showing `route` (and optional `#anchor`): moves
+    /// `self.router` to the matching `entry_id` so `DocsShell`'s scoped `StateSlab` boundary
+    /// restores the entry's `ScrollProps` offset and state automatically.
     pub fn restore_history_entry(
         &mut self,
         route: DocsRoute,
         entry: Option<u64>,
         anchor: Option<String>,
     ) {
-        let leaving = self.scroll_spy.mark();
-        let saved = match entry {
-            Some(key) => self.scroll_history.restore(leaving, key),
-            None => {
-                self.scroll_history.push(leaving);
-                None
+        let matched = entry.and_then(|key| {
+            self.router
+                .entries()
+                .iter()
+                .position(|e| e.entry_id == key)
+        });
+        if let Some(idx) = matched {
+            let delta = idx as isize - self.router.cursor() as isize;
+            if delta != 0 {
+                let _ = self.router.go(delta);
             }
-        };
-        let scroll = match (saved, &anchor) {
-            (Some(mark), _) => PageScroll::Restore(mark),
-            (None, Some(_)) => PageScroll::Keep,
-            (None, None) => PageScroll::Top,
-        };
-        if route == self.active_route {
-            match scroll {
-                // Same page: the measured content height stays current.
-                PageScroll::Restore(mark) => self.scroll_spy.request_scroll(mark.scroll_y),
-                PageScroll::Top => self.scroll_spy.request_scroll(0.0),
-                PageScroll::Keep => {}
+            let target = self.router.current_route().clone();
+            if target != self.active_route {
+                self.navigate_inner(target, PageScroll::Keep);
             }
-            // Metrics are already measured: the host may swallow the restore's echo.
-            self.refresh_scroll_spy_anchor();
+            return;
+        }
+        // Unstamped / external entry (e.g. native `#fragment` navigation): open a fresh entry.
+        let _ = self.router.push(route.clone());
+        let scroll = if anchor.is_some() {
+            PageScroll::Keep
         } else {
+            PageScroll::Top
+        };
+        if route != self.active_route {
             self.navigate_inner(route, scroll);
+        } else if anchor.is_none() {
+            self.scroll_spy.request_scroll(0.0);
+            self.refresh_scroll_spy_anchor();
         }
-        if saved.is_none() {
-            self.jump_to(anchor);
-        }
+        self.jump_to(anchor);
     }
 
     /// A route change opens a new history entry; re-navigating to the active route stays in it.
     fn push_history_entry(&mut self, route: &DocsRoute) {
         if *route != self.active_route {
-            self.scroll_history.push(self.scroll_spy.mark());
+            let _ = self.router.push(route.clone());
         }
     }
 
@@ -420,7 +420,7 @@ impl DocsAppState {
 
     /// Re-evaluates the active heading at the current offset (no scroll event: a restored offset
     /// whose echo the host swallowed). Returns `true` when `active_anchor` changed.
-    fn refresh_scroll_spy_anchor(&mut self) -> bool {
+    pub(crate) fn refresh_scroll_spy_anchor(&mut self) -> bool {
         match self.scroll_spy.active_heading_at_offset(self.viewport.height) {
             Some(next) => self.set_scroll_spy_anchor(next),
             None => false,

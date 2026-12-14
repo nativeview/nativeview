@@ -7,7 +7,7 @@ mod layout_ext;
 
 use core::ops::Range;
 
-use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
+use nativeview_reactive::{LocalSignal, ReadSignal, Signal, StoredValue, untrack};
 
 use crate::anchor::{InitialAnchor, ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::ItemKey;
@@ -18,7 +18,7 @@ use crate::size_model::ItemLoadState;
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine::ops::ControllerEngine;
 use crate::view::engine::types::{
-    ControllerSignals, ScrollCommand, SpacerSnapshot, sanitize_nonneg_f64,
+    ControllerSignals, PersistedAnchor, ScrollCommand, SpacerSnapshot, sanitize_nonneg_f64,
 };
 
 /// `Copy` reactive controller handle driving a [`super::list::VirtualList`].
@@ -55,6 +55,10 @@ impl VirtualListController {
         config.axis = layout.axis();
         config.direction = layout.direction();
         config.positioning = layout.positioning();
+        let persisted_anchor = Signal::new(PersistedAnchor::NONE);
+        if let Some(restored) = persisted_anchor.peek().to_snapshot() {
+            config.anchor.initial_anchor = InitialAnchor::Snapshot(restored);
+        }
         let initial_reveal = match config.anchor.initial_anchor {
             InitialAnchor::Start => RevealPhase::Revealed,
             _ => RevealPhase::Settling,
@@ -85,6 +89,7 @@ impl VirtualListController {
             slot_order: LocalSignal::new(Vec::with_capacity(64)),
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),
             sticky_scroll_px16: LocalSignal::new(Px16Sum::ZERO),
+            persisted_anchor,
         };
         Self {
             engine: StoredValue::new(engine_val),

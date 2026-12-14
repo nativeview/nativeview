@@ -83,6 +83,7 @@ fn hero_route_transition_applies_exact_flip_transform_and_settles_to_identity() 
                     .test_id("hero-settings"),
             }
         })
+        .retention(nativeview_router::RetentionPolicy::Unmount)
     });
     let _ = surface.reconcile(FrameId(1));
 

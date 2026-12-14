@@ -5,6 +5,7 @@ mod diff;
 pub mod flat;
 pub mod flat_vec;
 pub mod merge;
+pub(crate) mod scoped;
 mod snapshot;
 mod types;
 
@@ -29,7 +30,8 @@ pub use snapshot::{
     HydrationReport, SnapshotError, SLOT_HEADER_BYTES, SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC,
     SNAPSHOT_VERSION,
 };
-use snapshot::{ParsedSnapshot, PendingHotReload};
+pub(crate) use scoped::ScopedSnapshotEntry;
+pub(crate) use snapshot::{ParsedSnapshot, PendingHotReload};
 
 /// Slot flag: slot is currently occupied by a live signal.
 pub const SLOT_LIVE: u32 = 1 << 0;
@@ -124,6 +126,8 @@ pub struct StateSlab {
     pub(crate) scratch_bytes: Vec<u8>,
     pub(crate) pending_snapshot: Option<ParsedSnapshot>,
     pub(crate) pending_hot_reload: Option<PendingHotReload>,
+    pub(crate) scoped_snapshots: Vec<ScopedSnapshotEntry>,
+    pub(crate) next_scoped_token: u64,
     pub(crate) hydration_report: HydrationReport,
     compactions: usize,
 }
@@ -147,6 +151,8 @@ impl StateSlab {
             scratch_bytes: Vec::with_capacity(256),
             pending_snapshot: None,
             pending_hot_reload: None,
+            scoped_snapshots: Vec::new(),
+            next_scoped_token: 1,
             hydration_report: HydrationReport::default(),
             compactions: 0,
         }
@@ -208,11 +214,13 @@ impl StateSlab {
 
     #[inline]
     pub(crate) fn has_pending_hydration(&self) -> bool {
-        self.pending_hot_reload.is_some() || self.pending_snapshot.is_some()
+        self.pending_hot_reload.is_some()
+            || self.pending_snapshot.is_some()
+            || !self.scoped_snapshots.is_empty()
     }
 
-    /// Allocates a new flat slot for `T`, adopting from `pending_hot_reload` or `pending_snapshot`
-    /// when `(key, T::TYPE_TAG)` matches and validates.
+    /// Allocates a new flat slot for `T`, adopting from an active scoped snapshot,
+    /// `pending_hot_reload`, or `pending_snapshot` when `(key, T::TYPE_TAG)` matches and validates.
     pub(crate) fn alloc_slot<T: FlatState>(
         &mut self,
         owner_scope: ScopeId,
@@ -220,6 +228,7 @@ impl StateSlab {
         flags: u32,
         default_val: &T,
         materialize: Option<MaterializeFn>,
+        scoped_snap_idx: Option<usize>,
     ) -> SlotId {
         self.scratch_words.clear();
         self.scratch_bytes.clear();
@@ -230,7 +239,7 @@ impl StateSlab {
         let final_flags = (flags & !(SLOT_LIVE | SLOT_STORAGE_BYTES)) | SLOT_LIVE | storage_flag;
 
         let (word_span, byte_span, offset, len, missed_default) =
-            self.hydrate_or_write_spans::<T>(key, Span::EMPTY, Span::EMPTY);
+            self.hydrate_or_write_spans::<T>(key, Span::EMPTY, Span::EMPTY, scoped_snap_idx);
 
         let header = SlotHeader {
             key,
@@ -276,14 +285,22 @@ impl StateSlab {
     /// `defaults_used` increment from the initial callsite key miss and re-running hydration
     /// against `pending_hot_reload` / `pending_snapshot` with zero intermediate `Vec` copies.
     /// Returns `true` iff the slot's stored payload changed.
-    pub(crate) fn persist_and_rehydrate<T: FlatState>(&mut self, id: SlotId, key: u64) -> bool {
+    pub(crate) fn persist_and_rehydrate<T: FlatState>(
+        &mut self,
+        id: SlotId,
+        key: u64,
+        scoped_snap_idx: Option<usize>,
+    ) -> bool {
         if !self.is_alive(id) {
             return false;
         }
         let i = id.index as usize;
         self.headers[i].key = key;
         self.headers[i].flags = (self.headers[i].flags | SLOT_PERSIST) & !SLOT_VOLATILE;
-        if self.pending_hot_reload.is_none() && self.pending_snapshot.is_none() {
+        if scoped_snap_idx.is_none()
+            && self.pending_hot_reload.is_none()
+            && self.pending_snapshot.is_none()
+        {
             return false;
         }
         if self.meta[i].hydrated_from_default {
@@ -303,7 +320,7 @@ impl StateSlab {
                 .extend_from_slice(self.words.get(old_word_span));
         }
         let (word_span, byte_span, offset, len, missed_default, changed) =
-            self.rehydrate_existing_spans::<T>(key, old_word_span, old_byte_span);
+            self.rehydrate_existing_spans::<T>(key, old_word_span, old_byte_span, scoped_snap_idx);
         self.meta[i].word_span = word_span;
         self.meta[i].byte_span = byte_span;
         self.meta[i].hydrated_from_default = missed_default;

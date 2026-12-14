@@ -12,14 +12,19 @@ use super::types::{
 use super::AnchorEngine;
 
 impl AnchorEngine {
-    pub(super) fn step_initial_anchor<L: VirtualLayout + ?Sized>(
+    pub(super) fn step_initial_anchor<L, F>(
         &mut self,
         layout: &L,
         sizes: &SizeModel,
         prev_scroll_signed: i64,
         current_scroll: Px16Sum,
         max_scroll: Px16Sum,
-    ) -> AnchorAction {
+        resolve_key: &F,
+    ) -> AnchorAction
+    where
+        L: VirtualLayout + ?Sized,
+        F: Fn(ItemKey, usize) -> Option<usize>,
+    {
         let shrunk_past_max =
             prev_scroll_signed > 0 && (prev_scroll_signed as u64) > max_scroll.raw();
         let target = match self.config.initial_anchor {
@@ -31,7 +36,7 @@ impl AnchorEngine {
                 return self.clamp_if_shrunk(shrunk_past_max, prev_scroll_signed, max_scroll);
             }
             InitialAnchor::End => max_scroll,
-            InitialAnchor::Index(_, _) if sizes.is_empty() => {
+            InitialAnchor::Index(_, _) | InitialAnchor::Snapshot(_) if sizes.is_empty() => {
                 return self.clamp_if_shrunk(shrunk_past_max, prev_scroll_signed, max_scroll);
             }
             InitialAnchor::Index(idx, align) => layout
@@ -43,6 +48,20 @@ impl AnchorEngine {
                     current_scroll,
                 )
                 .unwrap_or(Px16Sum::ZERO),
+            InitialAnchor::Snapshot(snap) => self
+                .compute_anchor_target(layout, sizes, snap, resolve_key)
+                .map(|(_, target)| target.min(max_scroll))
+                .unwrap_or_else(|| {
+                    layout
+                        .scroll_target_for_index(
+                            snap.last_index.min(sizes.len().saturating_sub(1)),
+                            crate::layout::ScrollAlign::Start,
+                            sizes,
+                            self.session.viewport_main_px16,
+                            current_scroll,
+                        )
+                        .unwrap_or(Px16Sum::ZERO)
+                }),
         };
 
         let unclamped_prev = Px16Sum(prev_scroll_signed.max(0) as u64);

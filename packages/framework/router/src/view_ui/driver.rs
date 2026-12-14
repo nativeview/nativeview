@@ -8,9 +8,7 @@ use std::rc::Rc;
 use crate::devtools::RouterHistoryEvent;
 use crate::guard::{GuardDecision, NavigationContext, NavigationGuard};
 use crate::route::Routable;
-use crate::stack::{NavigationError, NavigationTransition, RouterState};
-#[cfg(feature = "devtools")]
-use crate::stack::RouteEntry;
+use crate::stack::{NavigationError, NavigationTransition, RouteEntry, RouterState};
 use crate::tabs::TabRouterState;
 use crate::web::{HistoryBackend, WebHistoryAdapter};
 
@@ -26,8 +24,17 @@ impl<R> NavigationGuard<R> for BoxedGuard<R> {
 pub trait NavDriver<R: Routable> {
     /// Returns the currently active main-stack route.
     fn current_route(&self) -> R;
+    /// Returns the currently active main-stack [`RouteEntry`] (carrying `entry_id` + `route`).
+    fn current_entry(&self) -> RouteEntry<R>;
     /// Returns the route immediately below the active entry, if any.
     fn previous_route(&self) -> Option<R>;
+    /// Returns the [`RouteEntry`] immediately below the active entry, if any.
+    fn previous_entry(&self) -> Option<RouteEntry<R>>;
+    /// Returns the active top `entry_id`s across all tabs (or `[current_entry().entry_id]` for
+    /// non-tabbed routers) for [`super::RetentionPolicy::KeepTabs`].
+    fn retained_tab_entry_ids(&self) -> Vec<u64> {
+        vec![self.current_entry().entry_id]
+    }
     /// Returns the top-most active modal route, if any.
     fn active_modal(&self) -> Option<R>;
     /// Returns the active stack depth (`>= 1`).
@@ -110,8 +117,14 @@ impl<R: Routable> NavDriver<R> for RouterState<R> {
     fn current_route(&self) -> R {
         self.current_route().clone()
     }
+    fn current_entry(&self) -> RouteEntry<R> {
+        self.current().clone()
+    }
     fn previous_route(&self) -> Option<R> {
         self.previous_route().cloned()
+    }
+    fn previous_entry(&self) -> Option<RouteEntry<R>> {
+        self.previous_entry().cloned()
     }
     fn active_modal(&self) -> Option<R> {
         self.active_modal().map(|e| e.route.clone())
@@ -234,8 +247,14 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     fn current_route(&self) -> R {
         self.router.current_route().clone()
     }
+    fn current_entry(&self) -> RouteEntry<R> {
+        self.router.current().clone()
+    }
     fn previous_route(&self) -> Option<R> {
         self.router.previous_route().cloned()
+    }
+    fn previous_entry(&self) -> Option<RouteEntry<R>> {
+        self.router.previous_entry().cloned()
     }
     fn active_modal(&self) -> Option<R> {
         self.router.active_modal().map(|e| e.route.clone())
@@ -335,8 +354,17 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver
     fn current_route(&self) -> R {
         self.0.borrow().current_route().clone()
     }
+    fn current_entry(&self) -> RouteEntry<R> {
+        self.0.borrow().current().clone()
+    }
     fn previous_route(&self) -> Option<R> {
         self.0.borrow().previous_route().cloned()
+    }
+    fn previous_entry(&self) -> Option<RouteEntry<R>> {
+        self.0.borrow().previous_entry().cloned()
+    }
+    fn retained_tab_entry_ids(&self) -> Vec<u64> {
+        self.0.borrow().tab_current_entry_ids()
     }
     fn active_modal(&self) -> Option<R> {
         self.0.borrow().active_modal().map(|e| e.route.clone())

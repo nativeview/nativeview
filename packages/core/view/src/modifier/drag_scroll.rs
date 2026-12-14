@@ -1,6 +1,10 @@
 //! Typed drag-and-drop ([`DragProps`]) and scroll-container ([`ScrollProps`]) modifiers
 //! writing directly into `DragDrop` and `Scroll` word tables.
 
+use std::rc::Rc;
+
+use nativeview_abi::ScrollEvent;
+use nativeview_reactive::Signal;
 use nativeview_store::{NodeId, NvTable};
 use nativeview_style::{
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
@@ -12,6 +16,7 @@ use nativeview_tables::tables::{
 };
 
 use crate::context::MountCx;
+use crate::events::TypedEventModifier;
 use crate::modifier::Modifier;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
 
@@ -120,6 +125,11 @@ pub struct ScrollProps {
     pub maintain_visible_content_position: Option<OptProp<MaintainVisibleContentPosition>>,
     /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
     pub fading_edge_length: Option<Prop<f32>>,
+    /// Automatically persist and restore this scroll container's `(x, y)` offset in `StateSlab`.
+    ///
+    /// Enabled by default (`None` => `true`); call [`.restore_scroll(false)`](Self::restore_scroll)
+    /// to opt out (e.g. for virtualized lists that restore via semantic anchors).
+    pub restore_scroll: Option<bool>,
 }
 
 impl ScrollProps {
@@ -194,6 +204,16 @@ impl ScrollProps {
         self.fading_edge_length = Some(v.into_prop());
         self
     }
+
+    /// Enables or disables automatic `StateSlab` scroll-offset persistence and restoration.
+    ///
+    /// Enabled by default (`true`). Pass `false` for containers that manage semantic scroll
+    /// restoration themselves (such as `VirtualList`, `VirtualGrid2D`, or `SliverScrollView`).
+    #[inline]
+    pub fn restore_scroll(mut self, enabled: bool) -> Self {
+        self.restore_scroll = Some(enabled);
+        self
+    }
 }
 
 impl Modifier for ScrollProps {
@@ -250,5 +270,38 @@ impl Modifier for ScrollProps {
             let safe = if v.is_finite() { v.max(0.0) } else { 0.0 };
             tx.edit::<Scroll>(n).fading_edge_length(safe);
         });
+        if self.restore_scroll.unwrap_or(true) {
+            let saved_offset = Signal::new((0.0f32, 0.0f32));
+            let (rx, ry) = saved_offset.peek();
+            if rx.is_finite() && ry.is_finite() && (rx > 0.0 || ry > 0.0) {
+                cx.on_node_post_mount(node, move |tx| {
+                    let already_requested = tx
+                        .store()
+                        .try_row::<Scroll>(node)
+                        .is_some_and(|sc| sc.requested_scroll_seq() != 0);
+                    if !already_requested {
+                        tx.edit::<Scroll>(node)
+                            .requested_scroll_x(Some(rx.max(0.0)))
+                            .requested_scroll_y(Some(ry.max(0.0)))
+                            .requested_scroll_seq(1);
+                    }
+                });
+            }
+            TypedEventModifier::<Scroll> {
+                event: ScrollEvent::Scroll,
+                listener: Rc::new(move |ev_cx| {
+                    let ev = ev_cx.event();
+                    let x = ev.x();
+                    let y = ev.y();
+                    if x.is_finite() && y.is_finite() {
+                        let next = (x.max(0.0), y.max(0.0));
+                        if saved_offset.peek() != next {
+                            saved_offset.set(next);
+                        }
+                    }
+                }),
+            }
+            .apply(cx, node);
+        }
     }
 }

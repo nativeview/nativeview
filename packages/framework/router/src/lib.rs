@@ -126,8 +126,9 @@ pub use view_ui::{
     try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
     use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync, use_hero_registry,
     use_params, use_query, use_route, use_router, use_tab_navigator, BackGestureState, Hero,
-    HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet, RouteRenderer, RouterProvider,
-    TabNavigator, Tabs, WebHistoryNavDriver,
+    HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet, RetentionPolicy, RouteRenderer,
+    RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
+    DEFAULT_SNAPSHOT_LRU_CAPACITY,
 };
 pub use guard::{
     guard_fn, FnGuard, GuardChain, GuardDecision, GuardOutcome, NavigationContext, NavigationGuard,
@@ -146,7 +147,7 @@ pub use tabs::{TabRouterState, TabSpec};
 pub use web::BrowserHistoryBackend;
 pub use web::{
     normalize_base_path, HistoryBackend, MemoryHistoryBackend, ScrollTarget, WebHistoryAdapter,
-    WebHistoryError,
+    WebHistoryError, HISTORY_STATE_ENTRY_ID_KEY, MAX_SAFE_JS_ENTRY_ID,
 };
 
 /// Convenient prelude re-exporting everyday router types, macros, hooks, and components.
@@ -179,7 +180,8 @@ pub mod prelude {
         use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
         use_hero_registry, use_params, use_query, use_route, use_router, use_tab_navigator,
         BackGestureState, Hero, HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet,
-        RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
+        RetentionPolicy, RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
+        DEFAULT_KEEP_STACK_MAX_ALIVE, DEFAULT_SNAPSHOT_LRU_CAPACITY,
     };
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;

@@ -131,6 +131,12 @@ pub(crate) fn docs_head_preloads(
             escape_xml(&api_url),
         );
     }
+    if let Some(font_style) = wasm_manifest.font_style_tag(base_path, None) {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&font_style);
+    }
     out
 }
 
@@ -242,6 +248,7 @@ mod tests {
             }),
             assets: BTreeMap::new(),
             dictionaries: Vec::new(),
+            fonts: Vec::new(),
         }
     }
 

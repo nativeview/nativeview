@@ -6,6 +6,11 @@ use std::fmt::{self, Write as _};
 
 use serde::{Deserialize, Serialize};
 
+use crate::font::{
+    FontAssetRecord, FontDelivery, FontPreload, format_font_style_tag, is_safe_link_mime,
+    render_font_face_css,
+};
+
 /// Current schema version of [`AssetManifest`] (`assets.manifest.json`).
 pub const ASSET_MANIFEST_SCHEMA_VERSION: u32 = 1;
 
@@ -65,6 +70,9 @@ pub struct AssetManifest {
     /// Precompressed RFC 9842 `.dcb` deltas generated against recent prior `.wasm` binaries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dictionaries: Vec<DictionaryRecord>,
+    /// First-class web font faces (inlined critical `.woff2` data URIs or content-hashed external files).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<FontAssetRecord>,
 }
 
 /// Returned when a bundle's brotli-compressed JS + WASM size exceeds a configured budget.
@@ -158,7 +166,9 @@ impl AssetManifest {
 
     /// Returns `(raw_href, escaped_href, link_tag_html)` tuples for every preload link in order.
     pub(crate) fn head_preload_entries(&self, base_prefix: &str) -> Vec<(String, String, String)> {
-        let mut entries = Vec::with_capacity(1 + self.chunks.len() + usize::from(self.wasm.is_some()));
+        let mut entries = Vec::with_capacity(
+            1 + self.chunks.len() + usize::from(self.wasm.is_some()) + self.fonts.len(),
+        );
         entries.push(format_modulepreload(base_prefix, &self.entry));
         for chunk in &self.chunks {
             entries.push(format_modulepreload(base_prefix, chunk));
@@ -166,7 +176,49 @@ impl AssetManifest {
         if let Some(wasm) = &self.wasm {
             entries.push(format_wasm_preload(base_prefix, wasm));
         }
+        for preload in self.font_preloads(base_prefix) {
+            let escaped = escape_attr(&preload.href);
+            let tag = preload.to_link_tag();
+            entries.push((preload.href, escaped, tag));
+        }
         entries
+    }
+
+    /// Returns high-priority preload descriptors for every critical external font in `self.fonts`.
+    ///
+    /// Inlined fonts and non-critical external fonts are intentionally excluded.
+    pub fn font_preloads(&self, base_prefix: &str) -> Vec<FontPreload> {
+        self.fonts
+            .iter()
+            .filter(|f| f.needs_critical_preload())
+            .filter_map(|f| {
+                let asset = f.external_asset()?;
+                Some(FontPreload {
+                    href: resolve_asset_url(base_prefix, &asset.path),
+                    mime: f.mime.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Iterates over every external content-hashed font [`AssetRecord`] in `self.fonts`.
+    pub fn external_font_assets(&self) -> impl Iterator<Item = &AssetRecord> {
+        self.fonts.iter().filter_map(FontAssetRecord::external_asset)
+    }
+
+    /// Renders compact `@font-face` CSS rules for every font in `self.fonts` under `base_prefix`,
+    /// or `None` when `self.fonts` is empty.
+    #[must_use]
+    pub fn font_face_css(&self, base_prefix: &str) -> Option<String> {
+        render_font_face_css(&self.fonts, base_prefix)
+    }
+
+    /// Renders `<style data-nv-fonts>...</style>` (with optional CSP `nonce`) for all fonts in
+    /// `self.fonts`, or `None` when `self.fonts` is empty.
+    #[must_use]
+    pub fn font_style_tag(&self, base_prefix: &str, style_nonce: Option<&str>) -> Option<String> {
+        let css = self.font_face_css(base_prefix)?;
+        Some(format_font_style_tag(&css, style_nonce))
     }
 
     /// Generates `<script type="module" src="..."></script>` for `entry`.
@@ -214,6 +266,17 @@ impl AssetManifest {
             && let Some(uri) = format_link_target_uri(base_path, &wasm.path)
         {
             entries.push(format!("<{uri}>; rel=preload; as=fetch; crossorigin"));
+        }
+        for font in self.fonts.iter().filter(|f| f.needs_critical_preload()) {
+            if let Some(asset) = font.external_asset()
+                && is_safe_link_mime(&font.mime)
+                && let Some(uri) = format_link_target_uri(base_path, &asset.path)
+            {
+                entries.push(format!(
+                    "<{uri}>; rel=preload; as=font; type={}; crossorigin; fetchpriority=high",
+                    font.mime
+                ));
+            }
         }
         entries.join(", ")
     }
@@ -274,10 +337,20 @@ impl AssetManifest {
         for record in self.assets.values() {
             rows.push((record.path.clone(), record));
         }
+        let mut inlined_font_rows: Vec<(String, u64)> = Vec::new();
+        for font in &self.fonts {
+            match &font.delivery {
+                FontDelivery::External { asset } => rows.push((asset.path.clone(), asset)),
+                FontDelivery::Inlined { raw_bytes, .. } => {
+                    inlined_font_rows.push((format!("inline:font({})", font.family), *raw_bytes));
+                }
+            }
+        }
 
         let name_width = rows
             .iter()
             .map(|(p, _)| p.len())
+            .chain(inlined_font_rows.iter().map(|(label, _)| label.len()))
             .max()
             .unwrap_or(12)
             .max("Asset".len());
@@ -300,6 +373,17 @@ impl AssetManifest {
                 fmt_bytes(rec.raw_bytes),
                 rec.gz_bytes.map(fmt_bytes).unwrap_or_else(|| "-".to_owned()),
                 rec.br_bytes.map(fmt_bytes).unwrap_or_else(|| "-".to_owned()),
+                width = name_width,
+            );
+        }
+        for (label, raw_bytes) in &inlined_font_rows {
+            let _ = writeln!(
+                out,
+                "{:<width$}  {:>10}  {:>10}  {:>10}",
+                label,
+                fmt_bytes(*raw_bytes),
+                "-",
+                "-",
                 width = name_width,
             );
         }
@@ -369,7 +453,7 @@ fn format_wasm_preload(base_prefix: &str, record: &AssetRecord) -> (String, Stri
     (href, escaped, tag)
 }
 
-fn escape_attr(value: &str) -> String {
+pub(crate) fn escape_attr(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('"', "&quot;")
@@ -492,6 +576,7 @@ mod tests {
             }),
             assets: BTreeMap::new(),
             dictionaries: Vec::new(),
+            fonts: Vec::new(),
         }
     }
 

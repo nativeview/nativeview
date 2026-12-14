@@ -2,7 +2,7 @@
 
 use core::ops::Range;
 
-use nativeview_reactive::{LocalSignal, batch, untrack};
+use nativeview_reactive::{LocalSignal, Signal, batch, untrack};
 use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::UserScrollState;
@@ -58,6 +58,7 @@ pub(crate) struct SliverSignals {
     pub box_keys: LocalSignal<Vec<ItemKey>>,
     pub item_keys: LocalSignal<Vec<SliverItemKey>>,
     pub sticky_placements: LocalSignal<Vec<SliverStickyPlacement>>,
+    pub persisted_scroll: Signal<f64>,
 }
 
 struct SliverCatalogs {
@@ -107,7 +108,7 @@ pub(crate) struct SliverEngine {
     pub scroll_px16: Px16Sum,
     pub user_state: UserScrollState,
     pub last_emitted_scroll: Option<Px16Sum>,
-    req_seq: u32,
+    pub(crate) req_seq: u32,
     next_box_keys: Vec<ItemKey>,
     next_item_keys: Vec<SliverItemKey>,
     pub mounted_boxes: Vec<(ItemKey, BoxSliverSignals)>,
@@ -533,6 +534,9 @@ impl SliverEngine {
         batch(|| {
             if (untrack(|| signals.scroll_offset.get()) - scroll_f64).abs() > 1e-6 {
                 signals.scroll_offset.set(scroll_f64);
+            }
+            if signals.persisted_scroll.peek() != scroll_f64 {
+                signals.persisted_scroll.set(scroll_f64);
             }
             if (untrack(|| signals.total_extent.get()) - total_f64).abs() > 1e-6 {
                 signals.total_extent.set(total_f64);

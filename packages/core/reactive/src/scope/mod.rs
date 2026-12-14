@@ -235,6 +235,58 @@ impl ScopeTree {
         Some(id)
     }
 
+    pub(crate) fn is_in_subtree(&self, candidate: ScopeId, root: ScopeId) -> bool {
+        let mut cur = candidate;
+        loop {
+            if cur == root {
+                return true;
+            }
+            let Some(node) = self.records.get(cur.index as usize) else {
+                return false;
+            };
+            if node.generation != cur.generation || node.state == ScopeState::Dead {
+                return false;
+            }
+            match node.parent {
+                Some(parent) => cur = parent,
+                None => return false,
+            }
+        }
+    }
+
+    pub(crate) fn collect_subtree_flat_slots(&self, root: ScopeId) -> (Option<u64>, Vec<SlotId>) {
+        if !self.is_alive(root) {
+            return (None, Vec::new());
+        }
+        let root_path_hash = self.records[root.index as usize].path_hash;
+        let mut slots = Vec::new();
+        let mut stack: InlineVec<ScopeId, 16> = InlineVec::new();
+        stack.push(root);
+        while let Some(sid) = stack.pop() {
+            if !self.is_alive(sid) {
+                continue;
+            }
+            let node = &self.records[sid.index as usize];
+            slots.extend_from_slice(&node.owned_flat);
+            for &child in node.children.iter().rev() {
+                if self.is_alive(child) {
+                    stack.push(child);
+                }
+            }
+        }
+        (Some(root_path_hash), slots)
+    }
+
+    pub(crate) fn restore_fresh_path_hash(&mut self, scope: ScopeId, path_hash: u64) {
+        if !self.is_alive(scope) {
+            return;
+        }
+        let node = &mut self.records[scope.index as usize];
+        if node.next_signal_ordinal == 0 && node.next_child_ordinal == 0 {
+            node.path_hash = path_hash;
+        }
+    }
+
     pub(crate) fn next_signal_key_parts(&mut self, scope: ScopeId) -> Option<(u64, u32)> {
         if !self.is_alive(scope) {
             return None;
@@ -484,6 +536,29 @@ pub fn dispose_scope(scope: ScopeId) {
 #[inline]
 pub fn dispose_scope_with_payload(scope: ScopeId, payload: &mut dyn Any) {
     with_pinned_runtime(|rt| dispose_scope_inner(rt, scope, Some(payload)));
+}
+
+/// Captures all live, non-volatile [`crate::StateSlab`] slots owned by `scope` and its alive
+/// descendant scopes into an `NVSS` v1 binary snapshot.
+///
+/// The snapshot preserves the subtree root's deterministic `path_hash` so remounting the subtree
+/// later via [`with_scope_snapshot`] restores every call-site-keyed [`crate::Signal`] and
+/// [`crate::use_local_from`] / [`crate::Rehydrate`] handle inside it.
+pub fn dump_scope_subtree(scope: ScopeId) -> Vec<u8> {
+    with_runtime(|rt| crate::state_slab::scoped::dump_scope_subtree_inner(rt, scope))
+}
+
+/// Executes `f` inside `scope` with `bytes` (produced by [`dump_scope_subtree`]) staged for
+/// mount-time rehydration of matching [`crate::StateSlab`] slots within `scope`'s subtree.
+///
+/// Nested calls compose cleanly on a stack, and an RAII guard guarantees the staged snapshot is
+/// always popped even if `f` panics.
+pub fn with_scope_snapshot<R>(
+    scope: ScopeId,
+    bytes: &[u8],
+    f: impl FnOnce() -> R,
+) -> Result<R, crate::state_slab::SnapshotError> {
+    with_pinned_runtime(|rt| crate::state_slab::scoped::with_scope_snapshot_inner(rt, scope, bytes, f))
 }
 
 impl RuntimeCore {

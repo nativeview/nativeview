@@ -3,6 +3,7 @@
 
 use nativeview_reactive::{batch, untrack};
 
+use crate::anchor::RevealPhase;
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{Axis, InlineDirection, PlacedItem, PositioningMode, VisibleWindow};
 use crate::px::{Px16, Px16Sum};
@@ -10,7 +11,7 @@ use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::view::engine::ops::ControllerEngine;
 use crate::view::engine::types::{
-    ControllerSignals, MountedItemInit, ScrollCommand, SpacerSnapshot,
+    ControllerSignals, MountedItemInit, PersistedAnchor, ScrollCommand, SpacerSnapshot,
 };
 
 impl ControllerEngine {
@@ -115,6 +116,14 @@ impl ControllerEngine {
             }
             if untrack(|| signals.reveal_phase.get()) != next_reveal {
                 signals.reveal_phase.set(next_reveal);
+            }
+            if next_reveal == RevealPhase::Revealed
+                && let Some(snap) = self.anchor.current_anchor()
+            {
+                let next_persisted = PersistedAnchor::from_snapshot(snap);
+                if signals.persisted_anchor.peek() != next_persisted {
+                    signals.persisted_anchor.set(next_persisted);
+                }
             }
             if (untrack(|| signals.total_extent.get()) - next_total_f64).abs() > 1e-6 {
                 signals.total_extent.set(next_total_f64);

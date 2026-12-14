@@ -124,6 +124,7 @@ fn view_router_stack_push_pop_replace_link_params_query_and_modal_isolation() {
                     .test_id("modal-link"),
                 )
         })
+        .retention(nativeview_router::RetentionPolicy::Unmount)
         .with_modal(|m| match m {
             ViewRoute::ConfirmModal { action } => Text(format!("MODAL:{action}")),
             other => Text(format!("MODAL:{}", other.to_path())),

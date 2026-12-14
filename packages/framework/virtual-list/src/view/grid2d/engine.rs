@@ -2,7 +2,7 @@
 
 use core::ops::Range;
 
-use nativeview_reactive::{LocalSignal, batch, untrack};
+use nativeview_reactive::{LocalSignal, Signal, batch, untrack};
 use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::UserScrollState;
@@ -64,6 +64,7 @@ pub(crate) struct Grid2DSignals {
     pub frozen_row_keys: LocalSignal<Vec<CellCoord>>,
     pub frozen_col_keys: LocalSignal<Vec<CellCoord>>,
     pub frozen_corner_keys: LocalSignal<Vec<CellCoord>>,
+    pub persisted_scroll: Signal<(f64, f64)>,
 }
 
 pub(crate) struct Grid2DEngine {
@@ -396,6 +397,9 @@ impl Grid2DEngine {
             }
             if (untrack(|| signals.scroll_y.get()) - sy).abs() > 1e-6 {
                 signals.scroll_y.set(sy);
+            }
+            if signals.persisted_scroll.peek() != (sx, sy) {
+                signals.persisted_scroll.set((sx, sy));
             }
             if (untrack(|| signals.total_width.get()) - tw).abs() > 1e-6 {
                 signals.total_width.set(tw);

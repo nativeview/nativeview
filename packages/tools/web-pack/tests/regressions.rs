@@ -13,7 +13,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use nativeview_web_pack::html::{rewrite_pkg_entry_specifiers, rewrite_standalone_html};
+use nativeview_web_pack::boot_plan::{SpeculationPolicy, WebBootPlan};
+use nativeview_web_pack::html::{
+    rewrite_pkg_entry_specifiers, rewrite_standalone_html, rewrite_standalone_html_with_plan,
+};
 use nativeview_web_pack::js_bundle::{JsBundleOptions, WasmUrlRewrite, bundle_esm_entry};
 use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
 use nativeview_web_pack::wasm_opt::{WasmOptOptions, optimize_wasm};
@@ -429,6 +432,7 @@ fn sample_manifest_with_chunk() -> AssetManifest {
         }),
         assets: BTreeMap::new(),
         dictionaries: Vec::new(),
+        fonts: Vec::new(),
     }
 }
 
@@ -512,6 +516,19 @@ import keep from "./notpkg/app.js";
         rewrite_standalone_html(&doctype_only_out, "app", &manifest, "./"),
         doctype_only_out
     );
+
+    // 5. `rewrite_standalone_html_with_plan` injects preconnect + speculationrules idempotently
+    //    and respects `SpeculationPolicy::Disabled`.
+    let plan = WebBootPlan::from_manifest(&manifest, "./")
+        .with_preconnect_url("wss://sync.example.com:443/ws", None);
+    let plan_out = rewrite_standalone_html_with_plan(amp_html, "app", &plan);
+    assert!(plan_out.contains("<link rel=\"preconnect\" href=\"https://sync.example.com\" crossorigin>"));
+    assert_eq!(plan_out.matches("type=\"speculationrules\"").count(), 1);
+    assert_eq!(rewrite_standalone_html_with_plan(&plan_out, "app", &plan), plan_out);
+
+    let disabled_plan = plan.with_speculation(SpeculationPolicy::Disabled);
+    let disabled_out = rewrite_standalone_html_with_plan(amp_html, "app", &disabled_plan);
+    assert!(!disabled_out.contains("speculationrules"));
 }
 
 #[test]
