@@ -432,8 +432,9 @@ impl DocsHost {
             .clone()
     }
 
-    /// Decodes a binary `api.nv-api` payload, caches the resulting `Arc<ApiIndex>` across
-    /// future [`Self::mount`] / `popstate` rebuilds, and installs it into the live docs state.
+    /// Decodes a binary `api-manifest.nv-api` (or full `api.nv-api`) payload, caches the resulting
+    /// `Arc<ApiIndex>` across future [`Self::mount`] / `popstate` rebuilds, and installs it into
+    /// the live docs state.
     pub fn install_api_index_bytes(&self, bytes: &[u8]) -> Result<usize, ApiIndexError> {
         let index = Arc::new(ApiIndex::decode(bytes)?);
         let item_count = index.items.len();
@@ -442,6 +443,28 @@ impl DocsHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&index));
         let _ = self.state_handle.replace_api_index(index);
+        Ok(item_count)
+    }
+
+    /// Decodes a per-crate `api/<crate>.nv-api` shard, merges it into the cached [`ApiIndex`]
+    /// (upgrading that crate in place to full docs/signatures), and installs the merged index
+    /// into the live docs state.
+    pub fn merge_api_shard_bytes(&self, bytes: &[u8]) -> Result<usize, ApiIndexError> {
+        let shard = ApiIndex::decode(bytes)?;
+        let item_count = shard.items.len();
+        let merged = {
+            let mut slot = self
+                .cached_api_index
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let next = match slot.as_ref() {
+                Some(existing) => Arc::new(existing.merge_crate_shard(&shard)),
+                None => Arc::new(shard),
+            };
+            *slot = Some(Arc::clone(&next));
+            next
+        };
+        let _ = self.state_handle.replace_api_index(merged);
         Ok(item_count)
     }
 

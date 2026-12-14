@@ -1,10 +1,12 @@
-//! Asynchronous binary index fetchers (`search.nv-idx` and `api.nv-api`) that lazily install
-//! decoded binary indices into the mounted docs session with zero extra crates.
+//! Asynchronous binary index fetchers (`search.nv-idx`, `api-manifest.nv-api`, and per-crate
+//! `api/<crate>.nv-api` shards) that lazily install decoded binary indices into the mounted docs
+//! session with zero extra crates.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
-use nativeview_mdx::{API_INDEX_FILE_NAME, SEARCH_INDEX_FILE_NAME};
+use nativeview_mdx::{API_MANIFEST_FILE_NAME, SEARCH_INDEX_FILE_NAME, api_crate_shard_path};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::JsValue;
@@ -158,9 +160,9 @@ pub(super) fn fetch_and_install_search_index(
     );
 }
 
-/// Lazily fetches `{base_path}/api.nv-api` when a session that started on a custom non-docs route
-/// SPA-navigates into `/docs/**` or `/docs/api/**` (or opens Search), caches the decoded
-/// `Arc<ApiIndex>` on [`DocsHost`], installs it into the active session, and repaints.
+/// Lazily fetches `{base_path}/api-manifest.nv-api` when a session that started on a custom
+/// non-docs route SPA-navigates into `/docs/**` or `/docs/api/**` (or opens Search), caches the
+/// decoded `Arc<ApiIndex>` on [`DocsHost`], installs it into the active session, and repaints.
 pub(super) fn fetch_and_install_api_index(
     base_path: &str,
     host: Weak<DocsHost>,
@@ -169,12 +171,113 @@ pub(super) fn fetch_and_install_api_index(
     unavailable: Rc<Cell<bool>>,
 ) {
     fetch_binary_index(
-        "api-index",
-        asset_url(base_path, API_INDEX_FILE_NAME),
+        "api-manifest",
+        asset_url(base_path, API_MANIFEST_FILE_NAME),
         host,
         session,
         in_flight,
         Some(unavailable),
         |h, bytes| h.install_api_index_bytes(bytes).map_err(|e| e.to_string()),
     );
+}
+
+/// Lazily fetches `{base_path}/api/<crate>.nv-api` when visiting or SPA-navigating into
+/// `/docs/api/<crate>/**`, merges the full crate shard into [`DocsHost`]'s slim `ApiIndex`,
+/// and repaints the active session.
+pub(super) fn fetch_and_merge_api_crate_shard(
+    base_path: &str,
+    crate_name: &str,
+    host: Weak<DocsHost>,
+    session: Weak<RefCell<DocsWebSession>>,
+    in_flight: Rc<RefCell<HashSet<String>>>,
+    loaded: Rc<RefCell<HashSet<String>>>,
+) {
+    if in_flight.borrow().contains(crate_name) || loaded.borrow().contains(crate_name) {
+        return;
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+
+    let crate_key = crate_name.to_owned();
+    in_flight.borrow_mut().insert(crate_key.clone());
+    let url = asset_url(base_path, &api_crate_shard_path(crate_name));
+
+    let in_flight_err = Rc::clone(&in_flight);
+    let loaded_err = Rc::clone(&loaded);
+    let key_err = crate_key.clone();
+    let url_err = url.clone();
+    let on_err = Closure::once_into_js(move |err: JsValue| {
+        in_flight_err.borrow_mut().remove(&key_err);
+        loaded_err.borrow_mut().insert(key_err);
+        warn_fetch("api-shard", &format!("fetch '{url_err}' rejected: {err:?}"));
+    });
+
+    let in_flight_resp = Rc::clone(&in_flight);
+    let loaded_resp = Rc::clone(&loaded);
+    let key_resp = crate_key;
+    let url_resp = url.clone();
+    let on_resp = Closure::once_into_js(move |val: JsValue| {
+        if session.upgrade().is_none() {
+            in_flight_resp.borrow_mut().remove(&key_resp);
+            return;
+        }
+        let Ok(resp) = val.dyn_into::<web_sys::Response>() else {
+            in_flight_resp.borrow_mut().remove(&key_resp);
+            loaded_resp.borrow_mut().insert(key_resp);
+            warn_fetch("api-shard", &format!("unexpected non-Response payload from '{url_resp}'"));
+            return;
+        };
+        if !resp.ok() {
+            in_flight_resp.borrow_mut().remove(&key_resp);
+            loaded_resp.borrow_mut().insert(key_resp);
+            if resp.status() != 404 {
+                warn_fetch("api-shard", &format!("GET '{url_resp}' returned HTTP {}", resp.status()));
+            }
+            return;
+        }
+        let Ok(buf_promise) = resp.array_buffer() else {
+            in_flight_resp.borrow_mut().remove(&key_resp);
+            loaded_resp.borrow_mut().insert(key_resp);
+            warn_fetch("api-shard", &format!("failed to read ArrayBuffer from '{url_resp}'"));
+            return;
+        };
+
+        let in_flight_buf_err = Rc::clone(&in_flight_resp);
+        let loaded_buf_err = Rc::clone(&loaded_resp);
+        let key_buf_err = key_resp.clone();
+        let url_buf_err = url_resp.clone();
+        let on_buf_err = Closure::once_into_js(move |err: JsValue| {
+            in_flight_buf_err.borrow_mut().remove(&key_buf_err);
+            loaded_buf_err.borrow_mut().insert(key_buf_err);
+            warn_fetch(
+                "api-shard",
+                &format!("arrayBuffer() for '{url_buf_err}' rejected: {err:?}"),
+            );
+        });
+
+        let in_flight_buf = Rc::clone(&in_flight_resp);
+        let loaded_buf = Rc::clone(&loaded_resp);
+        let key_buf = key_resp;
+        let on_buf = Closure::once_into_js(move |buf: JsValue| {
+            in_flight_buf.borrow_mut().remove(&key_buf);
+            loaded_buf.borrow_mut().insert(key_buf);
+            if session.upgrade().is_none() {
+                return;
+            }
+            let Some(host_strong) = host.upgrade() else {
+                return;
+            };
+            let bytes = js_sys::Uint8Array::new(&buf).to_vec();
+            match host_strong.merge_api_shard_bytes(&bytes) {
+                Ok(_) => schedule_session_repaint(session),
+                Err(err) => warn_fetch("api-shard", &format!("failed to decode '{url_resp}': {err}")),
+            }
+        });
+
+        promise_then2(&buf_promise, &on_buf, &on_buf_err);
+    });
+
+    let promise = window.fetch_with_str(&url);
+    promise_then2(&promise, &on_resp, &on_err);
 }

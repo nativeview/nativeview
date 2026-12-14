@@ -62,7 +62,6 @@ fn search_index_codec_rejects_all_malformed_variants_cleanly() {
     trailing.extend_from_slice(&0u16.to_le_bytes());
     trailing.extend_from_slice(&0u32.to_le_bytes()); // doc_count
     trailing.extend_from_slice(&0u32.to_le_bytes()); // token_count
-    trailing.extend_from_slice(&0u32.to_le_bytes()); // trigram_count
     trailing.extend_from_slice(&[0xde, 0xad]); // extra trailing bytes
     let ck = nativeview_hash::xxh64(&trailing, 0);
     trailing.extend_from_slice(&ck.to_le_bytes());
@@ -78,12 +77,11 @@ fn search_index_codec_rejects_all_malformed_variants_cleanly() {
     bad_doc.extend_from_slice(&0u16.to_le_bytes());
     bad_doc.extend_from_slice(&0u32.to_le_bytes()); // doc_count = 0
     bad_doc.extend_from_slice(&1u32.to_le_bytes()); // token_count = 1
-    bad_doc.extend_from_slice(&0u32.to_le_bytes()); // trigram_count = 0
     bad_doc.extend_from_slice(&3u32.to_le_bytes()); // term len = 3
     bad_doc.extend_from_slice(b"abc");
-    bad_doc.extend_from_slice(&1u32.to_le_bytes()); // posting_count = 1
-    bad_doc.extend_from_slice(&7u32.to_le_bytes()); // doc_id = 7 >= 0
-    bad_doc.extend_from_slice(&10u16.to_le_bytes()); // weight_x10
+    bad_doc.push(1); // posting_count = 1 (varint)
+    bad_doc.push(7); // doc_id delta = 7 >= 0 (varint)
+    bad_doc.push(10); // weight_x10 = 10 (varint)
     let ck2 = nativeview_hash::xxh64(&bad_doc, 0);
     bad_doc.extend_from_slice(&ck2.to_le_bytes());
     assert_eq!(
@@ -92,6 +90,70 @@ fn search_index_codec_rejects_all_malformed_variants_cleanly() {
             doc_id: 7,
             doc_count: 0
         })
+    );
+}
+
+#[test]
+fn search_index_v2_rebuilds_trigrams_and_sorts_delta_varint_postings() {
+    use nativeview_mdx::{Posting, SearchDoc};
+
+    // Unsorted postings across multiple tokens sharing trigrams ("alpha" & "alpine" share "alp").
+    let idx = SearchIndex {
+        docs: (0..300)
+            .map(|i| SearchDoc {
+                route: format!("/p{i}"),
+                title: format!("Page {i}"),
+                section: format!("Page {i}"),
+                anchor: String::new(),
+                excerpt: String::new(),
+            })
+            .collect(),
+        tokens: vec![
+            (
+                "alpha".into(),
+                vec![
+                    Posting { doc_id: 250, weight_x10: 10 },
+                    Posting { doc_id: 2, weight_x10: 40 },
+                    Posting { doc_id: 140, weight_x10: 20 },
+                ],
+            ),
+            (
+                "alpine".into(),
+                vec![
+                    Posting { doc_id: 250, weight_x10: 25 },
+                    Posting { doc_id: 2, weight_x10: 10 },
+                ],
+            ),
+        ],
+        trigrams: Vec::new(), // omitted on the wire in v2
+    };
+
+    let encoded = idx.encode().expect("encode v2");
+    let decoded = SearchIndex::decode(&encoded).expect("decode v2");
+
+    // Postings are normalized to ascending `doc_id` order.
+    assert_eq!(
+        decoded.tokens[0].1,
+        vec![
+            Posting { doc_id: 2, weight_x10: 40 },
+            Posting { doc_id: 140, weight_x10: 20 },
+            Posting { doc_id: 250, weight_x10: 10 },
+        ]
+    );
+    // Rebuilt trigram "alp" merges postings by max weight_x10 per doc_id.
+    let alp = decoded
+        .trigrams
+        .iter()
+        .find(|(tri, _)| tri == "alp")
+        .map(|(_, p)| p.as_slice())
+        .expect("rebuilt trigram 'alp'");
+    assert_eq!(
+        alp,
+        &[
+            Posting { doc_id: 2, weight_x10: 40 },
+            Posting { doc_id: 140, weight_x10: 20 },
+            Posting { doc_id: 250, weight_x10: 25 },
+        ]
     );
 }
 

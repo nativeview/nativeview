@@ -11,8 +11,17 @@ use crate::api::{ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiMember, ApiMemberK
 pub const API_INDEX_MAGIC: &[u8; 16] = b"NV_API_INDEX\0\0\0\0";
 /// Current binary [`ApiIndex`] wire format version.
 pub const API_INDEX_VERSION: u16 = 1;
-/// Canonical static-site filename for the compiled binary API reference index.
+/// Canonical static-site filename for the full cached binary API reference index.
 pub const API_INDEX_FILE_NAME: &str = "api.nv-api";
+/// Canonical static-site filename for the slim API manifest (crates + item/member names & short
+/// summaries, omitting full docs/signatures/source paths) preloaded on `/docs/**` pages.
+pub const API_MANIFEST_FILE_NAME: &str = "api-manifest.nv-api";
+
+/// Relative static-site path for a single crate's full API shard (`api/<crate_name>.nv-api`).
+#[must_use]
+pub fn api_crate_shard_path(crate_name: &str) -> String {
+    format!("api/{crate_name}.nv-api")
+}
 
 const HEADER_BYTES: usize = API_INDEX_MAGIC.len() + 2 + 2 + 4 + 4;
 const CHECKSUM_BYTES: usize = 8;

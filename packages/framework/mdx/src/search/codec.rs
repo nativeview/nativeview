@@ -1,25 +1,28 @@
 //! Little-endian binary [`SearchIndex`] encoder and bounds-checked decoder with an XXH64 trailer.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
 use nativeview_hash::xxh64;
 
-use crate::search::{Posting, SearchDoc, SearchIndex};
+use crate::search::{Posting, SearchDoc, SearchIndex, extract_trigrams};
 
 /// 16-byte ASCII magic header identifying a binary [`SearchIndex`] artifact.
 pub const SEARCH_INDEX_MAGIC: &[u8; 16] = b"NV_SEARCH_INDEX\0";
 /// Current binary [`SearchIndex`] wire format version.
-pub const SEARCH_INDEX_VERSION: u16 = 1;
+///
+/// Format v2 omits the redundant serialized trigram table (rebuilt in memory from `tokens` on
+/// decode) and encodes sorted posting lists using delta + LEB128 varints.
+pub const SEARCH_INDEX_VERSION: u16 = 2;
 /// Canonical static-site filename for the compiled binary search index.
 pub const SEARCH_INDEX_FILE_NAME: &str = "search.nv-idx";
 
-const HEADER_BYTES: usize = SEARCH_INDEX_MAGIC.len() + 2 + 2 + 4 + 4 + 4;
+const HEADER_BYTES: usize = SEARCH_INDEX_MAGIC.len() + 2 + 2 + 4 + 4;
 const CHECKSUM_BYTES: usize = 8;
 const MIN_DOC_BYTES: usize = 20;
-const MIN_TOKEN_BYTES: usize = 8;
-const MIN_TRIGRAM_BYTES: usize = 5;
-const POSTING_BYTES: usize = 6;
+const MIN_TOKEN_BYTES: usize = 5;
+const MIN_POSTING_BYTES: usize = 2;
 
 /// Typed decoding error for binary [`SearchIndex`] buffers (never panics).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +111,6 @@ pub(crate) fn encode_index(index: &SearchIndex) -> Result<Vec<u8>, CodecError> {
     w.write_u16(0);
     w.write_len(index.docs.len())?;
     w.write_len(index.tokens.len())?;
-    w.write_len(index.trigrams.len())?;
 
     for doc in &index.docs {
         w.write_str(&doc.route)?;
@@ -120,11 +122,6 @@ pub(crate) fn encode_index(index: &SearchIndex) -> Result<Vec<u8>, CodecError> {
 
     for (term, postings) in &index.tokens {
         w.write_str(term)?;
-        write_postings(&mut w, postings)?;
-    }
-
-    for (tri, postings) in &index.trigrams {
-        w.write_str_u8(tri)?;
         write_postings(&mut w, postings)?;
     }
 
@@ -162,7 +159,6 @@ pub(crate) fn decode_index(bytes: &[u8]) -> Result<SearchIndex, SearchIndexError
 
     let doc_count = r.read_u32()? as usize;
     let token_count = r.read_u32()? as usize;
-    let trigram_count = r.read_u32()? as usize;
 
     let docs = read_counted_vec(&mut r, doc_count, MIN_DOC_BYTES, |r| {
         Ok(SearchDoc {
@@ -180,19 +176,46 @@ pub(crate) fn decode_index(bytes: &[u8]) -> Result<SearchIndex, SearchIndexError
         Ok((term, postings))
     })?;
 
-    let trigrams = read_counted_vec(&mut r, trigram_count, MIN_TRIGRAM_BYTES, |r| {
-        let tri = r.read_str_u8(u8::MAX as usize)?.to_owned();
-        let postings = read_postings(r, doc_count as u32)?;
-        Ok((tri, postings))
-    })?;
-
     r.finish()?;
+
+    let trigrams = rebuild_trigrams(&tokens);
 
     Ok(SearchIndex {
         docs,
         tokens,
         trigrams,
     })
+}
+
+fn rebuild_trigrams(tokens: &[(String, Vec<Posting>)]) -> Vec<(String, Vec<Posting>)> {
+    let mut map: HashMap<String, Vec<Posting>> = HashMap::with_capacity(tokens.len());
+    for (term, postings) in tokens {
+        for tri in extract_trigrams(term) {
+            map.entry(tri).or_default().extend_from_slice(postings);
+        }
+    }
+    let mut out: Vec<(String, Vec<Posting>)> = map
+        .into_iter()
+        .map(|(tri, mut postings)| {
+            postings.sort_unstable_by_key(|p| p.doc_id);
+            let mut write = 0usize;
+            for read in 0..postings.len() {
+                let p = postings[read];
+                if write > 0 && postings[write - 1].doc_id == p.doc_id {
+                    if p.weight_x10 > postings[write - 1].weight_x10 {
+                        postings[write - 1].weight_x10 = p.weight_x10;
+                    }
+                } else {
+                    postings[write] = p;
+                    write += 1;
+                }
+            }
+            postings.truncate(write);
+            (tri, postings)
+        })
+        .collect();
+    out.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 fn read_counted_vec<T>(
@@ -212,22 +235,46 @@ fn read_counted_vec<T>(
 }
 
 fn write_postings(w: &mut ByteWriter, postings: &[Posting]) -> Result<(), CodecError> {
-    w.write_len(postings.len())?;
-    for p in postings {
-        w.write_u32(p.doc_id);
-        w.write_u16(p.weight_x10);
+    let count = u32::try_from(postings.len()).map_err(|_| CodecError::LenOverflow {
+        len: postings.len(),
+        max: u32::MAX as usize,
+    })?;
+    w.write_var_u32(count);
+    let already_sorted = postings.windows(2).all(|pair| pair[0].doc_id <= pair[1].doc_id);
+    if already_sorted {
+        write_sorted_postings(w, postings);
+    } else {
+        let mut sorted = postings.to_vec();
+        sorted.sort_unstable_by_key(|p| p.doc_id);
+        write_sorted_postings(w, &sorted);
     }
     Ok(())
 }
 
+fn write_sorted_postings(w: &mut ByteWriter, postings: &[Posting]) {
+    let mut prev_doc_id = 0u32;
+    for p in postings {
+        w.write_var_u32(p.doc_id - prev_doc_id);
+        w.write_var_u32(u32::from(p.weight_x10));
+        prev_doc_id = p.doc_id;
+    }
+}
+
 fn read_postings(r: &mut ByteReader<'_>, doc_count: u32) -> Result<Vec<Posting>, SearchIndexError> {
-    let count = r.read_u32()? as usize;
-    read_counted_vec(r, count, POSTING_BYTES, |r| {
-        let doc_id = r.read_u32()?;
+    let count = r.read_var_u32()? as usize;
+    let mut prev_doc_id = 0u32;
+    read_counted_vec(r, count, MIN_POSTING_BYTES, |r| {
+        let delta = r.read_var_u32()?;
+        let doc_id = prev_doc_id.checked_add(delta).ok_or(SearchIndexError::InvalidDocId {
+            doc_id: u32::MAX,
+            doc_count,
+        })?;
         if doc_id >= doc_count {
             return Err(SearchIndexError::InvalidDocId { doc_id, doc_count });
         }
-        let weight_x10 = r.read_u16()?;
+        let weight_raw = r.read_var_u32()?;
+        let weight_x10 = u16::try_from(weight_raw).map_err(|_| SearchIndexError::UnexpectedEof)?;
+        prev_doc_id = doc_id;
         Ok(Posting { doc_id, weight_x10 })
     })
 }

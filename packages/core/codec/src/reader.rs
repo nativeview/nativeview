@@ -205,6 +205,48 @@ impl<'a> ByteReader<'a> {
         Ok(i64::from_le_bytes(self.read_array::<8>()?))
     }
 
+    /// Reads an unsigned LEB128 varint-encoded `u32` (1–5 bytes), rejecting overflows.
+    #[inline]
+    pub fn read_var_u32(&mut self) -> Result<u32, CodecError> {
+        let mut out = 0u32;
+        let mut shift = 0u32;
+        loop {
+            let b = self.read_u8()?;
+            if shift == 28 && b >= 0x10 {
+                return Err(CodecError::LenOverflow {
+                    len: u32::MAX as usize,
+                    max: u32::MAX as usize,
+                });
+            }
+            out |= u32::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                return Ok(out);
+            }
+            shift += 7;
+        }
+    }
+
+    /// Reads an unsigned LEB128 varint-encoded `u64` (1–10 bytes), rejecting overflows.
+    #[inline]
+    pub fn read_var_u64(&mut self) -> Result<u64, CodecError> {
+        let mut out = 0u64;
+        let mut shift = 0u32;
+        loop {
+            let b = self.read_u8()?;
+            if shift == 63 && b >= 0x02 {
+                return Err(CodecError::LenOverflow {
+                    len: usize::MAX,
+                    max: usize::MAX,
+                });
+            }
+            out |= u64::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                return Ok(out);
+            }
+            shift += 7;
+        }
+    }
+
     /// Reads a canonical little-endian `f32` (`-0.0` -> `+0.0`, NaN -> canonical quiet NaN).
     #[inline]
     pub fn read_f32(&mut self) -> Result<f32, CodecError> {

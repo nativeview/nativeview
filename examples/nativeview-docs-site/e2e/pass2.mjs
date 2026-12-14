@@ -129,7 +129,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   assert(!eagerIdxResp, `Expected search.nv-idx to be lazy-loaded on Search open, not fetched on boot: ${JSON.stringify(eagerIdxResp)}`);
   const initialSearchSource = await cdp.eval(`window.__NV_DOCS__.search_index_source`);
   assert(initialSearchSource === "embedded", `Expected initial search_index_source="embedded", got ${initialSearchSource}`);
-  const badHttpDesktop = netDesktop.filter((r) => r.status >= 400 && !(r.status === 404 && r.url.endsWith("/api.nv-api")));
+  const badHttpDesktop = netDesktop.filter((r) => r.status >= 400 && !(r.status === 404 && r.url.endsWith("/api-manifest.nv-api")));
   assert(badHttpDesktop.length === 0, `Desktop HTTP >= 400 responses: ${JSON.stringify(badHttpDesktop)}`);
 
   const desktopBoot = await cdp.eval(`({
@@ -633,7 +633,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     "mobile search Escape closes modal and restores focus to trigger"
   );
 
-  const badHttpMob = netMob.filter((r) => r.status >= 400 && !(r.status === 404 && r.url.endsWith("/api.nv-api")));
+  const badHttpMob = netMob.filter((r) => r.status >= 400 && !(r.status === 404 && r.url.endsWith("/api-manifest.nv-api")));
   assert(badHttpMob.length === 0, `Mobile HTTP >= 400 responses: ${JSON.stringify(badHttpMob)}`);
   assert(mob.consoleErrors.length === 0, `Pass-2 mobile console errors: ${mob.consoleErrors.join(" | ")}`);
   assert(mob.pageErrors.length === 0, `Pass-2 mobile page errors: ${mob.pageErrors.join(" | ")}`);

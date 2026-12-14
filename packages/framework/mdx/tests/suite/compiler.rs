@@ -618,7 +618,6 @@ fn search_index_roundtrip_ranking_trigrams_speed_and_fuzzing() {
     forged.extend_from_slice(&0u16.to_le_bytes());
     forged.extend_from_slice(&u32::MAX.to_le_bytes()); // doc_count
     forged.extend_from_slice(&0u32.to_le_bytes()); // token_count
-    forged.extend_from_slice(&0u32.to_le_bytes()); // trigram_count
     let ck = nativeview_hash::xxh64(&forged, 0);
     forged.extend_from_slice(&ck.to_le_bytes());
     assert_eq!(

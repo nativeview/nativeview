@@ -9,7 +9,7 @@ use std::time::{Instant, UNIX_EPOCH};
 
 use nativeview_docs::DocsSiteConfig;
 use nativeview_hash::{Xxh64Hasher, xxh64};
-use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, NavTree};
+use nativeview_mdx::{API_INDEX_FILE_NAME, API_MANIFEST_FILE_NAME, ApiIndex, NavTree};
 
 pub(crate) type LoadedApiIndex = (Arc<ApiIndex>, Vec<u8>);
 
@@ -31,6 +31,18 @@ pub(crate) fn load_optional_api_index(
     let idx = ApiIndex::decode(&bytes)
         .map_err(|e| format!("failed to decode {}: {e}", path.display()))?;
     Ok(Some((Arc::new(idx), bytes)))
+}
+
+pub(crate) fn api_crate_for_public_route<'a>(
+    public_route: &'a str,
+    docs_prefix: &str,
+) -> Option<&'a str> {
+    let trimmed = public_route.trim().trim_end_matches('/');
+    let prefix = docs_prefix.trim().trim_end_matches('/');
+    let after_docs = trimmed.strip_prefix(prefix)?;
+    let after_api = after_docs.strip_prefix("/api/")?;
+    let crate_seg = after_api.split('/').next()?;
+    (!crate_seg.is_empty()).then_some(crate_seg)
 }
 
 pub(crate) fn collect_api_ssr_routes(
@@ -143,7 +155,7 @@ impl ApiPagesStamp {
         inputs
             .stamp()
             .is_some_and(|stamp| fs::read_to_string(&self.path).is_ok_and(|s| s == stamp))
-            && fs::read(out_dir.join(API_INDEX_FILE_NAME)).is_ok_and(|b| b == inputs.api_bytes)
+            && out_dir.join(API_MANIFEST_FILE_NAME).is_file()
             && routes.last().is_some_and(|(route, _, _)| {
                 out_dir
                     .join(route.trim_matches('/'))
@@ -343,7 +355,7 @@ mod tests {
             !stamp.is_current(&out, &inputs, &routes),
             "nothing recorded yet"
         );
-        fs::write(out.join(API_INDEX_FILE_NAME), inputs.api_bytes).expect("index");
+        fs::write(out.join(API_MANIFEST_FILE_NAME), inputs.api_bytes).expect("manifest");
         fs::write(out.join("docs/api/nativeview-camera/index.html"), "<html>").expect("page");
         stamp.record(&inputs).expect("record");
         assert!(stamp.is_current(&out, &inputs, &routes));

@@ -11,12 +11,15 @@ use std::time::{Duration, Instant};
 
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DemoManifest, DocsViewport};
-use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
+use nativeview_mdx::{
+    API_INDEX_FILE_NAME, API_MANIFEST_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME,
+    api_crate_shard_path,
+};
 use nativeview_web_pack::manifest::resolve_asset_url;
 
 use crate::api_pages::{
-    ApiPageInputs, ApiPagesStamp, collect_api_ssr_routes, emit_api_routes_parallel,
-    load_optional_api_index, remove_api_pages,
+    ApiPageInputs, ApiPagesStamp, api_crate_for_public_route, collect_api_ssr_routes,
+    emit_api_routes_parallel, load_optional_api_index, remove_api_pages,
 };
 use crate::check::validate_content_dir;
 use crate::demos::stage_demos;
@@ -159,29 +162,73 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let api_cached = api_inputs
         .as_ref()
         .is_some_and(|inputs| api_stamp.is_current(&opts.out, inputs, &api_routes));
+    let mut api_manifest_bytes = 0usize;
+    let mut api_shards_bytes = 0usize;
     if !api_cached {
         // Re-emitted from scratch: pages of crates and items no longer indexed must not linger.
         api_stamp.invalidate();
         remove_api_pages(&opts.out, &api_routes[0].0)?;
-        let index_file = opts.out.join(API_INDEX_FILE_NAME);
-        match &api_index {
-            Some((_, raw_bytes)) => fs::write(&index_file, raw_bytes)
-                .map_err(|e| format!("failed to write {API_INDEX_FILE_NAME}: {e}"))?,
-            None => match fs::remove_file(&index_file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(format!("failed to remove {}: {e}", index_file.display()));
-                }
-                _ => {}
-            },
+        // Never ship the monolithic `api.nv-api` to browsers; emit `api-manifest.nv-api` +
+        // per-crate `api/<crate>.nv-api` shards instead.
+        let legacy_index_file = opts.out.join(API_INDEX_FILE_NAME);
+        if let Err(e) = fs::remove_file(&legacy_index_file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("failed to remove {}: {e}", legacy_index_file.display()));
         }
+        let manifest_file = opts.out.join(API_MANIFEST_FILE_NAME);
+        let shards_dir = opts.out.join("api");
+        if let Err(e) = fs::remove_dir_all(&shards_dir)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("failed to remove {}: {e}", shards_dir.display()));
+        }
+        match &api_index {
+            Some((idx, _)) => {
+                let slim_bytes = idx
+                    .slim_projection()
+                    .encode()
+                    .map_err(|e| format!("failed to encode {API_MANIFEST_FILE_NAME}: {e}"))?;
+                api_manifest_bytes = slim_bytes.len();
+                fs::write(&manifest_file, &slim_bytes)
+                    .map_err(|e| format!("failed to write {API_MANIFEST_FILE_NAME}: {e}"))?;
+                fs::create_dir_all(&shards_dir)
+                    .map_err(|e| format!("failed to create {}: {e}", shards_dir.display()))?;
+                for (crate_idx, krate) in idx.crates.iter().enumerate() {
+                    let Some(shard) = idx.crate_shard(crate_idx) else {
+                        continue;
+                    };
+                    let shard_bytes = shard
+                        .encode()
+                        .map_err(|e| format!("failed to encode API shard {}: {e}", krate.name))?;
+                    api_shards_bytes += shard_bytes.len();
+                    let shard_path = opts.out.join(api_crate_shard_path(&krate.name));
+                    fs::write(&shard_path, &shard_bytes)
+                        .map_err(|e| format!("failed to write {}: {e}", shard_path.display()))?;
+                }
+            }
+            None => {
+                if let Err(e) = fs::remove_file(&manifest_file)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(format!("failed to remove {}: {e}", manifest_file.display()));
+                }
+            }
+        }
+    } else if let Ok(meta) = fs::metadata(opts.out.join(API_MANIFEST_FILE_NAME)) {
+        api_manifest_bytes = meta.len() as usize;
     }
-    if let Some((ref idx, ref raw_bytes)) = api_index {
+    if let Some((ref idx, _)) = api_index {
+        let shards_summary = if api_cached {
+            ", cached".to_owned()
+        } else {
+            format!(" + {} shards, {:.1} KiB", idx.crates.len(), api_shards_bytes as f64 / 1024.0)
+        };
         println!(
-            "  API: {API_INDEX_FILE_NAME} ({} crates, {} items, {:.1} KiB{})",
+            "  API: {API_MANIFEST_FILE_NAME} ({} crates, {} items, {:.1} KiB{shards_summary})",
             idx.crates.len(),
             idx.items.len(),
-            raw_bytes.len() as f64 / 1024.0,
-            if api_cached { ", cached" } else { "" }
+            api_manifest_bytes as f64 / 1024.0,
         );
     }
 
@@ -199,17 +246,29 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut total_css_bytes = 0usize;
     let mut pages_emitted = 0usize;
     let base_head = docs_head_chrome();
-    let build_head = |with_api: bool| match &wasm_manifest {
-        Some(m) => format!("{base_head}\n{}", crate::document::docs_head_preloads(&base_path, m, with_api)),
+    let build_head = |with_api: bool, shard: Option<&str>| match &wasm_manifest {
+        Some(m) => format!(
+            "{base_head}\n{}",
+            crate::document::docs_head_preloads(&base_path, m, with_api, shard)
+        ),
         None => base_head.clone(),
     };
-    let build_scripts = |with_api: bool| {
+    let build_scripts = |with_api: bool, shard: Option<&str>| {
         wasm_manifest.as_ref().map(|m| {
-            hydration_bootstrap_script(&base_path, m, &encoded_island_srcs, &demos_manifest_json, with_api)
+            hydration_bootstrap_script(
+                &base_path,
+                m,
+                &encoded_island_srcs,
+                &demos_manifest_json,
+                with_api,
+                shard,
+            )
         })
     };
-    let (custom_head_chrome, docs_head_chrome_str) = (build_head(false), build_head(api_ref.is_some()));
-    let (custom_body_scripts, docs_body_scripts) = (build_scripts(false), build_scripts(api_ref.is_some()));
+    let (custom_head_chrome, docs_head_chrome_str) =
+        (build_head(false, None), build_head(api_ref.is_some(), None));
+    let (custom_body_scripts, docs_body_scripts) =
+        (build_scripts(false, None), build_scripts(api_ref.is_some(), None));
 
     let t_docs = Instant::now();
     let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend(Some(island_frame0));
@@ -297,6 +356,14 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &api_routes,
             || nativeview_docs_site::ssr::new_docs_web_backend(None),
             |worker_backend, public_route, title, desc| {
+                let shard_crate = api_ref.and_then(|_| {
+                    api_crate_for_public_route(public_route, nativeview_docs_site::DOCS_ROUTE_PREFIX)
+                });
+                let (page_head, page_scripts) = if shard_crate.is_some() {
+                    (build_head(true, shard_crate), build_scripts(true, shard_crate))
+                } else {
+                    (docs_head_chrome_str.clone(), docs_body_scripts.clone())
+                };
                 emit_ssr_page(
                     worker_backend,
                     &site,
@@ -308,9 +375,9 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     &site_root,
                     title,
                     desc,
-                    &docs_head_chrome_str,
-                    docs_body_scripts.as_deref(),
-                    docs_body_scripts.is_some(),
+                    &page_head,
+                    page_scripts.as_deref(),
+                    page_scripts.is_some(),
                 )
             },
         )?;

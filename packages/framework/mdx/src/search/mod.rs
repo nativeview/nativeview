@@ -448,7 +448,7 @@ fn push_word_variants(raw: &str, out: &mut Vec<String>) {
     }
 }
 
-fn extract_trigrams(term: &str) -> Vec<String> {
+pub(crate) fn extract_trigrams(term: &str) -> Vec<String> {
     let chars: Vec<char> = term.chars().collect();
     if chars.len() < 3 {
         return Vec::new();

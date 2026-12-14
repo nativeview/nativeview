@@ -17,6 +17,7 @@ mod search_index;
 mod toc_scroll;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::task::Waker;
@@ -44,7 +45,9 @@ use chrome::{
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
     sync_document_theme, sync_document_title,
 };
-use search_index::{fetch_and_install_api_index, fetch_and_install_search_index};
+use search_index::{
+    fetch_and_install_api_index, fetch_and_install_search_index, fetch_and_merge_api_crate_shard,
+};
 use toc_scroll::{initial_url_hash, measure_dom_scroll_spy_metrics, sync_url_hash};
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
@@ -81,6 +84,8 @@ pub(super) struct DocsWebSession {
     search_fetch_unavailable: Rc<Cell<bool>>,
     api_fetch_in_flight: Rc<Cell<bool>>,
     api_fetch_unavailable: Rc<Cell<bool>>,
+    api_shards_in_flight: Rc<RefCell<HashSet<String>>>,
+    api_shards_loaded: Rc<RefCell<HashSet<String>>>,
     persisted_mode: ThemeMode,
     persisted_language: DocsLanguage,
     rendered_dark_mode: bool,
@@ -245,6 +250,19 @@ impl DocsWebSession {
                 self.self_weak.clone(),
                 Rc::clone(&self.api_fetch_in_flight),
                 Rc::clone(&self.api_fetch_unavailable),
+            );
+        }
+
+        if self.host.api_index().is_some()
+            && let Some(crate_name) = api_crate_for_route(&self.last_route)
+        {
+            fetch_and_merge_api_crate_shard(
+                &self.base_path,
+                crate_name,
+                Rc::downgrade(&self.host),
+                self.self_weak.clone(),
+                Rc::clone(&self.api_shards_in_flight),
+                Rc::clone(&self.api_shards_loaded),
             );
         }
     }
@@ -422,9 +440,12 @@ fn decode_demo_manifest(raw: Option<String>) -> Option<Arc<DemoManifest>> {
 
 /// Progressively hydrate the SSR-rendered `nativeview-docs-site` DOM inside `#<container_id>`.
 ///
-/// `api_index` is the site's `api.nv-api` (`undefined` when it has none): SSR rendered API links
-/// from it, so Frame 0 must mount with the same index to adopt them. `demos_manifest` is the
-/// inline JSON from `window.__NV_DEMOS_MANIFEST__` (when built with `--demos-dir`).
+/// `api_index` is the site's slim `api-manifest.nv-api` (`undefined` when it has none): SSR
+/// rendered API links from it, so Frame 0 must mount with the same index to adopt them. On
+/// `/docs/api/<crate>/**` routes, `api_shard` carries the preloaded `api/<crate>.nv-api` shard
+/// merged into `api_index` before Frame 0 so API pages hydrate with zero mismatches.
+/// `demos_manifest` is the inline JSON from `window.__NV_DEMOS_MANIFEST__` (when built with
+/// `--demos-dir`).
 #[wasm_bindgen]
 pub fn hydrate_docs_app(
     container_id: &str,
@@ -432,6 +453,7 @@ pub fn hydrate_docs_app(
     island_srcs: Option<String>,
     api_index: Option<Vec<u8>>,
     demos_manifest: Option<String>,
+    api_shard: Option<Vec<u8>>,
 ) -> Result<DocsWebController, JsValue> {
     install_panic_hook();
     if let Some(ref srcs) = island_srcs {
@@ -475,7 +497,19 @@ pub fn hydrate_docs_app(
     let persisted_mode = stored_theme_mode();
     let persisted_language = stored_language();
     let mut host = DocsHost::web(ThemeMode::System, true);
-    if let Some(index) = decode_api_index(api_index) {
+    let mut initial_loaded_shards = HashSet::new();
+    let decoded_shard = decode_api_index(api_shard);
+    if let Some(ref shard) = decoded_shard {
+        for krate in &shard.crates {
+            initial_loaded_shards.insert(krate.name.clone());
+        }
+    }
+    if let Some(index) = match (decode_api_index(api_index), decoded_shard) {
+        (Some(base), Some(shard)) => Some(Arc::new(base.merge_crate_shard(&shard))),
+        (Some(base), None) => Some(base),
+        (None, Some(shard)) => Some(shard),
+        (None, None) => None,
+    } {
         host = host.with_api_index(index);
     }
     if let Some(manifest) = decode_demo_manifest(demos_manifest) {
@@ -488,6 +522,8 @@ pub fn hydrate_docs_app(
     let search_fetch_unavailable = Rc::new(Cell::new(false));
     let api_fetch_in_flight = Rc::new(Cell::new(false));
     let api_fetch_unavailable = Rc::new(Cell::new(false));
+    let api_shards_in_flight = Rc::new(RefCell::new(HashSet::new()));
+    let api_shards_loaded = Rc::new(RefCell::new(initial_loaded_shards));
     let waker = Waker::from(Arc::new(DocsSessionWaker));
     let session = Rc::new(RefCell::new(DocsWebSession {
         base_path: base_path.to_string(),
@@ -503,6 +539,8 @@ pub fn hydrate_docs_app(
         search_fetch_unavailable,
         api_fetch_in_flight,
         api_fetch_unavailable,
+        api_shards_in_flight,
+        api_shards_loaded,
         persisted_mode,
         persisted_language,
         rendered_dark_mode: host.theme().is_dark(),
@@ -633,7 +671,7 @@ fn consume_initial_search_query_param(window: &web_sys::Window) -> bool {
 }
 
 /// Returns `true` for `/docs` and `/docs/**` routes that render API reference pages or inline
-/// API symbol links from `api.nv-api`.
+/// API symbol links from `api-manifest.nv-api`.
 fn route_needs_api_index(route: &str) -> bool {
     let trimmed = route.trim().trim_end_matches('/');
     let prefix = crate::site::DOCS_ROUTE_PREFIX.trim_end_matches('/');
@@ -641,4 +679,15 @@ fn route_needs_api_index(route: &str) -> bool {
         || trimmed
             .strip_prefix(prefix)
             .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Extracts `<crate>` from `/docs/api/<crate>` or `/docs/api/<crate>/...` routes so the browser
+/// can lazily fetch and merge `api/<crate>.nv-api`.
+fn api_crate_for_route(route: &str) -> Option<&str> {
+    let trimmed = route.trim().trim_end_matches('/');
+    let prefix = crate::site::DOCS_ROUTE_PREFIX.trim_end_matches('/');
+    let after_docs = trimmed.strip_prefix(prefix)?;
+    let after_api = after_docs.strip_prefix("/api/")?;
+    let crate_seg = after_api.split('/').next()?;
+    (!crate_seg.is_empty()).then_some(crate_seg)
 }

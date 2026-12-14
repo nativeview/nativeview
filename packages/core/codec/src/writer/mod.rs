@@ -70,6 +70,32 @@ pub trait ByteSink {
         self.put_raw(&v.to_le_bytes())
     }
 
+    /// Writes an unsigned LEB128 varint-encoded `u32` (1–5 bytes).
+    #[inline]
+    fn put_var_u32(&mut self, mut v: u32) -> Result<(), CodecError> {
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                return self.put_u8(byte);
+            }
+            self.put_u8(byte | 0x80)?;
+        }
+    }
+
+    /// Writes an unsigned LEB128 varint-encoded `u64` (1–10 bytes).
+    #[inline]
+    fn put_var_u64(&mut self, mut v: u64) -> Result<(), CodecError> {
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                return self.put_u8(byte);
+            }
+            self.put_u8(byte | 0x80)?;
+        }
+    }
+
     /// Writes a canonical little-endian `f32` (`-0.0` -> `+0.0`, NaN -> canonical quiet NaN).
     #[inline]
     fn put_f32(&mut self, v: f32) -> Result<(), CodecError> {
@@ -351,6 +377,34 @@ impl ByteWriter {
     #[inline]
     pub fn write_i64(&mut self, v: i64) {
         self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+
+    /// Writes an unsigned LEB128 varint-encoded `u32` (1–5 bytes).
+    #[inline]
+    pub fn write_var_u32(&mut self, mut v: u32) {
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                self.buf.push(byte);
+                return;
+            }
+            self.buf.push(byte | 0x80);
+        }
+    }
+
+    /// Writes an unsigned LEB128 varint-encoded `u64` (1–10 bytes).
+    #[inline]
+    pub fn write_var_u64(&mut self, mut v: u64) {
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                self.buf.push(byte);
+                return;
+            }
+            self.buf.push(byte | 0x80);
+        }
     }
 
     /// Writes a canonical little-endian `f32` (`-0.0` -> `+0.0`, NaN -> canonical quiet NaN).

@@ -75,7 +75,10 @@ fn main() {
     fs::write(out_dir.join("embedded_docs_content.generated.rs"), generated)
         .expect("write embedded_docs_content.generated.rs");
 
-    emit_embedded_search_index(&entries, &out_dir);
+    // Browser `wasm32` builds lazy-fetch `/search.nv-idx` on Search open and never embed it.
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
+        emit_embedded_search_index(&entries, &out_dir);
+    }
     build_emit::emit_embedded_benchmarks(
         &manifest_dir,
         &out_dir,

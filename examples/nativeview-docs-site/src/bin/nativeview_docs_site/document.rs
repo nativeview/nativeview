@@ -8,7 +8,7 @@ use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DemoManifest, DocsSiteConfig, DocsViewport};
 use nativeview_interop::CHANNEL_ID_THEME;
 use nativeview_island::attr as island_attr;
-use nativeview_mdx::{API_INDEX_FILE_NAME, CompiledSite};
+use nativeview_mdx::{API_MANIFEST_FILE_NAME, CompiledSite, api_crate_shard_path};
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{AppBrand, Polarity, Theme};
 use nativeview_web_pack::manifest::{
@@ -126,15 +126,24 @@ pub(crate) fn docs_head_preloads(
     base_path: &str,
     wasm_manifest: &AssetManifest,
     has_api_index: bool,
+    api_crate_shard: Option<&str>,
 ) -> String {
     let mut out = wasm_manifest.head_preload_tags(base_path);
     if has_api_index {
-        let api_url = resolve_asset_url(base_path, API_INDEX_FILE_NAME);
+        let api_url = resolve_asset_url(base_path, API_MANIFEST_FILE_NAME);
         let _ = write!(
             out,
             "\n<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
             escape_xml(&api_url),
         );
+        if let Some(crate_name) = api_crate_shard {
+            let shard_url = resolve_asset_url(base_path, &api_crate_shard_path(crate_name));
+            let _ = write!(
+                out,
+                "\n<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
+                escape_xml(&shard_url),
+            );
+        }
     }
     if let Some(font_style) = wasm_manifest.font_style_tag(base_path, None) {
         if !out.is_empty() {
@@ -330,6 +339,7 @@ pub(crate) fn hydration_bootstrap_script(
     encoded_island_srcs: &str,
     demos_manifest_json: &str,
     include_api_index: bool,
+    api_crate_shard: Option<&str>,
 ) -> String {
     let entry_url = wasm_manifest.entry_url(base_path);
     let escaped_entry = escape_inline_js_string(&entry_url);
@@ -340,8 +350,8 @@ pub(crate) fn hydration_bootstrap_script(
     } else {
         escape_inline_script_json(demos_manifest_json)
     };
-    let (api_fetch_stmt, api_arg) = if include_api_index {
-        let api_index_url = resolve_asset_url(base_path, API_INDEX_FILE_NAME);
+    let (mut api_fetch_stmt, api_arg) = if include_api_index {
+        let api_index_url = resolve_asset_url(base_path, API_MANIFEST_FILE_NAME);
         let escaped_api_index = escape_inline_js_string(&api_index_url);
         (
             format!(
@@ -352,11 +362,24 @@ pub(crate) fn hydration_bootstrap_script(
     } else {
         (String::new(), "undefined")
     };
-    // SSR rendered API links from `api.nv-api` (on `/docs/**` and `/docs/api/**` routes) and
-    // platform showcases from `demos_manifest_json`: inline the demos manifest on
-    // `window.__NV_DEMOS_MANIFEST__` (zero extra fetch) and hand `apiIndex` only when this route
-    // requires it so Frame 0 adopts every node unchanged without fetching `api.nv-api` on custom
-    // non-docs routes.
+    let shard_arg = if include_api_index
+        && let Some(crate_name) = api_crate_shard
+    {
+        let shard_url = resolve_asset_url(base_path, &api_crate_shard_path(crate_name));
+        let escaped_shard = escape_inline_js_string(&shard_url);
+        let _ = writeln!(
+            api_fetch_stmt,
+            "             const apiShard = fetch(\"{escaped_shard}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);"
+        );
+        ", await apiShard"
+    } else {
+        ""
+    };
+    // SSR rendered API links from `api-manifest.nv-api` (on `/docs/**`) plus the per-crate
+    // `api/<crate>.nv-api` shard (on `/docs/api/<crate>/**`) and platform showcases from
+    // `demos_manifest_json`: inline the demos manifest on `window.__NV_DEMOS_MANIFEST__` (zero
+    // extra fetch) and hand `apiIndex` / `apiShard` only when this route requires them so Frame 0
+    // adopts every node unchanged without fetching API data on custom non-docs routes.
     format!(
         "<script>window.__NV_DEMOS_MANIFEST__={safe_manifest};</script>\n\
          <script type=\"module\">\n\
@@ -367,7 +390,7 @@ pub(crate) fn hydration_bootstrap_script(
              await init();\n\
              while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
              const manifestJson = window.__NV_DEMOS_MANIFEST__ ? JSON.stringify(window.__NV_DEMOS_MANIFEST__) : undefined;\n\
-             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", {api_arg}, manifestJson);\n\
+             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", {api_arg}, manifestJson{shard_arg});\n\
              window.__NV_DOCS__ = controller;\n\
              window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
            }} catch (err) {{\n\
@@ -511,26 +534,45 @@ mod tests {
     #[test]
     fn hydration_bootstrap_script_inlines_safe_manifest_and_hashed_entry() {
         let manifest = sample_manifest();
-        let empty = hydration_bootstrap_script("", &manifest, "", "", false);
+        let empty = hydration_bootstrap_script("", &manifest, "", "", false, None);
         assert!(empty.contains("<script>window.__NV_DEMOS_MANIFEST__={};</script>"));
         assert!(empty.contains("from \"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
-        assert!(!empty.contains(API_INDEX_FILE_NAME), "custom route bootstrap must not fetch api.nv-api: {empty}");
+        assert!(
+            !empty.contains(API_MANIFEST_FILE_NAME),
+            "custom route bootstrap must not fetch api-manifest.nv-api: {empty}"
+        );
         assert!(empty.contains("hydrate_docs_app(\"app\", \"\", \"\", undefined, manifestJson)"));
 
         let tricky = r#"{"studio":[{"platform":"macos","dark":"/a/</script><!--b-->"}]}"#;
-        let script = hydration_bootstrap_script("/nv", &manifest, "studio=/nv/assets/s.js", tricky, true);
+        let script =
+            hydration_bootstrap_script("/nv", &manifest, "studio=/nv/assets/s.js", tricky, true, None);
         assert!(script.contains("from \"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
-        assert!(script.contains(&format!("fetch(\"/nv/{API_INDEX_FILE_NAME}\")")));
+        assert!(script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
+        assert!(!script.contains("apiShard"));
         assert!(script.contains("while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;"));
         assert!(script.contains("hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", await apiIndex, manifestJson)"));
         // Exactly two closing </script> tags (one for manifest script, one for module script).
         assert_eq!(script.matches("</script>").count(), 2, "script breakout detected: {script}");
         assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
 
+        // Per-crate API page fetches both `api-manifest.nv-api` and `api/<crate>.nv-api`.
+        let shard_script = hydration_bootstrap_script(
+            "/nv",
+            &manifest,
+            "",
+            "{}",
+            true,
+            Some("nativeview-camera"),
+        );
+        assert!(shard_script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
+        assert!(shard_script.contains("fetch(\"/nv/api/nativeview-camera.nv-api\")"));
+        assert!(shard_script.contains("hydrate_docs_app(\"app\", \"/nv\", \"\", await apiIndex, manifestJson, await apiShard)"));
+
         // Escapes `<` in `<script type="module">` string interpolations & normalizes base_path == "/".
-        let breakout = hydration_bootstrap_script("/", &manifest, "x=</script><!--y-->", "{}", true);
-        assert!(breakout.contains(&format!("fetch(\"/{API_INDEX_FILE_NAME}\")")));
-        assert!(!breakout.contains(&format!("fetch(\"//{API_INDEX_FILE_NAME}\")")));
+        let breakout =
+            hydration_bootstrap_script("/", &manifest, "x=</script><!--y-->", "{}", true, None);
+        assert!(breakout.contains(&format!("fetch(\"/{API_MANIFEST_FILE_NAME}\")")));
+        assert!(!breakout.contains(&format!("fetch(\"//{API_MANIFEST_FILE_NAME}\")")));
         assert!(breakout.contains("x=\\u003c/script\\u003e\\u003c!--y--\\u003e"));
         assert_eq!(breakout.matches("</script>").count(), 2, "module script breakout: {breakout}");
         assert!(!breakout.contains("<!--"), "HTML comment leaked into module script: {breakout}");
@@ -539,19 +581,24 @@ mod tests {
     #[test]
     fn docs_head_preloads_emits_hashed_js_wasm_and_optional_api_index() {
         let manifest = sample_manifest();
-        let without_api = docs_head_preloads("", &manifest, false);
+        let without_api = docs_head_preloads("", &manifest, false, None);
         assert!(without_api.contains("<link rel=\"modulepreload\" href=\"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\" integrity=\"sha384-jsHash\" crossorigin=\"anonymous\">"));
         assert!(without_api.contains("<link rel=\"preload\" href=\"/assets/nativeview_docs_site.112233445566.wasm\" as=\"fetch\" integrity=\"sha384-wasmHash\" crossorigin>"));
-        assert!(!without_api.contains(API_INDEX_FILE_NAME));
+        assert!(!without_api.contains(API_MANIFEST_FILE_NAME));
 
-        let with_api = docs_head_preloads("/nv", &manifest, true);
+        let with_api = docs_head_preloads("/nv", &manifest, true, None);
         assert!(with_api.contains("<link rel=\"modulepreload\" href=\"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\" integrity=\"sha384-jsHash\" crossorigin=\"anonymous\">"));
         assert!(with_api.contains("<link rel=\"preload\" href=\"/nv/assets/nativeview_docs_site.112233445566.wasm\" as=\"fetch\" integrity=\"sha384-wasmHash\" crossorigin>"));
-        assert!(with_api.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+        assert!(with_api.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+        assert!(!with_api.contains("/api/"));
 
-        let root_slash = docs_head_preloads("/", &manifest, true);
-        assert!(root_slash.contains(&format!("<link rel=\"preload\" href=\"/{API_INDEX_FILE_NAME}\" as=\"fetch\" crossorigin>")));
-        assert!(!root_slash.contains(&format!("href=\"//{API_INDEX_FILE_NAME}\"")));
+        let with_shard = docs_head_preloads("/nv", &manifest, true, Some("nativeview-camera"));
+        assert!(with_shard.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+        assert!(with_shard.contains("<link rel=\"preload\" href=\"/nv/api/nativeview-camera.nv-api\" as=\"fetch\" crossorigin>"));
+
+        let root_slash = docs_head_preloads("/", &manifest, true, None);
+        assert!(root_slash.contains(&format!("<link rel=\"preload\" href=\"/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+        assert!(!root_slash.contains(&format!("href=\"//{API_MANIFEST_FILE_NAME}\"")));
     }
 
     #[test]
