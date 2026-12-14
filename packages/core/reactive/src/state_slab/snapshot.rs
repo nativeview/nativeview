@@ -11,6 +11,7 @@ use crate::ids::SlotId;
 
 use super::flat::{FlatState, SlabData};
 use super::merge::{merge_three_way, MergeOutcome, SlabConflictPolicy};
+use super::scoped::{SCOPE_ROOT_META_TAG, SLOT_SCOPE_META};
 use super::{SlotHeader, StateSlab, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
 pub use super::types::{HydrationReport, SnapshotError};
 
@@ -31,6 +32,7 @@ pub(crate) struct ParsedSnapshot {
     words: Vec<u32>,
     bytes: Vec<u8>,
     checksum: u64,
+    pub(crate) scope_root_path_hash: Option<u64>,
 }
 
 impl ParsedSnapshot {
@@ -68,6 +70,7 @@ impl ParsedSnapshot {
 
         let mut headers = Vec::with_capacity(slot_count);
         let mut by_key = FxHashMap::with_capacity_and_hasher(slot_count, Default::default());
+        let mut scope_root_path_hash = None;
         for _ in 0..slot_count {
             let hdr = SlotHeader::decode_le(&mut r)?;
             let end = (hdr.offset as usize)
@@ -82,6 +85,8 @@ impl ParsedSnapshot {
             }
             if (hdr.flags & SLOT_LIVE) != 0 {
                 by_key.insert(hdr.key, headers.len());
+            } else if hdr.flags == SLOT_SCOPE_META && hdr.type_tag == SCOPE_ROOT_META_TAG {
+                scope_root_path_hash = Some(hdr.key);
             }
             headers.push(hdr);
         }
@@ -99,6 +104,7 @@ impl ParsedSnapshot {
             words,
             bytes,
             checksum: expected_checksum,
+            scope_root_path_hash,
         })
     }
 
@@ -273,9 +279,10 @@ impl StateSlab {
         key: u64,
         old_word_span: Span<u32>,
         old_byte_span: Span<u8>,
+        scoped_snap_idx: Option<usize>,
     ) -> (Span<u32>, Span<u8>, u32, u32, bool) {
         let (ws, bs, off, len, missed, _) =
-            self.hydrate_spans_impl::<T>(key, old_word_span, old_byte_span, true);
+            self.hydrate_spans_impl::<T>(key, old_word_span, old_byte_span, true, scoped_snap_idx);
         (ws, bs, off, len, missed)
     }
 
@@ -286,8 +293,9 @@ impl StateSlab {
         key: u64,
         old_word_span: Span<u32>,
         old_byte_span: Span<u8>,
+        scoped_snap_idx: Option<usize>,
     ) -> (Span<u32>, Span<u8>, u32, u32, bool, bool) {
-        self.hydrate_spans_impl::<T>(key, old_word_span, old_byte_span, false)
+        self.hydrate_spans_impl::<T>(key, old_word_span, old_byte_span, false, scoped_snap_idx)
     }
 
     fn hydrate_spans_impl<T: FlatState>(
@@ -296,6 +304,7 @@ impl StateSlab {
         old_word_span: Span<u32>,
         old_byte_span: Span<u8>,
         write_default_on_miss: bool,
+        scoped_snap_idx: Option<usize>,
     ) -> (Span<u32>, Span<u8>, u32, u32, bool, bool) {
         struct AdoptedSpan {
             words: Span<u32>,
@@ -316,7 +325,61 @@ impl StateSlab {
         let scratch_bytes = &self.scratch_bytes;
         let report = &mut self.hydration_report;
 
-        if let Some(hr) = self.pending_hot_reload.as_mut() {
+        let active_snap = scoped_snap_idx
+            .and_then(|idx| self.scoped_snapshots.get_mut(idx))
+            .map(|(_, s)| s);
+
+        if let Some(snap) = active_snap.or(self.pending_snapshot.as_mut())
+            && (scoped_snap_idx.is_some() || self.pending_hot_reload.is_none())
+        {
+            if let Some((snap_idx, hdr, snap_data)) = snap.get_by_key(key) {
+                if hdr.type_tag != T::TYPE_TAG {
+                    snap.claimed[snap_idx] = true;
+                    report.type_mismatches += 1;
+                } else if !T::validate_slab_bytes(snap_data) {
+                    snap.claimed[snap_idx] = true;
+                    report.validation_failures += 1;
+                } else {
+                    match snap_data {
+                        SlabData::Bytes(b) => {
+                            let changed = bytes_pool.get(old_byte_span) != b;
+                            let sp = if changed || write_default_on_miss {
+                                bytes_pool.replace(old_byte_span, b)
+                            } else {
+                                old_byte_span
+                            };
+                            adopted_span = Some(AdoptedSpan {
+                                words: Span::EMPTY,
+                                bytes: sp,
+                                offset: sp.off(),
+                                len: sp.len(),
+                                changed,
+                            });
+                        }
+                        SlabData::Words(w) => {
+                            let changed = words_pool.get(old_word_span) != w;
+                            let sp = if changed || write_default_on_miss {
+                                words_pool.replace(old_word_span, w)
+                            } else {
+                                old_word_span
+                            };
+                            adopted_span = Some(AdoptedSpan {
+                                words: sp,
+                                bytes: Span::EMPTY,
+                                offset: sp.off(),
+                                len: sp.len(),
+                                changed,
+                            });
+                        }
+                    }
+                    snap.claimed[snap_idx] = true;
+                    report.adopted += 1;
+                }
+            } else {
+                report.defaults_used += 1;
+                missed_default = true;
+            }
+        } else if let Some(hr) = self.pending_hot_reload.as_mut() {
             if let Some((arch_idx, hdr, arch_data)) = hr.archived.get_by_key(key) {
                 if hdr.type_tag != T::TYPE_TAG {
                     hr.archived.claimed[arch_idx] = true;
@@ -388,54 +451,6 @@ impl StateSlab {
                         }
                     }
                     hr.archived.claimed[arch_idx] = true;
-                }
-            } else {
-                report.defaults_used += 1;
-                missed_default = true;
-            }
-        } else if let Some(snap) = self.pending_snapshot.as_mut() {
-            if let Some((snap_idx, hdr, snap_data)) = snap.get_by_key(key) {
-                if hdr.type_tag != T::TYPE_TAG {
-                    snap.claimed[snap_idx] = true;
-                    report.type_mismatches += 1;
-                } else if !T::validate_slab_bytes(snap_data) {
-                    snap.claimed[snap_idx] = true;
-                    report.validation_failures += 1;
-                } else {
-                    match snap_data {
-                        SlabData::Bytes(b) => {
-                            let changed = bytes_pool.get(old_byte_span) != b;
-                            let sp = if changed || write_default_on_miss {
-                                bytes_pool.replace(old_byte_span, b)
-                            } else {
-                                old_byte_span
-                            };
-                            adopted_span = Some(AdoptedSpan {
-                                words: Span::EMPTY,
-                                bytes: sp,
-                                offset: sp.off(),
-                                len: sp.len(),
-                                changed,
-                            });
-                        }
-                        SlabData::Words(w) => {
-                            let changed = words_pool.get(old_word_span) != w;
-                            let sp = if changed || write_default_on_miss {
-                                words_pool.replace(old_word_span, w)
-                            } else {
-                                old_word_span
-                            };
-                            adopted_span = Some(AdoptedSpan {
-                                words: sp,
-                                bytes: Span::EMPTY,
-                                offset: sp.off(),
-                                len: sp.len(),
-                                changed,
-                            });
-                        }
-                    }
-                    snap.claimed[snap_idx] = true;
-                    report.adopted += 1;
                 }
             } else {
                 report.defaults_used += 1;
@@ -585,7 +600,12 @@ impl StateSlab {
         );
     }
 
-    fn finalize_header(out: &mut [u8], slot_count: usize, words_len: usize, bytes_len: usize) {
+    pub(super) fn finalize_header(
+        out: &mut [u8],
+        slot_count: usize,
+        words_len: usize,
+        bytes_len: usize,
+    ) {
         let checksum = xxh64(&out[SNAPSHOT_HEADER_BYTES..], 0);
         out[0..4].copy_from_slice(&SNAPSHOT_MAGIC);
         out[4..8].copy_from_slice(&SNAPSHOT_VERSION.to_le_bytes());

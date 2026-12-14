@@ -69,6 +69,7 @@ pub(crate) struct RuntimeInner {
     pub(crate) untrack_depth: Cell<u32>,
     pub(crate) batch_depth: Cell<u32>,
     pub(crate) component_mount_depth: Cell<u32>,
+    pub(crate) scoped_snapshot_depth: Cell<u32>,
     pub(crate) flush_mode: Cell<FlushMode>,
     pub(crate) surface_wake: Arc<SurfaceWakeInner>,
     #[cfg(debug_assertions)]
@@ -257,6 +258,14 @@ impl RuntimeHandle {
         Some(slab.dump_persisted())
     }
 
+    /// Dumps all live, non-volatile `StateSlab` slots owned by `scope` and its descendants,
+    /// or returns `None` if the runtime has dropped.
+    #[inline]
+    pub fn dump_scope_subtree(&self, scope: ScopeId) -> Option<Vec<u8>> {
+        let inner = self.inner.upgrade()?;
+        Some(crate::state_slab::scoped::dump_scope_subtree_inner(&inner, scope))
+    }
+
     /// Validates `raw` and hydrates matching live `StateSlab` slots in place, returning `Ok(None)`
     /// if the owning [`ReactiveRuntime`] has already been dropped.
     pub fn hydrate_live_state_snapshot(
@@ -326,6 +335,7 @@ impl ReactiveRuntime {
                 untrack_depth: Cell::new(0),
                 batch_depth: Cell::new(0),
                 component_mount_depth: Cell::new(0),
+                scoped_snapshot_depth: Cell::new(0),
                 flush_mode: Cell::new(mode),
                 surface_wake: Arc::new(SurfaceWakeInner::new()),
                 #[cfg(debug_assertions)]
@@ -526,6 +536,22 @@ impl ReactiveRuntime {
     /// Dumps all non-volatile flat signal slots into `out`, reusing buffer capacity.
     pub fn dump_persisted_state_into(&self, out: &mut Vec<u8>) {
         self.with_state_slab_mut(|s| s.dump_persisted_into(out));
+    }
+
+    /// Captures all live, non-volatile `StateSlab` slots owned by `scope` and its descendants.
+    pub fn dump_scope_subtree(&self, scope: ScopeId) -> Vec<u8> {
+        crate::state_slab::scoped::dump_scope_subtree_inner(&self.inner, scope)
+    }
+
+    /// Runs `f` inside `scope` with `bytes` staged for mount-time rehydration of `scope`'s subtree.
+    pub fn with_scope_snapshot<R>(
+        &self,
+        scope: ScopeId,
+        bytes: &[u8],
+        f: impl FnOnce() -> R,
+    ) -> Result<R, SnapshotError> {
+        let _guard = self.enter();
+        crate::state_slab::scoped::with_scope_snapshot_inner(&self.inner, scope, bytes, f)
     }
 
     /// Validates and stages a snapshot for zero-copy mount-time adoption.

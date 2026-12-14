@@ -123,19 +123,31 @@ impl<T: FlatState> Signal<T> {
     ) -> Self {
         with_pinned_runtime(|rt| {
             let scope = explicit_scope.unwrap_or_else(|| rt.current_scope.get());
-            let (path_hash, ord) = rt
-                .core
-                .borrow_mut()
-                .scopes
-                .next_signal_key_parts(scope)
-                .expect("cannot create Signal on disposed scope");
+            let (path_hash, ord, scoped_snap_idx) = {
+                let mut core = rt.core.borrow_mut();
+                let (path_hash, ord) = core
+                    .scopes
+                    .next_signal_key_parts(scope)
+                    .expect("cannot create Signal on disposed scope");
+                let scoped_idx = if rt.scoped_snapshot_depth.get() > 0 {
+                    let slab = rt.state_slab.borrow();
+                    slab.matching_scoped_snapshot(|root| core.scopes.is_in_subtree(scope, root))
+                } else {
+                    None
+                };
+                (path_hash, ord, scoped_idx)
+            };
             let key = explicit_key.unwrap_or_else(|| {
                 callsite_slot_key(loc.file(), loc.line(), loc.column(), path_hash, ord)
             });
-            let id = rt
-                .state_slab
-                .borrow_mut()
-                .alloc_slot(scope, key, flags, &initial, None);
+            let id = rt.state_slab.borrow_mut().alloc_slot(
+                scope,
+                key,
+                flags,
+                &initial,
+                None,
+                scoped_snap_idx,
+            );
             let mut core = rt.core.borrow_mut();
             core.register_flat_dep(id);
             core.scopes.records[scope.index as usize].owned_flat.push(id);
@@ -159,12 +171,20 @@ impl<T: FlatState> Signal<T> {
     {
         with_pinned_runtime(|rt| {
             let scope = explicit_scope.unwrap_or_else(|| rt.current_scope.get());
-            let (path_hash, ord) = rt
-                .core
-                .borrow_mut()
-                .scopes
-                .next_signal_key_parts(scope)
-                .expect("cannot create Signal on disposed scope");
+            let (path_hash, ord, scoped_snap_idx) = {
+                let mut core = rt.core.borrow_mut();
+                let (path_hash, ord) = core
+                    .scopes
+                    .next_signal_key_parts(scope)
+                    .expect("cannot create Signal on disposed scope");
+                let scoped_idx = if rt.scoped_snapshot_depth.get() > 0 {
+                    let slab = rt.state_slab.borrow();
+                    slab.matching_scoped_snapshot(|root| core.scopes.is_in_subtree(scope, root))
+                } else {
+                    None
+                };
+                (path_hash, ord, scoped_idx)
+            };
             let key = explicit_key.unwrap_or_else(|| {
                 callsite_slot_key(loc.file(), loc.line(), loc.column(), path_hash, ord)
             });
@@ -174,6 +194,7 @@ impl<T: FlatState> Signal<T> {
                 flags,
                 &initial,
                 Some(materialize_flat_owned::<T>),
+                scoped_snap_idx,
             );
             let mut core = rt.core.borrow_mut();
             core.register_flat_dep(id);
@@ -193,10 +214,19 @@ impl<T: FlatState> Signal<T> {
     pub fn persist(self, name: &str) -> Self {
         let _ = try_with_pinned_runtime(|rt| {
             let id = self.slot_id();
+            let scoped_idx = if rt.scoped_snapshot_depth.get() > 0 {
+                let slab = rt.state_slab.borrow();
+                slab.owner_scope(id).and_then(|owner| {
+                    let core = rt.core.borrow();
+                    slab.matching_scoped_snapshot(|root| core.scopes.is_in_subtree(owner, root))
+                })
+            } else {
+                None
+            };
             let changed = rt
                 .state_slab
                 .borrow_mut()
-                .persist_and_rehydrate::<T>(id, slot_key(name));
+                .persist_and_rehydrate::<T>(id, slot_key(name), scoped_idx);
             if changed {
                 rt.core.borrow_mut().bump_flat_dep_and_push(id);
                 rt.maybe_auto_flush();
