@@ -33,8 +33,8 @@ fn main() {
     let mut c = criterion::Criterion::default().configure_from_args();
     c.bench_function("button_web_system_lookup", |b| {
         b.iter(|| {
-            registry.get(black_box(Button::slot())).is_some()
-                && registry.get(black_box(Pressable::slot())).is_some()
+            registry.contains(black_box(Button::slot()))
+                && registry.contains(black_box(Pressable::slot()))
         });
     });
     c.bench_function("button_web_render_ssr", |b| {

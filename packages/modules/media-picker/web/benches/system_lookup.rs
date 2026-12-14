@@ -15,7 +15,7 @@ fn main() {
     nativeview_media_picker_web::register(&mut registry);
     let mut c = criterion::Criterion::default().configure_from_args();
     c.bench_function("media_picker_web_system_lookup", |b| {
-        b.iter(|| registry.get(black_box(MediaPicker::slot())).is_some());
+        b.iter(|| registry.contains(black_box(MediaPicker::slot())));
     });
     c.final_summary();
 }

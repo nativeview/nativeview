@@ -68,11 +68,13 @@ fn registering_an_invalid_custom_element_tag_panics() {
 fn register_installs_the_system_and_tag_resolution_is_zero_alloc() {
     let mut registry = WebTableRegistry::new();
     nativeview_native_component_web::register(&mut registry, NativeComponentWebSystem::new().with_element("Switch", "rn-switch"));
-    let system = registry.get(NativeComponent::slot()).expect("registered");
-    assert_eq!(system.slot(), NativeComponent::slot());
+    assert!(registry.contains(NativeComponent::slot()), "registered");
+    assert_eq!(registry.order_slots(), &[NativeComponent::slot()]);
 
     let (store, nodes) = store_with(&["Switch"]);
-    let (found, allocs) = count_allocs(|| (0..64).all(|_| system.tag_name(&store, black_box(nodes[0])) == Some("rn-switch")));
+    let (found, allocs) = count_allocs(|| {
+        (0..64).all(|_| registry.resolve_tag(&store, black_box(nodes[0])) == ("rn-switch", None))
+    });
     assert!(found);
     assert_eq!(allocs, 0, "registered tag resolution must make 0 heap allocations");
 }

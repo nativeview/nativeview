@@ -296,6 +296,7 @@ impl TextProp {
 
     #[track_caller]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub(crate) fn with_str_reactive_dyn(&self, f: &mut dyn FnMut(&str)) {
         match self {
             Self::Static(c) => f(c.as_ref()),
@@ -325,6 +326,7 @@ impl TextProp {
 
     #[track_caller]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     fn get_reactive(&self) -> Cow<'static, str> {
         match self {
             Self::Static(c) => c.clone(),
@@ -432,6 +434,7 @@ impl OptTextProp {
 
     #[track_caller]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub(crate) fn with_str_reactive_dyn(&self, f: &mut dyn FnMut(Option<&str>)) {
         match self {
             Self::Static(opt) => f(opt.as_deref()),
@@ -467,6 +470,7 @@ impl OptTextProp {
 
     #[track_caller]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     fn get_reactive(&self) -> Option<Cow<'static, str>> {
         match self {
             Self::Static(opt) => opt.clone(),

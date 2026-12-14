@@ -781,3 +781,105 @@ fn maintain_visible_content_position_builders_on_scroll_props_and_node() {
         None
     );
 }
+
+#[test]
+fn reactive_text_and_opt_text_prop_into_copy_tracks_signals_and_memos() {
+    let str_sig_holder: Rc<RefCell<Option<LocalSignal<String>>>> = Rc::new(RefCell::new(None));
+    let flat_sig_holder: Rc<RefCell<Option<Signal<FlatStr>>>> = Rc::new(RefCell::new(None));
+    let opt_static_holder: Rc<RefCell<Option<LocalSignal<Option<&'static str>>>>> =
+        Rc::new(RefCell::new(None));
+    let refs_holder: Rc<RefCell<Option<[NodeRef; 4]>>> = Rc::new(RefCell::new(None));
+
+    let s_out = Rc::clone(&str_sig_holder);
+    let f_out = Rc::clone(&flat_sig_holder);
+    let o_out = Rc::clone(&opt_static_holder);
+    let r_out = Rc::clone(&refs_holder);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let sig_string = LocalSignal::new(String::from("alpha"));
+        let sig_flat = Signal::new(FlatStr::from("flat-0"));
+        let sig_opt_static = LocalSignal::new(Some("opt-a"));
+        let memo_opt_string = Memo::new(move || {
+            sig_string.with(|s| (!s.is_empty()).then(|| format!("memo:{s}")))
+        });
+
+        let copy_sig_string = TextProp::SignalString(sig_string.read_only()).into_copy();
+        let copy_sig_flat = TextProp::SignalFlat(sig_flat).into_copy();
+        let copy_opt_static =
+            OptTextProp::SignalOptStaticStr(sig_opt_static.read_only()).into_copy();
+        let copy_memo_opt = OptTextProp::MemoOptString(memo_opt_string).into_copy();
+
+        assert_eq!(copy_sig_string.get().as_ref(), "alpha");
+        assert_eq!(copy_sig_flat.get().as_ref(), "flat-0");
+        assert_eq!(copy_opt_static.get().as_deref(), Some("opt-a"));
+        assert_eq!(copy_memo_opt.get().as_deref(), Some("memo:alpha"));
+
+        let n0 = use_node_ref();
+        let n1 = use_node_ref();
+        let n2 = use_node_ref();
+        let n3 = use_node_ref();
+
+        *s_out.borrow_mut() = Some(sig_string);
+        *f_out.borrow_mut() = Some(sig_flat);
+        *o_out.borrow_mut() = Some(sig_opt_static);
+        *r_out.borrow_mut() = Some([n0, n1, n2, n3]);
+
+        Node::new()
+            .child(Text(copy_sig_string).node_ref(n0))
+            .child(Text(copy_sig_flat).node_ref(n1))
+            .child(
+                Text(move || {
+                    copy_opt_static
+                        .get()
+                        .unwrap_or(Cow::Borrowed("<none>"))
+                })
+                .node_ref(n2),
+            )
+            .child(
+                Text(move || {
+                    copy_memo_opt
+                        .get()
+                        .unwrap_or(Cow::Borrowed("<empty>"))
+                })
+                .node_ref(n3),
+            )
+    });
+
+    surface.reconcile(FrameId(1));
+    let [n0, n1, n2, n3] = surface.run_in_runtime(|| {
+        let refs = refs_holder.borrow().expect("refs");
+        [
+            refs[0].get().expect("n0"),
+            refs[1].get().expect("n1"),
+            refs[2].get().expect("n2"),
+            refs[3].get().expect("n3"),
+        ]
+    });
+
+    assert_eq!(surface.store().row::<TextContent>(n0).text(), "alpha");
+    assert_eq!(surface.store().row::<TextContent>(n1).text(), "flat-0");
+    assert_eq!(surface.store().row::<TextContent>(n2).text(), "opt-a");
+    assert_eq!(surface.store().row::<TextContent>(n3).text(), "memo:alpha");
+
+    surface.run_in_runtime(|| {
+        str_sig_holder.borrow().expect("str").set(String::from("beta"));
+        flat_sig_holder.borrow().expect("flat").set(FlatStr::from("flat-1"));
+        opt_static_holder.borrow().expect("opt").set(None);
+    });
+    surface.reconcile(FrameId(2));
+
+    assert_eq!(surface.store().row::<TextContent>(n0).text(), "beta");
+    assert_eq!(surface.store().row::<TextContent>(n1).text(), "flat-1");
+    assert_eq!(surface.store().row::<TextContent>(n2).text(), "<none>");
+    assert_eq!(surface.store().row::<TextContent>(n3).text(), "memo:beta");
+
+    surface.run_in_runtime(|| {
+        str_sig_holder.borrow().expect("str").set(String::new());
+        opt_static_holder.borrow().expect("opt").set(Some("opt-b"));
+    });
+    surface.reconcile(FrameId(3));
+
+    assert_eq!(surface.store().row::<TextContent>(n0).text(), "");
+    assert_eq!(surface.store().row::<TextContent>(n2).text(), "opt-b");
+    assert_eq!(surface.store().row::<TextContent>(n3).text(), "<empty>");
+}

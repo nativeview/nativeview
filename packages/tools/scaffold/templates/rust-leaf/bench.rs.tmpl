@@ -15,7 +15,12 @@ fn main() {
     nativeview_{{snake}}_{{leaf}}::register(&mut registry);
     let mut c = criterion::Criterion::default().configure_from_args();
     c.bench_function("{{snake}}_{{leaf}}_system_lookup", |b| {
+{{#leaf_web}}
+        b.iter(|| registry.contains(black_box({{pascal}}::slot())));
+{{/leaf_web}}
+{{^leaf_web}}
         b.iter(|| registry.get(black_box({{pascal}}::slot())).is_some());
+{{/leaf_web}}
     });
     c.final_summary();
 }
