@@ -75,7 +75,6 @@ pub mod primitives;
 pub mod registry;
 pub mod render;
 pub mod route;
-pub mod scroll_history;
 pub mod scroll_spy;
 pub mod search_helpers;
 pub mod shell;
@@ -119,7 +118,6 @@ pub use render::{
     StreamingMarkdownHandle, StreamingMarkdownView, MODULE_BENTO_REGISTRY_PREFIX,
 };
 pub use route::DocsRoute;
-pub use scroll_history::{ScrollHistory, ScrollMark};
 pub use scroll_spy::{
     use_copy_reset_timer, DocsScrollSpyState, PageScroll, DEFAULT_COPY_RESET_MS, SCROLL_JUMP_TOP_PADDING_PT,
     SCROLL_SPY_OFFSET_PT,

@@ -8,7 +8,6 @@ use nativeview_mdx::TocHeading;
 use nativeview_reactive::{create_effect, on_cleanup, StoredValue, Task};
 
 use crate::hooks::DocsState;
-use crate::scroll_history::ScrollMark;
 use crate::search_helpers::active_heading_for_scroll_iter;
 
 /// Vertical threshold (pt) from the top of `docs-main-scroll` below which a heading activates.
@@ -35,11 +34,8 @@ const FALLBACK_NAVBAR_HEIGHT_PT: f32 = 56.0;
 pub enum PageScroll {
     /// A new history entry: the top of the page.
     Top,
-    /// Leave the offset alone (a heading anchor jump follows).
+    /// Leave the offset alone (a heading anchor jump or `StateSlab` scroll restoration follows).
     Keep,
-    /// Back / Forward: where the entry was left (offset and content height, so a restore at the
-    /// bottom activates a short trailing section before any scroll event reports the height).
-    Restore(ScrollMark),
 }
 
 /// Cross-platform scroll-spy and declarative programmatic-scroll state for `docs-main-scroll`.
@@ -139,20 +135,22 @@ impl DocsScrollSpyState {
         self.set_heading_order_from_toc(toc);
         match scroll {
             PageScroll::Top => self.bump_requested_scroll(0.0, false),
-            PageScroll::Restore(mark) => {
-                if mark.content_height.is_finite() && mark.content_height > 0.0 {
-                    self.content_height = mark.content_height;
-                }
-                self.request_scroll(mark.scroll_y);
-            }
             PageScroll::Keep => {}
         }
     }
 
-    /// Where the page is now: what a history entry remembers when it is left.
-    #[inline]
-    pub const fn mark(&self) -> ScrollMark {
-        ScrollMark { scroll_y: self.scroll_y, content_height: self.content_height }
+    /// Seeds scroll-spy with restored `(scroll_y, content_height)` hydrated from `StateSlab` so
+    /// the active heading highlights immediately even if the host swallows programmatic scroll
+    /// echoes.
+    pub fn seed_restored_metrics(&mut self, scroll_y: f32, content_height: f32) {
+        self.pending_anchor_scroll = None;
+        self.suppressed_scroll_target_y = None;
+        if scroll_y.is_finite() {
+            self.scroll_y = scroll_y.max(0.0);
+        }
+        if content_height.is_finite() && content_height > 0.0 {
+            self.content_height = content_height;
+        }
     }
 
     /// Requests a scroll to `y` (e.g. a restored history offset). Unlike an anchor jump the echo
@@ -504,7 +502,8 @@ mod tests {
         let toc = toc(&["intro", "arch", "api", "faq"]);
         let mut spy = DocsScrollSpyState::for_page_toc(&toc);
         // Back / Forward to a scrolled-down page: no metrics yet, no decision.
-        spy.reset_for_page(&toc, PageScroll::Restore(ScrollMark { scroll_y: 1060.0, content_height: 0.0 }));
+        spy.reset_for_page(&toc, PageScroll::Keep);
+        spy.seed_restored_metrics(1060.0, 0.0);
         assert_eq!(spy.scroll_y(), 1060.0);
         assert_eq!(spy.active_heading_at_offset(800.0), None);
         // Metrics arrive; the host swallowed the restore's echo, yet `api` is active.
@@ -546,18 +545,20 @@ mod tests {
         // Content 1700, viewport 600: max scroll 1100, where `faq` (1520 - 1100 = 420 > 48) only
         // activates through the bottom clamp.
         assert_eq!(spy.on_scroll(1100.0, 1700.0, 800.0), Some(Some("faq".into())));
-        let left = spy.mark();
-        assert_eq!(left, ScrollMark { scroll_y: 1100.0, content_height: 1700.0 });
+        let (left_y, left_h) = (spy.scroll_y(), spy.content_height());
+        assert_eq!((left_y, left_h), (1100.0, 1700.0));
 
         spy.reset_for_page(&toc(&["other"]), PageScroll::Top);
         assert_eq!(spy.content_height(), 0.0, "a new page forgets the old height");
-        spy.reset_for_page(&page, PageScroll::Restore(left));
+        spy.reset_for_page(&page, PageScroll::Keep);
+        spy.seed_restored_metrics(left_y, left_h);
         assert_eq!(spy.content_height(), 1700.0);
         spy.set_layout_metrics(600.0, metrics());
         assert_eq!(spy.active_heading_at_offset(800.0), Some(Some("faq".into())));
 
         // Without a remembered height the same offset can only pick by heading position.
-        spy.reset_for_page(&page, PageScroll::Restore(ScrollMark { scroll_y: 1100.0, content_height: 0.0 }));
+        spy.reset_for_page(&page, PageScroll::Keep);
+        spy.seed_restored_metrics(1100.0, 0.0);
         spy.set_layout_metrics(600.0, metrics());
         assert_eq!(spy.active_heading_at_offset(800.0), Some(Some("api".into())));
     }

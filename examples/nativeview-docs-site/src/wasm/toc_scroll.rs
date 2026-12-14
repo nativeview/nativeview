@@ -1,65 +1,13 @@
-//! Minimal browser DOM glue for `nativeview-docs` scroll-spy, `#hash` URL synchronization, and
-//! per-history-entry scroll restoration.
+//! Minimal browser DOM glue for `nativeview-docs` scroll-spy and `#hash` URL synchronization.
 //!
-//! All heading-selection logic, programmatic ToC jump math, echo suppression, bottom-of-page
-//! clamping, and the Back / Forward scroll memory live in `nativeview_docs` (`DocsScrollSpyState`,
-//! `ScrollHistory`, shared with desktop `skia-shell`). This module only measures browser CSS
-//! Flexbox heading geometry for `DocsStateHandle::set_scroll_spy_layout`, synchronizes
-//! `location.hash`, and stores each entry's `ScrollHistory` key in `history.state`.
+//! All heading-selection logic, programmatic ToC jump math, echo suppression, and bottom-of-page
+//! clamping live in `nativeview_docs` (`DocsScrollSpyState`), while `history.scrollRestoration =
+//! "manual"` and `entry_id` stamping in `history.state` are owned by
+//! `nativeview_router::BrowserHistoryBackend`. This module only measures browser CSS Flexbox
+//! heading geometry for `DocsStateHandle::set_scroll_spy_layout` and synchronizes `location.hash`.
 
-use nativeview_docs::{DocsStateHandle, ScrollHistory};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::JsValue;
-
-/// Property of `history.state` holding the entry's `ScrollHistory` key, namespaced so other
-/// scripts' state never collides with it.
-const SCROLL_KEY_PROP: &str = "__nvScrollKey";
-
-fn browser_history() -> Option<web_sys::History> {
-    web_sys::window()?.history().ok()
-}
-
-/// `ScrollHistory` key stored in the active entry's `history.state` (`None` for entries the docs
-/// never stamped, e.g. native `#fragment` navigations, or state written by other scripts).
-pub(super) fn history_entry_key() -> Option<u64> {
-    let state = browser_history()?.state().ok()?;
-    if !state.is_object() {
-        return None;
-    }
-    let key = js_sys::Reflect::get(&state, &JsValue::from_str(SCROLL_KEY_PROP)).ok()?;
-    ScrollHistory::key_from_js_number(key.as_f64()?)
-}
-
-/// Stores `key` in the active entry's `history.state` (URL unchanged), keeping any other
-/// properties an object state already carries.
-pub(super) fn stamp_history_entry(key: u64) {
-    let Some(history) = browser_history() else { return };
-    let next = js_sys::Object::new();
-    if let Ok(state) = history.state()
-        && state.is_object()
-    {
-        js_sys::Object::assign(&next, state.unchecked_ref());
-    }
-    #[allow(clippy::cast_precision_loss)] // keys stay <= `ScrollHistory::MAX_KEY` (2^53 - 1)
-    let value = JsValue::from_f64(key.min(ScrollHistory::MAX_KEY) as f64);
-    if js_sys::Reflect::set(&next, &JsValue::from_str(SCROLL_KEY_PROP), &value).is_ok() {
-        let _ = history.replace_state(&next, "");
-    }
-}
-
-/// Takes scroll restoration over from the browser and adopts the active entry: a reload keeps
-/// its stamped key, a fresh entry gets one seeded from the clock (keys must stay unique across
-/// reloads, and stay exact as JS numbers: `ms * 1024 < 2^53`).
-pub(super) fn adopt_browser_history(state: &DocsStateHandle) {
-    let Some(history) = browser_history() else {
-        return;
-    };
-    let _ = history.set_scroll_restoration(web_sys::ScrollRestoration::Manual);
-    let seed = (js_sys::Date::now() as u64).saturating_mul(1024);
-    if let Some(key) = state.write_with(|s| s.adopt_history_entry(history_entry_key(), seed)) {
-        stamp_history_entry(key);
-    }
-}
 
 /// Measures `docs-main-scroll`'s client height and each ToC heading's content-space Y offset from
 /// live DOM geometry (scroll-offset-independent so `on_scroll` evaluates against it in Rust).

@@ -76,6 +76,8 @@ pub struct DocsUiSignals {
     pub api_index_rev: u64,
     /// Revision counter bumped when viewport dimensions change.
     pub viewport_rev: u64,
+    /// Active [`nativeview_router::RouteEntry::entry_id`] for scoped `StateSlab` scroll restoration.
+    pub history_entry_id: u64,
     /// Last known host color scheme and contrast appearance.
     #[ephemeral]
     pub appearance: Appearance,
@@ -127,6 +129,7 @@ impl DocsState {
             search_index_rev: 0,
             api_index_rev: 0,
             viewport_rev: 0,
+            history_entry_id: initial.history_entry(),
             appearance: initial.appearance,
             active_anchor: initial.active_anchor.clone(),
             copied_code_key: initial.copied_code_key.clone(),
@@ -219,6 +222,10 @@ impl DocsState {
             if sigs.viewport_rev().peek() != viewport_rev {
                 sigs.set_viewport_rev(viewport_rev);
             }
+            let history_entry_id = self.with_untracked(|s| s.history_entry());
+            if sigs.history_entry_id().peek() != history_entry_id {
+                sigs.set_history_entry_id(history_entry_id);
+            }
             if sigs.active_anchor().with_untracked(|cur| *cur != active_anchor) {
                 sigs.set_active_anchor(active_anchor);
             }
@@ -253,6 +260,20 @@ impl DocsState {
     #[inline]
     fn bump_viewport_rev(&self) {
         self.signals.set_viewport_rev(self.signals.viewport_rev().peek().wrapping_add(1));
+    }
+
+    /// Reactive active [`nativeview_router::RouteEntry::entry_id`].
+    #[inline]
+    pub fn history_entry_id(&self) -> u64 {
+        self.signals.history_entry_id().get()
+    }
+
+    /// Seeds scroll-spy with `(scroll_y, content_height)` rehydrated from `StateSlab`.
+    pub fn seed_restored_scroll_metrics(&self, scroll_y: f32, content_height: f32) {
+        self.update(|s| {
+            s.scroll_spy.seed_restored_metrics(scroll_y, content_height);
+            s.refresh_scroll_spy_anchor();
+        });
     }
 
     /// Reactive active route (tracks only `route`).
