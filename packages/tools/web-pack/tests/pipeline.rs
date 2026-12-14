@@ -400,6 +400,7 @@ fn manifest_json_round_trip_preload_tags_multi_chunk_and_budget() {
             logical_path: "styles/app.css".into(),
             source_path: css_file.clone(),
         }],
+        fonts: Vec::new(),
     };
     let err = pack_web_bundle(&input, &opts).expect_err("must enforce strict brotli budget");
     assert!(matches!(err, PackError::Budget(_)), "expected Budget error, got {err}");

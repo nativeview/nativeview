@@ -73,6 +73,172 @@ fn early_hints_link_header_includes_entry_chunks_and_wasm() {
     );
 }
 
+#[test]
+fn font_packing_inlines_small_critical_woff2_and_preloads_large_critical_external_only() {
+    use nativeview_web_pack::html::rewrite_standalone_html;
+    use nativeview_web_pack::{
+        DEFAULT_INLINE_FONT_MAX_BYTES, FontAssetSpec, FontDelivery, FontDisplay,
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let src = tmp.path().join("src");
+    let out = tmp.path().join("dist");
+    fs::create_dir_all(&src).expect("mkdir");
+
+    let entry = write_js_entry(&src);
+    let wasm = src.join("app_bg.wasm");
+    fs::write(&wasm, synthetic_wasm(256, 11)).expect("write wasm");
+
+    // 1. Small critical font (<= 32 KiB): must be base64-inlined with font-display: block and NO preload.
+    let small_woff2 = src.join("geist.woff2");
+    let small_bytes = vec![0x77, 0x4F, 0x46, 0x32, 0x01, 0x02, 0x03, 0x04];
+    fs::write(&small_woff2, &small_bytes).expect("write small woff2");
+
+    // 2. Large critical font (> 32 KiB): must be external hashed .woff2 with high-priority preload + Early Hints.
+    let large_woff2 = src.join("display.woff2");
+    let mut large_bytes = vec![0x77, 0x4F, 0x46, 0x32];
+    large_bytes.resize(DEFAULT_INLINE_FONT_MAX_BYTES + 128, 0xAB);
+    fs::write(&large_woff2, &large_bytes).expect("write large woff2");
+
+    // 3. Secondary non-critical font (even if small): must be external with NO high-priority preload.
+    let mono_woff2 = src.join("mono.woff2");
+    fs::write(&mono_woff2, b"wOF2-secondary-mono").expect("write mono woff2");
+
+    let mut input = BundleInput::single_wasm_bindgen(entry, wasm);
+    input.fonts = vec![
+        FontAssetSpec {
+            weight: "100 900".to_owned(),
+            unicode_range: Some("U+0000-00FF".to_owned()),
+            ..FontAssetSpec::critical("Geist", small_woff2.clone())
+        },
+        FontAssetSpec {
+            weight: "700".to_owned(),
+            ..FontAssetSpec::critical("DisplaySerif", large_woff2.clone())
+        },
+        FontAssetSpec {
+            weight: "400".to_owned(),
+            display: Some(FontDisplay::Swap),
+            ..FontAssetSpec::secondary("JetBrains Mono", mono_woff2.clone())
+        },
+    ];
+
+    let mut opts = PackOptions::release(out.clone());
+    opts.wasm_opt = WasmOptOptions {
+        sort_funcs: false,
+        run_wasm_opt: false,
+        strict_tools: false,
+        ..Default::default()
+    };
+    opts.hosting_adapter = Some(HostingAdapter::Cloudflare);
+    opts.hosting_options = HostingConfigOptions::default();
+
+    let packed = pack_web_bundle(&input, &opts).expect("pack with fonts");
+    assert_eq!(packed.manifest.fonts.len(), 3);
+
+    // Verify inlined critical font.
+    let f_small = &packed.manifest.fonts[0];
+    assert_eq!(f_small.family, "Geist");
+    assert!(f_small.is_inlined());
+    assert!(!f_small.needs_critical_preload());
+    assert_eq!(f_small.display, FontDisplay::Block);
+    assert_eq!(f_small.unicode_range.as_deref(), Some("U+0000-00FF"));
+    match &f_small.delivery {
+        FontDelivery::Inlined { data_uri, raw_bytes } => {
+            assert!(data_uri.starts_with("data:font/woff2;base64,"), "{data_uri}");
+            assert_eq!(*raw_bytes, small_bytes.len() as u64);
+        }
+        other => panic!("expected inlined small critical font, got {other:?}"),
+    }
+    // No `geist.*.woff2` emitted on disk.
+    let emitted_names: Vec<String> = fs::read_dir(out.join("assets"))
+        .expect("read assets")
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    assert!(
+        !emitted_names.iter().any(|n| n.starts_with("geist.")),
+        "inlined font must not be written to assets/: {emitted_names:?}"
+    );
+
+    // Verify large critical external font.
+    let f_large = &packed.manifest.fonts[1];
+    assert_eq!(f_large.family, "DisplaySerif");
+    assert!(!f_large.is_inlined());
+    assert!(f_large.needs_critical_preload());
+    assert_eq!(f_large.display, FontDisplay::Optional);
+    let large_asset = f_large.external_asset().expect("large external asset");
+    assert!(large_asset.path.starts_with("assets/display."));
+    assert!(large_asset.path.ends_with(".woff2"));
+    assert!(out.join(&large_asset.path).is_file());
+    // WOFF2 is already Brotli-compressed, so no redundant .br/.gz sidecars are written.
+    assert!(large_asset.br_bytes.is_none());
+    assert!(large_asset.gz_bytes.is_none());
+
+    // Verify non-critical secondary font.
+    let f_mono = &packed.manifest.fonts[2];
+    assert_eq!(f_mono.family, "JetBrains Mono");
+    assert!(!f_mono.is_inlined());
+    assert!(!f_mono.needs_critical_preload());
+    assert_eq!(f_mono.display, FontDisplay::Swap);
+    let mono_asset = f_mono.external_asset().expect("mono external asset");
+    assert!(out.join(&mono_asset.path).is_file());
+
+    // Preload tags and Early Hints Link header include ONLY the large critical external font.
+    let preloads = packed.manifest.head_preload_tags("/");
+    let expected_large_link = format!(
+        "<link rel=\"preload\" href=\"/{}\" as=\"font\" type=\"font/woff2\" crossorigin fetchpriority=\"high\">",
+        large_asset.path
+    );
+    assert!(preloads.contains(&expected_large_link), "preloads:\n{preloads}");
+    assert!(!preloads.contains("geist"), "inlined font must not be preloaded:\n{preloads}");
+    assert!(!preloads.contains(&mono_asset.path), "non-critical font must not be preloaded:\n{preloads}");
+
+    let early_hints = packed.manifest.early_hints_link_header("/");
+    assert!(
+        early_hints.contains(&format!(
+            "</{}>; rel=preload; as=font; type=font/woff2; crossorigin; fetchpriority=high",
+            large_asset.path
+        )),
+        "early hints:\n{early_hints}"
+    );
+    assert!(!early_hints.contains(&mono_asset.path), "early hints:\n{early_hints}");
+
+    // Cloudflare `_headers` carries immutable caching for `/assets/*` and Early Hints `Link:` for the large font.
+    let headers_file = fs::read_to_string(out.join("_headers")).expect("read _headers");
+    assert!(headers_file.contains("Cache-Control: public, max-age=31536000, immutable"));
+    assert!(headers_file.contains("rel=preload; as=font; type=font/woff2; crossorigin; fetchpriority=high"));
+
+    // `rewrite_standalone_html` injects `<style data-nv-fonts>` and external font preload idempotently.
+    let html = "<!doctype html><html><head><title>Font Test</title></head><body><script type=\"module\" src=\"./pkg/app.js\"></script></body></html>";
+    let rewritten = rewrite_standalone_html(html, "app", &packed.manifest, "/");
+    assert!(rewritten.contains("<style data-nv-fonts>"), "{rewritten}");
+    assert!(rewritten.contains("font-family:\"Geist\""), "{rewritten}");
+    assert!(rewritten.contains("data:font/woff2;base64,"), "{rewritten}");
+    assert!(rewritten.contains("font-display:block"), "{rewritten}");
+    assert!(rewritten.contains("unicode-range:U+0000-00FF;"), "{rewritten}");
+    assert!(rewritten.contains(&expected_large_link), "{rewritten}");
+    assert!(rewritten.contains(&format!("url(\"/{}\")", large_asset.path)), "{rewritten}");
+    assert!(rewritten.contains(&format!("url(\"/{}\")", mono_asset.path)), "{rewritten}");
+    assert_eq!(
+        rewrite_standalone_html(&rewritten, "app", &packed.manifest, "/"),
+        rewritten,
+        "rewrite_standalone_html must be idempotent for fonts"
+    );
+
+    // Setting `inline_font_max_bytes = 0` forces even the small critical font to be external + preloaded.
+    let out_no_inline = tmp.path().join("dist-no-inline");
+    let mut opts_no_inline = PackOptions::release(out_no_inline.clone());
+    opts_no_inline.wasm_opt = opts.wasm_opt.clone();
+    opts_no_inline.inline_font_max_bytes = 0;
+    let packed_no_inline = pack_web_bundle(&input, &opts_no_inline).expect("pack no inline");
+    assert!(!packed_no_inline.manifest.fonts[0].is_inlined());
+    assert!(packed_no_inline.manifest.fonts[0].needs_critical_preload());
+    let small_ext = packed_no_inline.manifest.fonts[0]
+        .external_asset()
+        .expect("external when threshold 0");
+    assert!(out_no_inline.join(&small_ext.path).is_file());
+}
+
 #[cfg(unix)]
 #[test]
 fn step_cache_skips_wasm_opt_and_brotli_when_wasm_unchanged() {

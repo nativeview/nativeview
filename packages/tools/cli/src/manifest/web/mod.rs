@@ -4,6 +4,9 @@
 mod tests;
 
 use nativeview_web_pack::dictionary::DEFAULT_DICTIONARY_HISTORY_LIMIT;
+use nativeview_web_pack::font::{
+    DEFAULT_FONT_STYLE, DEFAULT_FONT_WEIGHT, DEFAULT_INLINE_FONT_MAX_BYTES, FontDisplay,
+};
 use nativeview_web_pack::hosting::HostingAdapter;
 use serde::Deserialize;
 
@@ -34,6 +37,25 @@ impl Default for WebExtensionSection {
     }
 }
 
+/// `[[web.fonts]]` entry in `nativeview.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebFontSpec {
+    /// CSS `font-family` name (e.g. `"Geist"`).
+    pub family: String,
+    /// Relative path to the font file (resolved against `[web].root`, falling back to crate root).
+    pub path: String,
+    /// CSS `font-weight` descriptor (default `"400"`).
+    pub weight: String,
+    /// CSS `font-style` descriptor (default `"normal"`).
+    pub style: String,
+    /// Whether this font is critical for first paint (default `false`).
+    pub critical: bool,
+    /// Optional explicit CSS `font-display` override.
+    pub display: Option<FontDisplay>,
+    /// Optional CSS `unicode-range` descriptor.
+    pub unicode_range: Option<String>,
+}
+
 /// `[web]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSection {
@@ -51,6 +73,11 @@ pub struct WebSection {
     pub dictionaries: bool,
     /// Number of prior release `.wasm` binaries retained for `.dcb` delta generation (default `5`).
     pub dictionary_history: usize,
+    /// Maximum raw byte size for inlining critical `.woff2` fonts into `<style data-nv-fonts>`
+    /// (default `32768`; `0` disables inlining).
+    pub inline_font_max_bytes: usize,
+    /// Declared web font faces (`[[web.fonts]]`).
+    pub fonts: Vec<WebFontSpec>,
     /// Optional browser extension (Manifest V3) configuration.
     pub extension: Option<WebExtensionSection>,
 }
@@ -78,6 +105,8 @@ impl Default for WebSection {
             strict_budget: false,
             dictionaries: false,
             dictionary_history: DEFAULT_DICTIONARY_HISTORY_LIMIT,
+            inline_font_max_bytes: DEFAULT_INLINE_FONT_MAX_BYTES,
+            fonts: Vec::new(),
             extension: None,
         }
     }
@@ -95,6 +124,19 @@ pub(super) struct RawWebExtensionSection {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct RawWebFontSpec {
+    family: String,
+    path: String,
+    weight: Option<String>,
+    style: Option<String>,
+    #[serde(default)]
+    critical: bool,
+    display: Option<String>,
+    unicode_range: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct RawWebSection {
     root: Option<String>,
     index: Option<String>,
@@ -106,6 +148,9 @@ pub(super) struct RawWebSection {
     #[serde(default)]
     dictionaries: bool,
     dictionary_history: Option<usize>,
+    inline_font_max_bytes: Option<usize>,
+    #[serde(default)]
+    fonts: Vec<RawWebFontSpec>,
     extension: Option<RawWebExtensionSection>,
 }
 
@@ -170,6 +215,47 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         None => None,
     };
 
+    let inline_font_max_bytes = raw
+        .inline_font_max_bytes
+        .unwrap_or(DEFAULT_INLINE_FONT_MAX_BYTES);
+    let mut fonts = Vec::with_capacity(raw.fonts.len());
+    for raw_font in raw.fonts {
+        let family = validate_non_empty_label("web.fonts.family", &raw_font.family)?;
+        let path = validate_rel_asset_path("web.fonts.path", &raw_font.path)?;
+        let weight = match raw_font.weight.as_deref() {
+            Some(v) => validate_non_empty_label("web.fonts.weight", v)?,
+            None => DEFAULT_FONT_WEIGHT.to_owned(),
+        };
+        let style = match raw_font.style.as_deref() {
+            Some(v) => validate_non_empty_label("web.fonts.style", v)?,
+            None => DEFAULT_FONT_STYLE.to_owned(),
+        };
+        let display = raw_font
+            .display
+            .as_deref()
+            .map(|v| {
+                FontDisplay::parse(v).map_err(|reason| ManifestError::InvalidField {
+                    field: "web.fonts.display",
+                    reason,
+                })
+            })
+            .transpose()?;
+        let unicode_range = raw_font
+            .unicode_range
+            .as_deref()
+            .map(|v| validate_non_empty_label("web.fonts.unicode_range", v))
+            .transpose()?;
+        fonts.push(WebFontSpec {
+            family,
+            path,
+            weight,
+            style,
+            critical: raw_font.critical,
+            display,
+            unicode_range,
+        });
+    }
+
     Ok(WebSection {
         root,
         index,
@@ -178,6 +264,8 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         strict_budget: raw.strict_budget,
         dictionaries: raw.dictionaries,
         dictionary_history,
+        inline_font_max_bytes,
+        fonts,
         extension,
     })
 }

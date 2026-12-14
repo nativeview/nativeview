@@ -387,6 +387,11 @@ fn manifest_hashed_asset_paths(manifest: &AssetManifest) -> Vec<&str> {
             out.push(rec.path.as_str());
         }
     }
+    for rec in manifest.external_font_assets() {
+        if seen.insert(rec.path.as_str()) {
+            out.push(rec.path.as_str());
+        }
+    }
     for dict in &manifest.dictionaries {
         if seen.insert(dict.dcb_path.as_str()) {
             out.push(dict.dcb_path.as_str());
@@ -484,6 +489,7 @@ mod tests {
             }),
             assets: BTreeMap::new(),
             dictionaries: Vec::new(),
+            fonts: Vec::new(),
         }
     }
 

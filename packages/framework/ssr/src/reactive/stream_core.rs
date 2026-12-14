@@ -21,6 +21,7 @@ use nativeview_reactive::{provide_context_in_scope, ScopeId, SuspenseRegistry, W
 use nativeview_store::NodeStore;
 use nativeview_view::ReactiveSurface;
 use nativeview_web_html::register_web_html_tables;
+use nativeview_web_pack::font::format_font_style_tag;
 
 use crate::options::SsrPageOptions;
 use crate::reactive::snapshot::{has_state_slots, push_state_snapshot_tag};
@@ -62,6 +63,14 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
         out.push_str("<link rel=\"preload\" href=\"");
         push_attr_escaped(wasm, out);
         out.push_str("\" as=\"fetch\" crossorigin>\n");
+    }
+    for font in &page.font_preloads {
+        out.push_str(&font.to_link_tag());
+        out.push('\n');
+    }
+    if let Some(css) = page.font_face_css.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str(&format_font_style_tag(css, page.style_nonce.as_deref()));
+        out.push('\n');
     }
 }
 

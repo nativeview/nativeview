@@ -429,6 +429,7 @@ fn sample_manifest_with_chunk() -> AssetManifest {
         }),
         assets: BTreeMap::new(),
         dictionaries: Vec::new(),
+        fonts: Vec::new(),
     }
 }
 

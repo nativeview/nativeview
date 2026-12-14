@@ -59,3 +59,66 @@ fn rejects_invalid_web_adapter_and_zero_budget_or_history() {
         ManifestError::InvalidField { field: "web.dictionary_history", .. }
     ));
 }
+
+#[test]
+fn parses_web_fonts_and_inline_font_threshold() {
+    use nativeview_web_pack::font::{DEFAULT_INLINE_FONT_MAX_BYTES, FontDisplay};
+
+    let default_manifest = NvManifest::parse_toml("[web]\n").expect("default web");
+    assert_eq!(default_manifest.web.inline_font_max_bytes, DEFAULT_INLINE_FONT_MAX_BYTES);
+    assert!(default_manifest.web.fonts.is_empty());
+
+    let manifest = NvManifest::parse_toml(
+        r#"
+[web]
+inline_font_max_bytes = 16384
+
+[[web.fonts]]
+family = "Geist"
+path = "fonts/geist.woff2"
+weight = "100 900"
+critical = true
+unicode_range = "U+0000-00FF"
+
+[[web.fonts]]
+family = "JetBrains Mono"
+path = "fonts/mono.woff2"
+style = "italic"
+display = "swap"
+"#,
+    )
+    .expect("valid [web.fonts]");
+
+    assert_eq!(manifest.web.inline_font_max_bytes, 16_384);
+    assert_eq!(manifest.web.fonts.len(), 2);
+    assert_eq!(manifest.web.fonts[0].family, "Geist");
+    assert_eq!(manifest.web.fonts[0].path, "fonts/geist.woff2");
+    assert_eq!(manifest.web.fonts[0].weight, "100 900");
+    assert_eq!(manifest.web.fonts[0].style, "normal");
+    assert!(manifest.web.fonts[0].critical);
+    assert_eq!(manifest.web.fonts[0].display, None);
+    assert_eq!(manifest.web.fonts[0].unicode_range.as_deref(), Some("U+0000-00FF"));
+
+    assert_eq!(manifest.web.fonts[1].family, "JetBrains Mono");
+    assert_eq!(manifest.web.fonts[1].style, "italic");
+    assert!(!manifest.web.fonts[1].critical);
+    assert_eq!(manifest.web.fonts[1].display, Some(FontDisplay::Swap));
+
+    let bad_display = NvManifest::parse_toml(
+        "[[web.fonts]]\nfamily = \"Geist\"\npath = \"fonts/geist.woff2\"\ndisplay = \"invalid\"\n",
+    )
+    .unwrap_err();
+    assert!(matches!(
+        bad_display,
+        ManifestError::InvalidField { field: "web.fonts.display", .. }
+    ));
+
+    let bad_path = NvManifest::parse_toml(
+        "[[web.fonts]]\nfamily = \"Geist\"\npath = \"../escape.woff2\"\n",
+    )
+    .unwrap_err();
+    assert!(matches!(
+        bad_path,
+        ManifestError::InvalidField { field: "web.fonts.path", .. }
+    ));
+}

@@ -15,6 +15,8 @@
 pub mod wasm_opt;
 
 #[cfg(feature = "manifest")]
+pub mod font;
+#[cfg(feature = "manifest")]
 pub mod hosting;
 #[cfg(feature = "manifest")]
 pub mod manifest;
@@ -50,6 +52,7 @@ mod pack {
         DCB_BROTLI_QUALITY, DEFAULT_DICTIONARY_HISTORY_LIMIT, DictionaryOptions,
         generate_wasm_dictionaries,
     };
+    use crate::font::{DEFAULT_INLINE_FONT_MAX_BYTES, FontAssetSpec, pack_font_assets};
     use crate::hosting::{
         HostingAdapter, HostingConfigOptions, HostingConfigOutcome, emit_hosting_config,
     };
@@ -107,8 +110,10 @@ mod pack {
         pub chunks: Vec<PathBuf>,
         /// Optional `.wasm` binary produced alongside the JS glue (e.g. `<stem>_bg.wasm`).
         pub wasm: Option<PathBuf>,
-        /// Optional extra static assets (CSS, fonts, JSON/binary indices) to content-hash.
+        /// Optional extra static assets (CSS, JSON/binary indices) to content-hash.
         pub extra_assets: Vec<ExtraAssetInput>,
+        /// Optional first-class web font faces (threshold-inlined or content-hashed external).
+        pub fonts: Vec<FontAssetSpec>,
     }
 
     impl BundleInput {
@@ -119,6 +124,7 @@ mod pack {
                 chunks: Vec::new(),
                 wasm: Some(wasm),
                 extra_assets: Vec::new(),
+                fonts: Vec::new(),
             }
         }
 
@@ -129,6 +135,7 @@ mod pack {
                 chunks: Vec::new(),
                 wasm: None,
                 extra_assets: Vec::new(),
+                fonts: Vec::new(),
             }
         }
     }
@@ -165,6 +172,9 @@ mod pack {
         pub hosting_adapter: Option<HostingAdapter>,
         /// Options applied when `hosting_adapter` is `Some(...)`.
         pub hosting_options: HostingConfigOptions,
+        /// Maximum raw byte size for inlining critical `.woff2` fonts into `<style data-nv-fonts>`
+        /// (default 32 KiB; set `0` to disable font inlining).
+        pub inline_font_max_bytes: usize,
     }
 
     impl PackOptions {
@@ -186,6 +196,7 @@ mod pack {
                 dictionary_history_limit: DEFAULT_DICTIONARY_HISTORY_LIMIT,
                 hosting_adapter: None,
                 hosting_options: HostingConfigOptions::default(),
+                inline_font_max_bytes: DEFAULT_INLINE_FONT_MAX_BYTES,
             }
         }
 
@@ -211,6 +222,7 @@ mod pack {
                 dictionary_history_limit: DEFAULT_DICTIONARY_HISTORY_LIMIT,
                 hosting_adapter: None,
                 hosting_options: HostingConfigOptions::default(),
+                inline_font_max_bytes: DEFAULT_INLINE_FONT_MAX_BYTES,
             }
         }
     }
@@ -430,6 +442,17 @@ mod pack {
             );
         }
 
+        let fonts = pack_font_assets(
+            &input.fonts,
+            &opts.out_dir,
+            assets_subdir,
+            opts.inline_font_max_bytes,
+            opts.precompress,
+            opts.emit_sri,
+            cache.as_ref(),
+            &mut cache_stats,
+        )?;
+
         let manifest = AssetManifest {
             schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
             entry: entry_record,
@@ -437,6 +460,7 @@ mod pack {
             wasm: wasm_record,
             assets: assets_map,
             dictionaries,
+            fonts,
         };
 
         // 4. Write canonical `assets.manifest.json`.
@@ -616,5 +640,10 @@ mod pack {
     }
 }
 
+#[cfg(feature = "manifest")]
+pub use font::{
+    DEFAULT_INLINE_FONT_MAX_BYTES, FontAssetRecord, FontAssetSpec, FontDelivery, FontDisplay,
+    FontPreload,
+};
 #[cfg(feature = "bundle")]
 pub use pack::{BundleInput, ExtraAssetInput, PackError, PackOptions, PackResult, pack_web_bundle};

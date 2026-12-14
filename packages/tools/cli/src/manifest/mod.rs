@@ -55,7 +55,7 @@ pub use types::{
     AppPresenceConfig, AppSection, AppShellSection, AppleAppClipSection, AppleSection,
     EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
 };
-pub use web::{WebExtensionSection, WebSection};
+pub use web::{WebExtensionSection, WebFontSpec, WebSection};
 pub use ui::{
     RegistryTarget, UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
 };

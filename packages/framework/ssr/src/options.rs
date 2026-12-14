@@ -4,6 +4,7 @@ use core::time::Duration;
 
 use http::StatusCode;
 use nativeview_backend_web::WebBackend;
+use nativeview_web_pack::font::FontPreload;
 use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
 
 /// Default hard ceiling for the entire streaming SSR response (5 seconds).
@@ -162,6 +163,10 @@ pub struct SsrPageOptions {
     pub extra_modulepreload_srcs: Vec<String>,
     /// Optional `.wasm` binary URL preloaded via `<link rel="preload" href="..." as="fetch" crossorigin>` in `<head>`.
     pub wasm_preload_src: Option<String>,
+    /// Critical external font preloads emitted as `<link rel="preload" as="font" ... fetchpriority="high">` in `<head>`.
+    pub font_preloads: Vec<FontPreload>,
+    /// Optional `@font-face` CSS emitted inside `<style data-nv-fonts>` (with `style_nonce` when configured).
+    pub font_face_css: Option<String>,
     /// Optional RFC 8288 `Link` header value emitted on HTTP responses (and usable for `103 Early Hints`).
     pub early_hints_link: Option<String>,
     /// Optional ES module URL emitted as `<script type="module" async src="..."></script>`
@@ -200,6 +205,8 @@ impl SsrPageOptions {
             modulepreload_src: None,
             extra_modulepreload_srcs: Vec::new(),
             wasm_preload_src: None,
+            font_preloads: Vec::new(),
+            font_face_css: None,
             early_hints_link: None,
             async_boot_src: None,
             enable_event_replay: false,
@@ -303,6 +310,8 @@ impl SsrPageOptions {
             .map(|chunk| resolve_asset_url(base_path, &chunk.path))
             .collect();
         self.wasm_preload_src = manifest.wasm_url(base_path).and_then(non_empty);
+        self.font_preloads = manifest.font_preloads(base_path);
+        self.font_face_css = manifest.font_face_css(base_path);
         self.async_boot_src = non_empty(entry_url);
         self.early_hints_link = non_empty(manifest.early_hints_link_header(base_path));
         self

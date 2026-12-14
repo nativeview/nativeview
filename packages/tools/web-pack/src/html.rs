@@ -10,6 +10,8 @@ use crate::manifest::AssetManifest;
 static LINK_HREF_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r#"(?is)<link\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#).ok()
 });
+static FONT_STYLE_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*\bdata-nv-fonts\b").ok());
 static CLOSE_HEAD_RE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)</head>").ok());
 static OPEN_HEAD_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<head(?:\s[^>]*)?>").ok());
@@ -56,7 +58,7 @@ pub fn rewrite_standalone_html(
     }
 
     let existing_hrefs = collect_existing_link_hrefs(&rewritten);
-    let missing_tags: Vec<String> = manifest
+    let mut missing_tags: Vec<String> = manifest
         .head_preload_entries(base_prefix)
         .into_iter()
         .filter(|(raw_href, escaped_href, _)| {
@@ -65,6 +67,15 @@ pub fn rewrite_standalone_html(
         })
         .map(|(_, _, tag)| tag)
         .collect();
+
+    let has_font_style = FONT_STYLE_RE
+        .as_ref()
+        .is_some_and(|re| re.is_match(&rewritten));
+    if !has_font_style
+        && let Some(style_tag) = manifest.font_style_tag(base_prefix, None)
+    {
+        missing_tags.push(style_tag);
+    }
 
     if missing_tags.is_empty() {
         return rewritten;

@@ -300,6 +300,8 @@ fn is_immutable_asset(
         || m.assets
             .values()
             .any(|r| r.path.trim_start_matches('/') == rel)
+        || m.external_font_assets()
+            .any(|r| r.path.trim_start_matches('/') == rel)
         || m.dictionaries
             .iter()
             .any(|d| d.dcb_path.trim_start_matches('/') == rel)

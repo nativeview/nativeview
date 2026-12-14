@@ -398,6 +398,7 @@ export default async function init(p) {{
                 dcb_path: format!("assets/{active_dcb}"),
                 dcb_bytes: 10,
             }],
+            fonts: Vec::new(),
         };
 
         clean_stale_docs_wasm_assets(&assets, &manifest).expect("clean stale");

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use nativeview_cli::manifest::{WebExtensionSection, WebSection};
+use nativeview_web_pack::font::FontAssetSpec;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
 use nativeview_web_pack::html::{rewrite_pkg_entry_specifiers, rewrite_standalone_html};
 use nativeview_web_pack::js_bundle::{JsBundleOptions, bundle_esm_entry};
@@ -27,6 +28,7 @@ pub(crate) fn pack_release_web_pwa(
     pwa_stage: &Path,
     lib_name: &str,
     web: &WebSection,
+    font_search_roots: &[&Path],
     state_root: Option<&Path>,
     log_sink: Option<&LogLineSink>,
 ) -> Result<AssetManifest, String> {
@@ -49,10 +51,32 @@ pub(crate) fn pack_release_web_pwa(
         log_sink,
         "==> Packing release web bundle (oxc flatten/minify + wasm-opt + brotli/gzip)...",
     );
-    let input = BundleInput::single_wasm_bindgen(raw_js, raw_wasm);
+    let mut input = BundleInput::single_wasm_bindgen(raw_js, raw_wasm);
+    for font in &web.fonts {
+        let source_path = font_search_roots
+            .iter()
+            .map(|root| root.join(&font.path))
+            .find(|p| p.is_file())
+            .ok_or_else(|| {
+                format!(
+                    "declared web font '{}' not found under configured web/crate roots",
+                    font.path
+                )
+            })?;
+        input.fonts.push(FontAssetSpec {
+            family: font.family.clone(),
+            source_path,
+            weight: font.weight.clone(),
+            style: font.style.clone(),
+            critical: font.critical,
+            display: font.display,
+            unicode_range: font.unicode_range.clone(),
+        });
+    }
     let mut opts = PackOptions::release(pwa_stage.to_path_buf());
     opts.brotli_budget_bytes = web.brotli_budget_bytes;
     opts.strict_budget = web.strict_budget;
+    opts.inline_font_max_bytes = web.inline_font_max_bytes;
     if let Some(root) = state_root {
         opts.cache_dir = Some(root.join("nv-web-cache"));
         if web.dictionaries {
@@ -145,6 +169,9 @@ pub(crate) fn stage_release_extension_assets(
     ext: &WebExtensionSection,
 ) -> Result<(), String> {
     for (_, rec) in manifest.code_records() {
+        copy_file_ensuring_parent(&pwa_stage.join(&rec.path), &ext_stage.join(&rec.path))?;
+    }
+    for rec in manifest.external_font_assets() {
         copy_file_ensuring_parent(&pwa_stage.join(&rec.path), &ext_stage.join(&rec.path))?;
     }
     let manifest_src = pwa_stage.join(ASSET_MANIFEST_FILENAME);
@@ -261,8 +288,9 @@ export default async function init(url) {{
             dictionaries: true,
             ..WebSection::default()
         };
-        let manifest = pack_release_web_pwa(&raw_dir, &pwa_dir, "demo_app", &web_cfg, None, None)
-            .expect("pack release pwa");
+        let manifest =
+            pack_release_web_pwa(&raw_dir, &pwa_dir, "demo_app", &web_cfg, &[], None, None)
+                .expect("pack release pwa");
 
         // Zero snippets/ and zero unhashed pkg/ in release PWA output.
         assert!(!pwa_dir.join("pkg").exists());
@@ -370,10 +398,26 @@ export default async function init(url) {{
             dictionaries: true,
             ..WebSection::default()
         };
-        let m_a = pack_release_web_pwa(&raw_a, &pwa_a, "app_alpha", &web_cfg, Some(&state_root), None)
-            .expect("pack alpha");
-        let m_b = pack_release_web_pwa(&raw_b, &pwa_b, "app_beta", &web_cfg, Some(&state_root), None)
-            .expect("pack beta");
+        let m_a = pack_release_web_pwa(
+            &raw_a,
+            &pwa_a,
+            "app_alpha",
+            &web_cfg,
+            &[],
+            Some(&state_root),
+            None,
+        )
+        .expect("pack alpha");
+        let m_b = pack_release_web_pwa(
+            &raw_b,
+            &pwa_b,
+            "app_beta",
+            &web_cfg,
+            &[],
+            Some(&state_root),
+            None,
+        )
+        .expect("pack beta");
 
         assert!(m_a.dictionaries.is_empty());
         assert!(
@@ -382,5 +426,85 @@ export default async function init(url) {{
         );
         assert!(state_root.join("nv-web-dict-history/app_alpha").is_dir());
         assert!(state_root.join("nv-web-dict-history/app_beta").is_dir());
+    }
+
+    #[test]
+    fn release_web_pack_wires_declared_web_fonts_into_manifest_html_and_headers() {
+        use nativeview_cli::manifest::WebFontSpec;
+        use nativeview_web_pack::DEFAULT_INLINE_FONT_MAX_BYTES;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let raw_dir = tmp.path().join("raw-bindgen");
+        let web_src = tmp.path().join("web");
+        let pwa_dir = tmp.path().join("pwa");
+        fs::create_dir_all(web_src.join("fonts")).expect("fonts dir");
+        fs::create_dir_all(&pwa_dir).expect("pwa dir");
+        write_fake_bindgen(&raw_dir, "font_app");
+
+        fs::write(web_src.join("fonts/geist.woff2"), b"wOF2-small").expect("small font");
+        let mut large_font = b"wOF2".to_vec();
+        large_font.resize(DEFAULT_INLINE_FONT_MAX_BYTES + 64, 0x55);
+        fs::write(web_src.join("fonts/display.woff2"), &large_font).expect("large font");
+
+        fs::write(
+            pwa_dir.join("index.html"),
+            "<!doctype html><html><head><title>Fonts</title></head><body><script type=\"module\" src=\"./pkg/font_app.js\"></script></body></html>",
+        )
+        .expect("index.html");
+
+        let web_cfg = WebSection {
+            adapter: HostingAdapter::Cloudflare,
+            fonts: vec![
+                WebFontSpec {
+                    family: "Geist".to_owned(),
+                    path: "fonts/geist.woff2".to_owned(),
+                    weight: "100 900".to_owned(),
+                    style: "normal".to_owned(),
+                    critical: true,
+                    display: None,
+                    unicode_range: None,
+                },
+                WebFontSpec {
+                    family: "Display".to_owned(),
+                    path: "fonts/display.woff2".to_owned(),
+                    weight: "700".to_owned(),
+                    style: "normal".to_owned(),
+                    critical: true,
+                    display: None,
+                    unicode_range: None,
+                },
+            ],
+            ..WebSection::default()
+        };
+
+        let manifest = pack_release_web_pwa(
+            &raw_dir,
+            &pwa_dir,
+            "font_app",
+            &web_cfg,
+            &[web_src.as_path()],
+            None,
+            None,
+        )
+        .expect("pack release pwa with fonts");
+
+        assert_eq!(manifest.fonts.len(), 2);
+        assert!(manifest.fonts[0].is_inlined());
+        let ext_display = manifest.fonts[1].external_asset().expect("external display");
+        assert!(pwa_dir.join(&ext_display.path).is_file());
+
+        let html = fs::read_to_string(pwa_dir.join("index.html")).expect("read index.html");
+        assert!(html.contains("<style data-nv-fonts>"), "{html}");
+        assert!(html.contains("data:font/woff2;base64,"), "{html}");
+        assert!(
+            html.contains(&format!(
+                "<link rel=\"preload\" href=\"./{}\" as=\"font\" type=\"font/woff2\" crossorigin fetchpriority=\"high\">",
+                ext_display.path
+            )),
+            "{html}"
+        );
+
+        let headers = fs::read_to_string(pwa_dir.join("_headers")).expect("read _headers");
+        assert!(headers.contains("rel=preload; as=font; type=font/woff2; crossorigin; fetchpriority=high"));
     }
 }

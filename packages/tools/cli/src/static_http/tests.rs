@@ -356,6 +356,7 @@ fn dcb_path_traversal_is_rejected_and_falls_back_cleanly() {
                 dcb_path: evil_path.to_owned(),
                 dcb_bytes: 99,
             }],
+            fonts: Vec::new(),
         };
         fs::write(
             root.join("assets.manifest.json"),
@@ -455,6 +456,7 @@ fn release_http_handles_repeated_headers_qvalues_duplicate_dict_and_crlf_sanitiz
             dcb_path: dcb_rel.to_owned(),
             dcb_bytes: wasm_dcb.len() as u64,
         }],
+        fonts: Vec::new(),
     };
     fs::write(
         root.join("assets.manifest.json"),
