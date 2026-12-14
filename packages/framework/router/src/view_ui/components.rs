@@ -29,6 +29,7 @@ use super::mount::{
     apply_history_initial_or_restored, apply_initial_or_restored, mount_router_subtree,
     SubtreeMount,
 };
+use super::retention::RetentionPolicy;
 use super::{
     Navigator, RouteRenderer, SharedDriver, SharedTabDriver, TabNavigator, WebHistoryNavDriver,
 };
@@ -51,6 +52,7 @@ pub struct RouterProvider<R: Routable> {
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
+    retention: RetentionPolicy,
     system_back: bool,
     edge_swipe: Option<EdgeSwipeConfig>,
     #[cfg(feature = "devtools")]
@@ -78,6 +80,7 @@ impl<R: Routable> RouterProvider<R> {
             on_dispose: None,
             render: RouteRenderer::new(render),
             render_modal: None,
+            retention: RetentionPolicy::default_for_router(),
             system_back: true,
             edge_swipe: None,
             #[cfg(feature = "devtools")]
@@ -186,6 +189,16 @@ impl<R: Routable> RouterProvider<R> {
     /// Registers an additional cleanup callback invoked when this router scope disposes.
     pub fn on_dispose(mut self, f: impl FnOnce() + 'static) -> Self {
         self.on_dispose = Some(Box::new(f));
+        self
+    }
+
+    /// Configures how inactive route entries are retained (`Unmount`, `KeepStack`, or `KeepTabs`).
+    ///
+    /// Defaults to `KeepStack { max_alive: 8 }` on native platforms and `Unmount` on `wasm32`
+    /// (with dehydrated `StateSlab` snapshots always active on every platform).
+    #[inline]
+    pub fn retention(mut self, policy: RetentionPolicy) -> Self {
+        self.retention = policy;
         self
     }
 
@@ -302,6 +315,7 @@ impl<R: Routable> View for RouterProvider<R> {
                 SubtreeMount {
                     render: self.render,
                     render_modal: self.render_modal,
+                    retention: self.retention,
                     system_back: self.system_back,
                     edge_swipe: self.edge_swipe,
                     child: self.child,
@@ -322,6 +336,7 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
+    retention: RetentionPolicy,
     system_back: bool,
     edge_swipe: Option<EdgeSwipeConfig>,
     #[cfg(feature = "devtools")]
@@ -353,6 +368,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
             on_dispose: None,
             render: RouteRenderer::new(render),
             render_modal: None,
+            retention: RetentionPolicy::default_for_tabs(),
             system_back: true,
             edge_swipe: None,
             #[cfg(feature = "devtools")]
@@ -391,6 +407,13 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     /// Registers a cleanup callback invoked when this tab router scope disposes.
     pub fn on_dispose(mut self, f: impl FnOnce() + 'static) -> Self {
         self.on_dispose = Some(Box::new(f));
+        self
+    }
+
+    /// Configures how inactive tab route entries are retained (`KeepTabs` by default).
+    #[inline]
+    pub fn retention(mut self, policy: RetentionPolicy) -> Self {
+        self.retention = policy;
         self
     }
 
@@ -533,6 +556,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 SubtreeMount {
                     render: self.render,
                     render_modal: self.render_modal,
+                    retention: self.retention,
                     system_back: self.system_back,
                     edge_swipe: self.edge_swipe,
                     child: self.child,

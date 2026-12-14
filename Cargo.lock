@@ -6478,6 +6478,7 @@ name = "nativeview-router"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "js-sys",
  "nativeview-abi",
  "nativeview-app",
  "nativeview-backend-headless",

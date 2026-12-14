@@ -269,6 +269,12 @@ impl<R: Routable> RouterState<R> {
         self.can_go_back().then(|| &self.entries[self.cursor - 1].route)
     }
 
+    /// Returns the [`RouteEntry`] immediately below the active entry (`cursor - 1`), if any.
+    #[inline]
+    pub fn previous_entry(&self) -> Option<&RouteEntry<R>> {
+        self.can_go_back().then(|| &self.entries[self.cursor - 1])
+    }
+
     /// Synchronously predicts whether a Back action (`dismiss_modal` or `pop`) can succeed
     /// without mutating stack state, evaluating registered synchronous guards when popping.
     ///

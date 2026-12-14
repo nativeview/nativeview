@@ -3,12 +3,21 @@
 //! Provides [`HistoryBackend`], [`MemoryHistoryBackend`] (all targets), `BrowserHistoryBackend`
 //! (`wasm32` `web-sys` with RAII `popstate` teardown on `Drop`), and [`WebHistoryAdapter`].
 
+mod url;
+
 use std::fmt;
 use std::marker::PhantomData;
 
-use crate::query::{percent_decode, percent_encode_into, split_uri, QueryParams};
-use crate::route::{normalize_path, Routable};
+use crate::query::{split_uri, QueryParams};
+use crate::route::Routable;
 use crate::stack::{NavigationAction, NavigationError, NavigationTransition, RouterState};
+
+pub use url::normalize_base_path;
+use url::{
+    append_or_replace_anchor, decode_anchor_from_href, extract_relative_part,
+    extract_same_origin_relative, leading_scheme, parse_origin, resolve_relative_reference,
+    strip_base_from_relative,
+};
 
 /// Errors returned by browser History API operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +51,13 @@ pub enum ScrollTarget {
     Anchor(String),
 }
 
+/// Maximum exact integer representable in JS `Number` (`2^53 - 1`) for `history.state` entry IDs.
+pub const MAX_SAFE_JS_ENTRY_ID: u64 = (1u64 << 53) - 1;
+
+/// Property name used inside browser `history.state` to store `RouteEntry::entry_id` without
+/// clobbering unrelated application state fields.
+pub const HISTORY_STATE_ENTRY_ID_KEY: &str = "__nv_entry_id";
+
 /// Cross-platform abstraction over browser location, History API, and viewport scrolling.
 pub trait HistoryBackend {
     /// Returns the current location (`pathname + search + hash`).
@@ -50,6 +66,18 @@ pub trait HistoryBackend {
     fn push_state(&mut self, url: &str);
     /// Replaces the active browser history entry via `history.replaceState`.
     fn replace_state(&mut self, url: &str);
+    /// Returns the `RouteEntry::entry_id` persisted in the active `history.state`, if present.
+    fn current_entry_id(&self) -> Option<u64> {
+        None
+    }
+    /// Pushes a new browser history entry carrying `entry_id` in `history.state`.
+    fn push_state_with_entry_id(&mut self, url: &str, _entry_id: u64) {
+        self.push_state(url);
+    }
+    /// Replaces the active browser history entry carrying `entry_id` in `history.state`.
+    fn replace_state_with_entry_id(&mut self, url: &str, _entry_id: u64) {
+        self.replace_state(url);
+    }
     /// Scrolls the element matching `id` into view, returning `true` if found.
     fn scroll_to_anchor(&mut self, id: &str) -> bool;
     /// Scrolls the viewport back to the top.
@@ -62,6 +90,7 @@ pub trait HistoryBackend {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryHistoryBackend {
     entries: Vec<String>,
+    entry_ids: Vec<Option<u64>>,
     cursor: usize,
     origin: Option<String>,
     push_count: usize,
@@ -79,6 +108,7 @@ impl MemoryHistoryBackend {
         let initial = initial_href.into();
         Self {
             entries: vec![if initial.is_empty() { "/".to_owned() } else { initial }],
+            entry_ids: vec![None],
             cursor: 0,
             origin: None,
             push_count: 0,
@@ -134,7 +164,9 @@ impl MemoryHistoryBackend {
     /// Simulates a browser-initiated URL/hash jump prior to `popstate`.
     pub fn navigate_browser(&mut self, href: impl Into<String>) {
         self.entries.truncate(self.cursor + 1);
+        self.entry_ids.truncate(self.cursor + 1);
         self.entries.push(href.into());
+        self.entry_ids.push(None);
         self.cursor = self.entries.len() - 1;
     }
 }
@@ -142,7 +174,23 @@ impl MemoryHistoryBackend {
 impl HistoryBackend for MemoryHistoryBackend {
     fn current_href(&self) -> String { self.entries[self.cursor].clone() }
     fn push_state(&mut self, url: &str) { self.navigate_browser(url); self.push_count += 1; }
-    fn replace_state(&mut self, url: &str) { self.entries[self.cursor] = url.to_owned(); self.replace_count += 1; }
+    fn replace_state(&mut self, url: &str) {
+        self.entries[self.cursor] = url.to_owned();
+        self.replace_count += 1;
+    }
+    fn current_entry_id(&self) -> Option<u64> {
+        self.entry_ids.get(self.cursor).copied().flatten()
+    }
+    fn push_state_with_entry_id(&mut self, url: &str, entry_id: u64) {
+        self.navigate_browser(url);
+        self.entry_ids[self.cursor] = Some(entry_id & MAX_SAFE_JS_ENTRY_ID);
+        self.push_count += 1;
+    }
+    fn replace_state_with_entry_id(&mut self, url: &str, entry_id: u64) {
+        self.entries[self.cursor] = url.to_owned();
+        self.entry_ids[self.cursor] = Some(entry_id & MAX_SAFE_JS_ENTRY_ID);
+        self.replace_count += 1;
+    }
     fn scroll_to_anchor(&mut self, id: &str) -> bool {
         let id = id.strip_prefix('#').unwrap_or(id);
         if id.is_empty() { return false; }
@@ -169,11 +217,32 @@ impl BrowserHistoryBackend {
     pub fn new() -> Result<Self, WebHistoryError> {
         Self::from_window(web_sys::window().ok_or(WebHistoryError::NoWindow)?)
     }
-    /// Creates a backend attached to an explicit `web_sys::Window`.
+    /// Creates a backend attached to an explicit `web_sys::Window`, setting
+    /// `history.scrollRestoration = "manual"` so `StateSlab` + `ScrollProps` owns scroll
+    /// restoration deterministically.
     pub fn from_window(window: web_sys::Window) -> Result<Self, WebHistoryError> {
         let history = window.history().map_err(|_| WebHistoryError::HistoryUnavailable)?;
+        let _ = history.set_scroll_restoration(web_sys::ScrollRestoration::Manual);
         let location = window.location();
         Ok(Self { window, history, location, popstate_listener: None })
+    }
+
+    fn merge_entry_id_state(&self, entry_id: u64) -> wasm_bindgen::JsValue {
+        use wasm_bindgen::JsCast;
+        let obj = js_sys::Object::new();
+        if let Ok(existing) = self.history.state()
+            && existing.is_object()
+            && !existing.is_null()
+        {
+            let _ = js_sys::Object::assign(&obj, existing.unchecked_ref());
+        }
+        let safe_id = entry_id & MAX_SAFE_JS_ENTRY_ID;
+        let _ = js_sys::Reflect::set(
+            &obj,
+            &wasm_bindgen::JsValue::from_str(HISTORY_STATE_ENTRY_ID_KEY),
+            &wasm_bindgen::JsValue::from_f64(safe_id as f64),
+        );
+        obj.into()
     }
     /// Registers a `window` `"popstate"` listener, detaching any previous listener first.
     pub fn register_popstate<F>(&mut self, mut callback: F) -> Result<(), WebHistoryError>
@@ -223,6 +292,28 @@ impl HistoryBackend for BrowserHistoryBackend {
     fn replace_state(&mut self, url: &str) {
         let _ = self.history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(url));
     }
+    fn current_entry_id(&self) -> Option<u64> {
+        let state = self.history.state().ok()?;
+        if !state.is_object() || state.is_null() {
+            return None;
+        }
+        let raw = js_sys::Reflect::get(
+            &state,
+            &wasm_bindgen::JsValue::from_str(HISTORY_STATE_ENTRY_ID_KEY),
+        )
+        .ok()?;
+        let f = raw.as_f64()?;
+        (f.is_finite() && f >= 1.0 && f <= MAX_SAFE_JS_ENTRY_ID as f64 && f.fract() == 0.0)
+            .then_some(f as u64)
+    }
+    fn push_state_with_entry_id(&mut self, url: &str, entry_id: u64) {
+        let state = self.merge_entry_id_state(entry_id);
+        let _ = self.history.push_state_with_url(&state, "", Some(url));
+    }
+    fn replace_state_with_entry_id(&mut self, url: &str, entry_id: u64) {
+        let state = self.merge_entry_id_state(entry_id);
+        let _ = self.history.replace_state_with_url(&state, "", Some(url));
+    }
     fn scroll_to_anchor(&mut self, id: &str) -> bool {
         let id = id.strip_prefix('#').unwrap_or(id);
         let Some(el) = (!id.is_empty())
@@ -236,16 +327,6 @@ impl HistoryBackend for BrowserHistoryBackend {
     fn origin(&self) -> Option<String> {
         self.location.origin().ok().filter(|o| !o.is_empty() && o != "null")
     }
-}
-
-/// Normalizes a deployment `base_path` into `""` (root) or `"/seg1/seg2"` (no trailing slash).
-pub fn normalize_base_path(raw: &str) -> String {
-    let mut out = String::new();
-    for seg in raw.trim().split('/').filter(|s| !s.is_empty()) {
-        out.push('/');
-        out.push_str(seg);
-    }
-    out
 }
 
 /// `base_path`-aware Browser History adapter synchronizing [`RouterState<R>`] with [`HistoryBackend`].
@@ -312,32 +393,65 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     pub fn apply_initial_route(&mut self, router: &mut RouterState<R>) -> Option<R> {
         let (target, anchor) = self.initial_route_with_anchor()?;
         let outcome = router.replace(target.clone());
-        self.reconcile_browser_transition(router, &target, anchor, outcome)
+        let resolved = self.reconcile_browser_transition(router, &target, anchor, outcome);
+        if resolved.is_some() {
+            let entry_id = router.current().entry_id;
+            if self.backend.current_entry_id() != Some(entry_id & MAX_SAFE_JS_ENTRY_ID) {
+                let href = self.backend.current_href();
+                self.backend.replace_state_with_entry_id(&href, entry_id);
+            }
+        }
+        resolved
     }
     /// Pushes `route` into browser history unless already at that exact URL.
-    pub fn sync_push(&mut self, route: &R) -> bool { self.apply_history_url(&self.href_for(route), false) }
+    pub fn sync_push(&mut self, route: &R) -> bool { self.apply_history_url(&self.href_for(route), false, None) }
     /// Pushes `route` with an explicit `#anchor` override into browser history.
     pub fn sync_push_with_anchor(&mut self, route: &R, anchor: Option<&str>) -> bool {
-        self.apply_history_url(&append_or_replace_anchor(self.href_for(route), anchor), false)
+        self.apply_history_url(&append_or_replace_anchor(self.href_for(route), anchor), false, None)
     }
     /// Replaces the current browser history entry with `route` unless already at that exact URL.
-    pub fn sync_replace(&mut self, route: &R) -> bool { self.apply_history_url(&self.href_for(route), true) }
+    pub fn sync_replace(&mut self, route: &R) -> bool { self.apply_history_url(&self.href_for(route), true, None) }
     /// Replaces the current browser history entry with `route` and an explicit `#anchor` override.
     pub fn sync_replace_with_anchor(&mut self, route: &R, anchor: Option<&str>) -> bool {
-        self.apply_history_url(&append_or_replace_anchor(self.href_for(route), anchor), true)
+        self.apply_history_url(&append_or_replace_anchor(self.href_for(route), anchor), true, None)
     }
-    /// Synchronizes a committed [`NavigationTransition`] into browser history.
+    /// Synchronizes a committed [`NavigationTransition`] into browser history, persisting
+    /// `transition.entry_id` into `history.state`.
     pub fn sync_transition(&mut self, transition: &NavigationTransition<R>) -> bool {
         match transition.action {
-            NavigationAction::Replace => self.sync_replace(&transition.route),
-            NavigationAction::Push | NavigationAction::DeepLink => self.sync_push(&transition.route),
+            NavigationAction::Replace => {
+                self.apply_history_url(&self.href_for(&transition.route), true, Some(transition.entry_id))
+            }
+            NavigationAction::Push | NavigationAction::DeepLink => {
+                self.apply_history_url(&self.href_for(&transition.route), false, Some(transition.entry_id))
+            }
             _ => false,
         }
     }
 
     /// Synchronizes browser Back/Forward `popstate` into `router` without re-pushing history.
+    ///
+    /// Matches by `entry_id` from `history.state` first so visiting the same URL multiple times
+    /// at different scroll positions resolves to the exact history entry, falling back to nearest
+    /// matching URL when `history.state` carries no `entry_id`.
     pub fn handle_popstate(&mut self, router: &mut RouterState<R>) -> Option<R> {
         let (target, anchor) = self.parse_href(&self.backend.current_href())?;
+        if let Some(target_entry_id) = self.backend.current_entry_id()
+            && let Some(idx) = router
+                .entries()
+                .iter()
+                .position(|e| (e.entry_id & MAX_SAFE_JS_ENTRY_ID) == target_entry_id)
+        {
+            if idx == router.cursor() {
+                if let Some(id) = anchor {
+                    self.backend.scroll_to_anchor(&id);
+                }
+                return Some(router.current_route().clone());
+            }
+            let delta = idx as isize - router.cursor() as isize;
+            let outcome = router.go(delta);
+            return self.reconcile_browser_transition(router, &target, anchor, outcome);
+        }
         if router.current_route() == &target {
             if let Some(id) = anchor { self.backend.scroll_to_anchor(&id); }
             return Some(target);
@@ -424,24 +538,32 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         match outcome {
             Ok(tr) => {
                 if &tr.route != requested {
-                    self.sync_replace(&tr.route);
+                    self.apply_history_url(&self.href_for(&tr.route), true, Some(tr.entry_id));
                 } else if let Some(id) = anchor {
                     self.backend.scroll_to_anchor(&id);
                 }
                 Some(tr.route)
             }
             Err(_) => {
-                self.sync_replace(router.current_route());
+                let cur = router.current();
+                self.apply_history_url(&self.href_for(&cur.route), true, Some(cur.entry_id));
                 None
             }
         }
     }
 
-    fn apply_history_url(&mut self, target_url: &str, replace: bool) -> bool {
-        if extract_relative_part(&self.backend.current_href()) == target_url {
+    fn apply_history_url(&mut self, target_url: &str, replace: bool, entry_id: Option<u64>) -> bool {
+        let same_url = extract_relative_part(&self.backend.current_href()) == target_url;
+        let same_entry = entry_id.is_none() || self.backend.current_entry_id() == entry_id;
+        if same_url && same_entry {
             return false;
         }
-        if replace { self.backend.replace_state(target_url); } else { self.backend.push_state(target_url); }
+        match (replace, entry_id) {
+            (true, Some(id)) => self.backend.replace_state_with_entry_id(target_url, id),
+            (false, Some(id)) => self.backend.push_state_with_entry_id(target_url, id),
+            (true, None) => self.backend.replace_state(target_url),
+            (false, None) => self.backend.push_state(target_url),
+        }
         if let Some(anchor) = decode_anchor_from_href(target_url) {
             self.backend.scroll_to_anchor(&anchor);
         } else {
@@ -459,117 +581,4 @@ fn find_nearest_history_delta<R: Routable>(router: &RouterState<R>, target: &R) 
         if cursor + dist < entries.len() && &entries[cursor + dist].route == target { return Some(dist as isize); }
     }
     None
-}
-
-fn extract_relative_part(href: &str) -> &str {
-    if let Some(scheme) = leading_scheme(href)
-        && let Some(after) = href[scheme.len()..].strip_prefix("://")
-    {
-        return after.find(['/', '?', '#']).map_or("/", |idx| &after[idx..]);
-    }
-    href
-}
-
-fn reassemble_uri(path: &str, raw_query: Option<&str>, raw_fragment: Option<&str>) -> String {
-    let mut out = String::with_capacity(
-        path.len() + raw_query.map_or(0, |q| q.len() + 1) + raw_fragment.map_or(0, |f| f.len() + 1),
-    );
-    out.push_str(path);
-    if let Some(q) = raw_query { out.push('?'); out.push_str(q); }
-    if let Some(f) = raw_fragment { out.push('#'); out.push_str(f); }
-    out
-}
-
-fn strip_base_from_relative(base_path: &str, relative: &str) -> Option<String> {
-    let parts = split_uri(relative);
-    let normalized = normalize_path(if parts.path.is_empty() { "/" } else { parts.path })?;
-    let app_path: &str = if base_path.is_empty() {
-        &normalized
-    } else if normalized == base_path {
-        "/"
-    } else if let Some(rest) = normalized.strip_prefix(base_path) && rest.starts_with('/') {
-        rest
-    } else {
-        return None;
-    };
-    Some(reassemble_uri(app_path, parts.raw_query, parts.raw_fragment))
-}
-
-fn decode_anchor_from_href(href: &str) -> Option<String> {
-    let raw = split_uri(extract_relative_part(href)).raw_fragment?;
-    if raw.is_empty() { return None; }
-    let decoded = percent_decode(raw).ok()?;
-    (!decoded.is_empty()).then(|| decoded.into_owned())
-}
-
-fn append_or_replace_anchor(mut url: String, anchor: Option<&str>) -> String {
-    if let Some(hash_idx) = url.find('#') {
-        if anchor.is_some() { url.truncate(hash_idx); } else { return url; }
-    }
-    if let Some(clean) = anchor.map(|a| a.strip_prefix('#').unwrap_or(a)).filter(|a| !a.is_empty()) {
-        url.push('#');
-        percent_encode_into(clean, &mut url);
-    }
-    url
-}
-
-fn leading_scheme(input: &str) -> Option<&str> {
-    let colon = input.find(':')?;
-    if input[..colon].contains(['/', '?', '#']) { return None; }
-    let scheme = &input[..colon];
-    let mut bytes = scheme.bytes();
-    if !bytes.next()?.is_ascii_alphabetic() { return None; }
-    bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')).then_some(scheme)
-}
-
-fn parse_origin(url: &str) -> Option<(&str, &str, u16)> {
-    let scheme_raw = leading_scheme(url)?;
-    let after = url[scheme_raw.len()..].strip_prefix("://")?;
-    let (scheme, default_port) = if scheme_raw.eq_ignore_ascii_case("http") {
-        ("http", 80u16)
-    } else if scheme_raw.eq_ignore_ascii_case("https") {
-        ("https", 443u16)
-    } else {
-        return None;
-    };
-    let authority = &after[..after.find(['/', '?', '#']).unwrap_or(after.len())];
-    if authority.is_empty() || authority.contains('@') { return None; }
-    let (host, port) = if let Some(end) = authority.rfind(']') {
-        if !authority.starts_with('[') { return None; }
-        let rest = &authority[end + 1..];
-        let port = if rest.is_empty() { default_port } else { rest.strip_prefix(':')?.parse().ok()? };
-        (&authority[..=end], port)
-    } else if let Some((h, p)) = authority.rsplit_once(':') {
-        if h.is_empty() { return None; }
-        (h, p.parse().ok()?)
-    } else {
-        (authority, default_port)
-    };
-    Some((scheme, host, port))
-}
-
-fn extract_same_origin_relative(href: &str, active_origin: &str) -> Option<String> {
-    let (hs, hh, hp) = parse_origin(href)?;
-    let (as_, ah, ap) = parse_origin(active_origin)?;
-    if hs != as_ || hp != ap || !hh.eq_ignore_ascii_case(ah) {
-        return None;
-    }
-    let rel = extract_relative_part(href);
-    Some(if rel.starts_with('/') { rel.to_owned() } else { format!("/{rel}") })
-}
-
-fn resolve_relative_reference(current_path: &str, relative: &str) -> String {
-    let parts = split_uri(relative);
-    let base_dir = current_path.rfind('/').map_or("/", |idx| &current_path[..=idx]);
-    let combined = format!("{base_dir}{}", parts.path);
-    let mut stack: Vec<&str> = Vec::new();
-    for seg in combined.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => { stack.pop(); }
-            s => stack.push(s),
-        }
-    }
-    let path = if stack.is_empty() { "/".to_owned() } else { format!("/{}", stack.join("/")) };
-    reassemble_uri(&path, parts.raw_query, parts.raw_fragment)
 }

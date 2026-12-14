@@ -4,18 +4,17 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, InteractionEvent, CLOSE_KEY_GO_BACK};
+use nativeview_abi::{InteractionEvent, CLOSE_KEY_GO_BACK};
 use nativeview_reactive::{batch, try_use_context, LocalSignal, Memo, ScopeId, Signal};
 use nativeview_store::{NodeStore, NvTable};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Display, Overflow, Overlay, OverlayFlags, OverlayLayer};
-use nativeview_tables::transform::Transform2D;
-use nativeview_view::{AnyView, ChildTarget, Match, MountCx, Node, Show, View};
+use nativeview_view::{AnyView, ChildTarget, MountCx, Node, Show, View};
 
 use crate::gesture::{EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual, InteractiveBackGesture};
 use crate::route::Routable;
 
-use super::{Navigator, RouteRenderer};
+use super::Navigator;
 
 /// Default fallback viewport width (dp) used when an edge-swipe starts before the first
 /// `LayoutEvent::Layout` notification has been delivered.
@@ -239,74 +238,15 @@ impl<R: Routable> View for SystemBackBridge<R> {
     }
 }
 
-/// Builds an edge-swipe-aware outlet view that renders the previous route as a parallax underlay
-/// only while an edge-back gesture is actively dragging, and translates the active route in real
-/// time using [`Transform2D::translate`].
-pub(crate) fn render_edge_swipe_outlet<R: Routable>(
-    scope: ScopeId,
+/// Wraps the retained outlet slots in an edge-swipe-aware container that tracks viewport layout
+/// bounds and pointer gestures, allowing [`super::retention::RetainedOutlet`] to reveal the
+/// already-mounted `Suspended` previous screen underneath without double-mounting (or rehydrate
+/// from the `StateSlab` snapshot LRU if evicted).
+pub(crate) fn wrap_edge_swipe_container<R: Routable>(
     nav: Navigator<R>,
-    renderer: RouteRenderer<R>,
-    route_memo: Memo<R>,
     gesture: BackGestureState,
+    slots: AnyView,
 ) -> AnyView {
-    let show_underlay = Memo::new_in_scope(scope, move || {
-        let _ = nav.rev.get();
-        gesture.active.get() && nav.previous_route().is_some()
-    });
-    let prev_route_memo = Memo::new_in_scope(scope, move || {
-        let _ = nav.rev.get();
-        nav.previous_route()
-    });
-    let underlay_style = Memo::new_in_scope(scope, move || {
-        let vis = gesture.visual.get();
-        TypedStyle::new()
-            .position_absolute()
-            .inset_top_px(0.0)
-            .inset_right_px(0.0)
-            .inset_bottom_px(0.0)
-            .inset_left_px(0.0)
-            .pointer_events_none()
-            .transform(Transform2D::translate(vis.underlay_translate_x, 0.0))
-    });
-    let scrim_style = Memo::new_in_scope(scope, move || {
-        let alpha = (gesture.visual.get().scrim_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-        TypedStyle::new()
-            .position_absolute()
-            .inset_top_px(0.0)
-            .inset_right_px(0.0)
-            .inset_bottom_px(0.0)
-            .inset_left_px(0.0)
-            .pointer_events_none()
-            .background(ColorRgba::rgba(0, 0, 0, alpha))
-    });
-    let active_style = Memo::new_in_scope(scope, move || {
-        let vis = gesture.visual.get();
-        let mut s = TypedStyle::new()
-            .position_relative()
-            .width_pct(100.0)
-            .height_pct(100.0);
-        if vis.active_translate_x != 0.0 {
-            s = s.transform(Transform2D::translate(vis.active_translate_x, 0.0));
-        }
-        s
-    });
-
-    let underlay_renderer = renderer.clone();
-    let underlay = Show::new(show_underlay, move || {
-        let r = underlay_renderer.clone();
-        Node::new()
-            .style(underlay_style)
-            .child(Match::new(prev_route_memo, move |prev| match prev {
-                Some(route) => r.render(route),
-                None => AnyView::empty(),
-            }))
-            .child(Node::new().style(scrim_style))
-    });
-
-    let active_view = Node::new()
-        .style(active_style)
-        .child(Match::new(route_memo, move |route| renderer.render(route)));
-
     let container = Node::new()
         .style(
             TypedStyle::new()
@@ -381,8 +321,7 @@ pub(crate) fn render_edge_swipe_outlet<R: Routable>(
             }
             gesture.sync_outcome(outcome);
         })
-        .child(underlay)
-        .child(active_view);
+        .child(slots);
 
     AnyView::new(container)
 }

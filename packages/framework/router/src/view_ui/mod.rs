@@ -16,6 +16,7 @@ mod driver;
 mod elements;
 mod hero;
 mod mount;
+mod retention;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -30,7 +31,7 @@ use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
 use crate::drain::linking::{drain_matching_routes, drain_matching_routes_with_fallback};
 use crate::query::QueryParams;
 use crate::route::Routable;
-use crate::stack::{NavigationError, NavigationTransition};
+use crate::stack::{NavigationError, NavigationTransition, RouteEntry};
 use crate::tabs::TabRouterState;
 
 pub use back::{try_use_back_gesture_state, use_back_gesture_state, BackGestureState};
@@ -39,6 +40,9 @@ pub(crate) use driver::{SharedDriver, SharedTabDriver};
 pub use driver::{NavDriver, WebHistoryNavDriver};
 pub use elements::{Link, ModalHost, Outlet};
 pub use hero::{try_use_hero_registry, use_hero_registry, Hero, HeroRegistry};
+pub use retention::{
+    RetentionPolicy, DEFAULT_KEEP_STACK_MAX_ALIVE, DEFAULT_SNAPSHOT_LRU_CAPACITY,
+};
 
 /// Cloneable route-rendering closure for [`RouterProvider`], [`Tabs`], and [`ModalHost`].
 pub struct RouteRenderer<R: Routable>(Rc<dyn Fn(&R) -> AnyView>);
@@ -133,9 +137,23 @@ impl<R: Routable> Navigator<R> {
         self.with_driver(NavDriver::current_route)
     }
 
+    /// Returns the currently active main-stack [`RouteEntry`] (`entry_id` + `route`).
+    pub fn current_entry(&self) -> RouteEntry<R> {
+        self.with_driver(NavDriver::current_entry)
+    }
+
     /// Returns the route immediately below the active entry, if any.
     pub fn previous_route(&self) -> Option<R> {
         self.with_driver(NavDriver::previous_route)
+    }
+
+    /// Returns the [`RouteEntry`] immediately below the active entry, if any.
+    pub fn previous_entry(&self) -> Option<RouteEntry<R>> {
+        self.with_driver(NavDriver::previous_entry)
+    }
+
+    pub(crate) fn retained_tab_entry_ids(&self) -> Vec<u64> {
+        self.with_driver(NavDriver::retained_tab_entry_ids)
     }
 
     /// Returns the top-most open modal route, if any.

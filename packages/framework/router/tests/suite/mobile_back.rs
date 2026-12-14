@@ -197,6 +197,7 @@ fn system_back_bridge_drives_scene_fact_and_yields_to_top_layer_overlays() {
                     },
                 )))
         })
+        .retention(nativeview_router::RetentionPolicy::Unmount)
         .with_modal(move |m| {
             mc.set(true);
             Text(format!("Modal:{m:?}"))
@@ -430,6 +431,7 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
                         .test_id("push-99"),
                 )
         })
+        .retention(nativeview_router::RetentionPolicy::Unmount)
         .with_edge_swipe_back(EdgeSwipeConfig::default())
         .child(nativeview_view::LazyChildren::new(|| {
             let gesture = use_back_gesture_state();

@@ -19,11 +19,13 @@ use crate::web::{HistoryBackend, WebHistoryAdapter};
 use super::back::{BackGestureState, SystemBackBridge};
 use super::elements::{make_modal_context, make_outlet_context, ModalHost, Outlet};
 use super::hero::HeroRegistry;
+use super::retention::RetentionPolicy;
 use super::{Navigator, RouteRenderer};
 
 pub(crate) struct SubtreeMount<R: Routable> {
     pub(crate) render: RouteRenderer<R>,
     pub(crate) render_modal: Option<RouteRenderer<R>>,
+    pub(crate) retention: RetentionPolicy,
     pub(crate) system_back: bool,
     pub(crate) edge_swipe: Option<EdgeSwipeConfig>,
     pub(crate) child: Option<AnyView>,
@@ -46,9 +48,9 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     provide_context_in_scope(
         router_scope,
         make_outlet_context(
-            router_scope,
             nav,
             subtree.render,
+            subtree.retention,
             subtree.edge_swipe.is_some(),
             gesture,
         ),
