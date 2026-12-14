@@ -64,6 +64,7 @@ fn main() {
 - **Local notifications** with a title, body, subtitle, thread tag, urgency, sound on/off, and a badge number (`NotificationRequest`).
 - **Scheduled notifications**: after a delay, at a timestamp, or daily/weekly at a local time, one-shot or repeating (`NotificationTrigger`).
 - **Interactive notifications**: up to 4 action buttons and inline text replies (`NotificationAction`), with the action id, reply text, `url`, and `data` returned to the app.
+- **Live notifications**: ongoing, in-place-updatable progress bars, segmented tracks, milestones, and live timers (`LiveNotification`) backed by iOS ActivityKit, Android 16+ promoted Live Updates, Windows WinRT `<progress>` toasts, Linux D-Bus `replaces_id` + `value` hints, macOS `UNUserNotificationCenter`, and Web Service Worker `tag` updates.
 - **Rich content**: image, audio, and video attachments (`NotificationAttachment`), Android notification channels (`NotificationChannelSpec`), app icon badges, and a foreground presentation policy.
 - **Deep links**: a notification `url` opens the matching route through `nativeview-router`, including taps that launched the app.
 - **Remote push**: APNs, Firebase Cloud Messaging (optional library), Web Push, WNS, and UnifiedPush, plus an iOS Notification Service Extension library for downloading media and rewriting payloads.
@@ -86,6 +87,7 @@ Every feature can be probed at runtime with `capabilities()`. Calls a platform c
 | Foreground policy | Yes | Yes | While the page is visible | No | No |
 | Remote push | APNs | `PushTokenProvider` (FCM library available) | Web Push (VAPID) | WNS, packaged apps only | UnifiedPush, when a distributor runs |
 | Silent push | Yes (`content-available`) | Yes (data-only messages) | No | Raw WNS notifications reach the running app (packaged apps) | Messages reach the running app; nothing is shown |
+| Live notifications | iOS: ActivityKit (+ `UNUserNotificationCenter` fallback); macOS: silent in-place replacement | API 36+: promoted `ProgressStyle`; API 24–35: ongoing progress + FCM live push | Silent `tag` replacement (`renotify: false`) | WinRT `<progress>` toast + silent updates | D-Bus `replaces_id` + `value` (`0..100`) & `resident` hints |
 
 **Flutter** apps use the `nativeview_notifications_flutter` plugin, which runs the Apple and Android hosts above on iOS, macOS, and Android. On Flutter Web, Windows, and Linux the plugin reports every operation as unsupported.
 
@@ -108,6 +110,11 @@ Every feature can be probed at runtime with `capabilities()`. Calls a platform c
     title="Actions, Replies & Content"
     href="/modules/notifications/actions-and-content"
     description="Action buttons, inline replies, attachments, channels, badges, foreground presentation, and handling interaction events."
+  />
+  <Card
+    title="Live Notifications"
+    href="/modules/notifications/live-notifications"
+    description="Ongoing, in-place-updatable progress tracks, milestones, timers, and FCM/ActivityKit push updates across all 6 platforms."
   />
   <Card
     title="Deep Links"

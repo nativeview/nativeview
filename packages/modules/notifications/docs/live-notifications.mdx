@@ -1,15 +1,18 @@
 ---
 title: "Live Notifications"
-description: "Post ongoing, in-place-updatable progress and timer notifications across iOS, macOS, Android, Windows, Linux, and Web."
+description: "Ongoing, in-place-updatable progress, milestone, and timer notifications across iOS, macOS, Android, Windows, Linux, and Web."
+order: 4
 ---
 
 # Live Notifications
 
-Attach [`LiveNotification`] to any [`NotificationRequest`] with `.live(...)` to turn it into an ongoing live session that updates silently in place across every supported platform while reusing the same `id`, `actions`, `url`, `clicked` events, `cancel_notification`, and remote push plumbing.
+Attach `LiveNotification` to any `NotificationRequest` with `.live(...)` to turn it into an ongoing live session that updates silently in place across iOS, macOS, Android, Windows, Linux, and Web.
 
-## Starting, Updating, and Ending a Live Notification
+Live notifications reuse the same `NotificationRequest` fields (`id`, `title`, `body`, `subtitle`, `url`, `actions`, `data`) and the same `schedule_or_show`, `cancel_notification`, `list_delivered`, `poll_events`, and remote push plumbing as standard notifications.
 
-Re-post with the same `id` and a monotonically increasing `rev`. Stale updates (`rev < last_rev`) are ignored automatically on every platform.
+## Starting, Updating, and Ending a Session
+
+Post with `LiveNotification::active(rev)` to start or update an active session, and reuse the same `id` with a higher `rev` for every update. Every platform enforces monotonic revisions and ignores stale updates (`rev < last_rev`).
 
 ```rust
 use nativeview_notifications::{
@@ -24,6 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     host.schedule_or_show(
         NotificationRequest::new("order-42", "Order #42")
             .body("Driver is 12 min away")
+            .subtitle("Preparing handoff")
             .url("myapp://orders/42")
             .action(NotificationAction::button("call", "Call driver").foreground(false))
             .live(
@@ -57,6 +61,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ),
     )?;
 
+    // Stale updates (rev < last_rev) are ignored automatically.
+    host.schedule_or_show(
+        NotificationRequest::new("order-42", "Stale update")
+            .live(LiveNotification::active(1)),
+    )?;
+    assert_eq!(host.active_notifications()[0].body, "Arriving now");
+
     // 3. End with retention (or call `host.cancel_notification("order-42")` to remove immediately).
     host.schedule_or_show(
         NotificationRequest::new("order-42", "Order #42 delivered")
@@ -69,16 +80,114 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Platform Surfaces
+- **Immediate removal**: call `cancel_notification(id)` to dismiss an active or ended live notification right away and clear its tracked revision.
+- **Final summary with auto-dismiss**: post `LiveNotification::ended(rev).dismiss_after_epoch_s(epoch_s)`. If `epoch_s` is already in the past, the notification is cancelled immediately.
 
-Inspect `host.capabilities()?.live_surface` (`LiveSurfaceKind`) and `supports_live_promoted` / `supports_live_progress` / `supports_live_timer` at runtime:
+## Probing Capabilities at Runtime
 
-| Platform | `LiveSurfaceKind` | Native Rendering |
-| :--- | :--- | :--- |
-| **iOS** | `ActivityKit` | ActivityKit Lock Screen + Dynamic Island (`LiveSessionView` with segmented progress, milestones, native `Text(date, style: .timer)`, `widgetURL`, APNs `live_push_token` / `live_push_to_start_token`), falling back to `UNUserNotificationCenter` when ActivityKit is unavailable. |
-| **Android 16+ (API 36+)** | `AndroidLiveUpdate` | Promoted ongoing `Notification.ProgressStyle` on channel `nv_live_updates` (`IMPORTANCE_DEFAULT`), with segments, `ProgressStyle.Point` milestones, tracker/start/end icons, `setShortCriticalText`, chronometer/countdown, persistent `rev` tracking (`nv-notifications-live.bin`), and FCM `nv_live_*` push-to-update. |
-| **Android 7–15 (API 24–35)** | `AndroidLiveUpdate` | Ongoing `Notification` with `setProgress`, chronometer/countdown, silent in-place replacement, actions, and inline replies. |
-| **macOS** | `UserNotification` | `UNUserNotificationCenter` silent in-place replacement (same identifier, `sound = nil` on update) with formatted compact label/progress and `UNNotificationCategory` actions. |
-| **Windows 10/11** | `WinRtLiveToast` | WinRT Toast XML `<progress>` (determinate or `"indeterminate"`, `valueStringOverride` from `compact_label`) with silent in-place updates and COM actions. |
-| **Linux** | `FreedesktopNotification` | `org.freedesktop.Notifications` D-Bus `replaces_id` in-place replacement with `"value"` (`0..100`) progress hint, `"resident"` hint, `"suppress-sound"` on updates, and `ActionInvoked`. |
-| **Web** | `WebNotification` | Service Worker `showNotification` / `Notification` API with `tag = id`, `renotify: false`, `silent: true` on updates, and formatted progress/compact label. |
+Check `capabilities()` before relying on OS-promoted surfaces, native progress tracks, or live chronometers:
+
+```rust
+use nativeview_notifications::{
+    LiveSurfaceKind, MemoryNotifications, NotificationPermission, NotificationsBackend,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let host = MemoryNotifications::with_permission(NotificationPermission::Granted);
+    let caps = host.capabilities()?;
+
+    assert_ne!(caps.live_surface, LiveSurfaceKind::None);
+    if caps.supports_live_progress {
+        // Safe to send determinate or indeterminate LiveProgress tracks.
+    }
+    if caps.supports_live_promoted {
+        // OS currently permits promoted live surfaces (Android 16+ or iOS ActivityKit).
+    }
+    Ok(())
+}
+```
+
+## Primitives Reference
+
+### `LiveProgress`
+
+- `LiveProgress::determinate(value)` — normalized `0.0..=1.0` progress bar (`NaN`, infinity, and out-of-range values fail with `NvModStatus::InvalidArg`).
+- `LiveProgress::indeterminate()` — animated indeterminate bar when total duration is unknown.
+- `.accent_rgba(0xRRGGBBAA)` — optional packed RGBA accent color.
+- `.segment(length, color_rgba)` — up to `32` (`MAX_NOTIFICATION_LIVE_SEGMENTS`) relative-weight colored track segments.
+- `.milestone(position, color_rgba)` — up to `16` (`MAX_NOTIFICATION_LIVE_MILESTONES`) normalized (`0.0..=1.0`) markers along the track.
+- `.fill_by_progress(bool)` — overrides `ProgressStyle.setStyledByProgress` on Android 16+.
+- `.icons(LiveProgressIcons { tracker, start, end })` — optional platform-neutral icon URIs:
+  - `res://drawable/<name>` — app drawable resource (validated `[a-z0-9_]+` name).
+  - `file://<path>` — local file confined to the app's own `filesDir` or `cacheDir` (decoded bounded to `<= 256 px`).
+  - `android.resource://<own-package>/...` — own-package Android resource URI.
+
+### `LiveTimer`
+
+- `LiveTimer::countdown(target_unix_ms)` — counts down to `target_unix_ms` (Unix epoch milliseconds UTC) and stops at `0:00`.
+- `LiveTimer::elapsed(start_unix_ms)` — counts upward from `start_unix_ms`.
+
+### Actions & Deep Links
+
+Live notifications use the exact same `NotificationAction` buttons, inline replies, and `url` fields as regular notifications. Taps and action activations arrive in `poll_events()` / `EVENT_CLICKED` and route into `nativeview-router` (see [Actions, Replies & Content](/modules/notifications/actions-and-content) and [Deep Links](/modules/notifications/deep-links)).
+
+## Remote Push Live Updates
+
+### Android (FCM Data Push)
+
+When `nativeview-notifications-android-fcm` receives a data-only FCM message containing `nv_live_op` (or `nv_live_rev`), `NativeNotificationsHost` routes it directly to `NotificationLivePush`, which updates or ends the live notification in the background even after process death (reconciled via `nv-notifications-live.bin`).
+
+| Data key | Values / format |
+| :--- | :--- |
+| `nv_live_op` | `"start"`, `"update"`, or `"end"` |
+| `nv_live_id` | Target notification `id` (falls back to `nv_id` or FCM message id) |
+| `nv_live_rev` | Unsigned 64-bit monotonic revision (negative values are rejected; omitted defaults to `1` for start/update, `u64::MAX` for end) |
+| `nv_live_title` / `nv_live_body` | Heading and body text |
+| `nv_live_compact_label` | Status-bar chip text (`<= 64 B`) |
+| `nv_live_progress` | Float `0.0..=1.0`, or `"indeterminate"` |
+| `nv_live_accent_rgba` | `#RRGGBBAA` hex color |
+| `nv_live_segments` | Comma-separated `<weight>:#RRGGBBAA` (e.g. `65:#2563EBFF,35:#CBD5E1FF`) |
+| `nv_live_milestones` | Comma-separated `<pos>` or `<pos>:#RRGGBBAA` (e.g. `0.5:#10B981FF`) |
+| `nv_live_tracker_icon` / `nv_live_start_icon` / `nv_live_end_icon` | `res://drawable/<name>` only (remote pushes cannot read `file://` paths) |
+| `nv_live_timer_ms` / `nv_live_timer_countdown` | Unix epoch ms and `"true"` / `"false"` |
+| `nv_live_dismiss_after_s` | Auto-dismiss Unix epoch seconds when `nv_live_op=end` |
+
+### iOS (ActivityKit Push Tokens)
+
+On iOS 16.1+, `AppleNotificationsHost` emits `live_push_token(id, token_hex)` whenever ActivityKit issues or rotates a per-session APNs push token, and retained `live_push_to_start_token(token_hex)` on iOS 17.2+ for remote push-to-start.
+
+## Platform Setup & Behavior
+
+<Tabs>
+  <Tab label="iOS">
+    Add `NSSupportsLiveActivities = YES` to your app's `Info.plist`. `AppleNotificationsHost` renders `LiveNotification` via ActivityKit (`NvLiveNotificationAttributes` + built-in SwiftUI `LiveSessionView`) with segmented progress, milestones, native countdown/elapsed timers, and `widgetURL`. When ActivityKit is disabled or unavailable, it falls back automatically to `UNUserNotificationCenter` silent in-place replacement. For custom Rust `view!` ActivityKit extension layouts, see [Widgets: Live Activities](/modules/widgets/live-activities).
+  </Tab>
+  <Tab label="Android">
+    `nativeview-notifications-android` declares `android.permission.POST_PROMOTED_NOTIFICATIONS` and creates the `nv_live_updates` channel (`IMPORTANCE_DEFAULT`). On **Android 16+ (API 36+)** it posts promoted ongoing `Notification.ProgressStyle` Live Updates with segments, `ProgressStyle.Point` milestones, icons, `setShortCriticalText`, and chronometer timers. On **Android 7–15 (API 24–35)** it falls back to standard ongoing progress notifications without loading API 36 classes. Active revisions persist atomically in `filesDir/nv-notifications-live.bin` and reconcile with `NotificationManager.getActiveNotifications()` across restarts.
+  </Tab>
+  <Tab label="macOS">
+    Uses `UNUserNotificationCenter` (`LiveSurfaceKind::UserNotification`): re-posting the same `id` updates the notification silently in place (`sound = nil` on updates), formats `compact_label` and progress percentage without duplicating existing subtitle text, preserves `UNNotificationCategory` actions and tap URLs, and honors `Ended` `dismiss_after_epoch_s`.
+  </Tab>
+  <Tab label="Windows 10/11">
+    After `configure_windows_toasts`, uses WinRT Toast XML (`LiveSurfaceKind::WinRtLiveToast`) with native `<progress>` (`value="0.00"`..`"1.00"` or `"indeterminate"`, `valueStringOverride` from `compact_label`, `status` from `subtitle`/`body`), silent `<audio silent="true"/>` on in-place updates, monotonic `rev`, and COM action buttons.
+  </Tab>
+  <Tab label="Linux">
+    Uses `org.freedesktop.Notifications` over GIO D-Bus (`LiveSurfaceKind::FreedesktopNotification`): reuses `replaces_id` for in-place updates, sets the `"value"` (`int32:0..100`) progress hint, `"resident"` (`true` while `Active`, `false` on `Ended`), and `"suppress-sound"` on updates.
+  </Tab>
+  <Tab label="Web">
+    Uses Service Worker `showNotification` / `Notification` API (`LiveSurfaceKind::WebNotification`): sets `tag = id`, `renotify: false`, and `silent: true` on in-place updates, formats `compact_label` and progress into the body, enforces monotonic `rev` (bounded to 64 tracked ids), and schedules auto-dismiss on `Ended` `dismiss_after_epoch_s`.
+  </Tab>
+</Tabs>
+
+## Validation Bounds
+
+Every host enforces the same limits from `NOTIFICATIONS_POLICY`:
+
+| Field | Limit |
+| :--- | :--- |
+| `compact_label` | `<= 64 B` (`MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES`), no NUL bytes |
+| `progress.value` | Finite float in `0.0..=1.0` |
+| `progress.segments` | `<= 32` (`MAX_NOTIFICATION_LIVE_SEGMENTS`) |
+| `progress.milestones` | `<= 16` (`MAX_NOTIFICATION_LIVE_MILESTONES`), each finite in `0.0..=1.0` |
+| `kind` | Valid identifier (`<= 128 B`, no whitespace or controls) |
+| `state_bytes` | `<= 2,400 B` (`MAX_NOTIFICATION_LIVE_STATE_BYTES`) |
