@@ -329,9 +329,6 @@ public struct NvRuntimeTables {
         guard let scroll, let r = row(scroll, i) else { return false }
         return scroll.bool(r, NvTables.Scroll.paging) == true
     }
-    public func wantsScrollSnap(_ i: Int) -> Bool {
-        scroll.map { scene.hasEvent($0, forNode: i, eventsWord: NvTables.Scroll.eventsWord, bit: NvTables.Scroll.Listeners.snap) } ?? false
-    }
     public func scrollRequestedSeq(_ i: Int) -> UInt32 {
         guard let scroll, let r = row(scroll, i) else { return 0 }
         return scroll.u32(r, NvTables.Scroll.requestedScrollSeq) ?? 0

@@ -314,7 +314,7 @@ pub(super) fn bind_opt_prop<T: Copy + 'static>(
     cx: &mut MountCx<'_>,
     node: NodeId,
     prop: Option<OptProp<T>>,
-    mut write: impl FnMut(&mut Transaction<'_>, NodeId, Option<T>) + 'static,
+    write: fn(&mut Transaction<'_>, NodeId, Option<T>),
 ) {
     let Some(prop) = prop else {
         return;
@@ -324,7 +324,7 @@ pub(super) fn bind_opt_prop<T: Copy + 'static>(
         reactive => {
             let scope = current_scope_id();
             create_effect_with_payload_in_scope(scope, move |payload| {
-                let v = reactive.with(|o| o.copied());
+                let v = reactive.get_reactive();
                 let _ = with_mount_cx(payload, |cx| {
                     if cx.tx.store().is_live(node) {
                         write(&mut cx.tx, node, v);
@@ -339,7 +339,7 @@ pub(super) fn bind_prop<T: Copy + 'static>(
     cx: &mut MountCx<'_>,
     node: NodeId,
     prop: Option<Prop<T>>,
-    mut write: impl FnMut(&mut Transaction<'_>, NodeId, T) + 'static,
+    write: fn(&mut Transaction<'_>, NodeId, T),
 ) {
     let Some(prop) = prop else {
         return;
@@ -349,7 +349,7 @@ pub(super) fn bind_prop<T: Copy + 'static>(
         reactive => {
             let scope = current_scope_id();
             create_effect_with_payload_in_scope(scope, move |payload| {
-                let v = reactive.with(|val| *val);
+                let v = reactive.get_reactive();
                 let _ = with_mount_cx(payload, |cx| {
                     if cx.tx.store().is_live(node) {
                         write(&mut cx.tx, node, v);
@@ -364,7 +364,7 @@ pub(super) fn bind_opt_text(
     cx: &mut MountCx<'_>,
     node: NodeId,
     prop: Option<OptTextProp>,
-    mut write: impl FnMut(&mut Transaction<'_>, NodeId, Option<&str>) + 'static,
+    write: fn(&mut Transaction<'_>, NodeId, Option<&str>),
 ) {
     let Some(prop) = prop else {
         return;
@@ -374,7 +374,7 @@ pub(super) fn bind_opt_text(
         reactive => {
             let scope = current_scope_id();
             create_effect_with_payload_in_scope(scope, move |payload| {
-                reactive.with_str(|s| {
+                reactive.with_str_reactive_dyn(&mut |s| {
                     let _ = with_mount_cx(payload, |cx| {
                         if cx.tx.store().is_live(node) {
                             write(&mut cx.tx, node, s);
@@ -421,6 +421,22 @@ fn set_aria_relation(tx: &mut Transaction<'_>, node: NodeId, field: RelationFiel
         || !rel.active_descendant.is_empty())
     .then_some(rel);
     tx.edit::<Accessibility>(node).relations(next.as_ref());
+}
+
+fn set_aria_controls(tx: &mut Transaction<'_>, node: NodeId, value: Option<&str>) {
+    set_aria_relation(tx, node, RelationField::Controls, value);
+}
+
+fn set_aria_labelled_by(tx: &mut Transaction<'_>, node: NodeId, value: Option<&str>) {
+    set_aria_relation(tx, node, RelationField::LabelledBy, value);
+}
+
+fn set_aria_described_by(tx: &mut Transaction<'_>, node: NodeId, value: Option<&str>) {
+    set_aria_relation(tx, node, RelationField::DescribedBy, value);
+}
+
+fn set_aria_active_descendant(tx: &mut Transaction<'_>, node: NodeId, value: Option<&str>) {
+    set_aria_relation(tx, node, RelationField::ActiveDescendant, value);
 }
 
 impl Modifier for AriaProps {
@@ -507,17 +523,9 @@ impl Modifier for AriaProps {
         bind_opt_prop(cx, node, self.value_max, |tx, n, v| {
             tx.edit::<Accessibility>(n).value_max(v);
         });
-        bind_opt_text(cx, node, self.controls, |tx, n, v| {
-            set_aria_relation(tx, n, RelationField::Controls, v);
-        });
-        bind_opt_text(cx, node, self.labelled_by, |tx, n, v| {
-            set_aria_relation(tx, n, RelationField::LabelledBy, v);
-        });
-        bind_opt_text(cx, node, self.described_by, |tx, n, v| {
-            set_aria_relation(tx, n, RelationField::DescribedBy, v);
-        });
-        bind_opt_text(cx, node, self.active_descendant, |tx, n, v| {
-            set_aria_relation(tx, n, RelationField::ActiveDescendant, v);
-        });
+        bind_opt_text(cx, node, self.controls, set_aria_controls);
+        bind_opt_text(cx, node, self.labelled_by, set_aria_labelled_by);
+        bind_opt_text(cx, node, self.described_by, set_aria_described_by);
+        bind_opt_text(cx, node, self.active_descendant, set_aria_active_descendant);
     }
 }

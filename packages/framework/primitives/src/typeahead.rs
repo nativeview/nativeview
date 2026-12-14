@@ -1,4 +1,4 @@
-//! Unicode-safe, zero-steady-state-allocation keyboard typeahead matching for [`crate::select`]
+//! Unicode-safe, zero-steady-state-allocation keyboard typeahead matching for `select`
 //! and other composite list controls.
 
 /// Default keystroke accumulation timeout before the typeahead buffer resets (500 ms).

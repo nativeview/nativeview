@@ -300,12 +300,14 @@ impl SolverCtx {
         let usable_w = (self.vp_w - 2.0 * self.pad_x).max(0.0);
         let usable_h = (self.vp_h - 2.0 * self.pad_y).max(0.0);
         match side {
-            Side::Top => (self.anchor.y - self.offset - self.pad_y).clamp(0.0, usable_h),
+            Side::Top => (self.anchor.y - self.offset - self.pad_y).max(0.0).min(usable_h),
             Side::Bottom => ((self.vp_h - self.pad_y) - (self.anchor.bottom() + self.offset))
-                .clamp(0.0, usable_h),
-            Side::Left => (self.anchor.x - self.offset - self.pad_x).clamp(0.0, usable_w),
+                .max(0.0)
+                .min(usable_h),
+            Side::Left => (self.anchor.x - self.offset - self.pad_x).max(0.0).min(usable_w),
             Side::Right => ((self.vp_w - self.pad_x) - (self.anchor.right() + self.offset))
-                .clamp(0.0, usable_w),
+                .max(0.0)
+                .min(usable_w),
         }
     }
 
@@ -479,13 +481,13 @@ pub fn compute_overlay_position(
 
     if options.shift {
         let max_x = (ctx.vp_w - ctx.pad_x - eff_size.width).max(ctx.pad_x);
-        let clamped_x = x.clamp(ctx.pad_x, max_x);
+        let clamped_x = x.max(ctx.pad_x).min(max_x);
         if (clamped_x - x).abs() > EPS {
             x = clamped_x;
             shifted = true;
         }
         let max_y = (ctx.vp_h - ctx.pad_y - eff_size.height).max(ctx.pad_y);
-        let clamped_y = y.clamp(ctx.pad_y, max_y);
+        let clamped_y = y.max(ctx.pad_y).min(max_y);
         if (clamped_y - y).abs() > EPS {
             y = clamped_y;
             shifted = true;
@@ -493,9 +495,9 @@ pub fn compute_overlay_position(
     }
 
     let (arrow_x, arrow_y) = if chosen.side().is_vertical() {
-        (Some((ctx.anchor.center_x() - x).clamp(0.0, eff_size.width)), None)
+        (Some((ctx.anchor.center_x() - x).max(0.0).min(eff_size.width)), None)
     } else {
-        (None, Some((ctx.anchor.center_y() - y).clamp(0.0, eff_size.height)))
+        (None, Some((ctx.anchor.center_y() - y).max(0.0).min(eff_size.height)))
     };
 
     ComputedPosition {

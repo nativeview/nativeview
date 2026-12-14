@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/checkbox/nv_checkbox_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -24,6 +25,9 @@ struct CheckboxProps {
 /// on user activation. When visual children exist (excluding `display: none`), mounts an interactive
 /// `NvAppleContainerView` so custom checkbox children are never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_checkbox_view_component();
+bool measure_checkbox_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::checkbox::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::checkbox::apple::make_checkbox_view_component, NV_TABLE_CHECKBOX_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::checkbox::apple::measure_checkbox_leaf>)
 #endif

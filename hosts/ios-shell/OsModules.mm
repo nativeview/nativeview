@@ -1,4 +1,168 @@
 #import "OsModules.h"
+#import <UIKit/UIKit.h>
+#import <nv/apple/component_host.h>
+
+#include <nv/host/xxh64.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <sys/stat.h>
+
+namespace nv::ios {
+
+NSString *resolve_app_dylib_path() noexcept {
+  @autoreleasepool {
+    NSString *envOverride = NSProcessInfo.processInfo.environment[@"NV_APP_DYLIB"];
+    if (envOverride.length > 0u) return envOverride;
+    NSString *frameworksDir = NSBundle.mainBundle.privateFrameworksPath;
+    if (frameworksDir.length > 0u) {
+      NSString *fwBin = [frameworksDir stringByAppendingPathComponent:@"NvApp.framework/NvApp"];
+      if ([NSFileManager.defaultManager fileExistsAtPath:fwBin]) return fwBin;
+    }
+    return [[NSBundle mainBundle] pathForResource:@"libnv_app" ofType:@"dylib"];
+  }
+}
+
+NSString *default_frame0_path() noexcept {
+  @autoreleasepool {
+    NSString *cachesDir =
+        NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    if (cachesDir.length == 0u) return nil;
+    NSString *bundleId = NSBundle.mainBundle.bundleIdentifier;
+    NSString *dir = bundleId.length > 0u
+                        ? [cachesDir stringByAppendingPathComponent:bundleId]
+                        : cachesDir;
+    return [dir stringByAppendingPathComponent:@"frame0.nv02"];
+  }
+}
+
+uint64_t compute_frame0_build_id(NSString *dylib_path) noexcept {
+  @autoreleasepool {
+    nv::host::Xxh64Hasher h(0x4E5646304255494CULL);
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *binPath = dylib_path.length > 0u ? dylib_path : bundle.executablePath;
+    if (binPath.length > 0u) {
+      if (const char *utf8 = binPath.UTF8String; utf8 != nullptr) {
+        h.update(utf8);
+        struct stat st{};
+        if (::stat(utf8, &st) == 0) {
+          h.update_u64(static_cast<uint64_t>(st.st_size));
+          h.update_u64(static_cast<uint64_t>(st.st_mtimespec.tv_sec));
+          h.update_u64(static_cast<uint64_t>(st.st_mtimespec.tv_nsec));
+        }
+      }
+    }
+    NSDictionary<NSString *, id> *info = bundle.infoDictionary;
+    for (NSString *key in @[ @"CFBundleIdentifier", @"CFBundleShortVersionString", @"CFBundleVersion" ]) {
+      id val = info[key];
+      if ([val isKindOfClass:[NSString class]]) {
+        if (const char *u = ((NSString *)val).UTF8String; u != nullptr) h.update(u);
+      }
+      h.update_u32(0x1Fu);
+    }
+    return h.digest();
+  }
+}
+
+uint64_t compute_frame0_env_hash(BOOL dark_mode,
+                                 CGFloat display_scale,
+                                 NSString *content_size_category) noexcept {
+  nv::host::Xxh64Hasher h(0x4E564630454E5631ULL);
+  h.update_u32(dark_mode ? 2u : 1u);
+  const double raw = static_cast<double>(display_scale);
+  const double clamped = std::isfinite(raw) ? std::clamp(raw, 0.25, 8.0) : 2.0;
+  h.update_u32(static_cast<uint32_t>(std::lround(clamped * 100.0)));
+  if (content_size_category.length > 0u) {
+    if (const char *u = content_size_category.UTF8String; u != nullptr) h.update(u);
+  }
+  return h.digest();
+}
+
+BOOL ensure_parent_directory(NSString *file_path) noexcept {
+  if (file_path.length == 0u) return NO;
+  @autoreleasepool {
+    NSString *dir = [file_path stringByDeletingLastPathComponent];
+    if (dir.length == 0u) return YES;
+    return [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                                     withIntermediateDirectories:YES
+                                                      attributes:nil
+                                                           error:nil];
+  }
+}
+
+void boot_frame0_if_available(NvAppleComponentHost *host,
+                              NSString *dylib_path,
+                              BOOL dark_mode,
+                              CGFloat display_scale,
+                              NSString *content_size_category) noexcept {
+  if (host == nil) return;
+  NSString *f0Path = default_frame0_path();
+  if (f0Path.length == 0u) return;
+  (void)[host bootFrame0FromPath:f0Path
+                      appBuildId:compute_frame0_build_id(dylib_path)
+                         envHash:compute_frame0_env_hash(dark_mode, display_scale, content_size_category)
+                           error:nil];
+}
+
+void save_frame0_if_applicable(NvAppleComponentHost *host,
+                               NSString *dylib_path,
+                               BOOL dark_mode,
+                               CGFloat display_scale,
+                               NSString *content_size_category) noexcept {
+  if (host == nil || !host.isAppAttached || host.isPaired || host.nodeCount == 0u) return;
+  NSString *f0Path = default_frame0_path();
+  if (f0Path.length == 0u || !ensure_parent_directory(f0Path)) return;
+  (void)[host saveFrame0ToPath:f0Path
+                    appBuildId:compute_frame0_build_id(dylib_path)
+                       envHash:compute_frame0_env_hash(dark_mode, display_scale, content_size_category)
+                         error:nil];
+}
+
+UIStackView *install_error_overlay(UIView *host_view, UITextView * __strong *out_text_view) {
+  UITextView *tv = [[UITextView alloc] initWithFrame:CGRectZero];
+  tv.editable = NO;
+  tv.selectable = YES;
+  tv.scrollEnabled = NO;
+  tv.backgroundColor = UIColor.clearColor;
+  tv.textAlignment = NSTextAlignmentCenter;
+  tv.textColor = [UIColor colorWithRed:0.97 green:0.44 blue:0.44 alpha:1.0];
+  tv.font = [UIFont monospacedSystemFontOfSize:13.0 weight:UIFontWeightMedium];
+  UIButtonConfiguration *cfg = [UIButtonConfiguration tintedButtonConfiguration];
+  cfg.title = @"Copy Error";
+  cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+  cfg.buttonSize = UIButtonConfigurationSizeSmall;
+  __weak UITextView *weakTv = tv;
+  UIButton *copyBtn = [UIButton buttonWithConfiguration:cfg primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+    UIPasteboard.generalPasteboard.string = weakTv.text ?: @"";
+    UIButton *btn = (UIButton *)action.sender;
+    __weak UIButton *weakBtn = btn;
+    UIButtonConfiguration *copied = [btn.configuration copy];
+    copied.title = @"Copied";
+    btn.configuration = copied;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      UIButtonConfiguration *reset = [weakBtn.configuration copy];
+      reset.title = @"Copy Error";
+      weakBtn.configuration = reset;
+    });
+  }]];
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ tv, copyBtn ]];
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.alignment = UIStackViewAlignmentCenter;
+  stack.spacing = 12.0;
+  [host_view addSubview:stack];
+  UILayoutGuide *safeArea = host_view.safeAreaLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [stack.centerYAnchor constraintEqualToAnchor:safeArea.centerYAnchor],
+    [stack.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:24.0],
+    [stack.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-24.0],
+    [tv.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
+  ]];
+  if (out_text_view != nullptr) *out_text_view = tv;
+  return stack;
+}
+
+}  // namespace nv::ios
 
 #if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
 

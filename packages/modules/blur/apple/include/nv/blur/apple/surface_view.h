@@ -4,6 +4,7 @@
 
 #if !TARGET_OS_WATCH
 #import <nv/apple/table_plugin.h>
+#include <nv/blur/nv_blur_tables.generated.h>
 #endif
 
 #include <cstdint>
@@ -34,6 +35,10 @@ std::shared_ptr<nv::apple::NativeViewComponent> make_blur_table_plugin();
 #endif
 
 }  // namespace nv::blur::apple
+
+#if !TARGET_OS_WATCH
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::blur::apple::make_blur_table_plugin, NV_TABLE_BLUR_SURFACE_KEY, nullptr)
+#endif
 
 #if !TARGET_OS_WATCH
 NS_ASSUME_NONNULL_BEGIN

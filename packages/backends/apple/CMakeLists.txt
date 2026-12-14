@@ -38,6 +38,7 @@ if(NOT TARGET nv_backend_apple)
     )
   else()
     list(APPEND _nv_apple_sources
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../core/host-cxx/apple/fast_launch.m"
       "${CMAKE_CURRENT_SOURCE_DIR}/appkit/LabelField.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/appkit/SurfaceView.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/appkit/SurfaceView+DragDrop.mm"

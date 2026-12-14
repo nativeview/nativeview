@@ -1,0 +1,251 @@
+//! Outlined cold sub-table diff-clearing helpers for [`TypedStyle`]: semantic colors, `Scroll`,
+//! `StyleExtension`, `Interaction`, and `Responsive` / `AnchorStyle`.
+
+use nativeview_store::{NodeId, Transaction};
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::tables::{
+    AnchorFlags, AnchorPlacement, AnchorSizeMatch, Interaction, OverflowAnchor, OverscrollBehavior,
+    PointerCaptureMode, Responsive, Scroll, TouchAction,
+};
+
+use crate::mask::{S_BG, S_BORDER_COLOR, S_OUTLINE_COLOR, S_TEXT_COLOR};
+use crate::override_mask::{
+    StyleOverrideMask, OVERRIDE_CAPTURE_MODE, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR,
+    OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR,
+    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
+    OVERRIDE_STATE_RULES, OVERRIDE_TOUCH_ACTION,
+};
+use crate::TypedStyle;
+
+impl TypedStyle {
+    #[inline(never)]
+    pub(super) fn clear_semantic_colors_diff(
+        &self,
+        next: Option<&TypedStyle>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let Some(mut cur) = tx.store().semantic_color_bindings(node) else {
+            return;
+        };
+        let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+        let next_sem = next.map_or(
+            nativeview_store::SemanticColorBindings::EMPTY,
+            |n| n.semantic_colors,
+        );
+        let mut changed = false;
+        if self.semantic_colors.background.is_some()
+            && next_sem.background.is_none()
+            && ov_sm & S_BG == 0
+        {
+            cur.background = nativeview_store::SemanticColorSlot::NONE;
+            changed = true;
+        }
+        if self.semantic_colors.text_color.is_some()
+            && next_sem.text_color.is_none()
+            && ov_sm & S_TEXT_COLOR == 0
+        {
+            cur.text_color = nativeview_store::SemanticColorSlot::NONE;
+            changed = true;
+        }
+        if self.semantic_colors.border_color.is_some()
+            && next_sem.border_color.is_none()
+            && ov_sm & S_BORDER_COLOR == 0
+        {
+            cur.border_color = nativeview_store::SemanticColorSlot::NONE;
+            changed = true;
+        }
+        if self.semantic_colors.outline_color.is_some()
+            && next_sem.outline_color.is_none()
+            && ov_sm & S_OUTLINE_COLOR == 0
+        {
+            cur.outline_color = nativeview_store::SemanticColorSlot::NONE;
+            changed = true;
+        }
+        if changed {
+            tx.set_semantic_colors(node, cur);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn clear_scroll_diff(
+        &self,
+        next: Option<&TypedStyle>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        ov_extra: u64,
+    ) {
+        if !tx.store().has::<Scroll>(node) {
+            return;
+        }
+        let drop_ox = (ov_extra & OVERRIDE_OVERSCROLL_X == 0)
+            && self.overscroll_behavior_x.is_some()
+            && next.is_none_or(|n| n.overscroll_behavior_x.is_none());
+        let drop_oy = (ov_extra & OVERRIDE_OVERSCROLL_Y == 0)
+            && self.overscroll_behavior_y.is_some()
+            && next.is_none_or(|n| n.overscroll_behavior_y.is_none());
+        let drop_oa = (ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0)
+            && self.overflow_anchor.is_some()
+            && next.is_none_or(|n| n.overflow_anchor.is_none());
+        let drop_fe = (ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0)
+            && self.fading_edge_length.is_some()
+            && next.is_none_or(|n| n.fading_edge_length.is_none());
+        if drop_ox || drop_oy || drop_oa || drop_fe {
+            let mut sc = tx.edit::<Scroll>(node);
+            if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
+            if drop_oy { sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto); }
+            if drop_oa { sc = sc.overflow_anchor(OverflowAnchor::Auto); }
+            if drop_fe { sc = sc.fading_edge_length(0.0); }
+            let _ = sc;
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn clear_extensions_diff(
+        &self,
+        next: Option<&TypedStyle>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
+        for ext in self.extension.as_slice() {
+            if next.is_none_or(|n| !n.extension.contains_type_id(ext.ext_type_id())) {
+                ext.0.clear_from(tx, node, ov_channels);
+            }
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn clear_interaction_diff(
+        &self,
+        next: Option<&TypedStyle>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        ov_extra: u64,
+    ) {
+        if !tx.store().has::<Interaction>(node) {
+            return;
+        }
+        let drop_cursor = (ov_extra & OVERRIDE_CURSOR == 0)
+            && self.cursor.is_some()
+            && next.is_none_or(|n| n.cursor.is_none());
+        let drop_cap = (ov_extra & OVERRIDE_CAPTURE_MODE == 0)
+            && self.capture_mode.is_some()
+            && next.is_none_or(|n| n.capture_mode.is_none());
+        let drop_ta = (ov_extra & OVERRIDE_TOUCH_ACTION == 0)
+            && self.touch_action.is_some()
+            && next.is_none_or(|n| n.touch_action.is_none());
+        let drop_pe = (ov_extra & OVERRIDE_POINTER_EVENTS == 0)
+            && self.pointer_events.is_some()
+            && next.is_none_or(|n| n.pointer_events.is_none());
+        let drop_group = (ov_extra & OVERRIDE_IS_GROUP == 0)
+            && self.is_group.is_some()
+            && next.is_none_or(|n| n.is_group.is_none());
+        let drop_state = (ov_extra & OVERRIDE_STATE_RULES == 0)
+            && !self.state_rules().is_empty()
+            && next.is_none_or(|n| n.state_rules().is_empty());
+        if !(drop_cursor || drop_cap || drop_ta || drop_pe || drop_group || drop_state) {
+            return;
+        }
+        let mut inter = tx.edit::<Interaction>(node);
+        if drop_cursor { inter = inter.cursor(CursorKind::Auto); }
+        if drop_cap { inter = inter.capture_mode(PointerCaptureMode::None); }
+        if drop_ta { inter = inter.touch_action(TouchAction::AUTO); }
+        if drop_pe { inter = inter.pointer_events(None); }
+        if drop_group { inter = inter.is_group(false); }
+        if drop_state { inter = inter.state_rules(None); }
+        let _ = inter;
+    }
+
+    #[inline(never)]
+    pub(super) fn clear_responsive_diff(
+        &self,
+        next: Option<&TypedStyle>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+        ov_extra: u64,
+    ) {
+        if !tx.store().has::<Responsive>(node) {
+            return;
+        }
+        let drop_show = self.show_on.is_some()
+            && next.is_none_or(|n| n.show_on.is_none())
+            && overrides.is_none_or(|o| !o.has_show_on());
+        let drop_rules = (ov_extra & OVERRIDE_RESPONSIVE == 0)
+            && !self.responsive_rules().is_empty()
+            && next.is_none_or(|n| n.responsive_rules().is_empty());
+        let drop_cname = self.container_name.is_some()
+            && next.is_none_or(|n| n.container_name.is_none());
+        let drop_crules = (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
+            && !self.container_rules().is_empty()
+            && next.is_none_or(|n| n.container_rules().is_empty());
+        if drop_show || drop_rules || drop_cname || drop_crules {
+            let mut row = tx.edit::<Responsive>(node);
+            if drop_show { row = row.show_on_widths(0).show_on_env(0); }
+            if drop_rules { row = row.rules(None); }
+            if drop_cname { row = row.container_name(""); }
+            if drop_crules { row = row.container_rules(None); }
+            let _ = row;
+        }
+        if let Some(ref a) = self.anchor {
+            let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
+            let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
+            if allow_decl || allow_pos {
+                let next_a = next.and_then(|n| n.anchor.as_deref());
+                let drop_scope = allow_decl
+                    && a.anchor_scope_all.is_some()
+                    && next_a.is_none_or(|n| n.anchor_scope_all.is_none());
+                let drop_flip = allow_pos
+                    && a.anchor_flip.is_some()
+                    && next_a.is_none_or(|n| n.anchor_flip.is_none());
+                let drop_shift = allow_pos
+                    && a.anchor_shift.is_some()
+                    && next_a.is_none_or(|n| n.anchor_shift.is_none());
+                let cur_flags = (drop_scope || drop_flip || drop_shift).then(|| {
+                    tx.store()
+                        .try_row::<Responsive>(node)
+                        .map_or(AnchorFlags::EMPTY, |r| r.anchor_flags())
+                });
+                let mut row = tx.edit::<Responsive>(node);
+                if allow_decl
+                    && a.anchor_name.is_some()
+                    && next_a.is_none_or(|n| n.anchor_name.is_none())
+                {
+                    row = row.anchor_name("");
+                }
+                if allow_pos {
+                    if a.anchor_target.is_some()
+                        && next_a.is_none_or(|n| n.anchor_target.is_none())
+                    {
+                        row = row.anchor_target("");
+                    }
+                    if a.anchor_offset_px.is_some()
+                        && next_a.is_none_or(|n| n.anchor_offset_px.is_none())
+                    {
+                        row = row.anchor_offset_px(0.0);
+                    }
+                    if a.anchor_placement.is_some()
+                        && next_a.is_none_or(|n| n.anchor_placement.is_none())
+                    {
+                        row = row.anchor_placement(AnchorPlacement::Inset);
+                    }
+                    if a.anchor_size_match.is_some()
+                        && next_a.is_none_or(|n| n.anchor_size_match.is_none())
+                    {
+                        row = row.anchor_size_match(AnchorSizeMatch::None);
+                    }
+                }
+                if let Some(mut flags) = cur_flags {
+                    if drop_scope { flags.set(AnchorFlags::SCOPE_ALL, false); }
+                    if drop_flip { flags.set(AnchorFlags::FLIP, false); }
+                    if drop_shift { flags.set(AnchorFlags::SHIFT, false); }
+                    row = row.anchor_flags(flags);
+                }
+                let _ = row;
+            }
+        }
+    }
+}

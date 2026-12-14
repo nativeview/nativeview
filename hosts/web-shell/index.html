@@ -419,7 +419,9 @@
 					const manifestRes = await fetch(new URL("manifest.json", pkgUrl), { cache: "no-cache" });
 					if (!manifestRes.ok) throw new Error(`pkg/${bundle}/manifest.json: HTTP ${manifestRes.status}`);
 					const manifest = await manifestRes.json();
-					window.__nvBundleHash = typeof manifest.wasm === "string" ? manifest.wasm.split("/")[0] || "" : "";
+					window.__nvBundleHash = typeof manifest.hash === "string"
+						? manifest.hash
+						: (typeof manifest.wasm === "string" ? manifest.wasm.split("/")[0] || "" : "");
 					const wasmResponse = fetch(new URL(manifest.wasm, pkgUrl));
 					wasmResponse.catch(() => {});
 					const wasmMod = await import(new URL(manifest.js, pkgUrl).href);
@@ -451,12 +453,12 @@
 
 						if (wantSsrDemo && appEl) {
 							const { preRenderSsrDemo } = await import(new URL("./e2e/ssr_demo.mjs", window.location.href).href);
-							preRenderSsrDemo(wasmMod, slug, appEl);
+							await preRenderSsrDemo(wasmMod, slug, appEl);
 						}
 
 						while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;
 						const hasPreRenderedSsr = Boolean(appEl && appEl.querySelector("[data-nv-ssr-hash]"));
-						const controller = hasPreRenderedSsr
+						const controller = hasPreRenderedSsr && typeof wasmMod.hydrate_web_app === "function"
 							? wasmMod.hydrate_web_app(slug, "app", hotReloadWsUrl)
 							: wasmMod.start_web_app(slug, "app", hotReloadWsUrl);
 						window.__nvController = controller;

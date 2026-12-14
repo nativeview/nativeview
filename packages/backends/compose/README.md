@@ -29,7 +29,7 @@ build of `packages/core/host-java`) and `libnv_android_shell` (JNI):
   box but take no clicks, focus, or semantics; disabled inputs are disabled. Text fields are
   controlled: a keystroke the app rejects or rewrites snaps back to the runtime value, and lone
   surrogates are repaired (`Utf8.wellFormed`) before they are sent.
-- Reusable `NvHostActivity` and `NvAndroidDirectHosts` (wiring the 7 Direct-FFI Android OS-module leaves) live in `packages/packs/standard-android` (`io.github.nativeview:nativeview-standard-android`).
+- The [standard Android pack](../../packs/standard-android/README.md) provides `NvHostActivity` and `NvAndroidDirectHosts` for apps that use Android services and video playback.
 
 Props, commands, and app → host emitted events are not part of the runtime ABI (Model A apps own
 their state); they are tracked in `docs/BACKLOG.md`.

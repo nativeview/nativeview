@@ -283,8 +283,10 @@ class StepperViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
     const float policy_w = static_cast<float>(NV_STEPPER_DEFAULT_WIDTH_PX);
     const float policy_h = static_cast<float>(NV_STEPPER_DEFAULT_HEIGHT_PX);
@@ -590,10 +592,14 @@ class StepperViewComponent final : public nv::apple::NativeViewComponent {
 std::shared_ptr<nv::apple::NativeViewComponent> make_stepper_view_component() {
   return std::make_shared<StepperViewComponent>();
 }
+bool measure_stepper_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return StepperViewComponent::measure_leaf_impl(input, out_w, out_h);
+}
 
 }  // namespace nv::stepper::apple
 #else
 namespace nv::stepper::apple {
 std::shared_ptr<nv::apple::NativeViewComponent> make_stepper_view_component() { return nullptr; }
+bool measure_stepper_leaf(const NvLeafMeasureInput &, float &, float &) noexcept { return false; }
 }  // namespace nv::stepper::apple
 #endif

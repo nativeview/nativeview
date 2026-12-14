@@ -210,10 +210,11 @@ void test_launch_args() {
   }
   {
     LaunchOptions eq;
-    CHECK(parse({"--screenshot=shot.png", "--scale=0.25", "--ws=ws://[::1]:9000", "--no-ws"},
+    CHECK(!eq.disable_fast_launch);
+    CHECK(parse({"--screenshot=shot.png", "--scale=0.25", "--ws=ws://[::1]:9000", "--no-ws", "--no-fast-launch"},
                 eq, &error) == LaunchParse::Run);
     CHECK(eq.screenshot_path == "shot.png" && eq.scale == 0.25f &&
-          eq.ws_url == "ws://[::1]:9000" && eq.no_ws);
+          eq.ws_url == "ws://[::1]:9000" && eq.no_ws && eq.disable_fast_launch);
   }
   {
     LaunchOptions hi;

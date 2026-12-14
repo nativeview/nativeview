@@ -23,11 +23,13 @@ mod scroll;
 mod snapshot;
 pub mod stacking;
 mod style_cascade;
-#[cfg(test)]
+#[cfg(all(test, feature = "taffy"))]
 mod style_cascade_tests;
 pub(crate) use style_cascade::{
-    state_rules_of, state_rules_patch_direction, state_rules_patch_transform,
+    state_rules_of, state_rules_patch_direction,
 };
+#[cfg(feature = "taffy")]
+pub(crate) use style_cascade::state_rules_patch_transform;
 pub use style_cascade::{
     EffectiveBox, NoResponsivePatches, ResponsivePatches, StyleCascade, state_rules_patch_box,
 };
@@ -42,10 +44,12 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, SurfaceEventTracke
 use nativeview_tables::tables::{Interaction, Layout as NvLayout, Scroll};
 
 use crate::{
-    HeuristicTextMeasurer, LeafHitTestHook, LeafMeasureHook,
-    ParagraphStore, SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TaffyStoreLayout,
+    DynLayoutEngine, HeuristicTextMeasurer, LeafHitTestHook, LeafMeasureHook,
+    ParagraphStore, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
     TextMeasurer, TopLayerIndex,
 };
+#[cfg(feature = "taffy")]
+use crate::TaffyStoreLayout;
 
 pub use close_request::CloseRequestAction;
 pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
@@ -94,7 +98,7 @@ pub use stacking::{
 /// One surface's laid-out view of a `NodeStore`.
 ///
 /// Holds zero copies of the tree: every query reads `&NodeStore` plus the engine's rects.
-pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
+pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) layout: L,
     pub(crate) viewport: Viewport,
     pub(crate) text_measurer: Arc<dyn TextMeasurer>,
@@ -179,6 +183,7 @@ pub(crate) enum StackingOverrideState {
     Unkeyed,
 }
 
+#[cfg(feature = "taffy")]
 impl Default for LaidOutScene<TaffyStoreLayout> {
     fn default() -> Self {
         Self::new(TaffyStoreLayout::new())

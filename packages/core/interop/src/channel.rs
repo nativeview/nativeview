@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use nativeview_abi::SurfaceId;
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use crate::error::InteropError;
@@ -33,8 +34,9 @@ const FIRST_CUSTOM_CHANNEL_ID: ChannelId = 100;
 
 /// Wire encoding of a [`ChannelMessage`] payload.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum PayloadEncoding {
     /// Opaque binary payload bytes.
     Binary = 0,

@@ -73,6 +73,8 @@ pub struct AppContext {
     pub package_version: String,
     /// Rust library identifier (hyphens normalized to underscores).
     pub lib_name: String,
+    /// Whether the app's library target exposes an `rlib` (or `lib`) crate type for static linking.
+    pub has_rlib: bool,
     /// Whether the app package declares a `web` Cargo feature.
     pub has_web_feature: bool,
     /// Whether the app package declares a `wasm-guest` Cargo feature.
@@ -472,6 +474,7 @@ pub fn resolve_app_and_optional_sdk_with_features(
         package_name: pkg.name.clone(),
         package_version: pkg.version.clone(),
         lib_name,
+        has_rlib: pkg.has_rlib,
         has_web_feature: pkg.has_feature("web"),
         has_wasm_guest_feature: pkg.has_feature("wasm-guest"),
         has_lockfile,

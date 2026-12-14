@@ -16,11 +16,11 @@ use crate::snapshots::{
 };
 use crate::style_layers::dim_to_length;
 use crate::tables::{
-    AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction, Display,
-    FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation, JustifyContent, Layout,
-    Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents,
-    Scroll, TextAlign, TextDecoration, TextTransform, TouchAction, Transform, Typography,
-    UserSelect, Visibility, Visual, WhiteSpace,
+    AlignItems, AlignSelf, BackdropFilter, ColorSchemeHint, ContainerType, CornerCurve, Direction,
+    Display, DropShadow, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation,
+    JustifyContent, Layout, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    PointerCaptureMode, PointerEvents, Scroll, TextAlign, TextDecoration, TextTransform,
+    TouchAction, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
 };
 use crate::transform::Transform2D;
 
@@ -574,6 +574,40 @@ pub trait StylePatchExt: Sized {
         self.row_patch_mut()
             .set(Transform::ORIGIN_X, if ox.is_finite() { ox } else { 0.5 })
             .set(Transform::ORIGIN_Y, if oy.is_finite() { oy } else { 0.5 });
+        self
+    }
+    /// Sets an alpha-channel drop shadow (`DropShadow` / `filter: drop-shadow(...)`).
+    #[inline]
+    fn drop_shadow(
+        mut self,
+        offset_x: f32,
+        offset_y: f32,
+        blur_radius: f32,
+        color: impl Into<Rgba>,
+    ) -> Self {
+        let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+        self.row_patch_mut()
+            .set(DropShadow::OFFSET_X, sanitize(offset_x))
+            .set(DropShadow::OFFSET_Y, sanitize(offset_y))
+            .set(DropShadow::BLUR_RADIUS, blur)
+            .set(DropShadow::COLOR, color.into());
+        self
+    }
+
+    /// Sets `BackdropFilter::blur_radius` in logical pixels (`0.0` clears blur).
+    #[inline]
+    fn backdrop_blur(self, blur_radius: f32) -> Self {
+        self.backdrop_filter(blur_radius, 1.0)
+    }
+
+    /// Sets `BackdropFilter::blur_radius` and `BackdropFilter::saturate` (`1.0` = neutral).
+    #[inline]
+    fn backdrop_filter(mut self, blur_radius: f32, saturate: f32) -> Self {
+        let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+        let sat = if saturate.is_finite() { saturate.max(0.0) } else { 1.0 };
+        self.row_patch_mut()
+            .set(BackdropFilter::BLUR_RADIUS, blur)
+            .set(BackdropFilter::SATURATE, sat);
         self
     }
 

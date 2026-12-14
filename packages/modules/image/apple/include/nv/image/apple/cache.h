@@ -70,6 +70,21 @@ class AppleImageCache {
 
 AppleImageCache &shared_image_cache();
 
+#if TARGET_OS_OSX
+/// Complete embedded image requests inline while drawing a one-shot frame.
+/// The policy is scoped to the calling thread. URL requests remain asynchronous.
+class ScopedEmbeddedImageDecode final {
+ public:
+  ScopedEmbeddedImageDecode() noexcept;
+  ~ScopedEmbeddedImageDecode();
+  ScopedEmbeddedImageDecode(const ScopedEmbeddedImageDecode &) = delete;
+  ScopedEmbeddedImageDecode &operator=(const ScopedEmbeddedImageDecode &) = delete;
+
+ private:
+  bool previous_;
+};
+#endif
+
 struct ImageRequest {
   std::string url;
   NSData * _Nullable encoded = nil;

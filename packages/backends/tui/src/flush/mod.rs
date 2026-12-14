@@ -248,7 +248,9 @@ impl AnsiFlusher {
             height
         };
         let inline_height_changed = is_inline
-            && (height > self.inline.rows_rendered || keep_rows < self.inline.rows_rendered);
+            && (height > self.inline.rows_rendered
+                || keep_rows < self.inline.rows_rendered
+                || self.inline.needs_spare_row_clear(height, keep_rows));
         let has_chrome = self.chrome.is_dirty();
         if !has_cells
             && !has_rasters

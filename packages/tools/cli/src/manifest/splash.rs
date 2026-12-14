@@ -7,7 +7,7 @@ use nativeview_splash::contract::{
 };
 use serde::Deserialize;
 
-use super::{validate_hex_rgb, validate_splash_image_path, ManifestError};
+use super::{validate_hex_rgb, validate_artwork_path, ManifestError};
 
 /// Default logical width (in dp/pt/px) for the centered splash artwork.
 pub const DEFAULT_SPLASH_IMAGE_WIDTH: u32 = DEFAULT_IMAGE_WIDTH_DP;
@@ -216,12 +216,12 @@ pub(super) fn parse_splash_section(
     let image = raw
         .image
         .as_deref()
-        .map(|v| validate_splash_image_path("app.splash.image", v))
+        .map(|v| validate_artwork_path("app.splash.image", v))
         .transpose()?;
     let dark_image = raw
         .dark_image
         .as_deref()
-        .map(|v| validate_splash_image_path("app.splash.dark_image", v))
+        .map(|v| validate_artwork_path("app.splash.dark_image", v))
         .transpose()?;
     let image_width = raw.image_width.unwrap_or(DEFAULT_SPLASH_IMAGE_WIDTH);
     if !(MIN_SPLASH_IMAGE_WIDTH..=MAX_SPLASH_IMAGE_WIDTH).contains(&image_width) {
@@ -359,6 +359,10 @@ fn contains_web_manifest_link(html: &str, inert: &[(usize, usize)]) -> bool {
         || find_outside_inert(html, "rel='manifest'", inert).is_some()
 }
 
+fn contains_apple_smart_app_banner(html: &str, inert: &[(usize, usize)]) -> bool {
+    find_outside_inert(html, "apple-itunes-app", inert).is_some()
+}
+
 fn find_body_open_tag_end(html: &str, inert: &[(usize, usize)]) -> Option<usize> {
     let bytes = html.as_bytes();
     let mut offset = 0usize;
@@ -408,6 +412,26 @@ pub fn inject_web_manifest_link(html: &str, href: &str) -> String {
         out.insert_str(body_open, &format!("{link_tag}\n"));
     } else {
         out.insert_str(0, &format!("{link_tag}\n"));
+    }
+    out
+}
+
+/// Injects an Apple Safari Smart App Banner `<meta name="apple-itunes-app" ...>` tag into
+/// `<head>` (ignoring HTML comments and `<script>`/`<style>` blocks). Idempotent if
+/// `apple-itunes-app` is already present outside inert blocks.
+#[must_use]
+pub fn inject_apple_smart_app_banner_html(html: &str, meta_tag: &str) -> String {
+    let inert = html_inert_ranges(html);
+    if contains_apple_smart_app_banner(html, &inert) {
+        return html.to_owned();
+    }
+    let mut out = html.to_owned();
+    if let Some(head_close) = find_outside_inert(&out, "</head>", &inert) {
+        out.insert_str(head_close, &format!("{meta_tag}\n"));
+    } else if let Some(body_open) = find_outside_inert(&out, "<body", &inert) {
+        out.insert_str(body_open, &format!("{meta_tag}\n"));
+    } else {
+        out.insert_str(0, &format!("{meta_tag}\n"));
     }
     out
 }

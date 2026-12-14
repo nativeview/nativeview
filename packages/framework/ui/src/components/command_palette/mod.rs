@@ -1,10 +1,10 @@
-//! Reusable accessible `Cmd+K` / `Ctrl+K` [`CommandPalette`] built on [`crate::Dialog`],
-//! [`crate::NativeTextInput`], and `nativeview-virtual-list`'s [`VirtualList`] / [`VirtualListController`]
+//! Reusable accessible `Cmd+K` / `Ctrl+K` `CommandPalette` built on `Dialog`,
+//! `NativeTextInput`, and `nativeview-virtual-list`'s `VirtualList` / `VirtualListController`
 //! with zero-allocation fuzzy subsequence scoring ([`fuzzy_score`]), O(viewport) rendering for
 //! 1,000+ commands, and full WAI-ARIA combobox + controlled listbox semantics.
 
 mod fuzzy;
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 mod list;
 mod state;
 
@@ -13,42 +13,42 @@ pub use state::{
     CommandItem, CommandPaletteAction, CommandPaletteState, COMMAND_PALETTE_PAGE_STEP,
 };
 
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use std::borrow::Cow;
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use std::rc::Rc;
 
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_abi::{FlexAlign, FlexJustify};
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_reactive::{batch, create_effect, untrack, Callback, LocalSignal, Memo, StoredValue};
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_style::TypedStyle;
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_tables::tables::{
     AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, OverflowWrap, TextAlign,
 };
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_view::{
     component, AnyView, ChildrenFn, EventListener, ModifierList, Node, OptProp, OptTextProp, Prop,
     Show, Text, TextProp, View,
 };
 
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::components::inputs::text::NativeTextInput;
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::components::interactive::{use_instance_id, with_input_states};
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::components::layout::Separator;
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::components::overlays::Dialog;
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_virtual_list::{
     OverscanConfig, Px16, ScrollAlign, VirtualListController, VirtualListControllerConfig,
 };
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::theme::use_theme;
 
 /// Reusable modal command palette built on [`Dialog`] + [`NativeTextInput`] (`AriaRole::ComboBox`) +
@@ -57,7 +57,7 @@ use crate::theme::use_theme;
 /// Handles 1,000+ commands in O(viewport) nodes with live zero-allocation fuzzy filtering,
 /// keyboard navigation (`ArrowUp`/`ArrowDown`/`Home`/`End`/`PageUp`/`PageDown`/`Enter`/`Escape`),
 /// disabled-item skipping, shortcut/category badges, and empty-state rendering.
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn CommandPalette(

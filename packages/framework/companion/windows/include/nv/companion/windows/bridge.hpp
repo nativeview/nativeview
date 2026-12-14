@@ -4,7 +4,7 @@
 // dispatch, and `NvCompanion` lifecycle run portably on every OS (so host C++20 unit tests
 // exercise them without Win32). Win32 windowing (`HWND_MESSAGE` poll loop, `HACCEL`, `HMENU`,
 // single-instance `WM_COPYDATA` IPC listener/forwarder, and secondary tool-window Dev Sheet)
-// compiles under `_WIN32`.
+// compiles when `NV_COMPANION_WITH_WIN32` is defined (full Windows shell build).
 #pragma once
 
 #include <nv/companion/api.h>
@@ -21,7 +21,7 @@
 #include <string_view>
 #include <vector>
 
-#if defined(_WIN32)
+#if defined(NV_COMPANION_WITH_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -173,7 +173,7 @@ class Bridge {
   /// Notifies the bridge that the host closed the Dev Sheet window externally.
   void notify_dev_sheet_closed() noexcept;
 
-#if defined(_WIN32)
+#if defined(NV_COMPANION_WITH_WIN32)
   /// If another Companion instance owns `channel` and `opts` carries a routable URI, forwards
   /// it via `WM_COPYDATA` and returns `true` so the caller can exit cleanly.
   [[nodiscard]] static bool try_forward_launch_options(
@@ -214,16 +214,16 @@ class Bridge {
   VoidFn close_dev_sheet_fn_;
   VoidFn focus_dev_sheet_fn_;
 
-#if defined(_WIN32)
+#if defined(NV_COMPANION_WITH_WIN32)
   static LRESULT CALLBACK poll_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
   void install_companion_menu(HWND hwnd);
   void install_window_message_hook(
       nv::win::NvWinHostWindow& win, nv::desktop_menu::WinDesktopMenuHost& desktop_menu);
+  [[nodiscard]] nv::win::NvWinHost* primary_host() noexcept;
+  [[nodiscard]] HWND primary_hwnd() noexcept;
 
   HINSTANCE hinst_ = nullptr;
   nv::win::NvWinWindowManager* wm_ = nullptr;
-  nv::win::NvWinHost* primary_host_ = nullptr;
-  HWND primary_hwnd_ = nullptr;
   HWND poll_hwnd_ = nullptr;
   std::atomic<HWND> wake_hwnd_{nullptr};
   HACCEL accel_ = nullptr;

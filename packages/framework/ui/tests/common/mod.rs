@@ -18,6 +18,7 @@ use nativeview_tables::tables::{
     BoxShadows, DebugId, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
     PointerCaptureMode, Scroll, StateRules, TextContent, Visual,
 };
+#[cfg(feature = "text-input")]
 use nativeview_text_input::TextInput;
 use nativeview_view::{ReactiveSurface, TraitProvider, View};
 #[cfg(feature = "web-html")]
@@ -306,9 +307,11 @@ impl UiHarness {
                     Some("none")
                 }
             }
+            #[cfg(feature = "text-input")]
             "value" => store
                 .try_row::<TextInput>(nid)
                 .map(|ti| ti.value()),
+            #[cfg(feature = "text-input")]
             "placeholder" => store
                 .try_row::<TextInput>(nid)
                 .map(|ti| ti.placeholder()),
@@ -321,9 +324,13 @@ impl UiHarness {
         let nid = id;
         match key {
             "disabled" => store.try_row::<Interaction>(nid).map(|i| i.disabled()),
+            #[cfg(feature = "text-input")]
             "secureTextEntry" => store.try_row::<TextInput>(nid).map(|ti| ti.secure()),
+            #[cfg(feature = "text-input")]
             "readOnly" => store.try_row::<TextInput>(nid).map(|ti| ti.read_only()),
+            #[cfg(feature = "text-input")]
             "multiline" => store.try_row::<TextInput>(nid).map(|ti| ti.multiline()),
+            #[cfg(feature = "text-input")]
             "required" => store.try_row::<TextInput>(nid).map(|ti| ti.required()),
             #[cfg(feature = "web-html")]
             "open" => store.try_row::<HtmlSemantics>(nid).map(|s| s.open()),
@@ -449,10 +456,12 @@ impl UiHarness {
         self.render();
     }
 
+    #[cfg(feature = "text-input")]
     pub fn text_change(&mut self, tid: &str, value: &str) {
         self.change_text(tid, value);
     }
 
+    #[cfg(feature = "text-input")]
     pub fn change_text(&mut self, tid: &str, value: &str) {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
@@ -463,6 +472,7 @@ impl UiHarness {
         self.render();
     }
 
+    #[cfg(feature = "text-input")]
     pub fn submit(&mut self, tid: &str, value: &str) {
         use nativeview_text_input::TextInputEventBufExt;
         let id = self.find(tid);

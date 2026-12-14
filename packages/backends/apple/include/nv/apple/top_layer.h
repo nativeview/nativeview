@@ -70,6 +70,13 @@ void stack_views(NvPlatformView *_Nonnull container, std::span<NvPlatformView *c
 #endif
     previous = v;
   }
+  for (NvPlatformView *v : views) sync_outline_layer_host(v.layer);
+}
+
+/// Keep separate paint and outline layers with a retained view while it is offscreen.
+inline void detach_view(NvPlatformView *_Nonnull view) {
+  [view removeFromSuperview];
+  sync_outline_layer_host(view.layer);
 }
 
 /// The two root layers and the mounted top layer of one host.

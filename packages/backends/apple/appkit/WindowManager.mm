@@ -1,5 +1,6 @@
 #import <nv/apple/window_manager.h>
 #import <nv/apple/component_host.h>
+#include <nv/host/platform/macos_fast_launch.h>
 
 #include <memory>
 #include <optional>
@@ -215,6 +216,7 @@ void teardown_surface_slot(MacSurfaceSlot &doomed) {
   window.releasedWhenClosed = NO;
   window.title = safeTitle;
   window.delegate = self;
+  if (!isSheet) nv_macos_fast_launch_prepare_window(nullptr, (__bridge void *)window);
   if (alwaysOnTop) window.level = NSFloatingWindowLevel;
 
   NvAppKitSurfaceView *rootView =

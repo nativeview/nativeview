@@ -4,7 +4,12 @@ fn main() {
     if !native_feature_enabled() {
         return;
     }
-    rerun_if_changed(&["cxx/include/nv/assets/path.h", "cxx/include/nv/assets/apple.h"]);
+    rerun_if_changed(&[
+        "cxx/include/nv/assets/path.h",
+        "cxx/include/nv/assets/apple.h",
+        "cxx/include/nv/assets/manifest.h",
+        "cxx/include/nv/assets/apple_remote.h",
+    ]);
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewAssetsAppleCore/core.m",
         header: "apple/Sources/NativeViewAssetsAppleCore/include/nv/assets/apple/core.h",
@@ -13,7 +18,7 @@ fn main() {
         extra_includes: &[],
         defines: &[("NV_ASSETS_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_assets_apple_core",
-        frameworks: &["Foundation"],
+        frameworks: &["Foundation", "CoreGraphics", "CoreText"],
         macos_frameworks: &[],
         ios_frameworks: &[],
     });

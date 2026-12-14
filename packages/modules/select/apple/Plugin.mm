@@ -375,8 +375,10 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
 #if TARGET_OS_OSX
     const float h = static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX);
 #else
@@ -606,6 +608,10 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
 
 std::shared_ptr<nv::apple::NativeViewComponent> make_select_view_component() {
   return std::make_shared<SelectViewComponent>();
+}
+
+bool measure_select_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return SelectViewComponent::measure_leaf_impl(input, out_w, out_h);
 }
 
 }  // namespace nv::select::apple

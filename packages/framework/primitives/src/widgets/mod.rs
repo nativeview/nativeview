@@ -1,19 +1,30 @@
 //! Unstyled, accessible, compound Radix/Base-UI-style primitive namespaces.
 
+#[cfg(feature = "button")]
 pub mod accordion;
+#[cfg(feature = "checkbox")]
 pub mod checkbox;
+#[cfg(feature = "button")]
 pub mod collapsible;
+#[cfg(feature = "button")]
 pub mod dialog;
 pub mod forms;
 pub mod hover_card;
+#[cfg(feature = "button")]
 pub mod menu;
 pub mod overlays;
+#[cfg(feature = "button")]
 pub mod popover;
+#[cfg(feature = "button")]
 pub mod radio_group;
+#[cfg(feature = "button")]
 pub mod select;
 pub mod selection_area;
+#[cfg(feature = "button")]
 pub mod sheet;
 pub mod slider;
+#[cfg(feature = "button")]
 pub mod switch;
+#[cfg(feature = "button")]
 pub mod tabs;
 pub mod tooltip;

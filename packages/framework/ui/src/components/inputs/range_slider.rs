@@ -19,7 +19,9 @@ use crate::components::control_chrome::{
     slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style, use_is_rtl,
     SliderMetrics,
 };
-use crate::components::form_view::{use_form_value_pair, HiddenInput};
+use crate::components::form_view::use_form_value_pair;
+#[cfg(feature = "text-input")]
+use crate::components::form_view::HiddenInput;
 use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
 use crate::components::layout::ScaledRow;
 use crate::components::pan::{PanNodeExt, PanPhase};
@@ -269,6 +271,7 @@ pub fn RangeSlider(
         },
     );
 
+    #[cfg(feature = "text-input")]
     let low_hidden = low_name.map(|field| {
         HiddenInput::builder()
             .name(field)
@@ -277,6 +280,11 @@ pub fn RangeSlider(
             })))
             .build()
     });
+    #[cfg(not(feature = "text-input"))]
+    let low_hidden = {
+        let _ = low_name;
+    };
+    #[cfg(feature = "text-input")]
     let high_hidden = high_name.map(|field| {
         HiddenInput::builder()
             .name(field)
@@ -285,6 +293,10 @@ pub fn RangeSlider(
             })))
             .build()
     });
+    #[cfg(not(feature = "text-input"))]
+    let high_hidden = {
+        let _ = high_name;
+    };
 
     let slot_thumb_high = slot_thumb.clone();
     Node::new()

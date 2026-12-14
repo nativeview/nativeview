@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include <nv/host/launch_options.hpp>
+#include <nv/host/platform/macos_fast_launch.h>
 
 #include <algorithm>
 #include <cmath>
@@ -156,10 +157,10 @@ void composite_calayer_tree(CGContextRef ctx, CALayer *layer, CALayer *rootLayer
 
 }  // namespace
 
-bool capture_view_to_png(NSView *rootView, int width_dips, int height_dips, float scale,
-                         std::string_view out_png_path, std::string *out_error) {
+bool capture_view_to_bgra(NSView *rootView, int width_dips, int height_dips, float scale,
+                          std::vector<uint8_t> &out_bgra, uint32_t &out_px_w, uint32_t &out_px_h,
+                          std::string *out_error) {
   if (rootView == nil) return fail_capture(out_error, "rootView is null");
-  if (out_png_path.empty()) return fail_capture(out_error, "empty PNG output path");
   uint32_t px_w = 0u;
   uint32_t px_h = 0u;
   if (!nv::host::resolve_screenshot_px(width_dips, height_dips, scale, px_w, px_h)) {
@@ -185,6 +186,17 @@ bool capture_view_to_png(NSView *rootView, int width_dips, int height_dips, floa
       tempWin.contentView = rootView;
     }
 
+    auto restoreTempWin = [&]() {
+      if (tempWin != nil) {
+        tempWin.contentView = nil;
+        [tempWin close];
+        if (prevSuperview != nil) {
+          rootView.frame = prevFrame;
+          [prevSuperview addSubview:rootView];
+        }
+      }
+    };
+
     const CGFloat cgScale = static_cast<CGFloat>(scale);
     prepare_view_tree(rootView, cgScale);
     [rootView setNeedsLayout:YES];
@@ -197,40 +209,24 @@ bool capture_view_to_png(NSView *rootView, int width_dips, int height_dips, floa
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (cs == nullptr) cs = CGColorSpaceCreateDeviceRGB();
     if (cs == nullptr) {
-      if (tempWin != nil) {
-        tempWin.contentView = nil;
-        [tempWin close];
-        if (prevSuperview != nil) {
-          rootView.frame = prevFrame;
-          [prevSuperview addSubview:rootView];
-        }
-      }
+      restoreTempWin();
       return fail_capture(out_error, "CGColorSpace creation failed");
     }
 
+    const size_t bpr = static_cast<size_t>(px_w) * 4u;
+    const size_t total = bpr * static_cast<size_t>(px_h);
+    out_bgra.assign(total, 0u);
     const CGBitmapInfo bitmapInfo = static_cast<CGBitmapInfo>(
         static_cast<uint32_t>(kCGBitmapByteOrder32Little) |
         static_cast<uint32_t>(kCGImageAlphaPremultipliedFirst));
-    CGContextRef ctx =
-        CGBitmapContextCreate(nullptr, px_w, px_h, 8u, static_cast<size_t>(px_w) * 4u, cs, bitmapInfo);
+    CGContextRef ctx = CGBitmapContextCreate(out_bgra.data(), px_w, px_h, 8u, bpr, cs, bitmapInfo);
     CGColorSpaceRelease(cs);
     if (ctx == nullptr) {
-      if (tempWin != nil) {
-        tempWin.contentView = nil;
-        [tempWin close];
-        if (prevSuperview != nil) {
-          rootView.frame = prevFrame;
-          [prevSuperview addSubview:rootView];
-        }
-      }
+      out_bgra.clear();
+      restoreTempWin();
       return fail_capture(out_error, "CGBitmapContextCreate failed");
     }
 
-    CGContextClearRect(ctx, CGRectMake(0.0, 0.0, static_cast<CGFloat>(px_w), static_cast<CGFloat>(px_h)));
-
-    // Pass 1: the composited layer tree (backgrounds, borders, AppKit controls and labels,
-    // `drawRect:` content, and every layer transform: `cacheDisplayInRect:` redraws views
-    // through `drawRect:` and drops `nv.transform`), Y-down.
     if (CALayer *rootLayer = rootView.layer; rootLayer != nil) {
       CGContextSaveGState(ctx);
       if (rootLayer.geometryFlipped) {
@@ -243,25 +239,64 @@ bool capture_view_to_png(NSView *rootView, int width_dips, int height_dips, floa
       CGContextRestoreGState(ctx);
     }
 
-    // Pass 2: `IOSurfaceRef`-backed `GpuSurface` contents, which `renderInContext:` cannot read.
     if (CALayer *rootLayer = rootView.layer; rootLayer != nil) {
       const bool rootFlipped = rootLayer.geometryFlipped || rootView.isFlipped;
       composite_calayer_tree(ctx, rootLayer, rootLayer, rootFlipped, cgScale, px_h, 1.0);
     }
 
-    CGImageRef finalImg = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
+    restoreTempWin();
+    out_px_w = px_w;
+    out_px_h = px_h;
+    return true;
+  }
+}
 
-    if (tempWin != nil) {
-      tempWin.contentView = nil;
-      [tempWin close];
-      if (prevSuperview != nil) {
-        rootView.frame = prevFrame;
-        [prevSuperview addSubview:rootView];
-      }
+bool save_view_frame0_snapshot(NSString *frame0_path, NSView *rootView, NSWindow *window,
+                               float scale, uint64_t app_build_id, uint64_t env_hash,
+                               bool dark_mode) noexcept {
+  if (frame0_path.length == 0u || rootView == nil) return false;
+  const int w_dips = static_cast<int>(std::lround(rootView.bounds.size.width));
+  const int h_dips = static_cast<int>(std::lround(rootView.bounds.size.height));
+  if (w_dips < 1 || h_dips < 1) return false;
+  std::vector<uint8_t> bgra;
+  uint32_t px_w = 0u, px_h = 0u;
+  if (!capture_view_to_bgra(rootView, w_dips, h_dips, scale, bgra, px_w, px_h, nullptr)) return false;
+  return nv_macos_fast_launch_save_snapshot(
+      frame0_path.UTF8String, bgra.data(), px_w, px_h, px_w * 4u,
+      NV_MACOS_FAST_LAUNCH_PIXELS_BGRA8_PREMUL, w_dips, h_dips, scale, 0.0f,
+      app_build_id, env_hash, dark_mode, (__bridge void *)window);
+}
+
+bool capture_view_to_png(NSView *rootView, int width_dips, int height_dips, float scale,
+                         std::string_view out_png_path, std::string *out_error) {
+  if (out_png_path.empty()) return fail_capture(out_error, "empty PNG output path");
+  std::vector<uint8_t> bgra;
+  uint32_t px_w = 0u;
+  uint32_t px_h = 0u;
+  if (!capture_view_to_bgra(rootView, width_dips, height_dips, scale, bgra, px_w, px_h, out_error)) {
+    return false;
+  }
+
+  @autoreleasepool {
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (cs == nullptr) cs = CGColorSpaceCreateDeviceRGB();
+    if (cs == nullptr) return fail_capture(out_error, "CGColorSpace creation failed");
+    const CGBitmapInfo bitmapInfo = static_cast<CGBitmapInfo>(
+        static_cast<uint32_t>(kCGBitmapByteOrder32Little) |
+        static_cast<uint32_t>(kCGImageAlphaPremultipliedFirst));
+    CGDataProviderRef provider =
+        CGDataProviderCreateWithData(nullptr, bgra.data(), bgra.size(), nullptr);
+    if (provider == nullptr) {
+      CGColorSpaceRelease(cs);
+      return fail_capture(out_error, "CGDataProviderCreateWithData failed");
     }
-
-    if (finalImg == nullptr) return fail_capture(out_error, "CGBitmapContextCreateImage failed");
+    CGImageRef finalImg =
+        CGImageCreate(px_w, px_h, 8u, 32u, static_cast<size_t>(px_w) * 4u, cs, bitmapInfo,
+                      provider, nullptr, true, kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(cs);
+    if (finalImg == nullptr) return fail_capture(out_error, "CGImageCreate failed");
 
     NSString *nsPath = [[NSString alloc] initWithBytes:out_png_path.data()
                                                 length:out_png_path.size()

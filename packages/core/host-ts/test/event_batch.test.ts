@@ -225,6 +225,15 @@ test('EventBatchBuilder + NV0V v2 wire round-trip (inline/split keys, custom, ra
   b.clear();
   assert.ok(b.isEmpty && b.bytesLen === 0);
   assert.equal(EventBatchReader.decodeWire(b.encodeWire()).length, 0);
+
+  // pushScrollPrepare wire round-trip
+  b.pushScrollPrepare(1, 9, new Key64(62, 0), 0.0, 600.0, 400.0, 900.0);
+  const prepView = EventBatchReader.decodeWire(b.encodeWire());
+  assert.equal(prepView.length, 1);
+  const pe = prepView.get(0);
+  assert.ok(pe.table.equals(NV_TABLE_SCROLL));
+  assert.equal(pe.event, NV_SCROLL_EVENT.PREPARE);
+  assert.deepEqual([pe.x, pe.y, pe.width, pe.height], [0.0, 600.0, 400.0, 900.0]);
 });
 
 test('EventBatchReader.fromLinearMemory reads wasm32 NvEventBatch', () => {

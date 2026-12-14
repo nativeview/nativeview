@@ -329,14 +329,21 @@ final class EventRingTest {
     static void scrollSnapRoundTrip(Check c) {
         final EventRingWriter w = new EventRingWriter(ByteBuffer.allocateDirect(256), 2);
         w.scrollSnap(node(17), 500L, 320.0f, 0.0f, 960.0f, 200.0f);
+        w.scrollPrepare(node(17), 501L, 0.0f, 600.0f, 400.0f, 900.0f);
         final EventRingReader r = new EventRingReader().attach(w.buffer(), w.length());
-        c.eq(r.count(), 1, "scrollSnap count");
+        c.eq(r.count(), 2, "scrollSnap+Prepare count");
         c.that(r.table(0).equals(NvAbi.TABLE_SCROLL) && r.event(0) == NvAbi.SCROLL_EVENT_SNAP
                 && r.surface(0) == 2 && r.node(0) == node(17) && r.timestamp(0) == 500L,
                 "scrollSnap header");
         c.that(r.payloadF32(0, 0) == 320.0f && r.payloadF32(0, 1) == 0.0f
                 && r.payloadF32(0, 2) == 960.0f && r.payloadF32(0, 3) == 200.0f,
                 "scrollSnap xywh payload");
+        c.that(r.table(1).equals(NvAbi.TABLE_SCROLL) && r.event(1) == NvAbi.SCROLL_EVENT_PREPARE
+                && r.surface(1) == 2 && r.node(1) == node(17) && r.timestamp(1) == 501L,
+                "scrollPrepare header");
+        c.that(r.payloadF32(1, 0) == 0.0f && r.payloadF32(1, 1) == 600.0f
+                && r.payloadF32(1, 2) == 400.0f && r.payloadF32(1, 3) == 900.0f,
+                "scrollPrepare xywh payload");
         c.that(SceneSemantics.pagingSnapAxis(210f, 300f, 900f) == 300f, "pagingSnapAxis rounds up to next page");
         c.that(SceneSemantics.pagingSnapAxis(90f, 300f, 900f) == 0f, "pagingSnapAxis rounds down to page 0");
         c.that(SceneSemantics.pagingSnapAxis(310f, 200f, 500f) == 300f, "pagingSnapAxis clamps to max scroll");
@@ -345,6 +352,20 @@ final class EventRingTest {
         final float huge = SceneSemantics.pagingSnapAxis(1e7f, 1e-3f, 2e7f);
         c.that(Float.isFinite(huge) && huge >= 0f && huge <= 2e7f, "pagingSnapAxis avoids int overflow on tiny viewport");
         c.that(Math.abs(huge - 1e7f) <= 1.0f, "pagingSnapAxis preserves large offset without int wrap");
+        final float[] rect = new float[4];
+        c.that(SceneSemantics.scrollPrepareRect(0f, 200f, 300f, 200f, 300f, 2000f, 0f, 2000f, rect), "prepareRect downward");
+        c.that(rect[0] == 0f && rect[1] == 200f && rect[2] == 300f && rect[3] == 600f, "prepareRect caps at +2 viewports");
+        c.that(SceneSemantics.scrollPrepareRect(0f, 500f, 300f, 200f, 300f, 2000f, 0f, -2000f, rect), "prepareRect upward");
+        c.that(rect[0] == 0f && rect[1] == 100f && rect[2] == 300f && rect[3] == 600f, "prepareRect extends upward");
+        c.that(SceneSemantics.scrollPrepareRect(0f, 1750f, 300f, 200f, 300f, 2000f, 0f, 3000f, rect), "prepareRect clamped");
+        c.that(rect[1] == 1750f && rect[3] == 250f, "prepareRect clamps to content extent");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 0f, 200f, 300f, 2000f, 0f, 1000f, rect), "prepareRect rejects 0 viewport");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 300f, 200f, 300f, 2000f, 0f, -2000f, rect), "prepareRect skips top boundary");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 1800f, 300f, 200f, 300f, 2000f, 0f, 2000f, rect), "prepareRect skips bottom boundary");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 300f, 200f, 2000f, 200f, -2000f, 0f, rect), "prepareRect skips left boundary");
+        c.that(!SceneSemantics.scrollPrepareRect(1700f, 0f, 300f, 200f, 2000f, 200f, 2000f, 0f, rect), "prepareRect skips right boundary");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 0f, 300f, 200f, 300f, 200f, 2000f, 2000f, rect), "prepareRect skips non-scrollable container");
+        c.that(!SceneSemantics.scrollPrepareRect(0f, 500f, 300f, 200f, 300f, 2000f, 0f, 0f, rect), "prepareRect skips zero velocity");
     }
 
     static void androidKeys(Check c) {

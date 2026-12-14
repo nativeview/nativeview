@@ -103,7 +103,7 @@ impl WebBackend {
             to_resync.dedup();
             for aid in to_resync {
                 if store.is_connected(aid) && let Some(ael) = self.live_elements.get(&aid).cloned() {
-                    let (tag, _) = self.live_tag(store, aid);
+                    let (tag, _) = self.renderer.registry().resolve_tag(store, aid);
                     self.sync_full_element(store, aid, &ael, tag, false);
                 }
             }

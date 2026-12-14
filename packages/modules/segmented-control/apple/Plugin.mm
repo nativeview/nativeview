@@ -330,8 +330,10 @@ class SegmentedControlViewComponent final : public nv::apple::NativeViewComponen
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
     const float policy_h = static_cast<float>(NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX);
     float native_h = policy_h;
@@ -608,6 +610,10 @@ class SegmentedControlViewComponent final : public nv::apple::NativeViewComponen
 
 std::shared_ptr<nv::apple::NativeViewComponent> make_segmented_control_view_component() {
   return std::make_shared<SegmentedControlViewComponent>();
+}
+
+bool measure_segmented_control_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return SegmentedControlViewComponent::measure_leaf_impl(input, out_w, out_h);
 }
 
 }  // namespace nv::segmented_control::apple

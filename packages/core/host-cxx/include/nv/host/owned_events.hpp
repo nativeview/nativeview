@@ -337,6 +337,10 @@ class OwnedEvents {
     return push_scroll_kind(surface, node, ts, NV_SCROLL_EVENT_SNAP, x, y, content_w, content_h);
   }
 
+  bool push_scroll_prepare(uint32_t surface, uint32_t node, uint64_t ts, float x, float y, float width, float height) {
+    return push_scroll_kind(surface, node, ts, NV_SCROLL_EVENT_PREPARE, x, y, width, height);
+  }
+
   bool push_layout(uint32_t surface, uint32_t node, uint64_t ts, float x, float y, float width, float height) {
     NvEvent ev = make_base(NV_TABLE_LAYOUT, surface, node, ts, NV_LAYOUT_EVENT_LAYOUT);
     ev.payload[0] = std::bit_cast<uint32_t>(x);

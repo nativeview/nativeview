@@ -88,6 +88,15 @@ impl<'a> IconPack<'a> {
         self.bytes
     }
 
+    /// Copies this entire validated pack into the word layout used by [`StaticIconPack`].
+    pub fn to_words(self) -> Vec<u32> {
+        let mut words = Vec::new();
+        ByteReader::new(self.bytes)
+            .read_u32_words_into(self.bytes.len() / 4, &mut words)
+            .expect("validated NVIP length is a multiple of four");
+        words
+    }
+
     /// O(log N) binary search for `key` (`Key64::of("prefix:name")`), zero allocations.
     #[inline]
     pub fn lookup_entry(&self, key: Key64) -> Option<IconIndexEntry> {

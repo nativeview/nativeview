@@ -105,6 +105,10 @@ pub use picture::{
 pub use nativeview_abi::ColorRgba;
 use nativeview_store::{NvTable, Res, Rgba};
 
+/// Typed resource proof emitted by the SVG and icon macros after host-side validation.
+#[doc(hidden)]
+pub type BakedSvgWords = nativeview_store::PrevalidatedWords<'static, SvgPicture>;
+
 /// Vector SVG node table (`nv.svg`).
 #[derive(NvTable)]
 #[nv_table(name = "nv.svg", storage = "sparse", flags = "publish", priority = 110)]

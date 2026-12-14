@@ -74,6 +74,10 @@
 //! | Feature | Default | Description |
 //! | :--- | :---: | :--- |
 //! | `dynamic-loader` | **Yes** | Enables `loader` (`HotAppInstance` and `StagedDylib`) on non-WASM targets via `libloading`. |
+//! | `serde` | No | Opt-in `serde` derives for profiler, layout, and ABI types. |
+//! | `editing` | No | Opt-in UAX #29 grapheme and BiDi text-editing helpers (`editing::grapheme`, `editing::bidi`). |
+//! | `physics` | No | Opt-in physics-backed VRR pacing and gesture arena velocity tracking (`ext::vrr`, `ext::gesture::GestureArenas`). |
+//! | `devtools` | No | Opt-in binary DevTools protocol types and codec (`nativeview-store/devtools` + `serde`). |
 //!
 //! ## Architecture & Key Types
 //!
@@ -136,6 +140,7 @@ pub use ext::frame::{
     OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSFORM_CHANNELS_MASK,
     OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_VISUAL_MASK,
 };
+#[cfg(feature = "physics")]
 pub use ext::vrr::VrrVsyncController;
 pub use ext::vsync::{
     interval_us_from_millihertz, sanitize_refresh_rate_millihertz, FrameRateHint,
@@ -189,7 +194,7 @@ impl Default for Viewport {
 
 /// Axis-aligned layout rectangle in logical coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[cfg_attr(feature = "devtools", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LayoutRect {
     /// Left X coordinate in logical points.
     pub x: f32,

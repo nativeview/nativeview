@@ -46,6 +46,13 @@
 //! assert_eq!(store.row::<Visual>(node).border_radius(), 12.0);
 //! ```
 //!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :---: | :--- |
+//! | `macros` | **Yes** | Re-exports compile-time style macros (`tw!`, `recipe!`, `define_tokens!`, `create_theme!`, `css_theme!`, `include_css_theme!`). |
+//! | `physics` | No | Enables spring and easing transition curves backed by `nativeview-physics`. |
+//!
 //! ## Architecture & Key Types
 //!
 //! - [`TypedStyle`] (aliased [`Style`]) — fluent binary style builder with bitmask field tracking
@@ -75,6 +82,7 @@ mod layout;
 mod layout_ext;
 mod mask;
 mod merge;
+#[cfg(feature = "physics")]
 mod transition;
 mod override_mask;
 mod paint;
@@ -108,6 +116,7 @@ pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
 };
 pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
+#[cfg(feature = "physics")]
 pub use transition::{
     register_motion_style_hook, AnimationPreset, MotionApplierFn, MotionClearerFn,
     MotionStyleSpec, TransitionTarget, DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
@@ -159,8 +168,9 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
     AnchorPlacement, AnchorSizeMatch, BoxShadow, FlexWrap, FontStyle, Isolation, Overflow,
-    OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign,
-    TextDecoration, TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
+    OverflowAnchor, OverflowWrap, OverscrollBehavior, PatternKind, PointerCaptureMode,
+    PointerEvents, TextAlign, TextDecoration, TextTransform, TouchAction, UserSelect, Visibility,
+    WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
@@ -179,6 +189,49 @@ impl From<MediaQuery> for ShowOn {
     #[inline]
     fn from(query: MediaQuery) -> Self {
         Self(query)
+    }
+}
+
+/// Repeating geometric background pattern and/or linear fade mask (`mask-image`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackgroundPatternStyle {
+    /// Pattern geometry kind (`None` for mask-only).
+    pub kind: PatternKind,
+    /// Pattern foreground color.
+    pub color: ColorRgba,
+    /// Cell spacing or repeat period in logical pixels (`> 0`).
+    pub spacing: f32,
+    /// Dot radius or line thickness in logical pixels (`> 0`).
+    pub stroke: f32,
+    /// Stripe angle in CSS degrees (`0°` = bottom->top, `45°` = diagonal).
+    pub angle_deg: f32,
+    /// Normalized horizontal center (`0.0..=1.0`) for concentric rings.
+    pub center_x: f32,
+    /// Normalized vertical center (`0.0..=1.0`) for concentric rings.
+    pub center_y: f32,
+    /// Linear fade mask angle in CSS degrees.
+    pub mask_angle_deg: f32,
+    /// Normalized transparent-end stop (`0.0..=1.0`) for `mask-image`.
+    pub mask_start: f32,
+    /// Normalized opaque-start stop (`0.0..=1.0`) for `mask-image` (`> mask_start` enables mask).
+    pub mask_end: f32,
+}
+
+impl Default for BackgroundPatternStyle {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            kind: PatternKind::None,
+            color: ColorRgba::TRANSPARENT,
+            spacing: 0.0,
+            stroke: 0.0,
+            angle_deg: 0.0,
+            center_x: 0.5,
+            center_y: 0.5,
+            mask_angle_deg: 180.0,
+            mask_start: 0.0,
+            mask_end: 0.0,
+        }
     }
 }
 
@@ -202,6 +255,24 @@ pub struct AnchorStyle {
     pub anchor_flip: Option<bool>,
     /// Enable viewport clamping shift.
     pub anchor_shift: Option<bool>,
+}
+
+/// Internal function-pointer hook ignored by `PartialEq` so lazy apply paths stay invisible
+/// to style equality while letting LTO dead-strip unused subsystems (`LayoutExt`/Grid, staged rules).
+#[derive(Clone, Copy)]
+pub(crate) struct ApplyHook<F: Copy>(pub(crate) Option<F>);
+
+impl<F: Copy> PartialEq for ApplyHook<F> {
+    #[inline]
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl<F: Copy> core::fmt::Debug for ApplyHook<F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(if self.0.is_some() { "Some(..)" } else { "None" })
+    }
 }
 
 /// Direct binary layout + visual + typography + interaction + responsive style payload.
@@ -260,6 +331,12 @@ pub struct TypedStyle {
     pub transform: Option<Transform2D>,
     /// Gradient or multi-layer background fill overriding flat color.
     pub background_fill: Option<BackgroundFill>,
+    /// Alpha-channel drop shadow `(offset_x, offset_y, blur_radius, color)`.
+    pub drop_shadow: Option<(f32, f32, f32, ColorRgba)>,
+    /// Repeating geometric background pattern and/or linear fade mask (`mask-image`).
+    pub background_pattern: Option<BackgroundPatternStyle>,
+    /// Backdrop filter `(blur_radius, saturate)` (`backdrop-filter: blur(...) saturate(...)`).
+    pub backdrop_filter: Option<(f32, f32)>,
     /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
     pub clip_path: Option<BoxShape>,
     /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
@@ -288,6 +365,8 @@ pub struct TypedStyle {
     pub isolation: Option<Isolation>,
     pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
     pub(crate) semantic_colors: SemanticColorBindings,
+    pub(crate) layout_ext_hook: ApplyHook<apply::ApplyLayoutExtFn>,
+    pub(crate) rules_hook: ApplyHook<apply::ApplyRulesFn>,
 }
 
 impl Default for TypedStyle {
@@ -335,6 +414,9 @@ impl TypedStyle {
             extension: ext::StyleExtensions::Empty,
             transform: None,
             background_fill: None,
+            drop_shadow: None,
+            background_pattern: None,
+            backdrop_filter: None,
             clip_path: None,
             border_shape: None,
             show_on: None,
@@ -351,6 +433,8 @@ impl TypedStyle {
             isolation: None,
             state_rules: None,
             semantic_colors: SemanticColorBindings::EMPTY,
+            layout_ext_hook: ApplyHook(None),
+            rules_hook: ApplyHook(None),
         }
     }
 
@@ -475,10 +559,16 @@ impl TypedStyle {
 
     #[inline]
     pub(crate) fn ext_mut(&mut self) -> &mut LayoutExt {
+        self.layout_ext_hook = ApplyHook(Some(apply::apply_layout_ext_hook));
         Arc::make_mut(
             self.layout_ext
                 .get_or_insert_with(|| Arc::new(LayoutExt::default())),
         )
+    }
+
+    #[inline]
+    pub(crate) fn enable_rules_hook(&mut self) {
+        self.rules_hook = ApplyHook(Some(apply::apply_staged_rules));
     }
 }
 

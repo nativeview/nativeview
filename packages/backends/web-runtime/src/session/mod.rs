@@ -8,7 +8,9 @@ use nativeview_abi::{
     ROOT_NODE_ID,
 };
 use nativeview_app::ReactiveRuntimeApp;
-use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
+#[cfg(feature = "ssr")]
+use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebSnapshotPayload};
+use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_engine::ext::frame::FrameClock;
 use nativeview_engine::{
     BackendError, FrameTickHook, FrameTickRegistry, FrameTiming, FrameWaker, SlotWaker,
@@ -196,15 +198,26 @@ impl WebAppSession {
 
     /// Renders the live mirror tree as an HTML fragment string.
     pub fn render_html(&self) -> String {
-        self.backend.render_html(self.app.store())
+        #[cfg(feature = "ssr")]
+        {
+            self.backend.render_html(self.app.store())
+        }
+        #[cfg(not(feature = "ssr"))]
+        {
+            self.backend
+                .renderer()
+                .render_ssr(self.app.store(), nativeview_abi::NodeId::ROOT)
+        }
     }
 
     /// Renders a complete [`SsrOutput`] (HTML, CSS, hash, and rule hashes) from the live store.
+    #[cfg(feature = "ssr")]
     pub fn render_ssr(&self) -> SsrOutput {
         self.backend.render_ssr(self.app.store())
     }
 
     /// Renders a complete standalone HTML5 document using `opts`.
+    #[cfg(feature = "ssr")]
     pub fn render_ssr_document(&self, opts: &SsrDocumentOptions) -> String {
         self.backend.render_ssr_document(self.app.store(), opts)
     }
@@ -244,6 +257,7 @@ impl WebAppSession {
 
     /// Captures binary state + a **canonical Frame-0 SSR snapshot** whose `data-nv-id`s,
     /// `data-nv-ssr-hash`, and `rule_hashes` match fresh restored Frame-0 WASM boot bit-for-bit.
+    #[cfg(feature = "ssr")]
     pub fn capture_canonical_snapshot(
         &mut self,
         scroll_offsets: Vec<(u32, u32)>,
@@ -254,6 +268,7 @@ impl WebAppSession {
     }
 
     /// Renders a canonical Frame-0 [`WebSnapshotPayload`] from pre-captured `state_bytes`.
+    #[cfg(feature = "ssr")]
     pub fn render_canonical_snapshot_for_state(
         &self,
         state_bytes: &[u8],
@@ -311,18 +326,30 @@ impl WebAppSession {
         self.render_and_submit().map(Some)
     }
 
-    /// Drains pending DOM events, dispatches them to the app, and commits an incremental frame if handled.
+    /// Returns `true` when DOM or table-plugin events are still queued on the underlying backend.
+    #[inline]
+    pub fn has_pending_events(&self) -> bool {
+        self.backend.has_pending_events()
+    }
+
+    /// Drains pending DOM events, dispatches them to the app, and commits an incremental frame if
+    /// handled. Bounded inline draining (`MAX_EVENT_DRAIN_PASSES`) ensures synchronous re-entrant
+    /// DOM events queued while committing finish in the same turn without an extra `rAF` hop.
     pub fn pump_events(&mut self) -> Result<Option<FrameTiming>, BackendError> {
+        const MAX_EVENT_DRAIN_PASSES: usize = 3;
+        let mut last = None;
         let mut events = EventBatchBuf::new();
-        self.backend.drain_events(&mut events);
-        if events.is_empty() {
-            return Ok(None);
+        for _ in 0..MAX_EVENT_DRAIN_PASSES {
+            events.clear();
+            self.backend.drain_events(&mut events);
+            if events.is_empty() {
+                break;
+            }
+            if self.dispatch_app_events(events.as_validated()) {
+                last = Some(self.render_and_submit()?);
+            }
         }
-        let changed = self.dispatch_app_events(events.as_validated());
-        if !changed {
-            return Ok(None);
-        }
-        self.render_and_submit().map(Some)
+        Ok(last)
     }
 
     /// Polls ready async tasks/effects and renders incremental frames until the scheduler

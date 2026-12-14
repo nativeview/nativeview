@@ -302,6 +302,19 @@ fn stack_formatters_reuse_dirty_buffer_across_extremes() {
         buf.fill(0xFF);
         assert_eq!(format_f64(&mut buf, v), want, "{v:e}");
     }
+    for (v, d, want) in [
+        (1.0, 5, "1.00000"),
+        (0.0, 5, "0.00000"),
+        (-0.0, 4, "0.0000"),
+        (128.0 / 255.0, 3, "0.502"),
+        (-0.123456, 5, "-0.12346"),
+        (0.999999, 5, "1.00000"),
+        (f64::NAN, 4, "0.0000"),
+        (42.6, 0, "43"),
+    ] {
+        buf.fill(0xFF);
+        assert_eq!(format_f64_fixed(&mut buf, v, d), want, "{v} d={d}");
+    }
 }
 
 #[test]

@@ -17,6 +17,9 @@ class AppleLinkingHost final : public nv::linking_cxx::LinkingHostBase {
 
   void openUrl(NvSurfaceToken surface, std::string_view url) override;
   bool canOpenUrl(NvSurfaceToken surface, std::string_view url) override;
+  bool isAppClip(NvSurfaceToken surface) override;
+  void presentAppClipOverlay(NvSurfaceToken surface, nv::hybrid::AppClipOverlayPosition position) override;
+  void dismissAppClipOverlay(NvSurfaceToken surface) override;
 
   /// CamelCase aliases used by `macos-shell` and `ios-shell`.
   int32_t handleIncomingUrl(

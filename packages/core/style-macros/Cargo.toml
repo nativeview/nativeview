@@ -27,7 +27,7 @@ syn = { workspace = true }
 [dev-dependencies]
 nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
 nativeview-store = { workspace = true }
-nativeview-style = { path = "../style" }
+nativeview-style = { path = "../style", features = ["physics"] }
 nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 trybuild = { workspace = true }

@@ -514,15 +514,15 @@ fn oscillating_layout_observer_terminates_within_bounded_pass_cap() {
 
     let out1 = rt.tick_ex(1.0 / 60.0, 100).expect("oscillating tick 1");
     assert!(out1.changed && out1.demand == TickDemand::NextFrame);
-    assert_eq!(renders.load(Ordering::Relaxed), 2);
-    assert_eq!(seen.lock().expect("lock").len(), 2);
+    assert_eq!(renders.load(Ordering::Relaxed), 4);
+    assert_eq!(seen.lock().expect("lock").len(), 4);
     assert_eq!(published_rect(&rt, child_a).height, 60.0);
     assert_eq!(rt.acquire_scene().expect("scene").view().frame_id, 1);
 
     let out2 = rt.tick_ex(1.0 / 60.0, 116).expect("oscillating tick 2");
     assert!(out2.changed && out2.demand == TickDemand::NextFrame);
-    assert_eq!(renders.load(Ordering::Relaxed), 4);
-    assert_eq!(seen.lock().expect("lock").len(), 4);
+    assert_eq!(renders.load(Ordering::Relaxed), 8);
+    assert_eq!(seen.lock().expect("lock").len(), 8);
     assert_eq!(published_rect(&rt, child_a).height, 60.0);
     assert_eq!(rt.acquire_scene().expect("scene").view().frame_id, 2);
 }

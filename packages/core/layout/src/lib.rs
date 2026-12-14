@@ -11,7 +11,7 @@
 //! ## Quick Start
 //!
 //! Build a tree in [`nativeview_store::NodeStore`], commit it into a [`LaidOutScene`] backed by
-//! [`TaffyStoreLayout`], and query resolved layout rectangles:
+//! `TaffyStoreLayout` (requires the `taffy` feature), and query resolved layout rectangles:
 //!
 //! ```rust
 //! use nativeview_engine::Viewport;
@@ -53,8 +53,8 @@
 //! - [`LaidOutScene`] — Per-surface laid-out view combining a [`StoreLayoutEngine`], viewport,
 //!   [`TextMeasurer`], scroll offsets & [`ScrollPhysicsEngine`], top-layer [`OverlayState`],
 //!   CSS 2.1 Appendix E [`StackingPlan`], hit-testing, and [`FocusTraversalPolicy`].
-//! - [`TaffyStoreLayout`] — Default incremental Taffy 0.16 layout engine operating directly over
-//!   `NodeStore` word columns with zero tree copies.
+//! - `TaffyStoreLayout` (behind `feature = "taffy"`) — Opt-in incremental Taffy 0.16 layout
+//!   engine operating directly over `NodeStore` word columns with zero tree copies.
 //! - [`ParagraphStore`] — Zero-allocation steady-state inline paragraph compiler and run slabs.
 //! - [`overlay`] — Pure-Rust anchored overlay flip/shift/auto-size solver and submenu safe-polygon
 //!   hover corridor math.
@@ -68,6 +68,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod anchor;
 mod drag;
 pub mod edit_host;
 mod engine;
@@ -78,8 +79,11 @@ mod leaf_measure;
 mod measure;
 pub mod overlay;
 mod paragraph;
+mod pixel_grid;
+mod responsive;
 pub mod scene;
 mod spatial;
+#[cfg(feature = "taffy")]
 mod taffy_store;
 mod text_metrics;
 mod top;
@@ -150,12 +154,14 @@ pub use scene::{
     store_maintain_container_affected, store_resolve_maintain_list_parent, visible_item_band,
     visible_point_band, visual_snapshot_of,
 };
-pub use taffy_store::{TaffyStoreLayout, round_to_pixel_grid, sanitize_scale_factor};
-pub use taffy_store::container::anchor::index::{
+pub use anchor::{
     AnchorIndex, AnchoredFallbackSubtreeRules, is_after_in_tree_order, is_ancestor_of,
     is_scroll_container, owner_anchor_scope, subtree_has_anchored_fallback_rules,
 };
-pub use taffy_store::responsive::text::ResponsiveTextEnv;
+pub use pixel_grid::{round_to_pixel_grid, sanitize_scale_factor};
+pub use responsive::text::ResponsiveTextEnv;
+#[cfg(feature = "taffy")]
+pub use taffy_store::TaffyStoreLayout;
 pub use top::TopLayerIndex;
 pub use scene::state_rules_patch_box;
 pub use scene::pointer::{

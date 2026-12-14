@@ -3,6 +3,8 @@
 
 pub(crate) mod interp;
 mod into;
+mod into_opt;
+mod opt_text;
 mod style_spec;
 mod text;
 
@@ -10,9 +12,11 @@ use std::borrow::Cow;
 
 use nativeview_reactive::{CopyProp, FlatStr, Memo, ReadSignal, Signal};
 
-pub use into::{markers, IntoOptProp, IntoProp};
+pub use into::{markers, IntoProp};
+pub use into_opt::IntoOptProp;
+pub use opt_text::IntoOptTextProp;
 pub use style_spec::{style_markers, IntoStyleSpecProp};
-pub use text::{IntoOptTextProp, IntoTextProp};
+pub use text::IntoTextProp;
 
 /// Required value prop: static value, reactive handle (`ReadSignal`/`Memo`), or derived closure.
 pub enum Prop<T: 'static> {
@@ -44,13 +48,32 @@ impl<T: 'static> Prop<T> {
     #[track_caller]
     #[inline]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        if let Self::Static(v) = self {
+            return f(v);
+        }
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        self.with_reactive_dyn(&mut |v| {
+            if let Some(f) = f.take() {
+                out = Some(f(v));
+            }
+        });
+        match out {
+            Some(r) => r,
+            None => unreachable!(),
+        }
+    }
+
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn with_reactive_dyn(&self, f: &mut dyn FnMut(&T)) {
         match self {
             Self::Static(v) => f(v),
-            Self::Signal(sig) => sig.with(f),
-            Self::Memo(memo) => memo.with(f),
+            Self::Signal(sig) => sig.with(|v| f(v)),
+            Self::Memo(memo) => memo.with(|v| f(v)),
             Self::Derived(func) => {
                 let val = func();
-                f(&val)
+                f(&val);
             }
         }
     }
@@ -62,17 +85,34 @@ impl<T: 'static> Prop<T> {
     where
         T: Clone,
     {
-        match self {
-            Self::Static(v) => v.clone(),
-            Self::Signal(sig) => sig.get(),
-            Self::Memo(memo) => memo.get(),
-            Self::Derived(func) => func(),
+        if let Self::Static(v) = self {
+            return v.clone();
+        }
+        self.get_reactive()
+    }
+
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn get_reactive(&self) -> T
+    where
+        T: Clone,
+    {
+        if let Self::Derived(func) = self {
+            return func();
+        }
+        let mut out: Option<T> = None;
+        self.with_reactive_dyn(&mut |v| {
+            out = Some(v.clone());
+        });
+        match out {
+            Some(v) => v,
+            None => unreachable!(),
         }
     }
 
     /// Converts this prop into an 8-byte `Copy` [`CopyProp<T>`] owned by the current scope and
     /// freed automatically on `ScopeId` dispose.
-    #[inline]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn into_copy(self) -> CopyProp<T> {
         match self {
             Self::Static(v) => CopyProp::from_static(v),
@@ -118,6 +158,25 @@ impl<T: 'static> OptProp<T> {
     #[track_caller]
     #[inline]
     pub fn with<R>(&self, f: impl FnOnce(Option<&T>) -> R) -> R {
+        if let Self::Static(opt) = self {
+            return f(opt.as_ref());
+        }
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        self.with_reactive_dyn(&mut |opt| {
+            if let Some(f) = f.take() {
+                out = Some(f(opt));
+            }
+        });
+        match out {
+            Some(r) => r,
+            None => unreachable!(),
+        }
+    }
+
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn with_reactive_dyn(&self, f: &mut dyn FnMut(Option<&T>)) {
         match self {
             Self::Static(opt) => f(opt.as_ref()),
             Self::Signal(sig) => sig.with(|opt| f(opt.as_ref())),
@@ -126,7 +185,7 @@ impl<T: 'static> OptProp<T> {
             Self::MemoSome(memo) => memo.with(|v| f(Some(v))),
             Self::Derived(func) => {
                 let opt = func();
-                f(opt.as_ref())
+                f(opt.as_ref());
             }
         }
     }
@@ -138,18 +197,30 @@ impl<T: 'static> OptProp<T> {
     where
         T: Clone,
     {
-        match self {
-            Self::Static(opt) => opt.clone(),
-            Self::Signal(sig) => sig.get(),
-            Self::SignalSome(sig) => Some(sig.get()),
-            Self::Memo(memo) => memo.get(),
-            Self::MemoSome(memo) => Some(memo.get()),
-            Self::Derived(func) => func(),
+        if let Self::Static(opt) = self {
+            return opt.clone();
         }
+        self.get_reactive()
+    }
+
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn get_reactive(&self) -> Option<T>
+    where
+        T: Clone,
+    {
+        if let Self::Derived(func) = self {
+            return func();
+        }
+        let mut out: Option<T> = None;
+        self.with_reactive_dyn(&mut |opt| {
+            out = opt.cloned();
+        });
+        out
     }
 
     /// Converts this optional prop into a scope-owned 8-byte `Copy` [`CopyProp<Option<T>>`].
-    #[inline]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn into_copy(self) -> CopyProp<Option<T>>
     where
         T: Clone,
@@ -207,18 +278,37 @@ impl TextProp {
     #[track_caller]
     #[inline]
     pub fn with_str<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+        if let Self::Static(c) = self {
+            return f(c.as_ref());
+        }
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        self.with_str_reactive_dyn(&mut |s| {
+            if let Some(f) = f.take() {
+                out = Some(f(s));
+            }
+        });
+        match out {
+            Some(r) => r,
+            None => unreachable!(),
+        }
+    }
+
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn with_str_reactive_dyn(&self, f: &mut dyn FnMut(&str)) {
         match self {
             Self::Static(c) => f(c.as_ref()),
-            Self::SignalFlat(sig) => sig.with_view(f),
-            Self::SignalString(sig) => sig.with(|s| f(s.as_str())),
-            Self::SignalCow(sig) => sig.with(|c| f(c.as_ref())),
-            Self::SignalStaticStr(sig) => sig.with(|s| f(s)),
-            Self::MemoString(memo) => memo.with(|s| f(s.as_str())),
-            Self::MemoCow(memo) => memo.with(|c| f(c.as_ref())),
-            Self::MemoStaticStr(memo) => memo.with(|s| f(s)),
+            Self::SignalFlat(sig) => sig.with_view(|s| f(s)),
+            Self::SignalString(sig) => read_signal_as_str(*sig, f),
+            Self::SignalCow(sig) => read_signal_as_str(*sig, f),
+            Self::SignalStaticStr(sig) => read_signal_as_str(*sig, f),
+            Self::MemoString(memo) => memo_as_str(*memo, f),
+            Self::MemoCow(memo) => memo_as_str(*memo, f),
+            Self::MemoStaticStr(memo) => memo_as_str(*memo, f),
             Self::Derived(func) => {
                 let c = func();
-                f(c.as_ref())
+                f(c.as_ref());
             }
         }
     }
@@ -227,13 +317,30 @@ impl TextProp {
     #[track_caller]
     #[inline]
     pub fn get(&self) -> Cow<'static, str> {
+        if let Self::Static(c) = self {
+            return c.clone();
+        }
+        self.get_reactive()
+    }
+
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn get_reactive(&self) -> Cow<'static, str> {
         match self {
             Self::Static(c) => c.clone(),
             Self::SignalFlat(sig) => sig.with_view(|s| Cow::Owned(s.to_owned())),
-            Self::SignalString(sig) => Cow::Owned(sig.get()),
+            Self::SignalString(sig) => {
+                let mut out = String::new();
+                read_signal_as_str(*sig, &mut |s| out = s.to_owned());
+                Cow::Owned(out)
+            }
             Self::SignalCow(sig) => sig.get(),
             Self::SignalStaticStr(sig) => Cow::Borrowed(sig.get()),
-            Self::MemoString(memo) => Cow::Owned(memo.get()),
+            Self::MemoString(memo) => {
+                let mut out = String::new();
+                memo_as_str(*memo, &mut |s| out = s.to_owned());
+                Cow::Owned(out)
+            }
             Self::MemoCow(memo) => memo.get(),
             Self::MemoStaticStr(memo) => Cow::Borrowed(memo.get()),
             Self::Derived(func) => func(),
@@ -241,20 +348,14 @@ impl TextProp {
     }
 
     /// Converts into a scope-owned `CopyProp<Cow<'static, str>>` freed on `ScopeId` dispose.
-    #[inline]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn into_copy(self) -> CopyProp<Cow<'static, str>> {
         match self {
             Self::Static(c) => CopyProp::from_static(c),
             Self::SignalCow(sig) => CopyProp::from_read_signal(sig),
             Self::MemoCow(memo) => CopyProp::from_memo(memo),
-            Self::SignalFlat(sig) => {
-                CopyProp::from_derived(move || sig.with_view(|s| Cow::Owned(s.to_owned())))
-            }
-            Self::SignalString(sig) => CopyProp::from_derived(move || Cow::Owned(sig.get())),
-            Self::SignalStaticStr(sig) => CopyProp::from_derived(move || Cow::Borrowed(sig.get())),
-            Self::MemoString(memo) => CopyProp::from_derived(move || Cow::Owned(memo.get())),
-            Self::MemoStaticStr(memo) => CopyProp::from_derived(move || Cow::Borrowed(memo.get())),
             Self::Derived(func) => CopyProp::from_derived(func),
+            other => CopyProp::from_derived(move || other.get_reactive()),
         }
     }
 }
@@ -313,24 +414,43 @@ impl OptTextProp {
     #[track_caller]
     #[inline]
     pub fn with_str<R>(&self, f: impl FnOnce(Option<&str>) -> R) -> R {
+        if let Self::Static(opt) = self {
+            return f(opt.as_deref());
+        }
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        self.with_str_reactive_dyn(&mut |s| {
+            if let Some(f) = f.take() {
+                out = Some(f(s));
+            }
+        });
+        match out {
+            Some(r) => r,
+            None => unreachable!(),
+        }
+    }
+
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn with_str_reactive_dyn(&self, f: &mut dyn FnMut(Option<&str>)) {
         match self {
             Self::Static(opt) => f(opt.as_deref()),
             Self::SignalFlat(sig) => sig.with_view(|s| f(Some(s))),
-            Self::SignalString(sig) => sig.with(|s| f(Some(s.as_str()))),
-            Self::SignalOptString(sig) => sig.with(|opt| f(opt.as_deref())),
-            Self::SignalCow(sig) => sig.with(|c| f(Some(c.as_ref()))),
-            Self::SignalOptCow(sig) => sig.with(|opt| f(opt.as_deref())),
-            Self::SignalStaticStr(sig) => sig.with(|s| f(Some(s))),
-            Self::SignalOptStaticStr(sig) => sig.with(|opt| f(*opt)),
-            Self::MemoString(memo) => memo.with(|s| f(Some(s.as_str()))),
-            Self::MemoOptString(memo) => memo.with(|opt| f(opt.as_deref())),
-            Self::MemoCow(memo) => memo.with(|c| f(Some(c.as_ref()))),
-            Self::MemoOptCow(memo) => memo.with(|opt| f(opt.as_deref())),
-            Self::MemoStaticStr(memo) => memo.with(|s| f(Some(s))),
-            Self::MemoOptStaticStr(memo) => memo.with(|opt| f(*opt)),
+            Self::SignalString(sig) => read_signal_as_str(*sig, &mut |s| f(Some(s))),
+            Self::SignalOptString(sig) => read_signal_opt_str(*sig, f),
+            Self::SignalCow(sig) => read_signal_as_str(*sig, &mut |s| f(Some(s))),
+            Self::SignalOptCow(sig) => read_signal_opt_str(*sig, f),
+            Self::SignalStaticStr(sig) => read_signal_as_str(*sig, &mut |s| f(Some(s))),
+            Self::SignalOptStaticStr(sig) => read_signal_opt_str(*sig, f),
+            Self::MemoString(memo) => memo_as_str(*memo, &mut |s| f(Some(s))),
+            Self::MemoOptString(memo) => memo_opt_str(*memo, f),
+            Self::MemoCow(memo) => memo_as_str(*memo, &mut |s| f(Some(s))),
+            Self::MemoOptCow(memo) => memo_opt_str(*memo, f),
+            Self::MemoStaticStr(memo) => memo_as_str(*memo, &mut |s| f(Some(s))),
+            Self::MemoOptStaticStr(memo) => memo_opt_str(*memo, f),
             Self::Derived(func) => {
                 let opt = func();
-                f(opt.as_deref())
+                f(opt.as_deref());
             }
         }
     }
@@ -339,17 +459,42 @@ impl OptTextProp {
     #[track_caller]
     #[inline]
     pub fn get(&self) -> Option<Cow<'static, str>> {
+        if let Self::Static(opt) = self {
+            return opt.clone();
+        }
+        self.get_reactive()
+    }
+
+    #[track_caller]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn get_reactive(&self) -> Option<Cow<'static, str>> {
         match self {
             Self::Static(opt) => opt.clone(),
             Self::SignalFlat(sig) => sig.with_view(|s| Some(Cow::Owned(s.to_owned()))),
-            Self::SignalString(sig) => Some(Cow::Owned(sig.get())),
-            Self::SignalOptString(sig) => sig.get().map(Cow::Owned),
+            Self::SignalString(sig) => {
+                let mut out = String::new();
+                read_signal_as_str(*sig, &mut |s| out = s.to_owned());
+                Some(Cow::Owned(out))
+            }
+            Self::SignalOptString(sig) => {
+                let mut out = None;
+                read_signal_opt_str(*sig, &mut |opt| out = opt.map(|s| Cow::Owned(s.to_owned())));
+                out
+            }
             Self::SignalCow(sig) => Some(sig.get()),
             Self::SignalOptCow(sig) => sig.get(),
             Self::SignalStaticStr(sig) => Some(Cow::Borrowed(sig.get())),
             Self::SignalOptStaticStr(sig) => sig.get().map(Cow::Borrowed),
-            Self::MemoString(memo) => Some(Cow::Owned(memo.get())),
-            Self::MemoOptString(memo) => memo.get().map(Cow::Owned),
+            Self::MemoString(memo) => {
+                let mut out = String::new();
+                memo_as_str(*memo, &mut |s| out = s.to_owned());
+                Some(Cow::Owned(out))
+            }
+            Self::MemoOptString(memo) => {
+                let mut out = None;
+                memo_opt_str(*memo, &mut |opt| out = opt.map(|s| Cow::Owned(s.to_owned())));
+                out
+            }
             Self::MemoCow(memo) => Some(memo.get()),
             Self::MemoOptCow(memo) => memo.get(),
             Self::MemoStaticStr(memo) => Some(Cow::Borrowed(memo.get())),
@@ -359,36 +504,47 @@ impl OptTextProp {
     }
 
     /// Converts into a scope-owned `CopyProp<Option<Cow<'static, str>>>` freed on `ScopeId` dispose.
-    #[inline]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn into_copy(self) -> CopyProp<Option<Cow<'static, str>>> {
         match self {
             Self::Static(opt) => CopyProp::from_static(opt),
             Self::SignalOptCow(sig) => CopyProp::from_read_signal(sig),
             Self::MemoOptCow(memo) => CopyProp::from_memo(memo),
-            Self::SignalFlat(sig) => {
-                CopyProp::from_derived(move || sig.with_view(|s| Some(Cow::Owned(s.to_owned()))))
-            }
-            Self::SignalString(sig) => CopyProp::from_derived(move || Some(Cow::Owned(sig.get()))),
-            Self::SignalOptString(sig) => {
-                CopyProp::from_derived(move || sig.get().map(Cow::Owned))
-            }
-            Self::SignalCow(sig) => CopyProp::from_derived(move || Some(sig.get())),
-            Self::SignalStaticStr(sig) => {
-                CopyProp::from_derived(move || Some(Cow::Borrowed(sig.get())))
-            }
-            Self::SignalOptStaticStr(sig) => {
-                CopyProp::from_derived(move || sig.get().map(Cow::Borrowed))
-            }
-            Self::MemoString(memo) => CopyProp::from_derived(move || Some(Cow::Owned(memo.get()))),
-            Self::MemoOptString(memo) => CopyProp::from_derived(move || memo.get().map(Cow::Owned)),
-            Self::MemoCow(memo) => CopyProp::from_derived(move || Some(memo.get())),
-            Self::MemoStaticStr(memo) => {
-                CopyProp::from_derived(move || Some(Cow::Borrowed(memo.get())))
-            }
-            Self::MemoOptStaticStr(memo) => {
-                CopyProp::from_derived(move || memo.get().map(Cow::Borrowed))
-            }
             Self::Derived(func) => CopyProp::from_derived(func),
+            other => CopyProp::from_derived(move || other.get_reactive()),
         }
     }
+}
+
+#[track_caller]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn read_signal_as_str<S: AsRef<str> + 'static>(
+    sig: ReadSignal<S>,
+    f: &mut dyn FnMut(&str),
+) {
+    sig.with(|s| f(s.as_ref()));
+}
+
+#[track_caller]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn memo_as_str<S: AsRef<str> + 'static>(memo: Memo<S>, f: &mut dyn FnMut(&str)) {
+    memo.with(|s| f(s.as_ref()));
+}
+
+#[track_caller]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn read_signal_opt_str<S: AsRef<str> + 'static>(
+    sig: ReadSignal<Option<S>>,
+    f: &mut dyn FnMut(Option<&str>),
+) {
+    sig.with(|opt| f(opt.as_ref().map(AsRef::as_ref)));
+}
+
+#[track_caller]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn memo_opt_str<S: AsRef<str> + 'static>(
+    memo: Memo<Option<S>>,
+    f: &mut dyn FnMut(Option<&str>),
+) {
+    memo.with(|opt| f(opt.as_ref().map(AsRef::as_ref)));
 }

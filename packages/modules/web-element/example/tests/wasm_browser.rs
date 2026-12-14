@@ -28,7 +28,8 @@ fn register_nv_status_card_element() {
                     this.classList.add("hydrated");
                     this._render();
                 }
-                attributeChangedCallback() {
+                attributeChangedCallback(name, previous, next) {
+                    if (previous === next) this.setAttribute("data-replayed", name);
                     this._render();
                 }
                 _render() {
@@ -65,6 +66,10 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
     let window = web_sys::window().expect("window");
     let doc = window.document().expect("document");
     let body = doc.body().expect("body");
+    let sheet = doc.create_element("style").expect("style");
+    sheet.set_text_content(Some(include_str!("../web/status-card.css")));
+    body.append_child(&sheet)
+        .expect("install the showcase stylesheet");
     let mount = doc.create_element("div").expect("create mount div");
     mount.set_id("web-element-browser-test");
     body.append_child(&mount).expect("append mount div");
@@ -74,9 +79,22 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
     handle.flush();
 
     let card = doc
-        .query_selector(&format!("nv-status-card[data-testid='{STATUS_CARD_TEST_ID}']"))
+        .query_selector(&format!(
+            "nv-status-card[data-testid='{STATUS_CARD_TEST_ID}']"
+        ))
         .expect("query custom element")
         .expect("nv-status-card element mounted");
+
+    let computed = |property| {
+        window
+            .get_computed_style(&card)
+            .expect("computed style")
+            .expect("mounted card")
+            .get_property_value(property)
+            .expect("CSS property")
+    };
+    assert_eq!(computed("--accent").trim(), "#38bdf8");
+    assert_eq!(computed("padding-top"), "12px");
 
     // 1. Custom element upgraded with Shadow DOM and component-added `hydrated` class token.
     assert!(
@@ -93,6 +111,10 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
         card.get_attribute("class")
     );
     assert_eq!(card.get_attribute("tone").as_deref(), Some("info"));
+    let classes = card.class_list();
+    assert!(
+        classes.contains("nv") && classes.contains("status-card") && classes.contains("is-idle")
+    );
     assert_eq!(
         card.get_attribute("label").as_deref(),
         Some("Build queue idle")
@@ -118,6 +140,9 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
     click_by_testid(&doc, "btn-cycle-tone");
     handle.flush();
     assert_eq!(card.get_attribute("tone").as_deref(), Some("success"));
+    assert_eq!(computed("--accent").trim(), "#22c55e");
+    assert!(!classes.contains("is-idle") && classes.contains("is-ready"));
+    assert!(classes.contains("status-card") && classes.contains("hydrated"));
     assert_eq!(
         card.get_attribute("label").as_deref(),
         Some("All checks passed")
@@ -129,6 +154,11 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
     handle.flush();
     assert_eq!(card.get_attribute("count").as_deref(), Some("2"));
     assert_eq!(
+        card.get_attribute("data-replayed"),
+        None,
+        "unchanged attributes must not fire callbacks"
+    );
+    assert_eq!(
         shadow.text_content().as_deref(),
         Some("tone=success|label=All checks passed|count=2|state=active")
     );
@@ -138,6 +168,7 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
     click_by_testid(&doc, "btn-toggle-style");
     handle.flush();
     let class_after = card.get_attribute("class").unwrap_or_default();
+    assert!(classes.contains("status-card") && classes.contains("is-ready"));
     assert_ne!(
         class_before, class_after,
         "core style toggle must update core class tokens on <nv-status-card>"
@@ -146,6 +177,18 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
         card.class_list().contains("hydrated"),
         "ADR-019: component-added 'hydrated' token must survive core class update: {class_before:?} -> {class_after:?}"
     );
+
+    // Unlayered normal CSS overrides a layered TypedStyle declaration, even
+    // with zero selector specificity. Removing it restores the shared style.
+    assert_eq!(computed("padding-top"), "18px");
+    let override_sheet = doc.create_element("style").expect("override style");
+    override_sheet.set_text_content(Some(":where(.status-card){padding-top:7px}"));
+    body.append_child(&override_sheet)
+        .expect("install override");
+    assert_eq!(computed("padding-top"), "7px");
+    override_sheet.remove();
+    assert_eq!(computed("padding-top"), "18px");
+    assert_eq!(computed("--accent").trim(), "#22c55e");
 
     // Toggle style back and verify `hydrated` still survives.
     click_by_testid(&doc, "btn-toggle-style");
@@ -186,6 +229,8 @@ fn web_element_custom_tag_sanitization_handoff_and_hydrated_class_preservation()
         Some(ELEMENT_OWNED_ARIA_LABEL)
     );
 
+    assert_eq!(card.get_attribute("data-replayed"), None);
+    sheet.remove();
     drop(handle);
     let _ = body.remove_child(&mount);
 }

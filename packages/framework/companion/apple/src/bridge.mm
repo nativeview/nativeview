@@ -11,14 +11,20 @@ namespace {
 
 constexpr size_t kMaxPendingUrls = 16u;
 
-bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0; i < prefix.size(); ++i) {
-    const unsigned char a = static_cast<unsigned char>(s[i]);
-    const unsigned char b = static_cast<unsigned char>(prefix[i]);
-    if (std::tolower(a) != std::tolower(b)) return false;
+bool equals_ascii_ci(std::string_view a, std::string_view b) noexcept {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(a[i])) !=
+        std::tolower(static_cast<unsigned char>(b[i]))) {
+      return false;
+    }
   }
   return true;
+}
+
+bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
+  if (s.size() < prefix.size()) return false;
+  return equals_ascii_ci(s.substr(0, prefix.size()), prefix);
 }
 
 std::string_view trim_ascii(std::string_view s) noexcept {
@@ -40,7 +46,16 @@ bool is_loopback_http_url(std::string_view s) noexcept {
   }
   const size_t colon = authority.find(':');
   std::string_view host = colon == std::string_view::npos ? authority : authority.substr(0, colon);
-  return (starts_with_ascii_ci(host, "localhost") && host.size() == 9) || host == "127.0.0.1";
+  return equals_ascii_ci(host, "localhost") || host == "127.0.0.1";
+}
+
+bool is_pair_url(std::string_view raw) noexcept {
+  const std::string_view s = trim_ascii(raw);
+  if (!starts_with_ascii_ci(s, "nv://")) return false;
+  const std::string_view rest = s.substr(5);
+  const size_t sep = rest.find_first_of("/?#");
+  const std::string_view cmd = sep == std::string_view::npos ? rest : rest.substr(0, sep);
+  return equals_ascii_ci(cmd, "pair");
 }
 
 bool is_companion_url(std::string_view raw, bool allow_local_dev) noexcept {
@@ -50,9 +65,9 @@ bool is_companion_url(std::string_view raw, bool allow_local_dev) noexcept {
     const std::string_view rest = s.substr(5);
     const size_t sep = rest.find_first_of("/?#");
     const std::string_view cmd = sep == std::string_view::npos ? rest : rest.substr(0, sep);
-    return (cmd.size() == 4 && starts_with_ascii_ci(cmd, "home")) ||
-           (cmd.size() == 4 && starts_with_ascii_ci(cmd, "open")) ||
-           (cmd.size() == 4 && starts_with_ascii_ci(cmd, "pair"));
+    return equals_ascii_ci(cmd, "home") ||
+           equals_ascii_ci(cmd, "open") ||
+           equals_ascii_ci(cmd, "pair");
   }
   if (starts_with_ascii_ci(s, "https://")) return true;
   if (allow_local_dev && is_loopback_http_url(s)) return true;
@@ -61,14 +76,10 @@ bool is_companion_url(std::string_view raw, bool allow_local_dev) noexcept {
 
 uint32_t resolve_allow_local_dev() noexcept {
   if (const char *env = std::getenv("NV_COMPANION_ALLOW_LOCAL_DEV"); env != nullptr && env[0] != '\0') {
-    if (std::strcmp(env, "1") == 0 || starts_with_ascii_ci(env, "true")) return 1u;
-    if (std::strcmp(env, "0") == 0 || starts_with_ascii_ci(env, "false")) return 0u;
+    const std::string_view v = trim_ascii(env);
+    if (v == "1" || equals_ascii_ci(v, "true")) return 1u;
   }
-#if !defined(NDEBUG)
-  return 1u;
-#else
   return 0u;
-#endif
 }
 
 std::string resolve_data_root() noexcept {
@@ -159,10 +170,12 @@ void log_companion_error(const char *op, int32_t status) noexcept {
 bool ensure_companion_created() noexcept {
   BridgeState &st = state();
   if (st.handle != nullptr) return true;
-  st.allow_local_dev = resolve_allow_local_dev();
+  const uint32_t allow_local = resolve_allow_local_dev();
+  st.allow_local_dev.store(static_cast<int8_t>(allow_local != 0u ? 1 : 0), std::memory_order_release);
   const std::string root = resolve_data_root();
-  st.handle = nv_companion_create(to_str_slice(root), st.allow_local_dev);
+  st.handle = nv_companion_create(to_str_slice(root), allow_local);
   if (st.handle == nullptr) {
+    st.allow_local_dev.store(-1, std::memory_order_release);
     log_companion_error("nv_companion_create", NV_RUNTIME_INVALID_ARG);
     return false;
   }
@@ -223,6 +236,11 @@ bool bind_primary_surface(NvAppleComponentViewBase *root_view,
     return false;
   }
 
+  if (NvAppleComponentHost *prevHost = st.primary_host; prevHost != nil && prevHost != host) {
+    prevHost.onBeforeFrame = nil;
+    prevHost.onAfterFrame = nil;
+  }
+
   st.primary_view = root_view;
   st.primary_host = host;
   st.primary_surface_id = surface_id > 0u ? surface_id : 1u;
@@ -253,9 +271,11 @@ bool nv_companion_apple_open_url_utf8(const char *url_utf8) {
   if (url_utf8 == nullptr || url_utf8[0] == '\0') return false;
   using namespace nv::companion::apple;
   BridgeState &st = state();
-  const uint32_t allow_local = st.handle != nullptr ? st.allow_local_dev : resolve_allow_local_dev();
+  const int8_t cached_allow = st.allow_local_dev.load(std::memory_order_acquire);
+  const bool allow_local =
+      cached_allow >= 0 ? (cached_allow != 0) : (resolve_allow_local_dev() != 0u);
   const std::string_view sv(url_utf8);
-  if (!is_companion_url(sv, allow_local != 0u)) return false;
+  if (!is_companion_url(sv, allow_local)) return false;
 
   std::string owned(trim_ascii(sv));
   if ([NSThread isMainThread]) {
@@ -272,6 +292,32 @@ bool nv_companion_apple_open_url_utf8(const char *url_utf8) {
 bool nv_companion_apple_open_url(NSString *url) {
   if (url.length == 0) return false;
   return nv_companion_apple_open_url_utf8(url.UTF8String);
+}
+
+bool nv_companion_apple_route_url(NSString *url, bool allow_pre_attach) {
+  if (!nv_companion_apple_is_attached() && !allow_pre_attach) return false;
+  return nv_companion_apple_open_url(url);
+}
+
+bool nv_companion_apple_is_pair_url(NSString *url) {
+  if (url.length == 0) return false;
+  const char *utf8 = url.UTF8String;
+  return utf8 != nullptr && nv::companion::apple::is_pair_url(utf8);
+}
+
+bool nv_companion_apple_should_attach_for_pair(NSString *pair_connect) {
+  if (nv_companion_apple_has_pending_urls()) return true;
+  return pair_connect.length == 0 || nv_companion_apple_is_pair_url(pair_connect);
+}
+
+bool nv_companion_apple_is_attached(void) {
+  using namespace nv::companion::apple;
+  const BridgeState &st = state();
+  return st.primary_attached && st.handle != nullptr;
+}
+
+bool nv_companion_apple_has_pending_urls(void) {
+  return !nv::companion::apple::state().pending_urls.empty();
 }
 
 bool nv_companion_apple_go_home(void) {
@@ -345,9 +391,22 @@ void nv_companion_apple_teardown(void) {
   st.register_plugins = nullptr;
   st.register_ctx = nullptr;
   st.pending_urls.clear();
+  st.allow_local_dev.store(-1, std::memory_order_release);
   if (st.handle != nullptr) {
-    nv_companion_destroy(st.handle);
+    NvCompanion *h = st.handle;
     st.handle = nullptr;
+    nv_companion_destroy(h);
+  }
+}
+
+void nv_companion_apple_teardown_if_primary(const void *root_view) {
+  using namespace nv::companion::apple;
+  if (root_view == nullptr) return;
+  BridgeState &st = state();
+  if (!st.primary_attached) return;
+  NvAppleComponentViewBase *primary = st.primary_view;
+  if (primary != nil && (__bridge const void *)primary == root_view) {
+    nv_companion_apple_teardown();
   }
 }
 

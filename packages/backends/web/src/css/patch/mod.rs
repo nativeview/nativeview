@@ -9,8 +9,8 @@ use nativeview_store::{
     prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, Word,
 };
 use nativeview_tables::tables::{
-    BackgroundFillRes, GridItem, GridLayout, GridTracks, Interaction, Isolation, Layout, Scroll,
-    Transform, Typography, Visual,
+    BackdropFilter, BackgroundFillRes, BoxShadows, DropShadow, GridItem, GridLayout, GridTracks,
+    Interaction, Isolation, Layout, Scroll, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -76,7 +76,12 @@ struct PatchedTables<'a> {
     scw: &'a [Word],
     scm: &'a [u32],
     has_sc: bool,
+    dsw: &'a [Word],
+    has_ds: bool,
+    bfw: &'a [Word],
+    has_bf: bool,
     bg_fill_id: Option<ResourceId>,
+    box_shadows_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
     border_shape_id: Option<ResourceId>,
     font_variations_id: Option<ResourceId>,
@@ -326,6 +331,47 @@ fn emit_row_patch_decls(
         crate::css::write_transform_decls(&tf, true, out);
     }
 
+    if let (Some(store), Some(rid)) = (store, t.box_shadows_id) {
+        if rid.is_none() {
+            out.push_str("box-shadow:none;");
+        } else if let Some(shadows) = store.resource::<BoxShadows>(rid) {
+            if shadows.is_empty() {
+                out.push_str("box-shadow:none;");
+            } else {
+                out.push_str("box-shadow:");
+                crate::css::write_box_shadows(shadows.iter(), out);
+                out.push(';');
+            }
+        }
+    }
+
+    if t.has_ds {
+        let color = DropShadow::COLOR.get(t.dsw);
+        if color.a() == 0 {
+            out.push_str("filter:none;");
+        } else {
+            crate::css::paint::write_drop_shadow_css(
+                DropShadow::OFFSET_X.get(t.dsw),
+                DropShadow::OFFSET_Y.get(t.dsw),
+                DropShadow::BLUR_RADIUS.get(t.dsw),
+                color,
+                out,
+            );
+        }
+    }
+
+    if t.has_bf {
+        let blur = BackdropFilter::BLUR_RADIUS.get(t.bfw);
+        let sat = BackdropFilter::SATURATE.get(t.bfw);
+        let has_blur = blur.is_finite() && blur > 0.0;
+        let has_sat = sat.is_finite() && (sat - 1.0).abs() > 1e-4;
+        if !has_blur && !has_sat {
+            out.push_str("backdrop-filter:none;-webkit-backdrop-filter:none;");
+        } else {
+            crate::css::paint::write_backdrop_filter_css(blur, sat, out);
+        }
+    }
+
     if t.has_i && prop_written(t.im, Interaction::CURSOR) {
         out.push_str("cursor:");
         out.push_str(Interaction::CURSOR.get(t.iw).keyword());
@@ -341,6 +387,8 @@ const _: () = {
     assert!(GridItem::DESC.words() <= 8);
     assert!(Interaction::DESC.words() <= 8);
     assert!(Scroll::DESC.words() <= 16);
+    assert!(DropShadow::DESC.words() <= 8);
+    assert!(BackdropFilter::DESC.words() <= 4);
 };
 
 /// Emits compact CSS declarations for every patched field in a zero-copy [`RowPatchView`],
@@ -407,6 +455,16 @@ pub(crate) fn write_patch_decls_opts(
     scw[..scn].copy_from_slice(Scroll::DESC.defaults);
     let has_sc = patch.apply_table_with_mask::<Scroll>(&mut scw[..scn], &mut scm[..scn]);
 
+    let dsn = DropShadow::DESC.words();
+    let mut dsw = [0u32; 8];
+    dsw[..dsn].copy_from_slice(DropShadow::DESC.defaults);
+    let has_ds = patch.apply_table::<DropShadow>(&mut dsw[..dsn]);
+
+    let bfn = BackdropFilter::DESC.words();
+    let mut bfw = [0u32; 4];
+    bfw[..bfn].copy_from_slice(BackdropFilter::DESC.defaults);
+    let has_bf = patch.apply_table::<BackdropFilter>(&mut bfw[..bfn]);
+
     emit_row_patch_decls(
         PatchedTables {
             lw: &lw[..ln],
@@ -429,7 +487,12 @@ pub(crate) fn write_patch_decls_opts(
             scw: &scw[..scn],
             scm: &scm[..scn],
             has_sc,
+            dsw: &dsw[..dsn],
+            has_ds,
+            bfw: &bfw[..bfn],
+            has_bf,
             bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
+            box_shadows_id: patch.get_res_id(Visual::BOX_SHADOWS),
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
             border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),
             font_variations_id: patch.get_res_id(Typography::FONT_VARIATIONS),

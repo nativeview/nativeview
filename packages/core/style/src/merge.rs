@@ -34,6 +34,8 @@ impl TypedStyle {
             || self.box_shadows.is_some()
             || self.overflow_axes != 0
             || self.background_fill.is_some()
+            || self.drop_shadow.is_some()
+            || self.background_pattern.is_some()
             || self.clip_path.is_some()
             || self.border_shape.is_some()
     }
@@ -183,6 +185,9 @@ impl TypedStyle {
         }
         if let Some(v) = other.transform { self.transform = Some(v); }
         if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
+        if let Some(v) = other.drop_shadow { self.drop_shadow = Some(v); }
+        if let Some(v) = other.background_pattern { self.background_pattern = Some(v); }
+        if let Some(v) = other.backdrop_filter { self.backdrop_filter = Some(v); }
         if let Some(ref v) = other.clip_path { self.clip_path = Some(v.clone()); }
         match (&mut self.border_shape, &other.border_shape) {
             (dst, Some(v)) => *dst = Some(v.clone()),
@@ -220,6 +225,9 @@ impl TypedStyle {
         if let Some(v) = other.visibility { self.visibility = Some(v); }
         if let Some(v) = other.isolation { self.isolation = Some(v); }
         merge_arc_rules(&mut self.state_rules, &other.state_rules);
+        if other.rules_hook.0.is_some() {
+            self.rules_hook = other.rules_hook;
+        }
         self
     }
 

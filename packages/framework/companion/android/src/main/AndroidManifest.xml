@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="io.github.nativeview.companion.NvCompanionActivity"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustNothing|stateHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nv" android:host="open" />
+                <data android:scheme="nv" android:host="pair" />
+                <data android:scheme="nv" android:host="home" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="nativeview.org" android:pathPrefix="/docs" />
+                <data android:scheme="https" android:host="nativeview.org" android:pathPrefix="/examples" />
+                <data android:scheme="https" android:host="nativeview.org" android:pathPrefix="/open" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

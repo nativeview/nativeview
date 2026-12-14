@@ -61,6 +61,13 @@ assert_eq!(store.row::<Layout>(node).row_gap().value(), 8.0);
 assert_eq!(store.row::<Visual>(node).border_radius(), 12.0);
 ```
 
+## Feature Flags
+
+| Feature | Default | Description |
+| :--- | :---: | :--- |
+| `macros` | **Yes** | Re-exports compile-time style macros (`tw!`, `recipe!`, `define_tokens!`, `create_theme!`, `css_theme!`, `include_css_theme!`). |
+| `physics` | No | Enables spring and easing transition curves backed by `nativeview-physics`. |
+
 ## Architecture & Key Types
 
 - [`TypedStyle`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=TypedStyle) (aliased [`Style`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=Style)) — fluent binary style builder with bitmask field tracking

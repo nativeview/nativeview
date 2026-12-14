@@ -42,7 +42,7 @@ pub const BANNED_WASM_GUEST_CRATES: &[&str] = &[
     "nativeview-backend-web",
 ];
 
-fn shortest_chain_in_set<'g>(
+pub(super) fn shortest_chain_in_set<'g>(
     graph: &'g PackageGraph,
     root_id: &'g PackageId,
     target_id: &'g PackageId,

@@ -28,7 +28,7 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["DomRect", "HtmlDialogElement", "HtmlElement", "MouseEvent", "PointerEvent"] }
 
 [dev-dependencies]
-nativeview-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-engine = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

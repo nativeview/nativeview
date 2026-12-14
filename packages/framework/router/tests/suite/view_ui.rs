@@ -468,6 +468,18 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
             let n = self.calls.fetch_add(1, Ordering::Relaxed);
             Ok(Some(format!("nv://app/issues/{n}")))
         }
+        fn is_app_clip(&self) -> Result<bool, NvModStatus> {
+            Ok(false)
+        }
+        fn present_app_clip_overlay(
+            &self,
+            _position: nativeview_linking::AppClipOverlayPosition,
+        ) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn dismiss_app_clip_overlay(&self) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
     }
     let inf = Arc::new(InfiniteLinking {
         calls: AtomicUsize::new(0),

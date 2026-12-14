@@ -10,8 +10,8 @@ use bytes::Bytes;
 use http::StatusCode;
 use nativeview_abi::FrameId;
 use nativeview_backend_web::{
-    pre_hydration_replay_script_tag, push_async_boot_script, push_modulepreload_link,
-    push_query_payload_tag, push_stylesheet_links, PendingStreamSlot, ReplayScope,
+    pre_hydration_replay_script_tag, push_async_boot_script, push_attr_escaped,
+    push_modulepreload_link, push_query_payload_tag, PendingStreamSlot, ReplayScope,
     SsrDocumentOptions, StreamSlotState, StreamingDocumentOptions, StreamingError,
     StreamingShellOutput, StreamingSsrSession, WebBackend, PAGE_MOUNT_ID,
 };
@@ -53,6 +53,18 @@ pub(crate) fn flush_reactive_until_quiescent(
     Ok(())
 }
 
+fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
+    push_modulepreload_link(page.modulepreload_src.as_deref(), out);
+    for chunk in &page.extra_modulepreload_srcs {
+        push_modulepreload_link(Some(chunk.as_str()), out);
+    }
+    if let Some(wasm) = page.wasm_preload_src.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str("<link rel=\"preload\" href=\"");
+        push_attr_escaped(wasm, out);
+        out.push_str("\" as=\"fetch\" crossorigin>\n");
+    }
+}
+
 pub(crate) fn render_fast_path_html(
     page: &SsrPageOptions,
     backend: &WebBackend,
@@ -61,14 +73,13 @@ pub(crate) fn render_fast_path_html(
     state_snapshot: &[u8],
 ) -> String {
     let mut head_extra = String::new();
-    push_stylesheet_links(&page.stylesheet_links, &mut head_extra);
     if let Some(extra) = page.head_extra.as_deref().filter(|s| !s.is_empty()) {
         head_extra.push_str(extra);
         if !extra.ends_with('\n') {
             head_extra.push('\n');
         }
     }
-    push_modulepreload_link(page.modulepreload_src.as_deref(), &mut head_extra);
+    push_page_preloads(page, &mut head_extra);
 
     let nv0q_cap = dehydrated_nv0q.map_or(0, |b| b.len().saturating_mul(2));
     let mut body_scripts =
@@ -96,6 +107,7 @@ pub(crate) fn render_fast_path_html(
         title: page.title.clone(),
         description: page.description.clone(),
         lang: page.lang.clone(),
+        stylesheet_links: page.stylesheet_links.clone(),
         head_extra: (!head_extra.is_empty()).then_some(head_extra),
         body_scripts: Some(body_scripts),
         enable_event_replay: page.enable_event_replay,
@@ -121,7 +133,7 @@ fn prepare_streaming_session(
     doc_opts.style_nonce = page.style_nonce.clone();
 
     let mut head_scripts = String::new();
-    push_modulepreload_link(page.modulepreload_src.as_deref(), &mut head_scripts);
+    push_page_preloads(page, &mut head_scripts);
 
     let expected_slots: Vec<String> = shell_out
         .pending_slots
@@ -190,6 +202,7 @@ pub(crate) struct ReadySlotChunk {
 pub(crate) enum PreparedSsr {
     FastPath {
         status: StatusCode,
+        link_header: Option<String>,
         body: Bytes,
     },
     Streaming(Box<SsrStreamState>),
@@ -199,6 +212,7 @@ pub(crate) enum PreparedSsr {
 /// [`ErasedQueryClient`] `<QuerySuspense>` hydration stream.
 pub(crate) struct SsrStreamState {
     status: StatusCode,
+    link_header: Option<String>,
     surface: ReactiveSurface,
     backend: WebBackend,
     frame_id: u64,
@@ -252,6 +266,7 @@ impl PreparedSsr {
                 render_fast_path_html(page, &backend, surface.store(), None, &state_snapshot);
             return Ok(Self::FastPath {
                 status: page.status,
+                link_header: page.early_hints_link.clone(),
                 body: Bytes::from(html),
             });
         }
@@ -263,6 +278,7 @@ impl PreparedSsr {
 
         Ok(Self::Streaming(Box::new(SsrStreamState {
             status: page.status,
+            link_header: page.early_hints_link.clone(),
             surface,
             backend,
             frame_id,
@@ -311,6 +327,7 @@ impl PreparedSsr {
             );
             return Ok(Self::FastPath {
                 status: page.status,
+                link_header: page.early_hints_link.clone(),
                 body: Bytes::from(html),
             });
         }
@@ -335,6 +352,7 @@ impl PreparedSsr {
 
         Ok(Self::Streaming(Box::new(SsrStreamState {
             status: page.status,
+            link_header: page.early_hints_link.clone(),
             surface,
             backend,
             frame_id,
@@ -358,6 +376,11 @@ impl SsrStreamState {
     #[inline]
     pub(crate) fn status(&self) -> StatusCode {
         self.status
+    }
+
+    #[inline]
+    pub(crate) fn link_header(&self) -> Option<&str> {
+        self.link_header.as_deref()
     }
 
     #[inline]

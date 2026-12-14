@@ -22,7 +22,7 @@ fn make_single_scroller(
     content_w: f32,
     content_h: f32,
     profile: ScrollPhysicsProfile,
-) -> (NodeStore, LaidOutScene, NodeId) {
+) -> (NodeStore, LaidOutScene<TaffyStoreLayout>, NodeId) {
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

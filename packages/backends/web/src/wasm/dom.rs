@@ -24,7 +24,9 @@ impl WebBackend {
         }
         let mut backend = Self::new();
         backend.renderer.dom_shadow = crate::table_system::shadow::DomShadow::new(random_seed());
-        let _ = container.set_attribute(crate::document_host::MOUNT_ROOT_ATTR, "");
+        if container.get_attribute(crate::document_host::MOUNT_ROOT_ATTR).as_deref() != Some("") {
+            let _ = container.set_attribute(crate::document_host::MOUNT_ROOT_ATTR, "");
+        }
         if let Some(scope) = container
             .get_attribute(crate::document_host::MOUNT_ROOT_SCOPE_ATTR)
             .filter(|s| !s.trim().is_empty())
@@ -202,7 +204,7 @@ impl WebBackend {
                 continue;
             }
             let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
-            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, false, &mut retagged);
+            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, &mut retagged);
             if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
@@ -230,14 +232,16 @@ impl WebBackend {
                 && self.renderer.dom_shadow.inline_flags(id) == Some((store.is_inline(id), store.is_inline_context_root(id)))
                 && let Some(el) = self.live_elements.get(&id).cloned()
             {
-                let (tag, ns) = self.live_tag(store, id);
+                let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
                 if self.renderer.dom_shadow.tag_is(id, self.renderer.dom_shadow.tag_key(ns, tag)) {
                     self.sync_own_text_node(store, id, &el, tag);
                     core_muts += 1;
                     continue;
                 }
             }
-            if fx == effect::COMPOSITE {
+            if fx == effect::COMPOSITE
+                && !crate::css::layout_ext::node_uses_stylesheet_compositor(store, id)
+            {
                 if let Some(el) = self.live_elements.get(&id).cloned() {
                     apply_compositor_properties_live(store, id, &el);
                     // The CSSOM write changed the `style` attribute behind the shadow's back.
@@ -248,14 +252,14 @@ impl WebBackend {
                 }
                 continue;
             }
-            let (tag, ns) = self.live_tag(store, id);
+            let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
             // Unknown class flags (adopted element) count as a flip.
             let para_flipped = self
                 .renderer
                 .dom_shadow
                 .inline_flags(id)
                 .is_none_or(|(_, para)| para != store.is_inline_context_root(id));
-            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, true, &mut retagged);
+            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, &mut retagged);
             if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
@@ -338,7 +342,7 @@ impl WebBackend {
                 }
                 extra.remove();
             }
-            let (ptag, _) = self.live_tag(store, parent);
+            let (ptag, _) = self.renderer.registry().resolve_tag(store, parent);
             self.sync_own_text_node(store, parent, &parent_el, ptag);
             // Recursively resync `.nv-p` / `.nv-i` and `div <-> span` tags across transitions.
             let mut inline_retagged = Vec::new();
@@ -503,8 +507,8 @@ fn random_seed() -> u64 {
     if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok()) {
         let _ = crypto.get_random_values_with_u8_array(&mut bytes);
     }
-    match u64::from_le_bytes(bytes) {
-        0 => (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64,
-        seed => seed,
+    match nativeview_codec::ByteReader::new(&bytes).read_u64() {
+        Ok(seed) if seed != 0 => seed,
+        _ => (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64,
     }
 }

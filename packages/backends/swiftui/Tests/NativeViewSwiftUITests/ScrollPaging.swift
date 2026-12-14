@@ -282,4 +282,37 @@ final class NvScrollPagingTests: XCTestCase {
         XCTAssertEqual(MockRuntime.shared.scroll[scroller.raw]?.1 ?? -1, 130, accuracy: 0.5)
         XCTAssertTrue(snapEvents().isEmpty)
     }
+
+    @MainActor
+    func testScrollPrepareEventRoundTripAndListenerBit() throws {
+        let ev = NativeViewSwiftUI.NvEvent(
+            surfaceId: 3,
+            nodeId: 42,
+            timestampUs: 99,
+            kind: .scrollPrepare,
+            payload: .scroll(x: 10, y: 600, contentWidth: 320, contentHeight: 900)
+        )
+        let builder = EventBatchBuilder(events: [ev])
+        let decoded = builder.withValidated { $0.decodeEvents() }
+        XCTAssertEqual(decoded, [ev])
+
+        var b = SceneBuilder()
+        let root = b.node(rect: CGRect(x: 0, y: 0, width: 300, height: 300))
+        let scSub = b.node(parent: root, rect: CGRect(x: 0, y: 0, width: 300, height: 150))
+        let scUnsub = b.node(parent: root, rect: CGRect(x: 0, y: 150, width: 300, height: 150))
+        b.setChildren(root, [scSub, scUnsub])
+        b.sparse(NvTables.Scroll.key, words: NvTables.Scroll.words, defaults: NvTables.Scroll.defaults, scSub) { row in
+            SceneBuilder.setEvents(&row, eventsWord: NvTables.Scroll.eventsWord, NvTables.Scroll.Listeners.scroll | NvTables.Scroll.Listeners.prepare)
+        }
+        b.sparse(NvTables.Scroll.key, words: NvTables.Scroll.words, defaults: NvTables.Scroll.defaults, scUnsub) { row in
+            SceneBuilder.setEvents(&row, eventsWord: NvTables.Scroll.eventsWord, NvTables.Scroll.Listeners.scroll)
+        }
+        MockRuntime.shared.scene = b
+        let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
+        let flags = controller.store.withTables { t -> (Bool, Bool) in
+            (t.wantsScrollPrepare(t.scene.index(of: scSub)!), t.wantsScrollPrepare(t.scene.index(of: scUnsub)!))
+        }
+        XCTAssertEqual(flags?.0, true)
+        XCTAssertEqual(flags?.1, false)
+    }
 }

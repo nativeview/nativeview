@@ -89,6 +89,7 @@ dependencies {
     api("io.github.nativeview:nativeview-select-compose")
     api("io.github.nativeview:nativeview-shader-android")
     api("io.github.nativeview:nativeview-shader-compose")
+    api("io.github.nativeview:nativeview-share-android")
     api("io.github.nativeview:nativeview-slider-android")
     api("io.github.nativeview:nativeview-slider-compose")
     api("io.github.nativeview:nativeview-splash-android")
@@ -104,6 +105,7 @@ dependencies {
     api("io.github.nativeview:nativeview-toggle-android")
     api("io.github.nativeview:nativeview-toggle-compose")
     api("io.github.nativeview:nativeview-video-android")
+    api("io.github.nativeview:nativeview-video-compose")
     api("io.github.nativeview:nativeview-webview-android")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
@@ -112,6 +114,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.core:core:1.13.1")
 
     testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))

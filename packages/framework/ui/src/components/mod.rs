@@ -21,21 +21,41 @@ pub mod roles;
 pub mod selection;
 pub mod stylus;
 pub mod table;
+#[cfg(all(feature = "button", feature = "toggle"))]
 pub mod theme_studio;
 pub mod tree_view;
 #[cfg(feature = "virtual-list")]
 pub(crate) mod virtual_window;
 pub mod workbench;
 
-pub use inputs::{
-    actions, attachment_picker, drag_drop, form_view, forms, native_checkbox, native_color_picker,
-    native_slider, native_stepper, native_switch, radio, range_slider, slider, slider_state,
-    text as text_input,
-};
-pub use selection::{listbox, native_segmented_control, native_select};
+pub use inputs::{actions, drag_drop, form_view, forms, range_slider, slider, slider_state};
+#[cfg(feature = "button")]
+pub use inputs::{attachment_picker, radio};
+#[cfg(feature = "checkbox")]
+pub use inputs::native_checkbox;
+#[cfg(feature = "color-picker")]
+pub use inputs::native_color_picker;
+#[cfg(feature = "slider")]
+pub use inputs::native_slider;
+#[cfg(feature = "stepper")]
+pub use inputs::native_stepper;
+#[cfg(feature = "toggle")]
+pub use inputs::native_switch;
+#[cfg(feature = "text-input")]
+pub use inputs::text as text_input;
+pub use selection::listbox;
+#[cfg(feature = "segmented-control")]
+pub use selection::native_segmented_control;
+#[cfg(feature = "select")]
+pub use selection::native_select;
+#[cfg(all(feature = "overlays", feature = "text-input"))]
+pub use selection::combobox;
 #[cfg(feature = "overlays")]
-pub use selection::{combobox, combobox_state, select, select_state};
-pub use date::{native_date_picker, native_time_picker};
+pub use selection::{combobox_state, select, select_state};
+#[cfg(feature = "date-picker")]
+pub use date::native_date_picker;
+#[cfg(feature = "time-picker")]
+pub use date::native_time_picker;
 #[cfg(feature = "overlays")]
 pub use date::{
     calendar as date_picker_calendar, grid as date_picker_grid, input as date_picker_input,
@@ -43,14 +63,18 @@ pub use date::{
 };
 #[cfg(feature = "overlays")]
 pub use overlays::{bottom_sheet, bottom_sheet_state, context_menu, dropdown, hover_card, sheet};
-pub use feedback::{error_boundary, tooltip};
+pub use feedback::tooltip;
+#[cfg(feature = "button")]
+pub use feedback::error_boundary;
 #[cfg(feature = "overlays")]
 pub use feedback::{toast, tooltip_state};
 #[cfg(feature = "motion")]
 pub use layout::disclosure;
+#[cfg(feature = "button")]
+pub use layout::tabs;
 pub use layout::{
     collapsible, dock, foldable, keyboard_avoiding, navbar, safe_area, split_pane,
-    split_pane_state, tabs, titlebar,
+    split_pane_state, titlebar,
 };
 pub use titlebar::{use_titlebar_insets, TitlebarInsetsProvider, WindowTitlebar};
 pub use foldable::{
@@ -95,7 +119,7 @@ pub use code_editor::{
     CodeEditorConfig, CodeEditorHandle, CodeEditorState, CodeSelection, CodeSpan, CodeTokenKind,
     LineTokenizer, PieceTable,
 };
-#[cfg(all(feature = "overlays", feature = "virtual-list"))]
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 pub use command_palette::CommandPalette;
 pub use command_palette::{
     fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState, COMMAND_PALETTE_PAGE_STEP,
@@ -109,18 +133,24 @@ pub use data_grid::{
     DEFAULT_DATA_GRID_ROW_HEIGHT, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
 };
 pub use actions::{
-    Badge, BadgeVariant, Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction,
-    IconButton, NativeButton, PressAction, PressActivationKeys, Pressable, PressableValue,
-    ToggleAction,
+    Badge, BadgeVariant, ControlAction, PressAction, PressActivationKeys, ToggleAction,
 };
+#[cfg(feature = "button")]
+pub use actions::{
+    Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, IconButton, NativeButton,
+    Pressable, PressableValue,
+};
+#[cfg(feature = "button")]
 pub use attachment_picker::{AttachmentItem, AttachmentList, AttachmentPicker, AttachmentStatus};
 #[cfg(feature = "overlays")]
 pub use bottom_sheet::{
     BottomSheet, BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,
 };
+#[cfg(all(feature = "overlays", feature = "text-input"))]
+pub use combobox::Combobox;
 #[cfg(feature = "overlays")]
-pub use combobox::{
-    default_combobox_filter, Combobox, ComboboxAction, ComboboxOption, ComboboxState,
+pub use combobox_state::{
+    default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState,
 };
 #[cfg(feature = "overlays")]
 pub use date_picker::{
@@ -137,27 +167,44 @@ pub use navbar::{Navbar, Toolbar, ToolbarGroup, ToolbarVariant};
 pub use drag_drop::{Draggable, DropZone};
 #[cfg(feature = "overlays")]
 pub use dropdown::{DropdownMenu, MenuItem};
+#[cfg(feature = "button")]
 pub use error_boundary::{
     throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundary, ErrorBoundaryReset,
     ErrorContext, ErrorFallback, UiError, UiErrorReport,
 };
-pub use form_view::{
-    use_form_context, Form, FormField, FormHiddenField, FormSubmitButton, FormSubmitMethod,
-    FormSubmitPayload,
-};
-pub use forms::{Checkbox, CheckboxState, Input, Switch};
+pub use form_view::{use_form_context, Form, FormSubmitMethod, FormSubmitPayload};
+#[cfg(feature = "text-input")]
+pub use form_view::{FormField, FormHiddenField};
+#[cfg(feature = "button")]
+pub use form_view::FormSubmitButton;
+#[cfg(feature = "checkbox")]
+pub use forms::{Checkbox, CheckboxState};
+#[cfg(feature = "text-input")]
+pub use forms::Input;
+#[cfg(feature = "toggle")]
+pub use forms::Switch;
+#[cfg(feature = "checkbox")]
 pub use native_checkbox::{CheckboxValue, NativeCheckbox};
+#[cfg(feature = "color-picker")]
 pub use native_color_picker::{ColorPickerEvent, ColorPickerValue, NativeColorPicker};
+#[cfg(feature = "slider")]
 pub use native_slider::{NativeSlider, SliderEvent, SliderValue};
+#[cfg(feature = "stepper")]
 pub use native_stepper::{NativeStepper, StepperEvent, StepperValue};
+#[cfg(feature = "date-picker")]
 pub use native_date_picker::{DatePickerEvent, DatePickerValue, NativeDatePicker};
+#[cfg(feature = "time-picker")]
 pub use native_time_picker::{NativeTimePicker, TimePickerEvent, TimePickerValue};
+#[cfg(feature = "segmented-control")]
 pub use native_segmented_control::{
     NativeSegmentedControl, SegmentOptionItem, SegmentedControlEvent, SegmentedControlValue,
     SegmentedOptions,
 };
+#[cfg(feature = "select")]
 pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
+#[cfg(feature = "toggle")]
 pub use native_switch::{NativeSwitch, ToggleValue};
+#[cfg(feature = "text-input")]
 pub use text_input::{
     AutofillHint, InputKind, InputMode, NativeTextInput, TextInputEvent, TextInputSpan,
     TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
@@ -182,13 +229,29 @@ pub use overlays::{
 };
 pub use pan::{PanEvent, PanNodeExt, PanPhase};
 pub use primitives::{
-    external_link_modifier, icon_modifier, link_href_modifier, link_modifier, open_external_url,
-    provide_icon_registry, provide_linking_backend, AttributedText, ChartSelection, ChartView,
-    DateText, DateTextMode, DiffSpan, DiffSpanKind, Gauge, GaugeStyle, Icon, IconDef, IconFlags,
-    IconPack, IconRegistry, IconSize, IconSource, Image, ImageFit, ImageSampling, ImageSrc, Link,
-    LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService, NativeProgress, OwnedIconPack,
-    Progress, ProgressValue, ResolvedIcon, SpanIndicator, StaticIconPack, TextSpan, TextSpanTone,
+    AttributedText, DiffSpan, DiffSpanKind, SpanIndicator, TextSpan, TextSpanTone,
 };
+#[cfg(feature = "charts")]
+pub use primitives::{ChartSelection, ChartView};
+#[cfg(feature = "date-text")]
+pub use primitives::{DateText, DateTextMode};
+#[cfg(feature = "gauge")]
+pub use primitives::{Gauge, GaugeStyle};
+#[cfg(feature = "icons")]
+pub use primitives::{
+    icon_modifier, provide_icon_registry, Icon, IconDef, IconFlags, IconPack, IconRegistry,
+    IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
+};
+#[cfg(feature = "image")]
+pub use primitives::{Image, ImageFit, ImageSampling, ImageSrc};
+#[cfg(feature = "linking")]
+pub use primitives::{
+    external_link_modifier, link_href_modifier, link_modifier, open_external_url,
+    provide_linking_backend, Link, LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService,
+};
+#[cfg(feature = "progress")]
+pub use primitives::{NativeProgress, Progress, ProgressValue};
+#[cfg(feature = "button")]
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};
 #[cfg(feature = "overlays")]
 pub use select::Select;
@@ -210,7 +273,9 @@ pub use table::{
     Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
     TableHeaderScope, TableRow,
 };
+#[cfg(all(feature = "button", feature = "toggle"))]
 pub use theme_studio::ThemeStudio;
+#[cfg(feature = "button")]
 pub use tabs::{TabList, TabPanel, TabTrigger, TabsRoot};
 #[cfg(feature = "overlays")]
 pub use toast::{

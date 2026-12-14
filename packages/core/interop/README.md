@@ -68,6 +68,7 @@ assert_eq!(torn_down[1].surface_id, root);
 | `window` | **Yes** | Multi-window / flyout `WindowManager`, presentation modes, and zero-alloc flyout anchor placement. |
 | `channel` | **Yes** | Zero-copy binary pub/sub and retained shared-state bus (`NvChannelBus`). |
 | `reactive` | No | Bridges `TraitStore` and `TraitScopeContext` into `nativeview-reactive` signals (enables `traits`). |
+| `serde` | No | Opt-in `serde` derives on interop surface, window, and trait types (`nativeview-abi/serde`). |
 
 ## Architecture & Key Types
 

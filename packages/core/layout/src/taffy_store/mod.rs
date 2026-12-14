@@ -21,7 +21,7 @@ mod style;
 mod sync;
 mod transform_cb;
 
-pub use round::{round_to_pixel_grid, sanitize_scale_factor};
+use crate::pixel_grid::sanitize_scale_factor;
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -387,7 +387,7 @@ impl TaffyStoreLayout {
 
         // Unrounded layout runs in logical points, while committed `LayoutRect`s snap to the
         // physical pixel grid (`viewport.scale_factor`), matching `YogaLayoutEngine`.
-        let scale = round::sanitize_scale_factor(viewport.scale_factor);
+        let scale = sanitize_scale_factor(viewport.scale_factor);
         let vp_key = (root, viewport.width, viewport.height);
         if self.last_viewport != Some(vp_key) {
             if self.last_viewport.is_some_and(|(r, _, _)| r != root) {

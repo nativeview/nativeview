@@ -86,10 +86,9 @@ fn expand_themed_docs_picture(trimmed: &str) -> Option<String> {
     let asset = url.strip_prefix(DOCS_ASSET_PREFIX)?;
     let (base, ext) = if let Some(stem) = asset.strip_suffix(".svg") {
         (stem, "svg")
-    } else if let Some(stem) = asset.strip_suffix(".png") {
-        (stem, "png")
     } else {
-        return None;
+        let stem = asset.strip_suffix(".png")?;
+        (stem, "png")
     };
     if base.is_empty()
         || base == "logo"

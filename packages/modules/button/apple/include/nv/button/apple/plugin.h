@@ -2,6 +2,7 @@
 
 #import <nv/apple/table_plugin.h>
 
+#include <nv/button/nv_button_tables.generated.h>
 #include <nv/button/nv_button_values.generated.h>
 
 #include <cstdint>
@@ -31,6 +32,9 @@ struct ButtonProps {
 /// `InteractionEvent::Press`. When visual children exist (excluding `display: none`), mounts an
 /// interactive `NvAppleContainerView` so children are never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_button_view_component();
+bool measure_button_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::button::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::button::apple::make_button_view_component, NV_TABLE_BUTTON_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::button::apple::measure_button_leaf>)
 #endif

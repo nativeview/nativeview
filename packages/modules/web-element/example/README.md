@@ -4,6 +4,9 @@ Standalone Web/WASM and SSR showcase colocated inside `packages/modules/web-elem
 
 ## What It Exercises
 
+- **Existing CSS classes** — Cycle Tone changes the class list supplied by `.classes(...)`. The selectors in [status-card.css](./web/status-card.css) set the accent used by the Web Component's label and badges. Toggle the style to change the host's `TypedStyle` independently.
+- **CSS precedence** — The browser test loads the same accent stylesheet, then temporarily overrides the top padding with an unlayered `:where(.status-card)` rule. Removing the rule restores the padding from `TypedStyle`.
+- **Observed attributes** — Increment Count updates the component's `count` without firing its `tone` callback again.
 - **Custom element mounting (`<nv-status-card>`)**: attaches `WebElement` and `WebElementAttrs` (`tone`, `label`, `count`, optional `data-state`, and optional `aria-label`) via `table_effect`, backed by a registered Web Component with open Shadow DOM in [`web/index.html`](./web/index.html).
 - **Attribute sanitization**: includes an intentionally unsafe `onclick` attribute in `WebElementAttrs` and verifies that `WebElementWebSystem` strips it in both SSR and live DOM commits.
 - **Tag validation**: native SSR tests verify that valid custom tags emit `<nv-status-card>` while banned or invalid tags (`script`, `iframe`, `style`, `svg`, `1bad`, `bad tag`, empty string) are rejected and fall back to `<div>`.

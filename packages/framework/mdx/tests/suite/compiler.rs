@@ -451,26 +451,26 @@ fn syntax_highlighter_covers_all_required_languages() {
     let core_cases: &[(&str, &str, MdxTokenKind)] = &[
         ("rust", "#[inline]\npub fn run() { println!(\"hi\", 42); /* c */ }", MdxTokenKind::Macro),
         ("cpp", "#include <vector>\n@interface View\nint main() { return 0x10; }", MdxTokenKind::Attribute),
-        ("objc", "@interface View : NSObject\n@end", MdxTokenKind::Keyword),
         ("bash", "# comment\nexport FOO=\"bar\"\necho $FOO", MdxTokenKind::Macro),
         ("toml", "[package]\nname = \"nativeview-mdx\"\nedition = 2024 # ok", MdxTokenKind::Attribute),
         ("json", "{\"count\": 12, \"ok\": true}", MdxTokenKind::Number),
         ("yaml", "name: nativeview\nversion: 2\nenabled: true\n", MdxTokenKind::Attribute),
-        ("cmake", "add_library(nv STATIC ${SRCS})", MdxTokenKind::Keyword),
-        ("cmakelists", "set(FOO \"bar\")", MdxTokenKind::StringLit),
         ("html", "<div class=\"card\">Hello</div>", MdxTokenKind::StringLit),
         ("xml", "<root attr=\"1\"/>", MdxTokenKind::StringLit),
         ("css", ".card { color: #ff00aa; padding: 12px; }", MdxTokenKind::Number),
         ("sql", "SELECT id, name FROM docs WHERE score >= 42;", MdxTokenKind::Keyword),
         ("md", "# Heading\n\n`code` and **bold**\n", MdxTokenKind::Attribute),
-        ("go", "package main\nfunc main() { println(42) }\n", MdxTokenKind::Keyword),
-        ("zig", "const std = @import(\"std\");\npub fn main() void {}\n", MdxTokenKind::Keyword),
         ("diff", "@@ -1,2 +1,2 @@\n-old\n+new", MdxTokenKind::DiffAdd),
         ("patch", "--- a/file\n+++ b/file\n-old\n+new", MdxTokenKind::DiffDel),
     ];
 
     #[cfg(feature = "highlight-full")]
     let full_cases: &[(&str, &str, MdxTokenKind)] = &[
+        ("objc", "@interface View : NSObject\n@end", MdxTokenKind::Keyword),
+        ("cmake", "add_library(nv STATIC ${SRCS})", MdxTokenKind::Keyword),
+        ("cmakelists", "set(FOO \"bar\")", MdxTokenKind::StringLit),
+        ("go", "package main\nfunc main() { println(42) }\n", MdxTokenKind::Keyword),
+        ("zig", "const std = @import(\"std\");\npub fn main() void {}\n", MdxTokenKind::Keyword),
         ("swift", "@MainActor func draw() -> CGFloat { #available(iOS 17) }", MdxTokenKind::Macro),
         ("kotlin", "@Composable fun Counter(n: Int) = \"val\"", MdxTokenKind::Attribute),
         ("java", "public class App { int x = 7; }", MdxTokenKind::Keyword),

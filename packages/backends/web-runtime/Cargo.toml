@@ -16,8 +16,14 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Live `wasm32` positional SSR hydration (zero `ssr` / `base64` dependency).
+hydrate = ["nativeview-backend-web/hydrate"]
+# Server/client SSR rendering (`SsrOutput`, `SsrRenderResult`) and 0ms `WebSnapshotStore` persistence.
+ssr = ["nativeview-backend-web/ssr"]
 # Dev hot-reload WebSocket (`HotPatchMsg`) and `NvWireFrame` pairing client.
 dev = [
+    "hydrate",
+    "ssr",
     "nativeview-app/hot-reload",
     "nativeview-store/devtools",
     "nativeview-engine/devtools",
@@ -48,6 +54,8 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Node", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
 
 [dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
+nativeview-backend-web-runtime = { path = ".", features = ["ssr", "hydrate"] }
 nativeview-reactive = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

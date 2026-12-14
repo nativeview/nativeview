@@ -155,7 +155,11 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
       stack_.push_back(scrim);
     }
     const CGRect frame = CGRectMake(ov.x, ov.y, ov.width, ov.height);
-    set_view_frame(v, frame);
+    if (set_view_frame(v, frame)) {
+      sync_clip_path_mask(v.layer, frame.size);
+      sync_box_paint(v.layer, frame.size);
+      sync_outline_layer_host(v.layer);
+    }
 #if !TARGET_OS_OSX
     v.accessibilityViewIsModal = i == modal ? YES : NO;
     v.accessibilityElementsHidden = policy.is_inert(i) ? YES : NO;
@@ -167,7 +171,7 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
   NSArray<NvPlatformView *> *mounted = overlay.subviews;
   for (NSUInteger j = mounted.count; j-- > 0u;) {
     NvPlatformView *sv = mounted[j];
-    if (std::find(stack_.begin(), stack_.end(), sv) == stack_.end()) [sv removeFromSuperview];
+    if (std::find(stack_.begin(), stack_.end(), sv) == stack_.end()) detach_view(sv);
   }
   stack_views(overlay, stack_, [](NvPlatformView *) { return true; });
   overlay.nvActiveSubviewStart = modal_open ? active_start : 0u;
@@ -177,7 +181,7 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
 void TopLayerHost::clear() {
   if (overlay != nil) {
     NSArray<NvPlatformView *> *mounted = overlay.subviews;
-    for (NSUInteger j = mounted.count; j-- > 0u;) [mounted[j] removeFromSuperview];
+    for (NSUInteger j = mounted.count; j-- > 0u;) detach_view(mounted[j]);
     overlay.nvActiveSubviewStart = 0u;
   }
   scrims_.clear();

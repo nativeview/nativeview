@@ -123,12 +123,14 @@ router = [
 headless = [
     "core",
     "dep:nativeview-layout",
+    "nativeview-layout/taffy",
     "dep:nativeview-backend-headless",
 ]
 
 desktop = [
     "core",
     "dep:nativeview-layout",
+    "nativeview-layout/taffy",
     "dep:nativeview-resources",
     "dep:nativeview-runtime",
     "dep:nativeview-backend-skia",
@@ -174,6 +176,7 @@ desktop = [
     "dep:nativeview-toggle",
     "nativeview-toggle/layout",
     "dep:nativeview-toggle-skia",
+    "nativeview-tv?/runtime",
 ]
 
 gpu-canvas-skia = [
@@ -185,6 +188,7 @@ gpu-canvas-skia = [
 tui = [
     "core",
     "dep:nativeview-layout",
+    "nativeview-layout/taffy",
     "dep:nativeview-backend-tui",
     "dep:nativeview-motion",
     "nativeview-motion/compositor",
@@ -230,15 +234,53 @@ tui = [
     "dep:nativeview-toggle-tui",
 ]
 
-web = [
+web-core = [
     "core",
     "web-dom",
     "dep:nativeview-layout",
     "dep:nativeview-backend-web",
     "dep:nativeview-backend-web-runtime",
     "dep:nativeview-island",
+]
+
+web-html = [
+    "web-core",
     "dep:nativeview-web-html",
     "dep:nativeview-web-html-web",
+]
+
+web-accessibility = [
+    "web-core",
+    "dep:nativeview-accessibility",
+    "dep:nativeview-accessibility-web",
+]
+
+web-link = [
+    "web-core",
+    "dep:nativeview-linking",
+    "dep:nativeview-linking-web",
+]
+
+web-image = [
+    "web-core",
+    "dep:nativeview-image",
+    "dep:nativeview-image-web",
+]
+
+web-svg = [
+    "web-core",
+    "dep:nativeview-svg",
+    "dep:nativeview-svg-web",
+]
+
+web-motion = [
+    "web-core",
+    "dep:nativeview-motion",
+    "dep:nativeview-motion-web",
+]
+
+web-controls = [
+    "web-core",
     "dep:nativeview-button",
     "dep:nativeview-button-web",
     "dep:nativeview-checkbox",
@@ -265,8 +307,27 @@ web = [
     "dep:nativeview-toggle-web",
 ]
 
+web = [
+    "web-core",
+    "web-html",
+    "web-accessibility",
+    "web-link",
+    "web-image",
+    "web-svg",
+    "web-motion",
+    "web-controls",
+]
+
+web-hydrate = [
+    "web-core",
+    "nativeview-backend-web/hydrate",
+    "nativeview-backend-web-runtime/hydrate",
+]
+
 ssr = [
     "web",
+    "nativeview-backend-web/ssr",
+    "nativeview-backend-web-runtime/ssr",
     "dep:nativeview-ssr",
     "dep:nativeview-http-hyper",
     "dep:nativeview-server",
@@ -442,11 +503,12 @@ nativeview-sync-view = { workspace = true, optional = true }
 nativeview-sync-server = { version = "0.1.0", path = "../framework/sync-server", optional = true }
 nativeview-sync-web = { version = "0.1.0", path = "../framework/sync-web", optional = true }
 nativeview-timer = { version = "0.1.0", path = "../framework/timer", default-features = false, optional = true }
-nativeview-ui = { version = "0.1.0", path = "../framework/ui", default-features = false, features = ["virtual-list", "overlays", "motion", "web-html"], optional = true }
+nativeview-ui = { version = "0.1.0", path = "../framework/ui", default-features = false, features = ["all-widgets"], optional = true }
 nativeview-virtual-list = { workspace = true, optional = true }
 
 # Wave 1 capability modules
 nativeview-accessibility = { workspace = true, optional = true }
+nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-adaptive-paint = { workspace = true, optional = true }
 nativeview-button = { workspace = true, optional = true }
 nativeview-button-skia = { workspace = true, optional = true }
@@ -481,10 +543,13 @@ nativeview-gestures = { workspace = true, optional = true }
 nativeview-image = { workspace = true, optional = true }
 nativeview-image-skia = { workspace = true, optional = true }
 nativeview-image-tui = { workspace = true, optional = true }
+nativeview-image-web = { workspace = true, optional = true }
 nativeview-island = { workspace = true, optional = true }
 nativeview-linking = { workspace = true, optional = true }
+nativeview-linking-web = { workspace = true, optional = true }
 nativeview-media-fit = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, optional = true }
+nativeview-motion-web = { workspace = true, optional = true }
 nativeview-progress = { workspace = true, optional = true }
 nativeview-progress-skia = { workspace = true, optional = true }
 nativeview-progress-tui = { workspace = true, optional = true }
@@ -492,6 +557,7 @@ nativeview-shader = { workspace = true, optional = true }
 nativeview-shader-tui = { workspace = true, optional = true }
 nativeview-svg = { workspace = true, optional = true }
 nativeview-svg-tui = { workspace = true, optional = true }
+nativeview-svg-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-scroll-physics = { workspace = true, optional = true }
 nativeview-segmented-control = { workspace = true, optional = true }
@@ -526,7 +592,7 @@ nativeview-toggle = { workspace = true, optional = true }
 nativeview-toggle-skia = { workspace = true, optional = true }
 nativeview-toggle-tui = { workspace = true, optional = true }
 nativeview-toggle-web = { workspace = true, optional = true }
-nativeview-tv = { workspace = true, optional = true }
+nativeview-tv = { version = "0.1.0", path = "../modules/tv", default-features = false, optional = true }
 nativeview-web-auth = { workspace = true, optional = true }
 nativeview-web-html = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }

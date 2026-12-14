@@ -28,7 +28,7 @@ nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 

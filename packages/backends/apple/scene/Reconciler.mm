@@ -109,6 +109,9 @@ struct NvAppleAdapter {
   void register_plugin(std::shared_ptr<ComponentPlugin> plugin) {
     if (plugins.add(std::move(plugin)) && tree != nullptr) tree->force_resync();
   }
+  void register_lazy_plugin(apple::LazyPluginDescriptor desc) {
+    if (plugins.add_lazy(desc) && tree != nullptr) tree->force_resync();
+  }
 
   void begin_sync(const SceneReader &s, bool incremental) {
     ensure_containers();
@@ -235,8 +238,7 @@ struct NvAppleAdapter {
         if (notifyDestroy) [adapter nvWillDestroyNativeView:h.view forNodeId:u.id];
       }
       note_superview_children_changed(h.view);
-      nv::apple::remove_outline_layer(h.view.layer);
-      nv::apple::remove_box_shape_layers(h.view.layer);
+      nv::apple::remove_layer_style(h.view.layer);
       ids.erase((__bridge const void *)h.view);
       [h.view removeFromSuperview];
       h = AppleView{};
@@ -254,7 +256,7 @@ struct NvAppleAdapter {
       c.nvPointerEventsNone = v.style.pointer_events_none;
     }
     h.border_radius = v.style.border_shape_bytes.empty() ? v.style.border_radius : 0.0f;
-    apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size);
+    apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size, true);
     apple::apply_node_accessibility(h.view, v.kind, v.semantics);
   }
 
@@ -428,8 +430,7 @@ struct NvAppleAdapter {
       }
     }
     note_superview_children_changed(h.view);
-    nv::apple::remove_outline_layer(h.view.layer);
-    nv::apple::remove_box_shape_layers(h.view.layer);
+    nv::apple::remove_layer_style(h.view.layer);
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
     h = AppleView{};
@@ -451,13 +452,10 @@ struct NvAppleAdapter {
       if (dropped == nil) dropped = [NSMutableArray array];
       [dropped addObject:kv];
     }
-    for (NvPlatformView *kv in dropped) {
-      nv::apple::remove_outline_layer(kv.layer);
-      nv::apple::remove_box_shape_layers(kv.layer);
-      [kv removeFromSuperview];
-    }
+    for (NvPlatformView *kv in dropped) nv::apple::detach_view(kv);
     for (const AppleView *k : sorted) {
-      if (k->view.superview != container) [container addSubview:k->view];
+      if (k->view.superview == container) continue;
+      [container addSubview:k->view];
       nv::apple::sync_outline_layer_host(k->view.layer);
     }
     order(container, sorted);
@@ -489,7 +487,7 @@ struct NvAppleAdapter {
     if (moved) {
       nv::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
       nv::apple::sync_clip_path_mask(h.view.layer, local.size);
-      nv::apple::sync_box_shape_layers(h.view.layer, local.size);
+      nv::apple::sync_box_paint(h.view.layer, local.size);
     }
     nv::apple::sync_outline_layer_host(h.view.layer);
     if ([h.view conformsToProtocol:@protocol(NvContentBoxView)]) {
@@ -609,6 +607,7 @@ struct NvAppleAdapter {
 
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
+  nv::apple::remove_layer_style([_adapter.views nvHostRootView].layer);
   _adapter.prealloc.drain(_adapter.views, false);
   _adapter.plugins.clear_all_plugins();
   _adapter.has_paint_epoch = false;
@@ -628,6 +627,9 @@ struct NvAppleAdapter {
 - (void)notifyMemoryPressure:(NvMemoryPressureLevel)level { _adapter.prealloc.drain(_adapter.views, true); _adapter.plugins.notify_memory_pressure(level); }
 - (void)forceResync { _tree.force_resync(); }
 - (void)registerTablePlugin:(std::shared_ptr<ComponentPlugin>)plugin { _adapter.register_plugin(std::move(plugin)); }
+- (void)registerLazyTablePlugin:(apple::LazyPluginDescriptor)descriptor { _adapter.register_lazy_plugin(descriptor); }
+- (NSUInteger)registeredPluginCount { return _adapter.plugins.registered_count(); }
+- (NSUInteger)materializedPluginCount { return _adapter.plugins.materialized_count(); }
 
 - (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;

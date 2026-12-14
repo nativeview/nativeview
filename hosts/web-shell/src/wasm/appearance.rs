@@ -16,7 +16,7 @@ pub(crate) type HostThemeOverride = Rc<Cell<Option<(Option<ColorScheme>, Contras
 /// The live browser theme (defaults if the host cannot answer).
 pub(crate) fn live_theme(system_env: &WebSystemEnv) -> ThemeSnapshot { SystemEnvBackend::get_theme(system_env).map(ThemeSnapshot::from).unwrap_or_default() }
 
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 pub(crate) fn apply_host_theme_override_to_events(override_slot: &HostThemeOverride, evs: &mut [nativeview_backend_web_runtime::WebDirectEvent]) {
     let Some((scheme, contrast)) = override_slot.get() else { return };
     for ev in evs.iter_mut() {
@@ -54,7 +54,7 @@ pub(crate) fn dispatch_appearance(session: &mut WebAppSession, theme: ThemeSnaps
 
 /// Without host services, browser theme changes reach the session straight from the system-env
 /// host (with the host channel's override); `None` if the host cannot be created.
-#[cfg(not(feature = "web-host-services"))]
+#[cfg(not(feature = "host-hybrid-web"))]
 pub(crate) fn install_standalone_theme_watcher(session: Weak<RefCell<WebAppSession>>, theme_override: HostThemeOverride) -> Option<nativeview_system_env_web::SystemEnvObservation> {
     nativeview_system_env_web::observe(move |ev| {
         let nativeview_system_env::SystemEnvEvent::ThemeChanged(mut theme) = ev else { return };

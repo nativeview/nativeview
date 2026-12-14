@@ -34,18 +34,7 @@ pub const THEME_MODE_BOOT_SCRIPT: &str = "<script>try{var d=document.documentEle
 m=localStorage.getItem(\"nv-docs-theme-mode\");if(m===\"light\"||m===\"dark\")d.setAttribute(\"data-theme-mode\",m);else m=null;\
 d.setAttribute(\"data-nv-appearance\",(m||(q(\"(prefers-color-scheme: dark)\")?\"dark\":\"light\"))+(q(\"(prefers-contrast: more)\")?\"-hc\":\"\"))}catch(e){}</script>";
 
-/// `<html data-nv-appearance>` value of an appearance (`light`, `dark`, `light-hc`, `dark-hc`).
-pub const fn appearance_token(appearance: Appearance) -> &'static str {
-    match (appearance.scheme, appearance.contrast) {
-        (ColorScheme::Light, ContrastLevel::Standard) => "light",
-        (ColorScheme::Dark, ContrastLevel::Standard) => "dark",
-        (ColorScheme::Light, ContrastLevel::High) => "light-hc",
-        (ColorScheme::Dark, ContrastLevel::High) => "dark-hc",
-    }
-}
-
-/// Marker attribute of the node-override `<style>` the client removes after hydrating.
-pub const APPEARANCE_STYLE_ATTR: &str = "data-nv-docs-appearance";
+pub use crate::host::{APPEARANCE_STYLE_ATTR, appearance_token};
 
 /// The appearance static pages render in; every other one is emitted as overrides.
 const BASE: Appearance = Appearance { scheme: ColorScheme::Dark, contrast: ContrastLevel::Standard };

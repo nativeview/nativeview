@@ -561,3 +561,260 @@ fn root_viewport_layout_and_child_node_layout_do_not_fight_or_duplicate() {
     assert_eq!(root_last_w.get(), 640.0);
     assert_eq!(child_fires.get(), 1);
 }
+
+#[test]
+fn subpixel_scroll_and_prepare_commit_synchronously_in_one_pass() {
+    use nativeview_abi::{ScrollEventInput, ScrollPrepareEventInput};
+
+    let last_scroll = Rc::new(RefCell::new((0.0f32, 0.0f32)));
+    let last_prepare = Rc::new(RefCell::new((0.0f32, 0.0f32, 0.0f32, 0.0f32)));
+    let last_scroll_cb = Rc::clone(&last_scroll);
+    let last_prepare_cb = Rc::clone(&last_prepare);
+
+    let mut session = WebAppSession::new_reactive(
+        SurfaceId::ROOT,
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+            let scroll_y = LocalSignal::new(0.0f32);
+            let prep_y = LocalSignal::new(-1.0f32);
+            let ls = Rc::clone(&last_scroll_cb);
+            let lp = Rc::clone(&last_prepare_cb);
+            Node::new()
+                .test_id("scroller")
+                .on_scroll(move |ev| {
+                    let e = ev.event();
+                    *ls.borrow_mut() = (e.x(), e.y());
+                    scroll_y.set(e.y());
+                })
+                .on_scroll_prepare(move |ev| {
+                    let e = ev.event();
+                    *lp.borrow_mut() = (e.x(), e.y(), e.width(), e.height());
+                    prep_y.set(e.y());
+                })
+                .child(Text(move || {
+                    format!("sy={:.2} py={:.2}", scroll_y.get(), prep_y.get())
+                }))
+        }),
+        |_| {},
+        WebBackend::new(),
+        default_vp(),
+    );
+
+    session.render_initial().expect("frame 0");
+    assert_eq!(session.frame_id().0, 1);
+    assert!(session.render_html().contains("sy=0.00 py=-1.00"));
+
+    let scroller = session.store().get_by_test_id("scroller").expect("scroller node");
+
+    // 1. Subpixel DOM scroll event commits updated DOM synchronously in a single pump pass.
+    session.backend_mut().with_pending_events(|q| {
+        q.push_scroll(ScrollEventInput {
+            surface: SurfaceId::ROOT,
+            node: scroller,
+            timestamp: TimestampUs(100),
+            x: 12.25,
+            y: 245.5,
+            content_width: 800.0,
+            content_height: 4000.0,
+        });
+    });
+    let timing = session
+        .pump_events()
+        .expect("synchronous scroll pump")
+        .expect("scroll must commit a frame in 1 pass");
+    assert_eq!(timing.frame_id.0, 2);
+    assert_eq!(*last_scroll.borrow(), (12.25, 245.5));
+    assert!(
+        session.render_html().contains("sy=245.50 py=-1.00"),
+        "single-pass DOM commit must reflect subpixel scroll offset: {}",
+        session.render_html()
+    );
+
+    // 2. ScrollEvent::Prepare commits speculative pre-mount without altering scroll offset.
+    session.backend_mut().with_pending_events(|q| {
+        q.push_scroll_prepare(ScrollPrepareEventInput {
+            surface: SurfaceId::ROOT,
+            node: scroller,
+            timestamp: TimestampUs(200),
+            x: 0.0,
+            y: 800.25,
+            width: 800.0,
+            height: 600.0,
+        });
+    });
+    let prep_timing = session
+        .pump_events()
+        .expect("synchronous prepare pump")
+        .expect("prepare must commit a frame in 1 pass");
+    assert_eq!(prep_timing.frame_id.0, 3);
+    assert_eq!(*last_prepare.borrow(), (0.0, 800.25, 800.0, 600.0));
+    assert!(
+        session.render_html().contains("sy=245.50 py=800.25"),
+        "prepare must update prepared state without mutating scroll_y: {}",
+        session.render_html()
+    );
+}
+
+#[test]
+fn reentrant_scroll_events_drain_inline_and_continue_past_drain_cap_without_stranding() {
+    use nativeview_abi::{FrameId, ScrollEventInput};
+    use nativeview_backend_web_runtime::{
+        next_pump_after, PumpNext, ScheduleKind, WakeScheduler, WebSessionApp,
+    };
+    use nativeview_engine::{BackendApplyStats, BackendError};
+    use nativeview_store::{NodeId, NodeStore};
+    use std::any::Any;
+    use std::collections::VecDeque;
+
+    struct ReentrantCommitApp {
+        inner: ReactiveWebApp,
+        followups: Rc<RefCell<VecDeque<(NodeId, f32)>>>,
+    }
+
+    impl WebSessionApp for ReentrantCommitApp {
+        fn register_web_systems(&self, backend: &mut WebBackend) {
+            self.inner.register_web_systems(backend);
+        }
+        fn apply_initial_viewport(&mut self, surface_id: SurfaceId, viewport: Viewport) {
+            self.inner.apply_initial_viewport(surface_id, viewport);
+        }
+        fn store(&self) -> &NodeStore {
+            self.inner.store()
+        }
+        fn store_mut(&mut self) -> Option<&mut NodeStore> {
+            self.inner.store_mut()
+        }
+        fn dispatch_events(&mut self, events: nativeview_abi::ValidatedEvents<'_>) -> bool {
+            self.inner.dispatch_events(events)
+        }
+        fn poll_work(&mut self, waker: &Waker) -> bool {
+            self.inner.poll_work(waker)
+        }
+        fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+            self.inner.take_key_outcome()
+        }
+        fn commit_to_timed(
+            &mut self,
+            frame_id: FrameId,
+            backend: &mut WebBackend,
+        ) -> Result<(u64, BackendApplyStats), BackendError> {
+            let res = self.inner.commit_to_timed(frame_id, backend)?;
+            if let Some((node, y)) = self.followups.borrow_mut().pop_front() {
+                backend.with_pending_events(|q| {
+                    q.push_scroll(ScrollEventInput {
+                        surface: SurfaceId::ROOT,
+                        node,
+                        timestamp: TimestampUs(frame_id.0 * 10),
+                        x: 0.0,
+                        y,
+                        content_width: 800.0,
+                        content_height: 4000.0,
+                    });
+                });
+            }
+            Ok(res)
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+
+    let seen_offsets = Rc::new(RefCell::new(Vec::<f32>::new()));
+    let seen_cb = Rc::clone(&seen_offsets);
+    let followups = Rc::new(RefCell::new(VecDeque::<(NodeId, f32)>::new()));
+    let inner = ReactiveWebApp::new(
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+            let y_sig = LocalSignal::new(0.0f32);
+            let seen = Rc::clone(&seen_cb);
+            Node::new()
+                .test_id("reentrant-scroller")
+                .on_scroll(move |ev| {
+                    let y = ev.event().y();
+                    seen.borrow_mut().push(y);
+                    y_sig.set(y);
+                })
+                .child(Text(move || format!("y={:.0}", y_sig.get())))
+        }),
+        |_| {},
+    );
+    let mut session = WebAppSession::with_app(
+        SurfaceId::ROOT,
+        Box::new(ReentrantCommitApp {
+            inner,
+            followups: Rc::clone(&followups),
+        }),
+        WebBackend::new(),
+        default_vp(),
+    );
+    session.render_initial().expect("frame 0");
+    let scroller = session
+        .store()
+        .get_by_test_id("reentrant-scroller")
+        .expect("scroller");
+
+    // 1. Within MAX_EVENT_DRAIN_PASSES (3): 1 initial + 2 re-entrant commits drain in one pump_events().
+    followups.borrow_mut().extend([(scroller, 200.0), (scroller, 300.0)]);
+    session.backend_mut().with_pending_events(|q| {
+        q.push_scroll(ScrollEventInput {
+            surface: SurfaceId::ROOT,
+            node: scroller,
+            timestamp: TimestampUs(1),
+            x: 0.0,
+            y: 100.0,
+            content_width: 800.0,
+            content_height: 4000.0,
+        });
+    });
+    assert!(session.has_pending_events());
+    assert!(session.pump_events().expect("inline drain").is_some());
+    assert!(!session.has_pending_events(), "3 passes must drain cleanly");
+    assert_eq!(seen_offsets.borrow().as_slice(), &[100.0, 200.0, 300.0]);
+    assert!(session.render_html().contains("y=300"));
+    assert_eq!(next_pump_after(false, false, session.has_pending_events()), PumpNext::Done);
+
+    // 2. Exceeding MAX_EVENT_DRAIN_PASSES (3): 1 initial + 4 re-entrant events leave pending work
+    //    after pass 3; next_pump_after schedules Macrotask (never Done) and follow-up drains all.
+    seen_offsets.borrow_mut().clear();
+    followups
+        .borrow_mut()
+        .extend([(scroller, 20.0), (scroller, 30.0), (scroller, 40.0), (scroller, 50.0)]);
+    session.backend_mut().with_pending_events(|q| {
+        q.push_scroll(ScrollEventInput {
+            surface: SurfaceId::ROOT,
+            node: scroller,
+            timestamp: TimestampUs(2),
+            x: 0.0,
+            y: 10.0,
+            content_width: 800.0,
+            content_height: 4000.0,
+        });
+    });
+    let mut sched = WakeScheduler::new();
+    sched.on_direct_pump_enter().expect("direct pump");
+    assert!(session.pump_events().expect("capped drain").is_some());
+    let hit_event_cap = session.has_pending_events();
+    assert!(hit_event_cap, "4th re-entrant event must remain queued after MAX_EVENT_DRAIN_PASSES");
+    assert_eq!(seen_offsets.borrow().as_slice(), &[10.0, 20.0, 30.0]);
+    let next = next_pump_after(false, hit_event_cap, session.has_pending_events());
+    assert_eq!(next, PumpNext::Macrotask);
+    let (kind, token) = sched
+        .on_pump_exit(next)
+        .expect("pending events past cap must schedule Macrotask continuation");
+    assert_eq!(kind, ScheduleKind::Macrotask);
+
+    assert!(sched.on_scheduled_tick_enter(token));
+    assert!(session.pump_events().expect("continuation drain").is_some());
+    assert!(!session.has_pending_events());
+    assert_eq!(seen_offsets.borrow().as_slice(), &[10.0, 20.0, 30.0, 40.0, 50.0]);
+    assert!(session.render_html().contains("y=50"));
+    assert_eq!(
+        sched.on_pump_exit(next_pump_after(false, false, session.has_pending_events())),
+        None
+    );
+
+    // 3. Re-entrant event queued after pump_events (e.g. during async poll) schedules Microtask.
+    assert_eq!(next_pump_after(false, false, true), PumpNext::Microtask);
+    assert_eq!(next_pump_after(true, false, true), PumpNext::Macrotask);
+}

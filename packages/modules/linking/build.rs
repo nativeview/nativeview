@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         lib_name: "nv_linking_apple_core",
         frameworks: &["Foundation"],
         macos_frameworks: &["AppKit"],
-        ios_frameworks: &["UIKit"],
+        ios_frameworks: &["UIKit", "StoreKit"],
     });
     compile_win_core(&WinCoreConfig {
         source: "windows/core.c",

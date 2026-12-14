@@ -5,9 +5,12 @@ use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{AndroidShell, LinkMode, NvManifest};
 
+use super::apple::ios_device::{
+    resolve_asc_auth_from, validate_build_number, AscAuthKey, IosExportMethod,
+};
 use super::host_cache::HostShell;
 use super::options::{AppFeatureSelection, BuildProfileCliArgs};
-use super::signing::SigningCliArgs;
+use super::signing::{EnvLookup, OsEnv, SigningCliArgs};
 use crate::cargo_env::{absolutize_path_from, host_target_triple, BuildProfile};
 
 pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
@@ -107,6 +110,16 @@ pub(crate) struct AppBuildOptions {
     pub open: bool,
     pub dmg: bool,
     pub dry_run: bool,
+    pub companion: bool,
+    pub app_clip: bool,
+    pub build_number: Option<String>,
+    pub archive: bool,
+    pub export: Option<String>,
+    pub upload: bool,
+    pub submit: bool,
+    pub asc_key_path: Option<PathBuf>,
+    pub asc_key_id: Option<String>,
+    pub asc_issuer_id: Option<String>,
     pub profile_args: BuildProfileCliArgs,
     pub signing: SigningCliArgs,
 }
@@ -128,6 +141,8 @@ pub(crate) struct AppRunOptions {
     pub pair_only: bool,
     pub pair_uri: Option<String>,
     pub pair_dev: bool,
+    pub app_clip: bool,
+    pub clip_url: Option<String>,
     pub dry_run: bool,
     pub shell_args: Vec<String>,
     pub profile_args: BuildProfileCliArgs,
@@ -142,10 +157,14 @@ pub(crate) struct ResolvedBuildPlan {
     pub out_dir: PathBuf,
     pub release: bool,
     pub profile: BuildProfile,
+    pub clip_profile: Option<BuildProfile>,
     pub wire_enabled: bool,
     pub link_mode: LinkMode,
+    pub static_link: bool,
     pub no_default_features: bool,
     pub features: Vec<String>,
+    pub clip_crate: Option<super::apple::clip::ResolvedAppClipCrate>,
+    pub companion: bool,
     pub dmg: bool,
     pub signing: SigningCliArgs,
 }
@@ -165,7 +184,7 @@ pub(crate) enum BuiltAppArtifact {
     MacosApp {
         app_bundle: PathBuf,
         executable: PathBuf,
-        dylib: PathBuf,
+        dylib: Option<PathBuf>,
         bundle_id: String,
         dmg_path: Option<PathBuf>,
     },
@@ -178,11 +197,16 @@ pub(crate) enum BuiltAppArtifact {
     IosDeviceApp {
         xcodeproj_dir: PathBuf,
         app_bundle: Option<PathBuf>,
+        archive_path: Option<PathBuf>,
+        export_dir: Option<PathBuf>,
+        ipa_path: Option<PathBuf>,
+        uploaded: bool,
+        submission_id: Option<String>,
         framework_dir: Option<PathBuf>,
         bundle_id: String,
         team_id: Option<String>,
     },
-    DesktopStaged { shell_binary: PathBuf, app_dylib: PathBuf, shell: HostShell },
+    DesktopStaged { shell_binary: PathBuf, app_dylib: Option<PathBuf>, shell: HostShell },
     WebBundle { pwa_dir: PathBuf, extension_dir: Option<PathBuf> },
     WasmGuest {
         wasm_path: PathBuf,
@@ -194,6 +218,13 @@ pub(crate) enum BuiltAppArtifact {
         optimized: bool,
     },
     AndroidApk { apk_path: PathBuf, app_id: String, shell: AndroidShell },
+    CompanionPackage {
+        target: BuildTarget,
+        primary_artifact: PathBuf,
+        secondary_artifacts: Vec<PathBuf>,
+        signed: bool,
+        signing_summary: String,
+    },
 }
 
 pub(crate) fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
@@ -407,29 +438,43 @@ pub(crate) fn resolved_out_dir(
     target_dir.join(root).join(lib_name).join(seg)
 }
 
+/// Validated Apple build-number and iOS archive/export/upload/ASC options returned by
+/// [`validate_build_target_flags`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ValidatedIosBuildFlags {
+    pub build_number: Option<String>,
+    pub archive: bool,
+    pub export_method: Option<IosExportMethod>,
+    pub upload: bool,
+    pub submit: bool,
+    pub asc_auth: Option<AscAuthKey>,
+}
+
 pub(crate) fn validate_build_target_flags(
     target: BuildTarget,
-    shell: Option<HostShell>,
-    has_platforms: bool,
-    xcode_only: bool,
-    open: bool,
-    has_team: bool,
-    pair_only: bool,
-    dmg: bool,
-) -> Result<(), String> {
-    if has_platforms {
+    opts: &AppBuildOptions,
+) -> Result<ValidatedIosBuildFlags, String> {
+    validate_build_target_flags_with_env(target, opts, &OsEnv)
+}
+
+pub(crate) fn validate_build_target_flags_with_env(
+    target: BuildTarget,
+    opts: &AppBuildOptions,
+    env: &dyn EnvLookup,
+) -> Result<ValidatedIosBuildFlags, String> {
+    if opts.platforms.is_some() {
         return Err(format!(
             "--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg (got --target {})",
             target.as_str()
         ));
     }
-    if (xcode_only || open) && target != BuildTarget::Ios {
+    if (opts.xcode_only || opts.open) && target != BuildTarget::Ios {
         return Err(format!(
             "--xcode-only and --open are only supported with --target ios (got --target {})",
             target.as_str()
         ));
     }
-    if has_team
+    if opts.team.is_some()
         && !matches!(target, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
     {
         return Err(format!(
@@ -437,7 +482,7 @@ pub(crate) fn validate_build_target_flags(
             target.as_str()
         ));
     }
-    if pair_only
+    if opts.pair_only
         && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Android | BuildTarget::AndroidSim)
     {
         return Err(format!(
@@ -445,18 +490,93 @@ pub(crate) fn validate_build_target_flags(
             target.as_str()
         ));
     }
-    if dmg {
-        if target != BuildTarget::Macos {
-            return Err(format!(
-                "--dmg is only supported with --target macos (got --target {})",
-                target.as_str()
-            ));
-        }
-        if shell == Some(HostShell::Tui) {
-            return Err("--dmg requires a macOS `.app` bundle and cannot be used with --shell tui".to_owned());
-        }
+    if opts.dmg && target != BuildTarget::Macos {
+        return Err(format!(
+            "--dmg is only supported with --target macos (got --target {})",
+            target.as_str()
+        ));
     }
-    Ok(())
+    if opts.app_clip && !matches!(target, BuildTarget::Ios | BuildTarget::IosSim) {
+        return Err(format!(
+            "--app-clip is only supported with --target ios or --target ios-sim (got --target {})",
+            target.as_str()
+        ));
+    }
+    let build_number = match opts.build_number.as_deref() {
+        Some(raw) => {
+            if !matches!(target, BuildTarget::Ios | BuildTarget::IosSim | BuildTarget::Macos) {
+                return Err(format!(
+                    "--build-number is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
+                    target.as_str()
+                ));
+            }
+            Some(validate_build_number(raw)?)
+        }
+        None => None,
+    };
+
+    let has_asc_cli = opts.asc_key_path.is_some()
+        || opts.asc_key_id.is_some()
+        || opts.asc_issuer_id.is_some();
+    let has_ios_release_flag =
+        opts.archive || opts.export.is_some() || opts.upload || opts.submit || has_asc_cli;
+    if has_ios_release_flag && target != BuildTarget::Ios {
+        return Err(format!(
+            "--archive, --export, --upload, --submit, and --asc-* are only supported with --target ios (got --target {})",
+            target.as_str()
+        ));
+    }
+    if opts.xcode_only && (opts.archive || opts.export.is_some() || opts.upload || opts.submit) {
+        return Err(
+            "--xcode-only cannot be combined with --archive, --export, --upload, or --submit"
+                .to_owned(),
+        );
+    }
+
+    let effective_upload = opts.upload || opts.submit;
+    let parsed_export = match opts.export.as_deref() {
+        Some(raw) => {
+            let method = IosExportMethod::parse(raw)?;
+            if effective_upload && method != IosExportMethod::AppStoreConnect {
+                let flag = if opts.submit { "--submit" } else { "--upload" };
+                return Err(format!(
+                    "{flag} requires --export app-store-connect (cannot be combined with --export '{}')",
+                    method.as_str()
+                ));
+            }
+            Some(method)
+        }
+        None if effective_upload => Some(IosExportMethod::AppStoreConnect),
+        None => None,
+    };
+    let archive = opts.archive || parsed_export.is_some() || effective_upload;
+
+    let asc_auth = if target == BuildTarget::Ios {
+        resolve_asc_auth_from(
+            opts.asc_key_path.as_deref(),
+            opts.asc_key_id.as_deref(),
+            opts.asc_issuer_id.as_deref(),
+            env,
+        )?
+    } else {
+        None
+    };
+
+    if opts.submit && asc_auth.is_none() {
+        return Err(
+            "--submit requires App Store Connect API credentials (--asc-key-path, --asc-key-id, --asc-issuer-id or NV_ASC_* / APP_STORE_CONNECT_* env vars)"
+                .to_owned(),
+        );
+    }
+
+    Ok(ValidatedIosBuildFlags {
+        build_number,
+        archive,
+        export_method: parsed_export,
+        upload: effective_upload,
+        submit: opts.submit,
+        asc_auth,
+    })
 }
 
 pub(crate) fn validate_run_target_flags(
@@ -481,6 +601,14 @@ pub(crate) fn validate_run_target_flags(
     {
         return Err(format!(
             "--device is only supported with --target ios, --target ios-sim, --target android, or --target android-sim (got --target {})",
+            target.as_str()
+        ));
+    }
+    if (opts.app_clip || opts.clip_url.is_some())
+        && !matches!(target, BuildTarget::IosSim | BuildTarget::Ios)
+    {
+        return Err(format!(
+            "--app-clip and --clip-url are only supported with --target ios or --target ios-sim (got --target {})",
             target.as_str()
         ));
     }
@@ -532,11 +660,15 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
     match built {
         BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id, dmg_path } => {
             summary.push_str(&format!(
-                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n    dylib:     {}\n",
+                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n",
                 app_bundle.display(),
                 executable.display(),
-                dylib.display(),
             ));
+            if let Some(d) = dylib {
+                summary.push_str(&format!("    dylib:     {}\n", d.display()));
+            } else {
+                summary.push_str("    link:      static (embedded in binary)\n");
+            }
             if let Some(dmg) = dmg_path {
                 summary.push_str(&format!("    dmg:       {}\n", dmg.display()));
             }
@@ -554,6 +686,11 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
         BuiltAppArtifact::IosDeviceApp {
             xcodeproj_dir,
             app_bundle,
+            archive_path,
+            export_dir,
+            ipa_path,
+            uploaded,
+            submission_id,
             framework_dir,
             bundle_id,
             team_id,
@@ -571,13 +708,31 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
             if let Some(b) = app_bundle {
                 summary.push_str(&format!("    bundle:    {}\n", b.display()));
             }
+            if let Some(arch) = archive_path {
+                summary.push_str(&format!("    archive:   {}\n", arch.display()));
+            }
+            if let Some(exp) = export_dir {
+                summary.push_str(&format!("    export:    {}\n", exp.display()));
+            }
+            if let Some(ipa) = ipa_path {
+                summary.push_str(&format!("    ipa:       {}\n", ipa.display()));
+            }
+            if *uploaded {
+                summary.push_str("    upload:    App Store Connect (uploaded)\n");
+            }
+            if let Some(sub_id) = submission_id {
+                summary.push_str(&format!(
+                    "    submit:    App Store Review (submission {sub_id})\n"
+                ));
+            }
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
-            summary.push_str(&format!(
-                "    shell: {}\n    dylib: {}\n",
-                shell_binary.display(),
-                app_dylib.display(),
-            ));
+            summary.push_str(&format!("    shell: {}\n", shell_binary.display()));
+            if let Some(d) = app_dylib {
+                summary.push_str(&format!("    dylib: {}\n", d.display()));
+            } else {
+                summary.push_str("    link:  static (embedded in shell)\n");
+            }
         }
         BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
             summary.push_str(&format!("    pwa: {}\n", pwa_dir.display()));
@@ -609,6 +764,22 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
                 apk_path.display(),
                 shell.as_str(),
             ));
+        }
+        BuiltAppArtifact::CompanionPackage {
+            target,
+            primary_artifact,
+            secondary_artifacts,
+            signed,
+            signing_summary,
+        } => {
+            summary.push_str(&format!(
+                "    target:   {} (companion)\n    artifact: {}\n    signed:   {signed} ({signing_summary})\n",
+                target.as_str(),
+                primary_artifact.display(),
+            ));
+            for extra in secondary_artifacts {
+                summary.push_str(&format!("    extra:    {}\n", extra.display()));
+            }
         }
     }
     summary

@@ -318,6 +318,13 @@ public final class EventRingWriter {
                 Float.floatToRawIntBits(contentWidth), Float.floatToRawIntBits(contentHeight), 0, 0, 0, 0);
     }
 
+    /** Speculative content rect {@code (x, y, width, height)} to pre-mount around the viewport. */
+    public EventRingWriter scrollPrepare(int nodeId, long timestampUs, float x, float y, float width, float height) {
+        return writeEvent(TABLE_SCROLL, NvAbi.SCROLL_EVENT_PREPARE, nodeId, timestampUs, 0,
+                Float.floatToRawIntBits(x), Float.floatToRawIntBits(y),
+                Float.floatToRawIntBits(width), Float.floatToRawIntBits(height), 0, 0, 0, 0);
+    }
+
     /** Layout change: the node's new frame. */
     public EventRingWriter layout(int nodeId, long timestampUs, float x, float y, float width, float height) {
         return writeEvent(TABLE_LAYOUT, NvAbi.LAYOUT_EVENT_LAYOUT, nodeId, timestampUs, 0,

@@ -18,6 +18,15 @@ fn tuned_context_options_sets_expected_ganesh_defaults() {
     assert!(opts.suppress_prints);
 }
 
+#[cfg(all(any(feature = "skia-metal", feature = "skia-vulkan"), unix))]
+#[test]
+fn skia_abi_probe_verifies_data_roundtrip_and_refcount_balance() {
+    assert!(
+        super::disk_cache::verify_skia_abi(),
+        "Skia ContextOptions + Data PointerWrapper ABI probe must succeed"
+    );
+}
+
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 mod metal_bench {
     use std::time::Instant;
@@ -156,7 +165,7 @@ mod metal_bench {
     fn median_u128(mut v: Vec<u128>) -> u128 {
         v.sort_unstable();
         let mid = v.len() / 2;
-        if v.len() % 2 == 0 {
+        if v.len().is_multiple_of(2) {
             (v[mid - 1] + v[mid]) / 2
         } else {
             v[mid]
@@ -216,5 +225,122 @@ mod metal_bench {
         assert!(cold_f0_med > 0, "cold frame_0 must execute on Metal GPU");
         assert!(warm_f0_med > 0, "warmed frame_0 must execute on Metal GPU");
         assert!(warm_warm_med > 0, "steady-state frames must execute on Metal GPU");
+    }
+
+    #[test]
+    fn disk_shader_cache_roundtrip_and_corruption_rejection() {
+        use crate::gpu::pso::disk_cache::{cache_file_path, DiskShaderCache};
+
+        let dir = std::env::temp_dir().join(format!("nv-pso-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p_a = cache_file_path(&dir, "metal", "Apple M3 Max");
+        let p_b = cache_file_path(&dir, "metal", "Apple M1");
+        assert_ne!(p_a, p_b, "cache filename must vary with GPU device name");
+
+        let cache = DiskShaderCache::open(p_a.clone());
+        assert_eq!(cache.load_bytes(b"k1"), None);
+        cache.store_bytes(b"k1", b"shader-blob-one");
+        cache.store_bytes(b"k2", b"shader-blob-two");
+        cache.flush().expect("flush cache to disk");
+        assert!(p_a.exists());
+
+        let reloaded = DiskShaderCache::open(p_a.clone());
+        assert_eq!(reloaded.load_bytes(b"k1").as_deref(), Some(&b"shader-blob-one"[..]));
+        assert_eq!(reloaded.load_bytes(b"k2").as_deref(), Some(&b"shader-blob-two"[..]));
+
+        // Flip a payload byte -> xxh64 checksum must reject the corrupted file cleanly.
+        let mut raw = std::fs::read(&p_a).expect("read persisted file");
+        let last = raw.len() - 1;
+        raw[last] ^= 0xFF;
+        std::fs::write(&p_a, &raw).expect("write corrupted file");
+        let corrupted = DiskShaderCache::open(p_a.clone());
+        assert_eq!(corrupted.load_bytes(b"k1"), None);
+        assert_eq!(corrupted.stats().entries, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn metal_persistent_cache_stores_persists_and_hits_across_contexts() {
+        use crate::gpu::pso::disk_cache::{
+            attach_persistent_cache_at_path, persistent_cache_stats_for_path, DiskShaderCache,
+        };
+        use crate::gpu::pso::tuned_context_options;
+
+        let dl = realistic_ui_display_list();
+        let cfg = GpuSurfaceConfig {
+            width: 800,
+            height: 600,
+            scale_factor: 2.0,
+            preferred_backend: GpuBackendKind::Metal,
+            allow_cpu_fallback: false,
+            ..Default::default()
+        };
+        let clear = ColorRgba::rgb(11, 15, 25);
+
+        let dir = std::env::temp_dir().join(format!(
+            "nv-metal-pso-cache-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let path_cold = dir.join("metal-cold.bin");
+
+        // 1. Cold Metal DirectContext with empty on-disk cache: Skia compiles SkSL -> MSL and
+        //    persists every compiled pipeline into `PersistentCache::store`.
+        let mut opts1 = tuned_context_options();
+        let cache1 = attach_persistent_cache_at_path(&mut opts1, path_cold.clone())
+            .expect("Skia ABI probe and C++ PersistentCache bridge must succeed on macOS");
+        let t_cold_init = Instant::now();
+        let mut sw1 = MetalSwapchain::new_offscreen_with_options(cfg, opts1).expect("sw1");
+        let cold_init_us = t_cold_init.elapsed().as_micros();
+        let t_cold_f0 = Instant::now();
+        sw1.execute_frame(&dl, 2.0, clear, None).expect("sw1 frame_0");
+        let cold_f0_us = t_cold_f0.elapsed().as_micros();
+        drop(sw1);
+        cache1.flush().expect("flush cache1");
+
+        let stats1 = persistent_cache_stats_for_path(&path_cold).expect("stats1");
+        assert!(
+            stats1.stores >= 3,
+            "expected Skia Metal to store >= 3 compiled shaders in PersistentCache, got {stats1:?}"
+        );
+        assert!(path_cold.exists(), "cache file must be persisted atomically to disk");
+        let file_bytes = std::fs::metadata(&path_cold).expect("stat cache file").len();
+
+        // Simulate a fresh cold process by copying the persisted file to a distinct path not yet
+        // in the in-process registry so `DiskShaderCache::open` reads it back from disk.
+        let path_warm = dir.join("metal-warm-reloaded.bin");
+        std::fs::copy(&path_cold, &path_warm).expect("copy persisted cache file");
+        let reloaded_check = DiskShaderCache::open(path_warm.clone());
+        assert_eq!(reloaded_check.stats().entries, stats1.entries);
+
+        // 2. Second Metal DirectContext loading from the persisted disk cache: Skia must hit the
+        //    cached MSL blobs and skip SkSL -> MSL translation.
+        let mut opts2 = tuned_context_options();
+        let _cache2 = attach_persistent_cache_at_path(&mut opts2, path_warm.clone())
+            .expect("attach reloaded persistent cache");
+        let t_warm_init = Instant::now();
+        let mut sw2 = MetalSwapchain::new_offscreen_with_options(cfg, opts2).expect("sw2");
+        let warm_init_us = t_warm_init.elapsed().as_micros();
+        let t_warm_f0 = Instant::now();
+        sw2.execute_frame(&dl, 2.0, clear, None).expect("sw2 frame_0");
+        let warm_f0_us = t_warm_f0.elapsed().as_micros();
+        drop(sw2);
+
+        let stats2 = persistent_cache_stats_for_path(&path_warm).expect("stats2");
+        eprintln!(
+            "[metal-persistent-cache] file={file_bytes}B entries={} | cold: init={cold_init_us}us f0={cold_f0_us}us (misses={}, stores={}) | warm-disk: init={warm_init_us}us f0={warm_f0_us}us (hits={}, misses={}, stores={})",
+            stats1.entries, stats1.misses, stats1.stores, stats2.hits, stats2.misses, stats2.stores
+        );
+        assert!(
+            stats2.hits >= 3,
+            "reloaded PersistentCache must serve >= 3 shader hits to fresh Metal DirectContext, got {stats2:?}"
+        );
+        assert_eq!(
+            stats2.stores, 0,
+            "identical scene with warm PersistentCache must require 0 new shader stores, got {stats2:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -40,7 +40,7 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::RadioGroup`].
+    /// Multi-part slot recipe for `RadioGroup`.
     pub struct RadioGroupRecipe {
         slots: { root, label, list, option, ring, dot, option_label, helper, error },
         base: {
@@ -81,7 +81,7 @@ recipe! {
 }
 
 recipe! {
-    /// Slot recipe for [`crate::Progress`].
+    /// Slot recipe for `Progress`.
     pub struct ProgressRecipe {
         slots: { root },
         base: {
@@ -101,7 +101,7 @@ recipe! {
 }
 
 recipe! {
-    /// Slot recipe for [`crate::Gauge`].
+    /// Slot recipe for `Gauge`.
     pub struct GaugeRecipe {
         slots: { root },
         base: {
@@ -122,9 +122,9 @@ recipe! {
 
 /// Concise alias for [`SliderRecipeSlots`] used on [`crate::Slider`] and [`crate::RangeSlider`] `slots:`.
 pub type SliderSlots = SliderRecipeSlots;
-/// Concise alias for [`RadioGroupRecipeSlots`] used on [`crate::RadioGroup`] `slots:`.
+/// Concise alias for [`RadioGroupRecipeSlots`] used on `RadioGroup` `slots:`.
 pub type RadioGroupSlots = RadioGroupRecipeSlots;
-/// Concise alias for [`ProgressRecipeSlots`] used on [`crate::Progress`] `slots:`.
+/// Concise alias for [`ProgressRecipeSlots`] used on `Progress` `slots:`.
 pub type ProgressSlots = ProgressRecipeSlots;
-/// Concise alias for [`GaugeRecipeSlots`] used on [`crate::Gauge`] `slots:`.
+/// Concise alias for [`GaugeRecipeSlots`] used on `Gauge` `slots:`.
 pub type GaugeSlots = GaugeRecipeSlots;

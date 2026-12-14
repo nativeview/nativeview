@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(feature = "ssr")]
 #[test]
 fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     let mut store = NodeStore::new();
@@ -112,7 +113,7 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     assert!(after.style_css.contains("letter-spacing:1px;"));
 }
 
-#[cfg(all(feature = "hydrate", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "hydrate", feature = "ssr", not(target_arch = "wasm32")))]
 #[test]
 fn pre_hydration_press_on_child_text_bubbles_to_interactive_parent_and_drops_stale() {
     use nativeview_abi::{EventBatchBuf, InteractionEvent};
@@ -166,6 +167,7 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
     assert!(css.contains(":where(span.nv){display:inline;"));
     assert!(css.contains("max-width:100%}"));
     assert!(css.contains(":where(.nv-sx span.nv){max-width:none}"));
+    assert!(css.contains(":where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv,p.nv,pre.nv){margin:0}"));
     assert!(css.contains(":where(a.nv)"));
     assert!(css.contains(":where(button.nv)"));
     assert!(!css.contains("}span.nv{"));
@@ -210,7 +212,7 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
 }
 
 #[test]
-fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
+fn web_security_sanitizers_block_unsafe_tags_attributes_and_urls() {
     use crate::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
     // URL scheme & control-char smuggling vectors
@@ -340,6 +342,27 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         );
     }
 
+    // Plain relative paths, query paths, data: srcset, multi-URL ping, data-nv-* prefix,
+    // whitespace-padded tags/attrs and raw-text tags.
+    assert!(is_safe_web_url("img.png"));
+    assert!(is_safe_web_url("docs/guide"));
+    assert!(is_safe_web_url("?q=foo:bar"));
+    assert!(is_safe_web_attr("srcset", "data:image/png;base64,iVBORw0KGgo= 1x, img.png 2x"));
+    assert!(!is_safe_web_attr("srcset", "data:image/png;base64,iVBORw0KGgo=, javascript:alert(1)"));
+    assert!(is_safe_web_attr("ping", "https://a.example/p /b/p"));
+    assert!(!is_safe_web_attr("ping", "https://a.example/p javascript:alert(1)"));
+    assert!(!is_safe_web_attr("ping", "   "));
+    assert!(!is_safe_web_attr("data-nv-internal-future", "1"));
+    assert!(!is_safe_web_attr(" href", "https://example.com"));
+    assert!(!is_safe_web_attr("href ", "https://example.com"));
+    for bad in [" div", "div ", "plaintext", "xmp", "textarea", "title"] {
+        assert!(!is_safe_custom_tag(bad), "tag {bad:?} must be rejected");
+    }
+}
+
+#[cfg(feature = "ssr")]
+#[test]
+fn ssr_sanitizes_font_family_and_clamps_lines() {
     // SSR: font-family CSS injection, </style> breakout, and max_lines clamping
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -381,23 +404,6 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         "max_lines(1) + WhiteSpace::NoWrap must emit single-line ellipsis CSS: {doc}"
     );
 
-    // Plain relative paths, query paths, data: srcset, multi-URL ping, data-nv-* prefix,
-    // whitespace-padded tags/attrs, raw-text tags, font-family comments/quotes, and non-finite flex.
-    assert!(is_safe_web_url("img.png"));
-    assert!(is_safe_web_url("docs/guide"));
-    assert!(is_safe_web_url("?q=foo:bar"));
-    assert!(is_safe_web_attr("srcset", "data:image/png;base64,iVBORw0KGgo= 1x, img.png 2x"));
-    assert!(!is_safe_web_attr("srcset", "data:image/png;base64,iVBORw0KGgo=, javascript:alert(1)"));
-    assert!(is_safe_web_attr("ping", "https://a.example/p /b/p"));
-    assert!(!is_safe_web_attr("ping", "https://a.example/p javascript:alert(1)"));
-    assert!(!is_safe_web_attr("ping", "   "));
-    assert!(!is_safe_web_attr("data-nv-internal-future", "1"));
-    assert!(!is_safe_web_attr(" href", "https://example.com"));
-    assert!(!is_safe_web_attr("href ", "https://example.com"));
-    for bad in [" div", "div ", "plaintext", "xmp", "textarea", "title"] {
-        assert!(!is_safe_custom_tag(bad), "tag {bad:?} must be rejected");
-    }
-
     // Font-family comments / unbalanced quotes + non-finite flex_grow.
     let mut store2 = NodeStore::new();
     let mut changes2 = ChangeSet::default();
@@ -425,6 +431,7 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     assert!(!css3.contains("Unclosed"), "unbalanced quote in font_family leaked: {css3}");
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn web_typography_explicit_default_color_and_empty_font_family_reset_emit_css() {
     let mut store = NodeStore::new();
@@ -512,6 +519,7 @@ fn plugin_table_detach_automatically_clears_owned_attrs_and_inner_html() {
     assert!(web.renderer().plugin_inner_html(n).is_none());
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn css_visibility_emits_visible_hidden_and_omits_inherit() {
     use nativeview_tables::tables::{Visibility, Visual};
@@ -616,5 +624,123 @@ fn dynamic_style_churn_falls_back_to_inline_without_growing_stylesheet() {
     assert!(
         inline_hits >= 45,
         "subsequent dynamic height mutations must route to inline_fallback, got {inline_hits}"
+    );
+}
+
+#[cfg(feature = "ssr")]
+#[test]
+fn base_compositor_moves_to_stylesheet_when_layered_rules_override_compositor() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let web = WebBackend::new();
+
+    let (group, card, hover_fade, media_shift, plain) = {
+        let mut tx = store.tx();
+        let group = tx.create();
+        let card = tx.create();
+        let hover_fade = tx.create();
+        let media_shift = tx.create();
+        let plain = tx.create();
+        tx.set_children(NodeId::ROOT, &[group, hover_fade, media_shift, plain]);
+        tx.set_children(group, &[card]);
+
+        // Group container + child card with base rotate(1deg) and group-hover rotate(5deg).
+        tx.edit::<Interaction>(group).is_group(true);
+        tx.edit::<Transform>(card).rotate_deg(1.0);
+        tx.edit::<Interaction>(card).state_rules(Some(&StateRules(
+            vec![StateStyleRule::new(
+                InteractionState::GROUP_HOVER,
+                RowPatch::new().rotate(5.0),
+            )]
+            .into(),
+        )));
+
+        // Node with base opacity(0.6) and :hover opacity(1.0).
+        tx.edit::<Visual>(hover_fade).opacity(0.6);
+        tx.edit::<Interaction>(hover_fade).state_rules(Some(&StateRules(
+            vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                RowPatch::new().opacity(1.0),
+            )]
+            .into(),
+        )));
+
+        // Node with base translate_x(4) and @media translate_x(20).
+        tx.edit::<Transform>(media_shift).translate_x(4.0);
+        tx.edit::<Responsive>(media_shift).rules(Some(&ResponsiveRules(
+            vec![ResponsiveRule::new(
+                MediaQuery::expanded(),
+                RowPatch::new().translate_x(20.0),
+            )]
+            .into(),
+        )));
+
+        // Plain node with base rotate(2deg) and NO compositor override stays inline for 120 Hz fast lane.
+        tx.edit::<Transform>(plain).rotate_deg(2.0);
+        tx.edit::<Interaction>(plain).state_rules(Some(&StateRules(
+            vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                RowPatch::new().bg(ColorRgba::rgb(10, 20, 30)),
+            )]
+            .into(),
+        )));
+
+        tx.commit_into(&mut changes);
+        (group, card, hover_fade, media_shift, plain)
+    };
+
+    let ssr = web.render_ssr(&store);
+
+    // Helper to extract the opening tag for a node id.
+    let opening_tag = |id: NodeId| -> &str {
+        let needle = format!("data-nv-id=\"{}\"", id.raw());
+        let start = ssr.html.find(&needle).expect("node in html");
+        let end = ssr.html[start..].find('>').expect("tag close") + start;
+        &ssr.html[start..end]
+    };
+
+    let _ = group;
+    let card_tag = opening_tag(card);
+    assert!(
+        !card_tag.contains("style=\""),
+        "card with group-hover transform must NOT emit inline style: {card_tag}"
+    );
+    assert!(
+        ssr.style_css.contains("transform:rotate(1deg);"),
+        "base rotate(1deg) must be emitted in stylesheet: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("transform:rotate(5deg);"),
+        "group-hover rotate(5deg) must be emitted in stylesheet: {}",
+        ssr.style_css
+    );
+
+    let fade_tag = opening_tag(hover_fade);
+    assert!(
+        !fade_tag.contains("opacity:"),
+        "hover_fade with :hover opacity must NOT emit inline opacity: {fade_tag}"
+    );
+    assert!(
+        ssr.style_css.contains("opacity:0.6;"),
+        "base opacity:0.6 must be emitted in stylesheet: {}",
+        ssr.style_css
+    );
+
+    let media_tag = opening_tag(media_shift);
+    assert!(
+        !media_tag.contains("transform:"),
+        "media_shift with @media transform must NOT emit inline transform: {media_tag}"
+    );
+    assert!(
+        ssr.style_css.contains("transform:translate(4px,0);"),
+        "base translate(4px,0) must be emitted in stylesheet: {}",
+        ssr.style_css
+    );
+
+    let plain_tag = opening_tag(plain);
+    assert!(
+        plain_tag.contains("style=\"transform:rotate(2deg);\""),
+        "node without compositor override keeps inline transform for fast lane: {plain_tag}"
     );
 }

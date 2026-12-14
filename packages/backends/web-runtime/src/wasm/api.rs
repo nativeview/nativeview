@@ -1,9 +1,7 @@
-//! Browser `wasm32` multi-surface registry (`ACTIVE_SHELLS`), [`SurfaceRuntimeHooks`], and
-//! DOM bootstrap (`start_surface_app_with_mode`).
+//! Browser `wasm32` [`SurfaceRuntimeHooks`] and DOM bootstrap (`start_surface_app_with_mode`).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use nativeview_abi::SurfaceId;
@@ -12,12 +10,20 @@ use nativeview_engine::Viewport;
 use wasm_bindgen::prelude::*;
 
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
-use crate::session_host::defer_session_unbind_host;
 use crate::wasm_controller::WebSurfaceController;
 use crate::wasm::color_scheme::ColorSchemeGuard;
+#[cfg(feature = "multi-window")]
+pub(crate) use crate::wasm::registry::primary_surface_id_if_mounted;
+pub(crate) use crate::wasm::registry::{
+    insert_active_shell, next_shell_generation, pump_surface_async_work,
+    remove_active_shell_if_generation, teardown_active_shell, tick_surface_frame, ActiveShell,
+};
+pub use crate::wasm::registry::{
+    active_shell_count_raw, active_surface_ids_raw, remove_active_shell,
+};
 use crate::wasm::safe_area::SafeAreaInsetGuard;
 #[cfg(feature = "dev")]
-use crate::wasm_hotreload::{connect_hot_reload, HotReloadSocket};
+use crate::wasm_hotreload::connect_hot_reload;
 #[cfg(feature = "multi-window")]
 use crate::wasm_popup::{popup_window_for_surface, register_mounted_surface_window};
 use crate::wasm_snapshot::{
@@ -25,8 +31,7 @@ use crate::wasm_snapshot::{
     query_has_sync, SnapshotPersistenceGuard, SnapshotTrigger,
 };
 use crate::wasm_wake::{
-    browser_viewport, install_resize_listener, PumpNext, VisibilityMemoryPressureGuard,
-    WebAsyncWakeGuard, WindowResizeListener,
+    browser_viewport, install_resize_listener, VisibilityMemoryPressureGuard, WebAsyncWakeGuard,
 };
 
 #[cfg(any(feature = "dev", feature = "multi-window"))]
@@ -37,133 +42,6 @@ use crate::wasm_wake::{
 }")]
 extern "C" {
     pub(crate) fn nv_extract_binary_message(data: &JsValue) -> Vec<u8>;
-}
-
-pub(crate) struct ActiveShell {
-    generation: u64,
-    suspended: Rc<Cell<bool>>,
-    #[cfg(feature = "multi-window")]
-    pub(crate) window_handle: Option<SurfaceId>,
-    session: Rc<RefCell<WebAppSession>>,
-    snapshot_trigger: Option<SnapshotTrigger>,
-    #[cfg(feature = "dev")]
-    _hot_reload: Option<HotReloadSocket>,
-    _resize_listener: Option<WindowResizeListener>,
-    _safe_area_guard: Option<SafeAreaInsetGuard>,
-    _color_scheme_guard: Option<ColorSchemeGuard>,
-    _visibility_pressure: Option<VisibilityMemoryPressureGuard>,
-    _snapshot_guard: Option<SnapshotPersistenceGuard>,
-    _async_wake: WebAsyncWakeGuard,
-    _guards: Vec<Box<dyn Any>>,
-    on_teardown: Option<Box<dyn FnOnce()>>,
-}
-
-pub(crate) fn teardown_active_shell(mut shell: ActiveShell, unregister_window: bool) {
-    #[cfg(feature = "multi-window")]
-    if unregister_window
-        && let Some(handle) = shell.window_handle.take()
-    {
-        crate::wasm_popup::unregister_surface_window(handle);
-    }
-    #[cfg(not(feature = "multi-window"))]
-    let _ = unregister_window;
-    if let Some(cb) = shell.on_teardown.take() {
-        cb();
-    }
-    if let Ok(mut guard) = shell.session.try_borrow_mut() {
-        guard.pacer_mut().cancel_all();
-        guard.set_tick_wake_callback(None);
-        guard.backend_mut().detach_dom();
-        guard.unbind_host();
-    } else {
-        defer_session_unbind_host(Rc::clone(&shell.session), 0);
-    }
-    drop(shell);
-}
-
-pub(crate) fn tick_surface_frame(surface_id: SurfaceId, generation: u64, now_ms: u64) {
-    let target = ACTIVE_SHELLS.with(|shells| {
-        let map = shells.borrow();
-        let active = map.get(&surface_id)?;
-        if active.generation != generation || active.suspended.get() {
-            return None;
-        }
-        Some((
-            Rc::clone(&active.session),
-            active.snapshot_trigger.clone(),
-            active._async_wake.handle(),
-        ))
-    });
-    let Some((session, snapshot_trigger, async_wake)) = target else {
-        return;
-    };
-    if let Ok(mut guard) = session.try_borrow_mut() {
-        match guard.tick_at(now_ms) {
-            Ok((Some(_), _)) => {
-                if let Some(t) = snapshot_trigger.as_ref() {
-                    t.schedule_debounced();
-                }
-            }
-            Ok((None, _)) => {}
-            Err(err) => {
-                web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-            }
-        }
-    } else {
-        // Re-entrant borrow contention: defer a microtask retry via the surface wake handle so
-        // `pump_surface_async_work` -> `sync_tick_demand` re-arms pacing once the outer borrow drops.
-        async_wake.wake();
-    }
-}
-
-pub(crate) fn pump_surface_async_work(
-    surface_id: SurfaceId,
-    generation: u64,
-    waker: &std::task::Waker,
-    on_before_poll: impl FnMut(),
-) -> PumpNext {
-    let target = ACTIVE_SHELLS.with(|shells| {
-        let map = shells.borrow();
-        let active = map.get(&surface_id)?;
-        if active.generation != generation || active.suspended.get() {
-            return None;
-        }
-        Some((
-            Rc::clone(&active.session),
-            active.snapshot_trigger.clone(),
-            active._safe_area_guard.as_ref().map(SafeAreaInsetGuard::handle),
-            active._color_scheme_guard.as_ref().map(ColorSchemeGuard::handle),
-        ))
-    });
-    let Some((session, snapshot_trigger, safe_area_probe, color_scheme_probe)) = target else {
-        return PumpNext::Done;
-    };
-    match session.try_borrow_mut() {
-        Ok(mut guard) => {
-            if let Some(ref probe) = safe_area_probe {
-                probe.flush_pending_reprobe(&mut guard);
-            }
-            if let Some(ref probe) = color_scheme_probe {
-                probe.flush_pending_reprobe(&mut guard);
-            }
-            match guard.pump_async_work_with(waker, on_before_poll) {
-            Ok(outcome) => {
-                if outcome.timing.is_some()
-                    && let Some(t) = snapshot_trigger.as_ref()
-                {
-                    t.schedule_debounced();
-                }
-                let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
-                PumpNext::from_hit_cap(outcome.hit_cap)
-            }
-                Err(err) => {
-                    web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
-                    PumpNext::KeepPending
-                }
-            }
-        }
-        Err(_) => PumpNext::Microtask,
-    }
 }
 
 /// Proof that a surface's backend is already mounted or hydrated into `container` and that
@@ -231,48 +109,6 @@ pub(crate) fn run_initial_frame_and_events(guard: &mut WebAppSession) -> Result<
         .pump_events()
         .map_err(|e| JsValue::from_str(&format!("post-hydration event pump failed: {e}")))
         .map(|f| f.is_some())
-}
-
-thread_local! {
-    static ACTIVE_SHELLS: RefCell<BTreeMap<SurfaceId, ActiveShell>> = const { RefCell::new(BTreeMap::new()) };
-    static PRIMARY_SURFACE_ID: Cell<SurfaceId> = const { Cell::new(DEFAULT_SURFACE_ID) };
-    static NEXT_SHELL_GENERATION: Cell<u64> = const { Cell::new(1) };
-}
-
-#[cfg(feature = "multi-window")]
-pub(crate) fn primary_surface_id_if_mounted() -> Option<SurfaceId> {
-    let primary = PRIMARY_SURFACE_ID.with(Cell::get);
-    ACTIVE_SHELLS.with(|shells| shells.borrow().contains_key(&primary).then_some(primary))
-}
-
-/// Removes and tears down the active shell mounted on `surface_id`, if any.
-pub fn remove_active_shell(surface_id: SurfaceId) {
-    let removed = ACTIVE_SHELLS.with(|shells| shells.borrow_mut().remove(&surface_id));
-    if let Some(shell) = removed {
-        teardown_active_shell(shell, true);
-    }
-}
-
-pub fn active_surface_ids_raw() -> Vec<u32> {
-    ACTIVE_SHELLS.with(|shells| shells.borrow().keys().map(|id| id.raw()).collect())
-}
-
-pub fn active_shell_count_raw() -> usize {
-    ACTIVE_SHELLS.with(|shells| shells.borrow().len())
-}
-
-pub(crate) fn remove_active_shell_if_generation(
-    surface_id: SurfaceId,
-    generation: u64,
-) -> Option<ActiveShell> {
-    ACTIVE_SHELLS.with(|shells| {
-        let mut map = shells.borrow_mut();
-        if map.get(&surface_id).is_some_and(|a| a.generation == generation) {
-            map.remove(&surface_id)
-        } else {
-            None
-        }
-    })
 }
 
 pub fn set_hud_status(state: &str, text: &str) {
@@ -385,27 +221,38 @@ where
         false
     };
 
+    #[cfg(feature = "hydrate")]
     let should_hydrate = if has_restored_dom {
         restored_from_snapshot
     } else {
         !restored_from_snapshot && hydrate
     };
+    #[cfg(not(feature = "hydrate"))]
+    let should_hydrate = {
+        let _ = hydrate;
+        false
+    };
 
-    let backend = if should_hydrate {
-        WebBackend::hydrate_into(container.clone())
-    } else {
-        WebBackend::mount_into(container.clone())
+    let backend = {
+        #[cfg(feature = "hydrate")]
+        {
+            if should_hydrate {
+                WebBackend::hydrate_into(container.clone())
+            } else {
+                WebBackend::mount_into(container.clone())
+            }
+        }
+        #[cfg(not(feature = "hydrate"))]
+        {
+            WebBackend::mount_into(container.clone())
+        }
     };
     session_val.replace_backend_with_viewport(backend, viewport);
     if let Some(pre_boot) = hooks.on_pre_boot_session.take() {
         pre_boot(&mut session_val, should_hydrate);
     }
 
-    let generation = NEXT_SHELL_GENERATION.with(|c| {
-        let next = c.get();
-        c.set(next.wrapping_add(1));
-        next
-    });
+    let generation = next_shell_generation();
     let session = Rc::new(RefCell::new(session_val));
 
     if let Some(hook) = hooks.on_mounted.take() {
@@ -453,17 +300,19 @@ where
     let trigger_for_events = snapshot_trigger.clone();
     let suspended_for_events = Rc::clone(&suspended);
     session.borrow_mut().backend_mut().set_on_event(move || {
-        if let Some(session_for_events) = session_for_events.upgrade()
-            && let Ok(mut guard) = session_for_events.try_borrow_mut()
-        {
-            if suspended_for_events.get() {
-                guard.backend_mut().with_pending_events(|q| q.clear());
-                return;
-            }
-            let rendered = wake_for_events.run_event_pump(&mut guard);
-            let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
-            if rendered && let Some(t) = trigger_for_events.as_ref() {
-                t.schedule_debounced();
+        if let Some(session_for_events) = session_for_events.upgrade() {
+            if let Ok(mut guard) = session_for_events.try_borrow_mut() {
+                if suspended_for_events.get() {
+                    guard.backend_mut().with_pending_events(|q| q.clear());
+                    return;
+                }
+                let rendered = wake_for_events.run_event_pump(&mut guard);
+                let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
+                if rendered && let Some(t) = trigger_for_events.as_ref() {
+                    t.schedule_debounced();
+                }
+            } else if !suspended_for_events.get() {
+                wake_for_events.wake();
             }
         }
     });
@@ -562,33 +411,27 @@ where
     let window_handle =
         register_mounted_surface_window(surface_id, app_name, viewport.width, viewport.height);
 
-    let replaced = ACTIVE_SHELLS.with(|shells| {
-        let mut map = shells.borrow_mut();
-        if surface_id == DEFAULT_SURFACE_ID {
-            PRIMARY_SURFACE_ID.with(|p| p.set(surface_id));
-        }
-        map.insert(
-            surface_id,
-            ActiveShell {
-                generation,
-                suspended: Rc::clone(&suspended),
-                #[cfg(feature = "multi-window")]
-                window_handle,
-                session: Rc::clone(&session),
-                snapshot_trigger: snapshot_trigger.clone(),
-                #[cfg(feature = "dev")]
-                _hot_reload: hot_reload,
-                _resize_listener: resize_listener,
-                _safe_area_guard: safe_area_guard,
-                _color_scheme_guard: color_scheme_guard,
-                _visibility_pressure: visibility_pressure,
-                _snapshot_guard: snapshot_guard,
-                _async_wake: async_wake,
-                _guards: guards,
-                on_teardown,
-            },
-        )
-    });
+    let replaced = insert_active_shell(
+        surface_id,
+        ActiveShell {
+            generation,
+            suspended: Rc::clone(&suspended),
+            #[cfg(feature = "multi-window")]
+            window_handle,
+            session: Rc::clone(&session),
+            snapshot_trigger: snapshot_trigger.clone(),
+            #[cfg(feature = "dev")]
+            _hot_reload: hot_reload,
+            _resize_listener: resize_listener,
+            _safe_area_guard: safe_area_guard,
+            _color_scheme_guard: color_scheme_guard,
+            _visibility_pressure: visibility_pressure,
+            _snapshot_guard: snapshot_guard,
+            _async_wake: async_wake,
+            _guards: guards,
+            on_teardown,
+        },
+    );
     if let Some(old) = replaced {
         teardown_active_shell(old, false);
     }
@@ -620,6 +463,21 @@ pub fn mount_reactive_app_with<V: nativeview_view::View + 'static>(
 ) -> Result<WebSurfaceController, JsValue> {
     start_surface_app_with_mode(
         "app", DEFAULT_SURFACE_ID, mount_id, None, false, MountMode::Standalone,
+        move |sid, backend, vp| WebAppSession::new_reactive(sid, nativeview_app::ReactiveRuntimeApp::from_view(sid, root), register, backend, vp),
+        SurfaceRuntimeHooks::default(),
+    )
+}
+
+/// Hydrates a standalone reactive root [`nativeview_view::View`] into `mount_id` with a web table
+/// registrar, adopting matching server-rendered DOM nodes and stylesheets without replacing them.
+#[cfg(feature = "hydrate")]
+pub fn hydrate_reactive_app_with<V: nativeview_view::View + 'static>(
+    root: impl FnOnce() -> V + 'static,
+    mount_id: &str,
+    register: fn(&mut nativeview_backend_web::WebTableRegistry),
+) -> Result<WebSurfaceController, JsValue> {
+    start_surface_app_with_mode(
+        "app", DEFAULT_SURFACE_ID, mount_id, None, true, MountMode::Standalone,
         move |sid, backend, vp| WebAppSession::new_reactive(sid, nativeview_app::ReactiveRuntimeApp::from_view(sid, root), register, backend, vp),
         SurfaceRuntimeHooks::default(),
     )

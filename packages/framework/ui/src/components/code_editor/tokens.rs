@@ -1,6 +1,6 @@
 //! Syntax token spans ([`CodeTokenKind`], [`CodeSpan`], [`resolve_line_spans`]), selection
 //! range ([`CodeSelection`]), configuration ([`CodeEditorConfig`]), and keyboard outcome
-//! ([`CodeEditorAction`]) shared by [`super::CodeEditorState`] and [`super::CodeEditor`].
+//! ([`CodeEditorAction`]) shared by [`super::CodeEditorState`] and `CodeEditor`.
 
 use std::ops::Range;
 

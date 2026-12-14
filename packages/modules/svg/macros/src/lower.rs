@@ -4,10 +4,12 @@
 
 use std::sync::Arc;
 
+use nativeview_svg::macro_support::{parse_view_box, MAX_XML_DEPTH, MAX_XML_NODES};
 use nativeview_svg::{
-    Affine2D, FillRule, SvgItem, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS,
-    MAX_SVG_SCOPE_DEPTH, MAX_SVG_SHAPES,
+    view_box_transform, Affine2D, FillRule, SvgItem, SvgPicture, VectorPathCmd, VectorShape,
+    MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SCOPE_DEPTH, MAX_SVG_SHAPES,
 };
+use usvg::roxmltree::{Document, ParsingOptions};
 use usvg::{
     BlendMode, ClipPath, Group, ImageHrefResolver, Node, Options, PaintOrder, Path as UsvgPath,
     Resolvers, Tree,
@@ -18,24 +20,48 @@ use crate::paint::{
     build_shape, lower_fill, lower_stroke, to_affine, transform_ts_path,
 };
 
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
+pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const SENTINEL_A_HEX: &str = "#01fe02";
 const SENTINEL_B_HEX: &str = "#fe01fd";
 
 /// Parses `markup` with `usvg` (offline, zero system fonts) and lowers the simplified scene tree
 /// into an [`SvgPicture`].
 pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
-    let root_has_color = prescan_unsupported_xml(markup)?;
-
-    let (tree, probe_b) = if !root_has_color && contains_ascii_ci(markup, b"currentcolor") {
-        let injected_a = inject_root_svg_color(markup, SENTINEL_A_HEX);
-        let injected_b = inject_root_svg_color(markup, SENTINEL_B_HEX);
-        match (injected_a, injected_b) {
-            (Some(a), Some(b)) => (parse_usvg(&a)?, Some(parse_usvg(&b)?)),
-            _ => (parse_usvg(markup)?, None),
-        }
+    let parsed = parse_xml(markup)?;
+    let normalized = crate::css_paint::normalize(&parsed);
+    let markup = normalized.rewritten.as_deref().unwrap_or(markup);
+    let doc = if normalized.rewritten.is_some() {
+        parse_xml(markup)?
     } else {
-        (parse_usvg(markup)?, None)
+        parsed
+    };
+    let root = doc.root_element();
+    if root.tag_name().name() != "svg"
+        || !matches!(root.tag_name().namespace(), None | Some(SVG_NS))
+    {
+        return Err("root element is not <svg>".to_owned());
+    }
+    prescan_node(root, 0)?;
+    let authored_box = root
+        .attribute("viewBox")
+        .map(parse_view_box)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let (tree, probe_b) = if !root.has_attribute("color") && normalized.uses_current_color {
+        // A presentation attribute has lower priority than inline and stylesheet colors.
+        // Probe one document at a time and never enable usvg's default DTD parsing.
+        let start = root.range().start;
+        let offset = markup[start..]
+            .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+            .ok_or("invalid SVG start tag")?;
+        let probe = |color| {
+            let (before, after) = markup.split_at(start + offset);
+            let input = format!("{before} color=\"{color}\"{after}");
+            parse_usvg(&parse_xml(&input)?)
+        };
+        (probe(SENTINEL_A_HEX)?, Some(probe(SENTINEL_B_HEX)?))
+    } else {
+        (parse_usvg(&doc)?, None)
     };
 
     let size = tree.size();
@@ -44,10 +70,50 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
         return Err(format!("invalid SVG viewport dimensions ({w}x{h})"));
     }
 
-    let mut ctx = LowerCtx { shape_count: 0 };
-    let items = ctx.lower_group(tree.root(), probe_b.as_ref().map(Tree::root), 0)?;
+    // usvg bakes the root viewport into every absolute transform. NativeView fits the
+    // picture at draw time, so undo that fit exactly once for paths, paints and scopes.
+    // A non-default alignment or slice has already been applied by usvg. Keep its
+    // rendered viewport: undoing a centered meet here would shift or clip the art.
+    let aspect = root
+        .attribute("preserveAspectRatio")
+        .and_then(|value| value.parse::<svgtypes::AspectRatio>().ok())
+        .unwrap_or_default();
+    let centered = aspect.align == svgtypes::Align::XMidYMid && !aspect.slice;
+    let clip_viewport =
+        authored_box.is_some() && aspect.slice && aspect.align != svgtypes::Align::None;
+    let view_box = authored_box.filter(|_| centered).unwrap_or((0.0, 0.0, w, h));
+    let (scale, x, y) = view_box_transform(view_box, 0.0, 0.0, w, h)
+        .ok_or("invalid SVG viewBox transform")?;
+    let mut ctx = LowerCtx {
+        to_view_box: Affine2D::new(1.0 / scale, 0.0, 0.0, 1.0 / scale, -x / scale, -y / scale),
+        shape_count: 0,
+        path_commands: 0,
+    };
+    let items = ctx.lower_group(
+        tree.root(),
+        probe_b.as_ref().map(Tree::root),
+        usize::from(clip_viewport),
+    )?;
+    // A renderer can fit this viewport inside a larger box. Cropping at the node
+    // bounds would expose the overscan in the margins when those ratios differ.
+    if clip_viewport && !items.is_empty() {
+        use VectorPathCmd::{Close, LineTo, MoveTo};
+        let path = [
+            MoveTo(0.0, 0.0),
+            LineTo(w, 0.0),
+            LineTo(w, h),
+            LineTo(0.0, h),
+            Close,
+        ];
+        ctx.count_commands(path.len())?;
+        let clip = SvgItem::Clip {
+            path: Arc::from(path),
+            fill_rule: FillRule::NonZero,
+            children: Arc::from(items),
+        };
+        return Ok(SvgPicture::from_items(view_box, vec![clip]));
+    }
 
-    let view_box = (0.0, 0.0, w, h);
     if items.iter().all(|it| matches!(it, SvgItem::Shape(_))) {
         let mut shapes = Vec::with_capacity(items.len());
         for item in items {
@@ -61,9 +127,10 @@ pub(crate) fn lower_via_usvg(markup: &str) -> Result<SvgPicture, String> {
     }
 }
 
-fn parse_usvg(markup: &str) -> Result<Tree, String> {
+fn parse_usvg(doc: &Document<'_>) -> Result<Tree, String> {
     let opt = Options {
         resources_dir: None,
+        max_depth: MAX_XML_DEPTH as u32,
         ..Options::default()
     };
     let resolvers = Resolvers {
@@ -72,37 +139,23 @@ fn parse_usvg(markup: &str) -> Result<Tree, String> {
             resolve_string: Box::new(|_, _, _| None),
         },
     };
-    Tree::from_str(markup, &opt, &resolvers).map_err(|e| format!("usvg parse error: {e}"))
+    Tree::from_xmltree(doc, &opt, &resolvers).map_err(|e| format!("usvg parse error: {e}"))
 }
 
-fn xml_parse_options<'a>() -> usvg::roxmltree::ParsingOptions<'a> {
-    usvg::roxmltree::ParsingOptions {
+fn parse_xml(markup: &str) -> Result<Document<'_>, String> {
+    let options = ParsingOptions {
         allow_dtd: false,
-        nodes_limit: 1 << 16,
+        nodes_limit: MAX_XML_NODES,
         ..Default::default()
-    }
+    };
+    Document::parse_with_options(markup, options).map_err(|e| format!("malformed SVG markup: {e}"))
 }
 
 /// Scans the raw XML for elements `usvg` would silently discard when built without `text` or
 /// external image loaders (`<text>`, `<image>`, `<foreignObject>`, `<script>`, SMIL animations).
-/// Returns whether the root `<svg>` element sets an explicit `color` presentation attribute.
-fn prescan_unsupported_xml(markup: &str) -> Result<bool, String> {
-    let doc = usvg::roxmltree::Document::parse_with_options(markup, xml_parse_options())
-        .map_err(|e| format!("malformed SVG markup: {e}"))?;
-    let root = doc.root_element();
-    if root.tag_name().name() != "svg"
-        || !matches!(root.tag_name().namespace(), None | Some(SVG_NS))
-    {
-        return Err("root element is not <svg>".to_owned());
-    }
-    let root_has_color = root.has_attribute("color");
-    prescan_node(root)?;
-    Ok(root_has_color)
-}
-
-fn prescan_node(node: usvg::roxmltree::Node<'_, '_>) -> Result<(), String> {
-    if !node.is_element() {
-        return Ok(());
+fn prescan_node(node: usvg::roxmltree::Node<'_, '_>, depth: usize) -> Result<(), String> {
+    if depth > MAX_XML_DEPTH {
+        return Err(format!("SVG element nesting exceeds {MAX_XML_DEPTH}"));
     }
     if !matches!(node.tag_name().namespace(), None | Some(SVG_NS)) {
         return Ok(());
@@ -112,55 +165,41 @@ fn prescan_node(node: usvg::roxmltree::Node<'_, '_>) -> Result<(), String> {
     }
     let tag = node.tag_name().name();
     match tag {
-        "text" | "tspan" | "textPath" | "image" | "foreignObject" | "script" | "animate"
+        "text" | "tspan" | "textPath" | "image" | "feImage" | "foreignObject" | "script" | "animate"
         | "animateTransform" | "animateMotion" | "set" | "audio" | "video" | "iframe" => {
             return Err(format!("unsupported SVG element <{tag}>"));
         }
         _ => {}
     }
-    for child in node.children() {
-        prescan_node(child)?;
+    if matches!(tag, "use" | "linearGradient" | "radialGradient")
+        && node.attributes().any(|a| a.name() == "href" && !a.value().trim().starts_with('#'))
+    {
+        return Err(format!("external SVG reference on <{tag}>"));
+    }
+    for child in node.children().filter(|n| n.is_element()) {
+        prescan_node(child, depth + 1)?;
     }
     Ok(())
 }
 
-fn contains_ascii_ci(haystack: &str, needle_lower: &[u8]) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle_lower.len())
-        .any(|w| w.eq_ignore_ascii_case(needle_lower))
-}
-
-/// Inserts ` color="<hex>"` into the root `<svg ...>` start tag (lowest CSS specificity, so
-/// inline `style="color:..."` and CSS `<style>` rules override it as expected).
-fn inject_root_svg_color(markup: &str, color_hex: &str) -> Option<String> {
-    let doc = usvg::roxmltree::Document::parse_with_options(markup, xml_parse_options()).ok()?;
-    let start = doc.root_element().range().start;
-    let rest = markup.get(start..)?;
-    if !rest.starts_with('<') {
-        return None;
-    }
-    let rel = rest
-        .bytes()
-        .enumerate()
-        .skip(1)
-        .find(|&(_, b)| b.is_ascii_whitespace() || b == b'>' || b == b'/')
-        .map(|(idx, _)| idx)?;
-    let insert_at = start + rel;
-    let mut out = String::with_capacity(markup.len() + color_hex.len() + 10);
-    out.push_str(&markup[..insert_at]);
-    out.push_str(" color=\"");
-    out.push_str(color_hex);
-    out.push('"');
-    out.push_str(&markup[insert_at..]);
-    Some(out)
-}
-
 struct LowerCtx {
+    to_view_box: Affine2D,
     shape_count: usize,
+    path_commands: usize,
 }
 
 impl LowerCtx {
+    // Clip paths can be referenced by many groups, and stroke-before-fill can emit
+    // two copies of a path. Bound their expansion before retaining the whole tree.
+    // The encoder subsequently checks the exact op count including all paint and scope ops.
+    fn count_commands(&mut self, count: usize) -> Result<(), String> {
+        self.path_commands += count;
+        if self.path_commands > MAX_SVG_OPS {
+            return Err(format!("SVG path commands exceed the picture limit of {MAX_SVG_OPS} ops"));
+        }
+        Ok(())
+    }
+
     fn lower_group(
         &mut self,
         group: &Group,
@@ -181,7 +220,7 @@ impl LowerCtx {
             return Ok(Vec::new());
         }
 
-        let group_abs = to_affine(group.abs_transform());
+        let group_abs = self.to_view_box * to_affine(group.abs_transform());
         let layers = if !group.filters().is_empty() || opacity < 1.0 {
             lower_group_filters(
                 group.filters(),
@@ -250,6 +289,7 @@ impl LowerCtx {
             }
         }
         for (path, fill_rule) in clips {
+            self.count_commands(path.len())?;
             items = vec![SvgItem::Clip {
                 path: Arc::from(path),
                 fill_rule,
@@ -270,18 +310,11 @@ impl LowerCtx {
             return Ok(());
         }
 
-        let abs_affine = to_affine(path.abs_transform());
+        let abs_affine = self.to_view_box * to_affine(path.abs_transform());
         let cmds = transform_ts_path(path.data(), abs_affine)?;
         if cmds.is_empty() {
             return Ok(());
         }
-        if cmds.len() > MAX_SVG_CMDS {
-            return Err(format!(
-                "SVG path command count ({}) exceeds {MAX_SVG_CMDS}",
-                cmds.len()
-            ));
-        }
-
         let fill_lowered = match path.fill() {
             Some(fill) => Some(lower_fill(
                 fill,
@@ -328,6 +361,7 @@ impl LowerCtx {
         if self.shape_count > MAX_SVG_SHAPES {
             return Err(format!("SVG shape count exceeds {MAX_SVG_SHAPES}"));
         }
+        self.count_commands(shape.path.len())?;
         out.push(SvgItem::Shape(shape));
         Ok(())
     }
@@ -355,12 +389,6 @@ fn lower_clip_chain(
         collect_clip_group(cp.root(), base_tr, &mut cmds, &mut fill_rule)?;
         if cmds.is_empty() {
             return Ok(Vec::new());
-        }
-        if cmds.len() > MAX_SVG_CMDS {
-            return Err(format!(
-                "<clipPath> command count ({}) exceeds {MAX_SVG_CMDS}",
-                cmds.len()
-            ));
         }
         chain.push((cmds, fill_rule.unwrap_or(FillRule::NonZero)));
         current = cp.clip_path();
@@ -406,10 +434,10 @@ fn collect_clip_group(
                         );
                     }
                 }
-                out.extend(cmds);
-                if out.len() > MAX_SVG_CMDS {
+                if out.len() + cmds.len() > MAX_SVG_CMDS {
                     return Err(format!("<clipPath> command count exceeds {MAX_SVG_CMDS}"));
                 }
+                out.extend(cmds);
             }
             Node::Image(_) => return Err("unsupported <image> inside <clipPath>".to_owned()),
             Node::Text(_) => return Err("unsupported <text> inside <clipPath>".to_owned()),

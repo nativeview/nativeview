@@ -14,8 +14,11 @@ use crate::theme::{
     ambient_theme_values, fallback_style_cache, resolve_env_for_scope, ThemeScope,
 };
 
-use super::fast_ops::{flush_reactive_fast_batch, FastOp, ReactiveFastBatch};
-use super::{apply_reactive_style_opt, ElementCore, ElementStyle, LeafNode, Node, TextView};
+use super::fast_ops::FastOp;
+use super::{
+    apply_reactive_style_opt, mount_style_only, ElementCore, ElementStyle, ErasedClass, LeafNode,
+    Node, TextView,
+};
 
 enum AppliedClass {
     Packed(Arc<PackedStyle>),
@@ -39,118 +42,82 @@ impl ElementCore {
     #[inline]
     pub(crate) fn set_class<M>(&mut self, spec: impl IntoStyleSpecProp<M>) {
         let next = spec.into_style_spec_prop();
-        self.class = match self.class.take() {
-            None => Some(next),
+        let prev = self.class.take().map(|erased| {
+            // SAFETY: `ElementCore::class` is only ever populated here with `Prop<StyleSpec>`.
+            unsafe { erased.into_inner::<Prop<StyleSpec>>() }
+        });
+        let merged = match prev {
+            None => next,
             Some(Prop::Static(a)) => match next {
-                Prop::Static(b) => Some(Prop::Static(a.merge(b))),
-                reactive_b => Some(Prop::Derived(Box::new(move || {
+                Prop::Static(b) => Prop::Static(a.merge(b)),
+                reactive_b => Prop::Derived(Box::new(move || {
                     a.clone().merge(reactive_b.get())
-                }))),
+                })),
             },
             Some(reactive_a) => match next {
-                Prop::Static(b) => Some(Prop::Derived(Box::new(move || {
+                Prop::Static(b) => Prop::Derived(Box::new(move || {
                     reactive_a.get().merge(b.clone())
-                }))),
-                reactive_b => Some(Prop::Derived(Box::new(move || {
+                })),
+                reactive_b => Prop::Derived(Box::new(move || {
                     reactive_a.get().merge(reactive_b.get())
-                }))),
+                })),
             },
         };
-    }
-
-    /// Applies `.class(...)` and `.style(...)` together with full `StyleOverrideMask` respect:
-    /// `.style(...)` merges on top of `.class(...)` (last-writer-wins), and standalone fast-lane
-    /// modifiers override both via [`StyleOverrideMask`].
-    pub(crate) fn mount_class_and_style(
-        class: Option<Prop<StyleSpec>>,
-        style: ElementStyle,
-        reactive_batch: &mut ReactiveFastBatch,
-        cx: &mut MountCx<'_>,
-        node: NodeId,
-        scope: ScopeId,
-    ) {
-        let class = match class {
-            None | Some(Prop::Static(StyleSpec::Empty)) => None,
-            other => other,
-        };
-
-        let Some(class_prop) = class else {
-            mount_style_only(style, reactive_batch, cx, node, scope);
-            return;
-        };
-
-        let has_style = !matches!(
-            style,
-            ElementStyle::None | ElementStyle::Optional(OptProp::Static(None))
-        );
-
-        flush_reactive_fast_batch(reactive_batch, node, scope);
-
-        if !has_style {
-            mount_class_only(class_prop, cx, node, scope);
-            return;
-        }
-
-        // Both `.class(...)` and `.style(...)` are set.
-        match (class_prop, style) {
-            (Prop::Static(spec), ElementStyle::Required(Prop::Static(overlay)))
-            | (Prop::Static(spec), ElementStyle::Optional(OptProp::Static(Some(overlay))))
-                if !spec.is_theme_dependent() =>
-            {
-                let mut merged = spec.into_static_owned();
-                merged.merge(&overlay);
-                let overrides = cx.style_overrides(node).copied();
-                merged.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
-            }
-            (class_prop, style_slot) => {
-                mount_combined_reactive(class_prop, style_slot, node, scope);
-            }
-        }
+        self.class = Some(ErasedClass::from_boxed(merged));
+        self.style_hook = Some(mount_class_and_style);
     }
 }
 
-fn mount_style_only(
+/// Call-site-registered hook mounted only when `.class(...)` was called on a node.
+///
+/// Applies `.class(...)` and `.style(...)` together with full `StyleOverrideMask` respect:
+/// `.style(...)` merges on top of `.class(...)` (last-writer-wins), and standalone fast-lane
+/// modifiers override both via [`StyleOverrideMask`].
+fn mount_class_and_style(
+    class: Option<ErasedClass>,
     style: ElementStyle,
-    reactive_batch: &mut ReactiveFastBatch,
     cx: &mut MountCx<'_>,
     node: NodeId,
     scope: ScopeId,
 ) {
-    flush_reactive_fast_batch(reactive_batch, node, scope);
-    match style {
-        ElementStyle::None | ElementStyle::Optional(OptProp::Static(None)) => {}
-        ElementStyle::Required(Prop::Static(style))
-        | ElementStyle::Optional(OptProp::Static(Some(style))) => {
+    let class = class.map(|erased| {
+        // SAFETY: `ElementCore::class` is only ever populated by `set_class` with `Prop<StyleSpec>`.
+        unsafe { erased.into_inner::<Prop<StyleSpec>>() }
+    });
+    let class = match class {
+        None | Some(Prop::Static(StyleSpec::Empty)) => None,
+        other => other,
+    };
+
+    let Some(class_prop) = class else {
+        mount_style_only(None, style, cx, node, scope);
+        return;
+    };
+
+    let has_style = !matches!(
+        style,
+        ElementStyle::None | ElementStyle::Optional(OptProp::Static(None))
+    );
+
+    if !has_style {
+        mount_class_only(class_prop, cx, node, scope);
+        return;
+    }
+
+    // Both `.class(...)` and `.style(...)` are set.
+    match (class_prop, style) {
+        (Prop::Static(spec), ElementStyle::Static(overlay))
+        | (Prop::Static(spec), ElementStyle::Required(Prop::Static(overlay)))
+        | (Prop::Static(spec), ElementStyle::Optional(OptProp::Static(Some(overlay))))
+            if !spec.is_theme_dependent() =>
+        {
+            let mut merged = spec.into_static_owned();
+            merged.merge(&overlay);
             let overrides = cx.style_overrides(node).copied();
-            style.apply_to_tx_with_prev(None, &mut cx.tx, node, overrides.as_ref());
+            merged.apply_initial_to_tx(&mut cx.tx, node, overrides.as_ref());
         }
-        ElementStyle::Required(reactive_style) => {
-            let mut prev: Option<TypedStyle> = None;
-            let mut prev_overrides: Option<StyleOverrideMask> = None;
-            let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
-                reactive_style.with(|next| {
-                    apply_reactive_style_opt(
-                        payload,
-                        node,
-                        Some(next),
-                        &mut prev,
-                        &mut prev_overrides,
-                    );
-                });
-            });
-            #[cfg(feature = "devtools")]
-            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
-        }
-        ElementStyle::Optional(reactive_style) => {
-            let mut prev: Option<TypedStyle> = None;
-            let mut prev_overrides: Option<StyleOverrideMask> = None;
-            let _eid = create_effect_with_payload_in_scope(scope, move |payload| {
-                reactive_style.with(|next| {
-                    apply_reactive_style_opt(payload, node, next, &mut prev, &mut prev_overrides);
-                });
-            });
-            #[cfg(feature = "devtools")]
-            nativeview_reactive::devtools::bind_effect_node(_eid, node.raw());
+        (class_prop, style_slot) => {
+            mount_combined_reactive(class_prop, style_slot, node, scope);
         }
     }
 }
@@ -247,6 +214,9 @@ fn mount_combined_reactive(
         let mut base = class_prop.with(|spec| resolve_spec_typed(spec, theme_scope.as_ref()));
         match &style_slot {
             ElementStyle::None => {}
+            ElementStyle::Static(overlay) => {
+                base.merge(overlay);
+            }
             ElementStyle::Required(prop) => prop.with(|overlay| {
                 base.merge(overlay);
             }),
@@ -273,16 +243,14 @@ fn apply_static_spec(
             if overrides.is_none() && packed.is_pure_patch() {
                 packed.apply_to_tx(tx, node);
             } else {
-                packed
-                    .style()
-                    .apply_to_tx_with_prev(None, tx, node, overrides);
+                packed.style().apply_initial_to_tx(tx, node, overrides);
             }
         }
         StyleSpec::Static(ts) => {
-            ts.apply_to_tx_with_prev(None, tx, node, overrides);
+            ts.apply_initial_to_tx(tx, node, overrides);
         }
         StyleSpec::Owned(ts) => {
-            ts.apply_to_tx_with_prev(None, tx, node, overrides);
+            ts.apply_initial_to_tx(tx, node, overrides);
         }
         StyleSpec::Themed { .. } | StyleSpec::Semantic { .. } | StyleSpec::Dynamic(_) => {}
     }
@@ -553,7 +521,7 @@ impl Node {
     pub fn group(mut self) -> Self {
         self.core.override_mask.mark_is_group();
         self.core
-            .push_fast(FastOp::Bool(Prop::Static(true), |tx, n, v| {
+            .push_fast(FastOp::static_copy(true, |tx, n, v| {
                 tx.edit::<Interaction>(n).is_group(v);
             }));
         self
@@ -564,10 +532,9 @@ impl Node {
     #[inline]
     pub fn is_group<M>(mut self, enabled: impl IntoProp<bool, M>) -> Self {
         self.core.override_mask.mark_is_group();
-        self.core
-            .push_fast(FastOp::Bool(enabled.into_prop(), |tx, n, v| {
-                tx.edit::<Interaction>(n).is_group(v);
-            }));
+        self.core.push_fast(enabled.into_fast_op(|tx, n, v| {
+            tx.edit::<Interaction>(n).is_group(v);
+        }));
         self
     }
 }

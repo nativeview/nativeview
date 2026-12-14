@@ -56,6 +56,7 @@ val testProjects = linkedMapOf(
     "nativeview-backend-android" to "packages/backends/android",
     "nativeview-backend-compose" to "packages/backends/compose",
     // Framework
+    "nativeview-companion-android" to "packages/framework/companion/android",
     "nativeview-i18n-android" to "packages/framework/i18n/android",
     // Modules
     "nativeview-adaptive-paint-android" to "packages/modules/adaptive-paint/android",
@@ -148,6 +149,7 @@ val testProjects = linkedMapOf(
     "nativeview-tv-android" to "packages/modules/tv/android",
     "nativeview-tv-example-android" to "packages/modules/tv/example/android",
     "nativeview-video-android" to "packages/modules/video/android",
+    "nativeview-video-compose" to "packages/modules/video/compose",
     "nativeview-video-example-android" to "packages/modules/video/example/android",
     "nativeview-video-flutter-android" to "packages/modules/video/flutter/android",
     "nativeview-web-auth-android" to "packages/modules/web-auth/android",

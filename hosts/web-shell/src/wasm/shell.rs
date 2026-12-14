@@ -7,30 +7,33 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorScheme, ContrastLevel, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
 use nativeview_backend_web::WebBackend;
+#[cfg(feature = "ssr")]
+use nativeview_backend_web_runtime::SsrRenderResult;
 use nativeview_backend_web_runtime::{
     active_shell_count_raw, active_surface_ids_raw, start_surface_app_with_mode, MountHook,
-    MountMode, SsrRenderResult, SurfaceRuntimeHooks, WebAppSession, WebSurfaceController,
-    DEFAULT_SURFACE_ID,
+    MountMode, SurfaceRuntimeHooks, WebAppSession, WebSurfaceController, DEFAULT_SURFACE_ID,
 };
 use nativeview_engine::Viewport;
+#[cfg(feature = "inspector")]
 use nativeview_inspector_web::{InspectorFlags, WebBackendInspectorExt};
 use nativeview_island_web::IslandMountHandle;
 use wasm_bindgen::prelude::*;
 
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 use crate::app_sessions::WebAppSessionExt;
-#[cfg(feature = "web-host-services")]
+#[cfg(feature = "host-hybrid-web")]
 use crate::host_services::{
     wasm_drain::{install_web_host_drain, SurfaceHostGuard},
     WebHostServices,
 };
 use crate::registry::{find_app, registered_apps_json, AttachTvExtensionFn, WebTvExtension};
-#[cfg(not(feature = "web-host-services"))]
+#[cfg(not(feature = "host-hybrid-web"))]
 use crate::wasm_appearance::install_standalone_theme_watcher;
 use crate::wasm_appearance::{
     dispatch_appearance, live_theme, subscribe_host_theme_channel, HostThemeOverride,
 };
 
+#[cfg(feature = "inspector")]
 pub(crate) fn set_inspector_flags_synced(session: &mut WebAppSession, flags: InspectorFlags) -> InspectorFlags {
     let ptr: *const nativeview_store::NodeStore = session.store();
     // SAFETY: `ptr` references `session.app`'s store while `backend_mut()` mutates disjoint `session.backend`.
@@ -38,12 +41,14 @@ pub(crate) fn set_inspector_flags_synced(session: &mut WebAppSession, flags: Ins
     session.backend().inspector_flags()
 }
 
+#[cfg(feature = "inspector")]
 pub(crate) fn toggle_inspector_synced(session: &mut WebAppSession) -> InspectorFlags {
     let ptr: *const nativeview_store::NodeStore = session.store();
     // SAFETY: `ptr` references `session.app`'s store while `backend_mut()` mutates disjoint `session.backend`.
     session.backend_mut().toggle_inspector_with_store(unsafe { &*ptr })
 }
 
+#[cfg(feature = "inspector")]
 fn install_inspector_hooks(
     window: &web_sys::Window,
     mount_root: &web_sys::Element,
@@ -122,7 +127,9 @@ delegate_wasm!(WebAppController, inner, {
     #[wasm_bindgen(getter)] mount_id() -> String;
     #[wasm_bindgen(getter)] surface_id() -> u32;
     node_count() -> usize;
+    #[cfg(feature = "ssr")]
     render_html() -> String;
+    #[cfg(feature = "ssr")]
     render_ssr_bundle() -> SsrRenderResult;
     is_hydrated() -> bool;
     hydration_mismatch_count() -> usize;
@@ -153,12 +160,15 @@ delegate_wasm!(WebAppController, inner, {
 
 #[wasm_bindgen]
 impl WebAppController {
+    #[cfg(feature = "inspector")]
     pub fn inspector_flags(&self) -> u8 { self.inner.session().borrow().backend().inspector_flags().bits() }
+    #[cfg(feature = "inspector")]
     pub fn set_inspector_flags(&self, flags: u8) -> u8 {
         set_inspector_flags_synced(&mut self.inner.session().borrow_mut(), InspectorFlags::from_bits_truncate(flags)).bits()
     }
+    #[cfg(feature = "inspector")]
     pub fn toggle_inspector(&self) -> u8 { toggle_inspector_synced(&mut self.inner.session().borrow_mut()).bits() }
-    #[cfg(feature = "dev")]
+    #[cfg(all(feature = "dev", feature = "inspector"))]
     pub fn debug_set_inspector_flags_no_store(&self, flags: u8) -> u8 {
         let mut s = self.inner.session().borrow_mut();
         s.backend_mut().set_inspector_flags(InspectorFlags::from_bits_truncate(flags));
@@ -238,35 +248,36 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     let pinned_theme = pinned_theme_from_props(&initial_props);
     let host_theme_override: HostThemeOverride =
         Rc::new(Cell::new(pinned_theme.map(|scheme| (Some(scheme), ContrastLevel::Standard))));
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     let web_host = WebHostServices::new_for_surface(nativeview_abi::SurfaceToken::new(
         surface_id,
         nativeview_backend_web_runtime::next_web_surface_gen(),
     ));
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     let system_env = std::sync::Arc::clone(web_host.system_env());
-    #[cfg(not(feature = "web-host-services"))]
+    #[cfg(not(feature = "host-hybrid-web"))]
     let system_env = std::sync::Arc::new(nativeview_system_env_web::WebSystemEnv::default());
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     let host_guard_slot: Rc<RefCell<Option<SurfaceHostGuard>>> = Rc::default();
     let tv_slot: Rc<RefCell<Option<Rc<dyn WebTvExtension>>>> = Rc::default();
 
     let pre_boot_props = initial_props.clone();
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     let web_host_pre = std::sync::Arc::clone(&web_host);
     let on_pre_boot_session = Box::new(move |session: &mut WebAppSession, should_hydrate: bool| {
+        #[cfg(feature = "inspector")]
         session.set_on_unbind(Some(Box::new(|b: &mut WebBackend| b.set_inspector_flags(InspectorFlags::NONE))));
-        #[cfg(feature = "web-host-services")]
+        #[cfg(feature = "host-hybrid-web")]
         if !should_hydrate { session.bind_web_host_services(std::sync::Arc::clone(&web_host_pre)); }
         if !should_hydrate {
             let _ = apply_props_to_session(session, &pre_boot_props);
         }
     });
 
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     let (wh_m, g_m, th_m) = (std::sync::Arc::clone(&web_host), Rc::clone(&host_guard_slot), Rc::clone(&host_theme_override));
     let on_mounted: MountHook = Box::new(move |mounted| {
-        #[cfg(feature = "web-host-services")]
+        #[cfg(feature = "host-hybrid-web")]
         {
             *g_m.borrow_mut() = Some(install_web_host_drain(
                 surface_id, std::sync::Arc::clone(&wh_m), Rc::downgrade(mounted.session()), Rc::clone(&th_m),
@@ -275,11 +286,11 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
         if let Some(hook) = mount_hook { hook(mounted); }
     });
 
-    #[cfg(feature = "web-host-services")]
+    #[cfg(feature = "host-hybrid-web")]
     let wh_b = std::sync::Arc::clone(&web_host);
     let env_boot = std::sync::Arc::clone(&system_env);
     let on_boot_ready = Box::new(move |guard: &mut WebAppSession, _window: &web_sys::Window, should_hydrate: bool| {
-        #[cfg(feature = "web-host-services")]
+        #[cfg(feature = "host-hybrid-web")]
         if should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&wh_b)) {
             guard.render_initial().map_err(|e| JsValue::from_str(&format!("post-hydration host render failed: {e}")))?;
         }
@@ -291,7 +302,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
             theme.color_scheme = Some(scheme);
         }
         dispatch_appearance(guard, theme);
-        #[cfg(feature = "web-host-services")]
+        #[cfg(feature = "host-splash")]
         {
             let _ = nativeview_splash_web::notify_first_frame();
         }
@@ -304,13 +315,16 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
         if let Some(on_live_mount) = on_live_mount {
             on_live_mount(container);
         }
+        #[cfg(feature = "inspector")]
         if let Some(g) = install_inspector_hooks(window, container, session, suspended) { guards.push(Box::new(g)); }
+        #[cfg(not(feature = "inspector"))]
+        let _ = &suspended;
         if let Some(sub) = subscribe_host_theme_channel(window, Rc::downgrade(session), Rc::clone(&host_theme_override), std::sync::Arc::clone(&system_env)) {
             guards.push(Box::new(sub));
         }
-        #[cfg(not(feature = "web-host-services"))]
+        #[cfg(not(feature = "host-hybrid-web"))]
         guards.push(Box::new(install_standalone_theme_watcher(Rc::downgrade(session), Rc::clone(&host_theme_override))));
-        #[cfg(feature = "web-host-services")]
+        #[cfg(feature = "host-hybrid-web")]
         if let Some(g) = host_guard_slot.borrow_mut().take() { guards.push(Box::new(g)); }
         let on_teardown: Option<Box<dyn FnOnce()>> = attach_tv.map(|attach_fn| {
             let tv: Rc<dyn WebTvExtension> = Rc::from(attach_fn(window, container, session, trigger));
@@ -349,6 +363,7 @@ fn boot_web_app(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>, hy
     start_shell_surface(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv, app.on_live_mount, launch_props)
 }
 
+#[cfg(feature = "ssr")]
 fn render_ssr_session(slug: &str, kind: &str) -> Result<WebAppSession, JsValue> {
     let app = resolve_app(slug)?;
     let mut s = app.build_session(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
@@ -364,18 +379,22 @@ pub fn start_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Resu
 pub fn start_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     boot_web_app(slug, sid, mount_id, ws_url, false)
 }
+#[cfg(feature = "hydrate")]
 #[wasm_bindgen]
 pub fn hydrate_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     boot_web_app(slug, DEFAULT_SURFACE_ID.raw(), mount_id, ws_url, true)
 }
+#[cfg(feature = "hydrate")]
 #[wasm_bindgen]
 pub fn hydrate_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     boot_web_app(slug, sid, mount_id, ws_url, true)
 }
+#[cfg(feature = "ssr")]
 #[wasm_bindgen]
 pub fn render_web_app_ssr_bundle(slug: &str) -> Result<SsrRenderResult, JsValue> {
     Ok(SsrRenderResult::from_output(render_ssr_session(slug, "SSR")?.render_ssr()))
 }
+#[cfg(feature = "ssr")]
 #[wasm_bindgen]
 pub fn render_web_app_ssr_document(slug: &str, title: &str) -> Result<String, JsValue> {
     Ok(render_ssr_session(slug, "SSR document")?.render_ssr_document(&nativeview_backend_web::SsrDocumentOptions { title: title.to_owned(), ..Default::default() }))

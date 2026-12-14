@@ -530,7 +530,7 @@ impl CodeEditorState {
     }
 
     /// Returns `true` when `key` with the given modifiers belongs to the editor even at document
-    /// boundaries (used by [`super::CodeEditor`] to stop propagation on boundary keys without
+    /// boundaries (used by `CodeEditor` to stop propagation on boundary keys without
     /// trapping `Tab` in focus-escape mode or hijacking `Ctrl+Tab`/`Alt+Tab`).
     pub fn should_consume_key(&self, key: &str, _shift: bool, ctrl: bool, alt: bool, meta: bool) -> bool {
         match key {

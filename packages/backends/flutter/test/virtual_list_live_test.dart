@@ -78,6 +78,44 @@ void _expectRowVisibleInScroller(NvCanvasController c, String needle) {
   );
 }
 
+/// Counts live non-hidden text nodes matching [prefix] inside [scrollerSlot]: both rows intersecting
+/// the viewport and lookahead rows mounted strictly below the viewport, plus the highest row index.
+({int visible, int belowViewport, int maxRowIndex}) _rowStatsInScroller(
+  NvSceneTree t,
+  int scrollerSlot,
+  String prefix,
+) {
+  final textTable = t.s.findTable(TextTable.key);
+  if (textTable == null || scrollerSlot <= 0) {
+    return (visible: 0, belowViewport: 0, maxRowIndex: -1);
+  }
+  final scrollerRect = t.visualRect(scrollerSlot);
+  var visible = 0;
+  var belowViewport = 0;
+  var maxRowIndex = -1;
+  final re = RegExp(r'Row #(\d+)');
+  for (var i = 1; i < t.s.nodeCapacity; i++) {
+    if (!t.s.isLive(i) || t.isDisplayNone(i)) continue;
+    final row = t.s.rowOf(textTable, i);
+    if (row < 0) continue;
+    final text = t.s.str(textTable, row, TextTable.text);
+    if (!text.contains(prefix)) continue;
+    if (_scrollAncestor(t, i) != scrollerSlot) continue;
+    final r = t.visualRect(i);
+    if (r.overlaps(scrollerRect)) {
+      visible++;
+    } else if (r.top >= scrollerRect.bottom - 0.5) {
+      belowViewport++;
+    }
+    final m = re.firstMatch(text);
+    if (m != null) {
+      final idx = int.tryParse(m.group(1)!) ?? -1;
+      if (idx > maxRowIndex) maxRowIndex = idx;
+    }
+  }
+  return (visible: visible, belowViewport: belowViewport, maxRowIndex: maxRowIndex);
+}
+
 void main() {
   late NvCanvasController c;
 
@@ -154,5 +192,96 @@ void main() {
     _expectRowVisibleInScroller(c, 'Recycled Row #50000');
     await _pressButtonByLabel(tester, c, 'Jump #99,999');
     _expectRowVisibleInScroller(c, 'Recycled Row #99999');
+  });
+
+  testWidgets('rapid wheel steps keep continuous visible rows with zero blank frames and honor ScrollEvent::Prepare', (tester) async {
+    const surface = Size(420, 900);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox.fromSize(size: surface, child: NvCanvasView(controller: c)),
+        ),
+      ),
+    );
+    await settle(tester, c);
+    await _pressButtonByLabel(tester, c, 'Layout');
+
+    final scrollerId = c.withTree((t) {
+      final slot = _findTextNode(t, 'Row #0 — Variable Height Telemetry Entry');
+      expect(slot, isNot(0));
+      final sc = _scrollAncestor(t, slot);
+      expect(sc, isNot(0));
+      expect(t.wantsScrollPrepare(sc), isTrue, reason: 'VirtualList must subscribe to ScrollEvent::Prepare');
+      return t.s.nodeId(sc);
+    });
+
+    // Rapid wheel steps: each single 16ms frame ticks BEFORE paint via SchedulerBinding transient
+    // callbacks, keeping visible rows mounted on every single frame (zero blank frames).
+    var prevY = 0.0;
+    for (var step = 0; step < 12; step++) {
+      expect(c.dispatchWheel(scrollerId, const Offset(0, 180), timestampUs: (step + 1) * 16_000), isTrue);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(c.lastError, isNull);
+      final (:offsetY, :visibleRows) = c.withTree((t) {
+        final sc = t.s.indexOf(scrollerId);
+        expect(sc, greaterThan(0));
+        return (
+          offsetY: t.scrollShift(sc).dy,
+          visibleRows: _rowStatsInScroller(t, sc, 'Row #').visible,
+        );
+      });
+      expect(offsetY, greaterThan(prevY), reason: 'scroll step $step must advance scroll offset');
+      expect(visibleRows, greaterThanOrEqualTo(2), reason: 'step $step must not blank the viewport');
+      prevY = offsetY;
+    }
+
+    // Settle scroll-only state first, then verify explicit ScrollEvent::Prepare mounts additional
+    // lookahead rows strictly below the viewport without mutating scroll offset.
+    await settle(tester, c);
+    final beforePrepare = c.withTree((t) {
+      final sc = t.s.indexOf(scrollerId);
+      return (
+        offsetY: t.scrollShift(sc).dy,
+        vpRect: t.rectOf(sc),
+        stats: _rowStatsInScroller(t, sc, 'Row #'),
+      );
+    });
+    expect(
+      c.dispatchScrollPrepare(
+        scrollerId,
+        0.0,
+        beforePrepare.offsetY + beforePrepare.vpRect.height,
+        beforePrepare.vpRect.width,
+        beforePrepare.vpRect.height * 2.0,
+      ),
+      isTrue,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(c.lastError, isNull);
+    final afterPrepare = c.withTree((t) {
+      final sc = t.s.indexOf(scrollerId);
+      return (
+        offsetY: t.scrollShift(sc).dy,
+        stats: _rowStatsInScroller(t, sc, 'Row #'),
+      );
+    });
+    expect(
+      afterPrepare.offsetY,
+      closeTo(beforePrepare.offsetY, 0.5),
+      reason: 'ScrollEvent::Prepare must not mutate scroll offset',
+    );
+    expect(afterPrepare.stats.visible, greaterThanOrEqualTo(2));
+    expect(
+      afterPrepare.stats.belowViewport,
+      greaterThan(beforePrepare.stats.belowViewport),
+      reason: 'ScrollEvent::Prepare must mount additional lookahead rows below the viewport',
+    );
+    expect(
+      afterPrepare.stats.maxRowIndex,
+      greaterThan(beforePrepare.stats.maxRowIndex),
+      reason: 'ScrollEvent::Prepare must extend max mounted row index ahead of the viewport',
+    );
   });
 }

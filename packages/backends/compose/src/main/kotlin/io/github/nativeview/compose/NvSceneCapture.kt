@@ -315,6 +315,7 @@ object NvSceneCapture {
         var fadingEdgeLength = 0f
         var scrollPaging = false
         var wantsScrollSnap = false
+        var wantsScrollPrepare = false
         if (compSlot >= 0) {
             val comp = components.componentAtSlot(compSlot)
             val tr = s.tableAtSlot(compSlot)
@@ -378,7 +379,9 @@ object NvSceneCapture {
                 scrollContentHeight = extent[1]
                 fadingEdgeLength = maxOf(0f, SceneSemantics.finite(t.scroll.f32(r, NvTables.Scroll.FADING_EDGE_LENGTH), 0f))
                 scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING)
-                wantsScrollSnap = (t.scroll.events(r, NvTables.Scroll.EVENTS_WORD) and (1 shl NvAbi.SCROLL_EVENT_SNAP)) != 0
+                val scrollEvents = t.scroll.events(r, NvTables.Scroll.EVENTS_WORD)
+                wantsScrollSnap = (scrollEvents and NvTables.Values.ScrollEventSet.SNAP) != 0
+                wantsScrollPrepare = (scrollEvents and NvTables.Values.ScrollEventSet.PREPARE) != 0
             }
             else -> Unit
         }
@@ -403,6 +406,7 @@ object NvSceneCapture {
             fadingEdgeLength = fadingEdgeLength,
             scrollPaging = scrollPaging,
             wantsScrollSnap = wantsScrollSnap,
+            wantsScrollPrepare = wantsScrollPrepare,
             layoutDirection = s.facts().layoutDirectionAt(i),
             transform = NvTransform.of(s, t, i),
         )

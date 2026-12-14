@@ -4,7 +4,7 @@
 use nativeview_store::{Length, NodeId, NodeStore, RowPatchView};
 use nativeview_tables::tables::{
     ContainerRules, Direction, Interaction, Layout, LayoutRef, Responsive, ResponsiveRules,
-    StateRules,
+    StateRules, Transform, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -157,6 +157,61 @@ pub(crate) fn node_needs_composed_hpad(store: &NodeStore, id: NodeId) -> bool {
             || (base_logical && l.direction() != Direction::Inherit && flags.dir)))
         || (base_logical && (flags.hpad || flags.logical_true || flags.logical_false))
         || (flags.logical_true && (has_base_hpad || flags.hpad))
+}
+
+#[inline]
+fn patch_touches_compositor(pv: RowPatchView<'_>) -> bool {
+    pv.get_prop(Visual::OPACITY).is_some()
+        || pv.get_prop(Visual::Z_INDEX).is_some()
+        || pv.get_prop(Visual::ISOLATION).is_some()
+        || pv.get_prop(Transform::TRANSLATE_X).is_some()
+        || pv.get_prop(Transform::TRANSLATE_Y).is_some()
+        || pv.get_prop(Transform::SCALE_X).is_some()
+        || pv.get_prop(Transform::SCALE_Y).is_some()
+        || pv.get_prop(Transform::ROTATE_DEG).is_some()
+        || pv.get_prop(Transform::ORIGIN_X).is_some()
+        || pv.get_prop(Transform::ORIGIN_Y).is_some()
+}
+
+/// Returns `true` when `id` has conditional rules (`StateRules`, `@media`, `@container`) that
+/// override any compositor property (`opacity`, `z-index`, `isolation`, `transform`,
+/// `transform-origin`).
+///
+/// When `true`, base compositor declarations are emitted inside the structural stylesheet class
+/// (`@layer nv-s`) instead of inline `style="..."`, so higher cascade layers (`nv-m`, `nv-cq`,
+/// `nv-st0..8` such as `:hover` / `._g:hover` / `@media`) can override them.
+///
+/// Nodes without conditional rules exit immediately in O(1).
+pub(crate) fn node_uses_stylesheet_compositor(store: &NodeStore, id: NodeId) -> bool {
+    let inter_rules = store
+        .try_row::<Interaction>(id)
+        .map(|i| i.state_rules())
+        .filter(|r| !r.is_none());
+    let resp = store.try_row::<Responsive>(id);
+    let resp_rules = resp.map(|r| r.rules()).filter(|r| !r.is_none());
+    let cq_rules = resp.map(|r| r.container_rules()).filter(|r| !r.is_none());
+    if inter_rules.is_none() && resp_rules.is_none() && cq_rules.is_none() {
+        return false;
+    }
+    if let Some(rid) = inter_rules
+        && let Some(rules) = store.resource::<StateRules>(rid)
+        && rules.iter().any(|(_, pv)| patch_touches_compositor(pv))
+    {
+        return true;
+    }
+    if let Some(rid) = resp_rules
+        && let Some(rules) = store.resource::<ResponsiveRules>(rid)
+        && rules.iter().any(|(_, pv)| patch_touches_compositor(pv))
+    {
+        return true;
+    }
+    if let Some(rid) = cq_rules
+        && let Some(rules) = store.resource::<ContainerRules>(rid)
+        && rules.iter_named().any(|rule| patch_touches_compositor(rule.patch))
+    {
+        return true;
+    }
+    false
 }
 
 /// Emits base `--nv-p*` custom properties and composed `padding-left`/`padding-right` `calc()`

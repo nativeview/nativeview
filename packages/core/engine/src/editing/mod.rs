@@ -2,13 +2,17 @@
 //! layout (`VisualGraphemeCluster`, `ShapedLineLayout`), and `TextFocusState` (caret, selection,
 //! IME composition).
 
+#[cfg(feature = "editing")]
 pub mod bidi;
 pub mod focus;
+#[cfg(feature = "editing")]
 pub mod grapheme;
 pub mod text_exchange;
 
+#[cfg(feature = "editing")]
 pub use bidi::{ShapedLineLayout, VisualGraphemeCluster};
 pub use focus::TextFocusState;
+#[cfg(feature = "editing")]
 pub use grapheme::{
     clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, grapheme_prefix, is_grapheme_boundary,
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,
@@ -20,6 +24,7 @@ pub use text_exchange::{default_text_exchange, InMemoryTextExchange, TextExchang
 mod tests {
     use super::*;
 
+    #[cfg(feature = "editing")]
     #[test]
     fn grapheme_zwj_flag_combining_and_crlf_boundaries() {
         let zwj = "a👨‍👩‍👧‍👦b";

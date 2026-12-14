@@ -11,6 +11,143 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web bundle slimming & `nativeview-web-pack` delivery pipeline (Phases 1A–3B)
+
+- **Crate-graph slimming (`[INV:web-no-taffy]`, `[INV:web-client-no-ssr]`, `[INV:core-view-minimal-deps]`, `[INV:ui-minimal-deps]`)**:
+  - Gated `taffy` behind an opt-in `taffy` feature (off by default) on `nativeview-layout` and decoupled pixel-grid, anchor, and responsive helpers so normal `wasm32-unknown-unknown` builds pull zero `taffy`.
+  - Decoupled `hydrate` from `ssr` and `base64` on `nativeview-backend-web` and `nativeview-backend-web-runtime`, and gated `serde`, `unicode-segmentation` (`editing`), and `nativeview-physics` (`physics`) out of minimal `nativeview-view` and core crate builds.
+  - Added per-widget and grouped (`core-controls`, `forms`, `pickers`, `data-viz`, `media`, `all-widgets`) opt-in features on `nativeview-ui` and `nativeview-primitives` (`wasm32-unknown-unknown` normal crate graph: `nativeview-ui --no-default-features` 70 → 33 crates, default 85 → 56, `nativeview-markdown` default 89 → 65) and removed eager `register_core_tables()` from in-process `ReactiveSurface::new` in favor of lazy `NvTable::slot()` registration.
+- **View & style WASM codegen de-bloating (Phase 2)**:
+  - Replaced the 13-variant `FastOp` enum with 40-byte inline-storage monomorphic vtables, split `ElementCore` static/reactive/class mount hooks (`mount_static_style_only`, `mount_style_only`, `mount_class_and_style`), added `TypedStyle::apply_initial_to_tx` with lazy `ApplyHook` pointers for `LayoutExt` and conditional rules, and marked `RowWriter` mutators `#[cfg_attr(target_arch = "wasm32", inline(never))]`.
+  - Reduced a minimal `nativeview-view` counter (`opt-level = "z"`, `lto = "fat"`, `panic = "abort"`) from 582,680 B to 203,303 B stripped raw (−65.1%), 497,602 B to 177,881 B after `wasm-opt -Oz` (−64.3%), and 129,381 B to 63,078 B brotli q11 (−51.2%).
+- **Pure-Rust web packer, SSR integration & `nv serve --release` (Phases 3A–3B)**:
+  - Added `packages/tools/web-pack` (`nativeview-web-pack`): `oxc` ESM glue flattening and minification (zero `snippets/` files), `wasm-tools` function size-sorting + `wasm-opt` optimization, independent per-file 12-hex `xxh64` content hashes, brotli q11 / gzip l9 precompression, RFC 9842 `.dcb` compression dictionaries with rolling `.wasm` history, `xxh64`-keyed step caching (`target/nv-web-cache`), schema-v1 `assets.manifest.json` with SHA-384 integrity digests and brotli budgets, and hosting config emitters (`_headers` for Cloudflare/Netlify, `vercel.json` for Vercel).
+  - Wired `nativeview-web-pack`'s `manifest` feature into `nativeview-ssr` (`SsrPageOptions::{with_asset_manifest, with_wasm_preload_src, with_early_hints_link}`) for WASM `<link rel="preload" as="fetch" crossorigin>` tags and HTTP `Link` Early Hints across Hyper and WASI P2, migrated `nv build -t web`, `examples/nativeview-docs-site`, and `hosts/web-shell/build.sh` (`nv-repo --features web-pack wasm pack`), and added `nv serve --release` with `.dcb`/`.br`/`.gz` negotiation, `immutable` / `must-revalidate` `Cache-Control`, strong `ETag`/`304 Not Modified`, `Use-As-Dictionary`, Early Hints `Link`, and nested multi-bundle `assets.manifest.json` lookup.
+
+---
+
+## Web base CSS margin reset for headings and paragraphs
+
+Extended `NV_BASE_RESET_CSS` to reset default user-agent margins on `.nv` heading (`h1`–`h6`) and paragraph (`p`) elements alongside `pre` (`:where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv,p.nv,pre.nv){margin:0}`).
+
+---
+
+## Backdrop filters (`nv.backdrop_filter`) & conditional `box-shadow` patches
+
+Added the sparse `BackdropFilter` table (`nv.backdrop_filter` with `blur_radius` and `saturate`), `TypedStyle::{backdrop_blur, backdrop_filter}`, `StylePatchExt::{backdrop_blur, backdrop_filter}`, and `PendingStylePatch::{box_shadow, box_shadows, clear_box_shadows}`, with Web CSS emission for `backdrop-filter` / `-webkit-backdrop-filter` and `:hover` / `@media` `box-shadow` overrides.
+
+---
+
+## Repeating background patterns & linear fade masks (`nv.background_pattern`)
+
+Added the sparse `BackgroundPattern` table (`nv.background_pattern`) with `PatternKind` (`None`, `Dots`, `Grid`, `Stripes`, `Rings`), `TypedStyle` builders (`pattern_dots`, `pattern_grid`, `pattern_stripes`, `pattern_rings`, `mask_fade`), and Web CSS emission (`radial-gradient` / `linear-gradient` / `repeating-linear-gradient` / `repeating-radial-gradient` + `background-size` and `mask-image` / `-webkit-mask-image`).
+
+---
+
+## Alpha-channel drop shadows (`nv.drop_shadow`)
+
+Added the sparse `DropShadow` table (`nv.drop_shadow`), `TypedStyle::drop_shadow(offset_x, offset_y, blur_radius, color)`, and `StylePatchExt::drop_shadow(...)` so transparent images and SVGs can cast silhouette-following drop shadows (`filter: drop-shadow(...)` on web, including `:hover` and conditional patches).
+
+---
+
+## Web SSR CSS minification, view transitions and soft-navigation hook
+
+`nativeview-backend-web` now exports `minify_css` for spec-safe CSS minification, enables cross-document `@view-transition{navigation:auto}` by default on emitted SSR/static documents (opt-out via `SsrDocumentOptions::disable_view_transitions`), and dispatches `nv:navigate` on `window` (and syncs `documentElement.lang`) when the built-in soft-navigation script swaps `#nv-root`.
+
+---
+
+## iOS single-line text field padding
+
+`NvIosTextField` now derives `UIEdgeInsets` from the node’s CSS content box and applies those insets to each `bounds` rectangle UIKit passes to `textRectForBounds:`, `placeholderRectForBounds:` and `editingRectForBounds:`, instead of reusing a fixed cached content rectangle that could clip text during measurement or resize.
+
+---
+
+## Android services in Compose apps
+
+The Compose host loads the native runtime before registering Android services, including clipboard, filesystem, sharing and video playback. Apps can share text, `content://` attachments, or regular files staged under `cacheDir/nv_share/` through `DirectShareClient` via a non-exported `FileProvider` with read-only grants. The share sheet and document picker follow the foreground activity. A late chooser result after activity recreation no longer dismisses the new share.
+
+The generated Compose app and Companion render `VideoPlayer` using the same sessions created by `DirectVideoClient`. Removing a player view releases its presentation and any session it created from `initial_src`. An app-created session remains available until the app or its owning surface closes it.
+
+---
+
+## Embedded pictures in macOS captures
+
+The AppKit shell’s `--screenshot` mode finishes decoding embedded image bytes before capturing the frame. Live app windows and URL requests keep their asynchronous loading behavior.
+
+---
+
+## Icons for installed web apps and extensions
+
+`nv build -t web` generates web app and Manifest V3 extension icons from the same `app.icon` file. An icon alone enables the web app manifest without adding a launch screen. Standalone web development watches declared icon and splash files, including those outside the web directory.
+
+---
+
+## Android launcher icons
+
+`nv build -t android` packages `app.icon` for View and Compose, including apps without a splash screen. Changing or removing the icon refreshes the generated Gradle resources.
+
+---
+
+## App icons on iPhone and iPad
+
+`nv build -t ios` sets the primary icon for both Debug and Release in the generated Xcode project. `nv build -t ios-sim` compiles the same catalog and includes the icon filenames from Apple’s tools in the signed app. Either build can use `app.icon` with or without a splash screen.
+
+---
+
+## App icons in desktop packages
+
+`nv build` uses `[app].icon` from `nativeview.toml` for macOS AppKit and Skia bundles, Windows package logos, and Linux Companion AppDirs. SVG and PNG artwork can be shared with the splash screen. Changing the icon invalidates cached macOS development bundles.
+
+---
+
+## Gradient backgrounds on AppKit and UIKit
+
+`TypedStyle::linear_gradient` and `TypedStyle::radial_gradient` now paint ordinary and rounded views without an explicit border shape. The gradient follows the view’s size and corner curve, stays behind text and children, and respects clipping. Transparent stops reveal the backdrop. Removing the fill restores the background color. Diagonal gradients keep their angle on rectangular views. Backgrounds follow text and native controls through stacking changes and overlay dismissal.
+
+---
+
+## Compile-time SVG artwork
+
+CSS-based drawings keep their authored placement when a root viewport uses a custom alignment or aspect fit. Sliced artwork stays cropped inside the fitted viewport, including when a larger view adds margins. Tintable paints now work in inline styles and stylesheets with mixed-case CSS and XML character references.
+
+`svg_picture!` accepts local UTF-8 files up to 8 MiB and ignores the standard SVG 1.1 public doctype offline. Bundled artwork can use up to 65,536 commands per path. Larger illustrations and CSS-styled exports preserve the authored `viewBox` origin, transformed geometry and `currentColor` tint. Runtime markup stays limited to 1 MiB and rejects DTDs.
+
+`svg_picture!` and `icon!` now validate and hash static pictures on the build host. Dense drawings can be used in a Rust `const` without increasing the compiler's constant evaluation budget. A `const IconDef` from `icon!` borrows its picture from static storage. The same picture and resource limits apply.
+
+---
+
+## Web Element classes from app stylesheets
+
+Use `tx.edit::<WebElement>(node).classes("status-card is-idle")` to apply existing CSS classes alongside `TypedStyle` in SSR and live DOM. The renderer merges tokens into one attribute, keeps component-added tokens on custom element updates and removes app classes when passed an empty string. Raw `class` and `style` entries remain blocked in `WebElementAttrs`.
+
+Inline-only fragments read existing class tokens without compiling plugin styles. A class shared with a generated rule appears once and survives the rule limit. Long lists use indexed lookups and batched browser updates.
+
+Class-only changes leave observed Web Component attributes alone. Updating one component attribute also skips unchanged values in the same list. A custom mount root keeps component-added tokens through hydration and later edits, even when the requested root tag changes. Retagging also preserves tokens the replacement adds when it connects.
+
+Use `with_stylesheet_link` on standalone and streaming document options. Replacing `head_extra` keeps your stylesheet links in order. A blank URL leaves the options unchanged. Custom elements that upgrade before hydration keep tokens appended by their own `classList.add` when the first client commit updates the server's classes.
+
+---
+
+## Companion Shell Static Publishing, `/.well-known` Manifests & Docs Handoff (Phase 2.3) (`.github/workflows/docs.yml`, `packages/tools/xtask`, `packages/framework/docs`, `examples/nativeview-docs-site`)
+
+- **Deterministic `/.well-known` Emitter (`cargo xtask docs-site well-known`)**: parses `wasm-guest-meta.json` outputs from `nv build -t wasm-guest --release`, verifies SHA-256 and byte sizes, stages `.wasm` (+ `.wasm.br`) into `<out>/companion/`, emits `/.well-known/nativeview.json` (self-validated via `nativeview_guest_wasm::manifest::parse_manifest_json` with optional `COMPANION_MANIFEST_ED25519_KEY` signing + verification), `/.well-known/apple-app-site-association` (`org.nativeview.companion`, `/docs/*`, `/examples/*`, `/open`, parameterized by `APPLE_TEAM_ID`), and `/.well-known/assetlinks.json` (`org.nativeview.companion`, parameterized by `ANDROID_APP_LINK_SHA256`).
+- **GitHub Pages Publishing (`.github/workflows/docs.yml`)**: builds `examples/nativeview-docs-site` and `examples/kitchen-sink` WASM guests via `nv build -t wasm-guest --release` and publishes `dist/docs/companion/{docs_site,kitchen_sink}.wasm[.br]` alongside `dist/docs/.well-known/*`.
+- **`DocsWorkbench` Companion Handoff (`packages/framework/docs`)**: added `DocsSiteConfig::with_companion_download_url` / `companion_download_href`, `primitives::companion_open_url`, configurable `DeviceHandoffQr` placement, and a quiet Companion section inside `DocsWorkbench` with `"Open in Native View"` (`nv://open?url=...`, gated off inside non-browser WASM guests to preserve `Nv02Sanitizer`), `"Get Companion App"` (`/download` or GitHub Releases), and `DeviceHandoffQr`.
+- **Companion Download Page (`examples/nativeview-docs-site` `/download`)**: added static SSR + hydrated `/download` route listing all 5 Companion Shell platforms (macOS `.dmg`, iOS TestFlight, Android `.apk`, Windows `.msix`, Linux `.AppImage`) linked to GitHub Releases plus copyable `cargo nv dev --companion` instructions.
+
+---
+
+## TUI Lifecycle, Bandwidth, Terminal Chrome & Inline Scrollback Mode (Slices 1–6) (`packages/backends/tui`, `hosts/tui-shell`, `packages/framework/ui`, `docs/content/hosts/terminal-tui.mdx`)
+
+- **Idle efficiency, size clamping, query draining & live resize re-probing (Slice 1)**: added `TerminalSize::clamp_plausible()` (`MAX_TERMINAL_DIM = 4096`, `MAX_TERMINAL_CELLS = 1 Mi`), zero-wakeup idle parking (`poll(-1)` / `INFINITE` with async-signal-safe Unix wake pipe), `TtyDriver::drain_queries` with `VtInputDecoder::is_mid_sequence()` bounded extension so late probe replies never leak into the shell on exit or suspend, and live `CSI 16t`/`14t` cell-pixel re-probing on `SIGWINCH` resize.
+- **ANSI flusher bandwidth & cursor fidelity (Slice 2)**: split `packages/backends/tui/src/flush/` into focused submodules (`mod.rs`, `cursor.rs`, `osc_wire.rs`, `chrome.rs`, `inline.rs`), added zero-alloc shortest-byte cursor movement (`\r`, `\b`, `CUF`, `CUB`, `CHA`, `VPA`, `CUD`, `CUU` with `xenl` pending-wrap safety), BCE-aware `EL` (`\x1b[K`) trailing blank compression, and `HardwareCursor` blink (`DECSCUSR`) + `OSC 12`/`112` color support.
+- **Declarative terminal chrome & `TuiAppScene` (Slice 3)**: added dirty-masked `TerminalChrome` (`OSC 0` title, `OSC 9;4` taskbar indicator, `OSC 7501` program status, SHA-256–authenticated `OSC 7577` program resume) on `TuiBackend`, and registered single-surface `TuiAppScene` globally in `hosts/tui-shell` routing `set_surface_title(ROOT, ...)`, `request_app_quit()`, `close_surface(ROOT, _)`, and `list_displays()`.
+- **TTY suspend/resume & interactive subprocess handoff (Slice 4)**: added non-destructive `TtyDriver::park` / `unpark`, `TuiBackend::invalidate_for_resume`, RAII-guarded `TtyDriver::exec_interactive` (with optional `OSC7577_TOKEN` stripping and post-spawn parent signal isolation), and Unix `Ctrl+Z` / `SIGTSTP` / `SIGCONT` handling in `hosts/tui-shell`.
+- **Inline scrollback rendering mode (Slice 5)**: added `ScreenMode::Inline { max_rows }`, intrinsic height measurement via `LaidOutScene::measure_root`, relative-only inline flushing (zero `CUP`/`VPA`, zero `?1049h`/`l`, native scrollback mouse preservation), `sixelSpareRow` scroll protection, per-screen Kitty keyboard push/pop across `AltScreen <-> Inline` transitions, `write_above_inline` scrollback printing, and `--inline` / `--max-rows` CLI flags.
+- **PTY E2E verification, dogfooding & docs (Slice 6)**: expanded real-PTY `vt100` E2E tests in `hosts/tui-shell/tests/pty_e2e/` covering inline mode, `SIGWINCH` `CSI 16t`/`14t` re-probe, in-flight query draining on clean exit, and `OSC 0` / `OSC 9;4;0` chrome lifecycle; fixed `Input` single-row terminal styling in `PlatformLook::Terminal` (`RecipeTheme`) and `demo.rs`; updated [docs/content/hosts/terminal-tui.mdx](./content/hosts/terminal-tui.mdx) and [docs/design/tui/bubbletea-v2-learnings.md](./design/tui/bubbletea-v2-learnings.md).
+
+---
+
 ## Companion Shell Core Framework & Unified Runtime Staticlib (Phase 2.1) (`packages/framework/companion`, `packages/framework/companion/runtime`, `packages/core/{engine,runtime}`, `packages/framework/guest-wasm`)
 
 - **Canonical URI Router (`packages/framework/companion/src/uri.rs`)**: added `CompanionUri::parse` and zero-alloc `classify_uri_scheme` unifying `nv://open?url=...`, `nv://pair?...` (delegating to `nativeview-wire-core`), `nv://home`, `https://...` Universal/App Links, and local-dev gated loopback `http://`, with strict UTF-8 percent-decoding and `userinfo@` rejection.

@@ -1,7 +1,19 @@
 # TUI Improvements Inspired by Bubble Tea v2 — Blueprint
 
-**Status:** Reviewed & approved v2 (2026-12-12)
+**Status:** Shipped (2026-12-12)
 **Parent Design:** [docs/design/tui/README.md](./README.md) ([ADR-020](../../architecture.md#adr-020-tui-render-target))
+
+## Shipped Commits
+
+| Slice | Summary | Landed Commits |
+| :--- | :--- | :--- |
+| Blueprint | Reviewed design blueprint | `29a1ef05c` |
+| Slice 1 | Zero-wakeup idle parking, plausible size clamping, shutdown query drain, live `CSI 16t`/`14t` resize re-probe | `8b8b53c6b`, `69b8e44df` |
+| Slice 2 | `flush/` split, shortest-byte cursor moves, `EL` (`\x1b[K`) compression, `DECSCUSR` blink & `OSC 12`/`112` cursor color | `29266a8b4`, `8c8f5f2ee` |
+| Slice 3 | Declarative `TerminalChrome` (`OSC 0`, `OSC 9;4`, `OSC 7501`, `OSC 7577`) & `TuiAppScene` Direct-FFI provider | `e01901460`, `bd1063df8`, `b56e6b15d` |
+| Slice 4 | Non-destructive `TtyDriver::park`/`unpark`, `exec_interactive` handoff, Unix `Ctrl+Z`/`SIGTSTP`/`SIGCONT` | `b9f6e7601`, `9ea40affd` |
+| Slice 5 | `ScreenMode::Inline`, `measure_inline_rows`, `sixelSpareRow`, per-screen Kitty stack, `write_above_inline`, `--inline`/`--max-rows` | `f914de335` |
+| Slice 6 | End-to-end PTY verification, live terminal dogfooding fixes (`PlatformLook::Terminal` `Input` recipe & demo `OSC 0`), user docs & roadmap updates | *(this slice)* |
 
 ---
 
@@ -100,7 +112,7 @@ This blueprint sequences all of them into 6 small, independently landable slices
      - Exact OSC 7501 wire format: `ESC ] 7501 ; state=<state>[:kind=<kind>][:msg=<base64>] ESC \\` (using `base64::Engine::encode_slice` into a stack buffer for 0 allocs).
      - On clean exit: emit `state=clear` if active status is `Working`/`Blocked`/`Idle`, while preserving `Done`/`Error` so terminal notifications remain visible.
    - `resume: Option<ProgramResume>` (`args: Vec<String>`, `dir: Option<String>`):
-     - Exact OSC 7577 wire format verified against `charmbracelet/x/ansi` (HMAC-SHA256 `mac=` signed with `OSC7577_TOKEN` env var; add `sha2 = { workspace = true }` to `packages/backends/tui/Cargo.toml` — already in workspace `Cargo.toml`).
+     - Exact OSC 7577 wire format verified against `charmbracelet/x/ansi` (SHA-256–authenticated `mac=` using `sha256(body + ":" + OSC7577_TOKEN)` per spec; add `sha2 = { workspace = true }` to `packages/backends/tui/Cargo.toml` — already in workspace `Cargo.toml`).
      - No-op when `OSC7577_TOKEN` is unset; emits signed `clear=1` when cleared from `Some` to `None`; preserved on exit if still set; re-emitted on unpark.
 2. **`TuiBackend` API** (in `flush/chrome.rs` `impl TuiBackend` to keep `lib.rs <= 650` lines):
    - `chrome(&self)`, `set_window_title(...)`, `set_indicator(...)`, `set_program_status(...)`, `set_program_resume(...)`, `has_pending_chrome(&self) -> bool`.
@@ -116,7 +128,7 @@ This blueprint sequences all of them into 6 small, independently landable slices
      - Remaining multi-window/flyout/badge methods return `NvModStatus::Unsupported`.
    - Register globally on interactive startup with RAII guard.
 
-**Verification:** Unit tests for every OSC format (including OSC 7501 Base64 + OSC 7577 HMAC-SHA256 test vectors matching `charmbracelet/x/ansi`), sanitization, dirty-mask 0-alloc `CountingAlloc` guard, and `TuiAppScene` title + quit dispatch tests.
+**Verification:** Unit tests for every OSC format (including OSC 7501 Base64 + OSC 7577 SHA-256 test vectors matching `charmbracelet/x/ansi`), sanitization, dirty-mask 0-alloc `CountingAlloc` guard, and `TuiAppScene` title + quit dispatch tests.
 
 ---
 

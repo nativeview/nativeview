@@ -15,6 +15,7 @@ use crate::wasm_api::{
 };
 use crate::wasm::safe_area::SafeAreaProbeHandle;
 use crate::wasm_snapshot::SnapshotTrigger;
+#[cfg(feature = "ssr")]
 use crate::wasm_ssr::SsrRenderResult;
 use crate::wasm_wake::AsyncWakeHandle;
 
@@ -90,52 +91,83 @@ impl WebSurfaceController {
     pub fn surface_id(&self) -> u32 { self.surface_id.raw() }
     pub fn node_count(&self) -> usize { self.session.borrow().node_count() }
     pub fn render_html(&self) -> String { self.session.borrow().render_html() }
+    #[cfg(feature = "ssr")]
     pub fn render_ssr_bundle(&self) -> SsrRenderResult { SsrRenderResult::from_output(self.session.borrow().render_ssr()) }
-    pub fn is_hydrated(&self) -> bool { self.session.borrow().backend().hydration_report().hydrated }
+    pub fn is_hydrated(&self) -> bool {
+        #[cfg(feature = "hydrate")]
+        { self.session.borrow().backend().hydration_report().hydrated }
+        #[cfg(not(feature = "hydrate"))]
+        { false }
+    }
 
     pub fn hydration_mismatch_count(&self) -> usize {
-        self.session
-            .borrow()
-            .backend()
-            .hydration_report()
-            .mismatches
-            .len()
+        #[cfg(feature = "hydrate")]
+        {
+            self.session
+                .borrow()
+                .backend()
+                .hydration_report()
+                .mismatches
+                .len()
+        }
+        #[cfg(not(feature = "hydrate"))]
+        { 0 }
     }
 
     pub fn hydration_mismatch_details(&self) -> String {
-        let session = self.session.borrow();
-        let mut out = String::new();
-        for m in &session.backend().hydration_report().mismatches {
-            let _ = std::fmt::Write::write_fmt(
-                &mut out,
-                format_args!("{}:{}->{} ", m.node_id.raw(), m.expected_tag, m.actual_tag),
-            );
+        #[cfg(feature = "hydrate")]
+        {
+            let session = self.session.borrow();
+            let mut out = String::new();
+            for m in &session.backend().hydration_report().mismatches {
+                let _ = std::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!("{}:{}->{} ", m.node_id.raw(), m.expected_tag, m.actual_tag),
+                );
+            }
+            out
         }
-        out
+        #[cfg(not(feature = "hydrate"))]
+        { String::new() }
     }
 
     pub fn hydration_adopted_count(&self) -> usize {
-        self.session
-            .borrow()
-            .backend()
-            .hydration_report()
-            .adopted_nodes as usize
+        #[cfg(feature = "hydrate")]
+        {
+            self.session
+                .borrow()
+                .backend()
+                .hydration_report()
+                .adopted_nodes as usize
+        }
+        #[cfg(not(feature = "hydrate"))]
+        { 0 }
     }
 
     pub fn hydration_replaced_count(&self) -> usize {
-        self.session
-            .borrow()
-            .backend()
-            .hydration_report()
-            .replaced_nodes as usize
+        #[cfg(feature = "hydrate")]
+        {
+            self.session
+                .borrow()
+                .backend()
+                .hydration_report()
+                .replaced_nodes as usize
+        }
+        #[cfg(not(feature = "hydrate"))]
+        { 0 }
     }
 
     pub fn hydration_seeded_rules(&self) -> usize {
-        self.session
-            .borrow()
-            .backend()
-            .hydration_report()
-            .reused_css_rules as usize
+        #[cfg(feature = "hydrate")]
+        {
+            self.session
+                .borrow()
+                .backend()
+                .hydration_report()
+                .reused_css_rules as usize
+        }
+        #[cfg(not(feature = "hydrate"))]
+        { 0 }
     }
 
     pub fn stylesheet_rule_count(&self) -> usize {
@@ -143,19 +175,29 @@ impl WebSurfaceController {
     }
 
     pub fn hydration_replayed_events(&self) -> usize {
-        self.session
-            .borrow()
-            .backend()
-            .hydration_report()
-            .replayed_events as usize
+        #[cfg(feature = "hydrate")]
+        {
+            self.session
+                .borrow()
+                .backend()
+                .hydration_report()
+                .replayed_events as usize
+        }
+        #[cfg(not(feature = "hydrate"))]
+        { 0 }
     }
 
     pub fn hydration_reconciled_dirty_controls(&self) -> usize {
-        self.session
-            .borrow()
-            .backend()
-            .hydration_report()
-            .reconciled_dirty_controls as usize
+        #[cfg(feature = "hydrate")]
+        {
+            self.session
+                .borrow()
+                .backend()
+                .hydration_report()
+                .reconciled_dirty_controls as usize
+        }
+        #[cfg(not(feature = "hydrate"))]
+        { 0 }
     }
 
     pub fn restored_from_snapshot(&self) -> bool {

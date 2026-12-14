@@ -136,6 +136,8 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 /// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
 /// `NativeViewComponent`) on `self.nvHost`.
 - (void)registerTablePlugin:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+/// Registers (or replaces by `descriptor.table_key`) a lazy component plugin factory on `self.nvHost`.
+- (void)registerLazyTablePlugin:(nv::apple::LazyPluginDescriptor)descriptor;
 #endif
 
 /// Override points.

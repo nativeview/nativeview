@@ -3,9 +3,11 @@
 #include <nv/web_auth/WebAuthHybridSpec.generated.hpp>
 #include <nv/web_auth/host_helpers.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 
 struct NvWebAuthAppleHost;
 
@@ -31,7 +33,12 @@ class AppleWebAuthHost final : public nv::hybrid::HybridWebAuthHost {
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
  private:
-  NvWebAuthAppleHost* raw_ = nullptr;
+  NvWebAuthAppleHost* ensure_raw() noexcept;
+  std::shared_ptr<nv::web_auth_detail::AuthCancelTracker> ensure_cancel_tracker();
+
+  std::mutex mu_;
+  std::atomic<NvWebAuthAppleHost*> raw_{nullptr};
+  bool destroyed_ = false;
   std::shared_ptr<nv::web_auth_detail::AuthCancelTracker> cancel_tracker_;
 };
 

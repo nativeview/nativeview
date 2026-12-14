@@ -30,6 +30,7 @@ use super::signing::apple_staged::{resolve_apple_tui_signing, sign_apple_staged_
 use super::signing::linux::{resolve_linux_signing, sign_linux_artifacts};
 use super::signing::windows::{resolve_windows_signing, sign_windows_artifacts};
 use super::signing::OsEnv;
+use super::static_leaf::{build_static_app_lib, BuiltStaticAppLib, StaticLeafSpec};
 pub(crate) use super::target::{
     detect_linux_default_shell, ensure_matching_host_os, format_built_app_summary,
     resolved_out_dir, validate_build_target_flags, validate_run_target_flags, AppBuildOptions,
@@ -44,13 +45,53 @@ use super::wasm_guest::build_wasm_guest;
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{absolutize_path_from, build_artifact, AppContext, AppSelector, NvSdkRoot};
 
-fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvSdkRoot, String> {
-    sdk_root.ok_or_else(|| {
-        format!(
-            "NV SDK root is required for --target {} (run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT)",
-            target.as_str()
-        )
-    })
+/// Removes stale dynamically-linked app shared libraries from `out_dir` when staging a static
+/// build so host auto-discovery cannot load an outdated `.dylib`/`.so`/`.dll` from an earlier run.
+pub(crate) fn remove_stale_staged_app_libs(out_dir: &Path, lib_name: &str) {
+    for filename in [
+        format!("lib{lib_name}.dylib"),
+        format!("lib{lib_name}.so"),
+        format!("{lib_name}.dll"),
+        "libnv_app.dylib".to_owned(),
+        "libnv_app.so".to_owned(),
+        "nv_app.dll".to_owned(),
+    ] {
+        let p = out_dir.join(filename);
+        if p.exists() {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
+
+fn build_desktop_app_artifact(
+    app: &AppContext,
+    sdk: &NvSdkRoot,
+    plan: &ResolvedBuildPlan,
+    is_windows_msvc: bool,
+) -> Result<(Option<PathBuf>, Option<BuiltStaticAppLib>), String> {
+    if plan.static_link {
+        println!("==> Building unified static runtime+app archive '{}'...", app.package_name);
+        let leaf_spec = StaticLeafSpec::for_app(
+            app,
+            sdk.path(),
+            plan.wire_enabled,
+            plan.feature_selection(),
+            plan.profile,
+            None,
+            std::collections::BTreeMap::new(),
+            is_windows_msvc,
+        );
+        Ok((None, Some(build_static_app_lib(&leaf_spec)?)))
+    } else {
+        println!("==> Building app cdylib '{}'...", app.package_name);
+        let built = build_artifact(&app_cdylib_spec(
+            app,
+            plan.profile,
+            plan.feature_selection(),
+            env::consts::DLL_SUFFIX,
+        ))?;
+        Ok((Some(built), None))
+    }
 }
 
 /// Writes `Package.appxmanifest` and the logo PNGs it references next to the staged shell, so
@@ -70,7 +111,16 @@ fn stage_windows_package_manifest(
     let path = out_dir.join("Package.appxmanifest");
     fs::write(&path, manifest.emit_windows_appxmanifest(&app.manifest_app_info(), executable, arch))
         .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
-    super::splash_assets::write_windows_logos(&app.manifest_dir, manifest.app.splash.as_ref(), out_dir)
+    super::artwork::write_windows_logos(&app.manifest_dir, &manifest.app, out_dir)
+}
+
+fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvSdkRoot, String> {
+    sdk_root.ok_or_else(|| {
+        format!(
+            "NV SDK root is required for --target {} (run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT)",
+            target.as_str()
+        )
+    })
 }
 
 fn execute_build(
@@ -85,42 +135,30 @@ fn execute_build(
             ensure_matching_host_os(BuildTarget::IosSim)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let bundle = build_ios_sim_app(
-                app,
-                sdk,
-                manifest,
-                &plan.out_dir,
-                plan.profile,
-                plan.wire_enabled,
-                plan.feature_selection(),
-                ios_opts.pair_only,
+                app, sdk, manifest, &plan.out_dir, plan.profile, plan.wire_enabled,
+                plan.static_link, plan.feature_selection(), plan.clip_crate.as_ref(),
+                ios_opts.pair_only, ios_opts.app_clip, ios_opts.build_number.as_deref(),
                 &plan.signing,
             )?;
             Ok(BuiltAppArtifact::IosSimApp {
-                app_bundle: bundle.app_bundle,
-                executable: bundle.executable_path,
-                dylib: bundle.dylib_path,
-                bundle_id: bundle.bundle_id,
+                app_bundle: bundle.app_bundle, executable: bundle.executable_path,
+                dylib: bundle.dylib_path, bundle_id: bundle.bundle_id,
             })
         }
         BuildTarget::Ios => {
             ensure_matching_host_os(BuildTarget::Ios)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
             let out = build_ios_device_app(
-                app,
-                sdk,
-                manifest,
-                &plan.out_dir,
-                plan.profile,
-                plan.wire_enabled,
-                plan.feature_selection(),
-                ios_opts,
+                app, sdk, manifest, &plan.out_dir, plan.profile, plan.clip_profile,
+                plan.wire_enabled, plan.static_link, plan.feature_selection(),
+                plan.clip_crate.as_ref(), ios_opts,
             )?;
             Ok(BuiltAppArtifact::IosDeviceApp {
-                xcodeproj_dir: out.xcodeproj_dir,
-                app_bundle: out.app_bundle,
-                framework_dir: out.framework_dir,
-                bundle_id: out.bundle_id,
-                team_id: out.team_id,
+                xcodeproj_dir: out.xcodeproj_dir, app_bundle: out.app_bundle,
+                archive_path: out.archive_path, export_dir: out.export_dir,
+                ipa_path: out.ipa_path, uploaded: out.uploaded,
+                submission_id: out.submission_id, framework_dir: out.framework_dir,
+                bundle_id: out.bundle_id, team_id: out.team_id,
             })
         }
         BuildTarget::Android | BuildTarget::AndroidSim => {
@@ -130,22 +168,10 @@ fn execute_build(
                 _ => AndroidShell::View,
             };
             let built = build_android_apk(
-                app,
-                sdk,
-                manifest,
-                shell,
-                &plan.out_dir,
-                plan.profile,
-                plan.wire_enabled,
-                plan.feature_selection(),
-                ios_opts.pair_only,
-                &plan.signing,
+                app, sdk, manifest, shell, &plan.out_dir, plan.profile, plan.wire_enabled,
+                plan.static_link, plan.feature_selection(), ios_opts.pair_only, &plan.signing,
             )?;
-            Ok(BuiltAppArtifact::AndroidApk {
-                apk_path: built.apk_path,
-                app_id: built.app_id,
-                shell: built.shell,
-            })
+            Ok(BuiltAppArtifact::AndroidApk { apk_path: built.apk_path, app_id: built.app_id, shell: built.shell })
         }
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
             Err("export package targets are dispatched directly by run_build_command".to_owned())
@@ -198,13 +224,7 @@ fn execute_build(
                 &app.manifest_dir,
                 &OsEnv,
             )?;
-            println!("==> Building app cdylib '{}'...", app.package_name);
-            let dylib = build_artifact(&app_cdylib_spec(
-                app,
-                plan.profile,
-                plan.feature_selection(),
-                env::consts::DLL_SUFFIX,
-            ))?;
+            let (dylib, static_app_lib) = build_desktop_app_artifact(app, sdk, plan, false)?;
             let host = ensure_host_shell(
                 sdk,
                 &app.target_directory,
@@ -212,6 +232,7 @@ fn execute_build(
                 plan.profile,
                 plan.wire_enabled,
                 &app.host_modules,
+                static_app_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
             )?;
             let info = app.manifest_app_info();
             println!(
@@ -226,7 +247,9 @@ fn execute_build(
                 info: &info,
                 shell,
                 shell_binary: &host.binary_path,
-                app_dylib: Some(&dylib),
+                app_dylib: dylib.as_deref(),
+                build_number: ios_opts.build_number.as_deref(),
+                strip_symbols: plan.release,
                 signing: &apple_signing,
                 auto_install_from_dmg,
                 skip_notarize: plan.dmg,
@@ -279,13 +302,8 @@ fn stage_desktop_shell_bundle(
     let linux_signing = (plan.target == BuildTarget::Linux)
         .then(|| resolve_linux_signing(manifest, &plan.signing, &app.manifest_dir, &OsEnv))
         .transpose()?;
-    println!("==> Building app cdylib '{}'...", app.package_name);
-    let dylib = build_artifact(&app_cdylib_spec(
-        app,
-        plan.profile,
-        plan.feature_selection(),
-        env::consts::DLL_SUFFIX,
-    ))?;
+    let (dylib, static_app_lib) =
+        build_desktop_app_artifact(app, sdk, plan, cfg!(all(windows, target_env = "msvc")))?;
     let host = ensure_host_shell(
         sdk,
         &app.target_directory,
@@ -293,6 +311,7 @@ fn stage_desktop_shell_bundle(
         plan.profile,
         plan.wire_enabled,
         &app.host_modules,
+        static_app_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
     )?;
     fs::create_dir_all(&plan.out_dir)
         .map_err(|e| format!("failed to create '{}': {e}", plan.out_dir.display()))?;
@@ -300,14 +319,21 @@ fn stage_desktop_shell_bundle(
         .binary_path
         .file_name()
         .ok_or_else(|| format!("invalid shell path '{}'", host.binary_path.display()))?;
-    let dylib_name = dylib
-        .file_name()
-        .ok_or_else(|| format!("invalid dylib path '{}'", dylib.display()))?;
     let staged_shell = plan.out_dir.join(shell_name);
-    let staged_dylib = plan.out_dir.join(dylib_name);
     copy_file_ensuring_parent(&host.binary_path, &staged_shell)?;
-    copy_file_ensuring_parent(&dylib, &staged_dylib)?;
-    let mut staged_binaries = vec![staged_shell.clone(), staged_dylib.clone()];
+    let mut staged_binaries = vec![staged_shell.clone()];
+    let staged_dylib = if let Some(ref built_dylib) = dylib {
+        let dylib_name = built_dylib
+            .file_name()
+            .ok_or_else(|| format!("invalid dylib path '{}'", built_dylib.display()))?;
+        let dest = plan.out_dir.join(dylib_name);
+        copy_file_ensuring_parent(built_dylib, &dest)?;
+        staged_binaries.push(dest.clone());
+        Some(dest)
+    } else {
+        remove_stale_staged_app_libs(&plan.out_dir, &app.lib_name);
+        None
+    };
     if let Some(a11y_dll) = &host.a11y_dll_path
         && let Some(name) = a11y_dll.file_name()
     {
@@ -318,31 +344,37 @@ fn stage_desktop_shell_bundle(
     if plan.target == BuildTarget::Windows && shell != HostShell::Tui {
         stage_windows_package_manifest(manifest, app, shell_name, &plan.out_dir)?;
     }
+    super::assets_stage::stage_assets(&super::assets_stage::AssetStageSpec {
+        manifest_dir: &app.manifest_dir,
+        bundle_root: &plan.out_dir,
+        cdn_out_dir: &plan.out_dir,
+        assets: &manifest.assets,
+        bundle_is_assets_dir: false,
+    })?;
     if let Some(ref cfg) = apple_signing {
         for note in &sign_apple_staged_binaries(cfg, &staged_binaries)?.notes {
             println!("==> macOS signing: {note}");
         }
-    }
-    if let Some(ref cfg) = win_signing {
-        let outcome = sign_windows_artifacts(cfg, &staged_binaries, &plan.out_dir)?;
-        for note in &outcome.notes {
+    } else if let Some(ref cfg) = win_signing {
+        for note in &sign_windows_artifacts(cfg, &staged_binaries, &plan.out_dir)?.notes {
             println!("==> Windows signing: {note}");
         }
-    }
-    if let Some(ref cfg) = linux_signing {
-        let outcome = sign_linux_artifacts(cfg, &staged_binaries)?;
-        for note in &outcome.notes {
+    } else if let Some(ref cfg) = linux_signing {
+        for note in &sign_linux_artifacts(cfg, &staged_binaries)?.notes {
             println!("==> Linux signing: {note}");
         }
     }
-    Ok(BuiltAppArtifact::DesktopStaged {
-        shell_binary: staged_shell,
-        app_dylib: staged_dylib,
-        shell,
-    })
+    Ok(BuiltAppArtifact::DesktopStaged { shell_binary: staged_shell, app_dylib: staged_dylib, shell })
 }
 
 pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
+    if opts.companion {
+        if opts.kit.is_some() {
+            return Err("--kit cannot be combined with --companion".to_owned());
+        }
+        return super::companion::run_companion_build(opts, cwd);
+    }
+
     if let Some(kit) = opts.kit.as_deref() {
         if opts.app_path.is_some()
             || opts.package.is_some()
@@ -365,7 +397,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         );
     }
 
-    let selector = AppSelector { app_path: opts.app_path, package: opts.package };
+    let selector = AppSelector { app_path: opts.app_path.clone(), package: opts.package.clone() };
     let (app, sdk_root, manifest, mut plan) = prepare_build_plan(
         &selector,
         opts.target.as_deref(),
@@ -374,8 +406,9 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         opts.out.as_deref(),
         opts.release,
         opts.pair_only,
+        opts.app_clip,
         &opts.profile_args,
-        opts.signing,
+        opts.signing.clone(),
         cwd,
     )?;
     plan.dmg = opts.dmg;
@@ -392,16 +425,10 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
             build_export_package(&app, sdk, &manifest, &plan, opts.platforms.as_deref())?;
         return Ok(built.format_summary());
     }
-    validate_build_target_flags(
-        plan.target,
-        plan.shell,
-        opts.platforms.is_some(),
-        opts.xcode_only,
-        opts.open,
-        opts.team.is_some(),
-        opts.pair_only,
-        opts.dmg,
-    )?;
+    let validated = validate_build_target_flags(plan.target, &opts)?;
+    if plan.dmg && plan.shell == Some(HostShell::Tui) {
+        return Err("--dmg requires a macOS `.app` bundle and cannot be used with --shell tui".to_owned());
+    }
 
     let ios_opts = IosDeviceBuildOptions {
         pair_only: opts.pair_only,
@@ -409,6 +436,14 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         team_id: opts.team.clone(),
         xcode_only: opts.xcode_only,
         open_xcode: opts.open,
+        app_clip: opts.app_clip,
+        clip_url: None,
+        build_number: validated.build_number,
+        archive: validated.archive,
+        export_method: validated.export_method,
+        upload: validated.upload,
+        submit: validated.submit,
+        asc_auth: validated.asc_auth,
     };
 
     if opts.dry_run {
@@ -444,16 +479,14 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         ) {
             Ok(session) => {
                 let uri = if target_pre == BuildTarget::Ios {
-                    session.pair_lan_uri.or(session.pair_uri).ok_or_else(|| {
-                        "live `nv dev` session has no pairing server (started with `--no-pair` or still finishing initial build)"
-                            .to_owned()
-                    })?
+                    session.pair_lan_uri.or(session.pair_uri)
                 } else {
-                    session.pair_uri.ok_or_else(|| {
-                        "live `nv dev` session has no pairing server (started with `--no-pair` or still finishing initial build)"
-                            .to_owned()
-                    })?
-                };
+                    session.pair_uri
+                }
+                .ok_or_else(|| {
+                    "live `nv dev` session has no pairing server (started with `--no-pair` or still finishing initial build)"
+                        .to_owned()
+                })?;
                 resolved_pair_uri = Some(uri);
                 if opts.app_path.is_none() && opts.package.is_none() {
                     opts.package = Some(session.package);
@@ -465,36 +498,21 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                     target_pre.as_str()
                 );
                 crate::dev::cmd_dev(crate::dev::DevOptions {
-                    app_path: opts.app_path,
-                    package: opts.package,
-                    sdk_root: opts.sdk_root,
-                    watch: Vec::new(),
-                    host: "0.0.0.0".to_owned(),
-                    port: 8089,
-                    web: false,
-                    web_port: 8088,
-                    no_web: false,
-                    skia: false,
-                    pair: true,
-                    no_pair: false,
-                    pair_udp_port: 8091,
-                    pair_ws_port: 8092,
-                    pair_token: None,
-                    auto_ports: false,
-                    shell: opts.shell,
-                    target: Some(target_pre.as_str().to_owned()),
-                    device: opts.device,
-                    team: opts.team,
-                    headless: opts.headless,
-                    companion: false,
-                    companion_target: None,
-                    no_mdns: false,
+                    app_path: opts.app_path, package: opts.package, sdk_root: opts.sdk_root,
+                    watch: Vec::new(), host: "0.0.0.0".to_owned(), port: 8089,
+                    web: false, web_port: 8088, no_web: false, skia: false,
+                    pair: true, no_pair: false, pair_udp_port: 8091, pair_ws_port: 8092,
+                    pair_token: None, auto_ports: false, shell: opts.shell,
+                    target: Some(target_pre.as_str().to_owned()), device: opts.device,
+                    team: opts.team, headless: opts.headless, companion: false,
+                    companion_target: None, no_mdns: false,
                 });
                 return Ok(String::new());
             }
         }
     }
     let pair_only = opts.pair_only || opts.pair_dev || resolved_pair_uri.is_some();
+    let app_clip = opts.app_clip || opts.clip_url.is_some();
 
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
     let (app, sdk_root, manifest, plan) = prepare_build_plan(
@@ -505,17 +523,28 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         None,
         opts.release,
         pair_only,
+        app_clip,
         &opts.profile_args,
         opts.signing,
         cwd,
     )?;
 
+    let resolved_clip_url = if app_clip {
+        opts.clip_url
+            .clone()
+            .or_else(|| manifest.apple.app_clip.as_ref().and_then(|c| c.invocation_url.clone()))
+    } else {
+        None
+    };
     let ios_opts = IosDeviceBuildOptions {
         pair_only,
         pair_uri: resolved_pair_uri.clone(),
         team_id: opts.team.clone(),
         xcode_only: false,
         open_xcode: false,
+        app_clip,
+        clip_url: resolved_clip_url.clone(),
+        ..IosDeviceBuildOptions::default()
     };
 
     if opts.dry_run {
@@ -555,6 +584,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                 opts.device.as_deref(),
                 opts.headless,
                 resolved_pair_uri.as_deref(),
+                resolved_clip_url.as_deref(),
                 &opts.shell_args,
             )?;
             Ok(String::new())
@@ -567,12 +597,14 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                 &bundle_id,
                 opts.device.as_deref(),
                 resolved_pair_uri.as_deref(),
+                resolved_clip_url.as_deref(),
                 &opts.shell_args,
             )?;
             Ok(String::new())
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, shell } => {
-            let args = desktop_shell_launch_args(shell, &app_dylib, &manifest, &opts.shell_args);
+            let args =
+                desktop_shell_launch_args(shell, app_dylib.as_deref(), &manifest, &opts.shell_args);
             println!("==> Launching {}...", shell_binary.display());
             let status = Command::new(&shell_binary)
                 .args(&args)
@@ -605,6 +637,9 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             }
             Ok(String::new())
         }
+        BuiltAppArtifact::CompanionPackage { .. } => Err(
+            "Companion packages are built via `nv build --companion`".to_owned(),
+        ),
     }
 }
 

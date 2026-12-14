@@ -6,6 +6,7 @@
 
 #include <nv/app_scene/AppSceneHybridSpec.generated.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -71,10 +72,12 @@ class UiKitAppSceneHost final : public nv::hybrid::HybridAppSceneHost {
   void handleNativeDismissed(uint32_t surface_id) noexcept;
   int32_t realizeSurface(uint32_t surface_id, const SurfaceRecord& rec) noexcept;
   uint32_t openOrReuse(const nv::hybrid::SurfaceOpenSpec& spec);
+  NvAppSceneUiKitHost* ensureCoreHost() noexcept;
   void emitLifecycle(uint32_t surface_id, nv::hybrid::SurfaceLifecycleKind kind) noexcept;
   void emitState(uint32_t surface_id, nv::hybrid::SceneState state) noexcept;
 
-  NvAppSceneUiKitHost* core_host_{nullptr};
+  std::mutex core_init_mu_;
+  std::atomic<NvAppSceneUiKitHost*> core_host_{nullptr};
   std::mutex mu_;
   NvDirectEventSink sink_{nullptr, nullptr};
   uint32_t next_surface_id_{1u};

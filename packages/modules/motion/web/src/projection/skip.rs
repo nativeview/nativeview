@@ -5,11 +5,12 @@
 //! fixed-size `Scroll` container plus downstream leaf `TextContent` badges).
 
 use nativeview_abi::{FlexDirection, FlexJustify};
-use nativeview_motion::{Motion, ProjectionEngine};
+use nativeview_motion::projection::read_layout_projection;
+use nativeview_motion::{LayoutAnimMode, Motion, ProjectionEngine};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
     FlexWrap, GridItem, GridLayout, Layout, Position, Responsive, Scroll, ScrollAxes, TextContent,
-    Transform, Typography,
+    Transform, Typography, Visual,
 };
 
 fn is_fixed_scroll_boundary(store: &NodeStore, id: NodeId) -> bool {
@@ -22,7 +23,8 @@ fn is_fixed_scroll_boundary(store: &NodeStore, id: NodeId) -> bool {
     let Some(layout) = store.try_row::<Layout>(id) else {
         return false;
     };
-    !layout.width().is_auto() && !layout.height().is_auto()
+    let bounded = |len: nativeview_store::Length| !len.is_auto() || layout.flex_grow() > 0.0;
+    bounded(layout.width()) && bounded(layout.height())
 }
 
 fn is_layout_dirty_node(changes: &ChangeSet, id: NodeId) -> bool {
@@ -88,23 +90,47 @@ fn is_disjoint_after_tracked(store: &NodeStore, dirty: NodeId, tracked: &[NodeId
                 }
                 let (dir, just, wrap) = store.try_row::<Layout>(anc).map_or(
                     (FlexDirection::Column, FlexJustify::FlexStart, FlexWrap::NoWrap),
-                    |l| (l.flex_direction(), l.justify_content(), l.flex_wrap()),
+                    |l| (l.flex_direction(), l.justify_content().into(), l.flex_wrap()),
                 );
-                if dir != FlexDirection::Column
-                    || just != FlexJustify::FlexStart
-                    || wrap != FlexWrap::NoWrap
-                {
+                if just != FlexJustify::FlexStart || wrap != FlexWrap::NoWrap {
                     return false;
                 }
                 let kids = store.children(anc);
                 let idx_t = kids.iter().position(|&k| k == ct);
                 let idx_d = kids.iter().position(|&k| k == cd);
-                let ct_pinned = store.try_row::<Layout>(ct).is_some_and(|l| {
-                    l.flex_shrink() == 0.0
-                        || matches!(l.position(), Position::Sticky | Position::Fixed)
-                        || !l.height().is_auto()
-                });
-                if !ct_pinned || idx_t.zip(idx_d).is_none_or(|(it, id)| it >= id) {
+                let ct_layout = store.try_row::<Layout>(ct);
+                let cd_layout = store.try_row::<Layout>(cd);
+                let isolated_sibling = match dir {
+                    FlexDirection::Column => {
+                        let ct_pinned = ct_layout.as_ref().is_some_and(|l| {
+                            l.flex_shrink() == 0.0
+                                || matches!(l.position(), Position::Sticky | Position::Fixed)
+                                || !l.height().is_auto()
+                        });
+                        ct_pinned && idx_t.zip(idx_d).is_some_and(|(it, id)| it < id)
+                    }
+                    FlexDirection::Row => {
+                        let ct_w_pinned = ct_layout.as_ref().is_some_and(|l| {
+                            (l.flex_shrink() == 0.0 && !l.width().is_auto())
+                                || matches!(l.position(), Position::Sticky | Position::Fixed)
+                        });
+                        let ct_top_aligned = ct_layout.as_ref().is_some_and(|l| {
+                            !l.height().is_auto()
+                                || matches!(l.position(), Position::Sticky | Position::Fixed)
+                                || (l.flex_direction() == FlexDirection::Column
+                                    && FlexJustify::from(l.justify_content())
+                                        == FlexJustify::FlexStart)
+                        });
+                        let cd_w_bounded = cd_layout.as_ref().is_some_and(|l| {
+                            !l.width().is_auto() || l.flex_grow() > 0.0
+                        });
+                        ct_w_pinned
+                            && ct_top_aligned
+                            && (idx_t.zip(idx_d).is_some_and(|(it, id)| it < id) || cd_w_bounded)
+                    }
+                    _ => false,
+                };
+                if !isolated_sibling {
                     return false;
                 }
                 continue 'outer;
@@ -132,11 +158,7 @@ pub(super) fn commit_can_skip(
     if engine.tracked_len() == 0 {
         return !has_pending_commands && !engine.needs_tick();
     }
-    if engine.needs_tick()
-        || engine.needs_layout()
-        || has_pending_commands
-        || changes.tokens_changed
-    {
+    if engine.needs_tick() || has_pending_commands || changes.tokens_changed {
         return false;
     }
     let mut tracked: Vec<NodeId> = Vec::with_capacity(engine.tracked_len());
@@ -144,6 +166,39 @@ pub(super) fn commit_can_skip(
     if changes.removed.iter().any(|id| tracked.contains(id)) {
         return false;
     }
+    // Shared-element-only (`LayoutAnimMode::None`) nodes never animate routine layout moves; they
+    // only launch flights on mount/unmount or visibility changes. When no tracked node (or its
+    // ancestor) changed `Layout`/`Visual`, they need zero per-commit `getBoundingClientRect()`
+    // measurements (`before_live_commit` will refresh their rects on the commit that actually
+    // swaps them).
+    let mut layout_anim_tracked: Vec<NodeId> = Vec::new();
+    for &t in &tracked {
+        let is_layout_anim =
+            read_layout_projection(store, t).is_some_and(|p| p.mode != LayoutAnimMode::None);
+        if is_layout_anim {
+            layout_anim_tracked.push(t);
+            continue;
+        }
+        // Keep shared-element-only nodes guarded if reparented or if a visibility/display change
+        // hit them or an ancestor.
+        let mut p = Some(t);
+        while let Some(anc) = p {
+            let vis_or_layout = changes.children.contains(&anc)
+                || [Layout::slot(), Visual::slot()].into_iter().any(|slot| {
+                    changes
+                        .table(slot)
+                        .is_some_and(|tc| tc.nodes.contains(&anc) || tc.detached.contains(&anc))
+                });
+            if vis_or_layout {
+                return false;
+            }
+            p = store.parent(anc);
+        }
+    }
+    if layout_anim_tracked.is_empty() {
+        return true;
+    }
+    let tracked = layout_anim_tracked;
     let mut isolated_cache: Vec<(NodeId, bool)> = Vec::new();
     let mut is_isolated = |start: NodeId| -> bool {
         let mut cur = store.parent(start);

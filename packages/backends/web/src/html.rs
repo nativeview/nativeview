@@ -3,6 +3,9 @@
 #[cfg(feature = "ssr")]
 use core::fmt::Write as _;
 
+/// Marks the class list emitted on a custom element before it upgrades and appends tokens.
+pub const CUSTOM_CLASS_HASH_ATTR: &str = "data-nv-class-hash";
+
 /// Appends `val` escaped for a quoted attribute value (`&`, `"`, `'`, `<`, `>`, and NUL as
 /// U+FFFD), copying unescaped runs as whole slices.
 pub fn push_attr_escaped(val: &str, out: &mut String) {
@@ -48,7 +51,6 @@ pub fn write_attr(name: &str, val: &str, out: &mut String) {
 
 /// The `(name, whole attribute)` pairs of serialized attributes (` name="value"` or ` name`, as
 /// [`write_attr`] and boolean attributes emit them; values are escaped, so `"` only delimits).
-#[cfg(feature = "ssr")]
 pub(crate) fn serialized_attrs(attrs: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut rest = attrs;
     std::iter::from_fn(move || {
@@ -69,7 +71,6 @@ pub(crate) fn serialized_attrs(attrs: &str) -> impl Iterator<Item = (&str, &str)
 }
 
 /// Appends the serialized attributes of `src` whose names `keep` accepts.
-#[cfg(feature = "ssr")]
 pub(crate) fn push_attrs_where(src: &str, keep: impl Fn(&str) -> bool, out: &mut String) {
     for (name, whole) in serialized_attrs(src) {
         if keep(name) {
@@ -78,7 +79,7 @@ pub(crate) fn push_attrs_where(src: &str, keep: impl Fn(&str) -> bool, out: &mut
     }
 }
 
-#[cfg(all(test, feature = "ssr"))]
+#[cfg(test)]
 #[test]
 fn serialized_attrs_split_valued_and_boolean_attributes() {
     let src = r#" a="1" disabled data-x="q &quot;x&quot; y" b="" autofocus"#;

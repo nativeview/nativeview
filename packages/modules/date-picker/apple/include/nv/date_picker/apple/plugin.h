@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/date_picker/nv_date_picker_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -28,6 +29,9 @@ struct DatePickerProps {
 /// clamped packed `YYYYMMDD` civil date in `payload[0]`. When visual children exist (excluding
 /// `display: none`), mounts an `NvAppleContainerView` so custom children are never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_date_picker_view_component();
+bool measure_date_picker_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::date_picker::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::date_picker::apple::make_date_picker_view_component, NV_TABLE_DATE_PICKER_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::date_picker::apple::measure_date_picker_leaf>)
 #endif

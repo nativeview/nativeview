@@ -422,8 +422,14 @@ pub(crate) fn launch_paired_ios_target(
                 &app.target_directory, &app.lib_name, BuildTarget::Ios, None, None, &app.workspace_root,
             );
             let ios_opts = IosDeviceBuildOptions {
-                pair_only: true, pair_uri: Some(pair_uri.to_owned()),
-                team_id: team.map(str::to_owned), xcode_only: false, open_xcode: false,
+                pair_only: true,
+                pair_uri: Some(pair_uri.to_owned()),
+                team_id: team.map(str::to_owned),
+                xcode_only: false,
+                open_xcode: false,
+                app_clip: false,
+                clip_url: None,
+                ..IosDeviceBuildOptions::default()
             };
             let built = build_ios_device_app(
                 app,
@@ -431,14 +437,17 @@ pub(crate) fn launch_paired_ios_target(
                 manifest,
                 &out_dir,
                 BuildProfile::Debug,
+                None,
                 true,
+                false,
                 AppFeatureSelection::default(),
+                None,
                 &ios_opts,
             )?;
             let bundle = built
                 .app_bundle
                 .ok_or_else(|| "no signed iOS .app bundle was built for launch".to_owned())?;
-            launch_ios_device_app(&bundle, &built.bundle_id, device, Some(pair_uri), &[])
+            launch_ios_device_app(&bundle, &built.bundle_id, device, Some(pair_uri), None, &[])
         }
         DevLaunchTarget::IosSim => {
             let out_dir = resolved_out_dir(
@@ -451,11 +460,14 @@ pub(crate) fn launch_paired_ios_target(
                 &out_dir,
                 BuildProfile::Debug,
                 true,
-                AppFeatureSelection::default(),
+                false,
+                AppFeatureSelection::default(), None,
                 true,
+                false,
+                None,
                 &SigningCliArgs::default(),
             )?;
-            launch_ios_sim_app(&built.app_bundle, &built.bundle_id, device, headless, Some(pair_uri), &[])
+            launch_ios_sim_app(&built.app_bundle, &built.bundle_id, device, headless, Some(pair_uri), None, &[])
         }
         _ => Err(format!("'{}' is not an iOS paired target", target.label())),
     }
@@ -482,6 +494,7 @@ pub(crate) fn launch_paired_android_target(
         &out_dir,
         BuildProfile::Debug,
         true,
+        false,
         AppFeatureSelection::default(),
         true,
         &SigningCliArgs::default(),

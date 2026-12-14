@@ -71,6 +71,50 @@ enum SeedMode {
 enum Wasm {
     /// Order a module's functions by size (a `wasm-tools print`/`parse` round trip).
     SortFuncs { input: PathBuf, output: PathBuf },
+    /// Pack a `wasm-bindgen --target web` bundle via `nativeview-web-pack` (oxc flatten/minify,
+    /// wasm-opt, xxh64 content hashing, `.br`/`.gz`/`.dcb`, step cache, and manifests).
+    #[cfg(feature = "web-pack")]
+    Pack {
+        /// Primary `wasm-bindgen` entry JS file (e.g. `nativeview_web_shell.js`).
+        #[arg(long)]
+        entry_js: PathBuf,
+        /// Optional `.wasm` binary paired with `entry_js`.
+        #[arg(long)]
+        wasm: Option<PathBuf>,
+        /// Output directory where packed assets and `assets.manifest.json` are written.
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Subdirectory inside `out_dir` for hashed assets (default `assets`).
+        #[arg(long, default_value = "assets")]
+        assets_subdir: String,
+        /// Fast dev mode: flatten snippets without minification, `wasm-opt`, or `.br`/`.gz`.
+        #[arg(long)]
+        dev: bool,
+        /// Optional combined JS + WASM brotli budget in bytes.
+        #[arg(long)]
+        brotli_budget: Option<u64>,
+        /// Fail with non-zero exit status if `brotli_budget` is exceeded.
+        #[arg(long)]
+        strict_budget: bool,
+        /// Fail if `wasm-tools` or `wasm-opt` are missing on PATH.
+        #[arg(long)]
+        strict_tools: bool,
+        /// Optional `xxh64` step build cache directory (e.g. `target/nv-web-cache`).
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
+        /// Optional history directory of prior release `.wasm` files for RFC 9842 `.dcb` deltas.
+        #[arg(long)]
+        dict_history_dir: Option<PathBuf>,
+        /// Maximum number of prior `.wasm` binaries retained in `dict_history_dir`.
+        #[arg(long, default_value_t = 5)]
+        dict_history_limit: usize,
+        /// Optional hosting adapter (`static`, `cloudflare`, `netlify`, `vercel`, `server`).
+        #[arg(long)]
+        adapter: Option<String>,
+        /// Optional path to also emit a web-shell `manifest.json` (`{"js","wasm","hash"}`).
+        #[arg(long)]
+        shell_manifest: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -312,6 +356,36 @@ fn run(cmd: Cmd) -> Res<()> {
         },
         Cmd::Seed { mode, force } => run_seed(mode, force),
         Cmd::Wasm(Wasm::SortFuncs { input, output }) => dev::wasm_sort::sort_funcs(&input, &output),
+        #[cfg(feature = "web-pack")]
+        Cmd::Wasm(Wasm::Pack {
+            entry_js,
+            wasm,
+            out_dir,
+            assets_subdir,
+            dev: is_dev,
+            brotli_budget,
+            strict_budget,
+            strict_tools,
+            cache_dir,
+            dict_history_dir,
+            dict_history_limit,
+            adapter,
+            shell_manifest,
+        }) => dev::wasm_pack::pack(&dev::wasm_pack::WasmPackArgs {
+            entry_js,
+            wasm,
+            out_dir,
+            assets_subdir,
+            dev: is_dev,
+            brotli_budget,
+            strict_budget,
+            strict_tools,
+            cache_dir,
+            dict_history_dir,
+            dict_history_limit,
+            adapter,
+            shell_manifest,
+        }),
         Cmd::Wasip2E2e { component } => dev::wasip2_e2e::run(&component),
         Cmd::LockFd { fd } => check(dev::lock_fd(fd)),
         Cmd::Affected { base, files } => {

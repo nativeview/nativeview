@@ -101,6 +101,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
 /// `NativeViewComponent`) and marks the tree for resync.
 - (void)registerTablePlugin:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+/// Registers (or replaces by `descriptor.table_key`) a lazy component plugin factory that is only
+/// materialized when a synced scene actually contains that table.
+- (void)registerLazyTablePlugin:(nv::apple::LazyPluginDescriptor)descriptor;
+/// Number of registered vs materialized component plugins (diagnostics & tests).
+@property (nonatomic, readonly) NSUInteger registeredPluginCount;
+@property (nonatomic, readonly) NSUInteger materializedPluginCount;
 /// Reconciles the published scene held by `guard`.
 - (void)syncFromScene:(const nv::host::SceneReader &)scene;
 /// The shared top-layer policy over the open overlays of the last sync.

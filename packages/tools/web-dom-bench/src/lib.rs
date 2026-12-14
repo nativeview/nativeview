@@ -21,6 +21,8 @@ use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
 use nativeview_tables::tables::{Accessibility, DebugId, TextContent, Visual};
+use nativeview_web_element::WebElement;
+use nativeview_web_element_web::WebElementWebSystem;
 use wasm_bindgen::prelude::*;
 
 pub use edge::nv_dom_sync_edge_cases;
@@ -31,7 +33,7 @@ const BG_A: Rgba = Rgba::rgb(15, 23, 42);
 const BG_B: Rgba = Rgba::rgb(30, 64, 175);
 
 /// The benchmark scenarios, in the order `run.mjs` runs them (index = scenario id).
-const SCENARIOS: &[&str] = &["idle", "text-one", "text-all", "class-all", "aria-all", "text-empty-toggle"];
+const SCENARIOS: &[&str] = &["idle", "text-one", "text-all", "class-all", "aria-all", "text-empty-toggle", "custom-classes"];
 
 struct Bench {
     host: web_sys::Element,
@@ -61,7 +63,8 @@ pub fn nv_dom_bench_scenarios() -> String {
 pub fn nv_dom_bench_setup(n: u32) {
     nv_dom_bench_teardown();
     let host = fixture::append_host().expect("bench host");
-    let web = WebBackend::mount_into(host.clone());
+    let mut web = WebBackend::mount_into(host.clone());
+    web.register_table_system(WebElementWebSystem);
     let mut store = fixture::new_store();
     let mut rows = Vec::with_capacity(n as usize);
     let pending = fixture::transact(&mut store, |tx| {
@@ -122,6 +125,15 @@ fn edit_frame(tx: &mut Transaction<'_>, scenario: &str, frame: u32, rows: &[Node
             "aria-all" => {
                 let _ = write!(text, "label {i} f{frame}");
                 tx.edit::<Accessibility>(row).label(&text);
+            }
+            "custom-classes" => {
+                // A long utility list on one component. Replace half the tokens and
+                // keep half on each frame. Transaction and string building are untimed.
+                for k in 0..256 {
+                    let _ = write!(text, "item-{} ", k + (frame % 2) * 128);
+                }
+                tx.edit::<WebElement>(row).tag("x-row").classes(&text);
+                return;
             }
             "text-empty-toggle" => {
                 if frame.is_multiple_of(2) {

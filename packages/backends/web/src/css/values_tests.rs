@@ -108,6 +108,7 @@ fn box_shadows_format_lists_and_none() {
     assert_eq!(out, "0 4px 12px rgba(0,0,0,0.251), inset 1px 0 0 -2px #ffffff");
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
     use nativeview_engine::StoreBackend;
@@ -143,6 +144,7 @@ fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
     assert!(BoxShadows::new(vec![sanitized]).write_words(&mut Vec::new()));
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
     use nativeview_engine::StoreBackend;
@@ -205,4 +207,224 @@ fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
         ssr.style_css
     );
 }
+
+#[test]
+fn drop_shadow_emits_filter_in_base_and_hover_and_omits_transparent() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, RowPatch};
+    use nativeview_tables::StylePatchExt;
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{DropShadow, Interaction, StateRules};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let visible = tx.create();
+    let transparent = tx.create();
+    tx.set_children(NodeId::ROOT, &[visible, transparent]);
+    tx.edit::<DropShadow>(visible)
+        .offset_x(-12.0)
+        .offset_y(22.0)
+        .blur_radius(18.0)
+        .color(Rgba::new(175, 64, 18, 41));
+    let hover = StateStyleRule::new(
+        InteractionState::HOVER,
+        RowPatch::new().drop_shadow(0.0, 28.0, 24.0, Rgba::new(175, 64, 18, 80)),
+    );
+    tx.edit::<Interaction>(visible)
+        .state_rules(Some(&StateRules::new(vec![hover])));
+    tx.edit::<DropShadow>(transparent)
+        .offset_x(4.0)
+        .offset_y(8.0)
+        .blur_radius(10.0)
+        .color(Rgba::TRANSPARENT);
+    tx.commit_into(&mut changes);
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    assert!(
+        ssr.style_css.contains("filter:drop-shadow(-12px 22px 18px rgba(175,64,18,"),
+        "base CSS missing filter:drop-shadow: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("filter:drop-shadow(0 28px 24px rgba(175,64,18,"),
+        "hover CSS missing filter:drop-shadow: {}",
+        ssr.style_css
+    );
+    assert_eq!(
+        ssr.style_css.matches("filter:drop-shadow(").count(),
+        2,
+        "transparent drop shadow should not emit filter: {}",
+        ssr.style_css
+    );
+}
+
+#[test]
+fn background_patterns_and_mask_fade_emit_expected_css() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_tables::tables::{BackgroundPattern, PatternKind};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let dots = tx.create();
+    let grid = tx.create();
+    let stripes = tx.create();
+    let rings = tx.create();
+    let mask_only = tx.create();
+    let noop = tx.create();
+    tx.set_children(NodeId::ROOT, &[dots, grid, stripes, rings, mask_only, noop]);
+
+    tx.edit::<BackgroundPattern>(dots)
+        .kind(PatternKind::Dots)
+        .color(Rgba::new(255, 255, 255, 51))
+        .spacing(20.0)
+        .stroke(1.5)
+        .mask_angle_deg(180.0)
+        .mask_start(0.0)
+        .mask_end(0.75);
+
+    tx.edit::<BackgroundPattern>(grid)
+        .kind(PatternKind::Grid)
+        .color(Rgba::new(15, 23, 42, 26))
+        .spacing(24.0)
+        .stroke(1.0);
+
+    tx.edit::<BackgroundPattern>(stripes)
+        .kind(PatternKind::Stripes)
+        .color(Rgba::new(255, 255, 255, 38))
+        .angle_deg(45.0)
+        .spacing(16.0)
+        .stroke(2.0);
+
+    tx.edit::<BackgroundPattern>(rings)
+        .kind(PatternKind::Rings)
+        .color(Rgba::new(56, 189, 248, 51))
+        .center_x(0.8)
+        .center_y(0.2)
+        .spacing(24.0)
+        .stroke(1.0);
+
+    tx.edit::<BackgroundPattern>(mask_only)
+        .kind(PatternKind::None)
+        .mask_angle_deg(90.0)
+        .mask_start(0.1)
+        .mask_end(0.9);
+
+    tx.edit::<BackgroundPattern>(noop)
+        .kind(PatternKind::Dots)
+        .color(Rgba::TRANSPARENT)
+        .spacing(20.0)
+        .stroke(1.5);
+
+    tx.commit_into(&mut changes);
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    let css = &ssr.style_css;
+
+    assert!(
+        css.contains("background-image:radial-gradient(rgba(255,255,255,0.2) 1.5px,transparent 1.5px);background-size:20px 20px;"),
+        "missing dots pattern: {css}"
+    );
+    assert!(
+        css.contains("mask-image:linear-gradient(180deg,transparent 0%,#000 75%);-webkit-mask-image:linear-gradient(180deg,transparent 0%,#000 75%);"),
+        "missing dots mask-image: {css}"
+    );
+    assert!(
+        css.contains("background-image:linear-gradient(to right,rgba(15,23,42,0.102) 1px,transparent 1px),linear-gradient(to bottom,rgba(15,23,42,0.102) 1px,transparent 1px);background-size:24px 24px;"),
+        "missing grid pattern: {css}"
+    );
+    assert!(
+        css.contains("background-image:repeating-linear-gradient(45deg,rgba(255,255,255,0.149) 0,rgba(255,255,255,0.149) 2px,transparent 2px,transparent 16px);"),
+        "missing stripes pattern: {css}"
+    );
+    assert!(
+        css.contains("background-image:repeating-radial-gradient(circle at 80% 20%,transparent 0,transparent 23px,rgba(56,189,248,0.2) 23px,rgba(56,189,248,0.2) 24px);"),
+        "missing rings pattern: {css}"
+    );
+    assert!(
+        css.contains("mask-image:linear-gradient(90deg,transparent 10%,#000 90%);-webkit-mask-image:linear-gradient(90deg,transparent 10%,#000 90%);"),
+        "missing mask-only linear-gradient: {css}"
+    );
+    assert_eq!(
+        css.matches("background-image:").count(),
+        4,
+        "transparent/none patterns must not emit background-image: {css}"
+    );
+}
+
+#[test]
+fn backdrop_filter_hover_box_shadow_and_responsive_grid_span_emit_css() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, RowPatch};
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{
+        BackdropFilter, BoxShadow, BoxShadows, Interaction, Responsive, ResponsiveRules,
+        StateRules, Visual,
+    };
+    use nativeview_tables::StylePatchExt;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+
+    tx.edit::<BackdropFilter>(card).blur_radius(14.0).saturate(1.8);
+    tx.with_temp_resources(|scope| {
+        let shadow_id = scope.intern(&BoxShadows::new(vec![BoxShadow {
+            offset_x: 0.0,
+            offset_y: 12.0,
+            blur_radius: 28.0,
+            spread_radius: 0.0,
+            color: Rgba::new(15, 23, 42, 32),
+            inset: false,
+        }]));
+        let mut hover_patch = RowPatch::new().backdrop_blur(0.0);
+        hover_patch.set_res_id(Visual::BOX_SHADOWS, shadow_id);
+        let hover_rule = StateStyleRule::new(InteractionState::HOVER, hover_patch);
+        scope
+            .tx()
+            .edit::<Interaction>(card)
+            .state_rules(Some(&StateRules::new(vec![hover_rule])));
+    });
+    let media_rule = ResponsiveRule::new(
+        MediaQuery::max_width(720),
+        RowPatch::new().grid_column_span(12),
+    );
+    tx.edit::<Responsive>(card)
+        .rules(Some(&ResponsiveRules::new(vec![media_rule])));
+    tx.commit_into(&mut changes);
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    let css = &ssr.style_css;
+
+    assert!(
+        css.contains("backdrop-filter:blur(14px) saturate(180%);-webkit-backdrop-filter:blur(14px) saturate(180%);"),
+        "missing base backdrop-filter: {css}"
+    );
+    assert!(
+        css.contains("box-shadow:0 12px 28px rgba(15,23,42,"),
+        "missing hover box-shadow: {css}"
+    );
+    assert!(
+        css.contains("backdrop-filter:none;-webkit-backdrop-filter:none;"),
+        "missing hover backdrop-filter clear: {css}"
+    );
+    assert!(
+        css.contains("grid-column:span 12;"),
+        "missing responsive grid-column span 12: {css}"
+    );
+}
+
+
+
 

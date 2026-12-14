@@ -567,3 +567,81 @@ fn post_dispatch_runs_after_max_reentrant_rounds_and_recovers_after_panic() {
     assert!(surface.dispatch_events(healthy_batch.as_validated()));
     assert_eq!(healthy_flushes.get(), 2, "subsequent batches must recover cleanly after hook panic");
 }
+
+#[test]
+fn reactive_aria_and_outlined_prop_reads_are_zero_alloc() {
+    use nativeview_tables::tables::{Accessibility, AriaRole, AriaTriState};
+
+    type Handles = (
+        LocalSignal<Option<AriaRole>>,
+        LocalSignal<AriaTriState>,
+        LocalSignal<bool>,
+        LocalSignal<Option<&'static str>>,
+        LocalSignal<&'static str>,
+        NodeRef,
+    );
+    let handles: Rc<RefCell<Option<Handles>>> = Rc::new(RefCell::new(None));
+    let h = Rc::clone(&handles);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let role = LocalSignal::new(Some(AriaRole::Button));
+        let checked = LocalSignal::new(AriaTriState::False);
+        let hidden = LocalSignal::new(false);
+        let label = LocalSignal::new(Some("initial"));
+        let text = LocalSignal::new("alpha");
+        let nref = use_node_ref();
+        *h.borrow_mut() = Some((role, checked, hidden, label, text, nref));
+
+        Node::new()
+            .node_ref(nref)
+            .aria(AriaProps::new().role(role).checked(checked).hidden(hidden).label(label))
+            .child(Text(TextProp::SignalStaticStr(text.read_only())))
+    });
+
+    surface.reconcile(FrameId(1));
+    let (role_sig, checked_sig, hidden_sig, label_sig, text_sig, nref) =
+        handles.borrow().expect("handles");
+    let node = surface.run_in_runtime(|| nref.get()).expect("mounted");
+
+    // Warm up ChangeSet and StrArena capacities so steady-state updates measure prop dispatch only.
+    for (r, c, h_val, l, t, f) in [
+        (Some(AriaRole::Switch), AriaTriState::Mixed, true, Some("steady"), "gamma", 2),
+        (Some(AriaRole::Checkbox), AriaTriState::True, false, Some("initial"), "alpha", 3),
+    ] {
+        surface.run_in_runtime(|| {
+            role_sig.set(r);
+            checked_sig.set(c);
+            hidden_sig.set(h_val);
+            label_sig.set(l);
+            text_sig.set(t);
+        });
+        surface.reconcile(FrameId(f));
+    }
+
+    let ((), allocs) = count_allocs(|| {
+        surface.run_in_runtime(|| {
+            role_sig.set(Some(AriaRole::Switch));
+            checked_sig.set(AriaTriState::Mixed);
+            hidden_sig.set(true);
+            label_sig.set(Some("steady"));
+            text_sig.set("gamma");
+            let p = Prop::Signal(hidden_sig.read_only());
+            let op = OptProp::Signal(role_sig.read_only());
+            let tp = TextProp::SignalStaticStr(text_sig.read_only());
+            let otp = OptTextProp::SignalOptStaticStr(label_sig.read_only());
+            assert!(p.with(|v| *v));
+            assert_eq!(op.with(|v| v.copied()), Some(AriaRole::Switch));
+            assert_eq!(tp.with_str(str::len), 5);
+            assert_eq!(otp.with_str(|s| s.map(str::len)), Some(6));
+        });
+        surface.reconcile(FrameId(4));
+    });
+    assert_eq!(allocs, 0, "reactive AriaProps + outlined prop reads must allocate 0 bytes");
+
+    let a11y = surface.store().row::<Accessibility>(node);
+    assert_eq!(a11y.role(), Some(AriaRole::Switch));
+    assert_eq!(a11y.checked(), Some(AriaTriState::Mixed));
+    assert!(a11y.hidden());
+    assert_eq!(a11y.label(), "steady");
+    assert_eq!(surface.store().row::<TextContent>(surface.store().children(node)[0]).text(), "gamma");
+}

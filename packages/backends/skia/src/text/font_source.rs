@@ -46,7 +46,10 @@ impl FontSource for CosmicFontSource {
     fn load_font(&self, query: &FontQuery<'_>) -> Option<Result<FontFaceData, AssetError>> {
         let family = query.family.trim();
         if family.is_empty() { return None; }
-        let fs = self.engine.lock_font_system();
+        let mut fs = self.engine.lock_font_system();
+        if fs.ensure_fonts_for_text("", family) {
+            self.engine.sync_loaded_font_count(&fs);
+        }
         let db = fs.db();
         let resolved = crate::text_paragraph::resolve_css_font_family(db, family);
         let db_family = match resolved {
@@ -181,6 +184,9 @@ impl CosmicTextEngine {
         };
         let (metrics, epoch) = {
             let mut font_system = self.lock_font_system();
+            if font_system.ensure_fonts_for_text(text, style.font_family) {
+                self.sync_loaded_font_count(&font_system);
+            }
             let epoch = self.font_epoch();
             let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
             let (mut max_w, mut total_h, mut first_b, mut last_b, mut lines) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0u32);
@@ -224,6 +230,9 @@ impl CosmicTextEngine {
         let target = clamp_grapheme_boundary(text, byte_offset);
         let wrap_w = sanitize_wrap_width(max_width.filter(|_| style.wraps()));
         let mut font_system = self.lock_font_system();
+        if font_system.ensure_fonts_for_text(text, style.font_family) {
+            self.sync_loaded_font_count(&font_system);
+        }
         let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
 
         let (mut first_rect, mut pending_end, mut visual_line) = (None, None, 0u32);
@@ -318,6 +327,9 @@ impl CosmicTextEngine {
         let lh = style.line_height_points().unwrap_or_else(|| line_height_for(fs));
         let wrap_w = sanitize_wrap_width(max_width.filter(|_| style.wraps()));
         let mut font_system = self.lock_font_system();
+        if font_system.ensure_fonts_for_text(text, style.font_family) {
+            self.sync_loaded_font_count(&font_system);
+        }
         let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
 
         let (mut chosen, mut visual_line) = (None, 0u32);

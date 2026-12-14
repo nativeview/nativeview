@@ -139,11 +139,11 @@ fn run_container_root_hydration() -> ProbeResult {
     commit(&mut server, &mut server_store, |tx| {
         build_text_frame(tx, "server")
     })?;
-    let ssr = server.render_ssr(&server_store);
+    let ssr_html = server.renderer().render_ssr(&server_store, NodeId::ROOT);
     let staging = document()?
         .create_element("div")
         .map_err(|_| "create staging")?;
-    staging.set_inner_html(&ssr.html);
+    staging.set_inner_html(&ssr_html);
     let ssr_root = query(&staging, "[data-nv-id=\"1\"]")?;
     let mut details = Vec::new();
     for tag in ["div", "main"] {

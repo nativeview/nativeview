@@ -15,9 +15,12 @@ use nativeview_reactive::{create_effect, provide_context, try_use_context, untra
 use nativeview_style::{tw, SlotRecipe, StyleSpec};
 use nativeview_view::{component, AnyView, Prop, View};
 
+#[cfg(feature = "button")]
+pub use controls::{
+    ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved, ButtonRecipeSlots, ButtonSlots,
+};
 pub use controls::{
     BadgeRecipe, BadgeRecipeProps, BadgeRecipeResolved, BadgeRecipeSlots, BadgeSlots,
-    ButtonRecipe, ButtonRecipeProps, ButtonRecipeResolved, ButtonRecipeSlots, ButtonSlots,
     CardRecipe, CardRecipeProps, CardRecipeResolved, CardRecipeSlots, CardSlots, CheckboxRecipe,
     CheckboxRecipeProps, CheckboxRecipeResolved, CheckboxRecipeSlots, CheckboxSlots, DialogRecipe,
     DialogRecipeProps, DialogRecipeResolved, DialogRecipeSlots, DialogSlots, InputRecipe,
@@ -110,38 +113,40 @@ macro_rules! impl_recipe_theme_builders {
 /// recipe via `.with_*_recipe(...)`, layer adjustments with `.extend_*(...)`, or select an entire
 /// preset language with [`Self::for_preset`].
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct RecipeTheme {
-    /// Resolver for [`crate::Button`] slots.
+    /// Resolver for `Button` slots.
+    #[cfg(feature = "button")]
     pub button: RecipeResolver<ButtonRecipeProps, ButtonRecipeSlots>,
     /// Resolver for [`crate::Badge`] slots.
     pub badge: RecipeResolver<BadgeRecipeProps, BadgeRecipeSlots>,
     /// Resolver for [`crate::Card`] slots.
     pub card: RecipeResolver<CardRecipeProps, CardRecipeSlots>,
-    /// Resolver for [`crate::Input`] slots.
+    /// Resolver for `Input` slots.
     pub input: RecipeResolver<InputRecipeProps, InputRecipeSlots>,
-    /// Resolver for [`crate::Dialog`] slots.
+    /// Resolver for `Dialog` slots.
     pub dialog: RecipeResolver<DialogRecipeProps, DialogRecipeSlots>,
-    /// Resolver for [`crate::TabsRoot`] / [`crate::TabList`] / [`crate::TabTrigger`] / [`crate::TabPanel`] slots.
+    /// Resolver for `TabsRoot` / `TabList` / `TabTrigger` / `TabPanel` slots.
     pub tabs: RecipeResolver<TabsRecipeProps, TabsRecipeSlots>,
-    /// Resolver for [`crate::Switch`] slots.
+    /// Resolver for `Switch` slots.
     pub switch: RecipeResolver<SwitchRecipeProps, SwitchRecipeSlots>,
-    /// Resolver for [`crate::Checkbox`] slots.
+    /// Resolver for `Checkbox` slots.
     pub checkbox: RecipeResolver<CheckboxRecipeProps, CheckboxRecipeSlots>,
     /// Resolver for [`crate::Slider`] and [`crate::RangeSlider`] slots.
     pub slider: RecipeResolver<SliderRecipeProps, SliderRecipeSlots>,
-    /// Resolver for [`crate::RadioGroup`] slots.
+    /// Resolver for `RadioGroup` slots.
     pub radio_group: RecipeResolver<RadioGroupRecipeProps, RadioGroupRecipeSlots>,
-    /// Resolver for [`crate::Progress`] slots.
+    /// Resolver for `Progress` slots.
     pub progress: RecipeResolver<ProgressRecipeProps, ProgressRecipeSlots>,
-    /// Resolver for [`crate::Gauge`] slots.
+    /// Resolver for `Gauge` slots.
     pub gauge: RecipeResolver<GaugeRecipeProps, GaugeRecipeSlots>,
-    /// Resolver for [`crate::Accordion`] and [`crate::Disclosure`] slots.
+    /// Resolver for `Accordion` and `Disclosure` slots.
     pub accordion: RecipeResolver<AccordionRecipeProps, AccordionRecipeSlots>,
     /// Resolver for [`crate::Collapsible`] slots.
     pub collapsible: RecipeResolver<CollapsibleRecipeProps, CollapsibleRecipeSlots>,
     /// Resolver for [`crate::Table`] compound slots.
     pub table: RecipeResolver<TableRecipeProps, TableRecipeSlots>,
-    /// Resolver for [`crate::DatePicker`] and [`crate::DateRangePicker`] slots.
+    /// Resolver for `DatePicker` and `DateRangePicker` slots.
     pub date_picker: RecipeResolver<DatePickerRecipeProps, DatePickerRecipeSlots>,
     /// Resolver for [`crate::Separator`] slots.
     pub separator: RecipeResolver<SeparatorRecipeProps, SeparatorRecipeSlots>,
@@ -154,7 +159,7 @@ pub struct RecipeTheme {
     /// Resolver for [`crate::Select`] slots.
     #[cfg(feature = "overlays")]
     pub select: RecipeResolver<SelectRecipeProps, SelectRecipeSlots>,
-    /// Resolver for [`crate::Combobox`] slots.
+    /// Resolver for `Combobox` slots.
     #[cfg(feature = "overlays")]
     pub combobox: RecipeResolver<ComboboxRecipeProps, ComboboxRecipeSlots>,
     /// Resolver for [`crate::Sheet`] slots.
@@ -190,6 +195,7 @@ impl fmt::Debug for RecipeTheme {
 }
 
 static DEFAULT_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(|| RecipeTheme {
+    #[cfg(feature = "button")]
     button: Arc::new(|props| ButtonRecipe.resolve_slots(props)),
     badge: Arc::new(|props| BadgeRecipe.resolve_slots(props)),
     card: Arc::new(|props| CardRecipe.resolve_slots(props)),
@@ -235,10 +241,21 @@ static DEFAULT_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(|| RecipeThem
 static TERMINAL_RECIPE_THEME: LazyLock<RecipeTheme> = LazyLock::new(build_terminal_recipe_theme);
 
 fn build_terminal_recipe_theme() -> RecipeTheme {
-    let theme = RecipeTheme::default().extend_badge(|_, slots| {
-        slots.root = core::mem::take(&mut slots.root)
-            .merge(tw!("py-0 border-0 rounded-none px-1"));
-    });
+    let theme = RecipeTheme::default()
+        .extend_badge(|_, slots| {
+            slots.root = core::mem::take(&mut slots.root)
+                .merge(tw!("py-0 border-0 rounded-none px-1"));
+        })
+        .extend_input(|props, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
+            slots.field = core::mem::take(&mut slots.field).merge(tw!(
+                "min-h-0 py-0 px-2 border hc:border rounded-none leading-none \
+                 focus:ring-1 focus:-outline-offset-1 focus-visible:ring-1 focus-visible:-outline-offset-1"
+            ));
+            if props.multiline {
+                slots.field = core::mem::take(&mut slots.field).merge(tw!("min-h-12"));
+            }
+        });
     #[cfg(feature = "overlays")]
     let theme = theme
         .extend_select(|props, slots| {
@@ -366,35 +383,43 @@ impl RecipeTheme {
     pub fn for_preset(preset: StylePreset) -> Self {
         match preset {
             StylePreset::Precision | StylePreset::HighContrast => Self::default(),
-            StylePreset::Shadcn => Self::default()
-                .extend_button(|_, slots| {
-                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-md shadow-xs"));
-                })
-                .extend_card(|_, slots| {
+            StylePreset::Shadcn => {
+                let theme = Self::default().extend_card(|_, slots| {
                     slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-lg shadow-xs"));
-                }),
-            StylePreset::Editorial => Self::default()
-                .extend_button(|_, slots| {
+                });
+                #[cfg(feature = "button")]
+                let theme = theme.extend_button(|_, slots| {
+                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-md shadow-xs"));
+                });
+                theme
+            }
+            StylePreset::Editorial => {
+                let theme = Self::default()
+                    .extend_card(|_, slots| {
+                        slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-sm"));
+                    })
+                    .extend_badge(|_, slots| {
+                        slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-xs"));
+                    });
+                #[cfg(feature = "button")]
+                let theme = theme.extend_button(|_, slots| {
                     slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-xs"));
                     slots.label = core::mem::take(&mut slots.label).merge(tw!("tracking-wide"));
-                })
-                .extend_card(|_, slots| {
-                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-sm"));
-                })
-                .extend_badge(|_, slots| {
-                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-xs"));
-                }),
+                });
+                theme
+            }
             StylePreset::Soft => {
                 let theme = Self::default()
-                    .extend_button(|_, slots| {
-                        slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-full"));
-                    })
                     .extend_card(|_, slots| {
                         slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-2xl p-5"));
                     })
                     .extend_input(|_, slots| {
                         slots.field = core::mem::take(&mut slots.field).merge(tw!("rounded-xl"));
                     });
+                #[cfg(feature = "button")]
+                let theme = theme.extend_button(|_, slots| {
+                    slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-full"));
+                });
                 #[cfg(feature = "overlays")]
                 let theme = theme
                     .extend_select(|_, slots| {
@@ -411,22 +436,23 @@ impl RecipeTheme {
 }
 
 impl_recipe_theme_builders! {
+    #[cfg(feature = "button")]
     button => (with_button_recipe, extend_button, ButtonRecipeProps, ButtonRecipeSlots, "[`crate::Button`]"),
     badge => (with_badge_recipe, extend_badge, BadgeRecipeProps, BadgeRecipeSlots, "[`crate::Badge`]"),
     card => (with_card_recipe, extend_card, CardRecipeProps, CardRecipeSlots, "[`crate::Card`]"),
-    input => (with_input_recipe, extend_input, InputRecipeProps, InputRecipeSlots, "[`crate::Input`]"),
-    dialog => (with_dialog_recipe, extend_dialog, DialogRecipeProps, DialogRecipeSlots, "[`crate::Dialog`]"),
-    tabs => (with_tabs_recipe, extend_tabs, TabsRecipeProps, TabsRecipeSlots, "[`crate::TabsRoot`]"),
-    switch => (with_switch_recipe, extend_switch, SwitchRecipeProps, SwitchRecipeSlots, "[`crate::Switch`]"),
-    checkbox => (with_checkbox_recipe, extend_checkbox, CheckboxRecipeProps, CheckboxRecipeSlots, "[`crate::Checkbox`]"),
+    input => (with_input_recipe, extend_input, InputRecipeProps, InputRecipeSlots, "`Input`"),
+    dialog => (with_dialog_recipe, extend_dialog, DialogRecipeProps, DialogRecipeSlots, "`Dialog`"),
+    tabs => (with_tabs_recipe, extend_tabs, TabsRecipeProps, TabsRecipeSlots, "`TabsRoot`"),
+    switch => (with_switch_recipe, extend_switch, SwitchRecipeProps, SwitchRecipeSlots, "`Switch`"),
+    checkbox => (with_checkbox_recipe, extend_checkbox, CheckboxRecipeProps, CheckboxRecipeSlots, "`Checkbox`"),
     slider => (with_slider_recipe, extend_slider, SliderRecipeProps, SliderRecipeSlots, "[`crate::Slider`]"),
-    radio_group => (with_radio_group_recipe, extend_radio_group, RadioGroupRecipeProps, RadioGroupRecipeSlots, "[`crate::RadioGroup`]"),
-    progress => (with_progress_recipe, extend_progress, ProgressRecipeProps, ProgressRecipeSlots, "[`crate::Progress`]"),
-    gauge => (with_gauge_recipe, extend_gauge, GaugeRecipeProps, GaugeRecipeSlots, "[`crate::Gauge`]"),
-    accordion => (with_accordion_recipe, extend_accordion, AccordionRecipeProps, AccordionRecipeSlots, "[`crate::Accordion`]"),
+    radio_group => (with_radio_group_recipe, extend_radio_group, RadioGroupRecipeProps, RadioGroupRecipeSlots, "`RadioGroup`"),
+    progress => (with_progress_recipe, extend_progress, ProgressRecipeProps, ProgressRecipeSlots, "`Progress`"),
+    gauge => (with_gauge_recipe, extend_gauge, GaugeRecipeProps, GaugeRecipeSlots, "`Gauge`"),
+    accordion => (with_accordion_recipe, extend_accordion, AccordionRecipeProps, AccordionRecipeSlots, "`Accordion`"),
     collapsible => (with_collapsible_recipe, extend_collapsible, CollapsibleRecipeProps, CollapsibleRecipeSlots, "[`crate::Collapsible`]"),
     table => (with_table_recipe, extend_table, TableRecipeProps, TableRecipeSlots, "[`crate::Table`]"),
-    date_picker => (with_date_picker_recipe, extend_date_picker, DatePickerRecipeProps, DatePickerRecipeSlots, "[`crate::DatePicker`]"),
+    date_picker => (with_date_picker_recipe, extend_date_picker, DatePickerRecipeProps, DatePickerRecipeSlots, "`DatePicker`"),
     separator => (with_separator_recipe, extend_separator, SeparatorRecipeProps, SeparatorRecipeSlots, "[`crate::Separator`]"),
     navbar => (with_navbar_recipe, extend_navbar, NavbarRecipeProps, NavbarRecipeSlots, "[`crate::Navbar`]"),
     toolbar => (with_toolbar_recipe, extend_toolbar, ToolbarRecipeProps, ToolbarRecipeSlots, "[`crate::Toolbar`]"),
@@ -434,7 +460,7 @@ impl_recipe_theme_builders! {
     #[cfg(feature = "overlays")]
     select => (with_select_recipe, extend_select, SelectRecipeProps, SelectRecipeSlots, "[`crate::Select`]"),
     #[cfg(feature = "overlays")]
-    combobox => (with_combobox_recipe, extend_combobox, ComboboxRecipeProps, ComboboxRecipeSlots, "[`crate::Combobox`]"),
+    combobox => (with_combobox_recipe, extend_combobox, ComboboxRecipeProps, ComboboxRecipeSlots, "`Combobox`"),
     #[cfg(feature = "overlays")]
     sheet => (with_sheet_recipe, extend_sheet, SheetRecipeProps, SheetRecipeSlots, "[`crate::Sheet`]"),
     #[cfg(feature = "overlays")]
@@ -502,7 +528,7 @@ pub fn try_use_recipe_theme() -> Option<LocalSignal<RecipeTheme>> {
     try_use_context::<LocalSignal<RecipeTheme>>()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "button", feature = "text-input"))]
 mod tests;
 
 /// Helper merging an optional consumer slot override and optional root `class` on top of a recipe

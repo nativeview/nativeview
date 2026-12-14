@@ -5,7 +5,7 @@
 use nativeview_layout::{SizeConstraints, StoreLayoutEngine};
 use nativeview_store::NodeStore;
 
-use crate::terminal::tty::write_alt_screen_transition;
+use crate::terminal::tty::{mark_alt_screen_active, write_alt_screen_transition};
 use crate::TuiBackend;
 
 use super::cursor::{write_cud, write_cuu, write_move_cursor};
@@ -70,6 +70,13 @@ pub(super) struct InlineState {
     pub(super) cols: u16,
     /// Known physical terminal viewport height in rows (`u16::MAX` when unspecified).
     pub(super) term_rows: u16,
+    /// Row index holding a guaranteed-blank `sixelSpareRow`, if any.
+    spare_row_at: Option<u16>,
+    /// Last-flushed logical baseline preserved across consecutive resizes before a flush.
+    flushed_rows: u16,
+    flushed_cols: u16,
+    flushed_cursor_row: u16,
+    flushed_cursor_col: Option<u16>,
     row_lens: [u16; INLINE_ROW_LEN_CAP],
 }
 
@@ -87,6 +94,11 @@ impl InlineState {
             cursor_col: None,
             cols: 0,
             term_rows: u16::MAX,
+            spare_row_at: None,
+            flushed_rows: 0,
+            flushed_cols: 0,
+            flushed_cursor_row: 0,
+            flushed_cursor_col: None,
             row_lens: [0; INLINE_ROW_LEN_CAP],
         }
     }
@@ -106,7 +118,19 @@ impl InlineState {
         self.cursor_row = 0;
         self.cursor_col = None;
         self.cols = 0;
+        self.spare_row_at = None;
+        self.flushed_rows = 0;
+        self.flushed_cols = 0;
+        self.flushed_cursor_row = 0;
+        self.flushed_cursor_col = None;
         self.row_lens = [0; INLINE_ROW_LEN_CAP];
+    }
+
+    #[inline]
+    pub(super) const fn needs_spare_row_clear(&self, target_rows: u16, keep_rows: u16) -> bool {
+        keep_rows > target_rows
+            && self.rows_rendered >= keep_rows
+            && !matches!(self.spare_row_at, Some(sr) if sr == target_rows)
     }
 
     #[inline]
@@ -114,6 +138,9 @@ impl InlineState {
         let idx = usize::from(y);
         if idx < INLINE_ROW_LEN_CAP {
             self.row_lens[idx] = len;
+        }
+        if len > 0 && self.spare_row_at == Some(y) {
+            self.spare_row_at = None;
         }
     }
 
@@ -128,44 +155,46 @@ impl InlineState {
     }
 
     /// Adjusts tracked inline cursor row and rendered row count after a terminal resize:
-    /// accounts for line wrapping when `new_cols < old_cols` and clamps to `new_term_rows` on
-    /// terminal height shrink so subsequent relative `CUU` moves stay within the viewport.
+    /// recomputes reflow from the last-flushed logical row lengths so back-to-back narrowing
+    /// `SIGWINCH` events before a flush stay accurate, and clamps to `new_term_rows`.
     pub(super) fn adjust_for_resize(&mut self, new_cols: u16, new_term_rows: u16) {
         if new_term_rows > 0 {
             self.term_rows = new_term_rows;
         }
         let old_cols = self.cols;
-        if self.rows_rendered > 0 && old_cols > 0 && new_cols > 0 && new_cols < old_cols {
+        if self.flushed_rows > 0
+            && self.flushed_cols > 0
+            && new_cols > 0
+            && new_cols != old_cols
+            && (new_cols < old_cols || old_cols < self.flushed_cols)
+        {
             let mut wrapped_above = 0u16;
-            let cur_row = self.cursor_row.min(self.rows_rendered.saturating_sub(1));
+            let cur_row = self.flushed_cursor_row.min(self.flushed_rows.saturating_sub(1));
             for r in 0..cur_row {
-                let len = self.row_len(r, old_cols);
+                let len = self.row_len(r, self.flushed_cols);
                 wrapped_above = wrapped_above.saturating_add(wrapped_rows(len, new_cols));
             }
-            let wrapped_in_cur = self.cursor_col.map_or(0, |cc| {
-                let eff = cc.min(old_cols.saturating_sub(1));
+            let wrapped_in_cur = self.flushed_cursor_col.map_or(0, |cc| {
+                let eff = cc.min(self.flushed_cols.saturating_sub(1));
                 eff / new_cols
             });
             let mut total_wrapped = wrapped_above;
-            for r in cur_row..self.rows_rendered {
-                let len = self.row_len(r, old_cols);
+            for r in cur_row..self.flushed_rows {
+                let len = self.row_len(r, self.flushed_cols);
                 total_wrapped = total_wrapped.saturating_add(wrapped_rows(len, new_cols));
             }
             self.cursor_row = wrapped_above.saturating_add(wrapped_in_cur);
             self.rows_rendered = total_wrapped;
-            for len in &mut self.row_lens {
-                if *len > new_cols {
-                    *len = new_cols;
-                }
-            }
         }
         if new_cols > 0 && new_cols != old_cols {
             self.cols = new_cols;
             self.cursor_col = None;
+            self.spare_row_at = None;
         }
         let clamp_rows = self.effective_term_rows();
         if clamp_rows < u16::MAX && self.rows_rendered > clamp_rows {
             self.rows_rendered = clamp_rows;
+            self.spare_row_at = None;
         }
         if self.rows_rendered > 0 {
             let max_row = self.rows_rendered.saturating_sub(1);
@@ -177,13 +206,9 @@ impl InlineState {
         }
     }
 
-    /// Prepares the terminal's inline vertical extent before cell diff emission:
-    /// - On width change, runs reflow adjustment first.
-    /// - On growth (`target_rows > rows_rendered`), moves to the bottom rendered row and emits
-    ///   `\r\n` (never `CUD`, which cannot scroll at the viewport bottom), without a trailing
-    ///   `\r\n` after `target_rows - 1`.
-    /// - On shrink (`keep_rows < rows_rendered`), moves to `(0, keep_rows)` and emits `\x1b[J`
-    ///   (`ED 0`) to clear stale rows below the new last row.
+    /// Prepares the terminal's inline vertical extent before cell diff emission: grows via `\r\n`,
+    /// shrinks via `\x1b[J`, and clears row `target_rows` whenever `keep_rows == target_rows + 1`
+    /// requires a blank `sixelSpareRow` not yet tracked at `target_rows`.
     pub(super) fn prepare_frame_height(
         &mut self,
         width: u16,
@@ -228,15 +253,29 @@ impl InlineState {
                 *cur_y = Some(target_rows.saturating_sub(1));
             }
             self.rows_rendered = target_rows;
-        } else if keep_rows < self.rows_rendered {
-            write_move_cursor(out, *cur_x, *cur_y, 0, keep_rows, width, false);
-            out.extend_from_slice(b"\x1b[0m\x1b[J");
-            for r in usize::from(keep_rows)..INLINE_ROW_LEN_CAP {
-                self.row_lens[r] = 0;
+            self.spare_row_at = None;
+        } else {
+            let clear_spare = self.needs_spare_row_clear(target_rows, keep_rows);
+            if keep_rows < self.rows_rendered || clear_spare {
+                let clear_from = if clear_spare { target_rows } else { keep_rows };
+                write_move_cursor(out, *cur_x, *cur_y, 0, clear_from, width, false);
+                out.extend_from_slice(b"\x1b[0m\x1b[J");
+                for r in usize::from(clear_from)..INLINE_ROW_LEN_CAP {
+                    self.row_lens[r] = 0;
+                }
+                *cur_x = Some(0);
+                *cur_y = Some(clear_from);
+                self.rows_rendered = keep_rows;
+                self.spare_row_at = if clear_spare {
+                    Some(target_rows)
+                } else if keep_rows == target_rows {
+                    None
+                } else {
+                    self.spare_row_at
+                };
+            } else if self.spare_row_at.is_some_and(|sr| sr < target_rows) {
+                self.spare_row_at = None;
             }
-            *cur_x = Some(0);
-            *cur_y = Some(keep_rows);
-            self.rows_rendered = keep_rows;
         }
     }
 
@@ -266,12 +305,13 @@ impl InlineState {
         out.extend_from_slice(b"\r\n\x1b[A");
         self.rows_rendered = view_rows.saturating_add(1);
         self.set_row_len(view_rows, 0);
+        self.spare_row_at = Some(view_rows);
         *cur_x = Some(0);
         *cur_y = Some(last_view_row);
     }
 
     /// Ensures the cursor ends within `0..height` (e.g. after a shrink frame with zero dirty
-    /// cells) and persists `(cur_x, cur_y)` for the next relative inline frame.
+    /// cells) and persists `(cur_x, cur_y)` and the flushed baseline for future resizes.
     pub(super) fn finalize_frame_cursor(
         &mut self,
         height: u16,
@@ -292,6 +332,10 @@ impl InlineState {
         }
         self.cursor_row = y;
         self.cursor_col = x;
+        self.flushed_rows = self.rows_rendered;
+        self.flushed_cols = self.cols;
+        self.flushed_cursor_row = y;
+        self.flushed_cursor_col = x;
     }
 
     /// Moves down past any remaining rendered inline rows and emits `\r\n` so a subsequent shell
@@ -416,13 +460,12 @@ impl AnsiFlusher {
         self.reset_cursor_state();
     }
 
-    /// Prints `lines` into normal terminal scrollback above the live inline region: moves to
-    /// inline row 0, clears the inline block (`\x1b[J`), writes `lines` terminated by `\r\n`,
-    /// and resets `inline_rows_rendered = 0` so the next flush repaints cleanly underneath.
-    ///
-    /// Callers using [`AnsiFlusher`] directly should also mark [`CellBuffer::mark_full_redraw`]
-    /// (handled automatically by [`TuiBackend::write_above_inline`]).
+    /// Prints `lines` into normal terminal scrollback above the live inline region and resets
+    /// `inline_rows_rendered = 0` so the next flush repaints cleanly underneath. No-op in `AltScreen`.
     pub fn write_above_inline(&mut self, lines: &str, out: &mut Vec<u8>) {
+        if !self.screen_mode.is_inline() {
+            return;
+        }
         if self.sync_output {
             out.extend_from_slice(b"\x1b[?2026h");
         }
@@ -486,11 +529,9 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.curr_painted = false;
     }
 
-    /// Performs a runtime `AltScreen <-> Inline` screen-buffer transition: writes per-screen
-    /// Kitty keyboard pop, `\x1b[?1049h`/`l` (+ SGR mouse enable/disable), and Kitty keyboard
-    /// re-push into `out`, then updates [`ScreenMode`] and resets flusher cursor state.
-    ///
-    /// Returns `true` when the screen mode changed.
+    /// Performs a runtime `AltScreen <-> Inline` screen-buffer transition: finishes any active
+    /// inline block before `\x1b[?1049h`, writes per-screen Kitty pop + buffer/mouse switch +
+    /// Kitty re-push, syncs `ALT_SCREEN_ACTIVE`, and updates [`ScreenMode`].
     pub fn transition_screen_mode(
         &mut self,
         mode: ScreenMode,
@@ -502,7 +543,11 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             return false;
         }
         if prev.is_alt_screen() != mode.is_alt_screen() {
+            if mode.is_alt_screen() {
+                self.finish_inline(out);
+            }
             write_alt_screen_transition(out, mode.is_alt_screen(), kitty_keyboard, kitty_keyboard);
+            mark_alt_screen_active(mode.is_alt_screen());
         }
         self.set_screen_mode(mode);
         true
@@ -580,8 +625,11 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     }
 
     /// Prints `lines` into terminal scrollback above the live inline UI and marks `CellBuffer` for
-    /// a full redraw so the inline UI repaints cleanly underneath on the next flush.
+    /// a full redraw so the inline UI repaints cleanly underneath on the next flush. No-op in `AltScreen`.
     pub fn write_above_inline(&mut self, lines: &str, out: &mut Vec<u8>) {
+        if !self.screen_mode().is_inline() {
+            return;
+        }
         self.flusher.write_above_inline(lines, out);
         self.buffer.mark_full_redraw();
         self.curr_painted = false;

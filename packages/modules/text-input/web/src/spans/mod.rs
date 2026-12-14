@@ -209,10 +209,23 @@ pub fn resolve_inherited_text_color(store: &NodeStore, node: NodeId) -> Option<R
 #[inline]
 fn write_css_rgba(c: ColorRgba, out: &mut String) {
     if c.a == 255 {
-        let _ = write!(out, "rgb({},{},{})", c.r, c.g, c.b);
+        out.push_str("rgb(");
+        nativeview_abi::num::write_u64(out, u64::from(c.r));
+        out.push(',');
+        nativeview_abi::num::write_u64(out, u64::from(c.g));
+        out.push(',');
+        nativeview_abi::num::write_u64(out, u64::from(c.b));
+        out.push(')');
     } else {
-        let a = f32::from(c.a) / 255.0;
-        let _ = write!(out, "rgba({},{},{},{a:.3})", c.r, c.g, c.b);
+        out.push_str("rgba(");
+        nativeview_abi::num::write_u64(out, u64::from(c.r));
+        out.push(',');
+        nativeview_abi::num::write_u64(out, u64::from(c.g));
+        out.push(',');
+        nativeview_abi::num::write_u64(out, u64::from(c.b));
+        out.push(',');
+        nativeview_abi::num::write_f32_fixed(out, f32::from(c.a) / 255.0, 3);
+        out.push(')');
     }
 }
 
@@ -221,7 +234,8 @@ fn write_length_css(len: Length, out: &mut String) {
     if len.is_points() {
         write_px(len.value(), out);
     } else if len.is_percent() {
-        let _ = write!(out, "{}%", len.value());
+        nativeview_abi::num::write_f32(out, len.value());
+        out.push('%');
     } else {
         out.push('0');
     }
@@ -402,7 +416,7 @@ pub fn write_backdrop_node_css(
         } else if lh.is_points() {
             write_px(lh.value(), out);
         } else {
-            let _ = write!(out, "{}", lh.value() / 100.0);
+            nativeview_abi::num::write_f32(out, lh.value() / 100.0);
         }
         out.push(';');
     }

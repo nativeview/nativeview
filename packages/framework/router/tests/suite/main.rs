@@ -4,6 +4,7 @@
 
 nativeview_test_support::install_counting_allocator!();
 
+mod cfg_and_fallback;
 mod channel;
 #[cfg(feature = "devtools")]
 mod devtools;

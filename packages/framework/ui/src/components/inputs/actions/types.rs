@@ -4,7 +4,19 @@
 use nativeview_reactive::Callback;
 use nativeview_view::{AnyModifier, Modifier};
 
+#[cfg(feature = "button")]
 pub use nativeview_button::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant, PressableValue};
+pub use nativeview_primitives::{is_activation_key, PressActivationKeys};
+#[cfg(feature = "checkbox")]
+pub use nativeview_primitives::is_space_key;
+#[cfg(feature = "button")]
+pub use nativeview_primitives::matches_activation_keys;
+
+#[cfg(all(feature = "button", feature = "haptics"))]
+pub(crate) type PressHapticProp = nativeview_haptics::PressHaptic;
+
+#[cfg(all(feature = "button", not(feature = "haptics")))]
+pub(crate) type PressHapticProp = nativeview_primitives::pressable::DisabledPressHaptic;
 
 /// Declarative action bound to an interactive control (`Pressable`, `NativeButton`, `Button`,
 /// `IconButton`, `Checkbox`, `Switch`), pairing a node [`AnyModifier`] with an optional in-process
@@ -22,11 +34,10 @@ pub struct ControlAction<Arg: 'static = ()> {
     pub invoke: Option<Callback<Arg>>,
 }
 
-/// Press action bound to [`super::Pressable`] / [`super::NativeButton`] / [`super::Button`] /
-/// [`super::IconButton`].
+/// Press action bound to `Pressable` / `NativeButton` / `Button` / `IconButton`.
 pub type PressAction = ControlAction<()>;
 
-/// Toggle action bound to [`crate::Checkbox`] / [`crate::Switch`].
+/// Toggle action bound to `Checkbox` / `Switch`.
 pub type ToggleAction = ControlAction<bool>;
 
 impl<Arg: 'static> ControlAction<Arg> {

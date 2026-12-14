@@ -15,10 +15,10 @@ use services::SkiaHostServices;
 use nativeview_abi::{ColorRgba, ColorScheme};
 use nativeview_backend_skia::gpu::GpuBackendKind;
 use nativeview_backend_skia_desktop::{
-    detect_macos_bundle, parse_presence_str, render_headless_screenshot_with_bridge,
-    render_paired_headless_screenshot_with_bridge, run_desktop_preview_with_bridge,
-    run_paired_desktop_preview_with_bridge, BundleDefaults, DesktopPreviewOptions,
-    LayoutEngineChoice, PairConnectConfig, DEFAULT_WS_URL,
+    detect_macos_bundle, fast_launch_now_ns, parse_presence_str, prestart_fast_launch,
+    render_headless_screenshot_with_bridge, render_paired_headless_screenshot_with_bridge,
+    run_desktop_preview_with_bridge, run_paired_desktop_preview_with_bridge, BundleDefaults,
+    DesktopPreviewOptions, LayoutEngineChoice, PairConnectConfig, DEFAULT_WS_URL,
 };
 use nativeview_inspector_skia::InspectorFlags;
 use nativeview_linking::NativeLinking;
@@ -64,6 +64,7 @@ Options:
   --chrome <full|minimal>   Forward shell chrome density via set_props(\"chrome\", ...)
   --inspector               Start with the live Visual Layout & Recomposition Inspector enabled
   --no-hud                  Hide the top-left hot-reload HUD banner
+  --no-fast-launch          Disable macOS SkyLight/AppKit Hyper-Fast Launch pipeline
   --open-url <uri>          Deliver or forward an inbound deep-link URI (repeatable)
   -h, --help                Show this help message";
 
@@ -239,6 +240,7 @@ where
             }
             "--inspector" => options.initial_debug_overlay_flags = InspectorFlags::ALL.bits(),
             "--no-hud" => options.show_hud = false,
+            "--no-fast-launch" => options.disable_fast_launch = true,
             "--open-url" => {
                 let raw = iter.next().ok_or("--open-url requires a URI argument")?;
                 launch_urls.push(NativeLinking::parse_deep_link_uri(&raw).ok_or_else(|| format!("invalid --open-url URI: '{raw}'"))?.to_owned());
@@ -290,8 +292,8 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<CliConfi
 }
 
 fn main() {
-    let bundle = detect_macos_bundle();
-    let mut config = match parse_args_with_bundle(std::env::args().skip(1), bundle.clone()) {
+    let process_start_ns = fast_launch_now_ns();
+    let mut config = match parse_args_with_bundle(std::env::args().skip(1), detect_macos_bundle()) {
         Ok(Some(cfg)) => cfg,
         Ok(None) => { println!("{USAGE}"); return; }
         Err(err) => { eprintln!("error: {err}\n\n{USAGE}"); std::process::exit(2); }
@@ -301,6 +303,7 @@ fn main() {
     {
         return;
     }
+    config.options.fast_launch_start_ns = process_start_ns;
     if config.options.initial_color_scheme.is_none()
         && let Ok(raw) = std::env::var("NV_COLOR_SCHEME")
     {
@@ -313,9 +316,11 @@ fn main() {
     }
     let channel = target_linking_channel(&config.target);
     if config.screenshot_path.is_none() && NativeLinking::try_forward_all_to_running_instance(Some(&channel), &config.launch_urls) { return; }
-    if config.screenshot_path.is_none() {
-        nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
-    }
+    let _fast_launch_guard = config
+        .screenshot_path
+        .is_none()
+        .then(|| prestart_fast_launch(&config.options));
+    nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
     let bridge = SkiaHostServices::with_launch_options(
         Some(channel),
         config.launch_urls,
@@ -351,6 +356,7 @@ mod tests {
             "--scale", "2.0",
             "--inspector",
             "--no-hud",
+            "--no-fast-launch",
         ]))
         .unwrap()
         .expect("parsed config");
@@ -364,6 +370,7 @@ mod tests {
         assert_eq!(cfg.options.scale_factor, 2.0);
         assert_eq!(cfg.options.initial_debug_overlay_flags, InspectorFlags::ALL.bits());
         assert!(!cfg.options.show_hud);
+        assert!(cfg.options.disable_fast_launch);
     }
 
     #[test]

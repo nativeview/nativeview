@@ -61,23 +61,9 @@ pub(crate) const fn direction_attr(dir: Direction) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn write_transform_css(
-    tf: nativeview_tables::tables::TransformRef<'_>,
-    out: &mut String,
-) {
-    let (tx, ty) = (tf.translate_x(), tf.translate_y());
-    let (sx, sy) = (tf.scale_x(), tf.scale_y());
-    let rot = tf.rotate_deg();
-    if tx != 0.0 || ty != 0.0 || sx != 1.0 || sy != 1.0 || rot != 0.0 {
-        let _ = write!(
-            out,
-            "transform:translate({tx}px,{ty}px) scale({sx},{sy}) rotate({rot}deg);"
-        );
-    }
-}
-
 /// Emits plugin SSR attributes in priority order, deduplicating attribute names across multiple
 /// active plugins so the highest-priority plugin wins each name.
+#[cfg(feature = "ssr")]
 pub(crate) fn write_plugin_ssr_attrs(
     registry: &crate::table_system::WebTableRegistry,
     store: &NodeStore,
@@ -135,7 +121,10 @@ pub(crate) fn write_plugin_and_core_ssr_attrs(
     out: &mut String,
 ) {
     let plugin_attrs_start = out.len();
+    #[cfg(feature = "ssr")]
     write_plugin_ssr_attrs(registry, store, id, tag, active, id_scope, out);
+    #[cfg(not(feature = "ssr"))]
+    let _ = active;
     let has_href =
         tag.eq_ignore_ascii_case("a") && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
     let skip_tabindex = registry.owns_tabindex(store, id);
@@ -274,6 +263,13 @@ impl WebStoreRenderer {
         out.push_str(tag);
         let _ = write!(out, " data-nv-id=\"{}\"", node.raw());
 
+        // A fragment has no stylesheet. Only ask for attribute data.
+        let mut classes = String::new();
+        self.registry.append_class_tokens(store, node, active, &mut classes);
+        if !classes.is_empty() {
+            write_attr("class", &classes, out);
+        }
+
         // Uniform plugin SSR attributes + deduplicated core attrs (`effective_tab_index` sees
         // plugin-supplied `href="..."` on `<a>` and plugin-owned names supersede core copies).
         write_plugin_and_core_ssr_attrs(&self.registry, store, node, tag, active, id_scope, out);
@@ -282,7 +278,9 @@ impl WebStoreRenderer {
         let mut style = String::new();
         if let Some(vis) = store.try_row::<Visual>(node) {
             if vis.opacity() != 1.0 {
-                let _ = write!(&mut style, "opacity:{};", vis.opacity());
+                style.push_str("opacity:");
+                nativeview_abi::num::write_f32(&mut style, vis.opacity());
+                style.push(';');
             }
             match vis.visibility() {
                 Visibility::Inherit => {}
@@ -291,7 +289,7 @@ impl WebStoreRenderer {
             }
         }
         if let Some(tf) = store.try_row::<Transform>(node) {
-            write_transform_css(tf, &mut style);
+            crate::css::write_transform_css(tf, &mut style);
         }
         if let Some(t) = store.try_row::<Typography>(node)
             && t.is_user_select_explicit()
@@ -325,24 +323,34 @@ impl WebStoreRenderer {
         }
 
         // Uniform plugin SSR inner HTML (e.g. Svg, WebHtml)
-        let inner_mask = active & self.registry.ssr_inner_mask();
-        let owned_inner = inner_mask != 0
-            && self
-                .registry
-                .find_map_in_mask(inner_mask, |sys| {
-                    sys.write_ssr_inner(store, node, out).then_some(())
-                })
-                .is_some();
+        #[cfg(any(feature = "ssr", feature = "hydrate"))]
+        let owned_inner = {
+            let inner_mask = active & self.registry.ssr_inner_mask();
+            inner_mask != 0
+                && self
+                    .registry
+                    .find_map_in_mask(inner_mask, |sys| {
+                        sys.write_ssr_inner(store, node, out).then_some(())
+                    })
+                    .is_some()
+        };
+        #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
+        let owned_inner = false;
 
-        let text_mask = active & self.registry.ssr_text_mask();
-        let owned_text = !owned_inner
-            && text_mask != 0
-            && self
-                .registry
-                .find_map_in_mask(text_mask, |sys| {
-                    sys.write_ssr_text(store, node, out).then_some(())
-                })
-                .is_some();
+        #[cfg(feature = "ssr")]
+        let owned_text = {
+            let text_mask = active & self.registry.ssr_text_mask();
+            !owned_inner
+                && text_mask != 0
+                && self
+                    .registry
+                    .find_map_in_mask(text_mask, |sys| {
+                        sys.write_ssr_text(store, node, out).then_some(())
+                    })
+                    .is_some()
+        };
+        #[cfg(not(feature = "ssr"))]
+        let owned_text = false;
 
         if !owned_inner && !owned_text {
             if let Some(tc) = store.try_row::<TextContent>(node) {

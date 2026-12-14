@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(feature = "ssr")]
 #[test]
 fn ssr_emits_aria_live_for_off_polite_assertive_and_omits_unset() {
     use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole};
@@ -154,7 +155,6 @@ fn patch_css_emits_single_side_padding_margin_logical_combo_overflow_axes_and_ne
     }
     let mut web = WebBackend::new();
     web.commit(&replica, &rep_changes).unwrap();
-    let _html = web.render_html(&replica);
     let (css_out, _) = web.stylesheet().serialize_css();
     assert!(
         css_out.contains("linear-gradient(45deg"),
@@ -212,6 +212,7 @@ fn synchronous_reentrant_commit_during_event_callback_has_no_refcell_borrow_conf
     reentrant_commit(&state, &events, &store, &changes);
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
     let mut store = NodeStore::new();
@@ -312,7 +313,6 @@ fn state_rules_emit_hover_text_decoration_and_font_style_css() {
 
     let mut web = WebBackend::new();
     web.commit(&store, &changes).unwrap();
-    let _html = web.render_html(&store);
     let (css, _) = web.stylesheet().serialize_css();
     assert!(css.contains("text-transform:capitalize;"), "Web CSS must emit base text-transform:capitalize: {css}");
     assert!(css.contains(":hover") && css.contains("text-decoration-line:underline;") && css.contains("text-transform:uppercase;"), "Web CSS hover: {css}");
@@ -390,6 +390,7 @@ fn web_event_state_tracks_keep_focus_count_without_press_listeners() {
     assert_eq!(state.keep_focus_count, 0);
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn ssr_emits_dir_attr_for_explicit_direction_and_omits_inherit() {
     use nativeview_tables::tables::{DebugId, Direction, Layout};
@@ -459,7 +460,6 @@ fn typography_emits_letter_spacing_and_font_style_for_base_and_state_rules() {
 
     let mut web = WebBackend::new();
     web.commit(&store, &changes).unwrap();
-    let _html = web.render_html(&store);
     let (css, _) = web.stylesheet().serialize_css();
     assert!(
         css.contains("letter-spacing:1.2px;"),
@@ -512,6 +512,7 @@ fn compact_naming_inference_ignores_static_nv_pressable_base_class() {
     );
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn state_rules_emit_focus_within_semantic_and_group_css() {
     use nativeview_abi::ColorRgba;
@@ -576,6 +577,7 @@ fn state_rules_emit_focus_within_semantic_and_group_css() {
     );
 }
 
+#[cfg(feature = "ssr")]
 #[test]
 fn compact_group_compound_disabled_open_and_nine_state_tiers() {
     use crate::css::stylesheet::{StyleSheetCache, STATE_TIER_COUNT};

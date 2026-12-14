@@ -247,7 +247,7 @@ impl StackingPlan {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "taffy"))]
 mod tests {
     use nativeview_engine::{LayoutRect, Viewport};
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};

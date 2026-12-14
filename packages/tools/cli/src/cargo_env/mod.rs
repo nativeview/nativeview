@@ -61,6 +61,9 @@ pub struct CargoPackageInfo {
     pub manifest_path: PathBuf,
     /// Library crate name when the package exposes a `cdylib` target.
     pub cdylib_name: Option<String>,
+    /// Whether the package's library target also exposes an `rlib` (or default `lib`) crate type,
+    /// required to link the app statically into a unified host `staticlib`.
+    pub has_rlib: bool,
     /// Names of all `[[bin]]` targets declared by the package.
     pub bin_names: Vec<String>,
     /// Names of Cargo features declared under `[features]`.
@@ -245,6 +248,7 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
             let host_module = extract_host_module(pkg, &manifest_path);
 
             let mut cdylib_name = None;
+            let mut has_rlib = false;
             let mut bin_names = Vec::new();
             if let Some(targets) = pkg.get("targets").and_then(serde_json::Value::as_array) {
                 for target in targets {
@@ -253,6 +257,8 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                     for kind in kinds.iter().filter_map(serde_json::Value::as_str) {
                         if kind == "cdylib" && cdylib_name.is_none() {
                             cdylib_name = Some(tname.replace('-', "_"));
+                        } else if kind == "rlib" || kind == "lib" {
+                            has_rlib = true;
                         } else if kind == "bin" {
                             bin_names.push(tname.to_owned());
                         }
@@ -265,6 +271,7 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 version,
                 manifest_path,
                 cdylib_name,
+                has_rlib,
                 bin_names,
                 features,
                 path_deps,

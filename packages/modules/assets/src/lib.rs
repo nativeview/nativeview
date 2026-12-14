@@ -50,19 +50,52 @@ mod mdx_doctests {
 
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
+#[cfg(not(target_arch = "wasm32"))]
+mod async_font;
+#[cfg(not(target_arch = "wasm32"))]
+mod cache;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod c_api;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 mod font;
+mod manifest;
+#[cfg(not(target_arch = "wasm32"))]
+mod remote;
 mod source;
 mod status;
 mod web;
 
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
+pub use apple::register_apple_font_bytes;
+#[cfg(not(target_arch = "wasm32"))]
+pub use async_font::{AsyncFontLoader, AsyncFontStatus, FontRegisterFn};
+#[cfg(not(target_arch = "wasm32"))]
+pub use cache::{AssetDiskCache, DEFAULT_ASSET_CACHE_MAX_BYTES};
 pub use font::{
     register_bundle_fonts, BundleFontSource, BUNDLE_FONT_SOURCE_NAME, DEFAULT_BUNDLE_FONTS_DIR,
 };
-pub use source::{bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME};
+pub use manifest::{
+    asset_path_hash, format_sha256_hex, sha256_bytes, validate_manifest_rel_path, AssetManifest,
+    AssetManifestEntry, AssetManifestError, ASSET_FLAG_BUNDLED, ASSET_FLAG_REMOTE,
+    ASSET_MANIFEST_ENTRY_STRIDE, ASSET_MANIFEST_FILENAME, ASSET_MANIFEST_HEADER_LEN,
+    ASSET_MANIFEST_MAGIC, ASSET_MANIFEST_VERSION,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use remote::{
+    default_asset_cache_dir, discover_manifest_for_root, is_loopback_base_url, HybridAssetSource,
+    RemoteAssetConfig, RemoteAssetSource, HYBRID_ASSET_SOURCE_NAME, REMOTE_ASSET_SOURCE_NAME,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use source::register_assets_from_dir;
+pub use source::{
+    bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME,
+};
 pub use status::{asset_status_result, NV_ASSET_STATUS_NAMES};
-pub use web::{asset_web_url, WEB_ASSET_BASE};
+pub use web::{
+    asset_web_url, asset_web_url_with_base, load_web_asset_manifest_bytes, set_web_asset_manifest,
+    web_asset_manifest, WEB_ASSET_BASE,
+};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     assets_devtools_plugin, register_assets_devtools_plugin, AssetKind, AssetLoadEvent,

@@ -53,6 +53,19 @@ class WebLinkingHost {
     this.pending = null;
     return url;
   }
+
+  isAppClip() {
+    return false;
+  }
+
+  /** @param {number} _position */
+  presentAppClipOverlay(_position) {
+    throw this.rt.fail(this.rt.Unsupported, 'App Clip overlay is only supported on iOS');
+  }
+
+  dismissAppClipOverlay() {
+    throw this.rt.fail(this.rt.Unsupported, 'App Clip overlay is only supported on iOS');
+  }
 }
 
 /** @type {import('../ts/linking_hybrid.generated.js').CreateLinkingHost} */

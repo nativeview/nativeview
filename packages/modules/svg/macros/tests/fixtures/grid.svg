@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 -12 1024 1024" fill="currentColor">
+  <defs>
+    <path id="tile" d="M0 0 h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1
+      h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1
+      h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1 h1v-30Z"/>
+    <g id="pair"><use href="#tile"/><use href="#tile" x="32"/></g>
+    <g id="four"><use href="#pair"/><use href="#pair" x="64"/></g>
+    <g id="eight"><use href="#four"/><use href="#four" x="128"/></g>
+    <g id="half"><use href="#eight"/><use href="#eight" x="256"/></g>
+    <g id="row"><use href="#half"/><use href="#half" x="512"/></g>
+    <g id="rows2"><use href="#row"/><use href="#row" y="32"/></g>
+    <g id="rows4"><use href="#rows2"/><use href="#rows2" y="64"/></g>
+    <g id="rows8"><use href="#rows4"/><use href="#rows4" y="128"/></g>
+    <g id="rows16"><use href="#rows8"/><use href="#rows8" y="256"/></g>
+  </defs>
+  <g transform="translate(10 -12)"><use href="#rows16"/><use href="#rows16" y="512"/></g>
+</svg>

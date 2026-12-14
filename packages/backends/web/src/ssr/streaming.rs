@@ -218,6 +218,13 @@ impl Default for StreamingDocumentOptions {
 }
 
 impl StreamingDocumentOptions {
+    /// Links a trusted app stylesheet before `head_extra`. Blank URLs are ignored.
+    /// The renderer escapes each URL as an HTML attribute and preserves call order.
+    pub fn with_stylesheet_link(mut self, href: impl Into<String>) -> Self {
+        super::add_stylesheet_link(&mut self.stylesheet_links, href);
+        self
+    }
+
     /// Populates `base_css`, `style_css`, and `rule_hashes` from a rendered [`WebBackend`].
     pub fn from_backend(
         title: impl Into<String>,

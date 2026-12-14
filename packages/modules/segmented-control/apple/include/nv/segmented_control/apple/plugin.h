@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/segmented_control/nv_segmented_control_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -33,6 +34,10 @@ struct SegmentedControlProps {
 /// children exist (excluding `display: none`), mounts an `NvAppleContainerView` so custom
 /// children are never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_segmented_control_view_component();
+bool measure_segmented_control_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::segmented_control::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::segmented_control::apple::make_segmented_control_view_component,
+                            NV_TABLE_SEGMENTED_CONTROL_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::segmented_control::apple::measure_segmented_control_leaf>)
 #endif

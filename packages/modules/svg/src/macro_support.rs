@@ -9,6 +9,29 @@ extern crate proc_macro;
 
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
+use crate::flat::{compute_svg_resource_hash_const, validate_svg_words_const};
+#[cfg(feature = "markup")]
+pub use crate::markup::{parse_view_box, MAX_DEPTH as MAX_XML_DEPTH, MAX_XML_NODES};
+
+/// Maximum local SVG file size, checked before parsing and before allocating color probes.
+#[cfg(feature = "markup")]
+pub const MAX_SVG_FILE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Use the same SVG grammar for bundled artwork of every size. Only this build-host
+/// entry point can spend the file budget and the full picture geometry budget.
+#[cfg(feature = "markup")]
+pub fn parse_svg_file(markup: &str) -> Result<crate::SvgPicture, crate::SvgMarkupError> {
+    crate::SvgPicture::parse_markup(
+        markup,
+        crate::markup::MarkupLimits {
+            bytes: MAX_SVG_FILE_BYTES,
+            path_bytes: MAX_SVG_FILE_BYTES,
+            path_commands: crate::MAX_SVG_CMDS,
+            picture_commands: crate::MAX_SVG_OPS,
+        },
+    )
+}
+
 /// Builds `::core::compile_error!(msg)` at [`Span::call_site`].
 #[must_use]
 pub fn compile_error(msg: &str) -> TokenStream {
@@ -81,20 +104,61 @@ pub fn path(segments: &[&str]) -> Vec<TokenTree> {
     out
 }
 
-/// Emits `const PIC: ::nativeview_svg::SvgPicture = ::nativeview_svg::SvgPicture::from_static_words_const(&WORDS);`.
+/// How a macro consumes the validated picture in its result expression.
+pub enum PictureBinding {
+    /// Move the picture out of a constant, as in `svg_picture!`.
+    Value,
+    /// Give the picture a stable address so `icon!` can borrow it for `'static`.
+    Static,
+}
+
+/// Validates the exact words embedded in the `PIC` block and computes both hashes on
+/// the macro host. Running the same loops again in the caller's const evaluator can exceed
+/// rustc's evaluation budget for large pictures.
 #[must_use]
-pub fn svg_picture_const_tokens() -> Vec<TokenTree> {
-    let mut out = Vec::with_capacity(28);
-    out.push(ident("const"));
+pub fn svg_picture_block(
+    source_path: &str,
+    words: &[u32],
+    binding: PictureBinding,
+    tail: Vec<TokenTree>,
+) -> TokenStream {
+    let Some(meta) = validate_svg_words_const(words) else {
+        return compile_error(&format!("{source_path}: invalid canonical SVG picture"));
+    };
+    let hash = compute_svg_resource_hash_const(words);
+    // SAFETY: emit the proof and its WORDS together. The validator enforces the resource
+    // bound, the hash uses the picture kind seed, and SVG pictures have no child resources.
+    // No caller-supplied expression participates in the generated unsafe block.
+    let mut proof = path(&["nativeview_svg", "BakedSvgWords", "new_unchecked"]);
+    let args = [
+        punct('&'),
+        ident("WORDS"),
+        punct(','),
+        TokenTree::Literal(Literal::u64_suffixed(hash)),
+    ];
+    proof.push(group(Delimiter::Parenthesis, args.into_iter().collect()));
+    let args = [
+        ident("unsafe"),
+        group(Delimiter::Brace, proof.into_iter().collect()),
+        punct(','),
+        ident(if meta.has_current_color { "true" } else { "false" }),
+        punct(','),
+        ident(if meta.has_defs { "true" } else { "false" }),
+    ];
+    let mut out = Vec::with_capacity(28 + tail.len());
+    out.push(ident(match binding {
+        PictureBinding::Value => "const",
+        PictureBinding::Static => "static",
+    }));
     out.push(ident("PIC"));
     out.push(punct(':'));
     out.extend(path(&["nativeview_svg", "SvgPicture"]));
     out.push(punct('='));
-    out.extend(path(&["nativeview_svg", "SvgPicture", "from_static_words_const"]));
-    let arg: TokenStream = [punct('&'), ident("WORDS")].into_iter().collect();
-    out.push(group(Delimiter::Parenthesis, arg));
+    out.extend(path(&["nativeview_svg", "SvgPicture", "from_baked_words"]));
+    out.push(group(Delimiter::Parenthesis, args.into_iter().collect()));
     out.push(punct(';'));
-    out
+    out.extend(tail);
+    static_words_block(source_path, words, out)
 }
 
 /// Emits `{ const _: &[u8] = ::core::include_bytes!(path); const WORDS: [u32; N] = [...]; <tail> }`.

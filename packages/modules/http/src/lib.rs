@@ -100,8 +100,9 @@ pub use spec::{
     NV_MOD_HTTP_SCHEMA_HASH, NV_MOD_HTTP_SERVICE_ID,
 };
 pub use ssrf::{
-    SchemePolicy, SsrfPolicy, extract_embedded_ipv4, is_ip_allowed, is_loopback_ip,
-    is_non_global_ipv4, is_non_global_ipv6, validate_ip, validate_resolved_addrs, validate_scheme,
+    SchemePolicy, SsrfPolicy, extract_embedded_ipv4, is_ip_allowed, is_loopback_host,
+    is_loopback_ip, is_non_global_ipv4, is_non_global_ipv6, validate_ip, validate_resolved_addrs,
+    validate_scheme, validate_scheme_for_host,
 };
 pub use url::{
     ParsedUrl, is_sensitive_redirect_header, parse_url, resolve_redirect, validate_header_name,

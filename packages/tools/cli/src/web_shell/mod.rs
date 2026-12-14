@@ -226,10 +226,23 @@ pub(crate) fn run_wasm_bindgen_logged(
     out_dir: &Path,
     log_sink: Option<&cargo_env::LogLineSink>,
 ) -> Result<(), String> {
+    run_wasm_bindgen_with_opts_logged(wasm_bindgen_bin, wasm_input, out_dir, false, log_sink)
+}
+
+/// Like [`run_wasm_bindgen_logged`], optionally passing `--remove-producers-section` for release builds.
+pub(crate) fn run_wasm_bindgen_with_opts_logged(
+    wasm_bindgen_bin: &str,
+    wasm_input: &Path,
+    out_dir: &Path,
+    remove_producers: bool,
+    log_sink: Option<&cargo_env::LogLineSink>,
+) -> Result<(), String> {
     let mut cmd = ProcessCommand::new(wasm_bindgen_bin);
-    cmd.args(["--target", "web", "--no-typescript", "--out-dir"])
-        .arg(out_dir)
-        .arg(wasm_input);
+    cmd.args(["--target", "web", "--no-typescript"]);
+    if remove_producers {
+        cmd.arg("--remove-producers-section");
+    }
+    cmd.arg("--out-dir").arg(out_dir).arg(wasm_input);
     cargo_env::run_command_output_logged(&mut cmd, wasm_bindgen_bin, log_sink)
 }
 

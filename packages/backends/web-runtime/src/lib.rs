@@ -49,7 +49,9 @@
 //! | Feature | Enables | Key Items |
 //! | :--- | :--- | :--- |
 //! | *(default)* | [`WebAppSession`], [`ReactiveWebApp`], [`WebDirectState`], [`RafVsyncPacer`], [`WakeScheduler`] | `session`, `host`, `wake` (`wasm` on `wasm32`) |
-//! | `dev` | `nv dev` v2 binary hot-reload (`HotReloadAction`) and `NvWireFrame` thin-client pairing (`PairedWebSession`, `PairClientMachine`) | `pairing`, `session::hot_reload` |
+//! | `hydrate` | Positional SSR DOM hydration (`hydrate_reactive_app_with`) without pulling `ssr` or `base64` | `wasm::api` (`wasm32` only) |
+//! | `ssr` | Server/client SSR rendering (`SsrRenderResult`) and 0ms `WebSnapshotStore` snapshot persistence | `wasm::ssr`, `wasm::snapshot`, `session` |
+//! | `dev` | `nv dev` v2 binary hot-reload (`HotReloadAction`) and `NvWireFrame` thin-client pairing (`PairedWebSession`, `PairClientMachine`); enables `hydrate` + `ssr` | `pairing`, `session::hot_reload` |
 //! | `multi-window` | Secondary popup window coordination and `BroadcastChannel` sync (`WebMultiWindowHost`, `PopupWindowSpec`) | `multi_window` |
 //! | `wasm-bindgen-exports` | Opt-in `#[wasm_bindgen]` JavaScript exports for runnable browser shells (`SsrRenderResult`, `WebPopupController`) | `wasm` (`wasm32` only) |
 //!
@@ -89,8 +91,10 @@ pub use wake as wake_sched;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{
     api as wasm_api, controller as wasm_controller, drag as wasm_drag, snapshot as wasm_snapshot,
-    ssr as wasm_ssr, wake as wasm_wake,
+    wake as wasm_wake,
 };
+#[cfg(all(target_arch = "wasm32", feature = "ssr"))]
+pub use wasm::ssr as wasm_ssr;
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub use wasm::{hotreload as wasm_hotreload, pair as wasm_pair};
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
@@ -115,14 +119,18 @@ pub use session_app::{ReactiveWebApp, WebSessionApp};
 pub use session_host::OwnedHostBridge;
 #[cfg(feature = "dev")]
 pub use session_hot_reload::HotReloadAction;
-pub use wake_sched::{DirectPumpBlocked, PumpNext, RafDriverHooks, RafVsyncPacer, ScheduleKind, WakeScheduler};
+pub use wake_sched::{
+    next_pump_after, DirectPumpBlocked, PumpNext, RafDriverHooks, RafVsyncPacer, ScheduleKind,
+    WakeScheduler,
+};
 #[cfg(target_arch = "wasm32")]
 pub use wasm_api::{
-    active_shell_count_raw, active_surface_ids_raw, mount_reactive_app,
-    mount_reactive_app_with, remove_active_shell, set_hud_status, start_surface_app_with_mode,
-    AttachGuardsHook, BootReadyHook, MountHook, MountMode, MountedSurface, PreBootSessionHook,
-    SurfaceRuntimeHooks,
+    active_shell_count_raw, active_surface_ids_raw, mount_reactive_app, mount_reactive_app_with,
+    remove_active_shell, set_hud_status, start_surface_app_with_mode, AttachGuardsHook,
+    BootReadyHook, MountHook, MountMode, MountedSurface, PreBootSessionHook, SurfaceRuntimeHooks,
 };
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub use wasm_api::hydrate_reactive_app_with;
 #[cfg(target_arch = "wasm32")]
 pub use wasm_controller::WebSurfaceController;
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
@@ -136,7 +144,7 @@ pub use wasm_snapshot::{
     clear_persisted_snapshot, load_persisted_state, query_has_reset, query_has_ssr_demo,
     query_has_sync, window_search, SnapshotTrigger,
 };
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub use wasm_ssr::SsrRenderResult;
 #[cfg(target_arch = "wasm32")]
 pub use wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};

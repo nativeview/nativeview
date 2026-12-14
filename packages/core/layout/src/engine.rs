@@ -2,8 +2,8 @@
 //! boxed form (`DynLayoutEngine`).
 //!
 //! Backends such as `HeadlessBackend<L>` and `SkiaBackend<L>` are generic over
-//! [`StoreLayoutEngine`] (defaulting to `TaffyStoreLayout` for zero dynamic-dispatch overhead)
-//! while also supporting dynamic runtime switching via [`DynLayoutEngine`].
+//! [`StoreLayoutEngine`] (using the opt-in `TaffyStoreLayout` behind `feature = "taffy"` for zero
+//! dynamic-dispatch overhead) while also supporting dynamic runtime switching via [`DynLayoutEngine`].
 
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use nativeview_tables::tables::ResolvedAnchorFallback;
 
 use crate::{LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
 
-/// Direct `NodeStore` layout engine trait implemented by [`crate::TaffyStoreLayout`], real
+/// Direct `NodeStore` layout engine trait implemented by `TaffyStoreLayout` (behind `feature = "taffy"`), real
 /// React Native Yoga (`packages/modules/layout-yoga`), custom layout engines,
 /// and [`DynLayoutEngine`] (`Box<dyn StoreLayoutEngine>`).
 ///

@@ -147,30 +147,35 @@ impl InteractionProps {
     }
 
     #[inline]
+    #[allow(dead_code)]
     pub(crate) fn autofocus<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.autofocus = Some(v.into_prop());
         self
     }
 
     #[inline]
+    #[allow(dead_code)]
     pub(crate) fn keep_focus_on_press<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.keep_focus_on_press = Some(v.into_prop());
         self
     }
 
     #[inline]
+    #[allow(dead_code)]
     pub(crate) fn captures_text_keys<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.captures_text_keys = Some(v.into_prop());
         self
     }
 
     #[inline]
+    #[allow(dead_code)]
     pub(crate) fn roving_focus_group<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.roving_focus_group = Some(v.into_prop());
         self
     }
 
     #[inline]
+    #[allow(dead_code)]
     pub(crate) fn capture_mode<M>(mut self, v: impl IntoProp<PointerCaptureMode, M>) -> Self {
         self.capture_mode = Some(v.into_prop());
         self

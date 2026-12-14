@@ -19,6 +19,7 @@ use winit::window::WindowId;
 
 use crate::host_bridge::{DesktopHostBridge, MinimalDesktopHostBridge, SurfaceOpenRequest};
 use crate::hot_reload_client::HotReloadClient;
+use crate::macos_fast_launch::MacosFastLaunch;
 use crate::macos_observers::MacOsSystemObservers;
 use crate::multi_window::{
     apply_window_state, build_window_attributes, create_presenter, CloseVetoHandler,
@@ -51,6 +52,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) secondary_app_factory: Option<SecondaryAppFactory<A>>,
     pub(crate) hot_reload: Option<HotReloadClient>,
     pub(crate) pending_reload_acks: nativeview_wire::PendingReloadAckTracker<WindowId>,
+    pub(crate) macos_fast_launch: Option<MacosFastLaunch>,
     pub(crate) macos_observers: Option<MacOsSystemObservers>,
     pub(crate) wheel_scratch: Vec<CoalescedWheel>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
@@ -60,10 +62,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
 
 impl DesktopWindowHost<HotAppSlot> {
     /// Loads `dylib_path` and creates a desktop host using [`MinimalDesktopHostBridge`].
-    pub fn new(
-        dylib_path: PathBuf,
-        options: DesktopPreviewOptions,
-    ) -> Result<Self, DesktopHostError> {
+    pub fn new(dylib_path: PathBuf, options: DesktopPreviewOptions) -> Result<Self, DesktopHostError> {
         Self::new_with_bridge(dylib_path, options, MinimalDesktopHostBridge::new())
     }
 
@@ -79,27 +78,12 @@ impl DesktopWindowHost<HotAppSlot> {
         let meta = Frame0Meta::default_core();
         let prewarmed = options.frame0_path.as_deref().and_then(|path| {
             prewarm_frame0_into_replica(
-                path,
-                meta,
-                options.surface_id,
-                initial_viewport,
-                options.clear_color,
-                options.layout_engine,
-                Some(host_services.as_ref()),
-            )
-            .ok()
+                path, meta, options.surface_id, initial_viewport, options.clear_color,
+                options.layout_engine, Some(host_services.as_ref()),
+            ).ok()
         });
-
-        let module = Arc::new(Mutex::new(NvAppModule::load_generation(
-            &dylib_path,
-            "nv-hotswap",
-            1,
-        )?));
-        let initial_key = if options.presence != AppPresence::Standard {
-            "controller"
-        } else {
-            "main"
-        };
+        let module = Arc::new(Mutex::new(NvAppModule::load_generation(&dylib_path, "nv-hotswap", 1)?));
+        let initial_key = if options.presence != AppPresence::Standard { "controller" } else { "main" };
         let mut app = {
             let guard = module.lock().unwrap_or_else(|e| e.into_inner());
             HotAppSlot::from_module_with_props(&guard, options.surface_id, initial_key, &[], &options.initial_props)?
@@ -107,27 +91,15 @@ impl DesktopWindowHost<HotAppSlot> {
         let _ = app.bind_host_services(Some(Arc::clone(host_services.core_services())));
         let mut session = if let Some((replica, pixel_buffer, _footer)) = prewarmed {
             let mut s = DesktopSession::from_parts(
-                app,
-                replica,
-                pixel_buffer,
-                Vec::new(),
-                options.surface_id,
-                initial_viewport,
-                options.clear_color,
-                options.show_hud,
-            )
-            .with_layout_choice(options.layout_engine);
+                app, replica, pixel_buffer, Vec::new(), options.surface_id, initial_viewport,
+                options.clear_color, options.show_hud,
+            ).with_layout_choice(options.layout_engine);
             s.attach_configured_host_bridge(Arc::clone(&host_services));
             s
         } else {
             DesktopSession::new_with_bridge(
-                app,
-                options.surface_id,
-                initial_viewport,
-                options.clear_color,
-                options.show_hud,
-                options.layout_engine,
-                Some(Arc::clone(&host_services)),
+                app, options.surface_id, initial_viewport, options.clear_color, options.show_hud,
+                options.layout_engine, Some(Arc::clone(&host_services)),
             )?
         };
         let _ = session.notify_viewport_resize();
@@ -260,6 +232,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             secondary_app_factory: None,
             hot_reload: None,
             pending_reload_acks: nativeview_wire::PendingReloadAckTracker::default(),
+            macos_fast_launch: None,
             macos_observers: None,
             wheel_scratch: Vec::new(),
             proxy: None,
@@ -308,31 +281,37 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         &self.host_services
     }
 
+    pub(crate) fn attach_fast_launch(&mut self, fl: MacosFastLaunch) { self.macos_fast_launch = Some(fl); }
+
     /// Persists the primary session's Frame-0 snapshot when `options.frame0_path` is configured.
     pub fn save_frame0_if_configured(&mut self) {
-        let Some(frame0_path) = self.options.frame0_path.clone() else {
-            return;
-        };
+        let Some(frame0_path) = self.options.frame0_path.clone() else { return; };
         let meta = Frame0Meta::default_core();
-        let saved = if let Some(wid) = self.primary_window_id
-            && let Some(win) = self.windows.get(&wid)
-        {
-            Some(win.session.save_frame0(&frame0_path, meta))
+        let dark = self.options.initial_color_scheme.unwrap_or_else(crate::detect_os_color_scheme)
+            == nativeview_abi::ColorScheme::Dark;
+        let saved = if let Some(wid) = self.primary_window_id && let Some(win) = self.windows.get_mut(&wid) {
+            let res = win.session.save_frame0(&frame0_path, meta);
+            if res.is_ok() && let Some(buf) = win.session.capture_snapshot_buffer() {
+                let vp = win.session.viewport();
+                crate::macos_fast_launch::save_frame0_snapshot(
+                    &frame0_path, &buf, vp.width, vp.height, vp.scale_factor, dark, Some(&win.window),
+                );
+            }
+            Some(res)
         } else {
-            self.primary_session
-                .as_ref()
-                .map(|s| s.save_frame0(&frame0_path, meta))
+            self.primary_session.as_ref().map(|s| s.save_frame0(&frame0_path, meta))
         };
         if let Some(Err(err)) = saved {
-            eprintln!(
-                "[nativeview-backend-skia-desktop] Warning: failed to save frame0.nv02 to '{}': {err}",
-                frame0_path.display()
-            );
+            eprintln!("[nativeview-backend-skia-desktop] Warning: failed to save frame0.nv02 to '{}': {err}", frame0_path.display());
         }
     }
 
     /// Builds and runs the live `winit` desktop event loop until exit.
     pub fn run(mut self) -> Result<(), DesktopHostError> {
+        if self.macos_fast_launch.is_none() {
+            let prewarm = self.primary_session.as_ref().map(|s| s.pixel_buffer());
+            self.macos_fast_launch = Some(MacosFastLaunch::take_or_begin(&self.options, prewarm));
+        }
         let mut builder = EventLoop::<HostWakeEvent>::with_user_event();
         #[cfg(target_os = "macos")]
         if self.options.presence != AppPresence::Standard
@@ -341,9 +320,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
             builder.with_activation_policy(ActivationPolicy::Accessory);
         }
-        let event_loop = builder
-            .build()
-            .map_err(|e| DesktopHostError::EventLoop(e.to_string()))?;
+        let event_loop = builder.build().map_err(|e| DesktopHostError::EventLoop(e.to_string()))?;
+        if let Some(fl) = self.macos_fast_launch.as_ref() { fl.trace(c"event_loop_built"); }
         let _loop_guard = self.host_services.on_event_loop_created(&event_loop);
         let proxy = event_loop.create_proxy();
         self.proxy = Some(proxy.clone());
@@ -409,7 +387,13 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .ok_or_else(|| DesktopHostError::Window("cannot spawn Embedded presentation".into()))?
             .clone();
         let is_primary = presentation.is_primary();
-        let window = match event_loop.create_window(build_window_attributes(&desc)) {
+        let mut attrs = build_window_attributes(&desc);
+        let fast_handoff =
+            is_primary && self.macos_fast_launch.as_ref().is_some_and(|fl| fl.is_awaiting_handoff());
+        if fast_handoff && let Some(fl) = self.macos_fast_launch.as_ref() {
+            attrs = fl.apply_planned_position(attrs);
+        }
+        let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(err) => {
                 self.host_services.on_os_surface_closed(surface_id);
@@ -423,18 +407,16 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 return Err(DesktopHostError::EventLoop("event loop proxy unavailable".into()));
             }
         };
-        let a11y_adapter = self
-            .host_services
-            .create_a11y_adapter(event_loop, &window, proxy.clone());
-        window.set_visible(true);
-        let presenter =
-            match create_presenter(&window, self.options.preferred_backend, self.options.vsync) {
-                Ok(p) => p,
-                Err(err) => {
-                    self.host_services.on_os_surface_closed(surface_id);
-                    return Err(err);
-                }
-            };
+        let a11y_adapter = self.host_services.create_a11y_adapter(event_loop, &window, proxy.clone());
+        if fast_handoff && let Some(fl) = self.macos_fast_launch.as_ref() { fl.prepare_window(&window, true); }
+        if !fast_handoff { window.set_visible(true); }
+        let presenter = match create_presenter(&window, self.options.preferred_backend, self.options.vsync) {
+            Ok(p) => p,
+            Err(err) => {
+                self.host_services.on_os_surface_closed(surface_id);
+                return Err(err);
+            }
+        };
         session.set_offscreen_mode(if matches!(presenter, WindowPresenter::Hardware(_)) {
             OffscreenMode::HardwareWindow
         } else {
@@ -504,6 +486,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         sw.sync_title();
         sw.sync_ime_state();
+        if is_primary {
+            let _ = sw.present_pixels();
+            if fast_handoff && let Some(fl) = self.macos_fast_launch.as_ref() { fl.handoff(&sw.window, true); }
+        }
         sw.request_redraw();
         self.surface_to_window.insert(surface_id, window_id);
         self.windows.insert(window_id, sw);
@@ -566,6 +552,7 @@ impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
         self.set_all_plugin_wake_sinks(None);
         self.macos_observers.take();
         self.save_frame0_if_configured();
+        self.macos_fast_launch.take();
     }
 }
 
@@ -592,6 +579,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
                 self.options.presence,
             );
             self.insert_headless_surface(self.options.surface_id, session);
+            if let Some(fl) = self.macos_fast_launch.as_ref() { fl.complete_deferred_init(); }
             self.process_pending_hot_patches();
             self.process_app_wakes();
             return;

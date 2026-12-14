@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

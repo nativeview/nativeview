@@ -3,6 +3,7 @@
 #include <nv/notifications/NotificationsHybridSpec.generated.hpp>
 #include <nv/notifications/host_helpers.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -26,7 +27,7 @@ class AppleNotificationsHost final : public nv::hybrid::HybridNotificationsHost 
   AppleNotificationsHost& operator=(const AppleNotificationsHost&) = delete;
 
   [[nodiscard]] static bool is_bundled() noexcept;
-  void set_event_sink(NvDirectEventSink sink) noexcept { events_.set_event_sink(sink); }
+  void set_event_sink(NvDirectEventSink sink) noexcept;
 
   nv::hybrid::NotificationsCapabilities capabilities(NvSurfaceToken surface) override;
   nv::hybrid::NotificationPermission checkPermission(NvSurfaceToken surface) override;
@@ -61,7 +62,12 @@ class AppleNotificationsHost final : public nv::hybrid::HybridNotificationsHost 
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
  private:
-  NvNotificationsAppleHost* raw_ = nullptr;
+  NvNotificationsAppleHost* ensure_raw() noexcept;
+  std::shared_ptr<nv::notifications_detail::PermCancelTracker> ensure_cancel_tracker();
+
+  std::mutex raw_mu_;
+  std::atomic<NvNotificationsAppleHost*> raw_{nullptr};
+  bool destroyed_ = false;
   nv::notifications_detail::PendingEventRing events_;
   std::shared_ptr<nv::notifications_detail::PermCancelTracker> cancel_tracker_;
   /// `request_id` -> core sequence number of in-flight async requests (bounded), for `cancel`.

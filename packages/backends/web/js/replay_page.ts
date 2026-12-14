@@ -119,12 +119,14 @@ export default (mountId: string, escapeKey: string): void => {
             'script[data-nv-state=snapshot],script[type="application/x-nv-query"]',
           );
           mountEl.replaceChildren(...nextMount.childNodes);
+          if (nextDoc.documentElement.lang) doc.documentElement.lang = nextDoc.documentElement.lang;
           if (nextDoc.title) doc.title = nextDoc.title;
           queue.length = 0;
           currentUrl = finalUrl.pathname + finalUrl.search;
 
           const finalHash = state.hash || finalUrl.hash;
           if (pushHistory) history.pushState(null, "", currentUrl + finalHash);
+          win.dispatchEvent(new CustomEvent("nv:navigate", { detail: { url: currentUrl } }));
 
           let fragmentId = finalHash.slice(1);
           try {

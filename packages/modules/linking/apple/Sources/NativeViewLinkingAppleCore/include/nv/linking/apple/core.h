@@ -39,6 +39,9 @@ extern "C" {
 #define nv_linking_apple_has_runtime nv_linking_apple_rs_has_runtime
 #define nv_linking_apple_install_get_url_hook nv_linking_apple_rs_install_get_url_hook
 #define nv_linking_apple_uninstall_get_url_hook nv_linking_apple_rs_uninstall_get_url_hook
+#define nv_linking_apple_is_app_clip nv_linking_apple_rs_is_app_clip
+#define nv_linking_apple_present_app_clip_overlay nv_linking_apple_rs_present_app_clip_overlay
+#define nv_linking_apple_dismiss_app_clip_overlay nv_linking_apple_rs_dismiss_app_clip_overlay
 #endif
 
 /* Invoked synchronously while UTF-8 URL bytes remain valid (`ptr` is non-NULL; `len` > 0). */
@@ -90,6 +93,24 @@ int32_t nv_linking_apple_can_open_url(
     const uint8_t* url,
     size_t url_len,
     uint8_t* out_can);
+
+/* `SKOverlay` vertical anchor positions matching `AppClipOverlayPosition`. */
+#define NV_LINKING_APPLE_OVERLAY_POSITION_BOTTOM 0u
+#define NV_LINKING_APPLE_OVERLAY_POSITION_BOTTOM_RAISED 1u
+
+/* Returns 1 when running inside an iOS App Clip (`NSAppClip` present in `Info.plist`), 0 otherwise. */
+uint8_t nv_linking_apple_is_app_clip(void);
+
+/* Presents the iOS StoreKit App Clip overlay (`SKOverlay`) at `position`
+ * (`NV_LINKING_APPLE_OVERLAY_POSITION_BOTTOM` or `_BOTTOM_RAISED`).
+ * Returns `NV_LINKING_APPLE_OK` on success, `NV_LINKING_APPLE_INVALID_ARG` for an unknown position,
+ * or `NV_LINKING_APPLE_UNSUPPORTED` on non-iOS / outside an App Clip / when no `UIWindowScene` exists. */
+int32_t nv_linking_apple_present_app_clip_overlay(uint8_t position);
+
+/* Dismisses any presented iOS StoreKit App Clip overlay (`SKOverlay`).
+ * Returns `NV_LINKING_APPLE_OK` on success or `NV_LINKING_APPLE_UNSUPPORTED` on non-iOS /
+ * outside an App Clip / when no `UIWindowScene` exists. */
+int32_t nv_linking_apple_dismiss_app_clip_overlay(void);
 
 /* Single-source Rust `libnv_runtime` linking C-ABI function table (`nv_linking_queue_*` and
  * `nv_linking_validate_url`). Bound automatically from `RTLD_DEFAULT` / `NV_RUNTIME_LIB`, or

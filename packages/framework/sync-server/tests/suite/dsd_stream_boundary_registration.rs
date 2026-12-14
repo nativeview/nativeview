@@ -33,7 +33,7 @@ fn html_dsd_projection_with_live_flag_auto_registration_is_idempotent() {
 
     // 1. Bare WebBackend: `with_live_flag` auto-registers `StreamBoundaryWebSystem`.
     let bare = WebBackend::new();
-    assert!(bare.table_registry().get(StreamBoundary::slot()).is_none());
+    assert!(!bare.table_registry().contains(StreamBoundary::slot()));
     let mut proj_bare = HtmlDsdProjection::with_live_flag(
         bare,
         HtmlDsdConfig::default(),
@@ -44,7 +44,7 @@ fn html_dsd_projection_with_live_flag_auto_registration_is_idempotent() {
     // 2. Pre-registered WebBackend: `with_live_flag` does not panic or alter slot registration.
     let mut pre = WebBackend::new();
     register_web_html_systems(pre.table_registry_mut());
-    assert!(pre.table_registry().get(StreamBoundary::slot()).is_some());
+    assert!(pre.table_registry().contains(StreamBoundary::slot()));
     let mut proj_pre = HtmlDsdProjection::with_live_flag(
         pre,
         HtmlDsdConfig::default(),

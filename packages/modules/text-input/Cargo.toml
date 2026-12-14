@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = []
 # Renderer-neutral focused text-input editing state machine (`TextInputEditController`,
 # `EditHandler`) shared across Skia, TUI, and custom retained hosts.
-editing = ["dep:nativeview-engine", "dep:nativeview-layout", "dep:nativeview-tables"]
+editing = ["dep:nativeview-engine", "nativeview-engine/editing", "dep:nativeview-layout", "dep:nativeview-tables"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

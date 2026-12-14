@@ -131,7 +131,7 @@ pub fn pointer_ext(pe: &web_sys::PointerEvent, ptype: u8) -> Option<NvPointerExt
     if ptype == NV_POINTER_TYPE_MOUSE {
         return None;
     }
-    let fit = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
+    let fit = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.max(lo).min(hi) } else { 0.0 };
     Some(NvPointerExt {
         pressure: fit(pe.pressure(), 0.0, 1.0),
         tangential_pressure: fit(pe.tangential_pressure(), -1.0, 1.0),

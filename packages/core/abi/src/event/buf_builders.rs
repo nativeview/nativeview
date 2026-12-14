@@ -54,6 +54,25 @@ pub struct ScrollEventInput {
     pub content_height: f32,
 }
 
+/// Input fields for pushing a [`ScrollEvent::Prepare`] speculative content rectangle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollPrepareEventInput {
+    /// Target surface identifier.
+    pub surface: SurfaceId,
+    /// Target scroll container node identifier.
+    pub node: NodeId,
+    /// Monotonic event timestamp in microseconds.
+    pub timestamp: TimestampUs,
+    /// Speculative content rectangle X origin in logical pixels.
+    pub x: f32,
+    /// Speculative content rectangle Y origin in logical pixels.
+    pub y: f32,
+    /// Speculative content rectangle width in logical pixels.
+    pub width: f32,
+    /// Speculative content rectangle height in logical pixels.
+    pub height: f32,
+}
+
 /// Input fields for pushing a [`LayoutEvent::Layout`] or [`LayoutEvent::Resize`] geometry event.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutEventInput {
@@ -309,6 +328,23 @@ impl EventBatchBuf {
     #[inline]
     pub fn push_scroll_snap(&mut self, input: ScrollEventInput) {
         self.push_scroll_event(ScrollEvent::Snap, input);
+    }
+
+    /// Pushes a [`ScrollEvent::Prepare`] event carrying a speculative content rect `(x, y, width, height)`.
+    #[inline]
+    pub fn push_scroll_prepare(&mut self, input: ScrollPrepareEventInput) {
+        self.push_scroll_event(
+            ScrollEvent::Prepare,
+            ScrollEventInput {
+                surface: input.surface,
+                node: input.node,
+                timestamp: input.timestamp,
+                x: input.x,
+                y: input.y,
+                content_width: input.width,
+                content_height: input.height,
+            },
+        );
     }
 
     #[inline]

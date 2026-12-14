@@ -1,9 +1,9 @@
 //! Custom HTML and Web Component tag interop (`WebElement`, `WebElementAttrs`) for Native View Engine.
 //!
-//! This crate defines the pure-spec `WebElement` (`nv.web_element`) sparse table and its flat
-//! `WebElementAttrs` resource with zero backend dependencies. Register `WebElementWebSystem` from
-//! `nativeview-web-element-web` on `WebTableRegistry` to render custom tags and sanitized
-//! attributes in Web DOM and SSR under the ADR-019 live DOM ownership contract.
+//! Register `WebElementWebSystem` from `nativeview-web-element-web` on `WebTableRegistry` to
+//! render HTML tags, CSS classes and sanitized attributes in the browser and during SSR.
+//! Use `.classes("status-card is-idle")` to match an existing stylesheet. Omit `.tag(...)`
+//! to keep the node's usual tag. Use `.classes("")` to clear the app's classes.
 //!
 //! # Quickstart
 //!
@@ -23,6 +23,7 @@
 //!     ]);
 //!     tx.edit::<WebElement>(node)
 //!         .tag("nv-status-card")
+//!         .classes("status-card is-idle")
 //!         .attrs(Some(&attrs));
 //!
 //!     let mut changes = ChangeSet::default();
@@ -30,6 +31,7 @@
 //!
 //!     let row = store.try_row::<WebElement>(node).expect("WebElement row");
 //!     assert_eq!(row.tag(), "nv-status-card");
+//!     assert_eq!(row.classes(), "status-card is-idle");
 //!     let view = store.resource::<WebElementAttrs>(row.attrs()).expect("attrs");
 //!     assert_eq!(view.iter().collect::<Vec<_>>(), vec![("count", "1"), ("tone", "info")]);
 //! }
@@ -113,6 +115,9 @@ impl FlatResource for WebElementAttrs {
 pub struct WebElement {
     #[effect(realize)]
     pub tag: Str,
+    /// Whitespace-separated class tokens from the app's stylesheet. An empty string clears them.
+    #[effect(paint)]
+    pub classes: Str,
     #[effect(semantics, paint)]
     pub attrs: Res<WebElementAttrs>,
 }
@@ -136,6 +141,7 @@ mod tests {
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<WebElement>(n)
             .tag("my-chart")
+            .classes("chart selected")
             .attrs(Some(&WebElementAttrs::from_pairs(vec![(
                 "theme".into(),
                 "dark".into(),
@@ -145,6 +151,7 @@ mod tests {
 
         let row = store.try_row::<WebElement>(n).unwrap();
         assert_eq!(row.tag(), "my-chart");
+        assert_eq!(row.classes(), "chart selected");
         let attrs = store.resource::<WebElementAttrs>(row.attrs()).unwrap();
         let got: Vec<(&str, &str)> = attrs.iter().collect();
         assert_eq!(got, vec![("theme", "dark")]);

@@ -34,6 +34,7 @@ struct LaunchOptions {
   std::string pair_token;
   std::string pair_transport;
   std::string state_path;
+  std::string frame0_path;
   std::string launch_url;
   std::string screenshot_path;
   std::string ws_url;
@@ -47,6 +48,7 @@ struct LaunchOptions {
   bool no_state = false;
   bool reset_state = false;
   bool no_ws = false;
+  bool disable_fast_launch = false;
   bool has_presence = false;
   bool has_width = false;
   bool has_height = false;
@@ -61,11 +63,11 @@ inline constexpr std::string_view kLaunchUsage =
     " [--pair|--pair-connect <nv://|quic://|wt://|ws(s)://...>]"
     " [--pair-token <token>] [--pair-transport <auto|quic|wt|wss|ws>]"
     " [--presence <standard|accessory|adaptive>]"
-    " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--width W] [--height H]"
-    " [--screenshot <path>] [--scale <f32>] [--ws <url>] [--no-ws]"
+    " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--frame0 <path>] [--width W] [--height H]"
+    " [--screenshot <path>] [--scale <f32>] [--ws <url>] [--no-ws] [--no-fast-launch]"
     " [<deep-link-url>]";
 inline constexpr std::string_view kLaunchEnvUsage =
-    "Env: NV_STATE_DISABLE=1, NV_STATE_PATH=<file>, NV_RESET_STATE=1, NV_COLOR_SCHEME=dark|light";
+    "Env: NV_STATE_DISABLE=1, NV_STATE_PATH=<file>, NV_RESET_STATE=1, NV_COLOR_SCHEME=dark|light, NV_DISABLE_FAST_LAUNCH=1";
 
 enum class LaunchParse : uint8_t { Run, Help, Error };
 
@@ -300,6 +302,7 @@ inline void upsert_prop(std::vector<std::pair<std::string, std::string>>& props,
     if (flag == "--no-state") o.no_state = true;
     else if (flag == "--reset-state") o.reset_state = true;
     else if (flag == "--no-ws") o.no_ws = true;
+    else if (flag == "--no-fast-launch") o.disable_fast_launch = true;
     else if (flag == "--dylib") ok = non_empty_text(o.dylib_path);
     else if (flag == "--screenshot") ok = non_empty_text(o.screenshot_path);
     else if (flag.rfind("--screenshot=", 0u) == 0u) {
@@ -334,6 +337,12 @@ inline void upsert_prop(std::vector<std::pair<std::string, std::string>>& props,
     else if (flag == "--prop") { std::string kv; ok = text(kv) && set_prop_kv(kv); }
     else if (flag.rfind("--prop=", 0u) == 0u) ok = set_prop_kv(flag.substr(7u));
     else if (flag == "--state") ok = text(o.state_path);
+    else if (flag == "--frame0") ok = non_empty_text(o.frame0_path);
+    else if (flag.rfind("--frame0=", 0u) == 0u) {
+      const std::string_view v = flag.substr(9u);
+      ok = !v.empty();
+      if (ok) o.frame0_path.assign(v);
+    }
     else if (flag == "--schema") ok = number(uint32_t{0}, o.schema_version);
     else if (flag == "--width") ok = (o.has_width = number(1, o.width));
     else if (flag == "--height") ok = (o.has_height = number(1, o.height));

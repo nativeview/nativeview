@@ -22,15 +22,17 @@ public final class NvViewNode {
     /** Runtime scroll offset (dp) last applied to a scroll view. */
     public float scrollX;
     public float scrollY;
-    /** A scroll offset waits for the view's next layout (before it, a scroll view clamps to 0). */
-    public boolean scrollPending;
+    /** Pending layout listener waiting to apply a deferred scroll offset once {@code view} lays out. */
+    public View.OnLayoutChangeListener pendingScrollListener;
     public boolean scrollPaging;
     public boolean wantsScrollSnap;
+    public boolean wantsScrollPrepare;
     public int lastRequestedSeq;
     public final NvViewStyle.ViewState style = new NvViewStyle.ViewState();
-    /** Renderer pass that last synced this node / sized its scroll content. */
+    /** Renderer pass that last synced this node / sized or laid out its scroll content. */
     public int boundPass;
     public int sizedPass;
+    public int layoutPass;
     public float x;
     public float y;
     public float w = -1f;

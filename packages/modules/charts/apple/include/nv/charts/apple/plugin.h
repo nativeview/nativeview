@@ -3,6 +3,7 @@
 #import <nv/apple/table_plugin.h>
 
 #include <nv/charts/model.hpp>
+#include <nv/charts/nv_charts_tables.generated.h>
 
 #import <CoreGraphics/CoreGraphics.h>
 #include <cstdint>
@@ -23,4 +24,5 @@ bool render_chart_to_cgcontext(CGContextRef _Nullable ctx, CGRect bounds, std::s
 std::shared_ptr<nv::apple::PaintComponent> make_charts_paint_component();
 
 }  // namespace nv::charts::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::charts::apple::make_charts_paint_component, NV_TABLE_CHART_KEY, nullptr)
 #endif

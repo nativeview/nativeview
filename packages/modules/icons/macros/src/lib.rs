@@ -45,7 +45,7 @@ use std::path::{Path, PathBuf};
 use nativeview_icons::{split_icon_id, IconPack};
 use nativeview_svg::macro_support::{
     compile_error, group, ident, parse_plain_string, path, punct, single_string_arg,
-    static_words_block, svg_picture_const_tokens,
+    static_words_block, svg_picture_block, PictureBinding,
 };
 use proc_macro::{Delimiter, Literal, TokenStream, TokenTree};
 
@@ -120,7 +120,7 @@ struct BakedPack {
 }
 
 fn emit_baked_icon(baked: BakedIcon) -> TokenStream {
-    let mut tail = svg_picture_const_tokens();
+    let mut tail = Vec::new();
     tail.push(ident("const"));
     tail.push(ident("ICON"));
     tail.push(punct(':'));
@@ -146,7 +146,7 @@ fn emit_baked_icon(baked: BakedIcon) -> TokenStream {
     tail.push(punct(';'));
     tail.push(ident("ICON"));
 
-    static_words_block(&baked.path, &baked.words, tail)
+    svg_picture_block(&baked.path, &baked.words, PictureBinding::Static, tail)
 }
 
 fn emit_baked_pack(baked: BakedPack) -> TokenStream {
@@ -306,16 +306,10 @@ fn bake_pack(pack_path: &Path) -> Result<BakedPack, String> {
         .to_str()
         .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
         .to_owned();
-    let words: Vec<u32> = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|chunk| u32::from_le_bytes(*chunk))
-        .collect();
     Ok(BakedPack {
         path: path_str,
         prefix,
-        words,
+        words: pack.to_words(),
     })
 }
 
@@ -360,7 +354,14 @@ mod tests {
 
         let pack_baked = bake_pack(&pack_path).expect("bake pack");
         assert_eq!(pack_baked.prefix, "lucide");
-        assert!(!pack_baked.words.is_empty());
+        let packed = nativeview_icons::StaticIconPack::from_static_words(
+            Box::leak(pack_baked.words.into_boxed_slice()),
+            "lucide",
+        )
+        .expect("complete validated pack");
+        let search = packed.get_name("search").expect("compiled search icon");
+        assert_eq!(search.picture.as_static_words(), Some(baked.words.as_slice()));
+        assert!(packed.get_name("arrow-right").expect("arrow").mirror_rtl());
         assert_eq!(pack_baked.path, pack_path.to_str().expect("utf-8"));
     }
 }

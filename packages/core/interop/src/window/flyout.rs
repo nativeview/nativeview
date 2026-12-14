@@ -2,6 +2,7 @@
 //! and status-item toggle-close debounce ([`ToggleDebounce`]) shared across all hosts
 //! (`[INV:popover-dismiss-deterministic]`).
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use super::{FlyoutEdge, WindowRect};
@@ -21,8 +22,9 @@ pub const DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS: u64 = 200;
 /// Screen edge hosting the OS menu bar, taskbar, or panel where a status item lives
 /// (discriminants match `desktop_menu.nv.rs::BarEdge`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum BarEdge {
     /// Host did not report which screen edge holds the bar.
     #[default]

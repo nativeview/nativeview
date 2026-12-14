@@ -194,7 +194,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "taffy"))]
 mod tests {
     use nativeview_engine::Viewport;
     use nativeview_store::{ChangeSet, NodeId, NodeStore};

@@ -8,8 +8,10 @@
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{
     FlatResource, Length, NodeId, NodeStore, NvTable, Prop, ResProp, ResourceId, RowPatchView,
-    ScalarField, Word,
+    ScalarField,
 };
+#[cfg(feature = "taffy")]
+use nativeview_store::Word;
 use nativeview_tables::interaction::{InteractionState, visit_state_rules_in_cascade};
 use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_tables::semantics::SemanticStyleOracle;
@@ -24,9 +26,11 @@ use crate::scene::OverlayState;
 
 pub use super::cascade_support::{NoResponsivePatches, ResponsivePatches, state_rules_patch_box};
 pub(crate) use super::cascade_support::{
-    OverlayBoxLayout, StackingStyle, state_rules_patch_direction, state_rules_patch_transform,
+    OverlayBoxLayout, StackingStyle, state_rules_patch_direction,
     state_rules_touch_layout, transform_from_words, transform_of_row,
 };
+#[cfg(feature = "taffy")]
+pub(crate) use super::cascade_support::state_rules_patch_transform;
 
 /// `base -> @media -> @container -> state` for one scene. `Copy`, zero allocations; generic over
 /// the responsive source so scenes dispatch statically (`dyn` only where a source is erased).
@@ -166,6 +170,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         self.fold_state(store, id, effective, |pv| also(None, pv))
     }
 
+    #[cfg(feature = "taffy")]
     #[inline]
     pub(crate) fn apply_state(&self, store: &NodeStore, id: NodeId, base: EffectiveBox) -> EffectiveBox {
         self.fold_state(store, id, base, |_| {})
@@ -196,6 +201,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
 
     /// Merges active `StateRules` `Transform` words onto `base_words` (or the base store row when
     /// `None`) and returns whether the resulting transform is non-identity.
+    #[cfg(feature = "taffy")]
     #[inline]
     pub(crate) fn resolve_state_transform_words(
         &self,

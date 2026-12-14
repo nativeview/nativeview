@@ -3,14 +3,19 @@
 // `NSLocale`, `NSHapticFeedbackManager`) through real `libnv_runtime` v8 + a real loaded `cdylib`,
 // including >16 KiB payloads, async cancel, incoming deep-link push, and retained `theme_changed`
 // replay surviving a Tier-2 `cdylib` hot reload.
+#import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <nv/apple/component_host.h>
 #import "../Modules.h"
 #import <nv/apple/window_manager.h>
 #import <nv/macos_shell/component_view.h>
 
+#include <nv/apple/demo_app.hpp>
 #include <nv/host/owned_events.hpp>
 #include <nv/host/testing/pack_direct_conformance.generated.hpp>
+#include <nv/host/platform/macos_fast_launch.h>
+#include <nv/host/testing/scratch_dir.hpp>
+#include <nv/host/xxh64.h>
 
 #include <atomic>
 #include <cstdio>
@@ -79,6 +84,40 @@ int main() {
         CHECK(caps.supports_photo == caps.has_camera);
         CHECK(caps.supports_video_recording == caps.has_camera);
         CHECK((caps.max_concurrent_sessions >= 1u) == caps.has_camera);
+      }
+      // Regression: camera `list_devices` must materialize hot-plug observers and apply pending
+      // sinks installed prior to materialization; re-entrant sink clear inside callback must not deadlock.
+      {
+        struct CamHotplugCtx {
+          NativeViewCameraAppleCore *core = nullptr;
+          std::atomic<int> device_events{0};
+        } hp;
+        NativeViewCameraAppleCore *iso_cam = nv_camera_apple_core_create();
+        CHECK(iso_cam != nullptr);
+        hp.core = iso_cam;
+        auto hp_emit = +[](void *ctx, NvSurfaceToken, NvHostServiceId sid, uint32_t eid, uint32_t,
+                           const uint8_t *, size_t) -> int32_t {
+          auto *st = static_cast<CamHotplugCtx *>(ctx);
+          if (sid == NV_MOD_CAMERA_SERVICE_ID && eid == NV_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED) {
+            st->device_events.fetch_add(1, std::memory_order_relaxed);
+            (void)nv_camera_apple_core_clear_event_sink_if_ctx(st->core, st);
+          }
+          return NV_MOD_OK;
+        };
+        nv_camera_apple_core_set_event_sink(iso_cam, NvDirectEventSink{&hp, hp_emit});
+        const NvModCameraHostOps *iso_ops = nv_camera_apple_core_host_ops(iso_cam);
+        nv::host::BytesSinkCollector dev_sink;
+        CHECK(iso_ops->list_devices(iso_ops->host_ctx, root_tok,
+                                    &nv::host::BytesSinkCollector::callback, &dev_sink) == NV_MOD_OK);
+        CHECK(dev_sink.called() && !dev_sink.violated());
+        [[NSNotificationCenter defaultCenter] postNotificationName:AVCaptureDeviceWasConnectedNotification
+                                                            object:nil];
+        CHECK(hp.device_events.load(std::memory_order_relaxed) == 1);
+        // After re-entrant clear, a second hot-plug notification must not reach the cleared sink.
+        [[NSNotificationCenter defaultCenter] postNotificationName:AVCaptureDeviceWasConnectedNotification
+                                                            object:nil];
+        CHECK(hp.device_events.load(std::memory_order_relaxed) == 1);
+        nv_camera_apple_core_destroy(iso_cam);
       }
       static_assert(NV_MOD_NOTIFICATIONS == 1,
                     "macos_os_modules_test expects notifications enabled");
@@ -437,18 +476,197 @@ int main() {
         CHECK(badOpts.width == 640 && badOpts.height == 420);
       }
 
-      // Explicit CLI values override Info.plist defaults and `--dylib` / `--pair-connect`.
+      // Explicit CLI values override Info.plist defaults and `--dylib` / `--pair-connect` / `--frame0`.
       nv::host::LaunchOptions cliOpts;
       const char *cliArgv[] = {"shell", "-psn_0_12345", "--dylib", "/custom/app.dylib",
-                               "--presence=standard", "--width", "900", "--height", "500"};
+                               "--presence=standard", "--width", "900", "--height", "500",
+                               "--frame0", "/tmp/explicit.nv02"};
       std::string cliErr;
-      CHECK(nv::host::parse_launch_args(9, cliArgv, cliOpts, &cliErr) == nv::host::LaunchParse::Run);
+      CHECK(nv::host::parse_launch_args(11, cliArgv, cliOpts, &cliErr) == nv::host::LaunchParse::Run);
+      CHECK(cliOpts.frame0_path == "/tmp/explicit.nv02");
       NSString *cliTitle = nil;
       nv::macos::apply_bundle_defaults(cliOpts, plist, fwDir, true, &cliTitle);
       CHECK(cliOpts.dylib_path == "/custom/app.dylib");
+      CHECK(cliOpts.frame0_path == "/tmp/explicit.nv02");
       CHECK(cliTitle != nil && [cliTitle isEqualToString:@"Camera Studio"]);
       CHECK(cliOpts.presence == 1u);
       CHECK(cliOpts.width == 900 && cliOpts.height == 500);
+
+      // `--frame0=` form and empty value validation + `.app` bundle default cache path.
+      {
+        nv::host::LaunchOptions f0Eq;
+        const char *eqArgv[] = {"shell", "--frame0=/tmp/eq.nv02"};
+        CHECK(nv::host::parse_launch_args(2, eqArgv, f0Eq, &cliErr) == nv::host::LaunchParse::Run);
+        CHECK(f0Eq.frame0_path == "/tmp/eq.nv02");
+
+        nv::host::LaunchOptions f0Bad;
+        const char *badArgv[] = {"shell", "--frame0="};
+        CHECK(nv::host::parse_launch_args(2, badArgv, f0Bad, &cliErr) == nv::host::LaunchParse::Error);
+
+        NSMutableDictionary<NSString *, id> *idPlist = [plist mutableCopy];
+        idPlist[@"CFBundleIdentifier"] = @"io.github.nativeview.camera-studio";
+        nv::host::LaunchOptions bundleF0Opts;
+        nv::macos::apply_bundle_defaults(bundleF0Opts, idPlist, fwDir, true, nullptr);
+        CHECK(!bundleF0Opts.frame0_path.empty());
+        CHECK(bundleF0Opts.frame0_path.ends_with("/io.github.nativeview.camera-studio/frame0.nv02"));
+
+        // Non-bundle CLI launch never enables default Frame-0 path unless `--frame0` is passed.
+        nv::host::LaunchOptions nonBundleOpts;
+        nv::macos::apply_bundle_defaults(nonBundleOpts, idPlist, fwDir, false, nullptr);
+        CHECK(nonBundleOpts.frame0_path.empty());
+      }
+
+      // Frame-0 build-id / env-hash determinism, save -> cold boot -> live attach, and mismatch invalidation.
+      {
+        nv::host::testing::ScratchDir f0Dir("nv-macos-frame0-test");
+        NSString *f0Path = [NSString stringWithUTF8String:f0Dir.file("nested/frame0.nv02").c_str()];
+        NSDictionary<NSString *, id> *plistA = @{
+          @"CFBundleIdentifier" : @"io.github.nativeview.test",
+          @"CFBundleShortVersionString" : @"1.0.0",
+          @"CFBundleVersion" : @"10",
+        };
+        NSDictionary<NSString *, id> *plistB = @{
+          @"CFBundleIdentifier" : @"io.github.nativeview.test",
+          @"CFBundleShortVersionString" : @"1.0.1",
+          @"CFBundleVersion" : @"11",
+        };
+        const uint64_t buildA = nv::macos::compute_frame0_build_id(@NV_TEST_DIRECT_FFI_DYLIB, plistA, nil);
+        const uint64_t buildA2 = nv::macos::compute_frame0_build_id(@NV_TEST_DIRECT_FFI_DYLIB, plistA, nil);
+        const uint64_t buildB = nv::macos::compute_frame0_build_id(@NV_TEST_DIRECT_FFI_DYLIB, plistB, nil);
+        CHECK(buildA != 0u && buildA == buildA2 && buildA != buildB);
+
+        const uint64_t envLight = nv::macos::compute_frame0_env_hash(NO, 2.0, @{@"title" : @"CachedTitle"});
+        const uint64_t envDark = nv::macos::compute_frame0_env_hash(YES, 2.0, @{@"title" : @"CachedTitle"});
+        const uint64_t envScale = nv::macos::compute_frame0_env_hash(NO, 1.0, @{@"title" : @"CachedTitle"});
+        const uint64_t envOther = nv::macos::compute_frame0_env_hash(NO, 2.0, @{@"title" : @"OtherTitle"});
+        CHECK(envLight != envDark && envLight != envScale && envLight != envOther);
+
+        {
+          RCTNvMacComponentView *src = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+          CHECK(nv::macos::attach_surface_with_props(
+              src, api, nullptr, 1u, @"main", nil, @{@"title" : @"CachedTitle"}, nil,
+              &nv::apple::DemoApp::get_interface, nullptr, nullptr));
+          CHECK(nv::macos::ensure_parent_directory(f0Path));
+          NSError *err = nil;
+          CHECK([src saveFrame0ToPath:f0Path appBuildId:buildA envHash:envLight error:&err] && err == nil);
+          [src teardownNvSession];
+        }
+        {
+          RCTNvMacComponentView *cold = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+          NSError *err = nil;
+          CHECK([cold bootFrame0FromPath:f0Path appBuildId:buildA envHash:envLight error:&err]);
+          CHECK(cold.hasReplayedFrame0 && cold.nvNodeCount == 5u);
+          CHECK([label_text(cold, nv::apple::DemoApp::kTitle) isEqualToString:@"CachedTitle"]);
+          CHECK(nv::macos::attach_surface_with_props(
+              cold, api, nullptr, 1u, @"main", nil, @{@"title" : @"LiveTitle"}, nil,
+              &nv::apple::DemoApp::get_interface, nullptr, &err));
+          CHECK([label_text(cold, nv::apple::DemoApp::kTitle) isEqualToString:@"LiveTitle"]);
+          [cold simulatePressOnNodeId:nv::apple::DemoApp::kButton atPoint:CGPointMake(4, 4)];
+          CHECK([label_text(cold, nv::apple::DemoApp::kLabel) isEqualToString:@"Clicks: 1"]);
+          [cold teardownNvSession];
+        }
+        {
+          RCTNvMacComponentView *mismatch = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+          CHECK(![mismatch bootFrame0FromPath:f0Path appBuildId:buildA envHash:envDark error:nil]);
+          CHECK(!mismatch.hasReplayedFrame0);
+          CHECK([mismatch attachNvInterface:&nv::apple::DemoApp::get_interface surfaceId:1u]);
+          CHECK([label_text(mismatch, nv::apple::DemoApp::kLabel) isEqualToString:@"Clicks: 0"]);
+          [mismatch teardownNvSession];
+        }
+
+        // Shared macOS Fast-Launch C11 ABI: opt-out switches, coordinate alignment, and snapshot save/reload.
+        {
+          NvMacosFastLaunchConfig disCfg{};
+          disCfg.content_width = 640;
+          disCfg.content_height = 420;
+          disCfg.disable_fast_launch = 1u;
+          NvMacosFastLaunchHandle hDis = nv_macos_fast_launch_begin(&disCfg);
+          CHECK(hDis != nullptr && !nv_macos_fast_launch_is_enabled(hDis));
+          CHECK(nv_macos_fast_launch_planned_rect(hDis).valid == 0u);
+          nv_macos_fast_launch_destroy(hDis);
+
+          ::setenv("NV_DISABLE_SKYLIGHT_LAUNCH", "1", 1);
+          ::setenv("NV_DISABLE_APPKIT_SWIZZLE", "1", 1);
+          const double scale = nv_macos_fast_launch_primary_scale();
+          const uint32_t pxW = static_cast<uint32_t>(std::lround(400.0 * scale));
+          const uint32_t pxH = static_cast<uint32_t>(std::lround(300.0 * scale));
+          std::vector<uint8_t> pixels(static_cast<size_t>(pxW) * pxH * 4u, 0xCCu);
+          CHECK(nv_macos_fast_launch_save_snapshot(
+              f0Path.UTF8String, pixels.data(), pxW, pxH, pxW * 4u,
+              NV_MACOS_FAST_LAUNCH_PIXELS_BGRA8_PREMUL, 400, 300, static_cast<float>(scale),
+              32.0f, buildA, envLight, false, nullptr));
+
+          NvMacosFastLaunchConfig warmCfg{};
+          warmCfg.content_width = 400;
+          warmCfg.content_height = 300;
+          warmCfg.theme = NV_MACOS_FAST_LAUNCH_THEME_LIGHT;
+          warmCfg.frame0_path = f0Path.UTF8String;
+          warmCfg.app_build_id = buildA;
+          warmCfg.env_hash = envLight;
+          NvMacosFastLaunchHandle hWarm = nv_macos_fast_launch_begin(&warmCfg);
+          CHECK(hWarm != nullptr && nv_macos_fast_launch_is_enabled(hWarm));
+          const NvMacosFastLaunchRect pr = nv_macos_fast_launch_planned_rect(hWarm);
+          CHECK(pr.valid == 1u && pr.skylight_active == 0u && pr.snapshot_hit == 1u);
+          CHECK(pr.frame_h == pr.content_h + pr.titlebar_h && pr.content_y == pr.frame_y);
+          nv_macos_fast_launch_destroy(hWarm);
+
+          warmCfg.app_build_id = buildB;
+          NvMacosFastLaunchHandle hMiss = nv_macos_fast_launch_begin(&warmCfg);
+          CHECK(hMiss != nullptr && nv_macos_fast_launch_planned_rect(hMiss).snapshot_hit == 0u);
+          nv_macos_fast_launch_destroy(hMiss);
+
+          // Snapshot overflow/cap/corrupt/non-regular rejection + post-handoff animation restore.
+          CHECK(!nv_macos_fast_launch_save_snapshot(f0Path.UTF8String, pixels.data(), 0x40000001u, 1u, 4u,
+              NV_MACOS_FAST_LAUNCH_PIXELS_BGRA8_PREMUL, 400, 300, static_cast<float>(scale), 32.0f, buildA, envLight, false, nullptr));
+          CHECK(!nv_macos_fast_launch_save_snapshot(f0Path.UTF8String, pixels.data(), 16385u, 1u, 16385u * 4u,
+              NV_MACOS_FAST_LAUNCH_PIXELS_BGRA8_PREMUL, 400, 300, static_cast<float>(scale), 32.0f, buildA, envLight, false, nullptr));
+          NSData *validSnap = [NSData dataWithContentsOfFile:[f0Path stringByAppendingString:@".snap"]];
+          CHECK(validSnap != nil && validSnap.length > 64u);
+          auto checkReject = [&](NSData *payload, const char *suffix) {
+            const std::string p = f0Dir.file(suffix);
+            [payload writeToFile:[NSString stringWithUTF8String:(p + ".snap").c_str()] atomically:YES];
+            NvMacosFastLaunchConfig c = warmCfg;
+            c.app_build_id = buildA; c.frame0_path = p.c_str();
+            NvMacosFastLaunchHandle h = nv_macos_fast_launch_begin(&c);
+            CHECK(h != nullptr && nv_macos_fast_launch_planned_rect(h).snapshot_hit == 0u);
+            nv_macos_fast_launch_destroy(h);
+          };
+          checkReject([NSData dataWithBytes:"NVSP" length:4u], "trunc.nv02");
+          if (validSnap.length >= 64u) {
+            auto forge = [&](uint32_t w, uint32_t h, uint32_t bpr, bool badHash) {
+              NSMutableData *d = [NSMutableData dataWithLength:64u + static_cast<size_t>(bpr) * h];
+              auto *hdr = static_cast<uint8_t *>(d.mutableBytes);
+              std::memcpy(hdr, validSnap.bytes, 64u);
+              std::memcpy(hdr + 32, &w, 4); std::memcpy(hdr + 36, &h, 4); std::memcpy(hdr + 40, &bpr, 4);
+              uint64_t hash = nv_xxh64(hdr, 56u, UINT64_C(0x4E56534E41503031)) ^ (badHash ? 1u : 0u);
+              std::memcpy(hdr + 56, &hash, 8);
+              return d;
+            };
+            checkReject(forge(0x40000001u, 1u, 4u, false), "overflow.nv02");
+            checkReject(forge(16385u, 1u, 16385u * 4u, false), "toowide.nv02");
+            checkReject(forge(pxW, pxH, pxW * 4u, true), "badhash.nv02");
+          }
+          const std::string dirBase = f0Dir.file("dirsnap.nv02");
+          [[NSFileManager defaultManager] createDirectoryAtPath:[NSString stringWithUTF8String:(dirBase + ".snap").c_str()]
+                                    withIntermediateDirectories:YES attributes:nil error:nil];
+          warmCfg.app_build_id = buildA; warmCfg.frame0_path = dirBase.c_str();
+          NvMacosFastLaunchHandle hDir = nv_macos_fast_launch_begin(&warmCfg);
+          CHECK(hDir != nullptr && nv_macos_fast_launch_planned_rect(hDir).snapshot_hit == 0u);
+          auto makeWin = [] {
+            return [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
+                styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+          };
+          NSWindow *w1 = makeWin(), *w2 = makeWin();
+          nv_macos_fast_launch_prepare_window(hDir, (__bridge void *)w1);
+          CHECK(w1.animationBehavior == NSWindowAnimationBehaviorNone);
+          nv_macos_fast_launch_handoff(hDir, nullptr, false);
+          nv_macos_fast_launch_prepare_window(hDir, (__bridge void *)w2);
+          CHECK(w2.animationBehavior == NSWindowAnimationBehaviorDefault);
+          nv_macos_fast_launch_destroy(hDir);
+          ::unsetenv("NV_DISABLE_SKYLIGHT_LAUNCH");
+          ::unsetenv("NV_DISABLE_APPKIT_SWIZZLE");
+        }
+      }
 
       [[NSFileManager defaultManager] removeItemAtPath:tmpDir error:nil];
     }

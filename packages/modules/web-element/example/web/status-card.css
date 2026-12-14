@@ -1,0 +1,4 @@
+/* The Web Component inherits this value from its host across the shadow boundary. */
+.status-card.is-idle { --accent: #38bdf8; }
+.status-card.is-ready { --accent: #22c55e; }
+.status-card.is-warning { --accent: #f59e0b; }

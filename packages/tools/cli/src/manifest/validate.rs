@@ -20,17 +20,13 @@ pub(crate) fn validate_non_empty_label(field: &'static str, value: &str) -> Resu
 
 pub(crate) fn validate_single_filename(field: &'static str, value: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, value)?;
-    if trimmed.starts_with('.')
-        || trimmed.chars().any(char::is_whitespace)
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains(':')
-        || trimmed.contains('?')
-        || trimmed.contains('#')
-    {
+    let safe_chars = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if !safe_chars || trimmed.starts_with('.') {
         return Err(ManifestError::InvalidField {
             field,
-            reason: "must be a single filename without leading '.', whitespace, or path separators".to_owned(),
+            reason: "must contain only safe filename characters ([A-Za-z0-9._-]) without leading '.'".to_owned(),
         });
     }
     let mut comps = Path::new(&trimmed).components();
@@ -59,6 +55,45 @@ pub(crate) fn validate_apple_team_id(
     Ok(trimmed.to_ascii_uppercase())
 }
 
+pub(crate) fn validate_apple_app_store_id(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid Apple App Store ID '{value}' (expected non-empty ASCII digits, e.g. '1234567890')"
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates a colon-separated SHA-256 certificate fingerprint (32 pairs of hex digits) and
+/// returns its canonical uppercase form.
+pub(crate) fn validate_sha256_cert_fingerprint(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.len() != 32
+        || parts
+            .iter()
+            .any(|p| p.len() != 2 || !p.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid SHA-256 certificate fingerprint '{value}' (expected 32 colon-separated hex byte pairs, e.g. 'AA:BB:...:FF')"
+            ),
+        });
+    }
+    Ok(trimmed.to_ascii_uppercase())
+}
+
 pub(crate) fn validate_app_id(field: &'static str, value: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, value)?;
     let valid_chars = trimmed
@@ -80,6 +115,62 @@ pub(crate) fn validate_app_id(field: &'static str, value: &str) -> Result<String
     Ok(trimmed)
 }
 
+/// Validates an Apple Associated Domains entry (e.g. `applinks:example.com`,
+/// `appclips:example.com`, `webcredentials:example.com`, `activitycontinuation:example.com`).
+/// When `default_service` is provided and `value` has no `:` prefix, prepends `<default_service>:`.
+pub(crate) fn validate_associated_domain(
+    field: &'static str,
+    value: &str,
+    default_service: Option<&str>,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if trimmed.chars().any(char::is_whitespace) || trimmed.contains('/') {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid associated domain '{value}' (expected '<service>:<domain>' with no whitespace or '/')"
+            ),
+        });
+    }
+    let (service, domain) = match trimmed.split_once(':') {
+        Some((s, d)) => (s, d),
+        None => match default_service {
+            Some(s) => (s, trimmed.as_str()),
+            None => {
+                return Err(ManifestError::InvalidField {
+                    field,
+                    reason: format!(
+                        "invalid associated domain '{value}' (expected '<service>:<domain>', e.g. 'applinks:example.com')"
+                    ),
+                });
+            }
+        },
+    };
+    const VALID_SERVICES: &[&str] = &[
+        "applinks",
+        "appclips",
+        "webcredentials",
+        "activitycontinuation",
+        "managedapp",
+    ];
+    if !VALID_SERVICES.contains(&service) {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "unsupported associated domain service '{service}' in '{value}' (expected one of: applinks, appclips, webcredentials, activitycontinuation)"
+            ),
+        });
+    }
+    let host_part = domain.split('?').next().unwrap_or("");
+    if host_part.is_empty() || !host_part.contains('.') {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!("invalid associated domain host in '{value}'"),
+        });
+    }
+    Ok(format!("{service}:{domain}"))
+}
+
 pub(crate) fn validate_rel_asset_path(field: &'static str, value: &str) -> Result<String, ManifestError> {
     validate_rel_path_inner(field, value, false)
 }
@@ -97,8 +188,8 @@ pub(crate) fn validate_hex_rgb(field: &'static str, value: &str) -> Result<Strin
     Ok(trimmed.to_ascii_uppercase())
 }
 
-/// Validates a relative splash image path (safe relative path with `.svg` or `.png` extension).
-pub(crate) fn validate_splash_image_path(
+/// Validates a relative app icon or splash image path (safe relative path with `.svg` or `.png` extension).
+pub(crate) fn validate_artwork_path(
     field: &'static str,
     value: &str,
 ) -> Result<String, ManifestError> {
@@ -113,7 +204,7 @@ pub(crate) fn validate_splash_image_path(
         Err(ManifestError::InvalidField {
             field,
             reason: format!(
-                "unsupported splash image '{value}' (expected a relative .svg or .png file path)"
+                "unsupported artwork '{value}' (expected a relative .svg or .png file path)"
             ),
         })
     }
@@ -238,6 +329,101 @@ pub(crate) fn validate_android_package_id(raw: &str) -> Result<String, ManifestE
         }
     }
     Ok(normalized)
+}
+
+/// Validates an RFC 3986 URL scheme (`[A-Za-z][A-Za-z0-9+.-]*`) and returns lowercase canonical form.
+pub(crate) fn validate_url_scheme(field: &'static str, raw: &str) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, raw)?;
+    let mut bytes = trimmed.bytes();
+    let first = bytes.next().unwrap_or_default();
+    if !first.is_ascii_alphabetic()
+        || !bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid URL scheme '{raw}' (expected RFC 3986 scheme like 'nv' matching [A-Za-z][A-Za-z0-9+.-]*)"
+            ),
+        });
+    }
+    Ok(trimmed.chars().map(|c| c.to_ascii_lowercase()).collect())
+}
+
+/// Merges `[app].url_schemes` and platform-specific schemes, preserving order and deduplicating
+/// case-insensitively.
+pub(crate) fn merge_url_schemes(base: &[String], extra: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(base.len() + extra.len());
+    for s in base.iter().chain(extra.iter()) {
+        if !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(s)) {
+            out.push(s.clone());
+        }
+    }
+    out
+}
+
+/// Validates an optional Cargo profile name (non-empty `[A-Za-z0-9_-]`, cannot be `"dev"` or `"test"`).
+pub(crate) fn validate_cargo_profile(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid Cargo profile '{value}' (expected non-empty ASCII [A-Za-z0-9_-])"
+            ),
+        });
+    }
+    if matches!(trimmed.as_str(), "dev" | "test") {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "Cargo profile '{trimmed}' is not allowed for release App Clip builds (cannot be \"dev\" or \"test\")"
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates a host CMake module name (non-empty ASCII `[A-Za-z0-9_-]`).
+pub(crate) fn validate_host_module_name(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid host module name '{value}' (expected non-empty ASCII [A-Za-z0-9_-])"
+            ),
+        });
+    }
+    Ok(trimmed)
+}
+
+/// Validates an Android ABI token (`arm64-v8a`, `x86_64`, `armeabi-v7a`, `x86`).
+pub(crate) fn validate_android_abi(field: &'static str, raw: &str) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, raw)?;
+    const KNOWN_ABIS: &[&str] = &["arm64-v8a", "x86_64", "armeabi-v7a", "x86"];
+    if let Some(&canonical) = KNOWN_ABIS.iter().find(|&&a| a.eq_ignore_ascii_case(&trimmed)) {
+        Ok(canonical.to_owned())
+    } else {
+        Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "unsupported Android ABI '{raw}' (expected one of: {})",
+                KNOWN_ABIS.join(", ")
+            ),
+        })
+    }
 }
 
 /// Sanitizes an auto-derived fallback package id (from `lib_name`) into a valid Android/Kotlin package id.

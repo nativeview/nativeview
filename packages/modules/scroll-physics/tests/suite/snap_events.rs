@@ -20,7 +20,7 @@ fn build_scroller(
     vp_h: f32,
     content_w: f32,
     content_h: f32,
-) -> (NodeStore, LaidOutScene, NodeId) {
+) -> (NodeStore, LaidOutScene<TaffyStoreLayout>, NodeId) {
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -57,7 +57,7 @@ fn build_scroller(
 }
 
 fn drag_release(
-    scene: &mut LaidOutScene,
+    scene: &mut LaidOutScene<TaffyStoreLayout>,
     store: &NodeStore,
     sc: NodeId,
     dx: f32,

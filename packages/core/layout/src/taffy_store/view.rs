@@ -232,8 +232,8 @@ impl<'s> LayoutView<'s> {
         let ctx = LeafMeasureContext {
             store: self.store,
             node: id,
-            known_dimensions: known,
-            available_space: available,
+            known_dimensions: known.into(),
+            available_space: crate::Size::new(available.width.into(), available.height.into()),
             text_measurer: self.measurer,
             resolved_text,
             aspect_ratio,
@@ -241,16 +241,8 @@ impl<'s> LayoutView<'s> {
         let size = self
             .measure_hooks
             .find_map_in_mask(mask, |hook| hook.measure(&ctx))?;
-        let mut width = if size.width.is_finite() && size.width >= 0.0 {
-            size.width
-        } else {
-            0.0
-        };
-        let mut height = if size.height.is_finite() && size.height >= 0.0 {
-            size.height
-        } else {
-            0.0
-        };
+        let clamp = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
+        let (mut width, mut height) = (clamp(size.width), clamp(size.height));
         if let Some(ratio) = aspect_ratio {
             if known.width.is_some() != known.height.is_some() {
                 if let Some(ratio_size) = self.aspect_ratio_content_size(n, known, parent_width) {

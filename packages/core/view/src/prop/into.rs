@@ -1,4 +1,4 @@
-//! Marker-parameterized conversion traits ([`IntoProp`], [`IntoOptProp`]) covering every
+//! Marker-parameterized conversion trait ([`IntoProp`]) and disjoint markers covering every
 //! `nativeview-reactive` handle plus closures with zero `E0119`/`E0282`/`E0283` ambiguities.
 
 use std::cell::OnceCell;
@@ -7,8 +7,11 @@ use nativeview_reactive::{
     CopyProp, FieldSignal, FlatStateOwned, LocalSignal, Memo, ReadSignal, SharedAtomHandle,
     SharedSignal, SharedSignalHandle, Signal,
 };
+use nativeview_store::{NodeId, Transaction};
 
-use super::{OptProp, Prop};
+use crate::node::FastOp;
+
+use super::Prop;
 
 /// Disjoint zero-sized markers preventing Rust coherence overlaps across values, handles, and
 /// closures.
@@ -136,6 +139,27 @@ use markers::*;
 pub trait IntoProp<T: 'static, M> {
     /// Converts `self` into a required [`Prop<T>`].
     fn into_prop(self) -> Prop<T>;
+
+    /// Fast compile-time static extraction avoiding reactive dispatch when `self` is statically `T`.
+    #[doc(hidden)]
+    #[inline]
+    fn into_static_or_prop(self) -> Result<T, Prop<T>>
+    where
+        Self: Sized,
+    {
+        Err(self.into_prop())
+    }
+
+    /// Lowers `self` directly into a monomorphic inline [`FastOp`] without megamorphic dispatch.
+    #[doc(hidden)]
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        Self: Sized,
+        T: Copy,
+    {
+        FastOp::from_prop(self.into_prop(), write)
+    }
 }
 
 impl<T: 'static> IntoProp<T, IdentityMarker> for Prop<T> {
@@ -150,12 +174,33 @@ impl<T: 'static> IntoProp<T, StaticMarker> for T {
     fn into_prop(self) -> Prop<T> {
         Prop::Static(self)
     }
+
+    #[inline]
+    fn into_static_or_prop(self) -> Result<T, Prop<T>> {
+        Ok(self)
+    }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::static_copy(self, write)
+    }
 }
 
 impl<T: FlatStateOwned> IntoProp<T, SignalMarker> for Signal<T> {
     #[inline]
     fn into_prop(self) -> Prop<T> {
         Prop::Signal(self.read_only())
+    }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::signal_copy(self.read_only(), write)
     }
 }
 
@@ -164,12 +209,28 @@ impl<T: 'static> IntoProp<T, LocalSignalMarker> for LocalSignal<T> {
     fn into_prop(self) -> Prop<T> {
         Prop::Signal(self.read_only())
     }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::signal_copy(self.read_only(), write)
+    }
 }
 
 impl<T: 'static> IntoProp<T, ReadSignalMarker> for ReadSignal<T> {
     #[inline]
     fn into_prop(self) -> Prop<T> {
         Prop::Signal(self)
+    }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::signal_copy(self, write)
     }
 }
 
@@ -178,12 +239,28 @@ impl<T: 'static> IntoProp<T, MemoMarker> for Memo<T> {
     fn into_prop(self) -> Prop<T> {
         Prop::Memo(self)
     }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::memo_copy(self, write)
+    }
 }
 
 impl<T: 'static> IntoProp<T, FieldSignalMarker> for FieldSignal<T> {
     #[inline]
     fn into_prop(self) -> Prop<T> {
         Prop::Signal(self.read_only())
+    }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::signal_copy(self.read_only(), write)
     }
 }
 
@@ -192,12 +269,28 @@ impl<T: Clone + 'static> IntoProp<T, CopyPropMarker> for CopyProp<T> {
     fn into_prop(self) -> Prop<T> {
         Prop::Derived(Box::new(move || self.get()))
     }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::fn_copy(move || self.get(), write)
+    }
 }
 
 impl<T: Clone + Send + Sync + 'static> IntoProp<T, SharedAtomMarker> for SharedAtomHandle<T> {
     #[inline]
     fn into_prop(self) -> Prop<T> {
         Prop::Derived(Box::new(move || self.get()))
+    }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::fn_copy(move || self.get(), write)
     }
 }
 
@@ -207,6 +300,14 @@ impl<T: Clone + Send + Sync + 'static> IntoProp<T, SharedSignalHandleMarker>
     #[inline]
     fn into_prop(self) -> Prop<T> {
         Prop::Derived(Box::new(move || self.get()))
+    }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::fn_copy(move || self.get(), write)
     }
 }
 
@@ -218,6 +319,15 @@ impl<T: Clone + Send + Sync + 'static> IntoProp<T, SharedSignalOwnedMarker> for 
             handle.get_or_init(|| self.subscribe()).get()
         }))
     }
+
+    #[inline]
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        let handle = OnceCell::new();
+        FastOp::fn_copy(move || handle.get_or_init(|| self.subscribe()).get(), write)
+    }
 }
 
 impl<T: 'static, F: Fn() -> T + 'static> IntoProp<T, FnMarker> for F {
@@ -225,195 +335,12 @@ impl<T: 'static, F: Fn() -> T + 'static> IntoProp<T, FnMarker> for F {
     fn into_prop(self) -> Prop<T> {
         Prop::Derived(Box::new(self))
     }
-}
 
-// ===========================================================================
-// IntoOptProp<T, M>
-// ===========================================================================
-
-/// Converts `T`, `Option<T>` (including bare `None`), any reactive handle (`T` or `Option<T>`),
-/// or a closure into [`OptProp<T>`].
-///
-/// `Option<T>` is the **sole** `Option<_>` impl so bare `None` infers cleanly.
-pub trait IntoOptProp<T: 'static, M> {
-    /// Converts `self` into an optional [`OptProp<T>`].
-    fn into_opt_prop(self) -> OptProp<T>;
-}
-
-impl<T: 'static> IntoOptProp<T, IdentityMarker> for OptProp<T> {
     #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        self
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, OptStaticMarker> for Option<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Static(self)
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, StaticMarker> for T {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Static(Some(self))
-    }
-}
-
-impl<T: FlatStateOwned> IntoOptProp<T, SignalMarker> for Signal<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::SignalSome(self.read_only())
-    }
-}
-
-impl<T: FlatStateOwned> IntoOptProp<T, SignalOptMarker> for Signal<Option<T>>
-where
-    Option<T>: FlatStateOwned,
-{
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Signal(self.read_only())
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, LocalSignalMarker> for LocalSignal<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::SignalSome(self.read_only())
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, LocalSignalOptMarker> for LocalSignal<Option<T>> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Signal(self.read_only())
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, ReadSignalMarker> for ReadSignal<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::SignalSome(self)
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, ReadSignalOptMarker> for ReadSignal<Option<T>> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Signal(self)
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, MemoMarker> for Memo<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::MemoSome(self)
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, MemoOptMarker> for Memo<Option<T>> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Memo(self)
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, FieldSignalMarker> for FieldSignal<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::SignalSome(self.read_only())
-    }
-}
-
-impl<T: 'static> IntoOptProp<T, FieldSignalOptMarker> for FieldSignal<Option<T>> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Signal(self.read_only())
-    }
-}
-
-impl<T: Clone + 'static> IntoOptProp<T, CopyPropMarker> for CopyProp<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || Some(self.get())))
-    }
-}
-
-impl<T: Clone + 'static> IntoOptProp<T, CopyPropOptMarker> for CopyProp<Option<T>> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || self.get()))
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedAtomMarker> for SharedAtomHandle<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || Some(self.get())))
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedAtomOptMarker>
-    for SharedAtomHandle<Option<T>>
-{
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || self.get()))
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedSignalHandleMarker>
-    for SharedSignalHandle<T>
-{
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || Some(self.get())))
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedSignalHandleOptMarker>
-    for SharedSignalHandle<Option<T>>
-{
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || self.get()))
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedSignalOwnedMarker> for SharedSignal<T> {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        let handle = OnceCell::new();
-        OptProp::Derived(Box::new(move || {
-            Some(handle.get_or_init(|| self.subscribe()).get())
-        }))
-    }
-}
-
-impl<T: Clone + Send + Sync + 'static> IntoOptProp<T, SharedSignalOwnedOptMarker>
-    for SharedSignal<Option<T>>
-{
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        let handle = OnceCell::new();
-        OptProp::Derived(Box::new(move || {
-            handle.get_or_init(|| self.subscribe()).get()
-        }))
-    }
-}
-
-impl<T: 'static, F: Fn() -> T + 'static> IntoOptProp<T, FnMarker> for F {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || Some(self())))
-    }
-}
-
-impl<T: 'static, F: Fn() -> Option<T> + 'static> IntoOptProp<T, FnOptMarker> for F {
-    #[inline]
-    fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(self))
+    fn into_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, T)) -> FastOp
+    where
+        T: Copy,
+    {
+        FastOp::fn_copy(self, write)
     }
 }

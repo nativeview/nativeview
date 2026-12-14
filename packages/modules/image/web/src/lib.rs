@@ -225,11 +225,11 @@ impl WebTableSystem for ImageWebSystem {
             {
                 // Set `loading` before `src` so dynamic DOM `<img>` nodes defer fetches per HTML §4.8.4.3.5.
                 if !is_data_uri(&src) && wants_lazy_loading(store, node) {
-                    ctx.set_attr(node, "loading", "lazy");
+                    ctx.set_attr_if_changed(node, "loading", "lazy");
                 } else {
                     ctx.remove_attr(node, "loading");
                 }
-                ctx.set_attr(node, "src", &src);
+                ctx.set_attr_if_changed(node, "src", &src);
             } else {
                 ctx.remove_attr(node, "src");
                 ctx.remove_attr(node, "loading");
@@ -238,7 +238,7 @@ impl WebTableSystem for ImageWebSystem {
         if sync_all || (dirty_words & ALT_WORD_MASK) != 0 {
             let alt = img.alt();
             if !alt.is_empty() {
-                ctx.set_attr(node, "alt", alt);
+                ctx.set_attr_if_changed(node, "alt", alt);
             } else {
                 ctx.remove_attr(node, "alt");
             }
@@ -250,8 +250,8 @@ impl WebTableSystem for ImageWebSystem {
             ) {
                 let mut w_buf = [0u8; 5];
                 let mut h_buf = [0u8; 5];
-                ctx.set_attr(node, "width", format_u16(w, &mut w_buf));
-                ctx.set_attr(node, "height", format_u16(h, &mut h_buf));
+                ctx.set_attr_if_changed(node, "width", format_u16(w, &mut w_buf));
+                ctx.set_attr_if_changed(node, "height", format_u16(h, &mut h_buf));
             } else {
                 ctx.remove_attr(node, "width");
                 ctx.remove_attr(node, "height");

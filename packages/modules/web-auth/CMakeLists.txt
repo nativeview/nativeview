@@ -11,7 +11,7 @@ nv_define_os_module(
   LINUX_GIO_DEFINE NV_WEB_AUTH_LINUX_HAS_GIO
   APPLE_SOURCES apple/Sources/NativeViewWebAuthAppleCore/core.m apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewWebAuthAppleCore/include
-  APPLE_FRAMEWORKS AuthenticationServices
+  APPLE_WEAK_FRAMEWORKS AuthenticationServices
   APPLE_FRAMEWORKS_MACOS AppKit
   APPLE_FRAMEWORKS_IOS UIKit
 )

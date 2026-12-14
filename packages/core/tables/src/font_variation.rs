@@ -207,7 +207,9 @@ pub fn write_axes_css(
                 _ => out.write_char(b as char)?,
             }
         }
-        write!(out, "\" {v}")?;
+        let mut buf = [0u8; 24];
+        out.write_str("\" ")?;
+        out.write_str(nativeview_abi::num::format_f64(&mut buf, f64::from(v)))?;
     }
     if !wrote {
         out.write_str("normal")?;

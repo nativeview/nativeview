@@ -11,10 +11,10 @@ Standalone opt-in capability module for **[Native View Engine](https://nativevie
 
 Custom HTML and Web Component tag interop (`WebElement`, `WebElementAttrs`) for Native View Engine.
 
-This crate defines the pure-spec `WebElement` (`nv.web_element`) sparse table and its flat
-`WebElementAttrs` resource with zero backend dependencies. Register `WebElementWebSystem` from
-`nativeview-web-element-web` on `WebTableRegistry` to render custom tags and sanitized
-attributes in Web DOM and SSR under the ADR-019 live DOM ownership contract.
+Register `WebElementWebSystem` from `nativeview-web-element-web` on `WebTableRegistry` to
+render HTML tags, CSS classes and sanitized attributes in the browser and during SSR.
+Use `.classes("status-card is-idle")` to match an existing stylesheet. Omit `.tag(...)`
+to keep the node's usual tag. Use `.classes("")` to clear the app's classes.
 
 # Quickstart
 
@@ -34,6 +34,7 @@ fn main() {
     ]);
     tx.edit::<WebElement>(node)
         .tag("nv-status-card")
+        .classes("status-card is-idle")
         .attrs(Some(&attrs));
 
     let mut changes = ChangeSet::default();
@@ -41,6 +42,7 @@ fn main() {
 
     let row = store.try_row::<WebElement>(node).expect("WebElement row");
     assert_eq!(row.tag(), "nv-status-card");
+    assert_eq!(row.classes(), "status-card is-idle");
     let view = store.resource::<WebElementAttrs>(row.attrs()).expect("attrs");
     assert_eq!(view.iter().collect::<Vec<_>>(), vec![("count", "1"), ("tone", "info")]);
 }

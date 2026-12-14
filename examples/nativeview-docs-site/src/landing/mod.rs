@@ -2,6 +2,7 @@
 //! and shared custom-page registry (`CUSTOM_ROUTES`).
 
 pub mod bento;
+pub mod download;
 pub mod examples;
 mod strip;
 pub mod hero;
@@ -70,6 +71,9 @@ pub fn nv_site_custom_pages() -> Arc<CustomPageRegistry> {
                     reg.register(meta.route, || {
                         island_page::ExampleIslandPage::new("kitchen-sink")
                     });
+                }
+                "/download" => {
+                    reg.register(meta.route, download::DownloadPage::new);
                 }
                 _ => {}
             }
@@ -197,6 +201,7 @@ pub(crate) fn SiteFooter() -> impl View {
                 ("Introduction", "/docs", false),
                 ("Quickstart", "/docs/getting-started/quickstart", false),
                 ("Why NV?", "/docs/getting-started/why-nativeview", false),
+                ("Download Companion", "/download", false),
                 ("Live Examples", "/examples", false),
             ],
         ),

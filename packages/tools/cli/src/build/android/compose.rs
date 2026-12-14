@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use nativeview_cli::manifest::{AndroidShell, ManifestAppInfo, NvManifest};
 
+use super::resources::{sync_android_resources, write_if_changed};
+
 /// Paths inside a synthesized cached Android Compose Gradle wrapper project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SynthesizedComposeProject {
@@ -19,7 +21,7 @@ pub(crate) struct SynthesizedComposeProject {
     pub jni_arm64_dir: PathBuf,
 }
 
-fn escape_kotlin_str(raw: &str) -> String {
+pub(crate) fn escape_kotlin_str(raw: &str) -> String {
     raw.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$")
 }
 
@@ -94,11 +96,16 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/modules/filesystem/android", "nativeview-filesystem-android"),
         ("packages/modules/gauge/android", "nativeview-gauge-android"),
         ("packages/modules/gauge/compose", "nativeview-gauge-compose"),
+        ("packages/modules/gpu-canvas/android", "nativeview-gpu-canvas-android"),
+        ("packages/modules/gpu-canvas/compose", "nativeview-gpu-canvas-compose"),
         ("packages/modules/haptics/android", "nativeview-haptics-android"),
+        ("packages/modules/haptics/compose", "nativeview-haptics-compose"),
         ("packages/modules/image/android", "nativeview-image-android"),
         ("packages/modules/image/compose", "nativeview-image-compose"),
         ("packages/modules/linking/android", "nativeview-linking-android"),
         ("packages/modules/media-fit/android", "nativeview-media-fit-android"),
+        ("packages/modules/native-component/android", "nativeview-native-component-android"),
+        ("packages/modules/native-component/compose", "nativeview-native-component-compose"),
         ("packages/modules/progress/android", "nativeview-progress-android"),
         ("packages/modules/progress/compose", "nativeview-progress-compose"),
         ("packages/modules/secure-store/android", "nativeview-secure-store-android"),
@@ -106,6 +113,8 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/modules/segmented-control/compose", "nativeview-segmented-control-compose"),
         ("packages/modules/select/android", "nativeview-select-android"),
         ("packages/modules/select/compose", "nativeview-select-compose"),
+        ("packages/modules/shader/android", "nativeview-shader-android"),
+        ("packages/modules/shader/compose", "nativeview-shader-compose"),
         ("packages/modules/share/android", "nativeview-share-android"),
         ("packages/modules/slider/android", "nativeview-slider-android"),
         ("packages/modules/slider/compose", "nativeview-slider-compose"),
@@ -121,7 +130,10 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/modules/time-picker/compose", "nativeview-time-picker-compose"),
         ("packages/modules/toggle/android", "nativeview-toggle-android"),
         ("packages/modules/toggle/compose", "nativeview-toggle-compose"),
+        ("packages/modules/video/android", "nativeview-video-android"),
+        ("packages/modules/video/compose", "nativeview-video-compose"),
         ("packages/modules/web-auth/android", "nativeview-web-auth-android"),
+        ("packages/modules/webview/android", "nativeview-webview-android"),
         ("packages/packs/standard-android", "nativeview-standard-android"),
     ];
     let mut out = format!(
@@ -176,6 +188,14 @@ pub(crate) fn render_compose_build_gradle(
     let target_sdk = manifest.android.target_sdk;
     let compile_sdk = target_sdk.max(36);
 
+    let abi_list = manifest
+        .android
+        .resolved_abis()
+        .iter()
+        .map(|a| format!("\"{}\"", escape_kotlin_str(a)))
+        .collect::<Vec<_>>()
+        .join(", ");
+
     let mut deps = String::from(
         "    implementation(\"io.github.nativeview:nativeview-standard-android\")\n\
          \x20   implementation(\"androidx.activity:activity-compose:1.10.0\")\n",
@@ -202,7 +222,7 @@ pub(crate) fn render_compose_build_gradle(
          \x20       versionCode = 1\n\
          \x20       versionName = \"{version_name}\"\n\
          \x20       ndk {{\n\
-         \x20           abiFilters += listOf(\"arm64-v8a\")\n\
+         \x20           abiFilters += listOf({abi_list})\n\
          \x20       }}\n\
          \x20   }}\n\
          \n\
@@ -412,19 +432,6 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
     )
 }
 
-fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
-    if let Ok(existing) = fs::read_to_string(path)
-        && existing == content
-    {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    fs::write(path, content).map_err(|e| format!("failed to write '{}': {e}", path.display()))
-}
-
 fn remove_stale_kotlin_files(kotlin_root: &Path, keep: &Path) -> Result<(), String> {
     if !kotlin_root.is_dir() {
         return Ok(());
@@ -491,11 +498,7 @@ pub(crate) fn synthesize_compose_project(
         &manifest_xml,
         &manifest.emit_android_manifest_xml_for(info, AndroidShell::Compose),
     )?;
-    crate::build::splash_assets::sync_android_splash_res(
-        manifest_dir,
-        manifest.app.splash.as_ref(),
-        &project_dir.join("src/main/res"),
-    )?;
+    sync_android_resources(manifest_dir, &manifest.app, &project_dir.join("src/main/res"))?;
     remove_stale_kotlin_files(&kotlin_root, &main_activity_kt)?;
     write_if_changed(&main_activity_kt, &render_compose_main_activity(&android_id, has_camera))?;
     fs::create_dir_all(&jni_arm64_dir)

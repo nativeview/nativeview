@@ -292,15 +292,11 @@ pub(crate) fn build_android_view_apk(
 
     let unsigned_apk = work_dir.join("unsigned-unaligned.apk");
     let aligned_apk = work_dir.join("unsigned-aligned.apk");
-    let compiled_res_zip = if let Some(splash) = &manifest.app.splash {
+    let compiled_res_zip = if manifest.app.has_package_artwork() {
         let res_dir = work_dir.join("res");
         let zip_path = work_dir.join("compiled_res.zip");
-        println!("==> Generating Android splash resources and compiling with aapt2...");
-        crate::build::splash_assets::generate_android_splash_res(
-            &app.manifest_dir,
-            splash,
-            &res_dir,
-        )?;
+        println!("==> Generating Android resources and compiling with aapt2...");
+        super::resources::sync_android_resources(&app.manifest_dir, &manifest.app, &res_dir)?;
         run_checked(
             Command::new(&bt.aapt2)
                 .arg("compile")
@@ -351,6 +347,20 @@ pub(crate) fn build_android_view_apk(
     };
     let cxx_bytes = fs::read(&libs.libcxx_shared)
         .map_err(|e| format!("failed to read '{}': {e}", libs.libcxx_shared.display()))?;
+    let apk_assets_dir = work_dir.join("apk_assets");
+    if apk_assets_dir.exists() {
+        let _ = fs::remove_dir_all(&apk_assets_dir);
+    }
+    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+        manifest_dir: &app.manifest_dir,
+        bundle_root: &apk_assets_dir,
+        cdn_out_dir: out_dir,
+        assets: &manifest.assets,
+        bundle_is_assets_dir: true,
+    })?;
+    let staged_asset_entries =
+        crate::build::assets_stage::collect_apk_asset_zip_entries(&apk_assets_dir)?;
+
     let mut entries: Vec<(&str, &[u8])> = vec![
         ("classes.dex", &dex_bytes),
         ("lib/arm64-v8a/libnv_android_shell.so", &shell_bytes),
@@ -359,6 +369,9 @@ pub(crate) fn build_android_view_apk(
     ];
     if let Some(ref bytes) = app_bytes {
         entries.push(("lib/arm64-v8a/libnv_app.so", bytes.as_slice()));
+    }
+    for (zip_name, bytes) in &staged_asset_entries {
+        entries.push((zip_name.as_str(), bytes.as_slice()));
     }
     append_stored_entries_to_zip(&unsigned_apk, &entries)?;
 

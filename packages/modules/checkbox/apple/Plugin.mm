@@ -193,8 +193,10 @@ class CheckboxViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
 #if TARGET_OS_OSX
     const float sz = static_cast<float>(NV_CHECKBOX_BOX_SIZE_PX);
 #else
@@ -389,6 +391,10 @@ class CheckboxViewComponent final : public nv::apple::NativeViewComponent {
 
 std::shared_ptr<nv::apple::NativeViewComponent> make_checkbox_view_component() {
   return std::make_shared<CheckboxViewComponent>();
+}
+
+bool measure_checkbox_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return CheckboxViewComponent::measure_leaf_impl(input, out_w, out_h);
 }
 
 }  // namespace nv::checkbox::apple

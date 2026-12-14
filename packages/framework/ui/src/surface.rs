@@ -7,6 +7,7 @@
 //! prior property with zero stale styles.
 
 use nativeview_abi::ColorRgba;
+#[cfg(feature = "adaptive-paint")]
 pub use nativeview_adaptive_paint::{
     AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, SemanticTone, SystemColor,
     TypedStyleAdaptiveExt as AdaptiveStyleExt, TypedStyleAdaptiveExt,
@@ -16,9 +17,10 @@ use nativeview_tables::tables::{BoxShadow, TextAlign};
 
 /// Typed full visual surface specification emitted atomically by [`SurfaceStyleExt::surface`].
 ///
-/// Defaults to `C = ColorRgba` (zero-allocation fixed paint); pass [`AdaptiveColor`] or
-/// [`SystemColor`] directly or via [`TypedSurfaceStyle::adaptive`] for OS adaptive
-/// system colors and Light/Dark pairs.
+/// Defaults to `C = ColorRgba` (zero-allocation fixed paint); with the `adaptive-paint` feature
+/// enabled, pass `AdaptiveColor` or `SystemColor` directly or via `TypedSurfaceStyle::adaptive`
+/// to `AdaptiveSurfaceStyleExt::adaptive_surface` for OS adaptive system colors and Light/Dark
+/// pairs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypedSurfaceStyle<C = ColorRgba> {
     /// Background fill color.
@@ -49,6 +51,7 @@ impl Default for TypedSurfaceStyle<ColorRgba> {
     }
 }
 
+#[cfg(feature = "adaptive-paint")]
 impl TypedSurfaceStyle<ColorRgba> {
     /// Converts this fixed surface specification into an [`AdaptiveColor`] surface specification
     /// so individual channels can be overridden with OS system colors or Light/Dark pairs.
@@ -65,13 +68,7 @@ impl TypedSurfaceStyle<ColorRgba> {
     }
 }
 
-impl Default for TypedSurfaceStyle<AdaptiveColor> {
-    #[inline]
-    fn default() -> Self {
-        Self::adaptive()
-    }
-}
-
+#[cfg(feature = "adaptive-paint")]
 impl TypedSurfaceStyle<AdaptiveColor> {
     /// Creates a transparent [`AdaptiveColor`] surface specification ready for fluent channel
     /// overrides ([`Self::background`], [`Self::border`], [`Self::border_width`],
@@ -140,7 +137,7 @@ impl TypedSurfaceStyle<AdaptiveColor> {
 }
 
 /// Typed full text visual specification emitted atomically by [`SurfaceStyleExt::text_style`].
-/// No `Default`: text color always comes from the active theme or an explicit [`AdaptiveColor`].
+/// No `Default`: text color always comes from the active theme or an explicit `AdaptiveColor`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypedTextStyle<C = ColorRgba> {
     /// Foreground text color.
@@ -155,6 +152,7 @@ pub struct TypedTextStyle<C = ColorRgba> {
     pub opacity: f32,
 }
 
+#[cfg(feature = "adaptive-paint")]
 impl TypedTextStyle<ColorRgba> {
     /// Converts this fixed text specification into an [`AdaptiveColor`] text specification.
     #[inline]
@@ -169,6 +167,7 @@ impl TypedTextStyle<ColorRgba> {
     }
 }
 
+#[cfg(feature = "adaptive-paint")]
 impl TypedTextStyle<AdaptiveColor> {
     /// Creates an [`AdaptiveColor`] text specification with default weight (`400`), left alignment,
     /// and full opacity.
@@ -220,17 +219,53 @@ impl TypedTextStyle<AdaptiveColor> {
 }
 
 /// Extension trait adding deterministic full-surface and full-text helpers directly on [`TypedStyle`].
+///
+/// Signatures stay strictly invariant across Cargo features (`ColorRgba` fixed paint, zero heap
+/// allocations); enabling `adaptive-paint` adds `AdaptiveSurfaceStyleExt` without altering this
+/// trait or adding a second `Default` impl on [`TypedSurfaceStyle`].
 pub trait SurfaceStyleExt: Sized {
     /// Emits EVERY surface visual property explicitly with zero string formatting.
-    fn surface<C: Into<AdaptiveColor>>(self, s: TypedSurfaceStyle<C>) -> Self;
+    fn surface(self, s: TypedSurfaceStyle<ColorRgba>) -> Self;
 
     /// Emits EVERY text visual property explicitly with zero string formatting.
-    fn text_style<C: Into<AdaptiveColor>>(self, t: TypedTextStyle<C>) -> Self;
+    fn text_style(self, t: TypedTextStyle<ColorRgba>) -> Self;
 }
 
 impl SurfaceStyleExt for TypedStyle {
     #[inline]
-    fn surface<C: Into<AdaptiveColor>>(self, s: TypedSurfaceStyle<C>) -> Self {
+    fn surface(self, s: TypedSurfaceStyle<ColorRgba>) -> Self {
+        self.bg(s.background)
+            .border(s.border_width, s.border_color)
+            .radius(s.border_radius)
+            .opacity(s.opacity)
+            .box_shadows(s.box_shadow)
+    }
+
+    #[inline]
+    fn text_style(self, t: TypedTextStyle<ColorRgba>) -> Self {
+        self.color(t.color)
+            .font_size(t.font_size)
+            .font_weight(t.font_weight)
+            .text_align(t.text_align)
+            .opacity(t.opacity)
+    }
+}
+
+/// Additive extension trait adding OS adaptive full-surface and full-text helpers on [`TypedStyle`]
+/// when `feature = "adaptive-paint"` is enabled.
+#[cfg(feature = "adaptive-paint")]
+pub trait AdaptiveSurfaceStyleExt: Sized {
+    /// Emits EVERY surface visual property explicitly using an [`AdaptiveColor`] or [`SystemColor`].
+    fn adaptive_surface<C: Into<AdaptiveColor>>(self, s: TypedSurfaceStyle<C>) -> Self;
+
+    /// Emits EVERY text visual property explicitly using an [`AdaptiveColor`] or [`SystemColor`].
+    fn adaptive_text_style<C: Into<AdaptiveColor>>(self, t: TypedTextStyle<C>) -> Self;
+}
+
+#[cfg(feature = "adaptive-paint")]
+impl AdaptiveSurfaceStyleExt for TypedStyle {
+    #[inline]
+    fn adaptive_surface<C: Into<AdaptiveColor>>(self, s: TypedSurfaceStyle<C>) -> Self {
         self.bg_adaptive(s.background)
             .border_adaptive(s.border_width, s.border_color)
             .radius(s.border_radius)
@@ -239,11 +274,29 @@ impl SurfaceStyleExt for TypedStyle {
     }
 
     #[inline]
-    fn text_style<C: Into<AdaptiveColor>>(self, t: TypedTextStyle<C>) -> Self {
+    fn adaptive_text_style<C: Into<AdaptiveColor>>(self, t: TypedTextStyle<C>) -> Self {
         self.color_adaptive(t.color)
             .font_size(t.font_size)
             .font_weight(t.font_weight)
             .text_align(t.text_align)
             .opacity(t.opacity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn surface_style_ext_is_feature_invariant_with_default_surface() {
+        // Must compile identically both with and without `feature = "adaptive-paint"`.
+        let style = TypedStyle::new().surface(TypedSurfaceStyle::default());
+        let expected = TypedStyle::new()
+            .bg(ColorRgba::TRANSPARENT)
+            .border(0.0, ColorRgba::TRANSPARENT)
+            .radius(0.0)
+            .opacity(1.0)
+            .box_shadows(None);
+        assert_eq!(style, expected);
     }
 }

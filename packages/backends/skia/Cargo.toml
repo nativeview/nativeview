@@ -45,11 +45,11 @@ devtools = ["nativeview-compositor/devtools", "nativeview-engine/devtools"]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-engine = { workspace = true }
+nativeview-engine = { workspace = true, features = ["editing"] }
 nativeview-store = { workspace = true }
 nativeview-backend-headless = { workspace = true }
 nativeview-compositor = { workspace = true }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-resources = { workspace = true }
 cosmic-text = { workspace = true }
 sys-locale = "0.3"
@@ -108,6 +108,9 @@ windows = { version = "0.62.0", optional = true, features = [
     "Win32_System",
     "Win32_System_Threading",
 ] }
+
+[build-dependencies]
+cc = { workspace = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

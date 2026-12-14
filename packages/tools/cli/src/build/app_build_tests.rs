@@ -42,6 +42,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         HostShell::Macos,
         BuildProfile::Debug,
         true,
+        None,
         &["camera".into()],
     );
     assert_eq!(cache, PathBuf::from("/opt/nv/target/nv-hosts/macos-debug-camera"));
@@ -53,6 +54,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         BuildProfile::Debug,
         &["blur".into(), "camera".into()],
         Path::new("/opt/nv/target/debug/libnv_runtime.a"),
+        false,
         None,
         true,
         true,
@@ -73,6 +75,7 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
         BuildProfile::Release,
         &[],
         Path::new("/opt/nv/target/release/nv_runtime.lib"),
+        false,
         Some((
             Path::new("/opt/nv/target/release/nativeview_accessibility_windows.dll"),
             Path::new("/opt/nv/target/release/nativeview_accessibility_windows.dll.lib"),
@@ -195,7 +198,7 @@ linux = "skia"
 
     let args = desktop_shell_launch_args(
         HostShell::Skia,
-        Path::new("/out/libnativeview_camera_demo.so"),
+        Some(Path::new("/out/libnativeview_camera_demo.so")),
         &manifest,
         &["--backend".into(), "cpu".into()],
     );
@@ -599,12 +602,12 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     // Cache dir isolates `min_ios` + CMake configure args lock (including Apple Clang pins).
     let mods = vec!["camera".to_owned()];
     assert_eq!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, None, "17.0", &mods),
         PathBuf::from("/tmp/t/nv-hosts/ios-sim-shell-debug-ios17.0-camera")
     );
     assert_ne!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "17.0", &mods),
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, "18.0", &mods)
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, None, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), BuildProfile::Debug, true, None, "18.0", &mods)
     );
     let cfg = ios_sim_cmake_configure_args(
         Path::new("/sdk/hosts/ios-shell"),
@@ -612,6 +615,7 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
         BuildProfile::Debug,
         &mods,
         Path::new("/tmp/t/aarch64-apple-ios-sim/debug/libnv_runtime.a"),
+        false,
         "17.0",
         true,
     );
@@ -666,6 +670,9 @@ executable = "PkgTest"
             fake_bin,
             None,
             &signing,
+            false,
+            false,
+            None,
         )
         .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");
         assert!(out.dylib_path.is_none());
@@ -689,6 +696,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         package_name: "no-web-app".into(),
         package_version: "0.1.0".into(),
         lib_name: "no_web_app".into(),
+        has_rlib: false,
         has_web_feature: false,
         has_wasm_guest_feature: false,
         has_lockfile: false,
@@ -867,4 +875,96 @@ fn linux_de_detection_matrix_and_shell_override_precedence() {
         .unwrap(),
         (BuildTarget::Linux, Some(HostShell::Qt))
     );
+}
+
+#[test]
+fn ios_archive_upload_build_number_and_asc_auth_dry_run_plan() {
+    let root = cargo_env::find_workspace_root();
+    let scene_dir = root.join("packages/modules/app-scene/example");
+
+    // 1. --archive + --build-number
+    let archive_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(scene_dir.clone()),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            team: Some("A1B2C3D4E5".into()),
+            release: true,
+            build_number: Some("20260416.1".into()),
+            archive: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios --archive --build-number dry-run");
+    assert!(archive_plan.contains("build_num 20260416.1"), "plan:\n{archive_plan}");
+    assert!(archive_plan.contains("[4/4] xcodebuild archive"), "plan:\n{archive_plan}");
+    assert!(archive_plan.contains("-archivePath"), "plan:\n{archive_plan}");
+    assert!(archive_plan.contains(".xcarchive"), "plan:\n{archive_plan}");
+    assert!(archive_plan.contains("NV_SKIP_CARGO_PHASE=1 archive"), "plan:\n{archive_plan}");
+
+    // 2. --upload + --build-number + ASC auth
+    let upload_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(scene_dir.clone()),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            team: Some("A1B2C3D4E5".into()),
+            release: true,
+            build_number: Some("42".into()),
+            upload: true,
+            asc_key_path: Some(PathBuf::from("/tmp/AuthKey_ABC123.p8")),
+            asc_key_id: Some("ABC123DEF4".into()),
+            asc_issuer_id: Some("11111111-2222-3333-4444-555555555555".into()),
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios --upload dry-run");
+    assert!(upload_plan.contains("build_num 42"), "plan:\n{upload_plan}");
+    assert!(upload_plan.contains("[4/5] xcodebuild archive"), "plan:\n{upload_plan}");
+    assert!(
+        upload_plan.contains("[5/5] xcodebuild -exportArchive (upload -> App Store Connect)"),
+        "plan:\n{upload_plan}"
+    );
+    assert!(
+        upload_plan.contains("ExportOptions.plist (method=app-store-connect, destination=upload)"),
+        "plan:\n{upload_plan}"
+    );
+    assert!(
+        upload_plan.contains("-authenticationKeyPath /tmp/AuthKey_ABC123.p8"),
+        "plan:\n{upload_plan}"
+    );
+    assert!(upload_plan.contains("-authenticationKeyID ABC123DEF4"), "plan:\n{upload_plan}");
+    assert!(
+        upload_plan.contains("-authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555"),
+        "plan:\n{upload_plan}"
+    );
+
+    // 3. --export ad-hoc
+    let export_plan = run_build_command(
+        AppBuildOptions {
+            app_path: Some(scene_dir),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            team: Some("A1B2C3D4E5".into()),
+            release: true,
+            export: Some("ad-hoc".into()),
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios --export ad-hoc dry-run");
+    assert!(
+        export_plan.contains("[5/5] xcodebuild -exportArchive (method=ad-hoc)"),
+        "plan:\n{export_plan}"
+    );
+    assert!(
+        export_plan.contains("ExportOptions.plist (method=ad-hoc, destination=export)"),
+        "plan:\n{export_plan}"
+    );
+    assert!(export_plan.contains("-exportPath"), "plan:\n{export_plan}");
 }

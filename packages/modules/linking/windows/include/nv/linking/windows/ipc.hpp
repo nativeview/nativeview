@@ -24,7 +24,7 @@ inline constexpr uintptr_t kCopyDataMagic = 0x4E564C4Bu;
 /// Forwards `url` via `WM_COPYDATA` to an already-running instance listening on `channel_name`
 /// (or `%NV_LINKING_WIN_CHANNEL%` / default when empty). Returns `true` if delivered.
 [[nodiscard]] bool forward_url_to_instance(
-    std::string_view channel_name, std::string_view url) noexcept;
+    std::string_view channel_name, std::string_view url);
 
 /// RAII Win32 `HWND_MESSAGE` `WM_COPYDATA` single-instance listener backed by
 /// `nv_linking_win_install_inbound_hook`. Inactive (`valid() == false`) on non-Windows or when

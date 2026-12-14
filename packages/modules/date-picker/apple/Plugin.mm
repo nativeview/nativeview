@@ -319,8 +319,10 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
   bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+    return measure_leaf_impl(input, out_w, out_h);
+  }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
     float w = static_cast<float>(NV_DATE_PICKER_DEFAULT_WIDTH_PX);
     float h = static_cast<float>(NV_DATE_PICKER_DEFAULT_HEIGHT_PX);
@@ -589,10 +591,14 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
 std::shared_ptr<nv::apple::NativeViewComponent> make_date_picker_view_component() {
   return std::make_shared<DatePickerViewComponent>();
 }
+bool measure_date_picker_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
+  return DatePickerViewComponent::measure_leaf_impl(input, out_w, out_h);
+}
 
 }  // namespace nv::date_picker::apple
 #else
 namespace nv::date_picker::apple {
 std::shared_ptr<nv::apple::NativeViewComponent> make_date_picker_view_component() { return nullptr; }
+bool measure_date_picker_leaf(const NvLeafMeasureInput &, float &, float &) noexcept { return false; }
 }  // namespace nv::date_picker::apple
 #endif

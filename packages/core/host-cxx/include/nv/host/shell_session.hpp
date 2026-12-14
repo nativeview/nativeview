@@ -19,9 +19,13 @@
 #include <utility>
 #include <vector>
 
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+extern "C" const void* nv_get_interface(uint32_t interface_id);
+#endif
+
 namespace nv::host {
 
-/// Loads the shared `AppModule` (from `--dylib` or built-in `CounterApp`) when not pairing.
+/// Loads the shared `AppModule` (from `--dylib`, statically linked `nv_get_interface`, or built-in `CounterApp`) when not pairing.
 [[nodiscard]] inline std::optional<AppModule> load_launch_module(
     const NvRuntimeApi* api, const LaunchOptions& o, std::string_view tag) {
   if (!o.pair_uri.empty()) return std::nullopt;
@@ -30,7 +34,11 @@ namespace nv::host {
     std::cerr << "[" << tag << "] loading '" << o.dylib_path << "' failed\n";
     return std::nullopt;
   }
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+  return AppModule::from_interface(api, &nv_get_interface);
+#else
   return AppModule::from_interface(api, &demo::CounterApp::get_interface);
+#endif
 }
 
 /// Attaches the requested app source (paired, shared `AppModule`, or built-in demo) to `host`.
@@ -53,7 +61,11 @@ inline bool attach_launch_app(
     return false;
   }
   if (!o.dylib_path.empty()) return false;
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+  return host.attach_interface(&nv_get_interface);
+#else
   return host.attach_interface(&demo::CounterApp::get_interface);
+#endif
 }
 
 /// Forwards `o.props` (`--prop`, `--demo`, `--theme`, `--chrome`) into the attached app via

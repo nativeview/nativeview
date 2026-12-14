@@ -305,6 +305,7 @@ test('inherited Typography resolution and per-table EventSet on SceneReader', ()
   assert.equal(NV_LAYOUT_EVENT.RESIZE, 1);
   assert.equal(NV_SCROLL_EVENT.SCROLL, 0);
   assert.equal(NV_SCROLL_EVENT.SNAP, 1);
+  assert.equal(NV_SCROLL_EVENT.PREPARE, 2);
 });
 
 test('FieldSpec 8-arg validation hardening', () => {

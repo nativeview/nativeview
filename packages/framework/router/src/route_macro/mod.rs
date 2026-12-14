@@ -1,0 +1,519 @@
+//! Zero-proc-macro declarative [`define_routes!`] macro implementation.
+
+/// Zero-proc-macro declarative route definition macro generating a typed `enum` and its
+/// [`crate::Routable`] implementation.
+///
+/// Supports:
+/// - Static segments: `#[route("/settings/profile", title = "Profile")]`
+/// - Typed path parameters via `FromStr`: `#[route("/issues/:id")] Issue { id: u64 }`
+/// - Catch-all wildcards: `#[route("/docs/*slug")] Docs { slug: String }`
+/// - Required and optional query parameters (`#[query]` / `#[query("custom_key")]`)
+/// - Optional `#fragment` capture (`#[fragment] hash: Option<String>`)
+///
+/// # Example
+/// ```rust
+/// use nativeview_router::{define_routes, QueryParams, Routable};
+///
+/// define_routes! {
+///     pub enum AppRoute {
+///         #[route("/", title = "Home")]
+///         Home,
+///         #[route("/issues/:id", title = "Issue")]
+///         Issue {
+///             id: u64,
+///             #[query]
+///             tab: Option<String>,
+///         },
+///         #[route("/docs/*slug", title = "Docs")]
+///         Docs { slug: String },
+///     }
+/// }
+///
+/// let parsed = AppRoute::parse_uri("/issues/42?tab=comments").unwrap();
+/// assert_eq!(parsed, AppRoute::Issue { id: 42, tab: Some("comments".into()) });
+/// assert_eq!(parsed.to_path(), "/issues/42?tab=comments");
+/// ```
+#[macro_export]
+macro_rules! define_routes {
+    (
+        $(#[$enum_meta:meta])*
+        $vis:vis enum $name:ident {
+            $($body:tt)*
+        }
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta [ $(#[$enum_meta])* ]
+            vis [ $vis ]
+            name [ $name ]
+            parsed []
+            cur_cfgs []
+            cur_meta []
+            cur_route []
+            rest [ $($body)* ]
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nv_define_routes_parse_variants {
+    (
+        enum_meta [ $(#[$enum_meta:meta])* ]
+        vis [ $vis:vis ]
+        name [ $name:ident ]
+        parsed [
+            $(
+                variant {
+                    cfgs [ $(#[cfg($($cfg:tt)*)])* ]
+                    meta [ $(#[$var_meta:meta])* ]
+                    pat [ $pat:literal ]
+                    title [ $($title:literal)? ]
+                    ident [ $variant:ident ]
+                    pat_tail [ $($pat_tail:tt)* ]
+                    struct_fields [ $($struct_fields:tt)* ]
+                    raw_fields [ $($raw_fields:tt)* ]
+                }
+            )*
+        ]
+        cur_cfgs []
+        cur_meta []
+        cur_route []
+        rest []
+    ) => {
+        $crate::__nv_define_routes_emit_enum! {
+            meta [ $(#[$enum_meta])* ]
+            vis [ $vis ]
+            name [ $name ]
+            variants [
+                $(
+                    variant {
+                        meta [ $(#[cfg($($cfg)*)])* $(#[$var_meta])* ]
+                        ident [ $variant ]
+                        struct_fields [ $($struct_fields)* ]
+                    }
+                )*
+            ]
+        }
+
+        #[allow(deprecated)]
+        impl $crate::Routable for $name {
+            fn parse_path(path: &str, query: &$crate::QueryParams) -> ::core::option::Option<Self> {
+                let _ = (path, query);
+                $(
+                    $(#[cfg($($cfg)*)])*
+                    if let ::core::option::Option::Some(matched) =
+                        $crate::route::__private::match_route_pattern($pat, path)
+                    {
+                        if let ::core::option::Option::Some(route) =
+                            $crate::__nv_define_routes_parse_variant!(
+                                $name,
+                                $variant,
+                                matched,
+                                query,
+                                [ $($struct_fields)* ]
+                            )
+                        {
+                            return ::core::option::Option::Some(route);
+                        }
+                    }
+                )*
+                ::core::option::Option::None
+            }
+
+            fn to_path(&self) -> ::std::string::String {
+                $crate::__nv_define_routes_emit_to_path! {
+                    self_val = self,
+                    name = $name,
+                    arms [
+                        $(
+                            arm {
+                                cfgs [ $(#[cfg($($cfg)*)])* ]
+                                variant [ $variant ]
+                                pat [ $pat ]
+                                struct_fields [ $($struct_fields)* ]
+                                raw_fields [ $($raw_fields)* ]
+                            }
+                        )*
+                    ]
+                }
+            }
+
+            fn title(&self) -> ::core::option::Option<&'static str> {
+                match *self {
+                    $(
+                        $(#[cfg($($cfg)*)])*
+                        $name::$variant $($pat_tail)* => $crate::__nv_define_routes_opt_lit!($($title)?),
+                    )*
+                }
+            }
+
+            fn route_pattern(&self) -> ::core::option::Option<&'static str> {
+                match *self {
+                    $(
+                        $(#[cfg($($cfg)*)])*
+                        $name::$variant $($pat_tail)* => ::core::option::Option::Some($pat),
+                    )*
+                }
+            }
+        }
+    };
+    // Fast paths combining common doc / cfg / route / variant sequences into 1 recursion step
+    // so 50+ variant enums stay well under Rust's default `recursion_limit = 128`.
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs [ $($cur_cfgs:tt)* ] cur_meta [ $($cur_meta:tt)* ] cur_route []
+        rest [
+            #[doc = $doc:expr]
+            #[cfg($($cfg:tt)*)]
+            #[route($pat:literal $(, title = $title:literal)?)]
+            $variant:ident { $($fields:tt)* }
+            $(, $($tail:tt)*)?
+        ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs [ $($cur_cfgs)* #[cfg($($cfg)*)] ]
+                    meta [ $($cur_meta)* #[doc = $doc] ]
+                    pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail [ { .. } ]
+                    struct_fields [ { $($fields)* } ]
+                    raw_fields [ $($fields)* ]
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs [ $($cur_cfgs:tt)* ] cur_meta [ $($cur_meta:tt)* ] cur_route []
+        rest [
+            #[doc = $doc:expr]
+            #[cfg($($cfg:tt)*)]
+            #[route($pat:literal $(, title = $title:literal)?)]
+            $variant:ident
+            $(, $($tail:tt)*)?
+        ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs [ $($cur_cfgs)* #[cfg($($cfg)*)] ]
+                    meta [ $($cur_meta)* #[doc = $doc] ]
+                    pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail []
+                    struct_fields []
+                    raw_fields []
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs [ $($cur_cfgs:tt)* ] cur_meta [ $($cur_meta:tt)* ] cur_route []
+        rest [
+            #[doc = $doc:expr]
+            #[route($pat:literal $(, title = $title:literal)?)]
+            $variant:ident { $($fields:tt)* }
+            $(, $($tail:tt)*)?
+        ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs [ $($cur_cfgs)* ]
+                    meta [ $($cur_meta)* #[doc = $doc] ]
+                    pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail [ { .. } ]
+                    struct_fields [ { $($fields)* } ]
+                    raw_fields [ $($fields)* ]
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs [ $($cur_cfgs:tt)* ] cur_meta [ $($cur_meta:tt)* ] cur_route []
+        rest [
+            #[doc = $doc:expr]
+            #[route($pat:literal $(, title = $title:literal)?)]
+            $variant:ident
+            $(, $($tail:tt)*)?
+        ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs [ $($cur_cfgs)* ]
+                    meta [ $($cur_meta)* #[doc = $doc] ]
+                    pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail []
+                    struct_fields []
+                    raw_fields []
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs [ $($cur_cfgs:tt)* ] cur_meta $cur_meta:tt cur_route []
+        rest [
+            #[cfg($($cfg:tt)*)]
+            #[route($pat:literal $(, title = $title:literal)?)]
+            $variant:ident { $($fields:tt)* }
+            $(, $($tail:tt)*)?
+        ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs [ $($cur_cfgs)* #[cfg($($cfg)*)] ]
+                    meta $cur_meta
+                    pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail [ { .. } ]
+                    struct_fields [ { $($fields)* } ]
+                    raw_fields [ $($fields)* ]
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs [ $($cur_cfgs:tt)* ] cur_meta $cur_meta:tt cur_route []
+        rest [
+            #[cfg($($cfg:tt)*)]
+            #[route($pat:literal $(, title = $title:literal)?)]
+            $variant:ident
+            $(, $($tail:tt)*)?
+        ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs [ $($cur_cfgs)* #[cfg($($cfg)*)] ]
+                    meta $cur_meta
+                    pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail []
+                    struct_fields []
+                    raw_fields []
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs $cur_cfgs:tt cur_meta $cur_meta:tt cur_route []
+        rest [
+            #[route($pat:literal $(, title = $title:literal)?)]
+            $variant:ident { $($fields:tt)* }
+            $(, $($tail:tt)*)?
+        ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs $cur_cfgs meta $cur_meta
+                    pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail [ { .. } ]
+                    struct_fields [ { $($fields)* } ]
+                    raw_fields [ $($fields)* ]
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs $cur_cfgs:tt cur_meta $cur_meta:tt cur_route []
+        rest [
+            #[route($pat:literal $(, title = $title:literal)?)]
+            $variant:ident
+            $(, $($tail:tt)*)?
+        ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs $cur_cfgs meta $cur_meta
+                    pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail []
+                    struct_fields []
+                    raw_fields []
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    // Batch consecutive doc comments to keep recursion shallow on multi-line docs.
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed $parsed:tt
+        cur_cfgs $cur_cfgs:tt cur_meta [ $($cur_meta:tt)* ] cur_route $cur_route:tt
+        rest [ #[doc = $d1:expr] #[doc = $d2:expr] #[doc = $d3:expr] #[doc = $d4:expr] $($tail:tt)* ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name parsed $parsed
+            cur_cfgs $cur_cfgs
+            cur_meta [ $($cur_meta)* #[doc = $d1] #[doc = $d2] #[doc = $d3] #[doc = $d4] ]
+            cur_route $cur_route
+            rest [ $($tail)* ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed $parsed:tt
+        cur_cfgs $cur_cfgs:tt cur_meta [ $($cur_meta:tt)* ] cur_route $cur_route:tt
+        rest [ #[doc = $d1:expr] #[doc = $d2:expr] $($tail:tt)* ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name parsed $parsed
+            cur_cfgs $cur_cfgs
+            cur_meta [ $($cur_meta)* #[doc = $d1] #[doc = $d2] ]
+            cur_route $cur_route
+            rest [ $($tail)* ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed $parsed:tt
+        cur_cfgs [ $($cur_cfgs:tt)* ] cur_meta $cur_meta:tt cur_route $cur_route:tt
+        rest [ #[cfg($($cfg:tt)*)] $($tail:tt)* ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name parsed $parsed
+            cur_cfgs [ $($cur_cfgs)* #[cfg($($cfg)*)] ] cur_meta $cur_meta cur_route $cur_route
+            rest [ $($tail)* ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed $parsed:tt
+        cur_cfgs $cur_cfgs:tt cur_meta $cur_meta:tt cur_route []
+        rest [ #[route($pat:literal $(, title = $title:literal)?)] $($tail:tt)* ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name parsed $parsed
+            cur_cfgs $cur_cfgs cur_meta $cur_meta
+            cur_route [ pat [ $pat ] title [ $($title)? ] ]
+            rest [ $($tail)* ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed $parsed:tt
+        cur_cfgs $cur_cfgs:tt cur_meta [ $($cur_meta:tt)* ] cur_route $cur_route:tt
+        rest [ #[$other_meta:meta] $($tail:tt)* ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name parsed $parsed
+            cur_cfgs $cur_cfgs cur_meta [ $($cur_meta)* #[$other_meta] ] cur_route $cur_route
+            rest [ $($tail)* ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs $cur_cfgs:tt cur_meta $cur_meta:tt
+        cur_route [ pat [ $pat:literal ] title [ $($title:literal)? ] ]
+        rest [ $variant:ident { $($fields:tt)* } $(, $($tail:tt)*)? ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs $cur_cfgs meta $cur_meta pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail [ { .. } ]
+                    struct_fields [ { $($fields)* } ]
+                    raw_fields [ $($fields)* ]
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+    (
+        enum_meta $enum_meta:tt vis $vis:tt name $name:tt parsed [ $($parsed:tt)* ]
+        cur_cfgs $cur_cfgs:tt cur_meta $cur_meta:tt
+        cur_route [ pat [ $pat:literal ] title [ $($title:literal)? ] ]
+        rest [ $variant:ident $(, $($tail:tt)*)? ]
+    ) => {
+        $crate::__nv_define_routes_parse_variants! {
+            enum_meta $enum_meta vis $vis name $name
+            parsed [
+                $($parsed)*
+                variant {
+                    cfgs $cur_cfgs meta $cur_meta pat [ $pat ] title [ $($title)? ]
+                    ident [ $variant ]
+                    pat_tail []
+                    struct_fields []
+                    raw_fields []
+                }
+            ]
+            cur_cfgs [] cur_meta [] cur_route []
+            rest [ $($($tail)*)? ]
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nv_define_routes_emit_enum {
+    (
+        meta [ $(#[$enum_meta:meta])* ]
+        vis [ $vis:vis ]
+        name [ $name:ident ]
+        variants [
+            $(
+                variant {
+                    meta [ $(#[$var_meta:meta])* ]
+                    ident [ $variant:ident ]
+                    struct_fields [ $( { $( $(#[$fattr:meta])* $f:ident : $ty:ty ),* $(,)? } )? ]
+                }
+            )*
+        ]
+    ) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        $(#[$enum_meta])*
+        $vis enum $name {
+            $(
+                $(#[$var_meta])*
+                $variant $( { $($f : $ty,)* } )?,
+            )*
+        }
+    };
+}
+
+mod emit;

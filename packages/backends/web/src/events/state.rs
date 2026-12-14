@@ -335,6 +335,13 @@ impl WebEventState {
             .has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Snap)
     }
 
+    /// Whether any live node subscribes to `ScrollEvent::Prepare`.
+    #[inline]
+    pub fn want_scroll_prepare_listener(&self) -> bool {
+        self.tracker
+            .has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Prepare)
+    }
+
     /// Whether `id` subscribes to `LayoutEvent::Layout` or `LayoutEvent::Resize`.
     #[inline]
     pub fn listens_any_layout(&self, id: NodeId) -> bool {
@@ -457,9 +464,10 @@ pub fn resolve_focus_dispatch(
     st.listens::<Interaction>(target_id, event).then_some(target_id)
 }
 
-/// Resolves the target [`NodeId`] for a non-bubbling DOM `scroll` / `scrollsnapchange` event
-/// from an innermost-first `data-nv-id` chain. Only the owning target node (`chain.first()`)
-/// matches, preventing nested inner scrollers from misattributing events to outer ancestors.
+/// Resolves the target [`NodeId`] for a non-bubbling DOM `scroll` / `scrollsnapchange` / `prepare`
+/// event from an innermost-first `data-nv-id` chain. Only the owning target node (`chain.first()`)
+/// matches, preventing nested inner scrollers from misattributing events to outer ancestors, and
+/// any disabled target or ancestor suppresses dispatch.
 #[inline]
 pub fn resolve_scroll_dispatch(
     st: &WebEventState,
@@ -467,6 +475,9 @@ pub fn resolve_scroll_dispatch(
     kind: nativeview_abi::ScrollEvent,
 ) -> Option<NodeId> {
     let target_id = chain_ids.next()?;
+    if st.is_disabled(target_id) || chain_ids.any(|id| st.is_disabled(id)) {
+        return None;
+    }
     st.listens::<Scroll>(target_id, kind).then_some(target_id)
 }
 
@@ -478,6 +489,16 @@ pub fn resolve_scroll_snap_dispatch(
     chain_ids: impl Iterator<Item = NodeId>,
 ) -> Option<NodeId> {
     resolve_scroll_dispatch(st, chain_ids, nativeview_abi::ScrollEvent::Snap)
+}
+
+/// Resolves the target [`NodeId`] for a non-bubbling `ScrollEvent::Prepare` event from an
+/// innermost-first `data-nv-id` chain.
+#[inline]
+pub fn resolve_scroll_prepare_dispatch(
+    st: &WebEventState,
+    chain_ids: impl Iterator<Item = NodeId>,
+) -> Option<NodeId> {
+    resolve_scroll_dispatch(st, chain_ids, nativeview_abi::ScrollEvent::Prepare)
 }
 
 /// Returns `true` when an `<a href="...">` explicitly opts out of client-side SPA interception

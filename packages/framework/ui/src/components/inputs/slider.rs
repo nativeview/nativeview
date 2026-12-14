@@ -20,7 +20,9 @@ use crate::components::control_chrome::{
     join_describedby, slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style,
     use_is_rtl, SliderMetrics,
 };
-use crate::components::form_view::{use_form_value, HiddenInput};
+use crate::components::form_view::use_form_value;
+#[cfg(feature = "text-input")]
+use crate::components::form_view::HiddenInput;
 use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
 use crate::components::layout::ScaledRow;
 use crate::components::pan::{PanNodeExt, PanPhase};
@@ -216,6 +218,7 @@ pub fn Slider(
         merge_aria_describedby(join_describedby(own, desc_id), tip_ctx).map(Cow::Owned)
     }));
 
+    #[cfg(feature = "text-input")]
     let hidden_field = name.map(|field| {
         HiddenInput::builder()
             .name(field)
@@ -224,6 +227,10 @@ pub fn Slider(
             })))
             .build()
     });
+    #[cfg(not(feature = "text-input"))]
+    let hidden_field = {
+        let _ = name;
+    };
 
     let desc_view = Show::new(
         move || error_copy.get().is_some(),

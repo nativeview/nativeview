@@ -76,6 +76,11 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
 /// `NativeViewComponent`) on this host's reconciler.
 - (void)registerTablePlugin:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+/// Registers (or replaces by `descriptor.table_key`) a lazy component plugin factory (and optional
+/// stateless C leaf measurer) without allocating or loading its Objective-C classes until needed.
+- (void)registerLazyTablePlugin:(nv::apple::LazyPluginDescriptor)descriptor;
+@property (nonatomic, readonly) NSUInteger registeredPluginCount;
+@property (nonatomic, readonly) NSUInteger materializedPluginCount;
 #endif
 /// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
 - (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;
@@ -112,6 +117,13 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
                                  y:(float)y
                       contentWidth:(float)contentWidth
                      contentHeight:(float)contentHeight;
+/// Dispatches a speculative `NV_SCROLL_EVENT_PREPARE` lookahead rect when the scroll node
+/// subscribes (`NV_SCROLL_EVENT_SET_PREPARE`). Never mutates runtime `scroll_offset`.
+- (void)dispatchScrollPrepareOnNodeId:(uint32_t)nodeId
+                                    x:(float)x
+                                    y:(float)y
+                                width:(float)width
+                               height:(float)height;
 /// Dispatches one typed module-table `NvEvent` (`payloadCount` <= 6) and pumps the runtime.
 /// Deferred to the next main-queue turn when invoked during reconcile.
 - (void)dispatchTableEvent:(uint32_t)eventId

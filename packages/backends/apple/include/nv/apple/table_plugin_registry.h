@@ -22,8 +22,11 @@ namespace nv::apple {
 struct RegisteredComponent {
   uint64_t key = 0u;
   uint8_t tag_id = 0u;
+  int32_t priority = 0;
   uint64_t order = 0u;
   std::shared_ptr<ComponentPlugin> plugin;
+  std::shared_ptr<ComponentPlugin> (*factory)(void *) = nullptr;
+  void *factory_ctx = nullptr;
 };
 
 class TablePluginRegistry {
@@ -34,22 +37,13 @@ class TablePluginRegistry {
   bool add(std::shared_ptr<ComponentPlugin> plugin) {
     if (!plugin) return false;
     const uint64_t key = plugin->table_key();
-    uint8_t tag_id = 0u;
-    for (uint32_t tries = 0u; tries < kMaxTagId && tag_id == 0u; ++tries) {
-      if (next_tag_id_ == 0u || next_tag_id_ > kMaxTagId) next_tag_id_ = 1u;
-      const uint8_t cand = next_tag_id_++;
-      if (std::none_of(entries_.begin(), entries_.end(),
-                       [cand](const RegisteredComponent &e) { return e.tag_id == cand; })) tag_id = cand;
-    }
-    if (tag_id == 0u) return false;
-    std::erase_if(entries_, [key](const RegisteredComponent &e) { return e.key == key; });
-    entries_.push_back(RegisteredComponent{key, tag_id, next_order_++, std::move(plugin)});
-    std::stable_sort(entries_.begin(), entries_.end(), [](const RegisteredComponent &a, const RegisteredComponent &b) {
-      return a.plugin->priority() != b.plugin->priority() ? a.plugin->priority() > b.plugin->priority()
-                                                          : a.order < b.order;
-    });
-    ++revision_;
-    return true;
+    const int32_t prio = plugin->priority();
+    return insert_entry(key, prio, std::move(plugin), nullptr, nullptr);
+  }
+
+  bool add_lazy(LazyPluginDescriptor desc) {
+    if (desc.table_key == 0u || desc.factory == nullptr) return false;
+    return insert_entry(desc.table_key, desc.priority, nullptr, desc.factory, desc.ctx);
   }
 
   void bind(const nv::host::SceneReader &scene) noexcept {
@@ -61,10 +55,26 @@ class TablePluginRegistry {
       priority_count_ = 0u;
     }
     for (RegisteredComponent &entry : entries_) {
-      entry.plugin->bind(scene);
-      if (!rebuild) continue;
+      if (!rebuild) {
+        if (entry.plugin) entry.plugin->bind(scene);
+        continue;
+      }
       const auto tbl = scene.find_table(nv::host::Key64{entry.key});
-      if (!tbl || tbl->slot() >= kMaxSlots) continue;
+      if (!tbl || tbl->slot() >= kMaxSlots) {
+        if (entry.plugin) entry.plugin->bind(scene);
+        continue;
+      }
+      if (!entry.plugin && entry.factory != nullptr) {
+        try {
+          entry.plugin = entry.factory(entry.factory_ctx);
+        } catch (...) {
+          entry.plugin.reset();
+        }
+        entry.factory = nullptr;
+        entry.factory_ctx = nullptr;
+      }
+      if (!entry.plugin) continue;
+      entry.plugin->bind(scene);
       const uint8_t s = static_cast<uint8_t>(tbl->slot());
       by_slot_[s] = &entry;
       if (entry.plugin->kind() == PluginKind::NativeView) {
@@ -78,17 +88,30 @@ class TablePluginRegistry {
     bound_revision_ = revision_;
   }
 
+  [[nodiscard]] size_t registered_count() const noexcept { return entries_.size(); }
+  [[nodiscard]] size_t materialized_count() const noexcept {
+    size_t n = 0u;
+    for (const RegisteredComponent &e : entries_) {
+      if (e.plugin != nullptr) ++n;
+    }
+    return n;
+  }
+
   [[nodiscard]] const RegisteredComponent *at_slot(uint8_t slot) const noexcept {
     return slot < kMaxSlots ? by_slot_[slot] : nullptr;
   }
   [[nodiscard]] bool has_slot(uint8_t slot) const noexcept { return at_slot(slot) != nullptr; }
   [[nodiscard]] PaintComponent *paint_at(uint8_t slot) const noexcept {
     const RegisteredComponent *e = at_slot(slot);
-    return e && e->plugin->kind() == PluginKind::Paint ? static_cast<PaintComponent *>(e->plugin.get()) : nullptr;
+    return e && e->plugin && e->plugin->kind() == PluginKind::Paint
+               ? static_cast<PaintComponent *>(e->plugin.get())
+               : nullptr;
   }
   [[nodiscard]] NativeViewComponent *native_view_at(uint8_t slot) const noexcept {
     const RegisteredComponent *e = at_slot(slot);
-    return e && e->plugin->kind() == PluginKind::NativeView ? static_cast<NativeViewComponent *>(e->plugin.get()) : nullptr;
+    return e && e->plugin && e->plugin->kind() == PluginKind::NativeView
+               ? static_cast<NativeViewComponent *>(e->plugin.get())
+               : nullptr;
   }
   [[nodiscard]] bool has_native_views() const noexcept { return priority_count_ != 0u; }
 
@@ -111,17 +134,21 @@ class TablePluginRegistry {
 
   void clear_paint_state() noexcept {
     for (const RegisteredComponent &e : entries_)
-      if (e.plugin->kind() == PluginKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->clear();
+      if (e.plugin && e.plugin->kind() == PluginKind::Paint)
+        static_cast<PaintComponent *>(e.plugin.get())->clear();
   }
   void clear_all_plugins() noexcept {
-    for (const RegisteredComponent &e : entries_) e.plugin->clear();
+    for (const RegisteredComponent &e : entries_)
+      if (e.plugin) e.plugin->clear();
   }
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
-    for (const RegisteredComponent &e : entries_) e.plugin->on_memory_pressure(level);
+    for (const RegisteredComponent &e : entries_)
+      if (e.plugin) e.plugin->on_memory_pressure(level);
   }
   void prune_paint_state(const nv::host::SceneReader &scene) noexcept {
     for (const RegisteredComponent &e : entries_)
-      if (e.plugin->kind() == PluginKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->prune_inactive(scene);
+      if (e.plugin && e.plugin->kind() == PluginKind::Paint)
+        static_cast<PaintComponent *>(e.plugin.get())->prune_inactive(scene);
   }
   void resync_paint_nodes(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
                           std::vector<uint32_t> &extra, const std::unordered_set<uint32_t> &prepared,
@@ -146,6 +173,29 @@ class TablePluginRegistry {
   }
 
  private:
+  bool insert_entry(uint64_t key, int32_t priority, std::shared_ptr<ComponentPlugin> plugin,
+                    std::shared_ptr<ComponentPlugin> (*factory)(void *), void *factory_ctx) {
+    uint8_t tag_id = 0u;
+    for (uint32_t tries = 0u; tries < kMaxTagId && tag_id == 0u; ++tries) {
+      if (next_tag_id_ == 0u || next_tag_id_ > kMaxTagId) next_tag_id_ = 1u;
+      const uint8_t cand = next_tag_id_++;
+      if (std::none_of(entries_.begin(), entries_.end(),
+                       [cand](const RegisteredComponent &e) { return e.tag_id == cand; })) {
+        tag_id = cand;
+      }
+    }
+    if (tag_id == 0u) return false;
+    std::erase_if(entries_, [key](const RegisteredComponent &e) { return e.key == key; });
+    entries_.push_back(RegisteredComponent{key, tag_id, priority, next_order_++, std::move(plugin),
+                                           factory, factory_ctx});
+    std::stable_sort(entries_.begin(), entries_.end(),
+                     [](const RegisteredComponent &a, const RegisteredComponent &b) {
+                       return a.priority != b.priority ? a.priority > b.priority : a.order < b.order;
+                     });
+    ++revision_;
+    return true;
+  }
+
   std::vector<RegisteredComponent> entries_;
   std::array<const RegisteredComponent *, kMaxSlots> by_slot_{};
   std::array<uint32_t, 4> view_mask_{};

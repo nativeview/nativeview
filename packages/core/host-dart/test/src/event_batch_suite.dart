@@ -247,6 +247,14 @@ void runEventBatch(Check c) {
   c.eq(snap.scrollEvent, NvScrollEvent.snap, 'scrollSnap enum');
   c.eq((snap.nodeId, snap.x, snap.y, snap.width, snap.height), (25, 320.0, 0.0, 960.0, 200.0), 'scrollSnap fields');
 
+  // Scroll prepare.
+  final prepDec = EventBatch.fromWireBytes(
+    EventBatch.encode([RuntimeEvent.scrollPrepare(25, 0.0, 600.0, 400.0, 900.0, timestampUs: 118)]).toWireBytes(),
+  ).decodeEvents();
+  c.eq(prepDec.length, 1, 'scrollPrepare count');
+  c.eq(prepDec[0].scrollEvent, NvScrollEvent.prepare, 'scrollPrepare enum');
+  c.eq((prepDec[0].nodeId, prepDec[0].x, prepDec[0].y, prepDec[0].width, prepDec[0].height), (25, 0.0, 600.0, 400.0, 900.0), 'scrollPrepare fields');
+
   c.throwsA<BinCodecException>(
     () => EventBatch.encode([RuntimeEvent.tableText(customTable, 5, '\uD800')]),
     'lone surrogate tableText',

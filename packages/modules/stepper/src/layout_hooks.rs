@@ -61,7 +61,7 @@ impl LeafMeasureHook for StepperMeasureHook {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::sync::Arc;
 

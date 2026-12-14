@@ -20,7 +20,7 @@ use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
 
-use crate::spec::LinkingContract;
+use crate::spec::{AppClipOverlayPosition, LinkingContract};
 
 nativeview_abi::nv_policy! {
     /// Incoming deep-link queue and validation caps (`nativeview_linking::contract`).
@@ -140,6 +140,26 @@ impl LinkingContract for LinkingRules {
                 return Ok(Some(if url.len() == raw.len() { raw } else { url.to_owned() }));
             }
         }
+    }
+
+    #[inline]
+    fn is_app_clip(mut next: impl FnMut() -> Result<bool, NvModStatus>) -> Result<bool, NvModStatus> {
+        next()
+    }
+
+    #[inline]
+    fn present_app_clip_overlay(
+        position: AppClipOverlayPosition,
+        mut next: impl FnMut(AppClipOverlayPosition) -> Result<(), NvModStatus>,
+    ) -> Result<(), NvModStatus> {
+        next(position)
+    }
+
+    #[inline]
+    fn dismiss_app_clip_overlay(
+        mut next: impl FnMut() -> Result<(), NvModStatus>,
+    ) -> Result<(), NvModStatus> {
+        next()
     }
 }
 

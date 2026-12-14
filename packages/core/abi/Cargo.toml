@@ -15,8 +15,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["wire"]
-wire = ["serde"]
+default = ["wire", "serde"]
+wire = []
 serde = ["dep:serde"]
 
 [dependencies]

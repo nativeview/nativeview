@@ -206,3 +206,53 @@ fn dir_attr_transitions_and_plugin_ownership_precedence() {
     assert_eq!(s.take_resync(), vec![A]);
     assert_eq!(s.attr(A, CoreAttr::Dir, None), AttrWrite::Remove);
 }
+
+#[test]
+fn adopted_seeded_skips_matching_and_absent_attrs_while_removing_stale_ones() {
+    let mut s = shadow();
+    s.adopted_seeded(A, s.tag_key(None, "IMG"), None);
+    s.seed_adopted_attr(A, "data-nv-id", "2", false);
+    s.seed_adopted_attr(A, "data-nv-root", "", false);
+    s.seed_adopted_attr(A, "class", "nv-a nv-b", false);
+    s.seed_adopted_attr(A, "id", "hero", false);
+    s.seed_adopted_attr(A, "data-testid", "stale-tid", false);
+    s.seed_adopted_attr(A, "aria-label", "Hero", false);
+    s.seed_adopted_attr(A, "role", "img", false);
+    s.seed_adopted_attr(A, "src", "/img/hero.webp", false);
+    s.seed_adopted_attr(A, "width", "800", false);
+    s.seed_adopted_attr(A, "open", "", false);
+
+    // Matching core & class attrs produce no DOM writes; absent core attrs are NOT removed.
+    assert_eq!(s.class(A, "nv-a nv-b"), AttrWrite::Keep);
+    assert_eq!(s.attr(A, CoreAttr::Id, Some("hero")), AttrWrite::Keep);
+    assert_eq!(s.attr(A, CoreAttr::Style, None), AttrWrite::Keep);
+    assert_eq!(s.attr(A, CoreAttr::Slot, None), AttrWrite::Keep);
+    // Stale seeded attr is removed when store has None; changed attr is updated.
+    assert_eq!(s.attr(A, CoreAttr::TestId, None), AttrWrite::Remove);
+    assert_eq!(s.attr(A, CoreAttr::Id, Some("hero-2")), AttrWrite::Set);
+
+    // Only seeded ARIA attrs are marked present; matching ones skip writes, stale ones remove.
+    let label_idx = aria_idx("aria-label");
+    let role_idx = aria_idx("role");
+    let busy_idx = aria_idx("aria-busy");
+    assert_eq!(s.aria_present(A), (1u32 << label_idx) | (1u32 << role_idx));
+    assert!(!s.aria_attr(A, label_idx, Some("Hero")));
+    assert!(!s.aria_attr(A, busy_idx, None));
+    assert!(s.aria_attr(A, role_idx, None));
+
+    // Plugin SSR attrs match once (one-shot), mismatch writes, and `open` is never skipped.
+    assert!(s.take_matching_ssr_attr(A, "src", "/img/hero.webp"));
+    assert!(!s.take_matching_ssr_attr(A, "src", "/img/hero.webp"));
+    assert!(!s.take_matching_ssr_attr(A, "width", "640"));
+    assert!(!s.take_matching_ssr_attr(A, "open", ""));
+    assert!(!s.take_matching_ssr_attr(A, "data-nv-id", "2"));
+
+    // Own text still canonicalizes once on adopted elements.
+    assert_eq!(s.text(A, "caption"), TextWrite::Canonicalize);
+    assert_eq!(s.text(A, "caption"), TextWrite::Keep);
+
+    // `clear_ssr_attrs` drops any remaining unconsumed plugin SSR records.
+    s.seed_adopted_attr(A, "alt", "Hero", false);
+    s.clear_ssr_attrs();
+    assert!(!s.take_matching_ssr_attr(A, "alt", "Hero"));
+}

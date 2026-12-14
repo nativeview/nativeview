@@ -18,13 +18,16 @@ use crate::css::{write_compositor_css, NV_BASE_RESET_CSS};
 use crate::event_replay::{pre_hydration_replay_script_tag, ReplayScope};
 use crate::html::{
     close_html_element, is_void_html_tag, push_attr_escaped, push_style_css_escaped,
-    push_text_escaped, write_attr, write_style_nonce_attr,
+    push_stylesheet_links, push_text_escaped, write_attr, write_style_nonce_attr,
 };
 use crate::ssr_stream::{AncestorTag, StreamShellState};
 use crate::streaming::StreamingError;
 use crate::stylesheet::StyleSheetCache;
 use crate::table_system::write_plugin_and_core_ssr_attrs;
 use crate::WebBackend;
+
+/// Marks the class list emitted on a custom element before it upgrades and appends tokens.
+pub use crate::html::CUSTOM_CLASS_HASH_ATTR;
 
 /// Output produced by [`WebBackend::render_ssr`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,21 +67,39 @@ pub struct SsrDocumentOptions {
     pub og_image: Option<String>,
     /// Optional `<html lang="...">` tag (defaults to `"en"`).
     pub lang: Option<String>,
+    /// External stylesheets in cascade order, before `head_extra`.
+    pub stylesheet_links: Vec<String>,
     /// Optional raw HTML appended inside `<head>`.
     pub head_extra: Option<String>,
     /// Optional raw HTML `<script>` tags appended before `</body>`.
     pub body_scripts: Option<String>,
     /// When `true`, injects the inline `<script data-nv-replay>` pre-hydration capture script.
     pub enable_event_replay: bool,
+    /// When `true`, omits the default `@view-transition{navigation:auto}` rule from the document.
+    pub disable_view_transitions: bool,
     /// Optional per-request CSP `nonce` stamped onto emitted `<style>` tags.
     pub style_nonce: Option<String>,
 }
 
 impl SsrDocumentOptions {
+    /// Links a trusted app stylesheet before `head_extra`. Blank URLs are ignored.
+    /// The renderer escapes each URL as an HTML attribute and preserves call order.
+    pub fn with_stylesheet_link(mut self, href: impl Into<String>) -> Self {
+        add_stylesheet_link(&mut self.stylesheet_links, href);
+        self
+    }
+
     /// Sets an opt-in per-request CSP `nonce` stamped onto emitted `<style>` elements.
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
         self.style_nonce = non_empty_string(nonce);
         self
+    }
+}
+
+fn add_stylesheet_link(links: &mut Vec<String>, href: impl Into<String>) {
+    let href = href.into();
+    if !href.trim().is_empty() {
+        links.push(href);
     }
 }
 
@@ -98,11 +119,98 @@ pub(crate) fn push_hashes_csv(hashes: &[String], out: &mut String) {
     }
 }
 
+/// Spec-safe CSS minifier: strips comments outside strings, collapses whitespace, and trims
+/// redundant spaces around structural punctuation while preserving UTF-8, descendant
+/// pseudo-selectors (`div :hover`), and `calc(...)` arithmetic spacing.
+pub fn minify_css(css: &str) -> String {
+    let bytes = css.as_bytes();
+    let mut out = String::with_capacity(css.len());
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    let mut pending_space = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !b.is_ascii() {
+            if pending_space && !out.is_empty() {
+                let prev = out.as_bytes()[out.len() - 1];
+                if !matches!(prev, b'{' | b'}' | b';' | b':' | b',' | b'>' | b'~' | b'(') {
+                    out.push(' ');
+                }
+            }
+            pending_space = false;
+            let ch = css[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if let Some(q) = quote {
+            out.push(b as char);
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 1;
+                let ch = css[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            pending_space = true;
+            i += 1;
+            continue;
+        }
+        let no_space_before = matches!(b, b'{' | b'}' | b';' | b',' | b'>' | b'~' | b')');
+        if b == b'}' && out.ends_with(';') {
+            out.pop();
+        }
+        if pending_space && !out.is_empty() && !no_space_before {
+            let prev = out.as_bytes()[out.len() - 1];
+            let no_space_after_prev =
+                matches!(prev, b'{' | b'}' | b';' | b':' | b',' | b'>' | b'~' | b'(');
+            if !no_space_after_prev {
+                out.push(' ');
+            }
+        }
+        pending_space = false;
+        if b == b'\'' || b == b'"' {
+            quote = Some(b);
+        }
+        out.push(b as char);
+        i += 1;
+    }
+    out
+}
+
 /// Appends `<style data-nv-base[ nonce]>` with breakout-escaped reset CSS.
 pub(crate) fn push_base_style_tag(ssr: &SsrOutput, nonce: Option<&str>, out: &mut String) {
+    push_base_style_tag_with_vt(ssr, nonce, true, out);
+}
+
+pub(crate) fn push_base_style_tag_with_vt(
+    ssr: &SsrOutput,
+    nonce: Option<&str>,
+    view_transitions: bool,
+    out: &mut String,
+) {
     out.push_str("<style data-nv-base");
     write_style_nonce_attr(nonce, out);
     out.push('>');
+    if view_transitions {
+        out.push_str("@view-transition{navigation:auto}");
+    }
     push_style_css_escaped(ssr.base_css, out);
     out.push_str("</style>");
 }
@@ -201,8 +309,9 @@ impl WebBackend {
                 doc.push_str("\">");
             }
         }
-        push_base_style_tag(ssr, nonce, &mut doc);
+        push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
         push_ssr_style_tag(ssr, nonce, &mut doc);
+        push_stylesheet_links(&opts.stylesheet_links, &mut doc);
         if let Some(ref extra) = opts.head_extra {
             doc.push_str(extra);
         }
@@ -262,6 +371,10 @@ impl WebBackend {
         }
         if !resolved.classes.is_empty() {
             write_attr("class", &resolved.classes, out);
+            if tag.contains('-') {
+                let hash = nativeview_abi::xxh64(resolved.classes.as_bytes(), 0);
+                let _ = write!(out, " {CUSTOM_CLASS_HASH_ATTR}=\"{hash:016x}\"");
+            }
         }
 
         // Inline style: compositor properties + fallback + plugin inline CSS
@@ -269,7 +382,9 @@ impl WebBackend {
         if !resolved.inline_fallback.is_empty() {
             inline.push_str(&resolved.inline_fallback);
         }
-        write_compositor_css(store, id, &mut inline);
+        if !resolved.compositor_in_stylesheet {
+            write_compositor_css(store, id, &mut inline);
+        }
         let inline_mask = active & registry.inline_css_mask();
         if inline_mask != 0 {
             registry.for_each_in_mask(inline_mask, |sys| {
@@ -339,6 +454,38 @@ mod format_doc_tests {
     use super::*;
 
     #[test]
+    fn stylesheet_links_are_independent_of_head_extra_on_both_paths() {
+        use super::streaming::{StreamingDocumentOptions, write_document_head};
+
+        let mut opts = SsrDocumentOptions::default().with_stylesheet_link(" \t");
+        let mut stream = StreamingDocumentOptions::default().with_stylesheet_link("\n");
+        assert_eq!(opts, SsrDocumentOptions::default());
+        assert_eq!(stream, StreamingDocumentOptions::default());
+
+        for href in [" /assets/base.css ", "  ", "/theme.css?mode=\"a\"&v=1"] {
+            opts = opts.with_stylesheet_link(href);
+            stream = stream.with_stylesheet_link(href);
+        }
+        assert_eq!(opts.stylesheet_links.len(), 2);
+        assert_eq!(opts.stylesheet_links, stream.stylesheet_links);
+        assert!(opts.head_extra.is_none());
+        opts.head_extra = Some("<meta name=\"app\">".into());
+        stream.head_extra = opts.head_extra.clone();
+
+        let mut streamed = String::new();
+        write_document_head(&stream, "", None, &mut streamed);
+        let doc = WebBackend::new().render_ssr_document(&NodeStore::new(), &opts);
+        for html in [doc, streamed] {
+            assert!(html.contains(concat!(
+                "<link rel=\"stylesheet\" href=\"/assets/base.css\">\n",
+                "<link rel=\"stylesheet\" href=\"/theme.css?mode=&quot;a&quot;&amp;v=1\">\n",
+                "<meta name=\"app\">",
+            )));
+            assert_eq!(html.matches("rel=\"stylesheet\"").count(), 2);
+        }
+    }
+
+    #[test]
     fn format_ssr_document_matches_render_ssr_document_byte_for_byte() {
         let mut store = NodeStore::new();
         {
@@ -356,14 +503,44 @@ mod format_doc_tests {
             canonical_url: Some("https://nativeview.org/docs/".to_owned()),
             og_image: Some("https://nativeview.org/og.png".to_owned()),
             lang: Some("en".to_owned()),
+            stylesheet_links: vec!["/site.css".into()],
             head_extra: Some("<style data-extra>body{margin:0}</style>".to_owned()),
             body_scripts: Some("<script>console.log(1)</script>".to_owned()),
             enable_event_replay: true,
+            disable_view_transitions: false,
             style_nonce: Some("abc123".to_owned()),
         };
         let via_render = web.render_ssr_document(&store, &opts);
         let ssr = web.render_ssr(&store);
         let via_format = WebBackend::format_ssr_document(&ssr, &opts);
         assert_eq!(via_format, via_render);
+        assert!(via_format.contains("@view-transition{navigation:auto}"));
+    }
+
+    #[test]
+    fn minify_css_preserves_strings_calc_and_descendant_pseudos() {
+        let input = "/* comment */\n.a, .b > :hover {\n  width: calc(100% - 20px);\n  content: \"a : b /* kept */ →\";\n}\n";
+        let out = minify_css(input);
+        assert_eq!(
+            out,
+            ".a,.b>:hover{width:calc(100% - 20px);content:\"a : b /* kept */ →\"}"
+        );
+        assert_eq!(minify_css("div :hover { color: red; }"), "div :hover{color:red}");
+    }
+
+    #[test]
+    fn view_transitions_enabled_by_default_and_opt_out_supported() {
+        let store = NodeStore::new();
+        let web = WebBackend::new();
+        let default_doc = web.render_ssr_document(&store, &SsrDocumentOptions::default());
+        assert!(default_doc.contains("@view-transition{navigation:auto}"));
+        let opt_out = web.render_ssr_document(
+            &store,
+            &SsrDocumentOptions {
+                disable_view_transitions: true,
+                ..Default::default()
+            },
+        );
+        assert!(!opt_out.contains("@view-transition"));
     }
 }

@@ -2,8 +2,10 @@
 //! table (4 polarities × 4 brands, all `const`).
 
 use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
+#[cfg(feature = "charts")]
 use nativeview_charts::ChartPalette;
 use nativeview_interop::ThemeContext;
+#[cfg(feature = "charts")]
 use nativeview_store::Rgba;
 use nativeview_interop::traits::{TextScale, UiDensity};
 
@@ -206,6 +208,7 @@ pub struct Theme {
     /// Syntax-highlighting token colors.
     pub syntax: Syntax,
     /// Palette for data-visualization charts.
+    #[cfg(feature = "charts")]
     pub charts: ChartPalette,
     /// Modal backdrop scrim color.
     pub scrim: ColorRgba,
@@ -243,6 +246,7 @@ pub(super) const fn syntax_hue(p: Polarity, hue: f32) -> ColorRgba {
     Oklch::new(l, c, hue).to_srgb()
 }
 
+#[cfg(feature = "charts")]
 #[inline]
 pub(super) const fn to_rgba(c: ColorRgba) -> Rgba {
     Rgba::new(c.r, c.g, c.b, c.a)
@@ -282,9 +286,7 @@ impl Theme {
 
     /// Generates every token for `polarity` and `brand` from the shared base scales.
     pub const fn build(polarity: Polarity, brand: AppBrand) -> Self {
-        if matches!(brand, AppBrand::Editorial) {
-            return super::editorial::build_editorial(polarity);
-        }
+        if matches!(brand, AppBrand::Editorial) { return super::editorial::build_editorial(polarity); }
         Self::build_on(polarity, brand, NeutralTint::DEFAULT)
     }
 
@@ -363,6 +365,7 @@ impl Theme {
                 diff_add: success.text,
                 diff_del: danger.text,
             },
+            #[cfg(feature = "charts")]
             charts: ChartPalette {
                 bg: to_rgba(base),
                 surface: to_rgba(raised),
@@ -414,6 +417,7 @@ impl Theme {
         border: Border,
         status: Status,
         syntax: Syntax,
+        #[cfg(feature = "charts")]
         charts: ChartPalette,
         scrim: ColorRgba,
         elevation: Elevation,
@@ -435,6 +439,7 @@ impl Theme {
             border,
             status,
             syntax,
+            #[cfg(feature = "charts")]
             charts,
             scrim,
             elevation,
@@ -457,7 +462,8 @@ impl Theme {
         self.text.link = tone.text;
         self.text.on_accent = tone.on_solid;
         self.border.focus = Tone::focus(self.polarity, accent);
-        self.charts.focus = to_rgba(self.border.focus);
+        #[cfg(feature = "charts")]
+        { self.charts.focus = to_rgba(self.border.focus); }
         let selected_a = match self.polarity {
             Polarity::Light => 0x24,
             Polarity::Dark => 0x2e,
@@ -483,12 +489,8 @@ impl Theme {
         self.syntax.plain = reference.syntax.plain;
         self.syntax.comment = reference.syntax.comment;
         self.syntax.punctuation = reference.syntax.punctuation;
-        self.charts.bg = reference.charts.bg;
-        self.charts.surface = reference.charts.surface;
-        self.charts.grid = reference.charts.grid;
-        self.charts.axis = reference.charts.axis;
-        self.charts.text = reference.charts.text;
-        self.charts.text_muted = reference.charts.text_muted;
+        #[cfg(feature = "charts")]
+        { self.charts = ChartPalette { focus: self.charts.focus, threshold: self.charts.threshold, series: self.charts.series, ..reference.charts }; }
         self.scrim = reference.scrim;
         self
     }

@@ -1,14 +1,20 @@
-# Standard Android Pack (`packages/packs/standard-android`)
+# Standard Android pack
 
-Standalone Android Compose pack (`io.github.nativeview:nativeview-standard-android`) composing the module-free `packages/backends/android` and `packages/backends/compose` backends with the 7 standard Direct-FFI Android OS-module leaves (`app-scene`, `clipboard`, `filesystem`, `haptics`, `linking`, `secure-store`, `system-env`).
+`nv build -t android --shell compose` uses `NvHostActivity` from `io.github.nativeview:nativeview-standard-android`. The activity loads the bundled app, registers Android services before the first surface starts, and forwards chooser results and configuration changes. It also supports hot reload and `nv pair`.
 
-## Contents
+## Sharing and playback
 
-- `NvAndroidDirectHosts`: Activity-scoped process singleton wiring the Direct-FFI OS leaves into `libnv_runtime`.
-- `NvHostActivity`: reusable Compose `ComponentActivity` for bundled `libnv_app.so`, hot-reload, or `nv pair` sessions.
+Resolve the clients from the active Rust view with `use_direct_host()`.
 
-## Tests
+- Call `DirectShareClient` with a `SharePayload` containing text, a URL, `content://` URIs, or absolute paths to regular files staged under `cacheDir/nv_share/` in `file_paths`. The standard Compose pack maps staged files through `NvShareFileProvider` with read-only grants and rejects arbitrary paths and `file://` attachments. See the [share example](../../modules/share/example/src/actions.rs).
+- Create a session with `DirectVideoClient::create_session`, then bind its ID to the node with `tx.edit::<VideoPlayer>(node).session_id(id)`. For local media, use an encoded URL such as `file:///data/user/0/com.example.app/files/My%20clip.mp4` pointing to an app-readable file. Close the session when playback is no longer needed. See the [video example](../../modules/video/example/src/app.rs).
+
+When embedding a custom Compose surface, acquire `NvAndroidDirectHosts.acquireForActivity(this)` during `onCreate`. Use `lease.hosts.composeRegistry()` for each surface so its video views use the registered player. Forward share results to `lease.hosts.share.onActivityResult` and pass unhandled results to the superclass. Close the lease after all of the activity's runtime surfaces have closed.
+
+## JVM tests
+
+Run from the repository root with an Android SDK installed.
 
 ```bash
-packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon
+./scripts/test-android.sh :nativeview-standard-android:testDebugUnitTest :nativeview-video-compose:testDebugUnitTest
 ```

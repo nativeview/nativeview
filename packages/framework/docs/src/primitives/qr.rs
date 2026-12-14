@@ -192,18 +192,39 @@ pub fn active_public_url(state: DocsState) -> Option<String> {
     state.with_untracked(|s| s.config.public_url(s.active_route.as_str()))
 }
 
+/// Formats a Native View Companion deep link (`nv://open?url=<percent-encoded>`) for `public_url`.
+#[must_use]
+pub fn companion_open_url(public_url: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(14 + public_url.len() * 2);
+    out.push_str("nv://open?url=");
+    for &b in public_url.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0F) as usize] as char);
+        }
+    }
+    out
+}
+
 /// "Try on phone": a quiet button opening a QR code of the active page's public URL. Renders
 /// nothing when the site has no public URL.
 #[component]
 pub fn DeviceHandoffQr(
     /// Test-id prefix (several may be mounted at once).
     id: String,
+    /// Where the QR popover opens relative to its trigger.
+    #[prop(default = PopoverPlacement::AboveEnd)]
+    placement: PopoverPlacement,
 ) -> impl View {
     let state = use_docs_state();
     if active_public_url(state).is_none() {
         return AnyView::empty();
     }
-    let popover = Popover::new(id, "Open this page on your phone").width(|| 236.0).placement(PopoverPlacement::AboveEnd);
+    let popover = Popover::new(id, "Open this page on your phone").width(|| 236.0).placement(placement);
     let open = popover.open_signal();
     let trigger = Node::new()
         .group()
@@ -279,5 +300,17 @@ mod tests {
             (xy.next().expect("x"), xy.next().expect("y"))
         });
         assert!(origins.all(|(x, y)| (4..m.size() + 4).contains(&x) && (4..m.size() + 4).contains(&y)));
+    }
+
+    #[test]
+    fn companion_open_url_percent_encodes_public_url() {
+        assert_eq!(
+            companion_open_url("https://nativeview.org/docs/modules/camera"),
+            "nv://open?url=https%3A%2F%2Fnativeview.org%2Fdocs%2Fmodules%2Fcamera"
+        );
+        assert_eq!(
+            companion_open_url("https://nativeview.org/"),
+            "nv://open?url=https%3A%2F%2Fnativeview.org%2F"
+        );
     }
 }

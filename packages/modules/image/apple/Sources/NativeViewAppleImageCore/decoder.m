@@ -1,6 +1,7 @@
 #import "nv/image/apple/core.h"
 
 #include <nv/assets/apple.h>
+#include <nv/assets/apple_remote.h>
 #include <nv/image/nv_image_cache_policy.generated.h>
 
 #import <Foundation/Foundation.h>
@@ -339,8 +340,14 @@ bool nv_apple_image_decode_source(const char *src, size_t len, CGSize target, Nv
       const bool ok = nv_decode_cg(cgSrc, target, fit, expB, out); CFRelease(cgSrc); return ok;
     }
     if (nv_ci_prefix(src, len, "asset://")) {
-      // Bundled resources (`nativeview-assets` policy): NSBundle root, traversal/symlink containment, byte cap.
-      NSData *bytes = nv_asset_apple_read_in_root(nv_asset_apple_root(), src, len, NV_ASSET_DEFAULT_MAX_BYTES, NULL, NULL);
+      // Bundled resources (`nativeview-assets` policy): NSBundle root, traversal/symlink containment, byte cap,
+      // with automatic `NVAM0001` manifest CDN fallback on `NV_ASSET_NOT_FOUND` only.
+      NSString *root = nv_asset_apple_root();
+      NvAssetStatus status = NV_ASSET_OK;
+      NSData *bytes = nv_asset_apple_read_in_root(root, src, len, NV_ASSET_DEFAULT_MAX_BYTES, &status, NULL);
+      if (!bytes.length && status == NV_ASSET_NOT_FOUND) {
+        bytes = nv_asset_apple_read_remote_in_root(root, src, len, NV_ASSET_DEFAULT_MAX_BYTES);
+      }
       return bytes.length && nv_apple_image_decode_data((const uint8_t *)bytes.bytes, bytes.length, target, fit, expB, out);
     }
     if (nv_ci_prefix(src, len, "http://") || nv_ci_prefix(src, len, "https://")) {

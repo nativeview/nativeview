@@ -277,7 +277,7 @@ impl HtmlDsdProjection {
         config: HtmlDsdConfig,
         live_active: Arc<AtomicBool>,
     ) -> Self {
-        if backend.table_registry().get(StreamBoundary::slot()).is_none() {
+        if !backend.table_registry().contains(StreamBoundary::slot()) {
             backend.table_registry_mut().register(StreamBoundaryWebSystem);
         }
         live_active.store(false, Ordering::Release);

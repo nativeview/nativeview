@@ -30,7 +30,6 @@ mod skip;
 #[cfg(test)]
 mod tests;
 
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -123,7 +122,11 @@ fn css_transform(tf: Transform2D, out: &mut String) {
     out.push_str("px,");
     write_f32(out, tf.translate_y);
     // Scales need more than the 3 decimals of `write_f32`: 0.001 of a 2000 px box is 2 px.
-    let _ = write!(out, "px) scale({:.5},{:.5}) rotate(", tf.scale_x, tf.scale_y);
+    out.push_str("px) scale(");
+    nativeview_abi::num::write_f32_fixed(out, tf.scale_x, 5);
+    out.push(',');
+    nativeview_abi::num::write_f32_fixed(out, tf.scale_y, 5);
+    out.push_str(") rotate(");
     write_f32(out, tf.rotate_deg);
     out.push_str("deg)");
 }

@@ -322,6 +322,29 @@ final class RuntimeEvent {
           timestamp: timestamp,
         );
 
+  /// Speculative content rect ([x], [y], [width], [height]) to pre-mount around the viewport.
+  RuntimeEvent.scrollPrepare(
+    int nodeId,
+    double x,
+    double y,
+    double width,
+    double height, {
+    int surfaceId = 0,
+    int timestampUs = 0,
+    Key64? timestamp,
+  }) : this(
+          table: nvTableScroll,
+          event: NvScrollEvent.prepare.code,
+          surfaceId: surfaceId,
+          nodeId: nodeId,
+          x: x,
+          y: y,
+          width: width,
+          height: height,
+          timestampUs: timestampUs,
+          timestamp: timestamp,
+        );
+
   const RuntimeEvent.layout(
     int nodeId,
     double x,

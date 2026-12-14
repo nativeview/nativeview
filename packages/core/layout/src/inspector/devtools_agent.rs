@@ -130,7 +130,7 @@ impl StackingStyleSource for DirectStoreStyle {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "taffy"))]
 mod tests {
     use super::*;
     use crate::{LaidOutScene, TaffyStoreLayout};

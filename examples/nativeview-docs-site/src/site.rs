@@ -88,6 +88,11 @@ pub const CUSTOM_ROUTES: &[CustomRouteMeta] = &[
         title: "NV Kitchen Sink Gallery — Native View Engine",
         description: "Interactive showcase of every nativeview-ui component, theme/density/i18n switching, Canvas draw lists, and ErrorBoundary recovery.",
     },
+    CustomRouteMeta {
+        route: "/download",
+        title: "Download Native View Companion — Native View Engine",
+        description: "Install the Native View Companion Shell for macOS, iOS, Android, Windows, and Linux to open nativeview.org URLs and pair with cargo nv dev --companion.",
+    },
 ];
 
 /// Zero-alloc ASCII case-insensitive substring check used by `/progress` and `/benchmarks` filters.
@@ -167,6 +172,7 @@ pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> Do
         .with_brand_mark("NV")
         .with_github_repo(GITHUB_REPO_URL)
         .with_site_url(SITE_URL)
+        .with_companion_download_url("/download")
         .with_native_package("nativeview-docs-site-cdylib")
         .with_edit_base_url(GITHUB_EDIT_BASE_URL)
         .with_edit_repo_paths(

@@ -7,6 +7,14 @@ use nativeview_store::{ChangeSet, NodeStore};
 use super::DomOverlayCommitCtx;
 use crate::WebBackend;
 
+impl WebBackend {
+    /// Returns `true` when queued DOM or table-plugin events have not yet been drained.
+    #[inline]
+    pub fn has_pending_events(&self) -> bool {
+        !self.pending_events.borrow().is_empty() || !self.renderer.events.is_empty()
+    }
+}
+
 impl StoreBackend for WebBackend {
     fn name(&self) -> &'static str {
         "web"
@@ -22,7 +30,7 @@ impl StoreBackend for WebBackend {
         store: &NodeStore,
         changes: &ChangeSet,
     ) -> Result<BackendApplyStats, BackendError> {
-        #[cfg(feature = "hydrate")]
+        #[cfg(all(feature = "hydrate", any(target_arch = "wasm32", feature = "ssr")))]
         let hydration = self.pair_pending_hydration(store);
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -72,11 +80,11 @@ impl StoreBackend for WebBackend {
         {
             // Keep stylesheet rules warm for newly created / non-composite-touched nodes.
             self.warm_stylesheet(store, changes);
-            #[cfg(feature = "hydrate")]
+            #[cfg(all(feature = "hydrate", feature = "ssr"))]
             self.sync_native_dom(store, changes, hydration.as_ref());
         }
 
-        #[cfg(feature = "hydrate")]
+        #[cfg(all(feature = "hydrate", any(target_arch = "wasm32", feature = "ssr")))]
         self.finish_hydration(store, hydration);
 
         if let Some(slot) = self.overlay_layer.as_deref_mut() {

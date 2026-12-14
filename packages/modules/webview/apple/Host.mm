@@ -51,24 +51,35 @@ void current_url_sink(void* ctx, const char* utf8, size_t len) noexcept {
 AppleWebViewHost::AppleWebViewHost() noexcept : AppleWebViewHost(false) {}
 
 AppleWebViewHost::AppleWebViewHost(bool isolated) noexcept
-    : registry_(isolated ? nv_webview_apple_registry_create()
-                         : nv_webview_apple_registry_shared()),
+    : registry_(isolated ? nv_webview_apple_registry_create() : nullptr),
       owns_registry_(isolated) {}
 
-AppleWebViewHost::~AppleWebViewHost() {
-  setEventSink(NvDirectEventSink{nullptr, nullptr});
-  if (owns_registry_ && registry_ != nullptr) {
-    nv_webview_apple_registry_destroy(registry_);
-    registry_ = nullptr;
+NvWebViewAppleRegistry* AppleWebViewHost::ensureRegistry() const noexcept {
+  if (auto* reg = registry_.load(std::memory_order_acquire); reg != nullptr) return reg;
+  std::lock_guard<std::mutex> lock(init_mu_);
+  if (auto* reg = registry_.load(std::memory_order_relaxed); reg != nullptr) return reg;
+  if (destroyed_) return nullptr;
+  auto* created = nv_webview_apple_registry_shared();
+  const auto sink = snapshotSink();
+  if (sink.emit_fn != nullptr) {
+    const_cast<AppleWebViewHost*>(this)->bindCallbacks(created, sink);
   }
+  registry_.store(created, std::memory_order_release);
+  return created;
 }
 
-void AppleWebViewHost::setEventSink(NvDirectEventSink sink) noexcept {
-  {
-    std::lock_guard<std::mutex> lock(sink_mu_);
-    event_sink_ = sink;
+NvWebViewAppleRegistry* AppleWebViewHost::requireRegistry() const {
+  auto* reg = ensureRegistry();
+  if (reg == nullptr) {
+    throw_status(NV_MOD_INTERNAL_ERROR, "Apple WebView host destroyed");
   }
-  if (registry_ == nullptr) return;
+  return reg;
+}
+
+NvWebViewAppleRegistry* AppleWebViewHost::registry() const noexcept { return ensureRegistry(); }
+
+void AppleWebViewHost::bindCallbacks(NvWebViewAppleRegistry* reg, NvDirectEventSink sink) noexcept {
+  if (reg == nullptr) return;
   if (sink.emit_fn != nullptr) {
     NvWebViewAppleEventCallbacks cbs{};
     cbs.ctx = this;
@@ -76,9 +87,40 @@ void AppleWebViewHost::setEventSink(NvDirectEventSink sink) noexcept {
     cbs.on_load_end = &AppleWebViewHost::onLoadEndCb;
     cbs.on_error = &AppleWebViewHost::onErrorCb;
     cbs.on_message = &AppleWebViewHost::onMessageCb;
-    nv_webview_apple_set_event_callbacks(registry_, cbs);
+    nv_webview_apple_set_event_callbacks(reg, cbs);
   } else {
-    nv_webview_apple_clear_callbacks(registry_, this);
+    nv_webview_apple_clear_callbacks(reg, this);
+  }
+}
+
+AppleWebViewHost::~AppleWebViewHost() {
+  NvWebViewAppleRegistry* reg = nullptr;
+  {
+    std::lock_guard<std::mutex> init_lock(init_mu_);
+    destroyed_ = true;
+    {
+      std::lock_guard<std::mutex> sink_lock(sink_mu_);
+      event_sink_ = NvDirectEventSink{nullptr, nullptr};
+    }
+    reg = registry_.exchange(nullptr, std::memory_order_acq_rel);
+    if (reg != nullptr) {
+      nv_webview_apple_clear_callbacks(reg, this);
+    }
+  }
+  if (owns_registry_ && reg != nullptr) {
+    nv_webview_apple_registry_destroy(reg);
+  }
+}
+
+void AppleWebViewHost::setEventSink(NvDirectEventSink sink) noexcept {
+  std::lock_guard<std::mutex> init_lock(init_mu_);
+  if (destroyed_) return;
+  {
+    std::lock_guard<std::mutex> sink_lock(sink_mu_);
+    event_sink_ = sink;
+  }
+  if (auto* reg = registry_.load(std::memory_order_relaxed); reg != nullptr) {
+    bindCallbacks(reg, sink);
   }
 }
 
@@ -155,7 +197,7 @@ uint32_t AppleWebViewHost::createSession(NvSurfaceToken surface,
   const char* part_ptr = has_part ? config.dataPartition->data() : nullptr;
   const size_t part_len = has_part ? config.dataPartition->size() : 0u;
   const int32_t st = nv_webview_apple_create_session(
-      registry_, surface.surface_id, surface.reload_gen, config.initialUrl.data(),
+      requireRegistry(), surface.surface_id, surface.reload_gen, config.initialUrl.data(),
       config.initialUrl.size(), config.allowsBackForward, config.javascriptEnabled, ua_ptr, ua_len,
       has_part, part_ptr, part_len, config.ephemeral, &sid);
   check_status(st, "Apple WebView createSession failed");
@@ -164,13 +206,13 @@ uint32_t AppleWebViewHost::createSession(NvSurfaceToken surface,
 
 void AppleWebViewHost::closeSession(NvSurfaceToken surface, uint32_t sessionId) {
   check_status(
-      nv_webview_apple_close_session(registry_, surface.surface_id, surface.reload_gen, sessionId),
+      nv_webview_apple_close_session(requireRegistry(), surface.surface_id, surface.reload_gen, sessionId),
       "Apple WebView closeSession failed");
 }
 
 void AppleWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId,
                                 std::string_view url) {
-  check_status(nv_webview_apple_navigate(registry_, surface.surface_id, surface.reload_gen,
+  check_status(nv_webview_apple_navigate(requireRegistry(), surface.surface_id, surface.reload_gen,
                                           sessionId, url.data(), url.size()),
                "Apple WebView navigate failed");
 }
@@ -179,46 +221,46 @@ void AppleWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std:
                                 const std::optional<std::string>& baseUrl) {
   const char* base_ptr = baseUrl.has_value() ? baseUrl->data() : nullptr;
   const size_t base_len = baseUrl.has_value() ? baseUrl->size() : 0u;
-  check_status(nv_webview_apple_load_html(registry_, surface.surface_id, surface.reload_gen,
+  check_status(nv_webview_apple_load_html(requireRegistry(), surface.surface_id, surface.reload_gen,
                                            sessionId, html.data(), html.size(), base_ptr, base_len),
                "Apple WebView loadHtml failed");
 }
 
 void AppleWebViewHost::reload(NvSurfaceToken surface, uint32_t sessionId) {
   check_status(
-      nv_webview_apple_reload(registry_, surface.surface_id, surface.reload_gen, sessionId),
+      nv_webview_apple_reload(requireRegistry(), surface.surface_id, surface.reload_gen, sessionId),
       "Apple WebView reload failed");
 }
 
 void AppleWebViewHost::stopLoading(NvSurfaceToken surface, uint32_t sessionId) {
   check_status(
-      nv_webview_apple_stop_loading(registry_, surface.surface_id, surface.reload_gen, sessionId),
+      nv_webview_apple_stop_loading(requireRegistry(), surface.surface_id, surface.reload_gen, sessionId),
       "Apple WebView stopLoading failed");
 }
 
 void AppleWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
   check_status(
-      nv_webview_apple_go_back(registry_, surface.surface_id, surface.reload_gen, sessionId),
+      nv_webview_apple_go_back(requireRegistry(), surface.surface_id, surface.reload_gen, sessionId),
       "Apple WebView goBack failed");
 }
 
 void AppleWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
   check_status(
-      nv_webview_apple_go_forward(registry_, surface.surface_id, surface.reload_gen, sessionId),
+      nv_webview_apple_go_forward(requireRegistry(), surface.surface_id, surface.reload_gen, sessionId),
       "Apple WebView goForward failed");
 }
 
 void AppleWebViewHost::setAllowsBackForward(NvSurfaceToken surface, uint32_t sessionId,
                                             bool enabled) {
   check_status(nv_webview_apple_set_allows_back_forward(
-                   registry_, surface.surface_id, surface.reload_gen, sessionId, enabled),
+                   requireRegistry(), surface.surface_id, surface.reload_gen, sessionId, enabled),
                "Apple WebView setAllowsBackForward failed");
 }
 
 nv::hybrid::WebViewNavigationState AppleWebViewHost::navigationState(NvSurfaceToken surface,
                                                                       uint32_t sessionId) {
   NvWebViewAppleNavState raw{};
-  check_status(nv_webview_apple_navigation_state(registry_, surface.surface_id, surface.reload_gen,
+  check_status(nv_webview_apple_navigation_state(requireRegistry(), surface.surface_id, surface.reload_gen,
                                                   sessionId, &raw),
                "Apple WebView navigationState failed");
   nv::hybrid::WebViewNavigationState out{};
@@ -232,7 +274,7 @@ nv::hybrid::WebViewNavigationState AppleWebViewHost::navigationState(NvSurfaceTo
 
 std::string AppleWebViewHost::currentUrl(NvSurfaceToken surface, uint32_t sessionId) {
   std::string out;
-  check_status(nv_webview_apple_current_url(registry_, surface.surface_id, surface.reload_gen,
+  check_status(nv_webview_apple_current_url(requireRegistry(), surface.surface_id, surface.reload_gen,
                                              sessionId, &current_url_sink, &out),
                "Apple WebView currentUrl failed");
   return out;
@@ -240,7 +282,7 @@ std::string AppleWebViewHost::currentUrl(NvSurfaceToken surface, uint32_t sessio
 
 void AppleWebViewHost::postMessage(NvSurfaceToken surface, uint32_t sessionId,
                                    std::string_view message) {
-  check_status(nv_webview_apple_post_message(registry_, surface.surface_id, surface.reload_gen,
+  check_status(nv_webview_apple_post_message(requireRegistry(), surface.surface_id, surface.reload_gen,
                                               sessionId, message.data(), message.size()),
                "Apple WebView postMessage failed");
 }
@@ -248,18 +290,27 @@ void AppleWebViewHost::postMessage(NvSurfaceToken surface, uint32_t sessionId,
 void AppleWebViewHost::evaluateScript(NvSurfaceToken surface, uint64_t request_id,
                                       uint32_t sessionId, std::string_view script,
                                       std::function<void(int32_t, std::string)> on_done) {
+  auto* reg = ensureRegistry();
+  if (reg == nullptr) {
+    if (on_done) on_done(NV_MOD_CANCELLED, {});
+    return;
+  }
   auto* box = new EvalDoneBox{std::move(on_done)};
-  nv_webview_apple_evaluate_script(registry_, surface.surface_id, surface.reload_gen, request_id,
+  nv_webview_apple_evaluate_script(reg, surface.surface_id, surface.reload_gen, request_id,
                                     sessionId, script.data(), script.size(), &eval_done_trampoline,
                                     box);
 }
 
 void AppleWebViewHost::onSurfaceTeardown(NvSurfaceToken surface) noexcept {
-  nv_webview_apple_on_surface_teardown(registry_, surface.surface_id, surface.reload_gen);
+  if (auto* reg = registry_.load(std::memory_order_acquire); reg != nullptr) {
+    nv_webview_apple_on_surface_teardown(reg, surface.surface_id, surface.reload_gen);
+  }
 }
 
 void AppleWebViewHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
-  nv_webview_apple_cancel(registry_, request_id);
+  if (auto* reg = registry_.load(std::memory_order_acquire); reg != nullptr) {
+    nv_webview_apple_cancel(reg, request_id);
+  }
 }
 
 }  // namespace nv::webview::apple

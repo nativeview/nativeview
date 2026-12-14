@@ -13,7 +13,6 @@ use nativeview_reactive::{
     provide_context_in_scope, try_use_context, LocalSignal, ScopeId,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::register_core_tables;
 use nativeview_view::{AnyView, ReactiveSurface, View};
 pub use nativeview_widgets::WidgetEntryState;
 use nativeview_widgets::{
@@ -63,7 +62,6 @@ impl ViewWidgetBatchSession {
         config: &[u8],
         surface_init: Option<&(dyn Fn(&mut ReactiveSurface) + Send + Sync)>,
     ) -> Self {
-        register_core_tables();
         register_widget_tables();
 
         let raw_idx = (NEXT_WIDGET_SURFACE_ID.fetch_add(1, Ordering::Relaxed) & 0x00FF_FFFF).max(1);

@@ -17,12 +17,12 @@
 //!
 //! ## Quick Start
 //!
-//! Commit a [`NodeStore`] transaction to [`WebBackend`] and emit Semantic HTML5 + deduplicated
-//! CSS (works on both native servers and `wasm32`):
+//! Render a subtree with [`WebStoreRenderer::render_ssr`] on native servers or `wasm32`.
+//! Enable `features = ["ssr"]` for standalone documents with generated CSS.
 //!
 //! ```rust
 //! use nativeview_abi::SurfaceId;
-//! use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
+//! use nativeview_backend_web::WebBackend;
 //! use nativeview_engine::{StoreBackend, Viewport};
 //! use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 //! use nativeview_tables::tables::{Layout, TextContent};
@@ -45,21 +45,25 @@
 //! );
 //! backend.commit(&store, &changes).expect("commit");
 //!
-//! let ssr = backend.render_ssr(&store);
-//! assert!(ssr.html.contains("Hello from WebBackend"));
-//! let doc = backend.render_ssr_document(&store, &SsrDocumentOptions {
+//! let fragment = backend.renderer().render_ssr(&store, NodeId::ROOT);
+//! assert!(fragment.contains("Hello from WebBackend"));
+//!
+//! // Requires `features = ["ssr"]`:
+//! # #[cfg(feature = "ssr")] {
+//! let doc = backend.render_ssr_document(&store, &nativeview_backend_web::SsrDocumentOptions {
 //!     title: "NativeView Web".into(),
 //!     ..Default::default()
 //! });
 //! assert!(doc.starts_with("<!doctype html>"));
+//! # }
 //! ```
 //!
 //! ## Feature Flags
 //!
 //! | Feature | Enables | Key Items |
 //! | :--- | :--- | :--- |
-//! | `ssr` *(default)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
-//! | `hydrate` *(default)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
+//! | `ssr` *(opt-in)* | Semantic HTML5 SSR, SSG shell injection, out-of-order DSD streaming, and 0ms snapshots | `WebBackend::render_ssr`, `SsrOutput`, `StreamingSsrSession`, `WebSnapshotStore` |
+//! | `hydrate` *(opt-in)* | Zero-flicker positional SSR hydration, 3-way dirty form-control reconciliation, and event replay | `HydrationReport`, `HydrationMismatch`, `WebBackend::hydration_report` |
 //!
 //! ## Key Modules
 //!
@@ -104,7 +108,7 @@ pub(crate) use events::{dom as events_dom, drag as drag_dom, drag_targets as dra
 /// Pen / touch `NvPointerExt` of a DOM `PointerEvent` (`None` for mice), as the backend reports it.
 #[cfg(target_arch = "wasm32")]
 pub use events::pointer::pointer_ext as pointer_event_ext;
-#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
 pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
 #[cfg(feature = "ssr")]
 pub use ssr::{ssg, stream as ssr_stream, streaming, variants as ssr_variants};
@@ -207,7 +211,7 @@ pub use ssg::{
     prerender_nv_app_frame0, WebSsgDocumentOptions,
 };
 #[cfg(feature = "ssr")]
-pub use ssr::{SsrDocumentOptions, SsrOutput};
+pub use ssr::{minify_css, SsrDocumentOptions, SsrOutput};
 #[cfg(feature = "ssr")]
 pub use ssr_stream::{
     PendingStreamSlot, SsrDeltaChunk, SsrStyleTracker, StreamSlotState, StreamingShellOutput,
@@ -253,7 +257,7 @@ pub struct WebBackend {
     pub(crate) hydration_report: HydrationReport,
     #[cfg(feature = "hydrate")]
     pub(crate) pre_hydration_events: Vec<CapturedPreHydrationEvent>,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
     pub(crate) native_dom: Option<hydrate_native::NativeDom>,
     #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
     pub(crate) hydrate_root: Option<web_sys::Element>,
@@ -377,7 +381,7 @@ impl WebBackend {
             hydration_report: HydrationReport::default(),
             #[cfg(feature = "hydrate")]
             pre_hydration_events: Vec::new(),
-            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
+            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
             native_dom: None,
             #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
             hydrate_root: None,

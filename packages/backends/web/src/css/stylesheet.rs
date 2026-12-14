@@ -11,7 +11,7 @@ use nativeview_tables::tables::{
     Interaction, Responsive, ResponsiveRules, ResponsiveRulesView, Scroll, ScrollAxes, StateRules,
 };
 
-use crate::css::layout_ext::node_needs_composed_hpad;
+use crate::css::layout_ext::{node_needs_composed_hpad, node_uses_stylesheet_compositor};
 use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped_opts};
 pub use super::resolved_style::ResolvedNodeStyle;
 use crate::media_css::{
@@ -546,9 +546,11 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     }
 
     let composed_hpad = node_needs_composed_hpad(store, id);
+    let include_compositor = node_uses_stylesheet_compositor(store, id);
+    out.compositor_in_stylesheet = include_compositor;
     let patch_node = crate::patch_css::PatchNodeCtx::of(store, id, composed_hpad);
     let mut decls = String::new();
-    write_store_node_css_scoped_opts(store, id, false, id_scope, composed_hpad, &mut decls);
+    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, &mut decls);
     let struct_mask = active & systems.structural_css_mask();
     if struct_mask != 0 {
         systems.for_each_in_mask(struct_mask, |sys| {
@@ -631,19 +633,8 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         }
     }
 
-    let style_mask = active & systems.style_providers_mask();
-    if style_mask != 0 {
-        let since = (
-            out.base_class_rules.len(),
-            out.class_rules.len(),
-            out.media_rules.len(),
-            out.keyframes_rules.len(),
-        );
-        systems.for_each_in_mask(style_mask, |sys| {
-            sys.resolve_style(store, id, id_scope, &mut out);
-        });
-        out.enforce_rule_budget(since, allow_new, &has_rule);
-    }
-
+    out.resolve_plugins(store, id, id_scope, systems, active, (allow_new, &has_rule));
+    // A rule rejection must never revoke an independently supplied attribute token.
+    systems.append_class_tokens(store, id, active, &mut out.classes);
     out
 }

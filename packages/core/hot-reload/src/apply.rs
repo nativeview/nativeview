@@ -105,6 +105,9 @@ pub(crate) fn apply_hot_patch_inner<'a>(
         && let Some(view) = RowPatchView::from_words(row_patch_words)
         && !view.is_empty()
     {
+        // Ensure all core table slots are registered before raw `RowPatch` word decoding so
+        // patches targeting core tables not yet touched by this process are never skipped.
+        nativeview_tables::tables::register_core_tables();
         resolve_targets_into_scratch(index, tx.store(), anchor_key, target_test_id);
         if index.targets.is_empty()
             && anchor_key.is_none()

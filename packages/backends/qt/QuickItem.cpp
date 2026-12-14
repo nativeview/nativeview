@@ -145,6 +145,7 @@ QPointF NvQtQuickItem::Impl::origin_of(const QuickNodeView& v) const {
 
 void NvQtQuickItem::Impl::clear_views() {
   cancel_scroll_snap();
+  clear_pending_scrolls();
   tree_.clear(adapter_);
   native_components_.clear_plugins();
   native_components_.reset_binding();
@@ -177,6 +178,7 @@ size_t NvQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   }
   // Scroll offsets change without dirtying their node: read them every frame.
   for (QuickNodeView* v : scrollers_) {
+    if (has_pending_scroll(v->id)) continue;
     const NvScrollOffset off = scene.reader().scroll_offset(v->id);
     const QPointF now(off.x, off.y);
     if (now != v->scroll) {
@@ -199,6 +201,7 @@ void NvQtQuickItem::Impl::after_sync() {
   for (QuickNodeView* v : scrollers_) {
     if (!v->request_pending) continue;
     v->request_pending = false;
+    erase_pending_scroll(v->id);
     requests.emplace_back(v->id, QPointF(std::isnan(v->requested_x) ? v->scroll.x() : v->requested_x,
                                          std::isnan(v->requested_y) ? v->scroll.y() : v->requested_y));
   }
@@ -275,6 +278,7 @@ void NvQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
   }
   host->a11y_node_destroyed(id);
   host->cancel_scroll_snap(id);
+  host->erase_pending_scroll(id);
   host->scrollers_.erase(v);
   if (v->sg_dirty_slot >= 0) host->sg_dirty_[static_cast<size_t>(v->sg_dirty_slot)] = nullptr;
   if (v->sg != nullptr) host->sg_dead_.push_back(v->sg);
@@ -374,6 +378,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
     v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
     v.scroll_paging = node.scroll.paging;
     v.wants_scroll_snap = node.wants(NV_SCROLL_EVENT_SNAP);
+    v.wants_scroll_prepare = node.wants(NV_SCROLL_EVENT_PREPARE);
     if (!v.scroll_paging) cancel_scroll_snap(v.id);
     if (v.fading_edge_length != node.scroll.fading_edge_length) {
       v.fading_edge_length = node.scroll.fading_edge_length;
@@ -386,12 +391,14 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
       v.requested_x = node.scroll.requested_x;
       v.requested_y = node.scroll.requested_y;
       v.request_pending = true;
+      erase_pending_scroll(v.id);
     }
   } else {
     cancel_scroll_snap(v.id);
     scrollers_.erase(&v);
     v.scroll_paging = false;
     v.wants_scroll_snap = false;
+    v.wants_scroll_prepare = false;
     if (v.fading_edge_length != 0.0f) { v.fading_edge_length = 0.0f; repaint = true; }
     v.scroll = QPointF();
     v.last_requested_seq = 0u;
@@ -439,6 +446,7 @@ void NvQtQuickItem::Impl::update_native_semantics(uint32_t node_id, const std::f
 
 void NvQtQuickItem::Impl::on_frame0_booted() {
   cancel_scroll_snap();
+  clear_pending_scrolls();
   focused_ = 0u;
   top_layers_.clear();
   top_layers_dirty_ = true;

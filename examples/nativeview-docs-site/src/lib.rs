@@ -15,7 +15,7 @@ pub mod native_app;
 pub mod playgrounds;
 pub mod progress;
 pub mod site;
-#[cfg(feature = "web")]
+#[cfg(all(feature = "web", not(target_arch = "wasm32")))]
 pub mod ssr;
 pub mod stage_capture;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -74,7 +74,7 @@ pub use landing::island_page::{
     encode_island_srcs, parse_and_set_island_srcs, resolve_island_src, set_island_module_srcs,
 };
 pub use landing::nv_site_custom_pages;
-#[cfg(feature = "web")]
+#[cfg(all(feature = "web", not(target_arch = "wasm32")))]
 pub use ssr::{
     DocsSsr, render_docs_ssr, render_docs_ssr_with_api, render_docs_ssr_with_island,
     render_nv_docs_ssr,

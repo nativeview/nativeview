@@ -144,6 +144,7 @@ impl VirtualListController {
             }
             eng.anchor.set_user_state(UserScrollState::Idle);
             eng.velocity.reset();
+            eng.prepared_window.clear();
             eng.anchor.request_scroll_to_index(index, align);
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
         });
@@ -175,6 +176,7 @@ impl VirtualListController {
             eng.anchor.cancel_scroll_to_index();
             eng.velocity.reset();
             eng.velocity.seed_offset(target);
+            eng.prepared_window.clear();
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 target.raw().min(i64::MAX as u64) as i64,
@@ -202,6 +204,7 @@ impl VirtualListController {
             eng.anchor.cancel_scroll_to_index();
             eng.velocity.reset();
             eng.velocity.seed_offset(max_scroll);
+            eng.prepared_window.clear();
             eng.anchor.on_user_scroll(
                 UserScrollState::Idle,
                 max_scroll.raw().min(i64::MAX as u64) as i64,
@@ -219,6 +222,7 @@ impl VirtualListController {
         }
         let deferred = self.engine.with_mut(|eng| {
             let now = eng.now_or_step(0);
+            eng.prepared_window.clear();
             eng.sizes.prepend(count);
             eng.layout.on_prepend(count, &eng.sizes);
             if eng.callbacks.get_col_span.is_some() {
@@ -242,6 +246,7 @@ impl VirtualListController {
         }
         let deferred = self.engine.with_mut(|eng| {
             let now = eng.now_or_step(0);
+            eng.prepared_window.clear();
             eng.sizes.append(count);
             eng.layout.sync_sizes(&eng.sizes);
             if eng.callbacks.get_col_span.is_some() {
@@ -264,6 +269,7 @@ impl VirtualListController {
         }
         let deferred = self.engine.with_mut(|eng| {
             let now = eng.now_or_step(0);
+            eng.prepared_window.clear();
             let at_end = index >= eng.sizes.len();
             eng.sizes.insert_at(index, count);
             eng.layout.on_insert_at(index, count, &eng.sizes);
@@ -288,6 +294,7 @@ impl VirtualListController {
         }
         let deferred = self.engine.with_mut(|eng| {
             let now = eng.now_or_step(0);
+            eng.prepared_window.clear();
             eng.sizes.remove_at(index, count);
             eng.layout.on_remove_at(index, count, &eng.sizes);
             if eng.callbacks.get_col_span.is_some() {
@@ -306,6 +313,7 @@ impl VirtualListController {
                 return Default::default();
             }
             let now = eng.now_or_step(0);
+            eng.prepared_window.clear();
             let trigger = if new_count > old_count {
                 let delta = new_count - old_count;
                 eng.sizes.append(delta);
@@ -331,6 +339,7 @@ impl VirtualListController {
             let len = eng.sizes.len();
             eng.sizes.cache_mut().clear();
             eng.sizes.reset(len);
+            eng.prepared_window.clear();
             eng.layout.sync_sizes(&eng.sizes);
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Mutation, now, false)
         });
@@ -368,9 +377,12 @@ impl VirtualListController {
         let deferred = self.engine.with_mut(|eng| {
             let prev = eng.anchor.session().user_state;
             eng.anchor.set_user_state(state);
-            if state == UserScrollState::Idle && prev != UserScrollState::Idle {
+            if state == UserScrollState::Idle
+                && (prev != UserScrollState::Idle || eng.prepared_window.is_some())
+            {
                 let now = eng.now_or_step(0);
                 eng.velocity.reset();
+                eng.prepared_window.clear();
                 eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
             } else {
                 Default::default()

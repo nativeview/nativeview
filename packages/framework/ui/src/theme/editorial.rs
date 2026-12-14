@@ -3,11 +3,14 @@
 //! high-contrast pairs (`HighContrastLight`, `HighContrastDark`).
 
 use nativeview_abi::ColorRgba;
+#[cfg(feature = "charts")]
 use nativeview_charts::ChartPalette;
 use nativeview_interop::traits::{TextScale, UiDensity};
 
 use super::lch::with_alpha;
-use super::presets::{syntax_hue, to_rgba, Theme};
+#[cfg(feature = "charts")]
+use super::presets::to_rgba;
+use super::presets::{syntax_hue, Theme};
 use super::scale::{Polarity, Tone};
 use super::tokens::{
     Border, Elevation, Motion, Radius, Spacing, StateLayer, Status, Surface, Syntax, Text,
@@ -311,6 +314,7 @@ pub(super) const fn build_editorial(polarity: Polarity) -> Theme {
         diff_add: status.success.text,
         diff_del: status.danger.text,
     };
+    #[cfg(feature = "charts")]
     let charts = ChartPalette {
         bg: to_rgba(surface.base),
         surface: to_rgba(surface.raised),
@@ -337,6 +341,7 @@ pub(super) const fn build_editorial(polarity: Polarity) -> Theme {
         border,
         status,
         syntax,
+        #[cfg(feature = "charts")]
         charts,
         scrim,
         if hc {

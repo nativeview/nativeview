@@ -33,7 +33,7 @@ nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
 nativeview-style = { path = "../../../core/style" }
 nativeview-tables = { path = "../../../core/tables" }
-nativeview-ui = { path = "../../../framework/ui" }
+nativeview-ui = { path = "../../../framework/ui", features = ["toggle", "haptics"] }
 nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-app = { path = "../../../core/app", optional = true }

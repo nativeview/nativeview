@@ -11,6 +11,6 @@ nv_define_os_module(
   LINUX_GIO_DEFINE       NV_LINKING_LINUX_HAS_GIO
   APPLE_SOURCES          apple/Sources/NativeViewLinkingAppleCore/core.m apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewLinkingAppleCore/include
-  APPLE_FRAMEWORKS_IOS   UIKit
+  APPLE_FRAMEWORKS_IOS   UIKit StoreKit
   APPLE_FRAMEWORKS_MACOS AppKit
 )

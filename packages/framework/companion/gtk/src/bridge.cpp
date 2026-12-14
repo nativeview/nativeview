@@ -31,10 +31,9 @@ struct GuardedCtx {
   Bridge* bridge = nullptr;
   std::shared_ptr<std::atomic<bool>> alive;
 };
-#endif
 
-#if defined(NV_COMPANION_WITH_GTK4)
 void delete_guarded_ctx(gpointer p) { delete static_cast<GuardedCtx*>(p); }
+void delete_guarded_ctx_closure(gpointer p, GClosure*) { delete_guarded_ctx(p); }
 #endif
 
 }  // namespace
@@ -135,6 +134,10 @@ bool Bridge::initialize(NvRuntimeHandle primary_runtime, std::string* out_error)
 
 void Bridge::shutdown() noexcept {
   if (alive_) alive_->store(false, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(wake_mu_);
+    wake_fn_ = nullptr;
+  }
 #if defined(NV_COMPANION_WITH_GTK4) || defined(NV_COMPANION_WITH_GTK4_ACTIONS)
   if (poll_timer_id_ != 0u) {
     if (g_main_context_find_source_by_id(nullptr, poll_timer_id_) != nullptr) {
@@ -146,6 +149,9 @@ void Bridge::shutdown() noexcept {
     if (auto* app = static_cast<GtkApplication*>(g_weak_ref_get(&app_ref_)); app != nullptr) {
       const char* empty_accels[] = {nullptr};
       gtk_application_set_accels_for_action(app, "app.companion-dev-sheet", empty_accels);
+      if (g_application_get_is_registered(G_APPLICATION(app))) {
+        gtk_application_set_menubar(app, nullptr);
+      }
       g_action_map_remove_action(G_ACTION_MAP(app), kActionDevSheet);
       g_action_map_remove_action(G_ACTION_MAP(app), kActionReload);
       g_action_map_remove_action(G_ACTION_MAP(app), kActionReturnHome);
@@ -154,30 +160,15 @@ void Bridge::shutdown() noexcept {
     g_weak_ref_clear(&app_ref_);
     has_app_ref_ = false;
   }
-  if (has_menu_bar_ref_) {
-    if (auto* bar = static_cast<GtkWidget*>(g_weak_ref_get(&menu_bar_ref_)); bar != nullptr) {
-      if (GTK_IS_WIDGET(bar)) {
-        if (GtkWidget* parent = gtk_widget_get_parent(bar);
-            parent != nullptr && GTK_IS_BOX(parent)) {
-          gtk_box_remove(GTK_BOX(parent), bar);
-        }
-      }
-      g_object_unref(bar);
-    }
-    g_weak_ref_clear(&menu_bar_ref_);
-    has_menu_bar_ref_ = false;
-  }
+  remove_menu_bar_widget();
   if (menu_model_ != nullptr) {
     g_object_unref(menu_model_);
     menu_model_ = nullptr;
   }
 #endif
+  close_dev_sheet();
 #if defined(NV_COMPANION_WITH_GTK4)
-  close_dev_sheet();
-  primary_host_ = nullptr;
   wm_ = nullptr;
-#else
-  close_dev_sheet();
 #endif
   {
     std::lock_guard<std::mutex> lock(pending_mu_);
@@ -357,40 +348,73 @@ void Bridge::notify_dev_sheet_closed() noexcept {
 
 #if defined(NV_COMPANION_WITH_GTK4) || defined(NV_COMPANION_WITH_GTK4_ACTIONS)
 
+void Bridge::remove_menu_bar_widget() noexcept {
+  if (!has_menu_bar_ref_) return;
+  if (auto* bar = static_cast<GtkWidget*>(g_weak_ref_get(&menu_bar_ref_)); bar != nullptr) {
+    if (GTK_IS_WIDGET(bar)) {
+      if (GtkWidget* parent = gtk_widget_get_parent(bar);
+          parent != nullptr && GTK_IS_BOX(parent)) {
+        gtk_box_remove(GTK_BOX(parent), bar);
+      }
+    }
+    g_object_unref(bar);
+  }
+  g_weak_ref_clear(&menu_bar_ref_);
+  has_menu_bar_ref_ = false;
+}
+
 void Bridge::on_action_dev_sheet(GSimpleAction*, GVariant*, gpointer user_data) {
-  auto* self = static_cast<Bridge*>(user_data);
-  if (self != nullptr) (void)self->handle_action(CompanionAction::DevSheet);
+  auto* ctx = static_cast<GuardedCtx*>(user_data);
+  if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive ||
+      !ctx->alive->load(std::memory_order_acquire)) {
+    return;
+  }
+  (void)ctx->bridge->handle_action(CompanionAction::DevSheet);
 }
 
 void Bridge::on_action_reload(GSimpleAction*, GVariant*, gpointer user_data) {
-  auto* self = static_cast<Bridge*>(user_data);
-  if (self != nullptr) {
-    (void)self->handle_action(CompanionAction::Reload);
+  auto* ctx = static_cast<GuardedCtx*>(user_data);
+  if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive) return;
+  const auto alive = ctx->alive;
+  Bridge* const bridge = ctx->bridge;
+  if (!alive->load(std::memory_order_acquire)) return;
+  (void)bridge->handle_action(CompanionAction::Reload);
 #if defined(NV_COMPANION_WITH_GTK4)
-    if (self->primary_host_ != nullptr) (void)self->primary_host_->pump();
-#endif
+  if (alive->load(std::memory_order_acquire)) {
+    if (auto* host = bridge->primary_host(); host != nullptr) (void)host->pump();
   }
+#endif
 }
 
 void Bridge::on_action_return_home(GSimpleAction*, GVariant*, gpointer user_data) {
-  auto* self = static_cast<Bridge*>(user_data);
-  if (self != nullptr) {
-    (void)self->handle_action(CompanionAction::ReturnHome);
+  auto* ctx = static_cast<GuardedCtx*>(user_data);
+  if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive) return;
+  const auto alive = ctx->alive;
+  Bridge* const bridge = ctx->bridge;
+  if (!alive->load(std::memory_order_acquire)) return;
+  (void)bridge->handle_action(CompanionAction::ReturnHome);
 #if defined(NV_COMPANION_WITH_GTK4)
-    if (self->primary_host_ != nullptr) (void)self->primary_host_->pump();
-#endif
+  if (alive->load(std::memory_order_acquire)) {
+    if (auto* host = bridge->primary_host(); host != nullptr) (void)host->pump();
   }
+#endif
 }
 
 gboolean Bridge::on_poll_timeout(gpointer user_data) {
   auto* ctx = static_cast<GuardedCtx*>(user_data);
-  if (ctx == nullptr || !ctx->alive->load(std::memory_order_acquire) || ctx->bridge == nullptr) {
+  if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive) return G_SOURCE_REMOVE;
+  const auto alive = ctx->alive;
+  Bridge* const bridge = ctx->bridge;
+  if (!alive->load(std::memory_order_acquire)) return G_SOURCE_REMOVE;
+  if (!bridge->session_.valid()) {
+    bridge->poll_timer_id_ = 0u;
     return G_SOURCE_REMOVE;
   }
-  const int32_t processed = ctx->bridge->poll();
+  const int32_t processed = bridge->poll();
+  if (!alive->load(std::memory_order_acquire)) return G_SOURCE_REMOVE;
 #if defined(NV_COMPANION_WITH_GTK4)
-  if (processed > 0 && ctx->bridge->primary_host_ != nullptr) {
-    (void)ctx->bridge->primary_host_->pump();
+  if (processed > 0) {
+    if (auto* host = bridge->primary_host(); host != nullptr) (void)host->pump();
   }
 #else
   (void)processed;
@@ -409,7 +433,7 @@ void Bridge::handle_gapplication_open(GFile** files, gint n_files) {
       if (session_.valid()) {
         (void)route_uri(sv);
 #if defined(NV_COMPANION_WITH_GTK4)
-        if (primary_host_ != nullptr) (void)primary_host_->pump();
+        if (auto* host = primary_host(); host != nullptr) (void)host->pump();
         if (wm_ != nullptr) {
           if (GtkWindow* w = wm_->window_for_surface(1u); w != nullptr) gtk_window_present(w);
         }
@@ -433,7 +457,13 @@ void Bridge::install_menu_and_actions(GtkApplication* app, GtkWidget* root_box) 
 
   const auto add_action = [&](const char* name, GCallback cb) {
     GSimpleAction* act = g_simple_action_new(name, nullptr);
-    g_signal_connect(act, "activate", cb, this);
+    g_signal_connect_data(
+        act,
+        "activate",
+        cb,
+        new GuardedCtx{this, alive_},
+        &delete_guarded_ctx_closure,
+        static_cast<GConnectFlags>(0));
     g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(act));
     g_object_unref(act);
   };
@@ -460,21 +490,22 @@ void Bridge::install_menu_and_actions(GtkApplication* app, GtkWidget* root_box) 
     gtk_application_set_menubar(app, menu_model_);
   }
 
+  remove_menu_bar_widget();
   if (root_box != nullptr && GTK_IS_BOX(root_box)) {
     GtkWidget* bar = gtk_popover_menu_bar_new_from_model(menu_model_);
     gtk_box_prepend(GTK_BOX(root_box), bar);
-    if (has_menu_bar_ref_) {
-      g_weak_ref_set(&menu_bar_ref_, bar);
-    } else {
-      g_weak_ref_init(&menu_bar_ref_, bar);
-      has_menu_bar_ref_ = true;
-    }
+    g_weak_ref_init(&menu_bar_ref_, bar);
+    has_menu_bar_ref_ = true;
   }
 }
 
 #endif  // defined(NV_COMPANION_WITH_GTK4) || defined(NV_COMPANION_WITH_GTK4_ACTIONS)
 
 #if defined(NV_COMPANION_WITH_GTK4)
+
+nv::gtk::NvGtkHost* Bridge::primary_host() noexcept {
+  return wm_ != nullptr ? wm_->host_for_surface(1u) : nullptr;
+}
 
 void Bridge::on_dev_sheet_destroy(GtkWidget*, gpointer user_data) {
   auto* ctx = static_cast<GuardedCtx*>(user_data);
@@ -490,7 +521,6 @@ bool Bridge::attach_to_shell(
     const nv::host::LaunchOptions& opts) {
   if (!initialize(primary_host.session().runtime().handle())) return false;
   wm_ = &wm;
-  primary_host_ = &primary_host;
   (void)wm.set_title(1u, "Native View Companion");
   install_menu_and_actions(app, wm.root_box_for_surface(1u));
 
@@ -502,30 +532,28 @@ bool Bridge::attach_to_shell(
         spec.title = "Native View Dev Sheet";
         spec.width = config_.dev_sheet_width;
         spec.height = config_.dev_sheet_height;
-        nv::gtk::NvGtkHost* sheet_host = wm_->open_window(spec, app, false, false);
+        spec.parent_surface_id = 1u;
+        spec.cascade_close = true;
+        nv::gtk::NvGtkHost* sheet_host = wm_->open_window(spec, app, false, true);
         if (sheet_host == nullptr) return nullptr;
         if (GtkWindow* sheet_win = wm_->window_for_surface(kDevSheetSurfaceId);
             sheet_win != nullptr) {
-          if (GtkWindow* primary_win = wm_->window_for_surface(1u); primary_win != nullptr) {
-            gtk_window_set_transient_for(sheet_win, primary_win);
-            gtk_window_set_destroy_with_parent(sheet_win, TRUE);
-          }
           g_signal_connect_data(
               sheet_win,
               "destroy",
               G_CALLBACK(&Bridge::on_dev_sheet_destroy),
               new GuardedCtx{this, alive_},
-              [](gpointer p, GClosure*) { delete_guarded_ctx(p); },
+              &delete_guarded_ctx_closure,
               static_cast<GConnectFlags>(0));
           gtk_window_present(sheet_win);
         }
         return sheet_host->session().runtime().handle();
       },
       [this]() {
-        if (wm_ != nullptr) wm_->teardown_managed_surface(kDevSheetSurfaceId);
+        if (wm_ != nullptr) (void)wm_->close_window(kDevSheetSurfaceId);
       },
       [this]() {
-        if (wm_ != nullptr) (void)wm_->focus_window(kDevSheetSurfaceId, false);
+        if (wm_ != nullptr) (void)wm_->focus_window(kDevSheetSurfaceId, true);
       });
 
   poll_timer_id_ = g_timeout_add_full(
@@ -540,12 +568,13 @@ bool Bridge::attach_to_shell(
         G_PRIORITY_DEFAULT_IDLE,
         [](gpointer p) -> gboolean {
           auto* ctx = static_cast<GuardedCtx*>(p);
-          if (ctx != nullptr && ctx->alive->load(std::memory_order_acquire) &&
-              ctx->bridge != nullptr) {
-            const int32_t n = ctx->bridge->poll();
-            if (n > 0 && ctx->bridge->primary_host_ != nullptr) {
-              (void)ctx->bridge->primary_host_->pump();
-            }
+          if (ctx == nullptr || ctx->bridge == nullptr || !ctx->alive) return G_SOURCE_REMOVE;
+          const auto guard = ctx->alive;
+          Bridge* const bridge = ctx->bridge;
+          if (!guard->load(std::memory_order_acquire)) return G_SOURCE_REMOVE;
+          const int32_t n = bridge->poll();
+          if (n > 0 && guard->load(std::memory_order_acquire)) {
+            if (auto* host = bridge->primary_host(); host != nullptr) (void)host->pump();
           }
           return G_SOURCE_REMOVE;
         },
@@ -561,7 +590,7 @@ bool Bridge::attach_to_shell(
     }
   }
   (void)poll();
-  (void)primary_host.pump();
+  if (auto* host = this->primary_host(); host != nullptr) (void)host->pump();
   return true;
 }
 

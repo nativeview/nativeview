@@ -39,6 +39,12 @@ function(_nv_link_frameworks target visibility)
   endforeach()
 endfunction()
 
+function(_nv_link_weak_frameworks target visibility)
+  foreach(_fw IN LISTS ARGN)
+    target_link_libraries(${target} ${visibility} "-weak_framework ${_fw}")
+  endforeach()
+endfunction()
+
 # Declares the header-only C/C++ ABI interface target `nv_<name>_cxx` (`nv::<name>_cxx`).
 # Defaults `INCLUDE_DIR` to `${CMAKE_CURRENT_SOURCE_DIR}/cxx/include`.
 function(nv_define_cxx_abi_target)
@@ -70,7 +76,7 @@ function(nv_define_os_module)
     ARG
     ""
     "NAME;LINUX_GIO_DEFINE"
-    "WIN_SOURCES;WIN_LIBS;LINUX_SOURCES;GTK_SOURCES;QT_SOURCES;APPLE_SOURCES;APPLE_PRIVATE_INCLUDES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS"
+    "WIN_SOURCES;WIN_LIBS;LINUX_SOURCES;GTK_SOURCES;QT_SOURCES;APPLE_SOURCES;APPLE_PRIVATE_INCLUDES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS;APPLE_WEAK_FRAMEWORKS;APPLE_WEAK_FRAMEWORKS_IOS;APPLE_WEAK_FRAMEWORKS_MACOS"
     ${ARGN}
   )
   if(ARG_UNPARSED_ARGUMENTS)
@@ -184,13 +190,22 @@ function(nv_define_os_module)
     target_compile_options(${_t} PRIVATE -fobjc-arc ${_warnings})
     target_link_libraries(${_t} PUBLIC ${_abi})
     _nv_link_frameworks(${_t} PUBLIC Foundation ${ARG_APPLE_FRAMEWORKS})
+    if(ARG_APPLE_WEAK_FRAMEWORKS)
+      _nv_link_weak_frameworks(${_t} PUBLIC ${ARG_APPLE_WEAK_FRAMEWORKS})
+    endif()
     if(IOS OR TVOS OR VISIONOS)
       if(ARG_APPLE_FRAMEWORKS_IOS)
         _nv_link_frameworks(${_t} PUBLIC ${ARG_APPLE_FRAMEWORKS_IOS})
       endif()
+      if(ARG_APPLE_WEAK_FRAMEWORKS_IOS)
+        _nv_link_weak_frameworks(${_t} PUBLIC ${ARG_APPLE_WEAK_FRAMEWORKS_IOS})
+      endif()
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
       if(ARG_APPLE_FRAMEWORKS_MACOS)
         _nv_link_frameworks(${_t} PUBLIC ${ARG_APPLE_FRAMEWORKS_MACOS})
+      endif()
+      if(ARG_APPLE_WEAK_FRAMEWORKS_MACOS)
+        _nv_link_weak_frameworks(${_t} PUBLIC ${ARG_APPLE_WEAK_FRAMEWORKS_MACOS})
       endif()
     endif()
   endif()
@@ -198,7 +213,7 @@ endfunction()
 
 # Declares an opt-in Apple native-view ObjC/ObjC++ leaf (`packages/modules/<cap>/apple/CMakeLists.txt`).
 function(nv_define_apple_view_module)
-  cmake_parse_arguments(ARG "" "NAME;CAP_DIR" "SOURCES;PUBLIC_INCLUDES;FRAMEWORKS" ${ARGN})
+  cmake_parse_arguments(ARG "" "NAME;CAP_DIR" "SOURCES;PUBLIC_INCLUDES;FRAMEWORKS;WEAK_FRAMEWORKS" ${ARGN})
   if(ARG_UNPARSED_ARGUMENTS)
     message(FATAL_ERROR "nv_define_apple_view_module: unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
   endif()
@@ -239,6 +254,9 @@ function(nv_define_apple_view_module)
     target_compile_options(${_t} PRIVATE -fobjc-arc ${_warnings})
     target_link_libraries(${_t} PUBLIC nv::host_cxx)
     _nv_link_frameworks(${_t} PUBLIC Foundation ${ARG_FRAMEWORKS})
+    if(ARG_WEAK_FRAMEWORKS)
+      _nv_link_weak_frameworks(${_t} PUBLIC ${ARG_WEAK_FRAMEWORKS})
+    endif()
     if(IOS OR TVOS OR VISIONOS)
       _nv_link_frameworks(${_t} PUBLIC UIKit)
     elseif(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")

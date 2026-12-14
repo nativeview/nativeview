@@ -292,8 +292,8 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
   bool needs_view_data() const noexcept override { return true; }
   bool invalidates_on_children() const noexcept override { return true; }
   bool has_leaf_measurer() const noexcept override { return true; }
-
-  bool measure_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) const noexcept override {
+  bool measure_leaf(const NvLeafMeasureInput &in, float &w, float &h) const noexcept override { return measure_leaf_impl(in, w, h); }
+  static bool measure_leaf_impl(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept {
     if (nv::host::leaf_has_visual_children(input)) return false;
     const float policy_w = static_cast<float>(NV_TIME_PICKER_DEFAULT_WIDTH_PX);
     const float policy_h = static_cast<float>(NV_TIME_PICKER_DEFAULT_HEIGHT_PX);
@@ -636,12 +636,12 @@ class TimePickerViewComponent final : public nv::apple::NativeViewComponent {
   std::unordered_map<uint32_t, NvAppleTimePickerTarget *> targets_;
 };
 }  // namespace
-std::shared_ptr<nv::apple::NativeViewComponent> make_time_picker_view_component() {
-  return std::make_shared<TimePickerViewComponent>();
-}
+std::shared_ptr<nv::apple::NativeViewComponent> make_time_picker_view_component() { return std::make_shared<TimePickerViewComponent>(); }
+bool measure_time_picker_leaf(const NvLeafMeasureInput &in, float &w, float &h) noexcept { return TimePickerViewComponent::measure_leaf_impl(in, w, h); }
 }  // namespace nv::time_picker::apple
 #else
 namespace nv::time_picker::apple {
 std::shared_ptr<nv::apple::NativeViewComponent> make_time_picker_view_component() { return nullptr; }
+bool measure_time_picker_leaf(const NvLeafMeasureInput &, float &, float &) noexcept { return false; }
 }  // namespace nv::time_picker::apple
 #endif

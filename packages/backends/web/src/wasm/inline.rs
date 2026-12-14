@@ -121,11 +121,11 @@ impl WebBackend {
                 continue;
             }
             visited += 1;
-            let (tag, ns) = self.live_tag(store, nid);
+            let (tag, ns) = self.renderer.registry().resolve_tag(store, nid);
             let tag_changed = nid != NodeId::ROOT
                 && !self.renderer.dom_shadow.tag_is(nid, self.renderer.dom_shadow.tag_key(ns, tag));
             if tag_changed || self.inline_flags_stale(store, nid) {
-                let (el, restore_focus) = self.ensure_element(doc, store, nid, tag, ns, true, retagged);
+                let (el, restore_focus) = self.ensure_element(doc, store, nid, tag, ns, retagged);
                 self.sync_full_element(store, nid, &el, tag, false);
                 if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                     let _ = html_el.focus();
@@ -199,7 +199,9 @@ fn canonicalize_own_text(el: &web_sys::Element, text: &str) -> Option<web_sys::T
         match node.node_type() {
             web_sys::Node::ELEMENT_NODE => seen_element = true,
             web_sys::Node::TEXT_NODE if kept.is_none() && !seen_element && !text.is_empty() => {
-                node.set_node_value(Some(text));
+                if node.node_value().as_deref() != Some(text) {
+                    node.set_node_value(Some(text));
+                }
                 kept = node.dyn_into::<web_sys::Text>().ok();
             }
             _ => {

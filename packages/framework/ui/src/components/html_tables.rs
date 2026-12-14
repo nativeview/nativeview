@@ -286,7 +286,7 @@ pub(crate) fn html_invoker_mod(
 
 #[cfg(not(feature = "web-html"))]
 #[inline]
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(crate) fn html_invoker_mod(
     _button_type: OptTextProp,
     _name: OptTextProp,
@@ -440,6 +440,7 @@ pub(crate) fn html_form_control_name_mod(name: OptTextProp) -> ModifierList {
 
 #[cfg(not(feature = "web-html"))]
 #[inline]
+#[allow(dead_code)]
 pub(crate) fn html_form_control_name_mod(_name: OptTextProp) -> ModifierList {
     ModifierList::new()
 }

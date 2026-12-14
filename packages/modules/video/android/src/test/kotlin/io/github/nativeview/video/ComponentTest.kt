@@ -34,7 +34,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Robolectric verification of [VideoComponent] mounted through [NvSceneRenderer]. */
+/** Robolectric verification of [NvVideoAndroidComponent] mounted through [NvSceneRenderer]. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ComponentTest {
@@ -43,7 +43,7 @@ class ComponentTest {
     private lateinit var renderer: NvSceneRenderer
     private lateinit var backends: ArrayList<FakeMediaBackend>
     private lateinit var videoHost: AndroidVideoHost
-    private lateinit var component: VideoComponent
+    private lateinit var component: NvVideoAndroidComponent
     private lateinit var frameHost: FrameHost
 
     private class NoopFrameHost : FrameHost {
@@ -66,7 +66,7 @@ class ComponentTest {
             eventSink = RecordingEventSink(),
             progressHandler = Handler(Looper.getMainLooper()),
         )
-        component = VideoComponent(videoHost)
+        component = NvVideoAndroidComponent(videoHost)
         renderer = NvSceneRenderer(context, root, 1f)
         renderer.registerComponent(component)
         frameHost = NoopFrameHost()

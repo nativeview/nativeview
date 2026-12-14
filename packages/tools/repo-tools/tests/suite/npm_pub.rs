@@ -255,10 +255,10 @@ fn parse_publish_pub_layers(script_text: &str) -> Vec<(usize, String, String)> {
         }
         let Some(layer) = current_layer else { continue };
         let stripped = line.trim_end_matches('\\').trim();
-        if let Some(quoted) = stripped.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-            if let Some((pkg, rel_dir)) = quoted.split_once(':') {
-                out.push((layer, pkg.to_string(), rel_dir.to_string()));
-            }
+        if let Some(quoted) = stripped.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+            && let Some((pkg, rel_dir)) = quoted.split_once(':')
+        {
+            out.push((layer, pkg.to_string(), rel_dir.to_string()));
         }
         if !line.ends_with('\\') {
             current_layer = None;
@@ -344,17 +344,17 @@ fn wave1_pub_manifest_closure_and_topological_layer_order() {
         }
 
         let darwin_dir = root.join(manifest_rel.trim_end_matches("/pubspec.yaml")).join("darwin");
-        if darwin_dir.is_dir() {
-            if let Ok(entries) = std::fs::read_dir(&darwin_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.extension().and_then(|e| e.to_str()) == Some("podspec") {
-                        let rel = path.strip_prefix(&root).expect("rel").to_str().expect("utf8");
-                        if !podspec_set.contains(rel) {
-                            violations.push(format!(
-                                "{rel} belongs to Wave 1 package {pkg_name} but is missing from PODSPEC_MANIFESTS"
-                            ));
-                        }
+        if darwin_dir.is_dir()
+            && let Ok(entries) = std::fs::read_dir(&darwin_dir)
+        {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("podspec") {
+                    let rel = path.strip_prefix(&root).expect("rel").to_str().expect("utf8");
+                    if !podspec_set.contains(rel) {
+                        violations.push(format!(
+                            "{rel} belongs to Wave 1 package {pkg_name} but is missing from PODSPEC_MANIFESTS"
+                        ));
                     }
                 }
             }

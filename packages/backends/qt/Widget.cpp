@@ -93,6 +93,7 @@ void NvQtWidget::Impl::clear_views() {
   yielded_native_pointers_.clear();
   restack_.clear();
   scroll_dirty_.clear();
+  clear_pending_scrolls();
   root_synced_ = false;
   root_sem_ = {};
   if (content_root_ != nullptr) content_root_->setEnabled(true);
@@ -107,6 +108,7 @@ void NvQtWidget::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
 }
 
 void NvQtWidget::Impl::on_frame0_booted() {
+  clear_pending_scrolls();
   virtual_focused_node_ = 0u;
   if (QWidget* fw = owner_->focusWidget(); fw != nullptr && owner_->isAncestorOf(fw)) {
     fw->clearFocus();
@@ -149,17 +151,20 @@ void NvQtWidget::Impl::after_sync() {
   for (QtNodeView* v : dirty) {
     if (!v->request_pending) continue;
     v->request_pending = false;
+    erase_pending_scroll(v->id);
     if (v->scroll_settle_timer != nullptr) v->scroll_settle_timer->stop();
     QScrollBar* h = v->scroll->horizontalScrollBar();
     QScrollBar* vert = v->scroll->verticalScrollBar();
-    v->scrolling_programmatically = true;
-    apply(h, v->requested_x);
-    apply(vert, v->requested_y);
-    v->scrolling_programmatically = false;
+    {
+      host::ScopedBoolFlag guard(v->scrolling_programmatically);
+      apply(h, v->requested_x);
+      apply(vert, v->requested_y);
+    }
     moved.emplace_back(v->id, QPointF(h->value(), vert->value()));
   }
   // Sync runtime `scroll_offsets` (e.g. Layer-1 scroll anchoring) back to native scrollbars.
   for (const NvScrollOffset& off : published_scroll_offsets_) {
+    if (has_pending_scroll(off.node_id)) continue;
     QtNodeView* v = find(off.node_id);
     if (v == nullptr || v->scroll == nullptr) continue;
     QScrollBar* h = v->scroll->horizontalScrollBar();
@@ -168,10 +173,9 @@ void NvQtWidget::Impl::after_sync() {
     const bool diff_y = std::abs(static_cast<float>(vert->value()) - off.y) > 0.5f;
     if (!diff_x && !diff_y) continue;
     if (v->scroll_settle_timer != nullptr) v->scroll_settle_timer->stop();
-    v->scrolling_programmatically = true;
+    host::ScopedBoolFlag guard(v->scrolling_programmatically);
     if (diff_x) apply(h, off.x);
     if (diff_y) apply(vert, off.y);
-    v->scrolling_programmatically = false;
   }
   published_scroll_offsets_.clear();
   for (const auto& [id, offset] : moved) {
@@ -373,6 +377,7 @@ QWidget* NvQtWidget::Impl::Adapter::detach_unmounted(uint32_t, Handle& view) {
   if (v == nullptr) return nullptr;
   host->forget_overlay(v);
   host->scroll_dirty_.erase(v);
+  host->erase_pending_scroll(v->id);
   host->restack_.erase(v->content);
   v->content->setProperty(kScrollOwnerProperty, QVariant());
   const QObjectList children = v->content->children();

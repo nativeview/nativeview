@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/context_menu/nv_context_menu_tables.generated.h>
 
 #include <memory>
 
@@ -23,4 +24,5 @@ namespace nv::context_menu::apple {
 std::shared_ptr<nv::apple::NativeViewComponent> make_context_menu_view_component();
 
 }  // namespace nv::context_menu::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::context_menu::apple::make_context_menu_view_component, NV_TABLE_CONTEXT_MENU_KEY, nullptr)
 #endif

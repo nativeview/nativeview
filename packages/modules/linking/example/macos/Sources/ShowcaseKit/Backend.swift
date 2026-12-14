@@ -94,6 +94,18 @@ public final class InMemoryLinkingHost: HybridLinkingHost, @unchecked Sendable {
         }
     }
 
+    public func isAppClip(surface _: NvSurfaceToken) throws -> Bool {
+        false
+    }
+
+    public func presentAppClipOverlay(surface _: NvSurfaceToken, position _: AppClipOverlayPosition) throws {
+        throw DirectError.status(ModStatus.unsupported.rawValue)
+    }
+
+    public func dismissAppClipOverlay(surface _: NvSurfaceToken) throws {
+        throw DirectError.status(ModStatus.unsupported.rawValue)
+    }
+
     /// Validates and enqueues a deep link, evicting the oldest entry at `NvDeepLinkPolicy.maxPendingUrls`,
     /// then notifies the `url_received` wake-up handler.
     @discardableResult

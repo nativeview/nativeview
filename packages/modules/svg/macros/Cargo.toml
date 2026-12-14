@@ -12,6 +12,8 @@ proc-macro = true
 # Host-only (proc-macro): the markup parser and `usvg` never reach an app's target build.
 nativeview-store = { workspace = true }
 nativeview-svg = { workspace = true, features = ["markup", "proc-macro"] }
+simplecss = { workspace = true }
+svgtypes = { workspace = true }
 usvg = { workspace = true }
 
 [dev-dependencies]

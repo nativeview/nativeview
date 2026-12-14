@@ -335,6 +335,7 @@ fn launch_companion_for_session_fails_cleanly_when_pairing_is_inactive() {
             package_name: "companion-pkg".to_owned(),
             package_version: "0.1.0".to_owned(),
             lib_name: "companion_pkg".to_owned(),
+            has_rlib: false,
             has_web_feature: false,
             has_wasm_guest_feature: false,
             has_lockfile: false,

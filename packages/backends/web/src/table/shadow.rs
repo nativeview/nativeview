@@ -173,6 +173,10 @@ pub(crate) struct DomShadow {
     aria_free: Vec<u32>,
     /// `data-nv-html-hash` of adopted SSR plugin inner HTML no plugin has claimed yet.
     ssr_inner: HashMap<NodeId, u64>,
+    /// Attributes present on an adopted SSR element (one-shot match in `write_dom_attr` during
+    /// the first hydrated commit so plugins skip redundant `setAttribute` writes).
+    #[cfg(any(feature = "hydrate", test))]
+    ssr_attrs: HashMap<NodeId, Vec<(String, u64)>>,
     /// The class list last written onto custom elements (their own code adds tokens of its own,
     /// so the core applies token diffs there instead of replacing the attribute).
     class_text: HashMap<NodeId, String>,
@@ -268,14 +272,17 @@ impl DomShadow {
         let text = self.row(id).text;
         self.created(id, tag);
         self.row(id).text = text;
+        #[cfg(any(feature = "hydrate", test))]
+        self.ssr_attrs.remove(&id);
     }
 
     /// `id` adopted an SSR element (`tag`): values are unknown; `ssr_inner_hash` marks plugin
     /// inner HTML the own-text sync must leave alone until a plugin claims it.
-    #[cfg(any(feature = "hydrate", test))]
+    #[cfg(test)]
     pub(crate) fn adopted(&mut self, id: NodeId, tag: TagKey, ssr_inner_hash: Option<u64>) {
         *self.row(id) = Row { tag, ..Row::unknown(id) };
         self.class_text.remove(&id);
+        self.ssr_attrs.remove(&id);
         self.reset_aria(id, UNKNOWN);
         match ssr_inner_hash {
             Some(h) => self.ssr_inner.insert(id, h),
@@ -283,10 +290,104 @@ impl DomShadow {
         };
     }
 
-    /// Records `classes` as the class list written onto `id`'s custom element; the previous one.
+    /// `id` adopted an SSR element (`tag`) whose live attributes are seeded via
+    /// [`Self::seed_adopted_attr`] immediately after: core and ARIA attributes start `ABSENT`
+    /// (only attributes actually present on the SSR element are seeded), avoiding redundant
+    /// `setAttribute` / `removeAttribute` mutations on the first hydrated commit. Own text stays
+    /// `UNKNOWN` so `canonicalize_own_text` still binds the adopted text node once.
+    #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
+    pub(crate) fn adopted_seeded(&mut self, id: NodeId, tag: TagKey, ssr_inner_hash: Option<u64>) {
+        self.created(id, tag);
+        self.row(id).text = UNKNOWN;
+        self.ssr_attrs.remove(&id);
+        match ssr_inner_hash {
+            Some(h) => self.ssr_inner.insert(id, h),
+            None => self.ssr_inner.remove(&id),
+        };
+    }
+
+    /// Seeds one attribute read from an adopted SSR element during `pair_pending_hydration`.
+    /// Core and ARIA attributes populate `DomShadow` directly; all non-internal, non-`class`,
+    /// non-`open` attributes are also recorded in `ssr_attrs` so plugin `set_attr` calls skip
+    /// no-op DOM writes on the first hydrated commit.
+    #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
+    pub(crate) fn seed_adopted_attr(&mut self, id: NodeId, name: &str, value: &str, skip_class: bool) {
+        if name.eq_ignore_ascii_case("data-nv-id")
+            || name.eq_ignore_ascii_case("data-nv-ssr-hash")
+            || name.eq_ignore_ascii_case(crate::table_system::INNER_HTML_HASH_ATTR)
+            || name.eq_ignore_ascii_case(crate::html::CUSTOM_CLASS_HASH_ATTR)
+            || name.eq_ignore_ascii_case(crate::document_host::MOUNT_ROOT_ATTR)
+            || name.eq_ignore_ascii_case(crate::document_host::MOUNT_ROOT_SCOPE_ATTR)
+        {
+            return;
+        }
+        if name.eq_ignore_ascii_case("class") {
+            if !skip_class {
+                let _ = self.class(id, value);
+            }
+            return;
+        }
+        if let Some(core_attr) = CoreAttr::of(name) {
+            let _ = self.attr(id, core_attr, Some(value));
+        } else if let Some(aria_idx) = ALL_ACCESSIBILITY_ATTRS
+            .iter()
+            .position(|a| a.eq_ignore_ascii_case(name))
+        {
+            let _ = self.aria_attr(id, aria_idx, Some(value));
+        }
+        // Browser-mutable `open` (`<details>` / `<dialog>`) must always be reasserted.
+        if !name.eq_ignore_ascii_case("open") {
+            let key = self.key(value.as_bytes());
+            self.ssr_attrs.entry(id).or_default().push((name.to_owned(), key));
+        }
+    }
+
+    /// One-shot check for plugin `write_dom_attr`: consumes any adopted SSR attribute `name` on
+    /// `id` and returns `true` iff its SSR value matched `value`.
+    #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
+    pub(crate) fn take_matching_ssr_attr(&mut self, id: NodeId, name: &str, value: &str) -> bool {
+        let wanted = self.key(value.as_bytes());
+        let Some(attrs) = self.ssr_attrs.get_mut(&id) else {
+            return false;
+        };
+        let Some(pos) = attrs.iter().position(|(k, _)| k == name) else {
+            return false;
+        };
+        let (_, stored) = attrs.swap_remove(pos);
+        if attrs.is_empty() {
+            self.ssr_attrs.remove(&id);
+        }
+        stored == wanted
+    }
+
+    /// Drops any unconsumed adopted SSR attribute `name` for `id` (e.g. when a plugin removes it).
+    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+    pub(crate) fn clear_ssr_attr(&mut self, id: NodeId, name: &str) {
+        if let Some(attrs) = self.ssr_attrs.get_mut(&id) {
+            if let Some(pos) = attrs.iter().position(|(k, _)| k == name) {
+                attrs.swap_remove(pos);
+            }
+            if attrs.is_empty() {
+                self.ssr_attrs.remove(&id);
+            }
+        }
+    }
+
+    /// Frees all remaining adopted SSR attribute records once the first hydrated commit finishes.
+    #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
+    pub(crate) fn clear_ssr_attrs(&mut self) {
+        self.ssr_attrs.clear();
+    }
+
+    /// Owned tokens on a custom element. An unknown baseline needs a first write.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn swap_class_text(&mut self, id: NodeId, classes: &str) -> Option<String> {
-        self.class_text.insert(id, classes.to_owned())
+    pub(crate) fn class_text(&self, id: NodeId) -> Option<&str> {
+        self.class_text.get(&id).map(String::as_str)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn set_class_text(&mut self, id: NodeId, classes: String) {
+        self.class_text.insert(id, classes);
     }
 
     pub(crate) fn removed(&mut self, id: NodeId) {
@@ -297,6 +398,8 @@ impl DomShadow {
             self.rows[idx] = Row::unknown(NodeId::NULL);
         }
         self.ssr_inner.remove(&id);
+        #[cfg(any(feature = "hydrate", test))]
+        self.ssr_attrs.remove(&id);
     }
 
     /// Sets every ARIA key of `id` to `key` (allocating keys only for unknown state).
@@ -455,6 +558,8 @@ impl DomShadow {
     /// A plugin claimed (wrote or cleared) `id`'s inner HTML; the SSR hash attribute is gone.
     pub(crate) fn claim_ssr_inner(&mut self, id: NodeId) {
         self.ssr_inner.remove(&id);
+        #[cfg(any(feature = "hydrate", test))]
+        self.ssr_attrs.remove(&id);
     }
 }
 

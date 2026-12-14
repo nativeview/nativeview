@@ -5,7 +5,7 @@
 //! caption buttons (respecting ambient RTL when no explicit `insets` prop or provider override is
 //! present), emits double-click maximize toggles on caption areas, and optionally renders
 //! accessible frameless window controls (`Minimize`, `Maximize`/`Restore`, `Close`) backed by
-//! [`compact_toolbar_button`] on the OS-appropriate physical edge without double-reserving insets.
+//! `compact_toolbar_button` on the OS-appropriate physical edge without double-reserving insets.
 
 use std::borrow::Cow;
 

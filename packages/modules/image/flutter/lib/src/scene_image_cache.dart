@@ -9,6 +9,7 @@ import 'package:nativeview_image_dart/nativeview_image_dart.dart' show NvImageCa
 
 import 'asset_path.dart';
 import 'file_loader_stub.dart' if (dart.library.io) 'file_loader_io.dart';
+import 'hybrid_asset_ffi_stub.dart' if (dart.library.ffi) 'hybrid_asset_ffi.dart';
 
 final Stopwatch _monotonicClock = Stopwatch()..start();
 int _defaultNowMs() => _monotonicClock.elapsedMilliseconds;
@@ -306,14 +307,21 @@ class NvSceneImageCache {
   static Future<ui.Image?> decodeAssetUri(String rel, AssetBundle bundle) async {
     final decoded = NvAssetPath.decodeRelative(rel);
     if (decoded.status != NvAssetPathStatus.ok) return null;
-    final ByteData data;
+    ByteData? data;
     try {
       data = await bundle.load('${NvAssetPath.bundleDir}${decoded.path}');
     } catch (_) {
-      return null;
+      // Local AssetBundle miss: fall back to linked Rust HybridAssetSource C ABI if present.
     }
-    if (data.lengthInBytes == 0 || data.lengthInBytes > NvAssetPath.maxBytes) return null;
-    return decodeEncodedBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    if (data != null) {
+      if (data.lengthInBytes <= 0 || data.lengthInBytes > NvAssetPath.maxBytes) {
+        return null;
+      }
+      return decodeEncodedBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    }
+    final remote = await resolveHybridAssetBytes('asset://$rel', NvAssetPath.maxBytes);
+    if (remote == null || remote.isEmpty || remote.length > NvAssetPath.maxBytes) return null;
+    return decodeEncodedBytes(remote);
   }
 
   /// Decodes one encoded image (PNG, JPEG, WebP, GIF first frame, … as the engine supports).

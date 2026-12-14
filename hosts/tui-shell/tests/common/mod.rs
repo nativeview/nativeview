@@ -222,11 +222,10 @@ mod unix_pty {
         }
     }
 
-    pub fn spawn_demo_in_pty_with_args(slave: OwnedFd, extra_args: &[&str]) -> ChildGuard {
+    fn spawn_demo_in_pty(slave: OwnedFd, extra_args: &[&str], attach_ctty: bool) -> ChildGuard {
         use std::os::unix::process::CommandExt;
         let slave_in = slave.try_clone().expect("clone slave stdin");
         let slave_out = slave.try_clone().expect("clone slave stdout");
-        let slave_err = slave;
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_nativeview-tui-shell"));
         cmd.arg("--demo")
             .args(extra_args)
@@ -234,18 +233,20 @@ mod unix_pty {
             .env("COLORTERM", "truecolor")
             .stdin(Stdio::from(slave_in))
             .stdout(Stdio::from(slave_out))
-            .stderr(Stdio::from(slave_err));
-        // SAFETY: `setsid` and `ioctl(0, TIOCSCTTY, 0)` are async-signal-safe.
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
+            .stderr(Stdio::from(slave));
+        if attach_ctty {
+            // SAFETY: `setsid` and `ioctl(0, TIOCSCTTY, 0)` are async-signal-safe.
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::setsid() == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
         }
         ChildGuard(cmd.spawn().expect("spawn nativeview-tui-shell"))
     }
@@ -276,7 +277,17 @@ mod unix_pty {
                     if pred(parser, raw_log) {
                         return true;
                     }
-                    std::thread::sleep(Duration::from_millis(10));
+                    let wait_ms = deadline
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(10))
+                        .as_millis() as libc::c_int;
+                    let mut pfd = libc::pollfd {
+                        fd: master.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // SAFETY: `pfd` points to one valid `pollfd` for `master`'s open file descriptor.
+                    let _ = unsafe { libc::poll(&mut pfd, 1, wait_ms.max(1)) };
                 }
                 Err(_) => break,
             }
@@ -319,6 +330,7 @@ mod unix_pty {
         pub child: ChildGuard,
         pub parser: vt100::Parser,
         pub raw_log: Vec<u8>,
+        direct_sigwinch: bool,
     }
 
     impl PtySession {
@@ -330,13 +342,21 @@ mod unix_pty {
         /// Opens a `cols × rows` PTY and spawns `nativeview-tui-shell --demo <extra_args...>` inside it.
         pub fn spawn_demo_with_args(cols: u16, rows: u16, extra_args: &[&str]) -> Self {
             let (master, slave) = open_pty(cols, rows).expect("openpty");
-            let child = spawn_demo_in_pty_with_args(slave, extra_args);
-            Self {
-                master,
-                child,
-                parser: super::new_vt_parser(cols, rows),
-                raw_log: Vec::new(),
-            }
+            let child = spawn_demo_in_pty(slave, extra_args, true);
+            Self { master, child, parser: super::new_vt_parser(cols, rows), raw_log: Vec::new(), direct_sigwinch: false }
+        }
+
+        /// Opens a `cols × rows` PTY, spawns `nativeview-tui-shell --demo` as a non-session-leader
+        /// child (like a real shell running a foreground command so macOS does not revoke the TTY
+        /// on child exit), and returns a cloned slave FD for post-exit `FIONREAD` inspection.
+        pub fn spawn_demo_with_slave(cols: u16, rows: u16) -> (Self, OwnedFd) {
+            let (master, slave) = open_pty(cols, rows).expect("openpty");
+            let retained_slave = slave.try_clone().expect("clone retained slave");
+            let child = spawn_demo_in_pty(slave, &[], false);
+            (
+                Self { master, child, parser: super::new_vt_parser(cols, rows), raw_log: Vec::new(), direct_sigwinch: true },
+                retained_slave,
+            )
         }
 
         /// Writes `bytes` to the PTY master and flushes.
@@ -383,6 +403,12 @@ mod unix_pty {
                 core::num::NonZeroU16::new(cols).expect("cols > 0"),
             );
             resize_pty(&self.master, cols, rows).expect("TIOCSWINSZ");
+            if self.direct_sigwinch {
+                // SAFETY: delivering SIGWINCH directly when child is not the PTY session leader.
+                unsafe {
+                    let _ = libc::kill(self.child.0.id() as libc::pid_t, libc::SIGWINCH);
+                }
+            }
         }
 
         /// Sends an SGR 1006 click at 0-based `(col, row)`.
@@ -553,6 +579,7 @@ mod unix_pty {
                     child: leader,
                     parser: super::new_vt_parser(cols, rows),
                     raw_log: Vec::new(),
+                    direct_sigwinch: false,
                 },
                 demo_pid: 0,
                 ctl_rx: File::from(ctl_rx_owned),
@@ -570,14 +597,22 @@ mod unix_pty {
         }
 
         /// Pumps PTY output while waiting for the next newline-delimited status event from the
-        /// job leader (`STOPPED:<sig>`, `CONTINUED`, `EXITED:<code>`).
+        /// job leader (`STOPPED:<sig>`, `CONTINUED`, `EXITED:<code>`). Clears `demo_pid` once the
+        /// child exits or is signaled so `Drop` never signals a reaped/recycled PID.
         pub fn next_event(&mut self, timeout: Duration) -> Option<String> {
             let deadline = Instant::now() + timeout;
             let mut buf = [0u8; 256];
+            let take_line = |ctl_buf: &mut String, demo_pid: &mut libc::pid_t| {
+                let nl = ctl_buf.find('\n')?;
+                let line = ctl_buf[..nl].trim_end_matches('\r').to_owned();
+                ctl_buf.drain(..=nl);
+                if line.starts_with("EXITED:") || line.starts_with("SIGNALED:") {
+                    *demo_pid = 0;
+                }
+                Some(line)
+            };
             while Instant::now() < deadline {
-                if let Some(nl) = self.ctl_buf.find('\n') {
-                    let line = self.ctl_buf[..nl].trim_end_matches('\r').to_owned();
-                    self.ctl_buf.drain(..=nl);
+                if let Some(line) = take_line(&mut self.ctl_buf, &mut self.demo_pid) {
                     return Some(line);
                 }
                 let _ = self.pty.pump_until(Duration::from_millis(15), |_, _| false);
@@ -588,12 +623,7 @@ mod unix_pty {
                     Err(_) => break,
                 }
             }
-            if let Some(nl) = self.ctl_buf.find('\n') {
-                let line = self.ctl_buf[..nl].trim_end_matches('\r').to_owned();
-                self.ctl_buf.drain(..=nl);
-                return Some(line);
-            }
-            None
+            take_line(&mut self.ctl_buf, &mut self.demo_pid)
         }
     }
 

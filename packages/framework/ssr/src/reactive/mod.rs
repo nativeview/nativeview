@@ -317,8 +317,17 @@ pub(crate) async fn drive_tokio_prepared_ssr(
     };
 
     let mut state = match prepared {
-        PreparedSsr::FastPath { status, body } => {
-            let resp = build_http_response(status, &FAST_PATH_HTTP_HEADERS, HttpBody::full(body));
+        PreparedSsr::FastPath {
+            status,
+            link_header,
+            body,
+        } => {
+            let resp = build_http_response(
+                status,
+                &FAST_PATH_HTTP_HEADERS,
+                link_header.as_deref(),
+                HttpBody::full(body),
+            );
             let _ = headers_tx.send(resp);
             return;
         }
@@ -332,7 +341,12 @@ pub(crate) async fn drive_tokio_prepared_ssr(
     }
 
     let stream_headers = streaming_http_headers();
-    let resp = match build_http_response(state.status(), &stream_headers, HttpBody::stream(rx)) {
+    let resp = match build_http_response(
+        state.status(),
+        &stream_headers,
+        state.link_header(),
+        HttpBody::stream(rx),
+    ) {
         Ok(r) => r,
         Err(err) => {
             let _ = headers_tx.send(Err(err));

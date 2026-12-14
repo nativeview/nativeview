@@ -1,0 +1,67 @@
+[package]
+name = "nativeview-web-pack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Pure-Rust web asset packer: oxc ESM glue bundler and minifier, wasm-sort/wasm-opt post-processing, xxh64 content hashing, brotli/gzip precompression, and AssetManifest."
+keywords = ["nativeview", "wasm", "web", "bundler", "oxc"]
+categories = ["development-tools::build-utils", "web-programming"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# `wasm-opt` (`sort_wat` / `sort_funcs` / `optimize_wasm`) compiles without `oxc` or compression
+# so lightweight repo tooling can share WAT sorting.
+# `manifest` exposes `AssetManifest`, `early_hints_link_header`, and hosting config emitters
+# without pulling in `regex`, `oxc`, `brotli`, `flate2`, or `sha2` (used by `nativeview-ssr`).
+default = ["bundle"]
+wasm-opt = ["dep:regex"]
+manifest = ["dep:serde", "dep:serde_json"]
+bundle = [
+    "wasm-opt",
+    "manifest",
+    "dep:base64",
+    "dep:brotli",
+    "dep:flate2",
+    "dep:nativeview-hash",
+    "dep:oxc",
+    "dep:sha2",
+]
+
+[dependencies]
+regex = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+brotli = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+nativeview-hash = { workspace = true, optional = true }
+oxc = { workspace = true, optional = true, features = ["ast_visit", "codegen", "mangler", "minifier", "semantic"] }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+
+[dev-dependencies]
+brotli-decompressor = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[[test]]
+name = "delivery"
+required-features = ["bundle"]
+
+[[test]]
+name = "pipeline"
+required-features = ["bundle"]
+
+[[test]]
+name = "regressions"
+required-features = ["bundle"]
+
+[lints]
+workspace = true

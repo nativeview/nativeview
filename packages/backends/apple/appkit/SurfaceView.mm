@@ -3,7 +3,6 @@
 #import <nv/apple/component_host.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/mac_label_field.h>
-#import <nv/apple/text_core.h>
 
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/scrollbar.hpp>
@@ -28,20 +27,17 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) float nvFadingEdgeLength;
 @property (nonatomic, assign) BOOL nvScrollPaging;
 @property (nonatomic, assign) BOOL nvWantsScrollSnap;
+@property (nonatomic, assign) BOOL nvWantsScrollPrepare;
 @property (nonatomic, assign) BOOL nvSuppressLiveScrollEnd;
-@property (nonatomic, assign) uint32_t nvBackgroundRgba;
-- (void)nvSetBackgroundRgba:(uint32_t)rgba wideColor:(const std::optional<nv::host::WideColor> &)wideColor;
 - (void)nvSyncFadingEdgeMask;
 @end
 
-@implementation NvMacScrollView {
-  CGColorRef _nvBackgroundCGColor;
-  std::optional<nv::host::WideColor> _nvBackgroundWideColor;
-}
+@implementation NvMacScrollView
 
-- (void)dealloc {
-  if (_nvBackgroundCGColor != nullptr) CGColorRelease(_nvBackgroundCGColor);
-}
+/// Overriding `-scrollWheel:` for `overscroll-behavior` edge containment would otherwise cause
+/// AppKit to disable responsive scrolling and `prepareContentInRect:`; preserve native responsive
+/// scrolling explicitly.
++ (BOOL)isCompatibleWithResponsiveScrolling { return YES; }
 
 - (BOOL)acceptsFirstResponder { return self.nvFocusable; }
 - (BOOL)canBecomeKeyView { return self.nvFocusable && !self.isHiddenOrHasHiddenAncestor; }
@@ -53,7 +49,14 @@ using nv::apple::NodeView;
 }
 
 - (BOOL)wantsUpdateLayer { return YES; }
-- (void)updateLayer { [super updateLayer]; self.layer.backgroundColor = _nvBackgroundCGColor; }
+- (void)updateLayer {
+  // NSScrollView resets the backing color during display. Preserve the resolved fill, including
+  // nil when a gradient or border shape paints the background.
+  CGColorRef fill = CGColorRetain(self.layer.backgroundColor);
+  [super updateLayer];
+  self.layer.backgroundColor = fill;
+  CGColorRelease(fill);
+}
 - (void)layout {
   [super layout];
   if (self.nvFadingEdgeLength > 0.0f) [self nvSyncFadingEdgeMask];
@@ -72,32 +75,6 @@ using nv::apple::NodeView;
   nv::apple::apply_scroll_fading_edge_mask(
       self.contentView.layer, self.nvScrollAxes, self.nvFadingEdgeLength, clip.size, clip.origin, doc);
 }
-- (void)setNvBackgroundRgba:(uint32_t)rgba {
-  [self nvSetBackgroundRgba:rgba wideColor:std::nullopt];
-}
-- (void)nvSetBackgroundRgba:(uint32_t)rgba wideColor:(const std::optional<nv::host::WideColor> &)wideColor {
-  if (_nvBackgroundRgba == rgba && _nvBackgroundWideColor == wideColor &&
-      ((!wideColor.has_value() && (rgba >> 24u) == 0u) == (_nvBackgroundCGColor == nullptr))) {
-    return;
-  }
-  _nvBackgroundRgba = rgba;
-  _nvBackgroundWideColor = wideColor;
-  if (_nvBackgroundCGColor != nullptr) {
-    CGColorRelease(_nvBackgroundCGColor);
-    _nvBackgroundCGColor = nullptr;
-  }
-  if (wideColor.has_value()) {
-    if (wideColor->is_visible()) {
-      _nvBackgroundCGColor = nv_apple_cgcolor_from_wide(
-          static_cast<uint8_t>(wideColor->space), wideColor->r, wideColor->g, wideColor->b, wideColor->a);
-    }
-  } else if ((rgba >> 24u) != 0u) {
-    _nvBackgroundCGColor = CGColorRetain(nv::apple::color_from_rgba(rgba).CGColor);
-  }
-  self.layer.backgroundColor = _nvBackgroundCGColor;
-  [self setNeedsDisplay:YES];
-}
-
 - (void)scrollWheel:(NSEvent *)event {
   if (self.superview.enclosingScrollView != nil && self.documentView != nil) {
     const bool allowX =
@@ -127,6 +104,76 @@ using nv::apple::NodeView;
     }
   }
   [super scrollWheel:event];
+}
+
+@end
+
+/// Document view for `NvMacScrollView`: preserves AppKit responsive scrolling and forwards
+/// `prepareContentInRect:` synchronously to `NvAppleComponentHost` when subscribed.
+@interface NvMacScrollDocumentView : NvAppleContainerView
+@property (nonatomic, weak, nullable) NvAppKitSurfaceView *nvSurfaceView;
+@property (nonatomic, weak, nullable) NvMacScrollView *nvScrollView;
+- (void)nvResetLastPreparedRect;
+@end
+
+@implementation NvMacScrollDocumentView {
+  BOOL _hasLastPreparedRect;
+  NSRect _lastPreparedRect;
+}
+
+- (void)nvResetLastPreparedRect {
+  _hasLastPreparedRect = NO;
+  _lastPreparedRect = NSZeroRect;
+}
+
+- (void)setNvNodeId:(uint32_t)nvNodeId {
+  if (self.nvNodeId != nvNodeId) [self nvResetLastPreparedRect];
+  [super setNvNodeId:nvNodeId];
+}
+
+- (void)prepareContentInRect:(NSRect)rect {
+  [super prepareContentInRect:rect];
+  NvMacScrollView *scroll = self.nvScrollView;
+  if (scroll == nil && [self.enclosingScrollView isKindOfClass:[NvMacScrollView class]]) {
+    scroll = (NvMacScrollView *)self.enclosingScrollView;
+  }
+  NvAppKitSurfaceView *surface = self.nvSurfaceView;
+  if (scroll == nil || !scroll.nvWantsScrollPrepare || surface == nil || surface->_updatingScrollFrame) return;
+  if (!std::isfinite(rect.origin.x) || !std::isfinite(rect.origin.y) ||
+      !std::isfinite(rect.size.width) || !std::isfinite(rect.size.height) ||
+      !(rect.size.width > 0.0) || !(rect.size.height > 0.0)) {
+    return;
+  }
+  const NSRect bounds = self.bounds;
+  if (!std::isfinite(bounds.origin.x) || !std::isfinite(bounds.origin.y) ||
+      !std::isfinite(bounds.size.width) || !std::isfinite(bounds.size.height) ||
+      !(bounds.size.width > 0.0) || !(bounds.size.height > 0.0)) {
+    return;
+  }
+  const NSRect clamped = NSIntersectionRect(rect, bounds);
+  if (!std::isfinite(clamped.origin.x) || !std::isfinite(clamped.origin.y) ||
+      !std::isfinite(clamped.size.width) || !std::isfinite(clamped.size.height) ||
+      !(clamped.size.width > 0.0) || !(clamped.size.height > 0.0)) {
+    return;
+  }
+  NvAppleComponentHost *host = surface.nvHost;
+  if (host == nil) return;
+  const uint32_t nodeId = scroll.nvNodeId != 0u ? scroll.nvNodeId : [host nodeIdForNativeView:scroll];
+  if (nodeId == 0u || surface->_disabledNodes.contains(nodeId) || [host isSubtreeDisabledForNodeId:nodeId]) return;
+  if (_hasLastPreparedRect &&
+      std::abs(clamped.origin.x - _lastPreparedRect.origin.x) <= 0.5 &&
+      std::abs(clamped.origin.y - _lastPreparedRect.origin.y) <= 0.5 &&
+      std::abs(clamped.size.width - _lastPreparedRect.size.width) <= 0.5 &&
+      std::abs(clamped.size.height - _lastPreparedRect.size.height) <= 0.5) {
+    return;
+  }
+  _hasLastPreparedRect = YES;
+  _lastPreparedRect = clamped;
+  [host dispatchScrollPrepareOnNodeId:nodeId
+                                    x:static_cast<float>(clamped.origin.x)
+                                    y:static_cast<float>(clamped.origin.y)
+                                width:static_cast<float>(clamped.size.width)
+                               height:static_cast<float>(clamped.size.height)];
 }
 
 @end
@@ -168,8 +215,10 @@ using nv::apple::NodeView;
       scroll.hasVerticalScroller = YES;
       scroll.drawsBackground = NO;
       scroll.wantsLayer = YES;
-      NvAppleContainerView *doc = [[NvAppleContainerView alloc] initWithFrame:NSZeroRect];
+      NvMacScrollDocumentView *doc = [[NvMacScrollDocumentView alloc] initWithFrame:NSZeroRect];
       doc.nvNodeId = node.node_id;
+      doc.nvSurfaceView = self;
+      doc.nvScrollView = scroll;
       doc.wantsLayer = YES;
       scroll.documentView = doc;
       scroll.contentView.postsBoundsChangedNotifications = YES;
@@ -248,15 +297,18 @@ using nv::apple::NodeView;
       nvScroll.nvNodeId = node.node_id;
       nvScroll.nvFocusHost = self.nvHost;
       nvScroll.nvFocusable = node.semantics.focusable;
-      const bool shaped = !node.style.border_shape_bytes.empty();
-      [nvScroll nvSetBackgroundRgba:shaped ? 0u : node.style.background_rgba
-                          wideColor:shaped ? std::nullopt : node.style.background_wide_color];
       nvScroll.nvScrollAxes = node.scroll_axes;
       nvScroll.nvOverscrollBehaviorX = node.overscroll_behavior_x;
       nvScroll.nvOverscrollBehaviorY = node.overscroll_behavior_y;
       nvScroll.nvFadingEdgeLength = node.scroll_fading_edge_length;
       nvScroll.nvScrollPaging = node.scroll_paging ? YES : NO;
       nvScroll.nvWantsScrollSnap = (node.scroll_events & NV_SCROLL_EVENT_SET_SNAP) != 0u ? YES : NO;
+      const BOOL wantsPrepare = (node.scroll_events & NV_SCROLL_EVENT_SET_PREPARE) != 0u ? YES : NO;
+      if (nvScroll.nvWantsScrollPrepare != wantsPrepare && !wantsPrepare &&
+          [scroll.documentView isKindOfClass:[NvMacScrollDocumentView class]]) {
+        [(NvMacScrollDocumentView *)scroll.documentView nvResetLastPreparedRect];
+      }
+      nvScroll.nvWantsScrollPrepare = wantsPrepare;
       [nvScroll nvSyncFadingEdgeMask];
     }
     const bool allow_x =
@@ -331,6 +383,12 @@ using nv::apple::NodeView;
   if ([view isKindOfClass:[NSScrollView class]]) {
     NSView *doc = ((NSScrollView *)view).documentView;
     if ([doc isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)doc).nvFocusHost = nil;
+    if ([doc isKindOfClass:[NvMacScrollDocumentView class]]) {
+      NvMacScrollDocumentView *macDoc = (NvMacScrollDocumentView *)doc;
+      macDoc.nvSurfaceView = nil;
+      macDoc.nvScrollView = nil;
+      [macDoc nvResetLastPreparedRect];
+    }
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc removeObserver:self
                   name:NSViewBoundsDidChangeNotification
@@ -359,6 +417,9 @@ using nv::apple::NodeView;
     _updatingScrollFrame = YES;
     scroll.documentView.frame = next;
     _updatingScrollFrame = NO;
+    if ([scroll.documentView isKindOfClass:[NvMacScrollDocumentView class]]) {
+      [(NvMacScrollDocumentView *)scroll.documentView nvResetLastPreparedRect];
+    }
   }
   if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
 }

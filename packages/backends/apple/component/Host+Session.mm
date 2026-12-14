@@ -404,12 +404,17 @@
   const uint32_t idx = nv::host::node_index(nodeId);
   const NvNodeRow *row = sr.is_live(idx) ? sr.row(idx) : nullptr;
   if (row == nullptr || row->generation != nv::host::node_generation(nodeId)) return NO;
-  if (kind != NV_SCROLL_EVENT_SNAP) return YES;
+  if (kind == NV_SCROLL_EVENT_SCROLL) return YES;
+  if (kind != NV_SCROLL_EVENT_PREPARE && kind != NV_SCROLL_EVENT_SNAP) return NO;
   if (nv::host::is_subtree_disabled(sr, idx)) return NO;
   nv::host::BoundTable scroll;
   scroll.bind(sr, NV_TABLE_SCROLL_DESC);
   const nv::host::RowRef r = scroll.at(idx, *row);
-  return r.present() && r.boolean(NV_TABLE_SCROLL_PAGING) &&
+  if (!r.present()) return NO;
+  if (kind == NV_SCROLL_EVENT_PREPARE) {
+    return (r.events(NV_TABLE_SCROLL_EVENTS_WORD) & NV_SCROLL_EVENT_SET_PREPARE) != 0u;
+  }
+  return r.boolean(NV_TABLE_SCROLL_PAGING) &&
          (r.events(NV_TABLE_SCROLL_EVENTS_WORD) & NV_SCROLL_EVENT_SET_SNAP) != 0u;
 }
 
@@ -426,14 +431,35 @@ static uint32_t nv_apple_leaf_measure_trampoline(void *ctx, const NvLeafMeasureI
   const uint64_t key = plugin->table_key();
   auto it = std::find_if(_leafMeasurerPlugins.begin(), _leafMeasurerPlugins.end(),
                          [key](const auto &p) { return p->table_key() == key; });
+  auto lazyIt = std::find(_lazyLeafMeasurerKeys.begin(), _lazyLeafMeasurerKeys.end(), key);
   if (!plugin->has_leaf_measurer()) {
-    if (it == _leafMeasurerPlugins.end()) return NO;
+    if (it == _leafMeasurerPlugins.end() && lazyIt == _lazyLeafMeasurerKeys.end()) return NO;
     if (_session.clear_leaf_measurer(key) != NV_RUNTIME_OK) return NO;
-    _leafMeasurerPlugins.erase(it);
+    if (it != _leafMeasurerPlugins.end()) _leafMeasurerPlugins.erase(it);
+    if (lazyIt != _lazyLeafMeasurerKeys.end()) _lazyLeafMeasurerKeys.erase(lazyIt);
     return YES;
   }
   if (_session.set_leaf_measurer(key, &nv_apple_leaf_measure_trampoline, plugin.get()) != NV_RUNTIME_OK) return NO;
+  if (lazyIt != _lazyLeafMeasurerKeys.end()) _lazyLeafMeasurerKeys.erase(lazyIt);
   if (it != _leafMeasurerPlugins.end()) *it = std::move(plugin); else _leafMeasurerPlugins.push_back(std::move(plugin));
+  return YES;
+}
+
+- (BOOL)_registerLazyLeafMeasurer:(uint64_t)key fn:(NvRuntimeMeasureLeafFn _Nullable)fn {
+  if (key == 0u) return NO;
+  auto it = std::find_if(_leafMeasurerPlugins.begin(), _leafMeasurerPlugins.end(),
+                         [key](const auto &p) { return p->table_key() == key; });
+  auto lazyIt = std::find(_lazyLeafMeasurerKeys.begin(), _lazyLeafMeasurerKeys.end(), key);
+  if (fn == nullptr) {
+    if (it == _leafMeasurerPlugins.end() && lazyIt == _lazyLeafMeasurerKeys.end()) return NO;
+    if (_session.clear_leaf_measurer(key) != NV_RUNTIME_OK) return NO;
+    if (it != _leafMeasurerPlugins.end()) _leafMeasurerPlugins.erase(it);
+    if (lazyIt != _lazyLeafMeasurerKeys.end()) _lazyLeafMeasurerKeys.erase(lazyIt);
+    return YES;
+  }
+  if (_session.set_leaf_measurer(key, fn, nullptr) != NV_RUNTIME_OK) return NO;
+  if (it != _leafMeasurerPlugins.end()) _leafMeasurerPlugins.erase(it);
+  if (lazyIt == _lazyLeafMeasurerKeys.end()) _lazyLeafMeasurerKeys.push_back(key);
   return YES;
 }
 
@@ -445,6 +471,10 @@ static uint32_t nv_apple_leaf_measure_trampoline(void *ctx, const NvLeafMeasureI
     }
   }
   _leafMeasurerPlugins.clear();
+  for (const uint64_t key : _lazyLeafMeasurerKeys) {
+    (void)_session.clear_leaf_measurer(key);
+  }
+  _lazyLeafMeasurerKeys.clear();
 }
 
 @end

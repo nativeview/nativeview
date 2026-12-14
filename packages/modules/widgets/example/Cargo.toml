@@ -23,7 +23,7 @@ nativeview-svg = { path = "../../svg" }
 nativeview-svg-macros = { path = "../../svg/macros" }
 nativeview-tables = { path = "../../../core/tables" }
 nativeview-toggle = { path = "../../toggle" }
-nativeview-ui = { path = "../../../framework/ui", default-features = false }
+nativeview-ui = { path = "../../../framework/ui", default-features = false, features = ["button", "date-text", "gauge", "progress", "toggle"] }
 nativeview-view = { path = "../../../core/view", default-features = false, features = ["macros"] }
 nativeview-widgets = { path = ".." }
 nativeview-widgets-view = { path = "../view" }

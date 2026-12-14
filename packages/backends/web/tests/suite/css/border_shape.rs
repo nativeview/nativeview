@@ -324,7 +324,7 @@ fn state_and_responsive_patches_emit_and_reset_border_shape() {
     assert_eq!(css, "border-shape:none;corner-shape:round;border-radius:0px;clip-path:none;");
 }
 
-#[cfg(feature = "hydrate")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
 #[test]
 fn hydration_adopts_shaped_nodes_and_ignores_shape_chrome_svg() {
     register_core_tables();

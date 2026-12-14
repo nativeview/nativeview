@@ -4,6 +4,8 @@ project(nv_companion_cxx_tests LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(NV_ENABLE_COMPANION "Build Companion runtime staticlib for C++ Companion tests" ON)
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../cxx/cmake/NvHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../cxx/cmake/NvDesktopToolkits.cmake")
 
@@ -26,4 +28,8 @@ target_link_libraries(nv_companion_cxx_bridge_test PRIVATE
   nv::host_cxx
   nv::runtime
 )
+nv_host_sanitize(nv_companion_windows nv_companion_gtk nv_companion_cxx_bridge_test)
+if(TARGET nv_linking_win)
+  nv_host_sanitize(nv_linking_win)
+endif()
 add_test(NAME companion_cxx_bridge_test COMMAND nv_companion_cxx_bridge_test)

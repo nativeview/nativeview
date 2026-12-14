@@ -104,3 +104,21 @@ fn reconcile_control_value_covers_all_three_way_prefer_local_cases() {
     // 5. Conflict (PreferLocal): both diverged differently; user input wins & emits upstream.
     assert_eq!(reconcile_control_value("init", "typed", "client"), ("typed", true));
 }
+
+#[test]
+fn custom_element_adoption_matches_only_whole_server_tokens() {
+    let classes = "nv n01234567 card sm:w-1/2 bientôt 🟢";
+    let hash = nativeview_abi::xxh64(classes.as_bytes(), 0);
+    assert_eq!(super::server_class_prefix(classes, hash), Some(classes));
+    for separator in [' ', '\t', '\n', '\x0c', '\r'] {
+        assert_eq!(
+            super::server_class_prefix(&format!("{classes}{separator}hydrated local"), hash),
+            Some(classes),
+            "separator {separator:?}",
+        );
+    }
+    for suffix in ["-extra", "\x0bhydrated", "\u{a0}hydrated"] {
+        assert_eq!(super::server_class_prefix(&format!("{classes}{suffix}"), hash), None);
+    }
+    assert_eq!(super::server_class_prefix("nv card different", hash), None);
+}

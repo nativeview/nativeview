@@ -130,6 +130,7 @@ assets = ["popup.js"]
     assert!(ios_plist.contains("<key>UIDeviceFamily</key>"));
     assert!(ios_plist.contains("<key>UIApplicationSupportsIndirectInputEvents</key>\n  <true/>"));
     assert!(ios_plist.contains("<key>UISupportedInterfaceOrientations</key>"));
+    assert!(ios_plist.contains("<string>UIInterfaceOrientationPortraitUpsideDown</string>"));
     assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n    <true/>"));
     assert!(ios_plist.contains("<key>UISceneDelegateClassName</key>\n          <string>NvIosSceneDelegate</string>"));
 
@@ -572,10 +573,371 @@ auto_install = false
 }
 
 #[test]
+fn parses_and_emits_cross_platform_url_schemes_app_links_and_linux_desktop() {
+    let manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Native View Companion"
+id = "org.nativeview.companion"
+executable = "NativeViewCompanion"
+icon = "assets/mark.svg"
+url_schemes = ["nv"]
+
+[android]
+abis = ["arm64-v8a", "x86_64"]
+
+[[android.app_links]]
+scheme = "https"
+host = "nativeview.org"
+path_prefix = "/docs"
+auto_verify = true
+
+[linux]
+comment = "Native View Companion shell"
+categories = ["Development", "Utility"]
+"#,
+    )
+    .expect("valid cross-platform url_schemes manifest");
+
+    let info = ManifestAppInfo::new("nativeview-companion", "0.1.0", "nv_companion");
+    assert_eq!(manifest.apple.url_schemes, vec!["nv"]);
+    assert_eq!(manifest.android.url_schemes, vec!["nv"]);
+    assert_eq!(manifest.windows.url_schemes, vec!["nv"]);
+    assert_eq!(manifest.linux.url_schemes, vec!["nv"]);
+    assert_eq!(manifest.android.resolved_abis(), vec!["arm64-v8a", "x86_64"]);
+
+    let android_xml = manifest.emit_android_manifest_xml(&info);
+    assert!(android_xml.contains("android:launchMode=\"singleTask\""));
+    assert!(android_xml.contains("<data android:scheme=\"nv\" />"));
+    assert!(android_xml.contains("<intent-filter android:autoVerify=\"true\">"));
+    assert!(android_xml.contains("android:host=\"nativeview.org\" android:pathPrefix=\"/docs\""));
+
+    let appx = manifest.emit_windows_appxmanifest(&info, "NativeViewCompanion.exe", super::WindowsArch::X64);
+    assert!(appx.contains("<uap:Protocol Name=\"nv\">"));
+
+    let desktop = manifest.emit_linux_desktop_entry(&info, "NativeViewCompanion", "org.nativeview.companion");
+    assert!(desktop.contains("MimeType=x-scheme-handler/nv;\n"));
+    assert!(desktop.contains("Exec=NativeViewCompanion %u\n"));
+
+    // Categories are escaped through desktop_escape on emission.
+    let mut escaped_m = manifest.clone();
+    escaped_m.linux.categories = vec!["Dev\\Tool".to_owned(), "Utility".to_owned()];
+    let escaped_desktop = escaped_m.emit_linux_desktop_entry(&info, "App%u", "org.nativeview.companion");
+    assert!(escaped_desktop.contains("Categories=Dev\\\\Tool;Utility;\n"));
+    assert!(escaped_desktop.contains("Exec=App%%u %u\n"));
+
+    // Invalid URL schemes (app & apple), Android ABI, app_links.path_prefix, and shell-metachar executables are rejected.
+    assert!(matches!(
+        NvManifest::parse_toml("[app]\nurl_schemes = [\"123bad\"]\n"),
+        Err(ManifestError::InvalidField { field: "app.url_schemes", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[apple]\nurl_schemes = [\"bad scheme!\"]\n"),
+        Err(ManifestError::InvalidField { field: "apple.url_schemes", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[android]\nabis = [\"mips64\"]\n"),
+        Err(ManifestError::InvalidField { field: "android.abis", .. })
+    ));
+    assert!(matches!(
+        NvManifest::parse_toml("[[android.app_links]]\nhost = \"nativeview.org\"\npath_prefix = \"docs\"\n"),
+        Err(ManifestError::InvalidField { field: "android.app_links.path_prefix", .. })
+    ));
+    for bad_exe in ["a$b", "a`id`", "a;b", "a&b", "a|b", "a\"b", "a'b", "a(b)", "a%u", "a b"] {
+        let toml = format!("[app]\nexecutable = {}\n", toml::Value::String(bad_exe.to_owned()));
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "app.executable", .. })
+            ),
+            "expected app.executable rejection for {bad_exe:?}"
+        );
+    }
+}
+
+#[test]
+fn parses_and_emits_apple_app_clip_and_associated_domains() {
+    let manifest = NvManifest::parse_toml(
+        r#"
+[app]
+name = "Samuel Scheit"
+id = "com.samuelscheit.portfolio"
+executable = "SamuelScheit"
+
+[apple]
+team_id = "Y4P7CCCTTK"
+associated_domains = ["applinks:samuelscheit.com"]
+
+[apple.app_clip]
+associated_domains = ["samuelscheit.com", "appclips:samuelscheit.com"]
+invocation_url = "https://samuelscheit.com/projects/tenorm/"
+no_default_features = true
+features = ["native-clip"]
+ephemeral_notifications = true
+"#,
+    )
+    .expect("valid app clip manifest");
+
+    let info = ManifestAppInfo::new("portfolio", "0.1.0", "portfolio");
+    assert_eq!(manifest.resolved_app_clip_id(&info), "com.samuelscheit.portfolio.Clip");
+    assert_eq!(manifest.resolved_app_clip_name(&info), "Samuel Scheit");
+    assert_eq!(manifest.resolved_app_clip_executable(&info), "SamuelScheitClip");
+    let clip = manifest.apple.app_clip.as_ref().unwrap();
+    assert_eq!(clip.associated_domains, vec!["appclips:samuelscheit.com"]);
+    assert!(clip.no_default_features);
+    assert_eq!(clip.features, vec!["native-clip"]);
+
+    let parent_ent = manifest.emit_ios_entitlements_plist().unwrap();
+    assert!(parent_ent.contains("<key>com.apple.developer.associated-domains</key>"));
+    assert!(parent_ent.contains("<string>applinks:samuelscheit.com</string>"));
+
+    let clip_plist = manifest.emit_ios_app_clip_info_plist(&info).unwrap();
+    assert!(clip_plist.contains("<key>NSAppClip</key>"));
+    assert!(clip_plist.contains("<key>NSAppClipRequestEphemeralUserNotification</key>\n    <true/>"));
+    assert!(clip_plist.contains("<key>NSAppClipRequestLocationConfirmation</key>\n    <false/>"));
+    assert!(clip_plist.contains("<string>com.samuelscheit.portfolio.Clip</string>"));
+    assert!(clip_plist.contains("<string>SamuelScheitClip</string>"));
+    assert!(clip_plist.contains("<string>NvIosSceneDelegate</string>"));
+    assert!(clip_plist.contains("<string>UIInterfaceOrientationPortraitUpsideDown</string>"));
+
+    let clip_ent = manifest
+        .emit_ios_app_clip_entitlements_plist_with_team(&info, None)
+        .unwrap();
+    assert!(clip_ent.contains("<key>com.apple.developer.parent-application-identifiers</key>"));
+    assert!(clip_ent.contains("<string>Y4P7CCCTTK.com.samuelscheit.portfolio</string>"));
+    assert!(clip_ent.contains("<string>appclips:samuelscheit.com</string>"));
+
+    let clip_xcode_ent = manifest
+        .emit_ios_app_clip_entitlements_plist_for_xcode(&info)
+        .unwrap();
+    assert!(
+        clip_xcode_ent.contains("<string>$(AppIdentifierPrefix)com.samuelscheit.portfolio</string>"),
+        "Xcode App Clip entitlements must preserve $(AppIdentifierPrefix): {clip_xcode_ent}"
+    );
+    assert!(clip_xcode_ent.contains("<string>appclips:samuelscheit.com</string>"));
+
+    let aasa = manifest.emit_apple_app_site_association(&info, None).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&aasa).unwrap();
+    assert_eq!(
+        parsed["appclips"]["apps"][0].as_str(),
+        Some("Y4P7CCCTTK.com.samuelscheit.portfolio.Clip")
+    );
+    assert_eq!(
+        parsed["applinks"]["details"][0]["appIDs"][0].as_str(),
+        Some("Y4P7CCCTTK.com.samuelscheit.portfolio")
+    );
+
+    // Reject an App Clip bundle ID that is not a child of the parent app ID.
+    assert!(matches!(
+        NvManifest::parse_toml(
+            "[app]\nid = \"com.example.app\"\n[apple.app_clip]\nid = \"com.other.Clip\"\n"
+        ),
+        Err(ManifestError::InvalidField { field: "apple.app_clip.id", .. })
+    ));
+    // Reject invalid associated domain service.
+    assert!(matches!(
+        NvManifest::parse_toml("[apple]\nassociated_domains = [\"badsvc:example.com\"]\n"),
+        Err(ManifestError::InvalidField { field: "apple.associated_domains", .. })
+    ));
+}
+
+#[test]
+fn parses_and_validates_apple_app_clip_profile_and_modules() {
+    let manifest = NvManifest::parse_toml(
+        r#"
+[app]
+id = "com.example.app"
+
+[apple.app_clip]
+profile = "clip-opt_1"
+modules = ["svg", "image", "video", "button", "text-input", "svg"]
+"#,
+    )
+    .expect("valid app_clip profile & modules");
+    let clip = manifest.apple.app_clip.as_ref().unwrap();
+    assert_eq!(clip.profile.as_deref(), Some("clip-opt_1"));
+    assert_eq!(
+        clip.modules.as_deref(),
+        Some(&[
+            "svg".to_owned(),
+            "image".to_owned(),
+            "video".to_owned(),
+            "button".to_owned(),
+            "text-input".to_owned(),
+        ][..])
+    );
+
+    // Empty modules list is allowed (core host only).
+    let minimal = NvManifest::parse_toml("[apple.app_clip]\nmodules = []\n")
+        .expect("empty modules list allowed");
+    assert_eq!(minimal.apple.app_clip.as_ref().unwrap().modules, Some(Vec::new()));
+
+    // Omitting profile/modules leaves both None.
+    let omitted = NvManifest::parse_toml("[apple.app_clip]\n").expect("default app_clip");
+    let omitted_clip = omitted.apple.app_clip.as_ref().unwrap();
+    assert_eq!(omitted_clip.profile, None);
+    assert_eq!(omitted_clip.modules, None);
+
+    // Reject invalid profile names including empty, unsafe chars, "dev", and "test".
+    for bad in ["", "   ", "dev", "test", "clip profile", "clip/opt", "clip.opt"] {
+        let toml = format!("[apple.app_clip]\nprofile = \"{bad}\"\n");
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "apple.app_clip.profile", .. })
+            ),
+            "expected invalid app_clip.profile for {bad:?}"
+        );
+    }
+
+    // Reject invalid module names (empty or unsafe characters).
+    for bad in ["", "   ", "bad module", "../evil", "mod;rm", "mod.name"] {
+        let toml = format!("[apple.app_clip]\nmodules = [\"{bad}\"]\n");
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "apple.app_clip.modules", .. })
+            ),
+            "expected invalid app_clip.modules for {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn validates_and_emits_smart_app_banner_and_android_asset_links() {
+    let fp_lower = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99";
+    let fp_upper = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99";
+    let info = ManifestAppInfo::new("portfolio", "0.1.0", "portfolio");
+
+    // Smart App Banner without app_clip
+    let banner_only = NvManifest::parse_toml(
+        r#"
+[app]
+id = "com.example.app"
+
+[apple]
+app_store_id = "1234567890"
+"#,
+    )
+    .expect("valid app_store_id");
+    assert_eq!(banner_only.apple.app_store_id.as_deref(), Some("1234567890"));
+    assert_eq!(
+        banner_only.emit_apple_smart_app_banner_meta(&info).as_deref(),
+        Some("<meta name=\"apple-itunes-app\" content=\"app-id=1234567890\">")
+    );
+
+    // Smart App Banner with app_clip
+    let with_clip = NvManifest::parse_toml(
+        r#"
+[app]
+id = "com.example.app"
+
+[apple]
+app_store_id = "1234567890"
+
+[apple.app_clip]
+associated_domains = ["appclips:example.com"]
+"#,
+    )
+    .expect("valid app_store_id with app_clip");
+    let meta = with_clip
+        .emit_apple_smart_app_banner_meta(&info)
+        .expect("banner meta");
+    assert_eq!(
+        meta,
+        "<meta name=\"apple-itunes-app\" content=\"app-id=1234567890, app-clip-bundle-id=com.example.app.Clip, app-clip-display=card\">"
+    );
+
+    // No banner when app_store_id is absent
+    assert_eq!(NvManifest::default().emit_apple_smart_app_banner_meta(&info), None);
+
+    // Invalid app_store_id values rejected
+    for bad in ["", "   ", "abc123", "123-456", "id12345"] {
+        let toml = format!("[apple]\napp_store_id = \"{bad}\"\n");
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "apple.app_store_id", .. })
+            ),
+            "expected apple.app_store_id rejection for {bad:?}"
+        );
+    }
+
+    // HTML injection + idempotency + ignoring commented-out banner
+    let html = "<!doctype html><html><head><title>App</title></head><body></body></html>";
+    let injected = super::inject_apple_smart_app_banner_html(html, &meta);
+    assert!(injected.contains(&format!("{meta}\n</head>")));
+    assert_eq!(super::inject_apple_smart_app_banner_html(&injected, &meta), injected);
+    let pre_authored = "<html><head><meta name='apple-itunes-app' content='app-id=999'></head><body></body></html>";
+    assert_eq!(super::inject_apple_smart_app_banner_html(pre_authored, &meta), pre_authored);
+    let commented = "<html><head><!-- <meta name=\"apple-itunes-app\" content=\"app-id=999\"> --></head><body></body></html>";
+    let injected_commented = super::inject_apple_smart_app_banner_html(commented, &meta);
+    assert!(injected_commented.contains(&format!("{meta}\n</head>")));
+
+    // Android assetlinks.json emission + fingerprint uppercase normalization & deduplication
+    let android_manifest = NvManifest::parse_toml(&format!(
+        r#"
+[app]
+id = "com.example.app"
+
+[android]
+sha256_cert_fingerprints = ["{fp_lower}", "{fp_upper}"]
+
+[[android.app_links]]
+host = "example.com"
+"#
+    ))
+    .expect("valid android assetlinks manifest");
+    assert_eq!(android_manifest.android.sha256_cert_fingerprints, vec![fp_upper.to_owned()]);
+    let al_raw = android_manifest
+        .emit_android_asset_links(&info)
+        .expect("assetlinks json");
+    let al: serde_json::Value = serde_json::from_str(&al_raw).expect("parse assetlinks");
+    assert_eq!(
+        al,
+        serde_json::json!([{
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": "com.example.app",
+                "sha256_cert_fingerprints": [fp_upper],
+            }
+        }])
+    );
+
+    // Omitted when either app_links or sha256_cert_fingerprints is empty
+    let no_links = NvManifest::parse_toml(&format!(
+        "[android]\nsha256_cert_fingerprints = [\"{fp_upper}\"]\n"
+    ))
+    .expect("valid fingerprints without app_links");
+    assert_eq!(no_links.emit_android_asset_links(&info), None);
+    let no_fps = NvManifest::parse_toml("[[android.app_links]]\nhost = \"example.com\"\n")
+        .expect("valid app_links without fingerprints");
+    assert_eq!(no_fps.emit_android_asset_links(&info), None);
+
+    // Invalid SHA-256 certificate fingerprints rejected
+    for bad in [
+        "",
+        "AA:BB:CC",
+        "ZZ:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+        "AABBCCDDEEFF00112233445566778899AABBCCDDEEFF00112233445566778899",
+        "A:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+    ] {
+        let toml = format!("[android]\nsha256_cert_fingerprints = [\"{bad}\"]\n");
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&toml),
+                Err(ManifestError::InvalidField { field: "android.sha256_cert_fingerprints", .. })
+            ),
+            "expected android.sha256_cert_fingerprints rejection for {bad:?}"
+        );
+    }
+}
+
+#[test]
 fn parses_and_validates_build_section_wire_link_and_size_profile() {
     use super::{BuildSection, LinkMode, SizeProfileMode, WireMode};
 
-    // Defaults when `[build]` is omitted.
     let def = NvManifest::parse_toml("").expect("default manifest");
     assert_eq!(
         def.build,
@@ -586,39 +948,24 @@ fn parses_and_validates_build_section_wire_link_and_size_profile() {
         }
     );
 
-    // Explicit `wire = false`, `link = "static"`, `size_profile = "min-size"`.
     let m1 = NvManifest::parse_toml(
-        r#"
-[build]
-wire = false
-link = "static"
-size_profile = "min-size"
-"#,
+        "[build]\nwire = false\nlink = \"static\"\nsize_profile = \"min-size\"\n",
     )
     .expect("valid [build] with bool wire=false");
     assert_eq!(m1.build.wire, WireMode::Disabled);
     assert_eq!(m1.build.link, LinkMode::Static);
     assert_eq!(m1.build.size_profile, SizeProfileMode::MinSize);
 
-    // Explicit `wire = true`, `link = "dynamic"`, `size_profile = "release"`.
     let m2 = NvManifest::parse_toml(
-        r#"
-[build]
-wire = true
-link = "dynamic"
-size_profile = "release"
-"#,
+        "[build]\nwire = true\nlink = \"dynamic\"\nsize_profile = \"release\"\n",
     )
     .expect("valid [build] with bool wire=true");
     assert_eq!(m2.build.wire, WireMode::Enabled);
     assert_eq!(m2.build.link, LinkMode::Dynamic);
     assert_eq!(m2.build.size_profile, SizeProfileMode::Release);
 
-    // Explicit `wire = "auto"`.
     let m3 = NvManifest::parse_toml("[build]\nwire = \"auto\"\n").expect("wire = auto");
     assert_eq!(m3.build.wire, WireMode::Auto);
-
-    // Resolution matrix for `WireMode` and `SizeProfileMode`.
     assert!(WireMode::Auto.resolve(false, false));
     assert!(WireMode::Auto.resolve(true, true));
     assert!(!WireMode::Auto.resolve(true, false));
@@ -638,7 +985,6 @@ size_profile = "release"
     assert!(SizeProfileMode::Release.resolve_size_opt(true, true, false));
     assert!(SizeProfileMode::MinSize.resolve_size_opt(true, false, false));
 
-    // Rejects unknown fields and invalid values.
     assert!(matches!(
         NvManifest::parse_toml("[build]\nunknown = true\n"),
         Err(ManifestError::TomlParse(_))

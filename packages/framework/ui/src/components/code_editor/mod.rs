@@ -1,9 +1,9 @@
-//! Virtualized [`CodeEditor`] component, reactive controller ([`CodeEditorHandle`],
+//! Virtualized `CodeEditor` component, reactive controller ([`CodeEditorHandle`],
 //! [`use_code_editor`]), piece-table text buffer ([`PieceTable`]), and headless editing engine
 //! ([`CodeEditorState`], [`CodeSpan`], [`CodeTokenKind`]).
 //!
-//! Built directly on `nativeview-virtual-list`'s [`LinearLayout`] / [`SizeModel`] and
-//! [`ForKeyed::range`] so 100,000-line source files render in strictly O(viewport) nodes with
+//! Built directly on `nativeview-virtual-list`'s `LinearLayout` / `SizeModel` and
+//! `ForKeyed::range` so 100,000-line source files render in strictly O(viewport) nodes with
 //! line-number gutter, active-line highlight, selection highlight, monospace theme font,
 //! pluggable syntax token spans, keyboard editing, and Web SSR parity.
 

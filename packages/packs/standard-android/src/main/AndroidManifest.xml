@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <provider
+            android:name="io.github.nativeview.compose.NvShareFileProvider"
+            android:authorities="${applicationId}.nativeview.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/nv_share_paths" />
+        </provider>
         <activity
             android:name="io.github.nativeview.compose.NvHostActivity"
             android:windowSoftInputMode="adjustNothing|stateHidden"

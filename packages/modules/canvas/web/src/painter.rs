@@ -385,14 +385,20 @@ mod dom {
         if canvas.width() != backing_w {
             canvas.set_width(backing_w);
             if auto_axis_needs_css_lock(logical_w, f64::from(canvas.client_width()), backing_w) {
-                let _ = canvas.style().set_property("width", &format!("{logical_w}px"));
+                let mut px = String::with_capacity(16);
+                nativeview_abi::num::write_f64(&mut px, logical_w);
+                px.push_str("px");
+                let _ = canvas.style().set_property("width", &px);
                 crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.w = Some(logical_w)));
             }
         }
         if canvas.height() != backing_h {
             canvas.set_height(backing_h);
             if auto_axis_needs_css_lock(logical_h, f64::from(canvas.client_height()), backing_h) {
-                let _ = canvas.style().set_property("height", &format!("{logical_h}px"));
+                let mut px = String::with_capacity(16);
+                nativeview_abi::num::write_f64(&mut px, logical_h);
+                px.push_str("px");
+                let _ = canvas.style().set_property("height", &px);
                 crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.h = Some(logical_h)));
             }
         }

@@ -27,6 +27,8 @@ impl Grid2DLayout {
             viewport.scroll_y_px16,
             viewport.viewport_height_px16,
             viewport.overscan_rows,
+            viewport.extra_rows_before_px16,
+            viewport.extra_rows_after_px16,
         );
         let col_slice = slice_axis(
             &self.col_tree,
@@ -39,6 +41,8 @@ impl Grid2DLayout {
             viewport.scroll_x_px16,
             viewport.viewport_width_px16,
             viewport.overscan_cols,
+            viewport.extra_cols_before_px16,
+            viewport.extra_cols_after_px16,
         );
 
         VisibleWindow2D {
@@ -242,6 +246,8 @@ fn slice_axis(
     scroll: Px16Sum,
     viewport_extent: Px16,
     overscan_count: usize,
+    extra_before_px16: Px16,
+    extra_after_px16: Px16,
 ) -> AxisSlice {
     let len = tree.len();
     let total = axis_total_extent(tree, default_est, gap, pad_start_px, pad_end_px);
@@ -331,8 +337,33 @@ fn slice_axis(
         };
     }
 
-    let start_index = first.saturating_sub(overscan_count).max(frozen_count);
-    let end_index = last_excl.saturating_add(overscan_count).min(len);
+    let mut start_index = first.saturating_sub(overscan_count).max(frozen_count);
+    let mut end_index = last_excl.saturating_add(overscan_count).min(len);
+    if extra_before_px16.raw() > 0 && start_index > frozen_count {
+        let ext_start = visible_start.saturating_sub_px16(extra_before_px16);
+        let s_start = ext_start.saturating_sub(pad_start);
+        let (mut p_first, p_off) = tree.lower_bound_with_gap(s_start, default_est, gap);
+        if p_first < len {
+            let end = pad_start
+                .saturating_add(p_off)
+                .saturating_add_px16(tree.size_of(p_first, default_est));
+            if end <= ext_start && ext_start > pad_start {
+                p_first += 1;
+            }
+        }
+        start_index = start_index.min(p_first.max(frozen_count));
+    }
+    if extra_after_px16.raw() > 0 && end_index < len {
+        let ext_end = visible_end.saturating_add_px16(extra_after_px16);
+        if ext_end > pad_start {
+            let s_end = ext_end.saturating_sub(pad_start);
+            let (mut p_last, p_off) = tree.lower_bound_with_gap(s_end, default_est, gap);
+            if p_last < len && pad_start.saturating_add(p_off) < ext_end {
+                p_last += 1;
+            }
+            end_index = end_index.max(p_last.min(len));
+        }
+    }
 
     let leading_gap = (start_index as u64).saturating_mul(u64::from(gap.raw()));
     let leading_spacer = pad_start

@@ -142,7 +142,7 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
       }
     });
     await rCdp.send("Fetch.enable", {
-      patterns: [{ urlPattern: "*nativeview_docs_site.js*", requestStage: "Request" }],
+      patterns: [{ urlPattern: "*nativeview_docs_site*.js*", requestStage: "Request" }],
     });
     await rCdp.send("Page.addScriptToEvaluateOnNewDocument", {
       source: `
@@ -222,7 +222,7 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
       if (msg.method === "Fetch.requestPaused") {
         const url = msg.params.request.url;
         const reqId = msg.params.requestId;
-        if (url.includes("nativeview_docs_site.js")) {
+        if (/nativeview_docs_site(?:\.[0-9a-f]+)?\.js/.test(url)) {
           heldWasm.push(reqId);
           if (resolveWasmHeld) { resolveWasmHeld(); resolveWasmHeld = null; }
         } else if (url.includes("/getting-started/quickstart")) {
@@ -237,7 +237,7 @@ export async function runMobileAndLayoutSuites({ debugPort, origin, shotsDir }) 
 
     await navCdp.send("Fetch.enable", {
       patterns: [
-        { urlPattern: "*nativeview_docs_site.js*", requestStage: "Request" },
+        { urlPattern: "*nativeview_docs_site*.js*", requestStage: "Request" },
         { urlPattern: "*/getting-started/quickstart*", requestStage: "Request" },
       ],
     });

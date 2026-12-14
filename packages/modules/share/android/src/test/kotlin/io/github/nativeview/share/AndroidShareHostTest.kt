@@ -176,6 +176,42 @@ class AndroidShareHostTest {
     }
 
     @Test
+    fun approvedLocalFilesRequireAnExplicitContentUriResolver() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val path = java.io.File(activity.cacheDir, "approved.md").apply { writeText("# Export") }
+        val allowed = Uri.parse("content://example.approved/report")
+        val external = Uri.parse("content://another.app/item")
+        fun chooser(host: NativeShareHost, vararg files: String) =
+            host.buildChooserIntent("Notes", null, null, files.toList(), null)
+
+        assertNull(chooser(NativeShareHost(activity), path.path))
+        var calls = 0
+        val host = NativeShareHost(activity) { file ->
+            calls++
+            require(file == path)
+            allowed
+        }
+        val intent = chooser(host, path.path, external.toString())!!
+        assertEquals(1, calls)
+        @Suppress("DEPRECATION")
+        val send = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, send.action)
+        assertEquals(allowed, send.clipData!!.getItemAt(0).uri)
+        assertEquals(external, send.clipData!!.getItemAt(1).uri)
+        for (i in listOf(intent, send)) {
+            assertTrue(i.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals(0, i.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        assertNull(chooser(host, "file://" + path.path))
+        assertNull(chooser(host, "relative.md"))
+        assertNull(chooser(host, path.path, "/private/note"))
+        assertNull(chooser(NativeShareHost(activity) { Uri.fromFile(it) }, path.path))
+        assertNull(chooser(NativeShareHost(activity) { Uri.parse("content:///invalid") }, path.path))
+        assertNull(chooser(NativeShareHost(activity) { throw SecurityException() }, path.path))
+        assertNull(chooser(NativeShareHost(activity) { null }, path.path))
+    }
+
+    @Test
     fun multipleContentUrisAttachClipDataAndGrantFlagsOnBothIntents() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val nativeHost = NativeShareHost(activity)

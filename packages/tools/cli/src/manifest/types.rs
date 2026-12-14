@@ -5,7 +5,10 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{BuildSection, DocsSection, ExportSection, SigningSection, UiSection};
+use super::{
+    AssetsOverride, AssetsSection, BuildSection, DocsSection, ExportSection, SigningSection,
+    UiSection, WebSection,
+};
 
 /// Cargo package metadata passed to platform manifest emitters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +163,10 @@ pub struct AppSection {
     pub pip: bool,
     /// Per-OS default host shell overrides.
     pub shell: AppShellSection,
+    /// Optional relative icon asset path (`.svg` or `.png`).
+    pub icon: Option<String>,
+    /// Cross-platform custom URL schemes lowered into Apple, Android, Windows, and Linux manifests.
+    pub url_schemes: Vec<String>,
     /// Optional declarative OS splash screen configuration (`[app.splash]`).
     pub splash: Option<super::SplashSection>,
 }
@@ -186,6 +193,60 @@ impl Default for AppleDmgSection {
     }
 }
 
+impl AppSection {
+    /// Declared source files in role order (icon, light splash, dark splash).
+    /// Paths are relative to the directory containing the app manifest.
+    #[must_use]
+    pub fn artwork_paths(&self) -> [Option<&str>; 3] {
+        let splash = self.splash.as_ref();
+        [
+            self.icon.as_deref(),
+            splash.and_then(|s| s.image.as_deref()),
+            splash.and_then(|s| s.dark_image.as_deref()),
+        ]
+    }
+
+    /// Whether a build needs platform resources for an icon or a launch screen.
+    #[must_use]
+    pub fn has_package_artwork(&self) -> bool {
+        self.icon.is_some() || self.splash.is_some()
+    }
+}
+
+/// `[apple.app_clip]` section of `nativeview.toml` configuring an iOS App Clip target.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AppleAppClipSection {
+    /// Optional App Clip display name (defaults to parent `[app].name`).
+    pub name: Option<String>,
+    /// Optional App Clip bundle ID (defaults to `<parent_bundle_id>.Clip`).
+    pub id: Option<String>,
+    /// Optional App Clip executable name (defaults to `<parent_executable>Clip`).
+    pub executable: Option<String>,
+    /// Associated domains for the App Clip (e.g. `["appclips:example.com"]`).
+    pub associated_domains: Vec<String>,
+    /// Optional default invocation URL used for `_XCAppClipURL` in Xcode & `nv run --app-clip`.
+    pub invocation_url: Option<String>,
+    /// Optional Cargo package override for a separate App Clip crate.
+    pub package: Option<String>,
+    /// Disable default Cargo features when compiling the App Clip cdylib.
+    pub no_default_features: bool,
+    /// Extra Cargo features enabled when compiling the App Clip cdylib.
+    pub features: Vec<String>,
+    /// `NSAppClipRequestEphemeralUserNotification` (default `false`).
+    pub ephemeral_notifications: bool,
+    /// `NSAppClipRequestLocationConfirmation` (default `false`).
+    pub location_confirmation: bool,
+    /// Optional custom URL schemes registered in the App Clip `Info.plist`.
+    pub url_schemes: Vec<String>,
+    /// Extra Apple entitlements for the App Clip (merged with parent-application-identifiers & associated-domains).
+    pub entitlements: BTreeMap<String, EntitlementValue>,
+    /// Optional Cargo profile name used when building the App Clip cdylib in release builds (e.g. `"clip"`).
+    pub profile: Option<String>,
+    /// Optional subset of NV host CMake modules for the App Clip host shell.
+    pub modules: Option<Vec<String>>,
+    /// Optional `[apple.app_clip.assets]` override layered over `[assets]` for `--app-clip` builds.
+    pub assets: Option<AssetsOverride>,
+}
 /// `[apple]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppleSection {
@@ -197,14 +258,20 @@ pub struct AppleSection {
     pub min_ios_explicit: bool,
     /// Optional 10-character Apple Developer Team ID (`DEVELOPMENT_TEAM`) for physical iOS signing.
     pub team_id: Option<String>,
+    /// Optional numeric Apple App Store ID (e.g. `"1234567890"`) for Safari Smart App Banner emission.
+    pub app_store_id: Option<String>,
     /// Custom URL schemes registered in `CFBundleURLTypes`.
     pub url_schemes: Vec<String>,
+    /// Associated domains emitted into `com.apple.developer.associated-domains` on iOS (e.g. `applinks:example.com`).
+    pub associated_domains: Vec<String>,
     /// Privacy usage description keys (e.g. `NSCameraUsageDescription`) emitted to `Info.plist`.
     pub usage_descriptions: BTreeMap<String, String>,
     /// Key-value entries emitted to the Apple `.entitlements` plist.
     pub entitlements: BTreeMap<String, EntitlementValue>,
     /// Optional `[apple.dmg]` disk-image packaging configuration.
     pub dmg: Option<AppleDmgSection>,
+    /// Optional iOS App Clip target configuration (`[apple.app_clip]`).
+    pub app_clip: Option<AppleAppClipSection>,
 }
 
 impl Default for AppleSection {
@@ -214,10 +281,13 @@ impl Default for AppleSection {
             min_ios: "17.0".to_owned(),
             min_ios_explicit: false,
             team_id: None,
+            app_store_id: None,
             url_schemes: Vec::new(),
+            associated_domains: Vec::new(),
             usage_descriptions: BTreeMap::new(),
             entitlements: BTreeMap::new(),
             dmg: None,
+            app_clip: None,
         }
     }
 }
@@ -247,6 +317,19 @@ impl AppleSection {
     }
 }
 
+/// One Android App Link entry (`[[android.app_links]]`) emitted as an `<intent-filter>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidAppLink {
+    /// URI scheme (typically `"https"` or `"http"`).
+    pub scheme: String,
+    /// Verified host domain (e.g. `"nativeview.org"`).
+    pub host: String,
+    /// Optional path prefix filter (e.g. `"/docs"`).
+    pub path_prefix: Option<String>,
+    /// Whether `android:autoVerify="true"` is emitted on the `<intent-filter>` (default `true`).
+    pub auto_verify: bool,
+}
+
 /// `[android]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AndroidSection {
@@ -254,6 +337,14 @@ pub struct AndroidSection {
     pub min_sdk: u32,
     /// Target Android API level (`targetSdk`, default `35`).
     pub target_sdk: u32,
+    /// Target Android ABIs (empty = default `["arm64-v8a"]`).
+    pub abis: Vec<String>,
+    /// Custom URL schemes registered as VIEW/DEFAULT/BROWSABLE `<intent-filter>` entries.
+    pub url_schemes: Vec<String>,
+    /// Verified HTTPS Android App Links (`[[android.app_links]]`).
+    pub app_links: Vec<AndroidAppLink>,
+    /// SHA-256 signing certificate fingerprints (colon-separated uppercase hex) for `.well-known/assetlinks.json`.
+    pub sha256_cert_fingerprints: Vec<String>,
     /// `<uses-permission>` entries emitted into `AndroidManifest.xml`, sorted by name:
     /// `[permissions]` lowering plus `[android].permissions`.
     pub permissions: Vec<AndroidPermission>,
@@ -263,7 +354,28 @@ pub struct AndroidSection {
 
 impl Default for AndroidSection {
     fn default() -> Self {
-        Self { min_sdk: 24, target_sdk: 35, permissions: Vec::new(), features: Vec::new() }
+        Self {
+            min_sdk: 24,
+            target_sdk: 35,
+            abis: Vec::new(),
+            url_schemes: Vec::new(),
+            app_links: Vec::new(),
+            sha256_cert_fingerprints: Vec::new(),
+            permissions: Vec::new(),
+            features: Vec::new(),
+        }
+    }
+}
+
+impl AndroidSection {
+    /// Returns the resolved target ABI list, defaulting to `["arm64-v8a"]` when unset.
+    #[must_use]
+    pub fn resolved_abis(&self) -> Vec<String> {
+        if self.abis.is_empty() {
+            vec!["arm64-v8a".to_owned()]
+        } else {
+            self.abis.clone()
+        }
     }
 }
 
@@ -286,47 +398,6 @@ pub struct AndroidFeature {
     pub required: bool,
 }
 
-/// `[web.extension]` section of `nativeview.toml` (Manifest V3 browser extension).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WebExtensionSection {
-    /// Optional extension name override for MV3 `manifest.json`.
-    pub name: Option<String>,
-    /// Relative path to the extension popup HTML page (default `"popup.html"`).
-    pub popup: String,
-    /// Relative path to the MV3 background service worker script (default `"background.js"`).
-    pub service_worker: String,
-    /// Additional static asset paths copied into the extension bundle.
-    pub assets: Vec<String>,
-}
-
-impl Default for WebExtensionSection {
-    fn default() -> Self {
-        Self {
-            name: None,
-            popup: "popup.html".to_owned(),
-            service_worker: "background.js".to_owned(),
-            assets: Vec::new(),
-        }
-    }
-}
-
-/// `[web]` section of `nativeview.toml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WebSection {
-    /// Static web asset root directory (default `"web"`).
-    pub root: String,
-    /// Entry HTML filename inside `root` (default `"index.html"`).
-    pub index: String,
-    /// Optional browser extension (Manifest V3) configuration.
-    pub extension: Option<WebExtensionSection>,
-}
-
-impl Default for WebSection {
-    fn default() -> Self {
-        Self { root: "web".to_owned(), index: "index.html".to_owned(), extension: None }
-    }
-}
-
 /// Root validated `nativeview.toml` manifest.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct NvManifest {
@@ -334,12 +405,16 @@ pub struct NvManifest {
     pub app: AppSection,
     /// `[build]` wire-pairing, link mode, and size-optimization defaults.
     pub build: BuildSection,
+    /// `[assets]` delivery mode (`bundle`, `hybrid`, or `remote`), CDN base URL, and glob filters.
+    pub assets: AssetsSection,
     /// `[apple]` deployment targets, URL schemes, usage descriptions, and entitlements.
     pub apple: AppleSection,
     /// `[android]` SDK levels and permissions.
     pub android: AndroidSection,
     /// `[windows]` MSIX package identity and capabilities.
     pub windows: super::WindowsSection,
+    /// `[linux]` freedesktop `.desktop` metadata and URL schemes.
+    pub linux: super::LinuxSection,
     /// `[web]` static asset and optional browser-extension configuration.
     pub web: WebSection,
     /// Optional `[export]` embeddable component packaging configuration.

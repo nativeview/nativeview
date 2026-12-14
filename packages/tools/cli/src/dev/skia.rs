@@ -91,12 +91,21 @@ pub(crate) fn resolve_desktop_shell_binary(
             return resolve_explicit_shell_bin(env_var, &explicit);
         }
         println!("[dev] ensuring binary-only host `{pkg}` is up to date...");
-        let host = ensure_host_shell(sdk_root, target_dir, shell, BuildProfile::Debug, true, &[])?;
+        let host =
+            ensure_host_shell(sdk_root, target_dir, shell, BuildProfile::Debug, true, &[], None)?;
         return Ok(host.binary_path);
     }
     let target_name = shell.cmake_target_name().unwrap_or(shell.as_str());
     println!("[dev] ensuring native host shell `{target_name}` is up to date...");
-    let host = ensure_host_shell(sdk_root, target_dir, shell, BuildProfile::Debug, true, host_modules)?;
+    let host = ensure_host_shell(
+        sdk_root,
+        target_dir,
+        shell,
+        BuildProfile::Debug,
+        true,
+        host_modules,
+        None,
+    )?;
     Ok(host.binary_path)
 }
 
@@ -301,6 +310,7 @@ mod tests {
             package_id: "cam".into(),
             package_version: "0.1.0".into(),
             lib_name: "nativeview_camera_demo".into(),
+            has_rlib: false,
             manifest_path: cam_dir.join("Cargo.toml"),
             manifest_dir: cam_dir,
             workspace_root: root.clone(),

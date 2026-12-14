@@ -3,7 +3,7 @@ name = "nativeview-layout"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shared NodeStore layout layer: StoreLayoutEngine / TextMeasurer traits and the default direct Taffy engine"
+description = "Shared NodeStore layout layer: StoreLayoutEngine / TextMeasurer traits and the opt-in direct Taffy engine"
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
@@ -16,15 +16,18 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Opt-in direct Taffy 0.16 layout engine (`TaffyStoreLayout`); disabled on Web (`wasm32`)
+# builds so browsers never compile or link `taffy` ([INV:web-no-taffy]).
+taffy = ["dep:taffy"]
 # Opt-in host-agnostic DevTools agent (excluded from release builds).
 devtools = ["nativeview-store/devtools", "nativeview-engine/devtools"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false, features = ["editing", "physics"] }
 nativeview-store = { workspace = true }
-taffy = { workspace = true }
+taffy = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -51,6 +54,7 @@ name = "scroll_viewport_band"
 harness = false
 
 [dev-dependencies]
+nativeview-layout = { path = ".", features = ["taffy"] }
 nativeview-test-support = { workspace = true }
 
 [lints]

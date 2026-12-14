@@ -11,7 +11,7 @@ description = "Loadable `nv_get_interface` / `nv_guest_*` cdylib of `nativeview-
 # two apps [INV:app-export-leaf-only].
 [lib]
 name = "nativeview_example_kitchen_sink"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 test = false
 doctest = false
 

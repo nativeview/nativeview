@@ -61,21 +61,44 @@ void on_apple_auth_done(void* ctx, int32_t status, uint8_t outcome_raw,
 
 }  // namespace
 
-AppleWebAuthHost::AppleWebAuthHost()
-    : cancel_tracker_(std::make_shared<AuthCancelTracker>()) {
-  raw_ = nv_web_auth_apple_create();
-}
+AppleWebAuthHost::AppleWebAuthHost() = default;
 
 AppleWebAuthHost::~AppleWebAuthHost() {
-  cancel_tracker_->mark_destroyed();
-  if (raw_ != nullptr) {
-    nv_web_auth_apple_destroy(raw_);
-    raw_ = nullptr;
+  NvWebAuthAppleHost* raw = nullptr;
+  std::shared_ptr<AuthCancelTracker> tracker;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    destroyed_ = true;
+    raw = raw_.exchange(nullptr, std::memory_order_acq_rel);
+    tracker = cancel_tracker_;
   }
+  if (tracker) tracker->mark_destroyed();
+  if (raw != nullptr) nv_web_auth_apple_destroy(raw);
+}
+
+NvWebAuthAppleHost* AppleWebAuthHost::ensure_raw() noexcept {
+  if (NvWebAuthAppleHost* existing = raw_.load(std::memory_order_acquire); existing != nullptr) {
+    return existing;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  if (NvWebAuthAppleHost* existing = raw_.load(std::memory_order_relaxed); existing != nullptr) {
+    return existing;
+  }
+  if (destroyed_) return nullptr;
+  NvWebAuthAppleHost* created = nv_web_auth_apple_create();
+  raw_.store(created, std::memory_order_release);
+  return created;
+}
+
+std::shared_ptr<AuthCancelTracker> AppleWebAuthHost::ensure_cancel_tracker() {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!cancel_tracker_) cancel_tracker_ = std::make_shared<AuthCancelTracker>();
+  return cancel_tracker_;
 }
 
 bool AppleWebAuthHost::canAuthenticate(NvSurfaceToken /*surface*/) {
-  return raw_ != nullptr && nv_web_auth_apple_can_authenticate(raw_) != 0u;
+  NvWebAuthAppleHost* raw = ensure_raw();
+  return raw != nullptr && nv_web_auth_apple_can_authenticate(raw) != 0u;
 }
 
 void AppleWebAuthHost::authenticate(
@@ -83,21 +106,22 @@ void AppleWebAuthHost::authenticate(
     uint64_t request_id,
     const nv::hybrid::WebAuthRequest& request,
     std::function<void(int32_t, nv::hybrid::WebAuthResult)> on_done) {
-  auto flag = cancel_tracker_->register_or_suppress(request_id);
+  auto tracker = ensure_cancel_tracker();
+  auto flag = tracker->register_or_suppress(request_id);
   if (!flag) return;
   if (!validate_request(request)) {
-    if (!cancel_tracker_->finish_and_check_suppressed(request_id, flag) && on_done) {
+    if (!tracker->finish_and_check_suppressed(request_id, flag) && on_done) {
       on_done(NV_MOD_INVALID_ARG, nv::hybrid::WebAuthResult{});
     }
     return;
   }
   auto state = std::make_unique<AuthCallbackState>();
   state->request_id = request_id;
-  state->tracker = cancel_tracker_;
+  state->tracker = tracker;
   state->cancelled = flag;
   state->on_done = on_done;
   const int32_t rc = nv_web_auth_apple_authenticate(
-      raw_,
+      ensure_raw(),
       bytes_or_null(request.url),
       request.url.size(),
       bytes_or_null(request.callbackScheme),
@@ -108,20 +132,24 @@ void AppleWebAuthHost::authenticate(
   if (rc == NV_WEB_AUTH_APPLE_OK) {
     (void)state.release();
   } else {
-    if (!cancel_tracker_->finish_and_check_suppressed(request_id, flag) && on_done) {
+    if (!tracker->finish_and_check_suppressed(request_id, flag) && on_done) {
       on_done(rc, nv::hybrid::WebAuthResult{});
     }
   }
 }
 
 void AppleWebAuthHost::cancelSession(NvSurfaceToken /*surface*/) {
-  const int32_t rc = nv_web_auth_apple_cancel(raw_);
+  NvWebAuthAppleHost* raw = raw_.load(std::memory_order_acquire);
+  if (raw == nullptr) return;
+  const int32_t rc = nv_web_auth_apple_cancel(raw);
   throw_if_status_error(rc, "Apple web_auth cancel_session failed");
 }
 
 void AppleWebAuthHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
-  if (cancel_tracker_->cancel(request_id) && raw_ != nullptr) {
-    (void)nv_web_auth_apple_cancel(raw_);
+  if (ensure_cancel_tracker()->cancel(request_id)) {
+    if (NvWebAuthAppleHost* raw = raw_.load(std::memory_order_acquire); raw != nullptr) {
+      (void)nv_web_auth_apple_cancel(raw);
+    }
   }
 }
 

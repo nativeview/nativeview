@@ -3,14 +3,16 @@
 use std::fmt;
 
 use nativeview_abi::SurfaceId;
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use super::{SceneState, SurfacePresentation, WindowDescriptor, WindowRect, WindowState};
 
 /// Lifecycle state of a managed window inside [`super::WindowManager`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum WindowLifecycleState {
     /// Window is open and active.
     Open = 0,
@@ -21,7 +23,8 @@ pub enum WindowLifecycleState {
 }
 
 /// Complete state record for one managed surface/window inside [`super::WindowManager`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ManagedWindow {
     /// Owning surface identifier.
     pub surface_id: SurfaceId,

@@ -33,8 +33,9 @@ web-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-motion = { workspace = true, features = ["style"] }
-nativeview-style = { workspace = true }
+nativeview-style = { workspace = true, features = ["physics"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = { workspace = true }

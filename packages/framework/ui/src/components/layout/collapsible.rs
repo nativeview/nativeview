@@ -21,7 +21,7 @@ use crate::recipes::{
 /// Accessible collapsible section with an arbitrary `trigger` view and expandable `children`
 /// content (`aria-expanded`, `aria-controls`, `role="region"`).
 ///
-/// Unlike [`crate::Disclosure`] (which targets native `<details>`/`<summary>` with plain text
+/// Unlike `Disclosure` (which targets native `<details>`/`<summary>` with plain text
 /// summaries and requires the `motion` feature), `Collapsible` works unconditionally across every
 /// platform and accepts any custom header/trigger view.
 #[component]

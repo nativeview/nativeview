@@ -45,8 +45,8 @@ const _: () = {
 pub(crate) const MAX_RENDER_PUMPS: usize = 4;
 
 /// Upper bound on synchronous `commit_frame -> LayoutEvent::Layout -> render_frame` passes before
-/// publishing a single `NvSceneView` (Pass 0 + at most 1 follow-up Pass 1).
-pub(crate) const MAX_LAYOUT_FEEDBACK_PASSES: usize = 2;
+/// publishing a single `NvSceneView` (Pass 0 + up to 3 follow-up settle passes).
+pub(crate) const MAX_LAYOUT_FEEDBACK_PASSES: usize = 4;
 
 /// Upper bound on paired inbound wire events drained in a single `tick()` to prevent UI starvation.
 const MAX_PAIR_FRAMES_PER_TICK: usize = 64;
@@ -360,13 +360,15 @@ impl RuntimeInner {
     }
 
     /// Runs up to `MAX_RENDER_PUMPS` synchronous `render_frame -> poll_async_work` pumps on the
-    /// attached app, recording mutations into `self.state.merged_changes`.
+    /// attached app, recording mutations into `self.state.merged_changes`. Returns `true` when
+    /// this call recorded at least one `Direct` or non-empty `Wire` mutation.
     pub(crate) fn pump_app_renders(
         &mut self,
         next_frame: FrameId,
         has_changes: &mut bool,
-    ) -> Result<(), RuntimeError> {
+    ) -> Result<bool, RuntimeError> {
         let mut pumps = 0usize;
+        let mut produced_changes = false;
         while self.state.needs_render && pumps < MAX_RENDER_PUMPS {
             let Some(ref mut app) = self.app else {
                 self.state.needs_render = false;
@@ -388,6 +390,7 @@ impl RuntimeInner {
                         ));
                     }
                     Self::record_changes(&mut self.state.merged_changes, has_changes, changes);
+                    produced_changes = true;
                     self.state.needs_publish = true;
                 }
                 AppFrame::Wire(bytes) => {
@@ -401,6 +404,7 @@ impl RuntimeInner {
                             true,
                             has_changes,
                         )?;
+                        produced_changes = true;
                     }
                 }
             }
@@ -411,7 +415,7 @@ impl RuntimeInner {
         if pumps > 0 {
             let _ = self.refresh_app_demand();
         }
-        Ok(())
+        Ok(produced_changes)
     }
 
     pub(crate) fn commit_and_publish(&mut self, has_changes: bool, now_ms: Option<u64>) {

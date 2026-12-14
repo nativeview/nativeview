@@ -215,6 +215,104 @@ void test_scroll_containers() {
   flush(host);
   NV_CHECK(approx(tree.content_size(node(host, kScroll)).second, 500.0, 0.5));
   NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 1000.0f) && approx(node(host, kScroll).scroll_y, 400.0, 0.5));
+
+  // ScrollEvent::Prepare: unsubscribed returns false; subscribed dispatches without mutating offset.
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 120.0f, 320.0f, 100.0f));
+  events(w, kScroll, {NV_SCROLL_EVENT_SCROLL, NV_SCROLL_EVENT_PREPARE});
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, NAN, 0.0f, 100.0f, 100.0f));
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 0.0f, -1.0f, 100.0f));
+  NV_CHECK(host.dispatch_scroll_prepare(kScroll, 0.0f, 120.0f, 320.0f, 100.0f));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_PREPARE, kScroll) == 1u);
+  const auto* pev = app.last(NV_SCROLL_EVENT_PREPARE);
+  NV_CHECK(approx(h::event_payload_f32(pev->ev, 1u), 120.0, 0.5) &&
+            approx(h::event_payload_f32(pev->ev, 2u), 320.0, 0.5) &&
+            approx(h::event_payload_f32(pev->ev, 3u), 100.0, 0.5));
+  NV_CHECK(approx(node(host, kScroll).scroll_y, 400.0, 0.5));  // offset unchanged
+
+  // User scrolls arriving during `sync_views()` coalesce and drain synchronously (bounded to 2 drains).
+  bool mid_sync_injected = false;
+  host.set_on_scene_sync([&](const h::RuntimeSceneGuard&) {
+    if (!mid_sync_injected) {
+      mid_sync_injected = true;
+      NV_CHECK(host.dispatch_scroll(kScroll, 0.0f, 35.0f));
+      NV_CHECK(host.dispatch_scroll(kScroll, 0.0f, 65.0f));  // coalesces over 35.0
+    }
+  });
+  const size_t scrolls_before_mid = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
+  w.set(kTall, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(1, 2, 3));
+  flush(host);
+  NV_CHECK(mid_sync_injected);
+  NV_CHECK(approx(node(host, kScroll).scroll_y, 65.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_mid + 1u);
+  NV_CHECK(approx(h::event_payload_f32(app.last(NV_SCROLL_EVENT_SCROLL)->ev, 1u), 65.0, 0.5));
+
+  // Unbounded re-entrant scroll queueing during sync terminates at `PendingScrollQueue::kMaxDrains` (2).
+  int sync_callbacks = 0;
+  host.set_on_scene_sync([&](const h::RuntimeSceneGuard&) {
+    ++sync_callbacks;
+    (void)host.dispatch_scroll(kScroll, 0.0f, static_cast<float>(sync_callbacks * 10));
+  });
+  const size_t scrolls_before_cap = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
+  w.set(kTall, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(4, 5, 6));
+  flush(host);
+  host.set_on_scene_sync({});
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) ==
+           scrolls_before_cap + static_cast<size_t>(h::PendingScrollQueue::kMaxDrains));
+
+  // Disabled target & disabled ancestor reject dispatch_scroll_prepare; wheel emits lookahead prepare.
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 120.0f, 320.0f, 100.0f));
+  w.set_bool(kScroll, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  w.set_bool(kOuter, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NV_CHECK(!host.dispatch_scroll_prepare(kScroll, 0.0f, 120.0f, 320.0f, 100.0f));
+  w.set_bool(kOuter, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  w.set_f32(kOuter, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, 0.0f);
+  w.set(kOuter, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, 0.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 7u);
+  flush(host);
+  const size_t preps_before_wheel = app.count(NV_SCROLL_EVENT_PREPARE, kScroll);
+  NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 60.0f));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_PREPARE, kScroll) == preps_before_wheel + 1u);
+
+  // Programmatic requested_scroll_seq seek during sync erases stale mid-sync pending_scrolls_.
+  bool seek_mid_injected = false;
+  host.set_on_scene_sync([&](const h::RuntimeSceneGuard&) {
+    if (!seek_mid_injected) {
+      seek_mid_injected = true;
+      (void)host.dispatch_scroll(kScroll, 0.0f, 35.0f);
+    }
+  });
+  const size_t scrolls_before_seek = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, 150.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 8u);
+  flush(host);
+  host.set_on_scene_sync({});
+  NV_CHECK(seek_mid_injected);
+  NV_CHECK(approx(node(host, kScroll).scroll_y, 150.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_seek);
+
+  // on_change_ and on_post_sync_ are deduplicated when drain_pending_scrolls triggers an inner sync_views.
+  int post_syncs = 0;
+  host.set_on_post_sync([&post_syncs] { ++post_syncs; });
+  bool dedup_injected = false;
+  host.set_on_scene_sync([&](const h::RuntimeSceneGuard&) {
+    if (!dedup_injected) {
+      dedup_injected = true;
+      (void)host.dispatch_scroll(kScroll, 0.0f, 75.0f);
+    }
+  });
+  const int changes_before_dedup = changes;
+  w.set(kTall, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(7, 8, 9));
+  flush(host);
+  host.set_on_scene_sync({});
+  host.set_on_post_sync({});
+  NV_CHECK(dedup_injected && approx(node(host, kScroll).scroll_y, 75.0, 0.5));
+  NV_CHECK(post_syncs == 1);
+  NV_CHECK(changes >= changes_before_dedup + 1 && changes <= changes_before_dedup + 2);
 }
 
 /// Overlay scrollbar thumbs: the shared `nv_scrollbar_*` geometry, thumb drag (clamped, Scroll

@@ -555,26 +555,16 @@ public struct EventBatchBuilder: Sendable {
         pushTableEvent(table: Key64(nvTableScroll), surface: surface, node: node, timestamp: timestamp, event: ScrollEventId.snap.rawValue, p0: x.bitPattern, p1: y.bitPattern, p2: contentWidth.bitPattern, p3: contentHeight.bitPattern)
     }
 
-    public mutating func pushLayout(
-        surface: UInt32, node: UInt32, timestamp: UInt64,
-        x: Float, y: Float, width: Float, height: Float
-    ) {
-        pushTableEvent(
-            table: Key64(nvTableLayout), surface: surface, node: node, timestamp: timestamp,
-            event: LayoutEventId.layout.rawValue,
-            p0: x.bitPattern, p1: y.bitPattern, p2: width.bitPattern, p3: height.bitPattern
-        )
+    public mutating func pushScrollPrepare(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float, width: Float, height: Float) {
+        pushTableEvent(table: Key64(nvTableScroll), surface: surface, node: node, timestamp: timestamp, event: ScrollEventId.prepare.rawValue, p0: x.bitPattern, p1: y.bitPattern, p2: width.bitPattern, p3: height.bitPattern)
     }
 
-    public mutating func pushResize(
-        surface: UInt32, node: UInt32, timestamp: UInt64,
-        width: Float, height: Float
-    ) {
-        pushTableEvent(
-            table: Key64(nvTableLayout), surface: surface, node: node, timestamp: timestamp,
-            event: LayoutEventId.resize.rawValue,
-            p0: Float(0).bitPattern, p1: Float(0).bitPattern, p2: width.bitPattern, p3: height.bitPattern
-        )
+    public mutating func pushLayout(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float, width: Float, height: Float) {
+        pushTableEvent(table: Key64(nvTableLayout), surface: surface, node: node, timestamp: timestamp, event: LayoutEventId.layout.rawValue, p0: x.bitPattern, p1: y.bitPattern, p2: width.bitPattern, p3: height.bitPattern)
+    }
+
+    public mutating func pushResize(surface: UInt32, node: UInt32, timestamp: UInt64, width: Float, height: Float) {
+        pushTableEvent(table: Key64(nvTableLayout), surface: surface, node: node, timestamp: timestamp, event: LayoutEventId.resize.rawValue, p0: Float(0).bitPattern, p1: Float(0).bitPattern, p2: width.bitPattern, p3: height.bitPattern)
     }
 
     public mutating func tryPushCustom(

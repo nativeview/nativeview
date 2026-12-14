@@ -13,7 +13,7 @@ use nativeview_abi::{
 use nativeview_store::{NodeStore, Rgba, Span, SpanPool};
 
 use crate::measure::ResolvedTextStyle;
-use crate::taffy_store::responsive::text::ResponsiveTextEnv;
+use crate::responsive::text::ResponsiveTextEnv;
 
 /// Resolved inheritance paragraphs compile against: every box's resolved text style and
 /// direction (indexed by node slot; empty = defaults), plus the active responsive environment

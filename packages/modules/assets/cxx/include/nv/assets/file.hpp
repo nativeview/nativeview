@@ -6,6 +6,7 @@
 // by `cxx/tests/file.cpp`.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -241,10 +242,45 @@ inline void read_regular(AssetBytes& out, const std::filesystem::path& file, uin
   return out;
 }
 
-/// Reads `uri` under `default_root()` (resolved once per process).
+/// Optional remote fallback callback (e.g. wired to `nv_assets_hybrid_resolve_default` from
+/// `nv/assets/hybrid_abi.h` by GTK/Qt/Windows shells linking `nativeview-assets`).
+using RemoteFallbackFn = NvAssetStatus (*)(std::string_view uri, uint64_t max_bytes,
+                                           std::vector<uint8_t>& out_bytes, uint64_t& out_size);
+
+namespace detail {
+inline std::atomic<RemoteFallbackFn>& remote_fallback_slot() noexcept {
+  static std::atomic<RemoteFallbackFn> slot{nullptr};
+  return slot;
+}
+}  // namespace detail
+
+/// Installs (or clears when `nullptr`) the process-wide remote fallback invoked when a local
+/// `asset://` lookup misses (`NV_ASSET_NOT_FOUND`).
+inline void set_remote_fallback(RemoteFallbackFn fn) noexcept {
+  detail::remote_fallback_slot().store(fn, std::memory_order_release);
+}
+
+/// Reads `uri` under `default_root()` (resolved once per process), falling back to the registered
+/// remote resolver (`set_remote_fallback`, e.g. `HybridAssetSource` C ABI) on local miss.
 [[nodiscard]] inline AssetBytes read(std::string_view uri, uint64_t max_bytes = NV_ASSET_DEFAULT_MAX_BYTES) {
   static const std::filesystem::path root = default_root();
-  return read_in_root(root, uri, max_bytes);
+  AssetBytes out = read_in_root(root, uri, max_bytes);
+  if (out.status == NV_ASSET_NOT_FOUND) {
+    if (const RemoteFallbackFn fn = detail::remote_fallback_slot().load(std::memory_order_acquire)) {
+      std::vector<uint8_t> remote_bytes;
+      uint64_t remote_size = 0u;
+      const NvAssetStatus st = fn(uri, max_bytes, remote_bytes, remote_size);
+      if (st == NV_ASSET_OK) {
+        out.status = NV_ASSET_OK;
+        out.bytes = std::move(remote_bytes);
+        out.size = out.bytes.size();
+      } else if (st == NV_ASSET_TOO_LARGE) {
+        out.status = NV_ASSET_TOO_LARGE;
+        out.size = remote_size;
+      }
+    }
+  }
+  return out;
 }
 
 }  // namespace nv::assets

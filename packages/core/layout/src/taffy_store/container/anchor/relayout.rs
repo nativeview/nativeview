@@ -12,7 +12,7 @@ use taffy::geometry::Size as TaffySize;
 use taffy::style::AvailableSpace;
 use taffy::tree::{LayoutInput, RequestedAxis, RunMode, SizingMode};
 
-use super::index::subtree_has_anchored_fallback_rules;
+use crate::anchor::subtree_has_anchored_fallback_rules;
 use super::super::scope::{
     ActiveContainer, ContainerScope, enclosing_anchor_fallback, scope_with_anchors,
 };

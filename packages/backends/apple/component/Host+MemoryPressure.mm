@@ -45,7 +45,7 @@ namespace nv::apple {
 void prewarm_text_stack_async() noexcept {
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       CTFontRef sysFont = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 14.0, nullptr);
       if (sysFont != nullptr) {
         if (CTFontDescriptorRef desc = CTFontCopyFontDescriptor(sysFont); desc != nullptr) {

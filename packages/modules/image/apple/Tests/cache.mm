@@ -144,6 +144,40 @@ int main() {
       CHECK(bytes > 0u && bytes <= 128u * 128u * 4u + 4096u);
     }
 
+    // One-shot renders must not depend on main-queue timing. Nesting preserves
+    // the outer policy. An ordinary cold request afterwards still runs off-thread.
+    {
+      using namespace nv::image::apple;
+      auto cache = std::make_shared<AppleImageCache>();
+      NSData *png = make_test_png(1024, 768, 40, 120, 200);
+      auto callbacks = std::make_shared<int>(0);
+      auto load = [&](const char *key) {
+        auto request = std::make_shared<ImageRequest>();
+        request->encoded = png;
+        request->encoded_key = key;
+        request->encoded_cache = cache;
+        request->target_px = CGSizeMake(100, 75);
+        return issue_image_request(request, ^BOOL(NvPlatformImage *image) {
+          if (image != nil) ++*callbacks;
+          return NO;
+        });
+      };
+      {
+        ScopedEmbeddedImageDecode capture;
+        {
+          ScopedEmbeddedImageDecode nested;
+          auto image = load("nested");
+          CHECK(image != nil && max_backing_pixel_edge(image) <= 128u);
+        }
+        CHECK(load("capture") != nil);
+        CHECK(load("nested") != nil);
+        CHECK(cache->size() == 2u);
+      }
+      CHECK(load("live") == nil);
+      settle(*cache);
+      CHECK(*callbacks == 1);
+    }
+
     // 2. Small icons (<= 256px) skip downscaling completely.
     {
       NSData *iconPng = make_test_png(128, 128, 220, 60, 80);

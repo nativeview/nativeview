@@ -98,6 +98,38 @@ class ComponentPlugin {
   }
 };
 
+/// Lightweight lazy descriptor for an opt-in Apple `ComponentPlugin` (`PaintComponent` or
+/// `NativeViewComponent`). Registering a descriptor performs zero heap allocations and zero
+/// Objective-C class loading; `factory(ctx)` is invoked at most once when a live scene contains
+/// a table matching `table_key`.
+struct LazyPluginDescriptor {
+  uint64_t table_key = 0u;
+  int32_t priority = 0;
+  std::shared_ptr<ComponentPlugin> (*_Nullable factory)(void *_Nullable ctx) = nullptr;
+  void *_Nullable ctx = nullptr;
+  /// Optional stateless C leaf measurer registered directly on `NvRuntimeApi::set_leaf_measurer`
+  /// (`ctx = nullptr`) so Frame-0 layout works without instantiating the plugin object.
+  NvRuntimeMeasureLeafFn _Nullable leaf_measurer = nullptr;
+};
+
+/// Shared C trampoline turning a stateless `bool(const NvLeafMeasureInput&, float&, float&) noexcept`
+/// measurer into an `NvRuntimeMeasureLeafFn` without instantiating the owning plugin object.
+template <bool (*MeasureFn)(const NvLeafMeasureInput &, float &, float &) noexcept>
+inline uint32_t leaf_measure_c_thunk(void *_Nullable, const NvLeafMeasureInput *_Nullable input,
+                                     float *_Nullable out_w, float *_Nullable out_h) noexcept {
+  if (input == nullptr || out_w == nullptr || out_h == nullptr) return 0u;
+  @autoreleasepool {
+    return MeasureFn(*input, *out_w, *out_h) ? 1u : 0u;
+  }
+}
+
+/// Opt-in compile-time traits linking a module factory function to its lazy descriptor so
+/// `register_view_plugins` registers it without eager heap allocation or ObjC class loading.
+template <auto FactoryFn>
+struct LazyPluginTraits {
+  static constexpr bool kHasDescriptor = false;
+};
+
 using nv::host::for_each_unique_owner;
 
 /// Copies `data` into `dst` only when the byte content differs; returns `true` iff `dst` changed.
@@ -246,4 +278,27 @@ class LiveNodeTicker final {
 };
 
 }  // namespace nv::apple
+
+#define NV_APPLE_DEFINE_LAZY_PLUGIN(FACTORY_FN, TABLE_KEY, LEAF_MEASURER_FN)              \
+  namespace nv::apple {                                                                   \
+  template <>                                                                             \
+  struct LazyPluginTraits<&FACTORY_FN> {                                                  \
+    static constexpr bool kHasDescriptor = true;                                          \
+    static constexpr uint64_t kTableKey = (TABLE_KEY);                                    \
+    static constexpr int32_t kPriority = 0;                                               \
+    static constexpr NvRuntimeMeasureLeafFn _Nullable kLeafMeasurer = (LEAF_MEASURER_FN); \
+    static std::shared_ptr<ComponentPlugin> create(void *_Nullable) { return FACTORY_FN(); } \
+  };                                                                                      \
+  }
+
+#define NV_APPLE_DEFINE_LAZY_PLUGIN_WITH_ARG(FACTORY_FN, TABLE_KEY, LEAF_MEASURER_FN)     \
+  namespace nv::apple {                                                                   \
+  template <>                                                                             \
+  struct LazyPluginTraits<&FACTORY_FN> {                                                  \
+    static constexpr bool kHasDescriptor = true;                                          \
+    static constexpr uint64_t kTableKey = (TABLE_KEY);                                    \
+    static constexpr int32_t kPriority = 0;                                               \
+    static constexpr NvRuntimeMeasureLeafFn _Nullable kLeafMeasurer = (LEAF_MEASURER_FN); \
+  };                                                                                      \
+  }
 #endif

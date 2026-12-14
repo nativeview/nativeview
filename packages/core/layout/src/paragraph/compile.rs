@@ -20,8 +20,8 @@ use nativeview_tables::tables::{
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
 use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
-use crate::taffy_store::responsive::PassPatches;
-use crate::taffy_store::responsive::text::{
+use crate::responsive::PassPatches;
+use crate::responsive::text::{
     ResponsiveTextEnv, apply_patch_to_resolved_text_style, responsive_inherited_text,
 };
 use crate::MAX_TREE_DEPTH;

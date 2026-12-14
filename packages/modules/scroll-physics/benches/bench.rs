@@ -20,7 +20,7 @@ mod native {
         FlexDirection, Layout, OverscrollBehavior, Scroll, ScrollAxes, register_core_tables,
     };
 
-    fn build_nested_3() -> (NodeStore, LaidOutScene, [NodeId; 3]) {
+    fn build_nested_3() -> (NodeStore, LaidOutScene<TaffyStoreLayout>, [NodeId; 3]) {
         register_core_tables();
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

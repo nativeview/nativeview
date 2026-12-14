@@ -106,6 +106,13 @@ void test_windows_paths_and_routing() {
   EXPECT_TRUE(!win::decode_copydata_uri(win::kCopyDataMagic, evil_file, true).has_value());
   const auto embedded_ctrl = to_bytes("nv://home\x01evil", false);
   EXPECT_TRUE(!win::decode_copydata_uri(win::kCopyDataMagic, embedded_ctrl, true).has_value());
+  const auto embedded_tab = to_bytes("nv://open?url=https://a.com\tb", false);
+  EXPECT_TRUE(!win::decode_copydata_uri(win::kCopyDataMagic, embedded_tab, true).has_value());
+  const auto embedded_crlf = to_bytes("nv://home\r\nX-Inject: 1", false);
+  EXPECT_TRUE(!win::decode_copydata_uri(win::kCopyDataMagic, embedded_crlf, true).has_value());
+  const std::array<uint8_t, 12> bad_utf8 = {
+      'n', 'v', ':', '/', '/', 'h', 'o', 'm', 'e', '/', 0xFFu, 0xFEu};
+  EXPECT_TRUE(!win::decode_copydata_uri(win::kCopyDataMagic, bad_utf8, true).has_value());
   const auto local_http = to_bytes("http://127.0.0.1:4123/", true);
   EXPECT_TRUE(!win::decode_copydata_uri(win::kCopyDataMagic, local_http, false).has_value());
   EXPECT_TRUE(win::decode_copydata_uri(win::kCopyDataMagic, local_http, true).has_value());
@@ -247,6 +254,10 @@ void test_windows_bridge_live_c_abi() {
   primary.reset();
   bridge.shutdown();
   EXPECT_TRUE(!bridge.initialized());
+  // Verify shutdown cleared wake_fn_ so late enqueue_uri does not invoke a stale callback.
+  const int wake_before = wake_count.load();
+  EXPECT_TRUE(bridge.enqueue_uri("nv://home"));
+  EXPECT_EQ(wake_count.load(), wake_before);
 }
 
 void test_gtk_bridge_live_c_abi() {
@@ -340,7 +351,22 @@ void test_gtk_bridge_live_c_abi() {
     bridge.handle_gapplication_open(arr, 1);
     g_object_unref(f);
 
+    // Hold a strong ref to a GAction across shutdown to verify GuardedCtx prevents UAF.
+    GAction* held_action = g_action_map_lookup_action(G_ACTION_MAP(app), nv::companion::gtk::kActionDevSheet);
+    EXPECT_TRUE(held_action != nullptr);
+    if (held_action != nullptr) g_object_ref(held_action);
+
+    // Re-calling install_menu_and_actions must stay idempotent and not fail/leak.
+    bridge.install_menu_and_actions(app, nullptr);
+    EXPECT_TRUE(gtk_application_get_menubar(app) != nullptr);
+
     bridge.shutdown();
+    EXPECT_TRUE(gtk_application_get_menubar(app) == nullptr);
+    if (held_action != nullptr) {
+      g_action_activate(held_action, nullptr);
+      EXPECT_TRUE(!bridge.is_dev_sheet_open());
+      g_object_unref(held_action);
+    }
     g_object_unref(app);
   }
 #endif

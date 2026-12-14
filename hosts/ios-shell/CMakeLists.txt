@@ -27,6 +27,7 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/apple" "${
 option(NV_ENABLE_OS_MODULES "Enable Apple OS Direct-FFI modules on iOS" ON)
 option(NV_ENABLE_E2E_PROBE "Compile self-terminating iOS Simulator E2E probe mode (NV_IOS_E2E_PROBE=1)" OFF)
 option(NV_IOS_BUILD_STATIC_HOST "Build nv_ios_shell_core static archive + link manifest for Xcode/iOS device apps" OFF)
+set(NV_STATIC_APP_LIB "" CACHE FILEPATH "Optional static app archive linked directly into nv_ios_shell")
 
 # Emit a plain iOS Simulator Mach-O executable (not an Xcode .app bundle) so `nv build -t ios-sim`
 # can cache `<target_dir>/nv-hosts/ios-sim-shell-<profile>-ios<min>-<modules>/nv_ios_shell` across apps.
@@ -44,7 +45,10 @@ if(NV_IOS_BUILD_STATIC_HOST)
 else()
   add_executable(nv_ios_shell ${NV_IOS_SHELL_SOURCES})
   set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)
-  target_link_options(nv_ios_shell PRIVATE -Wl,-rpath,@executable_path/Frameworks)
+  target_link_options(nv_ios_shell PRIVATE
+    -Wl,-rpath,@executable_path/Frameworks
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-dead_strip>
+  )
   set(_nv_ios_target nv_ios_shell)
 endif()
 target_compile_definitions(${_nv_ios_target} PRIVATE
@@ -59,6 +63,16 @@ if(NV_ENABLE_OS_MODULES)
   target_link_libraries(${_nv_ios_target} PRIVATE ${NV_APPLE_OS_MODULE_TARGETS})
 endif()
 nv_configure_host_modules(TARGET ${_nv_ios_target} HOST ios SCOPE PRIVATE)
+if(NV_STATIC_APP_LIB)
+  if(NOT EXISTS "${NV_STATIC_APP_LIB}")
+    message(FATAL_ERROR "nv_ios_shell: NV_STATIC_APP_LIB does not exist: '${NV_STATIC_APP_LIB}'")
+  endif()
+  target_link_libraries(${_nv_ios_target} PRIVATE "${NV_STATIC_APP_LIB}")
+  target_compile_definitions(${_nv_ios_target} PRIVATE NV_STATIC_APP_LINKED=1)
+endif()
+if((NV_STATIC_APP_LIB OR NV_STATIC_APP) AND NOT NV_IOS_BUILD_STATIC_HOST)
+  target_link_options(nv_ios_shell PRIVATE -Wl,-u,_nv_get_interface)
+endif()
 if(NV_ENABLE_COMPANION)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/framework/companion/apple" "${CMAKE_BINARY_DIR}/nv_companion_apple")
   target_link_libraries(${_nv_ios_target} PRIVATE nv::companion_apple)

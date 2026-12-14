@@ -29,7 +29,7 @@ accesskit = { workspace = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

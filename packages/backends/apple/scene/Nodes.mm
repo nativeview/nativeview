@@ -230,7 +230,7 @@ void resolve_node_style_resources(NodeView &v,
   if (v.style.background_fill_res != 0u) {
     NSData *data = resources(v.style.background_fill_res, nv::host::kBackgroundFillKind.value);
     if (data != nil && data.length > 0u) {
-      if (const auto fill = nv::host::decode_background_fill(
+      if (auto fill = nv::host::decode_background_fill(
               std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
         if (fill->kind == nv::host::BackgroundFill::Kind::WideSolid) {
           v.style.background_wide_color = fill->wide_solid;

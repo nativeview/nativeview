@@ -153,6 +153,8 @@ data class NvNode(
     val scrollPaging: Boolean = false,
     /** Whether this node listens for `NvAbi.SCROLL_EVENT_SNAP`. */
     val wantsScrollSnap: Boolean = false,
+    /** Whether this node listens for `NvAbi.SCROLL_EVENT_PREPARE`. */
+    val wantsScrollPrepare: Boolean = false,
     /** Resolved per-node layout direction (`NvTables.Values.LayoutDirection`, 0 = LTR, 1 = RTL). */
     val layoutDirection: Int = 0,
     /** Published `nv.transform` (`null`: identity), painted by `nvTransform`. */

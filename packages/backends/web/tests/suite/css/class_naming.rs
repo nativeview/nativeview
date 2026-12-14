@@ -224,7 +224,7 @@ fn ssr_variants_and_streaming_respect_explicit_compact_naming() {
 
 /// Native headless hydration simulator only (`hydrate/native.rs`); wasm32 hydrates a live DOM
 /// through `WebBackend::hydrate_into`.
-#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
 #[test]
 fn hydration_auto_infers_naming_from_ssr_hashes_unless_overridden() {
     use nativeview_backend_web::StyleSheetCache;

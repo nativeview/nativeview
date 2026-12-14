@@ -15,7 +15,7 @@ use crate::emit::{
 use crate::flat::{
     collect_shapes_from_items, compute_svg_content_hash, compute_svg_items_content_hash,
     compute_svg_resource_hash_const, emit_body_words, emit_items_body_words,
-    validate_svg_words_const, SvgPictureView, ValidatedSvgMeta,
+    validate_svg_words_const, SvgPictureView,
 };
 pub use crate::path_parser::{
     parse_svg_path_data, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
@@ -148,28 +148,7 @@ impl SvgPicture {
     ///
     /// Panics (failing const-eval at compile time when used in `const`) if `words` are invalid.
     pub const fn from_static_words_const(words: &'static [u32]) -> Self {
-        let maybe = validate_svg_words_const(words);
-        assert!(maybe.is_some(), "invalid static nv.res.svg_picture words");
-        let meta = match maybe {
-            Some(m) => m,
-            None => ValidatedSvgMeta {
-                content_hash: 0,
-                view_box: (0.0, 0.0, 1.0, 1.0),
-                has_current_color: false,
-                has_defs: false,
-            },
-        };
-        let resource_hash = compute_svg_resource_hash_const(words);
-        Self {
-            content_hash: meta.content_hash,
-            view_box: meta.view_box,
-            has_current_color: meta.has_current_color,
-            has_defs: meta.has_defs,
-            repr: SvgPictureRepr::Static {
-                words,
-                resource_hash,
-            },
-        }
+        Self::from_static_words(words).expect("invalid static nv.res.svg_picture words")
     }
 
     /// Borrowed `const fn` constructor over canonical flat `nv.res.svg_picture` words; `None` when
@@ -178,17 +157,38 @@ impl SvgPicture {
         let Some(meta) = validate_svg_words_const(words) else {
             return None;
         };
-        let resource_hash = compute_svg_resource_hash_const(words);
-        Some(Self {
-            content_hash: meta.content_hash,
-            view_box: meta.view_box,
-            has_current_color: meta.has_current_color,
-            has_defs: meta.has_defs,
-            repr: SvgPictureRepr::Static {
-                words,
-                resource_hash,
-            },
-        })
+        Some(Self::static_picture(
+            words,
+            compute_svg_resource_hash_const(words),
+            meta.has_current_color,
+            meta.has_defs,
+        ))
+    }
+
+    /// Constructs a static picture from the macro's validated resource and paint metadata.
+    #[doc(hidden)]
+    pub const fn from_baked_words(
+        proof: crate::BakedSvgWords,
+        has_current_color: bool,
+        has_defs: bool,
+    ) -> Self {
+        Self::static_picture(proof.as_slice(), proof.hash(), has_current_color, has_defs)
+    }
+
+    const fn static_picture(
+        words: &'static [u32],
+        resource_hash: u64,
+        has_current_color: bool,
+        has_defs: bool,
+    ) -> Self {
+        let view = SvgPictureView::from_validated_slice(words);
+        Self {
+            content_hash: view.content_hash(),
+            view_box: view.view_box(),
+            has_current_color,
+            has_defs,
+            repr: SvgPictureRepr::Static { words, resource_hash },
+        }
     }
 
     /// Validates and wraps canonical flat `nv.res.svg_picture` words without decoding them into

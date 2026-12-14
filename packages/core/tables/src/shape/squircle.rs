@@ -69,7 +69,7 @@ impl ContinuousCornerParams {
             return None;
         }
         let max_p = (w * 0.5).min(h * 0.5);
-        let r = radius.clamp(0.0, max_p);
+        let r = radius.max(0.0).min(max_p);
         if r <= 0.0 {
             return None;
         }

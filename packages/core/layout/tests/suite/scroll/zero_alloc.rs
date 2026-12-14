@@ -12,7 +12,7 @@ use nativeview_tables::tables::{
 
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
-fn build_nested_3_scrollers() -> (NodeStore, LaidOutScene, [NodeId; 3]) {
+fn build_nested_3_scrollers() -> (NodeStore, LaidOutScene<TaffyStoreLayout>, [NodeId; 3]) {
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

@@ -81,7 +81,8 @@ pub(crate) struct ApiPageInputs<'a> {
     pub island_srcs: &'a str,
     /// Serialized `DemoManifest` JSON embedded for SSR + hydration.
     pub demos_manifest: &'a str,
-    pub has_wasm: bool,
+    /// Hashed WASM/JS asset paths baked into `<head>` preloads and bootstrap (`None` when `--skip-wasm`).
+    pub wasm_assets: Option<&'a str>,
     /// Sidebar navigation every page renders.
     pub nav: &'a NavTree,
 }
@@ -92,6 +93,10 @@ impl ApiPageInputs<'_> {
     fn stamp(&self) -> Option<String> {
         let exe = std::env::current_exe().and_then(fs::metadata).ok()?;
         let mtime = exe.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        let wasm_hash = self
+            .wasm_assets
+            .map(|s| format!("{:016x}", xxh64(s.as_bytes(), 0)))
+            .unwrap_or_else(|| "none".to_owned());
         Some(format!(
             "exe={}:{}\napi={:016x}\nbase_path={:016x}\nsite_url={:016x}\nislands={:016x}\ndemos={:016x}\nwasm={}\nnav={:016x}\n",
             exe.len(),
@@ -101,7 +106,7 @@ impl ApiPageInputs<'_> {
             xxh64(self.site_url.as_bytes(), 0),
             xxh64(self.island_srcs.as_bytes(), 0),
             xxh64(self.demos_manifest.as_bytes(), 0),
-            self.has_wasm,
+            wasm_hash,
             xxh64(format!("{:?}", self.nav).as_bytes(), 0),
         ))
     }
@@ -323,7 +328,7 @@ mod tests {
             site_url: "https://example.org",
             island_srcs: "studio=a.js",
             demos_manifest: "{}",
-            has_wasm: true,
+            wasm_assets: Some("assets/app.111111111111.js|assets/app.222222222222.wasm"),
             nav: &nav,
         };
         let stamp = ApiPagesStamp::new(&target, &out);
@@ -368,7 +373,11 @@ mod tests {
                 ..inputs
             },
             ApiPageInputs {
-                has_wasm: false,
+                wasm_assets: None,
+                ..inputs
+            },
+            ApiPageInputs {
+                wasm_assets: Some("assets/app.333333333333.js|assets/app.222222222222.wasm"),
                 ..inputs
             },
         ];

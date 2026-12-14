@@ -752,6 +752,8 @@ team_id = "A1B2C3D4E5"
         shell: HostShell::Macos,
         shell_binary: &shell_bin,
         app_dylib: Some(&app_dylib),
+        build_number: None,
+        strip_symbols: false,
         signing: &signing,
         auto_install_from_dmg: false,
         skip_notarize: false,
@@ -760,7 +762,7 @@ team_id = "A1B2C3D4E5"
 
     assert!(bundle.app_bundle.is_dir());
     assert!(bundle.executable_path.is_file());
-    assert!(bundle.dylib_path.is_file());
+    assert!(bundle.dylib_path.as_ref().is_some_and(|p| p.is_file()));
     assert!(bundle.plist_path.is_file());
     let embedded_profile = bundle.app_bundle.join("Contents/embedded.provisionprofile");
     assert!(embedded_profile.is_file(), "provisioning profile must be copied into Contents/");

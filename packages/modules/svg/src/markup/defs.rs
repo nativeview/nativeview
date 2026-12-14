@@ -6,7 +6,7 @@ use roxmltree::Node;
 
 use super::geometry::{build_geometry_path, cmd_coords, transform_path};
 use super::values::{color, invalid, length, number_list, opacity, transform};
-use super::{is_svg, SvgMarkupError, SVG_NS, XLINK_NS};
+use super::{is_svg, Builder, SvgMarkupError, SVG_NS, XLINK_NS};
 use crate::desc::MAX_SVG_FILTER_SIGMA;
 use crate::gradient::{Affine2D, DropShadow, LayerEffect};
 use crate::path_parser::coord_valid;
@@ -33,10 +33,10 @@ fn node_href<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
 /// Resolves `clip-path="url(#id)"` into [`ResolvedClip`] in `viewBox` space.
 pub(super) fn resolve_clip_path<'a>(
     id: &str,
-    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    builder: &Builder<'a>,
     element_transform: Affine2D,
 ) -> Result<ResolvedClip, SvgMarkupError> {
-    let target = *by_id
+    let target = *builder.by_id
         .get(id)
         .ok_or_else(|| invalid("clip-path", &format!("url(#{id})")))?;
     if !is_svg(target, "clipPath") {
@@ -52,7 +52,7 @@ pub(super) fn resolve_clip_path<'a>(
     };
     let mut fill_rule = parse_clip_rule(target)?;
     let mut out = Vec::new();
-    collect_clip_children(target, by_id, clip_tr, &mut fill_rule, &mut out, 0)?;
+    collect_clip_children(target, builder, clip_tr, &mut fill_rule, &mut out, 0)?;
     if out.len() > MAX_SVG_CMDS {
         return Err(SvgMarkupError::TooLarge);
     }
@@ -90,7 +90,7 @@ fn parse_clip_rule(n: Node<'_, '_>) -> Result<FillRule, SvgMarkupError> {
 
 fn collect_clip_children<'a>(
     parent: Node<'a, 'a>,
-    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    builder: &Builder<'a>,
     base_transform: Affine2D,
     fill_rule: &mut FillRule,
     out: &mut Vec<VectorPathCmd>,
@@ -125,7 +125,7 @@ fn collect_clip_children<'a>(
                 .strip_prefix('#')
                 .filter(|id| !id.is_empty())
                 .ok_or_else(|| invalid("href", href))?;
-            let target = *by_id.get(target_id).ok_or_else(|| invalid("href", href))?;
+            let target = *builder.by_id.get(target_id).ok_or_else(|| invalid("href", href))?;
             let tx = child.attribute("x").map_or(Ok(0.0), |v| length("x", v))?;
             let ty = child.attribute("y").map_or(Ok(0.0), |v| length("y", v))?;
             let tr = if tx != 0.0 || ty != 0.0 {
@@ -133,9 +133,9 @@ fn collect_clip_children<'a>(
             } else {
                 child_tr
             };
-            collect_clip_node(target, by_id, tr, fill_rule, out, depth + 1)?;
+            collect_clip_node(target, builder, tr, fill_rule, out, depth + 1)?;
         } else {
-            collect_clip_node(child, by_id, child_tr, fill_rule, out, depth + 1)?;
+            collect_clip_node(child, builder, child_tr, fill_rule, out, depth + 1)?;
         }
     }
     Ok(())
@@ -143,7 +143,7 @@ fn collect_clip_children<'a>(
 
 fn collect_clip_node<'a>(
     node: Node<'a, 'a>,
-    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    builder: &Builder<'a>,
     tr: Affine2D,
     fill_rule: &mut FillRule,
     out: &mut Vec<VectorPathCmd>,
@@ -152,7 +152,7 @@ fn collect_clip_node<'a>(
     let name = node.tag_name().name();
     match name {
         "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {
-            let mut cmds = build_geometry_path(node, name)?;
+            let mut cmds = build_geometry_path(node, name, &builder.limits)?;
             if !tr.is_identity() {
                 transform_path(&mut cmds, tr);
             }
@@ -168,7 +168,7 @@ fn collect_clip_node<'a>(
             }
             Ok(())
         }
-        "g" => collect_clip_children(node, by_id, tr, fill_rule, out, depth + 1),
+        "g" => collect_clip_children(node, builder, tr, fill_rule, out, depth + 1),
         _ => Err(SvgMarkupError::UnsupportedElement(name.to_owned())),
     }
 }

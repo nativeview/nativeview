@@ -10,7 +10,7 @@ description = "Loadable `nv_get_interface` cdylib exporting `StageCaptureApp` fo
 # (`[INV:app-export-leaf-only]`).
 [lib]
 name = "nativeview_docs_site_stage_cdylib"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 test = false
 doctest = false
 

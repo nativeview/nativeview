@@ -77,7 +77,8 @@ pub struct DirtyList {
 }
 
 impl DirtyList {
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline)]
     pub(crate) fn push_if(&mut self, value: NodeIndex, cond: bool) {
         if self.len == self.buf.len() {
             self.grow();
@@ -149,7 +150,8 @@ pub struct RowWriter<'a> {
 }
 
 impl<'a> RowWriter<'a> {
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn mark_with_effects(&mut self, word: usize, changed: u32, effect_bits: u8) {
         let was = *self.mask;
         let bit = changed << word;
@@ -164,7 +166,8 @@ impl<'a> RowWriter<'a> {
             .push_if(self.node_index, (had == 0) & (fx != 0));
     }
 
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline)]
     fn mark(&mut self, word: usize, changed: u32) {
         let effect_bits = self.desc.word_effects()[word];
         self.mark_with_effects(word, changed, effect_bits);
@@ -174,7 +177,8 @@ impl<'a> RowWriter<'a> {
     /// inherited table and attributes `field_effects` whenever the bit flips `0 -> 1` (including
     /// when writing the table's default value to override an ancestor).
     #[doc(hidden)]
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn set_explicit_bit(&mut self, bit: u32, field_effects: u8) {
         assert!(
             self.desc.inherited()
@@ -193,7 +197,8 @@ impl<'a> RowWriter<'a> {
     /// Branchlessly clears explicit bit `bit` (`0..32`) in word 0 (`__explicit: u32`) of an
     /// inherited table and attributes `field_effects` whenever the bit flips `1 -> 0`.
     #[doc(hidden)]
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clear_explicit_bit(&mut self, bit: u32, field_effects: u8) {
         assert!(
             self.desc.inherited()
@@ -240,7 +245,8 @@ impl<'a> RowWriter<'a> {
     /// Writes `bits` into `word` under `mask` (`bits` already shifted into place by the caller's
     /// `shift`). Panics if `word` belongs to a string or resource slot.
     #[doc(hidden)]
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn put(&mut self, word: usize, shift: u32, mask: u32, bits: u32) {
         let str_w = self.desc.str_words();
         let protected = str_w | (str_w << 1) | self.desc.resource_words();
@@ -271,7 +277,8 @@ impl<'a> RowWriter<'a> {
 
     /// Writes a two-word string field at `word`.
     #[doc(hidden)]
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn put_str(&mut self, word: usize, text: &str) {
         assert!(
             word < 31 && (self.desc.str_words() & (1u32 << word)) != 0,
@@ -301,7 +308,8 @@ impl<'a> RowWriter<'a> {
             .str_unchecked(StrSpan::new(self.row[word], self.row[word + 1]))
     }
 
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn swap_resource(&mut self, word: usize, id: ResourceId) {
         let old = ResourceId(self.row[word]);
         self.row[word] = id.0;

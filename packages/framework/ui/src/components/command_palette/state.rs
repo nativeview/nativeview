@@ -1,12 +1,12 @@
 //! Pure headless state machine and command model ([`CommandItem`], [`CommandPaletteAction`],
-//! [`CommandPaletteState`]) for [`super::CommandPalette`].
+//! [`CommandPaletteState`]) for `CommandPalette`.
 
 use super::fuzzy::{fuzzy_score, fuzzy_score_pair};
 
 /// Default page-jump step used for `PageUp` / `PageDown` inside [`CommandPaletteState`].
 pub const COMMAND_PALETTE_PAGE_STEP: usize = 6;
 
-/// One searchable command entry displayed inside [`super::CommandPalette`].
+/// One searchable command entry displayed inside `CommandPalette`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandItem {
     /// Stable application identifier passed back to `on_select`.
@@ -104,7 +104,7 @@ pub enum CommandPaletteAction {
     Close,
 }
 
-/// Pure, testable state machine driving [`super::CommandPalette`] filtering and keyboard
+/// Pure, testable state machine driving `CommandPalette` filtering and keyboard
 /// navigation over an external `items: &[CommandItem]` slice without cloning items.
 #[derive(Debug, Clone, Default)]
 pub struct CommandPaletteState {

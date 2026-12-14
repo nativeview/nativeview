@@ -71,7 +71,9 @@ int screenshot(nv::host::LaunchOptions& o) {
   }
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   nv::win::NvWinDirectModules direct_modules;
+#if !defined(NV_ENABLE_COMPANION)
   if (!o.launch_url.empty()) direct_modules.linking().deliver_incoming_url(o.launch_url);
+#endif
   (void)direct_modules.register_all(api, &nv_runtime_register_wire_bridge);
   auto shared_mod = nv::host::load_launch_module(api, o, "nv-windows-shell");
 
@@ -130,7 +132,9 @@ int run_window(nv::host::LaunchOptions& o) {
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   HINSTANCE hinst = ::GetModuleHandleW(nullptr);
   nv::win::NvWinDirectModules direct_modules;
+#if !defined(NV_ENABLE_COMPANION)
   if (!o.launch_url.empty()) direct_modules.linking().deliver_incoming_url(o.launch_url);
+#endif
   (void)direct_modules.register_all(api, &nv_runtime_register_wire_bridge);
   auto shared_mod = nv::host::load_launch_module(api, o, "nv-windows-shell");
 

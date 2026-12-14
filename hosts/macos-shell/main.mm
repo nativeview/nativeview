@@ -1,6 +1,9 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #import <nv/apple/component_host.h>
+#import <nv/apple/offscreen_capture.h>
+#import <nv/apple/text_layout.h>
 #import <nv/apple/window_manager.h>
 #import "Modules.h"
 #import "Screenshot.h"
@@ -13,13 +16,18 @@
 
 #include <nv/host/hot_reload_session.hpp>
 #include <nv/host/launch_options.hpp>
+#include <nv/host/platform/macos_fast_launch.h>
 #include <nv/host/runtime_session.hpp>
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+extern "C" const void *nv_get_interface(uint32_t interface_id);
+#endif
 
 #include <algorithm>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -50,6 +58,7 @@ void headless_runtime_wake_cb(void *ctx) {
 
 @interface NvMacAppDelegate : NSObject <NSApplicationDelegate>
 @property (nonatomic, copy, nullable) NSString *dylibPath;
+@property (nonatomic, copy, nullable) NSString *frame0Path;
 @property (nonatomic, copy, nullable) NSString *pairConnect;
 @property (nonatomic, copy, nullable) NSString *pairToken;
 @property (nonatomic, copy, nullable) NSString *launchUrl;
@@ -64,29 +73,61 @@ void headless_runtime_wake_cb(void *ctx) {
 @property (nonatomic, strong, nullable) dispatch_source_t sigintSource;
 @property (nonatomic, strong, nullable) dispatch_source_t sigtermSource;
 @property (nonatomic, strong, nullable) dispatch_source_t headlessWakeSource;
+- (void)setPendingModule:(std::future<std::optional<nv::host::AppModule>>)pendingModule;
+- (void)setFastLaunchHandle:(NvMacosFastLaunchHandle)handle;
 @end
 
 @implementation NvMacAppDelegate {
   std::unique_ptr<nv::macos::DirectOsModules> _osModules;
+  std::future<std::optional<nv::host::AppModule>> _pendingModule;
   nv::host::AppModule _sharedModule;
   std::optional<nv::host::RuntimeSession> _headlessSession;
   std::shared_ptr<std::atomic<bool>> _hotReloadAlive;
   std::unique_ptr<nv::host::HotReloadClient> _hotReload;
   std::unordered_map<uint32_t, nv::hybrid::SurfaceOpenSpec> _flyoutSpecs;
+  NvMacosFastLaunchHandle _fastLaunch;
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  BOOL _launchFinished;
+#endif
+  BOOL _primaryBooted;
+  BOOL _frame0Saved;
 }
 
+- (void)setPendingModule:(std::future<std::optional<nv::host::AppModule>>)pendingModule { _pendingModule = std::move(pendingModule); }
+- (void)setFastLaunchHandle:(NvMacosFastLaunchHandle)handle { _fastLaunch = handle; }
+
 - (void)_deliverUrl:(nullable NSString *)url {
+  if (url.length == 0) return;
+  if (_osModules == nullptr) _osModules = std::make_unique<nv::macos::DirectOsModules>();
 #if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  if (nv_companion_apple_open_url(url)) return;
+  const bool preAttach = !_launchFinished && self.dylibPath.length == 0 &&
+                         (self.initialPresence == nv::hybrid::AppPresence::Standard || self.pairConnect.length > 0) &&
+                         nv_companion_apple_should_attach_for_pair(self.pairConnect);
+  if (nv_companion_apple_route_url(url, preAttach)) return;
 #endif
-  const char *utf8 = url.UTF8String;
-  if (utf8 != nullptr && _osModules != nullptr) (void)_osModules->linking().handleIncomingUrl(utf8);
+  if (const char *utf8 = url.UTF8String; utf8 != nullptr) (void)_osModules->linking().handleIncomingUrl(utf8);
 }
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification {
   (void)notification;
-  _osModules = std::make_unique<nv::macos::DirectOsModules>();
+  nv_macos_fast_launch_trace(_fastLaunch, "will_finish_launching");
+  if (_osModules == nullptr) _osModules = std::make_unique<nv::macos::DirectOsModules>();
   [self _deliverUrl:self.launchUrl];
+  const bool isStandardWindow =
+      self.initialPresence == nv::hybrid::AppPresence::Standard || self.pairConnect.length > 0;
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION && !(defined(NV_STATIC_APP_LINKED) && NV_STATIC_APP_LINKED) && !(defined(NV_STATIC_APP) && NV_STATIC_APP)
+  const bool deferForColdUrls = (self.dylibPath.length == 0);
+#else
+  NSAppleEventDescriptor *ae = [[NSAppleEventManager sharedAppleEventManager] currentAppleEvent];
+  const AEEventID eid = ae != nil ? ae.eventID : 0u;
+  const bool deferForColdUrls = (eid == 0x4755524Cu /* kAEGetURL */ || eid == 0x6F646F63u /* kAEOpenDocuments */);
+#endif
+  if (isStandardWindow && !deferForColdUrls && nv_macos_fast_launch_is_enabled(_fastLaunch)) {
+    const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+    [self _setupWindowManagerWithApi:api];
+    [self _bootPrimaryWindowWithApi:api];
+    _primaryBooted = YES;
+  }
 }
 
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
@@ -122,12 +163,9 @@ void headless_runtime_wake_cb(void *ctx) {
 }
 
 - (void)_cancelSignalSources {
-  if (self.headlessWakeSource != nil) dispatch_source_cancel(self.headlessWakeSource);
-  if (self.sigintSource != nil) dispatch_source_cancel(self.sigintSource);
-  if (self.sigtermSource != nil) dispatch_source_cancel(self.sigtermSource);
-  self.headlessWakeSource = nil;
-  self.sigintSource = nil;
-  self.sigtermSource = nil;
+  if (self.headlessWakeSource != nil) { dispatch_source_cancel(self.headlessWakeSource); self.headlessWakeSource = nil; }
+  if (self.sigintSource != nil) { dispatch_source_cancel(self.sigintSource); self.sigintSource = nil; }
+  if (self.sigtermSource != nil) { dispatch_source_cancel(self.sigtermSource); self.sigtermSource = nil; }
 }
 
 - (void)_teardownAll {
@@ -142,36 +180,78 @@ void headless_runtime_wake_cb(void *ctx) {
   nv_companion_apple_teardown();
 #endif
   _flyoutSpecs.clear();
-  @autoreleasepool {
-    [self.windowManager closeAllWindows];
-    self.windowManager = nil;
-  }
+  @autoreleasepool { [self.windowManager closeAllWindows]; self.windowManager = nil; }
+  if (_pendingModule.valid()) (void)_pendingModule.get();
   _sharedModule.reset();
   _osModules.reset();
+  nv_macos_fast_launch_destroy(_fastLaunch);
+  _fastLaunch = nullptr;
 }
 
-- (void)dealloc {
-  [self _teardownAll];
+- (void)dealloc { [self _teardownAll]; }
+
+- (void)_resolvePendingModuleWithApi:(const NvRuntimeApi *)api {
+  if (_pendingModule.valid()) {
+    if (auto mod = _pendingModule.get()) _sharedModule = std::move(*mod);
+    else NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
+  } else if (self.dylibPath.length > 0 && self.pairConnect.length == 0 && !_sharedModule.valid()) {
+    if (auto mod = nv::host::AppModule::load(api, self.dylibPath.UTF8String ?: "")) _sharedModule = std::move(*mod);
+    else NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
+  }
+#if defined(NV_STATIC_APP) && NV_STATIC_APP
+  if (!_sharedModule.valid() && self.dylibPath.length == 0 && self.pairConnect.length == 0) {
+    if (auto mod = nv::host::AppModule::from_interface(api, &nv_get_interface)) _sharedModule = std::move(*mod);
+    else NSLog(@"Failed to initialize static NV app module");
+  }
+#endif
+}
+
+- (void)_saveFrame0ForPrimaryIfNeeded {
+  if (_frame0Saved || self.frame0Path.length == 0 || self.pairConnect.length > 0) return;
+  NvAppKitSurfaceView *rootView = [self.windowManager componentViewForSurfaceId:self.primarySurfaceId];
+  NvAppleComponentHost *host = rootView != nil ? [NvAppleComponentHost hostForRootView:rootView] : nil;
+  if (host == nil || !host.isAppAttached || host.isPaired || host.nodeCount == 0u) return;
+  if (!nv::macos::ensure_parent_directory(self.frame0Path)) return;
+  NSBundle *bundle = [NSBundle mainBundle];
+  const uint64_t buildId =
+      nv::macos::compute_frame0_build_id(self.dylibPath, bundle.infoDictionary, bundle.executablePath);
+  NSWindow *win = [self.windowManager windowForSurfaceId:self.primarySurfaceId];
+  const BOOL dark = nv::macos::appearance_is_dark(win.effectiveAppearance);
+  const CGFloat scale = [rootView nvCurrentDisplayScale];
+  const uint64_t envHash = nv::macos::compute_frame0_env_hash(dark, scale, self.launchProps);
+  (void)[host saveFrame0ToPath:self.frame0Path appBuildId:buildId envHash:envHash error:nil];
+  (void)nv::apple::save_view_frame0_snapshot(
+      self.frame0Path, rootView, win, static_cast<float>(scale), buildId, envHash, dark == YES);
+  _frame0Saved = YES;
 }
 
 - (void)_attachSurfaceView:(NvAppKitSurfaceView *)rootView
                  surfaceId:(uint32_t)surfaceId
                 surfaceKey:(NSString *)surfaceKey
-              initialProps:(nullable NSData *)initialProps {
+              initialProps:(nullable NSData *)initialProps
+               launchProps:(nullable NSDictionary<NSString *, id> *)launchProps {
   register_opted_in_plugins(rootView, _osModules.get());
-  NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:rootView];
-  if (_sharedModule.valid() && host != nil) {
-    NSError *err = nil;
-    if (![host attachModule:_sharedModule.handle()
-                  surfaceId:surfaceId
-                 surfaceKey:surfaceKey
-               initialProps:initialProps
-                      error:&err]) {
-      NSLog(@"Failed to attach shared module for surface %u (%@): %@",
+  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  NSString *staticSymbol = nil;
+  NvGetInterfaceFn fallbackIface = nullptr;
+  if (!_sharedModule.valid() && self.dylibPath.length == 0) {
+#if defined(NV_STATIC_APP_LINKED) && NV_STATIC_APP_LINKED
+    staticSymbol = @"nv_get_interface";
+#else
+    fallbackIface = &nv::apple::DemoApp::get_interface;
+#endif
+  }
+  BOOL propsRejected = NO;
+  NSError *err = nil;
+  if (!nv::macos::attach_surface_with_props(
+          rootView, api, _sharedModule.valid() ? _sharedModule.handle() : nullptr, surfaceId,
+          surfaceKey, initialProps, launchProps, staticSymbol, fallbackIface, &propsRejected, &err)) {
+    if (_sharedModule.valid() || staticSymbol != nil) {
+      NSLog(@"Failed to attach NV app for surface %u (%@): %@",
             surfaceId, surfaceKey, err.localizedDescription ?: @"unknown error");
     }
-  } else if (self.dylibPath.length == 0) {
-    [rootView attachNvInterface:&nv::apple::DemoApp::get_interface surfaceId:surfaceId];
+  } else if (propsRejected) {
+    NSLog(@"NV app %@ rejected --prop values %@", self.dylibPath ?: @"(in-process)", launchProps);
   }
 }
 
@@ -216,7 +296,7 @@ void headless_runtime_wake_cb(void *ctx) {
             }
           };
         }
-        [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props];
+        [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props launchProps:nil];
         if (NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view]) {
           host.onIntrinsicSizeInvalidated = ^{
             NvMacAppDelegate *s = weakSelf;
@@ -253,7 +333,7 @@ void headless_runtime_wake_cb(void *ctx) {
                                           alwaysOnTop:alwaysOnTop
                                          cascadeClose:cascade
                                               present:YES];
-      if (view != nil) [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props];
+      if (view != nil) [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props launchProps:nil];
     });
   };
   auto eraseSpec = [weakSelf](uint32_t sid) {
@@ -298,7 +378,11 @@ void headless_runtime_wake_cb(void *ctx) {
   if (_sharedModule.valid()) {
     (void)_headlessSession->attach_module(_sharedModule.handle(), "controller");
   } else {
+#if defined(NV_STATIC_APP_LINKED) && NV_STATIC_APP_LINKED
+    (void)_headlessSession->load_app_module_symbol("", "nv_get_interface", false);
+#else
     (void)_headlessSession->attach_app_interface(&nv::apple::DemoApp::get_interface);
+#endif
   }
   (void)_headlessSession->tick(0.0f);
 }
@@ -310,9 +394,7 @@ void headless_runtime_wake_cb(void *ctx) {
       self.launchProps, _hotReloadAlive, &_hotReload);
 }
 
-- (void)applicationDidFinishLaunching:(NSNotification *)notification {
-  (void)notification;
-  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+- (void)_setupWindowManagerWithApi:(const NvRuntimeApi *)api {
   (void)_osModules->registerAll(api);
   self.windowManager = [[NvMacWindowManager alloc]
       initWithPolicyBridge:nv::os_modules::make_apple_window_policy_bridge(_osModules->appScene())];
@@ -321,11 +403,10 @@ void headless_runtime_wake_cb(void *ctx) {
   self.windowManager.onAppCloseRequested = ^(uint32_t sid) {
     NvMacAppDelegate *s = weakSelf;
     if (s == nil || s->_osModules == nullptr) return;
-    // Pump attached surface(s) so any `EVENT_SURFACE_LIFECYCLE` subscriber sees `CloseRequested`.
     if (NvAppKitSurfaceView *v = [s.windowManager componentViewForSurfaceId:sid]) [v renderNvFrame];
     if (s->_headlessSession.has_value()) (void)s->_headlessSession->tick(0.0f);
-    // If no subscriber vetoed or closed synchronously, auto-confirm so standard apps still close.
     if (s->_osModules->appScene().is_surface_open(sid)) {
+      if (sid == s.primarySurfaceId) [s _saveFrame0ForPrimaryIfNeeded];
       try {
         s->_osModules->appScene().respondCloseRequest(NvSurfaceToken{0u, 0u}, sid, true);
       } catch (...) {
@@ -333,8 +414,7 @@ void headless_runtime_wake_cb(void *ctx) {
     }
   };
   self.windowManager.onWindowClosed = ^(uint32_t sid) {
-    NvMacAppDelegate *s = weakSelf;
-    if (s != nil) s->_flyoutSpecs.erase(sid);
+    if (NvMacAppDelegate *s = weakSelf) s->_flyoutSpecs.erase(sid);
   };
   self.windowManager.onAllWindowsClosed = ^{
     NvMacAppDelegate *s = weakSelf;
@@ -345,45 +425,51 @@ void headless_runtime_wake_cb(void *ctx) {
   };
   [self _wireAppSceneDelegate];
   [self _installSignalHandlers];
+}
 
-  if (self.dylibPath.length > 0 && self.pairConnect.length == 0) {
-    if (auto mod = nv::host::AppModule::load(api, self.dylibPath.UTF8String ?: "")) {
-      _sharedModule = std::move(*mod);
-    } else {
-      NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
-    }
-  }
-
-  if (self.initialPresence != nv::hybrid::AppPresence::Standard && self.pairConnect.length == 0) {
-    [self _bootHeadlessControllerWithApi:api];
-    [self _startHotReloadIfConfigured];
-    return;
-  }
-
+- (void)_bootPrimaryWindowWithApi:(const NvRuntimeApi *)api {
   const CGFloat initW = self.initialWidth >= 1.0 ? self.initialWidth : 640.0;
   const CGFloat initH = self.initialHeight >= 1.0 ? self.initialHeight : 420.0;
   NSString *initTitle = self.initialTitle.length > 0 ? self.initialTitle : @"NV macOS Host Shell";
   (void)_osModules->appScene().register_initial_surface(
       self.primarySurfaceId, "main", NV_WM_PRES_PRIMARY, nv::hybrid::AppPresence::Standard,
       static_cast<float>(initW), static_cast<float>(initH));
+  const NvMacosFastLaunchRect planned = nv_macos_fast_launch_planned_rect(_fastLaunch);
+  const NSRect contentRect = planned.valid
+      ? NSMakeRect(planned.content_x, planned.content_y, planned.content_w, planned.content_h)
+      : NSMakeRect(0, 0, initW, initH);
   NvAppKitSurfaceView *rootView =
       [self.windowManager openWindowWithSurfaceId:self.primarySurfaceId
                                             title:initTitle
-                                            frame:NSMakeRect(0, 0, initW, initH)
+                                            frame:contentRect
                                           present:NO];
   NSWindow *window = [self.windowManager windowForSurfaceId:self.primarySurfaceId];
-  if (rootView == nil || window == nil) return;
-  [window center];
-  [window makeKeyAndOrderFront:nil];
-  [NSApp activate];
+  if (rootView == nil || window == nil) {
+    nv_macos_fast_launch_handoff(_fastLaunch, nullptr, false);
+    return;
+  }
+  if (!planned.valid) [window center];
+  nv_macos_fast_launch_prepare_window(_fastLaunch, (__bridge void *)window);
   nv::macos::attach_splash_window((__bridge void *)window);
 
-#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
-  if (self.dylibPath.length == 0) {
+  __block BOOL windowPresented = NO;
+  void (^presentWindow)(void) = ^{
+    if (!windowPresented) {
+      windowPresented = YES;
+      [rootView layoutSubtreeIfNeeded];
+      [window displayIfNeeded];
+      [CATransaction flush];
+      nv_macos_fast_launch_handoff(self->_fastLaunch, (__bridge void *)window, true);
+    }
+  };
+
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION && !(defined(NV_STATIC_APP_LINKED) && NV_STATIC_APP_LINKED) && !(defined(NV_STATIC_APP) && NV_STATIC_APP)
+  if (self.dylibPath.length == 0 && nv_companion_apple_should_attach_for_pair(self.pairConnect)) {
     register_opted_in_plugins(rootView, _osModules.get());
-    (void)nv_companion_apple_macos_attach((__bridge void *)rootView, self.primarySurfaceId,
-                                          &register_companion_plugins, _osModules.get());
-    if (self.pairConnect.length > 0) (void)nv_companion_apple_open_url(self.pairConnect);
+    (void)nv_companion_apple_macos_try_attach((__bridge void *)rootView, self.primarySurfaceId,
+                                              self.pairConnect, &register_companion_plugins,
+                                              _osModules.get());
+    presentWindow();
     nv::macos::notify_splash_first_frame();
   } else
 #endif
@@ -398,19 +484,56 @@ void headless_runtime_wake_cb(void *ctx) {
       [self.windowManager setTitle:[NSString stringWithFormat:@"NV macOS Host Shell (Paired: %@)", self.pairConnect]
                       forSurfaceId:self.primarySurfaceId];
     }
+    presentWindow();
     nv::macos::notify_splash_first_frame();
   } else {
-    [self _attachSurfaceView:rootView surfaceId:self.primarySurfaceId surfaceKey:@"main" initialProps:nil];
-    if (self.launchProps.count > 0 && ![rootView applyPropsDictionary:self.launchProps]) {
-      NSLog(@"NV dylib %@ rejected --prop values %@", self.dylibPath, self.launchProps);
+    if (self.frame0Path.length > 0) {
+      NSBundle *bundle = [NSBundle mainBundle];
+      const uint64_t buildId =
+          nv::macos::compute_frame0_build_id(self.dylibPath, bundle.infoDictionary, bundle.executablePath);
+      const BOOL dark = nv::macos::appearance_is_dark(window.effectiveAppearance);
+      const uint64_t envHash =
+          nv::macos::compute_frame0_env_hash(dark, [rootView nvCurrentDisplayScale], self.launchProps);
+      if ([rootView bootFrame0FromPath:self.frame0Path appBuildId:buildId envHash:envHash error:nil] &&
+          !planned.skylight_active) {
+        presentWindow();
+      }
     }
+    [self _resolvePendingModuleWithApi:api];
+    [self _attachSurfaceView:rootView
+                   surfaceId:self.primarySurfaceId
+                  surfaceKey:@"main"
+                initialProps:nil
+                 launchProps:self.launchProps];
+    presentWindow();
     nv::macos::notify_splash_first_frame();
   }
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+  (void)notification;
+  nv_macos_fast_launch_trace(_fastLaunch, "did_finish_launching");
+  if (!_primaryBooted) {
+    const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+    [self _setupWindowManagerWithApi:api];
+    if (self.initialPresence != nv::hybrid::AppPresence::Standard && self.pairConnect.length == 0) {
+      [self _resolvePendingModuleWithApi:api];
+      [self _bootHeadlessControllerWithApi:api];
+    } else {
+      [self _bootPrimaryWindowWithApi:api];
+    }
+    _primaryBooted = YES;
+  }
+  nv_macos_fast_launch_complete_deferred_init(_fastLaunch);
+#if defined(NV_ENABLE_COMPANION) && NV_ENABLE_COMPANION
+  _launchFinished = YES;
+#endif
   [self _startHotReloadIfConfigured];
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
   (void)notification;
+  [self _saveFrame0ForPrimaryIfNeeded];
   [self _teardownAll];
 }
 
@@ -426,6 +549,7 @@ void headless_runtime_wake_cb(void *ctx) {
 @end
 
 int main(int argc, const char *argv[]) {
+  const uint64_t processStartNs = nv_macos_fast_launch_now_ns();
   @autoreleasepool {
     nv::host::LaunchOptions opts;
     std::string parseError;
@@ -441,24 +565,7 @@ int main(int argc, const char *argv[]) {
         break;
     }
 
-    if (opts.pair_transport.empty()) {
-      if (const char *env = std::getenv("NV_PAIR_TRANSPORT"); env != nullptr && env[0] != '\0') {
-        const auto canonical = nv::host::canonical_pair_transport(env);
-        if (!canonical.has_value()) {
-          std::fprintf(stderr, "error: invalid --pair-transport '%s'\n", env);
-          return 2;
-        }
-        opts.pair_transport.assign(*canonical);
-        if (!opts.pair_uri.empty()) {
-          const auto rewritten = nv::host::apply_pair_transport(opts.pair_uri, opts.pair_transport);
-          if (!rewritten.has_value()) {
-            std::fprintf(stderr, "error: invalid --pair URI for NV_PAIR_TRANSPORT='%s'\n", env);
-            return 2;
-          }
-          opts.pair_uri = *rewritten;
-        }
-      }
-    }
+    nv::apple::prewarm_text_stack_async();
 
     NSString *initialTitle = nil;
     nv::macos::apply_main_bundle_defaults(opts, &initialTitle);
@@ -467,16 +574,9 @@ int main(int argc, const char *argv[]) {
     }
     nv::host::apply_launch_theme_env(opts);
 
-    NSMutableDictionary<NSString *, id> *launchProps = [NSMutableDictionary dictionary];
-    for (const auto &[k, v] : opts.props) {
-      NSString *key = [[NSString alloc] initWithBytes:k.data() length:k.size() encoding:NSUTF8StringEncoding];
-      NSString *val = [[NSString alloc] initWithBytes:v.data() length:v.size() encoding:NSUTF8StringEncoding];
-      if (key == nil || val == nil) {
-        std::fprintf(stderr, "error: --prop requires a UTF-8 key=value\n");
-        return 2;
-      }
-      launchProps[key] = val;
-    }
+    NSMutableDictionary<NSString *, id> *launchProps =
+        nv::macos_shell::prepare_launch_props_and_transport(opts);
+    if (launchProps == nil) return 2;
 
     if (!opts.screenshot_path.empty()) {
       return nv::macos_shell::run_headless_screenshot(opts, launchProps);
@@ -485,15 +585,48 @@ int main(int argc, const char *argv[]) {
     const auto toNSString = [](const std::string &s) -> NSString * {
       return s.empty() ? nil : [NSString stringWithUTF8String:s.c_str()];
     };
+    std::future<std::optional<nv::host::AppModule>> pendingModule;
+    if (!opts.dylib_path.empty() && opts.pair_uri.empty()) {
+      const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+      std::string dylibCopy = opts.dylib_path;
+      auto promise = std::make_shared<std::promise<std::optional<nv::host::AppModule>>>();
+      pendingModule = promise->get_future();
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        promise->set_value(nv::host::AppModule::load(api, dylibCopy));
+      });
+    }
     const auto presence = static_cast<nv::hybrid::AppPresence>(opts.presence);
     const bool regularPolicy =
         !opts.pair_uri.empty() || (presence == nv::hybrid::AppPresence::Standard);
+    NvMacosFastLaunchConfig fastCfg{
+        .content_width = opts.width,
+        .content_height = opts.height,
+        .disable_fast_launch = static_cast<uint8_t>(opts.disable_fast_launch ? 1u : 0u),
+        .headless = static_cast<uint8_t>(regularPolicy ? 0u : 1u),
+        .theme = static_cast<uint8_t>(opts.theme == "dark" ? NV_MACOS_FAST_LAUNCH_THEME_DARK
+                                      : opts.theme == "light" ? NV_MACOS_FAST_LAUNCH_THEME_LIGHT
+                                                              : NV_MACOS_FAST_LAUNCH_THEME_SYSTEM),
+        .frame0_path = opts.frame0_path.empty() ? nullptr : opts.frame0_path.c_str(),
+        .process_start_ns = processStartNs,
+    };
+    if (!opts.frame0_path.empty()) {
+      NSBundle *bundle = [NSBundle mainBundle];
+      fastCfg.app_build_id = nv::macos::compute_frame0_build_id(
+          toNSString(opts.dylib_path), bundle.infoDictionary, bundle.executablePath);
+      fastCfg.env_hash = nv::macos::compute_frame0_env_hash(
+          nv_macos_fast_launch_resolve_dark(fastCfg.theme) ? YES : NO,
+          static_cast<CGFloat>(nv_macos_fast_launch_primary_scale()), launchProps);
+    }
+    NvMacosFastLaunchHandle fastLaunch = nv_macos_fast_launch_begin(&fastCfg);
+
     NSApplication *app = [NSApplication sharedApplication];
+    nv_macos_fast_launch_trace(fastLaunch, "shared_application");
     nv::macos_shell::apply_launch_appearance(opts);
     [app setActivationPolicy:regularPolicy ? NSApplicationActivationPolicyRegular
                                            : NSApplicationActivationPolicyAccessory];
     NvMacAppDelegate *delegate = [[NvMacAppDelegate alloc] init];
     delegate.dylibPath = toNSString(opts.dylib_path);
+    delegate.frame0Path = toNSString(opts.frame0_path);
     delegate.pairConnect = toNSString(opts.pair_uri);
     delegate.pairToken = toNSString(opts.pair_token);
     delegate.launchUrl = toNSString(opts.launch_url);
@@ -503,6 +636,8 @@ int main(int argc, const char *argv[]) {
     delegate.initialWidth = static_cast<CGFloat>(opts.width);
     delegate.initialHeight = static_cast<CGFloat>(opts.height);
     delegate.initialPresence = presence;
+    [delegate setPendingModule:std::move(pendingModule)];
+    [delegate setFastLaunchHandle:fastLaunch];
     app.delegate = delegate;
     [app run];
   }

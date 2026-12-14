@@ -13,6 +13,11 @@
 
 namespace nv::macos_shell {
 
+/// Applies `NV_PAIR_TRANSPORT` fallback and converts `opts.props` into a UTF-8 `NSDictionary`.
+/// Returns `nil` and prints an error to `stderr` if validation fails.
+NSMutableDictionary<NSString *, id> *prepare_launch_props_and_transport(
+    nv::host::LaunchOptions &opts);
+
 /// Applies launch `NSApplication` appearance from `--theme` or `NV_COLOR_SCHEME` fallback.
 void apply_launch_appearance(const nv::host::LaunchOptions &opts);
 

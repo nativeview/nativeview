@@ -5,11 +5,13 @@ use std::ops::BitOr;
 use std::sync::Arc;
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nativeview_engine::ext::slot_registry::{SlotRegistry, SlotRegistryIter};
+#[cfg(target_arch = "wasm32")]
+use nativeview_engine::ext::slot_registry::SlotRegistryIter;
+use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
 use nativeview_store::{NodeId, NodeStore, TableSet, TableSlot};
 
-use super::WebSystemCommitCtx;
+use super::{WebSystemCommitCtx, WebTableEntry};
 use crate::stylesheet::ResolvedNodeStyle;
 
 /// Marker attribute set on plugin-owned trailing decoration children (`WebTableCaps::DECORATION`).
@@ -60,9 +62,10 @@ impl WebTableCaps {
     /// (DOM still shows the previous frame) and [`WebTableSystem::after_live_commit`] (DOM
     /// reconciled and styled, before the browser paints), e.g. to measure FLIP boxes.
     pub const FRAME_HOOKS: Self = Self(1 << 14);
-    /// Conservative mask enabling every non-control capability flag (`VALUE_CONTROL`,
-    /// `SUBMIT_TARGET`, and `DECORATION` are opt-in).
-    pub const ALL: Self = Self(0x01FF);
+    /// Plugin supplies class tokens without generating CSS rules.
+    pub const CLASS_TOKENS: Self = Self(1 << 15);
+    /// General rendering hooks. Controls, listeners, decorations and frame hooks are opt-in.
+    pub const ALL: Self = Self(0x01FF).union(Self::CLASS_TOKENS);
 
     /// Returns the bitwise union of `self` and `other`.
     #[inline(always)]
@@ -90,7 +93,7 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Hooks implemented by this plugin.
     ///
     /// Defaults to `TAG | INLINE_CSS | SSR_ATTRS | SSR_INNER | STYLE`. Plugins MUST opt into
-    /// [`WebTableCaps::STRUCTURAL_CSS`] and [`WebTableCaps::REMOVE_NODE`] explicitly and should
+    /// additional hooks such as [`WebTableCaps::CLASS_TOKENS`] explicitly and should
     /// declare the exact minimal subset of hooks they implement.
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps(
@@ -212,6 +215,11 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Appends declarations directly into the node's shared structural CSS buffer before hashing.
     fn write_structural_css(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, _out: &mut String) {}
 
+    /// Tokens for an existing stylesheet. Opt in with [`WebTableCaps::CLASS_TOKENS`].
+    /// The renderer merges these with accepted rule classes and emits them even in
+    /// inline-only fragments. Return an empty string to contribute nothing.
+    fn class_tokens<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> &'a str { "" }
+
     /// Contributes content-addressed class and `@media` rules for `node` to the shared stylesheet
     /// (SSR `<style>` and live constructable sheets), receiving the surface's optional `id_scope`.
     fn resolve_style(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, _out: &mut ResolvedNodeStyle) {}
@@ -275,19 +283,21 @@ pub trait WebTableSystem: Send + Sync + 'static {
     fn native_event_sweep(&self) -> Option<crate::native_events::NativeEventSweep> { None }
 }
 
-/// Zero-allocation iterator over registered [`WebTableSystem`]s in descending `priority()` order.
-pub type WebTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn WebTableSystem>>;
+/// Zero-allocation iterator over registered [`WebTableEntry`]s in descending `priority()` order.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type WebTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn WebTableEntry>>;
 
 /// Slot-indexed registry of [`WebTableSystem`] plugins installed on a web renderer
 /// (`[INV:zero-overhead-component-dispatch]`).
 pub struct WebTableRegistry {
-    slots: SlotRegistry<Arc<dyn WebTableSystem>>,
+    slots: SlotRegistry<Arc<dyn WebTableEntry>>,
     owns_children: u128,
     tag_providers: u128,
     inline_css: u128,
     ssr_attrs: u128,
     ssr_inner: u128,
     style_providers: u128,
+    class_tokens: u128,
     structural_css: u128,
     remove_node: u128,
     ssr_slot: u128,
@@ -317,6 +327,7 @@ impl WebTableRegistry {
             ssr_attrs: 0,
             ssr_inner: 0,
             style_providers: 0,
+            class_tokens: 0,
             structural_css: 0,
             remove_node: 0,
             ssr_slot: 0,
@@ -340,7 +351,7 @@ impl WebTableRegistry {
         let owns_children = system.owns_children();
         let tracked_events = system.tracked_events_word().is_some();
         self.slots
-            .register_ordered(slot, Arc::new(system), watched, |existing| existing.priority() < prio);
+            .register_ordered(slot, Arc::new(system) as Arc<dyn WebTableEntry>, watched, |existing| existing.priority() < prio);
         let bit = slot.bit();
         self.owns_children = (self.owns_children & !bit) | if owns_children { bit } else { 0 };
         self.tag_providers = (self.tag_providers & !bit) | if caps.contains(WebTableCaps::TAG) { bit } else { 0 };
@@ -348,6 +359,7 @@ impl WebTableRegistry {
         self.ssr_attrs = (self.ssr_attrs & !bit) | if caps.contains(WebTableCaps::SSR_ATTRS) { bit } else { 0 };
         self.ssr_inner = (self.ssr_inner & !bit) | if caps.contains(WebTableCaps::SSR_INNER) { bit } else { 0 };
         self.style_providers = (self.style_providers & !bit) | if caps.contains(WebTableCaps::STYLE) { bit } else { 0 };
+        self.class_tokens = (self.class_tokens & !bit) | if caps.contains(WebTableCaps::CLASS_TOKENS) { bit } else { 0 };
         self.structural_css = (self.structural_css & !bit) | if caps.contains(WebTableCaps::STRUCTURAL_CSS) { bit } else { 0 };
         self.remove_node = (self.remove_node & !bit) | if caps.contains(WebTableCaps::REMOVE_NODE) { bit } else { 0 };
         self.ssr_slot = (self.ssr_slot & !bit) | if caps.contains(WebTableCaps::SSR_SLOT) { bit } else { 0 };
@@ -380,6 +392,8 @@ impl WebTableRegistry {
     #[inline] pub fn ssr_inner_mask(&self) -> u128 { self.ssr_inner }
     /// Bitmask of registered plugins implementing [`WebTableCaps::STYLE`].
     #[inline] pub fn style_providers_mask(&self) -> u128 { self.style_providers }
+    /// Bitmask of registered plugins implementing [`WebTableCaps::CLASS_TOKENS`].
+    #[inline] pub fn class_tokens_mask(&self) -> u128 { self.class_tokens }
     /// Bitmask of registered plugins implementing [`WebTableCaps::STRUCTURAL_CSS`].
     #[inline] pub fn structural_css_mask(&self) -> u128 { self.structural_css }
     /// Bitmask of registered plugins implementing [`WebTableCaps::REMOVE_NODE`].
@@ -434,7 +448,7 @@ impl WebTableRegistry {
     }
 
     #[inline]
-    fn any_in_mask(&self, mask: u128, mut f: impl FnMut(&dyn WebTableSystem) -> bool) -> bool {
+    fn any_in_mask(&self, mask: u128, mut f: impl FnMut(&dyn WebTableEntry) -> bool) -> bool {
         mask != 0 && self.find_map_in_mask(mask, |sys| f(sys.as_ref()).then_some(())).is_some()
     }
 
@@ -457,11 +471,14 @@ impl WebTableRegistry {
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
     /// Returns all registered plugin slots in descending priority order.
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
+    /// Returns `true` when a plugin is registered for `slot`.
+    #[inline] pub fn contains(&self, slot: TableSlot) -> bool { self.slots.get(slot).is_some() }
     /// Looks up the plugin registered for `slot`, if any.
-    #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableSystem>> { self.slots.get(slot) }
+    #[inline] pub(crate) fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableEntry>> { self.slots.get(slot) }
 
     /// Calls `f` for every system declaring [`WebTableCaps::FRAME_HOOKS`] (priority order).
-    pub fn for_each_frame_hook(&self, mut f: impl FnMut(&dyn WebTableSystem)) {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn for_each_frame_hook(&self, mut f: impl FnMut(&dyn WebTableEntry)) {
         if self.frame_hooks == 0 {
             return;
         }
@@ -474,7 +491,8 @@ impl WebTableRegistry {
         }
     }
     /// Iterates over registered plugins in descending priority order.
-    #[inline] pub fn iter(&self) -> WebTableSystemsIter<'_> { self.slots.iter() }
+    #[cfg(target_arch = "wasm32")]
+    #[inline] pub(crate) fn iter(&self) -> WebTableSystemsIter<'_> { self.slots.iter() }
 
     /// Returns the bitmask of registered plugin slots currently attached to `node`.
     #[inline]
@@ -489,6 +507,7 @@ impl WebTableRegistry {
     }
 
     /// Resolves `node`'s streaming SSR slot ID across registered [`WebTableCaps::SSR_SLOT`] plugins.
+    #[cfg(feature = "ssr")]
     #[inline]
     pub fn ssr_stream_slot<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let mask = self.ssr_slot;
@@ -504,6 +523,7 @@ impl WebTableRegistry {
 
     /// Whether any registered [`WebTableCaps::SSR_SLOT`] plugin marks `node` as a transparent
     /// streaming boundary wrapper.
+    #[cfg(feature = "ssr")]
     #[inline]
     pub fn is_ssr_stream_wrapper(&self, store: &NodeStore, node: NodeId) -> bool {
         let mask = self.ssr_slot;
@@ -519,13 +539,13 @@ impl WebTableRegistry {
 
     /// Invokes `f` for each plugin in `mask` in descending `priority()` order, fast-pathing 0/1-bit masks.
     #[inline]
-    pub fn for_each_in_mask(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableSystem>)) {
+    pub(crate) fn for_each_in_mask(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableEntry>)) {
         self.slots.for_each_in_mask(mask, f);
     }
 
     /// First `Some(R)` returned by `f` across `mask` in descending `priority()` order (0/1-bit fast path).
     #[inline]
-    pub fn find_map_in_mask<R>(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableSystem>) -> Option<R>) -> Option<R> {
+    pub(crate) fn find_map_in_mask<R>(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableEntry>) -> Option<R>) -> Option<R> {
         self.slots.find_map_in_mask(mask, f)
     }
 

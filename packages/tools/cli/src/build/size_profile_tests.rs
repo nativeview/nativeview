@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
-use nativeview_cli::manifest::{SizeProfileMode, WireMode};
+use nativeview_cli::manifest::{AppSection, SizeProfileMode, WireMode};
 use tempfile::tempdir;
 
 use super::android::bundle::{
@@ -49,6 +49,7 @@ fn sample_app() -> AppContext {
         package_name: "demo".into(),
         package_version: "0.1.0".into(),
         lib_name: "demo".into(),
+        has_rlib: false,
         has_web_feature: true,
         has_wasm_guest_feature: false,
         has_lockfile: true,
@@ -131,31 +132,35 @@ fn wire_mode_and_size_profile_resolution_cover_all_targets_and_overrides() {
     assert!(!resolve_wire_enabled(Some("auto"), WireMode::Enabled, true, false).unwrap());
     assert!(resolve_wire_enabled(Some("bogus"), WireMode::Auto, false, false).is_err());
 
-    // SizeProfileMode::Auto: wasm-guest release -> NvSize, other targets release -> Release.
+    // SizeProfileMode::Auto: wasm-guest & ios-clip release -> NvSize, other targets release -> Release.
     assert_eq!(
-        resolve_build_profile(true, false, SizeProfileMode::Auto, BuildTarget::WasmGuest),
+        resolve_build_profile(true, false, SizeProfileMode::Auto, BuildTarget::WasmGuest, false),
         BuildProfile::NvSize
     );
     assert_eq!(
-        resolve_build_profile(false, false, SizeProfileMode::Auto, BuildTarget::WasmGuest),
+        resolve_build_profile(true, false, SizeProfileMode::Auto, BuildTarget::Ios, true),
+        BuildProfile::NvSize
+    );
+    assert_eq!(
+        resolve_build_profile(false, false, SizeProfileMode::Auto, BuildTarget::WasmGuest, false),
         BuildProfile::Debug
     );
     assert_eq!(
-        resolve_build_profile(true, false, SizeProfileMode::Auto, BuildTarget::Macos),
+        resolve_build_profile(true, false, SizeProfileMode::Auto, BuildTarget::Macos, false),
         BuildProfile::Release
     );
     // `--size-opt` forces NvSize on any release build (even over `[build].size_profile = "release"`).
     assert_eq!(
-        resolve_build_profile(true, true, SizeProfileMode::Release, BuildTarget::Macos),
+        resolve_build_profile(true, true, SizeProfileMode::Release, BuildTarget::Macos, false),
         BuildProfile::NvSize
     );
     // Debug stays Debug even when `[build].size_profile = "min-size"` or `--size-opt` is set.
     assert_eq!(
-        resolve_build_profile(false, true, SizeProfileMode::MinSize, BuildTarget::Macos),
+        resolve_build_profile(false, true, SizeProfileMode::MinSize, BuildTarget::Macos, false),
         BuildProfile::Debug
     );
     assert_eq!(
-        resolve_build_profile(true, false, SizeProfileMode::MinSize, BuildTarget::Ios),
+        resolve_build_profile(true, false, SizeProfileMode::MinSize, BuildTarget::Ios, false),
         BuildProfile::NvSize
     );
 
@@ -186,6 +191,7 @@ fn build_profile_nv_size_cargo_args_and_output_dir_names() {
         no_default_features: true,
         features: Vec::new(),
         profile,
+        custom_profile: None,
         locked: true,
         target_dir: Some(PathBuf::from("/opt/nv/target")),
         env: BTreeMap::new(),
@@ -220,7 +226,6 @@ fn runtime_specs_wire_gating_and_isolated_cmake_cache_keys() {
     let td = Path::new("/opt/nv/target");
     let mods = vec!["camera".to_owned()];
 
-    // Wire-gated runtime specs set `no_default_features = !wire_enabled`.
     let desk_wire = prebuild_runtime_spec(sdk, td, BuildProfile::Release, true, false);
     let desk_nowire = prebuild_runtime_spec(sdk, td, BuildProfile::NvSize, false, false);
     assert!(!desk_wire.no_default_features);
@@ -239,30 +244,37 @@ fn runtime_specs_wire_gating_and_isolated_cmake_cache_keys() {
     );
     assert!(and_nowire.no_default_features);
 
-    // Cache dir isolation across wire/nowire and release/size for all 4 cache helpers.
-    assert_eq!(host_variant_suffix(true, false), "");
-    assert_eq!(host_variant_suffix(false, false), "-nowire");
-    assert_eq!(host_variant_suffix(true, true), "-size");
-    assert_eq!(host_variant_suffix(false, true), "-nowire-size");
+    assert_eq!(host_variant_suffix(true, false, None), "");
+    assert_eq!(host_variant_suffix(false, false, None), "-nowire");
+    assert_eq!(host_variant_suffix(true, true, None), "-size");
+    assert_eq!(host_variant_suffix(false, true, None), "-nowire-size");
+    assert_eq!(host_variant_suffix(true, false, Some("demo-12345678")), "-static-demo-12345678");
+    assert_eq!(host_variant_suffix(false, false, Some("demo-12345678")), "-nowire-static-demo-12345678");
+    assert_eq!(host_variant_suffix(true, true, Some("demo-12345678")), "-size-static-demo-12345678");
+    assert_eq!(host_variant_suffix(false, true, Some("demo-12345678")), "-nowire-size-static-demo-12345678");
 
     assert_eq!(
-        host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, &mods),
+        host_cache_dir(td, HostShell::Macos, BuildProfile::Release, false, None, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-camera")
     );
     assert_eq!(
-        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, &mods),
+        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, None, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-size-camera")
     );
     assert_eq!(
-        ios_sim_host_cache_dir(td, BuildProfile::NvSize, false, "17.0", &mods),
+        host_cache_dir(td, HostShell::Macos, BuildProfile::NvSize, false, Some("demo-12345678"), &mods),
+        PathBuf::from("/opt/nv/target/nv-hosts/macos-release-nowire-size-static-demo-12345678-camera")
+    );
+    assert_eq!(
+        ios_sim_host_cache_dir(td, BuildProfile::NvSize, false, None, "17.0", &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/ios-sim-shell-release-nowire-size-ios17.0-camera")
     );
     assert_eq!(
-        ios_static_host_cache_dir(td, "iphoneos", BuildProfile::NvSize, false, "17.0", &mods),
+        ios_static_host_cache_dir(td, "iphoneos", BuildProfile::NvSize, false, None, "17.0", &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/ios-host-iphoneos-release-nowire-size-ios17.0-camera")
     );
     assert_eq!(
-        android_shell_cache_dir(td, 26, BuildProfile::NvSize, false, &mods),
+        android_shell_cache_dir(td, 26, BuildProfile::NvSize, false, None, &mods),
         PathBuf::from("/opt/nv/target/nv-hosts/android-shell-arm64-v8a-api26-release-nowire-size-camera")
     );
 }
@@ -280,6 +292,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         None,
         true,
         true,
@@ -295,6 +308,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         None,
         true,
         false,
@@ -310,6 +324,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/nv_runtime.lib"),
+        false,
         None,
         false,
         false,
@@ -324,6 +339,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         "17.0",
         true,
     );
@@ -337,6 +353,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &[],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         "17.0",
         true,
     );
@@ -351,6 +368,7 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         BuildProfile::NvSize,
         &["linking".to_owned()],
         Path::new("/t/nv-size/libnv_runtime.a"),
+        false,
         Path::new("/t/nv-size/libnativeview_image.so"),
         &NinjaLocation::OnPath,
     );
@@ -359,7 +377,6 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
     assert!(and_args.iter().any(|a| a.contains("-ffunction-sections -fdata-sections")));
     assert!(and_args.contains(&"-DCMAKE_SHARED_LINKER_FLAGS_MINSIZEREL=-Wl,--gc-sections".to_owned()));
 
-    // Multi-config cmake --build & binary probe respect MinSizeRel.
     let bld = cmake_build_args(Path::new("/t/b"), "nv_windows_shell", BuildProfile::NvSize, true);
     assert!(bld.windows(2).any(|w| w == ["--config", "MinSizeRel"]));
     let tmp = tempdir().expect("tempdir");
@@ -371,18 +388,20 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         Some(exe)
     );
 
-    // Xcode pbxproj emits DEAD_CODE_STRIPPING, GCC_OPTIMIZATION_LEVEL = s, and STRIP_INSTALLED_PRODUCT when size_opt is active.
+    let app_section = AppSection::default();
     let spec = IosXcodeProjectSpec {
         out_dir: Path::new("/tmp/unused"),
         executable: "SizeApp",
         display_name: "Size App",
         bundle_id: "io.github.nativeview.size",
         version: "0.1.0",
+        build_number: None,
         min_ios: "17.0",
         team_id: None,
         info_plist_xml: "",
         entitlements_xml: None,
         pair_only: true,
+        static_app: false,
         frameworks: &["UIKit".to_owned()],
         link_flags: &[],
         app_manifest_path: Path::new("/repo/Cargo.toml"),
@@ -390,10 +409,11 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         app_lib_name: "size_app",
         cargo_target_dir: Path::new("/repo/target"),
         framework_bundle_id: "io.github.nativeview.size.nvapp",
-        has_assets_catalog: false,
+        app: &app_section,
+        app_clip: None,
         size_opt: true,
     };
-    let (pbx, _) = render_pbxproj(&spec);
+    let (pbx, _, _) = render_pbxproj(&spec);
     assert!(pbx.contains("DEAD_CODE_STRIPPING = YES;"));
     assert!(pbx.contains("GCC_OPTIMIZATION_LEVEL = s;"));
     assert!(pbx.contains("STRIP_INSTALLED_PRODUCT = YES;"));
@@ -455,7 +475,6 @@ fn explicit_metadata_features_prune_host_modules_and_render_dry_run_plan() {
     )
     .unwrap();
 
-    // 1. Default features -> `camera`.
     let (def_app, _) = resolve_app_and_optional_sdk_with_features(
         &AppSelector { app_path: Some(app_dir.clone()), package: None },
         Some(&sdk),
@@ -466,7 +485,6 @@ fn explicit_metadata_features_prune_host_modules_and_render_dry_run_plan() {
     .expect("default metadata");
     assert_eq!(def_app.host_modules, vec!["camera"]);
 
-    // 2. Explicit `--no-default-features` -> empty host_modules.
     let (bare_app, _) = resolve_app_and_optional_sdk_with_features(
         &AppSelector { app_path: Some(app_dir.clone()), package: None },
         Some(&sdk),
@@ -477,7 +495,6 @@ fn explicit_metadata_features_prune_host_modules_and_render_dry_run_plan() {
     .expect("no-default metadata");
     assert!(bare_app.host_modules.is_empty(), "got: {:?}", bare_app.host_modules);
 
-    // 3. Explicit `--no-default-features --features blur_only` -> `blur` only.
     let (blur_app, _) = resolve_app_and_optional_sdk_with_features(
         &AppSelector { app_path: Some(app_dir.clone()), package: None },
         Some(&sdk),
@@ -491,9 +508,6 @@ fn explicit_metadata_features_prune_host_modules_and_render_dry_run_plan() {
     .expect("blur_only metadata");
     assert_eq!(blur_app.host_modules, vec!["blur"]);
 
-    // 4. End-to-end `nv build --release --no-default-features --features blur_only --dry-run`:
-    //    picks up `[build].size_profile = "min-size"`, `[build].wire = "auto"` -> off in release,
-    //    prunes `-DNV_MODULES=blur`, isolates cache dir with `-nowire-size`, and injects `-Wl,-dead_strip`.
     let plan = run_build_command(
         AppBuildOptions {
             app_path: Some(app_dir.clone()),
@@ -506,6 +520,7 @@ fn explicit_metadata_features_prune_host_modules_and_render_dry_run_plan() {
                 features: vec!["blur_only".into()],
                 no_default_features: true,
                 wire: None,
+                link: None,
                 size_opt: false,
             },
             ..Default::default()
@@ -524,7 +539,6 @@ fn explicit_metadata_features_prune_host_modules_and_render_dry_run_plan() {
     assert!(plan.contains("-DNV_MODULES=blur"), "plan:\n{plan}");
     assert!(plan.contains("-Wl,-dead_strip"), "plan:\n{plan}");
 
-    // 5. `nv run --target ios-sim --release --pair-only --dry-run`: WireMode::Auto keeps wire ON!
     let pair_plan = run_run_command(
         AppRunOptions {
             app_path: Some(app_dir),
@@ -551,4 +565,51 @@ fn android_jni_cmakelists_supports_optional_nv_modules_pruning_with_full_default
     assert!(cmake.contains("set(NV_MODULES \"\" CACHE STRING"), "missing NV_MODULES cache var");
     assert!(cmake.contains("_nv_android_prune_modules"), "missing pruning branch");
     assert!(cmake.contains("NV_ANDROID_DIRECT_JNI_SOURCES"), "missing generated JNI list");
+}
+
+#[test]
+fn apple_release_builds_enable_dead_strip_and_xcode_stripping_without_size_opt() {
+    let p = Path::new;
+    let mac_rel = cmake_configure_args(
+        p("/sdk/hosts/macos-shell"), p("/t/b"), HostShell::Macos, BuildProfile::Release,
+        &[], p("/t/release/libnv_runtime.a"), false, None, true, true,
+    );
+    assert!(mac_rel.contains(&"-DCMAKE_BUILD_TYPE=Release".to_owned()));
+    assert!(mac_rel.contains(&"-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+    assert!(mac_rel.contains(&"-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+
+    let mac_dbg = cmake_configure_args(
+        p("/sdk/hosts/macos-shell"), p("/t/b"), HostShell::Macos, BuildProfile::Debug,
+        &[], p("/t/debug/libnv_runtime.a"), false, None, true, true,
+    );
+    assert!(!mac_dbg.iter().any(|a| a.contains("-Wl,-dead_strip")));
+
+    let sim_rel = ios_sim_cmake_configure_args(
+        p("/sdk/hosts/ios-shell"), p("/t/b"), BuildProfile::Release,
+        &[], p("/t/release/libnv_runtime.a"), false, "17.0", true,
+    );
+    assert!(sim_rel.contains(&"-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+
+    let dev_rel = ios_static_host_cmake_configure_args(
+        p("/sdk/hosts/ios-shell"), p("/t/b"), "iphoneos", BuildProfile::Release,
+        &[], p("/t/release/libnv_runtime.a"), false, "17.0", true,
+    );
+    assert!(dev_rel.contains(&"-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+
+    let app_section = AppSection::default();
+    let (pbx, _, _) = render_pbxproj(&IosXcodeProjectSpec {
+        out_dir: p("/tmp/unused"), executable: "RelApp", display_name: "Rel App",
+        bundle_id: "io.github.nativeview.rel", version: "0.1.0", build_number: None,
+        min_ios: "17.0", team_id: None, info_plist_xml: "", entitlements_xml: None,
+        pair_only: false, static_app: true, frameworks: &["UIKit".to_owned()], link_flags: &[],
+        app_manifest_path: p("/repo/Cargo.toml"), app_package_name: "rel-app",
+        app_lib_name: "rel_app", cargo_target_dir: p("/repo/target"),
+        framework_bundle_id: "io.github.nativeview.rel.nvapp", app: &app_section,
+        app_clip: None, size_opt: false,
+    });
+    assert!(pbx.contains("DEAD_CODE_STRIPPING = YES;"));
+    assert!(pbx.contains("DEPLOYMENT_POSTPROCESSING = YES;"));
+    assert!(pbx.contains("STRIP_INSTALLED_PRODUCT = YES;"));
+    assert!(pbx.contains("STRIP_STYLE = \"non-global\";"));
+    assert!(pbx.contains("\"-Wl,-u,_nv_get_interface\""));
 }

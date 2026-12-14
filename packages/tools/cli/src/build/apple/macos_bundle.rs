@@ -18,6 +18,8 @@ use std::time::UNIX_EPOCH;
 use nativeview_abi::xxh64;
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
+use super::ios_device::apply_plist_build_number;
+use crate::build::artwork::Artwork;
 use crate::build::host_cache::HostShell;
 use crate::build::signing::apple::{
     apple_signing_stamp_bytes, resolve_apple_signing, sign_apple_bundle_with_config, ApplePlatform,
@@ -32,7 +34,7 @@ const DEV_BUNDLE_STAMP_SEED: u64 = 0x4E56_4544_4556_4231;
 pub(crate) struct MacosBundleOutput {
     pub app_bundle: PathBuf,
     pub executable_path: PathBuf,
-    pub dylib_path: PathBuf,
+    pub dylib_path: Option<PathBuf>,
     pub plist_path: PathBuf,
     pub bundle_id: String,
 }
@@ -123,6 +125,8 @@ pub(crate) struct MacosBundleSpec<'a> {
     pub shell: HostShell,
     pub shell_binary: &'a Path,
     pub app_dylib: Option<&'a Path>,
+    pub build_number: Option<&'a str>,
+    pub strip_symbols: bool,
     pub signing: &'a ResolvedAppleSigning,
     /// When `true`, emits `NvAutoInstallFromDMG = true` in `Contents/Info.plist`.
     pub auto_install_from_dmg: bool,
@@ -132,7 +136,7 @@ pub(crate) struct MacosBundleSpec<'a> {
 
 /// Packages `shell_binary` and `app_dylib` into a real signed Mach-O `<Executable>.app` bundle.
 pub(crate) fn package_macos_app_bundle(spec: &MacosBundleSpec<'_>) -> Result<MacosBundleOutput, String> {
-    package_macos_app_bundle_inner(spec)
+    package_macos_app_bundle_inner(spec, &mut Artwork::new(spec.manifest_dir))
 }
 
 /// Computes a deterministic 16-hex cache stamp for a dev macOS `.app` bundle from `shell_binary`
@@ -219,10 +223,8 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
     let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());
     let mut signing_bytes = apple_signing_stamp_bytes(&signing)?;
-    if let Some(splash) = &manifest.app.splash {
-        let splash_bytes = crate::build::splash_assets::hash_macos_splash_assets(manifest_dir, splash)?;
-        signing_bytes.extend_from_slice(&splash_bytes);
-    }
+    let mut artwork = Artwork::new(manifest_dir);
+    artwork.append_stamp(&manifest.app, &mut signing_bytes)?;
     let stamp = compute_dev_bundle_stamp(
         &executable,
         &bundle_id,
@@ -238,6 +240,8 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
     let stamp_path = out_dir.join(".bundle-stamp");
     if executable_path.is_file()
         && plist_path.is_file()
+        && (manifest.app.icon.is_none()
+            || app_bundle.join("Contents/Resources").join(nativeview_cli::manifest::MACOS_ICON_FILE).is_file())
         && fs::read_to_string(&stamp_path)
             .ok()
             .is_some_and(|cached| cached.trim() == stamp)
@@ -245,6 +249,13 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         return Ok((executable_path, true));
     }
 
+    // A rebuild replaces the bundle in place. If artwork compilation or signing
+    // fails, the previous stamp must not validate the partially staged app.
+    if let Err(e) = fs::remove_file(&stamp_path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(format!("failed to invalidate '{}': {e}", stamp_path.display()));
+    }
     let bundle = package_macos_app_bundle_inner(&MacosBundleSpec {
         out_dir,
         manifest_dir,
@@ -253,16 +264,21 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         shell,
         shell_binary,
         app_dylib: None,
+        build_number: None,
+        strip_symbols: false,
         signing: &signing,
         auto_install_from_dmg: false,
         skip_notarize: false,
-    })?;
+    }, &mut artwork)?;
     fs::write(&stamp_path, format!("{stamp}\n"))
         .map_err(|e| format!("failed to write '{}': {e}", stamp_path.display()))?;
     Ok((bundle.executable_path, false))
 }
 
-fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBundleOutput, String> {
+fn package_macos_app_bundle_inner(
+    spec: &MacosBundleSpec<'_>,
+    artwork: &mut Artwork<'_>,
+) -> Result<MacosBundleOutput, String> {
     let MacosBundleSpec {
         out_dir,
         manifest_dir,
@@ -271,6 +287,8 @@ fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBun
         shell,
         shell_binary,
         app_dylib,
+        build_number,
+        strip_symbols,
         signing,
         auto_install_from_dmg,
         skip_notarize,
@@ -306,47 +324,70 @@ fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBun
     set_mode(&executable_path, 0o755)?;
 
     // 2. Optionally copy app cdylib to Contents/Frameworks/libnv_app.dylib (omitted for `nv dev`
-    //    bundles because `--dylib <live_target_dylib>` overrides it at launch).
-    let dylib_path = frameworks_dir.join("libnv_app.dylib");
-    if let Some(src_dylib) = app_dylib {
-        fs::copy(src_dylib, &dylib_path).map_err(|e| {
+    //    bundles and statically linked release builds).
+    let dylib_path = if let Some(src_dylib) = app_dylib {
+        let dest = frameworks_dir.join("libnv_app.dylib");
+        fs::copy(src_dylib, &dest).map_err(|e| {
             format!(
                 "failed to copy app dylib '{}' -> '{}': {e}",
                 src_dylib.display(),
-                dylib_path.display()
+                dest.display()
             )
         })?;
-        set_mode(&dylib_path, 0o755)?;
+        set_mode(&dest, 0o755)?;
         run_checked(
             "install_name_tool",
             &[
                 "-id".to_owned(),
                 "@rpath/libnv_app.dylib".to_owned(),
-                dylib_path.display().to_string(),
+                dest.display().to_string(),
             ],
         )?;
-    }
+        Some(dest)
+    } else {
+        // Remove any stale loose `libnv_app.dylib` from an earlier dynamic build so host
+        // auto-discovery cannot load it over a statically linked executable.
+        let stale = out_dir.join("libnv_app.dylib");
+        if stale.exists() {
+            let _ = fs::remove_file(&stale);
+        }
+        None
+    };
 
-    // 3. Emit and lint Contents/Info.plist, then stage splash resources (if configured).
+    // 3. Emit and lint Contents/Info.plist, then stage app artwork.
     let plist_path = contents_dir.join("Info.plist");
-    let plist_xml = manifest.emit_macos_info_plist_with_dmg_install(
-        info,
-        Some(&bundle_id),
-        auto_install_from_dmg,
+    let plist_xml = apply_plist_build_number(
+        &manifest.emit_macos_info_plist_with_dmg_install(
+            info,
+            Some(&bundle_id),
+            auto_install_from_dmg,
+        ),
+        build_number,
     );
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
-    if let Some(splash) = &manifest.app.splash {
-        crate::build::splash_assets::stage_macos_splash_resources(
-            manifest_dir,
-            splash,
-            &contents_dir.join("Resources"),
-        )?;
+    let resources_dir = contents_dir.join("Resources");
+    super::assets::stage_macos_resources(artwork, &manifest.app, &resources_dir)?;
+    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+        manifest_dir,
+        bundle_root: &resources_dir,
+        cdn_out_dir: out_dir,
+        assets: &manifest.assets,
+        bundle_is_assets_dir: false,
+    })?;
+
+    // 4. Strip non-global symbols on release builds before code signing so `__LINKEDIT` shrinks
+    //    while external symbols (`nv_get_interface`, ObjC metadata) stay intact.
+    if strip_symbols && cfg!(target_os = "macos") {
+        run_checked("strip", &["-x".to_owned(), executable_path.display().to_string()])?;
+        if let Some(dylib) = dylib_path.as_deref() {
+            run_checked("strip", &["-x".to_owned(), dylib.display().to_string()])?;
+        }
     }
 
-    // 4. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
+    // 5. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());
     let mut bundle_signing = signing.clone();
     if skip_notarize {
@@ -357,7 +398,7 @@ fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBun
         &app_bundle,
         &executable,
         &bundle_id,
-        app_dylib.map(|_| dylib_path.as_path()),
+        dylib_path.as_deref(),
         ent_xml.as_deref(),
         &bundle_signing,
     )?;
@@ -398,4 +439,84 @@ pub(crate) fn launch_macos_app(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_macos_bundle_strips_local_symbols_preserving_nv_get_interface() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let src = dir.path().join("stub.c");
+        let bin = dir.path().join("nv_macos_shell");
+        fs::write(
+            &src,
+            "static int local_helper_symbol(int x) { return x + 41; }\n\
+             void *nv_get_interface(unsigned id) { return (void *)(long)(id + local_helper_symbol(1)); }\n\
+             int main(void) { return nv_get_interface(0) != 0 ? 0 : 1; }\n",
+        )
+        .unwrap();
+        let compile = Command::new("/usr/bin/clang")
+            .args([
+                "-g",
+                "-O0",
+                "-Wl,-dead_strip",
+                "-Wl,-u,_nv_get_interface",
+                "-o",
+                bin.to_str().unwrap(),
+                src.to_str().unwrap(),
+            ])
+            .status()
+            .expect("invoke clang");
+        assert!(compile.success(), "clang failed to compile test Mach-O");
+
+        let unstripped_nm = Command::new("nm").arg(&bin).output().expect("nm unstripped");
+        assert!(
+            String::from_utf8_lossy(&unstripped_nm.stdout).contains("_local_helper_symbol"),
+            "pre-strip binary should contain local symbol"
+        );
+
+        let manifest = NvManifest::parse_toml("[app]\nname = \"StripCheck\"\n").unwrap();
+        let info = ManifestAppInfo::new("strip-check", "0.1.0", "strip_check");
+        let signing = ResolvedAppleSigning {
+            platform: ApplePlatform::Macos,
+            mode: ResolvedAppleMode::Adhoc,
+            team_id: None,
+            provisioning_profile: None,
+            entitlements_file: None,
+            notarize: None,
+        };
+        let out_dir = dir.path().join("out");
+        let bundle = package_macos_app_bundle(&MacosBundleSpec {
+            out_dir: &out_dir,
+            manifest_dir: dir.path(),
+            manifest: &manifest,
+            info: &info,
+            shell: HostShell::Macos,
+            shell_binary: &bin,
+            app_dylib: None,
+            build_number: None,
+            strip_symbols: true,
+            signing: &signing,
+        })
+        .expect("package stripped macos .app bundle");
+
+        let stripped_nm =
+            Command::new("nm").arg(&bundle.executable_path).output().expect("nm stripped");
+        let syms = String::from_utf8_lossy(&stripped_nm.stdout);
+        assert!(
+            !syms.contains("_local_helper_symbol"),
+            "strip -x must remove local symbols; got:\n{syms}"
+        );
+        assert!(
+            syms.contains(" T _nv_get_interface"),
+            "strip -x must preserve exported _nv_get_interface; got:\n{syms}"
+        );
+        assert!(
+            bundle.dylib_path.is_none()
+                && !bundle.app_bundle.join("Contents/Frameworks").exists(),
+            "static release bundle must omit Contents/Frameworks"
+        );
+    }
 }

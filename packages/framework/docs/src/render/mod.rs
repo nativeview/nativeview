@@ -27,8 +27,9 @@ pub use markdown::{
     MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
     StreamingMarkdownHandle, StreamingMarkdownView,
 };
+pub use nativeview_markdown::html::focusable_mod;
 pub(crate) use nativeview_markdown::html::{
-    focusable_mod, html_data_attrs, html_data_attrs_reactive, html_hard_nav_mod, scroll_y,
+    html_data_attrs, html_data_attrs_reactive, html_hard_nav_mod, scroll_y,
 };
 
 use nativeview_markdown::{provide_markdown_host_context, try_use_markdown_host_context};

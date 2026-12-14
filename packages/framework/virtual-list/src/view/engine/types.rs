@@ -7,8 +7,8 @@ use nativeview_reactive::{Callback, LocalSignal, untrack};
 
 use crate::anchor::{ReconcileTrigger, RevealPhase};
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::{ItemCatalog, ItemSpanProvider};
-use crate::px::Px16Sum;
+use crate::layout::{Axis, InlineDirection, ItemCatalog, ItemSpanProvider};
+use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::scroll_helpers::{EdgeEvents, ViewabilityEvent};
 use crate::size_model::ItemLoadState;
@@ -20,10 +20,150 @@ pub(crate) fn advance_scroll_seq(seq: u32) -> u32 {
     seq.wrapping_add(1).max(1)
 }
 
+/// Steps a controller's monotonic clock using host `now_ms` when non-zero, or advancing by 16 ms.
+#[inline]
+pub(crate) fn step_clock(synthetic_ms: &mut u64, now_ms: u64) -> u64 {
+    if now_ms > 0 {
+        *synthetic_ms = (*synthetic_ms).max(now_ms);
+        now_ms
+    } else {
+        *synthetic_ms = synthetic_ms.saturating_add(16);
+        *synthetic_ms
+    }
+}
+
 /// Sanitizes an `f64` offset to finite non-negative logical pixels.
 #[inline]
 pub(crate) fn sanitize_nonneg_f64(v: f64) -> f64 {
     if v.is_finite() && v > 0.0 { v } else { 0.0 }
+}
+
+/// Safety cap on speculative `ScrollEvent::Prepare` overscan expansion per side (in viewports)
+/// so a malformed host rect (e.g. `height = 1e7`) can never OOM-mount unbounded items.
+pub(crate) const MAX_PREPARED_VIEWPORTS: u64 = 4;
+
+/// Duration (ms) after which an idle `ScrollEvent::Prepare` window expires so stale pre-mounted
+/// rows/cells do not remain mounted indefinitely after scroll settles or on idle mount/hover.
+pub(crate) const PREPARED_WINDOW_IDLE_TTL_MS: u64 = 500;
+
+/// Speculative `ScrollEvent::Prepare` logical interval plus last-updated timestamp for idle TTL.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PreparedWindow {
+    pub range: Option<(Px16Sum, Px16Sum)>,
+    pub updated_ms: u64,
+}
+
+impl PreparedWindow {
+    #[inline]
+    pub(crate) const fn is_some(&self) -> bool {
+        self.range.is_some()
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) -> bool {
+        let had = self.range.is_some();
+        self.range = None;
+        self.updated_ms = 0;
+        had
+    }
+
+    #[inline]
+    pub(crate) fn set(&mut self, next: Option<(Px16Sum, Px16Sum)>, now_ms: u64) -> bool {
+        let changed = self.range != next;
+        self.range = next;
+        self.updated_ms = if next.is_some() { now_ms } else { 0 };
+        changed
+    }
+
+    #[inline]
+    pub(crate) fn expire_if_idle(&mut self, idle: bool, now_ms: u64) -> bool {
+        if idle
+            && self.range.is_some()
+            && now_ms.saturating_sub(self.updated_ms) >= PREPARED_WINDOW_IDLE_TTL_MS
+        {
+            self.clear();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Extracts the non-negative main-axis visual interval `(start, end)` from a `ScrollEvent::Prepare`
+/// content rect `(x, y, width, height)`. Returns `None` for non-finite or non-positive extents.
+#[inline]
+pub(crate) fn extract_prepare_main_visual_range(
+    axis: Axis,
+    direction: InlineDirection,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) -> Option<(f64, f64)> {
+    let (origin, extent) = match axis {
+        Axis::Vertical => (f64::from(y), f64::from(height)),
+        Axis::Horizontal => (f64::from(x), f64::from(width)),
+    };
+    if !origin.is_finite() || !extent.is_finite() || extent <= 0.0 {
+        return None;
+    }
+    let (start, end) = if axis == Axis::Horizontal && direction == InlineDirection::Rtl {
+        if origin < 0.0 {
+            ((-(origin + extent)).max(0.0), (-origin).max(0.0))
+        } else {
+            (origin.max(0.0), (origin + extent).max(0.0))
+        }
+    } else {
+        (origin.max(0.0), (origin + extent).max(0.0))
+    };
+    (end > start && start.is_finite() && end.is_finite()).then_some((start, end))
+}
+
+/// Expands `(ov_before, ov_after)` to cover the union of the viewport and `prepared`, clamped
+/// to `±MAX_PREPARED_VIEWPORTS` viewports. Returns `(ov_before, ov_after, keep_prepared)`.
+#[inline]
+pub(crate) fn expand_overscan_with_prepared_window(
+    logical_scroll: Px16Sum,
+    viewport_main_px16: Px16,
+    ov_before: Px16,
+    ov_after: Px16,
+    prepared: Option<(Px16Sum, Px16Sum)>,
+) -> (Px16, Px16, bool) {
+    let Some((prep_start, prep_end)) = prepared else {
+        return (ov_before, ov_after, false);
+    };
+    if viewport_main_px16.raw() == 0 {
+        return (ov_before, ov_after, true);
+    }
+    let vp_main = Px16Sum::from_px16(viewport_main_px16);
+    let vp_end = logical_scroll.saturating_add(vp_main);
+    let max_extra_sum = Px16Sum(vp_main.raw().saturating_mul(MAX_PREPARED_VIEWPORTS));
+    let keep_lo = logical_scroll.saturating_sub(max_extra_sum);
+    let keep_hi = vp_end.saturating_add(max_extra_sum);
+    if prep_end <= keep_lo || prep_start >= keep_hi {
+        return (ov_before, ov_after, false);
+    }
+    let next_before = if prep_start < logical_scroll {
+        ov_before.max(
+            logical_scroll
+                .saturating_sub(prep_start)
+                .min(max_extra_sum)
+                .saturating_to_px16(),
+        )
+    } else {
+        ov_before
+    };
+    let next_after = if prep_end > vp_end {
+        ov_after.max(
+            prep_end
+                .saturating_sub(vp_end)
+                .min(max_extra_sum)
+                .saturating_to_px16(),
+        )
+    } else {
+        ov_after
+    };
+    (next_before, next_after, true)
 }
 
 /// Pending item measurement state coalesced across an event batch (`Measurement` overrides
@@ -41,8 +181,6 @@ pub(crate) struct SpacerSnapshot {
     pub leading_px: f32,
     pub trailing_px: f32,
     pub visual_total_px: f32,
-    pub rendered_px: f32,
-    pub align_end_px: f32,
 }
 
 /// Programmatic scroll command written to `Scroll::requested_scroll_{x,y,seq}`.
@@ -237,4 +375,53 @@ pub(crate) fn resolve_key_index(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_prepare_rtl_cases_and_continuity() {
+        let rtl = |x: f32, w: f32| {
+            extract_prepare_main_visual_range(Axis::Horizontal, InlineDirection::Rtl, x, 0.0, w, 100.0)
+        };
+        assert_eq!(rtl(-800.0, 800.0), Some((0.0, 800.0)));
+        assert_eq!(rtl(-799.0, 800.0), Some((0.0, 799.0)));
+        assert_eq!(rtl(-400.0, 800.0), Some((0.0, 400.0)));
+        assert_eq!(rtl(0.0, 800.0), Some((0.0, 800.0)));
+        assert_eq!(rtl(100.0, 800.0), Some((100.0, 900.0)));
+        assert_eq!(rtl(-1000.0, 400.0), Some((600.0, 1000.0)));
+        // Strict continuity across `origin + extent == 0` ([-805..=-795], extent=800).
+        let mut prev = rtl(-805.0, 800.0).expect("range");
+        for origin in -804..=-795 {
+            let cur = rtl(origin as f32, 800.0).expect("range");
+            assert!(
+                (cur.0 - prev.0).abs() <= 1.0 && (cur.1 - prev.1).abs() <= 1.0,
+                "discontinuous RTL prepare jump at origin={origin}: prev={prev:?} cur={cur:?}"
+            );
+            prev = cur;
+        }
+        // LTR and Vertical clip to [0, +∞) and reject non-positive / non-finite rects.
+        assert_eq!(
+            extract_prepare_main_visual_range(Axis::Vertical, InlineDirection::Ltr, 0.0, -50.0, 400.0, 200.0),
+            Some((0.0, 150.0))
+        );
+        assert_eq!(
+            extract_prepare_main_visual_range(Axis::Vertical, InlineDirection::Ltr, 0.0, -300.0, 400.0, 200.0),
+            None
+        );
+        assert_eq!(rtl(f32::NAN, 400.0), None);
+        assert_eq!(rtl(0.0, 0.0), None);
+    }
+
+    #[test]
+    fn prepared_window_idle_ttl_expires_only_when_idle() {
+        let mut pw = PreparedWindow::default();
+        assert!(pw.set(Some((Px16Sum::ZERO, Px16Sum::from_px_u64(800))), 100));
+        assert!(!pw.expire_if_idle(false, 10_000), "active scroll must not expire TTL");
+        assert!(!pw.expire_if_idle(true, 100 + PREPARED_WINDOW_IDLE_TTL_MS - 1));
+        assert!(pw.expire_if_idle(true, 100 + PREPARED_WINDOW_IDLE_TTL_MS));
+        assert!(!pw.is_some());
+    }
 }

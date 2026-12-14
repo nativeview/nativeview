@@ -16,7 +16,7 @@ use nativeview_codegen::xml_escape;
 use serde::Deserialize;
 
 use super::types::{ManifestAppInfo, ManifestError, NvManifest};
-use super::validate_non_empty_label;
+use super::{merge_url_schemes, validate_non_empty_label, validate_url_scheme};
 
 /// Default `TargetDeviceFamily MinVersion` (Windows 10 1809, the first release with the MSIX
 /// desktop features the shells use).
@@ -138,6 +138,8 @@ pub struct WindowsSection {
     pub max_version_tested: String,
     /// Final capability set: `[permissions]` lowering plus `[windows.capabilities]`.
     pub capabilities: BTreeSet<WindowsCapability>,
+    /// Custom URI protocols registered as `<uap:Protocol Name="...">` in `Package.appxmanifest`.
+    pub url_schemes: Vec<String>,
 }
 
 impl Default for WindowsSection {
@@ -148,6 +150,7 @@ impl Default for WindowsSection {
             min_version: DEFAULT_WINDOWS_MIN_VERSION.to_owned(),
             max_version_tested: DEFAULT_WINDOWS_MAX_VERSION_TESTED.to_owned(),
             capabilities: BTreeSet::new(),
+            url_schemes: Vec::new(),
         }
     }
 }
@@ -161,6 +164,8 @@ pub(crate) struct RawWindowsSection {
     max_version_tested: Option<String>,
     #[serde(default)]
     capabilities: BTreeMap<String, bool>,
+    #[serde(default)]
+    url_schemes: Vec<String>,
 }
 
 /// CPU architecture of the packaged executables (`Identity ProcessorArchitecture`).
@@ -234,10 +239,12 @@ fn validate_publisher(p: &str) -> Result<String, ManifestError> {
     }
 }
 
-/// Validates `[windows]`, applying `[windows.capabilities]` on top of `lowered`.
+/// Validates `[windows]`, applying `[windows.capabilities]` on top of `lowered` and merging
+/// `[app].url_schemes` with `[windows].url_schemes`.
 pub(crate) fn parse_windows_section(
     raw: RawWindowsSection,
     mut capabilities: BTreeSet<WindowsCapability>,
+    app_url_schemes: &[String],
 ) -> Result<WindowsSection, ManifestError> {
     for (spec, enabled) in raw.capabilities {
         let capability = WindowsCapability::parse(&spec)?;
@@ -260,6 +267,11 @@ pub(crate) fn parse_windows_section(
             ),
         });
     }
+    let mut explicit_schemes = Vec::with_capacity(raw.url_schemes.len());
+    for s in raw.url_schemes {
+        explicit_schemes.push(validate_url_scheme("windows.url_schemes", &s)?);
+    }
+    let url_schemes = merge_url_schemes(app_url_schemes, &explicit_schemes);
     Ok(WindowsSection {
         publisher,
         publisher_display_name: raw
@@ -270,6 +282,7 @@ pub(crate) fn parse_windows_section(
         min_version: min_version.to_owned(),
         max_version_tested: max_version_tested.to_owned(),
         capabilities,
+        url_schemes,
     })
 }
 
@@ -396,6 +409,22 @@ pub(super) fn emit_windows_appxmanifest(
         WINDOWS_LOGOS[2].0,
         WINDOWS_LOGOS[1].0,
     ));
+    if !windows.url_schemes.is_empty() {
+        out.push_str("      <Extensions>\n");
+        for scheme in &windows.url_schemes {
+            let lower: String = scheme.chars().map(|c| c.to_ascii_lowercase()).collect();
+            out.push_str(&format!(
+                "        <uap:Extension Category=\"windows.protocol\">\n\
+                 \x20         <uap:Protocol Name=\"{}\">\n\
+                 \x20           <uap:DisplayName>{}</uap:DisplayName>\n\
+                 \x20         </uap:Protocol>\n\
+                 \x20       </uap:Extension>\n",
+                xml_escape(&lower),
+                xml_escape(&name),
+            ));
+        }
+        out.push_str("      </Extensions>\n");
+    }
     out.push_str("    </Application>\n  </Applications>\n  <Capabilities>\n");
     // `Ord` sorts by kind first, which is the order the schema requires.
     for capability in &capabilities {

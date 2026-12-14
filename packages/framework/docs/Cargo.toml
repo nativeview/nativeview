@@ -40,13 +40,13 @@ nativeview-router = { version = "0.1.0", path = "../router", default-features = 
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-store = { workspace = true }
-nativeview-style = { workspace = true }
+nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-svg = { workspace = true }
 nativeview-svg-macros = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-timer = { version = "0.1.0", path = "../timer", default-features = false }
-nativeview-ui = { version = "0.1.0", path = "../ui", default-features = false, features = ["virtual-list", "overlays", "motion", "web-html"] }
+nativeview-ui = { version = "0.1.0", path = "../ui", default-features = false, features = ["core-controls", "image", "virtual-list", "overlays", "motion", "web-html"] }
 nativeview-view = { workspace = true, features = ["macros"] }
 
 [dev-dependencies]
@@ -56,12 +56,13 @@ nativeview-engine = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-backend-headless = { workspace = true }
-nativeview-backend-web = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-image = { workspace = true }
 nativeview-image-web = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-ui = { version = "0.1.0", path = "../ui", default-features = false, features = ["all-widgets"] }
 nativeview-web-html = { workspace = true, features = ["view"] }
 nativeview-web-html-web = { workspace = true }
 

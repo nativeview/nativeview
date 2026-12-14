@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_button::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant};
+#[cfg(feature = "haptics")]
 use nativeview_haptics::PressHaptic;
 use nativeview_reactive::{untrack, Callback, CopyProp};
 use nativeview_style::TypedStyle;
@@ -14,8 +15,8 @@ use nativeview_view::{
     TextProp, TypedEventModifier, View,
 };
 
-use super::pressable::{fire_press, is_activation_key, resolve_button_role};
-use super::types::PressAction;
+use super::pressable::{fire_press, resolve_button_role};
+use super::types::{is_activation_key, PressAction, PressHapticProp};
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
@@ -52,7 +53,7 @@ pub fn NativeButton(
     #[prop(default)] tab_index: OptProp<i16>,
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
     #[prop(optional, strip_option)] action: Option<PressAction>,
-    #[prop(default)] haptic: OptProp<PressHaptic>,
+    #[prop(default)] haptic: OptProp<PressHapticProp>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] accessibility_hint: OptTextProp,
     #[prop(default)] aria_expanded: OptProp<AriaTriState>,
@@ -119,13 +120,18 @@ pub fn NativeButton(
         None
     };
 
+    #[cfg(feature = "haptics")]
     let haptic_copy = haptic.into_copy();
+    #[cfg(feature = "haptics")]
     let reactive_haptic = haptic_copy.is_reactive();
+    #[cfg(feature = "haptics")]
     if !reactive_haptic
         && let Some(h) = haptic_copy.get()
     {
         mods.push(nativeview_haptics::press_haptic_modifier(h));
     }
+    #[cfg(not(feature = "haptics"))]
+    let _ = haptic;
 
     mods.extend_list(with);
 
@@ -169,6 +175,7 @@ pub fn NativeButton(
 
     node = node.with(mods);
 
+    #[cfg(feature = "haptics")]
     if reactive_haptic {
         node = node.when(
             move || haptic_copy.get().is_some(),

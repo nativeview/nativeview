@@ -430,7 +430,11 @@ void NvGtkHost::Adapter::set_top_layers(std::span<const host::TopLayerEntry<Hand
       if (repaint) gtk_widget_queue_draw(slot.widget);
     }
     place(v->widget);
-    gtk_widget_set_size_request(v->widget, px(ov.width) > 0 ? px(ov.width) : -1, px(ov.height) > 0 ? px(ov.height) : -1);
+    {
+      host::ScopedBoolFlag guard(v->scrolling_programmatically,
+                                 v->kind == WidgetKind::Scrolled || v->scrolling_programmatically);
+      gtk_widget_set_size_request(v->widget, px(ov.width) > 0 ? px(ov.width) : -1, px(ov.height) > 0 ? px(ov.height) : -1);
+    }
     place_in_fixed(layer, *v, ov.x, ov.y);
     host->set_overlay_inert(*v, policy.is_inert(i));
   }

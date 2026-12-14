@@ -129,6 +129,11 @@ final class NvSceneTree {
     return sr >= 0 && (scroll!.eventMask(sr, ScrollTable.eventsWord) & NvScrollEventSet.snap) != 0;
   }
 
+  bool wantsScrollPrepare(int index) {
+    final sr = s.rowOf(scroll, index);
+    return sr >= 0 && (scroll!.eventMask(sr, ScrollTable.eventsWord) & NvScrollEventSet.prepare) != 0;
+  }
+
   int scrollRequestedSeq(int index) {
     final sr = s.rowOf(scroll, index);
     return sr >= 0 ? scroll!.u32(sr, ScrollTable.requestedScrollSeq) : 0;

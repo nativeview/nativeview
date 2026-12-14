@@ -126,6 +126,7 @@ pub fn NativeSwitch(
     }
 
     let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
+    #[cfg(feature = "haptics")]
     if has_toggle_handler {
         mods.push(nativeview_haptics::press_haptic_modifier(Prop::Derived(
             Box::new(move || {

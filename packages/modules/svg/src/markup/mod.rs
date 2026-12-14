@@ -32,16 +32,18 @@ use self::style::Style;
 use self::values::{dash_array, invalid, length, number_list, PaintValue};
 use crate::desc::MAX_SVG_SCOPE_DEPTH;
 use crate::gradient::{Affine2D, LayerEffect, StrokeDash};
-use crate::path_parser::coord_valid;
+use crate::path_parser::{coord_valid, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES};
 use crate::{
-    FillRule, Paint, SvgItem, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS, MAX_SVG_SHAPES,
+    FillRule, Paint, SvgItem, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS, MAX_SVG_OPS,
+    MAX_SVG_SHAPES,
 };
 
 /// Maximum accepted markup size (bounds adversarial inputs before XML parsing).
 pub const MAX_SVG_MARKUP_BYTES: usize = 1 << 20;
-/// Maximum XML node count and element nesting depth.
-const MAX_XML_NODES: u32 = 1 << 16;
-const MAX_DEPTH: usize = 64;
+/// Maximum XML node count for markup parsing and macro lowering.
+pub const MAX_XML_NODES: u32 = 1 << 16;
+/// Maximum element nesting depth for markup parsing and macro lowering.
+pub const MAX_DEPTH: usize = 64;
 pub(super) const SVG_NS: &str = "http://www.w3.org/2000/svg";
 pub(super) const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 
@@ -101,12 +103,30 @@ impl fmt::Display for SvgMarkupError {
 
 impl std::error::Error for SvgMarkupError {}
 
+/// Byte and geometry budgets are selected at the entry point, independently of Cargo
+/// feature unification. Enabling macro support must never relax runtime parsing.
+pub(crate) struct MarkupLimits {
+    pub(crate) bytes: usize,
+    pub(crate) path_bytes: usize,
+    pub(crate) path_commands: usize,
+    pub(crate) picture_commands: usize,
+}
+
 impl SvgPicture {
     /// Parses static `<svg>` XML markup (shapes, groups, `<defs>` gradients/clips/filters,
     /// `<use>`, dashed strokes, group opacity, and 2D transforms) into a content-hashed
     /// [`SvgPicture`].
     pub fn from_markup(markup: &str) -> Result<Self, SvgMarkupError> {
-        if markup.len() > MAX_SVG_MARKUP_BYTES {
+        Self::parse_markup(markup, MarkupLimits {
+            bytes: MAX_SVG_MARKUP_BYTES,
+            path_bytes: MAX_SVG_PATH_INPUT_BYTES,
+            path_commands: MAX_SVG_PATH_COMMANDS,
+            picture_commands: MAX_SVG_CMDS,
+        })
+    }
+
+    pub(crate) fn parse_markup(markup: &str, limits: MarkupLimits) -> Result<Self, SvgMarkupError> {
+        if markup.len() > limits.bytes {
             return Err(SvgMarkupError::TooLarge);
         }
         let options = ParsingOptions {
@@ -132,9 +152,11 @@ impl SvgPicture {
             }
         }
         let mut builder = Builder {
+            limits,
             view_box: vb,
             shape_count: 0,
             cmds: 0,
+            clip_cmds: 0,
             visits: 0,
             by_id,
         };
@@ -173,15 +195,20 @@ pub(super) fn is_svg(n: Node<'_, '_>, name: &str) -> bool {
 
 fn view_box(root: Node<'_, '_>) -> Result<(f32, f32, f32, f32), SvgMarkupError> {
     if let Some(v) = root.attribute("viewBox") {
-        return match number_list("viewBox", v)?.as_slice() {
-            &[x, y, w, h] if w > 0.0 && h > 0.0 => Ok((x, y, w, h)),
-            _ => Err(invalid("viewBox", v)),
-        };
+        return parse_view_box(v);
     }
     let dim = |name| root.attribute(name).map(|v| length(name, v)).transpose();
     match (dim("width")?, dim("height")?) {
         (Some(w), Some(h)) if w > 0.0 && h > 0.0 => Ok((0.0, 0.0, w, h)),
         _ => Err(SvgMarkupError::MissingViewBox),
+    }
+}
+
+/// Parses the authored coordinate box, including its origin.
+pub fn parse_view_box(value: &str) -> Result<(f32, f32, f32, f32), SvgMarkupError> {
+    match number_list("viewBox", value)?.as_slice() {
+        &[x, y, w, h] if w > 0.0 && h > 0.0 => Ok((x, y, w, h)),
+        _ => Err(invalid("viewBox", value)),
     }
 }
 
@@ -212,9 +239,11 @@ fn wrap_items(
 }
 
 struct Builder<'a> {
+    limits: MarkupLimits,
     view_box: (f32, f32, f32, f32),
     shape_count: usize,
     cmds: usize,
+    clip_cmds: usize,
     visits: u32,
     by_id: HashMap<&'a str, Node<'a, 'a>>,
 }
@@ -226,15 +255,26 @@ type ScopeWrappers = (
 );
 
 impl<'a> Builder<'a> {
+    fn clip_path(&mut self, id: &str, transform: Affine2D) -> Result<ResolvedClip, SvgMarkupError> {
+        let clip = resolve_clip_path(id, self, transform)?;
+        if let ResolvedClip::Path(path, _) = &clip {
+            self.clip_cmds += path.len();
+            if self.cmds + self.clip_cmds > MAX_SVG_OPS {
+                return Err(SvgMarkupError::TooLarge);
+            }
+        }
+        Ok(clip)
+    }
+
     /// Resolves `clip-path`, `filter`, and `opacity` wrappers for a container element.
     /// Returns `Ok(None)` when an empty `<clipPath/>` clips out the entire target.
     fn resolve_scope_wrappers(
-        &self,
+        &mut self,
         style: &Style<'a>,
         scope_depth: usize,
     ) -> Result<Option<ScopeWrappers>, SvgMarkupError> {
         let clip = match style.clip_path {
-            Some(id) => match resolve_clip_path(id, &self.by_id, style.transform)? {
+            Some(id) => match self.clip_path(id, style.transform)? {
                 ResolvedClip::Empty => return Ok(None),
                 ResolvedClip::Path(path, rule) => Some((path, rule)),
             },
@@ -348,7 +388,7 @@ impl<'a> Builder<'a> {
         scope_depth: usize,
         out: &mut Vec<SvgItem>,
     ) -> Result<(), SvgMarkupError> {
-        let mut path = build_geometry_path(n, name)?;
+        let mut path = build_geometry_path(n, name, &self.limits)?;
         if path.is_empty() {
             return Ok(());
         }
@@ -475,7 +515,7 @@ impl<'a> Builder<'a> {
             return Err(SvgMarkupError::CoordinateOutOfRange);
         }
         let clip = match s.clip_path {
-            Some(id) => match resolve_clip_path(id, &self.by_id, s.transform)? {
+            Some(id) => match self.clip_path(id, s.transform)? {
                 ResolvedClip::Empty => return Ok(()),
                 ResolvedClip::Path(path, rule) => Some((path, rule)),
             },
@@ -483,7 +523,11 @@ impl<'a> Builder<'a> {
         };
         self.cmds += path.len();
         self.shape_count += 1;
-        if self.shape_count > MAX_SVG_SHAPES || self.cmds > MAX_SVG_CMDS {
+        if self.shape_count > MAX_SVG_SHAPES
+            || path.len() > MAX_SVG_CMDS
+            || self.cmds > self.limits.picture_commands
+            || self.cmds + self.clip_cmds > MAX_SVG_OPS
+        {
             return Err(SvgMarkupError::TooLarge);
         }
 

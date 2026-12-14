@@ -37,9 +37,7 @@ pub(crate) use encode::{
 };
 pub use stream::{SvgOpIter, SvgOpVisitor, SvgStreamOp};
 pub(crate) use stream::{collect_shapes_from_items, decode_items_from_ops};
-pub(crate) use validate::{
-    compute_svg_resource_hash_const, validate_svg_words_const, ValidatedSvgMeta,
-};
+pub(crate) use validate::{compute_svg_resource_hash_const, validate_svg_words_const};
 
 /// `[op_count, hash_lo, hash_hi, vx, vy, vw, vh]`.
 pub(crate) const HEADER_WORDS: usize = 7;
@@ -67,13 +65,13 @@ impl<'a> SvgPictureView<'a> {
 
     /// Deterministic XXH64 content hash stored in the picture header.
     #[inline(always)]
-    pub fn content_hash(self) -> u64 {
-        u64::from(self.0[1]) | (u64::from(self.0[2]) << 32)
+    pub const fn content_hash(self) -> u64 {
+        self.0[1] as u64 | ((self.0[2] as u64) << 32)
     }
 
     /// Coordinate box `(min_x, min_y, width, height)` stored in the picture header.
     #[inline(always)]
-    pub fn view_box(self) -> (f32, f32, f32, f32) {
+    pub const fn view_box(self) -> (f32, f32, f32, f32) {
         (
             f32::from_bits(self.0[3]),
             f32::from_bits(self.0[4]),

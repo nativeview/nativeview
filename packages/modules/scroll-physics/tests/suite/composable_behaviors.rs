@@ -19,7 +19,7 @@ fn build_scroller(
     vp_h: f32,
     content_w: f32,
     content_h: f32,
-) -> (NodeStore, LaidOutScene, NodeId) {
+) -> (NodeStore, LaidOutScene<TaffyStoreLayout>, NodeId) {
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -56,7 +56,7 @@ fn build_scroller(
 }
 
 fn drag_and_release(
-    scene: &mut LaidOutScene,
+    scene: &mut LaidOutScene<TaffyStoreLayout>,
     store: &NodeStore,
     sc: NodeId,
     dx_start: f32,
@@ -96,7 +96,7 @@ fn drag_and_release(
     );
 }
 
-fn settle(scene: &mut LaidOutScene, store: &NodeStore) {
+fn settle(scene: &mut LaidOutScene<TaffyStoreLayout>, store: &NodeStore) {
     for _ in 0..400 {
         let (active, _) = scene.step_scroll_physics(store, 1.0 / 120.0);
         if !active {

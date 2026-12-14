@@ -4,6 +4,7 @@ use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{Direction, Layout};
 
+#[cfg(feature = "taffy")]
 use crate::TaffyStoreLayout;
 
 use super::{
@@ -157,6 +158,7 @@ fn heat_tracker_disambiguates_gen0_and_never_sticks_past_flash_cap() {
     }
 }
 
+#[cfg(feature = "taffy")]
 #[test]
 fn taffy_box_edges_returns_none_before_first_capture_layout_pass() {
     let mut store = NodeStore::new();

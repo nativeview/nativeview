@@ -1,0 +1,439 @@
+//! Cold sub-table apply helpers for [`TypedStyle`]: visual resources, `Scroll`,
+//! `StyleExtension`, `Transform`, `Interaction`, and `AnchorStyle`.
+
+use std::sync::Arc;
+
+use nativeview_store::{NodeId, Rgba, Transaction};
+use nativeview_tables::shape::BoxShapeRes;
+use nativeview_tables::tables::{
+    AnchorFlags, BackdropFilter, BackgroundFillRes, BackgroundPattern, BoxShadows, DropShadow,
+    Interaction, Overflow, Responsive, Scroll, ScrollAxes, Transform, Visual,
+};
+
+use crate::mask::S_BG;
+use crate::override_mask::{
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
+    OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
+    OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
+    OVERRIDE_POINTER_EVENTS, OVERRIDE_TOUCH_ACTION,
+};
+use crate::{pack_media_query, AnchorStyle, TypedStyle};
+
+/// O(1) pointer-identity fast-path equality check for `Arc`-shared slices.
+#[inline]
+fn arc_slice_eq<T: PartialEq>(a: Option<&Arc<[T]>>, b: &Arc<[T]>) -> bool {
+    a.is_some_and(|x| Arc::ptr_eq(x, b) || x == b)
+}
+
+fn write_anchor_fields(
+    a: &AnchorStyle,
+    tx: &mut Transaction<'_>,
+    node: NodeId,
+    allow_decl: bool,
+    allow_pos: bool,
+) {
+    let flag_updates = [
+        (
+            AnchorFlags::SCOPE_ALL,
+            allow_decl.then_some(a.anchor_scope_all).flatten(),
+        ),
+        (
+            AnchorFlags::FLIP,
+            allow_pos.then_some(a.anchor_flip).flatten(),
+        ),
+        (
+            AnchorFlags::SHIFT,
+            allow_pos.then_some(a.anchor_shift).flatten(),
+        ),
+    ];
+    let existing = flag_updates.iter().any(|(_, v)| v.is_some()).then(|| {
+        tx.store()
+            .try_row::<Responsive>(node)
+            .map_or(AnchorFlags::EMPTY, |r| r.anchor_flags())
+    });
+    let mut row = tx.edit::<Responsive>(node);
+    if allow_decl
+        && let Some(ref name) = a.anchor_name
+    {
+        row = row.anchor_name(name.as_ref());
+    }
+    if allow_pos {
+        if let Some(ref target) = a.anchor_target {
+            row = row.anchor_target(target.as_ref());
+        }
+        if let Some(off) = a.anchor_offset_px {
+            row = row.anchor_offset_px(off);
+        }
+        if let Some(pl) = a.anchor_placement {
+            row = row.anchor_placement(pl);
+        }
+        if let Some(sm) = a.anchor_size_match {
+            row = row.anchor_size_match(sm);
+        }
+    }
+    if let Some(mut flags) = existing {
+        for (bit, val) in flag_updates {
+            if let Some(on) = val {
+                flags.set(bit, on);
+            }
+        }
+        let _ = row.anchor_flags(flags);
+    }
+}
+
+impl TypedStyle {
+    #[inline(never)]
+    pub(super) fn apply_visual_extras_initial(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        if (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
+            && let Some(ref shadows) = self.box_shadows
+        {
+            let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
+            tx.edit::<Visual>(node).box_shadows(bs.as_ref());
+        }
+        if let Some((ox, oy, blur, color)) = self.drop_shadow {
+            tx.edit::<DropShadow>(node)
+                .offset_x(ox)
+                .offset_y(oy)
+                .blur_radius(blur)
+                .color(Rgba::from(color));
+        }
+        if let Some(pat) = self.background_pattern {
+            write_background_pattern(tx, node, pat);
+        }
+        if let Some((blur, sat)) = self.backdrop_filter {
+            tx.edit::<BackdropFilter>(node)
+                .blur_radius(blur)
+                .saturate(sat);
+        }
+        if (ov_sm & S_BG == 0)
+            && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
+            && let Some(ref fill) = self.background_fill
+        {
+            tx.edit::<Visual>(node)
+                .background_fill(Some(&BackgroundFillRes(fill.clone())));
+        }
+        if (ov_extra & OVERRIDE_CLIP_PATH == 0)
+            && let Some(ref shape) = self.clip_path
+        {
+            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+            tx.edit::<Visual>(node).clip_path(res.as_ref());
+        }
+        if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
+            && let Some(ref shape) = self.border_shape
+        {
+            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+            tx.edit::<Visual>(node).border_shape(res.as_ref());
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn apply_visual_extras_diff(
+        &self,
+        prev: Option<&TypedStyle>,
+        prev_overrides: Option<&StyleOverrideMask>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let prev_ov_sm = prev_overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+        let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
+
+        if (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
+            && let Some(ref shadows) = self.box_shadows
+            && ((prev_ov_extra & OVERRIDE_BOX_SHADOWS != 0)
+                || !prev.is_some_and(|p| arc_slice_eq(p.box_shadows.as_ref(), shadows)))
+        {
+            let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
+            tx.edit::<Visual>(node).box_shadows(bs.as_ref());
+        }
+        if let Some((ox, oy, blur, color)) = self.drop_shadow
+            && !prev.is_some_and(|p| p.drop_shadow == Some((ox, oy, blur, color)))
+        {
+            tx.edit::<DropShadow>(node)
+                .offset_x(ox)
+                .offset_y(oy)
+                .blur_radius(blur)
+                .color(Rgba::from(color));
+        }
+        if let Some(pat) = self.background_pattern
+            && !prev.is_some_and(|p| p.background_pattern == Some(pat))
+        {
+            write_background_pattern(tx, node, pat);
+        }
+        if let Some((blur, sat)) = self.backdrop_filter
+            && !prev.is_some_and(|p| p.backdrop_filter == Some((blur, sat)))
+        {
+            tx.edit::<BackdropFilter>(node)
+                .blur_radius(blur)
+                .saturate(sat);
+        }
+        if (ov_sm & S_BG == 0)
+            && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
+            && let Some(ref fill) = self.background_fill
+        {
+            let prev_masked =
+                (prev_ov_sm & S_BG != 0) || (prev_ov_extra & OVERRIDE_BACKGROUND_FILL != 0);
+            if prev_masked || !prev.is_some_and(|p| p.background_fill.as_ref() == Some(fill)) {
+                tx.edit::<Visual>(node)
+                    .background_fill(Some(&BackgroundFillRes(fill.clone())));
+            }
+        }
+        if (ov_extra & OVERRIDE_CLIP_PATH == 0)
+            && let Some(ref shape) = self.clip_path
+            && ((prev_ov_extra & OVERRIDE_CLIP_PATH != 0)
+                || !prev.is_some_and(|p| p.clip_path.as_ref() == Some(shape)))
+        {
+            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+            tx.edit::<Visual>(node).clip_path(res.as_ref());
+        }
+        if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
+            && let Some(ref shape) = self.border_shape
+            && ((prev_ov_extra & OVERRIDE_BORDER_SHAPE != 0)
+                || !prev.is_some_and(|p| p.border_shape.as_ref() == Some(shape)))
+        {
+            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+            tx.edit::<Visual>(node).border_shape(res.as_ref());
+        }
+    }
+
+    pub(super) fn apply_tail_scalars(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        if self.overscroll_behavior_x.is_some()
+            || self.overscroll_behavior_y.is_some()
+            || self.overflow_anchor.is_some()
+            || self.fading_edge_length.is_some()
+        {
+            self.apply_scroll_extras(tx, node, overrides);
+        }
+        if let Some(tf) = self.transform
+            && overrides.is_none_or(|o| !o.has_transform())
+        {
+            write_transform(tx, node, tf);
+        }
+        if self.cursor.is_some()
+            || self.capture_mode.is_some()
+            || self.touch_action.is_some()
+            || self.pointer_events.is_some()
+            || self.is_group.is_some()
+        {
+            self.apply_interaction_scalars(tx, node, overrides);
+        }
+        if let Some(q) = self.show_on
+            && overrides.is_none_or(|o| !o.has_show_on())
+        {
+            let (w, env) = pack_media_query(q);
+            tx.edit::<Responsive>(node)
+                .show_on_widths(w)
+                .show_on_env(env);
+        }
+    }
+
+    #[inline(never)]
+    fn apply_scroll_extras(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let write_ox = self
+            .overscroll_behavior_x
+            .filter(|_| ov_extra & OVERRIDE_OVERSCROLL_X == 0);
+        let write_oy = self
+            .overscroll_behavior_y
+            .filter(|_| ov_extra & OVERRIDE_OVERSCROLL_Y == 0);
+        let write_oa = self
+            .overflow_anchor
+            .filter(|_| ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0);
+        let write_fe = self
+            .fading_edge_length
+            .filter(|_| ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0);
+        if write_ox.is_none() && write_oy.is_none() && write_oa.is_none() && write_fe.is_none() {
+            return;
+        }
+        let derived_axes = (!tx.store().has::<Scroll>(node)).then(|| {
+            tx.store().try_row::<Visual>(node).and_then(|v| {
+                let sx = matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto);
+                let sy = matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto);
+                match (sx, sy) {
+                    (true, true) => Some(ScrollAxes::Both),
+                    (true, false) => Some(ScrollAxes::Horizontal),
+                    (false, true) => Some(ScrollAxes::Vertical),
+                    (false, false) => None,
+                }
+            })
+        });
+        if tx.store().has::<Scroll>(node) || matches!(derived_axes, Some(Some(_))) {
+            let mut sc = tx.edit::<Scroll>(node);
+            if let Some(Some(axes)) = derived_axes { sc = sc.axes(axes); }
+            if let Some(ox) = write_ox { sc = sc.overscroll_behavior_x(ox); }
+            if let Some(oy) = write_oy { sc = sc.overscroll_behavior_y(oy); }
+            if let Some(oa) = write_oa { sc = sc.overflow_anchor(oa); }
+            if let Some(fe) = write_fe { sc = sc.fading_edge_length(fe); }
+            let _ = sc;
+        }
+    }
+
+    #[inline(never)]
+    fn apply_interaction_scalars(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let write_cursor = self.cursor.filter(|_| ov_extra & OVERRIDE_CURSOR == 0);
+        let write_cap = self
+            .capture_mode
+            .filter(|_| ov_extra & OVERRIDE_CAPTURE_MODE == 0);
+        let write_ta = self
+            .touch_action
+            .filter(|_| ov_extra & OVERRIDE_TOUCH_ACTION == 0);
+        let write_pe = self
+            .pointer_events
+            .filter(|_| ov_extra & OVERRIDE_POINTER_EVENTS == 0);
+        let write_group = self.is_group.filter(|_| ov_extra & OVERRIDE_IS_GROUP == 0);
+        if write_cursor.is_none()
+            && write_cap.is_none()
+            && write_ta.is_none()
+            && write_pe.is_none()
+            && write_group.is_none()
+        {
+            return;
+        }
+        let mut inter = tx.edit::<Interaction>(node);
+        if let Some(c) = write_cursor { inter = inter.cursor(c); }
+        if let Some(cm) = write_cap { inter = inter.capture_mode(cm); }
+        if let Some(ta) = write_ta { inter = inter.touch_action(ta); }
+        if let Some(pe) = write_pe { inter = inter.pointer_events(Some(pe)); }
+        if let Some(g) = write_group { inter = inter.is_group(g); }
+        let _ = inter;
+    }
+
+    #[inline(never)]
+    pub(super) fn apply_extensions_initial(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
+        for ext in self.extension.as_slice() {
+            ext.0.apply_to_tx(None, tx, node, ov_channels);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn apply_extensions_diff(
+        &self,
+        prev: Option<&TypedStyle>,
+        prev_overrides: Option<&StyleOverrideMask>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
+        let prev_ov_channels =
+            prev_overrides.map_or(0, StyleOverrideMask::effective_color_channels);
+        let newly_unmasked = prev_ov_channels & !ov_channels;
+        for ext in self.extension.as_slice() {
+            let prev_match = prev.and_then(|p| p.extension.find_by_type_id(ext.ext_type_id()));
+            let same_ext_arc = prev_match.is_some_and(|pe| Arc::ptr_eq(&pe.0, &ext.0));
+            if newly_unmasked != 0 || !same_ext_arc {
+                let prev_ext = if newly_unmasked != 0 {
+                    None
+                } else {
+                    prev_match.map(|e| e.0.as_ref())
+                };
+                ext.0.apply_to_tx(prev_ext, tx, node, ov_channels);
+            }
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn apply_anchor_initial(
+        &self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let Some(ref a) = self.anchor else { return; };
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
+        let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
+        if allow_decl || allow_pos {
+            write_anchor_fields(a, tx, node, allow_decl, allow_pos);
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn apply_anchor_diff(
+        &self,
+        prev: Option<&TypedStyle>,
+        prev_overrides: Option<&StyleOverrideMask>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
+        let Some(ref a) = self.anchor else { return; };
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
+        let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
+        let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
+        let unmasked = (allow_decl && (prev_ov_extra & crate::OVERRIDE_ANCHOR_DECL != 0))
+            || (allow_pos && (prev_ov_extra & crate::OVERRIDE_ANCHOR_POS != 0));
+        if (allow_decl || allow_pos)
+            && (unmasked || !prev.is_some_and(|p| p.anchor.as_deref() == Some(a.as_ref())))
+        {
+            write_anchor_fields(a, tx, node, allow_decl, allow_pos);
+        }
+    }
+}
+
+#[inline(never)]
+fn write_background_pattern(
+    tx: &mut Transaction<'_>,
+    node: NodeId,
+    pat: crate::BackgroundPatternStyle,
+) {
+    tx.edit::<BackgroundPattern>(node)
+        .kind(pat.kind)
+        .color(Rgba::from(pat.color))
+        .spacing(pat.spacing)
+        .stroke(pat.stroke)
+        .angle_deg(pat.angle_deg)
+        .center_x(pat.center_x)
+        .center_y(pat.center_y)
+        .mask_angle_deg(pat.mask_angle_deg)
+        .mask_start(pat.mask_start)
+        .mask_end(pat.mask_end);
+}
+
+#[inline(never)]
+fn write_transform(
+    tx: &mut Transaction<'_>,
+    node: NodeId,
+    tf: nativeview_tables::transform::Transform2D,
+) {
+    tx.edit::<Transform>(node)
+        .translate_x(tf.translate_x)
+        .translate_y(tf.translate_y)
+        .scale_x(tf.scale_x)
+        .scale_y(tf.scale_y)
+        .rotate_deg(tf.rotate_deg)
+        .origin_x(tf.origin_x)
+        .origin_y(tf.origin_y);
+}

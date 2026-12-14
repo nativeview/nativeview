@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#include <nv/select/nv_select_tables.generated.h>
 
 #include <cstdint>
 #include <memory>
@@ -35,6 +36,9 @@ struct SelectProps {
 /// When visual children exist (excluding `display: none`), mounts an `NvAppleContainerView` so
 /// custom select children are never swallowed.
 std::shared_ptr<nv::apple::NativeViewComponent> make_select_view_component();
+bool measure_select_leaf(const NvLeafMeasureInput &input, float &out_w, float &out_h) noexcept;
 
 }  // namespace nv::select::apple
+NV_APPLE_DEFINE_LAZY_PLUGIN(nv::select::apple::make_select_view_component, NV_TABLE_SELECT_KEY,
+                            &nv::apple::leaf_measure_c_thunk<&nv::select::apple::measure_select_leaf>)
 #endif

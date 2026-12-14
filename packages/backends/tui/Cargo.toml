@@ -26,7 +26,7 @@ nativeview-abi = { workspace = true }
 nativeview-compositor = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-hash = { workspace = true }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 sha2 = { workspace = true }

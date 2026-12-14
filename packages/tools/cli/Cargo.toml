@@ -34,6 +34,7 @@ toml = { workspace = true }
 tokio = { workspace = true }
 tungstenite = { workspace = true }
 nativeview-abi = { workspace = true }
+nativeview-assets = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true, features = ["devtools"] }
 nativeview-style = { workspace = true }
@@ -54,6 +55,7 @@ nativeview-shader-compiler = { workspace = true }
 nativeview-splash = { workspace = true }
 nativeview-svg = { workspace = true, features = ["markup"] }
 nativeview-system-env = { workspace = true }
+nativeview-web-pack = { workspace = true, features = ["bundle"] }
 tiny-skia = { workspace = true }
 usvg = { workspace = true }
 

@@ -110,6 +110,9 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     public long handle() { return handle; }
 
+    /** Raw C-ABI {@code NvRuntimeHandle} pointer on the owner thread, or {@code 0L} when closed. */
+    public long rawRuntimeHandle() { return handle == 0L ? 0L : NativeRuntime.rawRuntimeHandle(handle); }
+
     public void setFrameConsumer(FrameConsumer consumer) {
         this.consumer = consumer;
         needsFrame = true;

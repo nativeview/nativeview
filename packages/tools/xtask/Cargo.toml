@@ -15,12 +15,15 @@ name = "nativeview-xtask"
 path = "src/main.rs"
 
 [dependencies]
+base64 = { workspace = true }
 clap = { workspace = true }
+ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-guest-wasm = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }

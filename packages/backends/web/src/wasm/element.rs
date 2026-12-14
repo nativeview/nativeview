@@ -98,26 +98,19 @@ const fn flag(on: bool) -> Option<&'static str> {
 }
 
 impl WebBackend {
-    /// `id`'s tag for the live sync: the root always reconciles as a `div` (it may be mounted on
-    /// an adopted host container of any tag).
-    pub(crate) fn live_tag<'s>(&self, store: &'s NodeStore, id: NodeId) -> (&'s str, Option<&'static str>) {
-        if id == NodeId::ROOT { ("div", None) } else { self.renderer.registry().resolve_tag(store, id) }
-    }
-
     /// Re-syncs the nodes whose plugin released a core-owned attribute name this commit.
     pub(crate) fn sync_released_core_attrs(&mut self, store: &NodeStore) {
         for id in self.renderer.dom_shadow.take_resync() {
             if store.is_live(id) && let Some(el) = self.live_elements.get(&id).cloned() {
-                let (tag, _) = self.live_tag(store, id);
+                let (tag, _) = self.renderer.registry().resolve_tag(store, id);
                 self.sync_full_element(store, id, &el, tag, false);
             }
         }
     }
 
-    /// `id`'s live element as `<tag>`: the existing one when its tag matches (`keep_root`: the
-    /// root keeps whatever element it is mounted on), else a fresh one replacing (retagging) the
-    /// existing one. Returns the element and whether the replaced element held focus.
-    #[allow(clippy::too_many_arguments)]
+    /// Reuse a matching element or the mount container itself. A root *inside* the
+    /// container belongs to the renderer and can retag just like any other node.
+    /// Returns the element and whether the replaced element held focus.
     pub(crate) fn ensure_element(
         &mut self,
         doc: &web_sys::Document,
@@ -125,16 +118,21 @@ impl WebBackend {
         id: NodeId,
         tag: &str,
         ns: Option<&'static str>,
-        keep_root: bool,
         retagged: &mut Vec<NodeId>,
     ) -> (web_sys::Element, bool) {
         let key = self.renderer.dom_shadow.tag_key(ns, tag);
         match self.live_elements.get(&id).cloned() {
-            Some(existing) if (keep_root && id == NodeId::ROOT) || self.renderer.dom_shadow.tag_is(id, key) => (existing, false),
+            Some(existing) if self.renderer.dom_shadow.tag_is(id, key)
+                || (id == NodeId::ROOT && self.mount_root.as_ref() == Some(&existing)) => (existing, false),
             Some(existing) => {
                 let fresh = create_dom_element(doc, id, tag, ns);
                 let was_active = self.retag_live(store, id, &existing, &fresh);
                 self.renderer.dom_shadow.retagged(id, key);
+                // Retagging connects the replacement before the first sync. Its
+                // connectedCallback may already have added tokens. We own none yet.
+                if tag.contains('-') {
+                    self.renderer.dom_shadow.set_class_text(id, String::new());
+                }
                 retagged.push(id);
                 (fresh, was_active)
             }
@@ -194,21 +192,30 @@ impl WebBackend {
         let write = self.renderer.dom_shadow.class(id, &resolved.classes);
         // A custom element's own code adds class tokens of its own (`hydrated`, state classes):
         // there the core adds and removes only its own tokens.
-        let custom = tag.contains('-');
-        let prev = (custom && write != AttrWrite::Keep)
-            .then(|| self.renderer.dom_shadow.swap_class_text(id, &resolved.classes))
-            .flatten();
-        match (write, prev) {
-            (AttrWrite::Keep, _) => {}
-            (_, Some(prev)) => apply_class_diff(el, &prev, &resolved.classes),
-            (AttrWrite::Set, None) => {
+        if write != AttrWrite::Keep {
+            // An adopted mount root stays in place even when a later commit requests a
+            // different tag. Its saved class list belongs to that live element. Ordinary
+            // retags clear the saved list when replacing the element.
+            let custom = tag.contains('-');
+            let previous = if custom || id == NodeId::ROOT {
+                self.renderer.dom_shadow.class_text(id)
+            } else {
+                None
+            };
+            if let Some(prev) = previous {
+                apply_class_diff(el, prev, &resolved.classes);
+            } else if write == AttrWrite::Set {
                 let _ = el.set_attribute("class", &resolved.classes);
-            }
-            (AttrWrite::Remove, None) => {
+            } else {
                 let _ = el.remove_attribute("class");
             }
+            if custom || previous.is_some() {
+                self.renderer.dom_shadow.set_class_text(id, resolved.classes);
+            }
         }
-        write_compositor_css(store, id, &mut inline);
+        if !resolved.compositor_in_stylesheet {
+            write_compositor_css(store, id, &mut inline);
+        }
         let inline_mask = active & self.renderer.registry().inline_css_mask();
         if inline_mask != 0 {
             self.renderer.registry().for_each_in_mask(inline_mask, |sys| {
@@ -333,8 +340,37 @@ impl WebBackend {
     }
 }
 
-/// Applies the token difference between the class lists `prev` and `next` (`classList`).
+// Use the browser's variadic classList API for large changes. Only the two owned
+// strings cross the boundary. Bound each call below the JS argument limit.
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function nv_patch_classes(el, prev, next) {
+  const tokens = /[^\t\n\f\r ]+/g;
+  const removed = new Set(prev.match(tokens));
+  const added = [];
+  for (const token of next.match(tokens) || []) {
+    if (!removed.delete(token)) added.push(token);
+  }
+  const batch = 1024;
+  const apply = (op, values) => {
+    for (let i = 0; i < values.length; i += batch) {
+      el.classList[op](...values.slice(i, i + batch));
+    }
+  };
+  apply("remove", [...removed]);
+  apply("add", added);
+}
+"#)]
+extern "C" {
+    fn nv_patch_classes(el: &web_sys::Element, prev: &str, next: &str);
+}
+
+/// Applies only the difference between the two recorded class lists, with no DOM readback.
 fn apply_class_diff(el: &web_sys::Element, prev: &str, next: &str) {
+    use crate::css::class_tokens::many_tokens;
+    if many_tokens(prev) || many_tokens(next) {
+        nv_patch_classes(el, prev, next);
+        return;
+    }
     let list = el.class_list();
     for token in prev.split_ascii_whitespace().filter(|t| !next.split_ascii_whitespace().any(|n| n == *t)) {
         let _ = list.remove_1(token);

@@ -17,7 +17,7 @@ pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nv-html-hash";
 /// either (a) the Rust `inner_html` mirror already equals `html`, or (b) an adopted SSR element's
 /// `data-nv-html-hash` (parsed by [`parse_ssr_inner_hash`] at adoption) matches
 /// `xxh64(html.as_bytes(), 0)`.
-#[cfg(any(target_arch = "wasm32", all(test, feature = "hydrate")))]
+#[cfg(any(target_arch = "wasm32", all(test, feature = "hydrate", feature = "ssr")))]
 #[inline]
 pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, ssr_hash: Option<u64>, html: &str) -> bool {
     is_retagged || (mirror != Some(html) && ssr_hash != Some(nativeview_abi::xxh64(html.as_bytes(), 0)))
@@ -95,7 +95,7 @@ impl WebStoreRenderer {
         &mut self,
         store: &nativeview_store::NodeStore,
         live: &HashMap<NodeId, E>,
-        mut on_sync: impl FnMut(&dyn crate::table_system::WebTableSystem, NodeId, &E),
+        mut on_sync: impl FnMut(&dyn crate::table_system::WebTableEntry, NodeId, &E),
     ) {
         if !self.connected_visited.is_empty() {
             self.connected_visited.clear();
@@ -201,10 +201,19 @@ impl<'a> WebSystemCommitCtx<'a> {
         if let Some(el) = self.live_element {
             match _value {
                 Some(v) => {
-                    let _ = el.set_attribute(_name, v);
+                    #[cfg(feature = "hydrate")]
+                    let skip = !self.is_retagged
+                        && self.dom_shadow.take_matching_ssr_attr(_node, _name, v);
+                    #[cfg(not(feature = "hydrate"))]
+                    let skip = false;
+                    if !skip {
+                        let _ = el.set_attribute(_name, v);
+                    }
                     self.dom_shadow.invalidate_attr(_node, _name);
                 }
                 None => {
+                    #[cfg(feature = "hydrate")]
+                    self.dom_shadow.clear_ssr_attr(_node, _name);
                     let _ = el.remove_attribute(_name);
                     self.dom_shadow.release_attr(_node, _name);
                 }
@@ -233,12 +242,19 @@ impl<'a> WebSystemCommitCtx<'a> {
 
     /// Sets or updates HTML attribute `name = value` for the current plugin slot on `node`.
     pub fn set_attr(&mut self, node: NodeId, name: &str, value: &str) {
-        // Short-circuit unchanged steady-state writes ONLY for NV-owned `data-*` attributes on
-        // non-retagged elements when this slot already holds the newest `OwnedAttr::seq` for
-        // `name` (never skip browser-mutable HTML attributes like `open`, and preserve multi-slot
-        // `seq` ordering whenever another slot wrote `name` more recently).
+        if name.starts_with("data-") {
+            self.set_attr_if_changed(node, name, value);
+        } else {
+            // Browser-mutable state such as `open` must be reasserted.
+            self.write_slot_attr(node, name, value);
+        }
+    }
+
+    /// Sets a declarative attribute unless this slot already owns its current value.
+    /// Use for stable inputs such as observed component attributes. Retags and
+    /// ownership changes always write. No browser state is read back.
+    pub fn set_attr_if_changed(&mut self, node: NodeId, name: &str, value: &str) {
         if !self.is_retagged
-            && name.starts_with("data-")
             && let Some(d) = self.slot_data.get(node)
             && let Some(owned_seq) = d
                 .attrs_of(self.current_slot)
@@ -249,6 +265,10 @@ impl<'a> WebSystemCommitCtx<'a> {
         {
             return;
         }
+        self.write_slot_attr(node, name, value);
+    }
+
+    fn write_slot_attr(&mut self, node: NodeId, name: &str, value: &str) {
         let seq = self.next_seq();
         self.write_dom_attr(node, name, Some(value));
         let d = self.slot_data.entry_mut(node);
@@ -511,7 +531,7 @@ pub(crate) fn dispatch_retagged_sync<E>(
     retagged: &[NodeId],
     live: &HashMap<NodeId, E>,
     committed: &HashMap<NodeId, u128>,
-    mut on_sync: impl FnMut(&dyn crate::table_system::WebTableSystem, NodeId, &E),
+    mut on_sync: impl FnMut(&dyn crate::table_system::WebTableEntry, NodeId, &E),
 ) {
     for &nid in retagged {
         let Some(el) = live.get(&nid) else {

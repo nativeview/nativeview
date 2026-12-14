@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Build nativeview-web-shell browser bundles into hosts/web-shell/pkg/<bundle>/ from apps.json.
 #
-# Each bundle is published as pkg/<bundle>/<content-hash>/ (JS glue, wasm, wasm-bindgen snippets,
-# precompressed .br/.gz) plus pkg/<bundle>/manifest.json naming the entry files in it. Everything
-# under the hash directory is immutable; only index.html, apps.json, and manifests change between
-# builds (see README.md "Caching").
+# Each bundle is packed via `nativeview-web-pack` (`nv-repo --features web-pack` -> `wasm pack`)
+# into pkg/<bundle>/dist/ (flattened & minified single-file JS glue with zero snippets/,
+# xxh64-hashed wasm/js, pure-Rust precompressed .br/.gz) plus pkg/<bundle>/assets.manifest.json
+# and pkg/<bundle>/manifest.json naming the entry files. Everything under dist/ is immutable;
+# only index.html, apps.json, and manifests change between builds (see README.md "Caching").
 #
 # Usage: build.sh [--release | --dev] [<bundle> ...]
 # Bundles, Cargo features, asset directories, and brotli budgets are declared in apps.json
@@ -163,16 +164,40 @@ stage_bundle_assets() {
   fi
 }
 
-publish_bundle() {
-  local bundle="$1" stage_dir="$2" out_dir="$3"
-  PUBLISHED_HASH=$(cd "${stage_dir}" \
-    && find . -type f ! -name '*.br' ! -name '*.gz' -print0 | LC_ALL=C sort -z \
-    | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16)
+pack_and_publish_bundle() {
+  local bundle="$1" stage_dir="$2" out_dir="$3" mode="$4" budget="${5:-}"
+  local tmp_out="${PKG_ROOT}/.${bundle}.packed"
+  rm -rf "${tmp_out}"
+  mkdir -p "${tmp_out}"
+
+  local -a pack_args=(
+    wasm pack
+    --entry-js "${stage_dir}/nativeview_web_shell.js"
+    --wasm "${stage_dir}/nativeview_web_shell_bg.wasm"
+    --out-dir "${tmp_out}"
+    --assets-subdir dist
+    --shell-manifest "${tmp_out}/manifest.json"
+  )
+  if [[ "${mode}" == "dev" ]]; then
+    pack_args+=(--dev)
+  else
+    pack_args+=(
+      --strict-tools
+      --cache-dir "${TARGET_DIR}/nv-web-cache"
+    )
+    if [[ -n "${budget}" ]]; then
+      pack_args+=(--brotli-budget "${budget}")
+      if [[ "${WASM_BUDGET_STRICT:-0}" == "1" ]]; then
+        pack_args+=(--strict-budget)
+      fi
+    fi
+  fi
+
+  nv_cargo run --locked --quiet --manifest-path "${REPO_ROOT}/Cargo.toml" \
+    -p nativeview-repo-tools --features web-pack -- "${pack_args[@]}"
+  rm -rf "${stage_dir}"
   rm -rf "${out_dir}"
-  mkdir -p "${out_dir}"
-  mv "${stage_dir}" "${out_dir}/${PUBLISHED_HASH}"
-  printf '{"js":"%s/nativeview_web_shell.js","wasm":"%s/nativeview_web_shell_bg.wasm"}\n' \
-    "${PUBLISHED_HASH}" "${PUBLISHED_HASH}" > "${out_dir}/manifest.json"
+  mv "${tmp_out}" "${out_dir}"
   stage_bundle_assets "${bundle}" "${out_dir}"
 }
 
@@ -197,15 +222,14 @@ if [[ "${PROFILE}" == "debug" ]]; then
     stage_dir="$(new_stage_dir "${bundle}")"
     "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
       "${TARGET_DIR}/${TARGET}/debug/nativeview_web_shell.wasm"
-    publish_bundle "${bundle}" "${stage_dir}" "${out_dir}"
-    echo "==> Built ${out_dir}/${PUBLISHED_HASH} (debug)"
+    pack_and_publish_bundle "${bundle}" "${stage_dir}" "${out_dir}" dev
+    echo "==> Built ${out_dir} (debug, manifest.json)"
   done
   exit 0
 fi
 
 require "${WASM_OPT_BIN}" "Install binaryen (brew install binaryen)."
 require wasm-tools "Install with: cargo install wasm-tools"
-require brotli "Install with: brew install brotli"
 
 WASM_TOOLCHAIN="${NV_WASM_TOOLCHAIN:-nightly-2026-10-20}"
 if ! rustup run "${WASM_TOOLCHAIN}" rustc --version >/dev/null 2>&1; then
@@ -214,11 +238,9 @@ fi
 rustup component list --toolchain "${WASM_TOOLCHAIN}" --installed | grep -q '^rust-src' \
   || rustup component add rust-src --toolchain "${WASM_TOOLCHAIN}"
 
-bytes() { wc -c < "$1" | tr -d ' '; }
-
 build_release_bundle() {
   local bundle="$1" out_dir="${PKG_ROOT}/$1"
-  local WASM_INPUT WASM_OUT JS_OUT WASM_BR JS_BR TOTAL_BR BUDGET STATUS stage_dir tok
+  local WASM_INPUT BUDGET stage_dir tok
   local -a FEATURES=()
   while IFS= read -r tok; do [[ -n "${tok}" ]] && FEATURES+=("${tok}"); done < <(bundle_features "${bundle}")
   echo "==> Building nativeview-web-shell [${bundle}] (wasm-release, ${WASM_TOOLCHAIN}, -Zbuild-std, ${TARGET})"
@@ -234,62 +256,15 @@ build_release_bundle() {
   stage_dir="$(new_stage_dir "${bundle}")"
   "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
     --remove-producers-section "${WASM_INPUT}"
-  WASM_OUT="${stage_dir}/nativeview_web_shell_bg.wasm"
-  JS_OUT="${stage_dir}/nativeview_web_shell.js"
 
-  repo_tool wasm sort-funcs "${WASM_OUT}" "${WASM_OUT}"
-
-  WASM_OPT_PASSES=(
-    --strip-debug --strip-producers --strip-target-features
-    --duplicate-function-elimination --remove-unused-module-elements
-    --vacuum --merge-blocks --dce --remove-unused-brs --optimize-instructions --precompute
-    --reorder-locals --converge
-  )
-  "${WASM_OPT_BIN}" "${WASM_OPT_PASSES[@]}" "${WASM_OUT}" -o "${WASM_OUT}.opt"
-  mv "${WASM_OUT}.opt" "${WASM_OUT}"
-
-  if command -v terser >/dev/null 2>&1; then
-    while IFS= read -r js; do
-      terser "${js}" --module --compress passes=3 --mangle --toplevel -o "${js}.min"
-      mv "${js}.min" "${js}"
-    done < <(find "${stage_dir}" -name '*.js')
-  elif command -v npx >/dev/null 2>&1; then
-    while IFS= read -r js; do
-      npx -y terser@5 "${js}" --module --compress passes=3 --mangle --toplevel -o "${js}.min"
-      mv "${js}.min" "${js}"
-    done < <(find "${stage_dir}" -name '*.js')
-  else
-    echo "==> Info: terser/npx not found; shipping unminified JS glue (~2.7 KB brotli more)"
-  fi
-  while IFS= read -r f; do
-    brotli -q 11 -f -k "${f}"
-    gzip -9 -f -k "${f}"
-  done < <(find "${stage_dir}" -type f \( -name '*.wasm' -o -name '*.js' \))
-
-  publish_bundle "${bundle}" "${stage_dir}" "${out_dir}"
-  WASM_OUT="${out_dir}/${PUBLISHED_HASH}/nativeview_web_shell_bg.wasm"
-  JS_OUT="${out_dir}/${PUBLISHED_HASH}/nativeview_web_shell.js"
-  WASM_BR=$(bytes "${WASM_OUT}.br")
-  JS_BR=0
-  while IFS= read -r f; do JS_BR=$((JS_BR + $(bytes "${f}"))); done < <(find "${out_dir}" -name '*.js.br')
-  TOTAL_BR=$((WASM_BR + JS_BR))
-  echo "==> wasm: $(bytes "${WASM_OUT}") raw, $(bytes "${WASM_OUT}.gz") gzip, ${WASM_BR} brotli"
-  echo "==> js:   $(bytes "${JS_OUT}") raw (entry), ${JS_BR} brotli (all JS)"
   BUDGET=$(bundle_budget "${bundle}")
   [[ "${BUDGET}" =~ ^[0-9]+$ ]] || { echo "Error: invalid budget '${BUDGET}' for ${bundle}" >&2; exit 1; }
-  STATUS="PASS"; (( TOTAL_BR > BUDGET )) && STATUS="WARN: OVER BUDGET" && OVER_BUDGET+=("${bundle}")
-  echo "==> [${bundle}] published ${out_dir}/${PUBLISHED_HASH} (manifest.json)"
-  echo "==> [${bundle}] size budget (wasm+js brotli): ${TOTAL_BR} / ${BUDGET} bytes [${STATUS}]"
+
+  pack_and_publish_bundle "${bundle}" "${stage_dir}" "${out_dir}" release "${BUDGET}"
+  echo "==> [${bundle}] published ${out_dir} (assets.manifest.json + manifest.json)"
 }
 
-OVER_BUDGET=()
 for bundle in "${BUNDLES[@]}"; do
   build_release_bundle "${bundle}"
 done
-echo "==> Serve locally: cargo nv serve hosts/web-shell --port 8080"
-if (( ${#OVER_BUDGET[@]} )); then
-  echo "Warning: over brotli budget (set WASM_BUDGET_STRICT=1 to fail): ${OVER_BUDGET[*]}" >&2
-  if [[ "${WASM_BUDGET_STRICT:-0}" == "1" ]]; then
-    exit 1
-  fi
-fi
+echo "==> Serve locally: cargo nv serve hosts/web-shell --release --port 8080"

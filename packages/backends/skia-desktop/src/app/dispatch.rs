@@ -97,8 +97,8 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Dispatches post-commit unmount focus recovery and changed `LayoutEvent::Layout` observer
-    /// rects after a committed frame (including nodes mounted during `pass == 1`). Returns `true`
-    /// on `pass == 0` when the app dirtied state and needs pass 2.
+    /// rects after a committed frame. Returns `true` when the app dirtied state and another
+    /// bounded settle pass remains (`pass + 1 < MAX_INGEST_FEEDBACK_PASSES`).
     pub(crate) fn dispatch_post_commit_events(&mut self, pass: u8, frame_committed: bool) -> bool {
         let focus_transition = self.replica.backend_mut().take_focus_transition();
         if let Some((prev, next, _)) = focus_transition {
@@ -134,7 +134,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
-        pass == 0 && handled
+        pass + 1 < crate::session::MAX_INGEST_FEEDBACK_PASSES && handled
     }
 
     /// The reusable one-close-event batch (`EventBatchBuf::with_capacity(1, 8)`).

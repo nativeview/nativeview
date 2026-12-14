@@ -89,6 +89,10 @@ assert_eq!(runner.profiler().frames().len(), 1);
 | Feature | Default | Description |
 | :--- | :---: | :--- |
 | `dynamic-loader` | **Yes** | Enables `loader` (`HotAppInstance` and `StagedDylib`) on non-WASM targets via `libloading`. |
+| `serde` | No | Opt-in `serde` derives for profiler, layout, and ABI types. |
+| `editing` | No | Opt-in UAX #29 grapheme and BiDi text-editing helpers (`editing::grapheme`, `editing::bidi`). |
+| `physics` | No | Opt-in physics-backed VRR pacing and gesture arena velocity tracking (`ext::vrr`, `ext::gesture::GestureArenas`). |
+| `devtools` | No | Opt-in binary DevTools protocol types and codec (`nativeview-store/devtools` + `serde`). |
 
 ## Architecture & Key Types
 

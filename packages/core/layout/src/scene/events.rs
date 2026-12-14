@@ -338,7 +338,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "taffy"))]
 mod tests {
     use nativeview_abi::{EventBatchBuf, EventSet, LayoutEvent, SurfaceId, TimestampUs};
     use nativeview_engine::Viewport;

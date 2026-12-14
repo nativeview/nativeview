@@ -287,7 +287,7 @@ mod tests {
             "accept=EMPTY must attach 0 drop listeners"
         );
         assert!(
-            !LaidOutScene::<nativeview_layout::TaffyStoreLayout>::is_drop_target(store, zone_empty)
+            !LaidOutScene::<nativeview_layout::DynLayoutEngine>::is_drop_target(store, zone_empty)
         );
 
         let zone_files = store
@@ -302,7 +302,7 @@ mod tests {
         assert!(!files_row.listeners().contains(DragDropEvent::DragOver));
         assert!(!files_row.listeners().contains(DragDropEvent::DragLeave));
         assert!(
-            LaidOutScene::<nativeview_layout::TaffyStoreLayout>::is_drop_target(store, zone_files)
+            LaidOutScene::<nativeview_layout::DynLayoutEngine>::is_drop_target(store, zone_files)
         );
     }
 }

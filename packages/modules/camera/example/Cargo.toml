@@ -31,7 +31,7 @@ nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-style = { path = "../../../core/style" }
 nativeview-system-env = { path = "../../system-env" }
 nativeview-tables = { path = "../../../core/tables" }
-nativeview-ui = { path = "../../../framework/ui" }
+nativeview-ui = { path = "../../../framework/ui", features = ["overlays"] }
 nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-camera-web = { path = "../web", optional = true }

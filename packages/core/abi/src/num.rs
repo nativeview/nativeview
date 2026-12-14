@@ -240,6 +240,56 @@ pub fn format_i64(buf: &mut [u8; 24], n: i64) -> &str {
     core::str::from_utf8(&buf[i..]).unwrap_or("0")
 }
 
+/// Formats `v` with exactly `decimals` fractional digits (clamped to `0..=6`, trailing zeros kept)
+/// into a caller-owned 24-byte stack buffer with zero heap allocation and no `core::fmt::float`.
+pub fn format_f64_fixed(buf: &mut [u8; 24], v: f64, decimals: u8) -> &str {
+    const POW10_U64: [u64; 7] = [1, 10, 100, 1_000, 10_000, 100_000, 1_000_000];
+    let d = usize::from(decimals.min(6));
+    let scale = POW10_U64[d];
+    let scaled = if v.is_finite() {
+        (v.abs() * (scale as f64) + 0.5).floor().min(MAX_SCALED) as u64
+    } else {
+        0
+    };
+    let mut len = 0usize;
+    if v.is_finite() && v < 0.0 && scaled != 0 {
+        buf[len] = b'-';
+        len += 1;
+    }
+    let mut int_part = scaled / scale;
+    let int_start = len;
+    loop {
+        buf[len] = b'0' + (int_part % 10) as u8;
+        len += 1;
+        int_part /= 10;
+        if int_part == 0 {
+            break;
+        }
+    }
+    buf[int_start..len].reverse();
+    if d > 0 {
+        buf[len] = b'.';
+        len += 1;
+        let mut frac = scaled % scale;
+        let mut div = scale / 10;
+        for _ in 0..d {
+            buf[len] = b'0' + (frac / div) as u8;
+            len += 1;
+            frac %= div;
+            div = (div / 10).max(1);
+        }
+    }
+    core::str::from_utf8(&buf[..len]).unwrap_or("0")
+}
+
+/// Appends `v` with exactly `decimals` fractional digits (clamped to `0..=6`, trailing zeros kept)
+/// without going through `core::fmt::float`.
+#[inline]
+pub fn write_f32_fixed(out: &mut String, v: f32, decimals: u8) {
+    let mut buf = [0u8; 24];
+    out.push_str(format_f64_fixed(&mut buf, f64::from(v), decimals));
+}
+
 /// Appends `v` in the fixed-point format of the module spec (`12`, `0.5`, `-3.125`).
 pub fn write_f64(out: &mut String, v: f64) {
     let mut buf = [0u8; 24];

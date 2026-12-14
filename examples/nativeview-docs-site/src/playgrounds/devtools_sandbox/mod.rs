@@ -4,6 +4,7 @@
 //! `ViewDevToolsPlugin` tabs streamed over `NV02`.
 
 mod app;
+mod backend;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,7 +13,6 @@ use std::sync::Arc;
 use nativeview_abi::{
     EventBatchBuf, FlexAlign, FlexJustify, FrameId, NodeId, SurfaceId, TimestampUs,
 };
-use nativeview_backend_headless::HeadlessBackend;
 use nativeview_devtools::{
     devtools_view, DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport,
 };
@@ -36,12 +36,13 @@ use nativeview_tables::tables::Overflow;
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::use_theme;
 use nativeview_view::devtools::{
-    console_devtools_plugin, theme_env_devtools_plugin, DevToolsConsoleLog, PluginSurfaceView,
-    ThemeEnvDevToolsHandle,
+    console_devtools_plugin, theme_env_devtools_plugin, DevToolsConsoleLog,
+    PluginSurfaceMirrorHandle, PluginSurfaceView, ThemeEnvDevToolsHandle,
 };
 use nativeview_view::{component, Node, ReactiveSurface, Text, View};
 
 use app::{build_cart_plugin, MiniAppSignals, MiniRoute, OrderCardApp, SandboxData};
+use backend::SandboxBackend;
 
 pub const DEVTOOLS_SANDBOX_SOURCE: &str = r#"use nativeview_engine::devtools::{DevToolsPluginMeta, PluginActionDesc, PluginValue};
 use nativeview_reactive::LocalSignal;
@@ -99,7 +100,7 @@ session.register_devtools_plugin(Box::new(cart_plugin));"#;
 
 struct SandboxEngine {
     surface: ReactiveSurface,
-    backend: HeadlessBackend,
+    backend: SandboxBackend,
     agent: DevToolsAgent,
     viewport: Viewport,
     frame_seq: u64,
@@ -111,7 +112,7 @@ struct SandboxEngine {
 }
 
 impl SandboxEngine {
-    fn new() -> Self {
+    fn new(mirror: PluginSurfaceMirrorHandle) -> Self {
         let viewport = Viewport {
             width: 268.0,
             height: 460.0,
@@ -168,7 +169,7 @@ impl SandboxEngine {
         });
         surface.set_component_trace_enabled(true);
 
-        let mut backend = HeadlessBackend::new();
+        let mut backend = SandboxBackend::new(mirror);
         backend.set_viewport(SurfaceId::ROOT, viewport);
         let _ = surface.commit_to(FrameId(1), &mut backend);
 
@@ -239,7 +240,7 @@ impl SandboxEngine {
     fn handle_request(&mut self, req: &DevToolsRequest) -> (DevToolsResponse, bool) {
         struct SurfaceMut<'a> {
             surface: &'a mut ReactiveSurface,
-            backend: &'a mut HeadlessBackend,
+            backend: &'a mut SandboxBackend,
         }
         impl DevToolsStore for SurfaceMut<'_> {
             fn store(&self) -> &NodeStore {
@@ -296,10 +297,10 @@ impl SandboxEngine {
                         id,
                         rect,
                         vp,
-                        backend.layout_engine().box_edges_of(id),
+                        backend.box_edges_of(id),
                     )
                 },
-                hit_test: &|s, x, y| backend.scene().hit_test_painted(s, x, y),
+                hit_test: &|s, x, y| backend.hit_test_painted(s, x, y),
                 heat_of: &|_| NodeHeatInfo::default(),
                 anchor_of: &|_| 0,
                 component_stack_of: &|id| {
@@ -334,7 +335,8 @@ impl SandboxEngine {
 
 #[component]
 pub fn DevToolsSandboxDemo() -> impl View {
-    let engine = Rc::new(RefCell::new(SandboxEngine::new()));
+    let mirror = PluginSurfaceMirrorHandle::new();
+    let engine = Rc::new(RefCell::new(SandboxEngine::new(mirror.clone())));
     let initial_frame = engine.borrow_mut().encode_preview_frame();
     let app_frame = LocalSignal::new(Some(initial_frame));
 
@@ -461,11 +463,14 @@ pub fn DevToolsSandboxDemo() -> impl View {
                         .child(Text("LIVE APP · OrderCardApp")),
                 )
                 .child(Node::new().style(h_divider_style))
-                .child(PluginSurfaceView::new(
-                    "pg-devtools-app-preview",
-                    app_frame,
-                    on_app_event,
-                )),
+                .child(
+                    PluginSurfaceView::new(
+                        "pg-devtools-app-preview",
+                        app_frame,
+                        on_app_event,
+                    )
+                    .with_mirror_handle(mirror),
+                ),
         )
         .child(Node::new().style(v_divider_style))
         .child(

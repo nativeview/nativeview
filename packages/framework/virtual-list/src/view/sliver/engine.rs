@@ -14,7 +14,8 @@ use crate::sliver::{
     SliverKind, SliverSlice, SliverSliceBuffers, SliverStickyPlacement,
 };
 use crate::view::engine::types::{
-    CallbackCatalog, CallbackSpanProvider, ScrollCommand, advance_scroll_seq, resolve_key_index,
+    CallbackCatalog, CallbackSpanProvider, PreparedWindow, ScrollCommand, advance_scroll_seq,
+    resolve_key_index, sanitize_nonneg_f64, step_clock,
 };
 use crate::view::sliver::controller::SliverControllerConfig;
 use crate::view::sliver::descriptors::SliverRenderSpec;
@@ -114,6 +115,8 @@ pub(crate) struct SliverEngine {
     pub pending_measurement: bool,
     pub pending_mvcp_snap: Option<Option<SliverAnchorSnapshot>>,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
+    pub prepared_window: PreparedWindow,
+    pub synthetic_ms: u64,
     pub sync_count: u64,
 }
 
@@ -147,6 +150,8 @@ impl SliverEngine {
             pending_measurement: false,
             pending_mvcp_snap: None,
             post_dispatch_hook: None,
+            prepared_window: PreparedWindow::default(),
+            synthetic_ms: 0,
             sync_count: 0,
         }
     }
@@ -384,9 +389,48 @@ impl SliverEngine {
             return false;
         }
         self.coordinator.flush_dirty_slivers();
+        self.prepared_window.clear();
         let emit = self.restore_mvcp(snap);
         self.sync(signals, emit, true);
         true
+    }
+
+    pub(crate) fn on_host_scroll(&mut self, signals: SliverSignals, offset_px: f64, now_ms: u64) {
+        let now = step_clock(&mut self.synthetic_ms, now_ms);
+        let expired = self.prepared_window.expire_if_idle(self.user_state == UserScrollState::Idle, now);
+        let next = Px16Sum::from_f64(sanitize_nonneg_f64(offset_px));
+        if self.user_state == UserScrollState::Idle
+            && let Some(emitted) = self.last_emitted_scroll
+            && next.abs_diff(emitted).raw() <= u64::from(Px16::from_px_u32(1).raw())
+        {
+            self.last_emitted_scroll = None;
+            if expired && self.viewport_main_px16.raw() > 0 { self.sync(signals, false, false); }
+            return;
+        }
+        self.last_emitted_scroll = None;
+        if next == self.scroll_px16 && !expired { return; }
+        self.scroll_px16 = next;
+        self.sync(signals, false, false);
+    }
+
+    pub(crate) fn tick(&mut self, signals: SliverSignals, now_ms: u64) {
+        let now = step_clock(&mut self.synthetic_ms, now_ms);
+        if self.prepared_window.expire_if_idle(self.user_state == UserScrollState::Idle, now)
+            && self.viewport_main_px16.raw() > 0
+        {
+            self.sync(signals, false, false);
+        }
+    }
+
+    pub(crate) fn on_prepare_rect(&mut self, signals: SliverSignals, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
+        let now = step_clock(&mut self.synthetic_ms, now_ms);
+        let next = crate::view::engine::types::extract_prepare_main_visual_range(
+            self.config.axis, self.config.direction, x, y, width, height,
+        )
+        .map(|(s, e)| (Px16Sum::from_f64(s), Px16Sum::from_f64(e)));
+        if self.prepared_window.set(next, now) && self.viewport_main_px16.raw() > 0 {
+            self.sync(signals, false, false);
+        }
     }
 
     pub(crate) fn sync(
@@ -414,12 +458,23 @@ impl SliverEngine {
         }
         let catalogs = SliverCatalogs::build(&self.specs, &self.sliver_lens_scratch);
         let ov = Px16::from_f32(self.config.overscan_px);
+        let (ov_before, ov_after, keep_prepared) =
+            crate::view::engine::types::expand_overscan_with_prepared_window(
+                self.scroll_px16,
+                self.viewport_main_px16,
+                ov,
+                ov,
+                self.prepared_window.range,
+            );
+        if !keep_prepared {
+            self.prepared_window.clear();
+        }
         let vp = ViewportGeometry::new(
             self.scroll_px16,
             self.viewport_main_px16,
             self.viewport_cross_px16,
-            ov,
-            ov,
+            ov_before,
+            ov_after,
         );
         self.last_slice = self
             .coordinator

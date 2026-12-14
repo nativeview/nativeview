@@ -30,6 +30,108 @@ impl TypedStyle {
         self
     }
 
+    /// Sets an alpha-channel drop shadow (`filter: drop-shadow(...)` on web; alpha-aware layer
+    /// shadow on native hosts). Non-finite offsets become `0.0`; `blur_radius` is clamped `>= 0.0`.
+    #[inline]
+    pub fn drop_shadow(
+        mut self,
+        offset_x: f32,
+        offset_y: f32,
+        blur_radius: f32,
+        color: ColorRgba,
+    ) -> Self {
+        let ox = if offset_x.is_finite() { offset_x } else { 0.0 };
+        let oy = if offset_y.is_finite() { offset_y } else { 0.0 };
+        let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+        self.drop_shadow = Some((ox, oy, blur, color));
+        self
+    }
+
+    /// Sets a repeating dot-grid background pattern (`spacing` px cell, `dot_radius` px dot).
+    #[inline]
+    pub fn pattern_dots(mut self, spacing: f32, dot_radius: f32, color: ColorRgba) -> Self {
+        let p = self.background_pattern.get_or_insert_default();
+        p.kind = nativeview_tables::tables::PatternKind::Dots;
+        p.spacing = if spacing.is_finite() { spacing.max(0.0) } else { 0.0 };
+        p.stroke = if dot_radius.is_finite() { dot_radius.max(0.0) } else { 0.0 };
+        p.color = color;
+        self
+    }
+
+    /// Sets a repeating orthogonal line-grid background pattern (`spacing` px cell, `stroke` px line).
+    #[inline]
+    pub fn pattern_grid(mut self, spacing: f32, stroke: f32, color: ColorRgba) -> Self {
+        let p = self.background_pattern.get_or_insert_default();
+        p.kind = nativeview_tables::tables::PatternKind::Grid;
+        p.spacing = if spacing.is_finite() { spacing.max(0.0) } else { 0.0 };
+        p.stroke = if stroke.is_finite() { stroke.max(0.0) } else { 0.0 };
+        p.color = color;
+        self
+    }
+
+    /// Sets a repeating diagonal stripe background pattern (`angle_deg`, `spacing` px repeat, `stroke` px line).
+    #[inline]
+    pub fn pattern_stripes(
+        mut self,
+        angle_deg: f32,
+        spacing: f32,
+        stroke: f32,
+        color: ColorRgba,
+    ) -> Self {
+        let p = self.background_pattern.get_or_insert_default();
+        p.kind = nativeview_tables::tables::PatternKind::Stripes;
+        p.angle_deg = if angle_deg.is_finite() { angle_deg } else { 45.0 };
+        p.spacing = if spacing.is_finite() { spacing.max(0.0) } else { 0.0 };
+        p.stroke = if stroke.is_finite() { stroke.max(0.0) } else { 0.0 };
+        p.color = color;
+        self
+    }
+
+    /// Sets a repeating concentric ring background pattern centered at `(center_x, center_y)` in `0.0..=1.0`.
+    #[inline]
+    pub fn pattern_rings(
+        mut self,
+        center_x: f32,
+        center_y: f32,
+        spacing: f32,
+        stroke: f32,
+        color: ColorRgba,
+    ) -> Self {
+        let p = self.background_pattern.get_or_insert_default();
+        p.kind = nativeview_tables::tables::PatternKind::Rings;
+        p.center_x = if center_x.is_finite() { center_x.clamp(0.0, 1.0) } else { 0.5 };
+        p.center_y = if center_y.is_finite() { center_y.clamp(0.0, 1.0) } else { 0.5 };
+        p.spacing = if spacing.is_finite() { spacing.max(0.0) } else { 0.0 };
+        p.stroke = if stroke.is_finite() { stroke.max(0.0) } else { 0.0 };
+        p.color = color;
+        self
+    }
+
+    /// Applies a linear gradient fade mask (`mask-image: linear-gradient(angle, transparent start%, #000 end%)`).
+    #[inline]
+    pub fn mask_fade(mut self, angle_deg: f32, start: f32, end: f32) -> Self {
+        let p = self.background_pattern.get_or_insert_default();
+        p.mask_angle_deg = if angle_deg.is_finite() { angle_deg } else { 180.0 };
+        p.mask_start = if start.is_finite() { start.clamp(0.0, 1.0) } else { 0.0 };
+        p.mask_end = if end.is_finite() { end.clamp(0.0, 1.0) } else { 1.0 };
+        self
+    }
+
+    /// Sets a backdrop Gaussian blur (`backdrop-filter: blur(<px>)`) for frosted-glass surfaces.
+    #[inline]
+    pub fn backdrop_blur(self, blur_radius: f32) -> Self {
+        self.backdrop_filter(blur_radius, 1.0)
+    }
+
+    /// Sets a backdrop blur and saturation multiplier (`backdrop-filter: blur(<px>) saturate(<pct>%)`).
+    #[inline]
+    pub fn backdrop_filter(mut self, blur_radius: f32, saturate: f32) -> Self {
+        let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
+        let sat = if saturate.is_finite() { saturate.max(0.0) } else { 1.0 };
+        self.backdrop_filter = Some((blur, sat));
+        self
+    }
+
     /// Sets a wide-gamut or HDR solid background fill (`Display P3`, `Rec.2020`, `Linear sRGB`,
     /// `Linear Display P3`) with zero dense-table word overhead.
     #[inline]

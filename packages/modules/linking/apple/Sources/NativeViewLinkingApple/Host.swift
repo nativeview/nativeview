@@ -351,6 +351,24 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         pending.take(surface: surface.surface_id)
     }
 
+    public func isAppClip(surface _: NvSurfaceToken) throws -> Bool {
+        nv_linking_apple_is_app_clip() != 0
+    }
+
+    public func presentAppClipOverlay(surface _: NvSurfaceToken, position: AppClipOverlayPosition) throws {
+        let st = nv_linking_apple_present_app_clip_overlay(position.rawValue)
+        if st != NV_LINKING_APPLE_OK {
+            throw DirectError.status(st)
+        }
+    }
+
+    public func dismissAppClipOverlay(surface _: NvSurfaceToken) throws {
+        let st = nv_linking_apple_dismiss_app_clip_overlay()
+        if st != NV_LINKING_APPLE_OK {
+            throw DirectError.status(st)
+        }
+    }
+
     /// Queues `url` for `target.surface_id` (`0` = broadcast), then wakes every surface with the
     /// payload-free `url_received`. Returns `invalidArg` (nothing queued) for a rejected URL.
     @discardableResult

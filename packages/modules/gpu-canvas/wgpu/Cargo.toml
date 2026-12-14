@@ -73,7 +73,7 @@ criterion = { workspace = true }
 futures-lite = "2"
 nativeview-abi = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
-nativeview-layout = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-workspace-hack = { workspace = true }

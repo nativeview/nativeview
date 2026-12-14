@@ -39,9 +39,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::add::AddArgs;
-use crate::build::{
-    AppBuildOptions, AppRunOptions, BuildProfileCliArgs, SigningCliArgs, XcframeworkOptions,
-};
+use crate::build::{AppBuildOptions, AppRunOptions, BuildProfileCliArgs, SigningCliArgs, XcframeworkOptions};
 use crate::cache::CacheAction;
 use crate::cargo_env::sdk::CLI_VERSION;
 use crate::codegen::CodegenAction;
@@ -76,6 +74,10 @@ pub(crate) enum Commands {
         /// Bind address (`0.0.0.0` allows LAN/phone clients).
         #[arg(long, default_value = "127.0.0.1")]
         bind: String,
+        /// Serve with production caching (`immutable`/`must-revalidate`), strong `ETag`/`304`,
+        /// `Link` Early Hints, `Use-As-Dictionary`, and `.dcb`/`.br`/`.gz` content negotiation.
+        #[arg(long)]
+        release: bool,
     },
     /// Manage the read-only cached NativeView SDK (`install`, `path`, `verify`).
     Sdk {
@@ -301,6 +303,38 @@ pub(crate) enum Commands {
         /// Print the deterministic build plan without invoking Cargo, CMake, Gradle, or packagers.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
+        /// Build & package the unified 5-OS Native View Companion Shell (`-DNV_ENABLE_COMPANION=ON`).
+        #[arg(long, default_value_t = false)]
+        companion: bool,
+        /// Build the iOS App Clip target configured in `[apple.app_clip]` (`--target ios` or `--target ios-sim`).
+        #[arg(long, default_value_t = false)]
+        app_clip: bool,
+        /// Monotonically increasing Apple build number (`CFBundleVersion` / `CURRENT_PROJECT_VERSION`, ASCII `[0-9.]`; supported on `ios`, `ios-sim`, `macos`).
+        #[arg(long, value_name = "BUILD_NUMBER")]
+        build_number: Option<String>,
+        /// Run `xcodebuild archive` producing `<out_dir>/<Scheme>.xcarchive` instead of a plain build (`--target ios`).
+        #[arg(long, default_value_t = false)]
+        archive: bool,
+        /// Export the `.xcarchive` via `xcodebuild -exportArchive` (`app-store-connect`, `ad-hoc`, `development`, `enterprise`; implies `--archive`, `--target ios`).
+        #[arg(long, value_name = "METHOD")]
+        export: Option<String>,
+        /// Archive and upload directly to App Store Connect / TestFlight (implies `--archive` and `--export app-store-connect`, `--target ios`).
+        #[arg(long, default_value_t = false)]
+        upload: bool,
+        /// Archive, upload, and submit the build for App Store Review via the App Store Connect API (implies `--archive`, `--export app-store-connect`, and `--upload`; requires `--asc-*` or `NV_ASC_*` / `APP_STORE_CONNECT_*` credentials; `--target ios`).
+        #[arg(long, default_value_t = false)]
+        submit: bool,
+        /// Path to an App Store Connect API `.p8` key for `xcodebuild` (env: `NV_ASC_KEY_PATH` / `APP_STORE_CONNECT_KEY_PATH`; `--target ios`).
+        #[arg(long, value_name = "PATH")]
+        asc_key_path: Option<PathBuf>,
+        /// App Store Connect API Key ID for `xcodebuild` (env: `NV_ASC_KEY_ID` / `APP_STORE_CONNECT_KEY_ID`; `--target ios`).
+        #[arg(long, value_name = "KEY_ID")]
+        asc_key_id: Option<String>,
+        /// App Store Connect API Issuer ID UUID for `xcodebuild` (env: `NV_ASC_ISSUER_ID` / `APP_STORE_CONNECT_ISSUER_ID`; `--target ios`).
+        #[arg(long, value_name = "ISSUER_ID")]
+        asc_issuer_id: Option<String>,
+        #[command(flatten)]
+        profile_args: BuildProfileCliArgs,
         #[command(flatten)]
         profile_args: BuildProfileCliArgs,
         #[command(flatten)]
@@ -350,6 +384,12 @@ pub(crate) enum Commands {
         /// Auto-discover the active worktree's `nv dev --pair` URI from `session.json` (uses LAN IP on `--target ios`; implies `--pair-only`).
         #[arg(long, default_value_t = false)]
         pair_dev: bool,
+        /// Build and launch the iOS App Clip configured in `[apple.app_clip]` (`--target ios` or `--target ios-sim`).
+        #[arg(long, default_value_t = false)]
+        app_clip: bool,
+        /// Invocation URL passed via `_XCAppClipURL` when launching an App Clip (`--app-clip`; defaults to `[apple.app_clip].invocation_url`).
+        #[arg(long, value_name = "URL")]
+        clip_url: Option<String>,
         /// Print the deterministic build + launch plan without executing.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
@@ -429,7 +469,9 @@ fn main() {
     let cli = Cli::parse();
     match cli.command {
         Commands::Doctor => doctor::cmd_doctor(),
-        Commands::Serve { dir, port, bind } => static_http::cmd_serve(dir, &bind, port),
+        Commands::Serve { dir, port, bind, release } => {
+            static_http::cmd_serve(dir, &bind, port, release)
+        }
         Commands::Sdk { action } => sdk::cmd_sdk(action),
         Commands::New { action } => new::cmd_new(action),
         Commands::Init {
@@ -553,32 +595,12 @@ fn main() {
                 None => dev::cmd_dev(opts),
             }
         }
-        Commands::Debug {
-            action,
-            app_path,
-            package,
-            host,
-            timeout_ms,
-            json,
-        } => debug::cmd_debug(debug::DebugOptions {
-            action,
-            app_path,
-            package,
-            host,
-            timeout_ms,
-            json,
-        }),
-        Commands::Mcp {
-            app_path,
-            package,
-            host,
-            timeout_ms,
-        } => mcp::cmd_mcp(mcp::McpOptions {
-            app_path,
-            package,
-            host,
-            timeout_ms,
-        }),
+        Commands::Debug { action, app_path, package, host, timeout_ms, json } => {
+            debug::cmd_debug(debug::DebugOptions { action, app_path, package, host, timeout_ms, json })
+        }
+        Commands::Mcp { app_path, package, host, timeout_ms } => {
+            mcp::cmd_mcp(mcp::McpOptions { app_path, package, host, timeout_ms })
+        }
         Commands::Pair {
             dylib, package, host, udp_port, ws_port, token, width, height, fps,
         } => pair::cmd_pair(PairOptions {
@@ -586,19 +608,23 @@ fn main() {
         }),
         Commands::Build {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dmg, dry_run, profile_args, signing,
+            team, pair_only, xcode_only, open, dmg, dry_run, companion, app_clip,
+            build_number, archive, export, upload, submit, asc_key_path, asc_key_id, asc_issuer_id,
+            profile_args, signing,
         } => build::cmd_build(AppBuildOptions {
             app_path, package, target, shell, kit, platforms, release, out, sdk_root,
-            team, pair_only, xcode_only, open, dmg, dry_run, profile_args, signing,
+            team, pair_only, xcode_only, open, dmg, dry_run, companion, app_clip,
+            build_number, archive, export, upload, submit, asc_key_path, asc_key_id, asc_issuer_id,
+            profile_args, signing,
         }),
         Commands::Run {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
-            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args,
-            profile_args, signing,
+            device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,
+            dry_run, shell_args, profile_args, signing,
         } => build::cmd_run(AppRunOptions {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
-            device, team, headless, pair_only, pair_uri, pair_dev, dry_run, shell_args,
-            profile_args, signing,
+            device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,
+            dry_run, shell_args, profile_args, signing,
         }),
         Commands::Xcframework {
             targets, package, lib_name, release, toolchain, xcframework, headers, target_dir, dry_run,

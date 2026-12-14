@@ -34,6 +34,7 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 
 /**
@@ -59,6 +60,7 @@ public final class NvBoxViews {
 
     public interface ScrollSettleTarget {
         void setOnUserScrollSettled(Runnable onSettled);
+        void setOnFling(IntConsumer onFling);
         void cancelUserScrollSettle();
         void notifyUserScrollChanged();
     }
@@ -460,6 +462,7 @@ public final class NvBoxViews {
         private boolean pointerEventsNone;
         private final NvBorderShapeClip shapeClip = new NvBorderShapeClip();
         private float shapeInsetPx;
+        private IntConsumer onFling;
         NvScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
@@ -469,8 +472,10 @@ public final class NvBoxViews {
             shapeInsetPx = insetPx;
         }
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
+        @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
+        @Override public void fling(int velocityY) { super.fling(velocityY); if (onFling != null) onFling.accept(velocityY); }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
@@ -489,6 +494,7 @@ public final class NvBoxViews {
         private boolean pointerEventsNone;
         private final NvBorderShapeClip shapeClip = new NvBorderShapeClip();
         private float shapeInsetPx;
+        private IntConsumer onFling;
         NvHorizontalScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
@@ -498,8 +504,10 @@ public final class NvBoxViews {
             shapeInsetPx = insetPx;
         }
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
+        @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
+        @Override public void fling(int velocityX) { super.fling(velocityX); if (onFling != null) onFling.accept(velocityX); }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {

@@ -397,6 +397,9 @@ impl crate::text::CosmicTextEngine {
         out.clear();
         if text.is_empty() || !self.has_system_fonts() { return self.has_system_fonts(); }
         let mut font_system = self.lock_font_system();
+        if font_system.ensure_fonts_for_text(text, font_family) {
+            self.sync_loaded_font_count(&font_system);
+        }
         let buffer = layout_text_with_family(&mut font_system, text, params, font_family);
         for run in buffer.layout_runs() {
             if run.line_w.is_finite() { out.max_line_width = out.max_line_width.max(run.line_w); }

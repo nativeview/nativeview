@@ -31,6 +31,12 @@ fn set_last_error(msg: impl Into<String>) {
     });
 }
 
+/// Records an error message in the calling thread's `LAST_COMPANION_ERROR` slot returned by
+/// [`nv_companion_last_error`].
+pub fn set_companion_last_error(msg: impl Into<String>) {
+    set_last_error(msg);
+}
+
 #[inline]
 fn companion_catch_unwind<T>(op: &'static str, fallback: T, f: impl FnOnce() -> T) -> T {
     catch_unwind_into_slot(&LAST_COMPANION_ERROR, op, fallback, f)

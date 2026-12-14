@@ -7,19 +7,106 @@
 
 use nativeview_store::{NodeId, NodeStore};
 
-pub use taffy::geometry::Size;
-pub use taffy::style::AvailableSpace;
-
 use crate::{ResolvedTextStyle, TextMeasurer};
 
-/// Compact, zero-allocation context passed to [`LeafMeasureHook::measure`] during Taffy leaf
+/// Two-dimensional `(width, height)` measurement pair passed to and returned by [`LeafMeasureHook`].
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct Size<T> {
+    /// Horizontal component.
+    pub width: T,
+    /// Vertical component.
+    pub height: T,
+}
+
+impl Size<f32> {
+    /// Zero width and height (`0.0 × 0.0`).
+    pub const ZERO: Self = Self {
+        width: 0.0,
+        height: 0.0,
+    };
+}
+
+impl<T> Size<Option<T>> {
+    /// Unspecified width and height (`None × None`).
+    pub const NONE: Self = Self {
+        width: None,
+        height: None,
+    };
+}
+
+impl<T> Size<T> {
+    /// Constructs a [`Size`] from explicit `width` and `height` values.
+    #[inline]
+    pub const fn new(width: T, height: T) -> Self {
+        Self { width, height }
+    }
+}
+
+/// Available layout space along a single axis passed to [`LeafMeasureHook`].
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum AvailableSpace {
+    /// Definite available space in logical points.
+    Definite(f32),
+    /// Indefinite space requesting the leaf's min-content intrinsic size.
+    MinContent,
+    /// Indefinite space requesting the leaf's max-content intrinsic size.
+    MaxContent,
+}
+
+#[cfg(feature = "taffy")]
+impl<T> From<taffy::geometry::Size<T>> for Size<T> {
+    #[inline]
+    fn from(s: taffy::geometry::Size<T>) -> Self {
+        Self {
+            width: s.width,
+            height: s.height,
+        }
+    }
+}
+
+#[cfg(feature = "taffy")]
+impl<T> From<Size<T>> for taffy::geometry::Size<T> {
+    #[inline]
+    fn from(s: Size<T>) -> Self {
+        Self {
+            width: s.width,
+            height: s.height,
+        }
+    }
+}
+
+#[cfg(feature = "taffy")]
+impl From<taffy::style::AvailableSpace> for AvailableSpace {
+    #[inline]
+    fn from(s: taffy::style::AvailableSpace) -> Self {
+        match s {
+            taffy::style::AvailableSpace::Definite(v) => Self::Definite(v),
+            taffy::style::AvailableSpace::MinContent => Self::MinContent,
+            taffy::style::AvailableSpace::MaxContent => Self::MaxContent,
+        }
+    }
+}
+
+#[cfg(feature = "taffy")]
+impl From<AvailableSpace> for taffy::style::AvailableSpace {
+    #[inline]
+    fn from(s: AvailableSpace) -> Self {
+        match s {
+            AvailableSpace::Definite(v) => Self::Definite(v),
+            AvailableSpace::MinContent => Self::MinContent,
+            AvailableSpace::MaxContent => Self::MaxContent,
+        }
+    }
+}
+
+/// Compact, zero-allocation context passed to [`LeafMeasureHook::measure`] during leaf
 /// measurement.
 pub struct LeafMeasureContext<'a> {
     /// Live `NodeStore` for reading the leaf's own word tables and strings.
     pub store: &'a NodeStore,
     /// The leaf node being measured.
     pub node: NodeId,
-    /// Definite border-box dimensions already known by Taffy (if any).
+    /// Definite border-box dimensions already known by the layout engine (if any).
     pub known_dimensions: Size<Option<f32>>,
     /// Available space from the parent container on each axis.
     pub available_space: Size<AvailableSpace>,

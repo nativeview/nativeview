@@ -376,6 +376,7 @@ impl TypedStyle {
     /// Attaches a `@media` style rule applied while `query` matches.
     #[inline]
     pub fn at(mut self, query: MediaQuery, patch: impl Into<PendingStylePatch>) -> Self {
+        self.enable_rules_hook();
         let rules = self.responsive.get_or_insert_with(|| Arc::new(Vec::new()));
         Arc::make_mut(rules).push(PendingResponsiveRule {
             query,
@@ -404,6 +405,7 @@ impl TypedStyle {
         query: ContainerQuery,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
+        self.enable_rules_hook();
         let rules = self
             .container_rules
             .get_or_insert_with(|| Arc::new(Vec::new()));
@@ -434,6 +436,7 @@ impl TypedStyle {
         query: ContainerQuery,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
+        self.enable_rules_hook();
         let rules = self
             .container_rules
             .get_or_insert_with(|| Arc::new(Vec::new()));

@@ -4,7 +4,11 @@
 
 #include <nv/desktop_menu/common.hpp>
 
+#include <TargetConditionals.h>
+#include <atomic>
 #include <cstring>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 namespace nv::desktop_menu {
@@ -62,15 +66,23 @@ void throw_if_err(int32_t rc, const char* msg) {
   }
 }
 
-NvDmAppleCallbacks make_apple_callbacks(SinkGuard* guard) noexcept {
+NvDmAppleCallbacks make_apple_callbacks(SinkGuard* guard, bool include_tray_avail = true) noexcept {
   return NvDmAppleCallbacks{
       .ctx = guard,
       .on_menu_action = &on_core_menu_action,
       .on_context_menu_closed = &on_core_context_menu_closed,
       .on_tray_activated = &on_core_tray_activated,
-      .on_tray_availability_changed = &on_core_tray_availability_changed,
+      .on_tray_availability_changed =
+          include_tray_avail ? &on_core_tray_availability_changed : nullptr,
   };
 }
+
+constexpr uint8_t kAppleTrayAvailable =
+#if TARGET_OS_OSX
+    1u;
+#else
+    0u;
+#endif
 
 std::string inspect_item_string(NvDmAppleHost* core, uint32_t item_id, bool key_equiv) {
   std::string out;
@@ -94,20 +106,55 @@ std::string inspect_item_string(NvDmAppleHost* core, uint32_t item_id, bool key_
 
 struct AppleDesktopMenuHost::Impl {
   std::unique_ptr<SinkGuard> sink_guard;
-  NvDmAppleHost* core = nullptr;
+  std::mutex mu;
+  std::atomic<NvDmAppleHost*> core{nullptr};
+  bool apply_to_nsapp = false;
+  bool shut_down = false;
+  std::vector<std::pair<uint32_t, void*>> pending_windows;
 
-  Impl(NvDirectEventSink sink, bool apply_to_nsapp)
-      : sink_guard(std::make_unique<SinkGuard>(sink)) {
-    core = nv_dm_apple_host_create(apply_to_nsapp ? 1u : 0u,
-                                    make_apple_callbacks(sink_guard.get()));
+  Impl(NvDirectEventSink sink, bool apply_flag)
+      : sink_guard(std::make_unique<SinkGuard>(sink)), apply_to_nsapp(apply_flag) {
+    if (sink.emit_fn != nullptr) {
+      on_core_tray_availability_changed(sink_guard.get(), kAppleTrayAvailable);
+    }
+  }
+
+  NvDmAppleHost* raw_core() const noexcept { return core.load(std::memory_order_acquire); }
+
+  NvDmAppleHost* ensure_core() noexcept {
+    if (NvDmAppleHost* existing = core.load(std::memory_order_acquire); existing != nullptr) {
+      return existing;
+    }
+    std::vector<std::pair<uint32_t, void*>> to_bind;
+    NvDmAppleHost* created = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      if (NvDmAppleHost* existing = core.load(std::memory_order_relaxed); existing != nullptr) {
+        return existing;
+      }
+      if (shut_down) return nullptr;
+      // Tray availability was already pushed lazily in ctor / `set_event_sink`; avoid duplicate emit.
+      created = nv_dm_apple_host_create(apply_to_nsapp ? 1u : 0u,
+                                        make_apple_callbacks(sink_guard.get(), false));
+      core.store(created, std::memory_order_release);
+      to_bind.swap(pending_windows);
+    }
+    if (created != nullptr) {
+      for (const auto& [sid, win] : to_bind) nv_dm_apple_bind_window(created, sid, win);
+    }
+    return created;
   }
 
   ~Impl() {
     if (sink_guard) sink_guard->invalidate();
-    if (core != nullptr) {
-      nv_dm_apple_host_destroy(core);
-      core = nullptr;
+    NvDmAppleHost* existing = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      shut_down = true;
+      pending_windows.clear();
+      existing = core.exchange(nullptr, std::memory_order_acq_rel);
     }
+    if (existing != nullptr) nv_dm_apple_host_destroy(existing);
   }
 };
 
@@ -119,16 +166,30 @@ AppleDesktopMenuHost::~AppleDesktopMenuHost() = default;
 void AppleDesktopMenuHost::shutdown() noexcept {
   if (!impl_) return;
   impl_->sink_guard->invalidate();
-  if (impl_->core != nullptr) {
-    nv_dm_apple_host_shutdown(impl_->core);
+  NvDmAppleHost* existing = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    impl_->shut_down = true;
+    impl_->pending_windows.clear();
+    existing = impl_->core.load(std::memory_order_acquire);
   }
+  if (existing != nullptr) nv_dm_apple_host_shutdown(existing);
 }
 
 void AppleDesktopMenuHost::set_event_sink(NvDirectEventSink sink) noexcept {
   if (!impl_) return;
   impl_->sink_guard->set_sink(sink);
-  if (sink.emit_fn != nullptr && impl_->core != nullptr) {
-    nv_dm_apple_host_set_callbacks(impl_->core, make_apple_callbacks(impl_->sink_guard.get()));
+  if (sink.emit_fn != nullptr) {
+    if (NvDmAppleHost* existing = impl_->raw_core(); existing != nullptr) {
+      nv_dm_apple_host_set_callbacks(existing, make_apple_callbacks(impl_->sink_guard.get()));
+    } else {
+      bool active = false;
+      {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        active = !impl_->shut_down;
+      }
+      if (active) on_core_tray_availability_changed(impl_->sink_guard.get(), kAppleTrayAvailable);
+    }
   }
 }
 
@@ -137,15 +198,24 @@ void AppleDesktopMenuHost::set_target_surface(NvSurfaceToken token) noexcept {
 }
 
 void AppleDesktopMenuHost::bind_window(uint32_t surface_id, void* ns_window) noexcept {
-  if (impl_ && impl_->core != nullptr) {
-    nv_dm_apple_bind_window(impl_->core, surface_id, ns_window);
+  if (!impl_ || surface_id == 0u) return;
+  if (NvDmAppleHost* existing = impl_->raw_core(); existing != nullptr) {
+    nv_dm_apple_bind_window(existing, surface_id, ns_window);
+    return;
   }
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  if (NvDmAppleHost* existing = impl_->core.load(std::memory_order_relaxed); existing != nullptr) {
+    nv_dm_apple_bind_window(existing, surface_id, ns_window);
+    return;
+  }
+  if (impl_->shut_down) return;
+  std::erase_if(impl_->pending_windows,
+                [surface_id](const auto& p) { return p.first == surface_id; });
+  if (ns_window != nullptr) impl_->pending_windows.emplace_back(surface_id, ns_window);
 }
 
 void AppleDesktopMenuHost::unbind_window(uint32_t surface_id) noexcept {
-  if (impl_ && impl_->core != nullptr) {
-    nv_dm_apple_unbind_window(impl_->core, surface_id);
-  }
+  bind_window(surface_id, nullptr);
 }
 
 DesktopMenuCapabilities AppleDesktopMenuHost::capabilities(NvSurfaceToken) {
@@ -156,15 +226,16 @@ DesktopMenuCapabilities AppleDesktopMenuHost::capabilities(NvSurfaceToken) {
 
 void AppleDesktopMenuHost::setAppMenu(NvSurfaceToken, const std::vector<MenuItemSpec>& items) {
   const auto packed = pack_items(items);
-  throw_if_err(nv_dm_apple_set_app_menu(impl_->core, packed.data(), packed.size()),
+  throw_if_err(nv_dm_apple_set_app_menu(impl_->ensure_core(), packed.data(), packed.size()),
                "setAppMenu failed");
 }
 
 void AppleDesktopMenuHost::setWindowMenu(NvSurfaceToken, uint32_t surfaceId,
                                          const std::vector<MenuItemSpec>& items) {
   const auto packed = pack_items(items);
-  throw_if_err(nv_dm_apple_set_window_menu(impl_->core, surfaceId, packed.data(), packed.size()),
-               "setWindowMenu unsupported on Apple");
+  throw_if_err(
+      nv_dm_apple_set_window_menu(impl_->ensure_core(), surfaceId, packed.data(), packed.size()),
+      "setWindowMenu unsupported on Apple");
 }
 
 void AppleDesktopMenuHost::updateItem(NvSurfaceToken, const MenuItemPatch& patch) {
@@ -179,7 +250,7 @@ void AppleDesktopMenuHost::updateItem(NvSurfaceToken, const MenuItemPatch& patch
                                        : nullptr,
       .label_len = patch.label.has_value() ? patch.label->size() : 0u,
   };
-  throw_if_err(nv_dm_apple_update_item(impl_->core, &raw), "updateItem failed");
+  throw_if_err(nv_dm_apple_update_item(impl_->ensure_core(), &raw), "updateItem failed");
 }
 
 void AppleDesktopMenuHost::showContextMenu(NvSurfaceToken surface, const ContextMenuRequest& req) {
@@ -194,7 +265,7 @@ void AppleDesktopMenuHost::showContextMenu(NvSurfaceToken surface, const Context
       .items = packed.data(),
       .item_count = packed.size(),
   };
-  throw_if_err(nv_dm_apple_show_context_menu(impl_->core, &raw), "showContextMenu failed");
+  throw_if_err(nv_dm_apple_show_context_menu(impl_->ensure_core(), &raw), "showContextMenu failed");
 }
 
 void AppleDesktopMenuHost::setTrayIcon(NvSurfaceToken, const TrayIconSpec& spec) {
@@ -216,7 +287,7 @@ void AppleDesktopMenuHost::setTrayIcon(NvSurfaceToken, const TrayIconSpec& spec)
       .menu_items = packed_items.data(),
       .menu_item_count = packed_items.size(),
   };
-  throw_if_err(nv_dm_apple_set_tray_icon(impl_->core, &raw), "setTrayIcon failed");
+  throw_if_err(nv_dm_apple_set_tray_icon(impl_->ensure_core(), &raw), "setTrayIcon failed");
 }
 
 void AppleDesktopMenuHost::updateTrayIcon(NvSurfaceToken, const TrayIconPatch& patch) {
@@ -234,82 +305,94 @@ void AppleDesktopMenuHost::updateTrayIcon(NvSurfaceToken, const TrayIconPatch& p
                      : nullptr,
       .tooltip_len = patch.tooltip.has_value() ? patch.tooltip->size() : 0u,
   };
-  throw_if_err(nv_dm_apple_update_tray_icon(impl_->core, &raw), "updateTrayIcon failed");
+  throw_if_err(nv_dm_apple_update_tray_icon(impl_->ensure_core(), &raw), "updateTrayIcon failed");
 }
 
 void AppleDesktopMenuHost::removeTrayIcon(NvSurfaceToken, uint32_t trayId) {
-  throw_if_err(nv_dm_apple_remove_tray_icon(impl_->core, trayId), "removeTrayIcon failed");
+  throw_if_err(nv_dm_apple_remove_tray_icon(impl_->ensure_core(), trayId), "removeTrayIcon failed");
 }
 
 std::optional<TrayAnchorRect> AppleDesktopMenuHost::getTrayAnchorRect(NvSurfaceToken,
                                                                       uint32_t trayId) {
   NvDmCTrayAnchorRect raw{};
-  const int32_t rc = nv_dm_apple_get_tray_anchor_rect(impl_->core, trayId, &raw);
+  const int32_t rc = nv_dm_apple_get_tray_anchor_rect(impl_->ensure_core(), trayId, &raw);
   if (rc == NV_DM_APPLE_OK_NONE) return std::nullopt;
   throw_if_err(rc, "getTrayAnchorRect failed");
   return tray_anchor_from_c(raw);
 }
 
 void* AppleDesktopMenuHost::app_menu_handle() const noexcept {
-  return impl_ ? nv_dm_apple_app_menu_handle(impl_->core) : nullptr;
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
+  return core != nullptr ? nv_dm_apple_app_menu_handle(core) : nullptr;
 }
 
 void* AppleDesktopMenuHost::item_handle(uint32_t item_id) const noexcept {
-  return impl_ ? nv_dm_apple_item_handle(impl_->core, item_id) : nullptr;
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
+  return core != nullptr ? nv_dm_apple_item_handle(core, item_id) : nullptr;
 }
 
 void* AppleDesktopMenuHost::tray_item_handle(uint32_t tray_id) const noexcept {
-  return impl_ ? nv_dm_apple_tray_item_handle(impl_->core, tray_id) : nullptr;
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
+  return core != nullptr ? nv_dm_apple_tray_item_handle(core, tray_id) : nullptr;
 }
 
 std::string AppleDesktopMenuHost::item_title(uint32_t item_id) const {
-  return impl_ ? inspect_item_string(impl_->core, item_id, /*key_equiv=*/false) : std::string{};
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
+  return core != nullptr ? inspect_item_string(core, item_id, /*key_equiv=*/false) : std::string{};
 }
 
 bool AppleDesktopMenuHost::item_enabled(uint32_t item_id) const {
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
   uint8_t enabled = 0u;
-  return impl_ &&
-         nv_dm_apple_inspect_item(impl_->core, item_id, &enabled, nullptr, nullptr, nullptr,
-                                   nullptr, nullptr, nullptr) != 0u &&
+  return core != nullptr &&
+         nv_dm_apple_inspect_item(core, item_id, &enabled, nullptr, nullptr, nullptr, nullptr,
+                                   nullptr, nullptr) != 0u &&
          enabled != 0u;
 }
 
 bool AppleDesktopMenuHost::item_checked(uint32_t item_id) const {
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
   uint8_t checked = 0u;
-  return impl_ &&
-         nv_dm_apple_inspect_item(impl_->core, item_id, nullptr, &checked, nullptr, nullptr,
-                                   nullptr, nullptr, nullptr) != 0u &&
+  return core != nullptr &&
+         nv_dm_apple_inspect_item(core, item_id, nullptr, &checked, nullptr, nullptr, nullptr,
+                                   nullptr, nullptr) != 0u &&
          checked != 0u;
 }
 
 std::string AppleDesktopMenuHost::item_key_equivalent(uint32_t item_id) const {
-  return impl_ ? inspect_item_string(impl_->core, item_id, /*key_equiv=*/true) : std::string{};
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
+  return core != nullptr ? inspect_item_string(core, item_id, /*key_equiv=*/true) : std::string{};
 }
 
 uint64_t AppleDesktopMenuHost::item_modifier_mask(uint32_t item_id) const {
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
   uint64_t mask = 0ull;
-  if (impl_ && nv_dm_apple_inspect_item(impl_->core, item_id, nullptr, nullptr, &mask, nullptr,
-                                         nullptr, nullptr, nullptr) != 0u) {
+  if (core != nullptr &&
+      nv_dm_apple_inspect_item(core, item_id, nullptr, nullptr, &mask, nullptr, nullptr, nullptr,
+                                nullptr) != 0u) {
     return mask;
   }
   return 0ull;
 }
 
 bool AppleDesktopMenuHost::perform_item_action(uint32_t item_id) {
-  return impl_ && nv_dm_apple_perform_item_action(impl_->core, item_id) != 0u;
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
+  return core != nullptr && nv_dm_apple_perform_item_action(core, item_id) != 0u;
 }
 
 bool AppleDesktopMenuHost::perform_tray_click(uint32_t tray_id, TrayTrigger trigger) {
-  return impl_ &&
-         nv_dm_apple_perform_tray_click(impl_->core, tray_id, static_cast<uint8_t>(trigger)) != 0u;
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
+  return core != nullptr &&
+         nv_dm_apple_perform_tray_click(core, tray_id, static_cast<uint8_t>(trigger)) != 0u;
 }
 
 bool AppleDesktopMenuHost::dispatch_tray_event_for_test(uint32_t tray_id, void* ns_event,
                                                         bool* out_would_pop_menu) {
+  NvDmAppleHost* core = impl_ ? impl_->raw_core() : nullptr;
   uint8_t would_pop = 0u;
   const bool handled =
-      impl_ &&
-      nv_dm_apple_dispatch_tray_event_for_test(impl_->core, tray_id, ns_event, &would_pop) != 0u;
+      core != nullptr &&
+      nv_dm_apple_dispatch_tray_event_for_test(core, tray_id, ns_event, &would_pop) != 0u;
   if (out_would_pop_menu != nullptr) *out_would_pop_menu = would_pop != 0u;
   return handled;
 }

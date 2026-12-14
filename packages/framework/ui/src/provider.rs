@@ -1,8 +1,8 @@
 //! Unified ergonomic root/subtree design-system provider ([`UiProvider`]).
 //!
 //! [`UiProvider`] composes [`ThemeProvider`](crate::ThemeProvider),
-//! [`ScopedTheme`](nativeview_view::ScopedTheme), [`RecipeThemeProvider`](crate::RecipeThemeProvider),
-//! and [`PresentationPolicyProvider`](crate::PresentationPolicyProvider) into one wrapper while
+//! [`ScopedTheme`], [`RecipeThemeProvider`],
+//! and [`PresentationPolicyProvider`] into one wrapper while
 //! leaving every underlying provider independently composable for targeted subtree overrides.
 
 use nativeview_abi::{ColorScheme, ContrastLevel};
@@ -48,14 +48,16 @@ fn resolve_ui_theme(
 /// slot recipes, and adaptive native/custom presentation policy in one wrapper.
 ///
 /// Low-level providers ([`ThemeProvider`](crate::ThemeProvider),
-/// [`ScopedTheme`](nativeview_view::ScopedTheme),
-/// [`RecipeThemeProvider`](crate::RecipeThemeProvider), and
-/// [`PresentationPolicyProvider`](crate::PresentationPolicyProvider)) remain independently
+/// [`ScopedTheme`],
+/// [`RecipeThemeProvider`], and
+/// [`PresentationPolicyProvider`]) remain independently
 /// composable inside any subtree.
 ///
 /// # Examples
 ///
 /// ```
+/// # #[cfg(feature = "button")]
+/// # fn main() {
 /// use nativeview_ui::prelude::*;
 /// use nativeview_view::{view, IntoAnyView};
 ///
@@ -68,6 +70,9 @@ fn resolve_ui_theme(
 ///         Button(variant: ButtonVariant::Primary) { "Continue" }
 ///     }
 /// };
+/// # }
+/// # #[cfg(not(feature = "button"))]
+/// # fn main() {}
 /// ```
 #[component]
 pub fn UiProvider(
@@ -153,18 +158,30 @@ pub fn UiProvider(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
+    #[cfg(feature = "button")]
+    use std::cell::RefCell;
+    use std::cell::Cell;
     use std::rc::Rc;
 
-    use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+    #[cfg(feature = "button")]
+    use nativeview_abi::{ColorRgba, EventBatchBuf, TimestampUs};
+    use nativeview_abi::{FrameId, SurfaceId};
     use nativeview_backend_headless::HeadlessBackend;
+    #[cfg(feature = "button")]
     use nativeview_reactive::Callback;
+    #[cfg(feature = "button")]
     use nativeview_store::Rgba;
+    #[cfg(feature = "button")]
     use nativeview_style::{tw, SemanticColor, SemanticRadius};
+    #[cfg(feature = "button")]
     use nativeview_tables::tables::Visual;
+    #[cfg(feature = "button")]
     use nativeview_tables::TestIdExt;
-    use nativeview_view::{use_theme_values, Node, ReactiveSurface, Text};
+    #[cfg(feature = "button")]
+    use nativeview_view::Node;
+    use nativeview_view::{use_theme_values, ReactiveSurface, Text};
 
+    #[cfg(feature = "button")]
     use crate::components::Button;
     use crate::presentation::use_presentation_policy;
     use crate::recipes::use_recipe_theme;
@@ -199,6 +216,7 @@ mod tests {
         assert_eq!(saw_policy.get(), PresentationPolicy::ADAPTIVE);
     }
 
+    #[cfg(feature = "button")]
     #[test]
     fn ui_provider_scoped_theme_reflects_reactive_accent_density_and_override() {
         let rose = Accent::from_srgb(ColorRgba::rgb(0xe1, 0x1d, 0x48));

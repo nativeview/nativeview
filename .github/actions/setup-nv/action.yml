@@ -1,0 +1,254 @@
+name: Setup NativeView CLI (nv)
+description: >-
+  Installs optional Rust compilation targets, native build tools (cmake, ninja), and sccache
+  (with GitHub Actions Cache backend for Rust + CMake), caches the compiled `nv` binary across
+  runs even on downstream job failures, and adds `nv` to PATH.
+
+inputs:
+  sdk-root:
+    description: Path to the NativeView SDK checkout or submodule.
+    required: false
+    default: "."
+  target:
+    description: >-
+      Optional Rust target triple(s) to install via `rustup target add`
+      (e.g. `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `wasm32-unknown-unknown`,
+      `aarch64-linux-android`, or a comma/space-separated list).
+    required: false
+    default: ""
+  profile:
+    description: Cargo build profile for `nv` (`release` or `debug`).
+    required: false
+    default: "release"
+  install-cmake-ninja:
+    description: >-
+      When `'true'`, ensures `cmake` and `ninja` are installed on macOS and Linux runners.
+    required: false
+    default: "true"
+  cache:
+    description: >-
+      When `'true'`, caches the compiled `nv` binary and Cargo registry/git keyed on
+      `Cargo.lock` and `packages/tools/cli` source hash (saved immediately after building `nv`).
+    required: false
+    default: "true"
+  sccache:
+    description: >-
+      When `'true'`, sets up `sccache` with the GitHub Actions Cache backend (`SCCACHE_GHA_ENABLED=true`)
+      for both Rust (`RUSTC_WRAPPER=sccache`) and CMake (`CMAKE_*_COMPILER_LAUNCHER=sccache`).
+    required: false
+    default: "true"
+
+outputs:
+  nv-path:
+    description: Absolute path to the built `nv` binary (`<sdk-root>/target/<profile>/nv`).
+    value: ${{ steps.build.outputs.nv-path }}
+  sdk-root:
+    description: Resolved absolute path to `sdk-root`.
+    value: ${{ steps.resolve.outputs.sdk-root }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve SDK path and validate inputs
+      id: resolve
+      shell: bash
+      env:
+        INPUT_SDK_ROOT: ${{ inputs.sdk-root }}
+        INPUT_PROFILE: ${{ inputs.profile }}
+      run: |
+        set -euo pipefail
+
+        if [ ! -d "$INPUT_SDK_ROOT" ]; then
+          echo "::error::sdk-root directory does not exist: ${INPUT_SDK_ROOT}"
+          exit 1
+        fi
+
+        SDK_ROOT="$(cd "$INPUT_SDK_ROOT" && pwd -P)"
+        if [ ! -f "${SDK_ROOT}/Cargo.toml" ]; then
+          echo "::error::Cargo.toml not found under sdk-root: ${SDK_ROOT}"
+          exit 1
+        fi
+
+        case "$INPUT_PROFILE" in
+          release|debug)
+            PROFILE="$INPUT_PROFILE"
+            ;;
+          *)
+            echo "::error::Unsupported profile '${INPUT_PROFILE}'. Expected 'release' or 'debug'."
+            exit 1
+            ;;
+        esac
+
+        hash_stdin() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum | awk '{print $1}'
+          elif command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 | awk '{print $1}'
+          elif command -v openssl >/dev/null 2>&1; then
+            openssl dgst -sha256 | awk '{print $NF}'
+          else
+            echo "no-hash-tool"
+          fi
+        }
+
+        LOCK_HASH="no-lockfile"
+        if [ -f "${SDK_ROOT}/Cargo.lock" ]; then
+          LOCK_HASH="$(hash_stdin < "${SDK_ROOT}/Cargo.lock")"
+        fi
+
+        # Hash CLI tree + Cargo.lock so the `nv` binary stays cached whenever unrelated SDK crates change.
+        CLI_HASH="${LOCK_HASH}"
+        if git -C "$SDK_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+          CLI_HASH="$(
+            {
+              echo "lock:${LOCK_HASH}"
+              git -C "$SDK_ROOT" ls-tree -r HEAD -- Cargo.toml Cargo.lock packages/tools/cli 2>/dev/null || true
+            } | hash_stdin
+          )"
+        fi
+
+        BIN_NAME="nv"
+        case "$(uname -s)" in
+          MINGW*|MSYS*|CYGWIN*)
+            BIN_NAME="nv.exe"
+            ;;
+        esac
+
+        {
+          echo "sdk-root=${SDK_ROOT}"
+          echo "profile=${PROFILE}"
+          echo "lock-hash=${LOCK_HASH}"
+          echo "cli-hash=${CLI_HASH}"
+          echo "nv-bin=${SDK_ROOT}/target/${PROFILE}/${BIN_NAME}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Set up sccache (GitHub Actions Cache backend)
+      if: inputs.sccache == 'true'
+      uses: mozilla-actions/sccache-action@v0.0.11
+
+    - name: Configure sccache for Rust and CMake
+      if: inputs.sccache == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -z "${RUSTC_WRAPPER:-}" ]; then
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+        fi
+        {
+          echo "SCCACHE_GHA_ENABLED=true"
+          echo "CARGO_INCREMENTAL=0"
+          echo "CMAKE_C_COMPILER_LAUNCHER=sccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          echo "CMAKE_OBJC_COMPILER_LAUNCHER=sccache"
+          echo "CMAKE_OBJCXX_COMPILER_LAUNCHER=sccache"
+        } >> "$GITHUB_ENV"
+
+    - name: Install requested Rust target(s)
+      if: inputs.target != ''
+      shell: bash
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+
+        normalized="$(printf '%s' "$INPUT_TARGET" | tr ',\r\n\t' '    ')"
+        targets=()
+        read -r -a targets <<< "$normalized" || true
+
+        if [ "${#targets[@]}" -gt 0 ]; then
+          echo "Adding Rust target(s): ${targets[*]}"
+          rustup target add "${targets[@]}"
+        fi
+
+    - name: Ensure cmake and ninja are installed
+      if: inputs.install-cmake-ninja == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        need_cmake=false
+        need_ninja=false
+        command -v cmake >/dev/null 2>&1 || need_cmake=true
+        command -v ninja >/dev/null 2>&1 || need_ninja=true
+
+        if [ "$need_cmake" = false ] && [ "$need_ninja" = false ]; then
+          echo "cmake and ninja are already installed."
+          exit 0
+        fi
+
+        os_name="$(uname -s)"
+        case "$os_name" in
+          Darwin)
+            pkgs=()
+            [ "$need_cmake" = true ] && pkgs+=(cmake)
+            [ "$need_ninja" = true ] && pkgs+=(ninja)
+            echo "Installing via Homebrew: ${pkgs[*]}"
+            brew install "${pkgs[@]}"
+            ;;
+          Linux)
+            pkgs=()
+            [ "$need_cmake" = true ] && pkgs+=(cmake)
+            [ "$need_ninja" = true ] && pkgs+=(ninja-build)
+            echo "Installing via apt-get: ${pkgs[*]}"
+            if [ "$(id -u)" -eq 0 ]; then
+              apt-get update
+              apt-get install -y --no-install-recommends "${pkgs[@]}"
+            else
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+            fi
+            ;;
+          *)
+            echo "::warning::Automatic cmake/ninja installation is only supported on macOS and Linux (detected: ${os_name})."
+            ;;
+        esac
+
+    - name: Restore cached nv binary
+      if: inputs.cache == 'true'
+      id: restore-nv-bin
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.resolve.outputs.nv-bin }}
+        key: nv-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.profile }}-${{ steps.resolve.outputs.cli-hash }}
+
+    - name: Build nv CLI and add to PATH
+      id: build
+      shell: bash
+      env:
+        SDK_ROOT: ${{ steps.resolve.outputs.sdk-root }}
+        PROFILE: ${{ steps.resolve.outputs.profile }}
+        NV_PATH: ${{ steps.resolve.outputs.nv-bin }}
+      run: |
+        set -euo pipefail
+
+        BIN_DIR="$(dirname "$NV_PATH")"
+        if [ -x "$NV_PATH" ]; then
+          echo "Using cached nv binary at ${NV_PATH}"
+          echo "built=false" >> "$GITHUB_OUTPUT"
+        else
+          build_args=(build --manifest-path "${SDK_ROOT}/Cargo.toml" -p nativeview-cli --bin nv)
+          if [ "$PROFILE" = "release" ]; then
+            build_args+=(--release)
+          fi
+
+          echo "Running: cargo ${build_args[*]}"
+          cargo "${build_args[@]}"
+
+          if [ ! -f "$NV_PATH" ]; then
+            echo "::error::Expected nv binary not found at: ${NV_PATH}"
+            exit 1
+          fi
+          chmod +x "$NV_PATH" 2>/dev/null || true
+          echo "built=true" >> "$GITHUB_OUTPUT"
+          echo "Built nv at ${NV_PATH}"
+        fi
+
+        echo "${BIN_DIR}" >> "$GITHUB_PATH"
+        echo "nv-path=${NV_PATH}" >> "$GITHUB_OUTPUT"
+
+    - name: Save nv binary to cache immediately
+      if: inputs.cache == 'true' && steps.restore-nv-bin.outputs.cache-hit != 'true' && steps.build.outputs.built == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.resolve.outputs.nv-bin }}
+        key: nv-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.profile }}-${{ steps.resolve.outputs.cli-hash }}

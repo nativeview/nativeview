@@ -195,6 +195,11 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     graph dag::rpc::check_framework_rpc_server_purity,
     graph dag::rpc::check_zero_fnv_crate_dep,
     graph dag::style_syntax::check_zero_runtime_class_parsing,
+    graph dag::wasm_guest::check_wasm_guest_zero_web_sys,
+    graph dag::web_no_taffy::check_web_no_taffy,
+    graph dag::web_slim::check_web_client_no_ssr,
+    graph dag::web_slim::check_core_view_minimal_deps,
+    graph dag::web_slim::check_ui_minimal_deps,
     graph native::widgets::check_widgets_appex_lean_dag,
 ];
 

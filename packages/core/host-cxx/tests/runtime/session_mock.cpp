@@ -416,12 +416,52 @@ void test_scroll_snap_events() {
   CHECK(nv::host::is_scroll_event(snap, NV_SCROLL_EVENT_SNAP) && snap.surface == 2u && snap.node == 9u);
   CHECK(nv::host::event_payload_f32(snap, 0u) == 320.0f && nv::host::event_payload_f32(snap, 1u) == 0.0f &&
         nv::host::event_payload_f32(snap, 2u) == 960.0f && nv::host::event_payload_f32(snap, 3u) == 200.0f);
+  const NvEvent prep = f.scroll_prepare(9u, 0.0f, 600.0f, 400.0f, 900.0f);
+  CHECK(nv::host::is_scroll_event(prep, NV_SCROLL_EVENT_PREPARE) && prep.surface == 2u && prep.node == 9u);
+  CHECK(nv::host::event_payload_f32(prep, 0u) == 0.0f && nv::host::event_payload_f32(prep, 1u) == 600.0f &&
+        nv::host::event_payload_f32(prep, 2u) == 400.0f && nv::host::event_payload_f32(prep, 3u) == 900.0f);
   const auto p1 = nv::host::paging_snap_target(NV_SCROLL_AXES_HORIZONTAL, 210.0f, 50.0f, 300.0f, 200.0f, 900.0f, 200.0f);
   CHECK(p1.x == 300.0f && p1.y == 50.0f);
   const auto p2 = nv::host::paging_snap_target(NV_SCROLL_AXES_VERTICAL, 10.0f, 120.0f, 300.0f, 200.0f, 300.0f, 500.0f);
   CHECK(p2.x == 10.0f && p2.y == 200.0f);
   const auto p3 = nv::host::paging_snap_target(NV_SCROLL_AXES_VERTICAL, 0.0f, 310.0f, 300.0f, 200.0f, 300.0f, 500.0f);
   CHECK(p3.y == 300.0f);  // clamped to max_scroll = 500 - 200
+
+  // PendingScrollQueue coalesces per node_id, supports contains()/take_into(), and enforces kMaxDrains.
+  static_assert(nv::host::PendingScrollQueue::kMaxDrains == 2);
+  nv::host::PendingScrollQueue q;
+  CHECK(q.empty() && !q.contains(5u));
+  q.push(nv::host::PendingScroll{0u, 1.0f, 2.0f, 0.0f, 0.0f});  // ignores node 0
+  CHECK(q.empty());
+  q.push(nv::host::PendingScroll{5u, 10.0f, 20.0f, 100.0f, 500.0f});
+  q.push(nv::host::PendingScroll{7u, 1.0f, 2.0f, 100.0f, 500.0f});
+  q.push(nv::host::PendingScroll{5u, 30.0f, 40.0f, 100.0f, 500.0f});  // coalesces node 5
+  CHECK(q.contains(5u) && q.contains(7u));
+  q.erase(7u);
+  CHECK(q.contains(5u) && !q.contains(7u));
+  std::vector<nv::host::PendingScroll> scratch;
+  q.take_into(scratch);
+  CHECK(q.empty() && !q.contains(5u) && scratch.size() == 1u && scratch[0].node_id == 5u && scratch[0].x == 30.0f &&
+        scratch[0].y == 40.0f);
+
+  // scroll_prepare_rect projects ahead along allowed axes and returns false at boundaries/invalid inputs.
+  nv::host::ScrollPrepareRect rect{};
+  CHECK(nv::host::scroll_prepare_rect(NV_SCROLL_AXES_VERTICAL, 0.0f, 200.0f, 300.0f, 200.0f, 300.0f, 2000.0f, 0.0f,
+                                      120.0f, rect));
+  CHECK(rect.x == 0.0f && rect.y == 200.0f && rect.width == 300.0f && rect.height == 560.0f);
+  CHECK(nv::host::scroll_prepare_rect(NV_SCROLL_AXES_VERTICAL, 0.0f, 500.0f, 300.0f, 200.0f, 300.0f, 2000.0f, 0.0f,
+                                      -120.0f, rect));
+  CHECK(rect.x == 0.0f && rect.y == 140.0f && rect.width == 300.0f && rect.height == 560.0f);
+  CHECK(!nv::host::scroll_prepare_rect(NV_SCROLL_AXES_VERTICAL, 0.0f, 1800.0f, 300.0f, 200.0f, 300.0f, 2000.0f, 0.0f,
+                                       120.0f, rect));
+  CHECK(!nv::host::scroll_prepare_rect(NV_SCROLL_AXES_VERTICAL, 0.0f, 0.0f, 300.0f, 200.0f, 300.0f, 2000.0f, 0.0f,
+                                       -120.0f, rect));
+  CHECK(!nv::host::scroll_prepare_rect(NV_SCROLL_AXES_HORIZONTAL, 0.0f, 200.0f, 300.0f, 200.0f, 300.0f, 2000.0f, 0.0f,
+                                       120.0f, rect));
+  CHECK(!nv::host::scroll_prepare_rect(NV_SCROLL_AXES_VERTICAL, 0.0f, 200.0f, 0.0f, 200.0f, 300.0f, 2000.0f, 0.0f,
+                                       120.0f, rect));
+  CHECK(!nv::host::scroll_prepare_rect(NV_SCROLL_AXES_VERTICAL, 0.0f, 200.0f, 300.0f, 200.0f, 300.0f, 200.0f, 0.0f,
+                                       120.0f, rect));
 }
 
 }  // namespace
