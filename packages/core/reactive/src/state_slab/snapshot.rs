@@ -327,7 +327,7 @@ impl StateSlab {
 
         let active_snap = scoped_snap_idx
             .and_then(|idx| self.scoped_snapshots.get_mut(idx))
-            .map(|(_, s)| s);
+            .map(|e| &mut e.snap);
 
         if let Some(snap) = active_snap.or(self.pending_snapshot.as_mut())
             && (scoped_snap_idx.is_some() || self.pending_hot_reload.is_none())

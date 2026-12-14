@@ -18,6 +18,14 @@ pub(crate) const SLOT_SCOPE_META: u32 = 1 << 4;
 /// Deterministic `type_tag` identifying the subtree root `path_hash` metadata record.
 pub(crate) const SCOPE_ROOT_META_TAG: u64 = xxh64(b"nv.scope.subtree_root_path_hash", 0);
 
+/// One active scoped snapshot staged for a subtree rooted at `root`.
+pub(crate) struct ScopedSnapshotEntry {
+    pub(crate) token: u64,
+    pub(crate) root: ScopeId,
+    pub(crate) snap: ParsedSnapshot,
+    pub(crate) deferred: bool,
+}
+
 impl StateSlab {
     /// Returns the owning [`ScopeId`] of a live slot, if alive.
     #[inline]
@@ -31,21 +39,61 @@ impl StateSlab {
     pub(crate) fn matching_scoped_snapshot(&self, mut matches: impl FnMut(ScopeId) -> bool) -> Option<usize> {
         self.scoped_snapshots
             .iter()
-            .rposition(|(root, _)| matches(*root))
+            .rposition(|e| matches(e.root))
     }
 
-    /// Pushes a parsed scoped snapshot for `scope`, returning its saved root `path_hash` (if any).
-    pub(crate) fn push_scoped_snapshot(&mut self, scope: ScopeId, parsed: ParsedSnapshot) -> Option<u64> {
+    /// Pushes a parsed scoped snapshot for `scope`, returning `(token, saved_root_path_hash)`.
+    pub(crate) fn push_scoped_snapshot(
+        &mut self,
+        scope: ScopeId,
+        parsed: ParsedSnapshot,
+    ) -> (u64, Option<u64>) {
+        let token = self.next_scoped_token;
+        self.next_scoped_token = token.wrapping_add(1).max(1);
         let saved_hash = parsed.scope_root_path_hash;
-        self.scoped_snapshots.push((scope, parsed));
-        saved_hash
+        self.scoped_snapshots.push(ScopedSnapshotEntry {
+            token,
+            root: scope,
+            snap: parsed,
+            deferred: false,
+        });
+        (token, saved_hash)
     }
 
-    /// Pops the top scoped snapshot pushed by [`Self::push_scoped_snapshot`].
-    pub(crate) fn pop_scoped_snapshot(&mut self) {
-        if let Some((_, snap)) = self.scoped_snapshots.pop() {
-            self.hydration_report.unclaimed_snapshot_slots = snap.unclaimed_count();
+    /// Removes the specific scoped snapshot identified by `token`, updating `unclaimed_snapshot_slots`.
+    pub(crate) fn remove_scoped_snapshot(&mut self, token: u64) -> bool {
+        let Some(pos) = self.scoped_snapshots.iter().rposition(|e| e.token == token) else {
+            return false;
+        };
+        let entry = self.scoped_snapshots.remove(pos);
+        self.hydration_report.unclaimed_snapshot_slots = entry.snap.unclaimed_count();
+        true
+    }
+
+    /// Marks the scoped snapshot identified by `token` to persist until the end of the active or
+    /// next `flush_inner` pass so deferred child effects (e.g. `Match`/`Show`/`For`) hydrate.
+    pub(crate) fn mark_scoped_snapshot_deferred(&mut self, token: u64) -> bool {
+        let Some(entry) = self.scoped_snapshots.iter_mut().rev().find(|e| e.token == token) else {
+            return false;
+        };
+        entry.deferred = true;
+        true
+    }
+
+    /// Drains all flush-deferred scoped snapshots, returning how many were removed.
+    pub(crate) fn drain_deferred_scoped_snapshots(&mut self) -> u32 {
+        let mut drained = 0u32;
+        let mut i = 0;
+        while i < self.scoped_snapshots.len() {
+            if self.scoped_snapshots[i].deferred {
+                let entry = self.scoped_snapshots.remove(i);
+                self.hydration_report.unclaimed_snapshot_slots = entry.snap.unclaimed_count();
+                drained += 1;
+            } else {
+                i += 1;
+            }
         }
+        drained
     }
 
     /// Encodes all live, non-volatile slots in `slot_ids` into an `NVSS` v1 snapshot, embedding
@@ -126,14 +174,33 @@ pub(crate) fn dump_scope_subtree_inner(rt: &RuntimeInner, scope: ScopeId) -> Vec
 
 struct ScopedSnapshotGuard {
     rt: Rc<RuntimeInner>,
+    token: u64,
+    deferred: bool,
 }
 
 impl Drop for ScopedSnapshotGuard {
     fn drop(&mut self) {
-        self.rt
-            .scoped_snapshot_depth
-            .set(self.rt.scoped_snapshot_depth.get().saturating_sub(1));
-        self.rt.state_slab.borrow_mut().pop_scoped_snapshot();
+        if self.deferred {
+            return;
+        }
+        if self.rt.state_slab.borrow_mut().remove_scoped_snapshot(self.token) {
+            self.rt
+                .scoped_snapshot_depth
+                .set(self.rt.scoped_snapshot_depth.get().saturating_sub(1));
+        }
+    }
+}
+
+pub(crate) fn drain_deferred_scoped_snapshots_inner(rt: &RuntimeInner) {
+    if rt.scoped_snapshot_depth.get() == 0 {
+        return;
+    }
+    if let Ok(mut slab) = rt.state_slab.try_borrow_mut() {
+        let drained = slab.drain_deferred_scoped_snapshots();
+        if drained > 0 {
+            rt.scoped_snapshot_depth
+                .set(rt.scoped_snapshot_depth.get().saturating_sub(drained));
+        }
     }
 }
 
@@ -144,15 +211,29 @@ pub(crate) fn with_scope_snapshot_inner<R>(
     f: impl FnOnce() -> R,
 ) -> Result<R, SnapshotError> {
     let parsed = ParsedSnapshot::parse(bytes)?;
-    let saved_hash = rt.state_slab.borrow_mut().push_scoped_snapshot(scope, parsed);
+    let (token, saved_hash) = rt.state_slab.borrow_mut().push_scoped_snapshot(scope, parsed);
     rt.scoped_snapshot_depth
         .set(rt.scoped_snapshot_depth.get().saturating_add(1));
-    let _snap_guard = ScopedSnapshotGuard { rt: Rc::clone(rt) };
+    let mut snap_guard = ScopedSnapshotGuard {
+        rt: Rc::clone(rt),
+        token,
+        deferred: false,
+    };
     if let Some(hash) = saved_hash {
         rt.core
             .borrow_mut()
             .scopes
             .restore_fresh_path_hash(scope, hash);
     }
-    Ok(in_scope(scope, f))
+    let out = in_scope(scope, f);
+    // If an effect flush is active or child effects were queued (e.g. `Match`/`Show`/`For`
+    // initial branch effects), keep this scoped snapshot alive until the flush completes.
+    let should_defer = {
+        let core = rt.core.borrow();
+        core.is_flushing || !core.current_wave.is_empty() || !core.next_wave.is_empty()
+    };
+    if should_defer && rt.state_slab.borrow_mut().mark_scoped_snapshot_deferred(token) {
+        snap_guard.deferred = true;
+    }
+    Ok(out)
 }

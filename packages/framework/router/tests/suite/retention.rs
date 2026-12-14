@@ -373,3 +373,88 @@ fn popstate_matches_exact_entry_id_when_same_url_visited_twice() {
     assert_eq!(router.current().entry_id, second_visit_id);
     assert_eq!(router.cursor(), 2);
 }
+
+#[test]
+fn unmount_rehydrates_scroll_and_signal_nested_inside_show_and_match() {
+    use nativeview_view::{Match, Show};
+
+    let nav_slot: Rc<RefCell<Option<Navigator<R>>>> = Rc::new(RefCell::new(None));
+    let nav_cap = Rc::clone(&nav_slot);
+    let inner_sig: Rc<RefCell<Option<Signal<u32>>>> = Rc::new(RefCell::new(None));
+    let sig_cap = Rc::clone(&inner_sig);
+
+    let sid = SurfaceId::new(1, 0);
+    let mut surface = ReactiveSurface::new(sid, move || {
+        let nav_c = Rc::clone(&nav_cap);
+        let sig_c = Rc::clone(&sig_cap);
+        RouterProvider::new(R::Page(1), move |route| {
+            *nav_c.borrow_mut() = Some(use_router::<R>());
+            let page_num = match *route {
+                R::Page(n) => n,
+            };
+            let visible = Signal::new(true);
+            let mode = Signal::new(page_num);
+            let sig_c2 = Rc::clone(&sig_c);
+            // Nest `ScrollProps` + `Signal<u32>` inside both `Show` and `Match` (which mount their
+            // initial branches via deferred effects inside the active `RetainedOutlet` flush).
+            Show::new(visible, move || {
+                let sig_c3 = Rc::clone(&sig_c2);
+                Match::new(mode, move |&n: &u32| {
+                    let local_count = Signal::new(0u32);
+                    if n == 1 {
+                        *sig_c3.borrow_mut() = Some(local_count);
+                    }
+                    Node::new()
+                        .test_id(format!("nested-page-{n}"))
+                        .with(ScrollProps::new().axes(ScrollAxes::Vertical))
+                        .child(Text(move || format!("nested={}", local_count.get())))
+                })
+            })
+        })
+        .retention(RetentionPolicy::Unmount)
+    });
+    let _ = surface.reconcile(FrameId(1));
+
+    let nav = nav_slot.borrow().unwrap();
+    surface.runtime().run(|| {
+        inner_sig.borrow().expect("nested signal").set(99);
+    });
+    let sc1 = find_scroll_nodes(surface.store())[0];
+    let mut batch = EventBatchBuf::new();
+    batch.push_scroll(ScrollEventInput {
+        surface: sid,
+        node: sc1,
+        timestamp: TimestampUs(10),
+        x: 0.0,
+        y: 512.0,
+        content_width: 800.0,
+        content_height: 3000.0,
+    });
+    surface.dispatch_events(batch.as_validated());
+
+    // Push Page(2) -> dehydrates Page(1) including nested `Show`/`Match` subtree.
+    surface.runtime().run(|| {
+        nav.push(R::Page(2)).unwrap();
+    });
+    let _ = surface.reconcile(FrameId(2));
+
+    // Pop back to Page(1) -> deferred `Show` and `Match` effects hydrate both `Signal<u32>` and `ScrollProps`.
+    surface.runtime().run(|| {
+        nav.pop().unwrap();
+    });
+    let _ = surface.reconcile(FrameId(3));
+
+    assert_eq!(
+        surface.runtime().run(|| inner_sig.borrow().unwrap().get()),
+        99,
+        "Signal nested inside Show+Match must hydrate on Back"
+    );
+    let sc_back = find_scroll_nodes(surface.store())[0];
+    let row = surface.store().try_row::<Scroll>(sc_back).unwrap();
+    assert_eq!(
+        row.requested_scroll_y(),
+        Some(512.0),
+        "ScrollProps nested inside Show+Match must restore scroll_y on Back"
+    );
+    assert_eq!(row.requested_scroll_seq(), 1);
+}

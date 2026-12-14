@@ -30,6 +30,7 @@ pub use snapshot::{
     HydrationReport, SnapshotError, SLOT_HEADER_BYTES, SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC,
     SNAPSHOT_VERSION,
 };
+pub(crate) use scoped::ScopedSnapshotEntry;
 pub(crate) use snapshot::{ParsedSnapshot, PendingHotReload};
 
 /// Slot flag: slot is currently occupied by a live signal.
@@ -125,7 +126,8 @@ pub struct StateSlab {
     pub(crate) scratch_bytes: Vec<u8>,
     pub(crate) pending_snapshot: Option<ParsedSnapshot>,
     pub(crate) pending_hot_reload: Option<PendingHotReload>,
-    pub(crate) scoped_snapshots: Vec<(ScopeId, ParsedSnapshot)>,
+    pub(crate) scoped_snapshots: Vec<ScopedSnapshotEntry>,
+    pub(crate) next_scoped_token: u64,
     pub(crate) hydration_report: HydrationReport,
     compactions: usize,
 }
@@ -150,6 +152,7 @@ impl StateSlab {
             pending_snapshot: None,
             pending_hot_reload: None,
             scoped_snapshots: Vec::new(),
+            next_scoped_token: 1,
             hydration_report: HydrationReport::default(),
             compactions: 0,
         }

@@ -160,3 +160,62 @@ fn panic_inside_with_scope_snapshot_unwinds_cleanly_and_invalid_bytes_err() {
         assert_eq!(err, SnapshotError::TooShort);
     });
 }
+
+#[test]
+fn with_scope_snapshot_inside_active_effect_hydrates_deferred_child_effects() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt.run(|| {
+        let mount_deferred_signal = |out: Rc<RefCell<Option<Signal<u32>>>>| {
+            let parent = nativeview_reactive::current_scope_id();
+            nativeview_reactive::create_effect_in_scope(parent, move || {
+                let branch = create_child_scope(parent).unwrap();
+                let sig = in_scope(branch, || Signal::new(0u32));
+                *out.borrow_mut() = Some(sig);
+            });
+        };
+
+        // Initial mount inside a child scope.
+        let s1 = create_child_scope(ScopeId::ROOT).unwrap();
+        let captured1: Rc<RefCell<Option<Signal<u32>>>> = Rc::new(RefCell::new(None));
+        in_scope(s1, || mount_deferred_signal(Rc::clone(&captured1)));
+        let sig1 = captured1.borrow().expect("initial deferred signal");
+        sig1.set(777);
+
+        let snap = dump_scope_subtree(s1);
+        dispose_scope(s1);
+
+        // Remount inside an active outer effect (`is_flushing == true`), mirroring `RetainedOutlet`
+        // mounting a route whose `Match`/`Show`/`For` queues an initial branch effect.
+        let trigger = Signal::new(0u32);
+        let captured2: Rc<RefCell<Option<Signal<u32>>>> = Rc::new(RefCell::new(None));
+        let cap2_clone = Rc::clone(&captured2);
+        let snap_clone = snap.clone();
+        nativeview_reactive::create_effect(move || {
+            if trigger.get() == 1 {
+                let s2 = create_child_scope(ScopeId::ROOT).unwrap();
+                let cap = Rc::clone(&cap2_clone);
+                with_scope_snapshot(s2, &snap_clone, move || {
+                    mount_deferred_signal(cap);
+                })
+                .expect("rehydrate inside active effect");
+            }
+        });
+
+        trigger.set(1);
+        let sig2 = captured2.borrow().expect("rehydrated deferred signal");
+        assert_eq!(
+            sig2.get(),
+            777,
+            "deferred child effect inside active flush must hydrate from scoped snapshot"
+        );
+
+        // After flush completes, deferred scoped snapshots must be drained so fresh scopes get defaults.
+        let s3 = create_child_scope(ScopeId::ROOT).unwrap();
+        let captured3: Rc<RefCell<Option<Signal<u32>>>> = Rc::new(RefCell::new(None));
+        in_scope(s3, || mount_deferred_signal(Rc::clone(&captured3)));
+        assert_eq!(captured3.borrow().unwrap().get(), 0);
+    });
+}
