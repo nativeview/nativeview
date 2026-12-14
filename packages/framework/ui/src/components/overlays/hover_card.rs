@@ -98,7 +98,7 @@ pub fn HoverCard(
     let resolve_hc = move || {
         let props = HoverCardRecipeProps { inline };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.hover_card)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_hover_card(&props)),
             None => HoverCardRecipe.resolve_slots(&props),
         }
     };

@@ -112,7 +112,7 @@ pub fn RadioGroup(
     } = slots;
 
     let resolve_rg = move |props: &RadioGroupRecipeProps| match recipe_theme {
-        Some(sig) => sig.with(|rt| (rt.radio_group)(props)),
+        Some(sig) => sig.with(|rt| rt.resolve_radio_group(props)),
         None => RadioGroupRecipe.resolve_slots(props),
     };
 
@@ -384,7 +384,7 @@ fn RadioOption(
             ..RadioGroupRecipeProps::default()
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.radio_group)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_radio_group(&props)),
             None => RadioGroupRecipe.resolve_slots(&props),
         }
     };

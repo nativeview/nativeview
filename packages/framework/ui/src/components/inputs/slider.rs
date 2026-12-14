@@ -104,7 +104,7 @@ pub fn Slider(
             disabled: disabled_copy.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.slider)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_slider(&props)),
             None => SliderRecipe.resolve_slots(&props),
         }
     };

@@ -79,7 +79,7 @@ pub fn Select(
     } = slots;
 
     let resolve_select = move |props: &SelectRecipeProps| match recipe_theme {
-        Some(sig) => sig.with(|rt| (rt.select)(props)),
+        Some(sig) => sig.with(|rt| rt.resolve_select(props)),
         None => SelectRecipe.resolve_slots(props),
     };
 

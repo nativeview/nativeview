@@ -102,7 +102,7 @@ pub fn Input(
             multiline: multiline_copy.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.input)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_input(&props)),
             None => InputRecipe.resolve_slots(&props),
         }
     };

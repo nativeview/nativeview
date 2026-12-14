@@ -60,7 +60,7 @@ pub(super) fn use_table_slots() -> TableSlots {
 
 pub(super) fn resolve_table_recipe(props: &TableRecipeProps) -> TableSlots {
     match try_use_recipe_theme() {
-        Some(sig) => sig.with(|rt| (rt.table)(props)),
+        Some(sig) => sig.with(|rt| rt.resolve_table(props)),
         None => TableRecipe.resolve_slots(props),
     }
 }

@@ -121,7 +121,7 @@ pub fn ContextMenu(
             disabled,
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.context_menu)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_context_menu(&props)),
             None => ContextMenuRecipe.resolve_slots(&props),
         }
     };

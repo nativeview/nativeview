@@ -84,7 +84,7 @@ pub fn Dialog(
             compact: matches!(use_trait::<SizeClass>(), SizeClass::Compact),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.dialog)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_dialog(&props)),
             None => DialogRecipe.resolve_slots(&props),
         }
     };

@@ -102,7 +102,7 @@ pub fn Gauge(
                 circular: style_copy.get().is_circular(),
             };
             let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.gauge)(&props)),
+                Some(sig) => sig.with(|rt| rt.resolve_gauge(&props)),
                 None => GaugeRecipe.resolve_slots(&props),
             };
             merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
@@ -166,7 +166,7 @@ pub fn Progress(
                 indeterminate: indeterminate_copy.get(),
             };
             let resolved = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.progress)(&props)),
+                Some(sig) => sig.with(|rt| rt.resolve_progress(&props)),
                 None => ProgressRecipe.resolve_slots(&props),
             };
             merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())

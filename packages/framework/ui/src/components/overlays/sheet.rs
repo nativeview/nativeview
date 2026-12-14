@@ -108,7 +108,7 @@ pub fn Sheet(
             side: side_copy.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.sheet)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_sheet(&props)),
             None => SheetRecipe.resolve_slots(&props),
         }
     };

@@ -60,7 +60,7 @@ pub fn Collapsible(
             disabled: disabled_copy.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.collapsible)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_collapsible(&props)),
             None => CollapsibleRecipe.resolve_slots(&props),
         }
     };

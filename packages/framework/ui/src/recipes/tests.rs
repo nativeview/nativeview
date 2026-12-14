@@ -34,7 +34,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         (BadgeVariant::Hairline, false),
         (BadgeVariant::Accent, true),
     ] {
-        let slots = (rt.badge)(&BadgeRecipeProps { variant, subtle });
+        let slots = rt.resolve_badge(&BadgeRecipeProps { variant, subtle });
         let root = resolve(&slots.root, &tv);
         assert_eq!(root.style().border_width, 0.0, "terminal badge border_width");
         assert_eq!(root.style().border_radius, 0.0, "terminal badge border_radius");
@@ -46,7 +46,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
 
     // 1b. Input: single-row cell-aligned field (min-h-0, py-0, px-2, 1pt border, rounded-none,
     //     gap-0), preserving invalid destructive border, multiline min-h-12, and inset focus rings.
-    let input_single = (rt.input)(&InputRecipeProps::default());
+    let input_single = rt.resolve_input(&InputRecipeProps::default());
     let input_root = resolve(&input_single.root, &tv);
     let input_field = resolve(&input_single.field, &tv);
     assert_eq!(input_root.layout().gap, 0.0, "terminal input root gap-0");
@@ -83,7 +83,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         assert_eq!(vis.outline_offset, -1.0, "terminal input {label} inset -1px offset");
     }
 
-    let input_invalid = (rt.input)(&InputRecipeProps {
+    let input_invalid = rt.resolve_input(&InputRecipeProps {
         invalid: true,
         ..InputRecipeProps::default()
     });
@@ -94,7 +94,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         "invalid terminal input must preserve destructive border color"
     );
 
-    let input_multiline = (rt.input)(&InputRecipeProps {
+    let input_multiline = rt.resolve_input(&InputRecipeProps {
         multiline: true,
         ..InputRecipeProps::default()
     });
@@ -108,7 +108,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
     #[cfg(feature = "overlays")]
     {
         // 2. Select trigger: 1 row tall at any probed CSI 16t cell height (min-h-0), py-0, border-0, inset focus outline.
-        let sel_idle = (rt.select)(&SelectRecipeProps::default());
+        let sel_idle = rt.resolve_select(&SelectRecipeProps::default());
         let trigger = resolve(&sel_idle.trigger, &tv);
         assert_eq!(
             trigger.layout().min_height,
@@ -146,7 +146,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         assert_eq!(opt_idle.style().border_width, 0.0);
         assert_eq!(opt_idle.layout().padding.top, 0.0);
 
-        let sel_hl = (rt.select)(&SelectRecipeProps {
+        let sel_hl = rt.resolve_select(&SelectRecipeProps {
             highlighted: true,
             selected: true,
             ..SelectRecipeProps::default()
@@ -160,7 +160,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         assert_eq!(ind_hl.style().text_color, tv.color(SemanticColor::AccentForeground));
 
         // 5. Combobox, DropdownMenu, and ContextMenu share the same compact cell-grid discipline.
-        let cb = (rt.combobox)(&ComboboxRecipeProps {
+        let cb = rt.resolve_combobox(&ComboboxRecipeProps {
             highlighted: true,
             ..ComboboxRecipeProps::default()
         });
@@ -172,7 +172,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
             tv.color(SemanticColor::AccentForeground)
         );
 
-        let dd = (rt.dropdown_menu)(&DropdownMenuRecipeProps {
+        let dd = rt.resolve_dropdown_menu(&DropdownMenuRecipeProps {
             active: true,
             ..DropdownMenuRecipeProps::default()
         });
@@ -184,7 +184,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
             tv.color(SemanticColor::AccentForeground)
         );
 
-        let dd_dest = (rt.dropdown_menu)(&DropdownMenuRecipeProps {
+        let dd_dest = rt.resolve_dropdown_menu(&DropdownMenuRecipeProps {
             active: true,
             destructive: true,
             ..DropdownMenuRecipeProps::default()
@@ -195,7 +195,7 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
             "destructive active menu item must keep destructive text color"
         );
 
-        let cm = (rt.context_menu)(&ContextMenuRecipeProps {
+        let cm = rt.resolve_context_menu(&ContextMenuRecipeProps {
             active: true,
             ..ContextMenuRecipeProps::default()
         });
@@ -222,8 +222,8 @@ fn non_terminal_platform_looks_leave_default_recipes_untouched() {
         PlatformLook::Adwaita,
     ] {
         let rt = RecipeTheme::for_platform_look(look);
-        let d_badge = resolve(&(default_rt.badge)(&BadgeRecipeProps::default()).root, &tv);
-        let l_badge = resolve(&(rt.badge)(&BadgeRecipeProps::default()).root, &tv);
+        let d_badge = resolve(&default_rt.resolve_badge(&BadgeRecipeProps::default()).root, &tv);
+        let l_badge = resolve(&rt.resolve_badge(&BadgeRecipeProps::default()).root, &tv);
         assert_eq!(l_badge.style().border_width, d_badge.style().border_width);
         assert_eq!(l_badge.layout().padding.top, d_badge.layout().padding.top);
         assert_eq!(l_badge.style().border_radius, d_badge.style().border_radius);
@@ -231,8 +231,8 @@ fn non_terminal_platform_looks_leave_default_recipes_untouched() {
 
         #[cfg(feature = "overlays")]
         {
-            let d_sel = (default_rt.select)(&SelectRecipeProps::default());
-            let l_sel = (rt.select)(&SelectRecipeProps::default());
+            let d_sel = default_rt.resolve_select(&SelectRecipeProps::default());
+            let l_sel = rt.resolve_select(&SelectRecipeProps::default());
             assert_eq!(
                 resolve(&l_sel.trigger, &tv).layout().min_height,
                 resolve(&d_sel.trigger, &tv).layout().min_height
@@ -323,4 +323,251 @@ fn theme_provider_auto_installs_terminal_recipes_and_respects_explicit_providers
     surface.run_in_runtime(|| dyn_look.set(PlatformLook::Auto));
     surface.commit_to(FrameId(3), &mut headless).expect("frame 3");
     assert_eq!(badge_border_and_py(surface.store(), "badge-dynamic"), (1.0, 4.0));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn recipe_theme_lazy_constructors_allocate_nothing() {
+    use std::hint::black_box;
+    use nativeview_test_support::count_allocs;
+
+    let (probe_box, probe_allocs) = count_allocs(|| black_box(Box::new(1u8)));
+    drop(probe_box);
+    assert!(probe_allocs >= 1, "CountingAlloc positive control must observe >= 1 alloc");
+
+    let (themes, allocs) = count_allocs(|| {
+        let a = RecipeTheme::default();
+        let b = RecipeTheme::new();
+        let c = RecipeTheme::for_platform_look(PlatformLook::Terminal);
+        let d = RecipeTheme::for_platform_look(PlatformLook::Auto);
+        let e = RecipeTheme::for_preset(StylePreset::Soft);
+        let f = RecipeTheme::for_preset(StylePreset::Shadcn);
+        let g = RecipeTheme::for_preset(StylePreset::Editorial);
+        let h = RecipeTheme::for_preset(StylePreset::Precision);
+        let i = RecipeTheme::for_preset(StylePreset::HighContrast);
+        black_box((
+            a.clone(),
+            b.clone(),
+            c.clone(),
+            d.clone(),
+            e.clone(),
+            f.clone(),
+            g.clone(),
+            h.clone(),
+            i.clone(),
+        ))
+    });
+    drop(themes);
+    assert_eq!(
+        allocs, 0,
+        "default/look/preset RecipeTheme construction and cloning must perform 0 heap allocations"
+    );
+}
+
+#[test]
+fn style_preset_recipe_themes_match_expected_slots() {
+    let tv = Theme::DARK.to_theme_values();
+    let default_rt = RecipeTheme::default();
+
+    for preset in [StylePreset::Precision, StylePreset::HighContrast] {
+        let rt = RecipeTheme::for_preset(preset);
+        assert_eq!(
+            resolve(&rt.resolve_button(&ButtonRecipeProps::default()).root, &tv).style().border_radius,
+            resolve(&default_rt.resolve_button(&ButtonRecipeProps::default()).root, &tv).style().border_radius,
+        );
+        assert_eq!(
+            resolve(&rt.resolve_card(&CardRecipeProps::default()).root, &tv).style().border_radius,
+            resolve(&default_rt.resolve_card(&CardRecipeProps::default()).root, &tv).style().border_radius,
+        );
+    }
+
+    let shadcn = RecipeTheme::for_preset(StylePreset::Shadcn);
+    assert_eq!(
+        resolve(&shadcn.resolve_card(&CardRecipeProps::default()).root, &tv).style().border_radius,
+        resolve(&tw!("rounded-lg"), &tv).style().border_radius,
+        "Shadcn card rounded-lg"
+    );
+    assert_eq!(
+        resolve(&shadcn.resolve_button(&ButtonRecipeProps::default()).root, &tv)
+            .style()
+            .border_radius,
+        resolve(&tw!("rounded-md"), &tv).style().border_radius,
+        "Shadcn button rounded-md"
+    );
+
+    let editorial = RecipeTheme::for_preset(StylePreset::Editorial);
+    assert_eq!(
+        resolve(&editorial.resolve_card(&CardRecipeProps::default()).root, &tv)
+            .style()
+            .border_radius,
+        resolve(&tw!("rounded-sm"), &tv).style().border_radius,
+        "Editorial card rounded-sm"
+    );
+    assert_eq!(
+        resolve(&editorial.resolve_badge(&BadgeRecipeProps::default()).root, &tv)
+            .style()
+            .border_radius,
+        resolve(&tw!("rounded-xs"), &tv).style().border_radius,
+        "Editorial badge rounded-xs"
+    );
+    let ed_btn = editorial.resolve_button(&ButtonRecipeProps::default());
+    assert_eq!(
+        resolve(&ed_btn.root, &tv).style().border_radius,
+        resolve(&tw!("rounded-xs"), &tv).style().border_radius,
+        "Editorial button rounded-xs"
+    );
+    assert!(
+        resolve(&ed_btn.label, &tv)
+            .letter_spacing
+            .is_some_and(|ls| ls > 0.0),
+        "Editorial button tracking-wide"
+    );
+
+    let soft = RecipeTheme::for_preset(StylePreset::Soft);
+    let soft_card = resolve(&soft.resolve_card(&CardRecipeProps::default()).root, &tv);
+    assert_eq!(
+        soft_card.style().border_radius,
+        resolve(&tw!("rounded-2xl"), &tv).style().border_radius,
+        "Soft card rounded-2xl"
+    );
+    assert_eq!(
+        soft_card.layout().padding.top,
+        resolve(&tw!("p-5"), &tv).layout().padding.top,
+        "Soft card p-5"
+    );
+    assert_eq!(
+        resolve(&soft.resolve_input(&InputRecipeProps::default()).field, &tv)
+            .style()
+            .border_radius,
+        resolve(&tw!("rounded-xl"), &tv).style().border_radius,
+        "Soft input rounded-xl"
+    );
+    assert_eq!(
+        resolve(&soft.resolve_button(&ButtonRecipeProps::default()).root, &tv)
+            .style()
+            .border_radius,
+        resolve(&tw!("rounded-full"), &tv).style().border_radius,
+        "Soft button rounded-full"
+    );
+
+    #[cfg(feature = "overlays")]
+    {
+        let xl_radius = resolve(&tw!("rounded-xl"), &tv).style().border_radius;
+        let soft_sel = soft.resolve_select(&SelectRecipeProps::default());
+        assert_eq!(resolve(&soft_sel.trigger, &tv).style().border_radius, xl_radius);
+        assert_eq!(resolve(&soft_sel.popover, &tv).style().border_radius, xl_radius);
+        let soft_pop = soft.resolve_popover(&PopoverRecipeProps::default());
+        assert_eq!(resolve(&soft_pop.content, &tv).style().border_radius, xl_radius);
+    }
+}
+
+#[test]
+fn chained_extend_layers_on_top_of_base_look_and_preset() {
+    let tv = Theme::DARK.to_theme_values();
+
+    let term_ext = RecipeTheme::for_platform_look(PlatformLook::Terminal)
+        .extend_badge(|_, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("px-3"));
+        })
+        .extend_badge(|_, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("pt-1"));
+        });
+    let badge_root = resolve(&term_ext.resolve_badge(&BadgeRecipeProps::default()).root, &tv);
+    assert_eq!(badge_root.style().border_width, 0.0, "preserves terminal border-0");
+    assert_eq!(badge_root.style().border_radius, 0.0, "preserves terminal rounded-none");
+    assert_eq!(badge_root.layout().padding.left, 12.0, "applies first extend px-3");
+    assert_eq!(badge_root.layout().padding.top, 4.0, "applies second extend pt-1");
+    assert_eq!(badge_root.layout().padding.bottom, 0.0, "preserves terminal py-0 bottom");
+
+    // Replacing badge recipe discards terminal badge tweaks without affecting terminal input.
+    let term_replaced = RecipeTheme::for_platform_look(PlatformLook::Terminal)
+        .with_badge_recipe(BadgeRecipe);
+    let replaced_badge = resolve(
+        &term_replaced.resolve_badge(&BadgeRecipeProps::default()).root,
+        &tv,
+    );
+    assert_eq!(replaced_badge.style().border_width, 1.0, "replaced badge uses plain BadgeRecipe");
+    let term_input = resolve(
+        &term_replaced.resolve_input(&InputRecipeProps::default()).field,
+        &tv,
+    );
+    assert_eq!(term_input.style().border_radius, 0.0, "unmodified input stays terminal-tuned");
+
+    // Extending on top of StylePreset::Soft layers over Soft's rounded-full button.
+    let soft_ext = RecipeTheme::for_preset(StylePreset::Soft).extend_button(|_, slots| {
+        slots.root = core::mem::take(&mut slots.root).merge(tw!("px-8"));
+    });
+    let btn_root = resolve(&soft_ext.resolve_button(&ButtonRecipeProps::default()).root, &tv);
+    assert!(btn_root.style().border_radius >= 999.0, "preserves Soft rounded-full");
+    assert_eq!(btn_root.layout().padding.left, 32.0, "applies extend px-8");
+
+    // Copy-on-write isolation when cloning a theme with overrides.
+    let shared = RecipeTheme::default().extend_badge(|_, slots| {
+        slots.root = core::mem::take(&mut slots.root).merge(tw!("px-5"));
+    });
+    let forked = shared.clone().extend_card(|_, slots| {
+        slots.root = core::mem::take(&mut slots.root).merge(tw!("p-8"));
+    });
+    assert_ne!(
+        resolve(&shared.resolve_card(&CardRecipeProps::default()).root, &tv).layout().padding.top,
+        32.0,
+        "cloning and extending card must not mutate the original RecipeTheme"
+    );
+    assert_eq!(
+        resolve(&forked.resolve_card(&CardRecipeProps::default()).root, &tv).layout().padding.top,
+        32.0
+    );
+    assert_eq!(
+        resolve(&forked.resolve_badge(&BadgeRecipeProps::default()).root, &tv).layout().padding.left,
+        20.0
+    );
+}
+
+#[test]
+fn recipe_theme_partial_eq_across_looks_presets_and_overrides() {
+    assert_eq!(RecipeTheme::default(), RecipeTheme::new());
+    assert_eq!(
+        RecipeTheme::for_platform_look(PlatformLook::Terminal),
+        RecipeTheme::for_platform_look(PlatformLook::Terminal),
+    );
+    assert_ne!(
+        RecipeTheme::for_platform_look(PlatformLook::Terminal),
+        RecipeTheme::for_platform_look(PlatformLook::Auto),
+    );
+    assert_eq!(
+        RecipeTheme::for_platform_look(PlatformLook::Auto),
+        RecipeTheme::default(),
+    );
+    assert_ne!(
+        RecipeTheme::for_preset(StylePreset::Soft),
+        RecipeTheme::for_preset(StylePreset::Precision),
+    );
+    assert_ne!(
+        RecipeTheme::for_preset(StylePreset::Shadcn),
+        RecipeTheme::for_preset(StylePreset::Editorial),
+    );
+    assert_eq!(
+        RecipeTheme::for_preset(StylePreset::Precision),
+        RecipeTheme::default(),
+    );
+    assert_eq!(
+        RecipeTheme::for_preset(StylePreset::HighContrast),
+        RecipeTheme::default(),
+    );
+
+    let ext_a = RecipeTheme::default().extend_badge(|_, _| {});
+    let ext_b = RecipeTheme::default().extend_badge(|_, _| {});
+    assert_eq!(ext_a, ext_a.clone());
+    assert_ne!(ext_a, RecipeTheme::default());
+    assert_ne!(ext_a, ext_b);
+
+    let with_a = RecipeTheme::default().with_badge_recipe(BadgeRecipe);
+    let with_b = RecipeTheme::default().with_badge_recipe(BadgeRecipe);
+    assert_eq!(with_a, with_a.clone());
+    assert_ne!(with_a, RecipeTheme::default());
+    assert_ne!(with_a, with_b);
+
+    let term_ext = RecipeTheme::for_platform_look(PlatformLook::Terminal).extend_badge(|_, _| {});
+    assert_ne!(term_ext, RecipeTheme::for_platform_look(PlatformLook::Terminal));
+    assert_ne!(term_ext, ext_a);
 }

@@ -72,7 +72,7 @@ pub fn Combobox(
     } = slots;
 
     let resolve_cb = move |props: &ComboboxRecipeProps| match recipe_theme {
-        Some(sig) => sig.with(|rt| (rt.combobox)(props)),
+        Some(sig) => sig.with(|rt| rt.resolve_combobox(props)),
         None => ComboboxRecipe.resolve_slots(props),
     };
 

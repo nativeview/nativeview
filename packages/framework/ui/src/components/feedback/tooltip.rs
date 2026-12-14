@@ -267,7 +267,7 @@ pub fn Tooltip(
             wrapper_trigger: ctx_wrapper_trigger.get(),
         };
         match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.tooltip)(&props)),
+            Some(sig) => sig.with(|rt| rt.resolve_tooltip(&props)),
             None => TooltipRecipe.resolve_slots(&props),
         }
     };
