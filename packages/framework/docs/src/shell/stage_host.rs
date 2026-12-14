@@ -23,8 +23,8 @@ use crate::tokens::{card_radius, surface};
 /// whenever `state.active_route()` changes, without touching any enclosing persistent stage.
 fn reading_column_view(state: DocsState) -> AnyView {
     let article_view = Match::new(
-        move || state.active_route(),
-        move |_: &DocsRoute| {
+        move || (state.active_route(), state.signals.api_index_rev().get()),
+        move |_: &(DocsRoute, u64)| {
             if state.with_untracked(|s| s.is_api_route()) {
                 AnyView::new(ApiPageView::new())
             } else if let Some(compiled_page) = state.with_untracked(|s| s.current_page().cloned())

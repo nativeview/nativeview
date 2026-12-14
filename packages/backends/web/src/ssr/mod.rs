@@ -89,9 +89,13 @@ impl SsrDocumentOptions {
         self
     }
 
-    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs are ignored.
+    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
+    /// containing ASCII control characters are ignored.
     pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
-        self.favicon = non_empty_string(href.into().trim());
+        let raw = href.into();
+        let trimmed = raw.trim();
+        self.favicon = (!trimmed.is_empty() && !trimmed.bytes().any(|b| b.is_ascii_control()))
+            .then(|| trimmed.to_owned());
         self
     }
 
@@ -116,6 +120,12 @@ pub(crate) fn non_empty_string(value: impl Into<String>) -> Option<String> {
 }
 
 fn favicon_mime_type(href: &str) -> Option<&'static str> {
+    if href
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
+    {
+        return None;
+    }
     let path = href.split(['?', '#']).next().unwrap_or(href);
     let (_, ext) = path.rsplit_once('.')?;
     if ext.eq_ignore_ascii_case("svg") {
@@ -303,7 +313,12 @@ impl WebBackend {
                 doc.push_str("\">");
             }
         }
-        if let Some(href) = opts.favicon.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(href) = opts
+            .favicon
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.bytes().any(|b| b.is_ascii_control()))
+        {
             doc.push_str("<link rel=\"icon\"");
             if let Some(mime) = favicon_mime_type(href) {
                 doc.push_str(" type=\"");

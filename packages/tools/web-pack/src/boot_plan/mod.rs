@@ -359,8 +359,12 @@ impl WebBootPlan {
             if !trimmed.is_empty() && !contains_header_control_chars(trimmed) {
                 let href = if trimmed.starts_with("http://")
                     || trimmed.starts_with("https://")
+                    || trimmed.starts_with("//")
                     || trimmed.starts_with('/')
                     || trimmed.starts_with("./")
+                    || trimmed
+                        .get(..5)
+                        .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
                 {
                     trimmed.to_owned()
                 } else {
@@ -413,6 +417,12 @@ impl WebBootPlan {
 }
 
 fn favicon_mime_type(href: &str) -> Option<&'static str> {
+    if href
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
+    {
+        return None;
+    }
     let path = href.split(['?', '#']).next().unwrap_or(href);
     let (_, ext) = path.rsplit_once('.')?;
     if ext.eq_ignore_ascii_case("svg") {

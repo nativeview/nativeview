@@ -53,13 +53,18 @@ fn fetch_binary_index(
     in_flight.set(true);
 
     let in_flight_err = Rc::clone(&in_flight);
+    let unavailable_err = unavailable.clone();
     let url_err = url.clone();
     let on_err = Closure::once_into_js(move |err: JsValue| {
         in_flight_err.set(false);
+        if let Some(ref flag) = unavailable_err {
+            flag.set(true);
+        }
         warn_fetch(tag, &format!("fetch '{url_err}' rejected: {err:?}"));
     });
 
     let in_flight_resp = Rc::clone(&in_flight);
+    let unavailable_resp = unavailable.clone();
     let url_resp = url.clone();
     let on_resp = Closure::once_into_js(move |val: JsValue| {
         if session.upgrade().is_none() {
@@ -68,34 +73,44 @@ fn fetch_binary_index(
         }
         let Ok(resp) = val.dyn_into::<web_sys::Response>() else {
             in_flight_resp.set(false);
+            if let Some(ref flag) = unavailable_resp {
+                flag.set(true);
+            }
             warn_fetch(tag, &format!("unexpected non-Response payload from '{url_resp}'"));
             return;
         };
         if !resp.ok() {
             in_flight_resp.set(false);
-            if resp.status() == 404
-                && let Some(ref flag) = unavailable
-            {
+            if let Some(ref flag) = unavailable_resp {
                 flag.set(true);
-            } else {
+            }
+            if resp.status() != 404 {
                 warn_fetch(tag, &format!("GET '{url_resp}' returned HTTP {}", resp.status()));
             }
             return;
         }
         let Ok(buf_promise) = resp.array_buffer() else {
             in_flight_resp.set(false);
+            if let Some(ref flag) = unavailable_resp {
+                flag.set(true);
+            }
             warn_fetch(tag, &format!("failed to read ArrayBuffer from '{url_resp}'"));
             return;
         };
 
         let in_flight_buf_err = Rc::clone(&in_flight_resp);
+        let unavailable_buf_err = unavailable_resp.clone();
         let url_buf_err = url_resp.clone();
         let on_buf_err = Closure::once_into_js(move |err: JsValue| {
             in_flight_buf_err.set(false);
+            if let Some(ref flag) = unavailable_buf_err {
+                flag.set(true);
+            }
             warn_fetch(tag, &format!("arrayBuffer() for '{url_buf_err}' rejected: {err:?}"));
         });
 
         let in_flight_buf = Rc::clone(&in_flight_resp);
+        let unavailable_buf = unavailable_resp.clone();
         let on_buf = Closure::once_into_js(move |buf: JsValue| {
             in_flight_buf.set(false);
             if session.upgrade().is_none() {
@@ -107,7 +122,12 @@ fn fetch_binary_index(
             let bytes = js_sys::Uint8Array::new(&buf).to_vec();
             match install(&host_strong, &bytes) {
                 Ok(_) => schedule_session_repaint(session),
-                Err(err) => warn_fetch(tag, &format!("failed to decode '{url_resp}': {err}")),
+                Err(err) => {
+                    if let Some(ref flag) = unavailable_buf {
+                        flag.set(true);
+                    }
+                    warn_fetch(tag, &format!("failed to decode '{url_resp}': {err}"));
+                }
             }
         });
 
@@ -125,6 +145,7 @@ pub(super) fn fetch_and_install_search_index(
     host: Weak<DocsHost>,
     session: Weak<RefCell<DocsWebSession>>,
     in_flight: Rc<Cell<bool>>,
+    unavailable: Rc<Cell<bool>>,
 ) {
     fetch_binary_index(
         "search-index",
@@ -132,7 +153,7 @@ pub(super) fn fetch_and_install_search_index(
         host,
         session,
         in_flight,
-        None,
+        Some(unavailable),
         |h, bytes| h.install_search_index_bytes(bytes).map_err(|e| e.to_string()),
     );
 }

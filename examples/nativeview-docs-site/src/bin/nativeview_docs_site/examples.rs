@@ -87,7 +87,12 @@ pub(crate) fn stage_example_apps(
                         slug_dir.join("manifest.json").display()
                     )
                 })?;
-                if hash_dir.is_empty() || js_rel.split('/').any(|seg| seg.is_empty() || seg == "..") {
+                if hash_dir.is_empty()
+                    || js_rel.contains('\\')
+                    || js_rel
+                        .split('/')
+                        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+                {
                     return Err(format!("invalid manifest js path '{js_rel}'"));
                 }
                 let src_hash = slug_dir.join(hash_dir);
@@ -96,6 +101,14 @@ pub(crate) fn stage_example_apps(
                         "manifest {} points to missing dir {}",
                         slug_dir.join("manifest.json").display(),
                         src_hash.display()
+                    ));
+                }
+                let src_entry = slug_dir.join(&js_rel);
+                if !src_entry.is_file() {
+                    return Err(format!(
+                        "manifest {} points to missing entry {}",
+                        slug_dir.join("manifest.json").display(),
+                        src_entry.display()
                     ));
                 }
                 copy_dir_recursive(&src_hash, &island_out.join(hash_dir))?;
@@ -130,7 +143,13 @@ fn parse_manifest_js(manifest_path: &Path) -> Result<String, String> {
         .map_err(|e| format!("invalid JSON in {}: {e}", manifest_path.display()))?;
     val.get("js")
         .and_then(serde_json::Value::as_str)
-        .map(|s| s.trim_start_matches('/').to_string())
+        .map(|s| {
+            let mut trimmed = s.trim();
+            while let Some(rest) = trimmed.strip_prefix("./").or_else(|| trimmed.strip_prefix('/')) {
+                trimmed = rest;
+            }
+            trimmed.to_string()
+        })
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("manifest {} missing string \"js\" field", manifest_path.display()))
 }

@@ -78,6 +78,7 @@ pub(super) struct DocsWebSession {
     last_route: String,
     last_anchor_seq: u64,
     search_fetch_in_flight: Rc<Cell<bool>>,
+    search_fetch_unavailable: Rc<Cell<bool>>,
     api_fetch_in_flight: Rc<Cell<bool>>,
     api_fetch_unavailable: Rc<Cell<bool>>,
     persisted_mode: ThemeMode,
@@ -222,12 +223,14 @@ impl DocsWebSession {
         if search_open
             && search_source != SearchIndexSource::BinaryFetched
             && !self.search_fetch_in_flight.get()
+            && !self.search_fetch_unavailable.get()
         {
             fetch_and_install_search_index(
                 &self.base_path,
                 Rc::downgrade(&self.host),
                 self.self_weak.clone(),
                 Rc::clone(&self.search_fetch_in_flight),
+                Rc::clone(&self.search_fetch_unavailable),
             );
         }
 
@@ -482,6 +485,7 @@ pub fn hydrate_docs_app(
     let (app, direct) = mount_app(&host, initial_route.as_str(), base_path, actual_vp);
 
     let search_fetch_in_flight = Rc::new(Cell::new(false));
+    let search_fetch_unavailable = Rc::new(Cell::new(false));
     let api_fetch_in_flight = Rc::new(Cell::new(false));
     let api_fetch_unavailable = Rc::new(Cell::new(false));
     let waker = Waker::from(Arc::new(DocsSessionWaker));
@@ -496,6 +500,7 @@ pub fn hydrate_docs_app(
         last_route: initial_route.as_str().to_string(),
         last_anchor_seq: 0,
         search_fetch_in_flight,
+        search_fetch_unavailable,
         api_fetch_in_flight,
         api_fetch_unavailable,
         persisted_mode,
@@ -592,5 +597,9 @@ pub fn hydrate_docs_app(
 /// API symbol links from `api.nv-api`.
 fn route_needs_api_index(route: &str) -> bool {
     let trimmed = route.trim().trim_end_matches('/');
-    trimmed == "/docs" || trimmed.starts_with("/docs/")
+    let prefix = crate::site::DOCS_ROUTE_PREFIX.trim_end_matches('/');
+    trimmed == prefix
+        || trimmed
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
 }

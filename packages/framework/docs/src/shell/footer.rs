@@ -24,8 +24,8 @@ pub fn Breadcrumbs() -> impl View {
     let state = use_docs_state();
 
     Match::new(
-        move || state.active_route(),
-        move |_: &DocsRoute| {
+        move || (state.active_route(), state.signals.api_index_rev().get()),
+        move |_: &(DocsRoute, u64)| {
             let base_path = state.with_untracked(|s| s.config.base_path.clone());
             let mut trail = state.breadcrumbs();
             trail.pop();
@@ -119,8 +119,8 @@ pub fn PageFooter() -> impl View {
     let state = use_docs_state();
 
     Match::new(
-        move || state.active_route(),
-        move |_: &DocsRoute| {
+        move || (state.active_route(), state.signals.api_index_rev().get()),
+        move |_: &(DocsRoute, u64)| {
             let (prev_next, config, edit_url) = state.with_untracked(|s| {
                 let edit = s
                     .current_page()
