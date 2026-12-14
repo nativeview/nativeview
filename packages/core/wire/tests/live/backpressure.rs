@@ -1,5 +1,34 @@
 use super::*;
 
+async fn accept_nv_ws(
+    stream: tokio::net::TcpStream,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    tokio_tungstenite::tungstenite::Error,
+> {
+    tokio_tungstenite::accept_hdr_async(
+        stream,
+        |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+         mut resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
+            if req
+                .headers()
+                .get(tokio_tungstenite::tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|s| s.split(',').any(|p| p.trim() == nativeview_wire::NV_WS_SUBPROTOCOL))
+            {
+                resp.headers_mut().insert(
+                    tokio_tungstenite::tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL,
+                    tokio_tungstenite::tungstenite::http::HeaderValue::from_static(
+                        nativeview_wire::NV_WS_SUBPROTOCOL,
+                    ),
+                );
+            }
+            Ok(resp)
+        },
+    )
+    .await
+}
+
 #[test]
 fn terminal_auth_rejection_stops_retrying_and_surfaces_error() {
     let server = NvWireServer::bind_sync(NvWireServerConfig::new(
@@ -122,14 +151,14 @@ fn pre_hello_ack_close_retries_as_connect_not_terminal_auth() {
         rt.block_on(async move {
             // Attempt 1: upgrade WS, read Hello, close immediately BEFORE HelloAck!
             if let Ok((stream, _)) = listener.accept().await
-                && let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await
+                && let Ok(mut ws) = accept_nv_ws(stream).await
             {
                 let _ = ws.next().await;
                 let _ = ws.close(None).await;
             }
             // Attempt 2: upgrade WS, read Hello, send Ping + valid HelloAck + SceneKeyframe!
             if let Ok((stream, _)) = listener.accept().await
-                && let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await
+                && let Ok(mut ws) = accept_nv_ws(stream).await
             {
                 let _ = ws.next().await;
                 let _ = ws.send(Message::Ping(vec![1, 2, 3].into())).await;
@@ -402,7 +431,7 @@ fn outbound_backpressure_drops_excess_events_without_disconnecting_healthy_sessi
             let Ok((stream, _)) = listener.accept().await else {
                 return;
             };
-            let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+            let Ok(mut ws) = accept_nv_ws(stream).await else {
                 return;
             };
             // Read Hello and send HelloAck, then STOP reading so TCP send buffer + bounded client
