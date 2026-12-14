@@ -2,7 +2,7 @@
 
 use core::ops::Range;
 
-use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
+use nativeview_reactive::{LocalSignal, ReadSignal, Signal, StoredValue, untrack};
 use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::UserScrollState;
@@ -99,6 +99,8 @@ pub struct VirtualGrid2DController {
 impl VirtualGrid2DController {
     /// Creates a [`VirtualGrid2DController`] from `config`.
     pub fn new(config: Grid2DControllerConfig) -> Self {
+        let persisted_scroll = Signal::new((0.0f64, 0.0f64));
+        let restored = persisted_scroll.peek();
         let eng = Grid2DEngine::new(config);
         let signals = Grid2DSignals {
             scroll_x: LocalSignal::new(0.0),
@@ -118,11 +120,19 @@ impl VirtualGrid2DController {
             frozen_row_keys: LocalSignal::new(Vec::with_capacity(32)),
             frozen_col_keys: LocalSignal::new(Vec::with_capacity(32)),
             frozen_corner_keys: LocalSignal::new(Vec::with_capacity(8)),
+            persisted_scroll,
         };
-        Self {
+        let ctrl = Self {
             engine: StoredValue::new(eng),
             signals,
+        };
+        if restored.0.is_finite()
+            && restored.1.is_finite()
+            && (restored.0 > 0.0 || restored.1 > 0.0)
+        {
+            ctrl.scroll_to_offset(restored.0, restored.1);
         }
+        ctrl
     }
 
     /// Shorthand creating a `row_count × col_count` controller with default configuration.

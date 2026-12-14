@@ -3,9 +3,9 @@
 
 use core::ops::Range;
 
-use nativeview_reactive::{Callback, LocalSignal, untrack};
+use nativeview_reactive::{Callback, FlatState, FlatStateOwned, LocalSignal, Signal, SlabData, untrack};
 
-use crate::anchor::{ReconcileTrigger, RevealPhase};
+use crate::anchor::{AnchorSnapshot, ReconcileTrigger, RevealPhase};
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{Axis, InlineDirection, ItemCatalog, ItemSpanProvider};
 use crate::px::{Px16, Px16Sum};
@@ -206,6 +206,112 @@ pub(crate) struct MountedItemInit {
     pub load_state: ItemLoadState,
 }
 
+/// Flat `StateSlab`-persisted semantic [`AnchorSnapshot`] for `VirtualList` restoration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PersistedAnchor {
+    pub present: bool,
+    pub key: u64,
+    pub last_index: u64,
+    pub edge_offset_px16: i64,
+    pub anchor_end_edge: bool,
+}
+
+impl PersistedAnchor {
+    pub const NONE: Self = Self {
+        present: false,
+        key: 0,
+        last_index: 0,
+        edge_offset_px16: 0,
+        anchor_end_edge: false,
+    };
+
+    #[inline]
+    pub const fn from_snapshot(snap: AnchorSnapshot) -> Self {
+        Self {
+            present: true,
+            key: snap.key.raw(),
+            last_index: snap.last_index as u64,
+            edge_offset_px16: snap.edge_offset_px16,
+            anchor_end_edge: snap.anchor_end_edge,
+        }
+    }
+
+    #[inline]
+    pub const fn to_snapshot(self) -> Option<AnchorSnapshot> {
+        if !self.present {
+            return None;
+        }
+        Some(AnchorSnapshot {
+            key: ItemKey(self.key),
+            last_index: self.last_index as usize,
+            edge_offset_px16: self.edge_offset_px16,
+            anchor_end_edge: self.anchor_end_edge,
+        })
+    }
+}
+
+impl FlatState for PersistedAnchor {
+    const TYPE_TAG: u64 = nativeview_abi::xxh64(b"nv.vlist.persisted_anchor.v1", 0);
+    type View<'a> = Self;
+
+    fn write_to_slab(&self, words: &mut Vec<u32>, _bytes: &mut Vec<u8>) {
+        self.encode_words(words);
+    }
+
+    fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a> {
+        let Some(w) = data.as_words() else {
+            return Self::NONE;
+        };
+        if w.len() != 7 {
+            return Self::NONE;
+        }
+        Self::view_from_words(w).0
+    }
+
+    fn validate_slab_bytes(data: SlabData<'_>) -> bool {
+        data.as_words().is_some_and(|w| w.len() == 7)
+    }
+
+    fn encode_words(&self, out: &mut Vec<u32>) {
+        let flags = u32::from(self.present) | (u32::from(self.anchor_end_edge) << 1);
+        out.push(flags);
+        out.push(self.key as u32);
+        out.push((self.key >> 32) as u32);
+        out.push(self.last_index as u32);
+        out.push((self.last_index >> 32) as u32);
+        let edge_bits = self.edge_offset_px16 as u64;
+        out.push(edge_bits as u32);
+        out.push((edge_bits >> 32) as u32);
+    }
+
+    fn validate_words(words: &[u32]) -> Option<usize> {
+        (words.len() >= 7).then_some(7)
+    }
+
+    fn view_from_words<'a>(words: &'a [u32]) -> (Self::View<'a>, usize) {
+        (
+            Self {
+                present: (words[0] & 1) != 0,
+                anchor_end_edge: (words[0] & 2) != 0,
+                key: u64::from(words[1]) | (u64::from(words[2]) << 32),
+                last_index: u64::from(words[3]) | (u64::from(words[4]) << 32),
+                edge_offset_px16: (u64::from(words[5]) | (u64::from(words[6]) << 32)) as i64,
+            },
+            7,
+        )
+    }
+}
+
+impl FlatStateOwned for PersistedAnchor {
+    fn from_slab(data: SlabData<'_>) -> Self {
+        Self::view_from_slab(data)
+    }
+
+    fn decode_words(words: &[u32]) -> Option<(Self, usize)> {
+        (words.len() >= 7).then(|| Self::view_from_words(words))
+    }
+}
+
 /// Reactive signals owned by [`super::controller::VirtualListController`] and updated in one
 /// `batch` per sync.
 #[derive(Clone, Copy)]
@@ -225,6 +331,7 @@ pub(crate) struct ControllerSignals {
     pub slot_order: LocalSignal<Vec<SlotId>>,
     pub sticky_placements: LocalSignal<Vec<StickyHeaderPlacement>>,
     pub sticky_scroll_px16: LocalSignal<Px16Sum>,
+    pub persisted_anchor: Signal<PersistedAnchor>,
 }
 
 /// Optional user callbacks wired from [`super::list::VirtualList`] into the controller.

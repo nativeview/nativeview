@@ -2,7 +2,7 @@
 
 use core::ops::Range;
 
-use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
+use nativeview_reactive::{LocalSignal, ReadSignal, Signal, StoredValue, untrack};
 use nativeview_view::{AnyView, IntoAnyView, Node, PostDispatchHookId};
 
 use crate::anchor::UserScrollState;
@@ -66,18 +66,37 @@ pub struct SliverController {
 impl SliverController {
     /// Creates a [`SliverController`] from `config`.
     pub fn new(config: SliverControllerConfig) -> Self {
-        let eng = SliverEngine::new(config);
+        let persisted_scroll = Signal::new(0.0f64);
+        let restored = persisted_scroll.peek();
+        let mut eng = SliverEngine::new(config);
+        if restored.is_finite() && restored > 0.0 {
+            eng.scroll_px16 = Px16Sum::from_f64(restored);
+        }
         let signals = SliverSignals {
-            scroll_offset: LocalSignal::new(0.0),
+            scroll_offset: LocalSignal::new(if restored.is_finite() && restored > 0.0 {
+                restored
+            } else {
+                0.0
+            }),
             total_extent: LocalSignal::new(eng.coordinator.total_extent().to_f64()),
             viewport_main: LocalSignal::new(0.0),
             viewport_cross: LocalSignal::new(0.0),
             sliver_count: LocalSignal::new(0),
             visible_sliver_range: LocalSignal::new(0..0),
-            scroll_cmd: LocalSignal::new(ScrollCommand::default()),
+            scroll_cmd: LocalSignal::new(if restored.is_finite() && restored > 0.0 {
+                let (req_x, req_y) = match config.axis {
+                    Axis::Vertical => (None, Some(restored as f32)),
+                    Axis::Horizontal => (Some(restored as f32), None),
+                };
+                eng.req_seq = 1;
+                ScrollCommand { req_x, req_y, seq: 1 }
+            } else {
+                ScrollCommand::default()
+            }),
             box_keys: LocalSignal::new(Vec::with_capacity(16)),
             item_keys: LocalSignal::new(Vec::with_capacity(128)),
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),
+            persisted_scroll,
         };
         Self {
             engine: StoredValue::new(eng),

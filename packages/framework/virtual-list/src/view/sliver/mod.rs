@@ -173,7 +173,8 @@ pub fn SliverScrollView(
         .with(
             ScrollProps::new()
                 .axes(scroll_axes)
-                .overflow_anchor(OverflowAnchor::None),
+                .overflow_anchor(OverflowAnchor::None)
+                .restore_scroll(false),
         )
         .with(table_effect(
             move || signals.total_extent.get() as f32,

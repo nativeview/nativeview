@@ -283,7 +283,8 @@ pub fn VirtualGrid2D(
         .with(
             ScrollProps::new()
                 .axes(ScrollAxes::Both)
-                .overflow_anchor(OverflowAnchor::None),
+                .overflow_anchor(OverflowAnchor::None)
+                .restore_scroll(false),
         )
         .with(table_effect(
             move || {

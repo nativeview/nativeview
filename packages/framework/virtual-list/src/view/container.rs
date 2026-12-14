@@ -236,7 +236,8 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         .with(
             ScrollProps::new()
                 .axes(scroll_axes)
-                .overflow_anchor(OverflowAnchor::None),
+                .overflow_anchor(OverflowAnchor::None)
+                .restore_scroll(false),
         )
         .with(table_effect(
             move || signals.spacers.get(),
