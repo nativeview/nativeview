@@ -234,4 +234,12 @@ public final class AppleWidgetsHost: HybridWidgetsHostHost, @unchecked Sendable 
         let finalStateB64 = try NvLiveActivityPayload.encodeStateB64(req.finalStateBytes)
         try liveActivities.end(req: req, finalStateB64: finalStateB64)
     }
+
+    public func liveActivityCapabilities(surface _: NvSurfaceToken) throws -> LiveActivityCapabilities {
+        liveActivities.capabilities()
+    }
+
+    public func activeLiveActivities(surface _: NvSurfaceToken) throws -> [ActiveLiveActivityInfo] {
+        liveActivities.activeActivities()
+    }
 }

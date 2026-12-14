@@ -40,6 +40,80 @@ pub mod ffi {
         pub color_rgba: u32,
     }
 
+    /// One milestone point along a Live Update progress track (Android 16+ `Notification.ProgressStyle.Point`).
+    #[nv_hybrid_struct]
+    pub struct LiveActivityPoint {
+        /// Normalized position along the progress track (`0.0..=1.0`).
+        pub position: f32,
+        /// Optional packed RGBA color (`0xRRGGBBAA`) for the milestone marker.
+        pub color_rgba: Option<u32>,
+    }
+
+    /// Live chronometer or countdown timer rendered alongside a Live Activity / Live Update.
+    #[nv_hybrid_struct]
+    pub struct LiveActivityTimer {
+        /// Reference timestamp in Unix epoch milliseconds UTC (`Notification.Builder.setWhen`).
+        pub target_unix_ms: i64,
+        /// `true` for a countdown timer (`setChronometerCountDown(true)`), `false` for elapsed count-up.
+        pub count_down: bool,
+    }
+
+    /// Interactive action button rendered on a Live Activity / Live Update notification.
+    #[nv_hybrid_struct]
+    pub struct LiveActivityAction {
+        /// Deterministic non-empty action identifier returned in `live_activity_action`.
+        pub id: String,
+        /// Visible button label.
+        pub label: String,
+        /// Optional deep-link URI opened when the action is tapped.
+        pub url: Option<String>,
+        /// Brings the app to the foreground when activated (`false` dispatches in the background).
+        pub foreground: bool,
+    }
+
+    /// Host capability & runtime status for OS Live Activities / Live Updates.
+    #[repr(C)]
+    #[nv_hybrid_struct(size = 8)]
+    pub struct LiveActivityCapabilities {
+        /// Host OS supports Live Activities / Live Updates (iOS ActivityKit, Android Live Updates).
+        #[offset(0)]
+        pub supported: bool,
+        /// User / OS currently allows posting Live Activities (`areActivitiesEnabled` / notifications enabled).
+        #[offset(1)]
+        pub enabled: bool,
+        /// OS currently allows promoted status-bar / always-on-display Live Updates (Android 16+ `canPostPromotedNotifications()`, `enabled` on iOS).
+        #[offset(2)]
+        pub promoted_enabled: bool,
+        /// Host supports segmented `Notification.ProgressStyle` and milestone points (Android 16+).
+        #[offset(3)]
+        pub supports_progress_style: bool,
+        /// Host supports remote push updates for Live Activities.
+        #[offset(4)]
+        pub supports_remote_push: bool,
+        /// Reserved; always `0`.
+        #[offset(5)]
+        pub reserved0: u8,
+        /// Reserved; always `0`.
+        #[offset(6)]
+        pub reserved1: u8,
+        /// Reserved; always `0`.
+        #[offset(7)]
+        pub reserved2: u8,
+    }
+
+    /// Summary of one currently active Live Activity / Live Update tracked by the host.
+    #[nv_hybrid_struct]
+    pub struct ActiveLiveActivityInfo {
+        /// Host-assigned activity identifier returned by `start_live_activity`.
+        pub activity_id: String,
+        /// Logical Live Activity kind.
+        pub kind: String,
+        /// Latest applied monotonic content revision.
+        pub rev: u64,
+        /// Whether the OS currently marks this Live Activity as promoted (`hasPromotableCharacteristics()` on Android 16+, `true` on iOS).
+        pub is_promoted: bool,
+    }
+
     /// Semantic summary for OS surfaces rendering Live Activities from structured fields
     /// (e.g. Android 16+ Live Updates `Notification.ProgressStyle`).
     #[nv_hybrid_struct]
@@ -56,6 +130,22 @@ pub mod ffi {
         pub accent_rgba: Option<u32>,
         /// Optional segmented progress track breakdown.
         pub segments: Vec<LiveActivitySegment>,
+        /// Optional milestone points along the progress track (Android 16+ `ProgressStyle.Point`).
+        pub points: Vec<LiveActivityPoint>,
+        /// Optional override for `ProgressStyle.setStyledByProgress` (`None` preserves OS default `true`).
+        pub styled_by_progress: Option<bool>,
+        /// Optional tracker icon URI (`res://drawable/<name>`, `file://...`, or `android.resource://...`).
+        pub tracker_icon_uri: Option<String>,
+        /// Optional start icon URI for the progress track.
+        pub start_icon_uri: Option<String>,
+        /// Optional end icon URI for the progress track.
+        pub end_icon_uri: Option<String>,
+        /// Optional live chronometer or countdown timer.
+        pub timer: Option<LiveActivityTimer>,
+        /// Optional deep-link URI opened when tapping the Live Update notification body.
+        pub url: Option<String>,
+        /// Optional interactive action buttons (capped at `MAX_LIVE_ACTIVITY_ACTIONS`).
+        pub actions: Vec<LiveActivityAction>,
     }
 
     /// Parameters for starting a new Live Activity (`state_bytes.len() <= 2400`).
@@ -134,6 +224,10 @@ pub mod ffi {
         fn update_live_activity(&self, req: LiveActivityUpdateRequest) -> Result<(), NvModStatus>;
         /// Ends an existing Live Activity with a final content state and dismissal policy.
         fn end_live_activity(&self, req: LiveActivityEndRequest) -> Result<(), NvModStatus>;
+        /// Queries host support and current OS permission/promotion status for Live Activities.
+        fn live_activity_capabilities(&self) -> Result<LiveActivityCapabilities, NvModStatus>;
+        /// Enumerates currently active Live Activities / Live Updates tracked by the host.
+        fn active_live_activities(&self) -> Result<Vec<ActiveLiveActivityInfo>, NvModStatus>;
 
         /// Fired when the set of pinned/configured widgets changes on the device.
         #[event]
@@ -144,6 +238,14 @@ pub mod ffi {
         /// Fired when ActivityKit issues or rotates an iOS 17.2+ push-to-start APNs token.
         #[event]
         fn live_activity_push_to_start_token(&self, token_hex: String);
+        /// Fired when the user taps an action button on a Live Activity / Live Update notification.
+        #[event]
+        fn live_activity_action(
+            &self,
+            activity_id: String,
+            action_id: String,
+            url: Option<String>,
+        );
     }
 }
 

@@ -133,8 +133,21 @@ final class NativeViewWidgetsHostAppleTests: XCTestCase {
             shortCriticalText: "18m",
             progress: 0.72,
             accentRgba: 0xF59E_0BFF,
-            segments: [LiveActivitySegment(length: 72, colorRgba: 0xF59E_0BFF)]
+            segments: [LiveActivitySegment(length: 72, colorRgba: 0xF59E_0BFF)],
+            points: [LiveActivityPoint(position: 0.5, colorRgba: 0x10B9_81FF)],
+            styledByProgress: true,
+            trackerIconUri: "res://drawable/ic_sun",
+            startIconUri: nil,
+            endIconUri: nil,
+            timer: LiveActivityTimer(targetUnixMs: 1_700_003_600_000, countDown: true),
+            url: "myapp://sun/1",
+            actions: [LiveActivityAction(id: "mute", label: "Mute", url: nil, foreground: false)]
         )
+        let caps = try hostWithGroup.liveActivityCapabilities(surface: surface)
+        #if !os(iOS)
+        XCTAssertFalse(caps.supported)
+        XCTAssertTrue(try hostWithGroup.activeLiveActivities(surface: surface).isEmpty)
+        #endif
         let reqWithSummary = LiveActivityStartRequest(
             kind: "daytime",
             instanceId: "sun-1",

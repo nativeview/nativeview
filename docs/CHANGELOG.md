@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android Live Updates Full Feature Set & `WidgetsHost` Live Activity Parity (`packages/modules/widgets`, `packages/modules/notifications`)
+
+- **Extended `WidgetsHostSpec` & cross-language ABI (`packages/modules/widgets/src/{spec,lib}.rs`)**: added `LiveActivityPoint`, `LiveActivityTimer`, `LiveActivityAction`, `LiveActivityCapabilities`, `ActiveLiveActivityInfo`, extended `LiveActivitySummary` (`points`, `styled_by_progress`, `tracker/start/end_icon_uri`, `timer`, `url`, `actions`), and added `live_activity_capabilities()`, `active_live_activities()`, and the `live_activity_action` event across Rust, C++, Swift, TypeScript, and Dart.
+- **Android Live Updates (`packages/modules/widgets/android/`)**: implemented API 36+ `Notification.ProgressStyle.Point` milestones, `setStyledByProgress`, URI-resolved `tracker`/`start`/`end` icons, chronometer/countdown timers, body-tap deep-link/launcher `PendingIntent`s, Android 12+ trampoline-safe foreground action dispatch (`NvWidgetsHost.handleLaunchIntent`), background `NvLiveUpdateActionReceiver`, atomic `WireCodec` persistence (`LiveUpdateStore` reconciled with `NotificationManager.getActiveNotifications()`), `canPostPromotedNotifications()` / `hasPromotableCharacteristics()` queries, and FCM push-to-update (`LiveUpdatePushHandler` + zero-coupling `NativeNotificationsHost.RemotePushDataHandler` hook).
+- **Platform parity & live verification**: updated Apple (`Core.swift`, `LiveActivityBridge.swift` filtering to `.active || .stale`), Windows (`winrt_host.hpp`), Dart tests, JNI CheckJNI tests, and verified live on Android 15 (`Scheit_Pixel_35`) with visual screenshot inspection.
+
+---
+
 ## Fast Local Android `apksim` Runner (`android-sim`) (`packages/tools/cli`, `scripts/lib/android-emu-e2e.sh`)
 
 - **CLI `android-sim` target (`packages/tools/cli/src/build/android/apksim.rs`, `build/{target,pipeline,plan_format}.rs`, `dev/launch.rs`, `doctor.rs`)**: added `--target android-sim` to `nv build`, `nv run`, and `nv dev` (plus `android` CLI detection in `nv doctor`). Runs built View/Compose APKs directly on macOS arm64 and Linux x86_64 via `ANDROID_CLI_APKSIM=1 android apksim` without booting an AVD/emulator, forwarding `--device <profile>`, `--headless`, extra `apksim` args after `--`, and `pair_connect` / `pair_token` launch intent extras (detached in `nv dev` so the hot-reload watch loop keeps running).

@@ -6,7 +6,7 @@
 // - `sharedContainerDir`: returns the MSIX shared local container directory (`widget-state.nv` +
 //   `outbox/`).
 // - `startLiveActivity` / `updateLiveActivity` / `endLiveActivity`: honestly report
-//   `NV_MOD_UNSUPPORTED` (ActivityKit Live Activities are iOS-only).
+//   `NV_MOD_UNSUPPORTED` (Windows has no OS Live Activity / Live Update surface).
 #pragma once
 
 #include <functional>
@@ -151,6 +151,14 @@ class WindowsWidgetsHost final : public hybrid::HybridWidgetsHostHost {
   void endLiveActivity(NvSurfaceToken /*surface*/,
                        const hybrid::LiveActivityEndRequest& /*req*/) override {
     throw host::DirectError(NV_MOD_UNSUPPORTED, "Live Activities are not supported on Windows");
+  }
+
+  hybrid::LiveActivityCapabilities liveActivityCapabilities(NvSurfaceToken /*surface*/) override {
+    return hybrid::LiveActivityCapabilities{false, false, false, false, false, 0, 0, 0};
+  }
+
+  std::vector<hybrid::ActiveLiveActivityInfo> activeLiveActivities(NvSurfaceToken /*surface*/) override {
+    return {};
   }
 
  private:

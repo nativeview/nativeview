@@ -37,8 +37,11 @@ class WidgetsHostJavaBridge {
     start_live_ = env->GetStaticMethodID(cls, "startLiveActivityFromNative", "(J[B[I)Ljava/lang/String;");
     update_live_ = env->GetStaticMethodID(cls, "updateLiveActivityFromNative", "(J[B)I");
     end_live_ = env->GetStaticMethodID(cls, "endLiveActivityFromNative", "(J[B)I");
+    live_caps_ = env->GetStaticMethodID(cls, "liveActivityCapabilitiesFromNative", "(J)[B");
+    active_live_ = env->GetStaticMethodID(cls, "activeLiveActivitiesFromNative", "(J)[B");
     if (reload_ == nullptr || active_ == nullptr || dir_ == nullptr ||
-        start_live_ == nullptr || update_live_ == nullptr || end_live_ == nullptr) {
+        start_live_ == nullptr || update_live_ == nullptr || end_live_ == nullptr ||
+        live_caps_ == nullptr || active_live_ == nullptr) {
       env->ExceptionClear();
       return false;
     }
@@ -50,7 +53,7 @@ class WidgetsHostJavaBridge {
     JNIEnv* env = nullptr;
     jclass cls = nullptr;
     jmethodID mid = nullptr;
-    if (!acquire(env, cls, reload_, mid)) return NV_MOD_UNSUPPORTED;
+    if (!acquire(env, cls, &WidgetsHostJavaBridge::reload_, mid)) return NV_MOD_UNSUPPORTED;
     JniLocalRef<jbyteArray> kind_arr;
     if (kind.has_value()) {
       kind_arr = make_byte_array_ref(
@@ -70,7 +73,7 @@ class WidgetsHostJavaBridge {
     JNIEnv* env = nullptr;
     jclass cls = nullptr;
     jmethodID mid = nullptr;
-    if (!acquire(env, cls, active_, mid)) {
+    if (!acquire(env, cls, &WidgetsHostJavaBridge::active_, mid)) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "NvWidgetsHost is not registered");
     }
     JniLocalRef<jobjectArray> arr(
@@ -126,7 +129,7 @@ class WidgetsHostJavaBridge {
     JNIEnv* env = nullptr;
     jclass cls = nullptr;
     jmethodID mid = nullptr;
-    if (!acquire(env, cls, dir_, mid)) {
+    if (!acquire(env, cls, &WidgetsHostJavaBridge::dir_, mid)) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "NvWidgetsHost is not registered");
     }
     JniLocalRef<jstring> j_dir(
@@ -146,7 +149,7 @@ class WidgetsHostJavaBridge {
     JNIEnv* env = nullptr;
     jclass cls = nullptr;
     jmethodID mid = nullptr;
-    if (!acquire(env, cls, start_live_, mid)) {
+    if (!acquire(env, cls, &WidgetsHostJavaBridge::start_live_, mid)) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "NvWidgetsHost is not registered");
     }
     JniLocalRef<jbyteArray> req_arr = make_byte_array_ref(env, req_wire);
@@ -198,14 +201,72 @@ class WidgetsHostJavaBridge {
   }
 
   int32_t update_live_activity(uint64_t surface_token, std::span<const uint8_t> req_wire) noexcept {
-    return call_live_status_method(surface_token, update_live_, req_wire);
+    return call_live_status_method(surface_token, &WidgetsHostJavaBridge::update_live_, req_wire);
   }
 
   int32_t end_live_activity(uint64_t surface_token, std::span<const uint8_t> req_wire) noexcept {
-    return call_live_status_method(surface_token, end_live_, req_wire);
+    return call_live_status_method(surface_token, &WidgetsHostJavaBridge::end_live_, req_wire);
+  }
+
+  nv::hybrid::LiveActivityCapabilities live_activity_capabilities(uint64_t surface_token) {
+    const std::vector<uint8_t> wire = call_bytes_method(
+        surface_token, &WidgetsHostJavaBridge::live_caps_, "liveActivityCapabilities");
+    nv::host::WireReader r(wire);
+    nv::hybrid::LiveActivityCapabilities out = nv::hybrid::LiveActivityCapabilities::decode_wire(r);
+    if (!r.require_end()) {
+      throw nv::host::DirectError(NV_MOD_CODEC, "liveActivityCapabilities wire decode failed");
+    }
+    return out;
+  }
+
+  std::vector<nv::hybrid::ActiveLiveActivityInfo> active_live_activities(uint64_t surface_token) {
+    const std::vector<uint8_t> wire = call_bytes_method(
+        surface_token, &WidgetsHostJavaBridge::active_live_, "activeLiveActivities");
+    nv::host::WireReader r(wire);
+    const uint32_t count = r.read_u32();
+    if (!r.ok() || count > 1024u || count > r.remaining()) {
+      throw nv::host::DirectError(NV_MOD_CODEC, "activeLiveActivities count exceeds wire bounds");
+    }
+    std::vector<nv::hybrid::ActiveLiveActivityInfo> out;
+    out.reserve(count);
+    for (uint32_t i = 0; i < count && r.ok(); ++i) {
+      out.push_back(nv::hybrid::ActiveLiveActivityInfo::decode_wire(r));
+    }
+    if (!r.require_end()) {
+      throw nv::host::DirectError(NV_MOD_CODEC, "activeLiveActivities wire decode failed");
+    }
+    return out;
   }
 
  private:
+  std::vector<uint8_t> call_bytes_method(
+      uint64_t surface_token, jmethodID WidgetsHostJavaBridge::*target_mid, const char* name) {
+    JNIEnv* env = nullptr;
+    jclass cls = nullptr;
+    jmethodID mid = nullptr;
+    if (!acquire(env, cls, target_mid, mid)) {
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "NvWidgetsHost is not registered");
+    }
+    JniLocalRef<jbyteArray> arr(
+        env, static_cast<jbyteArray>(env->CallStaticObjectMethod(cls, mid, static_cast<jlong>(surface_token))));
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, std::string(name) + " threw Java exception");
+    }
+    if (!arr) {
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, std::string(name) + " unavailable");
+    }
+    const jsize n = env->GetArrayLength(arr.get());
+    std::vector<uint8_t> out(static_cast<size_t>(n));
+    if (n > 0) {
+      env->GetByteArrayRegion(arr.get(), 0, n, reinterpret_cast<jbyte*>(out.data()));
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, std::string(name) + " byte copy failed");
+      }
+    }
+    return out;
+  }
   static JniLocalRef<jbyteArray> make_byte_array_ref(JNIEnv* env, std::span<const uint8_t> bytes) noexcept {
     try {
       jbyteArray raw = nv::host::jni::to_jbyte_array(env, bytes);
@@ -230,7 +291,7 @@ class WidgetsHostJavaBridge {
   }
 
   int32_t call_live_status_method(
-      uint64_t surface_token, jmethodID target_mid, std::span<const uint8_t> req_wire) noexcept {
+      uint64_t surface_token, jmethodID WidgetsHostJavaBridge::*target_mid, std::span<const uint8_t> req_wire) noexcept {
     JNIEnv* env = nullptr;
     jclass cls = nullptr;
     jmethodID mid = nullptr;
@@ -246,13 +307,13 @@ class WidgetsHostJavaBridge {
     return static_cast<int32_t>(rc);
   }
 
-  bool acquire(JNIEnv*& env_out, jclass& cls_out, jmethodID src_mid, jmethodID& mid_out) noexcept {
+  bool acquire(JNIEnv*& env_out, jclass& cls_out, jmethodID WidgetsHostJavaBridge::*src_mid, jmethodID& mid_out) noexcept {
     JavaVM* vm = nullptr;
     {
       std::lock_guard<std::mutex> lock(mu_);
       vm = vm_;
       cls_out = cls_;
-      mid_out = src_mid;
+      mid_out = this->*src_mid;
     }
     if (vm == nullptr || cls_out == nullptr || mid_out == nullptr) return false;
     env_out = nv::host::jni::thread_env(vm);
@@ -268,6 +329,8 @@ class WidgetsHostJavaBridge {
   jmethodID start_live_ = nullptr;
   jmethodID update_live_ = nullptr;
   jmethodID end_live_ = nullptr;
+  jmethodID live_caps_ = nullptr;
+  jmethodID active_live_ = nullptr;
 };
 
 class AndroidWidgetsHost final : public nv::hybrid::HybridWidgetsHostHost {
@@ -315,6 +378,14 @@ class AndroidWidgetsHost final : public nv::hybrid::HybridWidgetsHostHost {
     }
     const int32_t rc = java.end_live_activity(surface.surface_id, w.bytes());
     if (rc < 0) throw nv::host::DirectError(rc, "NvWidgetsHost.endLiveActivity failed");
+  }
+
+  nv::hybrid::LiveActivityCapabilities liveActivityCapabilities(NvSurfaceToken surface) override {
+    return java.live_activity_capabilities(surface.surface_id);
+  }
+
+  std::vector<nv::hybrid::ActiveLiveActivityInfo> activeLiveActivities(NvSurfaceToken surface) override {
+    return java.active_live_activities(surface.surface_id);
   }
 
   WidgetsHostJavaBridge java;
@@ -369,6 +440,29 @@ JNIEXPORT void JNICALL Java_io_github_nativeview_modules_widgets_NvWidgetsHost_n
     sink = p.event_sink;
   }
   (void)nv::hybrid::WidgetsHostHostRegistration::pushWidgetsChanged(sink, NvSurfaceToken{0u, 0u});
+}
+
+JNIEXPORT void JNICALL Java_io_github_nativeview_modules_widgets_NvWidgetsHost_nativeEmitLiveActivityAction(
+    JNIEnv* env, jclass, jstring j_activity_id, jstring j_action_id, jstring j_url) {
+  if (j_activity_id == nullptr || j_action_id == nullptr) return;
+  HostProvider& p = host_provider();
+  NvDirectEventSink sink{nullptr, nullptr};
+  {
+    std::lock_guard<std::mutex> lock(p.lifecycle_mu);
+    sink = p.event_sink;
+  }
+  try {
+    const std::string activity_id = nv::host::jni::utf8_of(env, j_activity_id);
+    const std::string action_id = nv::host::jni::utf8_of(env, j_action_id);
+    std::optional<std::string> url;
+    if (j_url != nullptr) {
+      url = nv::host::jni::utf8_of(env, j_url);
+    }
+    (void)nv::hybrid::WidgetsHostHostRegistration::pushLiveActivityAction(
+        sink, NvSurfaceToken{0u, 0u}, activity_id, action_id, url);
+  } catch (...) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
 }
 
 }  // extern "C"

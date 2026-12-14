@@ -3,9 +3,14 @@ package io.github.nativeview.modules.widgets;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.service.notification.StatusBarNotification;
 import io.github.nativeview.host.WireCodec;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Platform notification adapters isolated by API level so ART on API 24–35 never loads or verifies
@@ -81,17 +86,63 @@ final class LiveUpdatePlatform {
             }
             notificationManager.cancel(notificationId);
         }
+
+        @Override
+        public boolean areNotificationsEnabled() {
+            return notificationManager != null && notificationManager.areNotificationsEnabled();
+        }
+
+        @Override
+        public Set<Integer> activeNotificationIds() {
+            if (notificationManager == null) {
+                return null;
+            }
+            try {
+                final StatusBarNotification[] active = notificationManager.getActiveNotifications();
+                if (active == null) {
+                    return Collections.emptySet();
+                }
+                final Set<Integer> ids = new HashSet<>(active.length);
+                for (StatusBarNotification sbn : active) {
+                    if (sbn != null) {
+                        ids.add(sbn.getId());
+                    }
+                }
+                return ids;
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }
+
+        NotificationManager notificationManager() {
+            return notificationManager;
+        }
     }
 
-    /** Direct Android 16 (API 36+) {@link Notification.ProgressStyle} and chip text adapter. */
+    /** Direct Android 16 (API 36+) {@link Notification.ProgressStyle}, promotion, and chip text adapter. */
     static final class PlatformApi36Adapter implements NvLiveUpdateManager.Api36Adapter {
+        private final NotificationManager notificationManager;
+
+        PlatformApi36Adapter(Context context) {
+            final Context app = context != null ? context.getApplicationContext() : null;
+            final Context ctx = app != null ? app : context;
+            this.notificationManager = ctx != null
+                    ? (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+                    : null;
+        }
+
         @Override
         public void applyProgressStyle(
                 Notification.Builder builder,
                 List<NvLiveUpdateManager.ResolvedSegment> segments,
+                List<NvLiveUpdateManager.ResolvedPoint> points,
                 boolean hasProgress,
                 int progressValue,
-                boolean indeterminate) {
+                boolean indeterminate,
+                Boolean styledByProgress,
+                Icon trackerIcon,
+                Icon startIcon,
+                Icon endIcon) {
             if (Build.VERSION.SDK_INT < NvLiveUpdateManager.API_LEVEL_ANDROID_16) {
                 return;
             }
@@ -103,6 +154,26 @@ final class LiveUpdatePlatform {
                     nativeSeg.setColor(seg.argbColor);
                 }
                 style.addProgressSegment(nativeSeg);
+            }
+            for (NvLiveUpdateManager.ResolvedPoint pt : points) {
+                final Notification.ProgressStyle.Point nativePt =
+                        new Notification.ProgressStyle.Point(pt.position);
+                if (pt.argbColor != null) {
+                    nativePt.setColor(pt.argbColor);
+                }
+                style.addProgressPoint(nativePt);
+            }
+            if (styledByProgress != null) {
+                style.setStyledByProgress(styledByProgress);
+            }
+            if (trackerIcon != null) {
+                style.setProgressTrackerIcon(trackerIcon);
+            }
+            if (startIcon != null) {
+                style.setProgressStartIcon(startIcon);
+            }
+            if (endIcon != null) {
+                style.setProgressEndIcon(endIcon);
             }
             if (indeterminate || !hasProgress) {
                 style.setProgressIndeterminate(true);
@@ -118,6 +189,22 @@ final class LiveUpdatePlatform {
                 return;
             }
             builder.setShortCriticalText(shortCriticalText);
+        }
+
+        @Override
+        public boolean canPostPromotedNotifications() {
+            if (Build.VERSION.SDK_INT < NvLiveUpdateManager.API_LEVEL_ANDROID_16 || notificationManager == null) {
+                return false;
+            }
+            return notificationManager.canPostPromotedNotifications();
+        }
+
+        @Override
+        public boolean hasPromotableCharacteristics(Notification notification) {
+            if (Build.VERSION.SDK_INT < NvLiveUpdateManager.API_LEVEL_ANDROID_16 || notification == null) {
+                return false;
+            }
+            return notification.hasPromotableCharacteristics();
         }
     }
 }

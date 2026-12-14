@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -371,6 +372,30 @@ public final class NativeNotificationsHost {
         return NotificationPush.storeToken(context, transport, token);
     }
 
+    /** Process-wide hook invoked for inbound remote push data payloads before default queueing. */
+    @FunctionalInterface
+    public interface RemotePushDataHandler {
+        /** Returns {@code true} if the handler consumed the data payload. */
+        boolean handle(Context context, Map<String, String> data);
+    }
+
+    private static final CopyOnWriteArrayList<RemotePushDataHandler> remotePushDataHandlers =
+            new CopyOnWriteArrayList<>();
+
+    /** Registers a handler for inbound remote push data payloads (e.g. Live Activity updates). */
+    public static void addRemotePushDataHandler(RemotePushDataHandler handler) {
+        if (handler != null) {
+            remotePushDataHandlers.addIfAbsent(handler);
+        }
+    }
+
+    /** Removes a previously registered {@link RemotePushDataHandler}. */
+    public static void removeRemotePushDataHandler(RemotePushDataHandler handler) {
+        if (handler != null) {
+            remotePushDataHandlers.remove(handler);
+        }
+    }
+
     /**
      * Reports an inbound remote push. It is queued for {@link #pollPushMessages()} and delivered to
      * listeners; a non-silent payload with a title is also shown as a notification whose taps carry
@@ -385,6 +410,17 @@ public final class NativeNotificationsHost {
             boolean silent,
             Map<String, String> data,
             long receivedUnixMs) {
+        if (data != null && !data.isEmpty() && !remotePushDataHandlers.isEmpty()) {
+            for (RemotePushDataHandler handler : remotePushDataHandlers) {
+                try {
+                    if (handler.handle(context, data)) {
+                        return null;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Never let an optional push data handler break FCM delivery.
+                }
+            }
+        }
         return NotificationPush.received(context, id, title, body, url, silent, data, receivedUnixMs);
     }
 

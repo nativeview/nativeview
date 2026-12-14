@@ -437,6 +437,14 @@ public final class WidgetTypes {
         public final Float progress;
         public final Integer accentRgba;
         public final List<LiveActivitySegment> segments;
+        public final List<LiveUpdateTypes.LiveActivityPoint> points;
+        public final Boolean styledByProgress;
+        public final String trackerIconUri;
+        public final String startIconUri;
+        public final String endIconUri;
+        public final LiveUpdateTypes.LiveActivityTimer timer;
+        public final String url;
+        public final List<LiveUpdateTypes.LiveActivityAction> actions;
 
         public LiveActivitySummary(
                 String title,
@@ -445,6 +453,25 @@ public final class WidgetTypes {
                 Float progress,
                 Integer accentRgba,
                 List<LiveActivitySegment> segments) {
+            this(title, subtitle, shortCriticalText, progress, accentRgba, segments,
+                    null, null, null, null, null, null, null, null);
+        }
+
+        public LiveActivitySummary(
+                String title,
+                String subtitle,
+                String shortCriticalText,
+                Float progress,
+                Integer accentRgba,
+                List<LiveActivitySegment> segments,
+                List<LiveUpdateTypes.LiveActivityPoint> points,
+                Boolean styledByProgress,
+                String trackerIconUri,
+                String startIconUri,
+                String endIconUri,
+                LiveUpdateTypes.LiveActivityTimer timer,
+                String url,
+                List<LiveUpdateTypes.LiveActivityAction> actions) {
             this.title = Objects.requireNonNull(title, "title");
             this.subtitle = subtitle;
             this.shortCriticalText = shortCriticalText;
@@ -453,6 +480,18 @@ public final class WidgetTypes {
             this.segments = segments == null
                     ? Collections.emptyList()
                     : Collections.unmodifiableList(new ArrayList<>(segments));
+            this.points = points == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(points));
+            this.styledByProgress = styledByProgress;
+            this.trackerIconUri = trackerIconUri;
+            this.startIconUri = startIconUri;
+            this.endIconUri = endIconUri;
+            this.timer = timer;
+            this.url = url;
+            this.actions = actions == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(actions));
         }
 
         @Override
@@ -465,12 +504,23 @@ public final class WidgetTypes {
                     && Objects.equals(shortCriticalText, other.shortCriticalText)
                     && Objects.equals(progress, other.progress)
                     && Objects.equals(accentRgba, other.accentRgba)
-                    && segments.equals(other.segments);
+                    && segments.equals(other.segments)
+                    && points.equals(other.points)
+                    && Objects.equals(styledByProgress, other.styledByProgress)
+                    && Objects.equals(trackerIconUri, other.trackerIconUri)
+                    && Objects.equals(startIconUri, other.startIconUri)
+                    && Objects.equals(endIconUri, other.endIconUri)
+                    && Objects.equals(timer, other.timer)
+                    && Objects.equals(url, other.url)
+                    && actions.equals(other.actions);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(title, subtitle, shortCriticalText, progress, accentRgba, segments);
+            return Objects.hash(
+                    title, subtitle, shortCriticalText, progress, accentRgba, segments,
+                    points, styledByProgress, trackerIconUri, startIconUri, endIconUri,
+                    timer, url, actions);
         }
     }
 

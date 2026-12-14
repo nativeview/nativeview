@@ -18,12 +18,15 @@ Your main app communicates with the operating system's widget control plane thro
 | `start_live_activity(req)` | Start a Live Activity and return the host-assigned `activity_id`. |
 | `update_live_activity(req)` | Push a new content revision and compact state payload to an active Live Activity. |
 | `end_live_activity(req)` | End a Live Activity with a final state and `LiveActivityDismissalPolicy`. |
+| `live_activity_capabilities()` | Query host support, OS notification/activity enablement, and Android 16+ promotion status (`LiveActivityCapabilities`). |
+| `active_live_activities()` | Enumerate currently active Live Activities (`Vec<ActiveLiveActivityInfo>` with `activity_id`, `kind`, `rev`, `is_promoted`). |
 
 Host events emitted back to subscribers:
 
 - `widgets_changed()` — The set of pinned or configured widgets changed.
 - `live_activity_push_token(activity_id, token_hex)` — ActivityKit issued or rotated a per-activity APNs push token.
 - `live_activity_push_to_start_token(token_hex)` — ActivityKit issued or rotated an iOS 17.2+ push-to-start APNs token.
+- `live_activity_action(activity_id, action_id, url)` — The user tapped an interactive action button on a Live Activity / Live Update notification.
 
 ## The `2,400 B` State Payload Limit
 
@@ -35,8 +38,9 @@ Always validate your encoded state bytes with `validate_live_activity_state_byte
 use nativeview_abi::NvModStatus;
 use nativeview_codec::{NvCodec, NvEncode};
 use nativeview_widgets::{
-    validate_live_activity_state_bytes, LiveActivityDismissalPolicy, LiveActivityEndRequest,
-    LiveActivitySegment, LiveActivityStartRequest, LiveActivitySummary, LiveActivityUpdateRequest,
+    validate_live_activity_state_bytes, LiveActivityAction, LiveActivityDismissalPolicy,
+    LiveActivityEndRequest, LiveActivityPoint, LiveActivitySegment, LiveActivityStartRequest,
+    LiveActivitySummary, LiveActivityTimer, LiveActivityUpdateRequest,
     MAX_LIVE_ACTIVITY_STATE_BYTES,
 };
 
@@ -71,6 +75,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 color_rgba: 0xCBD5_E1FF,
             },
         ],
+        points: vec![LiveActivityPoint {
+            position: 0.5,
+            color_rgba: Some(0x10B9_81FF),
+        }],
+        styled_by_progress: Some(true),
+        tracker_icon_uri: Some("res://drawable/ic_delivery_car".to_owned()),
+        start_icon_uri: None,
+        end_icon_uri: None,
+        timer: Some(LiveActivityTimer {
+            target_unix_ms: 1_700_000_720_000,
+            count_down: true,
+        }),
+        url: Some("myapp://orders/42".to_owned()),
+        actions: vec![LiveActivityAction {
+            id: "call_driver".to_owned(),
+            label: "Call driver".to_owned(),
+            url: None,
+            foreground: false,
+        }],
     };
 
     let start_req = LiveActivityStartRequest {
@@ -121,7 +144,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Configure `AppleWidgetsHost` with `NvWidgetsHostConfig(appGroupIdentifier: "group.com.example.app")` so both the main app and the WidgetKit `.appex` resolve the same shared container directory. On iOS, `start_live_activity`, `update_live_activity`, and `end_live_activity` drive ActivityKit (`NvLiveActivityAttributes`) and render Lock Screen + all 7 Dynamic Island slots via your widget producer. On macOS, `WidgetCenter` timeline methods are supported while Live Activity calls return `NvModStatus::Unsupported`.
   </Tab>
   <Tab label="Android">
-    Call `NvWidgetsHost.register(context)` on startup. Home-screen widgets use `NvAppWidgetProvider` (`RemoteViews`, zero-AndroidX) and `filesDir/nativeview-widgets`. Live Activity requests populate `NvLiveUpdateManager`: on Android 16+ (API 36+) it posts promoted ongoing `Notification.ProgressStyle` Live Updates using `LiveActivitySummary` (`title`, `subtitle`, `short_critical_text`, `progress`, `segments`); on API 24–35 it falls back to standard ongoing progress notifications without loading API 36 classes.
+    Call `NvWidgetsHost.register(context)` on startup. Home-screen widgets use `NvAppWidgetProvider` (`RemoteViews`, zero-AndroidX) and `filesDir/nativeview-widgets`. Live Activity requests populate `NvLiveUpdateManager`: on Android 16+ (API 36+) it posts promoted ongoing `Notification.ProgressStyle` Live Updates using `LiveActivitySummary` (`title`, `subtitle`, `short_critical_text`, `progress`, `segments`, `points` milestones, `styled_by_progress`, `tracker_icon_uri` / `start_icon_uri` / `end_icon_uri`, chronometer/countdown `timer`, body tap `url`, and up to 3 `actions`); on API 24–35 it falls back to standard ongoing progress notifications without loading API 36 classes. Forward launch Activity `onCreate` / `onNewIntent` intents to `NvWidgetsHost.handleLaunchIntent(intent)` so foreground action taps emit `live_activity_action` (background actions dispatch through `NvLiveUpdateActionReceiver`). Active state persists atomically in `filesDir/nativeview-widgets/live-updates.bin` and reconciles with `NotificationManager.getActiveNotifications()` across restarts. For background remote push updates, register `NativeNotificationsHost.addRemotePushDataHandler(LiveUpdatePushHandler::handlePushData)` in `Application.onCreate()` (so cold background FCM wake-ups route automatically) or call `LiveUpdatePushHandler.handlePushData(context, data)` directly from `FirebaseMessagingService`.
   </Tab>
   <Tab label="Windows 11">
     Packaged MSIX apps register `WindowsWidgetsHost` backed by `WidgetManager::GetDefault()`, `WidgetProviderCore`, and `ApplicationData::Current().LocalFolder()`. Widgets render to Adaptive Cards 1.5 JSON. Live Activity calls return `NvModStatus::Unsupported`.

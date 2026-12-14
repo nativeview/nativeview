@@ -187,6 +187,12 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_modules_widgets_jni_WidgetsJniT
     sum.accentRgba = 0xF59E0BFFu;
     sum.segments.push_back({70u, 0xF59E0BFFu});
     sum.segments.push_back({30u, 0x1E293BFFu});
+    sum.points.push_back({0.5f, 0x10B981FFu});
+    sum.styledByProgress = true;
+    sum.trackerIconUri = "res://drawable/ic_sun";
+    sum.timer = nv::hybrid::LiveActivityTimer{1700003600000LL, true};
+    sum.url = "nvwidgets://daytime/berlin";
+    sum.actions.push_back({"toggle", "Toggle", std::nullopt, false});
     req.summary = std::move(sum);
 
     nv::host::WireWriter w;
@@ -251,6 +257,30 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_modules_widgets_jni_WidgetsJniT
         ops, surface, 7u, NV_MOD_WIDGETS_HOST_METHOD_END_LIVE_ACTIVITY,
         w.bytes().data(), w.bytes().size(), &capture_async_done, &cap);
     if (rc != NV_MOD_OK || !cap.called || cap.status != NV_MOD_OK) return -114;
+  }
+
+  // 5b. liveActivityCapabilities and activeLiveActivities across JNI
+  {
+    AsyncCapture cap;
+    const int32_t rc = bridge(
+        ops, surface, 8u, NV_MOD_WIDGETS_HOST_METHOD_LIVE_ACTIVITY_CAPABILITIES,
+        nullptr, 0u, &capture_async_done, &cap);
+    if (rc != NV_MOD_OK || !cap.called || cap.status != NV_MOD_OK) return -115;
+    nv::host::WireReader r(cap.bytes);
+    const auto caps = nv::hybrid::LiveActivityCapabilities::decode_wire(r);
+    if (!r.require_end() || !caps.supported || !caps.promotedEnabled || !caps.supportsProgressStyle) return -116;
+  }
+  {
+    AsyncCapture cap;
+    const int32_t rc = bridge(
+        ops, surface, 9u, NV_MOD_WIDGETS_HOST_METHOD_ACTIVE_LIVE_ACTIVITIES,
+        nullptr, 0u, &capture_async_done, &cap);
+    if (rc != NV_MOD_OK || !cap.called || cap.status != NV_MOD_OK) return -117;
+    nv::host::WireReader r(cap.bytes);
+    const uint32_t n = r.read_u32();
+    if (n != 1u) return -118;
+    const auto info = nv::hybrid::ActiveLiveActivityInfo::decode_wire(r);
+    if (!r.require_end() || info.activityId != "daytime:berlin" || info.rev != 2u || !info.isPromoted) return -119;
   }
 
   // 6. Error status propagation across JNI: PERMISSION_DENIED, NOT_FOUND, INVALID_ARG

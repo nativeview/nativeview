@@ -59,6 +59,23 @@ final class _FakeWidgetsHost implements HybridWidgetsHostHost {
 
   @override
   void endLiveActivity(NvSurfaceToken surface, LiveActivityEndRequest req) {}
+
+  @override
+  LiveActivityCapabilities liveActivityCapabilities(NvSurfaceToken surface) =>
+      const LiveActivityCapabilities(
+        supported: true,
+        enabled: true,
+        promotedEnabled: true,
+        supportsProgressStyle: true,
+        supportsRemotePush: true,
+        reserved0: 0,
+        reserved1: 0,
+        reserved2: 0,
+      );
+
+  @override
+  List<ActiveLiveActivityInfo> activeLiveActivities(NvSurfaceToken surface) =>
+      const <ActiveLiveActivityInfo>[];
 }
 
 void main() {

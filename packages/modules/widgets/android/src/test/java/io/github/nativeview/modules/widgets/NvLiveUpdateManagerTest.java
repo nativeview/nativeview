@@ -610,15 +610,30 @@ public final class NvLiveUpdateManagerTest {
         public void applyProgressStyle(
                 Notification.Builder builder,
                 List<NvLiveUpdateManager.ResolvedSegment> segments,
+                List<NvLiveUpdateManager.ResolvedPoint> points,
                 boolean hasProgress,
                 int progressValue,
-                boolean indeterminate) {
+                boolean indeterminate,
+                Boolean styledByProgress,
+                android.graphics.drawable.Icon trackerIcon,
+                android.graphics.drawable.Icon startIcon,
+                android.graphics.drawable.Icon endIcon) {
             progressCalls.add(new ProgressCall(segments, hasProgress, progressValue, indeterminate));
         }
 
         @Override
         public void applyShortCriticalText(Notification.Builder builder, String shortCriticalText) {
             shortCriticalTexts.add(shortCriticalText);
+        }
+
+        @Override
+        public boolean canPostPromotedNotifications() {
+            return true;
+        }
+
+        @Override
+        public boolean hasPromotableCharacteristics(Notification notification) {
+            return notification != null;
         }
     }
 }

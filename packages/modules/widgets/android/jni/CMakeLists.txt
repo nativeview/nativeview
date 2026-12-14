@@ -79,6 +79,7 @@ if(NOT ANDROID)
     set(_nv_widgets_jvm_sources
       ${_nv_host_java_sources}
       "${NV_WIDGETS_JAVA_SRC}/io/github/nativeview/modules/widgets/generated/NvWidgetsTables.java"
+      "${NV_WIDGETS_JAVA_SRC}/io/github/nativeview/modules/widgets/LiveUpdateTypes.java"
       "${NV_WIDGETS_JAVA_SRC}/io/github/nativeview/modules/widgets/WidgetTypes.java"
       "${NV_WIDGETS_JAVA_SRC}/io/github/nativeview/modules/widgets/WidgetWireCodec.java"
       "${NV_WIDGETS_JAVA_SRC}/io/github/nativeview/modules/widgets/NvWidgetsNativeBridge.java"

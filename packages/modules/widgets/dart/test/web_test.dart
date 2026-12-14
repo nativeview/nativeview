@@ -57,6 +57,18 @@ void main() {
           LiveActivitySegment(length: 65, colorRgba: 0x2563EBFF),
           LiveActivitySegment(length: 35, colorRgba: 0xE2E8F0FF),
         ],
+        points: <LiveActivityPoint>[
+          LiveActivityPoint(position: 0.5, colorRgba: 0x10B981FF),
+        ],
+        styledByProgress: true,
+        trackerIconUri: 'res://drawable/ic_car',
+        startIconUri: null,
+        endIconUri: null,
+        timer: LiveActivityTimer(targetUnixMs: 1700003600000, countDown: true),
+        url: 'myapp://delivery/7',
+        actions: <LiveActivityAction>[
+          LiveActivityAction(id: 'call', label: 'Call', url: null, foreground: false),
+        ],
       ),
     );
     final startWire = WireWriter();

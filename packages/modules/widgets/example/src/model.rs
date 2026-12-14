@@ -161,6 +161,7 @@ pub fn toggle_celestial() -> DemoWidgetOp {
 /// Builds the structured OS [`LiveActivitySummary`] (used by Android 16+ `Notification.ProgressStyle`
 /// Live Updates and host accessibility summaries) for `mode`.
 pub fn celestial_summary(mode: CelestialMode) -> LiveActivitySummary {
+    use nativeview_widgets::{LiveActivityAction, LiveActivityPoint};
     match mode {
         CelestialMode::Daytime => LiveActivitySummary {
             title: "Daytime — 82% done".to_owned(),
@@ -178,6 +179,28 @@ pub fn celestial_summary(mode: CelestialMode) -> LiveActivitySummary {
                     color_rgba: 0xF59E_0BFF,
                 },
             ],
+            points: vec![
+                LiveActivityPoint {
+                    position: 0.5,
+                    color_rgba: Some(0xFBBF_24FF),
+                },
+                LiveActivityPoint {
+                    position: 0.85,
+                    color_rgba: Some(0xF973_16FF),
+                },
+            ],
+            styled_by_progress: Some(true),
+            tracker_icon_uri: None,
+            start_icon_uri: None,
+            end_icon_uri: None,
+            timer: None,
+            url: Some("nvwidgets://celestial/daytime".to_owned()),
+            actions: vec![LiveActivityAction {
+                id: "toggle_mode".to_owned(),
+                label: "Switch to Moon".to_owned(),
+                url: None,
+                foreground: false,
+            }],
         },
         CelestialMode::Moon => LiveActivitySummary {
             title: "Almost full — 80.4% lit".to_owned(),
@@ -195,6 +218,22 @@ pub fn celestial_summary(mode: CelestialMode) -> LiveActivitySummary {
                     color_rgba: 0xCBD5_E1FF,
                 },
             ],
+            points: vec![LiveActivityPoint {
+                position: 0.5,
+                color_rgba: Some(0xA5B4_FCFF),
+            }],
+            styled_by_progress: Some(true),
+            tracker_icon_uri: None,
+            start_icon_uri: None,
+            end_icon_uri: None,
+            timer: None,
+            url: Some("nvwidgets://celestial/moon".to_owned()),
+            actions: vec![LiveActivityAction {
+                id: "toggle_mode".to_owned(),
+                label: "Switch to Daytime".to_owned(),
+                url: None,
+                foreground: false,
+            }],
         },
     }
 }

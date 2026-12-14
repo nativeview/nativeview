@@ -388,7 +388,36 @@ public final class WidgetWireCodec {
                 activityId, finalRev, finalStateBytes, dismissalPolicy, dismissAfterEpochS, summary);
     }
 
-    private static void putOptLiveActivitySummary(WireCodec.Writer w, WidgetTypes.LiveActivitySummary summary) {
+    public static byte[] encodeLiveActivityCapabilities(LiveUpdateTypes.LiveActivityCapabilities caps) {
+        final WireCodec.Writer w = new WireCodec.Writer();
+        w.putBool(caps.supported);
+        w.putBool(caps.enabled);
+        w.putBool(caps.promotedEnabled);
+        w.putBool(caps.supportsProgressStyle);
+        w.putBool(caps.supportsRemotePush);
+        w.putU8(0);
+        w.putU8(0);
+        w.putU8(0);
+        return w.toByteArray();
+    }
+
+    public static byte[] encodeActiveLiveActivities(List<LiveUpdateTypes.ActiveLiveActivityInfo> list) {
+        if (list.size() > WireCodec.DEFAULT_MAX_ITEMS) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "active live activities exceed cap: " + list.size());
+        }
+        final WireCodec.Writer w = new WireCodec.Writer();
+        w.putU32(list.size());
+        for (LiveUpdateTypes.ActiveLiveActivityInfo info : list) {
+            w.putStr(info.activityId);
+            w.putStr(info.kind);
+            w.putU64(info.rev);
+            w.putBool(info.isPromoted);
+        }
+        return w.toByteArray();
+    }
+
+    static void putOptLiveActivitySummary(WireCodec.Writer w, WidgetTypes.LiveActivitySummary summary) {
         if (summary == null) {
             w.putBool(false);
             return;
@@ -418,9 +447,51 @@ public final class WidgetWireCodec {
             w.putU32(seg.length);
             w.putU32(seg.colorRgba);
         }
+        if (summary.points.size() > WireCodec.DEFAULT_MAX_ITEMS) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "live activity points exceed cap: " + summary.points.size());
+        }
+        w.putU32(summary.points.size());
+        for (LiveUpdateTypes.LiveActivityPoint pt : summary.points) {
+            w.putF32(pt.position);
+            if (pt.colorRgba != null) {
+                w.putBool(true);
+                w.putU32(pt.colorRgba);
+            } else {
+                w.putBool(false);
+            }
+        }
+        if (summary.styledByProgress != null) {
+            w.putBool(true);
+            w.putBool(summary.styledByProgress);
+        } else {
+            w.putBool(false);
+        }
+        putOptStr(w, summary.trackerIconUri);
+        putOptStr(w, summary.startIconUri);
+        putOptStr(w, summary.endIconUri);
+        if (summary.timer != null) {
+            w.putBool(true);
+            w.putI64(summary.timer.targetUnixMs);
+            w.putBool(summary.timer.countDown);
+        } else {
+            w.putBool(false);
+        }
+        putOptStr(w, summary.url);
+        if (summary.actions.size() > WireCodec.DEFAULT_MAX_ITEMS) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "live activity actions exceed cap: " + summary.actions.size());
+        }
+        w.putU32(summary.actions.size());
+        for (LiveUpdateTypes.LiveActivityAction action : summary.actions) {
+            w.putStr(action.id);
+            w.putStr(action.label);
+            putOptStr(w, action.url);
+            w.putBool(action.foreground);
+        }
     }
 
-    private static WidgetTypes.LiveActivitySummary readOptLiveActivitySummary(WireCodec.Reader r) {
+    static WidgetTypes.LiveActivitySummary readOptLiveActivitySummary(WireCodec.Reader r) {
         r.enterDepth();
         try {
             if (!r.readBool()) {
@@ -438,8 +509,34 @@ public final class WidgetWireCodec {
                 final int colorRgba = r.readU32();
                 segments.add(new WidgetTypes.LiveActivitySegment(length, colorRgba));
             }
+            final int ptCount = readBoundedCount(r, 5);
+            final List<LiveUpdateTypes.LiveActivityPoint> points = new ArrayList<>(Math.min(ptCount, 64));
+            for (int i = 0; i < ptCount; i++) {
+                final float pos = r.readF32();
+                final Integer colorRgba = r.readBool() ? r.readU32() : null;
+                points.add(new LiveUpdateTypes.LiveActivityPoint(pos, colorRgba));
+            }
+            final Boolean styledByProgress = r.readBool() ? r.readBool() : null;
+            final String trackerIconUri = readOptStr(r);
+            final String startIconUri = readOptStr(r);
+            final String endIconUri = readOptStr(r);
+            final LiveUpdateTypes.LiveActivityTimer timer = r.readBool()
+                    ? new LiveUpdateTypes.LiveActivityTimer(r.readI64(), r.readBool())
+                    : null;
+            final String url = readOptStr(r);
+            final int actCount = readBoundedCount(r, 10);
+            final List<LiveUpdateTypes.LiveActivityAction> actions = new ArrayList<>(Math.min(actCount, 16));
+            for (int i = 0; i < actCount; i++) {
+                final String id = r.readStr();
+                final String label = r.readStr();
+                final String actUrl = readOptStr(r);
+                final boolean foreground = r.readBool();
+                actions.add(new LiveUpdateTypes.LiveActivityAction(id, label, actUrl, foreground));
+            }
             return new WidgetTypes.LiveActivitySummary(
-                    title, subtitle, shortCriticalText, progress, accentRgba, segments);
+                    title, subtitle, shortCriticalText, progress, accentRgba, segments,
+                    points, styledByProgress, trackerIconUri, startIconUri, endIconUri,
+                    timer, url, actions);
         } finally {
             r.leaveDepth();
         }

@@ -65,6 +65,44 @@ final class LiveUpdateSupport {
         return out;
     }
 
+    static List<NvLiveUpdateManager.ResolvedPoint> resolvePointsForProgressStyle(
+            WidgetTypes.LiveActivitySummary summary, int progressMax) {
+        if (summary == null || summary.points.isEmpty() || progressMax <= 0) {
+            return Collections.emptyList();
+        }
+        final int limit = Math.min(summary.points.size(), LiveUpdateTypes.MAX_POINTS);
+        final List<NvLiveUpdateManager.ResolvedPoint> out = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            final LiveUpdateTypes.LiveActivityPoint pt = summary.points.get(i);
+            if (!Float.isFinite(pt.position)) {
+                continue;
+            }
+            final int pos = Math.round(clamp01(pt.position) * progressMax);
+            out.add(new NvLiveUpdateManager.ResolvedPoint(pos, pt.toAndroidArgb()));
+        }
+        return out;
+    }
+
+    static List<LiveUpdateTypes.LiveActivityAction> resolveActions(WidgetTypes.LiveActivitySummary summary) {
+        if (summary == null || summary.actions.isEmpty()) {
+            return Collections.emptyList();
+        }
+        final List<LiveUpdateTypes.LiveActivityAction> out =
+                new ArrayList<>(Math.min(summary.actions.size(), LiveUpdateTypes.MAX_ACTIONS));
+        for (LiveUpdateTypes.LiveActivityAction action : summary.actions) {
+            if (out.size() >= LiveUpdateTypes.MAX_ACTIONS) {
+                break;
+            }
+            final String id = resolveOptionalText(action.id);
+            final String label = resolveOptionalText(action.label);
+            if (id == null || label == null) {
+                continue;
+            }
+            out.add(new LiveUpdateTypes.LiveActivityAction(id, label, resolveOptionalText(action.url), action.foreground));
+        }
+        return out;
+    }
+
     static void validateStateBytes(byte[] bytes, String fieldName) {
         if (bytes != null && bytes.length > WidgetTypes.MAX_LIVE_ACTIVITY_STATE_BYTES) {
             throw new WireCodec.DirectException(

@@ -8,6 +8,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".NvLiveUpdateActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".NvWidgetScheduler$AlarmReceiver"
             android:exported="false" />
 

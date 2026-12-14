@@ -126,6 +126,12 @@ pub use router::{
 /// `alert` JSON inside Apple's hard `4,096 B` remote-update payload limit.
 pub const MAX_LIVE_ACTIVITY_STATE_BYTES: usize = 2_400;
 
+/// Maximum interactive action buttons rendered on one Live Activity / Live Update notification.
+pub const MAX_LIVE_ACTIVITY_ACTIONS: usize = 3;
+
+/// Maximum milestone points rendered on one Live Activity progress track.
+pub const MAX_LIVE_ACTIVITY_POINTS: usize = 16;
+
 /// Validates that a Live Activity state payload fits within [`MAX_LIVE_ACTIVITY_STATE_BYTES`].
 #[inline]
 pub const fn validate_live_activity_state_bytes(
@@ -139,11 +145,34 @@ pub const fn validate_live_activity_state_bytes(
 }
 
 pub use spec::{
-    ActiveWidgetInfo, DirectWidgetsHostClient, LiveActivityDismissalPolicy,
-    LiveActivityEndRequest, LiveActivitySegment, LiveActivityStartRequest, LiveActivitySummary,
-    LiveActivityUpdateRequest, NvModWidgetsHostHostOps, NV_MOD_WIDGETS_HOST_SCHEMA_HASH,
-    NV_MOD_WIDGETS_HOST_SERVICE_ID,
+    ActiveLiveActivityInfo, ActiveWidgetInfo, DirectWidgetsHostClient, LiveActivityAction,
+    LiveActivityCapabilities, LiveActivityDismissalPolicy, LiveActivityEndRequest,
+    LiveActivityPoint, LiveActivitySegment, LiveActivityStartRequest, LiveActivitySummary,
+    LiveActivityTimer, LiveActivityUpdateRequest, NvModWidgetsHostHostOps,
+    NV_MOD_WIDGETS_HOST_SCHEMA_HASH, NV_MOD_WIDGETS_HOST_SERVICE_ID,
 };
+
+impl LiveActivitySummary {
+    /// Creates a minimal [`LiveActivitySummary`] with only `title` populated.
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            subtitle: None,
+            short_critical_text: None,
+            progress: None,
+            accent_rgba: None,
+            segments: Vec::new(),
+            points: Vec::new(),
+            styled_by_progress: None,
+            tracker_icon_uri: None,
+            start_icon_uri: None,
+            end_icon_uri: None,
+            timer: None,
+            url: None,
+            actions: Vec::new(),
+        }
+    }
+}
 pub use store::{
     current_wall_ns, decode_op_envelope, encode_op_envelope, next_writer_nonce,
     FoldedWidgetState, OpId, OutboxError, OutboxOpEnvelope, OutboxOpKind, ScannedOutboxOp,

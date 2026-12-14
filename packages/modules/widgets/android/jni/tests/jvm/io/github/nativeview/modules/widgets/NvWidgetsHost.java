@@ -33,6 +33,8 @@ public final class NvWidgetsHost {
 
     public static native void nativeEmitWidgetsChanged();
 
+    public static native void nativeEmitLiveActivityAction(String activityId, String actionId, String url);
+
     static int reloadTimelinesFromNative(long surfaceToken, byte[] kindUtf8) {
         reloadKinds.add(kindUtf8 == null ? null : new String(kindUtf8, StandardCharsets.UTF_8));
         return WireCodec.ModStatus.OK.code;
@@ -109,5 +111,16 @@ public final class NvWidgetsHost {
         } catch (Throwable t) {
             return WireCodec.ModStatus.INTERNAL_ERROR.code;
         }
+    }
+
+    static byte[] liveActivityCapabilitiesFromNative(long surfaceToken) {
+        return WidgetWireCodec.encodeLiveActivityCapabilities(
+                new LiveUpdateTypes.LiveActivityCapabilities(true, true, true, true, true));
+    }
+
+    static byte[] activeLiveActivitiesFromNative(long surfaceToken) {
+        final List<LiveUpdateTypes.ActiveLiveActivityInfo> out = new ArrayList<>();
+        out.add(new LiveUpdateTypes.ActiveLiveActivityInfo("daytime:berlin", "daytime", 2L, true));
+        return WidgetWireCodec.encodeActiveLiveActivities(out);
     }
 }

@@ -18,6 +18,8 @@ import android.widget.TextView;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.generated.NvJniFrame;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
+import io.github.nativeview.modules.widgets.LiveUpdateTypes;
+import io.github.nativeview.modules.widgets.NvLiveUpdateActionReceiver;
 import io.github.nativeview.modules.widgets.NvWidgetsHost;
 import io.github.nativeview.modules.widgets.NvWidgetsNativeBridge;
 import io.github.nativeview.modules.widgets.WidgetRemoteViewsLowerer;
@@ -96,7 +98,28 @@ public final class MainActivity extends Activity {
 
         scroll.addView(root);
         setContentView(scroll);
+        NvLiveUpdateActionReceiver.setActionListener((actId, actionId, url) -> runOnUiThread(() -> {
+            if ("toggle_mode".equals(actionId)) {
+                toggleCelestialLiveUpdate();
+                liveUpdateStatusText.setText(
+                        "Action '" + actionId + "' handled -> " + modeLabel() + " (rev " + celestialRev + ")");
+            }
+        }));
+        NvWidgetsHost.handleLaunchIntent(getIntent());
         rebuildPreviews();
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        NvWidgetsHost.handleLaunchIntent(intent);
+    }
+
+    @Override
+    protected void onDestroy() {
+        NvLiveUpdateActionReceiver.setActionListener(null);
+        super.onDestroy();
     }
 
     private void addLiveUpdateSection(LinearLayout root) {
@@ -128,7 +151,12 @@ public final class MainActivity extends Activity {
 
         liveUpdateStatusText = new TextView(this);
         liveUpdateStatusText.setPadding(0, dp(4), 0, dp(10));
-        liveUpdateStatusText.setText("Live Update idle (mode: Daytime)");
+        final LiveUpdateTypes.LiveActivityCapabilities caps = widgetsHost.liveActivityCapabilities(0L);
+        final int activeCount = widgetsHost.activeLiveActivities(0L).size();
+        liveUpdateStatusText.setText(
+                "Live Update idle (mode: Daytime | enabled=" + caps.enabled
+                        + ", promoted=" + caps.promotedEnabled
+                        + ", active=" + activeCount + ")");
         root.addView(liveUpdateStatusText);
     }
 
@@ -208,28 +236,56 @@ public final class MainActivity extends Activity {
     }
 
     private static WidgetTypes.LiveActivitySummary buildCelestialSummary(boolean moonMode) {
+        final long countdownTargetMs = System.currentTimeMillis() + (moonMode ? 9L * 60_000L : 26L * 60_000L);
+        final LiveUpdateTypes.LiveActivityTimer timer =
+                new LiveUpdateTypes.LiveActivityTimer(countdownTargetMs, true);
         if (!moonMode) {
             final List<WidgetTypes.LiveActivitySegment> segments = Arrays.asList(
                     new WidgetTypes.LiveActivitySegment(82, 0x3B82F6FF),
                     new WidgetTypes.LiveActivitySegment(18, 0xF59E0BFF));
+            final List<LiveUpdateTypes.LiveActivityPoint> points = Arrays.asList(
+                    new LiveUpdateTypes.LiveActivityPoint(0.5f, 0xFBBF24FF),
+                    new LiveUpdateTypes.LiveActivityPoint(0.85f, 0xF97316FF));
+            final List<LiveUpdateTypes.LiveActivityAction> actions = Arrays.asList(
+                    new LiveUpdateTypes.LiveActivityAction("toggle_mode", "Switch to Moon", null, false));
             return new WidgetTypes.LiveActivitySummary(
                     "Daytime — 82% done",
                     "Sunset at 6:44 PM",
                     "2h 26m",
                     0.82f,
                     0xF59E0BFF,
-                    segments);
+                    segments,
+                    points,
+                    Boolean.TRUE,
+                    null,
+                    null,
+                    null,
+                    timer,
+                    "nvwidgets://celestial/daytime",
+                    actions);
         }
         final List<WidgetTypes.LiveActivitySegment> segments = Arrays.asList(
                 new WidgetTypes.LiveActivitySegment(80, 0x6366F1FF),
                 new WidgetTypes.LiveActivitySegment(20, 0xCBD5E1FF));
+        final List<LiveUpdateTypes.LiveActivityPoint> points = Arrays.asList(
+                new LiveUpdateTypes.LiveActivityPoint(0.5f, 0xA5B4FCFF));
+        final List<LiveUpdateTypes.LiveActivityAction> actions = Arrays.asList(
+                new LiveUpdateTypes.LiveActivityAction("toggle_mode", "Switch to Daytime", null, false));
         return new WidgetTypes.LiveActivitySummary(
                 "Almost full — 80.4% lit",
                 "Full moon in 4 days",
                 "9h 7m",
                 0.804f,
                 0xC7D2FEFF,
-                segments);
+                segments,
+                points,
+                Boolean.TRUE,
+                null,
+                null,
+                null,
+                timer,
+                "nvwidgets://celestial/moon",
+                actions);
     }
 
     private byte[] fetchCelestialStateBytes() {

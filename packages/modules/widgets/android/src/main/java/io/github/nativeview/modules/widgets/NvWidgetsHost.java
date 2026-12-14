@@ -27,6 +27,8 @@ public final class NvWidgetsHost {
 
     private static volatile NvWidgetsHost registeredHost;
     private static volatile boolean nativeRegistered;
+    private static volatile NvLiveUpdateManager fallbackLiveUpdateManager;
+    private static final Object FALLBACK_LOCK = new Object();
 
     private final Context appContext;
     private final NvLiveUpdateManager liveUpdateManager;
@@ -66,11 +68,57 @@ public final class NvWidgetsHost {
         registeredHost = host;
     }
 
+    /** Returns the active host's {@link NvLiveUpdateManager} or a shared process-wide fallback for cold wake-ups. */
+    static NvLiveUpdateManager liveUpdateManagerOrCreate(Context context) {
+        final NvWidgetsHost host = registeredHost;
+        if (host != null) return host.liveUpdateManager;
+        NvLiveUpdateManager mgr = fallbackLiveUpdateManager;
+        if (mgr == null) {
+            synchronized (FALLBACK_LOCK) {
+                mgr = fallbackLiveUpdateManager;
+                if (mgr == null) {
+                    mgr = new NvLiveUpdateManager(context);
+                    fallbackLiveUpdateManager = mgr;
+                }
+            }
+        }
+        return mgr;
+    }
+
+    /**
+     * One-shot handler for launch/newIntent {@link Intent}s delivered from foreground Live Update
+     * action buttons. Emits {@code live_activity_action(activityId, actionId, url)} once and strips
+     * {@code EXTRA_LIVE_ACTION_ID} so Activity recreation does not double-fire.
+     */
+    public static boolean handleLaunchIntent(Intent intent) {
+        if (intent == null) return false;
+        final String actionId = intent.getStringExtra(LiveUpdateIntents.EXTRA_LIVE_ACTION_ID);
+        final String activityId = intent.getStringExtra(NvLiveUpdateManager.EXTRA_ACTIVITY_ID);
+        if (actionId == null || actionId.trim().isEmpty()
+                || activityId == null || activityId.trim().isEmpty()) {
+            return false;
+        }
+        final String url = intent.getStringExtra(LiveUpdateIntents.EXTRA_LIVE_UPDATE_URL);
+        intent.removeExtra(LiveUpdateIntents.EXTRA_LIVE_ACTION_ID);
+        NvLiveUpdateActionReceiver.dispatchAction(activityId, actionId, url);
+        return true;
+    }
+
     /** Emits {@code widgets_changed} to any active Direct-FFI runtime subscriber (no-op when unregistered). */
     public static void notifyWidgetsChanged() {
         if (!nativeRegistered) return;
         try {
             nativeEmitWidgetsChanged();
+        } catch (UnsatisfiedLinkError ignored) {
+            // Host library not loaded (e.g. Robolectric unit tests).
+        }
+    }
+
+    /** Emits {@code live_activity_action} to any active Direct-FFI runtime subscriber (no-op when unregistered). */
+    public static void notifyLiveActivityAction(String activityId, String actionId, String url) {
+        if (!nativeRegistered || activityId == null || actionId == null) return;
+        try {
+            nativeEmitLiveActivityAction(activityId, actionId, url);
         } catch (UnsatisfiedLinkError ignored) {
             // Host library not loaded (e.g. Robolectric unit tests).
         }
@@ -173,6 +221,16 @@ public final class NvWidgetsHost {
         liveUpdateManager.endLiveActivity(req);
     }
 
+    /** Queries Android Live Update capabilities and current OS promotion status. */
+    public LiveUpdateTypes.LiveActivityCapabilities liveActivityCapabilities(long surfaceToken) {
+        return liveUpdateManager.capabilities();
+    }
+
+    /** Enumerates currently active Android Live Updates tracked by this host. */
+    public List<LiveUpdateTypes.ActiveLiveActivityInfo> activeLiveActivities(long surfaceToken) {
+        return liveUpdateManager.activeLiveActivities();
+    }
+
     // ---- JNI bridge to Host.cpp (generated HybridWidgetsHostHost) -----------------
 
     public static native int nativeRegisterHost();
@@ -180,6 +238,8 @@ public final class NvWidgetsHost {
     public static native void nativeUnregisterHost();
 
     public static native void nativeEmitWidgetsChanged();
+
+    public static native void nativeEmitLiveActivityAction(String activityId, String actionId, String url);
 
     static int reloadTimelinesFromNative(long surfaceToken, byte[] kindUtf8) {
         final NvWidgetsHost host = registeredHost;
@@ -273,5 +333,19 @@ public final class NvWidgetsHost {
         } catch (Throwable t) {
             return WireCodec.ModStatus.INTERNAL_ERROR.code;
         }
+    }
+
+    /** Returns wire-encoded {@code LiveActivityCapabilities} (8 bytes) or {@code null} when unregistered. */
+    static byte[] liveActivityCapabilitiesFromNative(long surfaceToken) {
+        final NvWidgetsHost host = registeredHost;
+        if (host == null) return null;
+        return WidgetWireCodec.encodeLiveActivityCapabilities(host.liveActivityCapabilities(surfaceToken));
+    }
+
+    /** Returns wire-encoded {@code Vec<ActiveLiveActivityInfo>} or {@code null} when unregistered. */
+    static byte[] activeLiveActivitiesFromNative(long surfaceToken) {
+        final NvWidgetsHost host = registeredHost;
+        if (host == null) return null;
+        return WidgetWireCodec.encodeActiveLiveActivities(host.activeLiveActivities(surfaceToken));
     }
 }

@@ -521,6 +521,18 @@ void test_windows_widgets_host_direct_ffi_and_live_activity_unsupported() {
     req.encode_wire(w);
     CHECK(ops->end_live_activity(ops->host_ctx, surface, w.bytes().data(), w.bytes().size()) == NV_MOD_UNSUPPORTED);
   }
+  {
+    NvHybridLiveActivityCapabilities caps{};
+    CHECK(ops->live_activity_capabilities(ops->host_ctx, surface, &caps) == NV_MOD_OK);
+    CHECK(!caps.supported);
+    CHECK(!caps.enabled);
+    CHECK(!caps.promoted_enabled);
+    nv::host::BytesSinkCollector s;
+    CHECK(ops->active_live_activities(ops->host_ctx, surface, &nv::host::BytesSinkCollector::callback, &s) == NV_MOD_OK);
+    nv::host::WireReader r(s.bytes());
+    CHECK(r.read_u32() == 0u);
+    CHECK(r.require_end());
+  }
 }
 
 }  // namespace

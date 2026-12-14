@@ -60,6 +60,18 @@ public final class NvWidgetsEventEmitter: @unchecked Sendable {
             tokenHex: tokenHex
         )
     }
+
+    @discardableResult
+    public func emitLiveActivityAction(activityId: String, actionId: String, url: String?) -> Int32 {
+        guard let (s, t) = currentSink() else { return ModStatus.unsupported.rawValue }
+        return WidgetsHostHostRegistration.emitLiveActivityAction(
+            sink: s,
+            target: t,
+            activityId: activityId,
+            actionId: actionId,
+            url: url
+        )
+    }
 }
 
 /// Platform bridge for Live Activity lifecycle operations (injectable for testing on all platforms).
@@ -67,6 +79,8 @@ public protocol NvLiveActivityBridge: Sendable {
     func start(req: LiveActivityStartRequest, stateB64: String, emitter: NvWidgetsEventEmitter) throws -> String
     func update(req: LiveActivityUpdateRequest, stateB64: String) throws
     func end(req: LiveActivityEndRequest, finalStateB64: String) throws
+    func capabilities() -> LiveActivityCapabilities
+    func activeActivities() -> [ActiveLiveActivityInfo]
     func startObservingPushToStartTokens(emitter: NvWidgetsEventEmitter)
 }
 
@@ -84,6 +98,23 @@ public struct UnsupportedLiveActivityBridge: NvLiveActivityBridge {
 
     public func end(req _: LiveActivityEndRequest, finalStateB64 _: String) throws {
         throw DirectError.status(ModStatus.unsupported.rawValue)
+    }
+
+    public func capabilities() -> LiveActivityCapabilities {
+        LiveActivityCapabilities(
+            supported: false,
+            enabled: false,
+            promotedEnabled: false,
+            supportsProgressStyle: false,
+            supportsRemotePush: false,
+            reserved0: 0,
+            reserved1: 0,
+            reserved2: 0
+        )
+    }
+
+    public func activeActivities() -> [ActiveLiveActivityInfo] {
+        []
     }
 
     public func startObservingPushToStartTokens(emitter _: NvWidgetsEventEmitter) {}
@@ -225,6 +256,33 @@ public final class ActivityKitLiveActivityBridge: NvLiveActivityBridge, @uncheck
         let task = tokenTasks.removeValue(forKey: req.activityId)
         lock.unlock()
         task?.cancel()
+    }
+
+    public func capabilities() -> LiveActivityCapabilities {
+        let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        return LiveActivityCapabilities(
+            supported: true,
+            enabled: enabled,
+            promotedEnabled: enabled,
+            supportsProgressStyle: false,
+            supportsRemotePush: true,
+            reserved0: 0,
+            reserved1: 0,
+            reserved2: 0
+        )
+    }
+
+    public func activeActivities() -> [ActiveLiveActivityInfo] {
+        Activity<NvLiveActivityAttributes>.activities
+            .filter { $0.activityState == .active || $0.activityState == .stale }
+            .map { activity in
+                ActiveLiveActivityInfo(
+                    activityId: activity.id,
+                    kind: activity.attributes.kind,
+                    rev: activity.content.state.rev,
+                    isPromoted: true
+                )
+            }
     }
 
     public func startObservingPushToStartTokens(emitter: NvWidgetsEventEmitter) {
