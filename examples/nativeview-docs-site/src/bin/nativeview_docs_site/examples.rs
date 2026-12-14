@@ -433,6 +433,7 @@ mod tests {
         )
         .unwrap();
         fs::write(ks.join("dist/nativeview_web_shell.abc123def456.js"), "export default function() {}").unwrap();
+        fs::write(ks.join("dist/nativeview_web_shell.112233445566.wasm"), b"\0asm").unwrap();
         fs::create_dir_all(ks.join("assets/icons")).unwrap();
         fs::write(ks.join("assets/icons/house.svg"), "<svg/>").unwrap();
 
@@ -442,6 +443,7 @@ mod tests {
         fs::create_dir_all(st.join("def456")).unwrap();
         fs::write(st.join("manifest.json"), r#"{"js":"def456/nativeview_web_shell.js","wasm":"def456/nativeview_web_shell_bg.wasm"}"#).unwrap();
         fs::write(st.join("def456/nativeview_web_shell.js"), "export default function() {}").unwrap();
+        fs::write(st.join("def456/nativeview_web_shell_bg.wasm"), b"\0asm").unwrap();
         fs::create_dir_all(out.join("examples/studio/assets")).unwrap();
         fs::write(out.join("examples/studio/assets/stale.txt"), "stale").unwrap();
 
