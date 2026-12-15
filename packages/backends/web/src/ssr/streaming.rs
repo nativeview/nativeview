@@ -22,7 +22,7 @@ use crate::html::{
     push_async_boot_script, push_attr_escaped, push_query_payload_tag, push_style_css_escaped,
     push_stylesheet_links, push_text_escaped, write_style_nonce_attr,
 };
-use crate::ssr::push_hashes_csv;
+use crate::ssr::{push_favicon_link_tag, push_hashes_csv, sanitize_favicon_href};
 use crate::ssr_stream::{SsrDeltaChunk, StreamingShellOutput};
 use crate::WebBackend;
 
@@ -184,6 +184,8 @@ pub struct StreamingDocumentOptions {
     pub lang: Option<String>,
     /// Optional `<meta name="description">` content.
     pub description: Option<String>,
+    /// Optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`).
+    pub favicon: Option<String>,
     /// Base reset CSS emitted into `<style data-nv-base>`.
     pub base_css: &'static str,
     /// Initial shell structural/state/media CSS emitted into `<style data-nv-ssr>`.
@@ -206,6 +208,7 @@ impl Default for StreamingDocumentOptions {
             title: String::new(),
             lang: None,
             description: None,
+            favicon: None,
             base_css: NV_BASE_RESET_CSS,
             style_css: String::new(),
             rule_hashes: Vec::new(),
@@ -250,6 +253,13 @@ impl StreamingDocumentOptions {
             rule_hashes: shell.ssr.rule_hashes.clone(),
             ..Default::default()
         }
+    }
+
+    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
+    /// containing ASCII control characters are ignored.
+    pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
+        self.favicon = sanitize_favicon_href(href);
+        self
     }
 
     /// Sets an opt-in per-request CSP `nonce` stamped onto every emitted `<style>` element.
@@ -304,6 +314,9 @@ pub fn write_document_head(
         out.push_str("<meta name=\"description\" content=\"");
         push_attr_escaped(desc, out);
         out.push_str("\">\n");
+    }
+    if push_favicon_link_tag(opts.favicon.as_deref(), out) {
+        out.push('\n');
     }
     write_shared_styles(opts, out);
     if !live_slot_css.is_empty() {

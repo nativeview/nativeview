@@ -428,9 +428,17 @@ pub fn resolve_asset_url(base_prefix: &str, rel_path: &str) -> String {
 }
 
 fn format_modulepreload(base_prefix: &str, record: &AssetRecord) -> (String, String, String) {
-    let href = resolve_asset_url(base_prefix, &record.path);
+    format_modulepreload_tag(base_prefix, &record.path, record.integrity.as_deref())
+}
+
+pub(crate) fn format_modulepreload_tag(
+    base_prefix: &str,
+    rel_path: &str,
+    integrity: Option<&str>,
+) -> (String, String, String) {
+    let href = resolve_asset_url(base_prefix, rel_path);
     let escaped = escape_attr(&href);
-    let tag = match &record.integrity {
+    let tag = match integrity {
         Some(sri) => format!(
             "<link rel=\"modulepreload\" href=\"{escaped}\" integrity=\"{}\" crossorigin=\"anonymous\">",
             escape_attr(sri),
@@ -441,9 +449,17 @@ fn format_modulepreload(base_prefix: &str, record: &AssetRecord) -> (String, Str
 }
 
 fn format_wasm_preload(base_prefix: &str, record: &AssetRecord) -> (String, String, String) {
-    let href = resolve_asset_url(base_prefix, &record.path);
+    format_wasm_preload_tag(base_prefix, &record.path, record.integrity.as_deref())
+}
+
+pub(crate) fn format_wasm_preload_tag(
+    base_prefix: &str,
+    rel_path: &str,
+    integrity: Option<&str>,
+) -> (String, String, String) {
+    let href = resolve_asset_url(base_prefix, rel_path);
     let escaped = escape_attr(&href);
-    let tag = match &record.integrity {
+    let tag = match integrity {
         Some(sri) => format!(
             "<link rel=\"preload\" href=\"{escaped}\" as=\"fetch\" integrity=\"{}\" crossorigin>",
             escape_attr(sri),
@@ -502,7 +518,7 @@ pub(crate) fn resolve_root_asset_url(base_path: &str, rel_path: &str) -> String 
     }
 }
 
-fn format_link_target_uri(base_path: &str, rel_path: &str) -> Option<String> {
+pub(crate) fn format_link_target_uri(base_path: &str, rel_path: &str) -> Option<String> {
     if contains_header_control_chars(base_path) || contains_header_control_chars(rel_path) {
         return None;
     }

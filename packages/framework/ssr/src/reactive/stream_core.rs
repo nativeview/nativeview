@@ -12,8 +12,8 @@ use nativeview_abi::FrameId;
 use nativeview_backend_web::{
     pre_hydration_replay_script_tag, push_async_boot_script, push_attr_escaped,
     push_modulepreload_link, push_query_payload_tag, PendingStreamSlot, ReplayScope,
-    SsrDocumentOptions, StreamSlotState, StreamingDocumentOptions, StreamingError,
-    StreamingShellOutput, StreamingSsrSession, WebBackend, PAGE_MOUNT_ID,
+    SsrDocumentOptions, SsrHydrationMode, StreamSlotState, StreamingDocumentOptions,
+    StreamingError, StreamingShellOutput, StreamingSsrSession, WebBackend, PAGE_MOUNT_ID,
 };
 use nativeview_query::{nv0q_entry_count, DehydrateCursor};
 use nativeview_query_view::{ErasedQueryClient, SsrBoundaryRegistry};
@@ -21,6 +21,7 @@ use nativeview_reactive::{provide_context_in_scope, ScopeId, SuspenseRegistry, W
 use nativeview_store::NodeStore;
 use nativeview_view::ReactiveSurface;
 use nativeview_web_html::register_web_html_tables;
+use nativeview_web_pack::boot_plan::WebHydrationMode;
 use nativeview_web_pack::font::format_font_style_tag;
 
 use crate::options::SsrPageOptions;
@@ -54,6 +55,15 @@ pub(crate) fn flush_reactive_until_quiescent(
     Ok(())
 }
 
+#[inline]
+const fn to_ssr_hydration_mode(mode: WebHydrationMode) -> SsrHydrationMode {
+    match mode {
+        WebHydrationMode::Full => SsrHydrationMode::Full,
+        WebHydrationMode::IslandsOnly => SsrHydrationMode::IslandsOnly,
+        WebHydrationMode::Static => SsrHydrationMode::Static,
+    }
+}
+
 fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
     if let Some(ref plan) = page.boot_plan {
         for origin in &plan.preconnect_origins {
@@ -71,6 +81,17 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
         out.push_str("<link rel=\"preload\" href=\"");
         push_attr_escaped(wasm, out);
         out.push_str("\" as=\"fetch\" crossorigin>\n");
+    }
+    if let Some(ref plan) = page.boot_plan {
+        for (href, _, tag) in plan.island_head_link_entries() {
+            let dup_parent = page.modulepreload_src.as_deref() == Some(href.as_str())
+                || page.wasm_preload_src.as_deref() == Some(href.as_str())
+                || page.extra_modulepreload_srcs.iter().any(|c| c == &href);
+            if !dup_parent {
+                out.push_str(&tag);
+                out.push('\n');
+            }
+        }
     }
     for font in &page.font_preloads {
         out.push_str(&font.to_link_tag());
@@ -139,11 +160,13 @@ pub(crate) fn render_fast_path_html(
     let doc_opts = SsrDocumentOptions {
         title: page.title.clone(),
         description: page.description.clone(),
+        favicon: page.favicon.clone(),
         lang: page.lang.clone(),
         stylesheet_links: page.stylesheet_links.clone(),
         head_extra: (!head_extra.is_empty()).then_some(head_extra),
         body_scripts: Some(body_scripts),
         enable_event_replay: page.enable_event_replay,
+        hydration_mode: to_ssr_hydration_mode(page.hydration_mode),
         style_nonce: page.style_nonce.clone(),
         ..SsrDocumentOptions::default()
     };
@@ -160,6 +183,7 @@ fn prepare_streaming_session(
     let mut doc_opts = StreamingDocumentOptions::from_streaming_shell(&page.title, shell_out);
     doc_opts.lang = page.lang.clone();
     doc_opts.description = page.description.clone();
+    doc_opts.favicon = page.favicon.clone();
     doc_opts.stylesheet_links = page.stylesheet_links.clone();
     doc_opts.head_extra = page.head_extra.clone();
     doc_opts.body_scripts = page.body_scripts.clone();
@@ -176,7 +200,7 @@ fn prepare_streaming_session(
     let mut session = StreamingSsrSession::new(doc_opts, expected_slots);
 
     let mut initial = session.begin_shell_with_head_scripts(&shell_out.ssr.html, &head_scripts)?;
-    if page.enable_event_replay {
+    if page.enable_event_replay && page.hydration_mode == WebHydrationMode::Full {
         initial.push_str(&pre_hydration_replay_script_tag(
             PAGE_MOUNT_ID,
             ReplayScope::Page,

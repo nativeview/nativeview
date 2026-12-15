@@ -1,0 +1,200 @@
+use super::*;
+use crate::ssr::ssg::WebSsgDocumentOptions;
+use crate::ssr::streaming::{StreamingDocumentOptions, write_document_head};
+
+#[test]
+fn stylesheet_links_are_independent_of_head_extra_on_both_paths() {
+    let mut opts = SsrDocumentOptions::default().with_stylesheet_link(" \t");
+    let mut stream = StreamingDocumentOptions::default().with_stylesheet_link("\n");
+    assert_eq!(opts, SsrDocumentOptions::default());
+    assert_eq!(stream, StreamingDocumentOptions::default());
+
+    for href in [" /assets/base.css ", "  ", "/theme.css?mode=\"a\"&v=1"] {
+        opts = opts.with_stylesheet_link(href);
+        stream = stream.with_stylesheet_link(href);
+    }
+    assert_eq!(opts.stylesheet_links.len(), 2);
+    assert_eq!(opts.stylesheet_links, stream.stylesheet_links);
+    assert!(opts.head_extra.is_none());
+    opts.head_extra = Some("<meta name=\"app\">".into());
+    stream.head_extra = opts.head_extra.clone();
+
+    let mut streamed = String::new();
+    write_document_head(&stream, "", None, &mut streamed);
+    let doc = WebBackend::new().render_ssr_document(&NodeStore::new(), &opts);
+    for html in [doc, streamed] {
+        assert!(html.contains(concat!(
+            "<link rel=\"stylesheet\" href=\"/assets/base.css\">\n",
+            "<link rel=\"stylesheet\" href=\"/theme.css?mode=&quot;a&quot;&amp;v=1\">\n",
+            "<meta name=\"app\">",
+        )));
+        assert_eq!(html.matches("rel=\"stylesheet\"").count(), 2);
+    }
+}
+
+#[test]
+fn format_ssr_document_matches_render_ssr_document_byte_for_byte() {
+    let mut store = NodeStore::new();
+    {
+        let mut changes = nativeview_store::ChangeSet::default();
+        let mut tx = store.tx();
+        let child = tx.create();
+        tx.set_children(NodeId::ROOT, &[child]);
+        tx.edit::<TextContent>(child).text("Hello <SSR>");
+        tx.commit_into(&mut changes);
+    }
+    let web = WebBackend::new();
+    let opts = SsrDocumentOptions {
+        title: "Docs & Test".to_owned(),
+        description: Some("A \"quoted\" description".to_owned()),
+        canonical_url: Some("https://nativeview.org/docs/".to_owned()),
+        og_image: Some("https://nativeview.org/og.png".to_owned()),
+        favicon: Some("/assets/docs/favicon.svg".to_owned()),
+        lang: Some("en".to_owned()),
+        stylesheet_links: vec!["/site.css".into()],
+        head_extra: Some("<style data-extra>body{margin:0}</style>".to_owned()),
+        body_scripts: Some("<script>console.log(1)</script>".to_owned()),
+        enable_event_replay: true,
+        hydration_mode: SsrHydrationMode::Full,
+        disable_view_transitions: false,
+        style_nonce: Some("abc123".to_owned()),
+    };
+    let via_render = web.render_ssr_document(&store, &opts);
+    let ssr = web.render_ssr(&store);
+    let via_format = WebBackend::format_ssr_document(&ssr, &opts);
+    assert_eq!(via_format, via_render);
+    assert!(via_format.contains("@view-transition{navigation:auto}"));
+}
+
+#[test]
+fn minify_css_preserves_strings_calc_and_descendant_pseudos() {
+    let input = "/* comment */\n.a, .b > :hover {\n  width: calc(100% - 20px);\n  content: \"a : b /* kept */ →\";\n}\n";
+    let out = minify_css(input);
+    assert_eq!(
+        out,
+        ".a,.b>:hover{width:calc(100% - 20px);content:\"a : b /* kept */ →\"}"
+    );
+    assert_eq!(minify_css("div :hover { color: red; }"), "div :hover{color:red}");
+}
+
+#[test]
+fn view_transitions_enabled_by_default_and_opt_out_supported() {
+    let store = NodeStore::new();
+    let web = WebBackend::new();
+    let default_doc = web.render_ssr_document(&store, &SsrDocumentOptions::default());
+    assert!(default_doc.contains("@view-transition{navigation:auto}"));
+    let opt_out = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions {
+            disable_view_transitions: true,
+            ..Default::default()
+        },
+    );
+    assert!(!opt_out.contains("@view-transition"));
+}
+
+#[test]
+fn favicon_emits_icon_link_with_inferred_mime_type() {
+    let store = NodeStore::new();
+    let web = WebBackend::new();
+
+    let svg = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions::default().with_favicon("/assets/favicon.svg?v=2"),
+    );
+    assert!(svg.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/favicon.svg?v=2\">"));
+
+    let png = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions::default().with_favicon("/icon.PNG#top"),
+    );
+    assert!(png.contains("<link rel=\"icon\" type=\"image/png\" href=\"/icon.PNG#top\">"));
+
+    let ico = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions::default().with_favicon("/favicon.ico"),
+    );
+    assert!(ico.contains("<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\">"));
+
+    let unknown = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions::default().with_favicon("/icon.webp"),
+    );
+    assert!(unknown.contains("<link rel=\"icon\" href=\"/icon.webp\">"));
+
+    let blank = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions::default().with_favicon("   "),
+    );
+    assert!(!blank.contains("rel=\"icon\""));
+}
+
+#[test]
+fn ssr_hydration_mode_disables_parent_event_replay_for_islands_only_and_static() {
+    let store = NodeStore::new();
+    let web = WebBackend::new();
+
+    let full = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions {
+            enable_event_replay: true,
+            ..Default::default()
+        },
+    );
+    assert!(full.contains("data-nv-replay"), "Full mode should emit replay script");
+
+    let islands_only = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions {
+            enable_event_replay: true,
+            ..Default::default()
+        }
+        .with_hydration_mode(SsrHydrationMode::IslandsOnly),
+    );
+    assert!(
+        !islands_only.contains("data-nv-replay"),
+        "IslandsOnly must disable parent #app replay automatically"
+    );
+
+    let static_doc = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions {
+            enable_event_replay: true,
+            ..Default::default()
+        }
+        .with_hydration_mode(SsrHydrationMode::Static),
+    );
+    assert!(
+        !static_doc.contains("data-nv-replay"),
+        "Static must disable parent #app replay automatically"
+    );
+}
+
+#[test]
+fn ssg_and_streaming_document_options_share_favicon_helper_and_escaping() {
+    let store = NodeStore::new();
+    let web = WebBackend::new();
+
+    let ssg = web.render_ssg_app_document(
+        &store,
+        &WebSsgDocumentOptions::default().with_favicon("/assets/icon.svg?a=1&b=\"2\""),
+    );
+    assert!(
+        ssg.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/icon.svg?a=1&amp;b=&quot;2&quot;\">\n"),
+        "{ssg}"
+    );
+
+    let ssg_ctl = web.render_ssg_app_document(
+        &store,
+        &WebSsgDocumentOptions::default().with_favicon("/bad\r\nicon.svg"),
+    );
+    assert!(!ssg_ctl.contains("rel=\"icon\""), "{ssg_ctl}");
+
+    let stream_opts = StreamingDocumentOptions::default().with_favicon("/favicon.png");
+    let mut head = String::new();
+    write_document_head(&stream_opts, "", None, &mut head);
+    assert!(
+        head.contains("<link rel=\"icon\" type=\"image/png\" href=\"/favicon.png\">\n"),
+        "{head}"
+    );
+}

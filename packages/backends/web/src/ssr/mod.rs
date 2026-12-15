@@ -52,6 +52,19 @@ impl SsrOutput {
     }
 }
 
+/// Document hydration mode controlling whether parent `#app` pre-hydration event replay is armed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SsrHydrationMode {
+    /// Default: full parent `#app` WASM hydration (honors [`SsrDocumentOptions::enable_event_replay`]).
+    #[default]
+    Full,
+    /// Standalone islands-only document: parent `#app` never hydrates, so parent event replay is
+    /// disabled automatically even when `enable_event_replay` is `true`.
+    IslandsOnly,
+    /// Static HTML document with no WASM hydration: parent event replay is disabled automatically.
+    Static,
+}
+
 /// Options for [`WebBackend::render_ssr_document`] standalone HTML5 document emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SsrDocumentOptions {
@@ -73,8 +86,13 @@ pub struct SsrDocumentOptions {
     pub head_extra: Option<String>,
     /// Optional raw HTML `<script>` tags appended before `</body>`.
     pub body_scripts: Option<String>,
-    /// When `true`, injects the inline `<script data-nv-replay>` pre-hydration capture script.
+    /// When `true` and [`Self::hydration_mode`] is [`SsrHydrationMode::Full`], injects the inline
+    /// `<script data-nv-replay>` pre-hydration capture script.
     pub enable_event_replay: bool,
+    /// Hydration mode for `#app` (defaults to [`SsrHydrationMode::Full`]). Selecting
+    /// [`SsrHydrationMode::IslandsOnly`] or [`SsrHydrationMode::Static`] disables parent `#app`
+    /// event replay automatically.
+    pub hydration_mode: SsrHydrationMode,
     /// When `true`, omits the default `@view-transition{navigation:auto}` rule from the document.
     pub disable_view_transitions: bool,
     /// Optional per-request CSP `nonce` stamped onto emitted `<style>` tags.
@@ -92,10 +110,14 @@ impl SsrDocumentOptions {
     /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
     /// containing ASCII control characters are ignored.
     pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
-        let raw = href.into();
-        let trimmed = raw.trim();
-        self.favicon = (!trimmed.is_empty() && !trimmed.bytes().any(|b| b.is_ascii_control()))
-            .then(|| trimmed.to_owned());
+        self.favicon = sanitize_favicon_href(href);
+        self
+    }
+
+    /// Sets the document [`SsrHydrationMode`]. Selecting [`SsrHydrationMode::IslandsOnly`] or
+    /// [`SsrHydrationMode::Static`] disables parent `#app` pre-hydration event replay automatically.
+    pub const fn with_hydration_mode(mut self, mode: SsrHydrationMode) -> Self {
+        self.hydration_mode = mode;
         self
     }
 
@@ -117,6 +139,32 @@ fn add_stylesheet_link(links: &mut Vec<String>, href: impl Into<String>) {
 pub(crate) fn non_empty_string(value: impl Into<String>) -> Option<String> {
     let s = value.into();
     (!s.is_empty()).then_some(s)
+}
+
+pub(crate) fn sanitize_favicon_href(href: impl Into<String>) -> Option<String> {
+    let raw = href.into();
+    let trimmed = raw.trim();
+    (!trimmed.is_empty() && !trimmed.bytes().any(|b| b.is_ascii_control()))
+        .then(|| trimmed.to_owned())
+}
+
+pub(crate) fn push_favicon_link_tag(favicon: Option<&str>, out: &mut String) -> bool {
+    let Some(href) = favicon
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.bytes().any(|b| b.is_ascii_control()))
+    else {
+        return false;
+    };
+    out.push_str("<link rel=\"icon\"");
+    if let Some(mime) = favicon_mime_type(href) {
+        out.push_str(" type=\"");
+        out.push_str(mime);
+        out.push('"');
+    }
+    out.push_str(" href=\"");
+    push_attr_escaped(href, out);
+    out.push_str("\">");
+    true
 }
 
 fn favicon_mime_type(href: &str) -> Option<&'static str> {
@@ -313,22 +361,7 @@ impl WebBackend {
                 doc.push_str("\">");
             }
         }
-        if let Some(href) = opts
-            .favicon
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.bytes().any(|b| b.is_ascii_control()))
-        {
-            doc.push_str("<link rel=\"icon\"");
-            if let Some(mime) = favicon_mime_type(href) {
-                doc.push_str(" type=\"");
-                doc.push_str(mime);
-                doc.push('"');
-            }
-            doc.push_str(" href=\"");
-            push_attr_escaped(href, &mut doc);
-            doc.push_str("\">");
-        }
+        push_favicon_link_tag(opts.favicon.as_deref(), &mut doc);
         push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
         push_ssr_style_tag(ssr, nonce, &mut doc);
         push_stylesheet_links(&opts.stylesheet_links, &mut doc);
@@ -340,7 +373,7 @@ impl WebBackend {
         doc.push_str("\">");
         doc.push_str(&ssr.html);
         doc.push_str("</div>");
-        if opts.enable_event_replay {
+        if opts.enable_event_replay && opts.hydration_mode == SsrHydrationMode::Full {
             doc.push_str(&pre_hydration_replay_script_tag(
                 crate::PAGE_MOUNT_ID,
                 ReplayScope::Page,
@@ -470,134 +503,4 @@ impl WebBackend {
 }
 
 #[cfg(test)]
-mod format_doc_tests {
-    use super::*;
-
-    #[test]
-    fn stylesheet_links_are_independent_of_head_extra_on_both_paths() {
-        use super::streaming::{StreamingDocumentOptions, write_document_head};
-
-        let mut opts = SsrDocumentOptions::default().with_stylesheet_link(" \t");
-        let mut stream = StreamingDocumentOptions::default().with_stylesheet_link("\n");
-        assert_eq!(opts, SsrDocumentOptions::default());
-        assert_eq!(stream, StreamingDocumentOptions::default());
-
-        for href in [" /assets/base.css ", "  ", "/theme.css?mode=\"a\"&v=1"] {
-            opts = opts.with_stylesheet_link(href);
-            stream = stream.with_stylesheet_link(href);
-        }
-        assert_eq!(opts.stylesheet_links.len(), 2);
-        assert_eq!(opts.stylesheet_links, stream.stylesheet_links);
-        assert!(opts.head_extra.is_none());
-        opts.head_extra = Some("<meta name=\"app\">".into());
-        stream.head_extra = opts.head_extra.clone();
-
-        let mut streamed = String::new();
-        write_document_head(&stream, "", None, &mut streamed);
-        let doc = WebBackend::new().render_ssr_document(&NodeStore::new(), &opts);
-        for html in [doc, streamed] {
-            assert!(html.contains(concat!(
-                "<link rel=\"stylesheet\" href=\"/assets/base.css\">\n",
-                "<link rel=\"stylesheet\" href=\"/theme.css?mode=&quot;a&quot;&amp;v=1\">\n",
-                "<meta name=\"app\">",
-            )));
-            assert_eq!(html.matches("rel=\"stylesheet\"").count(), 2);
-        }
-    }
-
-    #[test]
-    fn format_ssr_document_matches_render_ssr_document_byte_for_byte() {
-        let mut store = NodeStore::new();
-        {
-            let mut changes = nativeview_store::ChangeSet::default();
-            let mut tx = store.tx();
-            let child = tx.create();
-            tx.set_children(NodeId::ROOT, &[child]);
-            tx.edit::<TextContent>(child).text("Hello <SSR>");
-            tx.commit_into(&mut changes);
-        }
-        let web = WebBackend::new();
-        let opts = SsrDocumentOptions {
-            title: "Docs & Test".to_owned(),
-            description: Some("A \"quoted\" description".to_owned()),
-            canonical_url: Some("https://nativeview.org/docs/".to_owned()),
-            og_image: Some("https://nativeview.org/og.png".to_owned()),
-            favicon: Some("/assets/docs/favicon.svg".to_owned()),
-            lang: Some("en".to_owned()),
-            stylesheet_links: vec!["/site.css".into()],
-            head_extra: Some("<style data-extra>body{margin:0}</style>".to_owned()),
-            body_scripts: Some("<script>console.log(1)</script>".to_owned()),
-            enable_event_replay: true,
-            disable_view_transitions: false,
-            style_nonce: Some("abc123".to_owned()),
-        };
-        let via_render = web.render_ssr_document(&store, &opts);
-        let ssr = web.render_ssr(&store);
-        let via_format = WebBackend::format_ssr_document(&ssr, &opts);
-        assert_eq!(via_format, via_render);
-        assert!(via_format.contains("@view-transition{navigation:auto}"));
-    }
-
-    #[test]
-    fn minify_css_preserves_strings_calc_and_descendant_pseudos() {
-        let input = "/* comment */\n.a, .b > :hover {\n  width: calc(100% - 20px);\n  content: \"a : b /* kept */ →\";\n}\n";
-        let out = minify_css(input);
-        assert_eq!(
-            out,
-            ".a,.b>:hover{width:calc(100% - 20px);content:\"a : b /* kept */ →\"}"
-        );
-        assert_eq!(minify_css("div :hover { color: red; }"), "div :hover{color:red}");
-    }
-
-    #[test]
-    fn view_transitions_enabled_by_default_and_opt_out_supported() {
-        let store = NodeStore::new();
-        let web = WebBackend::new();
-        let default_doc = web.render_ssr_document(&store, &SsrDocumentOptions::default());
-        assert!(default_doc.contains("@view-transition{navigation:auto}"));
-        let opt_out = web.render_ssr_document(
-            &store,
-            &SsrDocumentOptions {
-                disable_view_transitions: true,
-                ..Default::default()
-            },
-        );
-        assert!(!opt_out.contains("@view-transition"));
-    }
-
-    #[test]
-    fn favicon_emits_icon_link_with_inferred_mime_type() {
-        let store = NodeStore::new();
-        let web = WebBackend::new();
-
-        let svg = web.render_ssr_document(
-            &store,
-            &SsrDocumentOptions::default().with_favicon("/assets/favicon.svg?v=2"),
-        );
-        assert!(svg.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/favicon.svg?v=2\">"));
-
-        let png = web.render_ssr_document(
-            &store,
-            &SsrDocumentOptions::default().with_favicon("/icon.PNG#top"),
-        );
-        assert!(png.contains("<link rel=\"icon\" type=\"image/png\" href=\"/icon.PNG#top\">"));
-
-        let ico = web.render_ssr_document(
-            &store,
-            &SsrDocumentOptions::default().with_favicon("/favicon.ico"),
-        );
-        assert!(ico.contains("<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\">"));
-
-        let unknown = web.render_ssr_document(
-            &store,
-            &SsrDocumentOptions::default().with_favicon("/icon.webp"),
-        );
-        assert!(unknown.contains("<link rel=\"icon\" href=\"/icon.webp\">"));
-
-        let blank = web.render_ssr_document(
-            &store,
-            &SsrDocumentOptions::default().with_favicon("   "),
-        );
-        assert!(!blank.contains("rel=\"icon\""));
-    }
-}
+mod tests;

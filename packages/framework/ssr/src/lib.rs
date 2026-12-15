@@ -79,7 +79,7 @@ use nativeview_query::DehydrateError;
 
 pub use nativeview_web_pack::boot_plan::{
     EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
-    PreconnectOrigin, SpeculationPolicy, WebBootPlan,
+    IslandAssetSpec, PreconnectOrigin, SpeculationPolicy, WebBootPlan, WebHydrationMode,
 };
 pub use options::{
     SsrLocalPoolConfig, SsrPageOptions, StreamPlan, DEFAULT_CHANNEL_CAPACITY,

@@ -7,6 +7,7 @@
 //! default.
 
 mod early_start;
+mod island;
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,7 @@ use crate::manifest::{AssetManifest, contains_header_control_chars, escape_attr,
 pub use self::early_start::{
     EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
 };
+pub use self::island::{IslandAssetSpec, WebHydrationMode};
 
 const SPECULATION_EXCLUDE_SELECTOR: &str =
     r#"[data-nv-hard-nav], [data-nv-hard-nav="true"], [download], [rel~=nofollow]"#;
@@ -164,6 +166,10 @@ pub struct WebBootPlan {
     pub early_sync: Option<EarlySyncSpec>,
     /// Optional `<link rel="icon" ...>` URL (relative to `base_path`, root-relative, or absolute).
     pub favicon: Option<String>,
+    /// Controls whether parent `manifest` and/or `islands` assets are preloaded.
+    pub hydration_mode: WebHydrationMode,
+    /// Optional mounted island bundles to preload alongside (or instead of) `manifest`.
+    pub islands: Vec<IslandAssetSpec>,
 }
 
 impl WebBootPlan {
@@ -178,6 +184,8 @@ impl WebBootPlan {
             early_fetches: Vec::new(),
             early_sync: None,
             favicon: None,
+            hydration_mode: WebHydrationMode::Full,
+            islands: Vec::new(),
         }
     }
 
@@ -193,7 +201,56 @@ impl WebBootPlan {
             early_fetches: Vec::new(),
             early_sync: None,
             favicon: None,
+            hydration_mode: WebHydrationMode::Full,
+            islands: Vec::new(),
         }
+    }
+
+    /// Creates a static-document boot plan ([`WebHydrationMode::Static`], no parent app manifest,
+    /// keeping default [`SpeculationPolicy::ModeratePrefetch`]).
+    #[must_use]
+    pub fn static_document(base_path: impl Into<String>) -> Self {
+        Self::new(base_path).with_hydration_mode(WebHydrationMode::Static)
+    }
+
+    /// Creates an islands-only boot plan ([`WebHydrationMode::IslandsOnly`], no parent app
+    /// manifest, keeping default [`SpeculationPolicy::ModeratePrefetch`]).
+    #[must_use]
+    pub fn islands_only(base_path: impl Into<String>) -> Self {
+        Self::new(base_path).with_hydration_mode(WebHydrationMode::IslandsOnly)
+    }
+
+    /// Builder: overrides the [`WebHydrationMode`].
+    #[must_use]
+    pub const fn with_hydration_mode(mut self, mode: WebHydrationMode) -> Self {
+        self.hydration_mode = mode;
+        self
+    }
+
+    /// Registers an [`IslandAssetSpec`] for `modulepreload` / `.wasm` `preload` and `103 Early Hints`.
+    pub fn add_island(&mut self, spec: IslandAssetSpec) -> &mut Self {
+        let js = spec.js_path.trim();
+        if js.is_empty() || contains_header_control_chars(js) {
+            return self;
+        }
+        if !self.islands.iter().any(|existing| existing == &spec) {
+            self.islands.push(spec);
+        }
+        self
+    }
+
+    /// Builder: registers an [`IslandAssetSpec`].
+    #[must_use]
+    pub fn with_island(mut self, spec: IslandAssetSpec) -> Self {
+        self.add_island(spec);
+        self
+    }
+
+    /// Builder: registers an island derived from a packed [`AssetManifest`].
+    #[must_use]
+    pub fn with_island_manifest(mut self, manifest: &AssetManifest) -> Self {
+        self.add_island(IslandAssetSpec::from_manifest(manifest));
+        self
     }
 
     /// Parses and adds a preconnect origin from `url` (skipping relative, invalid, or same-origin
@@ -318,29 +375,94 @@ impl WebBootPlan {
     }
 
     /// Formats an RFC 8288 `Link` header combining `preconnect` origins first, followed by
-    /// `modulepreload` for entry/chunks and `preload; as=fetch; crossorigin` for `.wasm`.
+    /// `modulepreload` for entry/chunks/islands and `preload; as=fetch; crossorigin` for `.wasm`
+    /// according to [`WebBootPlan::hydration_mode`].
     #[must_use]
     pub fn early_hints_link_header(&self) -> String {
-        let mut entries = Vec::with_capacity(self.preconnect_origins.len() + 3);
+        let mut entries = Vec::with_capacity(
+            self.preconnect_origins.len() + self.islands.len().saturating_mul(2) + 3,
+        );
         for origin in &self.preconnect_origins {
             if let Some(entry) = origin.link_header_entry() {
                 entries.push(entry);
             }
         }
-        if let Some(ref manifest) = self.manifest {
+        if self.hydration_mode == WebHydrationMode::Full
+            && let Some(ref manifest) = self.manifest
+        {
             let manifest_links = manifest.early_hints_link_header(&self.base_path);
             if !manifest_links.is_empty() {
                 entries.push(manifest_links);
             }
         }
+        if matches!(
+            self.hydration_mode,
+            WebHydrationMode::Full | WebHydrationMode::IslandsOnly
+        ) {
+            for island in &self.islands {
+                for entry in island.early_hints_link_entries(&self.base_path) {
+                    if !entries
+                        .iter()
+                        .any(|e| e == &entry || e.split(", ").any(|part| part == entry))
+                    {
+                        entries.push(entry);
+                    }
+                }
+            }
+        }
         entries.join(", ")
     }
 
+    /// Resolves `self.favicon` against `self.base_path` (preserving absolute, root-relative,
+    /// `./`, `//`, and `data:` URLs), returning `None` when unset, blank, or containing ASCII
+    /// control characters.
+    #[must_use]
+    pub fn resolved_favicon_href(&self) -> Option<String> {
+        let trimmed = self.favicon.as_deref()?.trim();
+        if trimmed.is_empty() || contains_header_control_chars(trimmed) {
+            return None;
+        }
+        if trimmed.starts_with("http://")
+            || trimmed.starts_with("https://")
+            || trimmed.starts_with("//")
+            || trimmed.starts_with('/')
+            || trimmed.starts_with("./")
+            || trimmed
+                .get(..5)
+                .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
+        {
+            Some(trimmed.to_owned())
+        } else {
+            Some(resolve_asset_url(&self.base_path, trimmed))
+        }
+    }
+
+    /// Returns `(raw_href, escaped_href, link_tag_html)` entries for registered islands when
+    /// `hydration_mode` is [`WebHydrationMode::Full`] or [`WebHydrationMode::IslandsOnly`].
+    #[must_use]
+    pub fn island_head_link_entries(&self) -> Vec<(String, String, String)> {
+        if self.hydration_mode == WebHydrationMode::Static || self.islands.is_empty() {
+            return Vec::new();
+        }
+        let mut entries = Vec::with_capacity(self.islands.len().saturating_mul(2));
+        for island in &self.islands {
+            for entry in island.head_preload_entries(&self.base_path) {
+                if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                    entries.push(entry);
+                }
+            }
+        }
+        entries
+    }
+
     /// Returns `(raw_href, escaped_href, link_tag_html)` tuples for all `<link>` tags in order:
-    /// `preconnect` origins first, then `modulepreload` / `.wasm` `preload` from `manifest`.
+    /// `preconnect` origins first, then `modulepreload` / `.wasm` `preload` from `manifest` and
+    /// `islands` (respecting [`WebBootPlan::hydration_mode`]), then optional `favicon`.
     #[must_use]
     pub fn head_link_entries(&self) -> Vec<(String, String, String)> {
-        let mut entries = Vec::with_capacity(self.preconnect_origins.len() + 3);
+        let mut entries = Vec::with_capacity(
+            self.preconnect_origins.len() + self.islands.len().saturating_mul(2) + 3,
+        );
         for origin in &self.preconnect_origins {
             let Some(canonical) = normalize_origin_url(&origin.origin) else {
                 continue;
@@ -351,32 +473,23 @@ impl WebBootPlan {
             let escaped = escape_attr(&canonical);
             entries.push((canonical, escaped, tag));
         }
-        if let Some(ref manifest) = self.manifest {
+        if self.hydration_mode == WebHydrationMode::Full
+            && let Some(ref manifest) = self.manifest
+        {
             entries.extend(manifest.head_preload_entries(&self.base_path));
         }
-        if let Some(ref raw_favicon) = self.favicon {
-            let trimmed = raw_favicon.trim();
-            if !trimmed.is_empty() && !contains_header_control_chars(trimmed) {
-                let href = if trimmed.starts_with("http://")
-                    || trimmed.starts_with("https://")
-                    || trimmed.starts_with("//")
-                    || trimmed.starts_with('/')
-                    || trimmed.starts_with("./")
-                    || trimmed
-                        .get(..5)
-                        .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
-                {
-                    trimmed.to_owned()
-                } else {
-                    resolve_asset_url(&self.base_path, trimmed)
-                };
-                let escaped = escape_attr(&href);
-                let tag = match favicon_mime_type(&href) {
-                    Some(mime) => format!("<link rel=\"icon\" type=\"{mime}\" href=\"{escaped}\">"),
-                    None => format!("<link rel=\"icon\" href=\"{escaped}\">"),
-                };
-                entries.push((href, escaped, tag));
+        for entry in self.island_head_link_entries() {
+            if !entries.iter().any(|(href, _, _)| href == &entry.0) {
+                entries.push(entry);
             }
+        }
+        if let Some(href) = self.resolved_favicon_href() {
+            let escaped = escape_attr(&href);
+            let tag = match favicon_mime_type(&href) {
+                Some(mime) => format!("<link rel=\"icon\" type=\"{mime}\" href=\"{escaped}\">"),
+                None => format!("<link rel=\"icon\" href=\"{escaped}\">"),
+            };
+            entries.push((href, escaped, tag));
         }
         entries
     }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
+use nativeview_backend_web::{SsrDocumentOptions, SsrHydrationMode, WebBackend};
 use nativeview_docs::{DemoManifest, DocsViewport};
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
 use nativeview_web_pack::manifest::resolve_asset_url;
@@ -225,7 +225,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let t_docs = Instant::now();
     let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend(Some(island_frame0));
     for meta in nativeview_docs_site::CUSTOM_ROUTES {
-        let (page_head_chrome, page_body_scripts, enable_parent_replay) =
+        let (page_head_chrome, page_body_scripts, hydration_mode) =
             if let Some(slug) = island_slug_for_route(meta.route) {
                 let js_rel = examples
                     .island_srcs
@@ -240,13 +240,14 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                 };
                 let body = (!opts.skip_wasm || !js_rel.is_empty())
                     .then(|| island_example_body_scripts(&base_path));
-                (head, body, false)
+                (head, body, SsrHydrationMode::IslandsOnly)
             } else {
-                (
-                    custom_head_chrome.clone(),
-                    custom_body_scripts.clone(),
-                    custom_body_scripts.is_some(),
-                )
+                let mode = if custom_body_scripts.is_some() {
+                    SsrHydrationMode::Full
+                } else {
+                    SsrHydrationMode::Static
+                };
+                (custom_head_chrome.clone(), custom_body_scripts.clone(), mode)
             };
         let (html_len, css_len) = emit_ssr_page(
             &custom_backend,
@@ -261,7 +262,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             Some(meta.description),
             &page_head_chrome,
             page_body_scripts.as_deref(),
-            enable_parent_replay,
+            hydration_mode,
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -269,6 +270,11 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     }
 
     let docs_backend = nativeview_docs_site::ssr::new_docs_web_backend(None);
+    let docs_hydration_mode = if docs_body_scripts.is_some() {
+        SsrHydrationMode::Full
+    } else {
+        SsrHydrationMode::Static
+    };
     for page in &site.pages {
         let public_route = site_cfg.docs_route_for_content(&page.route);
         let page_title = format!("{} — Native View Engine", page.title);
@@ -290,7 +296,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             desc,
             &page_head,
             docs_body_scripts.as_deref(),
-            docs_body_scripts.is_some(),
+            docs_hydration_mode,
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -316,6 +322,11 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                 } else {
                     (docs_head_chrome_str.clone(), docs_body_scripts.clone())
                 };
+                let api_mode = if page_scripts.is_some() {
+                    SsrHydrationMode::Full
+                } else {
+                    SsrHydrationMode::Static
+                };
                 emit_ssr_page(
                     worker_backend,
                     &site,
@@ -329,7 +340,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     desc,
                     &page_head,
                     page_scripts.as_deref(),
-                    page_scripts.is_some(),
+                    api_mode,
                 )
             },
         )?;
@@ -435,7 +446,7 @@ fn emit_ssr_page(
     description: Option<&str>,
     head_chrome: &str,
     body_scripts: Option<&str>,
-    enable_parent_replay: bool,
+    hydration_mode: SsrHydrationMode,
 ) -> Result<(usize, usize), String> {
     let (ssr_out, head) = nativeview_docs_site::ssr::render_docs_ssr_with_backend(
         backend,
@@ -464,10 +475,11 @@ fn emit_ssr_page(
             stylesheet_links: Vec::new(),
             head_extra: Some(format!("{head}{head_chrome}")),
             body_scripts: body_scripts.map(str::to_string),
-            enable_event_replay: enable_parent_replay,
+            enable_event_replay: body_scripts.is_some(),
             style_nonce: None,
             ..Default::default()
-        },
+        }
+        .with_hydration_mode(hydration_mode),
     );
 
     let out_file = route_output_path(out_dir, public_route);

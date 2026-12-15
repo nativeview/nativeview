@@ -26,7 +26,7 @@ pub mod manifest;
 #[cfg(feature = "manifest")]
 pub use boot_plan::{
     EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
-    PreconnectOrigin, SpeculationPolicy, WebBootPlan,
+    IslandAssetSpec, PreconnectOrigin, SpeculationPolicy, WebBootPlan, WebHydrationMode,
 };
 
 #[cfg(feature = "bundle")]

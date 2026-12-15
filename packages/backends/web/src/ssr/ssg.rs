@@ -26,7 +26,10 @@ use nativeview_store::NodeStore;
 use crate::WebBackend;
 use crate::html::{push_attr_escaped, push_text_escaped};
 use crate::snapshot::{snapshot_and_replay_script_tags, SnapshotApp};
-use crate::ssr::{SsrOutput, push_base_style_tag, push_ssr_style_tag};
+use crate::ssr::{
+    SsrOutput, push_base_style_tag, push_favicon_link_tag, push_ssr_style_tag,
+    sanitize_favicon_href,
+};
 
 /// Options for [`WebBackend::render_ssg_app_document`] generic SSG + 0ms instant-restore emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,12 +48,23 @@ pub struct WebSsgDocumentOptions {
     pub canonical_url: Option<String>,
     /// Optional `<meta property="og:image">` URL.
     pub og_image: Option<String>,
+    /// Optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`).
+    pub favicon: Option<String>,
     /// Optional `<html lang="...">` tag (defaults to `"en"`).
     pub lang: Option<String>,
     /// Optional raw HTML appended inside `<head>`.
     pub head_extra: Option<String>,
     /// Optional raw HTML `<script>` tags appended before `</body>`.
     pub body_scripts: Option<String>,
+}
+
+impl WebSsgDocumentOptions {
+    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
+    /// containing ASCII control characters are ignored.
+    pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
+        self.favicon = sanitize_favicon_href(href);
+        self
+    }
 }
 
 /// Runs Frame 0 of **any** [`NvApp`] (`NV02`) at `viewport` into `backend` and returns the
@@ -166,6 +180,9 @@ impl WebBackend {
             ],
             &mut out,
         );
+        if push_favicon_link_tag(opts.favicon.as_deref(), &mut out) {
+            out.push('\n');
+        }
         push_base_style_tag(&ssr, None, &mut out);
         out.push('\n');
         push_ssr_style_tag(&ssr, None, &mut out);

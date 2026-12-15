@@ -6,9 +6,12 @@ use http::StatusCode;
 use nativeview_backend_web::WebBackend;
 use nativeview_web_pack::boot_plan::{
     EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin, SpeculationPolicy, WebBootPlan,
+    WebHydrationMode,
 };
 use nativeview_web_pack::font::FontPreload;
-use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
+use nativeview_web_pack::manifest::{
+    AssetManifest, contains_header_control_chars, resolve_asset_url,
+};
 
 /// Default hard ceiling for the entire streaming SSR response (5 seconds).
 pub const DEFAULT_TOTAL_DEADLINE: Duration = Duration::from_secs(5);
@@ -152,6 +155,8 @@ pub struct SsrPageOptions {
     pub lang: Option<String>,
     /// Optional `<meta name="description" content="...">` summary.
     pub description: Option<String>,
+    /// Optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`).
+    pub favicon: Option<String>,
     /// Optional raw HTML fragment injected into `<head>`.
     pub head_extra: Option<String>,
     /// External `<link rel="stylesheet" href="...">` URLs emitted in `<head>`.
@@ -185,6 +190,10 @@ pub struct SsrPageOptions {
     /// CSP blocks unless `script-src` allows it (its hash or a per-request nonce, or a relaxed
     /// `'unsafe-inline'`).
     pub enable_event_replay: bool,
+    /// Document hydration mode (defaults to [`WebHydrationMode::Full`]). Selecting
+    /// [`WebHydrationMode::IslandsOnly`] or [`WebHydrationMode::Static`] skips parent app preloads
+    /// and disables parent `#app` event replay automatically.
+    pub hydration_mode: WebHydrationMode,
     /// HTTP response status code (defaults to `200 OK`).
     pub status: StatusCode,
 }
@@ -206,6 +215,7 @@ impl SsrPageOptions {
             title: title.into(),
             lang: None,
             description: None,
+            favicon: None,
             head_extra: None,
             stylesheet_links: Vec::new(),
             body_scripts: None,
@@ -220,6 +230,7 @@ impl SsrPageOptions {
             boot_plan: None,
             async_boot_src: None,
             enable_event_replay: false,
+            hydration_mode: WebHydrationMode::Full,
             status: StatusCode::OK,
         }
     }
@@ -242,6 +253,36 @@ impl SsrPageOptions {
     #[inline]
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = non_empty(description);
+        self
+    }
+
+    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
+    /// containing ASCII control characters are ignored.
+    pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
+        let raw = href.into();
+        let trimmed = raw.trim();
+        self.favicon = (!trimmed.is_empty() && !contains_header_control_chars(trimmed))
+            .then(|| trimmed.to_owned());
+        if let Some(ref mut plan) = self.boot_plan {
+            plan.favicon = self.favicon.clone();
+        }
+        self
+    }
+
+    /// Sets the document [`WebHydrationMode`] (forwarded into [`Self::boot_plan`] and SSR document
+    /// rendering). Selecting [`WebHydrationMode::IslandsOnly`] or [`WebHydrationMode::Static`]
+    /// clears parent manifest boot/preload URLs and disables parent `#app` event replay.
+    pub fn with_hydration_mode(mut self, mode: WebHydrationMode) -> Self {
+        self.hydration_mode = mode;
+        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
+        plan.hydration_mode = mode;
+        if mode != WebHydrationMode::Full {
+            self.modulepreload_src = None;
+            self.extra_modulepreload_srcs.clear();
+            self.wasm_preload_src = None;
+            self.async_boot_src = None;
+        }
+        self.refresh_early_hints_link();
         self
     }
 
@@ -315,20 +356,39 @@ impl SsrPageOptions {
 
     /// Configures this page from a universal [`WebBootPlan`], populating preconnect origins,
     /// manifest `modulepreload` / `.wasm` `preload` / font preloads / `@font-face` CSS /
-    /// `async_boot_src`, `early_hints_link`, and `<script type="speculationrules">`.
-    pub fn with_boot_plan(mut self, plan: WebBootPlan) -> Self {
+    /// `async_boot_src`, `early_hints_link`, `favicon`, `hydration_mode`, and
+    /// `<script type="speculationrules">`.
+    pub fn with_boot_plan(mut self, mut plan: WebBootPlan) -> Self {
+        self.hydration_mode = plan.hydration_mode;
         if let Some(ref manifest) = plan.manifest {
-            let entry_url = manifest.entry_url(&plan.base_path);
-            self.modulepreload_src = non_empty(entry_url.clone());
-            self.extra_modulepreload_srcs = manifest
-                .chunks
-                .iter()
-                .map(|chunk| resolve_asset_url(&plan.base_path, &chunk.path))
-                .collect();
-            self.wasm_preload_src = manifest.wasm_url(&plan.base_path).and_then(non_empty);
+            if plan.hydration_mode == WebHydrationMode::Full {
+                let entry_url = manifest.entry_url(&plan.base_path);
+                self.modulepreload_src = non_empty(entry_url.clone());
+                self.extra_modulepreload_srcs = manifest
+                    .chunks
+                    .iter()
+                    .map(|chunk| resolve_asset_url(&plan.base_path, &chunk.path))
+                    .collect();
+                self.wasm_preload_src = manifest.wasm_url(&plan.base_path).and_then(non_empty);
+                self.async_boot_src = non_empty(entry_url);
+            } else {
+                self.modulepreload_src = None;
+                self.extra_modulepreload_srcs.clear();
+                self.wasm_preload_src = None;
+                self.async_boot_src = None;
+            }
             self.font_preloads = manifest.font_preloads(&plan.base_path);
             self.font_face_css = manifest.font_face_css(&plan.base_path);
-            self.async_boot_src = non_empty(entry_url);
+        } else if plan.hydration_mode != WebHydrationMode::Full {
+            self.modulepreload_src = None;
+            self.extra_modulepreload_srcs.clear();
+            self.wasm_preload_src = None;
+            self.async_boot_src = None;
+        }
+        if let Some(resolved_favicon) = plan.resolved_favicon_href() {
+            self.favicon = Some(resolved_favicon);
+        } else if self.favicon.is_some() {
+            plan.favicon = self.favicon.clone();
         }
         self.boot_plan = Some(plan);
         self.refresh_early_hints_link();
@@ -415,7 +475,15 @@ impl SsrPageOptions {
             if let Some(sync) = prev.early_sync {
                 plan.set_early_sync(sync);
             }
+            for island in prev.islands {
+                plan.add_island(island);
+            }
             plan.speculation = prev.speculation;
+            plan.hydration_mode = prev.hydration_mode;
+            plan.favicon = prev.favicon;
+        } else {
+            plan.hydration_mode = self.hydration_mode;
+            plan.favicon = self.favicon.clone();
         }
         self.with_boot_plan(plan)
     }
@@ -515,96 +583,5 @@ fn split_rfc8288_link_entries(header: &str) -> Vec<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
-
-    use super::*;
-
-    fn dummy_backend() -> WebBackend {
-        WebBackend::new()
-    }
-
-    fn sample_manifest() -> AssetManifest {
-        AssetManifest {
-            schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-            entry: AssetRecord {
-                path: "assets/app.112233445566.js".to_owned(),
-                hash: "112233445566".to_owned(),
-                raw_bytes: 512,
-                gz_bytes: None,
-                br_bytes: None,
-                integrity: None,
-            },
-            chunks: Vec::new(),
-            wasm: None,
-            assets: BTreeMap::new(),
-            dictionaries: Vec::new(),
-            fonts: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn custom_early_hints_link_preserved_with_manifest_and_rfc8288_commas() {
-        let manifest = sample_manifest();
-        let custom = r#"<https://cdn.example.com/img/w_400,f_auto/hero.avif>; rel=preload; as=image; imagesrcset="/a.avif 1x, /b.avif 2x"; title="a, \"b\", c""#;
-
-        // Custom set before manifest is preserved.
-        let before = SsrPageOptions::new("Before", dummy_backend)
-            .with_early_hints_link(custom)
-            .with_asset_manifest(&manifest, "/");
-        assert_eq!(
-            before.early_hints_link_header(),
-            Some(
-                format!(
-                    "</assets/app.112233445566.js>; rel=modulepreload; crossorigin, {custom}"
-                )
-                .as_str()
-            )
-        );
-
-        // Custom set after manifest is preserved and deduplicated cleanly.
-        let after = SsrPageOptions::new("After", dummy_backend)
-            .with_asset_manifest(&manifest, "/")
-            .with_early_hints_link(format!(
-                "</assets/app.112233445566.js>; rel=modulepreload; crossorigin, {custom}"
-            ));
-        assert_eq!(after.early_hints_link_header(), before.early_hints_link_header());
-
-        // Clearing custom link leaves only manifest entries.
-        let cleared = after.with_early_hints_link("");
-        assert_eq!(
-            cleared.early_hints_link_header(),
-            Some("</assets/app.112233445566.js>; rel=modulepreload; crossorigin")
-        );
-
-        // Without manifest, preconnect + custom with commas merge without corrupting parameters.
-        let no_manifest = SsrPageOptions::new("NoManifest", dummy_backend)
-            .with_early_hints_link(custom)
-            .with_preconnect_url("https://api.example.com", None);
-        assert_eq!(
-            no_manifest.early_hints_link_header(),
-            Some(format!("<https://api.example.com>; rel=preconnect; crossorigin, {custom}").as_str())
-        );
-    }
-
-    #[test]
-    fn early_fetch_and_sync_flow_through_boot_plan_and_early_hints() {
-        let manifest = sample_manifest();
-        let page = SsrPageOptions::new("Early", dummy_backend)
-            .with_early_rpc_query("https://api.example.com", "/rpc", "demo.v1.Items/List", "GCo")
-            .with_early_sync(EarlySyncSpec::ws("wss://sync.example.com/room/1"))
-            .with_asset_manifest(&manifest, "/");
-
-        let plan = page.boot_plan.as_ref().expect("boot plan");
-        assert_eq!(plan.early_fetches.len(), 1);
-        assert!(plan.early_sync.is_some());
-        assert!(plan.early_start_script_tag().is_some());
-
-        let link = page.early_hints_link_header().expect("early hints");
-        assert!(link.contains("<https://api.example.com>; rel=preconnect; crossorigin"));
-        assert!(link.contains("<https://sync.example.com>; rel=preconnect; crossorigin"));
-        assert!(link.contains("</assets/app.112233445566.js>; rel=modulepreload; crossorigin"));
-    }
-}
+#[path = "options_tests.rs"]
+mod tests;

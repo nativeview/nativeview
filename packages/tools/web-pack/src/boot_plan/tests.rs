@@ -394,3 +394,81 @@ fn early_start_cache_modes_deduplication_and_iife_hardening() {
     assert_eq!(deser.cache_mode, None);
     assert_eq!(deser.effective_cache_mode(), EarlyCacheMode::NoCache);
 }
+
+#[test]
+fn hydration_modes_and_island_assets_emit_head_html_and_early_hints_with_dedup_and_sri() {
+    let parent = sample_manifest();
+    let island = IslandAssetSpec::new("examples/_islands/studio/dist/shell.abc123.js")
+        .with_wasm("examples/_islands/studio/dist/shell.998877.wasm")
+        .with_js_integrity("sha384-islandJs")
+        .with_wasm_integrity("sha384-islandWasm");
+
+    // 1. Full mode: preloads parent manifest + registered islands (deduplicating repeats).
+    let full = WebBootPlan::from_manifest(&parent, "/nv")
+        .with_preconnect_url("https://api.example.com/v1", None)
+        .with_favicon("assets/favicon.svg")
+        .with_island(island.clone())
+        .with_island(island.clone());
+    assert_eq!(full.hydration_mode, WebHydrationMode::Full);
+    assert_eq!(full.islands.len(), 1);
+
+    let full_head = full.head_html();
+    assert!(full_head.contains("<link rel=\"preconnect\" href=\"https://api.example.com\" crossorigin>"));
+    assert!(full_head.contains("<link rel=\"modulepreload\" href=\"/nv/assets/app.112233445566.js\">"));
+    assert!(full_head.contains("<link rel=\"preload\" href=\"/nv/assets/app.aabbccddeeff.wasm\" as=\"fetch\" crossorigin>"));
+    assert!(full_head.contains("<link rel=\"modulepreload\" href=\"/nv/examples/_islands/studio/dist/shell.abc123.js\" integrity=\"sha384-islandJs\" crossorigin=\"anonymous\">"));
+    assert!(full_head.contains("<link rel=\"preload\" href=\"/nv/examples/_islands/studio/dist/shell.998877.wasm\" as=\"fetch\" integrity=\"sha384-islandWasm\" crossorigin>"));
+    assert!(full_head.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/nv/assets/favicon.svg\">"));
+    assert!(full_head.contains("<script type=\"speculationrules\">"));
+
+    let full_link = full.early_hints_link_header();
+    assert!(full_link.contains("</nv/assets/app.112233445566.js>; rel=modulepreload; crossorigin"));
+    assert!(full_link.contains("</nv/examples/_islands/studio/dist/shell.abc123.js>; rel=modulepreload; crossorigin"));
+    assert!(full_link.contains("</nv/examples/_islands/studio/dist/shell.998877.wasm>; rel=preload; as=fetch; crossorigin"));
+
+    // 2. IslandsOnly mode: skips parent manifest, preloads ONLY registered islands.
+    let islands_only = WebBootPlan::from_manifest(&parent, "/nv")
+        .with_hydration_mode(WebHydrationMode::IslandsOnly)
+        .with_island(island.clone())
+        .with_favicon("/favicon.ico");
+    let io_head = islands_only.head_html();
+    assert!(!io_head.contains("app.112233445566.js"), "{io_head}");
+    assert!(!io_head.contains("app.aabbccddeeff.wasm"), "{io_head}");
+    assert!(io_head.contains("shell.abc123.js"), "{io_head}");
+    assert!(io_head.contains("shell.998877.wasm"), "{io_head}");
+    assert!(io_head.contains("<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\">"));
+    assert!(io_head.contains("<script type=\"speculationrules\">"));
+
+    let io_link = islands_only.early_hints_link_header();
+    assert!(!io_link.contains("app.112233445566.js"), "{io_link}");
+    assert_eq!(
+        io_link,
+        "</nv/examples/_islands/studio/dist/shell.abc123.js>; rel=modulepreload; crossorigin, \
+         </nv/examples/_islands/studio/dist/shell.998877.wasm>; rel=preload; as=fetch; crossorigin"
+    );
+
+    // Convenience constructor `islands_only` + `with_island_manifest` keeps default speculation.
+    let via_ctor = WebBootPlan::islands_only("/sub").with_island_manifest(&parent);
+    assert_eq!(via_ctor.hydration_mode, WebHydrationMode::IslandsOnly);
+    assert_eq!(via_ctor.speculation, SpeculationPolicy::ModeratePrefetch);
+    assert!(via_ctor.head_html().contains("/sub/assets/app.112233445566.js"));
+    assert!(via_ctor.head_html().contains("/sub/assets/app.aabbccddeeff.wasm"));
+
+    // 3. Static mode: skips both parent manifest and islands, keeps preconnect + favicon + speculation.
+    let static_doc = WebBootPlan::static_document("/nv")
+        .with_preconnect_url("https://cdn.example.com", None)
+        .with_favicon("assets/icon.png")
+        .with_island(island);
+    assert_eq!(static_doc.hydration_mode, WebHydrationMode::Static);
+    assert_eq!(static_doc.speculation, SpeculationPolicy::ModeratePrefetch);
+    let st_head = static_doc.head_html();
+    assert!(st_head.contains("<link rel=\"preconnect\" href=\"https://cdn.example.com\" crossorigin>"));
+    assert!(st_head.contains("<link rel=\"icon\" type=\"image/png\" href=\"/nv/assets/icon.png\">"));
+    assert!(st_head.contains("<script type=\"speculationrules\">"));
+    assert!(!st_head.contains("modulepreload"), "{st_head}");
+    assert!(!st_head.contains("as=\"fetch\""), "{st_head}");
+    assert_eq!(
+        static_doc.early_hints_link_header(),
+        "<https://cdn.example.com>; rel=preconnect; crossorigin"
+    );
+}

@@ -11,9 +11,8 @@ use nativeview_island::attr as island_attr;
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, CompiledSite, api_crate_shard_path};
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{AppBrand, Polarity, Theme};
-use nativeview_web_pack::manifest::{
-    ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord, resolve_asset_url,
-};
+use nativeview_web_pack::boot_plan::{IslandAssetSpec, SpeculationPolicy, WebBootPlan};
+use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
 
 /// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
 /// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
@@ -128,7 +127,9 @@ pub(crate) fn docs_head_preloads(
     has_api_index: bool,
     api_crate_shard: Option<&str>,
 ) -> String {
-    let mut out = wasm_manifest.head_preload_tags(base_path);
+    let mut out = WebBootPlan::from_manifest(wasm_manifest, base_path)
+        .with_speculation(SpeculationPolicy::Disabled)
+        .head_html();
     if has_api_index {
         let api_url = resolve_asset_url(base_path, API_MANIFEST_FILE_NAME);
         let _ = write!(
@@ -155,37 +156,21 @@ pub(crate) fn docs_head_preloads(
 }
 
 /// Emits route-scoped `<link rel="modulepreload">` / `<link rel="preload" as="fetch">` tags for
-/// an island-hosted example page (`/examples/kitchen-sink/`, `/examples/studio/`), reusing
-/// [`AssetManifest::head_preload_tags`] so zero `docs_site.wasm` assets are preloaded.
+/// an island-hosted example page (`/examples/kitchen-sink/`, `/examples/studio/`), delegating to
+/// [`WebBootPlan::islands_only`] so zero `docs_site.wasm` assets are preloaded.
 pub(crate) fn island_head_preloads(
     base_path: &str,
     js_rel: &str,
     wasm_rel: Option<&str>,
 ) -> String {
-    let manifest = AssetManifest {
-        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-        entry: AssetRecord {
-            path: js_rel.trim_start_matches('/').to_string(),
-            hash: String::new(),
-            raw_bytes: 0,
-            gz_bytes: None,
-            br_bytes: None,
-            integrity: None,
-        },
-        chunks: Vec::new(),
-        wasm: wasm_rel.map(|w| AssetRecord {
-            path: w.trim_start_matches('/').to_string(),
-            hash: String::new(),
-            raw_bytes: 0,
-            gz_bytes: None,
-            br_bytes: None,
-            integrity: None,
-        }),
-        assets: std::collections::BTreeMap::new(),
-        dictionaries: Vec::new(),
-        fonts: Vec::new(),
-    };
-    manifest.head_preload_tags(base_path)
+    let mut island = IslandAssetSpec::new(js_rel);
+    if let Some(wasm) = wasm_rel {
+        island = island.with_wasm(wasm);
+    }
+    WebBootPlan::islands_only(base_path)
+        .with_island(island)
+        .with_speculation(SpeculationPolicy::Disabled)
+        .head_html()
 }
 
 fn theme_snapshot_js_array(scheme: ColorScheme, contrast: ContrastLevel) -> String {
