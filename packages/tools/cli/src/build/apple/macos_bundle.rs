@@ -499,6 +499,8 @@ mod tests {
             build_number: None,
             strip_symbols: true,
             signing: &signing,
+            auto_install_from_dmg: false,
+            skip_notarize: false,
         })
         .expect("package stripped macos .app bundle");
 

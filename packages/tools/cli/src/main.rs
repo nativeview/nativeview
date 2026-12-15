@@ -336,8 +336,6 @@ pub(crate) enum Commands {
         #[command(flatten)]
         profile_args: BuildProfileCliArgs,
         #[command(flatten)]
-        profile_args: BuildProfileCliArgs,
-        #[command(flatten)]
         signing: SigningCliArgs,
     },
     /// Build and launch an NV app on desktop, iOS Simulator, physical iPhone (`devicectl`), Android (`adb`), or serve its Web PWA over localhost.
