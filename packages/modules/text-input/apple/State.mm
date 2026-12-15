@@ -236,7 +236,13 @@ void TextInputPluginState::sync_selection(uint32_t node_id, NvPlatformView *view
     st.pending_selection_gen.reset();
     return;
   }
-  if (sel_gen == st.last_selection_gen) return;
+  if (sel_gen == st.last_selection_gen) {
+    if (st.pending_selection_gen.has_value()) {
+      st.pending_selection.reset();
+      st.pending_selection_gen.reset();
+    }
+    return;
+  }
   const TextSelection requested{sel_start, sel_end};
   // While IME composes or a synchronous edit verdict is pending, the shown text is not final:
   // keep the unclamped request so it clamps against the text the field ends up showing.

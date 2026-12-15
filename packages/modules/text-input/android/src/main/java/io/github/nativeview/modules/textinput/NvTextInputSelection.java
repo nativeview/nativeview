@@ -175,6 +175,7 @@ public final class NvTextInputSelection {
             return;
         }
         if (selectionGen == lastSelectionGen) {
+            clearPendingSelection();
             return;
         }
         pendingAnchorUtf8 = anchorUtf8;

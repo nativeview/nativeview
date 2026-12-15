@@ -157,6 +157,15 @@ fn committed_preedit_consumes_deferred_request_and_value_gen_overrides() {
     request(&mut session, TextSelection::new(1, 2), 2);
     assert_eq!(ti.focus_state().ime_preedit, None);
     assert_eq!(sel_of(&ti), (1, 2));
+
+    // Repeated value_gen reset back to a prior intermediate edit also drops any active preedit
+    // and resets the caret cleanly.
+    preedit(&mut session, "w");
+    session.app_mut().title_value = "ab".into();
+    session.app_mut().title_value_gen = 2;
+    request(&mut session, TextSelection::default(), 0);
+    assert_eq!(ti.focus_state().ime_preedit, None);
+    assert_eq!(sel_of(&ti), (2, 2));
 }
 
 #[test]

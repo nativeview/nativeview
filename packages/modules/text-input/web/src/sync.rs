@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nativeview_text_input::{TextInputEvent, TextInputEventBufExt, TextSelection};
+use nativeview_text_input::{ControlledText, TextInputEvent, TextInputEventBufExt, TextSelection};
 
 pub use nativeview_backend_web::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")]
@@ -76,16 +76,27 @@ impl ImeCompositionGuard {
     }
 }
 
-/// Tracks the last value and selection observed per `<input>` / `<textarea>` node so programmatic
-/// backend syncs never echo spurious `Change` / `SelectionChange` events and caret positions stay
-/// stable.
+/// Deferred host writes to replay into the live DOM control when a cancelled IME composition ends.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompositionEndReplay {
+    /// Deferred controlled value (e.g. a `value_gen` reset) to write back into the DOM control.
+    pub value: Option<String>,
+    /// Deferred controlled selection to write into the DOM control after any value write.
+    pub selection: Option<TextSelection>,
+}
+
+/// Tracks the controlled text (`value` / `value_gen` / in-flight echo queue) and selection state
+/// per `<input>` / `<textarea>` node so programmatic backend syncs never echo spurious `Change` /
+/// `SelectionChange` events, delayed same-generation echoes never clobber newer typing, and
+/// explicit `value_gen` bumps unconditionally reset the DOM control.
 ///
-/// A controlled `selection_gen` request arriving during an IME composition is deferred (writing
-/// the DOM selection under an active preedit corrupts it): a composition that commits text
-/// consumes it, a cancelled one replays it ([`Self::settle_pending_selection`]).
+/// Controlled value and `selection_gen` updates arriving during an IME composition are deferred
+/// (mutating the DOM under an active preedit corrupts it): a composition that commits text lets
+/// the user's edit win and consumes the deferred `selection_gen`, while a cancelled one replays
+/// them ([`Self::settle_pending_value`], [`Self::settle_pending_selection`]).
 #[derive(Debug, Default)]
 pub struct InputSyncTracker {
-    last_values: HashMap<NodeId, String>,
+    controlled: HashMap<NodeId, ControlledText>,
     last_selections: HashMap<NodeId, TextSelection>,
     last_selection_gens: HashMap<NodeId, u32>,
     pending_selections: HashMap<NodeId, (TextSelection, u32)>,
@@ -95,6 +106,22 @@ impl InputSyncTracker {
     #[inline]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Last `value_gen` observed on `node_id` (`0` when none).
+    #[inline]
+    pub fn applied_value_gen(&self, node_id: NodeId) -> u32 {
+        self.controlled
+            .get(&node_id)
+            .map_or(0, ControlledText::last_value_gen)
+    }
+
+    /// Controlled `(value, value_gen)` deferred while composing on `node_id`.
+    #[inline]
+    pub fn pending_value(&self, node_id: NodeId) -> Option<(&str, u32)> {
+        self.controlled
+            .get(&node_id)
+            .and_then(ControlledText::pending_publish)
     }
 
     /// Last applied non-zero `selection_gen` on `node_id` (`0` when none).
@@ -117,29 +144,75 @@ impl InputSyncTracker {
 
     #[inline]
     pub fn on_backend_value_sync(&mut self, node_id: NodeId, value: &str) {
-        if let Some(prev) = self.last_values.get_mut(&node_id) {
-            if prev != value {
-                prev.clear();
-                prev.push_str(value);
-            }
-        } else {
-            self.last_values.insert(node_id, value.to_owned());
-        }
+        self.controlled
+            .entry(node_id)
+            .or_default()
+            .sync_baseline(value, None);
     }
 
-    /// Commits a backend-driven control value. Adopted SSR controls still awaiting 3-way
-    /// hydration reconciliation (`deferred`) keep the user's pre-hydration DOM value, so neither
-    /// the DOM nor this echo baseline may take `value` yet (else typing the server value back
-    /// would be swallowed as an echo). Always returns `true` when `!deferred` so the caller checks
-    /// live `el.value() != val` (preserving caret on unchanged DOM values while repopulating
-    /// freshly retagged `<input>`↔`<textarea>` elements and fixing diverged DOM values).
+    /// Commits a backend-driven control value (`value`, `value_gen`).
+    ///
+    /// - Adopted SSR controls still awaiting 3-way hydration reconciliation (`deferred`) keep the
+    ///   user's pre-hydration DOM value and return `false`.
+    /// - Active IME composition (`composing`) defers `(value, value_gen)` until composition ends
+    ///   or cancels without advancing `last_value_gen`.
+    /// - Freshly retagged `<input>`↔`<textarea>` elements (`retagged`) sync baseline and return
+    ///   `true` so the replacement element is populated.
+    /// - Otherwise delegates to [`ControlledText`]: same-generation delayed echoes are absorbed,
+    ///   and any `value_gen` change unconditionally clears the echo queue and resets the control.
+    #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn on_backend_value_commit(&mut self, node_id: NodeId, value: &str, deferred: bool) -> bool {
+    pub fn on_backend_value_commit(
+        &mut self,
+        node_id: NodeId,
+        value: &str,
+        value_gen: u32,
+        shown: Option<&str>,
+        deferred: bool,
+        composing: bool,
+        retagged: bool,
+    ) -> bool {
         if deferred {
             return false;
         }
-        self.on_backend_value_sync(node_id, value);
-        true
+        let ctrl = self.controlled.entry(node_id).or_default();
+        if composing {
+            ctrl.defer_app_value(value, value_gen);
+            return false;
+        }
+        if retagged {
+            ctrl.sync_baseline(value, Some(value_gen));
+            return true;
+        }
+        match shown {
+            Some(live) => ctrl.app_published(value, live, value_gen),
+            None => ctrl.app_published_assuming_dispatched(value, value_gen),
+        }
+    }
+
+    /// Resolves a value publish deferred while composing once the composition ends.
+    ///
+    /// - `committed`: the user's committed text supersedes the deferred publish (recorded as a
+    ///   local edit so `last_value_gen` stays un-advanced until the app responds).
+    /// - Cancelled: replays the deferred `(value, value_gen)` against `shown` and returns
+    ///   `Some(value)` when the caller must write it into the DOM control.
+    #[inline]
+    pub fn settle_pending_value(
+        &mut self,
+        node_id: NodeId,
+        shown: &str,
+        committed: bool,
+    ) -> Option<String> {
+        let ctrl = self.controlled.entry(node_id).or_default();
+        if committed {
+            let _ = ctrl.user_edited(shown);
+            return None;
+        }
+        if ctrl.replay_pending_publish(shown) {
+            Some(ctrl.app_value().to_owned())
+        } else {
+            None
+        }
     }
 
     /// Commits a backend-driven controlled selection. Returns `true` when the caller must write
@@ -200,7 +273,9 @@ impl InputSyncTracker {
     /// Whether `value` differs from the last value observed on (or written into) `node_id`.
     #[inline]
     pub fn value_differs(&self, node_id: NodeId, value: &str) -> bool {
-        self.last_values.get(&node_id).is_none_or(|p| p != value)
+        self.controlled
+            .get(&node_id)
+            .is_none_or(|c| c.dispatched() != value)
     }
 
     #[inline]
@@ -235,25 +310,23 @@ impl InputSyncTracker {
         if is_composing {
             return None;
         }
-        if self.last_values.get(&node_id).is_some_and(|p| p == &value) {
-            return None;
+        let existed = self.controlled.contains_key(&node_id);
+        let ctrl = self.controlled.entry(node_id).or_default();
+        if !existed && value.is_empty() {
+            ctrl.sync_baseline("", None);
+            return Some(value);
         }
-        self.last_values.insert(node_id, value.clone());
-        Some(value)
+        ctrl.user_edited(&value).then_some(value)
     }
 
     #[inline]
     pub fn on_change_event(&mut self, node_id: NodeId, value: String) -> Option<String> {
-        if self.last_values.get(&node_id).is_some_and(|p| p == &value) {
-            return None;
-        }
-        self.last_values.insert(node_id, value.clone());
-        Some(value)
+        self.on_input_event(node_id, value, false)
     }
 
     #[inline]
     pub fn remove(&mut self, node_id: NodeId) {
-        self.last_values.remove(&node_id);
+        self.controlled.remove(&node_id);
         self.last_selections.remove(&node_id);
         self.last_selection_gens.remove(&node_id);
         self.pending_selections.remove(&node_id);
@@ -261,7 +334,7 @@ impl InputSyncTracker {
 
     #[inline]
     pub fn clear(&mut self) {
-        self.last_values.clear();
+        self.controlled.clear();
         self.last_selections.clear();
         self.last_selection_gens.clear();
         self.pending_selections.clear();
@@ -305,13 +378,15 @@ pub fn web_composition_update(
     );
 }
 
-/// Ends a composition on `compositionend`: emits `CompositionEnd` then one `Change` carrying the
+/// Ends a composition on `compositionend`: emits `CompositionEnd` and, unless a deferred
+/// application value reset takes effect on cancellation, one `Change` carrying the
 /// post-composition value and selection atomically (so the runtime runs `on_selection_change`,
 /// gated by its listener bit, before `on_change`).
 ///
-/// A composition that left the value unchanged was cancelled: the controlled selection deferred
-/// while composing is returned for the caller to replay into the DOM control (and becomes the
-/// `Change` selection). One that committed text consumes the deferred request instead.
+/// A composition that left the value unchanged was cancelled: any controlled value and selection
+/// deferred while composing are returned in [`CompositionEndReplay`] for the caller to write into
+/// the DOM control. One that committed text records the user edit and consumes the deferred
+/// selection request instead.
 #[allow(clippy::too_many_arguments)]
 pub fn web_composition_end(
     guard: &ImeCompositionGuard,
@@ -323,11 +398,11 @@ pub fn web_composition_end(
     full_value: &str,
     live_selection: Option<TextSelection>,
     out: &mut EventBatchBuf,
-) -> Option<TextSelection> {
+) -> CompositionEndReplay {
     guard.on_composition_end(node_id);
     let committed_text = tracker.value_differs(node_id, full_value);
-    tracker.on_backend_value_sync(node_id, full_value);
-    let replay = tracker.settle_pending_selection(node_id, committed_text);
+    let replay_value = tracker.settle_pending_value(node_id, full_value, committed_text);
+    let replay_selection = tracker.settle_pending_selection(node_id, committed_text);
     out.push_composition(
         surface_id,
         node_id,
@@ -335,14 +410,19 @@ pub fn web_composition_end(
         TextInputEvent::CompositionEnd,
         committed,
     );
-    match replay.or(live_selection) {
-        Some(sel) => {
-            tracker.record_selection(node_id, sel);
-            out.push_text_change_with_selection(surface_id, node_id, timestamp, full_value, sel);
+    if replay_value.is_none() {
+        match replay_selection.or(live_selection) {
+            Some(sel) => {
+                tracker.record_selection(node_id, sel);
+                out.push_text_change_with_selection(surface_id, node_id, timestamp, full_value, sel);
+            }
+            None => out.push_text_change(surface_id, node_id, timestamp, full_value),
         }
-        None => out.push_text_change(surface_id, node_id, timestamp, full_value),
     }
-    replay
+    CompositionEndReplay {
+        value: replay_value,
+        selection: replay_selection,
+    }
 }
 
 /// Cancels an active composition on `focusout`, emitting an empty `CompositionEnd`. Returns `true`

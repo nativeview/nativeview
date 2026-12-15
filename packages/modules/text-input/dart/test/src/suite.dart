@@ -129,16 +129,49 @@ void runTextInputSuite(TextInputCheck c) {
   c.eq(aba.appPublished('A', 'A'), false, 'aba echo A absorbed');
   c.eq(aba.appPublished('C', 'A'), true, 'aba genuine external change');
 
-  // Lagging echo with bumped valueGen + appAnswered updating valueGen.
+  // Same-generation delayed echo (`A@0 -> B -> C -> B@0`) preserves newer typing `C`.
   final lag = NvControlledText();
-  c.eq(lag.appPublished('', '', valueGen: 10), true, 'lag init');
-  c.eq(lag.userEdited('a'), true, 'lag a');
-  c.eq(lag.userEdited('ab'), true, 'lag ab');
-  c.eq(lag.appPublished('a', 'ab', valueGen: 11), false, 'lag echo a absorbed');
-  c.eq(lag.lastValueGen, 11, 'lag gen updated');
+  c.eq(lag.appPublished('A', '', valueGen: 10), true, 'lag init');
+  c.eq(lag.userEdited('B'), true, 'lag B');
+  c.eq(lag.userEdited('C'), true, 'lag C');
+  c.eq(lag.appPublished('B', 'C', valueGen: 10), false, 'same-gen delayed echo B absorbed');
+  c.eq(lag.lastValueGen, 10, 'lag gen stays 10');
+  c.eq(lag.appPublished('C', 'C', valueGen: 10), false, 'same-gen echo C absorbed');
   c.eq(lag.userEdited('abc'), true, 'lag abc');
   c.eq(lag.appAnswered('abc', valueGen: 12), false, 'sync answer updates gen');
   c.eq(lag.lastValueGen, 12, 'lastValueGen after sync answer');
+
+  // Explicit generation-bumped reset to intermediate edit (`A@0 -> B -> C -> B@1`)
+  // unconditionally resets to `B` and clears the echo queue.
+  final reset = NvControlledText();
+  c.eq(reset.appPublished('A', '', valueGen: 0), true, 'reset init');
+  c.eq(reset.userEdited('B'), true, 'reset user B');
+  c.eq(reset.userEdited('C'), true, 'reset user C');
+  c.eq(reset.appPublished('B', 'C', valueGen: 1), true, 'bumped valueGen resets to intermediate B');
+  c.eq(reset.appValue, 'B', 'reset appValue is B');
+  c.eq(reset.lastValueGen, 1, 'reset gen updated');
+  c.eq(reset.appPublished('C', 'B', valueGen: 1), true, 'echo queue cleared so C is not absorbed');
+
+  // ABA & repeated resets (`A@0 -> user B -> app B@1 -> user C -> app B@2`).
+  final rep = NvControlledText();
+  c.eq(rep.appPublished('A', '', valueGen: 0), true, 'rep init');
+  c.eq(rep.userEdited('B'), true, 'rep user B');
+  c.eq(rep.appPublished('B', 'B', valueGen: 1), false, 'rep B@1 already shown, clears queue');
+  c.eq(rep.lastValueGen, 1, 'rep gen 1');
+  c.eq(rep.userEdited('C'), true, 'rep user C');
+  c.eq(rep.appPublished('B', 'C', valueGen: 2), true, 'rep B@2 forces reset to B');
+  c.eq(rep.appValue, 'B', 'rep appValue B');
+  c.eq(rep.lastValueGen, 2, 'rep gen 2');
+
+  // >32-edit FIFO overflow + bumped valueGen reset to an in-flight entry (`e1`).
+  final fifoGen = NvControlledText();
+  c.eq(fifoGen.appPublished('', '', valueGen: 0), true, 'fifoGen init');
+  for (var i = 0; i <= NvControlledText.maxInFlight; i++) {
+    c.eq(fifoGen.userEdited('e$i'), true, 'fifoGen edit e$i');
+  }
+  c.eq(fifoGen.appPublished('e1', 'e32', valueGen: 1), true, 'fifoGen bumped gen resets to e1');
+  c.eq(fifoGen.appValue, 'e1', 'fifoGen appValue e1');
+  c.eq(fifoGen.lastValueGen, 1, 'fifoGen gen 1');
 
   // 32-bit value_gen wraparound (`0xFFFFFFFF -> 0 -> 1`) under both Dart VM and dart2js.
   final wrap = NvControlledText();
@@ -151,15 +184,17 @@ void runTextInputSuite(TextInputCheck c) {
   c.eq(wrap.appPublished('init', 'typed2', valueGen: 1), true, 'wrap 0 -> 1 resets');
   c.eq(wrap.lastValueGen, 1, 'wrap gen 1');
 
-  // Deferred valueGen reset across active IME composition: replays on cancel, clears on edit.
+  // Deferred valueGen reset across active IME composition (including resetting to an intermediate
+  // in-flight edit): replays on cancel, clears on edit.
   final comp = NvControlledText();
-  c.eq(comp.appPublished('base', '', valueGen: 1), true, 'comp init');
-  c.eq(comp.userEdited('local'), true, 'comp local edit');
-  comp.deferAppValue('base', valueGen: 2);
+  c.eq(comp.appPublished('A', '', valueGen: 1), true, 'comp init');
+  c.eq(comp.userEdited('B'), true, 'comp local B');
+  c.eq(comp.userEdited('C'), true, 'comp local C');
+  comp.deferAppValue('B', valueGen: 2);
   c.eq(comp.hasPendingPublish, true, 'comp pending set');
   c.eq(comp.lastValueGen, 1, 'comp gen not advanced while composing');
-  c.eq(comp.replayPendingPublish('local'), true, 'comp cancel replays valueGen reset');
-  c.eq(comp.appValue, 'base', 'comp appValue reset');
+  c.eq(comp.replayPendingPublish('C'), true, 'comp cancel replays valueGen reset to B');
+  c.eq(comp.appValue, 'B', 'comp appValue reset to B');
   c.eq(comp.lastValueGen, 2, 'comp gen advanced on replay');
   c.eq(comp.hasPendingPublish, false, 'comp pending cleared after replay');
 
@@ -541,6 +576,12 @@ void _runTextInputSelectionSuite(TextInputCheck c) {
       'fresh gen after commit applies');
   ime.deferAppSelection(const NvTextSelection.collapsed(3), selectionGen: 2);
   c.eq(ime.hasPendingPublish, false, 'deferring the already-applied gen is a no-op');
+
+  // Reverting selectionGen back to already-applied gen during IME drops stale deferred selection.
+  ime.deferAppSelection(const NvTextSelection.collapsed(4), selectionGen: 4);
+  c.eq(ime.hasPendingPublish, true, 'gen 4 deferred');
+  ime.deferAppSelection(const NvTextSelection.collapsed(2), selectionGen: 2);
+  c.eq(ime.hasPendingPublish, false, 'reverting to applied gen 2 clears stale deferred selection');
 
   // selectionGen == 0 during IME hands selection back to the host immediately.
   ime.deferAppSelection(const NvTextSelection.collapsed(4), selectionGen: 3);

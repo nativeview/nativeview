@@ -69,6 +69,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub mod controlled;
 #[cfg(feature = "editing")]
 pub mod editing;
 pub mod hints;
@@ -81,6 +82,7 @@ use nativeview_abi::{
 };
 use nativeview_store::{NvTable, Res, Str};
 
+pub use controlled::{ControlledText, TEXT_INPUT_CONTROLLED_POLICY, TEXT_INPUT_MAX_IN_FLIGHT};
 pub use hints::{AutofillHint, InputKind, InputMode};
 pub use selection::{
     decode_selection_payload, encode_selection_payload, utf16_offset_to_utf8_byte,
@@ -188,8 +190,13 @@ pub struct TextInput {
     /// Optional maximum character length (`None` = unconstrained).
     #[effect(semantics)]
     pub max_length: Option<u16>,
-    /// Explicit controlled-input reset generation counter (`0` = default / normal sync; bump to
-    /// force native hosts to reset displayed text even when `value` matches the prior value).
+    /// Explicit controlled-input reset generation counter (`0` = default / normal sync).
+    ///
+    /// Leave unchanged during normal typing so same-generation publishes absorb delayed in-flight
+    /// user-edit echoes without clobbering newer input. Increment (`wrapping_add(1)`) whenever the
+    /// application explicitly replaces or resets the field value: any change to `value_gen`
+    /// bypasses and clears the in-flight echo queue and writes `value` to the host control even
+    /// when `value` matches an earlier local edit or the previous committed value.
     #[effect(paint)]
     pub value_gen: u32,
     /// Optional styled attributed-string spans (`nv.res.text_input_spans`), suppressed on

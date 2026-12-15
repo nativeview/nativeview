@@ -42,7 +42,11 @@ class ControlledSelection {
       pending_.reset();
       return false;
     }
-    return gen != last_gen_;
+    if (gen == last_gen_) {
+      pending_.reset();
+      return false;
+    }
+    return true;
   }
 
   /// Sync-time while composing: keeps `req` until the composition commits or cancels.
@@ -50,7 +54,9 @@ class ControlledSelection {
     if (req.gen == 0u) {
       last_gen_ = 0u;
       pending_.reset();
-    } else if (req.gen != last_gen_) {
+    } else if (req.gen == last_gen_) {
+      pending_.reset();
+    } else {
       pending_ = req;
     }
   }

@@ -287,14 +287,66 @@ final class NativeViewTextInputAppleTests: XCTestCase {
             [.compositionEnd("字"), .textChange("hi漢字"), .submit("hi漢字")]
         )
 
-        // 5. `A -> B -> A` echo race + lagging echo with bumped valueGen.
+        // 5. Same-gen `A -> B -> A` echo race + explicit generation-bumped reset to intermediate edit.
         let raceState = NvControlledTextState()
         XCTAssertTrue(raceState.shouldApplyAppValue("A", valueGen: 0, currentShownText: "", hasMarkedText: false))
         XCTAssertEqual(raceState.handleUserEdit(newText: "B", hasMarkedText: false, markedText: nil), [.textChange("B")])
         XCTAssertEqual(raceState.handleUserEdit(newText: "A", hasMarkedText: false, markedText: nil), [.textChange("A")])
         XCTAssertFalse(raceState.shouldApplyAppValue("A", valueGen: 0, currentShownText: "A", hasMarkedText: false))
-        XCTAssertFalse(raceState.shouldApplyAppValue("B", valueGen: 1, currentShownText: "A", hasMarkedText: false))
-        XCTAssertFalse(raceState.shouldApplyAppValue("A", valueGen: 2, currentShownText: "A", hasMarkedText: false))
-        XCTAssertTrue(raceState.shouldApplyAppValue("C", valueGen: 2, currentShownText: "A", hasMarkedText: false))
+        XCTAssertFalse(raceState.shouldApplyAppValue("B", valueGen: 0, currentShownText: "A", hasMarkedText: false))
+        XCTAssertFalse(raceState.shouldApplyAppValue("A", valueGen: 0, currentShownText: "A", hasMarkedText: false))
+        XCTAssertTrue(raceState.shouldApplyAppValue("C", valueGen: 0, currentShownText: "A", hasMarkedText: false))
+
+        // Explicit bumped valueGen reset to intermediate edit (`A@0 -> B -> C -> B@1`) resets to B
+        // and clears echo queue.
+        let resetState = NvControlledTextState()
+        XCTAssertTrue(resetState.shouldApplyAppValue("A", valueGen: 0, currentShownText: "", hasMarkedText: false))
+        XCTAssertEqual(resetState.handleUserEdit(newText: "B", hasMarkedText: false, markedText: nil), [.textChange("B")])
+        XCTAssertEqual(resetState.handleUserEdit(newText: "C", hasMarkedText: false, markedText: nil), [.textChange("C")])
+        XCTAssertTrue(resetState.shouldApplyAppValue("B", valueGen: 1, currentShownText: "C", hasMarkedText: false))
+        XCTAssertEqual(resetState.appValue, "B")
+        XCTAssertEqual(resetState.dispatched, "B")
+        XCTAssertEqual(resetState.lastValueGen, 1)
+        XCTAssertTrue(resetState.shouldApplyAppValue("C", valueGen: 1, currentShownText: "B", hasMarkedText: false))
+
+        // ABA & repeated resets (`A@0 -> user B -> app B@1 -> user C -> app B@2`).
+        let repState = NvControlledTextState()
+        XCTAssertTrue(repState.shouldApplyAppValue("A", valueGen: 0, currentShownText: "", hasMarkedText: false))
+        XCTAssertEqual(repState.handleUserEdit(newText: "B", hasMarkedText: false, markedText: nil), [.textChange("B")])
+        XCTAssertFalse(repState.shouldApplyAppValue("B", valueGen: 1, currentShownText: "B", hasMarkedText: false))
+        XCTAssertEqual(repState.lastValueGen, 1)
+        XCTAssertEqual(repState.handleUserEdit(newText: "C", hasMarkedText: false, markedText: nil), [.textChange("C")])
+        XCTAssertTrue(repState.shouldApplyAppValue("B", valueGen: 2, currentShownText: "C", hasMarkedText: false))
+        XCTAssertEqual(repState.appValue, "B")
+        XCTAssertEqual(repState.lastValueGen, 2)
+
+        // >32-edit FIFO overflow: e0 evicted, e1..e32 absorbed at same gen; bumped gen resets to e1.
+        let fifo = NvControlledTextState()
+        XCTAssertTrue(fifo.shouldApplyAppValue("", valueGen: 0, currentShownText: "", hasMarkedText: false))
+        for i in 0...NvControlledTextState.maxInFlight {
+            XCTAssertEqual(fifo.handleUserEdit(newText: "e\(i)", hasMarkedText: false, markedText: nil), [.textChange("e\(i)")])
+        }
+        XCTAssertFalse(fifo.shouldApplyAppValue("e1", valueGen: 0, currentShownText: "e32", hasMarkedText: false))
+        XCTAssertFalse(fifo.shouldApplyAppValue("e32", valueGen: 0, currentShownText: "e32", hasMarkedText: false))
+        XCTAssertTrue(fifo.shouldApplyAppValue("reset", valueGen: 0, currentShownText: "e32", hasMarkedText: false))
+
+        let fifoGen = NvControlledTextState()
+        XCTAssertTrue(fifoGen.shouldApplyAppValue("", valueGen: 0, currentShownText: "", hasMarkedText: false))
+        for i in 0...NvControlledTextState.maxInFlight {
+            XCTAssertEqual(fifoGen.handleUserEdit(newText: "e\(i)", hasMarkedText: false, markedText: nil), [.textChange("e\(i)")])
+        }
+        XCTAssertTrue(fifoGen.shouldApplyAppValue("e1", valueGen: 1, currentShownText: "e32", hasMarkedText: false))
+        XCTAssertEqual(fifoGen.appValue, "e1")
+        XCTAssertEqual(fifoGen.lastValueGen, 1)
+
+        // Reverting selectionGen back to already-applied gen during IME clears stale deferred selection.
+        let selState = NvControlledTextState()
+        XCTAssertEqual(
+            selState.shouldApplyAppSelection(NvTextSelection(anchor: 0, focus: 2), selectionGen: 1, currentShownText: "hello", hasMarkedText: false),
+            NvTextSelection(anchor: 0, focus: 2)
+        )
+        XCTAssertNil(selState.shouldApplyAppSelection(NvTextSelection(anchor: 2, focus: 5), selectionGen: 2, currentShownText: "hello", hasMarkedText: true))
+        XCTAssertNil(selState.shouldApplyAppSelection(NvTextSelection(anchor: 0, focus: 2), selectionGen: 1, currentShownText: "hello", hasMarkedText: true))
+        XCTAssertNil(selState.takePendingSelection(currentShownText: "hello", hasMarkedText: false))
     }
 }

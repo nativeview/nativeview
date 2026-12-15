@@ -426,6 +426,27 @@ final class NativeViewTextInputSwiftUITests: XCTestCase {
         hostPlain.layoutSubtreeIfNeeded()
         XCTAssertEqual(plainField.stringValue, "abc")
 
+        // 4. R6: Explicit bumped `value_gen` reset to an intermediate local edit (`abc@2 -> B -> C -> B@3`)
+        //    must reset the live `NSTextField` to "B" rather than absorbing "B" as a lagging echo.
+        _ = coord.state.handleUserEdit(newText: "B", hasMarkedText: false, markedText: nil)
+        _ = coord.state.handleUserEdit(newText: "C", hasMarkedText: false, markedText: nil)
+        plainField.stringValue = "C"
+        let bVal = d.intern("B")
+        d.edit(
+            NvTextInputTables.TextInput.key, words: NvTextInputTables.TextInput.words,
+            sparse: true, defaults: NvTextInputTables.TextInput.defaults, plain, primary: true
+        ) {
+            NvSwiftUISceneDouble.putStr(&$0, NvTextInputTables.TextInput.value, bVal)
+            NvSwiftUISceneDouble.putStr(&$0, NvTextInputTables.TextInput.placeholder, plainPh)
+            NvSwiftUISceneDouble.put(&$0, NvTextInputTables.TextInput.valueGen, UInt32(3))
+        }
+        d.frameId += 1
+        controller.store.sync()
+        let overlaysGen3 = controller.store.sceneOverlays(includeOverlays: true, includeSelectableText: false).overlays
+        hostPlain.rootView = comp.makeView(descriptor: overlaysGen3[0], controller: controller)
+        hostPlain.layoutSubtreeIfNeeded()
+        XCTAssertEqual(plainField.stringValue, "B")
+
         // 4. Finding #7: re-entrant `NvSurfaceController.dispatchBatch` does not clobber outer batch.
         d.dispatchedBatches.removeAll()
         var didReenter = false

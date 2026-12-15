@@ -161,15 +161,37 @@ void test_controlled_text_value_gen() {
   assert(!t.app_published_with_gen("seed_x", 2u, "seed_x"));
   assert(t.last_value_gen() == 2u);
 
-  // Defense-in-depth: lagging echo ("a") with bumped value_gen must NOT clobber newer user edit ("ab").
+  // Explicit generation-bumped reset to an earlier in-flight edit (`A@0 -> B -> C -> B@1`)
+  // MUST bypass and clear the echo queue and force a write back to "B".
+  ControlledText reset;
+  assert(reset.app_published_with_gen("A", 0u, ""));
+  assert(reset.user_edited("B"));
+  assert(reset.user_edited("C"));
+  assert(reset.app_published_with_gen("B", 1u, "C"));
+  assert(reset.last_value_gen() == 1u);
+  assert(reset.app_value() == "B");
+  assert(reset.app_published_with_gen("C", 1u, "B"));  // echo queue was cleared
+
+  // Same-generation delayed echo (`A@0 -> B -> C -> B@0`) continues to preserve newer typing "C".
   ControlledText lag;
-  assert(lag.app_published_with_gen("", 10u, ""));
-  assert(lag.user_edited("a"));
-  assert(lag.user_edited("ab"));
-  assert(!lag.app_published_with_gen("a", 11u, "ab"));
-  assert(lag.last_value_gen() == 11u);
-  assert(!lag.app_published_with_gen("ab", 12u, "ab"));
-  assert(lag.last_value_gen() == 12u);
+  assert(lag.app_published_with_gen("A", 10u, ""));
+  assert(lag.user_edited("B"));
+  assert(lag.user_edited("C"));
+  assert(!lag.app_published_with_gen("B", 10u, "C"));
+  assert(lag.last_value_gen() == 10u);
+  assert(!lag.app_published_with_gen("C", 10u, "C"));
+  assert(lag.last_value_gen() == 10u);
+
+  // ABA & repeated resets (`A@0 -> user B -> app B@1 -> user C -> app B@2`).
+  ControlledText rep;
+  assert(rep.app_published_with_gen("A", 0u, ""));
+  assert(rep.user_edited("B"));
+  assert(!rep.app_published_with_gen("B", 1u, "B"));  // already shows B, clears echo queue
+  assert(rep.last_value_gen() == 1u);
+  assert(rep.user_edited("C"));
+  assert(rep.app_published_with_gen("B", 2u, "C"));   // resets to B
+  assert(rep.app_value() == "B");
+  assert(rep.last_value_gen() == 2u);
 
   // Synchronous `app_answered` with optional `value_gen` updates `last_value_gen_` so the next
   // frame carrying that same gen does not trigger a spurious reset.
@@ -178,6 +200,46 @@ void test_controlled_text_value_gen() {
   assert(lag.last_value_gen() == 13u);
   assert(lag.user_edited("abcd"));
   assert(!lag.app_published_with_gen("abc", 13u, "abcd"));
+
+  // IME composition + deferred bumped value_gen reset to intermediate edit:
+  // replays on cancel, clears on commit without advancing gen.
+  ControlledText comp;
+  assert(comp.app_published_with_gen("A", 0u, ""));
+  assert(comp.user_edited("B"));
+  assert(comp.user_edited("C"));
+  comp.defer_app_value("B", 1u);
+  assert(comp.has_pending_publish());
+  assert(comp.last_value_gen() == 0u);
+  assert(comp.replay_pending_publish("C"));
+  assert(comp.app_value() == "B");
+  assert(comp.last_value_gen() == 1u);
+  assert(!comp.has_pending_publish());
+
+  comp.defer_app_value("server", 2u);
+  assert(comp.user_edited("committed"));
+  assert(!comp.has_pending_publish());
+  assert(comp.last_value_gen() == 1u);
+  assert(comp.app_published_with_gen("server", 2u, "committed"));
+  assert(comp.last_value_gen() == 2u);
+
+  // >32-edit FIFO overflow + bumped value_gen reset to an in-flight entry ("e1").
+  ControlledText fifo_gen;
+  assert(fifo_gen.app_published_with_gen("", 0u, ""));
+  for (int i = 0; i <= 32; ++i) {
+    assert(fifo_gen.user_edited("e" + std::to_string(i)));
+  }
+  assert(fifo_gen.app_published_with_gen("e1", 1u, "e32"));
+  assert(fifo_gen.app_value() == "e1");
+  assert(fifo_gen.last_value_gen() == 1u);
+
+  // Reverting selection_gen back to last_selection_gen during IME drops stale deferred selection.
+  ControlledSelection sel;
+  assert(sel.should_apply(1u));
+  sel.record_applied(SelectionRequest{1u, TextSelection{0u, 2u}}, TextSelection{0u, 2u});
+  sel.defer(SelectionRequest{2u, TextSelection{2u, 4u}});
+  assert(sel.pending().has_value());
+  sel.defer(SelectionRequest{1u, TextSelection{0u, 2u}});
+  assert(!sel.pending().has_value());
 
   // `value_gen` u32 wraparound: `UINT32_MAX -> 0u -> 1u`.
   ControlledText wrap;
@@ -299,13 +361,13 @@ void test_controlled_text_lazy_read_and_needs_publish() {
   assert(!t.app_published_with_gen_lazy("init", 0u, read_shown));
   assert(reads == 0u);
 
-  // In-flight echo skips `read_shown()` too.
+  // Same-generation in-flight echo skips `read_shown()` too.
   assert(t.user_edited("init!"));
   shown = "init!";
   assert(!t.needs_publish_sync("init", 0u));
   assert(!t.app_published_with_gen_lazy("init", 0u, read_shown));
   assert(reads == 0u);
-  assert(!t.app_published_with_gen_lazy("init!", 1u, read_shown));
+  assert(!t.app_published_with_gen_lazy("init!", 0u, read_shown));
   assert(reads == 0u);
 
   // Genuine external change or bumped gen reset consults `read_shown()` once.

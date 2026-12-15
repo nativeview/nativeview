@@ -213,7 +213,10 @@ final class NvControlledSelection {
       _lastSelectionGen = 0;
       return;
     }
-    if (gen == _lastSelectionGen) return;
+    if (gen == _lastSelectionGen) {
+      _clearPendingPublish();
+      return;
+    }
     _pendingSelection = selection;
     _pendingSelectionGen = gen;
   }

@@ -13,8 +13,8 @@ use nativeview_text_input::{
     text_input_event, text_input_selection, TextInput, TextInputEvent, TextSelection,
 };
 use nativeview_text_input_web::{
-    web_composition_end, web_composition_start, ImeCompositionGuard, InputSyncTracker,
-    TextInputWebSystem,
+    web_composition_end, web_composition_start, CompositionEndReplay, ImeCompositionGuard,
+    InputSyncTracker, TextInputWebSystem,
 };
 
 const NODE: NodeId = NodeId::new(7, 0);
@@ -190,7 +190,13 @@ fn request_during_composition_is_deferred_then_replayed_on_cancel() {
             &mut out,
         )
     };
-    assert_eq!(replay, Some(TextSelection::new(2, 4)));
+    assert_eq!(
+        replay,
+        CompositionEndReplay {
+            value: None,
+            selection: Some(TextSelection::new(2, 4)),
+        }
+    );
     assert!(!h.sys.ime_guard().is_composing());
     assert_eq!(h.applied_gen(), 5);
     assert_eq!(h.sys.lock_sync_tracker().pending_selection(h.inp), None);
@@ -252,7 +258,13 @@ fn composition_on_one_input_never_defers_a_sibling_request() {
             &mut out,
         )
     };
-    assert_eq!(replay, Some(TextSelection::collapsed(2)));
+    assert_eq!(
+        replay,
+        CompositionEndReplay {
+            value: None,
+            selection: Some(TextSelection::collapsed(2)),
+        }
+    );
     assert!(!h.sys.ime_guard().is_composing());
     let t = h.sys.lock_sync_tracker();
     assert_eq!(t.applied_selection_gen(h.inp), 7);
@@ -295,7 +307,7 @@ fn request_during_composition_is_consumed_when_text_commits() {
             &mut out,
         )
     };
-    assert_eq!(replay, None, "committed text keeps the user's caret");
+    assert_eq!(replay, CompositionEndReplay::default(), "committed text keeps the user's caret");
     assert_eq!(h.applied_gen(), 9, "the deferred gen is consumed, never replayed later");
     assert_eq!(h.sys.lock_sync_tracker().pending_selection(h.inp), None);
     assert_eq!(
@@ -317,7 +329,7 @@ fn request_during_composition_is_consumed_when_text_commits() {
     let mut out = EventBatchBuf::new();
     assert_eq!(
         web_composition_end(&guard, &mut t, SurfaceId::ROOT, NODE, TimestampUs(3), "x", "x", None, &mut out),
-        None
+        CompositionEndReplay::default()
     );
     assert_eq!(
         events_of(&out),

@@ -98,7 +98,7 @@ public enum NvTextInputAction: Equatable, Sendable {
 ///   suppresses `Change` and `Submit` during active composition, and closes active composition
 ///   cleanly on blur.
 public final class NvControlledTextState {
-    public static let maxInFlight = 32
+    public static let maxInFlight = NvTextInputControlledPolicy.textInputMaxInFlight
 
     public private(set) var appValue: String = ""
     public private(set) var dispatched: String = ""
@@ -165,6 +165,10 @@ public final class NvControlledTextState {
             return nil
         }
         if selectionGen == lastSelectionGen {
+            if pendingSelectionGen != nil {
+                pendingSelection = nil
+                pendingSelectionGen = nil
+            }
             return nil
         }
         if hasMarkedText || isComposing || isAwaitingVerdict {
@@ -232,12 +236,13 @@ public final class NvControlledTextState {
         shouldApplyAppValue(value, valueGen: lastValueGen, currentShownText: currentShownText, hasMarkedText: hasMarkedText)
     }
 
-    /// Generation-aware publish sync using an explicit app-reset counter (`valueGen`).
+    /// Generation-aware publish sync using an explicit app-reset generation (`valueGen`).
     ///
-    /// IMPORTANT: `valueGen` is strictly an explicit app-reset counter — never feed a per-mutation
-    /// echo counter that bumps on ordinary user-edit echoes. As defense-in-depth, if `value`
-    /// differs from `appValue` and matches an in-flight user edit, that lagging echo is absorbed
-    /// without clobbering newer user typing.
+    /// `valueGen` is strictly an explicit application reset generation (unsigned 32-bit,
+    /// wrapping). Any change to `valueGen` after the initial sync unconditionally resets the
+    /// field to `value`, clears `inFlight`, and returns `true` whenever `value != currentShownText`
+    /// — even when `value` matches a previous locally emitted edit or the previous `appValue`.
+    /// Same-generation publishes absorb delayed in-flight echoes without clobbering newer typing.
     public func shouldApplyAppValue(
         _ value: String,
         valueGen: UInt32,
@@ -259,11 +264,6 @@ public final class NvControlledTextState {
 
         if isSynced && valueGen != lastValueGen {
             lastValueGen = valueGen
-            if value != appValue, let echoIndex = inFlight.firstIndex(of: value) {
-                inFlight.removeFirst(echoIndex + 1)
-                appValue = value
-                return false
-            }
             dispatched = value
             inFlight.removeAll(keepingCapacity: true)
             appValue = value

@@ -2,6 +2,7 @@
 /// `TextInputTable`, `NvInputKind`, `NvInputMode`, and `NvAutofillHint` constants.
 library;
 
+import 'nv_text_input_controlled_policy.generated.dart';
 import 'nv_text_input_tables.generated.dart';
 import 'nv_text_input_values.generated.dart';
 
@@ -32,10 +33,11 @@ int textInputEventBit(int eventId) => switch (eventId) {
   _ => 0,
 };
 
-/// Pure-Dart controlled-text state machine matching C++ `nv::text_input::ControlledText` and
-/// Swift `NvControlledTextState` (web-safe, zero platform dependencies).
+/// Pure-Dart controlled-text state machine matching Rust `ControlledText`, C++
+/// `nv::text_input::ControlledText`, Swift `NvControlledTextState`, and Java `NvControlledText`
+/// (web-safe, zero platform dependencies).
 final class NvControlledText {
-  static const int maxInFlight = 32;
+  static const int maxInFlight = NvTextInputControlledPolicy.textInputMaxInFlight;
 
   String _appValue = '';
   String _dispatched = '';
@@ -98,24 +100,17 @@ final class NvControlledText {
 
   /// Decides whether the host must write [value] into the widget while it currently displays [shown].
   ///
-  /// IMPORTANT: [valueGen] is strictly an explicit app-reset counter (unsigned 32-bit) — never feed
-  /// a per-mutation echo counter that bumps on ordinary user-edit echoes. As defense-in-depth, if
-  /// [value] differs from [_appValue] and matches an in-flight user edit, that lagging echo is
-  /// absorbed without clobbering newer typing; unrelated frames carrying unchanged [_appValue]
-  /// never evict [_inFlight].
+  /// [valueGen] is strictly an explicit application reset generation (unsigned 32-bit, wrapping).
+  /// Any change to [valueGen] after the initial sync unconditionally resets the field to [value],
+  /// clears [_inFlight], and returns `true` whenever `value != shown` — even if [value] matches
+  /// an earlier locally emitted edit or the previous [_appValue]. Same-generation publishes absorb
+  /// delayed in-flight echoes without clobbering newer typing, and unrelated frames carrying
+  /// unchanged [_appValue] never evict [_inFlight].
   bool appPublished(String value, String shown, {int? valueGen}) {
     clearPendingPublish();
     final gen = valueGen != null ? (valueGen & 0xFFFFFFFF) : _lastValueGen;
     if (_synced && gen != _lastValueGen) {
       _lastValueGen = gen;
-      if (value != _appValue) {
-        final echo = _inFlight.indexOf(value);
-        if (echo != -1) {
-          _inFlight.removeRange(0, echo + 1);
-          _appValue = value;
-          return false;
-        }
-      }
       _dispatched = value;
       _inFlight.clear();
       _appValue = value;

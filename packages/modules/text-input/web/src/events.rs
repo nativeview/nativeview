@@ -15,7 +15,7 @@ use wasm_bindgen::JsCast;
 use crate::spans::SpanBackdropStore;
 use crate::sync::{
     read_dom_control_value, web_composition_end, web_composition_start, web_composition_update,
-    ImeCompositionGuard, InputSyncTracker,
+    write_dom_control_value, CompositionEndReplay, ImeCompositionGuard, InputSyncTracker,
 };
 
 /// Reads the live DOM selection range on an `<input>` or `<textarea>`, converting UTF-16 code-unit
@@ -238,7 +238,7 @@ pub(crate) fn attach_root_listeners(
                     .unwrap_or_default();
                 let full = read_dom_control_value(target_el).unwrap_or_default();
                 let live_sel = read_dom_control_selection(target_el, &full);
-                let mut replay = None;
+                let mut replay = CompositionEndReplay::default();
                 sinks.emit(|q, sid, ts| {
                     let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
                     replay = web_composition_end(
@@ -253,8 +253,19 @@ pub(crate) fn attach_root_listeners(
                         q,
                     );
                 });
-                if let Some(sel) = replay {
-                    write_dom_control_selection(target_el, &full, sel);
+                let effective = replay.value.as_deref().unwrap_or(&full);
+                let value_written = replay
+                    .value
+                    .as_deref()
+                    .is_some_and(|v| write_dom_control_value(target_el, v));
+                if let Some(sel) = replay.selection {
+                    write_dom_control_selection(target_el, effective, sel);
+                } else if value_written
+                    && let Some(actual) = read_dom_control_selection(target_el, effective)
+                {
+                    sync.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .record_selection(*id, actual);
                 }
             }
         });

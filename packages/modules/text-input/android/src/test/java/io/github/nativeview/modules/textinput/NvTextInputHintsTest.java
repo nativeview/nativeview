@@ -144,7 +144,41 @@ final class NvTextInputHintsTest {
         assertTrue(aba.appPublished("C", "A", 0));
         assertEquals("C", aba.appValue());
 
-        // 32-entry FIFO cap: e0 evicted while e1..e32 remain in flight.
+        // Same-generation delayed echo (A@0 -> user B -> user C -> app B@0) preserves newer typing C.
+        final NvControlledText sameGen = new NvControlledText();
+        assertTrue(sameGen.appPublished("A", "", 0));
+        assertTrue(sameGen.userEdited("B"));
+        assertTrue(sameGen.userEdited("C"));
+        assertFalse(sameGen.appPublished("B", "C", 0));
+        assertEquals("B", sameGen.appValue());
+        assertEquals("C", sameGen.dispatched());
+        assertFalse(sameGen.appPublished("C", "C", 0));
+
+        // Explicit generation-bumped reset to intermediate edit (A@0 -> user B -> user C -> app B@1)
+        // unconditionally resets to B and clears the echo queue.
+        final NvControlledText reset = new NvControlledText();
+        assertTrue(reset.appPublished("A", "", 0));
+        assertTrue(reset.userEdited("B"));
+        assertTrue(reset.userEdited("C"));
+        assertTrue(reset.appPublished("B", "C", 1));
+        assertEquals("B", reset.appValue());
+        assertEquals("B", reset.dispatched());
+        assertEquals(1, reset.lastValueGen());
+        assertTrue(reset.appPublished("C", "B", 1));
+
+        // ABA & repeated resets (A@0 -> user B -> app B@1 -> user C -> app B@2).
+        final NvControlledText rep = new NvControlledText();
+        assertTrue(rep.appPublished("A", "", 0));
+        assertTrue(rep.userEdited("B"));
+        assertFalse(rep.appPublished("B", "B", 1));
+        assertEquals(1, rep.lastValueGen());
+        assertTrue(rep.userEdited("C"));
+        assertTrue(rep.appPublished("B", "C", 2));
+        assertEquals("B", rep.appValue());
+        assertEquals(2, rep.lastValueGen());
+
+        // 32-entry FIFO cap: e0 evicted while e1..e32 remain in flight at same gen;
+        // bumped valueGen resets even to in-flight e1.
         final NvControlledText fifo = new NvControlledText();
         assertTrue(fifo.appPublished("", "", 0));
         for (int i = 0; i <= NvControlledText.MAX_IN_FLIGHT; i++) {
@@ -154,15 +188,25 @@ final class NvTextInputHintsTest {
         assertFalse(fifo.appPublished("e32", "e32", 0));
         assertTrue(fifo.appPublished("reset", "e32", 0));
 
-        // Deferred ValueGeneration reset across active composition replays on cancel.
+        final NvControlledText fifoGen = new NvControlledText();
+        assertTrue(fifoGen.appPublished("", "", 0));
+        for (int i = 0; i <= NvControlledText.MAX_IN_FLIGHT; i++) {
+            assertTrue(fifoGen.userEdited("e" + i));
+        }
+        assertTrue(fifoGen.appPublished("e1", "e32", 1));
+        assertEquals("e1", fifoGen.appValue());
+        assertEquals(1, fifoGen.lastValueGen());
+
+        // Deferred ValueGeneration reset to intermediate edit across active composition replays on cancel.
         final NvControlledText comp = new NvControlledText();
-        assertTrue(comp.appPublished("base", "", 1));
-        assertTrue(comp.userEdited("local"));
-        comp.deferAppValue("base", 2);
+        assertTrue(comp.appPublished("A", "", 1));
+        assertTrue(comp.userEdited("B"));
+        assertTrue(comp.userEdited("C"));
+        comp.deferAppValue("B", 2);
         assertTrue(comp.hasPendingPublish());
         assertEquals(1, comp.lastValueGen());
-        assertTrue(comp.replayPendingPublish("local"));
-        assertEquals("base", comp.appValue());
+        assertTrue(comp.replayPendingPublish("C"));
+        assertEquals("B", comp.appValue());
         assertEquals(2, comp.lastValueGen());
         assertFalse(comp.hasPendingPublish());
 
@@ -172,5 +216,13 @@ final class NvTextInputHintsTest {
         assertEquals("TYPED", comp.appValue());
         assertEquals(5, comp.lastValueGen());
         assertFalse(comp.appPublished("TYPED", "TYPED", 5));
+
+        // Reverting selectionGen back to lastSelectionGen during IME clears stale deferred selection.
+        final NvTextInputSelection sel = new NvTextInputSelection();
+        assertTrue(sel.appPublished("hello", 0, 2, 1, null));
+        sel.deferAppSelection(2, 5, 2);
+        assertTrue(sel.hasPendingSelection());
+        sel.deferAppSelection(0, 2, 1);
+        assertFalse(sel.hasPendingSelection());
     }
 }

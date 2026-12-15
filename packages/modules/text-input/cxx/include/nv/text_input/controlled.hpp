@@ -8,6 +8,7 @@
 // host writes are never reported as user edits.
 #pragma once
 
+#include "nv/text_input/nv_text_input_controlled_policy.generated.h"
 #include "nv/text_input/selection.hpp"
 
 #include <algorithm>
@@ -23,12 +24,39 @@ namespace nv::text_input {
 
 class ControlledText {
  public:
+  /// Records an app publish received while IME composition is active without advancing
+  /// `app_value()` or `last_value_gen()` until composition ends or cancels.
+  void defer_app_value(std::string_view value, uint32_t value_gen) {
+    pending_app_.assign(value.data(), value.size());
+    pending_value_gen_ = value_gen;
+    has_pending_publish_ = true;
+  }
+
+  /// Drops any publish deferred during active IME composition.
+  void clear_pending_publish() noexcept {
+    has_pending_publish_ = false;
+    pending_app_.clear();
+  }
+
+  [[nodiscard]] bool has_pending_publish() const noexcept { return has_pending_publish_; }
+
+  /// Replays a publish deferred during active IME composition once composition ends without
+  /// emitting a new user edit; `true` when `app_value()` must be written into the widget.
+  [[nodiscard]] bool replay_pending_publish(std::string_view shown) {
+    if (!has_pending_publish_) return false;
+    std::string next = std::move(pending_app_);
+    const uint32_t gen = pending_value_gen_;
+    clear_pending_publish();
+    return app_published_with_gen(next, gen, shown);
+  }
+
   /// The widget now shows `text` after a change notification; `true` when it is a user edit to
   /// dispatch as `TextInputEvent::Change` (not a host write, not a repeat of the last dispatched
   /// text).
   [[nodiscard]] bool user_edited(std::string_view text) {
     if (writing_ || text == dispatched_) return false;
     dispatched_.assign(text);
+    clear_pending_publish();
     if (in_flight_.size() == kMaxInFlight) in_flight_.erase(in_flight_.begin());
     in_flight_.emplace_back(text);
     return true;
@@ -40,6 +68,7 @@ class ControlledText {
   /// Echoes of in-flight edits (the latest or, paired, an older one) are absorbed, and unrelated
   /// frames carrying an unchanged `app_value_` never evict `in_flight_`.
   [[nodiscard]] bool app_published(std::string_view value, std::string_view shown) {
+    clear_pending_publish();
     if (synced_ && value == app_value_) return false;
     bool write = false;
     if (const auto echo = std::find(in_flight_.begin(), in_flight_.end(), value); echo != in_flight_.end()) {
@@ -62,20 +91,14 @@ class ControlledText {
   }
 
   /// Generation-aware publish sync with a lazy `read_shown()` callback (invoked only when `value`
-  /// is neither unchanged, an in-flight echo, nor the initial sync).
+  /// is neither unchanged, a same-generation in-flight echo, nor the initial sync).
   template <class ReadShown>
   [[nodiscard]] bool app_published_with_gen_lazy(std::string_view value, uint32_t value_gen,
                                                  ReadShown&& read_shown) {
+    clear_pending_publish();
     if (!needs_publish_sync(value, value_gen)) return false;
     if (synced_ && value_gen != last_value_gen_) {
       last_value_gen_ = value_gen;
-      if (value != app_value_) {
-        if (const auto echo = std::find(in_flight_.begin(), in_flight_.end(), value); echo != in_flight_.end()) {
-          in_flight_.erase(in_flight_.begin(), echo + 1);
-          app_value_.assign(value);
-          return false;
-        }
-      }
       dispatched_.assign(value);
       in_flight_.clear();
       app_value_.assign(value);
@@ -98,18 +121,15 @@ class ControlledText {
     return write;
   }
 
-  /// Generation-aware publish sync using an explicit app-reset counter (`value_gen`).
+  /// Generation-aware publish sync using an explicit app-reset generation (`value_gen`).
   ///
-  /// IMPORTANT: `value_gen` is strictly an explicit app-reset counter — never feed a per-mutation
-  /// echo counter that bumps on ordinary user-edit echoes, or lagging echoes could look like
-  /// resets. As defense-in-depth, if `value` differs from `app_value_` and matches an in-flight
-  /// user edit, that lagging echo is absorbed without clobbering newer user typing.
-  ///
-  /// When `value_gen` changes after the initial sync (and `value` is not a lagging in-flight
-  /// echo), the app explicitly requested a controlled reset (even if `value == app_value_`):
-  /// in-flight echoes are discarded, `dispatched_` and `app_value_` reset to `value`, and `true`
-  /// is returned whenever the widget does not already display `value`. When `value_gen` is
-  /// unchanged, falls back to `app_published`.
+  /// `value_gen` is strictly an explicit application reset generation (unsigned 32-bit, wrapping).
+  /// When `value_gen` changes after the initial sync, the app explicitly requested a controlled
+  /// reset: in-flight echoes are bypassed and cleared, `dispatched_` and `app_value_` reset to
+  /// `value`, and `true` is returned whenever the widget does not already display `value` — even
+  /// if `value` matches an earlier locally emitted edit or the previous `app_value_`. When
+  /// `value_gen` is unchanged, in-flight echoes are absorbed so delayed echoes never clobber
+  /// newer user typing.
   [[nodiscard]] bool app_published_with_gen(std::string_view value, uint32_t value_gen, std::string_view shown) {
     return app_published_with_gen_lazy(value, value_gen, [shown]() noexcept { return shown; });
   }
@@ -120,6 +140,7 @@ class ControlledText {
   /// transformed or rejected the edit).
   [[nodiscard]] bool app_answered(std::string_view value, std::optional<uint32_t> value_gen = std::nullopt) {
     std::string answer(value);  // `value` may view `app_value_` itself
+    clear_pending_publish();
     if (value_gen.has_value()) last_value_gen_ = *value_gen;
     synced_ = true;
     in_flight_.clear();
@@ -149,7 +170,7 @@ class ControlledText {
   [[nodiscard]] bool writing() const noexcept { return writing_; }
 
  private:
-  static constexpr size_t kMaxInFlight = 32u;
+  static constexpr size_t kMaxInFlight = NV_TEXT_INPUT_MAX_IN_FLIGHT;
 
   std::string app_value_;               // last value the app published
   std::string dispatched_;              // last text sent as `Change` (or written by the host)
@@ -157,6 +178,9 @@ class ControlledText {
   uint32_t last_value_gen_ = 0u;        // last `nv.text_input.value_gen` observed
   bool synced_ = false;
   bool writing_ = false;
+  bool has_pending_publish_ = false;
+  std::string pending_app_;
+  uint32_t pending_value_gen_ = 0u;
 };
 
 /// A controlled field re-found after a `Change` dispatch, with the app's current value.

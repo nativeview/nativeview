@@ -1,22 +1,26 @@
 package io.github.nativeview.modules.textinput;
 
+import io.github.nativeview.modules.textinput.generated.NvTextInputControlledPolicy;
+
 import java.util.ArrayDeque;
 import java.util.Iterator;
 
 /**
  * Canonical JVM controlled-text state machine shared by Android Views
  * ({@link NvTextInputAndroidComponent}) and Jetpack Compose
- * ({@code NvTextInputComposeComponent}), matching C++ {@code nv::text_input::ControlledText},
- * Swift {@code NvControlledTextState}, and Dart {@code NvControlledText}.
+ * ({@code NvTextInputComposeComponent}), matching Rust {@code ControlledText}, C++
+ * {@code nv::text_input::ControlledText}, Swift {@code NvControlledTextState}, and Dart
+ * {@code NvControlledText}.
  *
- * <p>Tracks a 32-entry FIFO of in-flight user edits, absorbs lagging echoes without clobbering
- * newer typing, guards unchanged {@code appValue} before scanning {@code inFlight} (fixing the
- * {@code A -> B -> A} unrelated-frame echo race), handles explicit {@code ValueGeneration}
- * resets, and preserves deferred publishes / {@code ValueGeneration} resets across active IME
- * composition until composition ends or cancels.
+ * <p>Tracks a bounded FIFO of in-flight user edits ({@link #MAX_IN_FLIGHT}), absorbs lagging
+ * same-generation echoes without clobbering newer typing, guards unchanged {@code appValue}
+ * before scanning {@code inFlight} (fixing the {@code A -> B -> A} unrelated-frame echo race),
+ * treats any {@code valueGen} change as an unconditional explicit application reset that clears
+ * {@code inFlight}, and preserves deferred publishes across active IME composition until
+ * composition ends or cancels.
  */
 public final class NvControlledText {
-    public static final int MAX_IN_FLIGHT = 32;
+    public static final int MAX_IN_FLIGHT = NvTextInputControlledPolicy.TEXT_INPUT_MAX_IN_FLIGHT;
 
     private String appValue = "";
     private String dispatched = "";
@@ -98,10 +102,13 @@ public final class NvControlledText {
      * Decides whether the host must write {@code value} into the widget while it currently displays
      * {@code shown}.
      *
-     * <p>IMPORTANT: {@code valueGen} is strictly an explicit app-reset counter (unsigned 32-bit
-     * bit pattern). Unrelated frames carrying unchanged {@code appValue} return {@code false}
-     * before scanning {@code inFlight}, and lagging echoes matching an in-flight edit are absorbed
-     * without clobbering newer typing.
+     * <p>{@code valueGen} is strictly an explicit application reset generation (unsigned 32-bit
+     * bit pattern). Any {@code valueGen} change after the initial sync unconditionally resets the
+     * field to {@code value}, clears {@code inFlight}, and requests a write whenever
+     * {@code !value.equals(shown)} — even if {@code value} matches a prior local edit or the
+     * previous {@code appValue}. Same-generation publishes return {@code false} for unchanged
+     * {@code appValue} before scanning {@code inFlight}, and absorb delayed echoes matching an
+     * in-flight edit without clobbering newer typing.
      */
     public boolean appPublished(String value, String shown, int valueGen) {
         final String next = value == null ? "" : value;
@@ -111,10 +118,6 @@ public final class NvControlledText {
 
         if (synced && valueGen != lastValueGen) {
             lastValueGen = valueGen;
-            if (!next.equals(appValue) && popEcho(next)) {
-                appValue = next;
-                return false;
-            }
             dispatched = next;
             inFlight.clear();
             appValue = next;

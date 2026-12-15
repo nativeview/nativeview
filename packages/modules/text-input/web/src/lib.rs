@@ -35,7 +35,8 @@ pub use spans::{
 };
 pub use sync::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
-    web_composition_update, ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE,
+    web_composition_update, CompositionEndReplay, ImeCompositionGuard, InputSyncTracker,
+    IME_PROCESS_KEY_CODE,
 };
 #[cfg(target_arch = "wasm32")]
 pub use sync::{read_dom_control_value, write_dom_control_value};
@@ -343,13 +344,27 @@ impl WebTableSystem for TextInputWebSystem {
             let live = read_dom_control_value(el).unwrap_or_default();
             let mut tracker = self.lock_sync_tracker();
             let committed = tracker.value_differs(node, &live);
-            if let Some(sel) = tracker.settle_pending_selection(node, committed) {
-                drop(tracker);
-                events::write_dom_control_selection(el, &live, sel);
+            let replay_val = tracker.settle_pending_value(node, &live, committed);
+            let replay_sel = tracker.settle_pending_selection(node, committed);
+            drop(tracker);
+            let effective = replay_val.as_deref().unwrap_or(&live);
+            let value_written = replay_val
+                .as_deref()
+                .is_some_and(|v| write_dom_control_value(el, v));
+            if let Some(sel) = replay_sel {
+                events::write_dom_control_selection(el, effective, sel);
+            } else if value_written
+                && let Some(actual) = events::read_dom_control_selection(el, effective)
+            {
+                self.lock_sync_tracker().record_selection(node, actual);
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.lock_sync_tracker().settle_pending_selection(node, false);
+        {
+            let mut tracker = self.lock_sync_tracker();
+            tracker.settle_pending_value(node, "", false);
+            tracker.settle_pending_selection(node, false);
+        }
         true
     }
 
@@ -412,10 +427,23 @@ impl WebTableSystem for TextInputWebSystem {
         }
 
         let val = ti.value();
+        let value_gen = ti.value_gen();
         let deferred = ctx.is_hydration_deferred();
-        let write_value = self
-            .lock_sync_tracker()
-            .on_backend_value_commit(node, val, deferred);
+        let composing = self.ime.is_composing_node(node);
+        let retagged = ctx.is_retagged();
+        #[cfg(target_arch = "wasm32")]
+        let live_shown = ctx.live_element.and_then(read_dom_control_value);
+        #[cfg(not(target_arch = "wasm32"))]
+        let live_shown: Option<String> = None;
+        let write_value = self.lock_sync_tracker().on_backend_value_commit(
+            node,
+            val,
+            value_gen,
+            live_shown.as_deref(),
+            deferred,
+            composing,
+            retagged,
+        );
         #[cfg(target_arch = "wasm32")]
         let value_written =
             write_value && ctx.live_element.is_some_and(|el| write_dom_control_value(el, val));
@@ -428,12 +456,12 @@ impl WebTableSystem for TextInputWebSystem {
             clamped_sel,
             ti.selection_gen(),
             deferred,
-            self.ime.is_composing_node(node),
+            composing,
         );
         #[cfg(target_arch = "wasm32")]
         if let Some(el) = ctx.live_element {
             let apply = write_sel.then_some(clamped_sel);
-            self.sync_dom_selection(node, el, val, apply, ctx.is_retagged(), value_written);
+            self.sync_dom_selection(node, el, val, apply, retagged, value_written);
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = write_sel;

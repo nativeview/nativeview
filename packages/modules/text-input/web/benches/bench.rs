@@ -56,7 +56,7 @@ mod native {
                 ime.on_composition_start(id);
                 let during = ime.is_composing_node(id);
                 ime.on_composition_end(id);
-                let applied = tracker.on_backend_value_commit(id, "typed", false);
+                let applied = tracker.on_backend_value_commit(id, "typed", 0, None, false, false, false);
                 let change = tracker.on_change_event(id, "typed".to_owned());
                 black_box((during, applied, change.is_some()))
             });

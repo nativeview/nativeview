@@ -15,12 +15,12 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
 use nativeview_text_input::{
     effective_multiline, text_input_event, AutofillHint, InputKind, InputMode, TextInput,
-    TextInputEvent,
+    TextInputEvent, TEXT_INPUT_MAX_IN_FLIGHT,
 };
 use nativeview_text_input_web::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
-    web_composition_update, ImeCompositionGuard, InputSyncTracker, TextInputWebSystem,
-    IME_PROCESS_KEY_CODE,
+    web_composition_update, CompositionEndReplay, ImeCompositionGuard, InputSyncTracker,
+    TextInputWebSystem, IME_PROCESS_KEY_CODE,
 };
 
 fn drain(web: &mut WebBackend) -> EventBatchBuf {
@@ -161,20 +161,18 @@ fn input_sync_tracker_suppresses_echoes_and_respects_hydration_deferral() {
     let id = NodeId::new(2, 0);
 
     // Deferred hydration commit must NOT write DOM or overwrite baseline.
-    assert!(!tracker.on_backend_value_commit(id, "server", true));
-    // Non-deferred commit always returns `true` so callers check live `el.value() != val`
-    // (preserving caret when DOM already matches while fixing retagged/diverged DOM elements).
-    assert!(tracker.on_backend_value_commit(id, "hello", false));
-    assert!(tracker.on_backend_value_commit(id, "hello", false));
+    assert!(!tracker.on_backend_value_commit(id, "server", 0, None, true, false, false));
+    // Initial non-deferred commit writes; repeated unchanged value at same gen is a no-op.
+    assert!(tracker.on_backend_value_commit(id, "hello", 0, None, false, false, false));
+    assert!(!tracker.on_backend_value_commit(id, "hello", 0, None, false, false, false));
     assert_eq!(tracker.on_input_event(id, "hello".into(), false), None);
 
-    // Real user edit emits change and updates baseline; subsequent backend commit still allows
-    // live DOM check without echoing back through `on_input_event`.
+    // Real user edit emits change and same-gen echo is absorbed without clobbering.
     assert_eq!(
         tracker.on_input_event(id, "hello!".into(), false),
         Some("hello!".into())
     );
-    assert!(tracker.on_backend_value_commit(id, "hello!", false));
+    assert!(!tracker.on_backend_value_commit(id, "hello!", 0, Some("hello!"), false, false, false));
     assert_eq!(tracker.on_input_event(id, "hello!".into(), false), None);
 
     // Composition input does not emit TextChange.
@@ -189,6 +187,81 @@ fn input_sync_tracker_suppresses_echoes_and_respects_hydration_deferral() {
         tracker.on_input_event(id, "日".into(), false),
         Some("日".into())
     );
+}
+
+#[test]
+fn input_sync_tracker_value_gen_reset_echo_ime_and_fifo_overflow() {
+    let mut tracker = InputSyncTracker::new();
+    let id = NodeId::new(10, 0);
+
+    // 1. Same-gen delayed echo: A@0 -> user B -> user C -> app B@0 preserves C.
+    assert!(tracker.on_backend_value_commit(id, "A", 0, Some(""), false, false, false));
+    assert_eq!(tracker.on_input_event(id, "B".into(), false), Some("B".into()));
+    assert_eq!(tracker.on_input_event(id, "C".into(), false), Some("C".into()));
+    assert!(!tracker.on_backend_value_commit(id, "B", 0, Some("C"), false, false, false));
+    assert!(!tracker.on_backend_value_commit(id, "C", 0, Some("C"), false, false, false));
+
+    // 2. Explicit generation-bumped reset to intermediate edit: A@0 -> B -> C -> B@1 resets to B.
+    let id2 = NodeId::new(11, 0);
+    assert!(tracker.on_backend_value_commit(id2, "A", 0, Some(""), false, false, false));
+    assert_eq!(tracker.on_input_event(id2, "B".into(), false), Some("B".into()));
+    assert_eq!(tracker.on_input_event(id2, "C".into(), false), Some("C".into()));
+    assert!(tracker.on_backend_value_commit(id2, "B", 1, Some("C"), false, false, false));
+    assert_eq!(tracker.applied_value_gen(id2), 1);
+    assert!(tracker.on_backend_value_commit(id2, "C", 1, Some("B"), false, false, false));
+
+    // 3. ABA & repeated resets: A@0 -> user B -> app B@1 -> user C -> app B@2.
+    let id3 = NodeId::new(12, 0);
+    assert!(tracker.on_backend_value_commit(id3, "A", 0, Some(""), false, false, false));
+    assert_eq!(tracker.on_input_event(id3, "B".into(), false), Some("B".into()));
+    assert!(!tracker.on_backend_value_commit(id3, "B", 1, Some("B"), false, false, false));
+    assert_eq!(tracker.applied_value_gen(id3), 1);
+    assert_eq!(tracker.on_input_event(id3, "C".into(), false), Some("C".into()));
+    assert!(tracker.on_backend_value_commit(id3, "B", 2, Some("C"), false, false, false));
+    assert_eq!(tracker.applied_value_gen(id3), 2);
+
+    // 4. IME composition + deferred value_gen reset to intermediate edit replays on cancel.
+    let id4 = NodeId::new(13, 0);
+    let guard = ImeCompositionGuard::new();
+    let mut events = EventBatchBuf::new();
+    assert!(tracker.on_backend_value_commit(id4, "A", 0, Some(""), false, false, false));
+    assert_eq!(tracker.on_input_event(id4, "B".into(), false), Some("B".into()));
+    assert_eq!(tracker.on_input_event(id4, "C".into(), false), Some("C".into()));
+    web_composition_start(&guard, SurfaceId::ROOT, id4, TimestampUs(1), &mut events);
+    assert!(!tracker.on_backend_value_commit(id4, "B", 1, Some("Cに"), false, true, false));
+    assert_eq!(tracker.pending_value(id4), Some(("B", 1)));
+    assert_eq!(tracker.applied_value_gen(id4), 0);
+    let replay = web_composition_end(
+        &guard,
+        &mut tracker,
+        SurfaceId::ROOT,
+        id4,
+        TimestampUs(2),
+        "",
+        "C",
+        None,
+        &mut events,
+    );
+    assert_eq!(
+        replay,
+        CompositionEndReplay {
+            value: Some("B".into()),
+            selection: None,
+        }
+    );
+    assert_eq!(tracker.applied_value_gen(id4), 1);
+
+    // 5. >32-edit FIFO overflow + bumped value_gen reset to in-flight e1.
+    let id5 = NodeId::new(14, 0);
+    assert!(tracker.on_backend_value_commit(id5, "", 0, Some(""), false, false, false));
+    for i in 0..=TEXT_INPUT_MAX_IN_FLIGHT {
+        assert_eq!(
+            tracker.on_input_event(id5, format!("e{i}"), false),
+            Some(format!("e{i}"))
+        );
+    }
+    assert!(tracker.on_backend_value_commit(id5, "e1", 1, Some("e32"), false, false, false));
+    assert_eq!(tracker.applied_value_gen(id5), 1);
 }
 
 #[test]
@@ -215,7 +288,10 @@ fn retag_with_unchanged_value_still_repopulates_dom_and_updates_tag() {
         tx.edit::<TextInput>(inp).multiline(true);
         tx.commit_into(&mut changes);
     }
-    assert!(sys.lock_sync_tracker().on_backend_value_commit(inp, "keep-me", false));
+    assert!(
+        sys.lock_sync_tracker()
+            .on_backend_value_commit(inp, "keep-me", 0, None, false, false, true)
+    );
     web.commit(&store, &changes).unwrap();
     let ssr = web.render_ssr(&store);
     assert!(ssr.html.contains("<textarea "), "{}", ssr.html);

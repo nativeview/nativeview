@@ -172,7 +172,7 @@ fn main() {
 ```
 
 <Callout kind="warning" title="When to Bump value_gen">
-Leave `value_gen` at `0` (or unchanged) during normal typing so the host keeps the user's cursor and IME composition intact. Increment `value_gen` only when your app explicitly replaces or resets the text (for example, clicking a "Clear" button or rejecting invalid input in a controlled handler).
+Leave `value_gen` unchanged during normal typing so same-generation publishes absorb delayed in-flight user-edit echoes (up to 32 edits) without clobbering newer typing or active IME composition. Increment `value_gen` (wrapping `u32`) whenever your app explicitly replaces or resets the field value (for example, clicking "Clear", applying Undo, or rejecting/reverting invalid input): any `value_gen` change unconditionally clears the echo queue and writes `value` to the host control even when `value` matches an earlier local edit or the prior committed value.
 </Callout>
 
 ## Accessibility
