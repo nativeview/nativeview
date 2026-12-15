@@ -52,9 +52,19 @@ pub enum SplitChunkError {
     /// `chunk_id` was empty.
     Empty,
     /// `chunk_id` exceeded [`MAX_CHUNK_ID_LEN`] bytes.
-    TooLong { len: usize, max: usize },
+    TooLong {
+        /// Actual byte length.
+        len: usize,
+        /// Maximum allowed byte length.
+        max: usize,
+    },
     /// `chunk_id` contained a byte outside `[a-z0-9_-]`.
-    InvalidChar { index: usize, byte: u8 },
+    InvalidChar {
+        /// Zero-based byte offset of the invalid character.
+        index: usize,
+        /// Invalid byte value.
+        byte: u8,
+    },
 }
 
 impl fmt::Display for SplitChunkError {
@@ -507,8 +517,7 @@ impl SplitChunk {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let chunk_id = self.chunk_id;
-            let build = self.build;
+            let (chunk_id, build) = (self.chunk_id, self.build);
             if is_wasm_chunk_loaded(chunk_id) {
                 LazyView::sync(build)
             } else {
@@ -635,10 +644,6 @@ macro_rules! define_split_view {
 /// Convenience helper wrapping a [`SplitChunk`] into a [`LazyView`] with an optional fallback.
 #[macro_export]
 macro_rules! lazy_split_view {
-    ($chunk:expr $(,)?) => {
-        $crate::control::SplitChunk::into_lazy_view($chunk)
-    };
-    ($chunk:expr, $fallback:expr $(,)?) => {
-        $crate::control::SplitChunk::into_lazy_view($chunk).fallback($fallback)
-    };
+    ($chunk:expr $(,)?) => { $crate::control::SplitChunk::into_lazy_view($chunk) };
+    ($chunk:expr, $fallback:expr $(,)?) => { $crate::control::SplitChunk::into_lazy_view($chunk).fallback($fallback) };
 }
