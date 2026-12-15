@@ -525,6 +525,7 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
             br_bytes: Some(6400),
             integrity: None,
         }),
+        wasm_chunks: BTreeMap::new(),
         assets: BTreeMap::new(),
         dictionaries: Vec::new(),
         fonts: Vec::new(),

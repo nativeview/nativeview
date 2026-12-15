@@ -343,6 +343,7 @@ fn make_test_manifest(
             br_bytes: None,
             integrity: None,
         }),
+        wasm_chunks: std::collections::BTreeMap::new(),
         assets: std::collections::BTreeMap::new(),
         dictionaries: vec![DictionaryRecord { dict_sha256, dcb_path, dcb_bytes }],
         fonts: Vec::new(),

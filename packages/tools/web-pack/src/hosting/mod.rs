@@ -404,6 +404,11 @@ fn manifest_hashed_asset_paths(manifest: &AssetManifest) -> Vec<&str> {
             out.push(rec.path.as_str());
         }
     }
+    for rec in manifest.wasm_chunks.values() {
+        if seen.insert(rec.path.as_str()) {
+            out.push(rec.path.as_str());
+        }
+    }
     for rec in manifest.assets.values() {
         if seen.insert(rec.path.as_str()) {
             out.push(rec.path.as_str());

@@ -99,6 +99,7 @@ fn setup_release_fixture(root: &Path) {
         },
         chunks: Vec::new(),
         wasm: None,
+        wasm_chunks: BTreeMap::new(),
         assets: BTreeMap::new(),
         dictionaries: Vec::new(),
         fonts: Vec::new(),

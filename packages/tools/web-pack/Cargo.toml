@@ -31,6 +31,8 @@ bundle = [
     "dep:nativeview-hash",
     "dep:oxc",
     "dep:sha2",
+    "dep:wasm-encoder",
+    "dep:wasmparser",
 ]
 
 [dependencies]
@@ -44,6 +46,8 @@ oxc = { workspace = true, optional = true, features = ["ast_visit", "codegen", "
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+wasm-encoder = { workspace = true, optional = true }
+wasmparser = { workspace = true, optional = true, features = ["std", "validate", "features", "simd"] }
 
 [dev-dependencies]
 brotli-decompressor = { workspace = true }
@@ -62,6 +66,10 @@ required-features = ["bundle"]
 
 [[test]]
 name = "regressions"
+required-features = ["bundle"]
+
+[[test]]
+name = "wasm_split"
 required-features = ["bundle"]
 
 [lints]

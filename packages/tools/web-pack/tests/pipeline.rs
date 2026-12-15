@@ -227,6 +227,7 @@ fn flattens_realistic_wasm_bindgen_snippets_and_executes_identically_in_node() {
                 from_filename: "app_bg.wasm".into(),
                 to_url: hashed_wasm.into(),
             }),
+            ..Default::default()
         },
     )
     .expect("dev bundle");
@@ -243,6 +244,7 @@ fn flattens_realistic_wasm_bindgen_snippets_and_executes_identically_in_node() {
                 from_filename: "app_bg.wasm".into(),
                 to_url: hashed_wasm.into(),
             }),
+            ..Default::default()
         },
     )
     .expect("release bundle");

@@ -30,6 +30,7 @@ fn sample_manifest() -> AssetManifest {
             br_bytes: None,
             integrity: None,
         }),
+        wasm_chunks: BTreeMap::new(),
         assets: BTreeMap::new(),
         dictionaries: Vec::new(),
         fonts: Vec::new(),

@@ -11,15 +11,21 @@ mod helpers;
 mod rewrite;
 mod validate;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use oxc::allocator::Allocator;
-use oxc::ast::ast::{Argument, NewExpression, StringLiteral};
+use oxc::allocator::{Allocator, ArenaVec, TakeIn};
+use oxc::ast::ast::{
+    Argument, CallExpression, ExportDefaultDeclarationKind, Expression, IdentifierReference,
+    NewExpression, Statement, StringLiteral,
+};
+use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::VisitMut;
 use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
 use oxc::parser::Parser;
-use oxc::span::SourceType;
+use oxc::span::{SPAN, SourceType};
+use oxc::str::Ident;
 
 use self::graph::discover_module_graph;
 use self::helpers::render_namespace_binding;
@@ -44,6 +50,9 @@ pub struct JsBundleOptions {
     pub minify: bool,
     /// Optional `.wasm` filename -> hashed URL rewrite inside the bundled JS.
     pub wasm_rewrite: Option<WasmUrlRewrite>,
+    /// Optional lazy WASM split chunk map (`chunk_id` -> sibling hashed `.wasm` filename).
+    /// When non-empty, injects `document.__nvHost.loadWasmChunk(chunkId)` into the entry bundle.
+    pub wasm_split_chunks: BTreeMap<String, String>,
 }
 
 impl Default for JsBundleOptions {
@@ -51,6 +60,7 @@ impl Default for JsBundleOptions {
         Self {
             minify: true,
             wasm_rewrite: None,
+            wasm_split_chunks: BTreeMap::new(),
         }
     }
 }
@@ -95,6 +105,11 @@ pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<Bun
     }
 
     let mut combined = String::new();
+    if !opts.wasm_split_chunks.is_empty() {
+        combined.push_str(&crate::wasm_split::render_chunk_loader_js(
+            &opts.wasm_split_chunks,
+        ));
+    }
     for flat in &flattened {
         combined.push_str(&flat.code);
         if !combined.ends_with('\n') {
@@ -144,6 +159,10 @@ fn finalize_combined_esm(
         rewrites = visitor.rewrites;
     }
 
+    if !opts.wasm_split_chunks.is_empty() {
+        wrap_default_export_for_split_init(&allocator, &mut program);
+    }
+
     let code = if opts.minify {
         let min_opts = MinifierOptions {
             mangle: Some(MangleOptions::default()),
@@ -164,6 +183,36 @@ fn finalize_combined_esm(
     };
 
     Ok((code, rewrites))
+}
+
+/// Wraps `export default <expr>` in `__nv_wrap_split_init(<expr>)` so calling `await init()` on a
+/// `wasm-bindgen --target web` bundle automatically registers `primaryExports` on `__nvHost`.
+fn wrap_default_export_for_split_init<'a>(
+    allocator: &'a Allocator,
+    program: &mut oxc::ast::ast::Program<'a>,
+) {
+    let ast = AstBuilder::new(allocator);
+    for stmt in &mut program.body {
+        let Statement::ExportDefaultDeclaration(decl) = stmt else {
+            continue;
+        };
+        let inner_expr = match decl.declaration.take_in(&allocator) {
+            ExportDefaultDeclarationKind::FunctionDeclaration(f) => Expression::FunctionExpression(f),
+            ExportDefaultDeclarationKind::ClassDeclaration(c) => Expression::ClassExpression(c),
+            other => other.into_expression(),
+        };
+        let callee = Expression::Identifier(IdentifierReference::boxed(
+            SPAN,
+            Ident::from_str_in("__nv_wrap_split_init", &ast),
+            &ast,
+        ));
+        let mut args = ArenaVec::with_capacity_in(1, &allocator);
+        args.push(Argument::from(inner_expr));
+        let call = Expression::CallExpression(CallExpression::boxed(
+            SPAN, callee, None, args, false, &ast,
+        ));
+        decl.declaration = ExportDefaultDeclarationKind::from(call);
+    }
 }
 
 struct WasmUrlRewriter<'a, 'b> {

@@ -111,6 +111,7 @@ export default function init() {
             &JsBundleOptions {
                 minify,
                 wasm_rewrite: None,
+                ..Default::default()
             },
         )
         .expect("bundle entry with colliding global class names");
@@ -175,6 +176,7 @@ export function wasmUrls() {
                 from_filename: "app_bg.wasm".into(),
                 to_url: "app.1234567890ab.wasm".into(),
             }),
+            ..Default::default()
         },
     )
     .expect("bundle");
@@ -239,6 +241,7 @@ export const OVERRIDDEN = "from-entry";
         &JsBundleOptions {
             minify: false,
             wasm_rewrite: None,
+            ..Default::default()
         },
     )
     .expect("bundle export* precedence & conflicts");
@@ -393,6 +396,7 @@ fn bundler_guards_eval_dotted_paths_non_relative_dep_reexports_and_snippet_refs(
         &JsBundleOptions {
             minify: false,
             wasm_rewrite: None,
+            ..Default::default()
         },
     )
     .expect("entry external import");
@@ -430,6 +434,7 @@ fn sample_manifest_with_chunk() -> AssetManifest {
             br_bytes: None,
             integrity: Some("sha384-wasm".into()),
         }),
+        wasm_chunks: BTreeMap::new(),
         assets: BTreeMap::new(),
         dictionaries: Vec::new(),
         fonts: Vec::new(),

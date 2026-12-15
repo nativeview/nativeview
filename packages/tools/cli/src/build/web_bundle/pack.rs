@@ -166,6 +166,7 @@ pub(crate) fn flatten_dev_web_pkg(pwa_pkg: &Path, lib_name: &str) -> Result<(), 
         &JsBundleOptions {
             minify: false,
             wasm_rewrite: None,
+            ..Default::default()
         },
     )
     .map_err(|e| format!("failed to flatten dev JS snippets in '{}': {e}", entry_js.display()))?;
