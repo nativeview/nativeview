@@ -2,15 +2,14 @@
 //! zero-allocation `TraitKey` implementations.
 
 use super::types::{
-    f32_changed, CanHover, ColorScheme, ContainerSize, DeviceFormFactor, HasHardwareKeyboard,
-    HighContrast, HostToolkit, KeyboardInsets, Locale, PlatformOs, PointerKind,
-    ViewportOrientation,
-    ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity,
-    VerticalSizeClass,
+    f32_changed, CanHover, ColorScheme, ContainerSize, DeviceFormFactor, DeviceTier,
+    HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsets, Locale, PlatformOs,
+    PointerKind, ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity,
+    VerticalSizeClass, ViewportOrientation,
 };
 
 /// Number of built-in fast-path trait slots stored directly inside [`BuiltinTraits`].
-pub const BUILTIN_TRAIT_COUNT: usize = 19;
+pub const BUILTIN_TRAIT_COUNT: usize = 20;
 
 /// Compile-time slot index for every built-in fast-path trait.
 #[repr(u8)]
@@ -54,6 +53,8 @@ pub enum BuiltinTraitSlot {
     DeviceFormFactor = 17,
     /// Soft keyboard insets (`KeyboardInsets`).
     KeyboardInsets = 18,
+    /// Coarse client device/network capability tier (`DeviceTier`).
+    DeviceTier = 19,
 }
 
 impl BuiltinTraitSlot {
@@ -90,6 +91,7 @@ impl BuiltinTraitSlot {
         Self::Locale,
         Self::DeviceFormFactor,
         Self::KeyboardInsets,
+        Self::DeviceTier,
     ];
 }
 
@@ -182,6 +184,8 @@ pub struct BuiltinTraits {
     pub ui_density: UiDensity,
     /// Inline BCP-47 locale tag.
     pub locale: Locale,
+    /// Coarse client device/network capability tier.
+    pub device_tier: DeviceTier,
 }
 
 impl Default for BuiltinTraits {
@@ -206,6 +210,7 @@ impl Default for BuiltinTraits {
             text_scale: 1.0,
             ui_density: UiDensity::Comfortable,
             locale: Locale::EN_US,
+            device_tier: DeviceTier::Standard,
         }
     }
 }
@@ -371,6 +376,11 @@ impl BuiltinTraits {
                 self.keyboard_insets = src.keyboard_insets;
                 changed
             }
+            BuiltinTraitSlot::DeviceTier => {
+                let changed = self.device_tier != src.device_tier;
+                self.device_tier = src.device_tier;
+                changed
+            }
         }
     }
 
@@ -417,6 +427,7 @@ impl BuiltinTraits {
                         == other.keyboard_insets.animation_duration_ms
                     && self.keyboard_insets.flags == other.keyboard_insets.flags
             }
+            BuiltinTraitSlot::DeviceTier => self.device_tier == other.device_tier,
         }
     }
 }
@@ -513,6 +524,7 @@ impl_builtin_trait_key!(ReducedMotion, bool, ReducedMotion, reduced_motion, fals
 impl_builtin_trait_key!(HighContrast, bool, HighContrast, high_contrast, false);
 impl_builtin_trait_key!(UiDensity, UiDensity, UiDensity, ui_density, UiDensity::Comfortable);
 impl_builtin_trait_key!(Locale, Locale, Locale, locale, Locale::EN_US);
+impl_builtin_trait_key!(DeviceTier, DeviceTier, DeviceTier, device_tier, DeviceTier::Standard);
 
 impl_builtin_f32_trait_key!(ScaleFactor, ScaleFactor, scale_factor, 1.0);
 

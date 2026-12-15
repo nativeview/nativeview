@@ -50,6 +50,8 @@ pub struct MediaEnv {
     pub reduced_motion: bool,
     /// `true` when the primary pointer is coarse/touch (`pointer: coarse`).
     pub coarse_pointer: bool,
+    /// Coarse client device/network capability tier (`Constrained`, `Standard`, or `High`).
+    pub device_tier: DeviceTier,
 }
 
 impl Default for MediaEnv {
@@ -60,6 +62,7 @@ impl Default for MediaEnv {
             dark_mode: false,
             reduced_motion: false,
             coarse_pointer: false,
+            device_tier: DeviceTier::Standard,
         }
     }
 }

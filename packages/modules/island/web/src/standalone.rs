@@ -27,6 +27,7 @@ function parseTrigger(raw){{
   if(t==="visible"||t==="viewport")return[1,"visible"];
   if(t==="idle")return[2,"idle"];
   if(t==="interaction"||t==="interact"||t==="event")return[3,"interaction"];
+  if(t==="adaptive")return[4,"adaptive"];
   return[0,"load"];
 }}
 function activate(el,id,triggerName){{
@@ -34,6 +35,10 @@ function activate(el,id,triggerName){{
   el.dispatchEvent(new CustomEvent(A.event,{{bubbles:true,detail:{{islandId:id,trigger:triggerName}}}}));
 }}
 function watch(el,trigger,go){{
+  if(trigger===4){{
+    const tier=String(document.__nvHost?.deviceTier||document.documentElement?.dataset?.nvTier||"").trim().toLowerCase();
+    trigger=tier==="constrained"?3:0;
+  }}
   if(trigger===1&&"IntersectionObserver"in window){{
     const io=new IntersectionObserver((es)=>{{if(es.some((e)=>e.isIntersecting)){{io.disconnect();go();}}}},{{rootMargin:"200px"}});
     io.observe(el);

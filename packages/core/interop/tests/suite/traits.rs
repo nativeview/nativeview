@@ -472,13 +472,31 @@ fn tv_watch_spatial_platform_os_form_factor_and_pointer_discriminants() {
 }
 
 #[test]
-fn builtin_traits_19_slots_host_defaults_and_resolver_form_factors() {
-    assert_eq!(BUILTIN_TRAIT_COUNT, 19);
-    assert_eq!(BuiltinTraitSlot::ALL.len(), 19);
+fn builtin_traits_20_slots_host_defaults_and_resolver_form_factors() {
+    assert_eq!(BUILTIN_TRAIT_COUNT, 20);
+    assert_eq!(BuiltinTraitSlot::ALL.len(), 20);
     assert_eq!(BuiltinTraitSlot::DeviceFormFactor.index(), 17);
     assert_eq!(BuiltinTraitSlot::DeviceFormFactor.bit(), 1u32 << 17);
     assert_eq!(BuiltinTraitSlot::KeyboardInsets.index(), 18);
     assert_eq!(BuiltinTraitSlot::KeyboardInsets.bit(), 1u32 << 18);
+    assert_eq!(BuiltinTraitSlot::DeviceTier.index(), 19);
+    assert_eq!(BuiltinTraitSlot::DeviceTier.bit(), 1u32 << 19);
+
+    let mut tier_store = TraitStore::new();
+    assert_eq!(
+        tier_store.get::<nativeview_interop::DeviceTier>(),
+        nativeview_interop::DeviceTier::Standard
+    );
+    assert!(tier_store.set::<nativeview_interop::DeviceTier>(
+        nativeview_interop::DeviceTier::Constrained
+    ));
+    assert!(!tier_store.set::<nativeview_interop::DeviceTier>(
+        nativeview_interop::DeviceTier::Constrained
+    ));
+    assert_eq!(
+        tier_store.get::<nativeview_interop::DeviceTier>(),
+        nativeview_interop::DeviceTier::Constrained
+    );
 
     // KeyboardInsets integrates into TraitStore with per-trait revision tracking and overrides.
     let mut kb_store = TraitStore::new();

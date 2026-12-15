@@ -150,4 +150,6 @@ pub use wasm_snapshot::{
 #[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub use wasm_ssr::SsrRenderResult;
 #[cfg(target_arch = "wasm32")]
+pub use wasm::device_tier::{browser_device_tier, browser_media_env};
+#[cfg(target_arch = "wasm32")]
 pub use wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};

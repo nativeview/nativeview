@@ -106,7 +106,7 @@ pub use window::{
 #[cfg(feature = "traits")]
 pub use traits::{
     BUILTIN_TRAIT_COUNT, BuiltinTraitSlot, BuiltinTraits, CanHover, ChromeRect, ContainerSize,
-    DEFAULT_RESIZE_BORDER_DP, DeviceFormFactor, DisplayCapabilities, DisplayColorGamut,
+    DEFAULT_RESIZE_BORDER_DP, DeviceFormFactor, DeviceTier, DisplayCapabilities, DisplayColorGamut,
     DisplayHdrHeadroom, DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit,
     KeyboardInsetFlags, KeyboardInsets, LINUX_TITLEBAR_HEIGHT_DP, Locale, MACOS_TITLEBAR_HEIGHT_DP,
     MACOS_TRAFFIC_LIGHTS_WIDTH_DP, PlatformOs, PointerKind, ReducedMotion,

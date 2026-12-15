@@ -218,6 +218,7 @@ pub enum PointerKind {
 }
 
 pub use nativeview_abi::ColorScheme;
+pub use nativeview_tables::media::DeviceTier;
 
 /// Visual spacing/control density preference.
 #[repr(u8)]

@@ -5,6 +5,7 @@ pub mod api;
 pub mod color_scheme;
 #[cfg(target_arch = "wasm32")]
 pub mod controller;
+pub mod device_tier;
 #[cfg(target_arch = "wasm32")]
 pub mod drag;
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]

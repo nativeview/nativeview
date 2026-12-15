@@ -317,6 +317,15 @@ where
         }
     });
 
+    // Seed the detected browser `DeviceTier` (`document.__nvHost.deviceTier` / `data-nv-tier`)
+    // before Frame 1 so `use_trait::<DeviceTier>()` sees the live tier immediately.
+    if let Some(doc) = window.document() {
+        let tier = crate::wasm::device_tier::browser_device_tier(&doc);
+        if let Ok(mut guard) = session.try_borrow_mut() {
+            let _ = guard.seed_device_tier(tier);
+        }
+    }
+
     // Install the safe-area probe before `run_boot_pump` so Frame 1 mounts/hydrates with the
     // real browser `env(safe-area-inset-*)` values instead of rendering `ZERO` and reflowing on Frame 2.
     let safe_area_guard = SafeAreaInsetGuard::install(

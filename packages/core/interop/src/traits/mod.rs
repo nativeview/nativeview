@@ -46,8 +46,8 @@ pub use window::{
 pub use types::{
     clear_runtime_platform_os, effective_bottom_inset, keyboard_insets_from_visual_viewport,
     scoped_runtime_platform_os, set_runtime_platform_os, CanHover, ColorScheme, ContainerSize,
-    DeviceFormFactor, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
-    KeyboardInsets, Locale, PlatformOs, PointerKind, ReducedMotion, RuntimePlatformOsGuard,
-    SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity, VerticalSizeClass,
-    ViewportOrientation, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+    DeviceFormFactor, DeviceTier, HasHardwareKeyboard, HighContrast, HostToolkit,
+    KeyboardInsetFlags, KeyboardInsets, Locale, PlatformOs, PointerKind, ReducedMotion,
+    RuntimePlatformOsGuard, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale,
+    UiDensity, VerticalSizeClass, ViewportOrientation, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };

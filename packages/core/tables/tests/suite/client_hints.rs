@@ -262,3 +262,31 @@ fn parses_network_and_device_memory_hints_and_classifies_device_tier() {
     assert_eq!(bad, ClientHintsSnapshot::default());
     assert_eq!(bad.device_tier(), DeviceTier::Standard);
 }
+
+#[test]
+fn media_env_propagates_device_tier_from_client_hints() {
+    assert_eq!(MediaEnv::default().device_tier, DeviceTier::Standard);
+
+    let constrained = ClientHintsSnapshot::from_headers([("Save-Data", "on")]);
+    assert_eq!(constrained.media.device_tier, DeviceTier::Constrained);
+    assert_eq!(constrained.to_media_env().device_tier, DeviceTier::Constrained);
+
+    let high = ClientHintsSnapshot::from_headers([
+        ("ECT", "4g"),
+        ("RTT", "40"),
+        ("Device-Memory", "8"),
+        ("Sec-CH-Prefers-Color-Scheme", "\"dark\""),
+    ]);
+    let env = high.to_media_env();
+    assert_eq!(env.device_tier, DeviceTier::High);
+    assert!(env.dark_mode);
+    assert_eq!(
+        MediaEnv::from_client_hints([("ECT", "4g"), ("RTT", "40"), ("Device-Memory", "8")]).device_tier,
+        DeviceTier::High
+    );
+
+    // Mutating snapshot fields after construction is reflected by `to_media_env()`.
+    let mut mutated = high;
+    mutated.save_data = true;
+    assert_eq!(mutated.to_media_env().device_tier, DeviceTier::Constrained);
+}

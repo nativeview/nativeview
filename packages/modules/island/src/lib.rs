@@ -101,6 +101,10 @@ pub enum IslandTrigger {
     Idle = 2,
     /// On the first pointer, focus or key interaction inside the island.
     Interaction = 3,
+    /// Adapts to the client's device tier: behaves like [`Self::Interaction`] on `"constrained"`
+    /// clients (`document.__nvHost.deviceTier` / `data-nv-tier`) and like [`Self::Load`]
+    /// otherwise.
+    Adaptive = 4,
 }
 
 impl IslandTrigger {
@@ -111,11 +115,12 @@ impl IslandTrigger {
             Self::Visible => "visible",
             Self::Idle => "idle",
             Self::Interaction => "interaction",
+            Self::Adaptive => "adaptive",
         }
     }
 
     /// Parses a trigger directive string (`load`/`eager`/`immediate`, `visible`/`viewport`,
-    /// `interaction`/`interact`/`event`, `idle`).
+    /// `interaction`/`interact`/`event`, `idle`, `adaptive`).
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("load")
@@ -132,6 +137,8 @@ impl IslandTrigger {
             Some(Self::Interaction)
         } else if s.eq_ignore_ascii_case("idle") {
             Some(Self::Idle)
+        } else if s.eq_ignore_ascii_case("adaptive") {
+            Some(Self::Adaptive)
         } else {
             None
         }
@@ -365,11 +372,36 @@ mod tests {
         assert_eq!(row.generation(), 3);
         assert!(row.suspended());
         assert_eq!(IslandTrigger::Interaction.as_str(), "interaction");
+        assert_eq!(IslandTrigger::Adaptive.as_str(), "adaptive");
+        assert_eq!(IslandTrigger::Adaptive as u8, 4);
         assert_eq!(IslandTrigger::parse("EAGER"), Some(IslandTrigger::Load));
         assert_eq!(IslandTrigger::parse("viewport"), Some(IslandTrigger::Visible));
         assert_eq!(IslandTrigger::parse("event"), Some(IslandTrigger::Interaction));
         assert_eq!(IslandTrigger::parse("idle"), Some(IslandTrigger::Idle));
+        assert_eq!(IslandTrigger::parse("adaptive"), Some(IslandTrigger::Adaptive));
+        assert_eq!(IslandTrigger::parse("  ADAPTIVE "), Some(IslandTrigger::Adaptive));
         assert_eq!(IslandTrigger::parse("unknown"), None);
+    }
+
+    #[test]
+    fn adaptive_trigger_round_trips_through_node_store() {
+        let mut store = NodeStore::new();
+        let node = {
+            let mut tx = store.tx();
+            let node = tx.create();
+            tx.append_child(NodeId::ROOT, node);
+            IslandValue {
+                app: "docs".into(),
+                instance: "island-adaptive".into(),
+                trigger: IslandTrigger::Adaptive,
+                ..Default::default()
+            }
+            .write(&mut tx, node);
+            tx.commit_into(&mut ChangeSet::default());
+            node
+        };
+        let row = store.try_row::<Island>(node).expect("island row");
+        assert_eq!(row.trigger(), IslandTrigger::Adaptive);
     }
 
     #[test]

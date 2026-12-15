@@ -213,6 +213,14 @@ impl ReactiveRuntimeApp {
             .run_in_runtime(|| traits.set::<ColorScheme>(scheme))
     }
 
+    /// Updates the ambient [`nativeview_interop::DeviceTier`] trait (`Constrained` / `Standard` /
+    /// `High`) inside this surface's reactive runtime, returning `true` when the value changed.
+    pub fn set_device_tier(&self, tier: nativeview_interop::DeviceTier) -> bool {
+        let traits = &self.traits;
+        self.surface
+            .run_in_runtime(|| traits.set::<nativeview_interop::DeviceTier>(tier))
+    }
+
     /// Updates the ambient [`HighContrast`] trait inside this surface's reactive runtime,
     /// returning `true` when the value changed.
     pub fn set_high_contrast(&self, high_contrast: bool) -> bool {

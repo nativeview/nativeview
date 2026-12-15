@@ -42,6 +42,10 @@ function activate(el, id, triggerName) {
 // (a `load` island activates in a microtask, outside the host's commit); returns its cancel
 // function.
 function watch(el, trigger, go) {
+  if (trigger === 4) {
+    const tier = String(document.__nvHost?.deviceTier || document.documentElement?.dataset?.nvTier || '').trim().toLowerCase();
+    trigger = tier === 'constrained' ? 3 : 0;
+  }
   if (trigger === 1 && 'IntersectionObserver' in window) {
     const io = new IntersectionObserver((es) => {
       if (es.some((e) => e.isIntersecting)) { io.disconnect(); go(); }

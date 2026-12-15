@@ -363,6 +363,7 @@ fn randomized_negated_css_conditions_match_exact_de_morgan_complement() {
             dark_mode: rng.next().is_multiple_of(2),
             reduced_motion: rng.next().is_multiple_of(2),
             coarse_pointer: rng.next().is_multiple_of(2),
+            ..MediaEnv::default()
         };
 
         let mut neg = Vec::new();

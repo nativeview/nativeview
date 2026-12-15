@@ -32,16 +32,17 @@ const MAX_RTT_MS: u32 = 60_000;
 const MAX_DEVICE_MEMORY_GB: f32 = 1024.0;
 
 /// Coarse client device/network capability tier derived from HTTP Client Hints or runtime probing.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DeviceTier {
     /// Save-Data, slow/high-latency network, or low-memory (`<= 2 GiB`) client.
-    Constrained,
+    Constrained = 0,
     /// Balanced default capability tier when signals are mixed or absent.
     #[default]
-    Standard,
+    Standard = 1,
     /// Fast network (`4g` or `>= 5 Mbps`, `RTT < 100 ms`) with ample memory (`>= 4 GiB`).
-    High,
+    High = 2,
 }
 
 impl DeviceTier {
@@ -353,7 +354,19 @@ impl ClientHintsSnapshot {
             }
         }
 
+        snap.media.device_tier = snap.device_tier();
         snap
+    }
+
+    /// Returns the [`MediaEnv`] synthesized from this snapshot with [`MediaEnv::device_tier`]
+    /// populated from [`Self::device_tier`].
+    #[inline]
+    #[must_use]
+    pub fn to_media_env(&self) -> MediaEnv {
+        MediaEnv {
+            device_tier: self.device_tier(),
+            ..self.media
+        }
     }
 
     /// Classifies the client into a coarse [`DeviceTier`] based on parsed network and hardware hints.
@@ -389,6 +402,6 @@ impl ClientHintsSnapshot {
 impl MediaEnv {
     /// Builds a [`MediaEnv`] directly from HTTP `Sec-CH-*` Client Hints headers.
     pub fn from_client_hints<'a>(headers: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
-        ClientHintsSnapshot::from_headers(headers).media
+        ClientHintsSnapshot::from_headers(headers).to_media_env()
     }
 }

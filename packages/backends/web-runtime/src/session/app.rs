@@ -111,6 +111,11 @@ pub trait WebSessionApp: 'static {
         false
     }
 
+    /// Updates the ambient [`nativeview_tables::media::DeviceTier`] reported by the host.
+    fn set_device_tier(&mut self, _tier: nativeview_tables::media::DeviceTier) -> bool {
+        false
+    }
+
     /// Applies host key-value props (`NV_IFACE_COMPONENT::set_props`), returning `true` when
     /// application state changed and requires a re-render.
     fn set_props(&mut self, _props: nativeview_abi::NvPropsRef<'_>) -> bool {
@@ -268,6 +273,7 @@ impl WebSessionApp for ReactiveWebApp {
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool { self.app.bind_host(callbacks); false }
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.app.dispatch_host_events(batch) }
     fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool { self.app.set_color_scheme(scheme) }
+    fn set_device_tier(&mut self, tier: nativeview_tables::media::DeviceTier) -> bool { self.app.set_device_tier(tier) }
     fn set_props(&mut self, props: nativeview_abi::NvPropsRef<'_>) -> bool { self.app.set_props(props).unwrap_or(false) }
     fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool { self.app.bind_direct_host_sync(env) }
     fn dispatch_direct_completion(&mut self, id: u64, st: i32, p: &[u8]) -> bool { self.app.dispatch_direct_completion(id, st, p) }

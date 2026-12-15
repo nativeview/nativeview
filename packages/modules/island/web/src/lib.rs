@@ -211,11 +211,12 @@ mod tests {
     use nativeview_island::{IslandRegionValue, IslandTrigger, IslandValue};
     use nativeview_store::ChangeSet;
 
-    const TRIGGERS: [IslandTrigger; 4] = [
+    const TRIGGERS: [IslandTrigger; 5] = [
         IslandTrigger::Load,
         IslandTrigger::Visible,
         IslandTrigger::Idle,
         IslandTrigger::Interaction,
+        IslandTrigger::Adaptive,
     ];
 
     fn island_store(props: &IslandValue) -> NodeStore {
@@ -372,6 +373,10 @@ mod tests {
             "IntersectionObserver",
             "requestIdleCallback",
             "pointerdown",
+            "adaptive",
+            "deviceTier",
+            "nvTier",
+            "constrained",
         ] {
             assert!(script.contains(token), "standalone boot script missing {token}");
         }
@@ -387,6 +392,13 @@ mod tests {
         assert!(
             loader_src.contains("s.owner = owner;") && loader_src.contains("s.el = el;"),
             "loader.rs must adopt standalone entry in place without remounting"
+        );
+        assert!(
+            loader_src.contains("trigger === 4")
+                && loader_src.contains("deviceTier")
+                && loader_src.contains("nvTier")
+                && loader_src.contains("'constrained'"),
+            "loader.rs must resolve IslandTrigger::Adaptive from deviceTier / nvTier"
         );
     }
 
