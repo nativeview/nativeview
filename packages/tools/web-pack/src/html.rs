@@ -58,7 +58,9 @@ pub fn rewrite_standalone_html_with_plan(
     plan: &WebBootPlan,
 ) -> String {
     let mut rewritten = html.to_owned();
-    if let Some(ref manifest) = plan.manifest {
+    if plan.hydration_mode == crate::boot_plan::WebHydrationMode::Full
+        && let Some(ref manifest) = plan.manifest
+    {
         let entry_url = manifest.entry_url(&plan.base_path);
         rewritten = rewrite_pkg_entry_specifiers(&rewritten, legacy_stem, &entry_url);
 

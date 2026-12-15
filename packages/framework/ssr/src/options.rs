@@ -265,17 +265,33 @@ impl SsrPageOptions {
             .then(|| trimmed.to_owned());
         if let Some(ref mut plan) = self.boot_plan {
             plan.favicon = self.favicon.clone();
+            self.favicon = plan.resolved_favicon_href();
         }
         self
     }
 
-    /// Sets the document [`WebHydrationMode`] (forwarded into [`Self::boot_plan`] and SSR document
-    /// rendering). Selecting [`WebHydrationMode::IslandsOnly`] or [`WebHydrationMode::Static`]
-    /// clears parent manifest boot/preload URLs and disables parent `#app` event replay.
+    /// Sets the document [`WebHydrationMode`] (forwarded into [`Self::boot_plan`] when configured
+    /// and into SSR document rendering). Selecting [`WebHydrationMode::IslandsOnly`] or
+    /// [`WebHydrationMode::Static`] clears parent manifest boot/preload URLs and disables parent
+    /// `#app` event replay.
     pub fn with_hydration_mode(mut self, mode: WebHydrationMode) -> Self {
         self.hydration_mode = mode;
-        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
-        plan.hydration_mode = mode;
+        if let Some(ref mut plan) = self.boot_plan {
+            plan.hydration_mode = mode;
+            if mode == WebHydrationMode::Full
+                && let Some(ref manifest) = plan.manifest
+            {
+                let entry_url = manifest.entry_url(&plan.base_path);
+                self.modulepreload_src = non_empty(entry_url.clone());
+                self.extra_modulepreload_srcs = manifest
+                    .chunks
+                    .iter()
+                    .map(|chunk| resolve_asset_url(&plan.base_path, &chunk.path))
+                    .collect();
+                self.wasm_preload_src = manifest.wasm_url(&plan.base_path).and_then(non_empty);
+                self.async_boot_src = non_empty(entry_url);
+            }
+        }
         if mode != WebHydrationMode::Full {
             self.modulepreload_src = None;
             self.extra_modulepreload_srcs.clear();

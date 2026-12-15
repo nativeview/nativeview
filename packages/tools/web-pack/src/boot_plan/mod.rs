@@ -387,12 +387,16 @@ impl WebBootPlan {
                 entries.push(entry);
             }
         }
-        if self.hydration_mode == WebHydrationMode::Full
-            && let Some(ref manifest) = self.manifest
-        {
-            let manifest_links = manifest.early_hints_link_header(&self.base_path);
-            if !manifest_links.is_empty() {
-                entries.push(manifest_links);
+        if let Some(ref manifest) = self.manifest {
+            if self.hydration_mode == WebHydrationMode::Full {
+                let manifest_links = manifest.early_hints_link_header(&self.base_path);
+                if !manifest_links.is_empty() {
+                    entries.push(manifest_links);
+                }
+            } else {
+                for font in manifest.font_preloads(&self.base_path) {
+                    entries.push(format!("<{}>; rel=preload; as=font; type={}; crossorigin", font.href, font.mime));
+                }
             }
         }
         if matches!(
@@ -413,28 +417,18 @@ impl WebBootPlan {
         entries.join(", ")
     }
 
-    /// Resolves `self.favicon` against `self.base_path` (preserving absolute, root-relative,
-    /// `./`, `//`, and `data:` URLs), returning `None` when unset, blank, or containing ASCII
-    /// control characters.
+    /// Resolves `self.favicon` against `self.base_path` (preserving absolute, `./`, `//`, `data:`).
     #[must_use]
     pub fn resolved_favicon_href(&self) -> Option<String> {
         let trimmed = self.favicon.as_deref()?.trim();
         if trimmed.is_empty() || contains_header_control_chars(trimmed) {
             return None;
         }
-        if trimmed.starts_with("http://")
-            || trimmed.starts_with("https://")
-            || trimmed.starts_with("//")
-            || trimmed.starts_with('/')
-            || trimmed.starts_with("./")
-            || trimmed
-                .get(..5)
-                .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
-        {
-            Some(trimmed.to_owned())
-        } else {
-            Some(resolve_asset_url(&self.base_path, trimmed))
-        }
+        let passthrough = trimmed.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+            || trimmed.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+            || trimmed.starts_with("//") || trimmed.starts_with('/') || trimmed.starts_with("./")
+            || trimmed.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:"));
+        Some(if passthrough { trimmed.to_owned() } else { resolve_asset_url(&self.base_path, trimmed) })
     }
 
     /// Returns `(raw_href, escaped_href, link_tag_html)` entries for registered islands when
@@ -473,10 +467,16 @@ impl WebBootPlan {
             let escaped = escape_attr(&canonical);
             entries.push((canonical, escaped, tag));
         }
-        if self.hydration_mode == WebHydrationMode::Full
-            && let Some(ref manifest) = self.manifest
-        {
-            entries.extend(manifest.head_preload_entries(&self.base_path));
+        if let Some(ref manifest) = self.manifest {
+            if self.hydration_mode == WebHydrationMode::Full {
+                entries.extend(manifest.head_preload_entries(&self.base_path));
+            } else {
+                for font in manifest.font_preloads(&self.base_path) {
+                    let escaped = escape_attr(&font.href);
+                    let tag = format!("<link rel=\"preload\" href=\"{escaped}\" as=\"font\" type=\"{}\" crossorigin>", font.mime);
+                    entries.push((font.href, escaped, tag));
+                }
+            }
         }
         for entry in self.island_head_link_entries() {
             if !entries.iter().any(|(href, _, _)| href == &entry.0) {
