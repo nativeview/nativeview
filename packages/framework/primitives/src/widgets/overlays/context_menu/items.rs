@@ -16,10 +16,15 @@ use nativeview_view::{
     component, table_fn, AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp,
     OptTextProp, Prop, Show, TypedEventModifier, View, WhenModifier,
 };
+#[cfg(feature = "overlays")]
+use nativeview_view::{use_node_rect, use_node_ref};
 
+#[cfg(feature = "overlays")]
+use crate::hover_corridor::PointerSample;
 use crate::id::use_instance_id;
 use crate::pressable::{PressActivationKeys, Pressable};
 
+use super::corridor::PendingHover;
 use super::state::{
     handle_menu_keydown, ContextMenuContext, MenuEntry, MenuLevelContext, SubmenuContext,
 };
@@ -60,25 +65,55 @@ fn attach_item_interactions(
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::KeyDown,
             listener: Rc::new(move |cx| {
+                #[cfg(feature = "overlays")]
+                lvl.handle_key_preempt();
                 handle_menu_keydown(cx, &lvl, Some(&id_key));
             }),
         }));
     }
     if let Some(lvl) = level {
-        let id_hover = item_id;
+        let hover_enter = PendingHover {
+            item_id: item_id.clone(),
+            submenu_id: submenu_id.clone(),
+            open_sub_on_hover,
+        };
+        let lvl_enter = lvl.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerEnter,
-            listener: Rc::new(move |_| {
-                lvl.set_active(&id_hover);
-                if let Some(open_sub) = open_sub_on_hover {
-                    let key = submenu_id.clone().unwrap_or_else(|| id_hover.clone());
-                    let _ = lvl.open_sub.try_set(Some(key));
-                    let _ = open_sub.try_call(());
-                } else if untrack(|| lvl.open_sub.get()).is_some() {
-                    let _ = lvl.open_sub.try_set(None);
+            listener: Rc::new(move |cx| {
+                #[cfg(feature = "overlays")]
+                {
+                    let sample = PointerSample::from_event(cx.event());
+                    lvl_enter.handle_item_pointer_enter(sample, hover_enter.clone());
+                }
+                #[cfg(not(feature = "overlays"))]
+                {
+                    let _ = cx;
+                    lvl_enter.commit_hover(hover_enter.clone());
                 }
             }),
         }));
+        #[cfg(feature = "overlays")]
+        {
+            let lvl_move = lvl.clone();
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerMove,
+                listener: Rc::new(move |cx| {
+                    lvl_move.handle_panel_pointer_move(PointerSample::from_event(cx.event()));
+                }),
+            }));
+            let hover_down = PendingHover {
+                item_id,
+                submenu_id,
+                open_sub_on_hover,
+            };
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerDown,
+                listener: Rc::new(move |cx| {
+                    lvl.handle_item_pointer_down(cx.event().pointer_id(), hover_down.clone());
+                }),
+            }));
+        }
     }
 }
 
@@ -327,6 +362,7 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     }
 
     let sub_id_close = sub_id.clone();
+    let parent_for_ctx = parent_level.clone();
     let close_cb = Callback::new(move |()| {
         let _ = open.try_set(false);
         if let Some(parent) = parent_level.as_ref()
@@ -336,11 +372,28 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
         }
     });
     let level = MenuLevelContext::new(Some(close_cb));
+    #[cfg(feature = "overlays")]
+    let trigger_ref = use_node_ref();
+    #[cfg(feature = "overlays")]
+    let trigger_rect = use_node_rect(trigger_ref);
+    #[cfg(feature = "overlays")]
+    let content_ref = use_node_ref();
+    #[cfg(feature = "overlays")]
+    let content_rect = use_node_rect(content_ref);
 
     provide_context(SubmenuContext {
         id: sub_id,
         open,
         level,
+        parent_level: parent_for_ctx,
+        #[cfg(feature = "overlays")]
+        trigger_ref,
+        #[cfg(feature = "overlays")]
+        trigger_rect,
+        #[cfg(feature = "overlays")]
+        content_ref,
+        #[cfg(feature = "overlays")]
+        content_rect,
     });
     Node::new()
         .data_slot("context-menu-sub")
@@ -380,7 +433,17 @@ pub fn SubTrigger(
     let open_sub_cb = sub.as_ref().map(|s| {
         let s_open = s.open;
         let s_lvl = s.level.clone();
+        #[cfg(feature = "overlays")]
+        let parent_geo = parent_level.clone();
+        #[cfg(feature = "overlays")]
+        let trig_rect = s.trigger_rect;
+        #[cfg(feature = "overlays")]
+        let cont_rect = s.content_rect;
         Callback::new(move |()| {
+            #[cfg(feature = "overlays")]
+            if let Some(p) = parent_geo.as_ref() {
+                p.set_active_sub_geometry(trig_rect, cont_rect, s_lvl.clone());
+            }
             let _ = s_open.try_set(true);
             s_lvl.focus_first();
         })
@@ -425,7 +488,7 @@ pub fn SubTrigger(
     let enabled_prop = Prop::Derived(Box::new(move || !dis_copy.get()));
     let lvl_mod = parent_level.clone();
     let id_mod = item_id.clone();
-    let sub_mod = submenu_id;
+    let sub_mod = submenu_id.clone();
     mods.push(WhenModifier::new(enabled_prop, move || {
         let mut inner = ModifierList::new();
         attach_item_interactions(
@@ -435,6 +498,15 @@ pub fn SubTrigger(
             sub_mod.clone(),
             open_sub_cb,
         );
+        #[cfg(feature = "overlays")]
+        if let (Some(p), Some(sid)) = (lvl_mod.clone(), sub_mod.clone()) {
+            inner.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerLeave,
+                listener: Rc::new(move |cx| {
+                    p.arm_corridor_from_leave(PointerSample::from_event(cx.event()), &sid);
+                }),
+            }));
+        }
         inner
     }));
     mods.extend_list(with);
@@ -478,6 +550,10 @@ pub fn SubTrigger(
     if let Some(cb) = toggle_cb {
         b = b.on_press(cb);
     }
+    #[cfg(feature = "overlays")]
+    if let Some(s) = sub.as_ref() {
+        b = b.node_ref(s.trigger_ref);
+    }
     b.build()
 }
 
@@ -514,9 +590,29 @@ pub fn SubContent(
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::KeyDown,
                 listener: Rc::new(move |cx| {
+                    #[cfg(feature = "overlays")]
+                    lvl_key.handle_key_preempt();
                     handle_menu_keydown(cx, &lvl_key, None);
                 }),
             }));
+            #[cfg(feature = "overlays")]
+            {
+                if let Some(parent) = s.parent_level.clone() {
+                    mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                        event: InteractionEvent::PointerEnter,
+                        listener: Rc::new(move |_| {
+                            parent.clear_corridor();
+                        }),
+                    }));
+                }
+                let lvl_move = s.level.clone();
+                mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::PointerMove,
+                    listener: Rc::new(move |cx| {
+                        lvl_move.handle_panel_pointer_move(PointerSample::from_event(cx.event()));
+                    }),
+                }));
+            }
         }
         let mut node = Node::new()
             .test_id(move || tid_copy.get())
@@ -531,6 +627,10 @@ pub fn SubContent(
                     .merge_opt(nv_copy.get().as_ref())
             })
             .with(mods);
+        #[cfg(feature = "overlays")]
+        if let Some(s) = sub.as_ref() {
+            node = node.node_ref(s.content_ref);
+        }
         node = node.child(children.call());
         node
     })

@@ -14,6 +14,7 @@
 //!   `ArrowRight`/`ArrowLeft`, `data-destructive`, `HIDDEN` filtering, and tri-state
 //!   `CheckboxItem` (`aria-checked`).
 
+mod corridor;
 mod extras;
 mod items;
 mod state;

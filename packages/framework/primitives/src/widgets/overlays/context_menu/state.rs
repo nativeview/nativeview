@@ -8,6 +8,10 @@ use std::rc::Rc;
 use nativeview_context_menu::{
     ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, DeferredResolution, PreviewConfig,
 };
+#[cfg(feature = "overlays")]
+use nativeview_engine::LayoutRect;
+#[cfg(feature = "overlays")]
+use nativeview_reactive::ReadSignal;
 use nativeview_reactive::{try_use_context, untrack, Callback, CopyProp, LocalSignal};
 use nativeview_store::ValidatedEvent;
 use nativeview_view::{ControlledSignal, EventCx, NodeRef};
@@ -16,8 +20,12 @@ use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusableEntry,
     Orientation, RovingFocus,
 };
+#[cfg(feature = "overlays")]
+use crate::hover_corridor::{CorridorConfig, HoverCorridorController};
 use crate::overlay::CloseLatch;
 use crate::presentation::PresentationMode;
+
+use super::corridor::PendingHover;
 
 /// Lifecycle state for a [`super::Deferred`] async menu element (`UIDeferredMenuElement`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -49,6 +57,16 @@ pub(super) struct MenuLevelContext {
     pub items: Rc<RefCell<Vec<MenuEntry>>>,
     pub open_sub: LocalSignal<Option<String>>,
     pub parent_close_sub: Option<Callback<()>>,
+    #[cfg(feature = "overlays")]
+    pub corridor: HoverCorridorController,
+    #[cfg(feature = "overlays")]
+    pub pending_hover: Rc<RefCell<Option<PendingHover>>>,
+    #[cfg(feature = "overlays")]
+    pub active_sub_trigger_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
+    #[cfg(feature = "overlays")]
+    pub active_sub_content_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
+    #[cfg(feature = "overlays")]
+    pub active_sub_level: Rc<RefCell<Option<MenuLevelContext>>>,
 }
 
 impl MenuLevelContext {
@@ -58,6 +76,16 @@ impl MenuLevelContext {
             items: Rc::new(RefCell::new(Vec::new())),
             open_sub: LocalSignal::new(None),
             parent_close_sub,
+            #[cfg(feature = "overlays")]
+            corridor: HoverCorridorController::new(CorridorConfig::default()),
+            #[cfg(feature = "overlays")]
+            pending_hover: Rc::new(RefCell::new(None)),
+            #[cfg(feature = "overlays")]
+            active_sub_trigger_rect: Rc::new(RefCell::new(None)),
+            #[cfg(feature = "overlays")]
+            active_sub_content_rect: Rc::new(RefCell::new(None)),
+            #[cfg(feature = "overlays")]
+            active_sub_level: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -176,6 +204,15 @@ pub(super) struct SubmenuContext {
     pub id: String,
     pub open: LocalSignal<bool>,
     pub level: MenuLevelContext,
+    pub parent_level: Option<MenuLevelContext>,
+    #[cfg(feature = "overlays")]
+    pub trigger_ref: NodeRef,
+    #[cfg(feature = "overlays")]
+    pub trigger_rect: ReadSignal<Option<LayoutRect>>,
+    #[cfg(feature = "overlays")]
+    pub content_ref: NodeRef,
+    #[cfg(feature = "overlays")]
+    pub content_rect: ReadSignal<Option<LayoutRect>>,
 }
 
 #[derive(Clone)]

@@ -110,6 +110,7 @@ pub fn Pressable(
     #[prop(default)] aria_describedby: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(optional, strip_option)] node_ref: Option<nativeview_view::NodeRef>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
@@ -174,6 +175,9 @@ pub fn Pressable(
         .aria(aria)
         .class(class)
         .with(mods);
+    if let Some(nr) = node_ref {
+        node = node.node_ref(nr);
+    }
 
     if nv_style.is_reactive() || untrack(|| nv_style.get().is_some()) {
         node = node.style(move || nv_style.get().unwrap_or_default());

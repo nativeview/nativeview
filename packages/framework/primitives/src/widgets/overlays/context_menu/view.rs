@@ -300,6 +300,18 @@ fn build_content(
         provide_context(level.clone());
 
         let mut mods = ModifierList::new();
+        #[cfg(feature = "overlays")]
+        {
+            let lvl_move = level.clone();
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerMove,
+                listener: Rc::new(move |cx| {
+                    lvl_move.handle_panel_pointer_move(
+                        crate::hover_corridor::PointerSample::from_event(cx.event()),
+                    );
+                }),
+            }));
+        }
         mods.push(table_fn(|tx, node| {
             tx.edit::<Interaction>(node)
                 .focusable(true)
