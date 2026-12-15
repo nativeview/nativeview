@@ -16,8 +16,8 @@ use std::path::Path;
 
 use oxc::allocator::{Allocator, ArenaVec, TakeIn};
 use oxc::ast::ast::{
-    Argument, CallExpression, ExportDefaultDeclarationKind, Expression, IdentifierReference,
-    NewExpression, Statement, StringLiteral,
+    Argument, CallExpression, ExportDefaultDeclarationKind, Expression, IdentifierName,
+    IdentifierReference, ModuleExportName, NewExpression, Statement, StringLiteral,
 };
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::VisitMut;
@@ -185,33 +185,67 @@ fn finalize_combined_esm(
     Ok((code, rewrites))
 }
 
-/// Wraps `export default <expr>` in `__nv_wrap_split_init(<expr>)` so calling `await init()` on a
+/// Wraps `export default <expr>` and named `export { __wbg_init as default, initSync }`
+/// bindings in `__nv_wrap_split_init(...)` so calling `await init()` or `initSync()` on a
 /// `wasm-bindgen --target web` bundle automatically registers `primaryExports` on `__nvHost`.
 fn wrap_default_export_for_split_init<'a>(
     allocator: &'a Allocator,
     program: &mut oxc::ast::ast::Program<'a>,
 ) {
     let ast = AstBuilder::new(allocator);
-    for stmt in &mut program.body {
-        let Statement::ExportDefaultDeclaration(decl) = stmt else {
-            continue;
-        };
-        let inner_expr = match decl.declaration.take_in(&allocator) {
-            ExportDefaultDeclarationKind::FunctionDeclaration(f) => Expression::FunctionExpression(f),
-            ExportDefaultDeclarationKind::ClassDeclaration(c) => Expression::ClassExpression(c),
-            other => other.into_expression(),
-        };
-        let callee = Expression::Identifier(IdentifierReference::boxed(
-            SPAN,
-            Ident::from_str_in("__nv_wrap_split_init", &ast),
-            &ast,
-        ));
-        let mut args = ArenaVec::with_capacity_in(1, &allocator);
-        args.push(Argument::from(inner_expr));
-        let call = Expression::CallExpression(CallExpression::boxed(
-            SPAN, callee, None, args, false, &ast,
-        ));
-        decl.declaration = ExportDefaultDeclarationKind::from(call);
+    let mut wrapped_stmts: Vec<(usize, Statement<'a>)> = Vec::new();
+    let mut seq = 0usize;
+    for (idx, stmt) in program.body.iter_mut().enumerate() {
+        match stmt {
+            Statement::ExportDefaultDeclaration(decl) => {
+                let inner_expr = match decl.declaration.take_in(&allocator) {
+                    ExportDefaultDeclarationKind::FunctionDeclaration(f) => {
+                        Expression::FunctionExpression(f)
+                    }
+                    ExportDefaultDeclarationKind::ClassDeclaration(c) => {
+                        Expression::ClassExpression(c)
+                    }
+                    other => other.into_expression(),
+                };
+                let callee = Expression::Identifier(IdentifierReference::boxed(
+                    SPAN,
+                    Ident::from_str_in("__nv_wrap_split_init", &ast),
+                    &ast,
+                ));
+                let mut args = ArenaVec::with_capacity_in(1, &allocator);
+                args.push(Argument::from(inner_expr));
+                let call = Expression::CallExpression(CallExpression::boxed(
+                    SPAN, callee, None, args, false, &ast,
+                ));
+                decl.declaration = ExportDefaultDeclarationKind::from(call);
+            }
+            Statement::ExportNamedDeclaration(decl) => {
+                for spec in &mut decl.specifiers {
+                    let exported = spec.exported.name();
+                    if exported != "default" && exported != "initSync" {
+                        continue;
+                    }
+                    let local_name = spec.local.name().as_str();
+                    let wrapper_name = format!("__nv_split_wrap_{seq}");
+                    seq += 1;
+                    let snippet = allocator
+                        .alloc_str(&format!("const {wrapper_name}=__nv_wrap_split_init({local_name});"));
+                    let mut parsed = Parser::new(allocator, snippet, SourceType::mjs()).parse();
+                    if let Some(var_stmt) = parsed.program.body.pop() {
+                        wrapped_stmts.push((idx, var_stmt));
+                        spec.local = ModuleExportName::IdentifierName(IdentifierName::new(
+                            SPAN,
+                            Ident::from_str_in(&wrapper_name, &ast),
+                            &ast,
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (offset, (idx, var_stmt)) in wrapped_stmts.into_iter().enumerate() {
+        program.body.insert(idx + offset, var_stmt);
     }
 }
 

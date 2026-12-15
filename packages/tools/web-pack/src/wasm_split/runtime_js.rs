@@ -40,24 +40,17 @@ pub fn render_chunk_loader_js(chunk_filenames: &BTreeMap<String, String>) -> Str
     }}
     const url = new URL(rel, import.meta.url);
     const imports = {{ {SPLIT_ENV_MODULE}: primary }};
-    const loadFromBytes = async (res) => {{
+    const task = (async () => {{
+      const res = await fetch(url);
       if (!res.ok) {{
         throw new Error(`failed to fetch WASM chunk ${{chunkId}}: HTTP ${{res.status}}`);
       }}
-      const bytes = await res.arrayBuffer();
-      await WebAssembly.instantiate(bytes, imports);
-    }};
-    const task = (async () => {{
-      if (typeof WebAssembly.instantiateStreaming === "function") {{
-        try {{
-          await WebAssembly.instantiateStreaming(fetch(url), imports);
-        }} catch (_) {{
-          const res = await fetch(url);
-          await loadFromBytes(res);
-        }}
+      const ct = res.headers?.get?.("content-type") || "";
+      if (typeof WebAssembly.instantiateStreaming === "function" && ct.includes("application/wasm")) {{
+        await WebAssembly.instantiateStreaming(res, imports);
       }} else {{
-        const res = await fetch(url);
-        await loadFromBytes(res);
+        const bytes = await res.arrayBuffer();
+        await WebAssembly.instantiate(bytes, imports);
       }}
       __nvLoaded.add(chunkId);
     }})().finally(() => {{

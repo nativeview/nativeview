@@ -135,6 +135,16 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         }
     }
 
+    for root in &module.split_roots {
+        let def_idx = (root.orig_func_idx - num_imp_funcs) as usize;
+        if summaries[def_idx].must_stay_primary {
+            return Err(SplitError::Unsupported(format!(
+                "split root '{}' contains a primary-only WASM instruction (non-dispatch table, RefFunc, bulk-memory, or exception)",
+                root.export_name
+            )));
+        }
+    }
+
     // 3. BFS reachability from Primary roots (stopping at split roots, since Primary calls their
     //    trampolines rather than their real implementations).
     let primary_reachable = bfs_reachable(
@@ -371,10 +381,12 @@ fn scan_function_body(
     while !reader.eof() {
         let op = reader.read().map_err(|e| SplitError::Parse(e.to_string()))?;
         match op {
-            Operator::Call { function_index }
-            | Operator::ReturnCall { function_index }
-            | Operator::RefFunc { function_index } => {
+            Operator::Call { function_index } | Operator::ReturnCall { function_index } => {
                 summary.called_funcs.push(function_index);
+            }
+            Operator::RefFunc { function_index } => {
+                summary.called_funcs.push(function_index);
+                summary.must_stay_primary = true;
             }
             Operator::GlobalGet { global_index } | Operator::GlobalSet { global_index } => {
                 summary.used_globals.push(global_index);
