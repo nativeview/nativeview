@@ -4,7 +4,7 @@ use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length};
-use nativeview_tables::tables::{ColorSchemeHint, Display, Layout, TextContent};
+use nativeview_tables::tables::{ColorSchemeHint, Direction, Display, Layout, TextContent};
 use nativeview_time_picker::{TIME_NONE, TimePickerValue, pack_time, time_picker_event_value};
 
 use super::*;

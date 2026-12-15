@@ -20,19 +20,27 @@ pub(crate) fn discover_live_rust_bench_prefixes(repo_root: &Path) -> Result<Vec<
     }
 
     let mut prefixes = BTreeSet::new();
-    let entries = fs::read_dir(&benches_dir)
-        .map_err(|e| format!("read {}: {e}", benches_dir.display()))?;
+    collect_bench_prefixes_recursive(&benches_dir, &mut prefixes)?;
+
+    Ok(prefixes.into_iter().collect())
+}
+
+fn collect_bench_prefixes_recursive(dir: &Path, prefixes: &mut BTreeSet<String>) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
     for entry in entries.flatten() {
         let path = entry.path();
+        if path.is_dir() {
+            collect_bench_prefixes_recursive(&path, prefixes)?;
+            continue;
+        }
         if path.extension().and_then(|e| e.to_str()) != Some("rs") {
             continue;
         }
         let src = fs::read_to_string(&path)
             .map_err(|e| format!("read {}: {e}", path.display()))?;
-        extract_bench_prefixes_from_source(&src, &mut prefixes);
+        extract_bench_prefixes_from_source(&src, prefixes);
     }
-
-    Ok(prefixes.into_iter().collect())
+    Ok(())
 }
 
 fn insert_prefix(lit: &str, out: &mut BTreeSet<String>) {
@@ -43,21 +51,26 @@ fn insert_prefix(lit: &str, out: &mut BTreeSet<String>) {
 }
 
 fn extract_bench_prefixes_from_source(src: &str, out: &mut BTreeSet<String>) {
+    // Strip `//` line comments while keeping multi-line calls (`bench_case(\n c,\n "...")`)
+    // intact so rustfmt line wrapping never hides a live benchmark group/function prefix.
+    let mut cleaned = String::with_capacity(src.len());
     for line in src.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("//") {
             continue;
         }
-        // `c.benchmark_group("abi/nv02_wire_encode")`, `c.benchmark_group(format!("store_handoff/{label}"))`,
-        // `c.bench_function("shortcut_resolve_hit_16_bindings", ...)`, `c.bench_function(&format!("input_dispatch/{name}"), ...)`,
-        // or helper `bench_case(c, "skia_plugin/canvas_recorded", ...)`.
-        for needle in ["benchmark_group(", "c.bench_function(", "bench_case("] {
-            if let Some(pos) = trimmed.find(needle) {
-                let rest = &trimmed[pos + needle.len()..];
-                if let Some(lit) = extract_first_quoted_string(rest) {
-                    insert_prefix(lit, out);
-                }
+        cleaned.push_str(trimmed);
+        cleaned.push(' ');
+    }
+    for needle in ["benchmark_group(", "c.bench_function(", "bench_case("] {
+        let mut cursor = cleaned.as_str();
+        while let Some(pos) = cursor.find(needle) {
+            let rest = &cursor[pos + needle.len()..];
+            let call_end = rest.find(')').unwrap_or(rest.len());
+            if let Some(lit) = extract_first_quoted_string(&rest[..call_end]) {
+                insert_prefix(lit, out);
             }
+            cursor = rest;
         }
     }
 }
