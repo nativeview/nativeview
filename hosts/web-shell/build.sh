@@ -249,7 +249,8 @@ build_release_bundle() {
     CARGO_TARGET_DIR="${TARGET_DIR}" \
     cargo "+${WASM_TOOLCHAIN}" rustc --locked \
       -p nativeview-web-shell ${FEATURES[@]+"${FEATURES[@]}"} --lib --crate-type cdylib --target "${TARGET}" \
-      --profile wasm-release -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size
+      --profile wasm-release -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size \
+      -- -C link-arg=--emit-relocs
   )
   WASM_INPUT="${TARGET_DIR}/${TARGET}/wasm-release/nativeview_web_shell.wasm"
 

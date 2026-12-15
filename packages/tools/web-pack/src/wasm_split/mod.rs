@@ -14,7 +14,9 @@
 
 mod emit;
 mod graph;
+mod ops;
 mod parse;
+mod reloc;
 pub mod runtime_js;
 
 use std::collections::BTreeMap;

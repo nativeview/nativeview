@@ -20,9 +20,9 @@ use nativeview_web_pack::wasm_opt::WasmOptOptions;
 use nativeview_web_pack::wasm_split::{SplitResult, split_wasm_module};
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 use wasm_encoder::{
-    CodeSection, ConstExpr, DataSection, ElementSection, Elements, ExportKind, ExportSection,
-    Function, FunctionSection, GlobalSection, GlobalType, Instruction, MemArg, MemorySection,
-    MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
+    CodeSection, ConstExpr, CustomSection, DataSection, ElementSection, Elements, ExportKind,
+    ExportSection, Function, FunctionSection, GlobalSection, GlobalType, Instruction, MemArg,
+    MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
 };
 use wasmparser::{Parser, Payload, Validator, WasmFeatures};
 
@@ -625,4 +625,378 @@ console.log(JSON.stringify({{
     assert_eq!(val["alphaRes"], 1218);
     assert_eq!(val["betaRes"], 2434);
     assert_eq!(val["totalFetches"], 3); // 1 primary + 1 alpha (deduped + cached) + 1 beta
+}
+
+fn push_uleb(buf: &mut Vec<u8>, mut val: u64) {
+    loop {
+        let mut byte = (val & 0x7f) as u8;
+        val >>= 7;
+        if val != 0 {
+            byte |= 0x80;
+        }
+        buf.push(byte);
+        if val == 0 {
+            break;
+        }
+    }
+}
+
+/// Synthesizes a valid WASM module with `elem[0]` slots, a `.rodata` vtable, `linking` (`SYMTAB_DATA`),
+/// and `reloc.DATA` (`R_WASM_TABLE_INDEX_I32`), optionally with `reloc.CODE`:
+/// - `elem[0]` offset 1, length 4:
+///   - slot 1 -> func 0 (`primary_cb`: x + 10) — called by `main` via `i32.const 1`
+///   - slot 2 -> func 1 (`alpha_closure`: calls `alpha_closure_helper(x)`) — ONLY via `.rodata` vtable at addr 64
+///   - slot 3 -> func 3 (`shared_cb`: x + 30) — called by BOTH `__nv_split_alpha` and `__nv_split_beta`
+///   - slot 4 -> func 4 (`beta_direct_cb`: x * 5 + padding) — called ONLY by `__nv_split_beta` via `i32.const 4`
+/// - func 2: `alpha_closure_helper(x)` (only called by `alpha_closure`, with padding ops)
+/// - func 5: `main(x)` (exported): `call_indirect(1, x)`
+/// - func 6: `__nv_split_alpha(x)` (exported): loads slot from `.rodata` vtable at addr 64, calls it + `call_indirect(3, x)`
+/// - func 7: `__nv_split_beta(x)` (exported): `call_indirect(4, x) + call_indirect(3, x)`
+fn build_reloc_table_slot_wasm(include_reloc_code: bool) -> Vec<u8> {
+    let mut m = Module::new();
+
+    let mut types = TypeSection::new();
+    types.ty().function([ValType::I32], [ValType::I32]);
+    m.section(&types);
+
+    let mut funcs = FunctionSection::new();
+    for _ in 0..8 {
+        funcs.function(0);
+    }
+    m.section(&funcs);
+
+    // Table 0: 5 slots (slot 0 unused, slots 1..=4 populated by elem[0])
+    let mut tables = TableSection::new();
+    tables.table(TableType {
+        element_type: RefType::FUNCREF,
+        minimum: 5,
+        maximum: Some(16),
+        table64: false,
+        shared: false,
+    });
+    m.section(&tables);
+
+    let mut mems = MemorySection::new();
+    mems.memory(MemoryType {
+        minimum: 1,
+        maximum: Some(2),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    m.section(&mems);
+
+    let mut exports = ExportSection::new();
+    exports.export("main", ExportKind::Func, 5);
+    exports.export("__nv_split_alpha", ExportKind::Func, 6);
+    exports.export("__nv_split_beta", ExportKind::Func, 7);
+    m.section(&exports);
+
+    let mut elems = ElementSection::new();
+    elems.active(
+        Some(0),
+        &ConstExpr::i32_const(1),
+        Elements::Functions(Cow::Borrowed(&[0, 1, 3, 4])),
+    );
+    m.section(&elems);
+
+    let mut code = CodeSection::new();
+    // 0: primary_cb(x) -> x + 10
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(10));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 1: alpha_closure(x) -> alpha_closure_helper(x) + 1
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::Call(2));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 2: alpha_closure_helper(x) -> x * 40 (with padding ops)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(40));
+        f.instruction(&Instruction::I32Mul);
+        for _ in 0..24 {
+            f.instruction(&Instruction::I32Const(100));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::I32Const(100));
+            f.instruction(&Instruction::I32Sub);
+        }
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 3: shared_cb(x) -> x + 30
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(30));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 4: beta_direct_cb(x) -> x * 50 (with padding ops)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(50));
+        f.instruction(&Instruction::I32Mul);
+        for _ in 0..24 {
+            f.instruction(&Instruction::I32Const(200));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::I32Const(200));
+            f.instruction(&Instruction::I32Sub);
+        }
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 5: main(x) -> call_indirect(slot 1, x)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::CallIndirect {
+            type_index: 0,
+            table_index: 0,
+        });
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 6: __nv_split_alpha(x) -> call_indirect(mem[32], x) + call_indirect(slot 3, x)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(32));
+        f.instruction(&Instruction::I32Load(memarg(0)));
+        f.instruction(&Instruction::CallIndirect {
+            type_index: 0,
+            table_index: 0,
+        });
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(3));
+        f.instruction(&Instruction::CallIndirect {
+            type_index: 0,
+            table_index: 0,
+        });
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    // 7: __nv_split_beta(x) -> call_indirect(slot 4, x) + call_indirect(slot 3, x)
+    {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(4));
+        f.instruction(&Instruction::CallIndirect {
+            type_index: 0,
+            table_index: 0,
+        });
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Const(3));
+        f.instruction(&Instruction::CallIndirect {
+            type_index: 0,
+            table_index: 0,
+        });
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::End);
+        code.function(&f);
+    }
+    m.section(&code);
+
+    // Data segment 0 at addr 32: 4-byte LE u32 = 2 (vtable entry -> elem[0] slot 2)
+    let mut datas = DataSection::new();
+    datas.active(0, &ConstExpr::i32_const(32), 2u32.to_le_bytes());
+    m.section(&datas);
+
+    // Minimal standard `linking` v2 custom section with 1 `SYMTAB_DATA` symbol for the vtable.
+    let mut symtab = Vec::new();
+    push_uleb(&mut symtab, 1); // count = 1
+    symtab.push(1); // SYMTAB_DATA
+    push_uleb(&mut symtab, 0); // flags = 0 (defined)
+    let sym_name = b"alpha_vtable";
+    push_uleb(&mut symtab, sym_name.len() as u64);
+    symtab.extend_from_slice(sym_name);
+    push_uleb(&mut symtab, 0); // seg_idx = 0
+    push_uleb(&mut symtab, 0); // offset = 0
+    push_uleb(&mut symtab, 4); // size = 4
+
+    let mut linking = Vec::new();
+    push_uleb(&mut linking, 2); // version = 2
+    linking.push(8); // WASM_SYMBOL_TABLE
+    push_uleb(&mut linking, symtab.len() as u64);
+    linking.extend_from_slice(&symtab);
+    m.section(&CustomSection {
+        name: Cow::Borrowed("linking"),
+        data: Cow::Borrowed(&linking),
+    });
+
+    // Compute exact DataSection-relative offset of the 4-byte payload in `m` so `reloc.DATA` is exact.
+    let pre_bytes = m.clone().finish();
+    let mut data_payload_rel_off = None;
+    let mut code_sec_start = 0usize;
+    let mut code_sec_bytes: Vec<u8> = Vec::new();
+    let mut body_ranges: Vec<(usize, usize)> = Vec::new();
+    for payload in Parser::new(0).parse_all(&pre_bytes) {
+        match payload.expect("parse") {
+            Payload::CodeSectionStart { range, .. } => {
+                code_sec_start = range.start;
+                code_sec_bytes = pre_bytes[range].to_vec();
+            }
+            Payload::CodeSectionEntry(body) => {
+                let r = body.range();
+                body_ranges.push((r.start - code_sec_start, r.end - code_sec_start));
+            }
+            Payload::DataSection(reader) => {
+                let data_sec_start = reader.range().start;
+                let base_ptr = pre_bytes.as_ptr() as usize;
+                for d in reader {
+                    let d = d.expect("data");
+                    let abs = (d.data.as_ptr() as usize) - base_ptr;
+                    data_payload_rel_off = Some(abs - data_sec_start);
+                }
+            }
+            _ => {}
+        }
+    }
+    let data_off = data_payload_rel_off.expect("data payload offset");
+
+    // `reloc.DATA`: 1 entry of R_WASM_TABLE_INDEX_I32 (type 2) at `data_off`.
+    let mut reloc_data = Vec::new();
+    push_uleb(&mut reloc_data, 11); // section index
+    push_uleb(&mut reloc_data, 1); // count = 1
+    reloc_data.push(2); // R_WASM_TABLE_INDEX_I32
+    push_uleb(&mut reloc_data, data_off as u64);
+    push_uleb(&mut reloc_data, 0); // sym_idx
+    m.section(&CustomSection {
+        name: Cow::Borrowed("reloc.DATA"),
+        data: Cow::Borrowed(&reloc_data),
+    });
+
+    if include_reloc_code {
+        // Locate exact `i32.const` operand offsets in funcs 5, 6, 7 for exact `reloc.CODE`.
+        let mut entries: Vec<(u8, usize, bool)> = Vec::new();
+        for &(def_idx, rtype, needle, has_addend) in &[
+            (5usize, 1u8, 1u8, false),  // main: i32.const 1 (R_WASM_TABLE_INDEX_SLEB)
+            (6usize, 4u8, 32u8, true),  // alpha: i32.const 32 (R_WASM_MEMORY_ADDR_SLEB)
+            (6usize, 1u8, 3u8, false),  // alpha: i32.const 3 (R_WASM_TABLE_INDEX_SLEB)
+            (7usize, 1u8, 4u8, false),  // beta: i32.const 4 (R_WASM_TABLE_INDEX_SLEB)
+            (7usize, 1u8, 3u8, false),  // beta: i32.const 3 (R_WASM_TABLE_INDEX_SLEB)
+        ] {
+            let (s, e) = body_ranges[def_idx];
+            let slice = &code_sec_bytes[s..e];
+            let pos = slice
+                .windows(2)
+                .position(|w| w[0] == 0x41 && w[1] == needle)
+                .expect("find i32.const operand");
+            entries.push((rtype, s + pos + 1, has_addend));
+        }
+        let mut reloc_code = Vec::new();
+        push_uleb(&mut reloc_code, 10); // section index
+        push_uleb(&mut reloc_code, entries.len() as u64);
+        for (rtype, off, has_addend) in entries {
+            reloc_code.push(rtype);
+            push_uleb(&mut reloc_code, off as u64);
+            push_uleb(&mut reloc_code, 0); // sym_idx
+            if has_addend {
+                reloc_code.push(0); // signed addend = 0
+            }
+        }
+        m.section(&CustomSection {
+            name: Cow::Borrowed("reloc.CODE"),
+            data: Cow::Borrowed(&reloc_code),
+        });
+    }
+
+    let bytes = m.finish();
+    Validator::new_with_features(WasmFeatures::default())
+        .validate_all(&bytes)
+        .expect("synthetic reloc WASM must validate");
+    bytes
+}
+
+#[test]
+fn indirect_table_slot_partitioning_moves_chunk_exclusive_closures_and_vtables_live_in_node() {
+    for include_reloc_code in [true, false] {
+        let input = build_reloc_table_slot_wasm(include_reloc_code);
+        let SplitResult::Split(out) = split_wasm_module(&input).expect("split reloc wasm") else {
+            panic!("expected Split");
+        };
+
+        // Total 8 funcs:
+        // Primary keeps: primary_cb (0), shared_cb (3), main (5), __nv_split_alpha trampoline (6),
+        //                __nv_split_beta trampoline (7) => 5 funcs!
+        // alpha gets: __nv_split_alpha (6), alpha_closure (1), alpha_closure_helper (2) => 3 funcs!
+        // beta gets:  __nv_split_beta (7), beta_direct_cb (4) => 2 funcs!
+        assert_eq!(out.total_defined_funcs, 8);
+        assert_eq!(
+            out.primary_defined_funcs, 5,
+            "include_reloc_code={include_reloc_code}: alpha_closure, alpha_closure_helper, and beta_direct_cb must leave Primary"
+        );
+        assert_eq!(out.chunks["alpha"].exclusive_funcs, 3);
+        assert_eq!(out.chunks["beta"].exclusive_funcs, 2);
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let p_path = tmp.path().join("primary.wasm");
+        let a_path = tmp.path().join("chunk_alpha.wasm");
+        let b_path = tmp.path().join("chunk_beta.wasm");
+        fs::write(&p_path, &out.primary).expect("write primary");
+        fs::write(&a_path, &out.chunks["alpha"].wasm).expect("write alpha");
+        fs::write(&b_path, &out.chunks["beta"].wasm).expect("write beta");
+
+        let script = format!(
+            r#"
+import fs from "node:fs";
+const {{ instance: p }} = await WebAssembly.instantiate(fs.readFileSync({p:?}), {{}});
+const tbl = p.exports.__indirect_function_table;
+
+const mainRes = p.exports.main(7); // primary_cb(7) = 17
+const slot1Before = tbl.get(1) !== null;
+const slot2Before = tbl.get(2) === null; // chunk-exclusive vtable closure -> null before load!
+const slot3Before = tbl.get(3) !== null; // shared_cb stays in Primary!
+const slot4Before = tbl.get(4) === null; // chunk-exclusive beta cb -> null before load!
+
+let alphaTrappedBefore = false;
+try {{ p.exports.__nv_split_alpha(5); }} catch (e) {{ alphaTrappedBefore = e instanceof WebAssembly.RuntimeError; }}
+
+await WebAssembly.instantiate(fs.readFileSync({a:?}), {{ __nv_split_env: p.exports }});
+const slot2AfterAlpha = tbl.get(2) !== null;
+// alpha(5): alpha_closure(5) = (5 * 40) + 1 = 201; shared_cb(5) = 35 => 236
+const alphaRes = p.exports.__nv_split_alpha(5);
+
+await WebAssembly.instantiate(fs.readFileSync({b:?}), {{ __nv_split_env: p.exports }});
+const slot4AfterBeta = tbl.get(4) !== null;
+// beta(6): beta_direct_cb(6) = 300; shared_cb(6) = 36 => 336
+const betaRes = p.exports.__nv_split_beta(6);
+
+console.log(JSON.stringify({{
+  mainRes, slot1Before, slot2Before, slot3Before, slot4Before,
+  alphaTrappedBefore, slot2AfterAlpha, alphaRes, slot4AfterBeta, betaRes
+}}));
+"#,
+            p = p_path.to_string_lossy(),
+            a = a_path.to_string_lossy(),
+            b = b_path.to_string_lossy(),
+        );
+
+        let val = run_node_json(&script);
+        assert_eq!(val["mainRes"], 17);
+        assert_eq!(val["slot1Before"], true);
+        assert_eq!(val["slot2Before"], true);
+        assert_eq!(val["slot3Before"], true);
+        assert_eq!(val["slot4Before"], true);
+        assert_eq!(val["alphaTrappedBefore"], true);
+        assert_eq!(val["slot2AfterAlpha"], true);
+        assert_eq!(val["alphaRes"], 236);
+        assert_eq!(val["slot4AfterBeta"], true);
+        assert_eq!(val["betaRes"], 336);
+    }
 }

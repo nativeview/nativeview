@@ -10,9 +10,10 @@ use wasm_encoder::{
     Instruction, MemorySection, Module, RefType, StartSection, TableSection, TableType, TagSection,
     TypeSection,
 };
-use wasmparser::ExternalKind;
+use wasmparser::{ElementItems, ElementKind, ExternalKind};
 
 use super::graph::{ChunkPlan, IndirectTablePlan, SplitPlan};
+use super::ops;
 use super::parse::ParsedModule;
 use super::{
     SPLIT_ENV_MODULE, SPLIT_FN_EXPORT_PREFIX, SPLIT_GLOBAL_EXPORT_PREFIX, SPLIT_MEMORY_EXPORT,
@@ -243,15 +244,12 @@ fn emit_primary(module: &ParsedModule<'_>, plan: &SplitPlan) -> Result<Vec<u8>, 
         });
     }
 
-    // 10. Element section (remapped).
+    // 10. Element section (remapped; chunk-exclusive `elem[0]` slots left null via split runs).
     if !module.elements.is_empty() {
-        let mut elements = ElementSection::new();
-        for elem in &module.elements {
-            reenc
-                .parse_element(&mut elements, elem.clone())
-                .map_err(|e| SplitError::Encode(format!("primary element section: {e}")))?;
+        let elements = emit_primary_elements(module, plan, &mut reenc)?;
+        if !elements.is_empty() {
+            out.section(&elements);
         }
-        out.section(&elements);
     }
 
     // 11. DataCount section (when present in input).
@@ -309,6 +307,99 @@ fn emit_primary(module: &ParsedModule<'_>, plan: &SplitPlan) -> Result<Vec<u8>, 
 
     reenc.take_error()?;
     Ok(out.finish())
+}
+
+fn emit_primary_elements(
+    module: &ParsedModule<'_>,
+    plan: &SplitPlan,
+    reenc: &mut PrimaryReencoder<'_>,
+) -> Result<ElementSection, SplitError> {
+    let mut elements = ElementSection::new();
+    for (elem_idx, elem) in module.elements.iter().enumerate() {
+        let can_partition = !plan.partitioned_table_slots.is_empty()
+            && plan.partitioned_elem_indices.contains(&elem_idx);
+        let active_base = match &elem.kind {
+            ElementKind::Active {
+                table_index,
+                offset_expr,
+            } if can_partition => ops::eval_const_i32(offset_expr)?.map(|b| (*table_index, b)),
+            _ => None,
+        };
+        let Some((table_index, base)) = active_base else {
+            reenc
+                .parse_element(&mut elements, elem.clone())
+                .map_err(|e| SplitError::Encode(format!("primary element section: {e}")))?;
+            continue;
+        };
+        let tbl_idx_opt = table_index.filter(|&t| t != 0);
+        match &elem.items {
+            ElementItems::Functions(reader) => {
+                let mut run_start = 0u32;
+                let mut run_funcs: Vec<u32> = Vec::new();
+                for (i, func_res) in reader.clone().into_iter().enumerate() {
+                    let orig_fn = func_res.map_err(|e| SplitError::Parse(e.to_string()))?;
+                    let slot = base + i as u32;
+                    if plan.partitioned_table_slots.contains(&slot) {
+                        flush_func_elem_run(&mut elements, tbl_idx_opt, run_start, &mut run_funcs);
+                    } else {
+                        if run_funcs.is_empty() {
+                            run_start = slot;
+                        }
+                        run_funcs.push(reenc.function_index(orig_fn));
+                    }
+                }
+                flush_func_elem_run(&mut elements, tbl_idx_opt, run_start, &mut run_funcs);
+            }
+            ElementItems::Expressions(ref_ty, reader) => {
+                let enc_ref_ty = reencode_utils::ref_type(reenc, *ref_ty)
+                    .map_err(|e| SplitError::Encode(format!("primary element ref type: {e}")))?;
+                let mut run_start = 0u32;
+                let mut run_exprs: Vec<ConstExpr> = Vec::new();
+                for (i, expr_res) in reader.clone().into_iter().enumerate() {
+                    let expr = expr_res.map_err(|e| SplitError::Parse(e.to_string()))?;
+                    let slot = base + i as u32;
+                    if plan.partitioned_table_slots.contains(&slot) {
+                        flush_expr_elem_run(&mut elements, tbl_idx_opt, enc_ref_ty, run_start, &mut run_exprs);
+                    } else {
+                        if run_exprs.is_empty() {
+                            run_start = slot;
+                        }
+                        let enc = reenc.const_expr(expr).map_err(|e| {
+                            SplitError::Encode(format!("primary element const expr: {e}"))
+                        })?;
+                        run_exprs.push(enc);
+                    }
+                }
+                flush_expr_elem_run(&mut elements, tbl_idx_opt, enc_ref_ty, run_start, &mut run_exprs);
+            }
+        }
+    }
+    Ok(elements)
+}
+
+fn flush_func_elem_run(
+    elements: &mut ElementSection,
+    table_idx: Option<u32>,
+    run_start: u32,
+    run_funcs: &mut Vec<u32>,
+) {
+    if !run_funcs.is_empty() {
+        elements.active(table_idx, &ConstExpr::i32_const(run_start as i32), Elements::Functions(Cow::Borrowed(run_funcs)));
+        run_funcs.clear();
+    }
+}
+
+fn flush_expr_elem_run(
+    elements: &mut ElementSection,
+    table_idx: Option<u32>,
+    ref_ty: RefType,
+    run_start: u32,
+    run_exprs: &mut Vec<ConstExpr>,
+) {
+    if !run_exprs.is_empty() {
+        elements.active(table_idx, &ConstExpr::i32_const(run_start as i32), Elements::Expressions(ref_ty, Cow::Borrowed(run_exprs)));
+        run_exprs.clear();
+    }
 }
 
 fn ensure_primary_export(
@@ -496,15 +587,40 @@ fn emit_secondary(
         out.section(&funcs);
     }
 
-    // 4. Element section: active segment patching `__indirect_function_table[table_slot] = split_root`.
+    // 4. Element section: active segments patching `__indirect_function_table` with this chunk's
+    //    split root AND every chunk-exclusive `elem[0]` slot (grouped into contiguous runs).
     {
-        let split_root_sec_idx = reenc.function_index(chunk.split_root_orig_func);
+        let mut all_slots: Vec<(u32, u32)> =
+            Vec::with_capacity(chunk.exclusive_table_slots.len() + 1);
+        all_slots.extend_from_slice(&chunk.exclusive_table_slots);
+        all_slots.push((chunk.table_slot, chunk.split_root_orig_func));
+        all_slots.sort_unstable_by_key(|&(slot, _)| slot);
+
         let mut elements = ElementSection::new();
-        elements.active(
-            Some(0),
-            &ConstExpr::i32_const(chunk.table_slot as i32),
-            Elements::Functions(Cow::Borrowed(&[split_root_sec_idx])),
-        );
+        let mut run_start = 0u32;
+        let mut run_funcs: Vec<u32> = Vec::new();
+        for (slot, orig_fn) in all_slots {
+            let sec_fn = reenc.function_index(orig_fn);
+            if !run_funcs.is_empty() && slot != run_start + run_funcs.len() as u32 {
+                elements.active(
+                    Some(0),
+                    &ConstExpr::i32_const(run_start as i32),
+                    Elements::Functions(Cow::Borrowed(&run_funcs)),
+                );
+                run_funcs.clear();
+            }
+            if run_funcs.is_empty() {
+                run_start = slot;
+            }
+            run_funcs.push(sec_fn);
+        }
+        if !run_funcs.is_empty() {
+            elements.active(
+                Some(0),
+                &ConstExpr::i32_const(run_start as i32),
+                Elements::Functions(Cow::Borrowed(&run_funcs)),
+            );
+        }
         out.section(&elements);
     }
 

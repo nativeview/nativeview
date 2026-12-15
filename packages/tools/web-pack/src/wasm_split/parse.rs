@@ -1,6 +1,7 @@
 //! Zero-copy `wasmparser` module reader and `__nv_split_<chunk_id>` discovery.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use wasmparser::{
     CompositeInnerType, Data, Element, Encoding, Export, ExternalKind, FuncType, FunctionBody,
@@ -21,6 +22,7 @@ pub(crate) struct SplitRoot {
 /// Structured representation of a parsed WebAssembly module ready for graph partitioning and
 /// reencoding.
 pub(crate) struct ParsedModule<'a> {
+    pub wasm_bytes: &'a [u8],
     pub rec_groups: Vec<RecGroup>,
     pub func_types: Vec<Option<FuncType>>,
     pub imports: Vec<Import<'a>>,
@@ -37,8 +39,13 @@ pub(crate) struct ParsedModule<'a> {
     pub start: Option<u32>,
     pub elements: Vec<Element<'a>>,
     pub data_count: Option<u32>,
+    pub code_section_range: Option<Range<usize>>,
     pub code_bodies: Vec<FunctionBody<'a>>,
+    pub data_section_range: Option<Range<usize>>,
     pub datas: Vec<Data<'a>>,
+    pub linking_section: Option<&'a [u8]>,
+    pub reloc_code_section: Option<&'a [u8]>,
+    pub reloc_data_section: Option<&'a [u8]>,
     pub split_roots: Vec<SplitRoot>,
 }
 
@@ -60,8 +67,13 @@ impl<'a> ParsedModule<'a> {
         let mut start = None;
         let mut elements = Vec::new();
         let mut data_count = None;
+        let mut code_section_range = None;
         let mut code_bodies = Vec::new();
+        let mut data_section_range = None;
         let mut datas = Vec::new();
+        let mut linking_section = None;
+        let mut reloc_code_section = None;
+        let mut reloc_data_section = None;
 
         for payload in Parser::new(0).parse_all(wasm) {
             let payload = payload.map_err(|e| SplitError::Parse(e.to_string()))?;
@@ -140,16 +152,25 @@ impl<'a> ParsedModule<'a> {
                 Payload::DataCountSection { count, .. } => {
                     data_count = Some(count);
                 }
-                Payload::CodeSectionStart { .. } => {}
+                Payload::CodeSectionStart { range, .. } => {
+                    code_section_range = Some(range);
+                }
                 Payload::CodeSectionEntry(body) => {
                     code_bodies.push(body);
                 }
                 Payload::DataSection(reader) => {
+                    data_section_range = Some(reader.range());
                     for data in reader {
                         datas.push(data.map_err(|e| SplitError::Parse(e.to_string()))?);
                     }
                 }
-                Payload::CustomSection(_) | Payload::End(_) => {}
+                Payload::CustomSection(reader) => match reader.name() {
+                    "linking" => linking_section = Some(reader.data()),
+                    "reloc.CODE" => reloc_code_section = Some(reader.data()),
+                    "reloc.DATA" => reloc_data_section = Some(reader.data()),
+                    _ => {}
+                },
+                Payload::End(_) => {}
                 other => {
                     return Err(SplitError::Unsupported(format!(
                         "unexpected WASM section: {other:?}"
@@ -211,6 +232,7 @@ impl<'a> ParsedModule<'a> {
         split_roots.sort_by(|a, b| a.chunk_id.cmp(&b.chunk_id));
 
         Ok(Self {
+            wasm_bytes: wasm,
             rec_groups,
             func_types,
             imports,
@@ -227,8 +249,13 @@ impl<'a> ParsedModule<'a> {
             start,
             elements,
             data_count,
+            code_section_range,
             code_bodies,
+            data_section_range,
             datas,
+            linking_section,
+            reloc_code_section,
+            reloc_data_section,
             split_roots,
         })
     }

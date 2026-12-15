@@ -4,7 +4,9 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use wasmparser::{ElementItems, ExternalKind, Operator, RefType};
 
+use super::ops::{FuncSummary, scan_function_body};
 use super::parse::ParsedModule;
+use super::reloc::{self, TableSlotAnalysis};
 use super::{SPLIT_SYMBOL_PREFIX, SPLIT_TABLE_EXPORT, SplitError};
 
 /// How the shared indirect function table (`__indirect_function_table`) is provisioned in Primary.
@@ -58,6 +60,8 @@ pub(crate) struct ChunkPlan {
     pub table_slot: u32,
     /// Original global function indices of all defined functions in this chunk (`[split_root, ...]`).
     pub exclusive_orig_funcs: Vec<u32>,
+    /// Chunk-exclusive `elem[0]` table slots `(slot_idx, orig_func_idx)` sorted by `slot_idx`.
+    pub exclusive_table_slots: Vec<(u32, u32)>,
     /// Sorted unique original global function indices of Primary functions referenced by this chunk.
     pub imported_primary_funcs: Vec<u32>,
     /// Sorted unique original global indices referenced by this chunk.
@@ -77,20 +81,16 @@ pub(crate) struct SplitPlan {
     pub orig_to_primary_func: HashMap<u32, u32>,
     /// Maps split-root original global function index -> assigned dispatch table slot.
     pub split_root_slots: HashMap<u32, u32>,
+    /// `elem[0]` table slots moved out of Primary into secondary chunks (left null in Primary).
+    pub partitioned_table_slots: HashSet<u32>,
+    /// Indices into `ParsedModule::elements` that are partitioned by `partitioned_table_slots`.
+    pub partitioned_elem_indices: HashSet<usize>,
     /// Per-chunk plans in deterministic `chunk_id` order.
     pub chunks: Vec<ChunkPlan>,
     /// New Primary global function indices that must be exported as `__nv_sp_fn_<idx>`.
     pub primary_extra_fn_exports: BTreeSet<u32>,
     /// Primary global indices that must be exported as `__nv_sp_g_<idx>`.
     pub primary_extra_global_exports: BTreeSet<u32>,
-}
-
-#[derive(Default)]
-struct FuncSummary {
-    called_funcs: Vec<u32>,
-    used_globals: Vec<u32>,
-    uses_memory: bool,
-    must_stay_primary: bool,
 }
 
 pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPlan, SplitError> {
@@ -113,6 +113,14 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         .map(|r| r.orig_func_idx)
         .collect();
 
+    // 1b. Analyze indirect-table (`elem[0]`) slot reachability when relocation metadata is present.
+    let slot_analysis = match indirect_table {
+        IndirectTablePlan::GrowExisting { .. } => {
+            reloc::analyze_table_slots(module, dispatch_table_idx)?
+        }
+        IndirectTablePlan::CreateNew { .. } => None,
+    };
+
     // 2. Collect Primary roots (everything reachable without invoking a split root's real body).
     let mut primary_roots: Vec<u32> = Vec::new();
     for exp in &module.exports {
@@ -123,7 +131,13 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
     if let Some(start_fn) = module.start {
         primary_roots.push(start_fn);
     }
-    for elem in &module.elements {
+    for (elem_idx, elem) in module.elements.iter().enumerate() {
+        if slot_analysis
+            .as_ref()
+            .is_some_and(|a| a.partitioned_elem_indices.contains(&elem_idx))
+        {
+            continue;
+        }
         collect_element_funcs(elem, &mut primary_roots)?;
     }
     for global in &module.globals {
@@ -145,54 +159,129 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         }
     }
 
-    // 3. BFS reachability from Primary roots (stopping at split roots, since Primary calls their
-    //    trampolines rather than their real implementations).
-    let primary_reachable = bfs_reachable(
-        &primary_roots,
-        num_imp_funcs,
-        &summaries,
-        |f| split_root_set.contains(&f),
-    );
-
-    // 4. BFS reachability from each split root (expanding its own body, stopping at OTHER split
-    //    roots so cross-chunk calls go through Primary trampolines).
-    let mut chunk_reachables: Vec<HashSet<u32>> = Vec::with_capacity(module.split_roots.len());
-    for root in &module.split_roots {
-        let stop_at_other_root = |f: u32| f != root.orig_func_idx && split_root_set.contains(&f);
-        let reached = bfs_reachable(
-            &[root.orig_func_idx],
+    // 3. Joint BFS reachability from Primary roots (stopping at split roots, since Primary calls
+    //    their trampolines rather than their real implementations).
+    let mut primary_state = ReachState::default();
+    if let Some(ref analysis) = slot_analysis {
+        let pinned_slots: Vec<u32> = analysis.pinned_primary_slots.iter().copied().collect();
+        let pinned_objs: Vec<usize> = analysis.pinned_primary_data_objs.iter().copied().collect();
+        expand_joint_reachable(
+            &mut primary_state,
+            &primary_roots,
+            &pinned_slots,
+            &pinned_objs,
             num_imp_funcs,
             &summaries,
+            Some(analysis),
+            |f| split_root_set.contains(&f),
+        );
+    } else {
+        expand_joint_reachable(
+            &mut primary_state,
+            &primary_roots,
+            &[],
+            &[],
+            num_imp_funcs,
+            &summaries,
+            None,
+            |f| split_root_set.contains(&f),
+        );
+    }
+
+    // 4. Joint BFS reachability from each split root (expanding its own body, stopping at OTHER
+    //    split roots so cross-chunk calls go through Primary trampolines).
+    let mut chunk_states: Vec<ReachState> = Vec::with_capacity(module.split_roots.len());
+    for root in &module.split_roots {
+        let mut state = ReachState::default();
+        let stop_at_other_root = |f: u32| f != root.orig_func_idx && split_root_set.contains(&f);
+        expand_joint_reachable(
+            &mut state,
+            &[root.orig_func_idx],
+            &[],
+            &[],
+            num_imp_funcs,
+            &summaries,
+            slot_analysis.as_ref(),
             stop_at_other_root,
         );
-        chunk_reachables.push(reached);
+        chunk_states.push(state);
+    }
+
+    // 4b. Fixed-point soundness closure for `elem[0]` slots: any slot that is NOT exclusively
+    //     owned by a single chunk (including shared or unreachable slots) stays in Primary, so
+    //     its target function and transitive closure must also stay in Primary.
+    let mut chunk_exclusive_slots: Vec<Vec<(u32, u32)>> = vec![Vec::new(); module.split_roots.len()];
+    let mut partitioned_table_slots = HashSet::new();
+    let partitioned_elem_indices = slot_analysis
+        .as_ref()
+        .map(|a| a.partitioned_elem_indices.clone())
+        .unwrap_or_default();
+
+    if let Some(ref analysis) = slot_analysis {
+        loop {
+            let mut newly_pinned_funcs = Vec::new();
+            for (&slot, &orig_func) in &analysis.slot_to_func {
+                if primary_state.slots.contains(&slot) {
+                    continue;
+                }
+                let unique_slot_owner = unique_owner_in(&chunk_states, |s| s.slots.contains(&slot));
+                let func_ok = match unique_slot_owner {
+                    Some(owner) => {
+                        orig_func >= num_imp_funcs
+                            && !split_root_set.contains(&orig_func)
+                            && !primary_state.funcs.contains(&orig_func)
+                            && unique_owner_in(&chunk_states, |s| s.funcs.contains(&orig_func))
+                                == Some(owner)
+                    }
+                    None => false,
+                };
+                if !func_ok {
+                    primary_state.slots.insert(slot);
+                    if orig_func >= num_imp_funcs
+                        && !split_root_set.contains(&orig_func)
+                        && !primary_state.funcs.contains(&orig_func)
+                    {
+                        newly_pinned_funcs.push(orig_func);
+                    }
+                }
+            }
+            if newly_pinned_funcs.is_empty() {
+                break;
+            }
+            expand_joint_reachable(
+                &mut primary_state,
+                &newly_pinned_funcs,
+                &[],
+                &[],
+                num_imp_funcs,
+                &summaries,
+                Some(analysis),
+                |f| split_root_set.contains(&f),
+            );
+        }
+
+        for (&slot, &orig_func) in &analysis.slot_to_func {
+            if !primary_state.slots.contains(&slot)
+                && let Some(owner) = unique_owner_in(&chunk_states, |s| s.slots.contains(&slot))
+            {
+                chunk_exclusive_slots[owner].push((slot, orig_func));
+                partitioned_table_slots.insert(slot);
+            }
+        }
+        for slots in &mut chunk_exclusive_slots {
+            slots.sort_unstable_by_key(|&(slot, _)| slot);
+        }
     }
 
     // 5. Partition defined functions: a non-root function belongs exclusively to chunk `i` iff it
-    //    is NOT in `primary_reachable` and is in `chunk_reachables[i]` for EXACTLY ONE `i`.
+    //    is NOT in `primary_state.funcs` and is in `chunk_states[i].funcs` for EXACTLY ONE `i`.
     let mut exclusive_owner: Vec<Option<usize>> = vec![None; num_def_funcs];
     for def_idx in 0..num_def_funcs {
         let orig_func = num_imp_funcs + def_idx as u32;
-        if split_root_set.contains(&orig_func) {
+        if split_root_set.contains(&orig_func) || primary_state.funcs.contains(&orig_func) {
             continue;
         }
-        if primary_reachable.contains(&orig_func) {
-            continue;
-        }
-        let mut owner: Option<usize> = None;
-        let mut shared = false;
-        for (chunk_idx, reached) in chunk_reachables.iter().enumerate() {
-            if reached.contains(&orig_func) {
-                if owner.is_some() {
-                    shared = true;
-                    break;
-                }
-                owner = Some(chunk_idx);
-            }
-        }
-        if !shared {
-            exclusive_owner[def_idx] = owner;
-        }
+        exclusive_owner[def_idx] = unique_owner_in(&chunk_states, |s| s.funcs.contains(&orig_func));
     }
 
     // 6. Build Primary kept-function list & index map (imports stay 0..num_imp_funcs; kept defined
@@ -271,6 +360,7 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
             split_root_orig_func: root.orig_func_idx,
             table_slot,
             exclusive_orig_funcs,
+            exclusive_table_slots: std::mem::take(&mut chunk_exclusive_slots[chunk_idx]),
             imported_primary_funcs: imported_fn_set.into_iter().collect(),
             imported_primary_globals: imported_global_set.into_iter().collect(),
             uses_memory,
@@ -282,6 +372,8 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         primary_kept_def_indices,
         orig_to_primary_func,
         split_root_slots,
+        partitioned_table_slots,
+        partitioned_elem_indices,
         chunks,
         primary_extra_fn_exports,
         primary_extra_global_exports,
@@ -342,230 +434,112 @@ fn plan_indirect_table(module: &ParsedModule<'_>, num_chunks: u32) -> IndirectTa
     }
 }
 
-fn bfs_reachable(
-    roots: &[u32],
-    num_imp_funcs: u32,
-    summaries: &[FuncSummary],
-    mut stop_before_expand: impl FnMut(u32) -> bool,
-) -> HashSet<u32> {
-    let mut visited = HashSet::new();
-    let mut queue = VecDeque::new();
-    for &r in roots {
-        if r >= num_imp_funcs && !stop_before_expand(r) && visited.insert(r) {
-            queue.push_back(r);
-        }
-    }
-    while let Some(curr) = queue.pop_front() {
-        let def_idx = (curr - num_imp_funcs) as usize;
-        let Some(summary) = summaries.get(def_idx) else {
-            continue;
-        };
-        for &callee in &summary.called_funcs {
-            if callee >= num_imp_funcs && !stop_before_expand(callee) && visited.insert(callee) {
-                queue.push_back(callee);
-            }
-        }
-    }
-    visited
+#[derive(Default)]
+struct ReachState {
+    funcs: HashSet<u32>,
+    objs: HashSet<usize>,
+    slots: HashSet<u32>,
 }
 
-fn scan_function_body(
-    body: &wasmparser::FunctionBody<'_>,
-    dispatch_table_idx: u32,
-) -> Result<FuncSummary, SplitError> {
-    let mut summary = FuncSummary::default();
-    let mut reader = body
-        .get_operators_reader()
-        .map_err(|e| SplitError::Parse(e.to_string()))?;
+fn unique_owner_in<T>(items: &[T], pred: impl Fn(&T) -> bool) -> Option<usize> {
+    let mut owner: Option<usize> = None;
+    for (idx, item) in items.iter().enumerate() {
+        if pred(item) {
+            if owner.is_some() {
+                return None;
+            }
+            owner = Some(idx);
+        }
+    }
+    owner
+}
 
-    while !reader.eof() {
-        let op = reader.read().map_err(|e| SplitError::Parse(e.to_string()))?;
-        match op {
-            Operator::Call { function_index } | Operator::ReturnCall { function_index } => {
-                summary.called_funcs.push(function_index);
-            }
-            Operator::RefFunc { function_index } => {
-                summary.called_funcs.push(function_index);
-                summary.must_stay_primary = true;
-            }
-            Operator::GlobalGet { global_index } | Operator::GlobalSet { global_index } => {
-                summary.used_globals.push(global_index);
-            }
-            Operator::CallIndirect { table_index, .. }
-            | Operator::ReturnCallIndirect { table_index, .. } => {
-                if table_index != dispatch_table_idx {
-                    summary.must_stay_primary = true;
+#[allow(clippy::too_many_arguments)]
+fn expand_joint_reachable(
+    state: &mut ReachState,
+    seed_funcs: &[u32],
+    seed_slots: &[u32],
+    seed_objs: &[usize],
+    num_imp_funcs: u32,
+    summaries: &[FuncSummary],
+    analysis: Option<&TableSlotAnalysis>,
+    mut stop_before_expand: impl FnMut(u32) -> bool,
+) {
+    let mut func_q = VecDeque::new();
+    let mut obj_q = VecDeque::new();
+    let mut slot_q = VecDeque::new();
+
+    for &f in seed_funcs {
+        if f >= num_imp_funcs && !stop_before_expand(f) && state.funcs.insert(f) {
+            func_q.push_back(f);
+        }
+    }
+    for &s in seed_slots {
+        if state.slots.insert(s) {
+            slot_q.push_back(s);
+        }
+    }
+    for &o in seed_objs {
+        if state.objs.insert(o) {
+            obj_q.push_back(o);
+        }
+    }
+
+    while !func_q.is_empty() || !obj_q.is_empty() || !slot_q.is_empty() {
+        while let Some(curr) = func_q.pop_front() {
+            let def_idx = (curr - num_imp_funcs) as usize;
+            let Some(summary) = summaries.get(def_idx) else {
+                continue;
+            };
+            for &callee in &summary.called_funcs {
+                if callee >= num_imp_funcs
+                    && !stop_before_expand(callee)
+                    && state.funcs.insert(callee)
+                {
+                    func_q.push_back(callee);
                 }
             }
-            Operator::TableGet { table }
-            | Operator::TableSet { table }
-            | Operator::TableSize { table }
-            | Operator::TableGrow { table }
-            | Operator::TableFill { table } => {
-                if table != dispatch_table_idx {
-                    summary.must_stay_primary = true;
+            if let Some(a) = analysis {
+                for &slot in &a.func_direct_slots[def_idx] {
+                    if state.slots.insert(slot) {
+                        slot_q.push_back(slot);
+                    }
                 }
-            }
-            Operator::TableCopy {
-                dst_table,
-                src_table,
-            } => {
-                if dst_table != dispatch_table_idx || src_table != dispatch_table_idx {
-                    summary.must_stay_primary = true;
-                }
-            }
-            Operator::MemoryInit { .. }
-            | Operator::DataDrop { .. }
-            | Operator::TableInit { .. }
-            | Operator::ElemDrop { .. }
-            | Operator::Throw { .. }
-            | Operator::Try { .. }
-            | Operator::TryTable { .. }
-            | Operator::Catch { .. } => {
-                summary.must_stay_primary = true;
-            }
-            Operator::MemorySize { mem }
-            | Operator::MemoryGrow { mem }
-            | Operator::MemoryFill { mem } => {
-                summary.uses_memory = true;
-                if mem != 0 {
-                    summary.must_stay_primary = true;
-                }
-            }
-            Operator::MemoryCopy { dst_mem, src_mem } => {
-                summary.uses_memory = true;
-                if dst_mem != 0 || src_mem != 0 {
-                    summary.must_stay_primary = true;
-                }
-            }
-            other => {
-                if let Some(mem) = operator_memarg_memory(&other) {
-                    summary.uses_memory = true;
-                    if mem != 0 {
-                        summary.must_stay_primary = true;
+                for &obj_id in &a.func_data_refs[def_idx] {
+                    if state.objs.insert(obj_id) {
+                        obj_q.push_back(obj_id);
                     }
                 }
             }
         }
-    }
-
-    Ok(summary)
-}
-
-fn operator_memarg_memory(op: &Operator<'_>) -> Option<u32> {
-    match op {
-        Operator::I32Load { memarg }
-        | Operator::I64Load { memarg }
-        | Operator::F32Load { memarg }
-        | Operator::F64Load { memarg }
-        | Operator::I32Load8S { memarg }
-        | Operator::I32Load8U { memarg }
-        | Operator::I32Load16S { memarg }
-        | Operator::I32Load16U { memarg }
-        | Operator::I64Load8S { memarg }
-        | Operator::I64Load8U { memarg }
-        | Operator::I64Load16S { memarg }
-        | Operator::I64Load16U { memarg }
-        | Operator::I64Load32S { memarg }
-        | Operator::I64Load32U { memarg }
-        | Operator::I32Store { memarg }
-        | Operator::I64Store { memarg }
-        | Operator::F32Store { memarg }
-        | Operator::F64Store { memarg }
-        | Operator::I32Store8 { memarg }
-        | Operator::I32Store16 { memarg }
-        | Operator::I64Store8 { memarg }
-        | Operator::I64Store16 { memarg }
-        | Operator::I64Store32 { memarg }
-        | Operator::V128Load { memarg }
-        | Operator::V128Load8x8S { memarg }
-        | Operator::V128Load8x8U { memarg }
-        | Operator::V128Load16x4S { memarg }
-        | Operator::V128Load16x4U { memarg }
-        | Operator::V128Load32x2S { memarg }
-        | Operator::V128Load32x2U { memarg }
-        | Operator::V128Load8Splat { memarg }
-        | Operator::V128Load16Splat { memarg }
-        | Operator::V128Load32Splat { memarg }
-        | Operator::V128Load64Splat { memarg }
-        | Operator::V128Load32Zero { memarg }
-        | Operator::V128Load64Zero { memarg }
-        | Operator::V128Store { memarg }
-        | Operator::V128Load8Lane { memarg, .. }
-        | Operator::V128Load16Lane { memarg, .. }
-        | Operator::V128Load32Lane { memarg, .. }
-        | Operator::V128Load64Lane { memarg, .. }
-        | Operator::V128Store8Lane { memarg, .. }
-        | Operator::V128Store16Lane { memarg, .. }
-        | Operator::V128Store32Lane { memarg, .. }
-        | Operator::V128Store64Lane { memarg, .. }
-        | Operator::MemoryAtomicNotify { memarg }
-        | Operator::MemoryAtomicWait32 { memarg }
-        | Operator::MemoryAtomicWait64 { memarg }
-        | Operator::I32AtomicLoad { memarg }
-        | Operator::I64AtomicLoad { memarg }
-        | Operator::I32AtomicLoad8U { memarg }
-        | Operator::I32AtomicLoad16U { memarg }
-        | Operator::I64AtomicLoad8U { memarg }
-        | Operator::I64AtomicLoad16U { memarg }
-        | Operator::I64AtomicLoad32U { memarg }
-        | Operator::I32AtomicStore { memarg }
-        | Operator::I64AtomicStore { memarg }
-        | Operator::I32AtomicStore8 { memarg }
-        | Operator::I32AtomicStore16 { memarg }
-        | Operator::I64AtomicStore8 { memarg }
-        | Operator::I64AtomicStore16 { memarg }
-        | Operator::I64AtomicStore32 { memarg }
-        | Operator::I32AtomicRmwAdd { memarg }
-        | Operator::I64AtomicRmwAdd { memarg }
-        | Operator::I32AtomicRmw8AddU { memarg }
-        | Operator::I32AtomicRmw16AddU { memarg }
-        | Operator::I64AtomicRmw8AddU { memarg }
-        | Operator::I64AtomicRmw16AddU { memarg }
-        | Operator::I64AtomicRmw32AddU { memarg }
-        | Operator::I32AtomicRmwSub { memarg }
-        | Operator::I64AtomicRmwSub { memarg }
-        | Operator::I32AtomicRmw8SubU { memarg }
-        | Operator::I32AtomicRmw16SubU { memarg }
-        | Operator::I64AtomicRmw8SubU { memarg }
-        | Operator::I64AtomicRmw16SubU { memarg }
-        | Operator::I64AtomicRmw32SubU { memarg }
-        | Operator::I32AtomicRmwAnd { memarg }
-        | Operator::I64AtomicRmwAnd { memarg }
-        | Operator::I32AtomicRmw8AndU { memarg }
-        | Operator::I32AtomicRmw16AndU { memarg }
-        | Operator::I64AtomicRmw8AndU { memarg }
-        | Operator::I64AtomicRmw16AndU { memarg }
-        | Operator::I64AtomicRmw32AndU { memarg }
-        | Operator::I32AtomicRmwOr { memarg }
-        | Operator::I64AtomicRmwOr { memarg }
-        | Operator::I32AtomicRmw8OrU { memarg }
-        | Operator::I32AtomicRmw16OrU { memarg }
-        | Operator::I64AtomicRmw8OrU { memarg }
-        | Operator::I64AtomicRmw16OrU { memarg }
-        | Operator::I64AtomicRmw32OrU { memarg }
-        | Operator::I32AtomicRmwXor { memarg }
-        | Operator::I64AtomicRmwXor { memarg }
-        | Operator::I32AtomicRmw8XorU { memarg }
-        | Operator::I32AtomicRmw16XorU { memarg }
-        | Operator::I64AtomicRmw8XorU { memarg }
-        | Operator::I64AtomicRmw16XorU { memarg }
-        | Operator::I64AtomicRmw32XorU { memarg }
-        | Operator::I32AtomicRmwXchg { memarg }
-        | Operator::I64AtomicRmwXchg { memarg }
-        | Operator::I32AtomicRmw8XchgU { memarg }
-        | Operator::I32AtomicRmw16XchgU { memarg }
-        | Operator::I64AtomicRmw8XchgU { memarg }
-        | Operator::I64AtomicRmw16XchgU { memarg }
-        | Operator::I64AtomicRmw32XchgU { memarg }
-        | Operator::I32AtomicRmwCmpxchg { memarg }
-        | Operator::I64AtomicRmwCmpxchg { memarg }
-        | Operator::I32AtomicRmw8CmpxchgU { memarg }
-        | Operator::I32AtomicRmw16CmpxchgU { memarg }
-        | Operator::I64AtomicRmw8CmpxchgU { memarg }
-        | Operator::I64AtomicRmw16CmpxchgU { memarg }
-        | Operator::I64AtomicRmw32CmpxchgU { memarg } => Some(memarg.memory),
-        _ => None,
+        while let Some(obj_id) = obj_q.pop_front() {
+            let Some(a) = analysis else {
+                break;
+            };
+            let obj = &a.data_objects[obj_id];
+            for &slot in &obj.slots {
+                if state.slots.insert(slot) {
+                    slot_q.push_back(slot);
+                }
+            }
+            for &next_obj in &obj.refs {
+                if state.objs.insert(next_obj) {
+                    obj_q.push_back(next_obj);
+                }
+            }
+        }
+        while let Some(slot) = slot_q.pop_front() {
+            let Some(a) = analysis else {
+                break;
+            };
+            if let Some(&target_fn) = a.slot_to_func.get(&slot)
+                && target_fn >= num_imp_funcs
+                && !stop_before_expand(target_fn)
+                && state.funcs.insert(target_fn)
+            {
+                func_q.push_back(target_fn);
+            }
+        }
     }
 }
 

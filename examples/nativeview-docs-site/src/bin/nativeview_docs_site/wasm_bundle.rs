@@ -54,6 +54,9 @@ pub(crate) fn build_wasm_hydration_bundle(
             "--profile",
             "wasm-release",
             "--message-format=json-render-diagnostics",
+            "--",
+            "-C",
+            "link-arg=--emit-relocs",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
