@@ -219,7 +219,7 @@ fn strip_optional_quotes(raw: &str) -> Option<&str> {
 fn parse_non_negative_hint_f32(raw: &str, max_value: f32) -> Option<f32> {
     let s = strip_optional_quotes(raw)?;
     let val = parse_f32(s)?;
-    if val.is_finite() && val >= 0.0 && val <= max_value {
+    if val.is_finite() && !val.is_sign_negative() && val <= max_value {
         Some(val)
     } else {
         None

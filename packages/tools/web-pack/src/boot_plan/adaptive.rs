@@ -18,12 +18,12 @@ use super::{SpeculationPolicy, WebBootPlan};
 ///    `matchMedia("(prefers-reduced-motion)")`).
 ///
 /// Stores the tier on `document.__nvHost.deviceTier` and `document.documentElement.dataset.nvTier`.
-pub(crate) const ADAPTIVE_PROBE_PREFIX_JS: &str = r#"try{let d=document,{connection:c,deviceMemory:m,hardwareConcurrency:h}=navigator,t=1,e,l,r,p,k;if(m<3)t=0;else if(c){({effectiveType:e,downlink:l,rtt:r}=c);t=c.saveData||e&&e!="4g"||l<2||r>250?0:(e||l>=5)&&!(r>99)&&m>3?2:1}else{p=performance.getEntriesByType("navigation")[0];k=p&&p.transferSize/(p.responseEnd-p.responseStart||1);t=k>0&&k<307||h<3?0:h>7&&(!k||k>1535)&&!this.matchMedia?.("(prefers-reduced-motion)").matches?2:1}(d.__nvHost??={}).deviceTier=d.documentElement.dataset.nvTier=["constrained","standard","high"][t]"#;
+pub(crate) const ADAPTIVE_PROBE_PREFIX_JS: &str = r#"try{let d=document,{connection:c,deviceMemory:m,hardwareConcurrency:h}=navigator,t=1,e,l,r,p;t=m<3?0:c?c.saveData||(e=c.effectiveType)&&e!="4g"||(l=c.downlink)<2||(r=c.rtt)>250?0:(e||l>=5)&&!(r>99)&&m>3?2:1:(p=performance.getEntriesByType("navigation")[0],r=p&&(l=p.responseEnd-p.responseStart)>=1&&(e=p.transferSize)>1023?e/l:0,r>0&&r<307||h<3?0:h>7&&r>1535&&!matchMedia?.("(prefers-reduced-motion)").matches?2:1);(d.__nvHost??={}).deviceTier=d.documentElement.dataset.nvTier=["constrained","standard","high"][t]"#;
 
 /// Appended inside `try{...}catch{}` when `SpeculationPolicy` is active so `"constrained"`
 /// clients immediately drop `<script type="speculationrules">`.
 pub(crate) const ADAPTIVE_SPEC_SUPPRESS_JS: &str =
-    r#";!t&&d.querySelector("[type=speculationrules]")?.remove()"#;
+    r#";if(!t)for(p of d.querySelectorAll("[type=speculationrules]"))p.remove()"#;
 
 /// Policy controlling emission of the inline `<script data-nv-device-tier>` capability probe.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

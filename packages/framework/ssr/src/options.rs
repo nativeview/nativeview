@@ -195,9 +195,10 @@ pub struct SsrPageOptions {
     /// [`WebHydrationMode::IslandsOnly`] or [`WebHydrationMode::Static`] skips parent app preloads
     /// and disables parent `#app` event replay automatically.
     pub hydration_mode: WebHydrationMode,
-    /// Optional server-side [`DeviceTier`] from HTTP Client Hints (`Constrained` disables
-    /// speculation rules and non-critical preloads).
+    /// Optional server-side [`DeviceTier`] from HTTP Client Hints.
     pub device_tier: Option<DeviceTier>,
+    /// Optional caller-configured [`AdaptiveBootPolicy`] preserved across `boot_plan` updates.
+    adaptive_boot: Option<AdaptiveBootPolicy>,
     /// HTTP response status code (defaults to `200 OK`).
     pub status: StatusCode,
 }
@@ -236,6 +237,7 @@ impl SsrPageOptions {
             enable_event_replay: false,
             hydration_mode: WebHydrationMode::Full,
             device_tier: None,
+            adaptive_boot: None,
             status: StatusCode::OK,
         }
     }
@@ -405,6 +407,9 @@ impl SsrPageOptions {
         } else if let Some(tier) = self.device_tier {
             plan.apply_device_tier(tier);
         }
+        if let Some(policy) = self.adaptive_boot {
+            plan.adaptive_boot = policy;
+        }
         if let Some(resolved_favicon) = plan.resolved_favicon_href() {
             self.favicon = Some(resolved_favicon);
         } else if self.favicon.is_some() {
@@ -442,19 +447,20 @@ impl SsrPageOptions {
 
     /// Sets the [`AdaptiveBootPolicy`] controlling `<script data-nv-device-tier>` in `<head>`.
     pub fn with_adaptive_boot(mut self, policy: AdaptiveBootPolicy) -> Self {
-        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
-        plan.adaptive_boot = policy;
+        self.adaptive_boot = Some(policy);
+        if let Some(ref mut plan) = self.boot_plan {
+            plan.adaptive_boot = policy;
+        }
         self
     }
 
     /// Adapts this page's [`WebBootPlan`] for a server-determined [`DeviceTier`].
-    ///
-    /// When `tier == DeviceTier::Constrained`, disables speculation rules and clears non-critical
-    /// chunk and external font preloads automatically.
     pub fn with_device_tier(mut self, tier: DeviceTier) -> Self {
         self.device_tier = Some(tier);
-        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
-        plan.apply_device_tier(tier);
+        if let Some(ref mut plan) = self.boot_plan {
+            plan.apply_device_tier(tier);
+        }
+        self.sync_manifest_preloads();
         if tier == DeviceTier::Constrained {
             self.extra_modulepreload_srcs.clear();
             self.font_preloads.clear();
