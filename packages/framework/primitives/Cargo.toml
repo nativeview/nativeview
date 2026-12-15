@@ -21,7 +21,7 @@ checkbox = ["dep:nativeview-checkbox", "button"]
 context-menu = ["dep:nativeview-context-menu", "button"]
 haptics = ["dep:nativeview-haptics"]
 text-input = ["dep:nativeview-text-input"]
-overlays = ["dep:nativeview-layout"]
+overlays = ["dep:nativeview-layout", "dep:nativeview-timer"]
 web-html = ["dep:nativeview-web-html"]
 
 [dependencies]
@@ -38,6 +38,7 @@ nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true, optional = true }
+nativeview-timer = { workspace = true, optional = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 

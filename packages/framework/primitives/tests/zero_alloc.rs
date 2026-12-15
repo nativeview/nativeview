@@ -5,8 +5,9 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_interop::traits::{HostToolkit, PlatformOs, SizeClass, TraitEnvironment};
 use nativeview_primitives::{
     combobox, dialog, dropzone, field, number_field, pin_input, popover, select, switch, tabs,
-    tag_input, toast, FocusableEntry, Orientation, PresentationCaps, PresentationMode,
-    PresentationPolicy, RovingFocus, TypeaheadBuffer,
+    tag_input, toast, CorridorConfig, CorridorDecision, FocusableEntry, HoverCorridor, Orientation,
+    PointerSample, PresentationCaps, PresentationMode, PresentationPolicy, Rect, RovingFocus,
+    TypeaheadBuffer,
 };
 use nativeview_test_support::{measure_allocs, CountingAlloc};
 use nativeview_view::{AnyView, ChildrenFn, ReactiveSurface, Text};
@@ -61,6 +62,42 @@ fn roving_focus_tab_index_and_typeahead_hot_paths_are_zero_alloc() {
     assert_eq!(
         stats.allocs, 0,
         "RovingFocus::tab_index_for and TypeaheadBuffer steady-state queries must be 0-alloc"
+    );
+}
+
+#[test]
+fn hover_corridor_pointer_move_hot_path_is_zero_alloc() {
+    let trigger = Rect::new(40.0, 100.0, 150.0, 32.0);
+    let submenu = Rect::new(200.0, 100.0, 180.0, 200.0);
+    let desc = [Rect::new(380.0, 140.0, 160.0, 160.0)];
+    let mut corridor = HoverCorridor::new(CorridorConfig::default());
+
+    let ((), stats) = measure_allocs(|| {
+        for i in 0..1_000u64 {
+            assert!(corridor.arm(
+                PointerSample::mouse(140.0, 116.0, i * 100_000),
+                Some(trigger),
+                Some(submenu),
+            ));
+            let d1 = corridor.on_pointer_move(
+                PointerSample::mouse(170.0, 155.0, i * 100_000 + 16_000),
+                Some(trigger),
+                Some(submenu),
+                &desc,
+            );
+            assert!(matches!(d1, CorridorDecision::Hold { .. }));
+            let d2 = corridor.on_pointer_move(
+                PointerSample::mouse(215.0, 200.0, i * 100_000 + 32_000),
+                Some(trigger),
+                Some(submenu),
+                &desc,
+            );
+            assert_eq!(d2, CorridorDecision::InsideTarget);
+        }
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "HoverCorridor arm + on_pointer_move hot path must be strictly 0-alloc"
     );
 }
 

@@ -3,7 +3,8 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_interop::traits::{HostToolkit, PlatformOs, SizeClass, TraitEnvironment};
 use nativeview_primitives::{
-    FocusTrap, FocusableEntry, Orientation, PresentationPolicy, RovingFocus, TypeaheadBuffer,
+    CorridorConfig, FocusTrap, FocusableEntry, HoverCorridor, Orientation, PointerSample,
+    PresentationPolicy, Rect, RovingFocus, TypeaheadBuffer,
 };
 
 fn bench_primitives(c: &mut Criterion) {
@@ -41,6 +42,21 @@ fn bench_primitives(c: &mut Criterion) {
             now = now.wrapping_add(1_000);
             ta.push_key("g", now);
             std::hint::black_box(ta.match_option(&labels, Some(0), |s| s, |_| false))
+        });
+    });
+
+    let trigger = Rect::new(40.0, 100.0, 150.0, 32.0);
+    let submenu = Rect::new(200.0, 100.0, 180.0, 200.0);
+    let mut corridor = HoverCorridor::new(CorridorConfig::default());
+    c.bench_function("hover_corridor_arm_and_move", |b| {
+        b.iter(|| {
+            corridor.arm(PointerSample::mouse(140.0, 116.0, 0), Some(trigger), Some(submenu));
+            std::hint::black_box(corridor.on_pointer_move(
+                PointerSample::mouse(175.0, 165.0, 16_000),
+                Some(trigger),
+                Some(submenu),
+                &[],
+            ))
         });
     });
 }

@@ -13,6 +13,8 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod focus;
+#[cfg(feature = "overlays")]
+pub mod hover_corridor;
 pub mod id;
 pub mod overlay;
 #[cfg(feature = "overlays")]
@@ -26,12 +28,18 @@ pub use focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusScopeProvider,
     FocusTrap, FocusTrapAction, FocusableEntry, Orientation, RovingFocus,
 };
+#[cfg(feature = "overlays")]
+pub use hover_corridor::{
+    layout_to_rect, CorridorConfig, CorridorDecision, HoverCorridor, HoverCorridorController,
+    PointerSample, DEFAULT_CORRIDOR_BUFFER_PX, DEFAULT_CORRIDOR_DWELL_MS,
+    DEFAULT_CORRIDOR_PEN_SLOP_PX, DEFAULT_CORRIDOR_SLOP_PX,
+};
 pub use id::use_instance_id;
 pub use overlay::{overlay_modifiers, use_close_latch, use_close_latch_with, CloseLatch};
 #[cfg(feature = "overlays")]
 pub use positioning::{
-    compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement, Point,
-    PositionOptions, Rect, Side, Size, Viewport,
+    compute_overlay_position, point_in_buffered_safe_polygon, point_in_safe_polygon, Alignment,
+    ComputedPosition, Placement, Point, PositionOptions, Rect, Side, Size, Viewport,
 };
 pub use presentation::{
     use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
