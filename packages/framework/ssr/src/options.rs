@@ -4,9 +4,10 @@ use core::time::Duration;
 
 use http::StatusCode;
 use nativeview_backend_web::WebBackend;
+use nativeview_tables::ClientHintsSnapshot;
 use nativeview_web_pack::boot_plan::{
-    EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin, SpeculationPolicy, WebBootPlan,
-    WebHydrationMode,
+    AdaptiveBootPolicy, DeviceTier, EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin,
+    SpeculationPolicy, WebBootPlan, WebHydrationMode,
 };
 use nativeview_web_pack::font::FontPreload;
 use nativeview_web_pack::manifest::{
@@ -194,6 +195,9 @@ pub struct SsrPageOptions {
     /// [`WebHydrationMode::IslandsOnly`] or [`WebHydrationMode::Static`] skips parent app preloads
     /// and disables parent `#app` event replay automatically.
     pub hydration_mode: WebHydrationMode,
+    /// Optional server-side [`DeviceTier`] from HTTP Client Hints (`Constrained` disables
+    /// speculation rules and non-critical preloads).
+    pub device_tier: Option<DeviceTier>,
     /// HTTP response status code (defaults to `200 OK`).
     pub status: StatusCode,
 }
@@ -231,6 +235,7 @@ impl SsrPageOptions {
             async_boot_src: None,
             enable_event_replay: false,
             hydration_mode: WebHydrationMode::Full,
+            device_tier: None,
             status: StatusCode::OK,
         }
     }
@@ -278,28 +283,47 @@ impl SsrPageOptions {
         self.hydration_mode = mode;
         if let Some(ref mut plan) = self.boot_plan {
             plan.hydration_mode = mode;
-            if mode == WebHydrationMode::Full
-                && let Some(ref manifest) = plan.manifest
-            {
-                let entry_url = manifest.entry_url(&plan.base_path);
-                self.modulepreload_src = non_empty(entry_url.clone());
-                self.extra_modulepreload_srcs = manifest
+        }
+        self.sync_manifest_preloads();
+        self.refresh_early_hints_link();
+        self
+    }
+
+    fn sync_manifest_preloads(&mut self) {
+        let constrained = self.device_tier == Some(DeviceTier::Constrained);
+        if self.hydration_mode == WebHydrationMode::Full
+            && let Some(ref plan) = self.boot_plan
+            && let Some(ref manifest) = plan.manifest
+        {
+            let entry_url = manifest.entry_url(&plan.base_path);
+            self.modulepreload_src = non_empty(entry_url.clone());
+            self.extra_modulepreload_srcs = if constrained {
+                Vec::new()
+            } else {
+                manifest
                     .chunks
                     .iter()
                     .map(|chunk| resolve_asset_url(&plan.base_path, &chunk.path))
-                    .collect();
-                self.wasm_preload_src = manifest.wasm_url(&plan.base_path).and_then(non_empty);
-                self.async_boot_src = non_empty(entry_url);
-            }
-        }
-        if mode != WebHydrationMode::Full {
+                    .collect()
+            };
+            self.wasm_preload_src = manifest.wasm_url(&plan.base_path).and_then(non_empty);
+            self.async_boot_src = non_empty(entry_url);
+        } else if self.hydration_mode != WebHydrationMode::Full {
             self.modulepreload_src = None;
             self.extra_modulepreload_srcs.clear();
             self.wasm_preload_src = None;
             self.async_boot_src = None;
         }
-        self.refresh_early_hints_link();
-        self
+        if let Some(ref plan) = self.boot_plan
+            && let Some(ref manifest) = plan.manifest
+        {
+            self.font_preloads = if constrained {
+                Vec::new()
+            } else {
+                manifest.font_preloads(&plan.base_path)
+            };
+            self.font_face_css = manifest.font_face_css(&plan.base_path);
+        }
     }
 
     /// Sets additional trusted HTML injected into `<head>`.
@@ -376,30 +400,10 @@ impl SsrPageOptions {
     /// `<script type="speculationrules">`.
     pub fn with_boot_plan(mut self, mut plan: WebBootPlan) -> Self {
         self.hydration_mode = plan.hydration_mode;
-        if let Some(ref manifest) = plan.manifest {
-            if plan.hydration_mode == WebHydrationMode::Full {
-                let entry_url = manifest.entry_url(&plan.base_path);
-                self.modulepreload_src = non_empty(entry_url.clone());
-                self.extra_modulepreload_srcs = manifest
-                    .chunks
-                    .iter()
-                    .map(|chunk| resolve_asset_url(&plan.base_path, &chunk.path))
-                    .collect();
-                self.wasm_preload_src = manifest.wasm_url(&plan.base_path).and_then(non_empty);
-                self.async_boot_src = non_empty(entry_url);
-            } else {
-                self.modulepreload_src = None;
-                self.extra_modulepreload_srcs.clear();
-                self.wasm_preload_src = None;
-                self.async_boot_src = None;
-            }
-            self.font_preloads = manifest.font_preloads(&plan.base_path);
-            self.font_face_css = manifest.font_face_css(&plan.base_path);
-        } else if plan.hydration_mode != WebHydrationMode::Full {
-            self.modulepreload_src = None;
-            self.extra_modulepreload_srcs.clear();
-            self.wasm_preload_src = None;
-            self.async_boot_src = None;
+        if let Some(tier) = plan.device_tier {
+            self.device_tier = Some(tier);
+        } else if let Some(tier) = self.device_tier {
+            plan.apply_device_tier(tier);
         }
         if let Some(resolved_favicon) = plan.resolved_favicon_href() {
             self.favicon = Some(resolved_favicon);
@@ -407,6 +411,7 @@ impl SsrPageOptions {
             plan.favicon = self.favicon.clone();
         }
         self.boot_plan = Some(plan);
+        self.sync_manifest_preloads();
         self.refresh_early_hints_link();
         self
     }
@@ -433,6 +438,35 @@ impl SsrPageOptions {
         let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
         plan.speculation = speculation;
         self
+    }
+
+    /// Sets the [`AdaptiveBootPolicy`] controlling `<script data-nv-device-tier>` in `<head>`.
+    pub fn with_adaptive_boot(mut self, policy: AdaptiveBootPolicy) -> Self {
+        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
+        plan.adaptive_boot = policy;
+        self
+    }
+
+    /// Adapts this page's [`WebBootPlan`] for a server-determined [`DeviceTier`].
+    ///
+    /// When `tier == DeviceTier::Constrained`, disables speculation rules and clears non-critical
+    /// chunk and external font preloads automatically.
+    pub fn with_device_tier(mut self, tier: DeviceTier) -> Self {
+        self.device_tier = Some(tier);
+        let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
+        plan.apply_device_tier(tier);
+        if tier == DeviceTier::Constrained {
+            self.extra_modulepreload_srcs.clear();
+            self.font_preloads.clear();
+        }
+        self.refresh_early_hints_link();
+        self
+    }
+
+    /// Adapts this page's [`WebBootPlan`] from parsed HTTP [`ClientHintsSnapshot`].
+    #[inline]
+    pub fn with_client_hints(self, hints: &ClientHintsSnapshot) -> Self {
+        self.with_device_tier(hints.device_tier())
     }
 
     /// Adds an [`EarlyFetchSpec`] emitted in `<script data-nv-early>` in `<head>` (and
@@ -497,9 +531,16 @@ impl SsrPageOptions {
             plan.speculation = prev.speculation;
             plan.hydration_mode = prev.hydration_mode;
             plan.favicon = prev.favicon;
+            plan.adaptive_boot = prev.adaptive_boot;
+            if let Some(tier) = prev.device_tier.or(self.device_tier) {
+                plan.apply_device_tier(tier);
+            }
         } else {
             plan.hydration_mode = self.hydration_mode;
             plan.favicon = self.favicon.clone();
+            if let Some(tier) = self.device_tier {
+                plan.apply_device_tier(tier);
+            }
         }
         self.with_boot_plan(plan)
     }

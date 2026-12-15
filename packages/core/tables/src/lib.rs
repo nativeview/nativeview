@@ -105,7 +105,8 @@ pub use shape::{
     px, rrect_contains_point,
 };
 pub use client_hints::{
-    ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
+    ClientHintsSnapshot, DeviceTier, EffectiveConnectionType, SSR_ACCEPT_CH_HEADER,
+    SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
 pub use style_layers::{
     dim_to_length, effective_text_color, STYLE_LAYER_ALL, STYLE_LAYER_LAYOUT,

@@ -472,3 +472,96 @@ fn hydration_modes_and_island_assets_emit_head_html_and_early_hints_with_dedup_a
         "<https://cdn.example.com>; rel=preconnect; crossorigin"
     );
 }
+
+#[test]
+fn adaptive_boot_policy_probe_size_nonce_and_constrained_tier_suppression() {
+    let default_plan = WebBootPlan::new("/");
+    assert_eq!(default_plan.adaptive_boot, AdaptiveBootPolicy::Enabled);
+    let probe = default_plan
+        .adaptive_boot_script_tag(None)
+        .expect("default adaptive probe");
+    assert!(probe.starts_with("<script data-nv-device-tier>"));
+    assert!(probe.ends_with("</script>"));
+    let probe_js_len = adaptive::ADAPTIVE_PROBE_PREFIX_JS.len()
+        + adaptive::ADAPTIVE_SPEC_SUPPRESS_JS.len()
+        + "}catch{}".len();
+    assert!(
+        probe_js_len < 600,
+        "probe JS exceeded 600 B budget: {probe_js_len} B"
+    );
+    assert!(probe.contains("deviceTier"));
+    assert!(probe.contains("nvTier"));
+    assert!(probe.contains("speculationrules"));
+
+    // CSP nonce is attached and HTML-escaped; control characters are rejected.
+    let nonced = default_plan
+        .adaptive_boot_script_tag(Some("abc\"<>123"))
+        .expect("nonced probe");
+    assert!(
+        nonced.starts_with("<script data-nv-device-tier nonce=\"abc&quot;&lt;&gt;123\">"),
+        "{nonced}"
+    );
+    let bad_nonce = default_plan
+        .adaptive_boot_script_tag(Some("bad\r\nnonce"))
+        .expect("bad nonce stripped");
+    assert!(bad_nonce.starts_with("<script data-nv-device-tier>"));
+
+    // Disabled emits nothing; Force emits deterministic tier script.
+    let disabled = WebBootPlan::new("/").with_adaptive_boot(AdaptiveBootPolicy::Disabled);
+    assert_eq!(disabled.adaptive_boot_script_tag(None), None);
+    assert!(!disabled.head_html().contains("data-nv-device-tier"));
+
+    let forced_high = WebBootPlan::new("/").with_adaptive_boot(AdaptiveBootPolicy::Force(DeviceTier::High));
+    let forced_tag = forced_high.adaptive_boot_script_tag(Some("n1")).expect("forced");
+    assert!(forced_tag.contains("nonce=\"n1\""));
+    assert!(forced_tag.contains("\"high\""));
+    assert!(!forced_tag.contains("speculationrules"));
+
+    let forced_low = WebBootPlan::new("/").with_adaptive_boot(AdaptiveBootPolicy::Force(DeviceTier::Constrained));
+    let forced_low_tag = forced_low.adaptive_boot_script_tag(None).expect("forced constrained");
+    assert!(forced_low_tag.contains("\"constrained\""));
+    assert!(forced_low_tag.contains("speculationrules"));
+
+    // Server-side `for_device_tier(DeviceTier::Constrained)` disables speculation and skips
+    // non-critical chunk & font preloads while keeping critical entry + wasm preloads.
+    let mut manifest = sample_manifest();
+    manifest.fonts.push(crate::font::FontAssetRecord {
+        family: "Inter".to_owned(),
+        weight: "400".to_owned(),
+        style: "normal".to_owned(),
+        display: crate::font::FontDisplay::Swap,
+        mime: "font/woff2".to_owned(),
+        format: "woff2".to_owned(),
+        unicode_range: None,
+        critical: true,
+        delivery: crate::font::FontDelivery::External {
+            asset: AssetRecord {
+                path: "assets/inter.123456789abc.woff2".to_owned(),
+                hash: "123456789abc".to_owned(),
+                raw_bytes: 50_000,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: None,
+            },
+        },
+    });
+
+    let constrained = WebBootPlan::from_manifest(&manifest, "/")
+        .for_device_tier(DeviceTier::Constrained);
+    assert_eq!(constrained.speculation, SpeculationPolicy::Disabled);
+    assert_eq!(constrained.speculation_script_tag(), None);
+
+    let head = constrained.head_html();
+    assert!(head.contains("app.112233445566.js"), "critical entry missing: {head}");
+    assert!(head.contains("app.aabbccddeeff.wasm"), "critical wasm missing: {head}");
+    assert!(!head.contains("chunk.77889900aabb.js"), "non-critical chunk should be skipped: {head}");
+    assert!(!head.contains("inter.123456789abc.woff2"), "non-critical font should be skipped: {head}");
+    assert!(!head.contains("speculationrules"), "speculation should be disabled: {head}");
+    assert!(head.contains("data-nv-device-tier"), "adaptive probe should still emit: {head}");
+
+    let hints = constrained.early_hints_link_header();
+    assert!(hints.contains("/assets/app.112233445566.js"), "{hints}");
+    assert!(hints.contains("/assets/app.aabbccddeeff.wasm"), "{hints}");
+    assert!(!hints.contains("chunk.77889900aabb.js"), "{hints}");
+    assert!(!hints.contains("inter.123456789abc.woff2"), "{hints}");
+}

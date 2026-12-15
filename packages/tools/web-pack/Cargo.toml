@@ -21,7 +21,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 # without pulling in `regex`, `oxc`, `brotli`, `flate2`, or `sha2` (used by `nativeview-ssr`).
 default = ["bundle"]
 wasm-opt = ["dep:regex"]
-manifest = ["dep:serde", "dep:serde_json"]
+manifest = ["dep:serde", "dep:serde_json", "dep:nativeview-tables"]
 bundle = [
     "wasm-opt",
     "manifest",
@@ -39,6 +39,7 @@ base64 = { workspace = true, optional = true }
 brotli = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 nativeview-hash = { workspace = true, optional = true }
+nativeview-tables = { workspace = true, optional = true, features = ["serde"] }
 oxc = { workspace = true, optional = true, features = ["ast_visit", "codegen", "mangler", "minifier", "semantic"] }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

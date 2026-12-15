@@ -11,8 +11,8 @@ use nativeview_abi::num::parse_f32;
 use crate::media::MediaEnv;
 
 /// `Accept-CH` response header opting browsers into sending user-preference, viewport, DPR,
-/// and device-class Client Hints on subsequent requests.
-pub const SSR_ACCEPT_CH_HEADER: &str = "Sec-CH-Prefers-Color-Scheme, Sec-CH-Prefers-Reduced-Motion, Sec-CH-Prefers-Reduced-Transparency, Sec-CH-Viewport-Width, Sec-CH-Viewport-Height, Sec-CH-DPR, Sec-CH-UA-Mobile, Sec-CH-UA-Platform";
+/// network/hardware capability, and device-class Client Hints on subsequent requests.
+pub const SSR_ACCEPT_CH_HEADER: &str = "Sec-CH-Prefers-Color-Scheme, Sec-CH-Prefers-Reduced-Motion, Sec-CH-Prefers-Reduced-Transparency, Sec-CH-Viewport-Width, Sec-CH-Viewport-Height, Sec-CH-DPR, Sec-CH-UA-Mobile, Sec-CH-UA-Platform, Save-Data, ECT, Device-Memory";
 
 /// `Critical-CH` response header requesting an immediate transparent retry if color-scheme or
 /// viewport-width hints were absent from the first request.
@@ -27,8 +27,100 @@ const MOBILE_FALLBACK_HEIGHT_PT: f32 = 844.0;
 const MAX_PLATFORM_LEN: usize = 64;
 const MAX_VIEWPORT_PT: f32 = 65_535.0;
 const MAX_DPR: f32 = 16.0;
+const MAX_DOWNLINK_MBPS: f32 = 100_000.0;
+const MAX_RTT_MS: u32 = 60_000;
+const MAX_DEVICE_MEMORY_GB: f32 = 1024.0;
 
-/// Parsed MDN `Sec-CH-*` Client Hints snapshot driving initial SSR [`MediaEnv`] evaluation.
+/// Coarse client device/network capability tier derived from HTTP Client Hints or runtime probing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum DeviceTier {
+    /// Save-Data, slow/high-latency network, or low-memory (`<= 2 GiB`) client.
+    Constrained,
+    /// Balanced default capability tier when signals are mixed or absent.
+    #[default]
+    Standard,
+    /// Fast network (`4g` or `>= 5 Mbps`, `RTT < 100 ms`) with ample memory (`>= 4 GiB`).
+    High,
+}
+
+impl DeviceTier {
+    /// Returns the canonical lowercase string token (`"constrained"`, `"standard"`, or `"high"`).
+    #[inline]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Constrained => "constrained",
+            Self::Standard => "standard",
+            Self::High => "high",
+        }
+    }
+
+    /// Parses a case-insensitive [`DeviceTier`] token (`"constrained"`, `"standard"`, `"high"`).
+    #[inline]
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("constrained") {
+            Some(Self::Constrained)
+        } else if trimmed.eq_ignore_ascii_case("standard") {
+            Some(Self::Standard)
+        } else if trimmed.eq_ignore_ascii_case("high") {
+            Some(Self::High)
+        } else {
+            None
+        }
+    }
+}
+
+/// MDN Network Information API effective connection type (`ECT` / `Sec-CH-ECT`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum EffectiveConnectionType {
+    /// `slow-2g`
+    Slow2g,
+    /// `2g`
+    TwoG,
+    /// `3g`
+    ThreeG,
+    /// `4g`
+    FourG,
+}
+
+impl EffectiveConnectionType {
+    /// Returns the canonical MDN token (`"slow-2g"`, `"2g"`, `"3g"`, or `"4g"`).
+    #[inline]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Slow2g => "slow-2g",
+            Self::TwoG => "2g",
+            Self::ThreeG => "3g",
+            Self::FourG => "4g",
+        }
+    }
+
+    /// Parses an RFC 8941 string/token `ECT` / `Sec-CH-ECT` value without heap allocation.
+    #[inline]
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = strip_optional_quotes(raw)?;
+        if s.eq_ignore_ascii_case("slow-2g") {
+            Some(Self::Slow2g)
+        } else if s.eq_ignore_ascii_case("2g") {
+            Some(Self::TwoG)
+        } else if s.eq_ignore_ascii_case("3g") {
+            Some(Self::ThreeG)
+        } else if s.eq_ignore_ascii_case("4g") {
+            Some(Self::FourG)
+        } else {
+            None
+        }
+    }
+}
+
+/// Parsed MDN `Sec-CH-*` Client Hints snapshot driving initial SSR [`MediaEnv`] evaluation
+/// and [`DeviceTier`] classification.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClientHintsSnapshot {
     /// Synthesized [`MediaEnv`] derived from viewport, color-scheme, reduced-motion, and mobile hints.
@@ -43,6 +135,14 @@ pub struct ClientHintsSnapshot {
     pub platform: Option<String>,
     /// `true` when the client sent `Save-Data: on`.
     pub save_data: bool,
+    /// Parsed `ECT` / `Sec-CH-ECT` effective connection type, if valid.
+    pub ect: Option<EffectiveConnectionType>,
+    /// Parsed `Downlink` / `Sec-CH-Downlink` bandwidth estimate in Mbps, if valid.
+    pub downlink_mbps: Option<f32>,
+    /// Parsed `RTT` / `Sec-CH-RTT` round-trip time estimate in milliseconds, if valid.
+    pub rtt_ms: Option<u32>,
+    /// Parsed `Device-Memory` / `Sec-CH-Device-Memory` approximate RAM in GiB, if valid.
+    pub device_memory_gb: Option<f32>,
 }
 
 /// Parses an RFC 8941 Structured Field string or bare token value, stripping optional
@@ -99,14 +199,47 @@ fn parse_sf_bool(raw: &str) -> Option<bool> {
     }
 }
 
-/// Parses a positive finite Structured Field numeric hint (`Sec-CH-Viewport-Width`,
-/// `Sec-CH-Viewport-Height`, `Sec-CH-DPR`), rejecting non-finite, negative, zero, or out-of-range
-/// values.
-fn parse_positive_hint_f32(raw: &str, max_value: f32) -> Option<f32> {
+/// Strips optional surrounding whitespace and matching RFC 8941 double quotes without allocating.
+#[inline]
+fn strip_optional_quotes(raw: &str) -> Option<&str> {
     let mut s = raw.trim();
-    if let Some(inner) = s.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
-        s = inner.trim();
+    if let Some(rest) = s.strip_prefix('"') {
+        s = rest.strip_suffix('"')?.trim();
     }
+    if s.is_empty() || s.chars().any(char::is_control) {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+/// Parses a non-negative finite Structured Field numeric hint (`Downlink`), rejecting non-finite,
+/// negative, or out-of-range values without heap allocation.
+fn parse_non_negative_hint_f32(raw: &str, max_value: f32) -> Option<f32> {
+    let s = strip_optional_quotes(raw)?;
+    let val = parse_f32(s)?;
+    if val.is_finite() && val >= 0.0 && val <= max_value {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+/// Parses a non-negative integer Structured Field hint (`RTT`) in milliseconds without heap allocation.
+fn parse_hint_u32(raw: &str, max_value: u32) -> Option<u32> {
+    let s = strip_optional_quotes(raw)?;
+    if !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let val: u32 = s.parse().ok()?;
+    (val <= max_value).then_some(val)
+}
+
+/// Parses a positive finite Structured Field numeric hint (`Sec-CH-Viewport-Width`,
+/// `Sec-CH-Viewport-Height`, `Sec-CH-DPR`, `Device-Memory`), rejecting non-finite, negative, zero,
+/// or out-of-range values.
+fn parse_positive_hint_f32(raw: &str, max_value: f32) -> Option<f32> {
+    let s = strip_optional_quotes(raw)?;
     let val = parse_f32(s)?;
     if val.is_finite() && val > 0.0 && val <= max_value {
         Some(val)
@@ -180,12 +313,32 @@ impl ClientHintsSnapshot {
                     snap.platform = Some(platform);
                 }
             } else if name.eq_ignore_ascii_case("save-data")
-                && let Some(val) = parse_sf_string(raw_value)
+                && let Some(val) = strip_optional_quotes(raw_value)
             {
                 if val.eq_ignore_ascii_case("on") {
                     snap.save_data = true;
                 } else if val.eq_ignore_ascii_case("off") {
                     snap.save_data = false;
+                }
+            } else if name.eq_ignore_ascii_case("ect") || name.eq_ignore_ascii_case("sec-ch-ect") {
+                if let Some(ect) = EffectiveConnectionType::parse(raw_value) {
+                    snap.ect = Some(ect);
+                }
+            } else if name.eq_ignore_ascii_case("downlink")
+                || name.eq_ignore_ascii_case("sec-ch-downlink")
+            {
+                if let Some(downlink) = parse_non_negative_hint_f32(raw_value, MAX_DOWNLINK_MBPS) {
+                    snap.downlink_mbps = Some(downlink);
+                }
+            } else if name.eq_ignore_ascii_case("rtt") || name.eq_ignore_ascii_case("sec-ch-rtt") {
+                if let Some(rtt) = parse_hint_u32(raw_value, MAX_RTT_MS) {
+                    snap.rtt_ms = Some(rtt);
+                }
+            } else if name.eq_ignore_ascii_case("device-memory")
+                || name.eq_ignore_ascii_case("sec-ch-device-memory")
+            {
+                if let Some(mem) = parse_positive_hint_f32(raw_value, MAX_DEVICE_MEMORY_GB) {
+                    snap.device_memory_gb = Some(mem);
                 }
             }
         }
@@ -201,6 +354,35 @@ impl ClientHintsSnapshot {
         }
 
         snap
+    }
+
+    /// Classifies the client into a coarse [`DeviceTier`] based on parsed network and hardware hints.
+    #[inline]
+    #[must_use]
+    pub fn device_tier(&self) -> DeviceTier {
+        if self.save_data
+            || matches!(
+                self.ect,
+                Some(
+                    EffectiveConnectionType::Slow2g
+                        | EffectiveConnectionType::TwoG
+                        | EffectiveConnectionType::ThreeG
+                )
+            )
+            || self.downlink_mbps.is_some_and(|d| d < 2.0)
+            || self.rtt_ms.is_some_and(|r| r > 250)
+            || self.device_memory_gb.is_some_and(|m| m <= 2.0)
+        {
+            return DeviceTier::Constrained;
+        }
+        if (self.ect == Some(EffectiveConnectionType::FourG)
+            || self.downlink_mbps.is_some_and(|d| d >= 5.0))
+            && self.rtt_ms.is_none_or(|r| r < 100)
+            && self.device_memory_gb.is_some_and(|m| m >= 4.0)
+        {
+            return DeviceTier::High;
+        }
+        DeviceTier::Standard
     }
 }
 

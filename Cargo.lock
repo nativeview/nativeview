@@ -8298,6 +8298,7 @@ dependencies = [
  "brotli-decompressor",
  "flate2",
  "nativeview-hash",
+ "nativeview-tables",
  "nativeview-workspace-hack",
  "oxc",
  "regex",

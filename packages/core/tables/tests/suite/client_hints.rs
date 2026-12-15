@@ -2,7 +2,8 @@
 //! (`nativeview_tables::client_hints` and `nativeview_tables::media` re-exports).
 
 use nativeview_tables::client_hints::{
-    ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
+    ClientHintsSnapshot, DeviceTier, EffectiveConnectionType, SSR_ACCEPT_CH_HEADER,
+    SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
 use nativeview_tables::media::{
     ClientHintsSnapshot as MediaClientHintsSnapshot, MediaEnv,
@@ -25,12 +26,17 @@ fn header_constants_match_mdn_spec_and_reexport_from_media() {
         "Sec-CH-DPR",
         "Sec-CH-UA-Mobile",
         "Sec-CH-UA-Platform",
+        "Save-Data",
+        "ECT",
+        "Device-Memory",
     ] {
         assert!(
             SSR_ACCEPT_CH_HEADER.contains(token),
             "Accept-CH missing {token}"
         );
     }
+    assert!(!SSR_VARY_HEADER.contains("Downlink"));
+    assert!(!SSR_VARY_HEADER.contains("RTT"));
     assert_eq!(
         SSR_CRITICAL_CH_HEADER,
         "Sec-CH-Prefers-Color-Scheme, Sec-CH-Viewport-Width"
@@ -167,4 +173,92 @@ fn malformed_and_hostile_headers_never_panic_and_preserve_safe_defaults() {
 
     let snap = ClientHintsSnapshot::from_headers(headers);
     assert_eq!(snap, ClientHintsSnapshot::default());
+    assert_eq!(snap.device_tier(), DeviceTier::Standard);
+}
+
+#[test]
+fn parses_network_and_device_memory_hints_and_classifies_device_tier() {
+    assert_eq!(DeviceTier::default(), DeviceTier::Standard);
+    for (tier, s) in [
+        (DeviceTier::Constrained, "constrained"),
+        (DeviceTier::Standard, "standard"),
+        (DeviceTier::High, "high"),
+    ] {
+        assert_eq!(tier.as_str(), s);
+        assert_eq!(DeviceTier::parse(s), Some(tier));
+        assert_eq!(DeviceTier::parse(&s.to_ascii_uppercase()), Some(tier));
+    }
+    assert_eq!(DeviceTier::parse("ultra"), None);
+
+    // High tier via ECT=4g + low RTT + >=4 GiB memory.
+    let high = ClientHintsSnapshot::from_headers([
+        ("ECT", "4g"),
+        ("Downlink", "10"),
+        ("RTT", "50"),
+        ("Device-Memory", "8"),
+    ]);
+    assert_eq!(high.ect, Some(EffectiveConnectionType::FourG));
+    assert_eq!(high.downlink_mbps, Some(10.0));
+    assert_eq!(high.rtt_ms, Some(50));
+    assert_eq!(high.device_memory_gb, Some(8.0));
+    assert_eq!(high.device_tier(), DeviceTier::High);
+
+    // High tier via Sec-CH-* prefixed variants without RTT (RTT None counts as <100).
+    let high_prefixed = ClientHintsSnapshot::from_headers([
+        ("Sec-CH-Downlink", "\"5.5\""),
+        ("Sec-CH-Device-Memory", "4"),
+    ]);
+    assert_eq!(high_prefixed.downlink_mbps, Some(5.5));
+    assert_eq!(high_prefixed.device_memory_gb, Some(4.0));
+    assert_eq!(high_prefixed.device_tier(), DeviceTier::High);
+
+    // Standard when RTT is 100..=250 (too high for High, not >250 for Constrained).
+    let mid_rtt = ClientHintsSnapshot::from_headers([
+        ("Sec-CH-ECT", "\"4g\""),
+        ("Sec-CH-RTT", "150"),
+        ("Sec-CH-Device-Memory", "8"),
+    ]);
+    assert_eq!(mid_rtt.device_tier(), DeviceTier::Standard);
+
+    // Standard when memory is missing even on 4g.
+    let no_mem = ClientHintsSnapshot::from_headers([("ECT", "4g"), ("RTT", "50")]);
+    assert_eq!(no_mem.device_tier(), DeviceTier::Standard);
+
+    // Constrained triggers: Save-Data, slow-2g/2g/3g, downlink < 2, rtt > 250, memory <= 2.
+    for (label, headers) in [
+        ("save-data overrides high", vec![("Save-Data", "on"), ("ECT", "4g"), ("Device-Memory", "8")]),
+        ("slow-2g", vec![("ECT", "slow-2g")]),
+        ("2g", vec![("Sec-CH-ECT", "\"2g\"")]),
+        ("3g", vec![("ECT", "3g"), ("Device-Memory", "8")]),
+        ("low downlink", vec![("Downlink", "1.5")]),
+        ("zero downlink", vec![("Downlink", "0")]),
+        ("high rtt", vec![("RTT", "251"), ("ECT", "4g"), ("Device-Memory", "8")]),
+        ("low memory 2gb", vec![("Device-Memory", "2"), ("ECT", "4g")]),
+        ("low memory 0.5gb", vec![("Sec-CH-Device-Memory", "0.5")]),
+    ] {
+        let snap = ClientHintsSnapshot::from_headers(headers);
+        assert_eq!(
+            snap.device_tier(),
+            DeviceTier::Constrained,
+            "expected Constrained for {label}"
+        );
+    }
+
+    // Malformed network/memory hints are ignored safely.
+    let bad = ClientHintsSnapshot::from_headers([
+        ("ECT", "5g"),
+        ("Sec-CH-ECT", "\"\""),
+        ("Downlink", "-1.0"),
+        ("Sec-CH-Downlink", "NaN"),
+        ("Downlink", "999999"),
+        ("RTT", "-50"),
+        ("Sec-CH-RTT", "50.5"),
+        ("RTT", "999999"),
+        ("Device-Memory", "0"),
+        ("Sec-CH-Device-Memory", "-4"),
+        ("Device-Memory", "Infinity"),
+        ("Device-Memory", "99999"),
+    ]);
+    assert_eq!(bad, ClientHintsSnapshot::default());
+    assert_eq!(bad.device_tier(), DeviceTier::Standard);
 }

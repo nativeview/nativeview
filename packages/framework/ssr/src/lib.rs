@@ -77,9 +77,11 @@ use base64::Engine as _;
 use nativeview_backend_web::StreamingError;
 use nativeview_query::DehydrateError;
 
+pub use nativeview_tables::ClientHintsSnapshot;
 pub use nativeview_web_pack::boot_plan::{
-    EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
-    IslandAssetSpec, PreconnectOrigin, SpeculationPolicy, WebBootPlan, WebHydrationMode,
+    AdaptiveBootPolicy, DeviceTier, EarlyCacheMode, EarlyCredentials, EarlyFetchMethod,
+    EarlyFetchSpec, EarlySyncSpec, IslandAssetSpec, PreconnectOrigin, SpeculationPolicy,
+    WebBootPlan, WebHydrationMode,
 };
 pub use options::{
     SsrLocalPoolConfig, SsrPageOptions, StreamPlan, DEFAULT_CHANNEL_CAPACITY,

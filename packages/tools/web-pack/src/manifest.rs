@@ -157,29 +157,38 @@ impl AssetManifest {
     /// - `"/nv"` -> `"/nv/assets/..."`
     /// - `"."` or `"./"` -> `"./assets/..."`
     pub fn head_preload_tags(&self, base_prefix: &str) -> String {
-        self.head_preload_entries(base_prefix)
+        self.head_preload_entries(base_prefix, true)
             .into_iter()
             .map(|(_, _, tag)| tag)
             .collect::<Vec<_>>()
             .join("\n")
     }
 
-    /// Returns `(raw_href, escaped_href, link_tag_html)` tuples for every preload link in order.
-    pub(crate) fn head_preload_entries(&self, base_prefix: &str) -> Vec<(String, String, String)> {
+    /// Returns `(raw_href, escaped_href, link_tag_html)` tuples for preload links in order.
+    /// When `include_non_critical` is `false`, secondary chunks and external fonts are omitted.
+    pub(crate) fn head_preload_entries(
+        &self,
+        base_prefix: &str,
+        include_non_critical: bool,
+    ) -> Vec<(String, String, String)> {
         let mut entries = Vec::with_capacity(
             1 + self.chunks.len() + usize::from(self.wasm.is_some()) + self.fonts.len(),
         );
         entries.push(format_modulepreload(base_prefix, &self.entry));
-        for chunk in &self.chunks {
-            entries.push(format_modulepreload(base_prefix, chunk));
+        if include_non_critical {
+            for chunk in &self.chunks {
+                entries.push(format_modulepreload(base_prefix, chunk));
+            }
         }
         if let Some(wasm) = &self.wasm {
             entries.push(format_wasm_preload(base_prefix, wasm));
         }
-        for preload in self.font_preloads(base_prefix) {
-            let escaped = escape_attr(&preload.href);
-            let tag = preload.to_link_tag();
-            entries.push((preload.href, escaped, tag));
+        if include_non_critical {
+            for preload in self.font_preloads(base_prefix) {
+                let escaped = escape_attr(&preload.href);
+                let tag = preload.to_link_tag();
+                entries.push((preload.href, escaped, tag));
+            }
         }
         entries
     }
@@ -253,13 +262,23 @@ impl AssetManifest {
     /// Rejects any entry whose resolved URI contains ASCII control characters (`< 0x20` / `0x7f`)
     /// and percent-encodes `<`, `>`, and spaces inside RFC 8288 `<target-URI>`.
     pub fn early_hints_link_header(&self, base_path: &str) -> String {
+        self.early_hints_link_header_filtered(base_path, true)
+    }
+
+    pub(crate) fn early_hints_link_header_filtered(
+        &self,
+        base_path: &str,
+        include_non_critical: bool,
+    ) -> String {
         let mut entries = Vec::with_capacity(1 + self.chunks.len() + usize::from(self.wasm.is_some()));
         if let Some(uri) = format_link_target_uri(base_path, &self.entry.path) {
             entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
         }
-        for chunk in &self.chunks {
-            if let Some(uri) = format_link_target_uri(base_path, &chunk.path) {
-                entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
+        if include_non_critical {
+            for chunk in &self.chunks {
+                if let Some(uri) = format_link_target_uri(base_path, &chunk.path) {
+                    entries.push(format!("<{uri}>; rel=modulepreload; crossorigin"));
+                }
             }
         }
         if let Some(wasm) = &self.wasm
@@ -267,15 +286,17 @@ impl AssetManifest {
         {
             entries.push(format!("<{uri}>; rel=preload; as=fetch; crossorigin"));
         }
-        for font in self.fonts.iter().filter(|f| f.needs_critical_preload()) {
-            if let Some(asset) = font.external_asset()
-                && is_safe_link_mime(&font.mime)
-                && let Some(uri) = format_link_target_uri(base_path, &asset.path)
-            {
-                entries.push(format!(
-                    "<{uri}>; rel=preload; as=font; type={}; crossorigin; fetchpriority=high",
-                    font.mime
-                ));
+        if include_non_critical {
+            for font in self.fonts.iter().filter(|f| f.needs_critical_preload()) {
+                if let Some(asset) = font.external_asset()
+                    && is_safe_link_mime(&font.mime)
+                    && let Some(uri) = format_link_target_uri(base_path, &asset.path)
+                {
+                    entries.push(format!(
+                        "<{uri}>; rel=preload; as=font; type={}; crossorigin; fetchpriority=high",
+                        font.mime
+                    ));
+                }
             }
         }
         entries.join(", ")

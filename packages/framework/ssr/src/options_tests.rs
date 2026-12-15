@@ -155,3 +155,64 @@ fn page_options_hydration_mode_forwards_islands_and_disables_parent_replay() {
     assert!(!static_html.contains("data-nv-replay"), "{static_html}");
     assert!(!static_html.contains("app.112233445566.js"), "{static_html}");
 }
+
+#[test]
+fn client_hints_and_device_tier_adapt_boot_plan_speculation_preloads_and_nonce() {
+    let mut manifest = sample_manifest();
+    manifest.chunks.push(AssetRecord {
+        path: "assets/chunk.77889900aabb.js".to_owned(),
+        hash: "77889900aabb".to_owned(),
+        raw_bytes: 256,
+        gz_bytes: None,
+        br_bytes: None,
+        integrity: None,
+    });
+
+    let constrained_hints = ClientHintsSnapshot::from_headers([("Save-Data", "on")]);
+    assert_eq!(constrained_hints.device_tier(), DeviceTier::Constrained);
+
+    // Order A: client hints before asset manifest.
+    let page_a = SsrPageOptions::new("ConstrainedA", dummy_backend)
+        .with_style_nonce("nonce-xyz")
+        .with_client_hints(&constrained_hints)
+        .with_asset_manifest(&manifest, "/");
+    // Order B: asset manifest before client hints.
+    let page_b = SsrPageOptions::new("ConstrainedB", dummy_backend)
+        .with_style_nonce("nonce-xyz")
+        .with_asset_manifest(&manifest, "/")
+        .with_client_hints(&constrained_hints);
+
+    for page in [&page_a, &page_b] {
+        assert_eq!(page.device_tier, Some(DeviceTier::Constrained));
+        assert!(page.extra_modulepreload_srcs.is_empty());
+        let link = page.early_hints_link_header().expect("link header");
+        assert!(link.contains("/assets/app.112233445566.js"), "{link}");
+        assert!(!link.contains("chunk.77889900aabb.js"), "{link}");
+
+        let html = ReactiveSsr::render_to_string(page, || Text("Constrained")).expect("render");
+        assert!(!html.contains("speculationrules"), "{html}");
+        assert!(!html.contains("chunk.77889900aabb.js"), "{html}");
+        assert!(html.contains("/assets/app.112233445566.js"), "{html}");
+        assert!(
+            html.contains("<script data-nv-device-tier nonce=\"nonce-xyz\">"),
+            "{html}"
+        );
+    }
+
+    // High tier keeps speculation + chunks and respects AdaptiveBootPolicy::Disabled.
+    let high_hints = ClientHintsSnapshot::from_headers([
+        ("ECT", "4g"),
+        ("RTT", "50"),
+        ("Device-Memory", "8"),
+    ]);
+    let high_page = SsrPageOptions::new("High", dummy_backend)
+        .with_asset_manifest(&manifest, "/")
+        .with_client_hints(&high_hints)
+        .with_adaptive_boot(AdaptiveBootPolicy::Disabled);
+    assert_eq!(high_page.device_tier, Some(DeviceTier::High));
+    assert_eq!(high_page.extra_modulepreload_srcs.len(), 1);
+    let high_html = ReactiveSsr::render_to_string(&high_page, || Text("High")).expect("render");
+    assert!(high_html.contains("speculationrules"), "{high_html}");
+    assert!(high_html.contains("chunk.77889900aabb.js"), "{high_html}");
+    assert!(!high_html.contains("data-nv-device-tier"), "{high_html}");
+}

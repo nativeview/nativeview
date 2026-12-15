@@ -23,6 +23,7 @@ wasip2 = ["dep:nativeview-http-wasip2"]
 nativeview-abi = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false }
 nativeview-web-html = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
@@ -43,7 +44,6 @@ http-body-util = { workspace = true }
 hyper = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-style = { workspace = true }
-nativeview-tables = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 

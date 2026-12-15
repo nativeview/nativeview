@@ -117,6 +117,14 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
         out.push_str(&spec);
         out.push('\n');
     }
+    if let Some(adaptive) = page
+        .boot_plan
+        .as_ref()
+        .and_then(|plan| plan.adaptive_boot_script_tag(page.style_nonce.as_deref()))
+    {
+        out.push_str(&adaptive);
+        out.push('\n');
+    }
 }
 
 pub(crate) fn render_fast_path_html(

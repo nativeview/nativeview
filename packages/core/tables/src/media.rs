@@ -9,7 +9,8 @@ pub use nativeview_abi::ColorScheme;
 pub use nativeview_store::RowPatch;
 
 pub use crate::client_hints::{
-    ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
+    ClientHintsSnapshot, DeviceTier, EffectiveConnectionType, SSR_ACCEPT_CH_HEADER,
+    SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
 pub use crate::tables::{Display, FlexWrap, Overflow, TextAlign};
 

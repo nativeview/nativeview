@@ -23,6 +23,8 @@ static EARLY_START_SCRIPT_RE: LazyLock<Option<Regex>> =
 static SPECULATION_SCRIPT_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r#"(?is)<script\b[^>]*\btype\s*=\s*(?:"speculationrules"|'speculationrules'|speculationrules\b)"#).ok()
 });
+static ADAPTIVE_BOOT_SCRIPT_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*\bdata-nv-device-tier\b").ok());
 static CLOSE_HEAD_RE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)</head>").ok());
 static OPEN_HEAD_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<head(?:\s[^>]*)?>").ok());
@@ -115,6 +117,15 @@ pub fn rewrite_standalone_html_with_plan(
             .is_some_and(|re| re.is_match(&rewritten));
         if !has_speculation {
             missing_tags.push(spec_tag);
+        }
+    }
+
+    if let Some(adaptive_tag) = plan.adaptive_boot_script_tag(None) {
+        let has_adaptive = ADAPTIVE_BOOT_SCRIPT_RE
+            .as_ref()
+            .is_some_and(|re| re.is_match(&rewritten));
+        if !has_adaptive {
+            missing_tags.push(adaptive_tag);
         }
     }
 
