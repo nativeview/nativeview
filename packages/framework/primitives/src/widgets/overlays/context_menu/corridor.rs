@@ -45,7 +45,7 @@ impl MenuLevelContext {
     }
 
     #[cfg(feature = "overlays")]
-    fn current_rects(&self) -> (Option<Rect>, Option<Rect>, Vec<Rect>) {
+    fn current_rects(&self, desc_buf: &mut [Rect; 8]) -> (Option<Rect>, Option<Rect>, usize) {
         let trig = self
             .active_sub_trigger_rect
             .borrow()
@@ -56,16 +56,16 @@ impl MenuLevelContext {
             .borrow()
             .and_then(|s| untrack(|| s.get()))
             .map(layout_to_rect);
-        let mut descendants = Vec::new();
-        if let Some(child) = self.active_sub_level.borrow().clone() {
-            child.collect_descendant_rects(&mut descendants, 0);
+        let mut count = 0usize;
+        if let Some(child) = self.active_sub_level.borrow().as_ref() {
+            child.collect_descendant_rects(desc_buf, &mut count);
         }
-        (trig, content, descendants)
+        (trig, content, count)
     }
 
     #[cfg(feature = "overlays")]
-    fn collect_descendant_rects(&self, out: &mut Vec<Rect>, depth: usize) {
-        if depth >= 8 || untrack(|| self.open_sub.get()).is_none() {
+    fn collect_descendant_rects(&self, out: &mut [Rect; 8], count: &mut usize) {
+        if *count >= out.len() || untrack(|| self.open_sub.get()).is_none() {
             return;
         }
         if let Some(r) = self
@@ -73,22 +73,12 @@ impl MenuLevelContext {
             .borrow()
             .and_then(|s| untrack(|| s.get()))
         {
-            out.push(layout_to_rect(r));
+            out[*count] = layout_to_rect(r);
+            *count += 1;
         }
-        if let Some(child) = self.active_sub_level.borrow().clone() {
-            child.collect_descendant_rects(out, depth + 1);
+        if let Some(child) = self.active_sub_level.borrow().as_ref() {
+            child.collect_descendant_rects(out, count);
         }
-    }
-
-    #[cfg(feature = "overlays")]
-    fn commit_pending_cb(&self) -> Callback<()> {
-        let lvl = self.clone();
-        Callback::new(move |()| {
-            let pending = lvl.pending_hover.borrow_mut().take();
-            if let Some(h) = pending {
-                lvl.commit_hover(h);
-            }
-        })
     }
 
     #[cfg(feature = "overlays")]
@@ -102,9 +92,9 @@ impl MenuLevelContext {
         if untrack(|| self.open_sub.get()).as_deref() != Some(sub_id) {
             return;
         }
-        let (trig, content, _) = self.current_rects();
-        let commit_cb = self.commit_pending_cb();
-        let _ = self.corridor.arm(sample, trig, content, commit_cb);
+        let mut buf = [Rect::default(); 8];
+        let (trig, content, _) = self.current_rects(&mut buf);
+        let _ = self.corridor.arm(sample, trig, content, self.commit_pending);
     }
 
     #[cfg(feature = "overlays")]
@@ -118,11 +108,11 @@ impl MenuLevelContext {
         }
         if self.corridor.is_active() {
             *self.pending_hover.borrow_mut() = Some(hover);
-            let (trig, content, desc) = self.current_rects();
-            let commit_cb = self.commit_pending_cb();
+            let mut buf = [Rect::default(); 8];
+            let (trig, content, n) = self.current_rects(&mut buf);
             match self
                 .corridor
-                .on_pointer_move(sample, trig, content, &desc, commit_cb)
+                .on_pointer_move(sample, trig, content, &buf[..n], self.commit_pending)
             {
                 CorridorDecision::Hold { .. } => {}
                 CorridorDecision::InsideTarget => self.clear_corridor(),
@@ -142,11 +132,11 @@ impl MenuLevelContext {
         if !self.corridor.is_active() {
             return;
         }
-        let (trig, content, desc) = self.current_rects();
-        let commit_cb = self.commit_pending_cb();
+        let mut buf = [Rect::default(); 8];
+        let (trig, content, n) = self.current_rects(&mut buf);
         match self
             .corridor
-            .on_pointer_move(sample, trig, content, &desc, commit_cb)
+            .on_pointer_move(sample, trig, content, &buf[..n], self.commit_pending)
         {
             CorridorDecision::Hold { .. } | CorridorDecision::Inactive => {}
             CorridorDecision::InsideTarget => self.clear_corridor(),
@@ -158,12 +148,17 @@ impl MenuLevelContext {
         }
     }
 
+    /// Click priority on a sibling item: cancels corridor and commits hover immediately.
+    /// Returns `true` when the corridor was active and committed on `PointerDown`.
     #[cfg(feature = "overlays")]
-    pub fn handle_item_pointer_down(&self, pointer_id: u32, hover: PendingHover) {
+    pub fn handle_item_pointer_down(&self, pointer_id: u32, hover: PendingHover) -> bool {
         if self.corridor.is_active() {
             let _ = self.corridor.on_pointer_down(pointer_id);
             self.pending_hover.borrow_mut().take();
             self.commit_hover(hover);
+            true
+        } else {
+            false
         }
     }
 

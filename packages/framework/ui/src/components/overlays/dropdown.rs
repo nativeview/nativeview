@@ -240,6 +240,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                     };
 
                     let mut key_mods = ModifierList::new();
+                    nativeview_primitives::menu::attach_leaf_corridor_modifiers(&mut key_mods);
                     key_mods.push(WhenModifier::new(
                         move || !is_disabled(),
                         move || TypedEventModifier::<Interaction> {
@@ -355,11 +356,15 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                 },
             );
 
+            let mut panel_corridor_mods = ModifierList::new();
+            nativeview_primitives::menu::attach_panel_corridor_modifier(&mut panel_corridor_mods);
+
             Node::new()
                 .debug_id(mid_inner.clone())
                 .test_id(mid_inner)
                 .data_slot("dropdown-menu-content")
                 .with(menu_mod)
+                .with(panel_corridor_mods)
                 .aria(AriaProps::new().role(AriaRole::Menu))
                 .with(
                     InteractionProps::new()

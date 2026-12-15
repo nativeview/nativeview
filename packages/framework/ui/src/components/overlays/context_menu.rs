@@ -182,6 +182,8 @@ pub fn ContextMenu(
     }));
 
     let base_for_items = base_id.clone();
+    let sc_for_content = slot_content.clone();
+    let sc_for_subs = slot_content;
     let trigger_view = cm::Trigger::builder()
         .id(trigger_id.clone())
         .test_id(trigger_id)
@@ -203,11 +205,12 @@ pub fn ContextMenu(
         .class(Prop::Derived(Box::new(move || {
             resolve_cm(false, false, false)
                 .content
-                .merge(slot_content.clone())
+                .merge(sc_for_content.clone())
         })))
         .nv_style(TypedStyle::new().z_index(Layer::Popover.z()))
         .children(ChildrenFn::new(move || {
             let b_id = base_for_items.clone();
+            let sc_parent = sc_for_subs.clone();
             let si = slot_item.clone();
             let sil = slot_item_label.clone();
             AnyView::new(For::new(
@@ -233,7 +236,9 @@ pub fn ContextMenu(
                     let active_id_label = item_test_id.clone();
                     let si_row = si.clone();
                     let sil_row = sil.clone();
+                    let sil_sub = sil_row.clone();
                     let sel_id = item_id.clone();
+                    let sc_sub = sc_parent.clone();
 
                     let label_view = Text(move || row.with(|it| it.label.clone()))
                         .data_slot("context-menu-item-label")
@@ -245,6 +250,102 @@ pub fn ContextMenu(
                                 .item_label
                                 .merge(sil_row.clone())
                         });
+
+                    if row.peek().is_submenu() {
+                        let sub_kids = row.peek().children;
+                        let sub_id = format!("{b_id}-sub-{item_id}");
+                        let sub_tid = format!("{b_id}-sub-content-{item_id}");
+                        let si_sub = si_row.clone();
+                        let b_sub = b_id.clone();
+                        let trig_body = Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .flex_row()
+                                    .justify_content(
+                                        nativeview_tables::tables::JustifyContent::SpaceBetween
+                                            .into(),
+                                    )
+                                    .align_items(
+                                        nativeview_tables::tables::AlignItems::Center.into(),
+                                    )
+                                    .width(nativeview_abi::Dimension::Percent(100.0)),
+                            )
+                            .child(label_view)
+                            .child(Text("\u{25B8}"));
+                        return AnyView::new(
+                            cm::Sub::builder()
+                                .id(sub_id)
+                                .children(AnyView::new((
+                                    cm::SubTrigger::builder()
+                                        .id(item_test_id.clone())
+                                        .test_id(item_test_id)
+                                        .disabled(Prop::Derived(Box::new(move || {
+                                            row.with(|it| it.disabled)
+                                        })))
+                                        .class(Prop::Derived(Box::new(move || {
+                                            let (is_dis, is_dest) =
+                                                row.with(|it| (it.disabled, it.destructive));
+                                            let is_active = !is_dis
+                                                && cm::use_context_menu_item_active(
+                                                    &active_id_item,
+                                                );
+                                            resolve_cm(is_active, is_dest, is_dis)
+                                                .item
+                                                .merge(si_row.clone())
+                                        })))
+                                        .children(AnyView::new(trig_body))
+                                        .build(),
+                                    cm::SubContent::builder()
+                                        .test_id(sub_tid)
+                                        .class(Prop::Derived(Box::new(move || {
+                                            resolve_cm(false, false, false)
+                                                .content
+                                                .merge(sc_sub.clone())
+                                        })))
+                                        .nv_style(TypedStyle::new().z_index(Layer::Popover.z()))
+                                        .children(ChildrenFn::new(move || {
+                                            let mut out: Vec<AnyView> =
+                                                Vec::with_capacity(sub_kids.len());
+                                            for kid in &sub_kids {
+                                                let kid_id = kid.id.clone();
+                                                let kid_tid = format!("{b_sub}-item-{kid_id}");
+                                                let mut attrs = MenuActionAttributes::NONE;
+                                                if kid.disabled {
+                                                    attrs |= MenuActionAttributes::DISABLED;
+                                                }
+                                                if kid.destructive {
+                                                    attrs |= MenuActionAttributes::DESTRUCTIVE;
+                                                }
+                                                let slots_k = resolve_cm(
+                                                    false,
+                                                    kid.destructive,
+                                                    kid.disabled,
+                                                );
+                                                let lbl = Text(kid.label.clone())
+                                                    .data_slot("context-menu-item-label")
+                                                    .class(
+                                                        slots_k.item_label.merge(sil_sub.clone()),
+                                                    );
+                                                let mut b = cm::Item::builder()
+                                                    .id(kid_tid.clone())
+                                                    .test_id(kid_tid)
+                                                    .attributes(attrs)
+                                                    .class(slots_k.item.merge(si_sub.clone()))
+                                                    .children(AnyView::new(lbl));
+                                                if let Some(cb) = on_select {
+                                                    b = b.on_select(move |()| {
+                                                        let _ = cb.try_call(kid_id.clone());
+                                                    });
+                                                }
+                                                out.push(AnyView::new(b.build()));
+                                            }
+                                            AnyView::new(out)
+                                        }))
+                                        .build(),
+                                )))
+                                .build(),
+                        );
+                    }
 
                     let mut item_builder = cm::Item::builder()
                         .id(item_test_id.clone())
@@ -264,7 +365,7 @@ pub fn ContextMenu(
                             let _ = cb.try_call(sel_id.clone());
                         });
                     }
-                    item_builder.build()
+                    AnyView::new(item_builder.build())
                 },
             ))
         }))

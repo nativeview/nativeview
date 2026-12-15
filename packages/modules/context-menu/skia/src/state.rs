@@ -146,6 +146,8 @@ impl ContextMenuPopupState {
                 self.unemitted_deferred.push(deferred_id);
             }
         }
+        self.cascade = None;
+        self.last_pointer = None;
         self.rebuild_layout();
         if self
             .active_row
@@ -195,14 +197,15 @@ impl ContextMenuPopupState {
     /// desktop cascading submenus; returns `true` when focus or cascade state changed.
     pub fn handle_pointer_move(&mut self, x: f32, y: f32) -> bool {
         let cur = Point::new(x, y);
-        if let Some(cas) = self.cascade.as_mut()
-            && let Some(cidx) = cas.hit_test(x, y)
-        {
-            self.last_pointer = None;
-            let next = cas.rows[cidx].kind.is_interactive().then_some(cidx);
-            let changed = next != cas.active_row;
-            cas.active_row = next;
-            return changed;
+        if let Some(cas) = self.cascade.as_mut() {
+            if let Some(cidx) = cas.hit_test(x, y) {
+                self.last_pointer = None;
+                let next = cas.rows[cidx].kind.is_interactive().then_some(cidx);
+                let changed = next != cas.active_row;
+                cas.active_row = next;
+                return changed;
+            }
+            cas.active_row = None;
         }
 
         let next = self
@@ -214,6 +217,9 @@ impl ContextMenuPopupState {
                 matches!(self.rows[i].kind, SkiaMenuRowKind::Submenu { id, .. } if id == cas.submenu_id)
             });
             if !hovered_same_sub && cas.holds_pointer(cur, anchor) {
+                if cas.moved_closer(cur, anchor) {
+                    self.last_pointer = Some(cur);
+                }
                 return false;
             }
         }
@@ -260,10 +266,15 @@ impl ContextMenuPopupState {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool {
-        if let Some(cas) = self.cascade.as_ref()
-            && let Some(cidx) = cas.hit_test(x, y)
-            && let Some(row) = cas.rows.get(cidx).cloned()
-        {
+        if let Some((cas_sub_id, row)) = self.cascade.as_ref().and_then(|cas| {
+            let cidx = cas.hit_test(x, y)?;
+            Some((cas.submenu_id, cas.rows.get(cidx)?.clone()))
+        }) {
+            self.cascade = None;
+            self.last_pointer = None;
+            if matches!(row.kind, SkiaMenuRowKind::Submenu { .. }) {
+                self.submenu_path.push(cas_sub_id);
+            }
             return self.activate_row_kind(row.kind, surface, timestamp, events);
         }
         self.cascade = None;
@@ -317,7 +328,9 @@ impl ContextMenuPopupState {
                 {
                     let sub_id = *id;
                     self.submenu_path.push(sub_id);
-                    self.rebuild_layout();
+                    self.cascade = None;
+        self.last_pointer = None;
+        self.rebuild_layout();
                     self.active_row = self.rows.iter().position(|r| r.kind.is_interactive());
                 }
                 true
@@ -370,7 +383,9 @@ impl ContextMenuPopupState {
             }
             SkiaMenuRowKind::Submenu { id, .. } => {
                 self.submenu_path.push(id);
-                self.rebuild_layout();
+                self.cascade = None;
+        self.last_pointer = None;
+        self.rebuild_layout();
                 self.active_row = self.rows.iter().position(|r| r.kind.is_interactive());
                 true
             }
@@ -384,7 +399,9 @@ impl ContextMenuPopupState {
 
     fn pop_submenu(&mut self) {
         if let Some(closed) = self.submenu_path.pop() {
-            self.rebuild_layout();
+            self.cascade = None;
+        self.last_pointer = None;
+        self.rebuild_layout();
             self.active_row = self
                 .rows
                 .iter()

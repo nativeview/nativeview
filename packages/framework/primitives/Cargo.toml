@@ -51,11 +51,24 @@ criterion = { workspace = true }
 
 [[test]]
 name = "zero_alloc"
-required-features = ["button", "text-input"]
+required-features = ["button", "text-input", "overlays"]
+
+[[test]]
+name = "hover_corridor"
+required-features = ["overlays"]
+
+[[test]]
+name = "context_menu_corridor"
+required-features = ["context-menu", "overlays"]
+
+[[test]]
+name = "menu_submenu"
+required-features = ["button", "overlays"]
 
 [[bench]]
 name = "primitives"
 harness = false
+required-features = ["overlays"]
 
 [lints]
 workspace = true

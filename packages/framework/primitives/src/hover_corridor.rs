@@ -275,8 +275,8 @@ impl HoverCorridor {
 
         // Side-agnostic directional intent & monotone funnel advancement: Euclidean distance
         // to `tr` strictly decreases when approaching from any side (LTR, RTL, top, bottom, flip).
-        let prev_dist = dist_to_rect(self.anchor, tr);
-        let cur_dist = dist_to_rect(sample.pos, tr);
+        let prev_dist = tr.distance_to_point(self.anchor);
+        let cur_dist = tr.distance_to_point(sample.pos);
 
         if cur_dist < prev_dist - slop * 0.25 {
             self.anchor = sample.pos;
@@ -394,25 +394,6 @@ fn dist_points(a: Point, b: Point) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-#[inline]
-fn dist_to_rect(p: Point, r: Rect) -> f32 {
-    let dx = if p.x < r.x {
-        r.x - p.x
-    } else if p.x > r.right() {
-        p.x - r.right()
-    } else {
-        0.0
-    };
-    let dy = if p.y < r.y {
-        r.y - p.y
-    } else if p.y > r.bottom() {
-        p.y - r.bottom()
-    } else {
-        0.0
-    };
-    (dx * dx + dy * dy).sqrt()
-}
-
 /// Reactive cancellable dwell-timer controller wrapping [`HoverCorridor`].
 ///
 /// Automatically cancels any pending timer when the owning reactive scope disposes.
@@ -420,6 +401,7 @@ fn dist_to_rect(p: Point, r: Rect) -> f32 {
 pub struct HoverCorridorController {
     corridor: StoredValue<HoverCorridor>,
     dwell_task: StoredValue<Option<Task>>,
+    dwell_gen: StoredValue<u64>,
 }
 
 impl HoverCorridorController {
@@ -427,6 +409,7 @@ impl HoverCorridorController {
     pub fn new(config: CorridorConfig) -> Self {
         let corridor = StoredValue::new(HoverCorridor::new(config));
         let dwell_task = StoredValue::new(Option::<Task>::None);
+        let dwell_gen = StoredValue::new(0u64);
         on_cleanup(move || {
             let _ = dwell_task.try_write(|slot| {
                 if let Some(t) = slot.take() {
@@ -437,6 +420,7 @@ impl HoverCorridorController {
         Self {
             corridor,
             dwell_task,
+            dwell_gen,
         }
     }
 
@@ -461,11 +445,15 @@ impl HoverCorridorController {
         on_commit: Callback<()>,
     ) -> bool {
         self.cancel_timer();
+        let dwell_ms = self.corridor.with(|c| c.config().dwell_ms);
+        if dwell_ms == 0 {
+            let _ = self.corridor.try_write(HoverCorridor::reset);
+            return false;
+        }
         let armed = self
             .corridor
             .with_mut(|c| c.arm(sample, trigger_rect, target_rect));
         if armed {
-            let dwell_ms = self.corridor.with(|c| c.config().dwell_ms);
             self.schedule_dwell(dwell_ms, on_commit);
         }
         armed
@@ -511,6 +499,7 @@ impl HoverCorridorController {
     }
 
     fn cancel_timer(&self) {
+        let _ = self.dwell_gen.try_write(|g| *g = g.wrapping_add(1));
         let _ = self.dwell_task.try_write(|slot| {
             if let Some(t) = slot.take() {
                 t.cancel();
@@ -525,10 +514,16 @@ impl HoverCorridorController {
             let _ = on_commit.try_call(());
             return;
         }
+        let expected_gen = self.dwell_gen.with(|g| *g);
         let corridor = self.corridor;
         let dwell_task = self.dwell_task;
+        let dwell_gen = self.dwell_gen;
         let task = nativeview_reactive::spawn(async move {
             nativeview_timer::sleep_ms(dwell_ms).await;
+            let current_gen = dwell_gen.try_with(|g| *g).unwrap_or(expected_gen.wrapping_add(1));
+            if current_gen != expected_gen {
+                return;
+            }
             let _ = dwell_task.try_write(|slot| {
                 slot.take();
             });

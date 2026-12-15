@@ -145,13 +145,14 @@ fn menu_submenu_corridor_holds_diagonal_and_switches_on_straight_down_or_click()
     assert!(surface.store().find_by_test_id("m-export-sub").is_some());
     assert!(surface.store().find_by_test_id("m-share-sub").is_none());
 
-    // Click Share inside corridor -> immediate switch!
+    // Full click (PointerDown + Press) on Share inside corridor -> immediate switch and STAYS open!
     let mut b = EventBatchBuf::new();
     b.push_pointer(PointerEventInput {
         buttons: 1,
         flags: EventFlags::EMPTY,
         ..ptr(share_trig, InteractionEvent::PointerDown, 175.0, 155.0, 30_000)
     });
+    b.push_press(SurfaceId::ROOT, share_trig, TimestampUs(35_000), 175.0, 155.0);
     surface.dispatch_events(b.as_validated());
     surface.commit_to(FrameId(5), &mut headless).unwrap();
 

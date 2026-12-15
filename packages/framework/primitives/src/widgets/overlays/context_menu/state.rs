@@ -25,6 +25,7 @@ use crate::hover_corridor::{CorridorConfig, HoverCorridorController};
 use crate::overlay::CloseLatch;
 use crate::presentation::PresentationMode;
 
+#[cfg(feature = "overlays")]
 use super::corridor::PendingHover;
 
 /// Lifecycle state for a [`super::Deferred`] async menu element (`UIDeferredMenuElement`).
@@ -62,6 +63,8 @@ pub(super) struct MenuLevelContext {
     #[cfg(feature = "overlays")]
     pub pending_hover: Rc<RefCell<Option<PendingHover>>>,
     #[cfg(feature = "overlays")]
+    pub commit_pending: Callback<()>,
+    #[cfg(feature = "overlays")]
     pub active_sub_trigger_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
     #[cfg(feature = "overlays")]
     pub active_sub_content_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
@@ -71,15 +74,40 @@ pub(super) struct MenuLevelContext {
 
 impl MenuLevelContext {
     pub fn new(parent_close_sub: Option<Callback<()>>) -> Self {
+        let roving = LocalSignal::new(RovingFocus::new(Orientation::Vertical));
+        let open_sub = LocalSignal::new(None);
+        #[cfg(feature = "overlays")]
+        let pending_hover: Rc<RefCell<Option<PendingHover>>> = Rc::new(RefCell::new(None));
+        #[cfg(feature = "overlays")]
+        let commit_pending = {
+            let pending_cb = Rc::clone(&pending_hover);
+            Callback::new(move |()| {
+                let pending = pending_cb.borrow_mut().take();
+                if let Some(h) = pending {
+                    let _ = roving.try_write(|r| {
+                        let _ = r.set_active_id(&h.item_id);
+                    });
+                    if let Some(open_cb) = h.open_sub_on_hover {
+                        let key = h.submenu_id.unwrap_or(h.item_id);
+                        let _ = open_sub.try_set(Some(key));
+                        let _ = open_cb.try_call(());
+                    } else if untrack(|| open_sub.get()).is_some() {
+                        let _ = open_sub.try_set(None);
+                    }
+                }
+            })
+        };
         Self {
-            roving: LocalSignal::new(RovingFocus::new(Orientation::Vertical)),
+            roving,
             items: Rc::new(RefCell::new(Vec::new())),
-            open_sub: LocalSignal::new(None),
+            open_sub,
             parent_close_sub,
             #[cfg(feature = "overlays")]
             corridor: HoverCorridorController::new(CorridorConfig::default()),
             #[cfg(feature = "overlays")]
-            pending_hover: Rc::new(RefCell::new(None)),
+            pending_hover,
+            #[cfg(feature = "overlays")]
+            commit_pending,
             #[cfg(feature = "overlays")]
             active_sub_trigger_rect: Rc::new(RefCell::new(None)),
             #[cfg(feature = "overlays")]
@@ -204,6 +232,7 @@ pub(super) struct SubmenuContext {
     pub id: String,
     pub open: LocalSignal<bool>,
     pub level: MenuLevelContext,
+    #[cfg(feature = "overlays")]
     pub parent_level: Option<MenuLevelContext>,
     #[cfg(feature = "overlays")]
     pub trigger_ref: NodeRef,

@@ -264,8 +264,14 @@ fn unmeasured_degenerate_and_nan_rects_fail_safely() {
         SUBMENU_RIGHT,
         2.0
     ));
-    // Zero-area target rect does not divide by zero or trap.
+    // Zero-area target rect does not divide by zero or trap, and never passes polygon test.
     let zero_rect = Rect::new(200.0, 100.0, 0.0, 0.0);
+    assert!(!point_in_buffered_safe_polygon(
+        Point::new(200.0, 100.0),
+        Point::new(150.0, 100.0),
+        zero_rect,
+        2.0
+    ));
     let mut c_zero = HoverCorridor::new(CorridorConfig::default());
     assert!(c_zero.arm(
         PointerSample::mouse(150.0, 116.0, ms(0)),
@@ -273,6 +279,14 @@ fn unmeasured_degenerate_and_nan_rects_fail_safely() {
         Some(zero_rect),
     ));
     assert_eq!(c_zero.on_dwell_timeout(ms(200)), CorridorDecision::CommitNow);
+
+    // Zero-gap anchor 1px outside target (inside 2px buffer) must still allow diagonal travel!
+    assert!(point_in_buffered_safe_polygon(
+        Point::new(199.5, 160.0),
+        Point::new(199.0, 116.0),
+        SUBMENU_RIGHT,
+        2.0
+    ));
 }
 
 #[test]

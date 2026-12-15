@@ -65,9 +65,10 @@ impl CascadeHoverState {
         if let (Some(_open_id), Some(anchor), Some(rect)) =
             (self.open_submenu_id, self.anchor, open_sub_rect)
             && point_in_buffered_safe_polygon(cursor, anchor, rect, WEB_CORRIDOR_BUFFER_PX)
-            && dist_to_rect(cursor, rect) <= dist_to_rect(anchor, rect) + WEB_CORRIDOR_BUFFER_PX
+            && rect.distance_to_point(cursor)
+                <= rect.distance_to_point(anchor) + WEB_CORRIDOR_BUFFER_PX
         {
-            if dist_to_rect(cursor, rect) < dist_to_rect(anchor, rect) {
+            if rect.distance_to_point(cursor) < rect.distance_to_point(anchor) {
                 self.anchor = Some(cursor);
             }
             return CascadeHoverAction::Hold;
@@ -91,23 +92,4 @@ impl CascadeHoverState {
             None => CascadeHoverAction::Close,
         }
     }
-}
-
-#[inline]
-fn dist_to_rect(p: Point, r: Rect) -> f32 {
-    let dx = if p.x < r.x {
-        r.x - p.x
-    } else if p.x > r.right() {
-        p.x - r.right()
-    } else {
-        0.0
-    };
-    let dy = if p.y < r.y {
-        r.y - p.y
-    } else if p.y > r.bottom() {
-        p.y - r.bottom()
-    } else {
-        0.0
-    };
-    (dx * dx + dy * dy).sqrt()
 }

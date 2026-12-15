@@ -350,6 +350,8 @@ fn build_content(
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::KeyDown,
                 listener: Rc::new(move |cx| {
+                    #[cfg(feature = "overlays")]
+                    lvl_key.handle_key_preempt();
                     handle_menu_keydown(cx, &lvl_key, None);
                 }),
             }));

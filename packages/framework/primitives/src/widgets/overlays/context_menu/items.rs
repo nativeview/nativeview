@@ -2,6 +2,8 @@
 //! [`super`] (`context_menu`).
 
 use std::borrow::Cow;
+#[cfg(feature = "overlays")]
+use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::{Dimension, InteractionEvent};
@@ -59,6 +61,7 @@ fn attach_item_interactions(
     item_id: String,
     submenu_id: Option<String>,
     open_sub_on_hover: Option<Callback<()>>,
+    #[cfg(feature = "overlays")] opened_on_down: Option<Rc<Cell<bool>>>,
 ) {
     if let Some(lvl) = level.clone() {
         let id_key = item_id.clone();
@@ -110,7 +113,11 @@ fn attach_item_interactions(
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerDown,
                 listener: Rc::new(move |cx| {
-                    lvl.handle_item_pointer_down(cx.event().pointer_id(), hover_down.clone());
+                    if lvl.handle_item_pointer_down(cx.event().pointer_id(), hover_down.clone())
+                        && let Some(flag) = opened_on_down.as_ref()
+                    {
+                        flag.set(true);
+                    }
                 }),
             }));
         }
@@ -193,7 +200,10 @@ fn build_action_item(
     let id_mod = item_id.clone();
     mods.push(WhenModifier::new(enabled_prop, move || {
         let mut inner = ModifierList::new();
-        attach_item_interactions(&mut inner, lvl_mod.clone(), id_mod.clone(), None, None);
+        attach_item_interactions(
+            &mut inner, lvl_mod.clone(), id_mod.clone(), None, None,
+            #[cfg(feature = "overlays")] None,
+        );
         inner
     }));
     mods.extend_list(with);
@@ -362,6 +372,7 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     }
 
     let sub_id_close = sub_id.clone();
+    #[cfg(feature = "overlays")]
     let parent_for_ctx = parent_level.clone();
     let close_cb = Callback::new(move |()| {
         let _ = open.try_set(false);
@@ -373,18 +384,15 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     });
     let level = MenuLevelContext::new(Some(close_cb));
     #[cfg(feature = "overlays")]
-    let trigger_ref = use_node_ref();
+    let (trigger_ref, content_ref) = (use_node_ref(), use_node_ref());
     #[cfg(feature = "overlays")]
-    let trigger_rect = use_node_rect(trigger_ref);
-    #[cfg(feature = "overlays")]
-    let content_ref = use_node_ref();
-    #[cfg(feature = "overlays")]
-    let content_rect = use_node_rect(content_ref);
+    let (trigger_rect, content_rect) = (use_node_rect(trigger_ref), use_node_rect(content_ref));
 
     provide_context(SubmenuContext {
         id: sub_id,
         open,
         level,
+        #[cfg(feature = "overlays")]
         parent_level: parent_for_ctx,
         #[cfg(feature = "overlays")]
         trigger_ref,
@@ -431,14 +439,9 @@ pub fn SubTrigger(
     let submenu_id = sub.as_ref().map(|s| s.id.clone());
 
     let open_sub_cb = sub.as_ref().map(|s| {
-        let s_open = s.open;
-        let s_lvl = s.level.clone();
+        let (s_open, s_lvl) = (s.open, s.level.clone());
         #[cfg(feature = "overlays")]
-        let parent_geo = parent_level.clone();
-        #[cfg(feature = "overlays")]
-        let trig_rect = s.trigger_rect;
-        #[cfg(feature = "overlays")]
-        let cont_rect = s.content_rect;
+        let (parent_geo, trig_rect, cont_rect) = (parent_level.clone(), s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
             #[cfg(feature = "overlays")]
             if let Some(p) = parent_geo.as_ref() {
@@ -449,13 +452,23 @@ pub fn SubTrigger(
         })
     });
 
+    #[cfg(feature = "overlays")]
+    let opened_on_down = Rc::new(Cell::new(false));
     let toggle_cb = sub.as_ref().map(|s| {
-        let s_open = s.open;
-        let s_lvl = s.level.clone();
-        let parent = parent_level.clone();
-        let sub_key = s.id.clone();
+        let (s_open, s_lvl, parent, sub_key) =
+            (s.open, s.level.clone(), parent_level.clone(), s.id.clone());
+        #[cfg(feature = "overlays")]
+        let (flag, trig_rect, cont_rect) = (Rc::clone(&opened_on_down), s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
+            #[cfg(feature = "overlays")]
+            if flag.replace(false) {
+                return;
+            }
             let next = !untrack(|| s_open.get());
+            #[cfg(feature = "overlays")]
+            if next && let Some(p) = parent.as_ref() {
+                p.set_active_sub_geometry(trig_rect, cont_rect, s_lvl.clone());
+            }
             let _ = s_open.try_set(next);
             if let Some(p) = parent.as_ref() {
                 let _ = p.open_sub.try_set(next.then(|| sub_key.clone()));
@@ -489,14 +502,13 @@ pub fn SubTrigger(
     let lvl_mod = parent_level.clone();
     let id_mod = item_id.clone();
     let sub_mod = submenu_id.clone();
+    #[cfg(feature = "overlays")]
+    let opened_flag_mod = Rc::clone(&opened_on_down);
     mods.push(WhenModifier::new(enabled_prop, move || {
         let mut inner = ModifierList::new();
         attach_item_interactions(
-            &mut inner,
-            lvl_mod.clone(),
-            id_mod.clone(),
-            sub_mod.clone(),
-            open_sub_cb,
+            &mut inner, lvl_mod.clone(), id_mod.clone(), sub_mod.clone(), open_sub_cb,
+            #[cfg(feature = "overlays")] Some(Rc::clone(&opened_flag_mod)),
         );
         #[cfg(feature = "overlays")]
         if let (Some(p), Some(sid)) = (lvl_mod.clone(), sub_mod.clone()) {

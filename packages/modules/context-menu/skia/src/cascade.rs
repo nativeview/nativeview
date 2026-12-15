@@ -104,26 +104,13 @@ impl CascadePanel {
         if !point_in_buffered_safe_polygon(cursor, anchor, r, CORRIDOR_BUFFER_PX) {
             return false;
         }
-        // Directional intent: must not be moving meaningfully away from the panel.
-        dist_to_rect(cursor, r) <= dist_to_rect(anchor, r) + CORRIDOR_BUFFER_PX
+        r.distance_to_point(cursor) <= r.distance_to_point(anchor) + CORRIDOR_BUFFER_PX
     }
-}
 
-#[inline]
-fn dist_to_rect(p: Point, r: Rect) -> f32 {
-    let dx = if p.x < r.x {
-        r.x - p.x
-    } else if p.x > r.right() {
-        p.x - r.right()
-    } else {
-        0.0
-    };
-    let dy = if p.y < r.y {
-        r.y - p.y
-    } else if p.y > r.bottom() {
-        p.y - r.bottom()
-    } else {
-        0.0
-    };
-    (dx * dx + dy * dy).sqrt()
+    /// Returns `true` when `cursor` moved strictly closer to this panel than `anchor`.
+    #[inline]
+    pub fn moved_closer(&self, cursor: Point, anchor: Point) -> bool {
+        let r = self.rect();
+        r.distance_to_point(cursor) < r.distance_to_point(anchor) - 0.5
+    }
 }

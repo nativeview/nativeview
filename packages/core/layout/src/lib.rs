@@ -78,6 +78,7 @@ mod leaf_hit_test;
 mod leaf_measure;
 mod measure;
 pub mod overlay;
+mod overlay_corridor;
 mod paragraph;
 mod pixel_grid;
 mod responsive;

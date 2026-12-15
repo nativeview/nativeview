@@ -23,7 +23,10 @@ use crate::id::use_instance_id;
 use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close, CloseLatch};
 use crate::pressable::Pressable;
 
-pub use self::sub::{provide_menu_level, Sub, SubContent, SubTrigger};
+pub use self::sub::{
+    attach_leaf_corridor_modifiers, attach_panel_corridor_modifier, provide_menu_level, Sub,
+    SubContent, SubTrigger,
+};
 use self::sub::{MenuLevel, PendingSubHover};
 
 #[derive(Clone)]

@@ -280,7 +280,7 @@ fn clicking_sibling_inside_corridor_switches_immediately() {
     surface.commit_to(FrameId(5), &mut headless).unwrap();
     assert!(surface.store().find_by_test_id("export-sub-content").is_some());
 
-    // Click (PointerDown) on Share inside the triangle -> immediate switch!
+    // Full click (PointerDown + Press) on Share inside the triangle -> immediate switch and STAYS open!
     let mut b = EventBatchBuf::new();
     b.push_pointer(PointerEventInput {
         buttons: 1,
@@ -294,6 +294,7 @@ fn clicking_sibling_inside_corridor_switches_immediately() {
             NV_POINTER_TYPE_MOUSE,
         )
     });
+    b.push_press(SurfaceId::ROOT, share_trig, TimestampUs(35_000), 175.0, 155.0);
     surface.dispatch_events(b.as_validated());
     surface.commit_to(FrameId(6), &mut headless).unwrap();
 
