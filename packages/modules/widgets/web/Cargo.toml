@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-blur = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
+nativeview-engine = { version = "=0.1.0", path = "../../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
 nativeview-widgets = { workspace = true }
 

@@ -9,14 +9,69 @@ use serde_json::Value;
 
 use crate::util::{fail, Fail, Res};
 
+/// Verifies that every published internal edge between publishable workspace crates pins an exact
+/// `=<version>` requirement (preventing Cargo from mixing cohort versions under fresh resolution).
+/// Returns the number of verified internal publishable edges.
+pub fn check_exact_internal_pins(metadata: &str, expected: Option<&str>) -> Res<usize> {
+    let meta: Value = serde_json::from_str(metadata).map_err(|e| Fail { code: 1, msg: format!("cargo metadata: {e}") })?;
+    let members: BTreeSet<&str> =
+        meta["workspace_members"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut publishable: BTreeMap<&str, &Value> = BTreeMap::new();
+    for pkg in meta["packages"].as_array().into_iter().flatten() {
+        if !pkg["id"].as_str().is_some_and(|id| members.contains(id)) {
+            continue;
+        }
+        let name = pkg["name"].as_str().unwrap_or_default();
+        if !pkg["publish"].as_array().is_some_and(Vec::is_empty) {
+            publishable.insert(name, pkg);
+        }
+    }
+    let mut unpinned = BTreeSet::new();
+    let mut checked = 0usize;
+    for (name, pkg) in &publishable {
+        let pkg_ver = pkg["version"].as_str().unwrap_or_default();
+        for dep in pkg["dependencies"].as_array().into_iter().flatten() {
+            let kind = dep["kind"].as_str();
+            let req = dep["req"].as_str().unwrap_or("*");
+            if kind == Some("dev") && req == "*" {
+                continue;
+            }
+            let dep_name = dep["name"].as_str().unwrap_or_default();
+            if dep_name == *name {
+                continue;
+            }
+            if let Some(target_pkg) = publishable.get(dep_name) {
+                checked += 1;
+                let target_ver = expected
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| target_pkg["version"].as_str().unwrap_or(pkg_ver));
+                let want_req = format!("={target_ver}");
+                if req != want_req {
+                    unpinned.insert(format!(
+                        "\n  - {name} --({})--> {dep_name}: req={req:?} (expected {want_req:?})",
+                        kind.unwrap_or("normal")
+                    ));
+                }
+            }
+        }
+    }
+    if !unpinned.is_empty() {
+        return fail(format!(
+            "publishable crate has non-exact internal dependency requirement (release-coupled edges must pin `=<version>`):{}",
+            unpinned.into_iter().collect::<String>()
+        ));
+    }
+    Ok(checked)
+}
+
 /// Topological publish layers of the publishable workspace crates (from `cargo metadata
 /// --no-deps` JSON), each sorted by name.
 ///
 /// Edges are the dependencies `cargo publish` resolves against crates.io: normal, build and
 /// dev-dependencies with a version requirement (cargo strips path-only dev-dependencies, req `*`,
 /// from the published manifest but keeps versioned ones). A publishable crate depending on a
-/// `publish = false` workspace crate through such an edge, a version other than `expected`, or a
-/// cycle fails.
+/// `publish = false` workspace crate through such an edge, a non-exact internal cohort requirement,
+/// a version other than `expected`, or a cycle fails.
 pub fn layers(metadata: &str, expected: Option<&str>) -> Res<Vec<Vec<String>>> {
     let meta: Value = serde_json::from_str(metadata).map_err(|e| Fail { code: 1, msg: format!("cargo metadata: {e}") })?;
     let members: BTreeSet<&str> =
@@ -52,7 +107,8 @@ pub fn layers(metadata: &str, expected: Option<&str>) -> Res<Vec<Vec<String>>> {
         let mut seen = BTreeSet::new();
         for dep in pkg["dependencies"].as_array().into_iter().flatten() {
             let kind = dep["kind"].as_str();
-            if kind == Some("dev") && dep["req"].as_str().unwrap_or("*") == "*" {
+            let req = dep["req"].as_str().unwrap_or("*");
+            if kind == Some("dev") && req == "*" {
                 continue;
             }
             let dep_name = dep["name"].as_str().unwrap_or_default();
@@ -73,6 +129,7 @@ pub fn layers(metadata: &str, expected: Option<&str>) -> Res<Vec<Vec<String>>> {
             violations.into_iter().collect::<String>()
         ));
     }
+    check_exact_internal_pins(metadata, expected)?;
     let mut out = Vec::new();
     let mut ready: Vec<&str> = in_degree.iter().filter(|(_, d)| **d == 0).map(|(n, _)| *n).collect();
     let mut visited = 0;

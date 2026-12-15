@@ -35,7 +35,7 @@ nativeview-store = { workspace = true }
 nativeview-abi = { workspace = true, optional = true }
 nativeview-engine = { workspace = true, optional = true }
 nativeview-reactive = { workspace = true, optional = true }
-nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false, optional = true }
+nativeview-runtime = { version = "=0.1.0", path = "../../core/runtime", default-features = false, optional = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }

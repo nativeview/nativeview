@@ -29,9 +29,9 @@ nativeview-abi = { workspace = true }
 nativeview-button = { workspace = true, optional = true }
 nativeview-checkbox = { workspace = true, optional = true }
 nativeview-context-menu = { workspace = true, optional = true }
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }
 nativeview-haptics = { workspace = true, features = ["view"], optional = true }
-nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
+nativeview-interop = { version = "=0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }

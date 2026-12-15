@@ -37,8 +37,8 @@ devtools = ["nativeview-engine/devtools", "nativeview-compositor?/devtools"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-compositor = { version = "0.1.0", path = "../../core/compositor", optional = true }
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-compositor = { version = "=0.1.0", path = "../../core/compositor", optional = true }
+nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }
 nativeview-gestures = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
 nativeview-tables = { workspace = true }
@@ -67,8 +67,8 @@ nativeview-gestures = { workspace = true, features = ["layout", "view"] }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-view = { workspace = true, features = ["macros"] }
-nativeview-layout = { version = "0.1.0", path = "../../core/layout", features = ["taffy"] }
-nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false }
+nativeview-layout = { version = "=0.1.0", path = "../../core/layout", features = ["taffy"] }
+nativeview-runtime = { version = "=0.1.0", path = "../../core/runtime", default-features = false }
 nativeview-test-support = { workspace = true }
 
 [lints]

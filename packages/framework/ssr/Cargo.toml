@@ -24,7 +24,7 @@ nativeview-abi = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false }
+nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false }
 nativeview-web-html = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-query = { workspace = true }

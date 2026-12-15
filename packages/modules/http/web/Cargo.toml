@@ -7,7 +7,7 @@ description = "Browser fetch() leaf implementing nativeview-http HttpAsyncBacken
 publish = false
 
 [dependencies]
-nativeview-abi = { version = "0.1.0", path = "../../../core/abi", default-features = false }
+nativeview-abi = { version = "=0.1.0", path = "../../../core/abi", default-features = false }
 nativeview-http = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

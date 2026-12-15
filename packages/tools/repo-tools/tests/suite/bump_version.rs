@@ -53,10 +53,10 @@ version = "{version}"
 edition = "2024"
 
 [workspace.dependencies]
-nativeview = {{ version = "{version}", path = "packages/nativeview" }}
+nativeview = {{ version = "={version}", path = "packages/nativeview" }}
 nativeview-test-support = {{ path = "packages/tools/test-support" }}
-nativeview-hash = {{ version = "{version}", path = "packages/core/hash" }}
-nativeview-view = {{ version = "{version}", path = "packages/core/view", default-features = false }}
+nativeview-hash = {{ version = "={version}", path = "packages/core/hash" }}
+nativeview-view = {{ version = "={version}", path = "packages/core/view", default-features = false }}
 serde = "1.0.229"
 "#
         ),
@@ -71,7 +71,7 @@ name = "nativeview-view"
 version.workspace = true
 
 [dependencies]
-nativeview-hash = {{ version = "{version}", path = "../hash", default-features = false }}
+nativeview-hash = {{ version = "={version}", path = "../hash", default-features = false }}
 
 [dev-dependencies]
 nativeview-test-support = {{ path = "../../tools/test-support" }}
@@ -212,14 +212,14 @@ fn synthetic_round_trip_with_strict_version_check() {
         assert_eq!(c.code, 0, "strict check failed for {v}:\n{}", c.all());
         assert_eq!(bump_at(root, v, &["--check"]).code, 0);
 
-        // Cargo: publish=false dev-only crates never gain a version.
+        // Cargo: publish=false dev-only crates never gain a version; release-coupled internal edges pin `={v}`.
         let cargo = get(root, "Cargo.toml");
         assert!(cargo.contains(&format!("version = \"{v}\"")));
         assert!(cargo.contains("nativeview-test-support = { path = \"packages/tools/test-support\" }"));
-        assert!(cargo.contains(&format!("nativeview-hash = {{ version = \"{v}\", path = \"packages/core/hash\" }}")));
+        assert!(cargo.contains(&format!("nativeview-hash = {{ version = \"={v}\", path = \"packages/core/hash\" }}")));
         assert!(cargo.contains("serde = \"1.0.229\""));
         let member = get(root, "packages/core/view/Cargo.toml");
-        assert!(member.contains(&format!("nativeview-hash = {{ version = \"{v}\", path = \"../hash\", default-features = false }}")));
+        assert!(member.contains(&format!("nativeview-hash = {{ version = \"={v}\", path = \"../hash\", default-features = false }}")));
         assert!(member.contains("nativeview-test-support = { path = \"../../tools/test-support\" }"));
 
         // npm: version and internal pins move, external pins stay.

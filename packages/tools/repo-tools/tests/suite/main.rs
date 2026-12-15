@@ -14,6 +14,7 @@ mod npm_pub;
 #[cfg(unix)]
 mod publish_scripts;
 mod release_bundle1;
+mod release_cohort;
 mod release_workflow;
 mod workflows;
 #[cfg(unix)]

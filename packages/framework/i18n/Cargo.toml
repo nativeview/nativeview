@@ -29,9 +29,9 @@ web-dom = ["dep:wasm-bindgen"]
 devtools = ["dep:nativeview-engine", "dep:nativeview-view", "dep:nativeview-reactive"]
 
 [dependencies]
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
-nativeview-reactive = { version = "0.1.0", path = "../../core/reactive", default-features = false, features = ["devtools"], optional = true }
-nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
+nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
+nativeview-reactive = { version = "=0.1.0", path = "../../core/reactive", default-features = false, features = ["devtools"], optional = true }
+nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }

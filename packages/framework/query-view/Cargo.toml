@@ -23,7 +23,7 @@ web-dom = ["nativeview-timer/web-dom", "dep:wasm-bindgen", "dep:js-sys", "dep:ba
 [dependencies]
 nativeview-rpc = { workspace = true }
 nativeview-query = { workspace = true }
-nativeview-timer = { version = "0.1.0", path = "../timer", default-features = false }
+nativeview-timer = { version = "=0.1.0", path = "../timer", default-features = false }
 nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-store = { workspace = true }

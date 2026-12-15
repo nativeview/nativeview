@@ -22,11 +22,11 @@ brotli-decompressor = { workspace = true }
 flate2 = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }
 nativeview-interop = { workspace = true }
 nativeview-motion = { workspace = true }
 nativeview-resources = { workspace = true }
-nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false }
+nativeview-runtime = { version = "=0.1.0", path = "../../core/runtime", default-features = false }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }

@@ -134,10 +134,10 @@ fn crates_layers_diamond_ignores_path_only_dev_deps_and_unpublished_crates() {
             Value::Null,
             json!([{ "name": "nativeview-d", "kind": "dev", "req": "*" }, { "name": "nativeview-internal", "kind": "dev", "req": "*" }]),
         ),
-        pkg("b", json!(["crates-io"]), json!([{ "name": "nativeview-a", "kind": null }])),
-        pkg("c", Value::Null, json!([{ "name": "nativeview-a", "kind": "build" }])),
-        pkg("d", Value::Null, json!([{ "name": "nativeview-b", "kind": null }, { "name": "nativeview-c", "kind": null }])),
-        pkg("internal", json!([]), json!([{ "name": "nativeview-d", "kind": null }])),
+        pkg("b", json!(["crates-io"]), json!([{ "name": "nativeview-a", "kind": null, "req": "=0.1.0" }])),
+        pkg("c", Value::Null, json!([{ "name": "nativeview-a", "kind": "build", "req": "=0.1.0" }])),
+        pkg("d", Value::Null, json!([{ "name": "nativeview-b", "kind": null, "req": "=0.1.0" }, { "name": "nativeview-c", "kind": null, "req": "=0.1.0" }])),
+        pkg("internal", json!([]), json!([{ "name": "nativeview-d", "kind": null, "req": "=0.1.0" }])),
     ]);
     let r = layers(&meta, Some("0.1.0"));
     assert_eq!(r.code, 0, "{}", r.stderr);
@@ -148,12 +148,29 @@ fn crates_layers_diamond_ignores_path_only_dev_deps_and_unpublished_crates() {
 fn crates_layers_versioned_dev_dep_is_published_first() {
     // A `{ version, path }` dev-dependency stays in the published manifest.
     let meta = metadata(vec![
-        pkg("m", Value::Null, json!([{ "name": "nativeview-e", "kind": "dev", "req": "^0.1.0" }])),
+        pkg("m", Value::Null, json!([{ "name": "nativeview-e", "kind": "dev", "req": "=0.1.0" }])),
         pkg("e", Value::Null, json!([])),
     ]);
     let r = layers(&meta, None);
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert_eq!(r.stdout, "nativeview-e\nnativeview-m\n");
+}
+
+#[test]
+fn crates_layers_rejects_unpinned_internal_edges() {
+    let meta = metadata(vec![
+        pkg("a", Value::Null, json!([])),
+        pkg("b", Value::Null, json!([{ "name": "nativeview-a", "kind": null, "req": "^0.1.0" }])),
+    ]);
+    let r = layers(&meta, Some("0.1.0"));
+    assert_eq!(r.code, 1);
+    assert!(
+        r.stderr.contains("non-exact internal dependency")
+            && r.stderr.contains("nativeview-b --(normal)--> nativeview-a")
+            && r.stderr.contains("=0.1.0"),
+        "{}",
+        r.stderr
+    );
 }
 
 #[test]
@@ -170,8 +187,8 @@ fn crates_layers_versioned_dev_dep_on_unpublished_crate_fails() {
 #[test]
 fn crates_layers_detect_dependency_cycle() {
     let meta = metadata(vec![
-        pkg("x", Value::Null, json!([{ "name": "nativeview-y", "kind": null }])),
-        pkg("y", Value::Null, json!([{ "name": "nativeview-x", "kind": null }])),
+        pkg("x", Value::Null, json!([{ "name": "nativeview-y", "kind": null, "req": "=0.1.0" }])),
+        pkg("y", Value::Null, json!([{ "name": "nativeview-x", "kind": null, "req": "=0.1.0" }])),
     ]);
     let r = layers(&meta, None);
     assert_ne!(r.code, 0);
@@ -358,7 +375,7 @@ fn crates_pace_seconds_cli_parsing_and_behavior() {
             pkg("a", Value::Null, json!([])),
             pkg("b", Value::Null, json!([])),
             pkg("r", Value::Null, json!([])),
-            pkg("c", Value::Null, json!([{ "name": "nativeview-a", "kind": null }])),
+            pkg("c", Value::Null, json!([{ "name": "nativeview-a", "kind": null, "req": "=0.1.0" }])),
         ]),
     )
     .expect("meta");

@@ -9,7 +9,7 @@ use regex::{Captures, Regex};
 
 use super::manifests::{
     check_versions, format_table, gradle_wave1_projects, Status, GRADLE_PROPERTY_FILES, GRADLE_PUBLISH_FILES,
-    PODSPEC_MANIFESTS, WAVE1_NPM_MANIFESTS, WAVE1_PUB_MANIFESTS,
+    PODSPEC_MANIFESTS, README_SNIPPET_FILES, WAVE1_NPM_MANIFESTS, WAVE1_PUB_MANIFESTS,
 };
 use crate::util::{fail, is_semver, read, semver_core, usage, write_atomic, Fail, Res, SEMVER_CORE};
 
@@ -39,9 +39,12 @@ macro_rules! re {
 }
 
 re!(CARGO_WS_VERSION, r#"^(\s*version\s*=\s*")[^"]+(".*)$"#);
-re!(CARGO_INLINE_DEP, r"^(\s*nativeview(?:-[A-Za-z0-9_-]+)?\s*=\s*\{)([^}]*)(\}.*)$");
+re!(CARGO_INLINE_DEP, r"^(\s*[A-Za-z0-9_-]+\s*=\s*\{)([^}]*)(\}.*)$");
+re!(CARGO_INLINE_NV_KEY, r"^\s*nativeview(?:-[A-Za-z0-9_-]+)?\s*=");
+re!(CARGO_INLINE_NV_PKG, r#"\bpackage\s*=\s*"nativeview(?:-[A-Za-z0-9_-]+)?""#);
 re!(CARGO_INLINE_PATH, r#"\bpath\s*=\s*"[^"]+""#);
 re!(CARGO_INLINE_VER, r#"(\bversion\s*=\s*")[^"]+(")"#);
+re!(README_NV_DEP, r#"^((?://!\s*)?\s*nativeview\s*=\s*\{\s*version\s*=\s*")[^"]+(".*)$"#);
 re!(NPM_TOP_OBJECT, r#"^  "([A-Za-z]+)": \{\s*$"#);
 re!(NPM_TOP_VERSION, r#"^(  "version": ")[^"]*(".*)$"#);
 re!(NPM_PIN, r#"^(    "@nativeview/[^"]+": "[\^~]?){SEMVER}(".*)$"#);
@@ -89,8 +92,8 @@ fn is_cargo_dep_section(h: &str) -> bool {
             && [".dependencies]", ".build-dependencies]", ".dev-dependencies]"].iter().any(|s| h.ends_with(s)))
 }
 
-/// Workspace version (root only) and the `version` of every `nativeview*` dependency that also has
-/// a `path` (`publish = false` path-only deps stay versionless).
+/// Workspace version (root only) and exact `={version}` pins on every `nativeview*` dependency
+/// that also has a `path` (`publish = false` path-only deps stay versionless).
 pub fn update_cargo_toml(text: &str, version: &str, is_root: bool) -> String {
     let mut section = String::new();
     map_lines(text, |body| {
@@ -108,12 +111,20 @@ pub fn update_cargo_toml(text: &str, version: &str, is_root: bool) -> String {
         if is_cargo_dep_section(&section) {
             let c = CARGO_INLINE_DEP.captures(body)?;
             let inner = &c[2];
-            if CARGO_INLINE_PATH.is_match(inner) && CARGO_INLINE_VER.is_match(inner) {
-                let new_inner = CARGO_INLINE_VER.replacen(inner, 1, |v: &Captures| format!("{}{version}{}", &v[1], &v[2]));
+            let is_nv = CARGO_INLINE_NV_KEY.is_match(&c[1]) || CARGO_INLINE_NV_PKG.is_match(inner);
+            if is_nv && CARGO_INLINE_PATH.is_match(inner) && CARGO_INLINE_VER.is_match(inner) {
+                let new_inner = CARGO_INLINE_VER.replacen(inner, 1, |v: &Captures| format!("{}={version}{}", &v[1], &v[2]));
                 return Some(format!("{}{new_inner}{}", &c[1], &c[3]));
             }
         }
         None
+    })
+}
+
+/// Updates `nativeview = { version = "=<ver>", ... }` install snippets in README / crate-root docs.
+pub fn update_readme_snippet(text: &str, version: &str) -> String {
+    map_lines(text, |body| {
+        README_NV_DEP.captures(body).map(|c| format!("{}={version}{}", &c[1], &c[2]))
     })
 }
 
@@ -337,6 +348,9 @@ pub fn plan_updates(repo: &Path, v: &str) -> Res<Vec<Planned>> {
         for m in cargo_members(&root) {
             p.add("cargo", &format!("{m}/Cargo.toml"), false, |t| Ok(update_cargo_toml(t, v, false)))?;
         }
+    }
+    for rel in README_SNIPPET_FILES {
+        p.add("docs", rel, false, |t| Ok(update_readme_snippet(t, v)))?;
     }
     for rel in WAVE1_NPM_MANIFESTS {
         p.add("npm", rel, false, |t| update_package_json(t, v))?;

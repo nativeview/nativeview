@@ -23,9 +23,9 @@ editing = ["dep:nativeview-engine", "nativeview-engine/editing", "dep:nativeview
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
+nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-hash = { workspace = true }
-nativeview-layout = { version = "0.1.0", path = "../../core/layout", optional = true }
+nativeview-layout = { version = "=0.1.0", path = "../../core/layout", optional = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true, optional = true }
 

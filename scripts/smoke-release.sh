@@ -13,9 +13,12 @@ DRY_RUN="false"
 GITHUB_REPO="nativeview/nativeview"
 SWIFT_MIRROR_URL="https://github.com/nativeview/nativeview-swift.git"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # shellcheck source=scripts/cmake-configure.sh
 source "${SCRIPT_DIR}/cmake-configure.sh"
+# shellcheck source=scripts/lib/repo-tool.sh
+source "${SCRIPT_DIR}/lib/repo-tool.sh"
 
 usage() {
   cat <<'EOF'
@@ -89,9 +92,36 @@ trap cleanup EXIT
 smoke_crates() {
   echo "=== [channel: crates] Verifying nativeview=${VERSION} from crates.io ==="
   local dir="${WORK_DIR}/crates-consumer"
+  local readme_line=""
+  if [ -f "${REPO_ROOT}/README.md" ]; then
+    readme_line="$(grep -E '^[[:space:]]*nativeview[[:space:]]*=[[:space:]]*\{[[:space:]]*version[[:space:]]*=' "${REPO_ROOT}/README.md" | head -n 1 | sed 's/[[:space:]]*#.*$//')"
+  fi
+
   if [ "$DRY_RUN" = "true" ]; then
-    echo "  [dry-run] create clean-room Cargo binary in ${dir}, depend on nativeview = \"=${VERSION}\", run cargo check"
+    echo "  [dry-run] verify exact internal cohort pinning via cargo metadata | repo_tool crates layers --version ${VERSION}"
+    if [ -n "$readme_line" ]; then
+      echo "  [dry-run] verify literal README.md install snippet matches =${VERSION}: ${readme_line}"
+    fi
+    echo "  [dry-run] create clean-room Cargo binary in ${dir} (no Cargo.lock), depend on nativeview = \"=${VERSION}\" (default + headless) and literal README.md snippet, run cargo check"
     return 0
+  fi
+
+  if [ -f "${REPO_ROOT}/Cargo.toml" ]; then
+    echo "  [check] verifying workspace exact cohort pins for ${VERSION}..."
+    cargo metadata --no-deps --format-version 1 --manifest-path "${REPO_ROOT}/Cargo.toml" \
+      | repo_tool crates layers --version "${VERSION}" >/dev/null
+  fi
+
+  if [ -n "$readme_line" ]; then
+    case "$readme_line" in
+      *"version = \"=${VERSION}\""*)
+        echo "  [ok] literal README.md install snippet pins =${VERSION}: ${readme_line}"
+        ;;
+      *)
+        echo "error: README.md install snippet does not pin exact release version =${VERSION}: ${readme_line}" >&2
+        return 1
+        ;;
+    esac
   fi
 
   mkdir -p "${dir}/src"
@@ -102,15 +132,49 @@ version = "0.0.1"
 edition = "2024"
 
 [dependencies]
-nativeview = "=${VERSION}"
+nativeview = { version = "=${VERSION}", features = ["headless"] }
 EOF
   cat > "${dir}/src/main.rs" <<'EOF'
+use nativeview::prelude::*;
+
+#[component]
+fn SmokeApp() -> impl View {
+    let count = Signal::new(0i32);
+    view! {
+        Node {
+            Text("Count: {count}")
+        }
+    }
+}
+
+fn main() {
+    let _ = core::any::type_name::<nativeview::abi::NvSceneView>();
+    let _ = SmokeApp::new();
+}
+EOF
+  (cd "$dir" && rm -f Cargo.lock && cargo check)
+
+  if [ -n "$readme_line" ]; then
+    local readme_dir="${WORK_DIR}/crates-readme-consumer"
+    mkdir -p "${readme_dir}/src"
+    cat > "${readme_dir}/Cargo.toml" <<EOF
+[package]
+name = "nv-smoke-readme"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+${readme_line}
+EOF
+    cat > "${readme_dir}/src/main.rs" <<'EOF'
 fn main() {
     let _ = core::any::type_name::<nativeview::abi::NvSceneView>();
 }
 EOF
-  (cd "$dir" && cargo check)
-  echo "  [pass] crates.io clean-room build succeeded."
+    (cd "$readme_dir" && rm -f Cargo.lock && cargo check)
+  fi
+
+  echo "  [pass] crates.io clean-room fresh-resolution build succeeded."
 }
 
 smoke_npm() {

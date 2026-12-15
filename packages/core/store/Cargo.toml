@@ -22,7 +22,7 @@ serde = ["nativeview-abi/serde"]
 wire = ["nativeview-abi/wire"]
 
 [dependencies]
-nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
+nativeview-abi = { version = "=0.1.0", path = "../abi", default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
 nativeview-abi-macros = { workspace = true }

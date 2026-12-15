@@ -11,7 +11,7 @@ nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-hash = { workspace = true }
-nativeview-tv = { version = "0.1.0", path = "..", default-features = false }
+nativeview-tv = { version = "=0.1.0", path = "..", default-features = false }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

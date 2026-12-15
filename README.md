@@ -86,12 +86,14 @@ fn CounterCard() -> impl View {
 
 ## Quick Start
 
-Add the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate to your project (default features enable `core`, `ui`, and `router`):
+Add the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate to your project (default features enable `core`, `ui`, `router`, and `web-dom`). Pin the exact pre-1.0 release version (`=0.1.0`) so Cargo resolves a matching release cohort (for prereleases, Cargo excludes prerelease versions from `"0.1"` ranges):
 
 ```toml
 [dependencies]
-nativeview = { version = "0.1", features = ["desktop"] } # or "tui", "web", "ssr", "fullstack", "headless"
+nativeview = { version = "=0.1.0", features = ["desktop"] } # or "tui", "web", "ssr", "fullstack", "headless"
 ```
+
+To build directly against `main` before a crates.io release is cut, point Cargo at this repository (`nativeview = { git = "https://github.com/nativeview/nativeview", features = ["desktop"] }`).
 
 Or scaffold and hot-reload a multi-platform app with the `nv` CLI (`nativeview-cli`):
 

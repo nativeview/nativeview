@@ -28,7 +28,7 @@ devtools = [
 bytemuck = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-engine = { version = "=0.1.0", path = "../engine", default-features = false }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }

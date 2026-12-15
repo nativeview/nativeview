@@ -26,18 +26,18 @@ devtools = ["dep:nativeview-engine", "nativeview-engine/devtools", "nativeview-v
 nativeview-abi = { workspace = true }
 nativeview-app = { workspace = true }
 nativeview-codec = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
+nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-linking = { workspace = true }
 # Pure spec only: never pulls the native OS notification cores.
-nativeview-notifications = { version = "0.1.0", path = "../../modules/notifications", default-features = false, features = ["spec"] }
+nativeview-notifications = { version = "=0.1.0", path = "../../modules/notifications", default-features = false, features = ["spec"] }
 nativeview-physics = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false }
+nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

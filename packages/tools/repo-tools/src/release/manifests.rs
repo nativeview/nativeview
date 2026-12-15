@@ -100,6 +100,7 @@ pub const PODSPEC_MANIFESTS: &[&str] = &[
 pub const GRADLE_PROPERTY_FILES: &[&str] = &["gradle/gradle.properties", "gradle.properties"];
 pub const GRADLE_PUBLISH_FILES: &[&str] = &["gradle/publish-settings.gradle.kts", "gradle/publish-build.gradle.kts"];
 pub const GRADLE_PUBLISH_SETTINGS: &str = "gradle/publish-settings.gradle.kts";
+pub const README_SNIPPET_FILES: &[&str] = &["README.md", "packages/nativeview/README.md", "packages/nativeview/src/lib.rs"];
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -113,6 +114,7 @@ re!(GRADLE_KTS_VERSION, r#"^\s*(?:val\s+releaseVersion\s*=|version\s*=)\s*"([^"]
 re!(GRADLE_SETTINGS_ARTIFACT, r#""(nativeview-[A-Za-z0-9-]+)"\s+to\s+"([^"]+)""#);
 re!(PUBSPEC_VERSION, r"^version:\s*([^\s#]+)\s*$");
 re!(PODSPEC_VERSION, r#"^\s*s\.version\s*=\s*['"]([^'"]+)['"]"#);
+re!(README_NV_VERSION, r#"^(?://!\s*)?\s*nativeview\s*=\s*\{\s*version\s*=\s*"([^"]+)""#);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -187,6 +189,16 @@ pub fn podspec_version(text: &str) -> Option<String> {
         .find_map(|l| PODSPEC_VERSION.captures(l).map(|c| c[1].trim().to_string()))
 }
 
+/// Extracts the exact-pinned version from a `nativeview = { version = "=<ver>", ... }` snippet.
+/// Returns `Some("<ver>")` when exact-pinned (`=<ver>`), or `Some("<raw>")` (causing a mismatch
+/// against `expected`) when an unpinned range such as `"0.1"` is present.
+pub fn readme_install_version(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let req = README_NV_VERSION.captures(l)?.get(1)?.as_str().trim();
+        Some(req.strip_prefix('=').map_or_else(|| format!("unpinned:{req}"), str::to_string))
+    })
+}
+
 type Parse = fn(&str) -> Option<String>;
 
 struct Collector<'a> {
@@ -257,6 +269,11 @@ pub fn check_versions(repo: &Path, expected: &str, strict: bool) -> Vec<CheckRes
     }
     c.per_file("pub", WAVE1_PUB_MANIFESTS, pubspec_version);
     c.per_file("podspec", PODSPEC_MANIFESTS, podspec_version);
+    for rel in README_SNIPPET_FILES {
+        if let Some(t) = c.text(rel) {
+            c.push("docs", rel, readme_install_version(&t), false);
+        }
+    }
     c.out
 }
 

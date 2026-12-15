@@ -201,6 +201,7 @@ pub(crate) fn scaffold_external_app_with_options(
     fs::create_dir_all(dest_dir.join("web"))
         .map_err(|e| format!("failed to create '{}/web': {e}", dest_dir.display()))?;
 
+    let sdk_req = format_sdk_version_req(sdk_version);
     let cargo_toml = format!(
         r#"[package]
 name = "{name}"
@@ -215,7 +216,7 @@ crate-type = ["cdylib", "rlib"]
 web = ["nativeview/web", "dep:wasm-bindgen"]
 
 [dependencies]
-nativeview = {{ version = "{sdk_version}", default-features = false, features = ["core", "ui"] }}
+nativeview = {{ version = "{sdk_req}", default-features = false, features = ["core", "ui"] }}
 wasm-bindgen = {{ version = "0.2", optional = true }}
 "#
     );
@@ -353,6 +354,15 @@ nv build --target web
     Ok(())
 }
 
+fn format_sdk_version_req(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with(['=', '^', '~', '>', '<', '*']) {
+        trimmed.to_owned()
+    } else {
+        format!("={trimmed}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,7 +393,7 @@ mod tests {
         .expect("scaffold app");
         let cargo = fs::read_to_string(tmp.join("Cargo.toml")).unwrap();
         assert!(cargo.contains("name = \"demo-app\""));
-        assert!(cargo.contains("nativeview = { version = \"0.1.0\""));
+        assert!(cargo.contains("nativeview = { version = \"=0.1.0\""));
         assert!(cargo.contains("web = [\"nativeview/web\""));
         assert!(tmp.join("nativeview.toml").is_file());
         let toolchain = fs::read_to_string(tmp.join("rust-toolchain.toml")).unwrap();

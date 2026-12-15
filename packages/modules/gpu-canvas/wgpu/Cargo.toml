@@ -72,7 +72,7 @@ libc = { workspace = true, optional = true }
 criterion = { workspace = true }
 futures-lite = "2"
 nativeview-abi = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
+nativeview-engine = { version = "=0.1.0", path = "../../../core/engine", default-features = false }
 nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
