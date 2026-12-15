@@ -7,6 +7,8 @@
 #[cfg(feature = "overlays")]
 use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
+use nativeview_primitives::hover_corridor::{layout_to_rect, PointerSample};
+#[cfg(feature = "overlays")]
 use nativeview_reactive::{create_effect, on_cleanup, provide_context, untrack, StoredValue, Task};
 use nativeview_reactive::{try_use_context, Callback, LocalSignal, Signal};
 #[cfg(feature = "overlays")]
@@ -17,8 +19,8 @@ use nativeview_tables::tables::{AriaRole, OverlayLayer};
 use nativeview_tables::tables::PointerEvents;
 #[cfg(feature = "overlays")]
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, View,
+    component, use_node_rect, use_node_ref, AnyView, AriaProps, ModifierList, Node, OptProp,
+    OptTextProp, Prop, Show, Text, TextProp, View,
 };
 
 #[cfg(feature = "overlays")]
@@ -274,6 +276,10 @@ pub fn Tooltip(
 
     let bubble_id_show = bubble_id.clone();
     let trigger_id_show = trigger_id.clone();
+    let trigger_ref = use_node_ref();
+    let trigger_rect_sig = use_node_rect(trigger_ref);
+    let bubble_ref = use_node_ref();
+    let bubble_rect_sig = use_node_rect(bubble_ref);
 
     let bubble_view = Show::new(is_open, move || {
         let bubble_id_inner = bubble_id_show.clone();
@@ -334,6 +340,7 @@ pub fn Tooltip(
         });
 
         Node::new()
+            .node_ref(bubble_ref)
             .debug_id(bubble_id_inner.clone())
             .test_id(bubble_id_inner)
             .data_slot("tooltip-bubble")
@@ -378,12 +385,23 @@ pub fn Tooltip(
         .test_id(base_id)
         .data_slot("tooltip")
         .with(with)
+        .on_pointer(InteractionEvent::PointerMove, move |cx| {
+            let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
+            let bub_r = untrack(|| bubble_rect_sig.get()).map(layout_to_rect);
+            let sample = PointerSample::from_event(cx.event());
+            if let Some(act) =
+                delay_state.with_mut(|st| st.on_pointer_move(sample, trig_r, bub_r))
+            {
+                let _ = apply_action.try_call(act);
+            }
+        })
         .class(move || {
             merge_slot_and_class(resolve_tip().root, slot_root.clone(), class_copy.get())
         })
         .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(
             Node::new()
+                .node_ref(trigger_ref)
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
                 .data_slot("tooltip-trigger")
@@ -398,8 +416,12 @@ pub fn Tooltip(
                     });
                     let _ = apply_action.try_call(act);
                 })
-                .on_pointer(InteractionEvent::PointerLeave, move |_| {
-                    let act = delay_state.with_mut(|st| st.on_trigger_leave());
+                .on_pointer(InteractionEvent::PointerLeave, move |cx| {
+                    let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
+                    let bub_r = untrack(|| bubble_rect_sig.get()).map(layout_to_rect);
+                    let sample = PointerSample::from_event(cx.event());
+                    let act = delay_state
+                        .with_mut(|st| st.on_trigger_leave_at(sample, trig_r, bub_r));
                     let _ = apply_action.try_call(act);
                 })
                 .on_focus(move |_| {

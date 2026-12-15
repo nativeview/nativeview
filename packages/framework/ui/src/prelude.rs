@@ -177,8 +177,12 @@ pub use crate::undo_redo::{
 };
 #[cfg(feature = "overlays")]
 pub use crate::positioning::{
-    compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement,
-    Point, PositionOptions, Rect, Side, Size, Viewport,
+    compute_overlay_position, point_in_buffered_safe_polygon, point_in_safe_polygon, Alignment,
+    ComputedPosition, Placement, Point, PositionOptions, Rect, Side, Size, Viewport,
+};
+#[cfg(feature = "overlays")]
+pub use nativeview_primitives::hover_corridor::{
+    CorridorConfig, CorridorDecision, HoverCorridor, HoverCorridorController, PointerSample,
 };
 #[cfg(feature = "shortcuts")]
 pub use crate::shortcuts::{

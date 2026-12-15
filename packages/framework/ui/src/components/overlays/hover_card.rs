@@ -3,12 +3,13 @@
 //! optional click toggle, keyboard focus, and `Escape` dismissal.
 
 use nativeview_abi::InteractionEvent;
+use nativeview_primitives::hover_corridor::{layout_to_rect, PointerSample};
 use nativeview_reactive::{create_effect, on_cleanup, untrack, Callback, Signal, StoredValue, Task};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
-    component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, View,
+    component, use_node_rect, use_node_ref, AnyView, AriaProps, ChildrenFn, ModifierList, Node,
+    OptProp, OptTextProp, Prop, Show, View,
 };
 
 use crate::components::actions::is_activation_key;
@@ -154,6 +155,10 @@ pub fn HoverCard(
     });
 
     let apply_action = make_delay_action_callback(pending, delay_state, set_open);
+    let trigger_ref = use_node_ref();
+    let trigger_rect_sig = use_node_rect(trigger_ref);
+    let card_ref = use_node_ref();
+    let card_rect_sig = use_node_rect(card_ref);
 
     let trigger_id_panel = trigger_id.clone();
     let content_id_panel = content_id.clone();
@@ -205,6 +210,7 @@ pub fn HoverCard(
 
             let sc = slot_content.clone();
             Node::new()
+                .node_ref(card_ref)
                 .debug_id(cid_inner.clone())
                 .test_id(cid_inner)
                 .data_slot("hover-card-content")
@@ -239,6 +245,16 @@ pub fn HoverCard(
         .test_id(base_id)
         .data_slot("hover-card")
         .with(with)
+        .on_pointer(InteractionEvent::PointerMove, move |cx| {
+            let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
+            let card_r = untrack(|| card_rect_sig.get()).map(layout_to_rect);
+            let sample = PointerSample::from_event(cx.event());
+            if let Some(act) =
+                delay_state.with_mut(|st| st.on_pointer_move(sample, trig_r, card_r))
+            {
+                let _ = apply_action.try_call(act);
+            }
+        })
         .class(move || {
             merge_slot_and_class(resolve_hc().root, slot_root.clone(), class_copy.get())
         })
@@ -252,6 +268,7 @@ pub fn HoverCard(
         })
         .child(
             Node::new()
+                .node_ref(trigger_ref)
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
                 .data_slot("hover-card-trigger")
@@ -280,8 +297,12 @@ pub fn HoverCard(
                     });
                     let _ = apply_action.try_call(act);
                 })
-                .on_pointer(InteractionEvent::PointerLeave, move |_| {
-                    let act = delay_state.with_mut(|st| st.on_trigger_leave());
+                .on_pointer(InteractionEvent::PointerLeave, move |cx| {
+                    let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
+                    let card_r = untrack(|| card_rect_sig.get()).map(layout_to_rect);
+                    let sample = PointerSample::from_event(cx.event());
+                    let act = delay_state
+                        .with_mut(|st| st.on_trigger_leave_at(sample, trig_r, card_r));
                     let _ = apply_action.try_call(act);
                 })
                 .on_press(move |_| {

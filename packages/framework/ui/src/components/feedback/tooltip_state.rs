@@ -3,6 +3,13 @@
 
 use std::cell::Cell;
 
+#[cfg(feature = "overlays")]
+use nativeview_primitives::hover_corridor::{
+    CorridorConfig, CorridorDecision, HoverCorridor, PointerSample,
+};
+#[cfg(feature = "overlays")]
+use nativeview_primitives::positioning::Rect;
+
 /// Default hover open delay before showing a cold tooltip (W3C / desktop standard).
 pub const DEFAULT_OPEN_DELAY_MS: u32 = 350;
 /// Window after the most recent tooltip close during which a sibling tooltip opens with 0ms delay.
@@ -83,6 +90,9 @@ pub struct TooltipDelayState {
     pub hover_grace_ms: u32,
     /// Current pointer and keyboard trigger state.
     pub trigger: TooltipTriggerState,
+    /// Optional safe-polygon hover corridor bridging pointer travel from trigger to bubble/card.
+    #[cfg(feature = "overlays")]
+    pub corridor: HoverCorridor,
 }
 
 impl TooltipDelayState {
@@ -99,6 +109,14 @@ impl TooltipDelayState {
                 pointer_over_bubble: false,
                 keyboard_focus: false,
             },
+            #[cfg(feature = "overlays")]
+            corridor: HoverCorridor::new(CorridorConfig {
+                buffer_px: 2.0,
+                slop_px: 2.0,
+                pen_slop_px: 4.0,
+                dwell_ms: hover_grace_ms,
+                require_intent: true,
+            }),
         }
     }
 
@@ -114,6 +132,8 @@ impl TooltipDelayState {
     /// Pointer entered the trigger element.
     pub fn on_trigger_enter(&mut self, now_ms: f64, last_close_ms: Option<f64>) -> TooltipDelayAction {
         self.trigger.pointer_over_trigger = true;
+        #[cfg(feature = "overlays")]
+        self.corridor.reset();
         if self.is_open {
             return TooltipDelayAction::CancelTimers;
         }
@@ -131,9 +151,75 @@ impl TooltipDelayState {
         self.reconcile_pointer_leave()
     }
 
+    /// Pointer left the trigger element with live coordinates and optional trigger/bubble rects,
+    /// arming the safe-polygon hover corridor so diagonal travel stays open while moving away
+    /// closes promptly.
+    #[cfg(feature = "overlays")]
+    pub fn on_trigger_leave_at(
+        &mut self,
+        sample: PointerSample,
+        trigger_rect: Option<Rect>,
+        bubble_rect: Option<Rect>,
+    ) -> TooltipDelayAction {
+        self.trigger.pointer_over_trigger = false;
+        if self.trigger.any_active() {
+            self.corridor.reset();
+            return TooltipDelayAction::CancelTimers;
+        }
+        if self.is_open {
+            let mut cfg = self.corridor.config();
+            cfg.dwell_ms = self.hover_grace_ms;
+            self.corridor = HoverCorridor::new(cfg);
+            let _ = self.corridor.arm(sample, trigger_rect, bubble_rect);
+            if self.hover_grace_ms > 0 {
+                TooltipDelayAction::ScheduleClose(self.hover_grace_ms)
+            } else {
+                self.corridor.reset();
+                self.is_open = false;
+                TooltipDelayAction::CloseNow
+            }
+        } else {
+            TooltipDelayAction::CancelTimers
+        }
+    }
+
+    /// Evaluates a pointer movement sample while the safe-polygon corridor is active.
+    #[cfg(feature = "overlays")]
+    pub fn on_pointer_move(
+        &mut self,
+        sample: PointerSample,
+        trigger_rect: Option<Rect>,
+        bubble_rect: Option<Rect>,
+    ) -> Option<TooltipDelayAction> {
+        if !self.is_open || !self.corridor.is_active() {
+            return None;
+        }
+        match self
+            .corridor
+            .on_pointer_move(sample, trigger_rect, bubble_rect, &[])
+        {
+            CorridorDecision::Hold {
+                dwell_ms,
+                reset_dwell: true,
+            } => Some(TooltipDelayAction::ScheduleClose(dwell_ms)),
+            CorridorDecision::Hold {
+                reset_dwell: false,
+                ..
+            }
+            | CorridorDecision::Inactive => None,
+            CorridorDecision::InsideTarget => Some(TooltipDelayAction::CancelTimers),
+            CorridorDecision::CommitNow => {
+                self.is_open = false;
+                Some(TooltipDelayAction::CloseNow)
+            }
+        }
+    }
+
     /// Pointer entered the tooltip bubble (WCAG 1.4.13 hoverable content bridge).
     pub fn on_bubble_enter(&mut self) -> TooltipDelayAction {
         self.trigger.pointer_over_bubble = true;
+        #[cfg(feature = "overlays")]
+        self.corridor.reset();
         TooltipDelayAction::CancelTimers
     }
 
@@ -183,6 +269,8 @@ impl TooltipDelayState {
     /// `Escape` dismissed the tooltip without moving focus.
     pub fn on_escape(&mut self) -> TooltipDelayAction {
         self.trigger = TooltipTriggerState::default();
+        #[cfg(feature = "overlays")]
+        self.corridor.reset();
         self.is_open = false;
         TooltipDelayAction::CloseNow
     }
@@ -320,5 +408,59 @@ mod tests {
         assert!(cold.is_open);
         assert_eq!(cold.on_escape(), TooltipDelayAction::CloseNow);
         assert!(!cold.is_open);
+    }
+
+    #[cfg(feature = "overlays")]
+    #[test]
+    fn corridor_holds_diagonal_travel_and_closes_immediately_when_moving_away() {
+        use nativeview_primitives::hover_corridor::PointerSample;
+        use nativeview_primitives::positioning::Rect;
+
+        let trigger = Rect::new(180.0, 30.0, 80.0, 28.0);
+        let card = Rect::new(100.0, 72.0, 280.0, 160.0);
+        let mut s = TooltipDelayState::new(0, 160);
+        assert_eq!(s.on_trigger_enter(1000.0, None), TooltipDelayAction::OpenNow);
+
+        // Leave bottom edge of trigger heading diagonally toward left side of wide card.
+        assert_eq!(
+            s.on_trigger_leave_at(PointerSample::mouse(210.0, 58.0, 0), Some(trigger), Some(card)),
+            TooltipDelayAction::ScheduleClose(160)
+        );
+        // Moving diagonally across the gap toward card resets grace timer and stays open.
+        assert_eq!(
+            s.on_pointer_move(
+                PointerSample::mouse(165.0, 66.0, 16_000),
+                Some(trigger),
+                Some(card),
+            ),
+            Some(TooltipDelayAction::ScheduleClose(160))
+        );
+        assert!(s.is_open);
+
+        // Entering the card cancels timers and stays open.
+        assert_eq!(
+            s.on_pointer_move(
+                PointerSample::mouse(155.0, 85.0, 32_000),
+                Some(trigger),
+                Some(card),
+            ),
+            Some(TooltipDelayAction::CancelTimers)
+        );
+        assert!(s.is_open);
+
+        // Re-arm and move UP (away from card below): closes immediately (0ms), no 160ms lag.
+        assert_eq!(
+            s.on_trigger_leave_at(PointerSample::mouse(210.0, 30.0, 50_000), Some(trigger), Some(card)),
+            TooltipDelayAction::ScheduleClose(160)
+        );
+        assert_eq!(
+            s.on_pointer_move(
+                PointerSample::mouse(210.0, 15.0, 66_000),
+                Some(trigger),
+                Some(card),
+            ),
+            Some(TooltipDelayAction::CloseNow)
+        );
+        assert!(!s.is_open);
     }
 }
