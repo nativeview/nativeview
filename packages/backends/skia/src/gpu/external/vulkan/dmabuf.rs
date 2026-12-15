@@ -29,7 +29,7 @@ impl OwnedFdGuard {
         }
         // SAFETY: POSIX `dup` returns a fresh owned fd >= 0 or -1 on invalid fd.
         let fd = unsafe { dup(raw_fd) };
-        (fd >= 0).then_some(Self(fd))
+        (fd >= 0).then(|| Self(fd))
     }
 
     pub(super) fn raw(&self) -> i32 {

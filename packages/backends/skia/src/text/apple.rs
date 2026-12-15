@@ -8,7 +8,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CStr};
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
 
 use cosmic_text::{fontdb, Fallback, FontSystem};
@@ -61,59 +63,82 @@ unsafe extern "C" {
     fn CTFontDescriptorCopyAttribute(descriptor: CTFontDescriptorRef, attribute: CFStringRef) -> CFTypeRef;
 }
 
-/// RAII wrapper ensuring every owned CoreFoundation / CoreText object is released once.
-struct CfRef(CFTypeRef);
+/// Owned non-null CoreFoundation / CoreText reference (`+1` retain from Create/Copy rule),
+/// released via `CFRelease` on `Drop`. `NonNull` makes `CFRelease(NULL)` structurally impossible.
+struct CfOwned(NonNull<c_void>);
 
-impl CfRef {
+const _: () = assert!(std::mem::size_of::<Option<CfOwned>>() == std::mem::size_of::<CfOwned>());
+
+impl CfOwned {
+    /// Takes ownership of a `+1` CoreFoundation/CoreText pointer, returning `None` for null.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, it must be a valid owned (`+1`) CoreFoundation object pointer.
     #[inline]
-    fn new(ptr: CFTypeRef) -> Option<Self> { (!ptr.is_null()).then_some(Self(ptr)) }
+    unsafe fn from_create(ptr: CFTypeRef) -> Option<Self> { NonNull::new(ptr.cast_mut()).map(Self) }
     #[inline]
-    fn as_ptr(&self) -> CFTypeRef { self.0 }
+    fn as_ptr(&self) -> CFTypeRef { self.0.as_ptr().cast_const() }
+    #[inline]
+    fn borrow(&self) -> CfBorrowed<'_> { CfBorrowed(self.0, PhantomData) }
 }
 
-impl Drop for CfRef {
+impl Drop for CfOwned {
     fn drop(&mut self) {
-        // SAFETY: `self.0` is a non-null owned CF object created/copied via CoreFoundation/CoreText.
-        unsafe { CFRelease(self.0) };
+        // SAFETY: `self.0` is structurally non-null and holds a `+1` owned CF retain.
+        unsafe { CFRelease(self.as_ptr()) };
     }
 }
 
-fn make_cf_string(s: &str) -> Option<CfRef> {
+/// Borrowed non-null CoreFoundation / CoreText reference (Get rule); never calls `CFRelease`.
+#[derive(Clone, Copy)]
+struct CfBorrowed<'a>(NonNull<c_void>, PhantomData<&'a c_void>);
+
+impl<'a> CfBorrowed<'a> {
+    /// Wraps a borrowed CoreFoundation pointer whose validity is bounded by `'a`.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, it must remain a valid CoreFoundation object for `'a`.
+    #[inline]
+    unsafe fn from_raw(ptr: CFTypeRef) -> Option<Self> {
+        NonNull::new(ptr.cast_mut()).map(|nn| Self(nn, PhantomData))
+    }
+    #[inline]
+    fn as_ptr(self) -> CFTypeRef { self.0.as_ptr().cast_const() }
+}
+
+fn make_cf_string(s: &str) -> Option<CfOwned> {
     // SAFETY: `s.as_ptr()` is valid UTF-8 for `s.len()` bytes; CoreFoundation copies the bytes.
-    CfRef::new(unsafe {
-        CFStringCreateWithBytes(
+    unsafe {
+        CfOwned::from_create(CFStringCreateWithBytes(
             std::ptr::null(),
             s.as_ptr(),
             s.len() as isize,
             K_CF_STRING_ENCODING_UTF8,
             false,
-        )
-    })
+        ))
+    }
 }
 
-fn cf_url_to_path(url: CFURLRef) -> Option<PathBuf> {
-    if url.is_null() { return None; }
+fn cf_url_to_path(url: CfBorrowed<'_>) -> Option<PathBuf> {
     let mut buf = [0u8; 2048];
-    // SAFETY: `url` is a valid CFURLRef; `buf` holds up to 2048 NUL-terminated bytes.
-    if !unsafe { CFURLGetFileSystemRepresentation(url, true, buf.as_mut_ptr(), buf.len() as isize) } {
+    // SAFETY: `url` is a valid non-null CFURLRef; `buf` holds up to 2048 NUL-terminated bytes.
+    if !unsafe { CFURLGetFileSystemRepresentation(url.as_ptr(), true, buf.as_mut_ptr(), buf.len() as isize) } {
         return None;
     }
     let s = CStr::from_bytes_until_nul(&buf).ok()?.to_str().ok()?;
     (!s.is_empty()).then(|| PathBuf::from(s))
 }
 
-fn ct_font_path(font: CTFontRef) -> Option<PathBuf> {
-    if font.is_null() { return None; }
-    // SAFETY: `font` is a valid CTFontRef; `kCTFontURLAttribute` is a CoreText global CFStringRef.
-    let url = CfRef::new(unsafe { CTFontCopyAttribute(font, kCTFontURLAttribute) })?;
-    cf_url_to_path(url.as_ptr())
+fn ct_font_path(font: CfBorrowed<'_>) -> Option<PathBuf> {
+    // SAFETY: `font` is a valid non-null CTFontRef; `CTFontCopyAttribute` returns an owned CFURLRef or null.
+    let url = unsafe { CfOwned::from_create(CTFontCopyAttribute(font.as_ptr(), kCTFontURLAttribute)) }?;
+    cf_url_to_path(url.borrow())
 }
 
-fn ct_descriptor_path(desc: CTFontDescriptorRef) -> Option<PathBuf> {
-    if desc.is_null() { return None; }
-    // SAFETY: `desc` is a valid CTFontDescriptorRef.
-    let url = CfRef::new(unsafe { CTFontDescriptorCopyAttribute(desc, kCTFontURLAttribute) })?;
-    cf_url_to_path(url.as_ptr())
+fn ct_descriptor_path(desc: CfBorrowed<'_>) -> Option<PathBuf> {
+    // SAFETY: `desc` is a valid non-null CTFontDescriptorRef; `CTFontDescriptorCopyAttribute` returns an owned CFURLRef or null.
+    let url = unsafe { CfOwned::from_create(CTFontDescriptorCopyAttribute(desc.as_ptr(), kCTFontURLAttribute)) }?;
+    cf_url_to_path(url.borrow())
 }
 
 /// Well-known SIP-protected macOS system font paths checked before touching `fontd` XPC.
@@ -167,24 +192,26 @@ fn query_coretext_family_paths(family: &str) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     let Some(cf_name) = make_cf_string(family) else { return paths; };
     // SAFETY: Valid CFString key/value pair passed to `CFDictionaryCreate` with standard CF callbacks.
-    let dict = CfRef::new(unsafe {
+    let dict = unsafe {
         let (keys, vals) = ([kCTFontFamilyNameAttribute], [cf_name.as_ptr()]);
-        CFDictionaryCreate(
-            std::ptr::null(),
-            keys.as_ptr(),
-            vals.as_ptr(),
-            1,
-            &raw const kCFTypeDictionaryKeyCallBacks,
-            &raw const kCFTypeDictionaryValueCallBacks,
+        CfOwned::from_create(
+            CFDictionaryCreate(
+                std::ptr::null(),
+                keys.as_ptr(),
+                vals.as_ptr(),
+                1,
+                &raw const kCFTypeDictionaryKeyCallBacks,
+                &raw const kCFTypeDictionaryValueCallBacks,
+            )
+            .cast_const(),
         )
-        .cast_const()
-    });
+    };
     if let Some(dict) = dict {
         // SAFETY: `dict` is a valid CFDictionaryRef of CTFont attributes; CoreText returns owned
-        // descriptor & matching array objects released via `CfRef`.
+        // descriptor & matching array objects released via `CfOwned`.
         let arr = unsafe {
-            CfRef::new(CTFontDescriptorCreateWithAttributes(dict.as_ptr())).and_then(|desc| {
-                CfRef::new(CTFontDescriptorCreateMatchingFontDescriptors(
+            CfOwned::from_create(CTFontDescriptorCreateWithAttributes(dict.as_ptr())).and_then(|desc| {
+                CfOwned::from_create(CTFontDescriptorCreateMatchingFontDescriptors(
                     desc.as_ptr(),
                     std::ptr::null(),
                 ))
@@ -194,9 +221,11 @@ fn query_coretext_family_paths(family: &str) -> Vec<PathBuf> {
             // SAFETY: `arr` is a valid CFArrayRef of borrowed CTFontDescriptorRef elements.
             let count = unsafe { CFArrayGetCount(arr.as_ptr()) };
             for i in 0..count {
-                // SAFETY: `0 <= i < count` for `arr`.
-                let item = unsafe { CFArrayGetValueAtIndex(arr.as_ptr(), i) };
-                if let Some(p) = ct_descriptor_path(item)
+                // SAFETY: `0 <= i < count`; returned descriptor is borrowed from `arr` for this iteration.
+                let Some(desc) = (unsafe { CfBorrowed::from_raw(CFArrayGetValueAtIndex(arr.as_ptr(), i)) }) else {
+                    continue;
+                };
+                if let Some(p) = ct_descriptor_path(desc)
                     && !paths.contains(&p)
                 {
                     paths.push(p);
@@ -205,9 +234,9 @@ fn query_coretext_family_paths(family: &str) -> Vec<PathBuf> {
         }
     }
     if paths.is_empty()
-        // SAFETY: `cf_name` is a valid CFStringRef.
-        && let Some(font) = CfRef::new(unsafe { CTFontCreateWithName(cf_name.as_ptr(), 0.0, std::ptr::null()) })
-        && let Some(p) = ct_font_path(font.as_ptr())
+        // SAFETY: `cf_name` is a valid non-null CFStringRef.
+        && let Some(font) = unsafe { CfOwned::from_create(CTFontCreateWithName(cf_name.as_ptr(), 0.0, std::ptr::null())) }
+        && let Some(p) = ct_font_path(font.borrow())
     {
         paths.push(p);
     }
@@ -219,19 +248,19 @@ fn resolve_char_path_via_coretext(ch: char) -> Option<PathBuf> {
     let cf_str = make_cf_string(ch.encode_utf8(&mut utf8))?;
     // SAFETY: Standard CoreText UI font + string lookup; all returned CF objects are RAII-released.
     let matched = unsafe {
-        let base = CfRef::new(CTFontCreateUIFontForLanguage(
+        let base = CfOwned::from_create(CTFontCreateUIFontForLanguage(
             K_CT_FONT_UI_FONT_SYSTEM,
             16.0,
             std::ptr::null(),
         ))?;
         let utf16_len = CFStringGetLength(cf_str.as_ptr());
-        CfRef::new(CTFontCreateForString(
+        CfOwned::from_create(CTFontCreateForString(
             base.as_ptr(),
             cf_str.as_ptr(),
             CFRange { location: 0, length: utf16_len },
         ))?
     };
-    ct_font_path(matched.as_ptr())
+    ct_font_path(matched.borrow())
 }
 
 fn load_file_and_primary_family(
@@ -296,13 +325,13 @@ pub(crate) fn seed_macos_core_fonts() -> fontdb::Database {
             let mut out = Vec::new();
             // SAFETY: CoreText UI font lookup with NULL language (active OS UI font) + italic copy.
             let (base, ital) = unsafe {
-                let base = CfRef::new(CTFontCreateUIFontForLanguage(
+                let base = CfOwned::from_create(CTFontCreateUIFontForLanguage(
                     K_CT_FONT_UI_FONT_SYSTEM,
                     0.0,
                     std::ptr::null(),
                 ));
                 let ital = base.as_ref().and_then(|f| {
-                    CfRef::new(CTFontCreateCopyWithSymbolicTraits(
+                    CfOwned::from_create(CTFontCreateCopyWithSymbolicTraits(
                         f.as_ptr(),
                         0.0,
                         std::ptr::null(),
@@ -312,8 +341,8 @@ pub(crate) fn seed_macos_core_fonts() -> fontdb::Database {
                 });
                 (base, ital)
             };
-            if let Some(f) = base && let Some(p) = ct_font_path(f.as_ptr()) { out.push(p); }
-            if let Some(it) = ital && let Some(p) = ct_font_path(it.as_ptr()) { out.push(p); }
+            if let Some(f) = base && let Some(p) = ct_font_path(f.borrow()) { out.push(p); }
+            if let Some(it) = ital && let Some(p) = ct_font_path(it.borrow()) { out.push(p); }
             out
         },
     );
@@ -324,10 +353,14 @@ pub(crate) fn seed_macos_core_fonts() -> fontdb::Database {
         &["/System/Library/Fonts/Menlo.ttc"],
         || {
             // SAFETY: CoreText fixed-pitch UI font lookup.
-            CfRef::new(unsafe {
-                CTFontCreateUIFontForLanguage(K_CT_FONT_UI_FONT_USER_FIXED_PITCH, 0.0, std::ptr::null())
-            })
-            .and_then(|f| ct_font_path(f.as_ptr()))
+            unsafe {
+                CfOwned::from_create(CTFontCreateUIFontForLanguage(
+                    K_CT_FONT_UI_FONT_USER_FIXED_PITCH,
+                    0.0,
+                    std::ptr::null(),
+                ))
+            }
+            .and_then(|f| ct_font_path(f.borrow()))
             .into_iter()
             .collect()
         },
@@ -339,9 +372,9 @@ pub(crate) fn seed_macos_core_fonts() -> fontdb::Database {
         &["/System/Library/Fonts/Times.ttc"],
         || {
             make_cf_string("Times")
-                // SAFETY: `cf` is a valid CFStringRef.
-                .and_then(|cf| CfRef::new(unsafe { CTFontCreateWithName(cf.as_ptr(), 0.0, std::ptr::null()) }))
-                .and_then(|f| ct_font_path(f.as_ptr()))
+                // SAFETY: `cf` is a valid non-null CFStringRef.
+                .and_then(|cf| unsafe { CfOwned::from_create(CTFontCreateWithName(cf.as_ptr(), 0.0, std::ptr::null())) })
+                .and_then(|f| ct_font_path(f.borrow()))
                 .into_iter()
                 .collect()
         },
@@ -622,5 +655,33 @@ mod tests {
         assert!(!runs.glyphs.is_empty());
         assert!(runs.glyphs.iter().all(|g| g.glyph_id != 0), "rare scripts must resolve without tofu");
         assert!(engine.loaded_font_count() > initial_faces);
+    }
+
+    #[test]
+    fn unknown_family_coretext_fallback_survives_subprocess() {
+        const CHILD_ENV: &str = "NV_SKIA_APPLE_UNKNOWN_FAMILY_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            assert!(unsafe { CfOwned::from_create(std::ptr::null()) }.is_none());
+            assert!(unsafe { CfBorrowed::from_raw(std::ptr::null()) }.is_none());
+            let paths = resolve_family_paths("UnlistedFamilyZXQ987");
+            assert!(!paths.is_empty() && paths.iter().all(|p| p.exists()), "bad fallback paths: {paths:?}");
+            for known in ["Helvetica", "Times", "Menlo"] {
+                let p = resolve_family_paths(known);
+                assert!(!p.is_empty() && p.iter().all(|f| f.exists()), "missing {known}: {p:?}");
+            }
+            let engine = crate::text::CosmicTextEngine::new();
+            let mut runs = crate::text::SkiaShapedRuns::default();
+            let params = crate::text_cache::TextLayoutParams::new(16.0, 400, crate::text::TextAlign::Left, None, 0.0);
+            assert!(engine.shape_for_skia_runs_with_family("Fallback", params, "UnlistedFamilyZXQ987, sans-serif", &mut runs));
+            assert!(!runs.glyphs.is_empty() && runs.glyphs.iter().all(|g| g.glyph_id != 0));
+            return;
+        }
+        let exe = std::env::current_exe().expect("current test binary path");
+        let out = std::process::Command::new(exe)
+            .env(CHILD_ENV, "1")
+            .args(["--exact", "text::apple::tests::unknown_family_coretext_fallback_survives_subprocess"])
+            .output()
+            .expect("spawn subprocess for CoreText fallback probe");
+        assert!(out.status.success(), "CoreText fallback subprocess failed: {:?}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
     }
 }

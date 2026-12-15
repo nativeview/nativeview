@@ -9,7 +9,7 @@
 //!    entries are cleared inside `SkiaRendererCaches::evict_gpu_entries`.
 
 use std::ffi::c_void;
-use std::ptr;
+use std::ptr::{self, NonNull};
 
 use nativeview_resources::external_frame::{
     ExternalFrame, ExternalFrameLease, FrameBackingKind, FrameColorRange, FrameColorSpace,
@@ -77,7 +77,7 @@ unsafe extern "C" {
 /// Owns a `CVMetalTextureCacheRef` bound to the active Ganesh Metal context tag and retained device.
 pub(crate) struct MetalTextureCacheOwner {
     // Drop order: `cache` is flushed and released in `Drop` strictly BEFORE `_device` drops.
-    cache: *mut c_void,
+    cache: NonNull<c_void>,
     device_ptr: usize,
     context_tag: u32,
     _device: MetalDeviceHandle,
@@ -90,7 +90,9 @@ impl MetalTextureCacheOwner {
         let mut cache = ptr::null_mut();
         // SAFETY: `device` is a live retained `id<MTLDevice>`; `_device` keeps it alive until drop.
         let status = unsafe { CVMetalTextureCacheCreate(ptr::null(), ptr::null(), device_ptr as *mut c_void, ptr::null(), &mut cache) };
-        (status == 0 && !cache.is_null()).then_some(Self { cache, device_ptr, context_tag, _device: device })
+        if status != 0 { return None; }
+        let cache = NonNull::new(cache)?;
+        Some(Self { cache, device_ptr, context_tag, _device: device })
     }
 
     #[inline]
@@ -100,22 +102,17 @@ impl MetalTextureCacheOwner {
 
     #[inline]
     pub(crate) fn flush(&self) {
-        if !self.cache.is_null() {
-            // SAFETY: `self.cache` is a live `CVMetalTextureCacheRef`.
-            unsafe { CVMetalTextureCacheFlush(self.cache, 0) };
-        }
+        // SAFETY: `self.cache` is structurally non-null and a live `CVMetalTextureCacheRef`.
+        unsafe { CVMetalTextureCacheFlush(self.cache.as_ptr(), 0) };
     }
 }
 
 impl Drop for MetalTextureCacheOwner {
     fn drop(&mut self) {
-        if !self.cache.is_null() {
-            // SAFETY: `self.cache` is uniquely owned by `self`; flush before releasing.
-            unsafe {
-                CVMetalTextureCacheFlush(self.cache, 0);
-                CFRelease(self.cache.cast());
-            }
-            self.cache = ptr::null_mut();
+        // SAFETY: `self.cache` is structurally non-null and uniquely owned by `self`; flush before releasing.
+        unsafe {
+            CVMetalTextureCacheFlush(self.cache.as_ptr(), 0);
+            CFRelease(self.cache.as_ptr().cast());
         }
     }
 }
@@ -270,7 +267,7 @@ pub(crate) fn import_metal_frame(
                 (CV_FMT_32_RGBA, MTL_FMT_RGBA8_UNORM, ColorType::RGBA8888)
             };
             if plane_count > 1 || cv_fmt != exp_cv { return None; }
-            let (cv_tex, backend_tex) = create_plane_texture(cache_owner.cache, cv_pb, mtl_fmt, w, h, 0, "nv_ext_rgba")?;
+            let (cv_tex, backend_tex) = create_plane_texture(cache_owner.cache.as_ptr(), cv_pb, mtl_fmt, w, h, 0, "nv_ext_rgba")?;
             handles.cv_textures[0] = cv_tex;
             let img = gpu::images::borrow_texture_from(
                 dc, &backend_tex, SurfaceOrigin::TopLeft, ct, AlphaType::Premul,
@@ -280,7 +277,7 @@ pub(crate) fn import_metal_frame(
         }
         FramePixelFormat::Nv12 => {
             let img = import_biplanar_metal(
-                cache_owner.cache, dc, cv_pb, frame, w, h, plane_count, cv_fmt,
+                cache_owner.cache.as_ptr(), dc, cv_pb, frame, w, h, plane_count, cv_fmt,
                 [CV_FMT_420V, CV_FMT_420F], MTL_FMT_R8_UNORM, MTL_FMT_RG8_UNORM,
                 ["nv_ext_nv12_y", "nv_ext_nv12_uv"], &mut handles,
             )?;
@@ -288,7 +285,7 @@ pub(crate) fn import_metal_frame(
         }
         FramePixelFormat::P010 => {
             let img = import_biplanar_metal(
-                cache_owner.cache, dc, cv_pb, frame, w, h, plane_count, cv_fmt,
+                cache_owner.cache.as_ptr(), dc, cv_pb, frame, w, h, plane_count, cv_fmt,
                 [CV_FMT_X420, CV_FMT_XF20], MTL_FMT_R16_UNORM, MTL_FMT_RG16_UNORM,
                 ["nv_ext_p010_y", "nv_ext_p010_uv"], &mut handles,
             )?;

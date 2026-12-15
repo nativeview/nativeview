@@ -126,7 +126,7 @@ impl TimeTravelHandle {
                 }
             })
             .unwrap_or(false);
-        acquired.then_some(HydrateGuard {
+        acquired.then(|| HydrateGuard {
             flag: self.hydrating,
         })
     }
@@ -384,5 +384,28 @@ impl TimeTravelHandle {
         };
         self.bump();
         Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reentrant_begin_hydration_keeps_guard_active_until_outer_drops() {
+        let rt = ReactiveRuntime::new();
+        let _entered = rt.enter();
+        let handle = use_default_time_travel();
+        let outer = handle.begin_hydration().expect("first hydration acquires guard");
+        assert!(handle.begin_hydration().is_none(), "reentrant call must fail");
+        assert!(
+            handle.begin_hydration().is_none(),
+            "failed reentrant call must not drop a guard and clear hydrating flag"
+        );
+        drop(outer);
+        assert!(
+            handle.begin_hydration().is_some(),
+            "hydration must be acquirable again after outer guard drops"
+        );
     }
 }
