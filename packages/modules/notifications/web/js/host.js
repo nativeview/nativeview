@@ -450,6 +450,10 @@ class WebNotificationsHost {
     this.withRegistration((reg) => closeWorkerNotifications(reg));
   }
 
+  cancelAllPackage() {
+    this.cancelAll();
+  }
+
   /** @returns {PendingNotificationInfo[]} */
   listPending() {
     return this.scheduler.list();

@@ -209,6 +209,9 @@ class DartNotificationsHost extends HybridNotificationsHost {
   void cancelAll(NvSurfaceToken surface) => _adapter.cancelAllSync();
 
   @override
+  void cancelAllPackage(NvSurfaceToken surface) => _adapter.cancelAllPackageSync();
+
+  @override
   List<PendingNotificationInfo> listPending(NvSurfaceToken surface) => _adapter.listPendingSync();
 
   @override
@@ -326,6 +329,8 @@ final class MemoryNotificationsHost extends DartNotificationsHost {
 
   int get cancelAllCount => memory.cancelAllCount;
 
+  int get cancelAllPackageCount => memory.cancelAllPackageCount;
+
   List<NotificationRequest> get pendingNotifications => memory.pendingNotifications;
 
   List<NotificationChannelSpec> get channels => memory.channels;
@@ -372,6 +377,8 @@ final class NotificationsClient {
   void cancelNotification(String id) => host.cancelNotification(_effectiveSurface, id);
 
   void cancelAll() => host.cancelAll(_effectiveSurface);
+
+  void cancelAllPackage() => host.cancelAllPackage(_effectiveSurface);
 
   List<PendingNotificationInfo> listPending() => host.listPending(_effectiveSurface);
 

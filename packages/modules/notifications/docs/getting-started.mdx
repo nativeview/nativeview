@@ -154,7 +154,8 @@ pub fn notify_sync_done(client: &DirectNotificationsClient, files: usize) {
 }
 ```
 
-- **`id`** identifies the notification: showing a request with the same id replaces the existing notification, and `cancel_notification(id)` removes it. `cancel_all()` removes every notification of your app.
+- **`id`** identifies the notification: showing a request with the same id replaces the existing notification, and `cancel_notification(id)` removes it.
+- **Cancellation scope**: `cancel_all()` is owner-scoped — it removes all pending, delivered, and live notifications created by `nativeview-notifications` while leaving sibling modules (such as `nativeview-widgets` Live Activities / Android Live Updates) and unrelated package notifications intact. Call `cancel_all_package()` only when you explicitly want to clear every notification posted by your app package (on Android this calls `NotificationManager.cancelAll()`, which also removes `nativeview-widgets` Live Updates; on Apple it clears `UNUserNotificationCenter` and `nativeview-notifications` Live Activities while `nativeview-widgets` ActivityKit sessions are ended via `WidgetsHost`; on desktop and web it behaves like `cancel_all()`).
 - **`tag`** groups related notifications (Apple thread identifier, Android notification group).
 - **`urgency`**: `Low`, `Normal`, or `Critical` (Apple time-sensitive, Android high importance, Windows `urgent` scenario on Windows 11 22H2+).
 - **`silent(true)`** turns the sound off.
@@ -195,4 +196,8 @@ pub fn use_notification_events(host: &DirectHostHandle) {
 }
 ```
 
-The queue holds the newest 64 events. Taps that happen before your UI subscribes, including the tap that launched the app, stay in the queue until you drain it. If your app uses `nativeview-router`, let the router drain the queue instead: [Deep Links](/modules/notifications/deep-links) routes taps and passes every event to `on_notification_event`.
+The queue holds the newest 64 events (evicting the oldest entry on overflow). Taps that happen before your UI subscribes, including the tap that launched the app, stay in the queue until you drain it.
+
+Each interaction (`clicked`, `dismissed`) and inbound push (`push_received`) is both appended to its bounded FIFO (`poll_events()` / `poll_push_messages()`) and broadcast to live event listeners. Treat live listeners as wakeups that drain the queue, as shown above — do not trigger side effects from both the listener payload and the `poll_events()` / `poll_push_messages()` loop, or the same event will execute twice.
+
+If your app uses `nativeview-router`, let the router drain the queue instead: [Deep Links](/modules/notifications/deep-links) routes taps and passes every event to `on_notification_event`.

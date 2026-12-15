@@ -310,6 +310,9 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   Future<void> _sendCancelAll() => _invokeVoid('cancelAll', null, _fallback.cancelAllSync);
 
+  Future<void> _sendCancelAllPackage() =>
+      _invokeVoid('cancelAllPackage', null, _fallback.cancelAllPackageSync);
+
   /// Validates, sanitizes, and displays or schedules [request].
   Future<void> scheduleOrShowAsync(NotificationRequest request) async =>
       _sendRequest(sanitizeNotificationRequest(request));
@@ -320,8 +323,11 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     return _sendCancel(id);
   }
 
-  /// Cancels every pending and delivered notification of this app.
+  /// Cancels every pending, delivered, and live notification owned by this notifications module.
   Future<void> cancelAllAsync() => _sendCancelAll();
+
+  /// Explicitly cancels every notification across the entire application package/bundle.
+  Future<void> cancelAllPackageAsync() => _sendCancelAllPackage();
 
   @override
   void scheduleOrShowSync(NotificationRequest request) {
@@ -337,6 +343,10 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   @override
   void cancelAllSync() => _syncWrite(_sendCancelAll, _fallback.cancelAllSync);
+
+  @override
+  void cancelAllPackageSync() =>
+      _syncWrite(_sendCancelAllPackage, _fallback.cancelAllPackageSync);
 
   // ---- Pending & delivered listings ---------------------------------------------------------
 

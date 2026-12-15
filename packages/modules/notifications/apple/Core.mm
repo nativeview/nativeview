@@ -348,6 +348,10 @@ void AppleNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
                         "Apple notifications cancel_all failed");
 }
 
+void AppleNotificationsHost::cancelAllPackage(NvSurfaceToken surface) {
+  cancelAll(surface);
+}
+
 std::vector<nv::hybrid::PendingNotificationInfo> AppleNotificationsHost::listPending(
     NvSurfaceToken /*surface*/) {
   nv::notifications_detail::PendingList out;

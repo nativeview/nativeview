@@ -76,7 +76,7 @@ final class LiveUpdatePlatform {
                 throw new WireCodec.DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code, "NotificationManager service unavailable");
             }
-            notificationManager.notify(notificationId, notification);
+            notificationManager.notify(NvLiveUpdateManager.NOTIFICATION_TAG, notificationId, notification);
         }
 
         @Override
@@ -84,7 +84,7 @@ final class LiveUpdatePlatform {
             if (notificationManager == null) {
                 return;
             }
-            notificationManager.cancel(notificationId);
+            notificationManager.cancel(NvLiveUpdateManager.NOTIFICATION_TAG, notificationId);
         }
 
         @Override
@@ -104,7 +104,7 @@ final class LiveUpdatePlatform {
                 }
                 final Set<Integer> ids = new HashSet<>(active.length);
                 for (StatusBarNotification sbn : active) {
-                    if (sbn != null) {
+                    if (sbn != null && NvLiveUpdateManager.NOTIFICATION_TAG.equals(sbn.getTag())) {
                         ids.add(sbn.getId());
                     }
                 }

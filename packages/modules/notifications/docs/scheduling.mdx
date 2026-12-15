@@ -50,7 +50,7 @@ Invalid triggers fail with `InvalidArg`: a delay of 0 or less, a timestamp of 0 
 
 - `list_pending()` returns the scheduled notifications that have not fired yet (`PendingNotificationInfo`: `id`, `title`, `channel_id`, `next_fire_unix_ms`, `repeats`). `next_fire_unix_ms` is `None` when the platform does not report it.
 - `list_delivered()` returns the ids of notifications currently shown in the notification center or tray.
-- `cancel_notification(id)` removes a pending or delivered notification; `cancel_all()` removes all of them.
+- `cancel_notification(id)` removes a pending or delivered notification; `cancel_all()` removes all pending, delivered, and live notifications owned by `nativeview-notifications` (leaving sibling modules such as `nativeview-widgets` Live Activities / Android Live Updates intact); `cancel_all_package()` explicitly clears all notifications across the app package.
 - Scheduling again with the same `id` replaces the earlier schedule.
 
 ```rust

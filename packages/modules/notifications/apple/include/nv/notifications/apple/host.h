@@ -39,6 +39,7 @@ class AppleNotificationsHost final : public nv::hybrid::HybridNotificationsHost 
                       const nv::hybrid::NotificationRequest& request) override;
   void cancelNotification(NvSurfaceToken surface, std::string_view id) override;
   void cancelAll(NvSurfaceToken surface) override;
+  void cancelAllPackage(NvSurfaceToken surface) override;
   std::vector<nv::hybrid::PendingNotificationInfo> listPending(NvSurfaceToken surface) override;
   std::vector<std::string> listDelivered(NvSurfaceToken surface) override;
   void upsertChannel(NvSurfaceToken surface,

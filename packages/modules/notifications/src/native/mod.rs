@@ -165,6 +165,10 @@ impl NotificationsBackend for NativeNotifications {
         self.os_host.cancel_all()
     }
 
+    fn cancel_all_package(&self) -> Result<(), NvModStatus> {
+        self.os_host.cancel_all()
+    }
+
     fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
         self.os_host.list_pending()
     }

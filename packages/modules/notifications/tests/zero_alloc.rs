@@ -63,6 +63,11 @@ impl NotificationsBackend for NoAllocNotifications {
         Ok(())
     }
 
+    fn cancel_all_package(&self) -> Result<(), NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
     fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(Vec::new())
@@ -298,6 +303,7 @@ fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
             );
             svc.cancel_notification(black_box("sync-job-42")).unwrap();
             svc.cancel_all().unwrap();
+            svc.cancel_all_package().unwrap();
             svc.set_badge_count(Some(3)).unwrap();
             svc.set_foreground_presentation(ForegroundPresentation::all())
                 .unwrap();
@@ -317,6 +323,7 @@ fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
                 .cancel_notification(black_box("sync-job-42"))
                 .unwrap();
             direct.cancel_all().unwrap();
+            direct.cancel_all_package().unwrap();
             direct.set_badge_count(Some(3)).unwrap();
             direct
                 .set_foreground_presentation(ForegroundPresentation::all())
@@ -335,6 +342,7 @@ fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
             );
             wire.cancel_notification(black_box("sync-job-42")).unwrap();
             wire.cancel_all().unwrap();
+            wire.cancel_all_package().unwrap();
             wire.set_badge_count(Some(3)).unwrap();
             wire.set_foreground_presentation(ForegroundPresentation::all())
                 .unwrap();

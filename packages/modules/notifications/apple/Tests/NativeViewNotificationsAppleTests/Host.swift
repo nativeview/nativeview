@@ -229,6 +229,13 @@ final class AppleNotificationsHostTests: XCTestCase {
             }
             XCTAssertEqual(code, ModStatus.unsupported.rawValue)
         }
+        XCTAssertThrowsError(try host.cancelAllPackage(surface: surface)) { err in
+            guard case DirectError.status(let code) = err else {
+                XCTFail("Expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.unsupported.rawValue)
+        }
     }
 
     func testSetEventSinkPushEmissionIngressFilteringAndDeinit() throws {

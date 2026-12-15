@@ -163,6 +163,10 @@ class NotificationsFlutterPlugin(
                 host.cancelAll(0L)
                 result.success(null)
             }
+            "cancelAllPackage" -> {
+                host.cancelAllPackage(0L)
+                result.success(null)
+            }
             "listPending" -> result.success(host.listPending(0L).map { encodeWire(it::encodeWire) })
             "listDelivered" -> result.success(host.listDelivered(0L))
             "upsertChannel" -> {

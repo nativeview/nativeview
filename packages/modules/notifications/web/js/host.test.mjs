@@ -133,12 +133,20 @@ test('cancelNotification, cancelAll, onerror, and dispose never emit false dismi
   assert.deepEqual(pushed, []);
   assert.deepEqual(host.pollEvents(), []);
 
+  // `cancelAllPackage` behaves identically on Web and closes active notifications quietly.
+  host.scheduleOrShow(sampleReq('p-1'));
+  host.cancelAllPackage();
+  assert.equal(created[4].closed, true);
+  assert.deepEqual(host.listDelivered(), []);
+  assert.deepEqual(pushed, []);
+  assert.deepEqual(host.pollEvents(), []);
+
   // `dispose` closes active notifications, clears queue, and detaches `events`.
   host.scheduleOrShow(sampleReq('d-1'));
-  created[4].onclick();
+  created[5].onclick();
   host.scheduleOrShow(sampleReq('d-2'));
   host.dispose();
-  assert.equal(created[5].closed, true);
+  assert.equal(created[6].closed, true);
   assert.deepEqual(host.pollEvents(), []);
   assert.deepEqual(pushed, [['clicked', eventRecord(1, 'd-1')]]);
   assert.deepEqual(host.listDelivered(), []);

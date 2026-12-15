@@ -261,8 +261,61 @@ public final class NativeNotificationsHost {
         return NotificationScheduler.cancel(appContext, id);
     }
 
-    /** Cancels every delivered notification and every pending schedule owned by this app. */
+    /** Extra key attached to Android Live Updates posted by {@code nativeview-widgets}. */
+    static final String WIDGET_LIVE_UPDATE_EXTRA_ACTIVITY_ID =
+            "io.github.nativeview.widgets.EXTRA_ACTIVITY_ID";
+
+    /**
+     * Returns {@code true} when {@code sbn} belongs to {@code nativeview-notifications} rather
+     * than a sibling module (such as {@code nativeview-widgets} Live Updates) or unrelated package
+     * notification.
+     */
+    static boolean isOwnedStatusBarNotification(StatusBarNotification sbn) {
+        if (sbn == null) return false;
+        final String tag = sbn.getTag();
+        if (!NotificationValidator.isValidId(tag)) return false;
+        final Notification notification = sbn.getNotification();
+        if (notification != null
+                && notification.extras != null
+                && notification.extras.containsKey(WIDGET_LIVE_UPDATE_EXTRA_ACTIVITY_ID)) {
+            return false;
+        }
+        return sbn.getId() == stableNotificationId(tag);
+    }
+
+    /**
+     * Cancels every pending schedule, active live notification, and delivered notification owned by
+     * {@code nativeview-notifications}. Leaves sibling modules (such as {@code nativeview-widgets}
+     * Live Updates) and unrelated package notifications intact.
+     */
     public int cancelAll() {
+        if (manager == null) return STATUS_UNSUPPORTED;
+        try {
+            final StatusBarNotification[] active = manager.getActiveNotifications();
+            if (active != null) {
+                for (StatusBarNotification sbn : active) {
+                    if (isOwnedStatusBarNotification(sbn)) {
+                        manager.cancel(sbn.getTag(), sbn.getId());
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to cancel tracked live ids and pending schedules below.
+        }
+        for (String liveId : NotificationLiveStore.clearAndReturnIds(appContext)) {
+            if (NotificationValidator.isValidId(liveId)) {
+                manager.cancel(liveId, stableNotificationId(liveId));
+            }
+        }
+        return NotificationScheduler.cancelAll(appContext);
+    }
+
+    /**
+     * Explicitly cancels every notification posted by this application package (including sibling
+     * modules such as {@code nativeview-widgets} Live Updates and any other package notifications),
+     * plus all {@code nativeview-notifications} pending schedules and live notification tracking.
+     */
+    public int cancelAllPackage() {
         if (manager == null) return STATUS_UNSUPPORTED;
         manager.cancelAll();
         NotificationLiveStore.clear(appContext);
@@ -288,8 +341,7 @@ public final class NativeNotificationsHost {
         final List<String> out = new ArrayList<>(Math.min(active.length, cap));
         for (StatusBarNotification sbn : active) {
             if (out.size() >= cap) break;
-            final String tag = sbn.getTag();
-            if (NotificationValidator.isValidId(tag) && sbn.getId() == stableNotificationId(tag)) out.add(tag);
+            if (isOwnedStatusBarNotification(sbn)) out.add(sbn.getTag());
         }
         return out;
     }

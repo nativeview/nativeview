@@ -32,8 +32,11 @@ abstract interface class NotificationsPlatformAdapter {
   /// Cancels the pending or delivered notification identified by [id].
   void cancelNotificationSync(String id);
 
-  /// Cancels every pending and delivered notification owned by this application.
+  /// Cancels every pending, delivered, and live notification owned by this notifications module.
   void cancelAllSync();
+
+  /// Explicitly cancels every notification across the entire application package/bundle.
+  void cancelAllPackageSync();
 
   /// Lists scheduled, not-yet-delivered local notifications.
   List<PendingNotificationInfo> listPendingSync();
@@ -112,6 +115,9 @@ final class UnsupportedNotificationsAdapter implements NotificationsPlatformAdap
 
   @override
   void cancelAllSync() => _unsupported();
+
+  @override
+  void cancelAllPackageSync() => _unsupported();
 
   @override
   List<PendingNotificationInfo> listPendingSync() => _unsupported();

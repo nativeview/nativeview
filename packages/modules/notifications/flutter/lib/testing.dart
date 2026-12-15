@@ -60,6 +60,8 @@ base class InMemoryNotificationsChannel {
         memory.cancelNotificationSync(args! as String);
       case 'cancelAll':
         memory.cancelAllSync();
+      case 'cancelAllPackage':
+        memory.cancelAllPackageSync();
       case 'listPending':
         return <Uint8List>[for (final p in memory.listPendingSync()) _wire(p.encodeWire)];
       case 'listDelivered':

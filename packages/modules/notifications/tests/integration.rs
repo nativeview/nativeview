@@ -468,6 +468,7 @@ fn native_notifications_lifecycle_is_safe_in_headless_or_unbundled_process() {
         );
         assert_eq!(native.cancel_notification("macos-headless-1"), Err(NvModStatus::Unsupported));
         assert_eq!(native.cancel_all(), Err(NvModStatus::Unsupported));
+        assert_eq!(native.cancel_all_package(), Err(NvModStatus::Unsupported));
         assert!(native.poll_events().unwrap().is_empty());
     }
 
@@ -476,4 +477,34 @@ fn native_notifications_lifecycle_is_safe_in_headless_or_unbundled_process() {
         let _ = perm;
         assert!(native.poll_events().unwrap().is_empty());
     }
+}
+
+#[test]
+fn memory_and_direct_client_distinguish_owner_and_package_cancel_all() {
+    let mem = Arc::new(MemoryNotifications::with_permission(
+        NotificationPermission::Granted,
+    ));
+    let owned_ops = box_notifications_host_ops(Arc::clone(&mem));
+    let direct =
+        DirectNotificationsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL).expect("ops");
+
+    direct
+        .schedule_or_show(NotificationRequest::new("n-1", "Owner scoped"))
+        .unwrap();
+    direct.cancel_all().unwrap();
+    assert!(mem.active_notifications().is_empty());
+    assert_eq!(mem.cancel_all_count(), 1);
+    assert_eq!(mem.cancel_all_package_count(), 0);
+
+    direct
+        .schedule_or_show(NotificationRequest::new("n-2", "Package scoped"))
+        .unwrap();
+    direct.cancel_all_package().unwrap();
+    assert!(mem.active_notifications().is_empty());
+    assert_eq!(mem.cancel_all_count(), 1);
+    assert_eq!(mem.cancel_all_package_count(), 1);
+
+    mem.clear_history();
+    assert_eq!(mem.cancel_all_count(), 0);
+    assert_eq!(mem.cancel_all_package_count(), 0);
 }

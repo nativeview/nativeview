@@ -87,7 +87,7 @@ final class NotificationLiveStore {
         }
     }
 
-    /** Clears all active live notification tracking (on {@code cancelAll}). */
+    /** Clears all active live notification tracking (on {@code cancelAllPackage}). */
     static void clear(Context ctx) {
         synchronized (LOCK) {
             CACHE.clear();
@@ -95,6 +95,23 @@ final class NotificationLiveStore {
             if (loadedDir != null) {
                 new AtomicFile(new File(loadedDir, FILE_NAME)).delete();
             }
+        }
+    }
+
+    /**
+     * Loads any persisted live notification ids, clears active live tracking, and returns the
+     * previously tracked ids so owner-scoped {@code cancelAll} can dismiss them reliably.
+     */
+    static Set<String> clearAndReturnIds(Context ctx) {
+        synchronized (LOCK) {
+            ensureLoadedLocked(ctx, null);
+            final Set<String> ids = new HashSet<>(CACHE.keySet());
+            CACHE.clear();
+            loadedDir = filesDir(ctx);
+            if (loadedDir != null) {
+                new AtomicFile(new File(loadedDir, FILE_NAME)).delete();
+            }
+            return ids;
         }
     }
 
@@ -149,10 +166,8 @@ final class NotificationLiveStore {
             if (active == null) return new HashSet<>();
             final Set<String> tags = new HashSet<>(active.length);
             for (StatusBarNotification sbn : active) {
-                if (sbn == null) continue;
-                final String tag = sbn.getTag();
-                if (tag != null && sbn.getId() == NativeNotificationsHost.stableNotificationId(tag)) {
-                    tags.add(tag);
+                if (NativeNotificationsHost.isOwnedStatusBarNotification(sbn)) {
+                    tags.add(sbn.getTag());
                 }
             }
             return tags;

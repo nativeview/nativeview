@@ -202,6 +202,10 @@ void WindowsNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
                         "Windows notifications cancel_all failed");
 }
 
+void WindowsNotificationsHost::cancelAllPackage(NvSurfaceToken surface) {
+  cancelAll(surface);
+}
+
 std::vector<nv::hybrid::PendingNotificationInfo> WindowsNotificationsHost::listPending(
     NvSurfaceToken /*surface*/) {
   nv::notifications_detail::PendingList out;

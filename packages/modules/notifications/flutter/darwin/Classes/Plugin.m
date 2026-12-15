@@ -362,7 +362,7 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
                          ? NV_NOTIFICATIONS_APPLE_INVALID_ARG
                          : nv_notifications_apple_cancel(core, notificationId.bytes, notificationId.length);
         nvReplyStatus(result, rc, method);
-    } else if ([method isEqualToString:@"cancelAll"]) {
+    } else if ([method isEqualToString:@"cancelAll"] || [method isEqualToString:@"cancelAllPackage"]) {
         nvReplyStatus(result, nv_notifications_apple_cancel_all(core), method);
     } else if ([method isEqualToString:@"listPending"]) {
         NSMutableArray<FlutterStandardTypedData *> *items = [NSMutableArray array];

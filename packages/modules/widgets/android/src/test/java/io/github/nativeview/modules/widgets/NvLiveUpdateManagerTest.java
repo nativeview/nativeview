@@ -208,8 +208,9 @@ public final class NvLiveUpdateManagerTest {
         assertNotNull(channel);
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.getImportance());
 
-        // Real Notification posted with ongoing progress bar and WITHOUT promoted extra.
-        final Notification n = shadowNm.getNotification(notifId);
+        // Real Notification posted under NOTIFICATION_TAG (never untagged) with ongoing progress bar.
+        assertNull(shadowNm.getNotification(notifId));
+        final Notification n = shadowNm.getNotification(NvLiveUpdateManager.NOTIFICATION_TAG, notifId);
         assertNotNull(n);
         assertPromotableCharacteristics(n, "Moon Phase", "Waxing Gibbous 78%", false);
         assertFalse(n.extras.getBoolean(NvLiveUpdateManager.EXTRA_REQUEST_PROMOTED_ONGOING, false));
@@ -220,14 +221,14 @@ public final class NvLiveUpdateManagerTest {
 
         // State-only update (summary == null) retains prior summary and sets FLAG_ONLY_ALERT_ONCE.
         mgr.updateLiveActivity(new WidgetTypes.LiveActivityUpdateRequest(id, 2L, new byte[] {8}, null, 65.0, null));
-        final Notification updated = shadowNm.getNotification(notifId);
+        final Notification updated = shadowNm.getNotification(NvLiveUpdateManager.NOTIFICATION_TAG, notifId);
         assertNotNull(updated);
         assertPromotableCharacteristics(updated, "Moon Phase", "Waxing Gibbous 78%", true);
 
-        // Immediate dismissal cancels the notification in NotificationManager.
+        // Immediate dismissal cancels the tagged notification in NotificationManager.
         mgr.endLiveActivity(new WidgetTypes.LiveActivityEndRequest(
                 id, 3L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE, null, null));
-        assertNull(shadowNm.getNotification(notifId));
+        assertNull(shadowNm.getNotification(NvLiveUpdateManager.NOTIFICATION_TAG, notifId));
         assertFalse(mgr.isActive(id));
     }
 
@@ -467,13 +468,14 @@ public final class NvLiveUpdateManagerTest {
         final String id = mgr.startLiveActivity(new WidgetTypes.LiveActivityStartRequest(
                 "run", "api24", 1L, new byte[0], null, 50.0, summary));
         final int notifId = NvLiveUpdateManager.notificationIdFor(id);
-        assertNotNull(shadowNm.getNotification(notifId));
+        assertNull(shadowNm.getNotification(notifId));
+        assertNotNull(shadowNm.getNotification(NvLiveUpdateManager.NOTIFICATION_TAG, notifId));
 
         mgr.updateLiveActivity(new WidgetTypes.LiveActivityUpdateRequest(id, 2L, new byte[0], null, 60.0, summary));
         mgr.endLiveActivity(new WidgetTypes.LiveActivityEndRequest(
                 id, 3L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE,
                 (System.currentTimeMillis() / 1000L) + 120L, summary));
-        assertNotNull(shadowNm.getNotification(notifId));
+        assertNotNull(shadowNm.getNotification(NvLiveUpdateManager.NOTIFICATION_TAG, notifId));
         assertFalse(mgr.isActive(id));
     }
 

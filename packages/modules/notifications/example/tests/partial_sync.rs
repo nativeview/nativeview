@@ -35,6 +35,9 @@ impl NotificationsBackend for PartialHost {
     fn cancel_all(&self) -> Result<(), NvModStatus> {
         self.0.cancel_all()
     }
+    fn cancel_all_package(&self) -> Result<(), NvModStatus> {
+        self.0.cancel_all_package()
+    }
     fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
         Err(NvModStatus::IoError)
     }

@@ -61,6 +61,7 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
   final List<NotificationChannelSpec> _channels = <NotificationChannelSpec>[];
   final List<String> _cancelledIds = <String>[];
   int _cancelAllCount = 0;
+  int _cancelAllPackageCount = 0;
   int? _badgeCount;
   final Queue<NotificationEventRecord> _events = Queue<NotificationEventRecord>();
   final Queue<PushMessageRecord> _pushMessages = Queue<PushMessageRecord>();
@@ -142,8 +143,11 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
   /// Identifiers passed to [cancelNotificationSync].
   List<String> get cancelledIds => List<String>.unmodifiable(_cancelledIds);
 
-  /// Number of times [cancelAllSync] was invoked.
+  /// Number of times owner-scoped [cancelAllSync] was invoked.
   int get cancelAllCount => _cancelAllCount;
+
+  /// Number of times package-wide [cancelAllPackageSync] was invoked.
+  int get cancelAllPackageCount => _cancelAllPackageCount;
 
   /// Current number of queued, undrained interaction events.
   int get pendingEventCount => _events.length;
@@ -325,6 +329,13 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
     _active.clear();
     _pending.clear();
     _cancelAllCount++;
+  }
+
+  @override
+  void cancelAllPackageSync() {
+    _active.clear();
+    _pending.clear();
+    _cancelAllPackageCount++;
   }
 
   @override

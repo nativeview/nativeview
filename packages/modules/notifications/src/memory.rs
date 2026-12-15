@@ -33,6 +33,7 @@ struct MemoryNotificationsState {
     foreground_presentation: ForegroundPresentation,
     cancelled_ids: Vec<String>,
     cancel_all_count: usize,
+    cancel_all_package_count: usize,
     push_registration: Option<PushRegistration>,
     next_push_registration: PushRegistration,
     events: PendingNotificationEventQueue,
@@ -90,6 +91,7 @@ impl MemoryNotifications {
                 foreground_presentation: ForegroundPresentation::all(),
                 cancelled_ids: Vec::new(),
                 cancel_all_count: 0,
+                cancel_all_package_count: 0,
                 push_registration: None,
                 next_push_registration: PushRegistration {
                     transport: PushTransportKind::Custom,
@@ -176,9 +178,14 @@ impl MemoryNotifications {
         self.lock().cancelled_ids.clone()
     }
 
-    /// Returns the number of times `cancel_all` has been invoked.
+    /// Returns the number of times owner-scoped `cancel_all` has been invoked.
     pub fn cancel_all_count(&self) -> usize {
         self.lock().cancel_all_count
+    }
+
+    /// Returns the number of times package-wide `cancel_all_package` has been invoked.
+    pub fn cancel_all_package_count(&self) -> usize {
+        self.lock().cancel_all_package_count
     }
 
     /// Clears recorded delivery and cancellation history while leaving active/pending state untouched.
@@ -187,6 +194,7 @@ impl MemoryNotifications {
         st.delivered_history.clear();
         st.cancelled_ids.clear();
         st.cancel_all_count = 0;
+        st.cancel_all_package_count = 0;
     }
 
     /// Simulates a scheduled pending notification firing and moving to `active`.
@@ -413,6 +421,14 @@ impl NotificationsBackend for MemoryNotifications {
         st.active.clear();
         st.pending.clear();
         st.cancel_all_count += 1;
+        Ok(())
+    }
+
+    fn cancel_all_package(&self) -> Result<(), NvModStatus> {
+        let mut st = self.lock();
+        st.active.clear();
+        st.pending.clear();
+        st.cancel_all_package_count += 1;
         Ok(())
     }
 

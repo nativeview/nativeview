@@ -299,6 +299,10 @@ public final class SimulatedNotificationsHost: HybridNotificationsHost, @uncheck
         }
     }
 
+    public func cancelAllPackage(surface: NvSurfaceToken) throws {
+        try cancelAll(surface: surface)
+    }
+
     public func listPending(surface: NvSurfaceToken) throws -> [PendingNotificationInfo] {
         _ = surface
         throw unsupported

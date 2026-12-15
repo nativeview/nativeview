@@ -83,6 +83,10 @@ impl nativeview_notifications::NotificationsBackend for WebNotifications {
         nativeview_notifications::NotificationsBackend::cancel_all(&self.0)
     }
 
+    fn cancel_all_package(&self) -> Result<(), NvModStatus> {
+        nativeview_notifications::NotificationsBackend::cancel_all_package(&self.0)
+    }
+
     fn list_pending(
         &self,
     ) -> Result<Vec<nativeview_notifications::PendingNotificationInfo>, NvModStatus> {

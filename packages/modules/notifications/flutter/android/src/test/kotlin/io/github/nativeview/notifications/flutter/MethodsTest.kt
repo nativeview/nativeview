@@ -164,6 +164,12 @@ class MethodsTest {
         assertEquals(0, shadowOf(nm).allNotifications.size)
         assertEquals(emptyList<Any?>(), ok("listPending"))
         assertEquals(emptyList<String>(), ok("listDelivered"))
+
+        ok("scheduleOrShow", encodeWire(NotificationRequest(id = "pkg-1", title = "Pkg", body = "Body")::encodeWire))
+        assertEquals(listOf("pkg-1"), ok("listDelivered"))
+        ok("cancelAllPackage")
+        assertEquals(0, shadowOf(nm).allNotifications.size)
+        assertEquals(emptyList<String>(), ok("listDelivered"))
     }
 
     @Test

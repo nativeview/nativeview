@@ -235,6 +235,10 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         try checked(nv_notifications_apple_cancel_all(raw))
     }
 
+    public func cancelAllPackage(surface: NvSurfaceToken) throws {
+        try cancelAll(surface: surface)
+    }
+
     private static func validateLive(_ live: LiveNotification) throws {
         if let label = live.compactLabel {
             if label.utf8.count > Int(NV_MAX_NOTIFICATION_LIVE_COMPACT_LABEL_BYTES) || label.utf8.contains(0) {

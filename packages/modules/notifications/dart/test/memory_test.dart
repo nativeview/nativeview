@@ -80,6 +80,11 @@ void main() {
 
     client.cancelAll();
     expect(host.cancelAllCount, 1);
+    expect(host.cancelAllPackageCount, 0);
+
+    client.cancelAllPackage();
+    expect(host.cancelAllCount, 1);
+    expect(host.cancelAllPackageCount, 1);
 
     // Click/reply/dismiss events drain atomically in FIFO order; unknown ids carry no action id.
     host.simulateClick('ev-1');

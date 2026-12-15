@@ -25,7 +25,7 @@ let mem = MemoryNotifications::with_permission(NotificationPermission::Granted);
 | `active_notifications()` | Notifications currently shown |
 | `pending_notifications()` | Scheduled notifications that have not fired |
 | `delivered_history()` | Every notification shown so far, in order |
-| `cancelled_ids()` / `cancel_all_count()` | Cancellation calls |
+| `cancelled_ids()` / `cancel_all_count()` / `cancel_all_package_count()` | Cancellation calls (single, owner-scoped, package-wide) |
 | `channels()` | Channels created with `upsert_channel` |
 | `badge_count()` | The last badge count |
 | `foreground_presentation()` | The last foreground policy |

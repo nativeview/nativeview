@@ -134,11 +134,14 @@ void main() {
     await adapter.cancelNotificationAsync('weekly');
     await adapter.deleteChannelAsync('orders');
     await adapter.cancelAllAsync();
+    await adapter.cancelAllPackageAsync();
+    expect(native.memory.cancelAllCount, 1);
+    expect(native.memory.cancelAllPackageCount, 1);
     expect(native.memory.pendingNotifications, isEmpty);
     expect(native.memory.channels, isEmpty);
     expect(native.methods.toSet(), containsAll(<String>[
       'capabilities', 'checkPermission', 'requestPermission', 'scheduleOrShow', 'cancelNotification',
-      'cancelAll', 'listPending', 'listDelivered', 'upsertChannel', 'deleteChannel', 'setBadgeCount',
+      'cancelAll', 'cancelAllPackage', 'listPending', 'listDelivered', 'upsertChannel', 'deleteChannel', 'setBadgeCount',
       'setForegroundPresentation', 'registerPush', 'unregisterPush', 'currentPushRegistration',
       'pollEvents', 'pollPushMessages',
     ]));

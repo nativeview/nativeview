@@ -29,6 +29,12 @@ public final class NvLiveUpdateManager {
     public static final String CHANNEL_NAME = "Live Updates";
     public static final String CHANNEL_DESCRIPTION = "Live progress and ongoing activity updates";
 
+    /**
+     * Distinct {@link NotificationManager} tag used for all widget-owned Live Updates so they are
+     * isolated from {@code nativeview-notifications} and unrelated package notifications.
+     */
+    public static final String NOTIFICATION_TAG = "nv.widgets.live_update";
+
     /** Platform extras key ({@code Notification.EXTRA_REQUEST_PROMOTED_ONGOING} from API 36 / Android 16). */
     public static final String EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing";
     public static final String EXTRA_ACTIVITY_ID = "io.github.nativeview.widgets.EXTRA_ACTIVITY_ID";

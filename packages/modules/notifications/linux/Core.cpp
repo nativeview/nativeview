@@ -162,6 +162,10 @@ void LinuxNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
                         "Linux notifications cancel_all failed");
 }
 
+void LinuxNotificationsHost::cancelAllPackage(NvSurfaceToken surface) {
+  cancelAll(surface);
+}
+
 std::vector<nv::hybrid::PendingNotificationInfo> LinuxNotificationsHost::listPending(
     NvSurfaceToken /*surface*/) {
   nv::notifications_detail::PendingList out;

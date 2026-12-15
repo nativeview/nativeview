@@ -269,6 +269,10 @@ class AndroidNotificationsHost(
         requireOk(nativeHost.cancelAll(), "cancelAll failed")
     }
 
+    override fun cancelAllPackage(surfaceToken: Long) {
+        requireOk(nativeHost.cancelAllPackage(), "cancelAllPackage failed")
+    }
+
     override fun listPending(surfaceToken: Long): List<PendingNotificationInfo> =
         nativeHost.listPending().map { p ->
             PendingNotificationInfo(

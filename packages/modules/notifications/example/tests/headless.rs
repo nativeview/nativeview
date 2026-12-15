@@ -37,6 +37,10 @@ impl NotificationsBackend for DeniedNotifications {
         Err(NvModStatus::PermissionDenied)
     }
 
+    fn cancel_all_package(&self) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
     fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
         Err(NvModStatus::PermissionDenied)
     }

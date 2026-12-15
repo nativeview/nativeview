@@ -512,8 +512,21 @@ pub mod ffi {
         fn schedule_or_show(&self, request: NotificationRequest) -> Result<(), NvModStatus>;
         /// Cancels/dismisses the pending or delivered notification identified by `id`.
         fn cancel_notification(&self, id: String) -> Result<(), NvModStatus>;
-        /// Cancels/dismisses all pending and delivered notifications belonging to this app.
+        /// Cancels/dismisses all pending, delivered, and live notifications owned by this
+        /// notifications module, leaving sibling modules (such as `nativeview-widgets` Live
+        /// Activities / Android Live Updates) and unrelated package notifications intact.
         fn cancel_all(&self) -> Result<(), NvModStatus>;
+        /// Explicitly cancels/dismisses all notifications across the entire application
+        /// package/bundle.
+        ///
+        /// On Android this calls `NotificationManager.cancelAll()` (removing notifications from
+        /// sibling modules such as `nativeview-widgets` Live Updates and any other package
+        /// notifications) and clears pending schedules and live notification tracking. On Apple
+        /// this clears `UNUserNotificationCenter` pending/delivered items and
+        /// `nativeview-notifications` Live Activities (`nativeview-widgets` ActivityKit Live
+        /// Activities use a distinct `ActivityAttributes` type and are ended via `WidgetsHost`).
+        /// On desktop and web this behaves identically to `cancel_all`.
+        fn cancel_all_package(&self) -> Result<(), NvModStatus>;
         /// Lists currently scheduled pending local notifications.
         fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus>;
         /// Lists identifiers of currently delivered notifications visible in the OS notification tray.
