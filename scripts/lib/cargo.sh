@@ -1,12 +1,12 @@
 # Shared Cargo wrapper for local repository scripts.
-# Outside CI (unless `NV_NO_FLINT=1`), when `flint` is on PATH, routes Cargo and
-# `cargo nextest` invocations through `flint +<pinned-toolchain> --llvm` so builds
-# share the machine-wide APFS/CoW store and cross-process CPU slot scheduler
-# without hitting `kache` hangs/incremental-dir corruption. Set `NV_FLINT_BACKEND=1`
-# to use flint's native codegen backend instead of `--llvm`.
+# Outside CI (unless `NV_NO_FORGE=1`), when `forge` is on PATH, routes Cargo
+# invocations through `forge +<pinned-toolchain> --llvm` so builds share the
+# machine-wide BLAKE3 CoW store and memory-aware scheduler without hitting
+# `kache` hangs/incremental-dir corruption. Set `NV_FORGE_BACKEND=1` to use
+# Forge's native LLVM-free codegen backend instead of `--llvm`.
 
 NV_CARGO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-_NV_FLINT_NEXTEST=""
+_NV_FORGE_NEXTEST=""
 
 nv_pinned_toolchain() {
   if [ -n "${NV_RUST_TOOLCHAIN:-}" ]; then
@@ -19,20 +19,20 @@ nv_pinned_toolchain() {
   fi
 }
 
-nv_flint_supports_nextest() {
-  if [ -z "$_NV_FLINT_NEXTEST" ]; then
-    if flint --help 2>&1 | grep -q 'nextest'; then
-      _NV_FLINT_NEXTEST=1
+nv_forge_supports_nextest() {
+  if [ -z "$_NV_FORGE_NEXTEST" ]; then
+    if forge --help 2>&1 | grep -q 'nextest'; then
+      _NV_FORGE_NEXTEST=1
     else
-      _NV_FLINT_NEXTEST=0
+      _NV_FORGE_NEXTEST=0
     fi
   fi
-  [ "$_NV_FLINT_NEXTEST" = "1" ]
+  [ "$_NV_FORGE_NEXTEST" = "1" ]
 }
 
-nv_use_flint() {
-  [ -z "${CI:-}" ] && [ "${NV_NO_FLINT:-0}" != "1" ] && command -v flint >/dev/null 2>&1 || return 1
-  if [ "${1:-}" = "nextest" ] && ! nv_flint_supports_nextest; then
+nv_use_forge() {
+  [ -z "${CI:-}" ] && [ "${NV_NO_FORGE:-0}" != "1" ] && command -v forge >/dev/null 2>&1 || return 1
+  if [ "${1:-}" = "nextest" ] && ! nv_forge_supports_nextest; then
     return 1
   fi
   return 0
@@ -74,16 +74,16 @@ nv_run_nice() {
 
 nv_cargo() {
   nv_apply_local_resource_caps
-  if nv_use_flint "${1:-}"; then
-    if [ "${NV_FLINT_BACKEND:-0}" = "1" ]; then
-      nv_run_nice flint "$@"
+  if nv_use_forge "${1:-}"; then
+    if [ "${NV_FORGE_BACKEND:-0}" = "1" ]; then
+      nv_run_nice forge "$@"
     else
       local tc
       tc="$(nv_pinned_toolchain)"
       if [ -n "$tc" ]; then
-        nv_run_nice flint "+$tc" --llvm "$@"
+        nv_run_nice forge "+$tc" --llvm "$@"
       else
-        nv_run_nice flint --llvm "$@"
+        nv_run_nice forge --llvm "$@"
       fi
     fi
   else
@@ -97,16 +97,16 @@ nv_cargo_exec() {
   if [ -z "${CI:-}" ] && [ "${NV_NO_NICE:-0}" != "1" ] && command -v nice >/dev/null 2>&1; then
     prefix=(nice -n 10)
   fi
-  if nv_use_flint "${1:-}"; then
-    if [ "${NV_FLINT_BACKEND:-0}" = "1" ]; then
-      exec "${prefix[@]}" flint "$@"
+  if nv_use_forge "${1:-}"; then
+    if [ "${NV_FORGE_BACKEND:-0}" = "1" ]; then
+      exec "${prefix[@]}" forge "$@"
     else
       local tc
       tc="$(nv_pinned_toolchain)"
       if [ -n "$tc" ]; then
-        exec "${prefix[@]}" flint "+$tc" --llvm "$@"
+        exec "${prefix[@]}" forge "+$tc" --llvm "$@"
       else
-        exec "${prefix[@]}" flint --llvm "$@"
+        exec "${prefix[@]}" forge --llvm "$@"
       fi
     fi
   else
