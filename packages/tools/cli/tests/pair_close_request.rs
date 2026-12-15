@@ -11,8 +11,10 @@ use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, OnceLock};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root as find_workspace_root};
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, KeyEventInput, NodeId, SurfaceId, TimestampUs, CLOSE_KEY_ESCAPE,
@@ -46,51 +48,11 @@ struct ReadyInfo {
 }
 
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("tools dir")
-        .parent()
-        .expect("packages dir")
-        .parent()
-        .expect("workspace root")
-        .to_path_buf()
-}
-
-fn target_dir(root: &Path) -> PathBuf {
-    match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(val) => {
-            let p = PathBuf::from(val);
-            if p.is_absolute() { p } else { root.join(p) }
-        }
-        None => root.join("target"),
-    }
+    find_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
 fn kitchen_sink_cdylib_path() -> PathBuf {
-    static DYLIB: OnceLock<PathBuf> = OnceLock::new();
-    DYLIB
-        .get_or_init(|| {
-            let root = workspace_root();
-            let ext = if cfg!(target_os = "macos") {
-                "dylib"
-            } else if cfg!(target_os = "windows") {
-                "dll"
-            } else {
-                "so"
-            };
-            let prefix = if cfg!(target_os = "windows") { "" } else { "lib" };
-            let path = target_dir(&root)
-                .join("debug")
-                .join(format!("{prefix}nativeview_example_kitchen_sink.{ext}"));
-            let status = Command::new("cargo")
-                .args(["build", "--locked", "-p", "nativeview-example-kitchen-sink"])
-                .current_dir(&root)
-                .status()
-                .expect("build kitchen-sink");
-            assert!(status.success(), "kitchen-sink build failed: {status}");
-            path
-        })
-        .clone()
+    build_workspace_cdylib(&workspace_root(), "nativeview-example-kitchen-sink")
 }
 
 fn parse_ready_line(line: &str) -> Option<ReadyInfo> {

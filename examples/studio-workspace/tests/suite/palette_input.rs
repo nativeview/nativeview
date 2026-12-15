@@ -1,7 +1,8 @@
 use crate::common;
 
 use nativeview_tables::TestIdExt;
-use std::path::PathBuf;
+use std::path::Path;
+use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root};
 
 use crate::common::{MultiBackendHarness, register_studio_tables};
 use nativeview_abi::{
@@ -186,29 +187,8 @@ fn live_pairing_binary_delta_and_dynamic_cdylib_hotswap_with_studio() {
         "expected direct CommandDelta < 15 KB/s @ 60 edits/sec (zero reverse-parsing), got {kbps_60:.2} KB/s"
     );
 
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
-    let dylib_path = workspace_root.join(format!(
-        "target/debug/{}nativeview_studio_workspace.{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_EXTENSION
-    ));
-    let test_mtime = std::env::current_exe()
-        .ok()
-        .and_then(|p| std::fs::metadata(p).ok())
-        .and_then(|m| m.modified().ok());
-    let dylib_stale = std::fs::metadata(&dylib_path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .is_none_or(|d_mtime| test_mtime.is_some_and(|t_mtime| d_mtime < t_mtime));
-    if dylib_stale {
-        let status = std::process::Command::new("cargo")
-            .args(["build", "--locked", "-p", "nativeview-studio-workspace"])
-            .current_dir(workspace_root)
-            .status()
-            .expect("build nativeview-studio-workspace cdylib");
-        assert!(status.success());
-    }
+    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let dylib_path = build_workspace_cdylib(&root, "nativeview-studio-workspace");
 
     let plugin_sid = SurfaceId::ROOT;
     let mut hot = HotAppInstance::load(&dylib_path, plugin_sid, 1, None)

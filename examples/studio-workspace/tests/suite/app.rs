@@ -1,27 +1,29 @@
 use crate::common;
 
 use nativeview_tables::TestIdExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::common::{
     MultiBackendHarness, live_node_ids, register_studio_tables, write_ppm,
 };
 use nativeview_abi::{
     ColorRgba, EventBatchBuf, FrameId, NvGestureDisposition, NvMapEntry, NvPropsRef,
-    NvSizeConstraints, NvValue, SurfaceId, TimestampUs,
+    NvSizeConstraints, NvValue, SurfaceId, TimestampUs, xxh64,
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_tables::tables::Visual;
 use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{HotPatchMsg, NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_engine::{BackendError, HotPatchMsg, NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::wire::{Op, WireError};
 use nativeview_studio_workspace_app::state::StudioConfig;
 use nativeview_studio_workspace_app::theme::{XRayPalette, studio_radius, studio_theme};
 use nativeview_studio_workspace_app::ui::store::{DomainMask, DomainValues};
 use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, MAX_HISTORY,
-    SyncTransportMode, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC,
+    SyncTransportMode, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION,
     WorkspaceState,
 };
+use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root};
 use nativeview_ui::{Appearance, ColorHex, Theme};
 
 /// The Studio theme the harness renders (its `StudioSystemEnv` reports a dark, standard-contrast
@@ -455,111 +457,115 @@ fn history_is_bounded_and_nv_app_snapshot_restore_roundtrips_cleanly() {
     assert_eq!(decoded, s2);
 }
 
-#[test]
-fn tier2_cdylib_hotswap_loads_via_nv_get_interface_and_preserves_full_state() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
-    let dylib_path = workspace_root.join(format!(
-        "target/debug/{}nativeview_studio_workspace.{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_EXTENSION
-    ));
-    if !dylib_path.exists() {
-        let status = std::process::Command::new("cargo")
-            .args(["build", "-p", "nativeview-studio-workspace"])
-            .current_dir(workspace_root)
-            .status()
-            .expect("build nativeview-studio-workspace cdylib");
-        assert!(status.success());
-    }
+fn studio_cdylib_path() -> PathBuf {
+    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")));
+    build_workspace_cdylib(&root, "nativeview-studio-workspace")
+}
 
-    let vp = Viewport {
-        width: 960.0,
-        height: 640.0,
-        scale_factor: 1.0,
-    };
+fn studio_replica(vp: Viewport) -> StoreWireReplica<HeadlessBackend> {
     register_studio_tables();
     let mut backend = HeadlessBackend::new();
     backend.set_viewport(SurfaceId::ROOT, vp);
-    let mut host = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
+    StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order())
+}
+
+fn press_hot_id(host: &mut StoreWireReplica<HeadlessBackend>, inst: &mut HotAppInstance, tid: &str, fid: u64) {
+    let nid = host.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
+    let rect = host.backend().layout_of(nid).unwrap();
+    let mut ev = EventBatchBuf::new();
+    ev.push_press(SurfaceId::ROOT, nid, TimestampUs(fid * 16_000), rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+    assert!(inst.dispatch_events(ev.as_validated()));
+    host.submit_nv02_frame(inst.render(FrameId(fid))).unwrap();
+}
+
+#[test]
+fn tier2_cdylib_hotswap_loads_via_nv_get_interface_and_preserves_full_state() {
+    let dylib_path = studio_cdylib_path();
+    let vp = Viewport { width: 960.0, height: 640.0, scale_factor: 1.0 };
+    let mut host = studio_replica(vp);
 
     let mut inst = HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, None).expect("load gen 1");
     let f1 = inst.render(FrameId(1));
     assert!(!f1.is_empty());
     host.submit_nv02_frame(f1).unwrap();
-    assert!(
-        host.backend()
-            .render_ascii_tree(host.store())
-            .contains("AETHER")
-    );
-    assert!(
-        host.backend()
-            .render_ascii_tree(host.store())
-            .contains("AET-101")
-    );
+    let tree1 = host.backend().render_ascii_tree(host.store());
+    assert!(tree1.contains("AETHER") && tree1.contains("AET-101"));
 
-    let press_id = |host: &mut StoreWireReplica<HeadlessBackend>,
-                    inst: &mut HotAppInstance,
-                    tid: &str,
-                    fid: u64| {
-        let nid =
-            host.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
-        let rect = host.backend().layout_of(nid).unwrap();
-        let mut ev = EventBatchBuf::new();
-        ev.push_press(
-            SurfaceId::ROOT,
-            nid,
-            TimestampUs(fid * 16_000),
-            rect.x + rect.width * 0.5,
-            rect.y + rect.height * 0.5,
-        );
-        assert!(inst.dispatch_events(ev.as_validated()));
-        let frame = inst.render(FrameId(fid));
-        host.submit_nv02_frame(frame).unwrap();
-    };
-
-    press_id(&mut host, &mut inst, "btn-new-task", 2);
-    press_id(&mut host, &mut inst, "accent-violet", 3);
-    press_id(&mut host, &mut inst, "toggle-xray", 4);
-    assert!(
-        host.backend()
-            .render_ascii_tree(host.store())
-            .contains("AET-105")
-    );
-    assert!(
-        host.backend()
-            .render_ascii_tree(host.store())
-            .contains("X-Ray HUD: ON")
-    );
-    assert!(
-        host.backend()
-            .render_ascii_tree(host.store())
-            .contains("Snapshot 4 / 4")
-    );
+    press_hot_id(&mut host, &mut inst, "btn-new-task", 2);
+    press_hot_id(&mut host, &mut inst, "accent-violet", 3);
+    press_hot_id(&mut host, &mut inst, "toggle-xray", 4);
+    let tree_before = host.backend().render_ascii_tree(host.store());
+    assert!(tree_before.contains("AET-105") && tree_before.contains("X-Ray HUD: ON") && tree_before.contains("Snapshot 4 / 4"));
 
     let outcome = inst.reload(&dylib_path).expect("reload gen 2");
-    assert_eq!(outcome.generation, 2);
-    assert_eq!(inst.generation(), 2);
+    assert_eq!((outcome.generation, inst.generation()), (2, 2));
 
-    let mut backend2 = HeadlessBackend::new();
-    backend2.set_viewport(SurfaceId::ROOT, vp);
-    let mut host2 =
-        StoreWireReplica::new(backend2, nativeview_tables::tables::core_realization_order());
-    let f5 = inst.render(FrameId(5));
-    host2.submit_nv02_frame(f5).unwrap();
+    let mut host2 = studio_replica(vp);
+    host2.submit_nv02_frame(inst.render(FrameId(5))).unwrap();
     let tree2 = host2.backend().render_ascii_tree(host2.store());
+    assert!(tree2.contains("AET-105"), "lost new task after reload:\n{tree2}");
+    assert!(tree2.contains("X-Ray HUD: ON"), "lost X-Ray toggle after reload:\n{tree2}");
+    assert!(tree2.contains("Snapshot 4 / 4"), "lost time-travel history after reload:\n{tree2}");
+}
+
+#[test]
+fn tier2_cdylib_rejects_incompatible_state_snapshot_and_wire_schema() {
+    let dylib_path = studio_cdylib_path();
+    let vp = Viewport { width: 960.0, height: 640.0, scale_factor: 1.0 };
+    let mut host = studio_replica(vp);
+
+    let mut inst = HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, None).expect("load gen 1");
+    let frame1 = inst.render(FrameId(1)).to_vec();
+    host.submit_nv02_frame(&frame1).unwrap();
+
+    // 1. Intentional wire-level `SchemaMismatch`: corrupt the first `DeclareTables` schema hash.
+    assert!(frame1.len() >= 48 && frame1[24] == Op::DeclareTables as u8);
+    let expected_key = u64::from_le_bytes(frame1[32..40].try_into().unwrap());
+    let mut mismatched_frame = frame1.clone();
+    mismatched_frame[40] ^= 0x01;
+    let mut bad_host = studio_replica(vp);
+    let err = bad_host.submit_nv02_frame(&mismatched_frame);
     assert!(
-        tree2.contains("AET-105"),
-        "lost new task after reload:\n{tree2}"
+        matches!(err, Err(BackendError::NeedsKeyframe(Some(WireError::SchemaMismatch { key }))) if key == expected_key),
+        "expected NeedsKeyframe(Some(SchemaMismatch {{ key: {expected_key:#x} }})), got {err:?}"
     );
-    assert!(
-        tree2.contains("X-Ray HUD: ON"),
-        "lost X-Ray toggle after reload:\n{tree2}"
-    );
-    assert!(
-        tree2.contains("Snapshot 4 / 4"),
-        "lost time-travel history after reload:\n{tree2}"
-    );
+    bad_host.submit_nv02_frame(&frame1).unwrap();
+    assert!(bad_host.backend().render_ascii_tree(bad_host.store()).contains("AETHER"));
+
+    // 2. Capture a real mutated snapshot, then forge incompatible schema versions (with valid
+    //    recomputed XXH64 checksums) and a corrupted-checksum payload.
+    press_hot_id(&mut host, &mut inst, "btn-new-task", 2);
+    press_hot_id(&mut host, &mut inst, "toggle-xray", 3);
+    let valid_snap = inst.snapshot_state().to_vec();
+    assert!(valid_snap.starts_with(&WORKSPACE_SNAPSHOT_MAGIC));
+
+    let ver_off = WORKSPACE_SNAPSHOT_MAGIC.len();
+    let forge_version = |ver: u16| {
+        let mut buf = valid_snap.clone();
+        buf[ver_off..ver_off + 2].copy_from_slice(&ver.to_le_bytes());
+        let tail = buf.len() - 8;
+        let crc = xxh64(&buf[..tail], 0);
+        buf[tail..].copy_from_slice(&crc.to_le_bytes());
+        buf
+    };
+    let mut bad_crc = valid_snap.clone();
+    bad_crc[ver_off + 2] ^= 0x01;
+
+    for (label, bad_snap) in [
+        ("future-version", forge_version(WORKSPACE_SNAPSHOT_VERSION + 1)),
+        ("legacy-version", forge_version(WORKSPACE_SNAPSHOT_VERSION - 1)),
+        ("corrupt-checksum", bad_crc),
+    ] {
+        let mut cold = HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, Some(&bad_snap))
+            .unwrap_or_else(|err| panic!("load with {label} snapshot failed: {err}"));
+        let mut replica = studio_replica(vp);
+        replica.submit_nv02_frame(cold.render(FrameId(1))).unwrap();
+        let tree = replica.backend().render_ascii_tree(replica.store());
+        assert!(tree.contains("AETHER") && tree.contains("Snapshot 1 / 1"), "{label}:\n{tree}");
+        assert!(!tree.contains("AET-105") && !tree.contains("X-Ray HUD: ON"), "{label}:\n{tree}");
+        press_hot_id(&mut replica, &mut cold, "btn-new-task", 2);
+        assert!(replica.backend().render_ascii_tree(replica.store()).contains("AET-105"));
+    }
 }
 
 #[test]
@@ -568,6 +574,12 @@ fn layout_fits_cleanly_at_960x640_and_640x420_and_rasterizes_screenshots() {
     if let Some(dir) = &dump_dir {
         std::fs::create_dir_all(dir).expect("create dump dir");
     }
+    let check_and_dump = |h: &mut MultiBackendHarness, label: &str, file: &str| {
+        h.assert_no_horizontal_overflow(label);
+        if let Some(dir) = &dump_dir {
+            write_ppm(&dir.join(file), &h.rasterize());
+        }
+    };
 
     let mut h960 = MultiBackendHarness::new(960.0, 640.0);
     h960.assert_no_horizontal_overflow("960x640-board");
@@ -581,42 +593,21 @@ fn layout_fits_cleanly_at_960x640_and_640x420_and_rasterizes_screenshots() {
     }
 
     h960.press("nav-engineering");
-    h960.assert_no_horizontal_overflow("960x640-engineering");
-    if let Some(dir) = &dump_dir {
-        write_ppm(&dir.join("02_engineering_960x640.ppm"), &h960.rasterize());
-    }
-
+    check_and_dump(&mut h960, "960x640-engineering", "02_engineering_960x640.ppm");
     h960.press("nav-metrics");
     h960.press("stress-add-8");
-    h960.assert_no_horizontal_overflow("960x640-metrics");
-    if let Some(dir) = &dump_dir {
-        write_ppm(&dir.join("03_metrics_960x640.ppm"), &h960.rasterize());
+    check_and_dump(&mut h960, "960x640-metrics", "03_metrics_960x640.ppm");
+    for id in ["nav-board", "accent-violet", "radius-pill", "toggle-xray"] {
+        h960.press(id);
     }
-
-    h960.press("nav-board");
-    h960.press("accent-violet");
-    h960.press("radius-pill");
-    h960.press("toggle-xray");
-    h960.assert_no_horizontal_overflow("960x640-xray-violet");
-    if let Some(dir) = &dump_dir {
-        write_ppm(&dir.join("04_xray_violet_960x640.ppm"), &h960.rasterize());
-    }
+    check_and_dump(&mut h960, "960x640-xray-violet", "04_xray_violet_960x640.ppm");
 
     let mut h640 = MultiBackendHarness::new(640.0, 420.0);
-    h640.assert_no_horizontal_overflow("640x420-board");
-    if let Some(dir) = &dump_dir {
-        write_ppm(&dir.join("05_board_640x420.ppm"), &h640.rasterize());
-    }
+    check_and_dump(&mut h640, "640x420-board", "05_board_640x420.ppm");
     h640.press("nav-engineering");
-    h640.assert_no_horizontal_overflow("640x420-engineering");
-    if let Some(dir) = &dump_dir {
-        write_ppm(&dir.join("06_engineering_640x420.ppm"), &h640.rasterize());
-    }
+    check_and_dump(&mut h640, "640x420-engineering", "06_engineering_640x420.ppm");
     h640.press("nav-metrics");
-    h640.assert_no_horizontal_overflow("640x420-metrics");
-    if let Some(dir) = &dump_dir {
-        write_ppm(&dir.join("07_metrics_640x420.ppm"), &h640.rasterize());
-    }
+    check_and_dump(&mut h640, "640x420-metrics", "07_metrics_640x420.ppm");
 }
 
 /// Regression guard: `KeychainSyncRow` must render the exact same DOM shape

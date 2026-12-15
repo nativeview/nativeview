@@ -3,6 +3,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod alloc;
+pub mod cargo_artifact;
 pub mod golden;
 pub mod loader_common;
 pub mod view_fixtures;

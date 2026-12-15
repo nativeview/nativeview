@@ -2,7 +2,9 @@
 //! section navigation & error boundary recovery, module snapshot/restore, and Tier-2 cdylib
 //! hot-swap with live C ABI `SERVICE_WINDOW` inset pushes.
 
-use std::path::PathBuf;
+use std::path::Path;
+
+use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root};
 
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
@@ -262,32 +264,8 @@ fn module_snapshot_and_restore_preserves_full_gallery_state() {
 
 #[test]
 fn tier2_cdylib_hotswap_preserves_state_across_generations() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
-        || workspace_root.join("target"),
-        |raw| {
-            let p = PathBuf::from(raw);
-            if p.is_absolute() {
-                p
-            } else {
-                workspace_root.join(p)
-            }
-        },
-    );
-    let dylib_path = target_dir.join(format!(
-        "debug/{}nativeview_example_kitchen_sink.{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_EXTENSION
-    ));
-    // Always rebuild (incremental no-op when fresh): a dylib left over from an older commit
-    // speaks a stale wire format and fails spuriously.
-    let status = std::process::Command::new("cargo")
-        .args(["build", "-p", "nativeview-example-kitchen-sink"])
-        .current_dir(workspace_root)
-        .status()
-        .expect("build cdylib");
-    assert!(status.success());
+    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let dylib_path = build_workspace_cdylib(&root, "nativeview-example-kitchen-sink");
 
     let mut host = HeadlessBackend::new();
     host.set_viewport(
