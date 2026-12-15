@@ -295,16 +295,46 @@ pub(crate) fn app_cdylib_spec(
     }
 }
 
-/// Builds the Cargo [`BuildArtifactSpec`] for an app's `wasm32-unknown-unknown` web `cdylib`.
-pub(crate) fn app_wasm_spec(
+/// Linker flag appended to `wasm32-unknown-unknown` release/size builds so `nativeview-web-pack`
+/// can partition `elem[0]` indirect function-table slots during `wasm-split`.
+const WASM_EMIT_RELOCS_FLAG: &str = "-C link-arg=--emit-relocs";
+const WASM_TARGET_RUSTFLAGS_ENV: &str = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
+
+/// Appends `-C link-arg=--emit-relocs` to an existing `RUSTFLAGS` string without duplicating it.
+pub(crate) fn append_wasm_emit_relocs_flag(existing: Option<&str>) -> String {
+    let Some(trimmed) = existing.map(str::trim).filter(|s| !s.is_empty()) else {
+        return WASM_EMIT_RELOCS_FLAG.to_owned();
+    };
+    if trimmed.contains("--emit-relocs") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed} {WASM_EMIT_RELOCS_FLAG}")
+    }
+}
+
+/// Builds the Cargo [`BuildArtifactSpec`] for an app's `wasm32-unknown-unknown` web `cdylib`
+/// using explicit `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS` / `RUSTFLAGS` inputs.
+pub(crate) fn app_wasm_spec_with_env(
     app: &AppContext,
     profile: BuildProfile,
     extra_features: &[String],
+    target_rustflags: Option<&str>,
+    rustflags: Option<&str>,
 ) -> BuildArtifactSpec {
     let mut features = vec!["web".to_owned()];
     for f in extra_features {
         if !features.iter().any(|existing| existing == f) {
             features.push(f.clone());
+        }
+    }
+    let mut env = BTreeMap::new();
+    if profile.is_release() {
+        env.insert(
+            WASM_TARGET_RUSTFLAGS_ENV.to_owned(),
+            append_wasm_emit_relocs_flag(target_rustflags),
+        );
+        if let Some(rf) = rustflags.map(str::trim).filter(|s| !s.is_empty()) {
+            env.insert("RUSTFLAGS".to_owned(), append_wasm_emit_relocs_flag(Some(rf)));
         }
     }
     BuildArtifactSpec {
@@ -322,9 +352,26 @@ pub(crate) fn app_wasm_spec(
         custom_profile: None,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
-        env: BTreeMap::new(),
+        env,
         expected_suffix: ".wasm".to_owned(),
     }
+}
+
+/// Builds the Cargo [`BuildArtifactSpec`] for an app's `wasm32-unknown-unknown` web `cdylib`.
+pub(crate) fn app_wasm_spec(
+    app: &AppContext,
+    profile: BuildProfile,
+    extra_features: &[String],
+) -> BuildArtifactSpec {
+    let target_rustflags = std::env::var(WASM_TARGET_RUSTFLAGS_ENV).ok();
+    let rustflags = std::env::var("RUSTFLAGS").ok();
+    app_wasm_spec_with_env(
+        app,
+        profile,
+        extra_features,
+        target_rustflags.as_deref(),
+        rustflags.as_deref(),
+    )
 }
 
 /// Resolves `AppContext`, optional `NvSdkRoot`, `NvManifest`, and `ResolvedBuildPlan` for
@@ -510,4 +557,80 @@ pub(crate) fn prepare_build_plan(
         manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
     }
     Ok((app, sdk_root, manifest, plan))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn sample_web_app() -> AppContext {
+        AppContext {
+            manifest_path: PathBuf::from("/opt/app/Cargo.toml"),
+            manifest_dir: PathBuf::from("/opt/app"),
+            workspace_root: PathBuf::from("/opt/app"),
+            target_directory: PathBuf::from("/opt/app/target"),
+            package_id: "demo@0.1.0".into(),
+            package_name: "demo".into(),
+            package_version: "0.1.0".into(),
+            lib_name: "demo".into(),
+            has_rlib: false,
+            has_web_feature: true,
+            has_wasm_guest_feature: false,
+            has_lockfile: true,
+            host_modules: Vec::new(),
+            path_deps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn app_wasm_spec_emits_relocs_on_release_and_size_builds_without_duplication() {
+        let app = sample_web_app();
+
+        // Debug builds do not inject --emit-relocs.
+        let dbg = app_wasm_spec_with_env(&app, BuildProfile::Debug, &[], None, None);
+        assert!(!dbg.env.contains_key(WASM_TARGET_RUSTFLAGS_ENV));
+        assert!(!dbg.env.contains_key("RUSTFLAGS"));
+
+        // Release and NvSize builds inject `-C link-arg=--emit-relocs`.
+        for profile in [BuildProfile::Release, BuildProfile::NvSize] {
+            let spec = app_wasm_spec_with_env(&app, profile, &[], None, None);
+            assert_eq!(
+                spec.env.get(WASM_TARGET_RUSTFLAGS_ENV).map(String::as_str),
+                Some("-C link-arg=--emit-relocs")
+            );
+            assert!(!spec.env.contains_key("RUSTFLAGS"));
+        }
+
+        // Preserves existing target/global RUSTFLAGS and never duplicates `--emit-relocs`.
+        let merged = app_wasm_spec_with_env(
+            &app,
+            BuildProfile::Release,
+            &[],
+            Some("-C target-feature=+simd128"),
+            Some("-C opt-level=s"),
+        );
+        assert_eq!(
+            merged.env.get(WASM_TARGET_RUSTFLAGS_ENV).map(String::as_str),
+            Some("-C target-feature=+simd128 -C link-arg=--emit-relocs")
+        );
+        assert_eq!(
+            merged.env.get("RUSTFLAGS").map(String::as_str),
+            Some("-C opt-level=s -C link-arg=--emit-relocs")
+        );
+
+        let dedup = app_wasm_spec_with_env(
+            &app,
+            BuildProfile::Release,
+            &[],
+            Some("-C target-feature=+simd128 -C link-arg=--emit-relocs"),
+            Some("-Clink-arg=--emit-relocs"),
+        );
+        assert_eq!(
+            dedup.env.get(WASM_TARGET_RUSTFLAGS_ENV).map(String::as_str),
+            Some("-C target-feature=+simd128 -C link-arg=--emit-relocs")
+        );
+        assert_eq!(dedup.env.get("RUSTFLAGS").map(String::as_str), Some("-Clink-arg=--emit-relocs"));
+    }
 }

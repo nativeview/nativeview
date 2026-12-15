@@ -1,0 +1,176 @@
+//! Ergonomic code-split route helpers built on `nativeview_view::{define_split_view, LazyView, SplitChunk, SuspenseBoundary}`.
+//!
+//! On native targets (`not(target_arch = "wasm32")`), split routes mount synchronously on Frame 0
+//! with zero async overhead. On `wasm32`, each split route emits an `__nv_split_<chunk_id>` export
+//! so `nativeview-web-pack` can partition its exclusive call graph into a lazy `.wasm` chunk while
+//! suspending an enclosing [`SuspenseBoundary`] or rendering a local loading fallback.
+
+use nativeview_view::{AnyView, LazyView, SplitChunk, SuspenseBoundary, View};
+
+/// Wraps a [`SplitChunk`] into a type-erased [`AnyView`] ready for [`crate::RouteRenderer`] arms.
+///
+/// - On native targets (`not(target_arch = "wasm32")`), mounts synchronously on Frame 0.
+/// - On `wasm32`, loads the chunk asynchronously and suspends any enclosing [`SuspenseBoundary`].
+#[inline]
+pub fn lazy_route(chunk: SplitChunk) -> AnyView {
+    AnyView::new(LazyView::from_split(chunk))
+}
+
+/// Wraps a [`SplitChunk`] into a type-erased [`AnyView`] with a local loading `fallback`.
+///
+/// - On native targets (`not(target_arch = "wasm32")`), mounts synchronously on Frame 0.
+/// - On `wasm32`, renders `fallback()` while the `.wasm` chunk is loading.
+#[inline]
+pub fn lazy_route_with_fallback<FV: View + 'static>(
+    chunk: SplitChunk,
+    fallback: impl Fn() -> FV + 'static,
+) -> AnyView {
+    AnyView::new(LazyView::from_split(chunk).fallback(fallback))
+}
+
+/// Wraps a [`SplitChunk`] inside a [`SuspenseBoundary`] and erases it to [`AnyView`].
+///
+/// - On native targets (`not(target_arch = "wasm32")`), resolves synchronously on Frame 0 without
+///   flashing `fallback`.
+/// - On `wasm32`, suspends the boundary and renders `fallback()` until the `.wasm` chunk resolves.
+#[inline]
+pub fn lazy_route_with_suspense<FV: View + 'static>(
+    chunk: SplitChunk,
+    fallback: impl Fn() -> FV + 'static,
+) -> AnyView {
+    AnyView::new(SuspenseBoundary::new(LazyView::from_split(chunk), fallback))
+}
+
+/// Declares a code-split route view constructor bound to a compile-time-validated `chunk_id`.
+///
+/// Builds directly on [`nativeview_view::define_split_view!`] and returns [`nativeview_view::AnyView`]
+/// so it drops straight into [`crate::RouteRenderer`] match arms:
+///
+/// ```rust
+/// use nativeview_router::define_split_route;
+/// use nativeview_view::Text;
+///
+/// define_split_route!(pub settings_route, "settings", || Text("Settings"));
+/// define_split_route!(
+///     pub profile_route,
+///     "profile",
+///     |user: String| Text(user),
+///     fallback: || Text("Loading profile...")
+/// );
+/// ```
+#[macro_export]
+macro_rules! define_split_route {
+    ($vis:vis $name:ident, $chunk_id:literal, || $body:expr $(,)?) => {
+        $vis fn $name() -> $crate::__nativeview_view::AnyView {
+            $crate::__nativeview_view::define_split_view!(__nv_split_route_chunk, $chunk_id, || $body);
+            $crate::view_ui::lazy_route(__nv_split_route_chunk())
+        }
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, || $body:expr, fallback: $fallback:expr $(,)?) => {
+        $vis fn $name() -> $crate::__nativeview_view::AnyView {
+            $crate::__nativeview_view::define_split_view!(__nv_split_route_chunk, $chunk_id, || $body);
+            $crate::view_ui::lazy_route_with_fallback(__nv_split_route_chunk(), $fallback)
+        }
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr $(,)?) => {
+        $vis fn $name($($arg: $arg_ty),+) -> $crate::__nativeview_view::AnyView {
+            $crate::__nativeview_view::define_split_view!(
+                __nv_split_route_chunk,
+                $chunk_id,
+                |$($arg: $arg_ty),+| $body
+            );
+            $crate::view_ui::lazy_route(__nv_split_route_chunk($($arg),+))
+        }
+    };
+    ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr, fallback: $fallback:expr $(,)?) => {
+        $vis fn $name($($arg: $arg_ty),+) -> $crate::__nativeview_view::AnyView {
+            $crate::__nativeview_view::define_split_view!(
+                __nv_split_route_chunk,
+                $chunk_id,
+                |$($arg: $arg_ty),+| $body
+            );
+            $crate::view_ui::lazy_route_with_fallback(__nv_split_route_chunk($($arg),+), $fallback)
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_view::{define_split_view, AnyView, ReactiveSurface, Text};
+
+    use crate::{
+        define_routes, lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
+        RouteRenderer, RouterProvider,
+    };
+
+    define_routes! {
+        enum SplitRoute {
+            #[route("/")]
+            Home,
+            #[route("/settings")]
+            Settings,
+            #[route("/users/:name")]
+            User { name: String },
+            #[route("/reports")]
+            Reports,
+        }
+    }
+
+    define_split_route!(settings_route, "router_settings", || Text("Settings Split"));
+    define_split_route!(
+        user_route,
+        "router_user",
+        |name: String| Text(format!("User:{name}")),
+        fallback: || Text("Loading user...")
+    );
+    define_split_view!(reports_chunk, "router_reports", || Text("Reports Split"));
+
+    fn surface_texts(surface: &ReactiveSurface) -> Vec<String> {
+        let store = surface.store();
+        store
+            .live_nodes()
+            .filter_map(|id| {
+                store
+                    .try_row::<nativeview_tables::tables::TextContent>(id)
+                    .map(|t| t.text().to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn define_split_route_and_lazy_route_helpers_mount_synchronously_on_native() {
+        let renderer = RouteRenderer::new(|route: &SplitRoute| match route {
+            SplitRoute::Home => AnyView::new(Text("Home")),
+            SplitRoute::Settings => settings_route(),
+            SplitRoute::User { name } => user_route(name.clone()),
+            SplitRoute::Reports => lazy_route_with_suspense(reports_chunk(), || Text("Loading...")),
+        });
+
+        for (idx, (route, expected)) in [
+            (SplitRoute::Settings, "Settings Split"),
+            (SplitRoute::User { name: "Ada".into() }, "User:Ada"),
+            (SplitRoute::Reports, "Reports Split"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = renderer.clone();
+            let initial = route.clone();
+            let mut surface = ReactiveSurface::new(SurfaceId::new(200 + idx as u32, 0), move || {
+                let r = r.clone();
+                RouterProvider::new(initial.clone(), move |rt: &SplitRoute| r.render(rt))
+            });
+            let _ = surface.reconcile(FrameId(1));
+            let texts = surface_texts(&surface);
+            assert!(
+                texts.iter().any(|t| t == expected),
+                "expected {expected:?} in {texts:?} for route {route:?}"
+            );
+        }
+
+        // Direct `lazy_route` and `lazy_route_with_fallback` smoke coverage.
+        let _ = lazy_route(reports_chunk());
+        let _ = lazy_route_with_fallback(reports_chunk(), || Text("Loading..."));
+    }
+}

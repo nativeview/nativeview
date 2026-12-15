@@ -19,7 +19,8 @@ use nativeview_query_view::erased_ssr_query_client;
 use nativeview_rpc::{RpcError, RpcStatus};
 use nativeview_server::DirectTransport;
 use nativeview_ssr::{
-    generate_csp_nonce, ReactiveSsr, SsrError, SsrLocalPool, SsrPageOptions, StreamPlan,
+    generate_csp_nonce, ClientHintsSnapshot, ReactiveSsr, SsrError, SsrLocalPool, SsrPageOptions,
+    StreamPlan,
 };
 use nativeview_ui::theme::{ColorHex, Theme};
 use nativeview_view::ReactiveSurface;
@@ -50,8 +51,7 @@ fn document_head_extra(nonce: &str) -> String {
     // The client root renders under `Theme::DARK` (`IssuesApp`).
     let background = Theme::DARK.surface.subtle.hex();
     format!(
-        "<link rel=\"icon\" href=\"data:,\">\
-         <style nonce=\"{nonce}\">html,body{{margin:0;height:100%;background:{background};\
+        "<style nonce=\"{nonce}\">html,body{{margin:0;height:100%;background:{background};\
          color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,\
          sans-serif}}#app{{height:100%;display:flex;flex-direction:column}}</style>"
     )
@@ -181,6 +181,7 @@ pub async fn render_issues_page(
     pool: SsrLocalPool,
     actor: Actor,
     query: Option<String>,
+    hints: ClientHintsSnapshot,
     boot_wasm: bool,
 ) -> Response<HttpBody> {
     let query = query.as_deref();
@@ -211,6 +212,8 @@ pub async fn render_issues_page(
     };
     let mut page = SsrPageOptions::new(PAGE_TITLE, issues_web_backend)
         .with_style_nonce(nonce.clone())
+        .with_favicon("data:,")
+        .with_client_hints(&hints)
         .with_head_extra(document_head_extra(&nonce));
     if boot_wasm {
         page = page

@@ -20,7 +20,9 @@ use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{Separator, link_href_modifier, with_subtle_nav_states};
 use nativeview_view::modifier::table_fn;
-use nativeview_view::{component, AnyView, AriaProps, ModifierList, Node, Text, View};
+use nativeview_view::{
+    component, define_split_view, AnyView, AriaProps, LazyView, ModifierList, Node, Text, View,
+};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 use crate::benchmarks::BenchmarksPage;
@@ -28,6 +30,17 @@ use crate::progress::ProgressPage;
 use crate::site::{CUSTOM_ROUTES, GITHUB_REPO_URL};
 
 pub use examples::ExamplesGalleryPage;
+
+define_split_view!(progress_page_split, "docs_progress", || ProgressPage::new());
+define_split_view!(benchmarks_page_split, "docs_benchmarks", || {
+    BenchmarksPage::new()
+});
+define_split_view!(examples_gallery_split, "docs_examples", || {
+    ExamplesGalleryPage::new()
+});
+define_split_view!(download_page_split, "docs_download", || {
+    download::DownloadPage::new()
+});
 
 /// Modifier list setting `<a href>` plus `data-nv-hard-nav="true"` for external / standalone WASM links.
 pub(crate) fn hard_nav_link_mod(href: String) -> ModifierList {
@@ -54,13 +67,13 @@ pub fn nv_site_custom_pages() -> Arc<CustomPageRegistry> {
                     reg.register(meta.route, LandingPage::new);
                 }
                 "/progress" => {
-                    reg.register(meta.route, ProgressPage::new);
+                    reg.register(meta.route, || LazyView::from_split(progress_page_split()));
                 }
                 "/benchmarks" => {
-                    reg.register(meta.route, BenchmarksPage::new);
+                    reg.register(meta.route, || LazyView::from_split(benchmarks_page_split()));
                 }
                 "/examples" => {
-                    reg.register(meta.route, ExamplesGalleryPage::new);
+                    reg.register(meta.route, || LazyView::from_split(examples_gallery_split()));
                 }
                 "/examples/studio" => {
                     reg.register(meta.route, || {
@@ -73,7 +86,7 @@ pub fn nv_site_custom_pages() -> Arc<CustomPageRegistry> {
                     });
                 }
                 "/download" => {
-                    reg.register(meta.route, download::DownloadPage::new);
+                    reg.register(meta.route, || LazyView::from_split(download_page_split()));
                 }
                 _ => {}
             }

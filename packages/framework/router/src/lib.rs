@@ -93,6 +93,9 @@ pub mod tabs;
 pub mod view_ui;
 pub mod web;
 
+#[doc(hidden)]
+pub use nativeview_view as __nativeview_view;
+
 pub use channel::{
     decode_nav_packet, decode_nav_packet_ref, encode_nav_packet, encode_nav_packet_into,
     BridgeError, InboundApplyOutcome, InboundNavCommand, NavDecodeError, NavEncodeError, NavPacket,
@@ -123,11 +126,12 @@ pub use drain::{
     NV_MOD_NOTIFICATIONS_SERVICE_ID,
 };
 pub use view_ui::{
-    try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
-    use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync, use_hero_registry,
-    use_params, use_query, use_route, use_router, use_tab_navigator, BackGestureState, Hero,
-    HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet, RetentionPolicy, RouteRenderer,
-    RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
+    lazy_route, lazy_route_with_fallback, lazy_route_with_suspense, try_use_back_gesture_state,
+    try_use_hero_registry, try_use_router, try_use_tab_navigator, use_active_modal,
+    use_active_tab, use_back_gesture_state, use_can_pop_sync, use_hero_registry, use_params,
+    use_query, use_route, use_router, use_tab_navigator, BackGestureState, Hero, HeroRegistry,
+    Link, ModalHost, NavDriver, Navigator, Outlet, RetentionPolicy, RouteRenderer, RouterProvider,
+    TabNavigator, Tabs, WebHistoryNavDriver, DEFAULT_KEEP_STACK_MAX_ALIVE,
     DEFAULT_SNAPSHOT_LRU_CAPACITY,
 };
 pub use guard::{
@@ -175,7 +179,9 @@ pub mod prelude {
         NV_MOD_NOTIFICATIONS_SERVICE_ID,
     };
     pub use crate::define_routes;
+    pub use crate::define_split_route;
     pub use crate::view_ui::{
+        lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
         use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
         use_hero_registry, use_params, use_query, use_route, use_router, use_tab_navigator,

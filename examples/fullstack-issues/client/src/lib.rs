@@ -40,11 +40,25 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, Overflow};
 use nativeview_ui::prelude::*;
 pub(crate) use nativeview_ui::with_alpha;
-use nativeview_view::{component, view, ScrollProps, View};
+use nativeview_view::{component, define_split_view, view, LazyView, ScrollProps, View};
 
 use crate::action_form_ui::UiActionForm;
 use crate::detail::IssueDetailPanel;
 use crate::panels::{FeaturedCommentsSection, IssueRowItem, WorkspaceStatsSection};
+
+define_split_view!(
+    issue_detail_split,
+    "issue_detail",
+    |issue: Issue, on_dismiss: Callback<()>, on_renamed: Callback<Issue>| {
+        view! {
+            IssueDetailPanel(
+                issue: issue,
+                on_dismiss: move |()| on_dismiss.call(()),
+                on_renamed: move |updated: Issue| on_renamed.call(updated),
+            )
+        }
+    }
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FilterTab {
@@ -511,18 +525,18 @@ pub fn IssuesWorkspace(#[prop(default = IssueId(1))] featured_issue_id: IssueId)
                 // Streaming featured discussion (`<QuerySuspense id="comments">`)
                 FeaturedCommentsSection(issue_id: featured_issue_id)
 
-                // Selected issue inline editor + comments
+                // Selected issue inline editor + comments (lazy-split on wasm32; Frame 0 sync on native)
                 if let Some(issue) = selected_issue.get() {
-                    IssueDetailPanel(
-                        issue: issue,
-                        on_dismiss: move |()| selected_id.set(None),
-                        on_renamed: move |updated: Issue| {
+                    {
+                        let on_dismiss = Callback::new(move |()| selected_id.set(None));
+                        let on_renamed = Callback::new(move |updated: Issue| {
                             status_banner.set(Some(format!(
                                 "Renamed #{} to {}",
                                 updated.id.0, updated.title
                             )));
-                        },
-                    )
+                        });
+                        LazyView::from_split(issue_detail_split(issue, on_dismiss, on_renamed))
+                    }
                 }
             }
         }

@@ -17,6 +17,7 @@ mod elements;
 mod hero;
 mod mount;
 mod retention;
+mod split;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -43,6 +44,7 @@ pub use hero::{try_use_hero_registry, use_hero_registry, Hero, HeroRegistry};
 pub use retention::{
     RetentionPolicy, DEFAULT_KEEP_STACK_MAX_ALIVE, DEFAULT_SNAPSHOT_LRU_CAPACITY,
 };
+pub use split::{lazy_route, lazy_route_with_fallback, lazy_route_with_suspense};
 
 /// Cloneable route-rendering closure for [`RouterProvider`], [`Tabs`], and [`ModalHost`].
 pub struct RouteRenderer<R: Routable>(Rc<dyn Fn(&R) -> AnyView>);
@@ -581,12 +583,14 @@ pub fn use_active_tab<T: Copy + Eq + Ord + 'static, R: Routable>() -> Memo<T> {
 /// Convenient prelude for `nativeview-view` routing apps.
 pub mod prelude {
     pub use super::{
+        lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
         use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
         use_hero_registry, use_params, use_query, use_route, use_router, use_tab_navigator,
         BackGestureState, Hero, HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet,
         RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
     };
+    pub use crate::define_split_route;
     pub use crate::hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
     pub use crate::gesture::{
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,

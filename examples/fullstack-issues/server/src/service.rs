@@ -14,7 +14,7 @@ use hyper::body::Body;
 use nativeview_http_hyper::{HttpBody, NvHyperService};
 use nativeview_rpc::RpcStatus;
 use nativeview_server::{build_session_cookie, AuthResolver};
-use nativeview_ssr::SsrLocalPool;
+use nativeview_ssr::{ClientHintsSnapshot, SsrLocalPool};
 
 use crate::assets::{boot_js_response, error_response, read_wasm_asset_sync, BOOT_JS_PATH};
 use crate::auth::{Actor, IssuesAuth, DEMO_WEB_COOKIE_TOKEN, SESSION_COOKIE_NAME};
@@ -179,11 +179,17 @@ impl IssuesHttpService {
                 ));
             }
         };
+        let hints = ClientHintsSnapshot::from_headers(
+            req.headers()
+                .iter()
+                .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.as_str(), s))),
+        );
         let page = render_issues_page(
             server.clone(),
             self.ssr_pool.clone(),
             actor,
             req.uri().query().map(str::to_owned),
+            hints,
             self.wasm_dir.is_some(),
         );
         Box::pin(async move { Ok(page.await) })

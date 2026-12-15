@@ -31,7 +31,9 @@ use nativeview_interop::ContrastLevel;
 use nativeview_interop::traits::{
     ColorScheme, HighContrast, SizeClass, use_environment, use_trait,
 };
-use nativeview_reactive::{Memo, ScopeId, on_cleanup, provide_context_in_scope, try_use_context};
+use nativeview_reactive::{
+    CopyProp, Memo, ScopeId, on_cleanup, provide_context_in_scope, try_use_context,
+};
 use nativeview_router::Routable;
 use nativeview_style::{cn, tw, TypedStyle};
 use nativeview_sync_view::{RoomProvider, use_presence};
@@ -42,7 +44,8 @@ use nativeview_ui::{
     use_shortcut,
 };
 use nativeview_view::{
-    AnyView, AriaProps, Match, Node, Prop, Show, TraitProvider, View, component, view,
+    define_split_view, AnyView, AriaProps, LazyView, Match, Node, Prop, Show, TraitProvider, View,
+    component, view,
 };
 
 use crate::collab::{StudioPeerMeta, StudioSyncController};
@@ -66,6 +69,35 @@ use stream::Stream100kPanel;
 use studio::StudioPanel;
 use style::{data_attrs_effect, studio_control_class, use_studio_style};
 use workbench::WorkbenchView;
+
+define_split_view!(
+    studio_docs_split,
+    "studio_docs",
+    |compact_header: CopyProp<bool>, is_mobile: CopyProp<bool>| {
+        view! {
+            DocsView(
+                compact: move || { is_mobile.get() || compact_header.get() },
+                is_mobile: is_mobile,
+            )
+        }
+    }
+);
+define_split_view!(
+    studio_workbench_split,
+    "studio_workbench",
+    |is_mobile: CopyProp<bool>| view! { WorkbenchView(is_mobile: is_mobile) }
+);
+define_split_view!(
+    studio_stream_split,
+    "studio_stream_100k",
+    |is_mobile: CopyProp<bool>| view! { Stream100kPanel(is_mobile: is_mobile) }
+);
+define_split_view!(studio_islands_split, "studio_islands", || {
+    view! { IslandsView() }
+});
+define_split_view!(studio_metrics_split, "studio_metrics", || {
+    view! { MetricsView() }
+});
 
 #[component]
 pub fn StudioWorkspaceApp() -> impl View {
@@ -306,20 +338,21 @@ fn CenterWorkspace(
                         ActiveView::ChannelDesign => {
                             AnyView::new(view! { ChannelView(ch: ChannelKind::Design) })
                         }
-                        ActiveView::Docs => AnyView::new(view! {
-                            DocsView(
-                                compact: move || { is_mobile.get() || compact_header.get() },
-                                is_mobile: is_mobile,
-                            )
-                        }),
+                        ActiveView::Docs => AnyView::new(LazyView::from_split(
+                            studio_docs_split(compact_header, is_mobile),
+                        )),
                         ActiveView::Workbench => {
-                            AnyView::new(view! { WorkbenchView(is_mobile: is_mobile) })
+                            AnyView::new(LazyView::from_split(studio_workbench_split(is_mobile)))
                         }
                         ActiveView::Stream100k => {
-                            AnyView::new(view! { Stream100kPanel(is_mobile: is_mobile) })
+                            AnyView::new(LazyView::from_split(studio_stream_split(is_mobile)))
                         }
-                        ActiveView::Islands => AnyView::new(view! { IslandsView() }),
-                        ActiveView::Metrics => AnyView::new(view! { MetricsView() }),
+                        ActiveView::Islands => {
+                            AnyView::new(LazyView::from_split(studio_islands_split()))
+                        }
+                        ActiveView::Metrics => {
+                            AnyView::new(LazyView::from_split(studio_metrics_split()))
+                        }
                     },
                 )
             })}
