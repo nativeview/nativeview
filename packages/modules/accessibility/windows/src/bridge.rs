@@ -136,6 +136,12 @@ impl WinA11yBridge {
         self.bridge.epoch()
     }
 
+    /// Returns the last mirrored `NvSceneView::scene_epoch`, or `None` before the first sync.
+    #[inline]
+    pub fn last_scene_epoch(&self) -> Option<u32> {
+        self.has_synced_scene.then_some(self.last_scene_epoch)
+    }
+
     #[inline]
     pub fn activate(&mut self) {
         self.bridge.activate();

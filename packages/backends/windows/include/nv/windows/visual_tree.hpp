@@ -266,6 +266,8 @@ class NvWinVisualTree {
 
   [[nodiscard]] const WinNodeVisual* find(uint32_t id) const noexcept;
   [[nodiscard]] size_t size() const noexcept { return tree_.size(); }
+  /// `NvSceneView::scene_epoch` of the currently mirrored scene, or `std::nullopt` when empty.
+  [[nodiscard]] std::optional<uint32_t> scene_epoch() const noexcept { return tree_.scene_epoch(); }
   [[nodiscard]] uint32_t root_id() const noexcept { return root_id_; }
   [[nodiscard]] uint32_t root_background() const noexcept { return root_background_; }
   [[nodiscard]] const std::optional<host::WideColor>& root_background_wide_color() const noexcept {

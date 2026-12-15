@@ -81,6 +81,13 @@ int nv_a11y_win_handle_wm_getobject(NvA11yWinHandle* handle,
                                      intptr_t lparam,
                                      intptr_t* out_lresult);
 
+/* Returns 1 iff `(scene_epoch, store_epoch)` stamped on a queued `NvA11yWinAction` still matches
+ * the live mirrored scene on `handle`, or 0 if the scene was replaced/unsynced or `handle` is NULL.
+ * Lock-free and safe to call before each item in a drained action batch. */
+int nv_a11y_win_is_action_epoch_live(const NvA11yWinHandle* handle,
+                                     uint32_t scene_epoch,
+                                     uint32_t store_epoch);
+
 #ifdef __cplusplus
 }
 #endif

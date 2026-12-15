@@ -434,6 +434,104 @@ void test_damage_follows_transformed_resize() {
   expect_fresh_bounds();
 }
 
+void test_a11y_action_epoch_validation_and_batch_drain() {
+  const auto host_owner = make_host(WinHostConfig{.surface_id = 17u, .width = 480.0f, .height = 360.0f});
+  NvWinHost& host = *host_owner;
+  NV_CHECK(!host.visual_tree().scene_epoch().has_value());
+
+  uint32_t live_provider_scene_epoch = 0u;
+  uint32_t live_provider_store_epoch = 0u;
+  host.set_on_scene_sync([&](const host::RuntimeSceneGuard& g) {
+    const uint32_t se = g.reader().scene_epoch();
+    if (live_provider_store_epoch == 0u) {
+      live_provider_scene_epoch = se;
+      live_provider_store_epoch = 1u;
+    } else if (se != live_provider_scene_epoch) {
+      live_provider_scene_epoch = se;
+      ++live_provider_store_epoch;
+    }
+  });
+  const auto provider_live = [&](uint32_t se, uint32_t st) noexcept {
+    return st != 0u && st == live_provider_store_epoch && se == live_provider_scene_epoch;
+  };
+
+  NV_CHECK(host.attach_interface(&CounterApp::get_interface));
+  const std::optional<uint32_t> epoch1_opt = host.visual_tree().scene_epoch();
+  NV_CHECK(epoch1_opt.has_value());
+  const uint32_t epoch1 = *epoch1_opt;
+  const uint32_t store1 = live_provider_store_epoch;
+  NV_CHECK(store1 == 1u);
+
+  // 1. Queued action paused across a same-window scene replacement that reuses `CounterApp::kIncrement`.
+  const WinA11yAction stale_click{
+      .node_id = CounterApp::kIncrement,
+      .scene_epoch = epoch1,
+      .store_epoch = store1,
+      .kind = WinA11yActionKind::Click,
+  };
+  NV_CHECK(is_a11y_action_live(host, stale_click, provider_live));
+
+  // Replace the scene on the same host -> new `scene_epoch`, identical `NodeId`s, count reset to 0.
+  NV_CHECK(host.attach_interface(&CounterApp::get_interface));
+  const std::optional<uint32_t> epoch2_opt = host.visual_tree().scene_epoch();
+  NV_CHECK(epoch2_opt.has_value() && *epoch2_opt != epoch1);
+  const uint32_t epoch2 = *epoch2_opt;
+  const uint32_t store2 = live_provider_store_epoch;
+  NV_CHECK(store2 == 2u);
+  NV_CHECK(!is_a11y_action_live(host, stale_click, provider_live));
+
+  const WinA11yAction paused_batch[] = {stale_click};
+  const size_t paused_ran = drain_a11y_action_batch(
+      host, paused_batch, []() noexcept { return true; }, provider_live,
+      [&](const WinA11yAction& a) { (void)host.simulate_press(a.node_id); });
+  NV_CHECK(paused_ran == 0u && text_of(host, CounterApp::kCount) == "Count: 0");
+
+  // 2. Two-item batch where item 1 triggers a scene replacement mid-drain: item 1 runs, item 2 drops.
+  const WinA11yAction batch_two[] = {
+      WinA11yAction{.node_id = CounterApp::kIncrement, .scene_epoch = epoch2, .store_epoch = store2,
+                    .kind = WinA11yActionKind::Click},
+      WinA11yAction{.node_id = CounterApp::kIncrement, .scene_epoch = epoch2, .store_epoch = store2,
+                    .kind = WinA11yActionKind::Click},
+  };
+  size_t batch_invocations = 0u;
+  const size_t batch_ran = drain_a11y_action_batch(
+      host, batch_two, []() noexcept { return true; }, provider_live, [&](const WinA11yAction& a) {
+        ++batch_invocations;
+        NV_CHECK(host.simulate_press(a.node_id));
+        NV_CHECK(text_of(host, CounterApp::kCount) == "Count: 1");
+        // Item 1 swaps in a replacement scene mid-batch (reusing `CounterApp::kIncrement`).
+        NV_CHECK(host.attach_interface(&CounterApp::get_interface));
+      });
+  NV_CHECK(batch_ran == 1u && batch_invocations == 1u);
+  NV_CHECK(text_of(host, CounterApp::kCount) == "Count: 0");
+
+  // 3. Fresh action stamped with the replacement epoch executes normally; zero `store_epoch` is rejected.
+  const std::optional<uint32_t> epoch3_opt = host.visual_tree().scene_epoch();
+  NV_CHECK(epoch3_opt.has_value() && *epoch3_opt != epoch2);
+  const uint32_t epoch3 = *epoch3_opt;
+  const uint32_t store3 = live_provider_store_epoch;
+  NV_CHECK(store3 == 3u);
+
+  const WinA11yAction zero_store{
+      .node_id = CounterApp::kIncrement, .scene_epoch = epoch3, .store_epoch = 0u,
+      .kind = WinA11yActionKind::Click};
+  NV_CHECK(!is_a11y_action_live(host, zero_store, [](uint32_t, uint32_t) noexcept { return true; }));
+
+  const WinA11yAction fresh_batch[] = {
+      WinA11yAction{.node_id = CounterApp::kIncrement, .scene_epoch = epoch3, .store_epoch = store3,
+                    .kind = WinA11yActionKind::Click},
+  };
+  const size_t fresh_ran = drain_a11y_action_batch(
+      host, fresh_batch, []() noexcept { return true; }, provider_live,
+      [&](const WinA11yAction& a) { NV_CHECK(host.simulate_press(a.node_id)); });
+  NV_CHECK(fresh_ran == 1u && text_of(host, CounterApp::kCount) == "Count: 1");
+
+  // 4. Clearing the visual tree clears `scene_epoch()` and rejects actions immediately.
+  host.visual_tree().clear();
+  NV_CHECK(!host.visual_tree().scene_epoch().has_value());
+  NV_CHECK(!is_a11y_action_live(host, fresh_batch[0], provider_live));
+}
+
 }  // namespace
 
 void nv_test_win_media_and_input();
@@ -471,6 +569,7 @@ int main() {
   test_damage_follows_moved_and_removed_children();
   test_damage_follows_reparented_subtree();
   test_damage_follows_transformed_resize();
+  test_a11y_action_epoch_validation_and_batch_drain();
   nv_test_win_media_and_input();
   nv_test_win_canvas_scroll_and_windows();
   nv_test_win_svg();

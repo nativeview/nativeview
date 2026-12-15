@@ -216,6 +216,8 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
         calls: AtomicUsize,
         last_node: AtomicUsize,
         last_kind: AtomicUsize,
+        last_scene_epoch: AtomicUsize,
+        last_store_epoch: AtomicUsize,
         last_text_len: AtomicUsize,
     }
     unsafe extern "C" fn on_action(ctx: *mut c_void, act: *const NvA11yWinAction) {
@@ -229,6 +231,10 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
         st.calls.fetch_add(1, Ordering::SeqCst);
         st.last_node.store(a.node_id as usize, Ordering::SeqCst);
         st.last_kind.store(a.kind as usize, Ordering::SeqCst);
+        st.last_scene_epoch
+            .store(a.scene_epoch as usize, Ordering::SeqCst);
+        st.last_store_epoch
+            .store(a.store_epoch as usize, Ordering::SeqCst);
         st.last_text_len.store(a.text_len, Ordering::SeqCst);
     }
 
@@ -236,6 +242,8 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
         calls: AtomicUsize::new(0),
         last_node: AtomicUsize::new(0),
         last_kind: AtomicUsize::new(0),
+        last_scene_epoch: AtomicUsize::new(0),
+        last_store_epoch: AtomicUsize::new(0),
         last_text_len: AtomicUsize::new(0),
     };
 
@@ -354,6 +362,11 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
     assert_eq!(
         state.last_kind.load(Ordering::SeqCst),
         NvA11yWinActionKind::SetValue as usize
+    );
+    assert_eq!(state.last_scene_epoch.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        state.last_store_epoch.load(Ordering::SeqCst),
+        h_ref.current_epoch().raw() as usize
     );
     assert_eq!(state.last_text_len.load(Ordering::SeqCst), 5);
 

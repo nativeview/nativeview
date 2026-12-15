@@ -314,4 +314,52 @@ class NvWinHost {
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 
+/// Queued Windows accessibility action stamped with its originating `(scene_epoch, store_epoch)`
+/// so asynchronous COM -> UI-thread dispatch drops stale actions after a scene replacement.
+struct WinA11yAction {
+  uint32_t node_id = 0u;
+  uint32_t scene_epoch = 0u;
+  uint32_t store_epoch = 0u;
+  WinA11yActionKind kind = WinA11yActionKind::Unknown;
+  float x = 0.0f;
+  float y = 0.0f;
+  double numeric_value = 0.0;
+  size_t anchor_char = 0u;
+  size_t focus_char = 0u;
+  std::string text;
+};
+
+/// Returns `true` iff queued `action` still belongs to the live scene on `host` (matching both the
+/// mirrored `visual_tree().scene_epoch()` and the runtime's currently published `scene_epoch`, with
+/// a non-zero `store_epoch` and optional provider-level confirmation).
+template <class ProviderCheck>
+[[nodiscard]] inline bool is_a11y_action_live(NvWinHost& host, const WinA11yAction& action,
+                                              ProviderCheck&& provider_epoch_live) noexcept {
+  if (action.node_id == 0u || action.store_epoch == 0u) return false;
+  const std::optional<uint32_t> tree_epoch = host.visual_tree().scene_epoch();
+  if (!tree_epoch.has_value() || *tree_epoch != action.scene_epoch) return false;
+  if (auto live = host.session().runtime().acquire_scene();
+      !live.has_value() || live->reader().scene_epoch() != action.scene_epoch) {
+    return false;
+  }
+  return provider_epoch_live(action.scene_epoch, action.store_epoch);
+}
+
+/// Drains a snapshot `batch` of queued accessibility actions, re-checking `is_alive()` and
+/// `is_a11y_action_live(...)` before EACH item so an earlier item that replaces the scene (bumping
+/// `scene_epoch` / `store_epoch`) causes all later stale-epoch items in the same batch to drop.
+template <class AliveFn, class ProviderCheck, class ExecuteFn>
+inline size_t drain_a11y_action_batch(NvWinHost& host, std::span<const WinA11yAction> batch,
+                                      AliveFn&& is_alive, ProviderCheck&& provider_epoch_live,
+                                      ExecuteFn&& execute) {
+  size_t executed = 0u;
+  for (const WinA11yAction& action : batch) {
+    if (!is_alive()) break;
+    if (!is_a11y_action_live(host, action, provider_epoch_live)) continue;
+    execute(action);
+    ++executed;
+  }
+  return executed;
+}
+
 }  // namespace nv::win

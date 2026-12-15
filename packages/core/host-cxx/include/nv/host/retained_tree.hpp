@@ -179,6 +179,7 @@ class RetainedTree {
       }
     }
     scene_epoch_ = scene.scene_epoch();
+    has_scene_epoch_ = true;
     last_frame_ = scene.frame_id();
     initialized_ = true;
     return updated_;
@@ -198,7 +199,15 @@ class RetainedTree {
     batch_.clear();
     users_.reset();
     initialized_ = false;
+    has_scene_epoch_ = false;
+    scene_epoch_ = 0u;
     last_frame_ = 0u;
+  }
+
+  /// `NvSceneView::scene_epoch` of the most recently mirrored scene, or `std::nullopt` before the
+  /// first sync or after `clear()`. Preserved across `force_resync()`.
+  [[nodiscard]] std::optional<uint32_t> scene_epoch() const noexcept {
+    return has_scene_epoch_ ? std::optional<uint32_t>(scene_epoch_) : std::nullopt;
   }
 
   /// Forces the next `sync()` to run a full pass (re-evaluating tags and recreating only views
@@ -440,7 +449,7 @@ class RetainedTree {
   uint64_t last_frame_ = 0u;
   uint32_t scene_epoch_ = 0u, epoch_ = 0u;
   size_t updated_ = 0u, moved_ = 0u;
-  bool initialized_ = false, incremental_ = false, top_layers_dirty_ = false;
+  bool initialized_ = false, has_scene_epoch_ = false, incremental_ = false, top_layers_dirty_ = false;
 };
 
 }  // namespace nv::host

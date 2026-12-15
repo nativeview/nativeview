@@ -37,7 +37,10 @@ void NvWinHostWindow::enqueue_a11y_action(WinA11yAction action) {
 
 void NvWinHostWindow::execute_a11y_action(const WinA11yAction& action) {
   const auto alive = alive_;
-  if (host_ == nullptr || action.node_id == 0u) return;
+  const auto provider_epoch_live = [this](uint32_t se, uint32_t st) noexcept {
+    return a11y_ == nullptr || a11y_->is_action_epoch_live(se, st);
+  };
+  if (host_ == nullptr || !is_a11y_action_live(*host_, action, provider_epoch_live)) return;
   const uint32_t id = action.node_id;
   const WinNodeVisual* v = host_->visual_tree().find(id);
   if (v == nullptr) return;
@@ -47,6 +50,9 @@ void NvWinHostWindow::execute_a11y_action(const WinA11yAction& action) {
     if (host_->focused_node() != id) {
       (void)host_->set_focused_node(id);
       if (!alive->load(std::memory_order_acquire)) return;
+      if (!is_a11y_action_live(*host_, action, provider_epoch_live) || host_->visual_tree().find(id) == nullptr) {
+        return;
+      }
     }
     (void)host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, key, key, 0u, vk);
   };
@@ -110,9 +116,15 @@ void NvWinHostWindow::drain_a11y_actions() {
     std::lock_guard<std::mutex> lock(a11y_mu_);
     batch.swap(a11y_actions_);
   }
-  for (const WinA11yAction& action : batch) {
-    if (!alive->load(std::memory_order_acquire) || hwnd_ == nullptr) break;
-    execute_a11y_action(action);
-  }
+  if (host_ == nullptr) return;
+  (void)drain_a11y_action_batch(
+      *host_, batch,
+      [this, &alive]() noexcept {
+        return alive->load(std::memory_order_acquire) && hwnd_ != nullptr && host_ != nullptr;
+      },
+      [this](uint32_t se, uint32_t st) noexcept {
+        return a11y_ == nullptr || a11y_->is_action_epoch_live(se, st);
+      },
+      [this](const WinA11yAction& action) { execute_a11y_action(action); });
 }
 }  // namespace nv::win

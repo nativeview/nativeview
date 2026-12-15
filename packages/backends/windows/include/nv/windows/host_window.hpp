@@ -26,17 +26,6 @@ struct IDropTarget;
 
 namespace nv::win {
 
-struct WinA11yAction {
-  uint32_t node_id = 0u;
-  WinA11yActionKind kind = WinA11yActionKind::Unknown;
-  float x = 0.0f;
-  float y = 0.0f;
-  double numeric_value = 0.0;
-  size_t anchor_char = 0u;
-  size_t focus_char = 0u;
-  std::string text;
-};
-
 /// Abstract Win32 UI Automation provider injected by host shells so `packages/backends/windows`
 /// stays free of `packages/modules/accessibility/windows`.
 class WinA11yProvider {
@@ -50,6 +39,10 @@ class WinA11yProvider {
   virtual void sync_scene(const host::RuntimeSceneGuard& guard, const NvWinVisualTree* visual_tree,
                           uint32_t focused_node_id, float scale_factor,
                           const char* window_title_utf8) noexcept = 0;
+  /// Returns `true` iff `(scene_epoch, store_epoch)` stamped on a queued `WinA11yAction` still
+  /// matches the live mirrored scene. Checked before each item during batch drain.
+  [[nodiscard]] virtual bool is_action_epoch_live(uint32_t scene_epoch,
+                                                  uint32_t store_epoch) const noexcept = 0;
 };
 
 using WinA11yActionSink = std::function<void(WinA11yAction)>;

@@ -38,9 +38,9 @@ If you build a custom `winit` + Skia shell:
 <Tab label="Windows (UI Automation)">
 `hosts/windows-shell` loads `nativeview-accessibility-windows` as a `cdylib` (`nativeview_accessibility_windows.dll`) backed by `accesskit_windows::Adapter`.
 
-- **C ABI (`nv/accessibility/windows/a11y.h`)**: `nv_a11y_win_create`, `nv_a11y_win_destroy`, `nv_a11y_win_wants_wm_getobject`, `nv_a11y_win_handle_wm_getobject`, `nv_a11y_win_set_window_focus`, `nv_a11y_win_sync_scene`, `nv_a11y_win_is_active`, and `nv_a11y_win_activate`.
+- **C ABI (`nv/accessibility/windows/a11y.h`)**: `nv_a11y_win_create`, `nv_a11y_win_destroy`, `nv_a11y_win_wants_wm_getobject`, `nv_a11y_win_handle_wm_getobject`, `nv_a11y_win_set_window_focus`, `nv_a11y_win_sync_scene`, `nv_a11y_win_is_active`, `nv_a11y_win_activate`, and `nv_a11y_win_is_action_epoch_live`.
 - **Rust API**: `WinA11yBridge` mirrors flat `NvSceneView` snapshots into an internal `NodeStore` and projects them through `AccessKitTreeBridge`, eliminating duplicate role/relation/diff logic.
-- **Threading**: `accesskit_windows` invokes `ActionHandler` on COM MTA threads; `nativeview-accessibility-windows` validates actions against `StoreEpoch` before forwarding them to the host callback.
+- **Threading**: `accesskit_windows` invokes `ActionHandler` on COM MTA threads; `nativeview-accessibility-windows` validates actions against `StoreEpoch`, stamps each `NvA11yWinAction` with its originating `(scene_epoch, store_epoch)`, and re-checks epoch liveness before each queued action executes on the UI thread.
 - **Non-Windows builds**: `accesskit_windows` is `#[cfg(windows)]`-gated; non-Windows builds compile `WinA11yBridge` without an OS adapter for cross-platform unit tests.
 </Tab>
 </Tabs>

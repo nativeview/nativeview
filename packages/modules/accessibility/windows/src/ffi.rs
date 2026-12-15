@@ -4,7 +4,7 @@
 use core::cell::RefCell;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use accesskit::ActionRequest;
@@ -13,7 +13,7 @@ use nativeview_accessibility::{
     translate_action_request, StoreEpoch, DEFAULT_SCROLL_STEP_ITEM, DEFAULT_SCROLL_STEP_PAGE,
 };
 
-use crate::action::{with_ffi_action, NvA11yWinAction};
+use crate::action::{is_action_epoch_live, with_ffi_action, NvA11yWinAction};
 use crate::bridge::{
     NativeNodeSemantics, NativeSemanticsReader, ResourceReader, WinA11yBridge,
 };
@@ -48,11 +48,23 @@ pub type NvA11yWinNativeSemanticsLookupFn = Option<
 const OBJID_CLIENT: i32 = -4;
 const UIA_ROOT_OBJECT_ID: i32 = -25;
 
+/// Packs `(scene_epoch, store_epoch)` into one `u64` so COM MTA worker threads observe a
+/// consistent pair without torn loads. `store_epoch == 0` denotes an unsynced bridge.
+#[inline]
+const fn pack_epochs(scene_epoch: u32, store_epoch: u32) -> u64 {
+    ((scene_epoch as u64) << 32) | (store_epoch as u64)
+}
+
+#[inline]
+const fn unpack_epochs(packed: u64) -> (u32, u32) {
+    ((packed >> 32) as u32, packed as u32)
+}
+
 /// Thread-safe action bridge shared with `accesskit_windows::Adapter` (whose `ActionHandler`
 /// may fire on COM MTA worker threads). Cleared atomically before teardown in
 /// [`nv_a11y_win_destroy`] so lingering COM references never invoke a destroyed host context.
 struct ActionBridge {
-    epoch: AtomicU32,
+    epochs: AtomicU64,
     sink: Mutex<Option<(unsafe extern "C" fn(*mut c_void, *const NvA11yWinAction), usize)>>,
 }
 
@@ -60,14 +72,24 @@ impl ActionBridge {
     fn new(on_action: NvA11yWinActionCallback, action_ctx: *mut c_void) -> Self {
         let sink = on_action.map(|cb| (cb, action_ctx as usize));
         Self {
-            epoch: AtomicU32::new(StoreEpoch::INITIAL.raw()),
+            epochs: AtomicU64::new(0),
             sink: Mutex::new(sink),
         }
     }
 
     #[inline]
-    fn set_epoch(&self, epoch: StoreEpoch) {
-        self.epoch.store(epoch.raw(), Ordering::Release);
+    fn set_epochs(&self, scene_epoch: Option<u32>, store_epoch: StoreEpoch) {
+        let packed = match scene_epoch {
+            Some(se) => pack_epochs(se, store_epoch.raw()),
+            None => 0,
+        };
+        self.epochs.store(packed, Ordering::Release);
+    }
+
+    #[inline]
+    fn is_epoch_live(&self, scene_epoch: u32, store_epoch: u32) -> bool {
+        let (live_scene_epoch, live_store_epoch) = unpack_epochs(self.epochs.load(Ordering::Acquire));
+        is_action_epoch_live(scene_epoch, store_epoch, live_scene_epoch, live_store_epoch)
     }
 
     fn detach(&self) {
@@ -76,7 +98,11 @@ impl ActionBridge {
     }
 
     fn dispatch(&self, request: &ActionRequest) {
-        let epoch = StoreEpoch::new(self.epoch.load(Ordering::Acquire));
+        let (scene_epoch, raw_store_epoch) = unpack_epochs(self.epochs.load(Ordering::Acquire));
+        if raw_store_epoch == 0 {
+            return;
+        }
+        let epoch = StoreEpoch::new(raw_store_epoch);
         let Some(resolved) = translate_action_request(
             request,
             epoch,
@@ -87,7 +113,7 @@ impl ActionBridge {
         };
         let guard = self.sink.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((cb, ctx_addr)) = *guard {
-            with_ffi_action(&resolved, |payload| {
+            with_ffi_action(&resolved, scene_epoch, epoch, |payload| {
                 // SAFETY: `ctx_addr` is guaranteed valid until `nv_a11y_win_destroy` calls
                 // `detach()` while holding `self.sink`; `payload` lives for this callback call.
                 // Per `nv/accessibility/windows/a11y.h`, `cb` only copies/enqueues asynchronously and never
@@ -204,7 +230,22 @@ impl NvA11yWinHandle {
 
     /// Test helper: returns the active [`StoreEpoch`] mirrored into the action bridge.
     pub fn current_epoch(&self) -> StoreEpoch {
-        StoreEpoch::new(self.action_bridge.epoch.load(Ordering::Acquire))
+        let (_, raw_store_epoch) = unpack_epochs(self.action_bridge.epochs.load(Ordering::Acquire));
+        StoreEpoch::new(raw_store_epoch)
+    }
+
+    /// Test helper: returns the active `NvSceneView::scene_epoch` mirrored into the action bridge
+    /// (`None` before the first scene has been synced).
+    pub fn current_scene_epoch(&self) -> Option<u32> {
+        let (scene_epoch, raw_store_epoch) =
+            unpack_epochs(self.action_bridge.epochs.load(Ordering::Acquire));
+        (raw_store_epoch != 0).then_some(scene_epoch)
+    }
+
+    /// Returns `true` iff a queued action's `(scene_epoch, store_epoch)` still matches the live
+    /// mirrored scene on this handle.
+    pub fn is_action_epoch_live(&self, scene_epoch: u32, store_epoch: u32) -> bool {
+        self.action_bridge.is_epoch_live(scene_epoch, store_epoch)
     }
 }
 
@@ -386,7 +427,8 @@ pub unsafe extern "C" fn nv_a11y_win_sync_scene(
                             title,
                         )
                     };
-                    h.action_bridge.set_epoch(inner.mirror.epoch());
+                    h.action_bridge
+                        .set_epochs(inner.mirror.last_scene_epoch(), inner.mirror.epoch());
                     return 0;
                 }
                 // SAFETY: `scene_ref` is valid for this call.
@@ -400,7 +442,8 @@ pub unsafe extern "C" fn nv_a11y_win_sync_scene(
                         title,
                     )
                 };
-                h.action_bridge.set_epoch(inner.mirror.epoch());
+                h.action_bridge
+                    .set_epochs(inner.mirror.last_scene_epoch(), inner.mirror.epoch());
                 if let Some(upd) = update {
                     emitted = true;
                     queued = inner.adapter.update_if_active(|| upd);
@@ -431,7 +474,8 @@ pub unsafe extern "C" fn nv_a11y_win_sync_scene(
                     title,
                 )
             };
-            h.action_bridge.set_epoch(inner.mirror.epoch());
+            h.action_bridge
+                .set_epochs(inner.mirror.last_scene_epoch(), inner.mirror.epoch());
             c_int::from(update.is_some())
         }
     }))
@@ -525,7 +569,8 @@ pub unsafe extern "C" fn nv_a11y_win_handle_wm_getobject(
                 if res.is_some() {
                     inner.adapter_activated = true;
                     inner.mirror.activate();
-                    h.action_bridge.set_epoch(inner.mirror.epoch());
+                    h.action_bridge
+                        .set_epochs(inner.mirror.last_scene_epoch(), inner.mirror.epoch());
                 }
                 res
             };
@@ -549,7 +594,8 @@ pub unsafe extern "C" fn nv_a11y_win_handle_wm_getobject(
                 if inner.mirror.has_synced_scene() {
                     let _ = inner.mirror.build_full_tree_update();
                 }
-                h.action_bridge.set_epoch(inner.mirror.epoch());
+                h.action_bridge
+                    .set_epochs(inner.mirror.last_scene_epoch(), inner.mirror.epoch());
                 // SAFETY: caller guarantees `out_lresult` is writable.
                 unsafe { *out_lresult = 1 };
                 return 1;
@@ -558,4 +604,26 @@ pub unsafe extern "C" fn nv_a11y_win_handle_wm_getobject(
         }
     }))
     .unwrap_or(0)
+}
+
+/// Returns `1` iff `(scene_epoch, store_epoch)` stamped on a queued [`NvA11yWinAction`] still
+/// matches the live mirrored scene on `handle`, or `0` if stale, unsynced, or `handle` is null.
+///
+/// Lock-free (single atomic load) and safe to call before each item in a drained action batch.
+///
+/// # Safety
+///
+/// `handle` must be null or a live pointer returned by [`nv_a11y_win_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_a11y_win_is_action_epoch_live(
+    handle: *const NvA11yWinHandle,
+    scene_epoch: u32,
+    store_epoch: u32,
+) -> c_int {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: caller guarantees `handle` is live for the duration of this call.
+    let h = unsafe { &*handle };
+    c_int::from(h.action_bridge.is_epoch_live(scene_epoch, store_epoch))
 }

@@ -94,6 +94,9 @@ class AccessKitWinA11yProvider final : public WinA11yProvider {
                                   const_cast<NvWinVisualTree*>(visual_tree), focused_node_id,
                                   scale_factor, window_title_utf8);
   }
+  bool is_action_epoch_live(uint32_t scene_epoch, uint32_t store_epoch) const noexcept override {
+    return handle_ != nullptr && nv_a11y_win_is_action_epoch_live(handle_, scene_epoch, store_epoch) != 0;
+  }
 
  private:
   static void action_cb(void* ctx, const NvA11yWinAction* raw) {
@@ -102,6 +105,8 @@ class AccessKitWinA11yProvider final : public WinA11yProvider {
     if (!self->sink_) return;
     WinA11yAction act{};
     act.node_id = raw->node_id;
+    act.scene_epoch = raw->scene_epoch;
+    act.store_epoch = raw->store_epoch;
     act.kind = map_a11y_action_kind(raw->kind);
     act.x = raw->x;
     act.y = raw->y;
