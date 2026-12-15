@@ -16,8 +16,8 @@ use std::path::Path;
 
 use oxc::allocator::{Allocator, ArenaVec, TakeIn};
 use oxc::ast::ast::{
-    Argument, CallExpression, ExportDefaultDeclarationKind, Expression, IdentifierName,
-    IdentifierReference, ModuleExportName, NewExpression, Statement, StringLiteral,
+    Argument, CallExpression, ExportDefaultDeclarationKind, Expression, IdentifierReference,
+    ModuleExportName, NewExpression, Statement, StringLiteral,
 };
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::VisitMut;
@@ -228,16 +228,19 @@ fn wrap_default_export_for_split_init<'a>(
                     let local_name = spec.local.name().as_str();
                     let wrapper_name = format!("__nv_split_wrap_{seq}");
                     seq += 1;
-                    let snippet = allocator
-                        .alloc_str(&format!("const {wrapper_name}=__nv_wrap_split_init({local_name});"));
+                    let snippet = allocator.alloc_str(&format!(
+                        "const {wrapper_name}=__nv_wrap_split_init({local_name});"
+                    ));
                     let mut parsed = Parser::new(allocator, snippet, SourceType::mjs()).parse();
                     if let Some(var_stmt) = parsed.program.body.pop() {
                         wrapped_stmts.push((idx, var_stmt));
-                        spec.local = ModuleExportName::IdentifierName(IdentifierName::new(
-                            SPAN,
-                            Ident::from_str_in(&wrapper_name, &ast),
-                            &ast,
-                        ));
+                        spec.local = ModuleExportName::IdentifierReference(
+                            IdentifierReference::new(
+                                SPAN,
+                                Ident::from_str_in(&wrapper_name, &ast),
+                                &ast,
+                            ),
+                        );
                     }
                 }
             }

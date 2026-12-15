@@ -513,12 +513,13 @@ fn pack_web_bundle_emits_lazy_wasm_chunks_manifest_and_working_js_loader() {
 export function wasmUrl() {
   return new URL("app_bg.wasm", import.meta.url).href;
 }
-export default async function __wbg_init(moduleOrPath) {
+async function __wbg_init(moduleOrPath) {
   const url = moduleOrPath ?? new URL("app_bg.wasm", import.meta.url);
   const res = await fetch(url);
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
   return instance.exports;
 }
+export { __wbg_init as default };
 "#,
     )
     .expect("write entry");

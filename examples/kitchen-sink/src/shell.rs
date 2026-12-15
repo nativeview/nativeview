@@ -598,26 +598,8 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                 GallerySection::Overview => {
                                     sections::overview::OverviewSection(handle: handle)
                                 }
-                                GallerySection::Forms => {
-                                    sections::forms::FormsSection(handle: handle)
-                                }
-                                GallerySection::Selection => {
-                                    sections::selection::SelectionSection(handle: handle)
-                                }
-                                GallerySection::Overlays => {
-                                    sections::overlays::OverlaysSection(handle: handle)
-                                }
-                                GallerySection::Layout => {
-                                    sections::layout::LayoutSection(handle: handle)
-                                }
-                                GallerySection::Motion => {
-                                    sections::motion::MotionSection(handle: handle)
-                                }
-                                GallerySection::Vector => {
-                                    sections::vector::VectorSection(handle: handle)
-                                }
-                                GallerySection::Markdown => {
-                                    sections::markdown::MarkdownSection(handle: handle)
+                                sec => {
+                                    {crate::split_sections::lazy_section(sec, handle)}
                                 }
                             }
                         }

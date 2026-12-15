@@ -434,6 +434,8 @@ mod tests {
         .unwrap();
         fs::write(ks.join("dist/nativeview_web_shell.abc123def456.js"), "export default function() {}").unwrap();
         fs::write(ks.join("dist/nativeview_web_shell.112233445566.wasm"), b"\0asm").unwrap();
+        fs::write(ks.join("dist/chunk_markdown.aabbccddeeff.wasm"), b"\0asm").unwrap();
+        fs::write(ks.join("dist/chunk_markdown.aabbccddeeff.wasm.br"), b"br").unwrap();
         fs::create_dir_all(ks.join("assets/icons")).unwrap();
         fs::write(ks.join("assets/icons/house.svg"), "<svg/>").unwrap();
 
@@ -467,6 +469,8 @@ mod tests {
             Some("examples/_islands/studio/def456/nativeview_web_shell_bg.wasm")
         );
         assert!(out.join(&summary.island_srcs["kitchen-sink"]).is_file());
+        assert!(out.join("examples/_islands/kitchen-sink/dist/chunk_markdown.aabbccddeeff.wasm").is_file());
+        assert!(out.join("examples/_islands/kitchen-sink/dist/chunk_markdown.aabbccddeeff.wasm.br").is_file());
         assert!(out.join(&summary.island_srcs["studio"]).is_file());
         assert_eq!(
             fs::read_to_string(out.join("examples/kitchen-sink/assets/icons/house.svg")).unwrap(),

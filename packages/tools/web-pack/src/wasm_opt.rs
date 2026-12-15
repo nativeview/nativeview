@@ -18,6 +18,7 @@ use regex::Regex;
 /// binaries lacking a `target_features` custom section validate and optimize cleanly.
 pub const WASM_OPT_FEATURE_FLAGS: &[&str] = &[
     "--enable-bulk-memory",
+    "--enable-multivalue",
     "--enable-nontrapping-float-to-int",
     "--enable-sign-ext",
     "--enable-mutable-globals",

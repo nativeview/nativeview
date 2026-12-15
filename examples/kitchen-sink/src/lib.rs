@@ -13,6 +13,7 @@ mod icons;
 mod sections;
 mod shell;
 mod sidebar;
+mod split_sections;
 pub mod state;
 mod toolbar;
 #[cfg(all(target_arch = "wasm32", feature = "tv-web"))]

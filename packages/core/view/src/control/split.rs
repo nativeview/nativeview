@@ -52,19 +52,9 @@ pub enum SplitChunkError {
     /// `chunk_id` was empty.
     Empty,
     /// `chunk_id` exceeded [`MAX_CHUNK_ID_LEN`] bytes.
-    TooLong {
-        /// Actual byte length.
-        len: usize,
-        /// Maximum allowed byte length.
-        max: usize,
-    },
+    TooLong { len: usize, max: usize },
     /// `chunk_id` contained a byte outside `[a-z0-9_-]`.
-    InvalidChar {
-        /// Zero-based byte offset of the invalid character.
-        index: usize,
-        /// Invalid byte value.
-        byte: u8,
-    },
+    InvalidChar { index: usize, byte: u8 },
 }
 
 impl fmt::Display for SplitChunkError {
@@ -547,22 +537,29 @@ impl View for SplitChunk {
     }
 }
 
+/// Internal [`View`] adapter delegating [`View::mount`] to a closure so `define_split_view!`
+/// executes `View::mount` inside `__nv_split_<chunk_id>` rather than behind an `AnyView` vtable.
+#[doc(hidden)]
+pub struct SplitMountView<F>(pub F);
+
+impl<F: FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>) + 'static> View for SplitMountView<F> {
+    #[inline]
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        (self.0)(cx, target);
+    }
+}
+
 /// Declares a WASM code-split view constructor bound to a compile-time-validated `chunk_id`.
 ///
-/// - On **native** (`not(target_arch = "wasm32")`), the generated function constructs a
-///   [`SplitChunk`] that mounts synchronously on Frame 0 with zero async overhead.
-/// - On **`wasm32`**, emits an `#[inline(never)]` export named `__nv_split_<chunk_id>` so
-///   `nativeview-web-pack`'s `wasm-split` pass can isolate its exclusive transitive call graph
-///   into `chunk_<chunk_id>.<hash>.wasm`.
-///
-/// # Examples
+/// - On native (`not(target_arch = "wasm32")`), mounts synchronously on Frame 0.
+/// - On `wasm32`, emits an `#[inline(never)]` export named `__nv_split_<chunk_id>` that directly
+///   mounts `$body` so `nativeview-web-pack`'s `wasm-split` pass can isolate its exclusive call
+///   graph into `chunk_<chunk_id>.<hash>.wasm`.
 ///
 /// ```rust
 /// use nativeview_view::{define_split_view, lazy_split_view, Text};
-///
 /// define_split_view!(pub settings_view, "settings", || Text("Settings"));
 /// define_split_view!(pub profile_view, "profile", |name: String| Text(name));
-///
 /// let _lazy = lazy_split_view!(settings_view(), || Text("Loading..."));
 /// let _profile = profile_view("Ada".to_string()).into_lazy_view();
 /// ```
@@ -577,15 +574,25 @@ macro_rules! define_split_view {
             #[cfg(target_arch = "wasm32")]
             #[inline(never)]
             #[unsafe(export_name = concat!("__nv_split_", $chunk_id))]
-            pub fn __nv_split_entry() -> $crate::view::AnyView {
-                $crate::view::IntoAnyView::into_any_view($body)
+            pub fn __nv_split_entry(
+                cx: &mut $crate::context::MountCx<'_>,
+                target: &mut $crate::context::ChildTarget<'_>,
+            ) {
+                $crate::view::View::mount($body, cx, target);
             }
             #[cfg(not(target_arch = "wasm32"))]
             #[inline]
-            fn __nv_split_entry() -> $crate::view::AnyView {
-                $crate::view::IntoAnyView::into_any_view($body)
+            fn __nv_split_entry(
+                cx: &mut $crate::context::MountCx<'_>,
+                target: &mut $crate::context::ChildTarget<'_>,
+            ) {
+                $crate::view::View::mount($body, cx, target);
             }
-            $crate::control::SplitChunk::new($chunk_id, __nv_split_entry)
+            $crate::control::SplitChunk::new($chunk_id, || {
+                $crate::view::AnyView::new($crate::control::split::SplitMountView(
+                    __nv_split_entry,
+                ))
+            })
         }
     };
     ($vis:vis $name:ident, $chunk_id:literal, |$($arg:ident : $arg_ty:ty),+ $(,)?| $body:expr $(,)?) => {
@@ -597,15 +604,30 @@ macro_rules! define_split_view {
             #[cfg(target_arch = "wasm32")]
             #[inline(never)]
             #[unsafe(export_name = concat!("__nv_split_", $chunk_id))]
-            pub fn __nv_split_entry($($arg: $arg_ty),+) -> $crate::view::AnyView {
-                $crate::view::IntoAnyView::into_any_view($body)
+            pub fn __nv_split_entry(
+                $($arg: $arg_ty,)+
+                cx: &mut $crate::context::MountCx<'_>,
+                target: &mut $crate::context::ChildTarget<'_>,
+            ) {
+                $crate::view::View::mount($body, cx, target);
             }
             #[cfg(not(target_arch = "wasm32"))]
             #[inline]
-            fn __nv_split_entry($($arg: $arg_ty),+) -> $crate::view::AnyView {
-                $crate::view::IntoAnyView::into_any_view($body)
+            fn __nv_split_entry(
+                $($arg: $arg_ty,)+
+                cx: &mut $crate::context::MountCx<'_>,
+                target: &mut $crate::context::ChildTarget<'_>,
+            ) {
+                $crate::view::View::mount($body, cx, target);
             }
-            $crate::control::SplitChunk::new($chunk_id, move || __nv_split_entry($($arg),+))
+            $crate::control::SplitChunk::new($chunk_id, move || {
+                $crate::view::AnyView::new($crate::control::split::SplitMountView(
+                    move |cx: &mut $crate::context::MountCx<'_>,
+                          target: &mut $crate::context::ChildTarget<'_>| {
+                        __nv_split_entry($($arg,)+ cx, target);
+                    },
+                ))
+            })
         }
     };
 }
