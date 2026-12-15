@@ -145,6 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | Constant | Value | Meaning |
 | :--- | :--- | :--- |
 | `MAX_PENDING_OPS` | `64` | Maximum pending `.nv-op` files before new `Apply`/`PendingApply` writes return `OutboxError::QueueFull`. Control ops (`CommitPending`, `RollbackOp`) are still allowed so in-flight HTTP calls can settle. |
+| `MAX_PENDING_SUFFIX_OPS` | `1_024` | Maximum total unsettled suffix ops (`pending_suffix` + `outbox/`) retained behind a stalled `PendingApply` before rejecting new normal ops; control ops remain allowed to settle the head. |
 | `MAX_OP_BYTES` | `4_096` | Maximum serialized byte size of one op payload (`OutboxError::PayloadTooLarge`). |
 | `MAX_APPLIED_OP_IDS` | `256` | Maximum recent `OpId`s retained in `WidgetStateSnapshot::applied_op_ids`; older IDs advance `applied_floor_hlc`. |
 | `DEFAULT_PENDING_OP_TTL_NS` | `120 s` | Default expiration window for optimistic `PendingApply` ops that never receive a `CommitPending` or `RollbackOp`. |

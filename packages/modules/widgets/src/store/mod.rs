@@ -12,6 +12,7 @@
 //!   descriptors *before* writing bytes and renaming.
 
 mod drain;
+mod fs_io;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -26,7 +27,7 @@ use nativeview_engine::persistence::StateFile;
 
 use crate::domain::WidgetDomain;
 
-pub use drain::{IOS_F_SETPROTECTIONCLASS, IOS_PROTECTION_CLASS_C};
+pub use fs_io::{IOS_F_SETPROTECTIONCLASS, IOS_PROTECTION_CLASS_C};
 
 /// Filename of the canonical folded state snapshot inside the shared container directory.
 pub const WIDGET_STATE_FILENAME: &str = "widget-state.nv";
@@ -36,7 +37,7 @@ pub const WIDGET_OUTBOX_DIRNAME: &str = "outbox";
 pub const WIDGET_OP_EXTENSION: &str = ".nv-op";
 
 /// StateFile schema version for `widget-state.nv`.
-pub const WIDGET_STATE_SCHEMA_VERSION: u32 = 1;
+pub const WIDGET_STATE_SCHEMA_VERSION: u32 = 2;
 
 /// 8-byte magic header of every `outbox/*.nv-op` envelope.
 pub const OUTBOX_OP_MAGIC: [u8; 8] = *b"NV_OP001";
@@ -45,6 +46,9 @@ pub const OUTBOX_OP_HEADER_SIZE: usize = 24;
 
 /// Maximum pending `.nv-op` files allowed in `outbox/` before rejecting new normal ops.
 pub const MAX_PENDING_OPS: usize = 64;
+/// Maximum total unsettled suffix ops (`snapshot.pending_suffix` + `outbox/`) retained behind a
+/// stalled `PendingApply` before rejecting new normal ops (control ops still bypass to settle it).
+pub const MAX_PENDING_SUFFIX_OPS: usize = 1_024;
 /// Maximum serialized byte size of a single outbox op payload (`4 KiB`).
 pub const MAX_OP_BYTES: usize = 4_096;
 /// Maximum recent `OpId`s retained in `WidgetStateSnapshot::applied_op_ids`.
@@ -164,10 +168,14 @@ pub struct WidgetStateSnapshot<D: WidgetDomain> {
     pub snapshot_version: u64,
     pub high_water_hlc: OpId,
     /// Maximum `OpId` ever evicted from `applied_op_ids` when trimming to [`MAX_APPLIED_OP_IDS`].
-    /// Any op with `op_id <= applied_floor_hlc` is treated as already applied and can never
-    /// double-apply after window eviction.
+    /// Strictly bounded below every unsettled op in `pending_suffix` and `outbox/`; any op with
+    /// `op_id <= applied_floor_hlc` belongs to the already-compacted settled prefix.
     pub applied_floor_hlc: Option<OpId>,
     pub applied_op_ids: Vec<OpId>,
+    /// Ordered, deduplicated unsettled suffix starting at the earliest unsettled `PendingApply`
+    /// that blocked settled-prefix compaction. Replayed on top of `domain` in `OpId` order
+    /// together with any newer `outbox/*.nv-op` files until the head settles.
+    pub pending_suffix: Vec<OutboxOpEnvelope>,
     pub domain: D,
 }
 
@@ -177,32 +185,45 @@ impl<D: WidgetDomain> NvEncode for WidgetStateSnapshot<D> {
         self.high_water_hlc.encode(w)?;
         self.applied_floor_hlc.encode(w)?;
         self.applied_op_ids.encode(w)?;
+        self.pending_suffix.encode(w)?;
         self.domain.encode(w)?;
         Ok(())
     }
 }
 
 impl<D: WidgetDomain> NvDecode for WidgetStateSnapshot<D> {
-    const MIN_ENCODED_BYTES: usize =
-        8 + OpId::MIN_ENCODED_BYTES + Option::<OpId>::MIN_ENCODED_BYTES + 4 + D::MIN_ENCODED_BYTES;
+    const MIN_ENCODED_BYTES: usize = 8
+        + OpId::MIN_ENCODED_BYTES
+        + Option::<OpId>::MIN_ENCODED_BYTES
+        + 4
+        + 4
+        + D::MIN_ENCODED_BYTES;
 
     fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
         let snapshot_version = u64::decode(r)?;
         let high_water_hlc = OpId::decode(r)?;
         let applied_floor_hlc = Option::<OpId>::decode(r)?;
         let applied_op_ids = Vec::<OpId>::decode(r)?;
+        let pending_suffix = Vec::<OutboxOpEnvelope>::decode(r)?;
         let domain = D::decode(r)?;
         Ok(Self {
             snapshot_version,
             high_water_hlc,
             applied_floor_hlc,
             applied_op_ids,
+            pending_suffix,
             domain,
         })
     }
 }
 
 impl<D: WidgetDomain> WidgetStateSnapshot<D> {
+    /// Highest `OpId` compacted into `self.domain` (the end of the sealed settled prefix).
+    #[inline]
+    pub fn sealed_hlc(&self) -> Option<OpId> {
+        drain::sealed_hlc_of(self.applied_floor_hlc, &self.applied_op_ids)
+    }
+
     /// Returns `true` if `id` is already recorded in `applied_op_ids` or was previously evicted
     /// at or below `applied_floor_hlc`.
     #[inline]
@@ -449,13 +470,18 @@ impl WidgetOutboxStore {
         OpId::decode(&mut r).unwrap_or(OpId::ZERO)
     }
 
-    /// Returns `true` if `outbox/` currently contains an active [`OutboxOpKind::PendingApply`]
-    /// with `id == target_op_id`.
+    /// Returns `true` if either `outbox/` or `widget-state.nv`'s persisted unsettled suffix
+    /// currently contains an active [`OutboxOpKind::PendingApply`] with `id == target_op_id`.
     pub fn has_pending_op(&self, target_op_id: OpId) -> Result<bool, OutboxError> {
-        Ok(self.scan_outbox()?.iter().any(|item| {
+        if self.scan_outbox()?.iter().any(|item| {
             item.envelope.id == target_op_id
                 && matches!(item.envelope.kind, OutboxOpKind::PendingApply { .. })
-        }))
+        }) {
+            return Ok(true);
+        }
+        Ok(self
+            .read_snapshot_header()
+            .is_some_and(|h| h.has_pending_op(target_op_id)))
     }
 
     /// Computes the next strictly monotonic [`OpId`] above `max(snapshot.high_water_hlc, max_outbox_hlc)`.
@@ -472,107 +498,51 @@ impl WidgetOutboxStore {
     /// Appends a new operation to `outbox/<op_id>.nv-op` atomically with `NV_OP001` checksum and
     /// iOS `CLASS_C` protection.
     ///
-    /// Enforces `MAX_PENDING_OPS = 64` for new `Apply`/`PendingApply` ops while still allowing
-    /// `CommitPending`/`RollbackOp` so in-flight HTTP requests can always settle cleanly.
+    /// Enforces `MAX_PENDING_OPS = 64` on `outbox/` and `MAX_PENDING_SUFFIX_OPS = 1_024` across
+    /// `snapshot.pending_suffix` + `outbox/` for normal ops, while always allowing control ops
+    /// (`CommitPending`/`RollbackOp`). Verifies against concurrent snapshot publication so a late
+    /// writer never lands below a sealed prefix floor.
     pub fn append_op(&self, kind: OutboxOpKind, wall_ns: u64) -> Result<OpId, OutboxError> {
-        let existing = self.scan_outbox()?;
-        let is_control = matches!(
-            kind,
-            OutboxOpKind::CommitPending { .. } | OutboxOpKind::RollbackOp { .. }
-        );
-        if !is_control && existing.len() >= MAX_PENDING_OPS {
-            return Err(OutboxError::QueueFull {
-                current: existing.len(),
-                max: MAX_PENDING_OPS,
-            });
-        }
-
-        let mut high = self.read_snapshot_high_water();
-        for op in &existing {
-            if op.envelope.id > high {
-                high = op.envelope.id;
-            }
-        }
-        let id = OpId::try_advance(high, wall_ns, next_writer_nonce())
-            .ok_or(OutboxError::ClockOverflow)?;
-        let env = OutboxOpEnvelope { id, kind };
-        let payload = env
-            .encode_to_vec()
-            .map_err(|e| OutboxError::Codec(e.to_string()))?;
-        let framed = encode_op_envelope(&payload)?;
-
-        drain::ensure_dir_protected(&self.outbox_dir())?;
-        let target = self.outbox_dir().join(id.filename());
-        drain::write_file_atomic_protected(&target, &framed)?;
-        Ok(id)
+        self.append_op_guarded(kind, wall_ns)
     }
 
     /// Scans `outbox/*.nv-op`, skipping hidden `.tmp` files and corrupt/truncated envelopes,
     /// returning valid ops sorted ascending by [`OpId`].
     pub fn scan_outbox(&self) -> Result<Vec<ScannedOutboxOp>, OutboxError> {
-        let dir = self.outbox_dir();
-        let entries = match fs::read_dir(&dir) {
-            Ok(rd) => rd,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(OutboxError::Io(e)),
-        };
-
-        let mut out = Vec::new();
-        for entry in entries {
-            let Ok(entry) = entry else { continue };
-            let name_os = entry.file_name();
-            let Some(name) = name_os.to_str() else {
-                continue;
-            };
-            if name.starts_with('.') || !name.ends_with(WIDGET_OP_EXTENSION) {
-                continue;
-            }
-            let Ok(bytes) = fs::read(entry.path()) else {
-                continue;
-            };
-            let Ok(payload) = decode_op_envelope(&bytes) else {
-                continue;
-            };
-            let mut r = ByteReader::new(payload);
-            let Ok(envelope) = OutboxOpEnvelope::decode(&mut r) else {
-                continue;
-            };
-            if r.remaining() != 0 {
-                continue;
-            }
-            out.push(ScannedOutboxOp {
-                filename: name.to_owned(),
-                envelope,
-            });
-        }
-        out.sort_unstable_by_key(|o| o.envelope.id);
-        Ok(out)
+        self.scan_outbox_entries(false)
     }
 
-    /// Stateless widget fold: reads `widget-state.nv` via `StateFile::decode_envelope`, scans
-    /// `outbox/*.nv-op`, skips applied/rolled-back/TTL-expired pending ops, and folds the rest.
+    /// Stateless widget fold: reads `widget-state.nv` via `StateFile::decode_envelope`, merges its
+    /// persisted unsettled suffix with `outbox/*.nv-op`, skips applied/rolled-back/TTL-expired
+    /// pending ops, and folds the rest in strict `OpId` order.
     pub fn fold_state<D: WidgetDomain>(
         &self,
         now_ns: u64,
     ) -> Result<FoldedWidgetState<D>, OutboxError> {
         let snap = self.read_snapshot::<D>()?.unwrap_or_default();
-        let ops = self.scan_outbox()?;
+        let outbox_ops = self.scan_outbox_entries(true)?;
+        let (merged, claimed_ids) =
+            drain::merge_suffix_and_outbox(&snap.pending_suffix, &outbox_ops);
 
         let applied: BTreeSet<OpId> = snap.applied_op_ids.iter().copied().collect();
+        let sealed = snap.sealed_hlc();
         let (committed, rolled_back, high_water) =
-            collect_outbox_control_sets(&ops, snap.high_water_hlc);
+            drain::collect_control_sets(&merged, snap.high_water_hlc);
 
         let mut domain = snap.domain;
         let mut folded_op_count = 0usize;
         let mut expired_pending_count = 0usize;
         let mut rolled_back_count = 0usize;
 
-        for item in &ops {
-            let id = item.envelope.id;
+        for env in &merged {
+            let id = env.id;
             if snap.applied_floor_hlc.is_some_and(|floor| id <= floor) || applied.contains(&id) {
                 continue;
             }
-            match &item.envelope.kind {
+            if sealed.is_some_and(|s| id <= s) && !claimed_ids.contains(&id) {
+                continue;
+            }
+            match &env.kind {
                 OutboxOpKind::Apply { op_bytes } => {
                     if let Ok(op) = decode_exact::<D::Op>(op_bytes) {
                         domain.apply(&op);
@@ -609,30 +579,6 @@ impl WidgetOutboxStore {
             rolled_back_count,
         })
     }
-}
-
-pub(crate) fn collect_outbox_control_sets(
-    ops: &[ScannedOutboxOp],
-    initial_high_water: OpId,
-) -> (BTreeSet<OpId>, BTreeSet<OpId>, OpId) {
-    let mut committed = BTreeSet::new();
-    let mut rolled_back = BTreeSet::new();
-    let mut high_water = initial_high_water;
-    for item in ops {
-        if item.envelope.id > high_water {
-            high_water = item.envelope.id;
-        }
-        match &item.envelope.kind {
-            OutboxOpKind::CommitPending { target_op_id } => {
-                committed.insert(*target_op_id);
-            }
-            OutboxOpKind::RollbackOp { target_op_id } => {
-                rolled_back.insert(*target_op_id);
-            }
-            OutboxOpKind::Apply { .. } | OutboxOpKind::PendingApply { .. } => {}
-        }
-    }
-    (committed, rolled_back, high_water)
 }
 
 pub(crate) fn decode_exact<T: NvDecode>(bytes: &[u8]) -> Result<T, OutboxError> {

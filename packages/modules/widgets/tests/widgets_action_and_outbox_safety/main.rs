@@ -6,6 +6,7 @@
 //! - Non-optimistic RPCs, pending TTL expiry, `RollbackOp`, `CommitPending`, and poison-pill drain
 //! - Live Activity `MAX_LIVE_ACTIVITY_STATE_BYTES = 2400` cap
 
+mod compaction_invariants;
 mod drain_and_hygiene;
 
 use std::fs;

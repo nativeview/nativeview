@@ -301,8 +301,8 @@ fn pending_commit_rollback_expired_and_poison_pill_in_drain_into_snapshot() {
         )
         .unwrap();
 
-    // 4. Still-active unsettled PendingApply (TTL 20_000 > now 5_000) -> must stay in outbox!
-    let _active_id = store
+    // 4. Still-active unsettled PendingApply (TTL 20_000 > now 5_000) -> persisted in pending_suffix!
+    let active_id = store
         .append_op(
             OutboxOpKind::PendingApply {
                 expires_at_ns: 20_000,
@@ -325,25 +325,35 @@ fn pending_commit_rollback_expired_and_poison_pill_in_drain_into_snapshot() {
     // Simulate crash after `publish_snapshot` and before `unlink_drained_files` on rolled-back/expired:
     let (prepared, _files) = store.prepare_drain(&canonical, 5_000).unwrap();
     assert_eq!(prepared.domain.total_edits, 7);
+    assert_eq!(prepared.pending_suffix.len(), 1);
+    assert_eq!(prepared.pending_suffix[0].id, active_id);
     let ver_after_first_prepare = prepared.snapshot_version;
     store.publish_snapshot(&prepared).unwrap();
 
     // Re-running `prepare_drain` before unlink MUST NOT bump `snapshot_version` again!
     let (replayed, replayed_files) = store.prepare_drain(&prepared, 5_000).unwrap();
     assert_eq!(replayed.snapshot_version, ver_after_first_prepare);
-    assert_eq!(replayed_files.len(), 6);
+    assert_eq!(replayed_files.len(), 7);
 
     // Finish draining cleanly.
     canonical = store.read_snapshot::<TodoDomain>().unwrap().unwrap();
     let drained = store.drain_into_snapshot(&mut canonical, 5_000).unwrap();
-    assert_eq!(drained, 6);
+    assert_eq!(drained, 7);
     assert_eq!(canonical.domain.total_edits, 7);
     assert_eq!(canonical.snapshot_version, ver_after_first_prepare);
-    // Only the active unsettled `PendingApply` remains on disk.
-    assert_eq!(store.scan_outbox().unwrap().len(), 1);
-    // Draining again with only unsettled PendingApply short-circuits (0 drained, 0 version bump).
+    assert_eq!(canonical.pending_suffix.len(), 1);
+    assert!(store.has_pending_op(active_id).unwrap());
+    // Outbox is empty while active unsettled `PendingApply` remains replayable via `pending_suffix`.
+    assert_eq!(store.scan_outbox().unwrap().len(), 0);
+    assert_eq!(store.fold_state::<TodoDomain>(5_000).unwrap().domain.total_edits, 10);
+    // Draining again while still unsettled short-circuits (0 drained, 0 version bump).
     assert_eq!(store.drain_into_snapshot(&mut canonical, 5_500).unwrap(), 0);
     assert_eq!(canonical.snapshot_version, ver_after_first_prepare);
+    // Once TTL expires, drain clears `pending_suffix` even with an empty outbox.
+    assert_eq!(store.drain_into_snapshot(&mut canonical, 25_000).unwrap(), 0);
+    assert!(canonical.pending_suffix.is_empty());
+    assert!(!store.has_pending_op(active_id).unwrap());
+    assert_eq!(store.fold_state::<TodoDomain>(25_000).unwrap().domain.total_edits, 7);
 
     let _ = fs::remove_dir_all(&dir);
 }
