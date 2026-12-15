@@ -17,6 +17,7 @@ pub(super) fn generate_typestate_builder(
     all_props: &[ComponentProp],
     required_props: &[(usize, &ComponentProp)],
     optional_props: &[(usize, &ComponentProp)],
+    view: &TokenStream,
 ) -> TokenStream {
     let where_clause = &generics.where_clause;
     let (orig_impl_generics, orig_ty_generics, _) = generics.split_for_impl();
@@ -57,13 +58,13 @@ pub(super) fn generate_typestate_builder(
     let req_params: Vec<Ident> = (0..required_props.len())
         .map(|i| format_ident!("__NvReq{i}"))
         .collect();
-    let unset_ty = quote! { ::nativeview_view::__macro_support::Unset };
+    let unset_ty = quote! { #view::__macro_support::Unset };
     let unset_args: Vec<TokenStream> = (0..required_props.len()).map(|_| unset_ty.clone()).collect();
     let set_args: Vec<TokenStream> = required_props
         .iter()
         .map(|(_, p)| {
             let ty = &p.ty;
-            quote! { ::nativeview_view::__macro_support::Set<#ty> }
+            quote! { #view::__macro_support::Set<#ty> }
         })
         .collect();
 
@@ -76,7 +77,7 @@ pub(super) fn generate_typestate_builder(
         let ident = &prop.field_ident;
         if prop.is_optional {
             let ty = &prop.ty;
-            let init = prop.default_init_expr();
+            let init = prop.default_init_expr(view);
             builder_fields.push(quote! { #(#doc_attrs)* #ident: #ty });
             builder_init_fields.push(quote! { #ident: #init });
             build_fields.push(quote! { #ident: self.#ident });
@@ -84,7 +85,7 @@ pub(super) fn generate_typestate_builder(
             let r_param = &req_params[req_slot];
             req_slot += 1;
             builder_fields.push(quote! { #(#doc_attrs)* #ident: #r_param });
-            builder_init_fields.push(quote! { #ident: ::nativeview_view::__macro_support::Unset });
+            builder_init_fields.push(quote! { #ident: #view::__macro_support::Unset });
             build_fields.push(quote! { #ident: self.#ident.0 });
         }
     }
@@ -106,7 +107,7 @@ pub(super) fn generate_typestate_builder(
         let ty = &prop.ty;
         let marker = format_ident!("__NvM");
         let val_ident = format_ident!("__nv_val");
-        let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident);
+        let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident, view);
         let m_tok = m_gen.map(|m| quote! { <#m> });
 
         let other_req_params: Vec<&Ident> = req_params
@@ -133,7 +134,7 @@ pub(super) fn generate_typestate_builder(
             .enumerate()
             .map(|(i, id)| {
                 if i == req_idx {
-                    quote! { ::nativeview_view::__macro_support::Set<#ty> }
+                    quote! { #view::__macro_support::Set<#ty> }
                 } else {
                     quote! { #id }
                 }
@@ -145,7 +146,7 @@ pub(super) fn generate_typestate_builder(
             .map(|p| {
                 let f = &p.field_ident;
                 if f == ident {
-                    quote! { #f: ::nativeview_view::__macro_support::Set(#conv) }
+                    quote! { #f: #view::__macro_support::Set(#conv) }
                 } else {
                     quote! { #f: self.#f }
                 }
@@ -184,7 +185,7 @@ pub(super) fn generate_typestate_builder(
             let ident = &prop.field_ident;
             let marker = format_ident!("__NvM");
             let val_ident = format_ident!("__nv_val");
-            let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident);
+            let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident, view);
             let m_tok = m_gen.map(|m| quote! { <#m> });
             quote! {
                 #(#doc_attrs)*
@@ -248,15 +249,15 @@ pub(super) fn generate_typestate_builder(
         }
 
         #(#shared_attrs)*
-        impl #orig_impl_generics ::nativeview_view::View
+        impl #orig_impl_generics #view::View
             for #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#set_args,)* #(#consts_arg,)*>
             #where_clause
         {
             #[inline]
             fn mount(
                 self,
-                cx: &mut ::nativeview_view::MountCx<'_>,
-                target: &mut ::nativeview_view::ChildTarget<'_>,
+                cx: &mut #view::MountCx<'_>,
+                target: &mut #view::ChildTarget<'_>,
             ) {
                 self.build().mount(cx, target);
             }

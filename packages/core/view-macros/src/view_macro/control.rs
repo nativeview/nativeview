@@ -24,8 +24,9 @@ pub(crate) fn lower_if(node: &IfNode, flat: &FlatTokens) -> syn::Result<TokenStr
             IfCond::Let { .. } | IfCond::LetChain(_) => unreachable!(),
         };
         let then_body = lower_block(&branch.body, flat, None)?;
+        let view = &flat.view_root;
         return Ok(quote! {
-            ::nativeview_view::Show::new(move || #cond_ts, move || #then_body)
+            #view::Show::new(move || #cond_ts, move || #then_body)
         });
     }
     lower_if_switch(node, flat)
@@ -56,7 +57,7 @@ fn lower_if_switch(node: &IfNode, flat: &FlatTokens) -> syn::Result<TokenStream>
                 (quote! { #expr_ts }, true)
             }
         };
-        let arm_body = emit_switch_arm_body(idx, always_replace, body);
+        let arm_body = emit_switch_arm_body(idx, always_replace, body, &flat.view_root);
         chain.extend(quote! { #prefix #head { #arm_body } });
     }
 
@@ -65,11 +66,12 @@ fn lower_if_switch(node: &IfNode, flat: &FlatTokens) -> syn::Result<TokenStream>
         Some(block) => lower_block(block, flat, None)?,
         None => quote! { () },
     };
-    let else_arm = emit_switch_arm_body(else_idx, false, else_view);
+    let else_arm = emit_switch_arm_body(else_idx, false, else_view, &flat.view_root);
     chain.extend(quote! { else { #else_arm } });
 
+    let view = &flat.view_root;
     Ok(quote! {
-        ::nativeview_view::MatchSwitch::new({
+        #view::MatchSwitch::new({
             let mut __nv_prev_arm: ::core::option::Option<usize> = ::core::option::Option::None;
             move || {
                 #chain
@@ -94,15 +96,16 @@ pub(crate) fn lower_match(node: &MatchNode, flat: &FlatTokens) -> syn::Result<To
         });
         let always_replace = pat_tokens_have_bindings(&pat);
         let body = lower_block(&arm.body, flat, None)?;
-        let arm_body = emit_switch_arm_body(idx, always_replace, body);
+        let arm_body = emit_switch_arm_body(idx, always_replace, body, &flat.view_root);
         arms_ts.push(quote! {
             #(#attrs)*
             #pat #guard => { #arm_body }
         });
     }
 
+    let view = &flat.view_root;
     Ok(quote! {
-        ::nativeview_view::MatchSwitch::new({
+        #view::MatchSwitch::new({
             let mut __nv_prev_arm: ::core::option::Option<usize> = ::core::option::Option::None;
             move || {
                 match #scrutinee {
@@ -113,25 +116,30 @@ pub(crate) fn lower_match(node: &MatchNode, flat: &FlatTokens) -> syn::Result<To
     })
 }
 
-fn emit_switch_arm_body(idx: usize, always_replace: bool, body: TokenStream) -> TokenStream {
+fn emit_switch_arm_body(
+    idx: usize,
+    always_replace: bool,
+    body: TokenStream,
+    view: &TokenStream,
+) -> TokenStream {
     // Wrap view construction strictly inside `untrack(...)` AFTER scrutinee matching & guards
     // have run tracked, so reading an unrelated signal inside an arm body never re-triggers the
     // outer `MatchSwitch`.
     if always_replace {
         quote! {
             __nv_prev_arm = ::core::option::Option::Some(#idx);
-            ::nativeview_view::BranchUpdate::Replace(
-                ::nativeview_reactive::untrack(|| ::nativeview_view::AnyView::new(#body))
+            #view::BranchUpdate::Replace(
+                #view::__macro_support::reactive::untrack(|| #view::AnyView::new(#body))
             )
         }
     } else {
         quote! {
             if __nv_prev_arm == ::core::option::Option::Some(#idx) {
-                ::nativeview_view::BranchUpdate::Keep
+                #view::BranchUpdate::Keep
             } else {
                 __nv_prev_arm = ::core::option::Option::Some(#idx);
-                ::nativeview_view::BranchUpdate::Replace(
-                    ::nativeview_reactive::untrack(|| ::nativeview_view::AnyView::new(#body))
+                #view::BranchUpdate::Replace(
+                    #view::__macro_support::reactive::untrack(|| #view::AnyView::new(#body))
                 )
             }
         }
@@ -150,6 +158,7 @@ pub(crate) fn lower_for(node: &ForNode, flat: &FlatTokens) -> syn::Result<TokenS
     let body_ts = lower_block(&node.body, flat, None)?;
 
     if let Some(ref key_span) = node.key {
+        let view = &flat.view_root;
         let key_raw_ts = flat.expr_tokens(key_span);
         let key_fn = match syn::parse2::<syn::Expr>(key_raw_ts.clone()) {
             Ok(syn::Expr::Closure(_)) => key_raw_ts,
@@ -157,8 +166,8 @@ pub(crate) fn lower_for(node: &ForNode, flat: &FlatTokens) -> syn::Result<TokenS
                 #[allow(unused_variables)]
                 move |#pat_ts| {
                     #[allow(unused_imports)]
-                    use ::nativeview_view::__macro_support::OwnedForKey as _;
-                    ::nativeview_view::__macro_support::ForKeyWrap(#key_raw_ts).into_for_key()
+                    use #view::__macro_support::OwnedForKey as _;
+                    #view::__macro_support::ForKeyWrap(#key_raw_ts).into_for_key()
                 }
             },
         };
@@ -169,22 +178,22 @@ pub(crate) fn lower_for(node: &ForNode, flat: &FlatTokens) -> syn::Result<TokenS
         );
         let each_expr = if is_closure_iter {
             quote! {
-                ::nativeview_view::Prop::Derived(::std::boxed::Box::new({
+                #view::Prop::Derived(::std::boxed::Box::new({
                     let __nv_iter_fn = #iter_ts;
-                    move || ::nativeview_view::__macro_support::IntoForVec::into_for_vec(
+                    move || #view::__macro_support::IntoForVec::into_for_vec(
                         (__nv_iter_fn)()
                     )
                 }))
             }
         } else if expr_has_reactive_read_call(&node.iter.raw) {
             quote! {
-                ::nativeview_view::Prop::Derived(::std::boxed::Box::new(move || {
-                    ::nativeview_view::__macro_support::IntoForVec::into_for_vec(#iter_ts)
+                #view::Prop::Derived(::std::boxed::Box::new(move || {
+                    #view::__macro_support::IntoForVec::into_for_vec(#iter_ts)
                 }))
             }
         } else {
             quote! {
-                ::nativeview_view::__macro_support::IntoForVec::into_for_prop(#iter_ts)
+                #view::__macro_support::IntoForVec::into_for_prop(#iter_ts)
             }
         };
 
@@ -193,10 +202,10 @@ pub(crate) fn lower_for(node: &ForNode, flat: &FlatTokens) -> syn::Result<TokenS
         } else {
             quote! {
                 move |__nv_row| {
-                    ::nativeview_view::MatchSwitch::new(move || {
+                    #view::MatchSwitch::new(move || {
                         let #pat_ts = __nv_row.get();
-                        ::nativeview_view::BranchUpdate::Replace(
-                            ::nativeview_reactive::untrack(|| ::nativeview_view::AnyView::new(#body_ts))
+                        #view::BranchUpdate::Replace(
+                            #view::__macro_support::reactive::untrack(|| #view::AnyView::new(#body_ts))
                         )
                     })
                 }
@@ -204,7 +213,7 @@ pub(crate) fn lower_for(node: &ForNode, flat: &FlatTokens) -> syn::Result<TokenS
         };
 
         Ok(quote! {
-            ::nativeview_view::For::new(#each_expr, #key_fn, #render_row)
+            #view::For::new(#each_expr, #key_fn, #render_row)
         })
     } else {
         Ok(quote! {

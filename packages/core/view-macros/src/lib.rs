@@ -63,6 +63,7 @@ extern crate proc_macro;
 
 mod anchors;
 mod component;
+mod crate_root;
 mod flat_state;
 mod reactive_store;
 mod view_macro;

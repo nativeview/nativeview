@@ -105,10 +105,10 @@ pub(crate) fn lower_node(
         ViewNode::For(for_node) => control::lower_for(for_node, flat)?,
     };
 
-    Ok(maybe_wrap_anchor(node, expr))
+    Ok(maybe_wrap_anchor(node, expr, &flat.view_root))
 }
 
-fn maybe_wrap_anchor(node: &ViewNode, expr: TokenStream) -> TokenStream {
+fn maybe_wrap_anchor(node: &ViewNode, expr: TokenStream, view: &TokenStream) -> TokenStream {
     if !node.is_direct_root_patchable() {
         return expr;
     }
@@ -122,7 +122,7 @@ fn maybe_wrap_anchor(node: &ViewNode, expr: TokenStream) -> TokenStream {
             let __nv_view = #expr;
             #[cfg(debug_assertions)]
             {
-                ::nativeview_view::AnchoredView::new(#raw, __nv_view)
+                #view::AnchoredView::new(#raw, __nv_view)
             }
             #[cfg(not(debug_assertions))]
             {
@@ -137,9 +137,10 @@ fn lower_text_lit(
     flat: &FlatTokens,
     hoist: Option<&mut HoistCtx>,
 ) -> syn::Result<TokenStream> {
+    let view = &flat.view_root;
     let span = flat.first_span(lit.span);
-    let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist)?;
-    Ok(quote! { ::nativeview_view::Text(#prop_expr) })
+    let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist, view)?;
+    Ok(quote! { #view::Text(#prop_expr) })
 }
 
 fn lower_element(
@@ -172,29 +173,30 @@ fn lower_element(
         quote! { #ctor_path::new(#(#pos_args),*) }
     };
 
+    let view = &flat.view_root;
     let has_named_attrs = named_args.iter().any(|a| !a.attrs.is_empty());
     let children_call = match el.children.as_ref() {
         Some(block) => {
             if let Some(outer_hoist) = hoist {
                 let body = lower_block(block, flat, Some(outer_hoist))?;
                 Some(quote! {
-                    ::nativeview_view::LazyChildren::new(move || #body)
+                    #view::LazyChildren::new(move || #body)
                 })
             } else {
                 let mut local_hoist = HoistCtx::default();
                 let body = lower_block(block, flat, Some(&mut local_hoist))?;
                 if local_hoist.captures.is_empty() {
                     Some(quote! {
-                        ::nativeview_view::LazyChildren::new(move || #body)
+                        #view::LazyChildren::new(move || #body)
                     })
                 } else {
                     let captures = local_hoist.captures;
                     Some(quote! {
                         {
                             #[allow(unused_imports)]
-                            use ::nativeview_view::__macro_support::EagerInterpCapture as _;
+                            use #view::__macro_support::EagerInterpCapture as _;
                             #(#captures)*
-                            ::nativeview_view::LazyChildren::new(move || #body)
+                            #view::LazyChildren::new(move || #body)
                         }
                     })
                 }
@@ -282,12 +284,12 @@ fn lower_text_element(
                 let val_ts = if idx == 0
                     && let Some(ref analysis) = el.text_arg
                 {
-                    interp::lower_string_analysis(analysis, span, expr_hoist)?
+                    interp::lower_string_analysis(analysis, span, expr_hoist, &flat.view_root)?
                 } else if let Some(analysis) = arg
                     .analyze_string_literal()
                     .map_err(|e| syn::Error::new(span, e.to_string()))?
                 {
-                    interp::lower_string_analysis(&analysis, span, expr_hoist)?
+                    interp::lower_string_analysis(&analysis, span, expr_hoist, &flat.view_root)?
                 } else {
                     flat.expr_tokens(value)
                 };
@@ -301,7 +303,7 @@ fn lower_text_element(
             } => {
                 let attr_ts = flat.attr_tokens(attrs);
                 let method = make_ident(name, flat.first_span(*name_span));
-                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value))?;
+                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value), &flat.view_root)?;
                 named_args.push(LoweredNamedArg {
                     attrs: attr_ts,
                     method,
@@ -318,13 +320,14 @@ fn lower_text_element(
         ));
     }
 
+    let view = &flat.view_root;
     let init_expr = if lowered_pos.is_empty() {
-        quote! { ::nativeview_view::Text("") }
+        quote! { #view::Text("") }
     } else {
         let args = lowered_pos.into_iter().map(|(attrs, val)| {
             quote! { #(#attrs)* #val }
         });
-        quote! { ::nativeview_view::Text(#(#args),*) }
+        quote! { #view::Text(#(#args),*) }
     };
     apply_named_args(init_expr, named_args)
 }
@@ -338,11 +341,12 @@ fn lower_leaf_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
             "`LeafNode` cannot have `{ ... }` children",
         ));
     }
+    let view = &flat.view_root;
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
     let init_expr = if pos_args.is_empty() {
-        quote! { ::nativeview_view::LeafNode::new() }
+        quote! { #view::LeafNode::new() }
     } else {
-        quote! { ::nativeview_view::LeafNode::new(#(#pos_args),*) }
+        quote! { #view::LeafNode::new(#(#pos_args),*) }
     };
     apply_named_args(init_expr, named_args)
 }
@@ -352,11 +356,12 @@ fn lower_node_element(
     flat: &FlatTokens,
     mut hoist: Option<&mut HoistCtx>,
 ) -> syn::Result<TokenStream> {
+    let view = &flat.view_root;
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
     let init_expr = if pos_args.is_empty() {
-        quote! { ::nativeview_view::Node::new() }
+        quote! { #view::Node::new() }
     } else {
-        quote! { ::nativeview_view::Node::new(#(#pos_args),*) }
+        quote! { #view::Node::new(#(#pos_args),*) }
     };
 
     let children = el.children.as_ref().map_or(&[][..], |b| b.children.as_slice());
@@ -440,7 +445,7 @@ fn split_args(
             } => {
                 let attr_ts = flat.attr_tokens(attrs);
                 let method = make_ident(name, flat.first_span(*name_span));
-                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value))?;
+                let val_ts = lower_named_arg_value(name, flat.expr_tokens(value), &flat.view_root)?;
                 named.push(LoweredNamedArg {
                     attrs: attr_ts,
                     method,
@@ -452,15 +457,20 @@ fn split_args(
     Ok((pos, named))
 }
 
-/// Compiles string-literal `class: "..."` named args into `::nativeview_style::tw!(...)` while
-/// rejecting `{expr}` string interpolation and forwarding dynamic `class: expr` arguments untouched.
-fn lower_named_arg_value(name: &str, val_ts: TokenStream) -> syn::Result<TokenStream> {
+/// Compiles string-literal `class: "..."` named args into `#view::__macro_support::style::tw!(...)`
+/// while rejecting `{expr}` string interpolation and forwarding dynamic `class: expr` arguments
+/// untouched.
+fn lower_named_arg_value(
+    name: &str,
+    val_ts: TokenStream,
+    view: &TokenStream,
+) -> syn::Result<TokenStream> {
     if name == "class"
         && let Ok(lit) = syn::parse2::<syn::LitStr>(val_ts.clone())
     {
         return match nativeview_view_syntax::analyze_unescaped_template(&lit.value()) {
             Ok(nativeview_view_syntax::StringAnalysis::Static(_)) => {
-                Ok(quote! { ::nativeview_style::tw!(#lit) })
+                Ok(quote! { #view::__macro_support::style::tw!(#lit) })
             }
             Ok(nativeview_view_syntax::StringAnalysis::Dynamic(_)) => Err(syn::Error::new(
                 lit.span(),
@@ -541,8 +551,8 @@ mod class_sugar_tests {
             let block = parse_view_body(&flat.src).expect("valid view!");
             let lowered = lower_block(&block, &flat, None).expect("lowered").to_string();
             assert!(
-                lowered.contains(":: nativeview_style :: tw !"),
-                "expected `::nativeview_style::tw!` in: {lowered}"
+                lowered.contains("__macro_support :: style :: tw !"),
+                "expected `__macro_support::style::tw!` in: {lowered}"
             );
         }
 

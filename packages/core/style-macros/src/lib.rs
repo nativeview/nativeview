@@ -26,6 +26,7 @@
 extern crate proc_macro;
 
 mod color_math;
+mod crate_root;
 mod css_theme;
 mod palette;
 mod recipe;
@@ -54,7 +55,7 @@ use proc_macro::TokenStream;
 /// ```
 #[proc_macro]
 pub fn tw(input: TokenStream) -> TokenStream {
-    tw::expand_tw(input.into()).into()
+    crate_root::qualify_style_crate(tw::expand_tw(input.into())).into()
 }
 
 /// Defines a typed custom token contract module containing `TokenId`s, `ColorRef` / `LengthExpr`
@@ -85,7 +86,7 @@ pub fn tw(input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro]
 pub fn define_tokens(input: TokenStream) -> TokenStream {
-    tokens_dsl::expand_define_tokens(input.into()).into()
+    crate_root::qualify_style_crate(tokens_dsl::expand_define_tokens(input.into())).into()
 }
 
 /// Constructs a `::nativeview_style::ThemeOverride` with compile-time OKLCH/hex color evaluation
@@ -110,7 +111,7 @@ pub fn define_tokens(input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro]
 pub fn create_theme(input: TokenStream) -> TokenStream {
-    tokens_dsl::expand_create_theme(input.into()).into()
+    crate_root::qualify_style_crate(tokens_dsl::expand_create_theme(input.into())).into()
 }
 
 /// Parses an inline Tailwind CSS v4 / shadcn / Uniwind `@theme` / `@variant` stylesheet at compile
@@ -131,14 +132,14 @@ pub fn create_theme(input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro]
 pub fn css_theme(input: TokenStream) -> TokenStream {
-    css_theme::expand_css_theme(input.into()).into()
+    crate_root::qualify_style_crate(css_theme::expand_css_theme(input.into())).into()
 }
 
 /// Parses a CSS `@theme` / `@variant` file relative to `CARGO_MANIFEST_DIR` at compile time into a
 /// `::nativeview_style::CssThemePack`, registering `include_bytes!` so Cargo rebuilds on edits.
 #[proc_macro]
 pub fn include_css_theme(input: TokenStream) -> TokenStream {
-    css_theme::expand_include_css_theme(input.into()).into()
+    crate_root::qualify_style_crate(css_theme::expand_include_css_theme(input.into())).into()
 }
 
 /// Compiles a multi-part component slot recipe (`slots`, `base`, `variants`, `compound_variants`,
@@ -177,7 +178,7 @@ pub fn include_css_theme(input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro]
 pub fn recipe(input: TokenStream) -> TokenStream {
-    recipe::expand_recipe(input.into()).into()
+    crate_root::qualify_style_crate(recipe::expand_recipe(input.into())).into()
 }
 
 #[cfg(test)]

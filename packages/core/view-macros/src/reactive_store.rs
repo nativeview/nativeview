@@ -95,6 +95,7 @@ fn parse_ephemeral_attr(attrs: &[Attribute]) -> syn::Result<Option<EphemeralSpec
 }
 
 fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
+    let reactive = crate::crate_root::reactive_crate();
     if !input.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
             &input.generics,
@@ -158,7 +159,7 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
             let id = &f.ident;
             let fvis = &f.vis;
             let ty = &f.ty;
-            quote! { #fvis #id: <#ty as ::nativeview_reactive::FlatState>::View<'__nv_a> }
+            quote! { #fvis #id: <#ty as #reactive::FlatState>::View<'__nv_a> }
         });
         (
             quote! {
@@ -193,17 +194,17 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                 let field_name_str = id.to_string();
 
                 store_fields.push(quote! {
-                    #sig_id: ::nativeview_reactive::Signal<#ty>,
-                    #field_id: ::nativeview_reactive::FieldSignal<#ty>,
+                    #sig_id: #reactive::Signal<#ty>,
+                    #field_id: #reactive::FieldSignal<#ty>,
                 });
 
                 // Track `#sig_id` via `try_read()` so writes through EITHER `store.set_<field>`
                 // OR `store.<field>_signal().set(...)` / `.update(...)` notify every `FieldSignal`
                 // subscriber once with zero split-brain and zero double-notification.
                 flat_init_plain.push(quote! {
-                    let #sig_id = ::nativeview_reactive::Signal::new_in_scope(scope, initial.#id);
-                    let #trig_id = ::nativeview_reactive::Trigger::new_in_scope(scope);
-                    let #field_id = ::nativeview_reactive::FieldSignal::new_in_scope(
+                    let #sig_id = #reactive::Signal::new_in_scope(scope, initial.#id);
+                    let #trig_id = #reactive::Trigger::new_in_scope(scope);
+                    let #field_id = #reactive::FieldSignal::new_in_scope(
                         scope,
                         #trig_id,
                         move |visit| {
@@ -215,13 +216,13 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                 });
 
                 flat_init_persisted.push(quote! {
-                    let #sig_id = ::nativeview_reactive::Signal::persisted_in_scope(
+                    let #sig_id = #reactive::Signal::persisted_in_scope(
                         scope,
                         &::std::format!("{prefix}.{}", #field_name_str),
                         initial.#id,
                     );
-                    let #trig_id = ::nativeview_reactive::Trigger::new_in_scope(scope);
-                    let #field_id = ::nativeview_reactive::FieldSignal::new_in_scope(
+                    let #trig_id = #reactive::Trigger::new_in_scope(scope);
+                    let #field_id = #reactive::FieldSignal::new_in_scope(
                         scope,
                         #trig_id,
                         move |visit| {
@@ -236,12 +237,12 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
 
                 methods.push(quote! {
                     #[inline]
-                    pub fn #id(&self) -> ::nativeview_reactive::FieldSignal<#ty> {
+                    pub fn #id(&self) -> #reactive::FieldSignal<#ty> {
                         self.#field_id
                     }
 
                     #[inline]
-                    pub fn #sig_getter(&self) -> ::nativeview_reactive::Signal<#ty> {
+                    pub fn #sig_getter(&self) -> #reactive::Signal<#ty> {
                         self.#sig_id
                     }
 
@@ -267,7 +268,7 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                 let val_expr = if let Some(ref init_expr) = spec.init {
                     let apply_call = if flat_fields.is_empty() {
                         quote! {
-                            ::nativeview_reactive::in_scope(scope, || {
+                            #reactive::in_scope(scope, || {
                                 fn __nv_rehydrate<__NvR>(
                                     view: #flat_view_name,
                                     f: impl ::core::ops::FnOnce(#flat_view_name) -> __NvR,
@@ -279,7 +280,7 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                         }
                     } else {
                         quote! {
-                            ::nativeview_reactive::in_scope(scope, || {
+                            #reactive::in_scope(scope, || {
                                 fn __nv_rehydrate<'__nv_a, __NvR>(
                                     view: #flat_view_name<'__nv_a>,
                                     f: impl ::core::ops::FnOnce(#flat_view_name<'__nv_a>) -> __NvR,
@@ -297,6 +298,7 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                         &flat_fields,
                         &flat_view_name,
                         apply_call,
+                        &reactive,
                     );
                     quote! {
                         {
@@ -317,14 +319,14 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
 
                 if spec.stored {
                     store_fields.push(quote! {
-                        #eph_id: ::nativeview_reactive::StoredValue<#ty>,
+                        #eph_id: #reactive::StoredValue<#ty>,
                     });
                     ephemeral_inits.push(quote! {
-                        let #eph_id = ::nativeview_reactive::StoredValue::new_in_scope(scope, #val_expr);
+                        let #eph_id = #reactive::StoredValue::new_in_scope(scope, #val_expr);
                     });
                     methods.push(quote! {
                         #[inline]
-                        pub fn #id(&self) -> ::nativeview_reactive::StoredValue<#ty> {
+                        pub fn #id(&self) -> #reactive::StoredValue<#ty> {
                             self.#eph_id
                         }
 
@@ -340,14 +342,14 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                     });
                 } else {
                     store_fields.push(quote! {
-                        #eph_id: ::nativeview_reactive::LocalSignal<#ty>,
+                        #eph_id: #reactive::LocalSignal<#ty>,
                     });
                     ephemeral_inits.push(quote! {
-                        let #eph_id = ::nativeview_reactive::LocalSignal::new_in_scope(scope, #val_expr);
+                        let #eph_id = #reactive::LocalSignal::new_in_scope(scope, #val_expr);
                     });
                     methods.push(quote! {
                         #[inline]
-                        pub fn #id(&self) -> ::nativeview_reactive::LocalSignal<#ty> {
+                        pub fn #id(&self) -> #reactive::LocalSignal<#ty> {
                             self.#eph_id
                         }
 
@@ -402,7 +404,7 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
         #[derive(Clone, Copy)]
         #[allow(missing_docs)]
         #vis struct #store_name {
-            __nv_scope: ::nativeview_reactive::ScopeId,
+            __nv_scope: #reactive::ScopeId,
             #(#store_fields)*
         }
 
@@ -410,9 +412,9 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
         #[allow(dead_code, missing_docs)]
         #vis type #handle_alias = #store_name;
 
-        impl ::nativeview_reactive::ReactiveStore for #store_name {
+        impl #reactive::ReactiveStore for #store_name {
             #[inline]
-            fn store_scope(&self) -> ::nativeview_reactive::ScopeId {
+            fn store_scope(&self) -> #reactive::ScopeId {
                 self.__nv_scope
             }
         }
@@ -440,12 +442,12 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
             #[inline]
             #[track_caller]
             pub fn new(initial: #name) -> Self {
-                Self::new_in_scope(::nativeview_reactive::current_scope_id(), initial)
+                Self::new_in_scope(#reactive::current_scope_id(), initial)
             }
 
             /// Allocates a new reactive store in `scope`.
             #[track_caller]
-            pub fn new_in_scope(scope: ::nativeview_reactive::ScopeId, initial: #name) -> Self {
+            pub fn new_in_scope(scope: #reactive::ScopeId, initial: #name) -> Self {
                 #(#flat_init_plain)*
                 #(#ephemeral_inits)*
                 Self {
@@ -458,13 +460,13 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
             #[inline]
             #[track_caller]
             pub fn persisted(prefix: &str, initial: #name) -> Self {
-                Self::persisted_in_scope(::nativeview_reactive::current_scope_id(), prefix, initial)
+                Self::persisted_in_scope(#reactive::current_scope_id(), prefix, initial)
             }
 
             /// Allocates a persisted reactive store under `prefix` in `scope`.
             #[track_caller]
             pub fn persisted_in_scope(
-                scope: ::nativeview_reactive::ScopeId,
+                scope: #reactive::ScopeId,
                 prefix: &str,
                 initial: #name,
             ) -> Self {
@@ -489,6 +491,7 @@ fn wrap_detached_flat_view(
     flat_fields: &[&StoreField],
     flat_view_name: &Ident,
     inner: TokenStream,
+    reactive: &TokenStream,
 ) -> TokenStream {
     if flat_fields.is_empty() {
         return quote! {
@@ -513,17 +516,17 @@ fn wrap_detached_flat_view(
             let mut #bytes_var = ::std::vec::Vec::<u8>::new();
             {
                 let __nv_owned = #sig_id.peek();
-                ::nativeview_reactive::FlatState::write_to_slab(
+                #reactive::FlatState::write_to_slab(
                     &__nv_owned,
                     &mut #words_var,
                     &mut #bytes_var,
                 );
             }
-            let #view_var = <#ty as ::nativeview_reactive::FlatState>::view_from_slab(
-                if <#ty as ::nativeview_reactive::FlatState>::USES_BYTE_SLAB {
-                    ::nativeview_reactive::SlabData::Bytes(&#bytes_var)
+            let #view_var = <#ty as #reactive::FlatState>::view_from_slab(
+                if <#ty as #reactive::FlatState>::USES_BYTE_SLAB {
+                    #reactive::SlabData::Bytes(&#bytes_var)
                 } else {
-                    ::nativeview_reactive::SlabData::Words(&#words_var)
+                    #reactive::SlabData::Words(&#words_var)
                 },
             );
         });

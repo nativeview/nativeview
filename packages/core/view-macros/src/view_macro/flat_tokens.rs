@@ -9,6 +9,7 @@ use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
 /// `view!` invocations preserve their exact source spans and hygiene.
 pub(crate) struct FlatTokens {
     pub(crate) src: String,
+    pub(crate) view_root: TokenStream,
     entries: Vec<FlatEntry>,
 }
 
@@ -24,6 +25,7 @@ impl FlatTokens {
     pub(crate) fn from_stream(stream: TokenStream) -> Self {
         let mut flat = Self {
             src: String::new(),
+            view_root: crate::crate_root::view_crate(),
             entries: Vec::new(),
         };
         flat.push_stream(stream);

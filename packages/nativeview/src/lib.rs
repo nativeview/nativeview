@@ -122,6 +122,8 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+extern crate self as nativeview;
+
 /// Universal C ABI types, domain handles (`NodeId`, `SurfaceId`, `FrameId`), and `NvSceneView`.
 #[cfg(feature = "core")]
 pub use nativeview_abi as abi;
@@ -168,6 +170,19 @@ pub use nativeview_view as view;
 /// Everyday view macros (`#[component]`, `view!`, `#[derive(FlatState)]`, `#[derive(ReactiveStore)]`).
 #[cfg(feature = "core")]
 pub use nativeview_view::prelude::{component, view, FlatState, ReactiveStore};
+
+/// Private macro expansion support root used by `view!`, `#[component]`, `#[derive(FlatState)]`,
+/// `#[derive(ReactiveStore)]`, and `nativeview-style` macros when invoked through `nativeview`.
+#[doc(hidden)]
+#[cfg(feature = "core")]
+pub mod __macro_support {
+    pub use nativeview_abi as abi;
+    pub use nativeview_codec as codec;
+    pub use nativeview_reactive as reactive;
+    pub use nativeview_store as store;
+    pub use nativeview_style as style;
+    pub use nativeview_view as view;
+}
 
 /// Shared Flexbox/Grid layout engine (`TaffyStoreLayout`, `StoreLayoutEngine`, `TextMeasurer`).
 #[cfg(any(feature = "headless", feature = "desktop", feature = "tui", feature = "web-core"))]

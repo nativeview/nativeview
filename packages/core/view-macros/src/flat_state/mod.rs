@@ -39,10 +39,11 @@ fn has_view_only_attr(attrs: &[syn::Attribute]) -> syn::Result<bool> {
 }
 
 fn generate_flat_state(input: DeriveInput) -> syn::Result<TokenStream> {
+    let reactive = crate::crate_root::reactive_crate();
     let view_only = has_view_only_attr(&input.attrs)?;
     match &input.data {
-        Data::Struct(s) => struct_gen::generate_struct(&input, s, view_only),
-        Data::Enum(e) => enum_gen::generate_enum(&input, e, view_only),
+        Data::Struct(s) => struct_gen::generate_struct(&input, s, view_only, &reactive),
+        Data::Enum(e) => enum_gen::generate_enum(&input, e, view_only, &reactive),
         Data::Union(u) => Err(syn::Error::new_spanned(
             u.union_token,
             "`#[derive(FlatState)]` is not supported on `union` types",
@@ -50,7 +51,7 @@ fn generate_flat_state(input: DeriveInput) -> syn::Result<TokenStream> {
     }
 }
 
-pub(super) fn slab_adapter_methods() -> TokenStream {
+pub(super) fn slab_adapter_methods(reactive: &TokenStream) -> TokenStream {
     quote! {
         #[inline]
         fn write_to_slab(
@@ -63,11 +64,11 @@ pub(super) fn slab_adapter_methods() -> TokenStream {
 
         #[inline]
         fn view_from_slab<'__nv_a>(
-            data: ::nativeview_reactive::SlabData<'__nv_a>,
+            data: #reactive::SlabData<'__nv_a>,
         ) -> Self::View<'__nv_a> {
             match data {
-                ::nativeview_reactive::SlabData::Words(w) => Self::view_from_words(w).0,
-                ::nativeview_reactive::SlabData::Bytes(_) => Self::view_from_words(&[]).0,
+                #reactive::SlabData::Words(w) => Self::view_from_words(w).0,
+                #reactive::SlabData::Bytes(_) => Self::view_from_words(&[]).0,
             }
         }
     }
@@ -138,7 +139,10 @@ pub(super) fn split_view_generics(generics: &Generics) -> SplitViewGenerics {
 
 /// Generates `const TYPE_TAG` mixing statements for every `const N: ...` generic parameter so
 /// monomorphizations like `Grid<2>` and `Grid<4>` receive distinct `TYPE_TAG`s.
-pub(super) fn const_generic_tag_mixes(generics: &Generics) -> Vec<TokenStream> {
+pub(super) fn const_generic_tag_mixes(
+    generics: &Generics,
+    reactive: &TokenStream,
+) -> Vec<TokenStream> {
     let mut mixes = Vec::new();
     let mut const_idx = 0u64;
     for param in &generics.params {
@@ -151,13 +155,13 @@ pub(super) fn const_generic_tag_mixes(generics: &Generics) -> Vec<TokenStream> {
             );
             if is_128 {
                 mixes.push(quote! {
-                    tag = ::nativeview_reactive::combine_type_tag(
+                    tag = #reactive::combine_type_tag(
                         b"nv.flat.const_param_lo",
                         tag,
                         (#ident as u64),
                         #const_idx,
                     );
-                    tag = ::nativeview_reactive::combine_type_tag(
+                    tag = #reactive::combine_type_tag(
                         b"nv.flat.const_param_hi",
                         tag,
                         ((#ident >> 64) as u64),
@@ -166,7 +170,7 @@ pub(super) fn const_generic_tag_mixes(generics: &Generics) -> Vec<TokenStream> {
                 });
             } else {
                 mixes.push(quote! {
-                    tag = ::nativeview_reactive::combine_type_tag(
+                    tag = #reactive::combine_type_tag(
                         b"nv.flat.const_param",
                         tag,
                         (#ident as u64),

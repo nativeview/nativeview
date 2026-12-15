@@ -72,6 +72,8 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+extern crate self as nativeview_reactive;
+
 pub mod boundary;
 #[cfg(feature = "devtools")]
 pub mod devtools;

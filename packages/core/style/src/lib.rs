@@ -71,6 +71,8 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+extern crate self as nativeview_style;
+
 pub mod color;
 pub mod tokens;
 

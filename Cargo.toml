@@ -562,6 +562,7 @@ serde = { version = "1.0.229", features = ["derive", "alloc"] }
 serde_json = "1.0.154"
 # Rust source parsing for build tools (`nativeview-codegen` hybrid specs, `nativeview-arch-invariants`); `span-locations`
 # gives every parse error a real line / column.
+proc-macro-crate = "3.5"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1"
 syn = { version = "2.0.119", features = ["full", "extra-traits", "visit", "visit-mut"] }

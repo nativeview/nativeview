@@ -63,46 +63,47 @@ impl ComponentProp {
         &self,
         marker: &Ident,
         val_ident: &Ident,
+        view: &TokenStream,
     ) -> (Option<Ident>, TokenStream, TokenStream) {
         match &self.kind {
             PropKind::Prop(inner) => (
                 Some(marker.clone()),
-                quote! { impl ::nativeview_view::IntoProp<#inner, #marker> },
-                quote! { ::nativeview_view::IntoProp::into_prop(#val_ident) },
+                quote! { impl #view::IntoProp<#inner, #marker> },
+                quote! { #view::IntoProp::into_prop(#val_ident) },
             ),
             PropKind::OptProp(inner) => (
                 Some(marker.clone()),
-                quote! { impl ::nativeview_view::IntoOptProp<#inner, #marker> },
-                quote! { ::nativeview_view::IntoOptProp::into_opt_prop(#val_ident) },
+                quote! { impl #view::IntoOptProp<#inner, #marker> },
+                quote! { #view::IntoOptProp::into_opt_prop(#val_ident) },
             ),
             PropKind::TextProp => (
                 Some(marker.clone()),
-                quote! { impl ::nativeview_view::IntoTextProp<#marker> },
-                quote! { ::nativeview_view::IntoTextProp::into_text_prop(#val_ident) },
+                quote! { impl #view::IntoTextProp<#marker> },
+                quote! { #view::IntoTextProp::into_text_prop(#val_ident) },
             ),
             PropKind::OptTextProp => (
                 Some(marker.clone()),
-                quote! { impl ::nativeview_view::IntoOptTextProp<#marker> },
-                quote! { ::nativeview_view::IntoOptTextProp::into_opt_text_prop(#val_ident) },
+                quote! { impl #view::IntoOptTextProp<#marker> },
+                quote! { #view::IntoOptTextProp::into_opt_text_prop(#val_ident) },
             ),
             PropKind::AnyView => (
                 None,
-                quote! { impl ::nativeview_view::IntoAnyView },
-                quote! { ::nativeview_view::IntoAnyView::into_any_view(#val_ident) },
+                quote! { impl #view::IntoAnyView },
+                quote! { #view::IntoAnyView::into_any_view(#val_ident) },
             ),
             PropKind::ChildrenFn => (
                 Some(marker.clone()),
-                quote! { impl ::nativeview_view::IntoChildrenFn<#marker> },
-                quote! { ::nativeview_view::IntoChildrenFn::into_children_fn(#val_ident) },
+                quote! { impl #view::IntoChildrenFn<#marker> },
+                quote! { #view::IntoChildrenFn::into_children_fn(#val_ident) },
             ),
             PropKind::OptAnyView => {
                 if self.attr.strip_option || self.is_children_slot() {
                     (
                         None,
-                        quote! { impl ::nativeview_view::IntoAnyView },
+                        quote! { impl #view::IntoAnyView },
                         quote! {
                             ::core::option::Option::Some(
-                                ::nativeview_view::IntoAnyView::into_any_view(#val_ident)
+                                #view::IntoAnyView::into_any_view(#val_ident)
                             )
                         },
                     )
@@ -115,10 +116,10 @@ impl ComponentProp {
                 if self.attr.strip_option || self.is_children_slot() {
                     (
                         Some(marker.clone()),
-                        quote! { impl ::nativeview_view::IntoChildrenFn<#marker> },
+                        quote! { impl #view::IntoChildrenFn<#marker> },
                         quote! {
                             ::core::option::Option::Some(
-                                ::nativeview_view::IntoChildrenFn::into_children_fn(#val_ident)
+                                #view::IntoChildrenFn::into_children_fn(#val_ident)
                             )
                         },
                     )
@@ -169,23 +170,23 @@ impl ComponentProp {
         }
     }
 
-    pub(crate) fn default_init_expr(&self) -> TokenStream {
+    pub(crate) fn default_init_expr(&self, view: &TokenStream) -> TokenStream {
         if let Some(ref expr) = self.attr.default_expr {
             return match &self.kind {
-                PropKind::Prop(_) => quote! { ::nativeview_view::IntoProp::into_prop(#expr) },
-                PropKind::OptProp(_) => quote! { ::nativeview_view::IntoOptProp::into_opt_prop(#expr) },
-                PropKind::TextProp => quote! { ::nativeview_view::IntoTextProp::into_text_prop(#expr) },
-                PropKind::OptTextProp => quote! { ::nativeview_view::IntoOptTextProp::into_opt_text_prop(#expr) },
-                PropKind::AnyView => quote! { ::nativeview_view::IntoAnyView::into_any_view(#expr) },
-                PropKind::ChildrenFn => quote! { ::nativeview_view::IntoChildrenFn::into_children_fn(#expr) },
+                PropKind::Prop(_) => quote! { #view::IntoProp::into_prop(#expr) },
+                PropKind::OptProp(_) => quote! { #view::IntoOptProp::into_opt_prop(#expr) },
+                PropKind::TextProp => quote! { #view::IntoTextProp::into_text_prop(#expr) },
+                PropKind::OptTextProp => quote! { #view::IntoOptTextProp::into_opt_text_prop(#expr) },
+                PropKind::AnyView => quote! { #view::IntoAnyView::into_any_view(#expr) },
+                PropKind::ChildrenFn => quote! { #view::IntoChildrenFn::into_children_fn(#expr) },
                 PropKind::OptAnyView if self.attr.strip_option || self.is_children_slot() => {
                     quote! {
-                        ::core::option::Option::Some(::nativeview_view::IntoAnyView::into_any_view(#expr))
+                        ::core::option::Option::Some(#view::IntoAnyView::into_any_view(#expr))
                     }
                 }
                 PropKind::OptChildrenFn if self.attr.strip_option || self.is_children_slot() => {
                     quote! {
-                        ::core::option::Option::Some(::nativeview_view::IntoChildrenFn::into_children_fn(#expr))
+                        ::core::option::Option::Some(#view::IntoChildrenFn::into_children_fn(#expr))
                     }
                 }
                 PropKind::OptionInner(_) if self.attr.strip_option => {
@@ -201,8 +202,8 @@ impl ComponentProp {
         }
 
         match &self.kind {
-            PropKind::AnyView => quote! { ::nativeview_view::AnyView::empty() },
-            PropKind::ChildrenFn => quote! { ::nativeview_view::ChildrenFn::new(|| ()) },
+            PropKind::AnyView => quote! { #view::AnyView::empty() },
+            PropKind::ChildrenFn => quote! { #view::ChildrenFn::new(|| ()) },
             PropKind::OptAnyView | PropKind::OptChildrenFn | PropKind::OptionInner(_) => {
                 quote! { ::core::option::Option::None }
             }
@@ -237,6 +238,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
         ));
     }
 
+    let view = crate::crate_root::view_crate();
     let vis = &func.vis;
     let struct_name = &func.sig.ident;
     let builder_name = format_ident!("{struct_name}Builder");
@@ -354,11 +356,11 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
     for (idx, prop) in props.iter().enumerate() {
         let ident = &prop.field_ident;
         if prop.is_optional {
-            let init = prop.default_init_expr();
+            let init = prop.default_init_expr(&view);
             new_field_inits.push(quote! { #ident: #init });
         } else {
             let marker = format_ident!("__NvM{idx}");
-            let (m_gen, arg_ty, conv) = prop.input_spec(&marker, ident);
+            let (m_gen, arg_ty, conv) = prop.input_spec(&marker, ident, &view);
             if let Some(m) = m_gen {
                 new_generics.push(m);
             }
@@ -380,7 +382,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             let ident = &prop.field_ident;
             let marker = format_ident!("__NvM");
             let val_ident = format_ident!("__nv_val");
-            let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident);
+            let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident, &view);
             let m_tok = m_gen.map(|m| quote! { <#m> });
             quote! {
                 #(#doc_attrs)*
@@ -422,6 +424,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             &props,
             &required_props,
             &optional_props,
+            &view,
         )
     };
 
@@ -458,32 +461,32 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             #(#fn_only_attrs)*
             fn mount_body(
                 self,
-                __nv_cx: &mut ::nativeview_view::MountCx<'_>,
-                __nv_target: &mut ::nativeview_view::ChildTarget<'_>,
+                __nv_cx: &mut #view::MountCx<'_>,
+                __nv_target: &mut #view::ChildTarget<'_>,
             ) {
                 let Self { #(#field_idents,)* #struct_phantom_pat } = self;
-                if ::nativeview_view::DEVTOOLS_ENABLED {
+                if #view::DEVTOOLS_ENABLED {
                     let __nv_parent = __nv_target.parent();
                     __nv_cx.in_component_scope(stringify!(#struct_name), __nv_parent, move |__nv_cx| {
                         let __nv_view = Self::__nv_render(#(#field_idents),*);
-                        ::nativeview_view::View::mount(__nv_view, __nv_cx, __nv_target);
+                        #view::View::mount(__nv_view, __nv_cx, __nv_target);
                     });
                 } else {
                     __nv_cx.in_child_scope(move |__nv_cx| {
                         let __nv_view = Self::__nv_render(#(#field_idents),*);
-                        ::nativeview_view::View::mount(__nv_view, __nv_cx, __nv_target);
+                        #view::View::mount(__nv_view, __nv_cx, __nv_target);
                     });
                 }
             }
         }
 
         #(#shared_attrs)*
-        impl #impl_generics ::nativeview_view::View for #struct_name #ty_generics #where_clause {
+        impl #impl_generics #view::View for #struct_name #ty_generics #where_clause {
             #[inline]
             fn mount(
                 self,
-                cx: &mut ::nativeview_view::MountCx<'_>,
-                target: &mut ::nativeview_view::ChildTarget<'_>,
+                cx: &mut #view::MountCx<'_>,
+                target: &mut #view::ChildTarget<'_>,
             ) {
                 self.mount_body(cx, target);
             }

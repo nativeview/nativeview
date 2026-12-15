@@ -27,13 +27,14 @@ pub(crate) fn lower_string_analysis(
     analysis: &StringAnalysis,
     span: Span,
     hoist: Option<&mut HoistCtx>,
+    view: &TokenStream,
 ) -> syn::Result<TokenStream> {
     match analysis {
         StringAnalysis::Static(s) => {
             let lit = syn::LitStr::new(s, span);
             Ok(quote! { #lit })
         }
-        StringAnalysis::Dynamic(interp) => lower_interpolated(interp, span, hoist),
+        StringAnalysis::Dynamic(interp) => lower_interpolated(interp, span, hoist, view),
     }
 }
 
@@ -57,6 +58,7 @@ fn lower_interpolated(
     interp: &InterpolatedString,
     span: Span,
     mut hoist: Option<&mut HoistCtx>,
+    view: &TokenStream,
 ) -> syn::Result<TokenStream> {
     let mut fmt_str = String::with_capacity(interp.unescaped.len());
     let mut inline_captures: Vec<TokenStream> = Vec::new();
@@ -115,7 +117,7 @@ fn lower_interpolated(
                         let s = format_ident!("__nv_hs{idx}", span = span);
                         ctx.captures.push(quote! {
                             let (#r, #s) =
-                                ::nativeview_view::__macro_support::InterpWrap(&(#expr_ts))
+                                #view::__macro_support::InterpWrap(&(#expr_ts))
                                     .capture_slot(move |__nv_v, __nv_f| {
                                         ::core::write!(__nv_f, #single_fmt_lit, __nv_v)
                                     });
@@ -129,7 +131,7 @@ fn lower_interpolated(
                         let s = format_ident!("__nv_s{idx}", span = span);
                         inline_captures.push(quote! {
                             let (#r, #s) =
-                                ::nativeview_view::__macro_support::InterpWrap(&(#expr_ts))
+                                #view::__macro_support::InterpWrap(&(#expr_ts))
                                     .capture_slot(move |__nv_v, __nv_f| {
                                         ::core::write!(__nv_f, #single_fmt_lit, __nv_v)
                                     });
@@ -153,7 +155,7 @@ fn lower_interpolated(
     let eager_import = (!inline_captures.is_empty()).then(|| {
         quote! {
             #[allow(unused_imports)]
-            use ::nativeview_view::__macro_support::EagerInterpCapture as _;
+            use #view::__macro_support::EagerInterpCapture as _;
         }
     });
 
@@ -164,7 +166,7 @@ fn lower_interpolated(
                 #(#inline_captures)*
                 #(#clone_hoisted)*
                 #(let _ = #reactive_flags;)*
-                ::nativeview_view::TextProp::Derived(::std::boxed::Box::new(move || {
+                #view::TextProp::Derived(::std::boxed::Box::new(move || {
                     ::std::borrow::Cow::Owned(::std::format!(#fmt_lit, #(#format_args),*))
                 }))
             }
@@ -183,11 +185,11 @@ fn lower_interpolated(
             #(#inline_captures)*
             if #any_reactive {
                 #(#clone_hoisted)*
-                ::nativeview_view::TextProp::Derived(::std::boxed::Box::new(move || {
+                #view::TextProp::Derived(::std::boxed::Box::new(move || {
                     ::std::borrow::Cow::Owned(::std::format!(#fmt_lit, #(#format_args),*))
                 }))
             } else {
-                ::nativeview_view::TextProp::Static(::std::borrow::Cow::Owned(
+                #view::TextProp::Static(::std::borrow::Cow::Owned(
                     ::std::format!(#fmt_lit, #(#format_args),*),
                 ))
             }

@@ -80,6 +80,8 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+extern crate self as nativeview_view;
+
 pub mod context;
 pub mod control;
 #[cfg(feature = "devtools")]
@@ -153,6 +155,8 @@ pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};
 
 #[doc(hidden)]
 pub mod __macro_support {
+    pub use nativeview_reactive as reactive;
+    pub use nativeview_style as style;
     pub use crate::prop::interp::{
         AsReactiveHandle, EagerInterpCapture, EagerSlot, ForKeyWrap, InterpWrap, IntoForVec,
         OwnedForKey, ReactiveHandle, ReactiveSlot, Set, Unset,
