@@ -61,6 +61,11 @@ void NvWinHostWindow::execute_a11y_action(const WinA11yAction& action) {
     case WinA11yActionKind::Expand:
     case WinA11yActionKind::Collapse:
       if (disabled || host_->visual_tree().handle_native_a11y_action(id, {action.kind, 0.0, 0u, 0u, {}})) break;
+      if (action.kind == WinA11yActionKind::Expand && v->a11y_expanded != NV_ARIA_TRI_STATE_FALSE) break;
+      if (action.kind == WinA11yActionKind::Collapse &&
+          v->a11y_expanded != NV_ARIA_TRI_STATE_TRUE && v->a11y_expanded != NV_ARIA_TRI_STATE_MIXED) {
+        break;
+      }
       (void)host_->simulate_press(id, v->local.width * 0.5f, v->local.height * 0.5f);
       break;
     case WinA11yActionKind::Focus:

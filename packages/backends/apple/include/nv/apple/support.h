@@ -90,6 +90,8 @@ struct NodeSemantics {
   std::optional<uint8_t> current;
   std::optional<uint8_t> selected;
   std::optional<uint8_t> checked;
+  std::optional<uint8_t> expanded;
+  std::optional<uint8_t> live;
 };
 
 /// Paint style of one node resolved from `nv.visual` + inherited `nv.typography`.
@@ -338,6 +340,13 @@ bool box_shape_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSi
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);
+/// Updates live-region announcement tracking for `view`, posting a VoiceOver announcement when a
+/// visible, non-hidden live region's text or politeness changes (and resetting when hidden/cleared).
+void update_live_region_announcement(NvPlatformView *_Nullable view, const NodeSemantics &sem);
+/// Clears tracked live-region state for `view` (call on unmount so remounted regions re-announce).
+void reset_live_announcement_tracking(NvPlatformView *_Nullable view);
+/// Optional test observer invoked with `(message_utf8, assertive)` whenever a live announcement fires.
+void set_live_announcement_observer(void (*_Nullable observer)(const char *_Nonnull message, bool assertive));
 
 #if TARGET_OS_OSX
 /// `NV_EVENT_FLAG_MOD_*` bits of AppKit modifier flags `m` (Command is `META`).

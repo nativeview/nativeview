@@ -183,12 +183,18 @@ public extension NvSceneStore {
                 if interactive { appendAccessibleText(t, i, inheritedVisible: nodeVisible, into: &label); if label.isEmpty, let fb = fallback { label = fb.label } }
                 else if role != .none { label = t.text(i) ?? fallback?.label ?? "" }
             }
-            if interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil || a11y?.current != nil || a11y?.selected != nil {
+            let hasLive = a11y?.live != nil && a11y?.live != .off
+            let hasRange = a11y?.valueNow != nil && a11y?.valueMin != nil && a11y?.valueMax != nil
+            if interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil ||
+                a11y?.current != nil || a11y?.selected != nil || a11y?.checked != nil ||
+                a11y?.expanded != nil || a11y?.required == true || hasLive || hasRange {
                 out.append(NvSceneAccessibilityElement(
                     id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
                     role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true,
                     current: a11y?.current, isSelected: a11y?.selected == .true_ || a11y?.current != nil,
-                    isRequired: a11y?.required == true))
+                    isRequired: a11y?.required == true,
+                    checked: a11y?.checked, expanded: a11y?.expanded, live: a11y?.live,
+                    valueNow: a11y?.valueNow, valueMin: a11y?.valueMin, valueMax: a11y?.valueMax))
                 if interactive { return }  // A control's subtree is its label.
             }
         }
@@ -205,14 +211,13 @@ public extension NvSceneStore {
     }
 
     private static func isEffectivePresentation(
-        _ t: NvRuntimeTables, _ i: Int,
-        a11y: (role: NvAriaRole?, level: Int, label: String?, hint: String?, value: String?, hidden: Bool, required: Bool, current: NvAriaCurrent?, selected: NvAriaTriState?)?
+        _ t: NvRuntimeTables, _ i: Int, a11y: NvRuntimeTables.AccessibilityNodeInfo?
     ) -> Bool {
         guard a11y?.role == .presentation else { return false }
         if t.scene.facts.focusableAt(UInt32(i)) != 0 { return false }
         if let l = a11y?.label, !l.isEmpty { return false }
         if let h = a11y?.hint, !h.isEmpty { return false }
-        return a11y?.current == nil
+        return a11y?.current == nil && a11y?.live == nil
     }
 
     private static func role(

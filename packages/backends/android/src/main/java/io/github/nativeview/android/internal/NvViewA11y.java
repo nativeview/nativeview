@@ -40,6 +40,8 @@ public final class NvViewA11y {
         int role = -1;
         int checked = -1;
         int current = -1;
+        int expanded = -1;
+        int live = -1;
         float valueMin = Float.NaN;
         float valueMax = Float.NaN;
         float valueNow = Float.NaN;
@@ -59,14 +61,22 @@ public final class NvViewA11y {
             if (Build.VERSION.SDK_INT >= 28 && role == NvTables.Values.AriaRole.HEADING) info.setHeading(true);
             if (Build.VERSION.SDK_INT >= 26 && !hint.isEmpty()) info.setHintText(hint);
             if (Build.VERSION.SDK_INT >= 30) {
-                final String sd = SceneSemantics.stateDescription(valueText, current);
+                final String sd = SceneSemantics.stateDescription(valueText, current, expanded);
                 if (!sd.isEmpty()) info.setStateDescription(sd);
             }
             final boolean hasRange = Float.isFinite(valueMin) && Float.isFinite(valueMax)
                     && Float.isFinite(valueNow) && valueMax >= valueMin;
             if (hasRange) info.setRangeInfo(rangeInfo(valueMin, valueMax, valueNow));
             if (enabled) {
-                if (pressable) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+                if (pressable) {
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+                    if (expanded == NvTables.Values.AriaTriState.FALSE) {
+                        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND);
+                    } else if (expanded == NvTables.Values.AriaTriState.TRUE
+                            || expanded == NvTables.Values.AriaTriState.MIXED) {
+                        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE);
+                    }
+                }
                 info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK);
                 if (focusable) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS);
                 if (role == NvTables.Values.AriaRole.SLIDER) {
@@ -86,9 +96,12 @@ public final class NvViewA11y {
             final boolean isSliderStep = role == NvTables.Values.AriaRole.SLIDER
                     && (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                         || action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+            final boolean isExpandCollapse = action == AccessibilityNodeInfo.ACTION_EXPAND
+                    || action == AccessibilityNodeInfo.ACTION_COLLAPSE;
             final boolean isInteractive = action == AccessibilityNodeInfo.ACTION_CLICK
                     || action == AccessibilityNodeInfo.ACTION_LONG_CLICK
                     || action == AccessibilityNodeInfo.ACTION_FOCUS
+                    || isExpandCollapse
                     || isSetProgress
                     || isSliderStep;
             if (!isInteractive) {
@@ -110,6 +123,17 @@ public final class NvViewA11y {
             }
             if (action == AccessibilityNodeInfo.ACTION_CLICK) {
                 if (!pressable) return false;
+                surface.send(r -> r.press(nodeId, System.nanoTime() / 1000L, widthDp * 0.5f, heightDp * 0.5f));
+                return true;
+            }
+            if (action == AccessibilityNodeInfo.ACTION_EXPAND) {
+                if (!pressable || expanded != NvTables.Values.AriaTriState.FALSE) return false;
+                surface.send(r -> r.press(nodeId, System.nanoTime() / 1000L, widthDp * 0.5f, heightDp * 0.5f));
+                return true;
+            }
+            if (action == AccessibilityNodeInfo.ACTION_COLLAPSE) {
+                if (!pressable || (expanded != NvTables.Values.AriaTriState.TRUE
+                        && expanded != NvTables.Values.AriaTriState.MIXED)) return false;
                 surface.send(r -> r.press(nodeId, System.nanoTime() / 1000L, widthDp * 0.5f, heightDp * 0.5f));
                 return true;
             }
@@ -199,16 +223,18 @@ public final class NvViewA11y {
         d.nativeWidget = preserveDefaultLabel;
         final boolean dispNone = SceneSemantics.displayNone(s, index);
         final boolean visHidden = !dispNone && SceneSemantics.effectiveVisibilityHidden(s, t, index);
+        final boolean ancestorHidden = SceneSemantics.hasHiddenA11yAncestor(s, t, index);
         if (row < 0) {
             if (!preserveDefaultLabel || st.hasA11yLabel) { view.setContentDescription(null); st.hasA11yLabel = false; }
-            d.role = -1; d.checked = -1; d.current = -1;
+            d.role = -1; d.checked = -1; d.current = -1; d.expanded = -1; d.live = -1;
             d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
             d.required = false;
             d.hint = ""; d.valueText = "";
             view.setSelected(false);
-            if (dispNone || visHidden) {
+            view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+            if (dispNone || visHidden || ancestorHidden) {
                 view.setAccessibilityDelegate(null);
-                view.setImportantForAccessibility(dispNone
+                view.setImportantForAccessibility((dispNone || ancestorHidden)
                         ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 return;
@@ -218,17 +244,18 @@ public final class NvViewA11y {
             return;
         }
         final TableReader a = t.accessibility;
-        final boolean subtreeHidden = a.bool(row, NvTables.Accessibility.HIDDEN) || dispNone;
+        final boolean subtreeHidden = a.bool(row, NvTables.Accessibility.HIDDEN) || dispNone || ancestorHidden;
         final boolean presentation = SceneSemantics.isEffectivePresentation(s, t, index, row);
         final int rawRole = a.u32Or(row, NvTables.Accessibility.ROLE, -1);
         d.role = (rawRole == NvTables.Values.AriaRole.PRESENTATION && !presentation) ? -1 : rawRole;
         if (subtreeHidden || visHidden || presentation) {
             if (!preserveDefaultLabel || st.hasA11yLabel) { view.setContentDescription(null); st.hasA11yLabel = false; }
-            d.checked = -1; d.current = -1;
+            d.checked = -1; d.current = -1; d.expanded = -1; d.live = -1;
             d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
             d.required = false;
             d.hint = ""; d.valueText = "";
             view.setSelected(false);
+            view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
             view.setAccessibilityDelegate(null);
             view.setImportantForAccessibility(subtreeHidden
                     ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -240,10 +267,18 @@ public final class NvViewA11y {
         d.valueText = s.text(a, row, NvTables.Accessibility.VALUE_TEXT);
         d.checked = a.u32Or(row, NvTables.Accessibility.CHECKED, -1);
         d.current = a.u32Or(row, NvTables.Accessibility.CURRENT, -1);
-        d.valueMin = a.isExplicit(row, NvTables.Accessibility.VALUE_MIN) ? a.f32(row, NvTables.Accessibility.VALUE_MIN) : Float.NaN;
-        d.valueMax = a.isExplicit(row, NvTables.Accessibility.VALUE_MAX) ? a.f32(row, NvTables.Accessibility.VALUE_MAX) : Float.NaN;
-        d.valueNow = a.isExplicit(row, NvTables.Accessibility.VALUE_NOW) ? a.f32(row, NvTables.Accessibility.VALUE_NOW) : Float.NaN;
+        d.expanded = a.u32Or(row, NvTables.Accessibility.EXPANDED, -1);
+        d.live = a.u32Or(row, NvTables.Accessibility.LIVE, -1);
+        d.valueMin = a.isPresent(row, NvTables.Accessibility.VALUE_MIN) ? a.f32(row, NvTables.Accessibility.VALUE_MIN) : Float.NaN;
+        d.valueMax = a.isPresent(row, NvTables.Accessibility.VALUE_MAX) ? a.f32(row, NvTables.Accessibility.VALUE_MAX) : Float.NaN;
+        d.valueNow = a.isPresent(row, NvTables.Accessibility.VALUE_NOW) ? a.f32(row, NvTables.Accessibility.VALUE_NOW) : Float.NaN;
         d.required = a.bool(row, NvTables.Accessibility.REQUIRED);
+        final int liveMode = d.live == NvTables.Values.AriaLive.ASSERTIVE
+                ? View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+                : d.live == NvTables.Values.AriaLive.POLITE
+                    ? View.ACCESSIBILITY_LIVE_REGION_POLITE
+                    : View.ACCESSIBILITY_LIVE_REGION_NONE;
+        view.setAccessibilityLiveRegion(liveMode);
         if (!label.isEmpty()) {
             view.setContentDescription(label);
             st.hasA11yLabel = true;

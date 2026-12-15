@@ -518,7 +518,9 @@ object NvSceneCapture {
     private fun semantics(s: SceneReader, t: Tables, i: Int, disabled: Boolean): NvSemantics {
         val testRow = s.rowOf(t.debugId, i)
         val testId = if (testRow >= 0) s.text(t.debugId, testRow, NvTables.DebugId.TEST_ID) else ""
-        val hiddenStyle = SceneSemantics.displayNone(s, i) || SceneSemantics.effectiveVisibilityHidden(s, t, i)
+        val hiddenStyle = SceneSemantics.displayNone(s, i) ||
+            SceneSemantics.effectiveVisibilityHidden(s, t, i) ||
+            SceneSemantics.hasHiddenA11yAncestor(s, t, i)
         val r = s.rowOf(t.accessibility, i)
         if (r < 0) return NvSemantics(testId = testId, hidden = hiddenStyle, disabled = disabled)
         val a = t.accessibility!!
@@ -527,12 +529,21 @@ object NvSceneCapture {
         val rawRole = if (a.isPresent(r, NvTables.Accessibility.ROLE)) a.u32(r, NvTables.Accessibility.ROLE) else null
         val role = if (rawRole == NvTables.Values.AriaRole.PRESENTATION && !presentation) null else rawRole
         if (hidden || presentation) return NvSemantics(role = role, testId = testId, hidden = hidden, disabled = disabled)
+        fun optFinite(field: io.github.nativeview.host.FieldSpec): Float? =
+            if (a.isPresent(r, field)) a.f32(r, field).takeIf { it.isFinite() } else null
         return NvSemantics(
             role = role, label = s.text(a, r, NvTables.Accessibility.LABEL), hint = s.text(a, r, NvTables.Accessibility.HINT),
             testId = testId, hidden = false, disabled = disabled,
             current = if (a.isPresent(r, NvTables.Accessibility.CURRENT)) a.u32(r, NvTables.Accessibility.CURRENT) else null,
             valueText = s.text(a, r, NvTables.Accessibility.VALUE_TEXT),
             selected = if (a.isPresent(r, NvTables.Accessibility.SELECTED)) a.u32(r, NvTables.Accessibility.SELECTED) else null,
+            live = if (a.isPresent(r, NvTables.Accessibility.LIVE)) a.u32(r, NvTables.Accessibility.LIVE) else null,
+            expanded = if (a.isPresent(r, NvTables.Accessibility.EXPANDED)) a.u32(r, NvTables.Accessibility.EXPANDED) else null,
+            checked = if (a.isPresent(r, NvTables.Accessibility.CHECKED)) a.u32(r, NvTables.Accessibility.CHECKED) else null,
+            valueMin = optFinite(NvTables.Accessibility.VALUE_MIN),
+            valueMax = optFinite(NvTables.Accessibility.VALUE_MAX),
+            valueNow = optFinite(NvTables.Accessibility.VALUE_NOW),
+            required = a.bool(r, NvTables.Accessibility.REQUIRED),
         )
     }
 }

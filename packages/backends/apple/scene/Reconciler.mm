@@ -238,6 +238,7 @@ struct NvAppleAdapter {
         if (notifyDestroy) [adapter nvWillDestroyNativeView:h.view forNodeId:u.id];
       }
       note_superview_children_changed(h.view);
+      nv::apple::reset_live_announcement_tracking(h.view);
       nv::apple::remove_layer_style(h.view.layer);
       ids.erase((__bridge const void *)h.view);
       [h.view removeFromSuperview];

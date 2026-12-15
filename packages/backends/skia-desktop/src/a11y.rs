@@ -204,6 +204,29 @@ impl<A: DesktopApp> DesktopSession<A> {
                 if is_disabled {
                     return Ok(false);
                 }
+                if matches!(resolved.action, A11yAction::Expand | A11yAction::Collapse) {
+                    let expanded = self
+                        .replica
+                        .store()
+                        .try_row::<nativeview_tables::tables::Accessibility>(target)
+                        .and_then(|a| a.expanded());
+                    let should_toggle = matches!(
+                        (resolved.action, expanded),
+                        (
+                            A11yAction::Expand,
+                            Some(nativeview_tables::tables::AriaTriState::False)
+                        ) | (
+                            A11yAction::Collapse,
+                            Some(
+                                nativeview_tables::tables::AriaTriState::True
+                                    | nativeview_tables::tables::AriaTriState::Mixed
+                            )
+                        )
+                    );
+                    if !should_toggle {
+                        return Ok(false);
+                    }
+                }
                 let store = self.replica.store();
                 let backend = self.replica.backend();
                 let rect = if store.is_inline(target) {

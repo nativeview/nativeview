@@ -23,6 +23,25 @@ public struct NvSceneAccessibilityElement: Identifiable, Equatable, Sendable {
     public let current: NvAriaCurrent?
     public let isSelected: Bool
     public let isRequired: Bool
+    public let checked: NvAriaTriState?
+    public let expanded: NvAriaTriState?
+    public let live: NvAriaLive?
+    public let valueNow: Float?
+    public let valueMin: Float?
+    public let valueMax: Float?
+
+    public init(
+        id: NodeId, frame: CGRect, label: String, value: String?, hint: String?, role: NvAccessibilityRole,
+        isInteractive: Bool, isSecure: Bool, current: NvAriaCurrent?, isSelected: Bool, isRequired: Bool,
+        checked: NvAriaTriState? = nil, expanded: NvAriaTriState? = nil, live: NvAriaLive? = nil,
+        valueNow: Float? = nil, valueMin: Float? = nil, valueMax: Float? = nil
+    ) {
+        self.id = id; self.frame = frame; self.label = label; self.value = value; self.hint = hint
+        self.role = role; self.isInteractive = isInteractive; self.isSecure = isSecure
+        self.current = current; self.isSelected = isSelected; self.isRequired = isRequired
+        self.checked = checked; self.expanded = expanded; self.live = live
+        self.valueNow = valueNow; self.valueMin = valueMin; self.valueMax = valueMax
+    }
 
     public var isHeading: Bool { role == .header }
     public var isTextField: Bool { role == .textField }

@@ -88,7 +88,7 @@ public struct NvSceneCanvasView: View {
                 .nvSpatialHoverEffect()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(elem.label))
-                .accessibilityValue(Text(elem.value ?? ""))
+                .accessibilityValue(Text(Self.accessibilityValueText(for: elem)))
                 .accessibilityHint(Text(elem.hint ?? ""))
                 .accessibilityAddTraits(traits(for: elem))
                 .accessibilityAction {
@@ -162,12 +162,29 @@ public struct NvSceneCanvasView: View {
             payload: .point(x: Float(location.x), y: Float(location.y))))
     }
 
+    internal static func accessibilityValueText(for element: NvSceneAccessibilityElement) -> String {
+        var parts: [String] = []
+        if let v = element.value, !v.isEmpty {
+            parts.append(v)
+        } else if let now = element.valueNow, let minV = element.valueMin, let maxV = element.valueMax, maxV >= minV {
+            parts.append(String(format: "%g", now))
+        } else if let chk = element.checked {
+            parts.append(chk == .true_ ? "checked" : chk == .mixed ? "mixed" : "unchecked")
+        }
+        if let exp = element.expanded {
+            parts.append(exp == .false_ ? "collapsed" : "expanded")
+        }
+        if element.isRequired { parts.append("required") }
+        return parts.joined(separator: ", ")
+    }
+
     private func traits(for element: NvSceneAccessibilityElement) -> AccessibilityTraits {
         var result: AccessibilityTraits = []
         if element.isHeading { _ = result.insert(.isHeader) }
         if element.isImage { _ = result.insert(.isImage) }
         if element.role == .link { _ = result.insert(.isLink) }
         if element.isSelected || element.current != nil { _ = result.insert(.isSelected) }
+        if element.live != nil && element.live != .off { _ = result.insert(.updatesFrequently) }
         if element.isInteractive && !element.isTextField && element.role != .link { _ = result.insert(.isButton) }
         if !element.isInteractive && !element.isImage { _ = result.insert(.isStaticText) }
         return result

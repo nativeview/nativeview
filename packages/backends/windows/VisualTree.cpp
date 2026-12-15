@@ -563,6 +563,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     tree->scroll_seq_changed_.push_back(v.id);
   }
   v.interaction = node.interaction;
+  v.a11y_expanded = node.a11y.present ? node.a11y.expanded : std::nullopt;
   v.native_semantics = {};
   v.drag_events = node.drag_drop.events;
   v.draggable = node.drag_drop.draggable;

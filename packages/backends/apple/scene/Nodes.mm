@@ -1,7 +1,11 @@
 #import <nv/apple/scene_nodes.h>
+#import <nv/apple/component_view_base.h>
 #include <nv/host/box_shape.hpp>
 
+#import <objc/runtime.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace nv::apple {
@@ -150,6 +154,8 @@ NodeView node_view(const NodeData &n) {
     a.current = n.a11y.current;
     a.selected = n.a11y.selected;
     a.checked = n.a11y.checked;
+    a.expanded = n.a11y.expanded;
+    a.live = n.a11y.live;
   }
   return v;
 }
@@ -175,6 +181,25 @@ uint8_t resolved_user_select(const nv::host::SceneReader &scene,
   return NV_USER_SELECT_AUTO;
 }
 
+bool has_hidden_a11y_ancestor(const nv::host::SceneReader &scene,
+                              const nv::host::SceneTables &tables,
+                              uint32_t index) noexcept {
+  const NvNodeRow *row = scene.row(index);
+  if (row == nullptr || index == nv::host::kRootIndex) return false;
+  uint32_t cur = nv::host::node_index(row->parent);
+  const uint32_t cap = scene.node_capacity();
+  for (uint32_t hops = 0u; hops < cap && cur != index && scene.is_live(cur); ++hops) {
+    const nv::host::RowRef r = tables.accessibility.at(cur);
+    if (r.present() && r.bits(NV_TABLE_ACCESSIBILITY_HIDDEN) != 0u) return true;
+    const NvNodeRow *pr = scene.row(cur);
+    if (pr == nullptr || cur == nv::host::kRootIndex) break;
+    const uint32_t parent = nv::host::node_index(pr->parent);
+    if (parent == cur) break;
+    cur = parent;
+  }
+  return false;
+}
+
 }  // namespace
 
 NodeChrome read_node_chrome(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
@@ -182,6 +207,7 @@ NodeChrome read_node_chrome(const nv::host::SceneReader &scene, const nv::host::
   nv::host::NodeData d = nv::host::read_node_chrome(scene, tables, index);
   if (resolve_typography) d.text_style = nv::host::resolve_inherited_text_style(scene, tables, index);
   NodeView v = node_view(d);
+  if (!v.semantics.hidden && has_hidden_a11y_ancestor(scene, tables, index)) v.semantics.hidden = true;
   return NodeChrome{std::move(d), std::move(v)};
 }
 
@@ -261,6 +287,76 @@ void resolve_node_style_resources(NodeView &v,
       v.attributed_text = attributed_string_for_paragraph(resolved.view, {});
     }
   }
+}
+
+namespace {
+
+char kNvLiveStateKey = 0;
+char kNvA11yHiddenKey = 0;
+std::atomic<void (*)(const char *, bool)> g_live_observer{nullptr};
+
+bool has_hidden_view_ancestor(NvPlatformView *view) {
+  for (NvPlatformView *p = view; p != nil; p = p.superview) {
+    if (p.hidden || objc_getAssociatedObject(p, &kNvA11yHiddenKey) != nil) return true;
+    if ([p isKindOfClass:[NvAppleContainerView class]] && ((NvAppleContainerView *)p).nvVisibilityHidden) return true;
+#if !TARGET_OS_OSX
+    if (p.accessibilityElementsHidden) return true;
+#endif
+  }
+  return false;
+}
+
+}  // namespace
+
+void set_live_announcement_observer(void (*_Nullable observer)(const char *_Nonnull message, bool assertive)) {
+  g_live_observer.store(observer, std::memory_order_release);
+}
+
+void reset_live_announcement_tracking(NvPlatformView *_Nullable view) {
+  if (view == nil) return;
+  objc_setAssociatedObject(view, &kNvLiveStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(view, &kNvA11yHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void update_live_region_announcement(NvPlatformView *_Nullable view, const NodeSemantics &sem) {
+  if (view == nil) return;
+  objc_setAssociatedObject(view, &kNvA11yHiddenKey, sem.hidden ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (sem.hidden || !sem.live.has_value() || *sem.live == NV_ARIA_LIVE_OFF || has_hidden_view_ancestor(view)) {
+    objc_setAssociatedObject(view, &kNvLiveStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return;
+  }
+  const std::string &msg = !sem.label.empty() ? sem.label : sem.value;
+  if (msg.empty()) {
+    objc_setAssociatedObject(view, &kNvLiveStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return;
+  }
+  NSString *nsMsg = nsstring_or_nil_from_utf8(msg);
+  if (nsMsg == nil) return;
+  const uint8_t mode = *sem.live;
+  NSArray *prev = objc_getAssociatedObject(view, &kNvLiveStateKey);
+  if (prev.count == 2u && [(NSNumber *)prev[0] unsignedCharValue] == mode && [(NSString *)prev[1] isEqualToString:nsMsg]) {
+    return;
+  }
+  objc_setAssociatedObject(view, &kNvLiveStateKey, @[ @(mode), nsMsg ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  const bool assertive = mode == NV_ARIA_LIVE_ASSERTIVE;
+  if (auto *obs = g_live_observer.load(std::memory_order_acquire); obs != nullptr) obs(msg.c_str(), assertive);
+#if TARGET_OS_OSX
+  if (NSApp != nil) {
+    NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification, @{
+      NSAccessibilityAnnouncementKey : nsMsg,
+      NSAccessibilityPriorityKey : @(assertive ? NSAccessibilityPriorityHigh : NSAccessibilityPriorityMedium),
+    });
+  }
+#else
+  if (@available(iOS 17.0, tvOS 17.0, *)) {
+    NSAttributedString *attr = [[NSAttributedString alloc]
+        initWithString:nsMsg
+            attributes:@{UIAccessibilitySpeechAttributeQueueAnnouncement : @(assertive ? NO : YES)}];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, attr);
+  } else {
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, nsMsg);
+  }
+#endif
 }
 
 }  // namespace nv::apple

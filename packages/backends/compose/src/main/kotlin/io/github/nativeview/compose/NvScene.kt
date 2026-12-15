@@ -112,6 +112,13 @@ data class NvSemantics(
     val current: Int? = null,
     val valueText: String = "",
     val selected: Int? = null,
+    val live: Int? = null,
+    val expanded: Int? = null,
+    val checked: Int? = null,
+    val valueMin: Float? = null,
+    val valueMax: Float? = null,
+    val valueNow: Float? = null,
+    val required: Boolean = false,
 )
 
 /** One node with its rect relative to its parent (scroll content is unscrolled), in dp. */

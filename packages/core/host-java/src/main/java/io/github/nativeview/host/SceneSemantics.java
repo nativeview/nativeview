@@ -263,6 +263,21 @@ public final class SceneSemantics {
         return false;
     }
 
+    /** True when any live ancestor of {@code index} carries {@code Accessibility.HIDDEN}. */
+    public static boolean hasHiddenA11yAncestor(SceneReader s, Tables t, int index) {
+        if (s == null || t == null || t.accessibility == null || index <= ROOT_INDEX) return false;
+        int p = s.parent(index);
+        for (int steps = 0; p != 0 && steps < s.nodeCapacity(); steps++) {
+            final int i = s.resolve(p);
+            if (i <= 0) break;
+            final int r = s.rowOf(t.accessibility, i);
+            if (r >= 0 && t.accessibility.bool(r, NvTables.Accessibility.HIDDEN)) return true;
+            if (i == ROOT_INDEX) break;
+            p = s.parent(i);
+        }
+        return false;
+    }
+
     /** Human-readable screen-reader phrase for {@code NvTables.Values.AriaCurrent} ({@code < 0} = none). */
     public static String ariaCurrentLabel(int current) {
         if (current < 0) return "";
@@ -276,11 +291,32 @@ public final class SceneSemantics {
         }
     }
 
+    /** Human-readable screen-reader phrase for {@code NvTables.Values.AriaTriState} expanded ({@code < 0} = none). */
+    public static String ariaExpandedLabel(int expanded) {
+        if (expanded < 0) return "";
+        return expanded == NvTables.Values.AriaTriState.FALSE ? "collapsed" : "expanded";
+    }
+
     /** Combines {@code value_text} and {@code current} into one Android/Compose {@code stateDescription}. */
     public static String stateDescription(String valueText, int current) {
-        final boolean hasVal = valueText != null && !valueText.isEmpty();
+        return stateDescription(valueText, current, -1, false);
+    }
+
+    /** Combines {@code value_text}, {@code current}, and {@code expanded} into one {@code stateDescription}. */
+    public static String stateDescription(String valueText, int current, int expanded) {
+        return stateDescription(valueText, current, expanded, false);
+    }
+
+    /** Combines {@code value_text}, {@code current}, {@code expanded}, and {@code required} into one {@code stateDescription}. */
+    public static String stateDescription(String valueText, int current, int expanded, boolean required) {
         final String cur = ariaCurrentLabel(current);
-        return hasVal && !cur.isEmpty() ? valueText + ", " + cur : (hasVal ? valueText : cur);
+        final String exp = ariaExpandedLabel(expanded);
+        final StringBuilder sb = new StringBuilder();
+        if (valueText != null && !valueText.isEmpty()) sb.append(valueText);
+        if (!cur.isEmpty()) { if (sb.length() > 0) sb.append(", "); sb.append(cur); }
+        if (!exp.isEmpty()) { if (sb.length() > 0) sb.append(", "); sb.append(exp); }
+        if (required) { if (sb.length() > 0) sb.append(", "); sb.append("required"); }
+        return sb.toString();
     }
 
     /** {@code v} when finite, else {@code fallback} (hostile / corrupt rows never reach the UI as NaN). */

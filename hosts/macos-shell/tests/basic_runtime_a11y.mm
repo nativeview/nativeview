@@ -168,6 +168,80 @@ void run_basic_runtime_a11y_tests() {
     nv::apple::apply_node_accessibility(v, nv::apple::NodeKind::Container, sem);
     CHECK(v.accessibilityElement == YES);
     CHECK(v.accessibilitySelected == NO);
+
+    // Frame 4: `expanded` exposes element, `accessibilityDisclosed`, and collapsed/expanded value;
+    // clearing `expanded` resets cleanly.
+    sem.selected.reset();
+    sem.expanded = NV_ARIA_TRI_STATE_FALSE;
+    nv::apple::apply_node_accessibility(v, nv::apple::NodeKind::Container, sem);
+    CHECK(v.accessibilityElement == YES);
+    CHECK(v.accessibilityDisclosed == NO);
+    CHECK([v.accessibilityValue isEqual:@"collapsed"]);
+
+    sem.expanded = NV_ARIA_TRI_STATE_TRUE;
+    nv::apple::apply_node_accessibility(v, nv::apple::NodeKind::Container, sem);
+    CHECK(v.accessibilityDisclosed == YES);
+    CHECK([v.accessibilityValue isEqual:@"expanded"]);
+
+    sem.expanded.reset();
+    nv::apple::apply_node_accessibility(v, nv::apple::NodeKind::Container, sem);
+    CHECK(v.accessibilityDisclosed == NO);
+    CHECK(v.accessibilityValue == nil);
+
+    // Frame 5: `live` region announces polite/assertive text changes, suppresses duplicates,
+    // suppresses under hidden ancestors, and re-announces repeated text after hide or unmount reset.
+    static std::vector<std::pair<std::string, bool>> announcements;
+    announcements.clear();
+    nv::apple::set_live_announcement_observer([](const char *msg, bool assertive) {
+      announcements.emplace_back(msg != nullptr ? msg : "", assertive);
+    });
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 40)];
+    NSView *liveView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 40)];
+    [parent addSubview:liveView];
+    nv::apple::NodeSemantics liveSem{};
+    liveSem.role = nv::apple::A11yRole::Text;
+    liveSem.live = NV_ARIA_LIVE_POLITE;
+    liveSem.label = "April 2026";
+    liveSem.has_explicit_label = true;
+    nv::apple::apply_node_accessibility(liveView, nv::apple::NodeKind::Text, liveSem);
+    CHECK(liveView.accessibilityElement == YES);
+    CHECK(announcements.size() == 1u && announcements[0].first == "April 2026" && !announcements[0].second);
+
+    // Repeated re-apply with identical text & politeness does not spam.
+    nv::apple::apply_node_accessibility(liveView, nv::apple::NodeKind::Text, liveSem);
+    CHECK(announcements.size() == 1u);
+
+    // Text update announces; switching to assertive announces with high priority.
+    liveSem.label = "May 2026";
+    nv::apple::apply_node_accessibility(liveView, nv::apple::NodeKind::Text, liveSem);
+    CHECK(announcements.size() == 2u && announcements[1].first == "May 2026" && !announcements[1].second);
+
+    liveSem.live = NV_ARIA_LIVE_ASSERTIVE;
+    liveSem.label = "Invalid email";
+    nv::apple::apply_node_accessibility(liveView, nv::apple::NodeKind::Text, liveSem);
+    CHECK(announcements.size() == 3u && announcements[2].first == "Invalid email" && announcements[2].second);
+
+    // Hidden ancestor (`aria-hidden="true"`) suppresses announcements and resets tracked state,
+    // so un-hiding with the same repeated value announces again.
+    nv::apple::NodeSemantics hiddenParent{};
+    hiddenParent.hidden = true;
+    nv::apple::apply_node_accessibility(parent, nv::apple::NodeKind::Container, hiddenParent);
+    liveSem.label = "Hidden error";
+    nv::apple::apply_node_accessibility(liveView, nv::apple::NodeKind::Text, liveSem);
+    CHECK(announcements.size() == 3u);
+
+    hiddenParent.hidden = false;
+    nv::apple::apply_node_accessibility(parent, nv::apple::NodeKind::Container, hiddenParent);
+    liveSem.label = "Invalid email";
+    nv::apple::apply_node_accessibility(liveView, nv::apple::NodeKind::Text, liveSem);
+    CHECK(announcements.size() == 4u && announcements[3].first == "Invalid email" && announcements[3].second);
+
+    // Unmount reset allows repeated value on remount.
+    nv::apple::reset_live_announcement_tracking(liveView);
+    nv::apple::apply_node_accessibility(liveView, nv::apple::NodeKind::Text, liveSem);
+    CHECK(announcements.size() == 5u && announcements[4].first == "Invalid email" && announcements[4].second);
+
+    nv::apple::set_live_announcement_observer(nullptr);
   }
 
   // 11. Apple layer style dirty-gating: opacity-only update keeps outline CGPath & layer colors intact.

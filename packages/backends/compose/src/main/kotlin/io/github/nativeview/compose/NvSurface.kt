@@ -73,16 +73,25 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
@@ -373,6 +382,7 @@ internal fun NvNodeContent(
     parentVisible: Boolean,
     overlayBounds: NvOverlay? = null,
     parentDisabled: Boolean = false,
+    parentA11yHidden: Boolean = false,
 ) {
     val slot = scene.slot(id) ?: return
     key(scene.sceneEpoch, id) {
@@ -383,6 +393,7 @@ internal fun NvNodeContent(
         // click, no focus, no typing, no scrolling, no semantics.
         val visible = parentVisible && node.box.visible
         val disabled = parentDisabled || node.ownDisabled
+        val a11yHidden = parentA11yHidden || node.semantics.hidden
         val x = overlayBounds?.x ?: node.x
         val y = overlayBounds?.y ?: node.y
         val w = overlayBounds?.width ?: node.width
@@ -394,39 +405,40 @@ internal fun NvNodeContent(
         if (node.box.zIndex != 0) base = base.zIndex(node.box.zIndex.toFloat())
         val comp = if (node.componentSlot >= 0) controller.components.componentAtSlot(node.componentSlot) else null
         val snapshot = node.component
+        val onPress: () -> Unit = { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
         if (comp is NvComposePaintComponent && snapshot != null) {
             val painter = remember(comp) { comp.createPainter() }
             val mod = base
                 .nvLayer(node.box)
                 .nvPaintBox(node.box, density.density, comp.paintLayer) { painter.draw(this, snapshot) }
-                .nvSemantics(node, visible, disabled)
-                .nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
+                .nvSemantics(node, visible, disabled, a11yHidden, onPress)
+                .nvClickable(node, visible, density.density, onPress)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
-            Box(mod) { for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled) }
+            Box(mod) { for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = a11yHidden) }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
             val ownChrome = comp.ownsBoxAndClick
             base = base
                 .nvLayer(node.box)
                 .then(if (ownChrome) Modifier.nvOutline(node.box, density.density) else Modifier.nvBox(node.box, density.density))
-                .nvSemantics(node, visible, disabled)
-                .then(if (!ownChrome) Modifier.nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .nvSemantics(node, visible, disabled, a11yHidden, onPress)
+                .then(if (!ownChrome) Modifier.nvClickable(node, visible, density.density, onPress) else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
-                for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled)
+                for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = a11yHidden)
             }
         } else {
             base = base
                 .nvLayer(node.box)
                 .nvBox(node.box, density.density)
-                .nvSemantics(node, visible, disabled)
-                .nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
+                .nvSemantics(node, visible, disabled, a11yHidden, onPress)
+                .nvClickable(node, visible, density.density, onPress)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
                 NvNodeKind.TEXT -> NvLeafText(node, base, visible, density, controller.fontScale)
                 NvNodeKind.SCROLL -> NvScrollContainer(scene, node, base, controller, visible, disabled)
                 else -> Box(base) {
                     NvOwnText(node, visible, density, controller.fontScale)
-                    for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled)
+                    for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = a11yHidden)
                 }
             }
         }
@@ -534,11 +546,26 @@ private fun Modifier.nvPaintBox(
     return if (stroke) m.border(box.borderWidth.dp, argb(box.borderColor), shape) else m
 }
 
-private fun Modifier.nvSemantics(node: NvNode, visible: Boolean, disabled: Boolean): Modifier {
+/** Compose semantics key marking an `aria-required="true"` field. */
+val NvRequiredSemanticsKey: SemanticsPropertyKey<Boolean> = SemanticsPropertyKey("Required")
+
+private fun Modifier.nvSemantics(
+    node: NvNode,
+    visible: Boolean,
+    disabled: Boolean,
+    a11yHidden: Boolean,
+    onPress: () -> Unit,
+): Modifier {
     val s = node.semantics
-    if (s.hidden || !visible) return clearAndSetSemantics {}
+    if (a11yHidden || !visible) return clearAndSetSemantics {}
+    val hasLive = s.live == NvTables.Values.AriaLive.POLITE || s.live == NvTables.Values.AriaLive.ASSERTIVE
+    val min = s.valueMin
+    val max = s.valueMax
+    val now = s.valueNow
+    val hasRange = min != null && max != null && now != null && max >= min
     if (s.label.isEmpty() && s.testId.isEmpty() && !disabled && s.role == null &&
-        s.current == null && s.selected == null && s.valueText.isEmpty()
+        s.current == null && s.selected == null && s.valueText.isEmpty() &&
+        !hasLive && s.expanded == null && s.checked == null && !hasRange && !s.required
     ) return this
     return semantics {
         if (s.label.isNotEmpty()) contentDescription = s.label
@@ -547,8 +574,26 @@ private fun Modifier.nvSemantics(node: NvNode, visible: Boolean, disabled: Boole
         if (s.selected != null || s.current != null) {
             selected = s.selected == NvTables.Values.AriaTriState.TRUE || s.current != null
         }
-        val sd = SceneSemantics.stateDescription(s.valueText, s.current ?: -1)
+        if (s.live == NvTables.Values.AriaLive.POLITE) liveRegion = LiveRegionMode.Polite
+        else if (s.live == NvTables.Values.AriaLive.ASSERTIVE) liveRegion = LiveRegionMode.Assertive
+        when (s.checked) {
+            NvTables.Values.AriaTriState.TRUE -> toggleableState = ToggleableState.On
+            NvTables.Values.AriaTriState.FALSE -> toggleableState = ToggleableState.Off
+            NvTables.Values.AriaTriState.MIXED -> toggleableState = ToggleableState.Indeterminate
+        }
+        if (hasRange) {
+            progressBarRangeInfo = ProgressBarRangeInfo(now!!.coerceIn(min!!, max!!), min..max)
+        }
+        if (s.required) this[NvRequiredSemanticsKey] = true
+        val sd = SceneSemantics.stateDescription(s.valueText, s.current ?: -1, s.expanded ?: -1, s.required)
         if (sd.isNotEmpty()) stateDescription = sd
+        if (!disabled && node.pressable) {
+            if (s.expanded == NvTables.Values.AriaTriState.FALSE) {
+                expand { onPress(); true }
+            } else if (s.expanded == NvTables.Values.AriaTriState.TRUE || s.expanded == NvTables.Values.AriaTriState.MIXED) {
+                collapse { onPress(); true }
+            }
+        }
         when (s.role) {
             NvTables.Values.AriaRole.BUTTON, NvTables.Values.AriaRole.LINK -> role = Role.Button
             NvTables.Values.AriaRole.CHECKBOX -> role = Role.Checkbox

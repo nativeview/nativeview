@@ -143,6 +143,7 @@ struct WinNodeVisual {
   uint64_t redraw_count = 0u;  // paint-component invalidation count
   host::ScrollData scroll;
   host::InteractionData interaction;
+  std::optional<uint8_t> a11y_expanded;  // `NV_ARIA_TRI_STATE_*` when set on `nv.accessibility`
   uint32_t drag_events = 0u;     // `NV_DRAG_DROP_EVENT_SET_*` bits
   bool draggable = false;
   uint8_t drag_accept = 0u;   // `NV_DRAG_ACCEPT_MASK_*` bits
