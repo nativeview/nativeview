@@ -4581,6 +4581,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-companion",
+ "nativeview-image",
  "nativeview-runtime",
  "nativeview-test-support",
  "nativeview-workspace-hack",
