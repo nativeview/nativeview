@@ -79,7 +79,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "objc2-core-foundation",
 ] }
 
-[target.'cfg(target_os = "macos")'.build-dependencies]
+[build-dependencies]
 cc = { workspace = true }
 
 [dev-dependencies]
