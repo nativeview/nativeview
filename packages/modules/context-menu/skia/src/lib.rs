@@ -8,6 +8,7 @@
 
 #![warn(missing_docs)]
 
+pub mod cascade;
 mod layout;
 pub mod state;
 
@@ -26,6 +27,7 @@ use nativeview_context_menu::{ContextMenu, MenuItemState};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
 
+pub use cascade::CascadePanel;
 pub use state::{ContextMenuPopupState, SkiaMenuItem, SkiaMenuRow, SkiaMenuRowKind};
 
 #[inline]
@@ -150,11 +152,40 @@ impl ContextMenuSkiaSystem {
         }
     }
 
-    /// Paints `popup` onto `target` at `(popup.origin_x, popup.origin_y, popup.width, popup.height)`
-    /// matching [`ContextMenuPopupState::hit_test`].
+    /// Paints `popup` (and any open cascading submenu panel) onto `target` matching
+    /// [`ContextMenuPopupState::hit_test`].
     pub fn paint_popup(popup: &ContextMenuPopupState, target: &PluginCanvas<'_>) {
-        let ox = popup.origin_x;
-        let oy = popup.origin_y;
+        Self::paint_panel(
+            popup.origin_x,
+            popup.origin_y,
+            popup.width,
+            popup.height,
+            &popup.rows,
+            popup.active_row,
+            target,
+        );
+        if let Some(cas) = popup.cascade.as_ref() {
+            Self::paint_panel(
+                cas.origin_x,
+                cas.origin_y,
+                cas.width,
+                cas.height,
+                &cas.rows,
+                cas.active_row,
+                target,
+            );
+        }
+    }
+
+    fn paint_panel(
+        ox: f32,
+        oy: f32,
+        width: f32,
+        height: f32,
+        rows: &[SkiaMenuRow],
+        active_row: Option<usize>,
+        target: &PluginCanvas<'_>,
+    ) {
         let is_dark = target.is_dark_color_scheme();
         let bg = menu_bg_color(is_dark);
         let border = menu_border_color(is_dark);
@@ -170,7 +201,7 @@ impl ContextMenuSkiaSystem {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
 
-        let rect = Rect::from_xywh(ox, oy, popup.width, popup.height);
+        let rect = Rect::from_xywh(ox, oy, width, height);
         let rrect = RRect::new_rect_xy(rect, radius, radius);
 
         // Surface fill and 1px border.
@@ -182,23 +213,23 @@ impl ContextMenuSkiaSystem {
             .set_color(to_sk(border));
         canvas.draw_rrect(
             RRect::new_rect_xy(
-                Rect::from_xywh(ox + 0.5, oy + 0.5, popup.width - 1.0, popup.height - 1.0),
+                Rect::from_xywh(ox + 0.5, oy + 0.5, width - 1.0, height - 1.0),
                 (radius - 0.5).max(0.0),
                 (radius - 0.5).max(0.0),
             ),
             &paint,
         );
 
-        for (idx, row) in popup.rows.iter().enumerate() {
+        for (idx, row) in rows.iter().enumerate() {
             let ry = oy + row.y;
-            let is_active = popup.active_row == Some(idx);
+            let is_active = active_row == Some(idx);
             if is_active && row.kind.is_interactive() {
                 paint.set_style(PaintStyle::Fill).set_color(to_sk(hover_bg));
                 let hr = RRect::new_rect_xy(
                     Rect::from_xywh(
                         ox + 4.0,
                         ry + 1.0,
-                        (popup.width - 8.0).max(0.0),
+                        (width - 8.0).max(0.0),
                         (row.height - 2.0).max(0.0),
                     ),
                     6.0,
@@ -233,7 +264,7 @@ impl ContextMenuSkiaSystem {
                         .set_color(to_sk(sep));
                     canvas.draw_line(
                         (ox + 8.0, sy),
-                        (ox + (popup.width - 8.0).max(8.0), sy),
+                        (ox + (width - 8.0).max(8.0), sy),
                         &paint,
                     );
                 }
@@ -295,7 +326,7 @@ impl ContextMenuSkiaSystem {
                     target.draw_text(title, ox + pad_x + 18.0, ry + 7.0, st);
                     target.draw_text(
                         "\u{25B8}",
-                        ox + (popup.width - pad_x - 10.0).max(pad_x),
+                        ox + (width - pad_x - 10.0).max(pad_x),
                         ry + 7.0,
                         st,
                     );

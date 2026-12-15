@@ -9,9 +9,11 @@ use nativeview_context_menu::policy::{
 use nativeview_context_menu::{
     ContextMenu, ContextMenuEventBufExt, read_context_menu_deferred, read_context_menu_spec,
 };
+use nativeview_layout::overlay::Point;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::Interaction;
 
+use crate::cascade::CascadePanel;
 use crate::layout::{active_level, build_items, flatten_skia_level};
 pub use crate::layout::{SkiaMenuItem, SkiaMenuRow, SkiaMenuRowKind};
 
@@ -60,6 +62,10 @@ pub struct ContextMenuPopupState {
     pub requested_deferred: Vec<u32>,
     /// Newly discovered deferred IDs waiting to be emitted on next event flush.
     pub unemitted_deferred: Vec<u32>,
+    /// Side-by-side desktop cascading submenu panel opened on pointer hover.
+    pub cascade: Option<CascadePanel>,
+    /// Last pointer position on the parent panel for safe-polygon hover corridor checks.
+    last_pointer: Option<Point>,
 }
 
 impl ContextMenuPopupState {
@@ -106,6 +112,8 @@ impl ContextMenuPopupState {
             view_h,
             requested_deferred: pending,
             unemitted_deferred: Vec::new(),
+            cascade: None,
+            last_pointer: None,
         };
         st.rebuild_layout();
         st.active_row = st.rows.iter().position(|r| r.kind.is_interactive());
@@ -183,17 +191,64 @@ impl ContextMenuPopupState {
             .position(|r| ly >= r.y && ly < r.y + r.height)
     }
 
-    /// Updates hovered row from pointer coordinates; returns `true` when focus changed.
+    /// Updates hovered row from pointer coordinates with safe-polygon corridor protection for
+    /// desktop cascading submenus; returns `true` when focus or cascade state changed.
     pub fn handle_pointer_move(&mut self, x: f32, y: f32) -> bool {
+        let cur = Point::new(x, y);
+        if let Some(cas) = self.cascade.as_mut()
+            && let Some(cidx) = cas.hit_test(x, y)
+        {
+            self.last_pointer = None;
+            let next = cas.rows[cidx].kind.is_interactive().then_some(cidx);
+            let changed = next != cas.active_row;
+            cas.active_row = next;
+            return changed;
+        }
+
         let next = self
             .hit_test(x, y)
             .filter(|&i| self.rows[i].kind.is_interactive());
-        if next != self.active_row {
-            self.active_row = next;
-            true
-        } else {
-            false
+
+        if let (Some(cas), Some(anchor)) = (self.cascade.as_ref(), self.last_pointer) {
+            let hovered_same_sub = next.is_some_and(|i| {
+                matches!(self.rows[i].kind, SkiaMenuRowKind::Submenu { id, .. } if id == cas.submenu_id)
+            });
+            if !hovered_same_sub && cas.holds_pointer(cur, anchor) {
+                return false;
+            }
         }
+
+        let mut changed = next != self.active_row;
+        self.active_row = next;
+        if next.is_some() {
+            self.last_pointer = Some(cur);
+        }
+
+        if let Some(idx) = next
+            && self.view_w >= 480.0
+            && let SkiaMenuRowKind::Submenu { id, .. } = self.rows[idx].kind
+        {
+            if self.cascade.as_ref().is_none_or(|c| c.submenu_id != id) {
+                let mut sub_path = self.submenu_path.clone();
+                sub_path.push(id);
+                let kids = active_level(&self.items, &sub_path);
+                let trigger_y = self.origin_y + self.rows[idx].y;
+                self.cascade = Some(CascadePanel::build(
+                    id,
+                    kids,
+                    self.origin_x,
+                    self.width,
+                    trigger_y,
+                    self.view_w,
+                    self.view_h,
+                ));
+                changed = true;
+            }
+        } else if next.is_some() && self.cascade.is_some() {
+            self.cascade = None;
+            changed = true;
+        }
+        changed
     }
 
     /// Handles a pointer click at `(x, y)`. Returns `false` when the menu should close.
@@ -205,6 +260,14 @@ impl ContextMenuPopupState {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool {
+        if let Some(cas) = self.cascade.as_ref()
+            && let Some(cidx) = cas.hit_test(x, y)
+            && let Some(row) = cas.rows.get(cidx).cloned()
+        {
+            return self.activate_row_kind(row.kind, surface, timestamp, events);
+        }
+        self.cascade = None;
+        self.last_pointer = None;
         let Some(idx) = self.hit_test(x, y) else {
             events.push_context_menu_will_close(surface, self.node, timestamp);
             events.push_context_menu_did_close(surface, self.node, timestamp);
@@ -221,6 +284,8 @@ impl ContextMenuPopupState {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool {
+        self.cascade = None;
+        self.last_pointer = None;
         match key {
             "Escape" => {
                 events.push_context_menu_will_close(surface, self.node, timestamp);
@@ -282,7 +347,17 @@ impl ContextMenuPopupState {
         let Some(row) = self.rows.get(idx).cloned() else {
             return true;
         };
-        match row.kind {
+        self.activate_row_kind(row.kind, surface, timestamp, events)
+    }
+
+    fn activate_row_kind(
+        &mut self,
+        kind: SkiaMenuRowKind,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool {
+        match kind {
             SkiaMenuRowKind::Action { id, attributes, .. } if !attributes.is_disabled() => {
                 events.push_context_menu_action(surface, self.node, timestamp, id);
                 if attributes.keeps_menu_presented() {

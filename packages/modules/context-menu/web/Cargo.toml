@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-context-menu = { workspace = true }
+nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 

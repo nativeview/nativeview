@@ -11,6 +11,7 @@
 
 #![warn(missing_docs)]
 
+pub mod cascade;
 pub mod menu;
 #[cfg(target_arch = "wasm32")]
 mod wasm;

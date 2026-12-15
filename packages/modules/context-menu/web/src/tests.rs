@@ -149,3 +149,43 @@ fn roving_focus_submenus_deferred_splicing_and_html_rendering() {
     renderer.register_table_system(ContextMenuWebSystem::new());
     let _ = renderer;
 }
+
+#[test]
+fn web_cascade_corridor_holds_diagonal_and_switches_outside_or_on_click() {
+    use crate::cascade::{CascadeHoverAction, CascadeHoverState};
+    use nativeview_layout::overlay::{Point, Rect};
+
+    let sub_rect = Rect::new(200.0, 100.0, 180.0, 200.0);
+    let mut state = CascadeHoverState::default();
+
+    // Open Export (10) on hover at (140, 116).
+    assert_eq!(
+        state.on_row_hover(Some(10), Point::new(140.0, 116.0), None),
+        CascadeHoverAction::Open(10)
+    );
+
+    // Move diagonally across Share (20) toward PDF inside Export's safe polygon -> Hold!
+    assert_eq!(
+        state.on_row_hover(Some(20), Point::new(175.0, 155.0), Some(sub_rect)),
+        CascadeHoverAction::Hold
+    );
+    assert_eq!(state.open_submenu_id(), Some(10));
+
+    // Move straight down onto Share (20) outside safe polygon -> switch immediately!
+    assert_eq!(
+        state.on_row_hover(Some(20), Point::new(115.0, 165.0), Some(sub_rect)),
+        CascadeHoverAction::Open(20)
+    );
+    assert_eq!(state.open_submenu_id(), Some(20));
+
+    // Click priority while holding corridor.
+    assert_eq!(
+        state.on_row_hover(Some(10), Point::new(140.0, 116.0), None),
+        CascadeHoverAction::Open(10)
+    );
+    assert_eq!(
+        state.on_row_hover(Some(20), Point::new(175.0, 155.0), Some(sub_rect)),
+        CascadeHoverAction::Hold
+    );
+    assert_eq!(state.on_row_click(Some(20)), CascadeHoverAction::Open(20));
+}
