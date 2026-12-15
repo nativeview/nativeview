@@ -8,15 +8,16 @@ fn main() {}
 mod native {
     use std::hint::black_box;
 
-    use criterion::{BenchmarkId, Criterion, criterion_group};
+    use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group};
     use nativeview_virtual_list::{
-        AnchorConfig, AnchorEngine, DefaultSliverCatalogs, Grid2DConfig, Grid2DLayout, GridColumns,
-        GridLayout, GridLayoutConfig, IndexCatalog, ItemKey, ItemLoadState, ItemType, LinearLayout,
-        LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig, MasonryPlacement, OverscanConfig,
-        PlacedCell, PlacedItem, Px16, Px16Sum, ReconcileTrigger, RecycleMode, RecyclePoolConfig,
-        RenderStack, SizeModel, SliverCoordinator, SliverCoordinatorConfig, SliverKind,
-        SliverSliceBuffers, StickyHeaderEngine, StickyHeaderPlacement, StickyMode, UserScrollState,
-        VelocityTracker, Viewport2D, ViewportGeometry, VirtualLayout,
+        AnchorConfig, AnchorEngine, DefaultSliverCatalogs, FenwickSizeTree, Grid2DConfig,
+        Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, IndexCatalog, ItemKey,
+        ItemLoadState, ItemType, LinearLayout, LinearLayoutConfig, MasonryLayout,
+        MasonryLayoutConfig, MasonryPlacement, OverscanConfig, PlacedCell, PlacedItem, Px16,
+        Px16Sum, ReconcileTrigger, RecycleMode, RecyclePoolConfig, RenderStack, SizeModel,
+        SliverCoordinator, SliverCoordinatorConfig, SliverKind, SliverSliceBuffers,
+        StickyHeaderEngine, StickyHeaderPlacement, StickyMode, UserScrollState, VelocityTracker,
+        Viewport2D, ViewportGeometry, VirtualLayout,
     };
 
     pub fn bench_virtual_list(c: &mut Criterion) {
@@ -341,6 +342,40 @@ mod native {
             });
         }
         sliver_group.finish();
+
+        // History prepend (50 individual prepends vs 1 batched prepend(50)) at 100k rows.
+        let mut prepend_group = c.benchmark_group("history_prepend_100k");
+        let base_tree = {
+            let mut t = FenwickSizeTree::new(100_000);
+            for j in (0..100_000).step_by(7) {
+                t.set_measured(j, Px16::from_px_u32(71));
+            }
+            t
+        };
+        let default_est = Px16::from_px_u32(42);
+        prepend_group.bench_function("batched_50", |b| {
+            b.iter_batched(
+                || base_tree.clone(),
+                |mut t| {
+                    t.prepend(50);
+                    black_box(t.total_extent(default_est))
+                },
+                BatchSize::LargeInput,
+            );
+        });
+        prepend_group.bench_function("individual_50x1", |b| {
+            b.iter_batched(
+                || base_tree.clone(),
+                |mut t| {
+                    for _ in 0..50 {
+                        t.prepend(1);
+                    }
+                    black_box(t.total_extent(default_est))
+                },
+                BatchSize::LargeInput,
+            );
+        });
+        prepend_group.finish();
     }
 
     criterion_group!(benches, bench_virtual_list);

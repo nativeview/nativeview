@@ -38,6 +38,28 @@ fn hot_paths_perform_zero_heap_allocations_at_100k() {
         "FenwickSizeTree hot path allocated: {stats_fenwick:?}"
     );
 
+    // 1b. FenwickSizeTree queries & updates AFTER prepends (non-empty `front` + `back`).
+    tree.prepend(256);
+    let (_, stats_fenwick_prepended) = measure_process_allocs(|| {
+        let len = tree.len();
+        for i in 0..200 {
+            let idx = if i % 2 == 0 { i % 256 } else { (256 + i * 499) % len };
+            tree.set_measured(idx, Px16::from_px_u32(40 + (i as u32 % 40)));
+            let _ = tree.total_extent(est);
+            let _ = tree.prefix_sum(idx, est);
+            let _ = tree.lower_bound_with_offset(Px16Sum::from_px_u64(idx as u64 * 48), est);
+            let _ = tree.lower_bound_with_gap(
+                Px16Sum::from_px_u64(idx as u64 * 56),
+                est,
+                Px16::from_px_u32(8),
+            );
+        }
+    });
+    assert_eq!(
+        stats_fenwick_prepended.allocs, 0,
+        "FenwickSizeTree post-prepend hot path allocated: {stats_fenwick_prepended:?}"
+    );
+
     // 2. SizeModel measurement + LinearLayout compute_visible + AnchorEngine reconcile.
     let mut sizes = SizeModel::new(N, est);
     let layout = LinearLayout::new(LinearLayoutConfig {

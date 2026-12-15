@@ -5,10 +5,7 @@ use crate::estimator::{
     DEFAULT_AVERAGE_WINDOW, DEFAULT_CACHE_CAPACITY, ItemKey, ItemType, LayoutSignature,
     MeasuredSizeCache, MultiTypeAverageWindow,
 };
-use crate::fenwick::{
-    FenwickSizeTree, bitset_insert_zeros, bitset_remove, bitset_truncate, get_bit, set_bit,
-    words_for_bits,
-};
+use crate::fenwick::{FenwickSizeTree, SplitBitset};
 use crate::px::{HYSTERESIS_PX16, MIN_ITEM_PX16, Px16, Px16Sum};
 
 /// Data readiness of an item, preventing unloaded skeleton placeholders from poisoning averages.
@@ -69,7 +66,7 @@ pub struct SizeModel {
     averages: MultiTypeAverageWindow,
     cache: MeasuredSizeCache,
     signature: LayoutSignature,
-    loading_bits: Vec<u64>,
+    loading_bits: SplitBitset,
     hysteresis: Px16,
     min_item_size: Px16,
 }
@@ -95,7 +92,7 @@ impl SizeModel {
             averages: MultiTypeAverageWindow::new(init_est, config.average_window),
             cache: MeasuredSizeCache::new(config.cache_capacity),
             signature: LayoutSignature::default(),
-            loading_bits: vec![0u64; words_for_bits(len)],
+            loading_bits: SplitBitset::new(len),
             hysteresis: config.hysteresis,
             min_item_size: min_item,
         }
@@ -152,7 +149,7 @@ impl SizeModel {
     /// Returns the load state of `index` (`Ready` if out of bounds).
     #[inline]
     pub fn load_state(&self, index: usize) -> ItemLoadState {
-        if index < self.tree.len() && get_bit(&self.loading_bits, index) {
+        if index < self.tree.len() && self.loading_bits.get(index) {
             ItemLoadState::Loading
         } else {
             ItemLoadState::Ready
@@ -163,7 +160,7 @@ impl SizeModel {
     #[inline]
     pub fn set_load_state(&mut self, index: usize, state: ItemLoadState) {
         if index < self.tree.len() {
-            set_bit(&mut self.loading_bits, index, state == ItemLoadState::Loading);
+            self.loading_bits.set(index, state == ItemLoadState::Loading);
         }
     }
 
@@ -220,11 +217,8 @@ impl SizeModel {
         if index >= self.tree.len() {
             return MeasurementOutcome::default();
         }
-        set_bit(
-            &mut self.loading_bits,
-            index,
-            load_state == ItemLoadState::Loading,
-        );
+        self.loading_bits
+            .set(index, load_state == ItemLoadState::Loading);
 
         let prev = self.size_of(index);
         if load_state == ItemLoadState::Loading {
@@ -362,22 +356,25 @@ impl SizeModel {
     /// Resets item count to `len` (unmeasured, all `Ready`), retaining cache and running averages.
     pub fn reset(&mut self, len: usize) {
         self.tree.reset(len);
-        self.loading_bits.clear();
-        self.loading_bits.resize(words_for_bits(len), 0);
+        self.loading_bits.reset(len);
     }
 
-    /// Appends `count` unmeasured `Ready` items.
+    /// Appends `count` unmeasured `Ready` items in amortized **O(1)** per item.
     pub fn append(&mut self, count: usize) {
         if count == 0 {
             return;
         }
         self.tree.append(count);
-        self.loading_bits.resize(words_for_bits(self.tree.len()), 0);
+        self.loading_bits.append(count);
     }
 
-    /// Prepends `count` unmeasured `Ready` items at index `0`.
+    /// Prepends `count` unmeasured `Ready` items at index `0` in amortized **O(1)** per item.
     pub fn prepend(&mut self, count: usize) {
-        self.insert_at(0, count);
+        if count == 0 {
+            return;
+        }
+        self.tree.prepend(count);
+        self.loading_bits.prepend(count);
     }
 
     /// Inserts `count` unmeasured `Ready` items at `index`.
@@ -385,10 +382,9 @@ impl SizeModel {
         if count == 0 {
             return;
         }
-        let old_len = self.tree.len();
-        let pos = index.min(old_len);
+        let pos = index.min(self.tree.len());
         self.tree.insert_at(pos, count);
-        bitset_insert_zeros(&mut self.loading_bits, old_len, pos, count);
+        self.loading_bits.insert_at(pos, count);
     }
 
     /// Removes `count` items starting at `index`.
@@ -399,7 +395,7 @@ impl SizeModel {
         }
         let actual = count.min(old_len - index);
         self.tree.remove_at(index, actual);
-        bitset_remove(&mut self.loading_bits, old_len, index, actual);
+        self.loading_bits.remove_at(index, actual);
     }
 
     /// Truncates the list to `new_len` items.
@@ -408,7 +404,7 @@ impl SizeModel {
             return;
         }
         self.tree.truncate(new_len);
-        bitset_truncate(&mut self.loading_bits, new_len);
+        self.loading_bits.truncate(new_len);
     }
 
     /// Clears all items while keeping buffers, cache, and averages warm.
