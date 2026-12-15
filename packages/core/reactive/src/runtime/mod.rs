@@ -427,6 +427,12 @@ impl ReactiveRuntime {
         self.inner.has_dirty_work()
     }
 
+    /// Returns `true` if any spawned async tasks are currently queued for polling.
+    #[inline]
+    pub fn has_ready_tasks(&self) -> bool {
+        self.inner.surface_wake.has_ready_tasks()
+    }
+
     /// Marks external dirty state (used by `core/view` for `dirty_parents` / `pending_hot_patches`).
     #[inline]
     pub fn set_external_dirty(&self, dirty: bool) {

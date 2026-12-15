@@ -20,6 +20,8 @@ use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
 mod hot_reload;
 #[cfg(feature = "devtools")]
 mod devtools;
+#[cfg(test)]
+mod tests;
 use nativeview_reactive::{
     dispose_scope, flush_with_payload, in_scope, FlushMode, FlushResult, ReactiveRuntime, ScopeId,
     SharedAtomBridge, SlabConflictPolicy, SnapshotError, StateSlab, WaitForWork, MAX_FLUSH_PASSES,
@@ -105,6 +107,10 @@ pub struct ReactiveSurface {
     active_cx_ptr: ActiveCxCell,
     root_mounted: bool,
     root_factory: Option<Box<dyn FnOnce() -> AnyView>>,
+    ever_polled_work: bool,
+    warned_unpolled_work: bool,
+    #[cfg(test)]
+    unpolled_work_warning_count: usize,
     #[cfg(any(test, feature = "probe"))]
     probe: RenderProbe,
 }
@@ -162,6 +168,10 @@ impl ReactiveSurface {
             active_cx_ptr,
             root_mounted: false,
             root_factory: Some(Box::new(move || AnyView::new(root()))),
+            ever_polled_work: false,
+            warned_unpolled_work: false,
+            #[cfg(test)]
+            unpolled_work_warning_count: 0,
             #[cfg(any(test, feature = "probe"))]
             probe: RenderProbe::default(),
         }
@@ -250,6 +260,19 @@ impl ReactiveSurface {
             || self.runtime.has_dirty_work()
     }
 
+    /// Returns `true` if any spawned async tasks (`spawn_in_scope` / `LazyView`) are currently
+    /// queued on this surface's runtime executor.
+    #[inline]
+    pub fn has_ready_tasks(&self) -> bool {
+        self.runtime.has_ready_tasks()
+    }
+
+    /// Returns `true` if the one-time unpolled-work DX warning has been emitted for this surface.
+    #[inline]
+    pub fn has_unpolled_work_warning_emitted(&self) -> bool {
+        self.warned_unpolled_work
+    }
+
     /// Marks this surface externally dirty so `poll_work` / `wait_for_work` wake for a reconcile.
     #[inline]
     pub fn mark_dirty(&self) {
@@ -310,6 +333,7 @@ impl ReactiveSurface {
     /// Polls ready async tasks and drain hooks (`SharedAtomBridge`) and arms `waker` **without**
     /// opening a `NodeStore` `Transaction`. Returns `true` iff [`Self::reconcile`] has work.
     pub fn poll_work(&mut self, waker: &Waker) -> bool {
+        self.ever_polled_work = true;
         let external = self.root_factory.is_some()
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
@@ -461,7 +485,24 @@ impl ReactiveSurface {
         backend: &mut B,
     ) -> Result<BackendApplyStats, BackendError> {
         let _ = self.reconcile(frame_id);
-        backend.commit(&self.store, &self.last_changes)
+        let stats = backend.commit(&self.store, &self.last_changes)?;
+        if !self.ever_polled_work && !self.warned_unpolled_work {
+            self.check_unpolled_work_warning();
+        }
+        Ok(stats)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_unpolled_work_warning(&mut self) {
+        if self.runtime.has_ready_tasks() {
+            self.warned_unpolled_work = true;
+            #[cfg(test)]
+            {
+                self.unpolled_work_warning_count += 1;
+            }
+            emit_unpolled_work_warning(self.surface_id);
+        }
     }
 
     /// Reconciles `frame_id` and encodes the resulting `ChangeSet` into `out` as `NV02` wire bytes.
@@ -641,5 +682,34 @@ impl Drop for ReactiveSurface {
         mount_cx.dispose_scope(ScopeId::ROOT);
         mount_cx.tx.commit_into(&mut self.last_changes);
         self.post_mount.clear();
+    }
+}
+
+fn emit_unpolled_work_warning(surface_id: SurfaceId) {
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
+    {
+        use wasm_bindgen::prelude::*;
+
+        #[wasm_bindgen(inline_js = r#"
+export function nvWarnUnpolledWork(msg) {
+  if (typeof console !== "undefined" && typeof console.warn === "function") {
+    console.warn(msg);
+  }
+}
+"#)]
+        extern "C" {
+            #[wasm_bindgen(js_name = nvWarnUnpolledWork)]
+            fn nv_warn_unpolled_work_js(msg: &str);
+        }
+
+        nv_warn_unpolled_work_js(&format!(
+            "nativeview-view: surface {surface_id:?} has queued async tasks (`spawn_in_scope` / `LazyView`) but `ReactiveSurface::poll_work()` has never been called; futures will not make progress. Use `nativeview-web-runtime` or drive `ReactiveSurface::poll_work()` + `ReactiveSurface::wait_for_work()` from your host loop."
+        ));
+    }
+    #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom")))]
+    {
+        eprintln!(
+            "nativeview-view: surface {surface_id:?} has queued async tasks (`spawn_in_scope` / `LazyView`) but `ReactiveSurface::poll_work()` has never been called; futures will not make progress. Use `nativeview-web-runtime` or drive `ReactiveSurface::poll_work()` + `ReactiveSurface::wait_for_work()` from your host loop."
+        );
     }
 }
