@@ -15,7 +15,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use nativeview_context_menu::{ContextMenuItem, ContextMenuSpec, MenuAction, MenuActionAttributes};
+use nativeview_context_menu::{
+    ContextMenuItem, ContextMenuSpec, MenuAction, MenuActionAttributes, MenuSubmenu,
+    MenuSubmenuOptions,
+};
 use nativeview_primitives::context_menu as cm;
 use nativeview_primitives::PresentationPolicy;
 use nativeview_reactive::{untrack, Callback, LocalSignal, ReadSignal};
@@ -46,7 +49,11 @@ struct StableActionIds {
 
 impl StableActionIds {
     fn sync_and_build_spec(&mut self, list: &[MenuItem]) -> ContextMenuSpec {
-        let mut actions = Vec::with_capacity(list.len());
+        ContextMenuSpec::new(self.build_items(list))
+    }
+
+    fn build_items(&mut self, list: &[MenuItem]) -> Vec<ContextMenuItem> {
+        let mut out = Vec::with_capacity(list.len());
         for it in list {
             let num = match self.str_to_num.get(&it.id).copied() {
                 Some(existing) => existing,
@@ -57,17 +64,26 @@ impl StableActionIds {
                     fresh
                 }
             };
-            self.num_to_entry.insert(num, (it.id.clone(), it.disabled));
-            let mut action = MenuAction::new(num, it.label.clone());
-            if it.disabled {
-                action = action.disabled();
+            if it.is_submenu() {
+                let kids = self.build_items(&it.children);
+                let mut sub = MenuSubmenu::new(num, it.label.clone(), kids);
+                if it.destructive {
+                    sub.options = MenuSubmenuOptions::DESTRUCTIVE;
+                }
+                out.push(ContextMenuItem::Submenu(sub));
+            } else {
+                self.num_to_entry.insert(num, (it.id.clone(), it.disabled));
+                let mut action = MenuAction::new(num, it.label.clone());
+                if it.disabled {
+                    action = action.disabled();
+                }
+                if it.destructive {
+                    action = action.destructive();
+                }
+                out.push(ContextMenuItem::Action(action));
             }
-            if it.destructive {
-                action = action.destructive();
-            }
-            actions.push(ContextMenuItem::Action(action));
         }
-        ContextMenuSpec::new(actions)
+        out
     }
 
     fn resolve_enabled(&self, native_item_id: u32) -> Option<String> {
@@ -320,5 +336,19 @@ mod tests {
         }
         assert_eq!(ids.resolve_enabled(3).as_deref(), Some("delete"));
         assert_eq!(ids.resolve_enabled(4).as_deref(), Some("share"));
+
+        // Nested submenu children map recursively to ContextMenuItem::Submenu.
+        let nested = vec![MenuItem::new("export", "Export").children(vec![
+            MenuItem::new("export_png", "PNG"),
+            MenuItem::new("export_pdf", "PDF"),
+        ])];
+        let spec3 = ids.sync_and_build_spec(&nested);
+        match &spec3.items[0] {
+            ContextMenuItem::Submenu(sub) => {
+                assert_eq!(sub.title, "Export");
+                assert_eq!(sub.items.len(), 2);
+            }
+            other => panic!("expected submenu, got {other:?}"),
+        }
     }
 }

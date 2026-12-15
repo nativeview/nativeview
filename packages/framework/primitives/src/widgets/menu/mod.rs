@@ -1,19 +1,30 @@
-//! Unstyled compound Menu primitive (`menu::{Root, Trigger, Content, Item, Separator}`) shared
-//! by dropdown menus and context menus.
+//! Unstyled compound Menu primitive (`menu::{Root, Trigger, Content, Item, Separator, Sub,
+//! SubTrigger, SubContent}`) shared by dropdown menus and context menus, with safe-polygon
+//! [`crate::hover_corridor::HoverCorridor`] support for cascading submenus.
+
+mod sub;
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
+use nativeview_abi::InteractionEvent;
 use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, CopyProp};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, OverlayLayer};
+use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction, OverlayLayer};
 use nativeview_view::{
-    component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ControlledSignal,
-    ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    component, use_controlled_signal, AnyModifier, AnyView, AriaProps, ChildrenFn,
+    ControlledSignal, ModifierList, Node, OptProp, OptTextProp, Prop, Show, TypedEventModifier,
+    View,
 };
 
+#[cfg(feature = "overlays")]
+use crate::hover_corridor::PointerSample;
 use crate::id::use_instance_id;
 use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close, CloseLatch};
 use crate::pressable::Pressable;
+
+pub use self::sub::{provide_menu_level, Sub, SubContent, SubTrigger};
+use self::sub::{MenuLevel, PendingSubHover};
 
 #[derive(Clone)]
 struct MenuContext {
@@ -132,7 +143,19 @@ pub fn Content(
         move || ctx.as_ref().is_some_and(|c| c.open.get())
     }));
     Show::new(is_open, move || {
+        let level = MenuLevel::new();
+        provide_context(level.clone());
         let mut mods = ModifierList::new();
+        #[cfg(feature = "overlays")]
+        {
+            let lvl_move = level.clone();
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerMove,
+                listener: Rc::new(move |cx| {
+                    lvl_move.on_panel_move(PointerSample::from_event(cx.event()));
+                }),
+            }));
+        }
         let mut cid = None;
         let mut close_hook = None;
         if let Some(c) = ctx.as_ref() {
@@ -185,6 +208,7 @@ pub fn Item(
     children: AnyView,
 ) -> impl View {
     let ctx = try_use_context::<MenuContext>();
+    let level = try_use_context::<MenuLevel>();
     let on_press = Callback::new(move |()| {
         if let Some(cb) = on_select {
             let _ = cb.try_call(());
@@ -196,6 +220,50 @@ pub fn Item(
         }
     });
 
+    let mut mods = ModifierList::new();
+    if let Some(lvl) = level {
+        let lvl_enter = lvl.clone();
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::PointerEnter,
+            listener: Rc::new(move |cx| {
+                let h = PendingSubHover {
+                    submenu_id: None,
+                    open_sub: None,
+                };
+                #[cfg(feature = "overlays")]
+                lvl_enter.on_item_enter(PointerSample::from_event(cx.event()), h);
+                #[cfg(not(feature = "overlays"))]
+                {
+                    let _ = cx;
+                    lvl_enter.commit(h);
+                }
+            }),
+        }));
+        #[cfg(feature = "overlays")]
+        {
+            let lvl_move = lvl.clone();
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerMove,
+                listener: Rc::new(move |cx| {
+                    lvl_move.on_panel_move(PointerSample::from_event(cx.event()));
+                }),
+            }));
+            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::PointerDown,
+                listener: Rc::new(move |cx| {
+                    lvl.on_item_down(
+                        cx.event().pointer_id(),
+                        PendingSubHover {
+                            submenu_id: None,
+                            open_sub: None,
+                        },
+                    );
+                }),
+            }));
+        }
+    }
+    mods.extend_list(with);
+
     Pressable::builder()
         .disabled(disabled)
         .role(AriaRole::MenuItem)
@@ -204,7 +272,7 @@ pub fn Item(
         .data_slot("menu-item")
         .class(class)
         .nv_style(nv_style)
-        .with(with)
+        .with(mods)
         .children(children)
         .build()
 }

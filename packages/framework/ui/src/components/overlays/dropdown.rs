@@ -11,14 +11,15 @@ use nativeview_store::ValidatedEvent;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction, OverlayLayer};
 use nativeview_view::{
-    component, AriaProps, EventCx, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, TypedEventModifier, View, WhenModifier,
+    component, AnyView, AriaProps, ChildrenFn, EventCx, For, ModifierList, Node, OptProp,
+    OptTextProp, Prop, Show, Text, TextProp, TypedEventModifier, View, WhenModifier,
 };
 
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::overlays::close::{use_close_latch_with, CloseLatch};
+use crate::components::overlays::dropdown_sub::render_dropdown_sub_items;
 use crate::components::overlays::{
     anchored_position_data, apply_anchored_viewport_bounds, resolve_anchored_position,
 };
@@ -30,7 +31,7 @@ use crate::recipes::{
 };
 use crate::theme::{use_theme, Layer};
 
-/// Item entry rendered inside [`DropdownMenu`].
+/// Item entry rendered inside [`DropdownMenu`] (and [`crate::ContextMenu`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
     /// Stable identifier passed to `on_select` when activated.
@@ -41,16 +42,19 @@ pub struct MenuItem {
     pub disabled: bool,
     /// When `true`, renders the label using the danger/error text color.
     pub destructive: bool,
+    /// Optional nested submenu items (empty for leaf actions).
+    pub children: Vec<MenuItem>,
 }
 
 impl MenuItem {
-    /// Creates an enabled, non-destructive menu item.
+    /// Creates an enabled, non-destructive leaf menu item.
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
             disabled: false,
             destructive: false,
+            children: Vec::new(),
         }
     }
 
@@ -64,6 +68,18 @@ impl MenuItem {
     pub fn destructive(mut self, destructive: bool) -> Self {
         self.destructive = destructive;
         self
+    }
+
+    /// Attaches nested submenu items, turning this entry into a cascading submenu trigger.
+    pub fn children(mut self, children: impl Into<Vec<MenuItem>>) -> Self {
+        self.children = children.into();
+        self
+    }
+
+    /// Returns `true` when this entry hosts a nested submenu.
+    #[inline]
+    pub fn is_submenu(&self) -> bool {
+        !self.children.is_empty()
     }
 }
 
@@ -167,6 +183,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
             let sc_panel = content_slot.clone();
             let si_panel = item_slot.clone();
             let sil_panel = item_label_slot.clone();
+            nativeview_primitives::menu::provide_menu_level();
 
             let compute_pos = move || {
                 let theme = use_theme();
@@ -198,6 +215,7 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                 )
             });
 
+            let sc_for_items = sc_panel.clone();
             let items_list = For::new(
                 Prop::Derived(Box::new(move || {
                     items_copy.with(|v| v.iter().cloned().enumerate().collect::<Vec<_>>())
@@ -243,33 +261,97 @@ pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                             label_spec.merge(sil_row.clone())
                         });
 
-                    Pressable::builder()
-                        .id(item_test_id.clone())
-                        .test_id(item_test_id)
-                        .data_slot("dropdown-menu-item")
-                        .aria_role(AriaRole::MenuItem)
-                        .disabled(Prop::Derived(Box::new(is_disabled)))
-                        .tab_index(OptProp::Derived(Box::new(move || {
-                            Some(roving.with(|r| r.tab_index_for(idx_get())) as i16)
-                        })))
-                        .activation_keys(PressActivationKeys::None)
-                        .class(Prop::Derived(Box::new(item_class)))
-                        .on_press(move |()| {
-                            let (cur_idx, item_disabled) =
-                                untrack(|| row.with(|(i, it)| (*i, it.disabled)));
-                            if !item_disabled && latch.is_open() {
-                                roving.with_mut(|r| {
-                                    let _ = r.set_active_index(cur_idx);
-                                });
-                                if let Some(handler) = on_select {
-                                    let _ = handler.try_call(item_id.clone());
+                    let is_submenu = row.peek().1.is_submenu();
+                    if is_submenu {
+                        let sub_children = row.peek().1.children;
+                        let sub_id = format!("{b_id}-sub-{item_id}");
+                        let sub_content_tid = format!("{b_id}-sub-content-{item_id}");
+                        let sc_sub = sc_for_items.clone();
+                        let sc_sub_cls = sc_sub.clone();
+                        let si_sub = si_panel.clone();
+                        let sil_sub = sil_panel.clone();
+                        let b_sub = b_id.clone();
+                        let trigger_body = Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .flex_row()
+                                    .justify_content(
+                                        nativeview_tables::tables::JustifyContent::SpaceBetween
+                                            .into(),
+                                    )
+                                    .align_items(
+                                        nativeview_tables::tables::AlignItems::Center.into(),
+                                    )
+                                    .width(nativeview_abi::Dimension::Percent(100.0)),
+                            )
+                            .child(label_text)
+                            .child(Text("\u{25B8}"));
+                        return AnyView::new(
+                            nativeview_primitives::menu::Sub::builder()
+                                .id(sub_id)
+                                .children(AnyView::new((
+                                    nativeview_primitives::menu::SubTrigger::builder()
+                                        .test_id(item_test_id)
+                                        .disabled(Prop::Derived(Box::new(is_disabled)))
+                                        .class(Prop::Derived(Box::new(item_class)))
+                                        .children(AnyView::new(trigger_body))
+                                        .build(),
+                                    nativeview_primitives::menu::SubContent::builder()
+                                        .test_id(sub_content_tid)
+                                        .class(Prop::Derived(Box::new(move || {
+                                            let (content_spec, _, _) =
+                                                resolve_panel_slots(false, false, false);
+                                            content_spec.merge(sc_sub_cls.clone())
+                                        })))
+                                        .nv_style(TypedStyle::new().z_index(Layer::Popover.z()))
+                                        .children(ChildrenFn::new(move || {
+                                            render_dropdown_sub_items(
+                                                &sub_children,
+                                                &b_sub,
+                                                &sc_sub,
+                                                &si_sub,
+                                                &sil_sub,
+                                                resolve_panel_slots,
+                                                latch,
+                                                on_select,
+                                                on_open_change,
+                                            )
+                                        }))
+                                        .build(),
+                                )))
+                                .build(),
+                        );
+                    }
+
+                    AnyView::new(
+                        Pressable::builder()
+                            .id(item_test_id.clone())
+                            .test_id(item_test_id)
+                            .data_slot("dropdown-menu-item")
+                            .aria_role(AriaRole::MenuItem)
+                            .disabled(Prop::Derived(Box::new(is_disabled)))
+                            .tab_index(OptProp::Derived(Box::new(move || {
+                                Some(roving.with(|r| r.tab_index_for(idx_get())) as i16)
+                            })))
+                            .activation_keys(PressActivationKeys::None)
+                            .class(Prop::Derived(Box::new(item_class)))
+                            .on_press(move |()| {
+                                let (cur_idx, item_disabled) =
+                                    untrack(|| row.with(|(i, it)| (*i, it.disabled)));
+                                if !item_disabled && latch.is_open() {
+                                    roving.with_mut(|r| {
+                                        let _ = r.set_active_index(cur_idx);
+                                    });
+                                    if let Some(handler) = on_select {
+                                        let _ = handler.try_call(item_id.clone());
+                                    }
+                                    let _ = latch.close(on_open_change);
                                 }
-                                let _ = latch.close(on_open_change);
-                            }
-                        })
-                        .with(key_mods)
-                        .children(label_text)
-                        .build()
+                            })
+                            .with(key_mods)
+                            .children(label_text)
+                            .build(),
+                    )
                 },
             );
 
