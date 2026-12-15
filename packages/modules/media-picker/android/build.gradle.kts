@@ -8,8 +8,6 @@ version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
 
 // The generated `io.github.nativeview.hybrid.HybridMediaPickerHost` (`nv codegen abi`) needs the static Java
 // host runtime (`io.github.nativeview.host`).
-val nvRepoRoot = projectDir.resolve("../../../..").canonicalFile
-
 android {
     namespace = "io.github.nativeview.mediapicker"
     compileSdk = 35
@@ -27,10 +25,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-
-    sourceSets.getByName("main").java.srcDir(nvRepoRoot.resolve("packages/core/host-java/src/main/java"))
 }
 
 dependencies {
+    api("io.github.nativeview:nativeview-host-java")
     testImplementation("junit:junit:4.13.2")
 }

@@ -503,7 +503,7 @@ class ColorPickerViewComponent final : public nv::apple::NativeViewComponent {
       well.nvFocusHost = ctx.host;
       well.nvActionTarget = target;
       well.nvSupportsAlpha = props.supports_alpha ? YES : NO;
-      if (@available(macOS 13.0, *)) {
+      if (@available(macOS 14.0, *)) {
         well.supportsAlpha = props.supports_alpha ? YES : NO;
       }
       if (well.active && [NSColorPanel sharedColorPanelExists]) {

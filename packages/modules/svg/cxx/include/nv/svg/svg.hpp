@@ -249,10 +249,14 @@ struct ShapePaint {
   const bool fill_grad = (op.flags & kPaintFillGradient) != 0u;
   const bool stroke_grad = (op.flags & kPaintStrokeGradient) != 0u;
   const bool strokes = op.stroke_width > 0.0f;
-  const std::optional<SvgColor> fill =
-      (!fill_grad && (op.flags & kPaintFill) != 0u) ? std::optional(op.fill) : std::nullopt;
-  const std::optional<SvgColor> stroke =
-      (strokes && !stroke_grad && (op.flags & kPaintStroke) != 0u) ? std::optional(op.stroke) : std::nullopt;
+  std::optional<SvgColor> fill;
+  if (!fill_grad && (op.flags & kPaintFill) != 0u) {
+    fill.emplace(op.fill);
+  }
+  std::optional<SvgColor> stroke;
+  if (strokes && !stroke_grad && (op.flags & kPaintStroke) != 0u) {
+    stroke.emplace(op.stroke);
+  }
   return tinted(ShapePaint{fill, stroke, op.stroke_width, (op.flags & kPaintEvenOdd) != 0u,
                            (op.flags & kPaintFillCurrentColor) != 0u, (op.flags & kPaintStrokeCurrentColor) != 0u,
                            decode_stroke_cap(op.flags), decode_stroke_join(op.flags), std::nullopt, std::nullopt, {}},

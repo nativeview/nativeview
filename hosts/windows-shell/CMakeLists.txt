@@ -165,13 +165,16 @@ if(WIN32)
       "$<TARGET_FILE_DIR:nv_windows_shell>"
     COMMENT "Staging nativeview_accessibility_windows.dll next to nv_windows_shell"
   )
-  if(TARGET nv::image_cache_cabi)
-    add_custom_command(TARGET nv_windows_shell POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:nv::image_cache_cabi>"
-        "$<TARGET_FILE_DIR:nv_windows_shell>"
-      COMMENT "Staging nativeview_image.dll next to nv_windows_shell"
-    )
+  if(TARGET nv_image_cache_cabi)
+    get_target_property(_nv_img_cabi_type nv_image_cache_cabi TYPE)
+    if(_nv_img_cabi_type STREQUAL "SHARED_LIBRARY")
+      add_custom_command(TARGET nv_windows_shell POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "$<TARGET_FILE:nv::image_cache_cabi>"
+          "$<TARGET_FILE_DIR:nv_windows_shell>"
+        COMMENT "Staging nativeview_image.dll next to nv_windows_shell"
+      )
+    endif()
   endif()
 endif()
 
@@ -216,13 +219,16 @@ if(WIN32)
       "$<TARGET_FILE_DIR:nv_windows_shell_test>"
     COMMENT "Staging nativeview_accessibility_windows.dll next to nv_windows_shell_test"
   )
-  if(TARGET nv::image_cache_cabi)
-    add_custom_command(TARGET nv_windows_shell_test POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:nv::image_cache_cabi>"
-        "$<TARGET_FILE_DIR:nv_windows_shell_test>"
-      COMMENT "Staging nativeview_image.dll next to nv_windows_shell_test"
-    )
+  if(TARGET nv_image_cache_cabi)
+    get_target_property(_nv_img_cabi_type nv_image_cache_cabi TYPE)
+    if(_nv_img_cabi_type STREQUAL "SHARED_LIBRARY")
+      add_custom_command(TARGET nv_windows_shell_test POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "$<TARGET_FILE:nv::image_cache_cabi>"
+          "$<TARGET_FILE_DIR:nv_windows_shell_test>"
+        COMMENT "Staging nativeview_image.dll next to nv_windows_shell_test"
+      )
+    endif()
   endif()
 endif()
 nv_set_desktop_warnings(nv_windows_shell_test)
