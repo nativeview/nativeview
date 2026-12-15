@@ -227,7 +227,7 @@ fn nv_cargo_routes_through_forge_when_installed_and_falls_back_cleanly() {
             .env("NV_REPO_TOOL", common::NV_REPO)
             .env_remove("CI")
             .env_remove("NV_NO_FORGE")
-            .env_remove("NV_FORGE_BACKEND")
+            .env_remove("NV_FORGE_LLVM")
             .env_remove("LAND_RUNNER")
             .env_remove("LAND_BASE")
             .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
@@ -237,17 +237,17 @@ fn nv_cargo_routes_through_forge_when_installed_and_falls_back_cleanly() {
         run_cmd(cmd, None)
     };
 
-    // Forge with nextest support routes build, nextest, and doctests through `forge +<tc> --llvm`.
+    // Forge with nextest support routes build, nextest, and doctests through `forge +<tc>`.
     let with_nextest = run_with("usage: forge build | test | nextest | check", &[]);
     assert_eq!(with_nextest.code, 0, "{}", with_nextest.all());
-    assert!(with_nextest.stdout.contains("forge +1.98.1 --llvm build --locked -p nativeview-example-kitchen-sink"), "{}", with_nextest.stdout);
-    assert!(with_nextest.stdout.contains("forge +1.98.1 --llvm nextest run --locked"), "{}", with_nextest.stdout);
+    assert!(with_nextest.stdout.contains("forge +1.100.1 build --locked -p nativeview-example-kitchen-sink"), "{}", with_nextest.stdout);
+    assert!(with_nextest.stdout.contains("forge +1.100.1 nextest run --locked"), "{}", with_nextest.stdout);
     assert!(!with_nextest.stdout.lines().any(|l| l.starts_with("cargo ")), "{}", with_nextest.stdout);
 
     // Stock Forge without nextest support falls back to `cargo` for nextest only.
     let stock = run_with("usage: forge build | test | check", &[]);
     assert_eq!(stock.code, 0, "{}", stock.all());
-    assert!(stock.stdout.contains("forge +1.98.1 --llvm build --locked"), "{}", stock.stdout);
+    assert!(stock.stdout.contains("forge +1.100.1 build --locked"), "{}", stock.stdout);
     assert!(stock.stdout.contains("cargo nextest run --locked"), "{}", stock.stdout);
 
     // CI stays on plain `cargo` (GHCR OCI kache).
@@ -255,11 +255,11 @@ fn nv_cargo_routes_through_forge_when_installed_and_falls_back_cleanly() {
     assert_eq!(ci.code, 0, "{}", ci.all());
     assert!(!ci.stdout.lines().any(|l| l.starts_with("forge ")), "{}", ci.stdout);
 
-    // NV_FORGE_BACKEND=1 invokes Forge's native codegen backend without `--llvm`.
-    let native = run_with("usage: forge build | test | nextest | check", &[("NV_FORGE_BACKEND", "1")]);
-    assert_eq!(native.code, 0, "{}", native.all());
-    assert!(native.stdout.contains("forge build --locked -p nativeview-example-kitchen-sink"), "{}", native.stdout);
-    assert!(native.stdout.contains("forge nextest run --locked"), "{}", native.stdout);
+    // NV_FORGE_LLVM=1 passes `--llvm` while keeping Forge's shared store.
+    let llvm = run_with("usage: forge build | test | nextest | check", &[("NV_FORGE_LLVM", "1")]);
+    assert_eq!(llvm.code, 0, "{}", llvm.all());
+    assert!(llvm.stdout.contains("forge +1.100.1 --llvm build --locked -p nativeview-example-kitchen-sink"), "{}", llvm.stdout);
+    assert!(llvm.stdout.contains("forge +1.100.1 --llvm nextest run --locked"), "{}", llvm.stdout);
 }
 
 #[test]

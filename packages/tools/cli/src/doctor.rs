@@ -151,7 +151,7 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         fs::write(
             tmp.join("rust-toolchain.toml"),
-            "[toolchain]\nchannel = \"1.98.1\"\n",
+            "[toolchain]\nchannel = \"1.100.1\"\n",
         )
         .unwrap();
         let cargo_cfg = tmp.join("config.toml");
@@ -174,7 +174,7 @@ mod tests {
                 _ => None,
             },
         );
-        assert!(section.contains("[WARN] Toolchain      expected 1.98.1"), "{section}");
+        assert!(section.contains("[WARN] Toolchain      expected 1.100.1"), "{section}");
         assert!(section.contains("[OK]   Remote Cache   bucket=nv-cdn"), "{section}");
         assert!(section.contains("[WARN] Cargo Flags") && section.contains("/opt/custom/bin/ld"), "{section}");
         let _ = fs::remove_dir_all(&tmp);

@@ -1,9 +1,8 @@
 # Shared Cargo wrapper for local repository scripts.
 # Outside CI (unless `NV_NO_FORGE=1`), when `forge` is on PATH, routes Cargo
-# invocations through `forge +<pinned-toolchain> --llvm` so builds share the
-# machine-wide BLAKE3 CoW store and memory-aware scheduler without hitting
-# `kache` hangs/incremental-dir corruption. Set `NV_FORGE_BACKEND=1` to use
-# Forge's native LLVM-free codegen backend instead of `--llvm`.
+# invocations through `forge +<pinned-toolchain>` (native LLVM-free backend +
+# BLAKE3 CoW shared store + memory-aware scheduler, bypassing `kache`). Set
+# `NV_FORGE_LLVM=1` to compile with LLVM (`--llvm`) while keeping Forge's store.
 
 NV_CARGO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 _NV_FORGE_NEXTEST=""
@@ -75,17 +74,11 @@ nv_run_nice() {
 nv_cargo() {
   nv_apply_local_resource_caps
   if nv_use_forge "${1:-}"; then
-    if [ "${NV_FORGE_BACKEND:-0}" = "1" ]; then
-      nv_run_nice forge "$@"
-    else
-      local tc
-      tc="$(nv_pinned_toolchain)"
-      if [ -n "$tc" ]; then
-        nv_run_nice forge "+$tc" --llvm "$@"
-      else
-        nv_run_nice forge --llvm "$@"
-      fi
-    fi
+    local tc args=()
+    tc="$(nv_pinned_toolchain)"
+    [ -n "$tc" ] && args+=("+$tc")
+    [ "${NV_FORGE_LLVM:-0}" = "1" ] && args+=(--llvm)
+    nv_run_nice forge "${args[@]}" "$@"
   else
     nv_run_nice cargo "$@"
   fi
@@ -98,17 +91,11 @@ nv_cargo_exec() {
     prefix=(nice -n 10)
   fi
   if nv_use_forge "${1:-}"; then
-    if [ "${NV_FORGE_BACKEND:-0}" = "1" ]; then
-      exec "${prefix[@]}" forge "$@"
-    else
-      local tc
-      tc="$(nv_pinned_toolchain)"
-      if [ -n "$tc" ]; then
-        exec "${prefix[@]}" forge "+$tc" --llvm "$@"
-      else
-        exec "${prefix[@]}" forge --llvm "$@"
-      fi
-    fi
+    local tc args=()
+    tc="$(nv_pinned_toolchain)"
+    [ -n "$tc" ] && args+=("+$tc")
+    [ "${NV_FORGE_LLVM:-0}" = "1" ] && args+=(--llvm)
+    exec "${prefix[@]}" forge "${args[@]}" "$@"
   else
     exec "${prefix[@]}" cargo "$@"
   fi

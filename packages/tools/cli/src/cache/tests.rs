@@ -241,7 +241,7 @@ fn check_toolchain_parity_and_doctor_lines_cover_oci_s3_and_empty_oci_env_warnin
     let tmp = mk_tmp("status");
     fs::write(
         tmp.join("rust-toolchain.toml"),
-        render_rust_toolchain_toml("1.98.1"),
+        render_rust_toolchain_toml("1.100.1"),
     )
     .unwrap();
     write_kache_config(
@@ -260,14 +260,14 @@ fn check_toolchain_parity_and_doctor_lines_cover_oci_s3_and_empty_oci_env_warnin
         &tmp,
         Some(&cargo_cfg),
         None,
-        Some("rustc 1.98.1 (abcdef123 2026-11-12)"),
+        Some("rustc 1.100.1 (abcdef123 2026-11-12)"),
         Some("kache 2.5.0"),
         &env_map(&[]),
     );
     let joined = lines.join("\n");
     assert!(joined.contains("[OK]   kache          kache 2.5.0"), "{joined}");
     assert!(joined.contains("[OK]   RUSTC_WRAPPER  kache"), "{joined}");
-    assert!(joined.contains("[OK]   Toolchain      1.98.1 matches"), "{joined}");
+    assert!(joined.contains("[OK]   Toolchain      1.100.1 matches"), "{joined}");
     assert!(
         joined.contains(
             "type=oci repository=ghcr.io/nativeview/kache-cache prefix=nativeview/v1 (read-only, anonymous"
@@ -285,7 +285,7 @@ fn check_toolchain_parity_and_doctor_lines_cover_oci_s3_and_empty_oci_env_warnin
         &tmp,
         None,
         None,
-        Some("rustc 1.98.1 (abcdef123 2026-11-12)"),
+        Some("rustc 1.100.1 (abcdef123 2026-11-12)"),
         Some("kache 2.5.0"),
         &env_map(&[("KACHE_OCI_PASSWORD", "")]),
     )
@@ -300,7 +300,7 @@ fn check_toolchain_parity_and_doctor_lines_cover_oci_s3_and_empty_oci_env_warnin
         &tmp,
         None,
         None,
-        Some("rustc 1.98.1 (abcdef123 2026-11-12)"),
+        Some("rustc 1.100.1 (abcdef123 2026-11-12)"),
         Some("kache 2.5.0"),
         &env_map(&[("KACHE_OCI_TOKEN", "ghp_test")]),
     )
@@ -308,11 +308,11 @@ fn check_toolchain_parity_and_doctor_lines_cover_oci_s3_and_empty_oci_env_warnin
     assert!(auth_oci.contains("(read-only, authenticated"), "{auth_oci}");
 
     assert!(matches!(
-        check_toolchain_parity("1.98.1", Some("rustc 1.97.0 (deadbeef 2026-09-01)")),
+        check_toolchain_parity("1.100.1", Some("rustc 1.97.0 (deadbeef 2026-09-01)")),
         ToolchainParity::Mismatch { .. }
     ));
     assert!(matches!(
-        check_toolchain_parity("1.98.1", None),
+        check_toolchain_parity("1.100.1", None),
         ToolchainParity::RustcMissing { .. }
     ));
     assert_eq!(
@@ -403,7 +403,7 @@ fn doctor_lines_handle_empty_env_disable_and_partial_env_merge() {
         &tmp,
         None,
         Some(&user_cfg),
-        Some("rustc 1.98.1 (abcdef 2026-11-12)"),
+        Some("rustc 1.100.1 (abcdef 2026-11-12)"),
         Some("kache 2.5.0"),
         &env_map(&[("KACHE_S3_BUCKET", "")]),
     )
@@ -419,7 +419,7 @@ fn doctor_lines_handle_empty_env_disable_and_partial_env_merge() {
         &tmp,
         None,
         Some(&user_cfg),
-        Some("rustc 1.98.1 (abcdef 2026-11-12)"),
+        Some("rustc 1.100.1 (abcdef 2026-11-12)"),
         Some("kache 2.5.0"),
         &env_map(&[("KACHE_S3_BUCKET", "override-bucket")]),
     )
@@ -585,7 +585,7 @@ fn cache_pull_plan_skips_sync_for_oci_unless_all_and_handles_s3_public_cdn() {
         &tmp,
         None,
         None,
-        Some("rustc 1.98.1 (abcdef 2026-11-12)"),
+        Some("rustc 1.100.1 (abcdef 2026-11-12)"),
         Some("kache 2.5.0"),
         &env_map(&[("NV_CACHE_PUBLIC", "1")]),
     )
