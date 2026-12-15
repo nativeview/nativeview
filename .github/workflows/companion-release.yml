@@ -116,7 +116,7 @@ jobs:
           echo "Resolved Companion release tag=$TAG version=$VERSION prerelease=$PRERELEASE dry_run=$DRY_RUN"
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -187,7 +187,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain (macOS arm64 + x64)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 
@@ -293,7 +293,7 @@ jobs:
               -DNV_SKIP_CODEGEN=ON \
               -DNV_ENABLE_COMPANION=ON \
               -DNV_HOST_SANITIZE=OFF \
-              -DNV_MODULES="blur;button;camera;canvas;charts;checkbox;color-picker;date-picker;date-text;gauge;gpu-canvas;http;image;native-component;notifications;progress;segmented-control;select;shader;share;slider;splash;stepper;svg;text-input;time-picker;toggle;video;web-auth;webview" \
+              -DNV_MODULES="blur;button;camera;canvas;charts;checkbox;color-picker;date-picker;date-text;gauge;gpu-canvas;image;native-component;notifications;progress;segmented-control;select;shader;share;slider;splash;stepper;svg;text-input;time-picker;toggle;video;web-auth;webview" \
               -DNV_RUNTIME_PREBUILT_LIB="${PWD}/target/${TARGET}/release/libnv_companion_runtime.a" \
               -DCMAKE_C_COMPILER=/usr/bin/clang \
               -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
@@ -349,7 +349,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain (iOS device + Simulator)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
 
@@ -506,7 +506,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain (Android arm64-v8a + x86_64)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: aarch64-linux-android, x86_64-linux-android
 
@@ -643,7 +643,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain (Windows x64)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: x86_64-pc-windows-msvc
 
@@ -806,7 +806,6 @@ jobs:
     name: Stage 2 · Linux AppImage (${{ matrix.arch }})
     needs: verify-and-codegen
     runs-on: ${{ matrix.os }}
-    environment: ${{ needs.verify-and-codegen.outputs.dry_run == 'true' && '' || 'release' }}
     permissions:
       contents: read
     strategy:
@@ -824,7 +823,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain (Linux ${{ matrix.arch }})
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: ${{ matrix.target }}
 
@@ -877,35 +876,6 @@ jobs:
           tar -xzf dist/generated-abi/generated-abi.tar.gz
           test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
 
-      - name: Configure optional GPG signing key
-        id: gpg-sign
-        shell: bash
-        env:
-          GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-        run: |
-          set -euo pipefail
-          if [ -n "${GPG_SIGNING_KEY:-}" ]; then
-            GPG_HOME="${RUNNER_TEMP}/gnupg-companion"
-            mkdir -p "$GPG_HOME"
-            chmod 700 "$GPG_HOME"
-            KEY_DATA="$GPG_SIGNING_KEY"
-            if [[ "$KEY_DATA" != *"-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]; then
-              KEY_DATA="$(printf '%s' "$KEY_DATA" | tr -d '[:space:]' | base64 --decode)"
-            fi
-            GNUPGHOME="$GPG_HOME" gpg --batch --import <<< "$KEY_DATA"
-            KEY_FPR="$(GNUPGHOME="$GPG_HOME" gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
-            {
-              echo "GNUPGHOME=${GPG_HOME}"
-              echo "NV_SIGN_LINUX_GPG_KEY=${KEY_FPR}"
-              echo "GPG_PASSPHRASE=${GPG_PASSPHRASE:-}"
-            } >> "$GITHUB_ENV"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::GPG_SIGNING_KEY unset; building unsigned Linux .AppImage fallback."
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Build & package Linux Companion .AppImage
         shell: bash
         env:
@@ -918,20 +888,12 @@ jobs:
           cargo run --locked --release -p nativeview-cli --bin nv -- \
             build examples/companion --companion --release -t linux --out dist/companion-linux
 
-      - name: Clean up temporary GPG homedir
-        if: always()
-        shell: bash
-        run: |
-          set +e
-          rm -rf "${RUNNER_TEMP}/gnupg-companion"
-
       - name: Upload Linux Companion artifacts
         uses: actions/upload-artifact@v4
         with:
           name: companion-linux-${{ matrix.arch }}
           path: |
             dist/companion-linux/*.AppImage
-            dist/companion-linux/*.AppImage.asc
           if-no-files-found: error
           overwrite: true
 
@@ -961,6 +923,35 @@ jobs:
           pattern: companion-*
           merge-multiple: true
           path: release-assets
+
+      - name: Sign Linux .AppImage artifacts with GPG (if configured)
+        shell: bash
+        env:
+          GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GPG_SIGNING_KEY:-}" ]; then
+            echo "::notice::GPG_SIGNING_KEY unset; publishing Linux .AppImage artifacts without .asc signatures."
+            exit 0
+          fi
+          GPG_HOME="${RUNNER_TEMP}/gnupg-companion"
+          mkdir -p "$GPG_HOME"
+          chmod 700 "$GPG_HOME"
+          trap 'rm -rf "$GPG_HOME"' EXIT
+          KEY_DATA="$GPG_SIGNING_KEY"
+          if [[ "$KEY_DATA" != *"-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]; then
+            KEY_DATA="$(printf '%s' "$KEY_DATA" | tr -d '[:space:]' | base64 --decode)"
+          fi
+          GNUPGHOME="$GPG_HOME" gpg --batch --import <<< "$KEY_DATA"
+          KEY_FPR="$(GNUPGHOME="$GPG_HOME" gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          for appimage in release-assets/*.AppImage; do
+            [ -f "$appimage" ] || continue
+            GNUPGHOME="$GPG_HOME" gpg --batch --yes --armor --detach-sign \
+              --pinentry-mode loopback --passphrase "${GPG_PASSPHRASE:-}" \
+              --local-user "$KEY_FPR" \
+              --output "${appimage}.asc" "$appimage"
+          done
 
       - name: Generate and verify SHA256SUMS-companion.txt
         shell: bash

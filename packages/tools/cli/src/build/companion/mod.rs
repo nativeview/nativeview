@@ -66,7 +66,6 @@ pub(crate) const COMPANION_HOST_MODULES: &[&str] = &[
     "date-text",
     "gauge",
     "gpu-canvas",
-    "http",
     "image",
     "native-component",
     "notifications",
