@@ -441,7 +441,7 @@ void test_a11y_action_epoch_validation_and_batch_drain() {
 
   uint32_t live_provider_scene_epoch = 0u;
   uint32_t live_provider_store_epoch = 0u;
-  host.set_on_scene_sync([&](const host::RuntimeSceneGuard& g) {
+  host.set_on_scene_sync([&](const h::RuntimeSceneGuard& g) {
     const uint32_t se = g.reader().scene_epoch();
     if (live_provider_store_epoch == 0u) {
       live_provider_scene_epoch = se;
@@ -462,13 +462,17 @@ void test_a11y_action_epoch_validation_and_batch_drain() {
   const uint32_t store1 = live_provider_store_epoch;
   NV_CHECK(store1 == 1u);
 
-  // 1. Queued action paused across a same-window scene replacement that reuses `CounterApp::kIncrement`.
-  const WinA11yAction stale_click{
-      .node_id = CounterApp::kIncrement,
-      .scene_epoch = epoch1,
-      .store_epoch = store1,
-      .kind = WinA11yActionKind::Click,
+  const auto make_click = [](uint32_t node_id, uint32_t scene_epoch, uint32_t store_epoch) {
+    WinA11yAction act{};
+    act.node_id = node_id;
+    act.scene_epoch = scene_epoch;
+    act.store_epoch = store_epoch;
+    act.kind = WinA11yActionKind::Click;
+    return act;
   };
+
+  // 1. Queued action paused across a same-window scene replacement that reuses `CounterApp::kIncrement`.
+  const WinA11yAction stale_click = make_click(CounterApp::kIncrement, epoch1, store1);
   NV_CHECK(is_a11y_action_live(host, stale_click, provider_live));
 
   // Replace the scene on the same host -> new `scene_epoch`, identical `NodeId`s, count reset to 0.
@@ -488,10 +492,8 @@ void test_a11y_action_epoch_validation_and_batch_drain() {
 
   // 2. Two-item batch where item 1 triggers a scene replacement mid-drain: item 1 runs, item 2 drops.
   const WinA11yAction batch_two[] = {
-      WinA11yAction{.node_id = CounterApp::kIncrement, .scene_epoch = epoch2, .store_epoch = store2,
-                    .kind = WinA11yActionKind::Click},
-      WinA11yAction{.node_id = CounterApp::kIncrement, .scene_epoch = epoch2, .store_epoch = store2,
-                    .kind = WinA11yActionKind::Click},
+      make_click(CounterApp::kIncrement, epoch2, store2),
+      make_click(CounterApp::kIncrement, epoch2, store2),
   };
   size_t batch_invocations = 0u;
   const size_t batch_ran = drain_a11y_action_batch(
@@ -512,14 +514,11 @@ void test_a11y_action_epoch_validation_and_batch_drain() {
   const uint32_t store3 = live_provider_store_epoch;
   NV_CHECK(store3 == 3u);
 
-  const WinA11yAction zero_store{
-      .node_id = CounterApp::kIncrement, .scene_epoch = epoch3, .store_epoch = 0u,
-      .kind = WinA11yActionKind::Click};
+  const WinA11yAction zero_store = make_click(CounterApp::kIncrement, epoch3, 0u);
   NV_CHECK(!is_a11y_action_live(host, zero_store, [](uint32_t, uint32_t) noexcept { return true; }));
 
   const WinA11yAction fresh_batch[] = {
-      WinA11yAction{.node_id = CounterApp::kIncrement, .scene_epoch = epoch3, .store_epoch = store3,
-                    .kind = WinA11yActionKind::Click},
+      make_click(CounterApp::kIncrement, epoch3, store3),
   };
   const size_t fresh_ran = drain_a11y_action_batch(
       host, fresh_batch, []() noexcept { return true; }, provider_live,
