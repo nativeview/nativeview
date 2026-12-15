@@ -374,6 +374,18 @@ fn windows_publisher_needs_a_non_blank_common_name() {
 }
 
 #[test]
+fn windows_identity_name_overrides_default_id() {
+    let m = parse("[app]\nid = \"org.nativeview.companion\"\n[windows]\nidentity_name = \"SamuelScheit.NativeViewCompanion\"\n");
+    assert_eq!(m.windows.identity_name.as_deref(), Some("SamuelScheit.NativeViewCompanion"));
+    let xml = appx(&m, "app.exe");
+    let doc = roxmltree::Document::parse(&xml).expect("manifest parses");
+    let identity = doc.descendants().find(|n| n.has_tag_name("Identity")).expect("Identity");
+    assert_eq!(identity.attribute("Name"), Some("SamuelScheit.NativeViewCompanion"));
+    let err = parse_err("[windows]\nidentity_name = \"   \"\n");
+    assert!(err.starts_with("windows.identity_name:"), "{err}");
+}
+
+#[test]
 fn windows_versions_are_strict_and_ordered() {
     for bad in ["+10.0.17763.0", "10.0.+17763.0", "10.0.17763", "10.0.17763.0.0", "10.0.70000.0", "10.0. 1.0"] {
         let err = parse_err(&format!("[windows]\nmin_version = \"{bad}\"\n"));

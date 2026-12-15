@@ -127,6 +127,9 @@ impl WindowsCapability {
 /// `[windows]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowsSection {
+    /// Optional explicit MSIX `Identity Name` (e.g. `"SamuelScheit.NativeViewCompanion"` as
+    /// assigned by Microsoft Partner Center). Default: sanitized `[app].id`.
+    pub identity_name: Option<String>,
     /// Package publisher distinguished name (`Identity Publisher`); it must equal the subject of
     /// the signing certificate. Default: `CN=<app name>`.
     pub publisher: Option<String>,
@@ -145,6 +148,7 @@ pub struct WindowsSection {
 impl Default for WindowsSection {
     fn default() -> Self {
         Self {
+            identity_name: None,
             publisher: None,
             publisher_display_name: None,
             min_version: DEFAULT_WINDOWS_MIN_VERSION.to_owned(),
@@ -158,6 +162,7 @@ impl Default for WindowsSection {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawWindowsSection {
+    identity_name: Option<String>,
     publisher: Option<String>,
     publisher_display_name: Option<String>,
     min_version: Option<String>,
@@ -254,6 +259,11 @@ pub(crate) fn parse_windows_section(
             capabilities.remove(&capability);
         }
     }
+    let identity_name = raw
+        .identity_name
+        .as_deref()
+        .map(|s| validate_non_empty_label("windows.identity_name", s))
+        .transpose()?;
     let publisher = raw.publisher.as_deref().map(validate_publisher).transpose()?;
     let min_version = raw.min_version.as_deref().unwrap_or(DEFAULT_WINDOWS_MIN_VERSION);
     let max_version_tested = raw.max_version_tested.as_deref().unwrap_or(DEFAULT_WINDOWS_MAX_VERSION_TESTED);
@@ -273,6 +283,7 @@ pub(crate) fn parse_windows_section(
     }
     let url_schemes = merge_url_schemes(app_url_schemes, &explicit_schemes);
     Ok(WindowsSection {
+        identity_name,
         publisher,
         publisher_display_name: raw
             .publisher_display_name
@@ -379,9 +390,14 @@ pub(super) fn emit_windows_appxmanifest(
          \x20 xmlns:rescap=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities\"\n\
          \x20 IgnorableNamespaces=\"uap rescap\">\n",
     );
+    let identity_name = windows
+        .identity_name
+        .as_deref()
+        .map(package_identity_name)
+        .unwrap_or_else(|| package_identity_name(&manifest.resolved_id(info)));
     out.push_str(&format!(
         "  <Identity Name=\"{}\" Publisher=\"{}\" Version=\"{}\" ProcessorArchitecture=\"{}\" />\n",
-        xml_escape(&package_identity_name(&manifest.resolved_id(info))),
+        xml_escape(&identity_name),
         xml_escape(&publisher),
         package_version(&info.package_version),
         arch.as_str(),

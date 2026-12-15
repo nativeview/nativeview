@@ -53,8 +53,9 @@ host = "nativeview.org"
 auto_verify = true
 
 [windows]
-publisher = "CN=Native View"
-publisher_display_name = "Native View"
+identity_name = "SamuelScheit.NativeViewCompanion"
+publisher = "CN=331F6957-D3AD-494A-8190-5FD6BE9C225E"
+publisher_display_name = "Samuel Scheit"
 url_schemes = ["nv"]
 
 [linux]
