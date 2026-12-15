@@ -806,7 +806,7 @@ jobs:
     name: Stage 2 · Linux AppImage (${{ matrix.arch }})
     needs: verify-and-codegen
     runs-on: ${{ matrix.os }}
-    environment: release
+    environment: ${{ needs.verify-and-codegen.outputs.dry_run == 'true' && '' || 'release' }}
     permissions:
       contents: read
     strategy:
