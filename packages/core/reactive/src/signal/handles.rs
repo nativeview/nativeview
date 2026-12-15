@@ -1,33 +1,38 @@
 //! Zero-payload `Trigger` and scope-owned re-entrancy-safe `Callback<In, Out>`.
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::panic::Location;
 use std::any::Any;
 use std::rc::Rc;
 
-use crate::ids::{CallbackId, DepId, InlineSubSet, ScopeId, TriggerId};
-#[cfg(debug_assertions)]
-use crate::runtime::RuntimeId;
+use crate::ids::{CallbackId, DepId, InlineSubSet, ReactiveError, RuntimeId, ScopeId, TriggerId};
 use crate::runtime::{
-    try_with_pinned_runtime, try_with_runtime, with_pinned_runtime, with_runtime, CallbackSlot,
-    ScopeGuard, TriggerSlot,
+    try_with_owned_runtime, try_with_pinned_owned_runtime, try_with_pinned_runtime,
+    try_with_runtime, with_pinned_runtime, with_runtime, CallbackSlot, ScopeGuard, TriggerSlot,
 };
 
-/// 8-byte (release) `Copy` zero-payload reactive dependency (`InlineSubSet` only, 0 allocs on
-/// notify). In debug builds, carries `runtime_id` to catch cross-runtime misuse loudly.
+/// Owner-qualified `Copy` zero-payload reactive dependency (`InlineSubSet` only, 0 allocs on
+/// notify). Always carries `runtime_id` in both debug and release builds to prevent cross-runtime
+/// interference.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Trigger {
     pub(crate) index: u32,
     pub(crate) generation: u32,
-    #[cfg(debug_assertions)]
     pub(crate) runtime_id: RuntimeId,
 }
 
 impl fmt::Debug for Trigger {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Trigger({}@{})", self.index, self.generation)
+        write!(
+            f,
+            "Trigger({}@{}#r{})",
+            self.index,
+            self.generation,
+            self.runtime_id.get()
+        )
     }
 }
 
@@ -57,7 +62,6 @@ impl Trigger {
             Self {
                 index: id.index,
                 generation: id.generation,
-                #[cfg(debug_assertions)]
                 runtime_id: rt.id,
             }
         })
@@ -74,7 +78,6 @@ impl Trigger {
             Self {
                 index: id.index,
                 generation: id.generation,
-                #[cfg(debug_assertions)]
                 runtime_id: rt.id,
             }
         })
@@ -106,19 +109,30 @@ impl Trigger {
     #[inline]
     pub fn dispose(self) {
         let _ = try_with_runtime(|rt| {
-            #[cfg(debug_assertions)]
-            debug_assert_eq!(
-                self.runtime_id, rt.id,
-                "Trigger::dispose called on a different ReactiveRuntime than the one that created it"
-            );
+            if self.runtime_id != rt.id {
+                debug_assert_eq!(
+                    self.runtime_id, rt.id,
+                    "Trigger::dispose called on a different ReactiveRuntime than the one that created it"
+                );
+                return;
+            }
             rt.core.borrow_mut().dispose_trigger_slot(self.trigger_id());
         });
     }
 
-    /// Returns `true` if this trigger slot has not been disposed.
+    /// Fallible variant of [`Self::dispose`] returning `Err(ReactiveError::WrongRuntime)` on a
+    /// foreign runtime.
+    #[inline]
+    pub fn try_dispose(self) -> Result<(), ReactiveError> {
+        try_with_owned_runtime(self.runtime_id, |rt| {
+            rt.core.borrow_mut().dispose_trigger_slot(self.trigger_id());
+        })
+    }
+
+    /// Returns `true` if this trigger slot has not been disposed on its owning runtime.
     #[inline]
     pub fn is_alive(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             core.triggers
                 .get(self.index as usize)
@@ -133,11 +147,13 @@ impl Trigger {
     pub fn track(self) {
         let caller = Location::caller();
         let _ = try_with_runtime(|rt| {
-            #[cfg(debug_assertions)]
-            debug_assert_eq!(
-                self.runtime_id, rt.id,
-                "Trigger::track called on a different ReactiveRuntime than the one that created it"
-            );
+            if self.runtime_id != rt.id {
+                debug_assert_eq!(
+                    self.runtime_id, rt.id,
+                    "Trigger::track called on a different ReactiveRuntime than the one that created it"
+                );
+                return;
+            }
             if rt
                 .core
                 .borrow()
@@ -150,15 +166,39 @@ impl Trigger {
         });
     }
 
+    /// Fallible variant of [`Self::track`] returning `Err(ReactiveError::WrongRuntime)` on a
+    /// foreign runtime.
+    #[track_caller]
+    #[inline]
+    pub fn try_track(self) -> Result<(), ReactiveError> {
+        let caller = Location::caller();
+        try_with_owned_runtime(self.runtime_id, |rt| {
+            if rt
+                .core
+                .borrow()
+                .triggers
+                .get(self.index as usize)
+                .is_some_and(|t| t.live && t.generation == self.generation)
+            {
+                rt.maybe_track_read(DepId::Trigger(self.trigger_id()), caller);
+                Ok(())
+            } else {
+                Err(ReactiveError::Disposed)
+            }
+        })?
+    }
+
     /// Marks all subscribers of this trigger dirty and triggers auto-flush if enabled.
     #[inline]
     pub fn notify(self) {
         let _ = try_with_pinned_runtime(|rt| {
-            #[cfg(debug_assertions)]
-            debug_assert_eq!(
-                self.runtime_id, rt.id,
-                "Trigger::notify called on a different ReactiveRuntime than the one that created it"
-            );
+            if self.runtime_id != rt.id {
+                debug_assert_eq!(
+                    self.runtime_id, rt.id,
+                    "Trigger::notify called on a different ReactiveRuntime than the one that created it"
+                );
+                return;
+            }
             let id = self.trigger_id();
             let notified = {
                 let mut core = rt.core.borrow_mut();
@@ -178,6 +218,34 @@ impl Trigger {
             }
         });
     }
+
+    /// Fallible variant of [`Self::notify`] returning `Err(ReactiveError::WrongRuntime)` on a
+    /// foreign runtime.
+    #[inline]
+    pub fn try_notify(self) -> Result<(), ReactiveError> {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
+            let id = self.trigger_id();
+            let notified = {
+                let mut core = rt.core.borrow_mut();
+                if let Some(t) = core.triggers.get_mut(id.index as usize)
+                    && t.live
+                    && t.generation == id.generation
+                {
+                    t.version = t.version.wrapping_add(1);
+                    core.push_dirty_from_dep(DepId::Trigger(id));
+                    true
+                } else {
+                    false
+                }
+            };
+            if notified {
+                rt.maybe_auto_flush();
+                Ok(())
+            } else {
+                Err(ReactiveError::Disposed)
+            }
+        })?
+    }
 }
 
 impl Default for Trigger {
@@ -186,15 +254,16 @@ impl Default for Trigger {
     }
 }
 
-/// 8-byte `Copy` scope-owned callback handle backed by `Rc<dyn Fn(In) -> Out>`.
+/// Owner-qualified `Copy` scope-owned callback handle backed by `Rc<dyn Fn(In) -> Out>`.
 ///
-/// On `call(arg)`: verifies `(index, generation)`, clones the `Rc` (0 allocs), reads `owner_scope`,
-/// **releases all runtime borrows**, enters RAII `ScopeGuard(owner_scope)`, invokes the closure,
-/// and drops the `Rc`. Safe against self-disposal, re-entrancy, and unwinds.
+/// On `call(arg)`: verifies `(runtime_id, index, generation)`, clones the `Rc` (0 allocs), reads
+/// `owner_scope`, **releases all runtime borrows**, enters RAII `ScopeGuard(owner_scope)`, invokes
+/// the closure, and drops the `Rc`. Safe against self-disposal, re-entrancy, and unwinds.
 #[repr(C)]
 pub struct Callback<In: 'static, Out: 'static = ()> {
     index: u32,
     generation: u32,
+    runtime_id: RuntimeId,
     _marker: PhantomData<fn(In) -> Out>,
 }
 
@@ -208,13 +277,29 @@ impl<In: 'static, Out: 'static> Copy for Callback<In, Out> {}
 impl<In: 'static, Out: 'static> PartialEq for Callback<In, Out> {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.generation == other.generation
+        self.runtime_id == other.runtime_id
+            && self.index == other.index
+            && self.generation == other.generation
     }
 }
 impl<In: 'static, Out: 'static> Eq for Callback<In, Out> {}
+impl<In: 'static, Out: 'static> Hash for Callback<In, Out> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.runtime_id.hash(state);
+        self.index.hash(state);
+        self.generation.hash(state);
+    }
+}
 impl<In: 'static, Out: 'static> fmt::Debug for Callback<In, Out> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Callback({}@{})", self.index, self.generation)
+        write!(
+            f,
+            "Callback({}@{}#r{})",
+            self.index,
+            self.generation,
+            self.runtime_id.get()
+        )
     }
 }
 
@@ -265,15 +350,16 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
             Self {
                 index: id.index,
                 generation: id.generation,
+                runtime_id: rt.id,
                 _marker: PhantomData,
             }
         })
     }
 
-    /// Returns `true` if this callback and its owning scope are still alive.
+    /// Returns `true` if this callback and its owning scope are still alive on its owning runtime.
     #[inline]
     pub fn is_alive(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             core.callbacks.get(self.index as usize).is_some_and(|s| {
                 s.live
@@ -284,9 +370,9 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
         .unwrap_or(false)
     }
 
-    /// Invokes this callback inside its owning scope, returning `None` if already disposed.
+    /// Invokes this callback inside its owning scope, returning `None` if disposed or foreign.
     pub fn try_call(self, arg: In) -> Option<Out> {
-        let (rt_rc, owner_scope, func) = try_with_pinned_runtime(|rt| {
+        let (rt_rc, owner_scope, func) = try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             let slot = core
                 .callbacks

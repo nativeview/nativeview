@@ -11,8 +11,8 @@ use nativeview_abi::xxh64;
 
 use crate::boundary::ErrorContext;
 use crate::ids::{
-    CallbackId, DerivedPropId, DrainHookId, EffectId, FieldId, InlineVec, LocalId, MemoId, ScopeId,
-    SlotId, StoredId, TaskId, TriggerId,
+    CallbackId, DerivedPropId, DrainHookSlotId, EffectSlotId, FieldId, InlineVec, LocalId, MemoId,
+    RuntimeId, ScopeId, SlotId, StoredId, TaskSlotId, TriggerId,
 };
 use crate::runtime::{with_pinned_runtime, with_runtime, RuntimeCore};
 
@@ -61,10 +61,10 @@ pub(crate) struct ScopeRecord {
     pub(crate) owned_stored: Vec<StoredId>,
     pub(crate) owned_triggers: Vec<TriggerId>,
     pub(crate) owned_memos: Vec<MemoId>,
-    pub(crate) owned_effects: Vec<EffectId>,
+    pub(crate) owned_effects: Vec<EffectSlotId>,
     pub(crate) owned_callbacks: Vec<CallbackId>,
-    pub(crate) owned_tasks: Vec<TaskId>,
-    pub(crate) owned_drain_hooks: Vec<DrainHookId>,
+    pub(crate) owned_tasks: Vec<TaskSlotId>,
+    pub(crate) owned_drain_hooks: Vec<DrainHookSlotId>,
     pub(crate) owned_derived_props: Vec<DerivedPropId>,
     pub(crate) owned_fields: Vec<FieldId>,
 }
@@ -127,13 +127,15 @@ impl ScopeRecord {
 }
 
 pub(crate) struct ScopeTree {
+    pub(crate) runtime_id: RuntimeId,
     pub(crate) records: Vec<ScopeRecord>,
     pub(crate) free_list: VecDeque<u32>,
 }
 
 impl ScopeTree {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(runtime_id: RuntimeId) -> Self {
         Self {
+            runtime_id,
             records: vec![ScopeRecord::new_root()],
             free_list: VecDeque::new(),
         }
@@ -141,9 +143,11 @@ impl ScopeTree {
 
     #[inline]
     pub(crate) fn is_alive(&self, id: ScopeId) -> bool {
-        self.records
-            .get(id.index as usize)
-            .is_some_and(|n| n.generation == id.generation && n.state == ScopeState::Alive)
+        id.belongs_to(self.runtime_id)
+            && self
+                .records
+                .get(id.index as usize)
+                .is_some_and(|n| n.generation == id.generation && n.state == ScopeState::Alive)
     }
 
     #[inline]
@@ -155,6 +159,9 @@ impl ScopeTree {
     /// boundary scope, returning `true` if `id` or any ancestor inside the same boundary faulted.
     #[inline]
     pub(crate) fn is_faulted(&self, mut id: ScopeId) -> bool {
+        if !id.belongs_to(self.runtime_id) {
+            return false;
+        }
         loop {
             let Some(node) = self.records.get(id.index as usize) else {
                 return false;
@@ -223,19 +230,22 @@ impl ScopeTree {
             let node = &mut self.records[idx as usize];
             let generation = node.generation;
             node.reset_as_child(parent, depth, path_hash);
-            ScopeId::new(idx, generation)
+            ScopeId::new_owned(idx, generation, self.runtime_id)
         } else {
             let idx = u32::try_from(self.records.len()).expect("ScopeTree limit exceeded");
             let mut node = ScopeRecord::new_root();
             node.reset_as_child(parent, depth, path_hash);
             self.records.push(node);
-            ScopeId::new(idx, 1)
+            ScopeId::new_owned(idx, 1, self.runtime_id)
         };
         self.records[parent.index as usize].children.push(id);
         Some(id)
     }
 
     pub(crate) fn is_in_subtree(&self, candidate: ScopeId, root: ScopeId) -> bool {
+        if !candidate.belongs_to(self.runtime_id) || !root.belongs_to(self.runtime_id) {
+            return false;
+        }
         let mut cur = candidate;
         loop {
             if cur == root {
@@ -321,6 +331,9 @@ impl ScopeTree {
     }
 
     pub(crate) fn find_context<T: 'static>(&self, mut scope: ScopeId) -> Option<Rc<T>> {
+        if !scope.belongs_to(self.runtime_id) {
+            return None;
+        }
         let tid = TypeId::of::<T>();
         loop {
             let node = self.records.get(scope.index as usize)?;
@@ -341,6 +354,9 @@ impl ScopeTree {
         mut scope: ScopeId,
         mut f: impl FnMut(ScopeId, &T) -> Option<R>,
     ) -> Option<R> {
+        if !scope.belongs_to(self.runtime_id) {
+            return None;
+        }
         let tid = TypeId::of::<T>();
         loop {
             let node = self.records.get(scope.index as usize)?;
@@ -563,6 +579,9 @@ pub fn with_scope_snapshot<R>(
 
 impl RuntimeCore {
     pub(crate) fn mark_scope_faulted(&mut self, scope: ScopeId) {
+        if !scope.belongs_to(self.scopes.runtime_id) {
+            return;
+        }
         if let Some(node) = self.scopes.records.get_mut(scope.index as usize)
             && node.generation == scope.generation
         {

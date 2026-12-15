@@ -264,6 +264,9 @@ impl ReactiveDevToolsState {
 #[inline]
 pub fn bind_effect_node(effect_id: EffectId, node_id: u32) {
     let _ = try_with_current_runtime(|rt| {
+        if rt.id != effect_id.runtime_id {
+            return;
+        }
         rt.core
             .borrow_mut()
             .devtools

@@ -211,7 +211,7 @@ mod tests {
     use std::collections::BinaryHeap;
 
     use crate::effect::WaveKey;
-    use crate::ids::EffectId;
+    use crate::ids::EffectSlotId;
 
     use super::{Mode, WaveQueue, FLAT_THRESHOLD};
 
@@ -219,7 +219,7 @@ mod tests {
         WaveKey {
             scope_depth: depth,
             creation_order: order,
-            effect_id: EffectId::new(order as u32, 1),
+            effect_id: EffectSlotId::new(order as u32, 1),
         }
     }
 

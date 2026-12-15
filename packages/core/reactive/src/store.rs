@@ -5,13 +5,14 @@
 //! convertible into [`ReadSignal<F>`].
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use std::any::Any;
 use std::rc::Rc;
 
-use crate::ids::{FieldId, ReactiveError, ScopeId};
+use crate::ids::{FieldId, ReactiveError, RuntimeId, ScopeId};
 use crate::memo::Memo;
-use crate::runtime::{try_with_runtime, with_pinned_runtime};
+use crate::runtime::{try_with_owned_runtime, with_pinned_runtime};
 use crate::signal::{LocalSignal, ReadSignal, Trigger};
 
 /// Marker trait for fine-grained reactive store structs whose fields live in per-field flat
@@ -35,11 +36,12 @@ pub(crate) struct FieldEntry {
     pub(crate) reader: Option<Rc<dyn Any>>,
 }
 
-/// 8-byte `Copy` reactive field handle bound to a single per-field [`Trigger`].
+/// Owner-qualified `Copy` reactive field handle bound to a single per-field [`Trigger`].
 #[repr(C)]
 pub struct FieldSignal<F: 'static> {
     pub(crate) index: u32,
     pub(crate) generation: u32,
+    pub(crate) runtime_id: RuntimeId,
     _marker: PhantomData<fn() -> F>,
 }
 
@@ -53,22 +55,39 @@ impl<F: 'static> Copy for FieldSignal<F> {}
 impl<F: 'static> PartialEq for FieldSignal<F> {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.generation == other.generation
+        self.runtime_id == other.runtime_id
+            && self.index == other.index
+            && self.generation == other.generation
     }
 }
 impl<F: 'static> Eq for FieldSignal<F> {}
+impl<F: 'static> Hash for FieldSignal<F> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.runtime_id.hash(state);
+        self.index.hash(state);
+        self.generation.hash(state);
+    }
+}
 impl<F: 'static> fmt::Debug for FieldSignal<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "FieldSignal({}@{})", self.index, self.generation)
+        write!(
+            f,
+            "FieldSignal({}@{}#r{})",
+            self.index,
+            self.generation,
+            self.runtime_id.get()
+        )
     }
 }
 
 impl<F: 'static> FieldSignal<F> {
     #[inline(always)]
-    pub(crate) const fn from_raw(id: FieldId) -> Self {
+    pub(crate) const fn from_raw(id: FieldId, runtime_id: RuntimeId) -> Self {
         Self {
             index: id.index,
             generation: id.generation,
+            runtime_id,
             _marker: PhantomData,
         }
     }
@@ -121,7 +140,7 @@ impl<F: 'static> FieldSignal<F> {
             core.scopes.records[scope.index as usize]
                 .owned_fields
                 .push(id);
-            Self::from_raw(id)
+            Self::from_raw(id, rt.id)
         })
     }
 
@@ -140,10 +159,10 @@ impl<F: 'static> FieldSignal<F> {
         })
     }
 
-    /// Returns `true` if this field handle and its trigger are still alive.
+    /// Returns `true` if this field handle and its trigger are still alive on its owning runtime.
     #[inline]
     pub fn is_alive(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             core.fields
                 .get(self.index as usize)
@@ -155,7 +174,7 @@ impl<F: 'static> FieldSignal<F> {
     /// Tracks the field's dedicated [`Trigger`] and borrows `&F` inside `f` (zero clone!).
     #[track_caller]
     pub fn try_with<R>(self, f: impl FnOnce(&F) -> R) -> Result<R, ReactiveError> {
-        let (trigger, reader) = try_with_runtime(|rt| {
+        let (trigger, reader) = try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             let entry = core
                 .fields
@@ -245,5 +264,6 @@ impl<T: 'static> ReadSignal<T> {
 }
 
 const _: () = {
-    assert!(size_of::<FieldSignal<i32>>() == 8);
+    assert!(size_of::<FieldSignal<i32>>() == 16);
+    assert!(size_of::<Option<FieldSignal<i32>>>() == 16);
 };

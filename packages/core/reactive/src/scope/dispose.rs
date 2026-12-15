@@ -6,8 +6,8 @@ use std::rc::Rc;
 use crate::boundary::catch_boundary_panic;
 use crate::effect::EffectFn;
 use crate::ids::{
-    next_gen, CallbackId, DerivedPropId, DrainHookId, EffectId, FieldId, InlineVec, LocalId,
-    MemoId, ScopeId, SlotId, StoredId, TriggerId,
+    next_gen, CallbackId, DerivedPropId, DrainHookSlotId, EffectSlotId, FieldId, InlineVec,
+    LocalId, MemoId, ScopeId, SlotId, StoredId, TriggerId,
 };
 use crate::local_slab::DeferredSlotDrop;
 use crate::runtime::RuntimeInner;
@@ -56,9 +56,9 @@ pub(crate) fn dispose_scope_inner(
     let mut stolen_stored: InlineVec<StoredId, 16> = InlineVec::new();
     let mut stolen_triggers: InlineVec<TriggerId, 16> = InlineVec::new();
     let mut stolen_memos: InlineVec<MemoId, 16> = InlineVec::new();
-    let mut stolen_effects: InlineVec<EffectId, 16> = InlineVec::new();
+    let mut stolen_effects: InlineVec<EffectSlotId, 16> = InlineVec::new();
     let mut stolen_callbacks: InlineVec<CallbackId, 8> = InlineVec::new();
-    let mut stolen_drain_hooks: InlineVec<DrainHookId, 4> = InlineVec::new();
+    let mut stolen_drain_hooks: InlineVec<DrainHookSlotId, 4> = InlineVec::new();
     let mut stolen_derived_props: InlineVec<DerivedPropId, 8> = InlineVec::new();
     let mut stolen_fields: InlineVec<FieldId, 8> = InlineVec::new();
     let mut stolen_contexts: InlineVec<Rc<dyn Any>, 8> = InlineVec::new();

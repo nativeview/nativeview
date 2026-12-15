@@ -1,7 +1,7 @@
 //! Pure, `!Send`, `NodeStore`-native Push-Pull reactive kernel for Native View Engine.
 //!
-//! `nativeview-reactive` powers Native View Engine's zero-VDOM reactivity with 8-byte `Copy`
-//! handles, glitch-free Push-Pull memos, deterministic two-wave effects, stack-local 3-phase
+//! `nativeview-reactive` powers Native View Engine's zero-VDOM reactivity with owner-qualified
+//! `Copy` handles, glitch-free Push-Pull memos, deterministic two-wave effects, stack-local 3-phase
 //! scope disposal, a flat byte/word [`StateSlab`] with verbatim snapshots and 3-way hot-reload
 //! merging, and cross-thread [`SharedAtom`] / [`SharedSignal`] bridges. Most applications access
 //! these APIs through the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
@@ -59,7 +59,7 @@
 //! ## Key Types & Modules
 //!
 //! - [`ReactiveRuntime`] & [`FlushMode`] — thread-local runtime owning scopes, signals, memos, effects, and async tasks.
-//! - [`Signal`], [`LocalSignal`], [`StoredValue`], [`ReadSignal`], [`WriteSignal`], & [`CopyProp`] — 8-byte `Copy` reactive handles.
+//! - [`Signal`], [`LocalSignal`], [`StoredValue`], [`ReadSignal`], [`WriteSignal`], & [`CopyProp`] — owner-qualified `Copy` reactive handles.
 //! - [`Memo`], [`create_effect`], [`batch`], [`untrack`], & [`flush`] — glitch-free Push-Pull dependency graph and deterministic flushes.
 //! - [`StateSlab`], [`FlatState`], & [`FlatStateOwned`] — pointer-free flat word/byte state storage with `XXH64` snapshots and 3-way hot-reload merge.
 //! - [`ScopeId`], [`create_child_scope`], [`dispose_scope`], [`provide_context`], & [`on_cleanup`] — deterministic hierarchical ownership.

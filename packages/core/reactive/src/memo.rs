@@ -2,16 +2,19 @@
 //! `version: u64` and unwind/fault-safe RAII `EvalGuard`.
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::panic::Location;
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::ids::{next_gen, DepId, InlineSubSet, MemoId, ObserverId, ReactiveError, ScopeId};
+use crate::ids::{
+    next_gen, DepId, InlineSubSet, MemoId, ObserverId, ReactiveError, RuntimeId, ScopeId,
+};
 use crate::runtime::{
-    try_with_pinned_runtime, try_with_runtime, with_pinned_runtime, ObserverFrame, RuntimeCore,
-    RuntimeInner, ScopeRefGuard,
+    try_with_owned_runtime, try_with_pinned_owned_runtime, with_pinned_runtime, ObserverFrame,
+    RuntimeCore, RuntimeInner, ScopeRefGuard,
 };
 use crate::signal::ReadSignal;
 
@@ -279,11 +282,12 @@ pub(crate) fn pull_memo(rt: &Rc<RuntimeInner>, mid: MemoId) -> Result<(), Reacti
     Ok(())
 }
 
-/// 8-byte `Copy` glitch-free Push-Pull derived computation handle.
+/// Owner-qualified `Copy` glitch-free Push-Pull derived computation handle.
 #[repr(C)]
 pub struct Memo<T: 'static> {
     pub(crate) index: u32,
     pub(crate) generation: u32,
+    pub(crate) runtime_id: RuntimeId,
     _marker: PhantomData<fn() -> T>,
 }
 
@@ -297,22 +301,39 @@ impl<T: 'static> Copy for Memo<T> {}
 impl<T: 'static> PartialEq for Memo<T> {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.generation == other.generation
+        self.runtime_id == other.runtime_id
+            && self.index == other.index
+            && self.generation == other.generation
     }
 }
 impl<T: 'static> Eq for Memo<T> {}
+impl<T: 'static> Hash for Memo<T> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.runtime_id.hash(state);
+        self.index.hash(state);
+        self.generation.hash(state);
+    }
+}
 impl<T: 'static> fmt::Debug for Memo<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Memo({}@{})", self.index, self.generation)
+        write!(
+            f,
+            "Memo({}@{}#r{})",
+            self.index,
+            self.generation,
+            self.runtime_id.get()
+        )
     }
 }
 
 impl<T: 'static> Memo<T> {
     #[inline(always)]
-    pub(crate) const fn from_raw(id: MemoId) -> Self {
+    pub(crate) const fn from_raw(id: MemoId, runtime_id: RuntimeId) -> Self {
         Self {
             index: id.index,
             generation: id.generation,
+            runtime_id,
             _marker: PhantomData,
         }
     }
@@ -375,14 +396,14 @@ impl<T: 'static> Memo<T> {
                 MemoId::new(idx, 1)
             };
             core.scopes.records[scope.index as usize].owned_memos.push(id);
-            Self::from_raw(id)
+            Self::from_raw(id, rt.id)
         })
     }
 
-    /// Returns `true` if this memo's owning scope is still alive.
+    /// Returns `true` if this memo's owning scope is still alive on its owning runtime.
     #[inline]
     pub fn is_alive(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             core.memos
                 .get(self.index as usize)
@@ -394,7 +415,7 @@ impl<T: 'static> Memo<T> {
     /// Returns this memo's current Push-Pull [`MemoState`] (useful for diagnostics/tests).
     #[inline]
     pub fn state(self) -> Option<MemoState> {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             core.memos
                 .get(self.index as usize)
@@ -412,7 +433,7 @@ impl<T: 'static> Memo<T> {
         let caller = Location::caller();
         let mid = self.memo_id();
         // Fast path: if already Clean, zero user code runs so avoid Rc::clone on RuntimeInner.
-        let fast_eval = try_with_runtime(|rt| {
+        let fast_eval = try_with_owned_runtime(self.runtime_id, |rt| {
             let eval = {
                 let core = rt.core.borrow();
                 let m = core
@@ -432,7 +453,7 @@ impl<T: 'static> Memo<T> {
 
         let eval_rc = match fast_eval {
             Some(eval) => eval,
-            None => try_with_pinned_runtime(|rt| {
+            None => try_with_pinned_owned_runtime(self.runtime_id, |rt| {
                 pull_memo(rt, mid)?;
                 rt.maybe_track_read(DepId::Memo(mid), caller);
                 let core = rt.core.borrow();
@@ -512,5 +533,6 @@ impl<T: fmt::Display + 'static> fmt::Display for Memo<T> {
 }
 
 const _: () = {
-    assert!(size_of::<Memo<i32>>() == 8);
+    assert!(size_of::<Memo<i32>>() == 16);
+    assert!(size_of::<Option<Memo<i32>>>() == 16);
 };

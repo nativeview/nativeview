@@ -92,6 +92,10 @@ impl ScopeGuard {
 
     #[inline]
     pub(crate) fn enter_on(rt: Rc<RuntimeInner>, scope: ScopeId) -> Self {
+        assert!(
+            scope.belongs_to(rt.id),
+            "ScopeGuard::enter called with a ScopeId from a different ReactiveRuntime"
+        );
         let prev = rt.current_scope.replace(scope);
         Self { rt, prev }
     }

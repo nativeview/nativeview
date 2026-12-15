@@ -2,30 +2,36 @@
 //! `LocalSignal<T>`, `StoredValue<T>`, `Trigger`, `CopyProp<T>`, and `Callback<In, Out>`.
 
 mod collections;
+mod copy_prop;
 mod handles;
 mod local;
 mod views;
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::panic::Location;
 
-use crate::ids::{pack_tagged, DepId, ReactiveError, ScopeId, SlotId};
-use crate::runtime::{try_with_pinned_runtime, try_with_runtime, with_pinned_runtime};
+use crate::ids::{pack_tagged, DepId, ReactiveError, RuntimeId, ScopeId, SlotId};
+use crate::runtime::{
+    try_with_owned_runtime, try_with_pinned_owned_runtime, with_pinned_runtime,
+};
 use crate::state_slab::{
     callsite_slot_key, slot_key, FlatState, FlatStateOwned, SLOT_PERSIST, SLOT_VOLATILE,
 };
 
+pub use copy_prop::CopyProp;
 pub use handles::{Callback, Trigger};
 pub use local::{LocalSignal, StoredValue};
-pub use views::{CopyProp, ReadSignal, WriteSignal};
+pub use views::{ReadSignal, WriteSignal};
 pub(crate) use views::{fmt_display_with, READ_KIND_FLAT, WRITE_KIND_FLAT};
 
-/// 8-byte `Copy` reactive signal storing `T: FlatState` directly inside [`crate::StateSlab`].
+/// Owner-qualified `Copy` reactive signal storing `T: FlatState` directly inside [`crate::StateSlab`].
 #[repr(C)]
 pub struct Signal<T: FlatState> {
     pub(crate) index: u32,
     pub(crate) generation: u32,
+    pub(crate) runtime_id: RuntimeId,
     _marker: PhantomData<fn() -> T>,
 }
 
@@ -39,13 +45,29 @@ impl<T: FlatState> Copy for Signal<T> {}
 impl<T: FlatState> PartialEq for Signal<T> {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.generation == other.generation
+        self.runtime_id == other.runtime_id
+            && self.index == other.index
+            && self.generation == other.generation
     }
 }
 impl<T: FlatState> Eq for Signal<T> {}
+impl<T: FlatState> Hash for Signal<T> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.runtime_id.hash(state);
+        self.index.hash(state);
+        self.generation.hash(state);
+    }
+}
 impl<T: FlatState> fmt::Debug for Signal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Signal({}@{})", self.index, self.generation)
+        write!(
+            f,
+            "Signal({}@{}#r{})",
+            self.index,
+            self.generation,
+            self.runtime_id.get()
+        )
     }
 }
 
@@ -154,6 +176,7 @@ impl<T: FlatState> Signal<T> {
             Self {
                 index: id.index,
                 generation: id.generation,
+                runtime_id: rt.id,
                 _marker: PhantomData,
             }
         })
@@ -202,6 +225,7 @@ impl<T: FlatState> Signal<T> {
             Self {
                 index: id.index,
                 generation: id.generation,
+                runtime_id: rt.id,
                 _marker: PhantomData,
             }
         })
@@ -212,7 +236,7 @@ impl<T: FlatState> Signal<T> {
     /// `Signal::new(0).persist("counter")` hydrates identically to `Signal::persisted("counter", 0)`.
     #[inline]
     pub fn persist(self, name: &str) -> Self {
-        let _ = try_with_pinned_runtime(|rt| {
+        let _ = try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let id = self.slot_id();
             let scoped_idx = if rt.scoped_snapshot_depth.get() > 0 {
                 let slab = rt.state_slab.borrow();
@@ -238,7 +262,7 @@ impl<T: FlatState> Signal<T> {
     /// Marks this slot as `SLOT_VOLATILE` (skipped during `dump_persisted()`).
     #[inline]
     pub fn volatile(self) -> Self {
-        let _ = try_with_runtime(|rt| {
+        let _ = try_with_owned_runtime(self.runtime_id, |rt| {
             rt.state_slab
                 .borrow_mut()
                 .update_flags(self.slot_id(), SLOT_VOLATILE, SLOT_PERSIST);
@@ -246,10 +270,10 @@ impl<T: FlatState> Signal<T> {
         self
     }
 
-    /// Returns `true` if this signal's backing slab slot is still alive.
+    /// Returns `true` if this signal's backing slab slot is still alive on its owning runtime.
     #[inline]
     pub fn is_alive(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             rt.state_slab
                 .try_borrow()
                 .is_ok_and(|s| s.is_alive(self.slot_id()))
@@ -262,7 +286,7 @@ impl<T: FlatState> Signal<T> {
     #[inline]
     pub fn with_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> R {
         self.try_with_view_at(Location::caller(), f)
-            .expect("Signal::with_view on disposed signal")
+            .expect("Signal::with_view on disposed or foreign signal")
     }
 
     /// Fallible variant of [`Self::with_view`] returning `Err(ReactiveError)` if disposed or busy.
@@ -278,7 +302,7 @@ impl<T: FlatState> Signal<T> {
         caller: &'static Location<'static>,
         f: impl FnOnce(T::View<'_>) -> R,
     ) -> Result<R, ReactiveError> {
-        try_with_pinned_runtime(|rt| {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let id = self.slot_id();
             {
                 let slab = rt
@@ -306,13 +330,13 @@ impl<T: FlatState> Signal<T> {
     #[inline]
     pub fn peek_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> R {
         self.try_peek_view(f)
-            .expect("Signal::peek_view on disposed signal")
+            .expect("Signal::peek_view on disposed or foreign signal")
     }
 
     /// Fallible untracked variant of [`Self::try_with_view`].
     #[inline]
     pub fn try_peek_view<R>(self, f: impl FnOnce(T::View<'_>) -> R) -> Result<R, ReactiveError> {
-        try_with_pinned_runtime(|rt| {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let id = self.slot_id();
             let slab = rt
                 .state_slab
@@ -335,7 +359,7 @@ impl<T: FlatState> Signal<T> {
     /// Fallibly writes `value`, returning `Ok(true)` if the stored bytes changed.
     #[inline]
     pub fn try_set(self, value: T) -> Result<bool, ReactiveError> {
-        try_with_pinned_runtime(|rt| {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let id = self.slot_id();
             let changed = {
                 let mut slab = rt
@@ -395,7 +419,7 @@ impl<T: FlatStateOwned> Signal<T> {
     /// Fallible untracked variant of [`Self::try_read`].
     #[inline]
     pub fn try_peek(self) -> Result<T, ReactiveError> {
-        try_with_pinned_runtime(|rt| {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let id = self.slot_id();
             let slab = rt
                 .state_slab
@@ -410,7 +434,7 @@ impl<T: FlatStateOwned> Signal<T> {
 
     #[inline]
     fn try_get_at(self, caller: &'static Location<'static>) -> Result<T, ReactiveError> {
-        try_with_pinned_runtime(|rt| {
+        try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let id = self.slot_id();
             {
                 let slab = rt
@@ -451,7 +475,7 @@ impl<T: FlatStateOwned> Signal<T> {
     #[inline]
     fn ensure_materializer(self) {
         let id = self.slot_id();
-        let _ = try_with_runtime(|rt| {
+        let _ = try_with_owned_runtime(self.runtime_id, |rt| {
             let needs = rt
                 .state_slab
                 .try_borrow()
@@ -469,6 +493,7 @@ impl<T: FlatStateOwned> Signal<T> {
         ReadSignal {
             tagged_index: views::TaggedSlotIndex(pack_tagged(READ_KIND_FLAT, self.index)),
             generation: self.generation,
+            runtime_id: self.runtime_id,
             _marker: PhantomData,
         }
     }
@@ -480,6 +505,7 @@ impl<T: FlatStateOwned> Signal<T> {
         WriteSignal {
             tagged_index: views::TaggedSlotIndex(pack_tagged(WRITE_KIND_FLAT, self.index)),
             generation: self.generation,
+            runtime_id: self.runtime_id,
             _marker: PhantomData,
         }
     }
@@ -511,16 +537,15 @@ impl<T: FlatStateOwned + fmt::Display> fmt::Display for Signal<T> {
 }
 
 const _: () = {
-    assert!(size_of::<Signal<i32>>() == 8);
-    assert!(size_of::<Signal<String>>() == 8);
-    assert!(size_of::<LocalSignal<String>>() == 8);
-    assert!(size_of::<StoredValue<String>>() == 8);
-    assert!(size_of::<ReadSignal<i32>>() == 8);
-    assert!(size_of::<WriteSignal<i32>>() == 8);
-    #[cfg(not(debug_assertions))]
-    assert!(size_of::<Trigger>() == 8);
-    #[cfg(debug_assertions)]
+    assert!(size_of::<Signal<i32>>() == 16);
+    assert!(size_of::<Option<Signal<i32>>>() == 16);
+    assert!(size_of::<Signal<String>>() == 16);
+    assert!(size_of::<LocalSignal<String>>() == 16);
+    assert!(size_of::<StoredValue<String>>() == 16);
+    assert!(size_of::<ReadSignal<i32>>() == 16);
+    assert!(size_of::<WriteSignal<i32>>() == 16);
     assert!(size_of::<Trigger>() == 16);
-    assert!(size_of::<CopyProp<i32>>() == 8);
-    assert!(size_of::<Callback<i32, ()>>() == 8);
+    assert!(size_of::<Option<Trigger>>() == 16);
+    assert!(size_of::<CopyProp<i32>>() == 16);
+    assert!(size_of::<Callback<i32, ()>>() == 16);
 };

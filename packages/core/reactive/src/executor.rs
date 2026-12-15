@@ -12,15 +12,17 @@ use std::sync::{Arc, Mutex};
 use std::task::Wake;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
-use crate::ids::{next_gen, DrainHookId, InlineVec, ScopeId, TaskId};
-use crate::runtime::{try_with_runtime, with_pinned_runtime, RuntimeInner, ScopeRefGuard};
+use crate::ids::{
+    next_gen, DrainHookId, DrainHookSlotId, InlineVec, ScopeId, TaskId, TaskSlotId,
+};
+use crate::runtime::{try_with_owned_runtime, with_pinned_runtime, RuntimeInner, ScopeRefGuard};
 
 pub(crate) type BoxFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
 
 /// Shared cross-thread wake state for one [`crate::ReactiveRuntime`].
 pub(crate) struct SurfaceWakeInner {
     wake_pending: AtomicBool,
-    ready_queue: Mutex<Vec<TaskId>>,
+    ready_queue: Mutex<Vec<TaskSlotId>>,
     host_waker: Mutex<Option<Waker>>,
 }
 
@@ -66,7 +68,7 @@ impl SurfaceWakeInner {
     }
 
     #[inline]
-    pub(crate) fn push_ready(&self, id: TaskId) {
+    pub(crate) fn push_ready(&self, id: TaskSlotId) {
         self.ready_queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -136,7 +138,7 @@ impl fmt::Debug for SurfaceWaker {
 /// Indirect per-task waker that deduplicates repeated wakes to 1 enqueue (0 allocs) and always
 /// routes through the surface's current `host_waker`.
 struct TaskWakeSlot {
-    task_id: TaskId,
+    task_id: TaskSlotId,
     queued: AtomicBool,
     surface: Arc<SurfaceWakeInner>,
 }
@@ -188,7 +190,7 @@ pub(crate) struct TaskExecutor {
     free_tasks: VecDeque<u32>,
     drain_hooks: Vec<DrainHookSlot>,
     free_drain_hooks: VecDeque<u32>,
-    poll_snapshot: Vec<TaskId>,
+    poll_snapshot: Vec<TaskSlotId>,
 }
 
 impl TaskExecutor {
@@ -207,10 +209,10 @@ impl TaskExecutor {
         owner_scope: ScopeId,
         surface: &Arc<SurfaceWakeInner>,
         fut: BoxFuture,
-    ) -> TaskId {
+    ) -> TaskSlotId {
         let id = if let Some(idx) = self.free_tasks.pop_front() {
             let generation = self.tasks[idx as usize].generation;
-            TaskId::new(idx, generation)
+            TaskSlotId::new(idx, generation)
         } else {
             let idx = u32::try_from(self.tasks.len()).expect("TaskExecutor limit exceeded");
             self.tasks.push(TaskSlot {
@@ -221,7 +223,7 @@ impl TaskExecutor {
                 wake_slot: None,
                 waker: None,
             });
-            TaskId::new(idx, 1)
+            TaskSlotId::new(idx, 1)
         };
 
         let wake_slot = Arc::new(TaskWakeSlot {
@@ -244,7 +246,7 @@ impl TaskExecutor {
 
     /// Cancels `id` and returns its future for dropping strictly outside runtime borrows.
     /// If `id` is currently `Polling`, marks it `Cancelled` so `poll_work_inner` drops it on exit.
-    pub(crate) fn cancel_and_take_task(&mut self, id: TaskId) -> Option<BoxFuture> {
+    pub(crate) fn cancel_and_take_task(&mut self, id: TaskSlotId) -> Option<BoxFuture> {
         let slot = self.tasks.get_mut(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
@@ -268,7 +270,7 @@ impl TaskExecutor {
         }
     }
 
-    pub(crate) fn is_alive(&self, id: TaskId) -> bool {
+    pub(crate) fn is_alive(&self, id: TaskSlotId) -> bool {
         self.tasks.get(id.index as usize).is_some_and(|s| {
             s.generation == id.generation && matches!(s.state, TaskState::Idle | TaskState::Polling)
         })
@@ -278,14 +280,14 @@ impl TaskExecutor {
         &mut self,
         owner_scope: ScopeId,
         hook: Rc<dyn Fn()>,
-    ) -> DrainHookId {
+    ) -> DrainHookSlotId {
         if let Some(idx) = self.free_drain_hooks.pop_front() {
             let s = &mut self.drain_hooks[idx as usize];
             let generation = s.generation;
             s.live = true;
             s.owner_scope = owner_scope;
             s.func = Some(hook);
-            DrainHookId::new(idx, generation)
+            DrainHookSlotId::new(idx, generation)
         } else {
             let idx = u32::try_from(self.drain_hooks.len()).expect("DrainHook limit exceeded");
             self.drain_hooks.push(DrainHookSlot {
@@ -294,11 +296,11 @@ impl TaskExecutor {
                 owner_scope,
                 func: Some(hook),
             });
-            DrainHookId::new(idx, 1)
+            DrainHookSlotId::new(idx, 1)
         }
     }
 
-    pub(crate) fn remove_drain_hook(&mut self, id: DrainHookId) -> Option<Rc<dyn Fn()>> {
+    pub(crate) fn remove_drain_hook(&mut self, id: DrainHookSlotId) -> Option<Rc<dyn Fn()>> {
         let slot = self.drain_hooks.get_mut(id.index as usize)?;
         if !slot.live || slot.generation != id.generation {
             return None;
@@ -310,7 +312,7 @@ impl TaskExecutor {
     }
 }
 
-/// 8-byte `Copy` handle to a scoped `!Send` async task.
+/// Owner-qualified `Copy` handle to a scoped `!Send` async task.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Task {
@@ -318,25 +320,28 @@ pub struct Task {
 }
 
 impl Task {
-    /// Returns the generational [`TaskId`] identifying this spawned task.
+    /// Returns the owner-qualified generational [`TaskId`] identifying this spawned task.
     #[inline]
     pub const fn id(self) -> TaskId {
         self.id
     }
 
-    /// Returns `true` if this task has not completed or been cancelled.
+    /// Returns `true` if this task has not completed or been cancelled on its owning runtime.
     #[inline]
     pub fn is_alive(self) -> bool {
-        try_with_runtime(|rt| rt.core.borrow().executor.is_alive(self.id)).unwrap_or(false)
+        try_with_owned_runtime(self.id.runtime_id, |rt| {
+            rt.core.borrow().executor.is_alive(self.id.slot_id())
+        })
+        .unwrap_or(false)
     }
 
     /// Cancels this task immediately, dropping its future strictly outside runtime borrows.
     pub fn cancel(self) {
-        let fut = try_with_runtime(|rt| {
+        let fut = try_with_owned_runtime(self.id.runtime_id, |rt| {
             rt.core
                 .borrow_mut()
                 .executor
-                .cancel_and_take_task(self.id)
+                .cancel_and_take_task(self.id.slot_id())
         })
         .ok()
         .flatten();
@@ -379,7 +384,9 @@ where
         // Invoke `host_waker.wake()` strictly AFTER dropping `rt.core.borrow_mut()` so
         // synchronous same-thread wakers calling `rt.has_dirty_work()` never hit a BorrowError!
         rt.surface_wake.wake();
-        Some(Task { id })
+        Some(Task {
+            id: TaskId::new(id.index, id.generation, rt.id),
+        })
     })
 }
 
@@ -395,7 +402,7 @@ pub fn register_drain_hook(scope: ScopeId, hook: impl Fn() + 'static) -> Option<
         core.scopes.records[scope.index as usize]
             .owned_drain_hooks
             .push(id);
-        Some(id)
+        Some(DrainHookId::new(id.index, id.generation, rt.id))
     })
 }
 
@@ -643,5 +650,6 @@ impl Future for WaitForWork {
 }
 
 const _: () = {
-    assert!(size_of::<Task>() == 8);
+    assert!(size_of::<Task>() == 16);
+    assert!(size_of::<Option<Task>>() == 16);
 };

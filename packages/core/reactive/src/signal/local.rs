@@ -1,24 +1,29 @@
 //! Opt-out chunked refcounted handles: `LocalSignal<T>` and non-reactive `StoredValue<T>`.
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 use core::panic::Location;
 use std::any::TypeId;
 use std::rc::Rc;
 
-use crate::ids::{pack_tagged, DepId, InlineSubSet, LocalId, ReactiveError, ScopeId, StoredId};
+use crate::ids::{
+    pack_tagged, DepId, InlineSubSet, LocalId, ReactiveError, RuntimeId, ScopeId, StoredId,
+};
 use crate::local_slab::{Chunk, ReadGuard};
 use crate::runtime::{
-    try_with_pinned_runtime, try_with_runtime, with_pinned_runtime, LocalEntry, StoredEntry,
+    try_with_owned_runtime, try_with_pinned_owned_runtime, with_pinned_runtime, LocalEntry,
+    StoredEntry,
 };
 
 use super::views::{ReadSignal, WriteSignal, READ_KIND_LOCAL, WRITE_KIND_LOCAL};
 
-/// 8-byte `Copy` reactive signal storing non-flat Rust values in chunked refcounted `Slab<T>`.
+/// Owner-qualified `Copy` reactive signal storing non-flat Rust values in chunked refcounted `Slab<T>`.
 #[repr(C)]
 pub struct LocalSignal<T: 'static> {
     pub(crate) index: u32,
     pub(crate) generation: u32,
+    pub(crate) runtime_id: RuntimeId,
     pub(crate) _marker: PhantomData<fn() -> T>,
 }
 
@@ -32,13 +37,29 @@ impl<T: 'static> Copy for LocalSignal<T> {}
 impl<T: 'static> PartialEq for LocalSignal<T> {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.generation == other.generation
+        self.runtime_id == other.runtime_id
+            && self.index == other.index
+            && self.generation == other.generation
     }
 }
 impl<T: 'static> Eq for LocalSignal<T> {}
+impl<T: 'static> Hash for LocalSignal<T> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.runtime_id.hash(state);
+        self.index.hash(state);
+        self.generation.hash(state);
+    }
+}
 impl<T: 'static> fmt::Debug for LocalSignal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "LocalSignal({}@{})", self.index, self.generation)
+        write!(
+            f,
+            "LocalSignal({}@{}#r{})",
+            self.index,
+            self.generation,
+            self.runtime_id.get()
+        )
     }
 }
 
@@ -91,15 +112,16 @@ impl<T: 'static> LocalSignal<T> {
             Self {
                 index: id.index,
                 generation: id.generation,
+                runtime_id: rt.id,
                 _marker: PhantomData,
             }
         })
     }
 
-    /// Returns `true` if this local signal's owning scope is still alive.
+    /// Returns `true` if this local signal's owning scope is still alive on its owning runtime.
     #[inline]
     pub fn is_alive(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             core.local_entries
                 .get(self.index as usize)
@@ -109,7 +131,7 @@ impl<T: 'static> LocalSignal<T> {
     }
 
     fn resolve_chunk(self) -> Result<(Rc<Chunk<T>>, usize), ReactiveError> {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             let entry = core
                 .local_entries
@@ -134,7 +156,9 @@ impl<T: 'static> LocalSignal<T> {
     #[inline]
     fn try_read_at(self, caller: &'static Location<'static>) -> Result<ReadGuard<T>, ReactiveError> {
         let (chunk, off) = self.resolve_chunk()?;
-        try_with_runtime(|rt| rt.maybe_track_read(DepId::Local(self.local_id()), caller))?;
+        try_with_owned_runtime(self.runtime_id, |rt| {
+            rt.maybe_track_read(DepId::Local(self.local_id()), caller)
+        })?;
         chunk.try_read(off)
     }
 
@@ -211,7 +235,7 @@ impl<T: 'static> LocalSignal<T> {
             let mut guard = chunk.try_write(off)?;
             f(guard.get_mut())
         };
-        let _ = try_with_pinned_runtime(|rt| {
+        let _ = try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let id = self.local_id();
             let notified = {
                 let mut core = rt.core.borrow_mut();
@@ -247,7 +271,7 @@ impl<T: 'static> LocalSignal<T> {
             core::mem::replace(guard.get_mut(), next)
         };
         drop(old);
-        let _ = try_with_pinned_runtime(|rt| {
+        let _ = try_with_pinned_owned_runtime(self.runtime_id, |rt| {
             let id = self.local_id();
             let notified = {
                 let mut core = rt.core.borrow_mut();
@@ -289,6 +313,7 @@ impl<T: 'static> LocalSignal<T> {
         ReadSignal {
             tagged_index: super::views::TaggedSlotIndex(pack_tagged(READ_KIND_LOCAL, self.index)),
             generation: self.generation,
+            runtime_id: self.runtime_id,
             _marker: PhantomData,
         }
     }
@@ -299,6 +324,7 @@ impl<T: 'static> LocalSignal<T> {
         WriteSignal {
             tagged_index: super::views::TaggedSlotIndex(pack_tagged(WRITE_KIND_LOCAL, self.index)),
             generation: self.generation,
+            runtime_id: self.runtime_id,
             _marker: PhantomData,
         }
     }
@@ -319,11 +345,12 @@ impl<T: fmt::Display + 'static> fmt::Display for LocalSignal<T> {
     }
 }
 
-/// 8-byte `Copy` non-reactive cell backed by chunked refcounted `Slab<T>`.
+/// Owner-qualified `Copy` non-reactive cell backed by chunked refcounted `Slab<T>`.
 #[repr(C)]
 pub struct StoredValue<T: 'static> {
     pub(crate) index: u32,
     pub(crate) generation: u32,
+    pub(crate) runtime_id: RuntimeId,
     pub(crate) _marker: PhantomData<fn() -> T>,
 }
 
@@ -337,13 +364,29 @@ impl<T: 'static> Copy for StoredValue<T> {}
 impl<T: 'static> PartialEq for StoredValue<T> {
     #[inline(always)]
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.generation == other.generation
+        self.runtime_id == other.runtime_id
+            && self.index == other.index
+            && self.generation == other.generation
     }
 }
 impl<T: 'static> Eq for StoredValue<T> {}
+impl<T: 'static> Hash for StoredValue<T> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.runtime_id.hash(state);
+        self.index.hash(state);
+        self.generation.hash(state);
+    }
+}
 impl<T: 'static> fmt::Debug for StoredValue<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "StoredValue({}@{})", self.index, self.generation)
+        write!(
+            f,
+            "StoredValue({}@{}#r{})",
+            self.index,
+            self.generation,
+            self.runtime_id.get()
+        )
     }
 }
 
@@ -387,15 +430,16 @@ impl<T: 'static> StoredValue<T> {
             Self {
                 index: id.index,
                 generation: id.generation,
+                runtime_id: rt.id,
                 _marker: PhantomData,
             }
         })
     }
 
-    /// Returns `true` if this stored value's owning scope is still alive.
+    /// Returns `true` if this stored value's owning scope is still alive on its owning runtime.
     #[inline]
     pub fn is_alive(self) -> bool {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             core.stored_entries
                 .get(self.index as usize)
@@ -405,7 +449,7 @@ impl<T: 'static> StoredValue<T> {
     }
 
     fn resolve_chunk(self) -> Result<(Rc<Chunk<T>>, usize), ReactiveError> {
-        try_with_runtime(|rt| {
+        try_with_owned_runtime(self.runtime_id, |rt| {
             let core = rt.core.borrow();
             let entry = core
                 .stored_entries

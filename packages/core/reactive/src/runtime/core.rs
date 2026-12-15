@@ -8,8 +8,8 @@ use crate::boundary::CapturedError;
 use crate::effect::{EffectSlot, WaveKey};
 use crate::executor::TaskExecutor;
 use crate::ids::{
-    next_gen, CallbackId, DepId, DerivedPropId, EffectId, FieldId, InlineSubSet, LocalId, MemoId,
-    ObserverId, ScopeId, SlotId, StoredId, TriggerId,
+    next_gen, CallbackId, DepId, DerivedPropId, EffectSlotId, FieldId, InlineSubSet, LocalId,
+    MemoId, ObserverId, RuntimeId, ScopeId, SlotId, StoredId, TriggerId,
 };
 use crate::local_slab::{DeferredSlotDrop, LocalArenas};
 use crate::memo::{MemoSlot, MemoState};
@@ -108,13 +108,13 @@ pub(crate) struct RuntimeCore {
 }
 
 impl RuntimeCore {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(runtime_id: RuntimeId) -> Self {
         let mut dep_scratch_pool = Vec::with_capacity(8);
         for _ in 0..4 {
             dep_scratch_pool.push(Vec::with_capacity(8));
         }
         Self {
-            scopes: ScopeTree::new(),
+            scopes: ScopeTree::new(runtime_id),
             flat_deps: Vec::new(),
             pending_free_flat: Vec::new(),
             local_arenas: LocalArenas::new(),
@@ -438,7 +438,7 @@ impl RuntimeCore {
     }
 
     #[inline]
-    pub(crate) fn mark_effect_dirty(&mut self, eid: EffectId, is_newly_created: bool) {
+    pub(crate) fn mark_effect_dirty(&mut self, eid: EffectSlotId, is_newly_created: bool) {
         let Some(slot) = self.effects.get_mut(eid.index as usize) else {
             return;
         };

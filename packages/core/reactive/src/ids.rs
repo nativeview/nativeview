@@ -1,9 +1,41 @@
-//! Core generational handles, inline subscriber sets, and stack-local inline buffers.
+//! Core generational handles, owner-qualified public IDs, inline subscriber sets, and stack-local
+//! inline buffers.
 //!
-//! All user-facing handles are 8-byte `Copy` generational identifiers (`{ index: u32, generation: u32 }`),
-//! keeping hot reactive graphs dense, cache-friendly, and free of per-signal heap allocations.
+//! Internal slot identifiers (`SlotId`, `LocalId`, `StoredId`, `TriggerId`, `MemoId`,
+//! `EffectSlotId`, `CallbackId`, `TaskSlotId`, `DrainHookSlotId`, `DerivedPropId`, `FieldId`) are
+//! compact 8-byte `(index, generation)` pairs stored inside runtime-owned slabs and graphs.
+//! Public handles additionally carry a unique non-zero [`RuntimeId`] so handles from different
+//! [`crate::ReactiveRuntime`] instances never compare equal or cross-talk in debug or release.
 
 use core::fmt;
+use core::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Process-unique non-zero identity of a [`crate::ReactiveRuntime`].
+///
+/// Uses [`NonZeroU64`] so `Option<RuntimeId>` and `Option<Handle>` keep zero-cost niche layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub(crate) struct RuntimeId(NonZeroU64);
+
+static NEXT_RUNTIME_ID: AtomicU64 = AtomicU64::new(1);
+
+impl RuntimeId {
+    #[inline]
+    pub(crate) fn next() -> Self {
+        let raw = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
+        let nz = NonZeroU64::new(raw).unwrap_or_else(|| {
+            let next = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
+            NonZeroU64::new(next).expect("RuntimeId counter exhausted")
+        });
+        Self(nz)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
 
 /// Maximum index value when the top 2 bits of `u32` carry a handle tag (`1 << 30`).
 pub(crate) const MAX_TAGGED_INDEX: u32 = (1u32 << 30) - 1;
@@ -63,14 +95,122 @@ macro_rules! define_gen_id {
     };
 }
 
-define_gen_id!(
-    /// Generational handle identifying an ownership scope in a [`crate::ReactiveRuntime`].
-    pub struct ScopeId;
-);
+macro_rules! define_owned_id {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident => $slot:ident;) => {
+        $(#[$meta])*
+        #[repr(C)]
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        $vis struct $name {
+            pub(crate) index: u32,
+            pub(crate) generation: u32,
+            pub(crate) runtime_id: RuntimeId,
+        }
+
+        impl $name {
+            #[inline(always)]
+            pub(crate) const fn new(index: u32, generation: u32, runtime_id: RuntimeId) -> Self {
+                Self {
+                    index,
+                    generation,
+                    runtime_id,
+                }
+            }
+
+            #[allow(dead_code)]
+            #[inline(always)]
+            pub(crate) const fn slot_id(self) -> $slot {
+                $slot::new(self.index, self.generation)
+            }
+
+            /// Returns the dense slot index of this generational handle.
+            #[allow(dead_code)]
+            #[inline(always)]
+            pub const fn index(self) -> u32 {
+                self.index
+            }
+
+            /// Returns the recycling generation counter of this handle.
+            #[allow(dead_code)]
+            #[inline(always)]
+            pub const fn generation(self) -> u32 {
+                self.generation
+            }
+        }
+
+        impl fmt::Debug for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(
+                    f,
+                    "{}({}@{}#r{})",
+                    stringify!($name),
+                    self.index,
+                    self.generation,
+                    self.runtime_id.get()
+                )
+            }
+        }
+    };
+}
+
+/// Owner-qualified generational handle identifying an ownership scope in a
+/// [`crate::ReactiveRuntime`].
+///
+/// [`ScopeId::ROOT`] represents the active runtime's root scope (`runtime_id == None`); every
+/// child scope created via [`crate::create_child_scope`] carries its owning runtime's identity so
+/// scopes from different runtimes never compare equal or cross-dispose.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ScopeId {
+    pub(crate) index: u32,
+    pub(crate) generation: u32,
+    pub(crate) runtime_id: Option<RuntimeId>,
+}
 
 impl ScopeId {
     /// The root scope of every [`crate::ReactiveRuntime`].
-    pub const ROOT: Self = Self { index: 0, generation: 1 };
+    pub const ROOT: Self = Self {
+        index: 0,
+        generation: 1,
+        runtime_id: None,
+    };
+
+    #[inline(always)]
+    pub(crate) const fn new_owned(index: u32, generation: u32, runtime_id: RuntimeId) -> Self {
+        Self {
+            index,
+            generation,
+            runtime_id: Some(runtime_id),
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn belongs_to(self, rt_id: RuntimeId) -> bool {
+        match self.runtime_id {
+            Some(owner) => owner.get() == rt_id.get(),
+            None => self.index == 0 && self.generation == 1,
+        }
+    }
+
+    /// Returns the dense slot index of this generational handle.
+    #[inline(always)]
+    pub const fn index(self) -> u32 {
+        self.index
+    }
+
+    /// Returns the recycling generation counter of this handle.
+    #[inline(always)]
+    pub const fn generation(self) -> u32 {
+        self.generation
+    }
+}
+
+impl fmt::Debug for ScopeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.runtime_id {
+            Some(rt) => write!(f, "ScopeId({}@{}#r{})", self.index, self.generation, rt.get()),
+            None => write!(f, "ScopeId({}@{})", self.index, self.generation),
+        }
+    }
 }
 
 define_gen_id!(
@@ -99,8 +239,13 @@ define_gen_id!(
 );
 
 define_gen_id!(
-    /// Generational handle to an `Effect` slot.
-    pub struct EffectId;
+    /// Internal compact generational slot ID for an `Effect`.
+    pub(crate) struct EffectSlotId;
+);
+
+define_owned_id!(
+    /// Owner-qualified generational handle to an `Effect` slot.
+    pub struct EffectId => EffectSlotId;
 );
 
 define_gen_id!(
@@ -109,13 +254,23 @@ define_gen_id!(
 );
 
 define_gen_id!(
-    /// Generational handle to a scoped async task.
-    pub struct TaskId;
+    /// Internal compact generational slot ID for a scoped async task.
+    pub(crate) struct TaskSlotId;
+);
+
+define_owned_id!(
+    /// Owner-qualified generational handle to a scoped async task.
+    pub struct TaskId => TaskSlotId;
 );
 
 define_gen_id!(
-    /// Generational handle to a pre-poll drain hook.
-    pub struct DrainHookId;
+    /// Internal compact generational slot ID for a pre-poll drain hook.
+    pub(crate) struct DrainHookSlotId;
+);
+
+define_owned_id!(
+    /// Owner-qualified generational handle to a pre-poll drain hook.
+    pub struct DrainHookId => DrainHookSlotId;
 );
 
 define_gen_id!(
@@ -129,17 +284,24 @@ define_gen_id!(
 );
 
 const _: () = {
-    assert!(size_of::<ScopeId>() == 8);
-    assert!(size_of::<EffectId>() == 8);
-    assert!(size_of::<TaskId>() == 8);
-    assert!(size_of::<DrainHookId>() == 8);
+    assert!(size_of::<SlotId>() == 8);
+    assert!(size_of::<EffectSlotId>() == 8);
+    assert!(size_of::<TaskSlotId>() == 8);
+    assert!(size_of::<DrainHookSlotId>() == 8);
+    assert!(size_of::<ScopeId>() == 16);
+    assert!(size_of::<EffectId>() == 16);
+    assert!(size_of::<Option<EffectId>>() == 16);
+    assert!(size_of::<TaskId>() == 16);
+    assert!(size_of::<Option<TaskId>>() == 16);
+    assert!(size_of::<DrainHookId>() == 16);
+    assert!(size_of::<Option<DrainHookId>>() == 16);
 };
 
 /// Reactive subscriber identifier (either a Push-Pull `Memo` or an `Effect`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum ObserverId {
     Memo(MemoId),
-    Effect(EffectId),
+    Effect(EffectSlotId),
 }
 
 /// Type-erased reactive dependency identifier tracked by `Memo`s and `Effect`s.
@@ -329,6 +491,8 @@ impl<T, const N: usize> InlineVec<T, N> {
 pub enum ReactiveError {
     /// No [`crate::ReactiveRuntime`] is currently entered on this thread.
     NoCurrentRuntime,
+    /// Target handle belongs to a different [`crate::ReactiveRuntime`] than the active one.
+    WrongRuntime,
     /// Target handle was disposed or has a stale generation.
     Disposed,
     /// Slot is currently mutably borrowed or read borrow count reached `i32::MAX`.
@@ -343,6 +507,9 @@ impl fmt::Display for ReactiveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoCurrentRuntime => f.write_str("no active ReactiveRuntime on current thread"),
+            Self::WrongRuntime => {
+                f.write_str("reactive handle belongs to a different ReactiveRuntime")
+            }
             Self::Disposed => f.write_str("reactive handle has been disposed"),
             Self::BorrowConflict => f.write_str("reactive slot borrow conflict"),
             Self::TypeMismatch => f.write_str("reactive handle type mismatch"),

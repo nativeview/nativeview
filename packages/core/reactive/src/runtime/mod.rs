@@ -7,23 +7,13 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::panic::Location;
 use std::rc::{Rc, Weak};
-#[cfg(debug_assertions)]
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::Waker;
-
-#[cfg(debug_assertions)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(transparent)]
-pub(crate) struct RuntimeId(u64);
-
-#[cfg(debug_assertions)]
-static NEXT_RUNTIME_ID: AtomicU64 = AtomicU64::new(1);
 
 use crate::boundary::CapturedError;
 use crate::effect::FlushResult;
 use crate::executor::{SurfaceWakeInner, SurfaceWaker, WaitForWork};
-use crate::ids::{DepId, ReactiveError, ScopeId};
+use crate::ids::{DepId, ReactiveError, RuntimeId, ScopeId};
 use crate::scope::dispose_scope_inner;
 use crate::state_slab::{HydrationReport, SlabConflictPolicy, SnapshotError, StateSlab};
 
@@ -61,7 +51,6 @@ pub struct UntrackedReadWarning {
 }
 
 pub(crate) struct RuntimeInner {
-    #[cfg(debug_assertions)]
     pub(crate) id: RuntimeId,
     pub(crate) core: RefCell<RuntimeCore>,
     pub(crate) state_slab: RefCell<StateSlab>,
@@ -214,6 +203,36 @@ pub(crate) fn try_with_runtime<R>(f: impl FnOnce(&RuntimeInner) -> R) -> Result<
     try_with_current_runtime(f).ok_or(ReactiveError::NoCurrentRuntime)
 }
 
+/// Executes `f` against the active runtime iff its [`RuntimeId`] matches `owner`, returning
+/// `Err(ReactiveError::NoCurrentRuntime)` or `Err(ReactiveError::WrongRuntime)` otherwise.
+#[inline]
+pub(crate) fn try_with_owned_runtime<R>(
+    owner: RuntimeId,
+    f: impl FnOnce(&RuntimeInner) -> R,
+) -> Result<R, ReactiveError> {
+    try_with_runtime(|rt| {
+        if rt.id != owner {
+            return Err(ReactiveError::WrongRuntime);
+        }
+        Ok(f(rt))
+    })?
+}
+
+/// Pins the active runtime iff its [`RuntimeId`] matches `owner`, returning
+/// `Err(ReactiveError::NoCurrentRuntime)` or `Err(ReactiveError::WrongRuntime)` otherwise.
+#[inline]
+pub(crate) fn try_with_pinned_owned_runtime<R>(
+    owner: RuntimeId,
+    f: impl FnOnce(&Rc<RuntimeInner>) -> R,
+) -> Result<R, ReactiveError> {
+    try_with_pinned_runtime(|rt| {
+        if rt.id != owner {
+            return Err(ReactiveError::WrongRuntime);
+        }
+        Ok(f(rt))
+    })?
+}
+
 /// Executes `f` against the active thread-local [`RuntimeInner`].
 ///
 /// See [`try_with_current_runtime`] for the strict zero-user-code precondition.
@@ -325,11 +344,11 @@ impl ReactiveRuntime {
 
     /// Creates a new [`ReactiveRuntime`] with an explicit [`FlushMode`].
     pub fn with_flush_mode(mode: FlushMode) -> Self {
+        let id = RuntimeId::next();
         Self {
             inner: Rc::new(RuntimeInner {
-                #[cfg(debug_assertions)]
-                id: RuntimeId(NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed)),
-                core: RefCell::new(RuntimeCore::new()),
+                id,
+                core: RefCell::new(RuntimeCore::new(id)),
                 state_slab: RefCell::new(StateSlab::new()),
                 current_scope: Cell::new(ScopeId::ROOT),
                 untrack_depth: Cell::new(0),
@@ -439,6 +458,9 @@ impl ReactiveRuntime {
     /// Associates a live `EffectId` with the `NodeId` raw value it mutates (opt-in `devtools` feature).
     #[cfg(feature = "devtools")]
     pub fn devtools_bind_effect_node(&self, effect_id: crate::ids::EffectId, node_id: u32) {
+        if effect_id.runtime_id != self.inner.id {
+            return;
+        }
         self.inner
             .core
             .borrow_mut()

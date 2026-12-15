@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
-use crate::ids::{next_gen, DepId, EffectId, ObserverId, ScopeId};
+use crate::ids::{next_gen, DepId, EffectId, EffectSlotId, ObserverId, ScopeId};
 use crate::memo::pull_memo;
 use crate::runtime::{
     with_pinned_runtime, BatchGuard, ObserverFrame, RuntimeCore, RuntimeInner, ScopeRefGuard,
@@ -28,7 +28,7 @@ pub const MAX_FLUSH_PASSES: usize = 16;
 pub(crate) struct WaveKey {
     pub(crate) scope_depth: u32,
     pub(crate) creation_order: u64,
-    pub(crate) effect_id: EffectId,
+    pub(crate) effect_id: EffectSlotId,
 }
 
 pub(crate) type PayloadEffectCallback = Rc<RefCell<dyn FnMut(&mut dyn Any)>>;
@@ -65,7 +65,7 @@ pub struct FlushResult {
 }
 
 impl RuntimeCore {
-    pub(crate) fn dispose_effect_slot(&mut self, id: EffectId) -> Option<EffectFn> {
+    pub(crate) fn dispose_effect_slot(&mut self, id: EffectSlotId) -> Option<EffectFn> {
         let (old_deps, run_fn) = {
             let e = self.effects.get_mut(id.index as usize)?;
             if !e.live || e.generation != id.generation {
@@ -110,7 +110,7 @@ struct EffectObserverGuard<'a> {
 }
 
 impl<'a> EffectObserverGuard<'a> {
-    fn enter(rt: &'a RuntimeInner, _eid: EffectId) -> Self {
+    fn enter(rt: &'a RuntimeInner, _eid: EffectSlotId) -> Self {
         let prev_untrack_depth = rt.untrack_depth.replace(0);
         {
             let mut core = rt.core.borrow_mut();
@@ -124,7 +124,7 @@ impl<'a> EffectObserverGuard<'a> {
         }
     }
 
-    fn commit(mut self, eid: EffectId) {
+    fn commit(mut self, eid: EffectSlotId) {
         self.committed = true;
         self.rt.untrack_depth.set(self.prev_untrack_depth);
         let mut core = self.rt.core.borrow_mut();
@@ -224,7 +224,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
                 e.has_run = false;
                 e.deps.clear();
                 e.run_fn = Some(run_fn);
-                EffectId::new(idx, generation)
+                EffectSlotId::new(idx, generation)
             } else {
                 let idx = u32::try_from(core.effects.len()).expect("Effect limit exceeded");
                 core.effects.push(EffectSlot {
@@ -239,11 +239,11 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
                     deps: Vec::new(),
                     run_fn: Some(run_fn),
                 });
-                EffectId::new(idx, 1)
+                EffectSlotId::new(idx, 1)
             };
             core.scopes.records[scope.index as usize].owned_effects.push(id);
             core.mark_effect_dirty(id, true);
-            id
+            EffectId::new(id.index, id.generation, rt.id)
         };
         rt.maybe_auto_flush();
         id
@@ -251,7 +251,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
 }
 
 /// Checks whether an already-executed effect still needs to re-run after pulling any `Memo` deps.
-fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectId) -> bool {
+fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectSlotId) -> bool {
     let dep_count = {
         let core = rt.core.borrow();
         let Some(e) = core
