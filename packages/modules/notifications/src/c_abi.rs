@@ -438,7 +438,10 @@ mod convert {
     use crate::spec::{NotificationDataEntry, PushMessageRecord};
     #[cfg(target_os = "linux")]
     use {
-        super::{NvNotifCAction, NvNotifCEvent, NvNotifCShowRequest, NvNotifCStr, NvNotifCTrigger},
+        super::{
+            NvNotifCAction, NvNotifCEvent, NvNotifCLive, NvNotifCShowRequest, NvNotifCStr,
+            NvNotifCTrigger,
+        },
         crate::contract::{MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_DATA_ENTRIES},
         crate::spec::{
             NotificationAttachmentKind, NotificationEventKind, NotificationEventRecord,
