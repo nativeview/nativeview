@@ -35,6 +35,7 @@ web-sys = { workspace = true, features = [
     "KeyboardEvent",
     "MouseEvent",
     "Node",
+    "PointerEvent",
     "Touch",
     "TouchEvent",
     "TouchList",

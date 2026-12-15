@@ -122,7 +122,10 @@ pub use events::{
     EventRegistry, ListenerToken, PostDispatchHookId, PostDispatchModifier, RawEventModifier,
     TypedEventModifier, ViewFrameTick, ViewInputCtx, ViewInputInterceptor,
 };
-pub use hooks::{use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef};
+pub use hooks::{
+    use_controlled_signal, use_node_rect, use_node_ref, use_root_pointer_move, ControlledSignal,
+    NodeRef,
+};
 pub use nativeview_reactive::with_component_mount;
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
 pub use modifier::{

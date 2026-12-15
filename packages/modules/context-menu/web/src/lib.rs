@@ -15,6 +15,8 @@ pub mod cascade;
 pub mod menu;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+#[cfg(target_arch = "wasm32")]
+mod wasm_cascade;
 
 use std::sync::{Arc, Mutex};
 

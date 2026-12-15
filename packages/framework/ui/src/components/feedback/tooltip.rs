@@ -19,8 +19,8 @@ use nativeview_tables::tables::{AriaRole, OverlayLayer};
 use nativeview_tables::tables::PointerEvents;
 #[cfg(feature = "overlays")]
 use nativeview_view::{
-    component, use_node_rect, use_node_ref, AnyView, AriaProps, ModifierList, Node, OptProp,
-    OptTextProp, Prop, Show, Text, TextProp, View,
+    component, use_node_rect, use_node_ref, use_root_pointer_move, AnyView, AriaProps,
+    ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
 };
 
 #[cfg(feature = "overlays")]
@@ -281,6 +281,15 @@ pub fn Tooltip(
     let bubble_ref = use_node_ref();
     let bubble_rect_sig = use_node_rect(bubble_ref);
 
+    use_root_pointer_move(is_open, move |cx| {
+        let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
+        let bub_r = untrack(|| bubble_rect_sig.get()).map(layout_to_rect);
+        let sample = PointerSample::from_event(cx.event());
+        if let Some(act) = delay_state.with_mut(|st| st.on_pointer_move(sample, trig_r, bub_r)) {
+            let _ = apply_action.try_call(act);
+        }
+    });
+
     let bubble_view = Show::new(is_open, move || {
         let bubble_id_inner = bubble_id_show.clone();
         let trigger_id_inner = trigger_id_show.clone();
@@ -385,16 +394,6 @@ pub fn Tooltip(
         .test_id(base_id)
         .data_slot("tooltip")
         .with(with)
-        .on_pointer(InteractionEvent::PointerMove, move |cx| {
-            let trig_r = untrack(|| trigger_rect_sig.get()).map(layout_to_rect);
-            let bub_r = untrack(|| bubble_rect_sig.get()).map(layout_to_rect);
-            let sample = PointerSample::from_event(cx.event());
-            if let Some(act) =
-                delay_state.with_mut(|st| st.on_pointer_move(sample, trig_r, bub_r))
-            {
-                let _ = apply_action.try_call(act);
-            }
-        })
         .class(move || {
             merge_slot_and_class(resolve_tip().root, slot_root.clone(), class_copy.get())
         })

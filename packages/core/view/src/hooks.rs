@@ -117,6 +117,72 @@ pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
     rect_sig.read_only()
 }
 
+/// Subscribes to bubbling `InteractionEvent::PointerMove` events on the surface root
+/// (`NodeId::ROOT`) while `active` returns `true`, automatically detaching when `active`
+/// becomes `false` or the calling scope disposes.
+///
+/// Enables out-of-flow overlays (`HoverCard`, `Tooltip`) to evaluate safe-polygon hover
+/// corridors across viewport gaps and background siblings without capturing pointer events.
+pub fn use_root_pointer_move(
+    active: impl Fn() -> bool + 'static,
+    handler: impl Fn(&mut crate::EventCx<'_, nativeview_store::ValidatedEvent<'_>>) + 'static,
+) {
+    let scope = current_scope_id();
+    let listener: crate::EventListener = Rc::new(handler);
+    let token_cell: Rc<Cell<Option<crate::ListenerToken>>> = Rc::new(Cell::new(None));
+    let token_effect = Rc::clone(&token_cell);
+
+    create_effect_with_payload_in_scope(scope, move |payload| {
+        let should_listen = active();
+        let cur = token_effect.get();
+        if should_listen && cur.is_none() {
+            let l = Rc::clone(&listener);
+            let _ = with_mount_cx(payload, |cx| {
+                let has_obs = cx.node_rects.has_observers(NodeId::ROOT);
+                let tok = cx
+                    .events
+                    .add_typed_listener_with_rect_observer::<nativeview_tables::tables::Interaction>(
+                        &mut cx.tx,
+                        NodeId::ROOT,
+                        nativeview_abi::InteractionEvent::PointerMove,
+                        l,
+                        scope,
+                        has_obs,
+                    );
+                token_effect.set(Some(tok));
+            });
+        } else if !should_listen
+            && let Some(tok) = token_effect.take()
+        {
+            let _ = with_mount_cx(payload, |cx| {
+                let has_obs = cx.node_rects.has_observers(NodeId::ROOT);
+                cx.events.remove_listener_with_rect_observer(
+                    &mut cx.tx,
+                    NodeId::ROOT,
+                    tok,
+                    false,
+                    has_obs,
+                );
+            });
+        }
+    });
+
+    on_node_cleanup_in_scope(scope, scope, move |payload, _| {
+        if let Some(tok) = token_cell.take() {
+            let _ = with_mount_cx(payload, |cx| {
+                let has_obs = cx.node_rects.has_observers(NodeId::ROOT);
+                cx.events.remove_listener_with_rect_observer(
+                    &mut cx.tx,
+                    NodeId::ROOT,
+                    tok,
+                    false,
+                    has_obs,
+                );
+            });
+        }
+    });
+}
+
 /// Unified controlled / uncontrolled state handle returned by [`use_controlled_signal`].
 pub struct ControlledSignal<T: Clone + 'static> {
     external: Option<nativeview_reactive::CopyProp<Option<T>>>,

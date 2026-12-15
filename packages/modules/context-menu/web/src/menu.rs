@@ -502,6 +502,11 @@ fn find_submenu_children(items: &[CachedMenuItem], target_id: u32) -> Option<&[C
     None
 }
 
+/// Renders accessible `role="menu"` inner HTML for a desktop cascading submenu panel (no Back row).
+pub fn render_cascade_panel_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String) {
+    render_rows_html(spec, nav, out);
+}
+
 /// Renders accessible `role="menu"` inner HTML for the active panel of `spec` and `nav`.
 pub fn render_menu_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String) {
     if !nav.submenu_path.is_empty() {
@@ -513,6 +518,10 @@ pub fn render_menu_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut Str
         push_text_escaped(&spec.title, out);
         out.push_str("</div>");
     }
+    render_rows_html(spec, nav, out);
+}
+
+fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String) {
 
     let rows = nav.active_rows(spec);
     for (idx, row) in rows.iter().enumerate() {

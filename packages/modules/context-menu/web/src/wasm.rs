@@ -22,6 +22,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::menu::{CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, render_menu_html};
+use crate::wasm_cascade::CascadeDom;
 
 fn rgba_hex(c: Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
@@ -85,19 +86,26 @@ pub(crate) struct ActivePopover {
     pub node_id: NodeId,
     pub nav: MenuNavState,
     pub element: web_sys::HtmlElement,
+    pub cascade: CascadeDom,
     pub sinks: WebRootEventSinks,
     pub requested_deferred: Vec<u32>,
     pub previous_focus: Option<web_sys::HtmlElement>,
     click_cb: Closure<dyn FnMut(web_sys::Event)>,
+    move_cb: Closure<dyn FnMut(web_sys::Event)>,
     key_cb: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
     doc_pointerdown: Option<(web_sys::Document, Closure<dyn FnMut(web_sys::Event)>)>,
 }
 
 impl ActivePopover {
-    fn detach_listeners(&self) {
+    fn detach_listeners(&mut self) {
+        self.cascade.close();
         let _ = self
             .element
             .remove_event_listener_with_callback("click", self.click_cb.as_ref().unchecked_ref());
+        let _ = self.element.remove_event_listener_with_callback(
+            "pointermove",
+            self.move_cb.as_ref().unchecked_ref(),
+        );
         let _ = self
             .element
             .remove_event_listener_with_callback("keydown", self.key_cb.as_ref().unchecked_ref());
@@ -108,6 +116,14 @@ impl ActivePopover {
             );
         }
     }
+}
+
+pub(crate) fn on_cascade_panel_enter() {
+    ACTIVE_POPOVER.with(|slot| {
+        if let Some(active) = slot.borrow_mut().as_mut() {
+            active.cascade.state.on_enter_submenu_panel();
+        }
+    });
 }
 
 #[derive(Default)]
@@ -137,7 +153,7 @@ fn ensure_popover_stylesheet(doc: &web_sys::Document) {
     }
 }
 
-fn show_top_layer(el: &web_sys::HtmlElement) {
+pub(crate) fn show_top_layer(el: &web_sys::HtmlElement) {
     let f = js_sys::Reflect::get(el.as_ref(), &JsValue::from_str("showPopover"));
     if let Ok(val) = f
         && let Some(func) = val.dyn_ref::<js_sys::Function>()
@@ -146,7 +162,7 @@ fn show_top_layer(el: &web_sys::HtmlElement) {
     }
 }
 
-fn hide_top_layer(el: &web_sys::HtmlElement) {
+pub(crate) fn hide_top_layer(el: &web_sys::HtmlElement) {
     let f = js_sys::Reflect::get(el.as_ref(), &JsValue::from_str("hidePopover"));
     if let Ok(val) = f
         && let Some(func) = val.dyn_ref::<js_sys::Function>()
@@ -172,6 +188,7 @@ pub(crate) fn refresh_open_popover_if_matching(node: NodeId, spec: &CachedMenuSp
         if active.node_id != node {
             return None;
         }
+        active.cascade.close();
         active.nav.reclamp_focus(spec);
         let mut html = String::new();
         render_menu_html(spec, &active.nav, &mut html);
@@ -206,7 +223,7 @@ pub(crate) fn close_open_popover_if_matching(node: NodeId, emit_events: bool) {
 /// focus, and emits `WillClose` + `DidClose` when `emit_events` is `true`.
 pub(crate) fn close_open_popover(emit_events: bool) {
     let closed = ACTIVE_POPOVER.with(|slot| slot.borrow_mut().take());
-    let Some(active) = closed else {
+    let Some(mut active) = closed else {
         return;
     };
     active.detach_listeners();
@@ -396,6 +413,27 @@ fn open_popover_for_node(
     });
     let _ = el.add_event_listener_with_callback("click", click_cb.as_ref().unchecked_ref());
 
+    // Desktop hover cascading submenu listener driven by CascadeHoverState.
+    let specs_move = Arc::clone(specs);
+    let move_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
+        ACTIVE_POPOVER.with(|slot| {
+            if let Some(active) = slot.borrow_mut().as_mut() {
+                let map = specs_move.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((s, _)) = map.get(&active.node_id) {
+                    active.cascade.handle_parent_pointer_move(
+                        &ev,
+                        &active.element,
+                        s,
+                        &active.nav,
+                        active.node_id,
+                        &active.sinks,
+                    );
+                }
+            }
+        });
+    });
+    let _ = el.add_event_listener_with_callback("pointermove", move_cb.as_ref().unchecked_ref());
+
     // Popover-local keyboard listener (owned by ActivePopover, removed on close).
     let specs_key = Arc::clone(specs);
     let sinks_key = sinks.clone();
@@ -408,6 +446,7 @@ fn open_popover_for_node(
             let (s, _) = map.get(&active.node_id)?;
             let out = active.nav.handle_key(s, &key);
             if matches!(out, MenuNavOutcome::Updated) {
+                active.cascade.close();
                 let mut html = String::new();
                 render_menu_html(s, &active.nav, &mut html);
                 active.element.set_inner_html(&html);
@@ -451,10 +490,12 @@ fn open_popover_for_node(
             node_id,
             nav,
             element: el,
+            cascade: CascadeDom::default(),
             sinks: sinks.clone(),
             requested_deferred: pending,
             previous_focus,
             click_cb,
+            move_cb,
             key_cb,
             doc_pointerdown: Some((doc, doc_cb)),
         });
