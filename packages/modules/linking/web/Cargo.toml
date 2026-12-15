@@ -3,8 +3,14 @@ name = "nativeview-linking-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Browser Linking provider (NV_MOD_LINKING_SERVICE_ID): generated web host binding over window.open plus the nv.link DOM/SSR table system"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

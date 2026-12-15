@@ -334,7 +334,7 @@ nativeview-codegen = { version = "=0.1.0", path = "packages/core/codegen" }
 nativeview-interop = { version = "=0.1.0", path = "packages/core/interop" }
 nativeview-host-services = { version = "=0.1.0", path = "packages/core/host-services" }
 nativeview-macos-dmg-installer = { version = "=0.1.0", path = "packages/core/macos-dmg-installer" }
-nativeview-hybrid-web = { path = "packages/framework/hybrid-web" }
+nativeview-hybrid-web = { version = "=0.1.0", path = "packages/framework/hybrid-web" }
 nativeview-wire-core = { version = "=0.1.0", path = "packages/core/wire-core" }
 nativeview-wire = { version = "=0.1.0", path = "packages/core/wire", default-features = false }
 nativeview-primitives = { version = "=0.1.0", path = "packages/framework/primitives" }
@@ -371,7 +371,7 @@ nativeview-backend-tui = { version = "=0.1.0", path = "packages/backends/tui" }
 nativeview-backend-web = { version = "=0.1.0", path = "packages/backends/web" }
 nativeview-backend-web-runtime = { version = "=0.1.0", path = "packages/backends/web-runtime" }
 nativeview-accessibility = { version = "=0.1.0", path = "packages/modules/accessibility" }
-nativeview-accessibility-web = { path = "packages/modules/accessibility/web" }
+nativeview-accessibility-web = { version = "=0.1.0", path = "packages/modules/accessibility/web" }
 nativeview-accessibility-windows = { path = "packages/modules/accessibility/windows" }
 nativeview-adaptive-paint = { version = "=0.1.0", path = "packages/modules/adaptive-paint" }
 nativeview-app-scene = { path = "packages/modules/app-scene" }
@@ -444,7 +444,7 @@ nativeview-icons-macros = { version = "=0.1.0", path = "packages/modules/icons/m
 nativeview-image = { version = "=0.1.0", path = "packages/modules/image" }
 nativeview-image-skia = { version = "=0.1.0", path = "packages/modules/image/skia" }
 nativeview-image-tui = { version = "=0.1.0", path = "packages/modules/image/tui" }
-nativeview-image-web = { path = "packages/modules/image/web" }
+nativeview-image-web = { version = "=0.1.0", path = "packages/modules/image/web" }
 nativeview-inspector = { path = "packages/modules/inspector" }
 nativeview-inspector-skia = { path = "packages/modules/inspector/skia" }
 nativeview-inspector-web = { path = "packages/modules/inspector/web" }
@@ -452,13 +452,13 @@ nativeview-island = { version = "=0.1.0", path = "packages/modules/island" }
 nativeview-island-web = { path = "packages/modules/island/web" }
 nativeview-layout-yoga = { path = "packages/modules/layout-yoga" }
 nativeview-linking = { version = "=0.1.0", path = "packages/modules/linking" }
-nativeview-linking-web = { path = "packages/modules/linking/web" }
+nativeview-linking-web = { version = "=0.1.0", path = "packages/modules/linking/web" }
 nativeview-media-fit = { version = "=0.1.0", path = "packages/modules/media-fit" }
 nativeview-media-picker = { version = "=0.1.0", path = "packages/modules/media-picker" }
 nativeview-media-picker-skia = { version = "=0.1.0", path = "packages/modules/media-picker/skia" }
 nativeview-media-picker-web = { version = "=0.1.0", path = "packages/modules/media-picker/web" }
 nativeview-motion = { version = "=0.1.0", path = "packages/modules/motion" }
-nativeview-motion-web = { path = "packages/modules/motion/web" }
+nativeview-motion-web = { version = "=0.1.0", path = "packages/modules/motion/web" }
 nativeview-native-component = { version = "=0.1.0", path = "packages/modules/native-component" }
 nativeview-native-component-skia = { version = "=0.1.0", path = "packages/modules/native-component/skia" }
 nativeview-native-component-web = { version = "=0.1.0", path = "packages/modules/native-component/web" }
@@ -502,10 +502,10 @@ nativeview-stepper-web = { version = "=0.1.0", path = "packages/modules/stepper/
 nativeview-storage = { path = "packages/modules/storage" }
 nativeview-storage-web = { path = "packages/modules/storage/web" }
 nativeview-svg = { version = "=0.1.0", path = "packages/modules/svg" }
-nativeview-svg-macros = { path = "packages/modules/svg/macros" }
+nativeview-svg-macros = { version = "=0.1.0", path = "packages/modules/svg/macros" }
 nativeview-svg-skia = { path = "packages/modules/svg/skia" }
 nativeview-svg-tui = { version = "=0.1.0", path = "packages/modules/svg/tui" }
-nativeview-svg-web = { path = "packages/modules/svg/web" }
+nativeview-svg-web = { version = "=0.1.0", path = "packages/modules/svg/web" }
 nativeview-system-env = { version = "=0.1.0", path = "packages/modules/system-env" }
 nativeview-system-env-web = { path = "packages/modules/system-env/web" }
 nativeview-text-input = { version = "=0.1.0", path = "packages/modules/text-input" }

@@ -3,7 +3,14 @@ name = "nativeview-motion-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Web DOM & SSR WebTableSystem leaf adapter for nativeview-motion (WAAPI / CSS transition animation driver)."
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

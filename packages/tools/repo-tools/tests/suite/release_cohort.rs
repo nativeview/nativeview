@@ -184,6 +184,43 @@ fn live_workspace_internal_edges_use_exact_cohort_pins() {
 }
 
 #[test]
+fn live_workspace_publish_layers_succeed_without_unpublishable_dependencies() {
+    let root = repo_root();
+    let ws_ver = manifests::cargo_workspace_version(&get(&root, "Cargo.toml")).expect("workspace version");
+    let out = Command::new(env!("CARGO"))
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(&root)
+        .output()
+        .expect("cargo metadata");
+    assert!(
+        out.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let meta = String::from_utf8(out.stdout).expect("utf8 metadata");
+    let layers = crates::layers(&meta, Some(&ws_ver))
+        .expect("publishable workspace crate graph must be acyclic, exact-pinned, and free of publish = false deps");
+    assert!(!layers.is_empty(), "expected non-empty publish layers");
+    let all_crates: std::collections::BTreeSet<&str> =
+        layers.iter().flat_map(|layer| layer.iter().map(String::as_str)).collect();
+    for expected in [
+        "nativeview",
+        "nativeview-hybrid-web",
+        "nativeview-accessibility-web",
+        "nativeview-image-web",
+        "nativeview-linking-web",
+        "nativeview-motion-web",
+        "nativeview-svg-web",
+        "nativeview-svg-macros",
+    ] {
+        assert!(
+            all_crates.contains(expected),
+            "expected {expected} to appear in publishable crate layers"
+        );
+    }
+}
+
+#[test]
 fn readme_install_snippets_and_smoke_dry_run_match_workspace_version() {
     let root = repo_root();
     let ws_ver = manifests::cargo_workspace_version(&get(&root, "Cargo.toml")).expect("workspace version");

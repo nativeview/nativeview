@@ -3,8 +3,14 @@ name = "nativeview-accessibility-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Web DOM & SSR WebTableSystem leaf adapter for nv.table_semantics (TableSemanticsWebSystem)"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

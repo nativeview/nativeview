@@ -3,8 +3,14 @@ name = "nativeview-hybrid-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "wasm32 runtime of generated `export_<module>_web_host!` bindings: JS host errors, one async token table, and JS value marshaling"
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
