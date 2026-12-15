@@ -9,6 +9,7 @@ mod events_and_surface;
 mod for_lis_zero_alloc;
 #[cfg(feature = "hot-reload")]
 mod hot_reload;
+mod lazy_split;
 mod review_fixes_api;
 mod review_fixes_reactive;
 mod review_fixes_surface;

@@ -8130,6 +8130,7 @@ dependencies = [
  "nativeview-workspace-hack",
  "rustc-hash 2.1.4",
  "smallvec",
+ "wasm-bindgen",
 ]
 
 [[package]]

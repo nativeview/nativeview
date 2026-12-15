@@ -20,6 +20,9 @@ macros = ["dep:nativeview-view-macros"]
 hot-reload = ["dep:nativeview-hot-reload"]
 devtools = ["nativeview-store/devtools", "nativeview-reactive/devtools", "nativeview-engine/devtools"]
 probe = []
+# Browser `document.__nvHost?.loadWasmChunk` hook on non-WASI `wasm32`.
+# Kept opt-in so non-browser WASM guests stay free of `wasm-bindgen`/`js-sys` ([INV:wasm-guest-zero-web-sys]).
+web-dom = ["dep:wasm-bindgen"]
 
 [dependencies]
 nativeview-reactive = { workspace = true }
@@ -34,6 +37,9 @@ nativeview-view-macros = { workspace = true, optional = true }
 smallvec = "1"
 rustc-hash = { workspace = true }
 nativeview-hot-reload = { workspace = true, optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", not(target_os = "wasi")))'.dependencies]
+wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

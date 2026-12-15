@@ -45,7 +45,7 @@ nativeview-interop = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-view = { workspace = true }
+nativeview-view = { workspace = true, features = ["web-dom"] }
 nativeview-wire-core = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

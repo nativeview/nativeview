@@ -83,6 +83,7 @@ spatial-focus = ["dep:nativeview-tv"]
 web-dom = [
     "dep:wasm-bindgen",
     "dep:web-sys",
+    "nativeview-view/web-dom",
     "nativeview-i18n/web-dom",
     "nativeview-timer?/web-dom",
 ]
