@@ -561,8 +561,9 @@ impl NodeStore {
     /// Descriptor of a compiled/static table slot used in this store.
     #[inline]
     pub fn table_desc(&self, slot: TableSlot) -> Option<&'static TableDesc> {
-        self.columns[slot.0 as usize]
-            .as_ref()
+        self.columns
+            .get(slot.0 as usize)
+            .and_then(Option::as_ref)
             .and_then(|c| c.desc.as_static())
     }
 

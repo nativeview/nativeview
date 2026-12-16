@@ -105,17 +105,18 @@ fn walk_a11y(
     let explicit_hidden = a11y.as_ref().is_some_and(|a| a.hidden());
     let hidden = ancestor_hidden || explicit_hidden;
 
-    let focusable = is_node_focusable(store, id, inter.as_ref());
+    let primary_desc = store.get(id).and_then(|node| store.table_desc(node.primary_slot()));
+    let primary = primary_desc.map_or_else(
+        || if store.has::<TextContent>(id) { "nv.text" } else { "container" },
+        |desc| desc.name,
+    );
+    let focusable = is_node_focusable(primary, inter.as_ref());
     let disabled = inter.as_ref().is_some_and(|i| i.disabled());
-    let primary = primary_table_name(store, id);
     let role_opt = a11y
         .as_ref()
         .and_then(|a| a.role())
-        .or_else(|| {
-            let slot = store.get(id)?.primary_slot();
-            AriaRole::try_from_word(store.table_desc(slot)?.semantic_role?)
-        })
-        .or_else(|| infer_role(&primary));
+        .or_else(|| AriaRole::try_from_word(primary_desc?.semantic_role?))
+        .or_else(|| infer_role(primary));
 
     // Check 1: Focusable inside aria-hidden subtree.
     if hidden && focusable && !disabled {
@@ -143,7 +144,7 @@ fn walk_a11y(
 
         // Check 2: Interactive or media element missing accessible name.
         if requires_name && name.trim().is_empty() {
-            let role_name = role_opt.map(AriaRole::as_aria_str).unwrap_or(primary.as_str());
+            let role_name = role_opt.map(AriaRole::as_aria_str).unwrap_or(primary);
             issues.push(A11yIssueWire {
                 node_id: id.raw(),
                 severity: A11ySeverity::Error,
@@ -308,8 +309,7 @@ fn walk_a11y(
 }
 
 fn is_node_focusable(
-    store: &NodeStore,
-    id: NodeId,
+    primary: &str,
     inter: Option<&nativeview_tables::tables::InteractionRef<'_>>,
 ) -> bool {
     if let Some(i) = inter {
@@ -317,9 +317,8 @@ fn is_node_focusable(
             return true;
         }
     }
-    let primary = primary_table_name(store, id);
     matches!(
-        primary.as_str(),
+        primary,
         "nv.button"
             | "nv.text_input"
             | "nv.checkbox"
@@ -386,21 +385,6 @@ fn collect_subtree_text(store: &NodeStore, id: NodeId, depth: usize) -> String {
         }
     }
     parts.join(" ")
-}
-
-fn primary_table_name(store: &NodeStore, id: NodeId) -> String {
-    if let Some(nr) = store.get(id) {
-        let primary = nr.primary_slot();
-        if !primary.is_none()
-            && let Some(desc) = store.table_desc(primary)
-        {
-            return desc.name.to_owned();
-        }
-    }
-    if store.try_row::<TextContent>(id).is_some() {
-        return "nv.text".to_owned();
-    }
-    "container".to_owned()
 }
 
 fn resolve_typography(store: &NodeStore, id: NodeId) -> Option<(Rgba, f32, u16)> {
