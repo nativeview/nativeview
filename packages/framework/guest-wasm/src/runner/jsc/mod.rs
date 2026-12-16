@@ -2,6 +2,7 @@
 //! `all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))`.
 
 mod bridge;
+mod cache;
 mod calls;
 mod ffi;
 mod rewrite;
@@ -14,6 +15,7 @@ mod tests_sandbox;
 
 use core::ffi::{c_void, CStr};
 use core::ptr;
+use std::sync::Arc;
 
 use crate::error::GuestLoadError;
 
@@ -24,16 +26,15 @@ use bridge::{
     raw_host_call, raw_host_clock_ms, raw_host_log, raw_host_take_reply, raw_host_wake,
     JscBridgeState, U64_SCRATCH_SLOTS,
 };
+use cache::CachedJscModule;
 use ffi::{
     js_value_to_string, kJSClassDefinitionEmpty, JSClassCreate, JSClassRef, JSClassRelease,
-    JSContextGroupCreate, JSContextGroupRef, JSContextGroupRelease, JSEvaluateScript,
-    JSGlobalContextCreateInGroup, JSGlobalContextRef, JSGlobalContextRelease,
+    JSEvaluateScript, JSGlobalContextCreateInGroup, JSGlobalContextRef, JSGlobalContextRelease,
     JSObjectCallAsFunction, JSObjectGetArrayBufferByteLength, JSObjectGetArrayBufferBytesPtr,
-    JSObjectGetProperty, JSObjectGetTypedArrayBytesPtr, JSObjectIsFunction, JSObjectMake,
-    JSObjectMakeFunctionWithCallback, JSObjectMakeTypedArray, JSObjectRef, JSObjectSetPrivate,
-    JSObjectSetProperty, JSTypedArrayType, JSValueIsNull, JSValueIsObject, JSValueIsUndefined,
-    JSValueMakeNumber, JSValueProtect, JSValueRef, JSValueToObject, JSValueUnprotect, JsString,
-    K_JS_PROPERTY_ATTRIBUTE_NONE,
+    JSObjectGetProperty, JSObjectIsFunction, JSObjectMake, JSObjectMakeFunctionWithCallback,
+    JSObjectRef, JSObjectSetPrivate, JSObjectSetProperty, JSValueIsNull, JSValueIsObject,
+    JSValueIsUndefined, JSValueMakeNumber, JSValueProtect, JSValueRef, JSValueToObject,
+    JSValueUnprotect, JsString, K_JS_PROPERTY_ATTRIBUTE_NONE,
 };
 use trampoline::{BOOTSTRAP_JS, COMPILE_ERR_PREFIX};
 
@@ -82,7 +83,9 @@ impl JscExports {
 
 /// Owned `JavaScriptCore.framework` WebAssembly sandbox backend driving one `nv_guest` instance.
 pub(crate) struct JscBackend {
-    group: JSContextGroupRef,
+    // Field drop order: `Drop::drop` releases `self.ctx` BEFORE Rust drops `_cached_module`,
+    // guaranteeing the `JSContextGroupRef` owned by `CachedJscModule` outlives `self.ctx`.
+    _cached_module: Arc<CachedJscModule>,
     pub(super) ctx: JSGlobalContextRef,
     raw_host_class: JSClassRef,
     raw_host: JSObjectRef,
@@ -94,9 +97,9 @@ pub(crate) struct JscBackend {
     pub(super) max_memory_bytes: usize,
 }
 
-// SAFETY: Each `JscBackend` owns a private, isolated `JSContextGroupRef` and `JSGlobalContextRef`
-// that never shares JS objects with any other context, and all access is externally synchronized
-// by `Mutex<GuestVm>`.
+// SAFETY: Each `JscBackend` owns a private `JSGlobalContextRef` (in its module's
+// `JSContextGroupRef`, synchronized by JSC's internal `JSLock`), and all access is externally
+// synchronized by `Mutex<GuestVm>`.
 unsafe impl Send for JscBackend {}
 
 impl Drop for JscBackend {
@@ -126,10 +129,7 @@ impl Drop for JscBackend {
         if !self.ctx.is_null() {
             // SAFETY: `self.ctx` was created by `JSGlobalContextCreateInGroup`.
             unsafe { JSGlobalContextRelease(self.ctx) };
-        }
-        if !self.group.is_null() {
-            // SAFETY: `self.group` was created by `JSContextGroupCreate`.
-            unsafe { JSContextGroupRelease(self.group) };
+            self.ctx = ptr::null_mut();
         }
         if !self.raw_host_class.is_null() {
             // SAFETY: `self.raw_host_class` was created by `JSClassCreate`.
@@ -144,27 +144,20 @@ impl Drop for JscBackend {
 }
 
 impl JscBackend {
-    /// Compiles and instantiates `wasm_bytes` inside an isolated `JSContextGroupRef` +
-    /// `JSGlobalContextRef`, binds the 5 `nv_host` callbacks, and resolves all `nv_guest` v1 exports.
+    /// Compiles (or reuses a cached) `WebAssembly.Module` for `wasm_bytes`, instantiates it inside
+    /// a fresh `JSGlobalContextRef`, binds the 5 `nv_host` callbacks, and resolves all `nv_guest`
+    /// v1 exports.
     pub(crate) fn instantiate(
         wasm_bytes: &[u8],
         limits: WasmGuestLimits,
         host_core: GuestHostCore,
     ) -> Result<Self, GuestLoadError> {
-        let prepared = rewrite::prepare_wasm_for_jsc(wasm_bytes, limits)?;
+        let cached_module = cache::compile_or_cached_module(wasm_bytes, limits)?;
 
-        // SAFETY: `JSContextGroupCreate` takes no arguments and returns a retained group.
-        let group = unsafe { JSContextGroupCreate() };
-        if group.is_null() {
-            return Err(GuestLoadError::Instantiate(
-                "JSContextGroupCreate returned null".into(),
-            ));
-        }
-        // SAFETY: `group` is a valid non-null `JSContextGroupRef`.
-        let ctx = unsafe { JSGlobalContextCreateInGroup(group, ptr::null_mut()) };
+        // SAFETY: `cached_module.group` is a valid non-null `JSContextGroupRef` kept alive by
+        // `cached_module`.
+        let ctx = unsafe { JSGlobalContextCreateInGroup(cached_module.group, ptr::null_mut()) };
         if ctx.is_null() {
-            // SAFETY: `group` was created above.
-            unsafe { JSContextGroupRelease(group) };
             return Err(GuestLoadError::Instantiate(
                 "JSGlobalContextCreateInGroup returned null".into(),
             ));
@@ -176,11 +169,8 @@ impl JscBackend {
         // SAFETY: `class_def` is a valid `JSClassDefinition`.
         let raw_host_class = unsafe { JSClassCreate(&raw const class_def) };
         if raw_host_class.is_null() {
-            // SAFETY: `ctx` and `group` were created above.
-            unsafe {
-                JSGlobalContextRelease(ctx);
-                JSContextGroupRelease(group);
-            }
+            // SAFETY: `ctx` was created above.
+            unsafe { JSGlobalContextRelease(ctx) };
             return Err(GuestLoadError::Instantiate(
                 "JSClassCreate returned null".into(),
             ));
@@ -190,8 +180,10 @@ impl JscBackend {
         // SAFETY: `ctx` and `raw_host_class` are valid; `state` is a valid heap pointer.
         let raw_host = unsafe { JSObjectMake(ctx, raw_host_class, state.cast::<c_void>()) };
 
+        let fuel_instrumented = cached_module.fuel_instrumented;
+        let module_obj = cached_module.module_obj;
         let mut backend = Self {
-            group,
+            _cached_module: cached_module,
             ctx,
             raw_host_class,
             raw_host,
@@ -199,7 +191,7 @@ impl JscBackend {
             exports: JscExports::empty(),
             state,
             fuel_budget: limits.create_fuel,
-            fuel_instrumented: prepared.fuel_instrumented,
+            fuel_instrumented,
             max_memory_bytes: limits.max_memory_bytes,
         };
         if backend.raw_host.is_null() {
@@ -215,10 +207,9 @@ impl JscBackend {
         backend.attach_raw_host_fn(c"clock_ms", raw_host_clock_ms)?;
         backend.attach_raw_host_fn(c"log", raw_host_log)?;
 
-        let wasm_array = backend.make_wasm_uint8_array(&prepared.bytes)?;
         let bootstrap_fn = backend.eval_bootstrap()?;
 
-        let args = [wasm_array as JSValueRef, backend.raw_host as JSValueRef];
+        let args = [module_obj as JSValueRef, backend.raw_host as JSValueRef];
         let mut exc: JSValueRef = ptr::null();
         // SAFETY: `ctx`, `bootstrap_fn`, and `args` are valid JSC handles.
         let result_val = unsafe {
@@ -405,38 +396,6 @@ impl JscBackend {
             )));
         }
         Ok(())
-    }
-
-    fn make_wasm_uint8_array(&self, wasm_bytes: &[u8]) -> Result<JSObjectRef, GuestLoadError> {
-        let mut exc: JSValueRef = ptr::null();
-        // SAFETY: `self.ctx` is valid.
-        let arr = unsafe {
-            JSObjectMakeTypedArray(
-                self.ctx,
-                JSTypedArrayType::Uint8Array,
-                wasm_bytes.len(),
-                &raw mut exc,
-            )
-        };
-        if !exc.is_null() || arr.is_null() {
-            return Err(GuestLoadError::Instantiate(js_value_to_string(
-                self.ctx, exc,
-            )));
-        }
-        if !wasm_bytes.is_empty() {
-            // SAFETY: `self.ctx` and `arr` are valid; `arr` has length `wasm_bytes.len()`.
-            let dst = unsafe { JSObjectGetTypedArrayBytesPtr(self.ctx, arr, &raw mut exc) };
-            if !exc.is_null() || dst.is_null() {
-                return Err(GuestLoadError::Instantiate(js_value_to_string(
-                    self.ctx, exc,
-                )));
-            }
-            // SAFETY: `dst` is a newly allocated `Uint8Array` of `wasm_bytes.len()` bytes.
-            unsafe {
-                ptr::copy_nonoverlapping(wasm_bytes.as_ptr(), dst.cast::<u8>(), wasm_bytes.len());
-            }
-        }
-        Ok(arr)
     }
 
     fn eval_bootstrap(&self) -> Result<JSObjectRef, GuestLoadError> {

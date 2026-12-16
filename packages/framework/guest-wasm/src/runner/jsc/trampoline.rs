@@ -10,8 +10,18 @@ use core::ffi::CStr;
 /// `GuestLoadError::Compile` and instantiation failures to `GuestLoadError::Instantiate`.
 pub(crate) const COMPILE_ERR_PREFIX: &str = "NV_COMPILE:";
 
-/// Inline JS bootstrap expression evaluating to `(wasmBytes, rawHost) => { ... }`.
-pub(crate) const BOOTSTRAP_JS: &CStr = c"(function(wasmBytes, rawHost) {
+/// Inline JS helper compiling raw WASM bytes into an immutable `WebAssembly.Module`.
+pub(crate) const COMPILE_MODULE_JS: &CStr = c"(function(wasmBytes) {
+  'use strict';
+  try {
+    return new WebAssembly.Module(wasmBytes);
+  } catch (e) {
+    throw new Error('NV_COMPILE:' + String(e));
+  }
+})";
+
+/// Inline JS bootstrap expression evaluating to `(wasmModule, rawHost) => { ... }`.
+pub(crate) const BOOTSTRAP_JS: &CStr = c"(function(wasmModule, rawHost) {
   'use strict';
   const u64Buf = new ArrayBuffer(64);
   const u64 = new BigUint64Array(u64Buf);
@@ -37,14 +47,7 @@ pub(crate) const BOOTSTRAP_JS: &CStr = c"(function(wasmBytes, rawHost) {
     },
   };
 
-  let mod;
-  try {
-    mod = new WebAssembly.Module(wasmBytes);
-  } catch (e) {
-    throw new Error('NV_COMPILE:' + String(e));
-  }
-
-  const inst = new WebAssembly.Instance(mod, { nv_host });
+  const inst = new WebAssembly.Instance(wasmModule, { nv_host });
   const ex = inst.exports;
 
   const wrappers = {

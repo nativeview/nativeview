@@ -13,6 +13,8 @@
 
 mod fuel;
 
+use std::borrow::Cow;
+
 use wasmparser::{
     AbstractHeapType, BinaryReaderError, Encoding, HeapType, Import, MemoryType, Parser, Payload,
     RefType, TableInit, TableType, TypeRef,
@@ -33,8 +35,8 @@ use fuel::{
 const WASM_HEADER: [u8; 8] = [0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00];
 
 /// Rewritten WebAssembly module ready for `new WebAssembly.Module(...)` in JSC.
-pub(crate) struct PreparedWasm {
-    pub(crate) bytes: Vec<u8>,
+pub(crate) struct PreparedWasm<'a> {
+    pub(crate) bytes: Cow<'a, [u8]>,
     pub(crate) fuel_instrumented: bool,
 }
 
@@ -50,21 +52,24 @@ enum SectionKind {
     Raw { id: u8 },
 }
 
-struct ParsedSection {
+struct ParsedSection<'a> {
     kind: SectionKind,
     canonical_order: u8,
-    body: Vec<u8>,
+    body: Cow<'a, [u8]>,
 }
 
 /// Validates and rewrites `wasm_bytes` for sandboxed execution in Apple `JavaScriptCore`.
-pub(crate) fn prepare_wasm_for_jsc(
-    wasm_bytes: &[u8],
+/// Borrows `wasm_bytes` with zero allocations when no memory/table clamping or fuel
+/// instrumentation is required.
+pub(crate) fn prepare_wasm_for_jsc<'a>(
+    wasm_bytes: &'a [u8],
     limits: WasmGuestLimits,
-) -> Result<PreparedWasm, GuestLoadError> {
+) -> Result<PreparedWasm<'a>, GuestLoadError> {
     let max_pages = max_memory_pages(limits);
     let max_table_elements = limits.max_table_elements as u64;
 
-    let mut sections: Vec<ParsedSection> = Vec::new();
+    let mut sections: Vec<ParsedSection<'a>> = Vec::new();
+    let mut any_section_rewritten = false;
     let mut total_types: u32 = 0;
     let mut imported_funcs: u32 = 0;
     let mut defined_funcs: u32 = 0;
@@ -86,16 +91,18 @@ pub(crate) fn prepare_wasm_for_jsc(
             }
             Payload::TypeSection(reader) => {
                 let range = reader.range();
-                for rg in reader {
-                    let rg = rg.map_err(compile_err)?;
-                    total_types = total_types
-                        .checked_add(rg.types().len() as u32)
-                        .ok_or_else(|| GuestLoadError::Compile("type count overflow".into()))?;
+                if limits.jsc_fuel_instrumentation {
+                    for rg in reader {
+                        let rg = rg.map_err(compile_err)?;
+                        total_types = total_types
+                            .checked_add(rg.types().len() as u32)
+                            .ok_or_else(|| GuestLoadError::Compile("type count overflow".into()))?;
+                    }
                 }
                 sections.push(ParsedSection {
                     kind: SectionKind::Type,
                     canonical_order: section_order(1),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::ImportSection(reader) => {
@@ -124,15 +131,16 @@ pub(crate) fn prepare_wasm_for_jsc(
                     items.push((start, imp));
                 }
                 let body = if needs_rewrite {
-                    rewrite_import_section(
+                    any_section_rewritten = true;
+                    Cow::Owned(rewrite_import_section(
                         wasm_bytes,
                         range.end,
                         &items,
                         max_pages,
                         max_table_elements,
-                    )?
+                    )?)
                 } else {
-                    wasm_bytes[range.start..range.end].to_vec()
+                    Cow::Borrowed(&wasm_bytes[range.start..range.end])
                 };
                 sections.push(ParsedSection {
                     kind: SectionKind::Import,
@@ -146,11 +154,14 @@ pub(crate) fn prepare_wasm_for_jsc(
                 sections.push(ParsedSection {
                     kind: SectionKind::Function,
                     canonical_order: section_order(3),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::TableSection(reader) => {
-                let body = rewrite_table_section(wasm_bytes, reader, max_table_elements)?;
+                let range = reader.range();
+                let (body, rewritten) =
+                    rewrite_table_section(wasm_bytes, range.clone(), reader, max_table_elements)?;
+                any_section_rewritten |= rewritten;
                 sections.push(ParsedSection {
                     kind: SectionKind::Table,
                     canonical_order: section_order(4),
@@ -158,7 +169,10 @@ pub(crate) fn prepare_wasm_for_jsc(
                 });
             }
             Payload::MemorySection(reader) => {
-                let body = rewrite_memory_section(reader, max_pages)?;
+                let range = reader.range();
+                let (body, rewritten) =
+                    rewrite_memory_section(wasm_bytes, range.clone(), reader, max_pages)?;
+                any_section_rewritten |= rewritten;
                 sections.push(ParsedSection {
                     kind: SectionKind::Memory,
                     canonical_order: section_order(5),
@@ -170,7 +184,7 @@ pub(crate) fn prepare_wasm_for_jsc(
                 sections.push(ParsedSection {
                     kind: SectionKind::Raw { id: 13 },
                     canonical_order: section_order(13),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::GlobalSection(reader) => {
@@ -180,34 +194,34 @@ pub(crate) fn prepare_wasm_for_jsc(
                 sections.push(ParsedSection {
                     kind: SectionKind::Global,
                     canonical_order: section_order(6),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::ExportSection(reader) => {
                 let range = reader.range();
                 has_export_section = true;
-                for exp in reader {
-                    let exp = exp.map_err(compile_err)?;
-                    if limits.jsc_fuel_instrumentation
-                        && (exp.name == EXPORT_SET_FUEL || exp.name == EXPORT_GET_FUEL)
-                    {
-                        return Err(GuestLoadError::Instantiate(format!(
-                            "guest module exports reserved symbol `{}`",
-                            exp.name
-                        )));
+                if limits.jsc_fuel_instrumentation {
+                    for exp in reader {
+                        let exp = exp.map_err(compile_err)?;
+                        if exp.name == EXPORT_SET_FUEL || exp.name == EXPORT_GET_FUEL {
+                            return Err(GuestLoadError::Instantiate(format!(
+                                "guest module exports reserved symbol `{}`",
+                                exp.name
+                            )));
+                        }
                     }
                 }
                 sections.push(ParsedSection {
                     kind: SectionKind::Export,
                     canonical_order: section_order(7),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::StartSection { range, .. } => {
                 sections.push(ParsedSection {
                     kind: SectionKind::Raw { id: 8 },
                     canonical_order: section_order(8),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::ElementSection(reader) => {
@@ -215,25 +229,27 @@ pub(crate) fn prepare_wasm_for_jsc(
                 sections.push(ParsedSection {
                     kind: SectionKind::Raw { id: 9 },
                     canonical_order: section_order(9),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::DataCountSection { range, .. } => {
                 sections.push(ParsedSection {
                     kind: SectionKind::Raw { id: 12 },
                     canonical_order: section_order(12),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::CodeSectionStart { count, range, .. } => {
-                functions.reserve(count as usize);
+                if limits.jsc_fuel_instrumentation {
+                    functions.reserve(count as usize);
+                }
                 sections.push(ParsedSection {
                     kind: SectionKind::Code,
                     canonical_order: section_order(10),
                     body: if limits.jsc_fuel_instrumentation {
-                        Vec::new()
+                        Cow::Borrowed(&[])
                     } else {
-                        wasm_bytes[range.start..range.end].to_vec()
+                        Cow::Borrowed(&wasm_bytes[range.start..range.end])
                     },
                 });
             }
@@ -253,17 +269,15 @@ pub(crate) fn prepare_wasm_for_jsc(
                 sections.push(ParsedSection {
                     kind: SectionKind::Raw { id: 11 },
                     canonical_order: section_order(11),
-                    body: wasm_bytes[range.start..range.end].to_vec(),
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::CustomSection(reader) => {
-                let mut body = Vec::with_capacity(reader.name().len() + reader.data().len() + 5);
-                push_name(reader.name(), &mut body);
-                body.extend_from_slice(reader.data());
+                let range = reader.range();
                 sections.push(ParsedSection {
                     kind: SectionKind::Raw { id: 0 },
                     canonical_order: 0,
-                    body,
+                    body: Cow::Borrowed(&wasm_bytes[range.start..range.end]),
                 });
             }
             Payload::End(_) => break,
@@ -276,6 +290,12 @@ pub(crate) fn prepare_wasm_for_jsc(
     }
 
     let fuel_instrumented = limits.jsc_fuel_instrumentation && defined_funcs > 0;
+    if !fuel_instrumented && !any_section_rewritten {
+        return Ok(PreparedWasm {
+            bytes: Cow::Borrowed(wasm_bytes),
+            fuel_instrumented: false,
+        });
+    }
     let set_fuel_ty_idx = total_types;
     let get_fuel_ty_idx = total_types
         .checked_add(1)
@@ -385,7 +405,7 @@ pub(crate) fn prepare_wasm_for_jsc(
     }
 
     Ok(PreparedWasm {
-        bytes: out,
+        bytes: Cow::Owned(out),
         fuel_instrumented,
     })
 }
@@ -446,30 +466,56 @@ fn rewrite_import_section(
     Ok(body)
 }
 
-fn rewrite_memory_section(
+fn rewrite_memory_section<'a>(
+    wasm_bytes: &'a [u8],
+    range: core::ops::Range<usize>,
     reader: wasmparser::MemorySectionReader<'_>,
     max_pages: u64,
-) -> Result<Vec<u8>, GuestLoadError> {
-    let mut body = Vec::new();
-    leb_u32(reader.count(), &mut body);
+) -> Result<(Cow<'a, [u8]>, bool), GuestLoadError> {
+    let mut needs_rewrite = false;
+    let mut mems = Vec::with_capacity(reader.count() as usize);
     for mem in reader {
-        let mem = validate_and_clamp_memory(mem.map_err(compile_err)?, max_pages)?;
-        encode_memory_type(&mem, &mut body);
+        let orig = mem.map_err(compile_err)?;
+        let clamped = validate_and_clamp_memory(orig, max_pages)?;
+        if clamped != orig {
+            needs_rewrite = true;
+        }
+        mems.push(clamped);
     }
-    Ok(body)
+    if !needs_rewrite {
+        return Ok((Cow::Borrowed(&wasm_bytes[range.start..range.end]), false));
+    }
+    let mut body = Vec::new();
+    leb_u32(mems.len() as u32, &mut body);
+    for mem in &mems {
+        encode_memory_type(mem, &mut body);
+    }
+    Ok((Cow::Owned(body), true))
 }
 
-fn rewrite_table_section(
-    wasm_bytes: &[u8],
+fn rewrite_table_section<'a>(
+    wasm_bytes: &'a [u8],
+    range: core::ops::Range<usize>,
     reader: wasmparser::TableSectionReader<'_>,
     max_table_elements: u64,
-) -> Result<Vec<u8>, GuestLoadError> {
-    let mut body = Vec::new();
-    leb_u32(reader.count(), &mut body);
+) -> Result<(Cow<'a, [u8]>, bool), GuestLoadError> {
+    let mut needs_rewrite = false;
+    let mut tables = Vec::with_capacity(reader.count() as usize);
     for table in reader {
         let table = table.map_err(compile_err)?;
         let clamped = validate_and_clamp_table(table.ty, max_table_elements)?;
-        match table.init {
+        if clamped != table.ty {
+            needs_rewrite = true;
+        }
+        tables.push((clamped, table.init));
+    }
+    if !needs_rewrite {
+        return Ok((Cow::Borrowed(&wasm_bytes[range.start..range.end]), false));
+    }
+    let mut body = Vec::new();
+    leb_u32(tables.len() as u32, &mut body);
+    for (clamped, init) in tables {
+        match init {
             TableInit::RefNull => encode_table_type(&clamped, &mut body)?,
             TableInit::Expr(expr) => {
                 body.push(0x40);
@@ -482,7 +528,7 @@ fn rewrite_table_section(
             }
         }
     }
-    Ok(body)
+    Ok((Cow::Owned(body), true))
 }
 
 fn encode_memory_type(mem: &MemoryType, out: &mut Vec<u8>) {

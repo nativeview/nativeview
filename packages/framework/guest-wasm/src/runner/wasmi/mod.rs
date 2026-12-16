@@ -2,8 +2,57 @@
 
 mod imports;
 
+use std::collections::VecDeque;
+use std::sync::{Mutex, OnceLock};
+
 use nativeview_abi::MAX_HOST_RPC_PAYLOAD_BYTES;
+use sha2::{Digest, Sha256};
 use wasmi::{Config, Engine, Linker, Memory, Module, Store, StoreLimitsBuilder, TrapCode, TypedFunc};
+
+const MAX_CACHED_WASMI_MODULES: usize = 8;
+
+fn shared_engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| {
+        let mut engine_cfg = Config::default();
+        engine_cfg.consume_fuel(true);
+        Engine::new(&engine_cfg)
+    })
+}
+
+fn compile_or_cached_module(engine: &Engine, wasm_bytes: &[u8]) -> Result<Module, GuestLoadError> {
+    static CACHE: OnceLock<Mutex<VecDeque<([u8; 32], Module)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_CACHED_WASMI_MODULES)));
+    let key: [u8; 32] = Sha256::digest(wasm_bytes).into();
+
+    {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
+            let (k, module) = guard.remove(pos).expect("valid index");
+            let cloned = module.clone();
+            guard.push_front((k, module));
+            return Ok(cloned);
+        }
+    }
+
+    let module =
+        Module::new(engine, wasm_bytes).map_err(|e| GuestLoadError::Compile(e.to_string()))?;
+
+    {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
+            let (k, existing) = guard.remove(pos).expect("valid index");
+            guard.push_front((k, existing));
+        } else {
+            if guard.len() >= MAX_CACHED_WASMI_MODULES {
+                guard.pop_back();
+            }
+            guard.push_front((key, module.clone()));
+        }
+    }
+
+    Ok(module)
+}
 
 use crate::error::{GuestLoadError, GuestTrapKind};
 
@@ -48,12 +97,8 @@ impl WasmiBackend {
         limits: WasmGuestLimits,
         host_core: GuestHostCore,
     ) -> Result<Self, GuestLoadError> {
-        let mut engine_cfg = Config::default();
-        engine_cfg.consume_fuel(true);
-        let engine = Engine::new(&engine_cfg);
-
-        let module = Module::new(&engine, wasm_bytes)
-            .map_err(|e| GuestLoadError::Compile(e.to_string()))?;
+        let engine = shared_engine();
+        let module = compile_or_cached_module(engine, wasm_bytes)?;
 
         let store_limits = StoreLimitsBuilder::new()
             .memory_size(limits.max_memory_bytes)
@@ -66,13 +111,13 @@ impl WasmiBackend {
             limits: store_limits,
             memory: None,
         };
-        let mut store = Store::new(&engine, host_state);
+        let mut store = Store::new(engine, host_state);
         store.limiter(|state| &mut state.limits);
         store
             .set_fuel(limits.create_fuel)
             .map_err(|e| GuestLoadError::Instantiate(e.to_string()))?;
 
-        let mut linker = Linker::new(&engine);
+        let mut linker = Linker::new(engine);
         register_nv_host_imports(&mut linker)?;
 
         let instance = linker

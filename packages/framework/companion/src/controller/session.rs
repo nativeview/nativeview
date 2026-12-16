@@ -7,7 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
 use nativeview_guest_wasm::{
-    GuestTrapState, LoadedGuestBundle, OriginId, OriginPolicyConfig, PermissionStore, WasmGuestApp, WasmGuestConfig, WasmGuestLimits,
+    GuestTrapState, LoadedGuestBundle, OriginId, OriginPolicyConfig, PermissionStore, TrustTier,
+    WasmGuestApp, WasmGuestConfig, WasmGuestLimits,
 };
 
 use crate::storage::{trust_tier_to_u8, OriginRecord, RecentAppEntry, RecentPairEntry};
@@ -219,6 +220,11 @@ pub(super) fn prepare_guest(
         permissions,
     );
     guest_cfg.limits = limits;
+    // Verified first-party signed bundles opt out of JSC bytecode fuel instrumentation to avoid
+    // linear disassembly and loop-header overhead while keeping Memory/Table caps enforced.
+    if bundle.trust_tier == TrustTier::VerifiedOfficial {
+        guest_cfg.limits.jsc_fuel_instrumentation = false;
+    }
     guest_cfg.sanitizer.asset_base = bundle
         .manifest
         .asset_base
