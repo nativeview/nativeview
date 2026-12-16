@@ -278,7 +278,11 @@ jobs:
           SOURCE_BIN="$MOUNT/NativeViewCompanion.app/Contents/MacOS/NativeViewCompanion"
           test -f "$SOURCE_BIN"
           test ! -L "$SOURCE_BIN"
-          lipo -verify_arch arm64 x86_64 "$SOURCE_BIN"
+          ARCHS="$(lipo -archs "$SOURCE_BIN")"
+          case "$ARCHS" in
+            'x86_64 arm64'|'arm64 x86_64') ;;
+            *) echo "::error::Expected a universal arm64 and x86_64 executable, got '$ARCHS'."; exit 1 ;;
+          esac
           mkdir -p "$(dirname "$NV_COMPANION_PREBUILT_SHELL_BIN")"
           install -m 755 "$SOURCE_BIN" "$NV_COMPANION_PREBUILT_SHELL_BIN"
           hdiutil detach "$MOUNT"

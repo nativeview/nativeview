@@ -308,7 +308,8 @@ fn macos_repair_only_uploads_a_repackaged_published_dmg() {
     assert!(download_and_verify.contains("gh release download \"$TAG\""));
     assert!(download_and_verify.contains("shasum -a 256 -c -"));
     assert!(mount.starts_with(" -readonly "));
-    assert!(mount.contains("lipo -verify_arch arm64 x86_64"));
+    assert!(mount.contains("lipo -archs \"$SOURCE_BIN\""));
+    assert!(mount.contains("'x86_64 arm64'|'arm64 x86_64'"));
     assert!(mount.contains("\"$SOURCE_BIN\" \"$NV_COMPANION_PREBUILT_SHELL_BIN\""));
 
     assert_eq!(find_step("Build universal macOS Companion executable")["if"], skip_repair);
