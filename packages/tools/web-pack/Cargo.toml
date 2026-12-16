@@ -27,6 +27,7 @@ bundle = [
     "dep:nativeview-hash",
     "dep:nativeview-web-delivery",
     "dep:oxc",
+    "dep:oxc_codegen",
     "dep:serde",
     "dep:serde_json",
     "dep:sha2",
@@ -41,7 +42,8 @@ brotli = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 nativeview-hash = { workspace = true, optional = true }
 nativeview-web-delivery = { workspace = true, optional = true }
-oxc = { workspace = true, optional = true, features = ["ast_visit", "codegen", "mangler", "minifier", "semantic"] }
+oxc = { workspace = true, optional = true, features = ["ast_visit", "minifier", "semantic"] }
+oxc_codegen = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

@@ -9,12 +9,12 @@ use oxc::ast::ast::{
     Statement, VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc::ast::builder::AstBuilder;
-use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
 use oxc::span::{SPAN, SourceType};
 use oxc::str::Ident;
 use oxc::syntax::symbol::SymbolId;
+use oxc_codegen::{Codegen, CodegenOptions};
 
 use super::graph::{DiscoveredModule, is_relative_specifier};
 use super::helpers::{

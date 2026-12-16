@@ -83,8 +83,7 @@ web-sys = { workspace = true, features = [
 
 [build-dependencies]
 oxc = { workspace = true, features = ["minifier"] }
-# The Oxc facade's codegen feature also enables JSON-backed source maps.
-oxc_codegen = { version = "0.162.0", default-features = false }
+oxc_codegen = { workspace = true }
 
 [dev-dependencies]
 nativeview-backend-web = { path = ".", features = ["ssr", "hydrate"] }

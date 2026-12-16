@@ -21,11 +21,11 @@ use oxc::ast::ast::{
 };
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::VisitMut;
-use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
 use oxc::parser::Parser;
 use oxc::span::{SPAN, SourceType};
 use oxc::str::Ident;
+use oxc_codegen::{Codegen, CodegenOptions};
 
 use self::graph::discover_module_graph;
 use self::helpers::render_namespace_binding;
