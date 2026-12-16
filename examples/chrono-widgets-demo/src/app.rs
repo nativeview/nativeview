@@ -382,7 +382,10 @@ fn build_live_glass_widget(state: DemoState) -> impl View {
         .background(ColorRgba::rgba(14, 13, 34, 255));
 
     let glass_mod = table_fn(|tx: &mut Transaction<'_>, node: NodeId| {
-        ChronoEffect::live_glass(16.0, 1.0).apply_to(tx, node);
+        // Real Apple iOS 26/27 GPU Liquid Glass (`Effect` tag 24 `SDFLayer` + `CASDFGlassDisplacementEffect`
+        // + `displacementMap` + `chromaticAberrationMap` + dual `CASDFGlassHighlightEffect`).
+        // Light blur (6.0 pt) lets the edge optical refraction & chromatic dispersion shine crisply!
+        ChronoEffect::live_glass(6.0, 0.5).apply_to(tx, node);
     });
 
     let root_bg_mod = table_fn(|tx: &mut Transaction<'_>, node: NodeId| {
@@ -487,8 +490,7 @@ fn build_live_glass_widget(state: DemoState) -> impl View {
                     .height_px(96.0)
                     .padding(12.0)
                     .justify_content(FlexJustify::Center)
-                    .border_radius(22.0)
-                    .border(1.5, ColorRgba::rgba(255, 255, 255, 180)),
+                    .border_radius(22.0),
                 with: glass_mod
             ) {
                 Node(style: TypedStyle::new().font_size(15.0).font_weight(700).color(ColorRgba::rgba(255, 255, 255, 255))) {

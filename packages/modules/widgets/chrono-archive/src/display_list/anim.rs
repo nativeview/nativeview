@@ -4,8 +4,9 @@
 use crate::proto::ProtoWriter;
 
 use super::paint::{write_cg_float, ColorHdr, DlImage, ShadowStyle, Vec2};
+use super::sdf::DlFilterMask;
 
-/// `GraphicsFilter` variants (Effect tag 9 & `BackdropEffect` tag 3).
+/// `GraphicsFilter` variants (Effect tag 9, `BackdropEffect` tag 3, & `SDFStyle.Group` tag 3).
 #[derive(Debug, Clone)]
 pub enum DlFilter {
     Blur { radius: f32, is_opaque: bool, dither: bool },
@@ -19,6 +20,10 @@ pub enum DlFilter {
     VariableBlur { radius: f32, is_opaque: bool, dither: bool, mask: DlImage },
     /// Filter tag 21: `AlphaThreshold` (used with `CompositingGroup` + `Blur` for liquid metaballs).
     AlphaThreshold { color: ColorHdr, amount: f32 },
+    /// Filter tag 22: `DisplacementMap` (`CAFilter(type="displacementMap")`, real optical lensing).
+    DisplacementMap { mask: DlFilterMask, amount: f32 },
+    /// Filter tag 23: `ChromaticAberrationMap` (`CAFilter(type="chromaticAberrationMap")`, RGB edge dispersion).
+    ChromaticAberrationMap { mask: DlFilterMask, amount: f32 },
 }
 
 impl DlFilter {
@@ -61,6 +66,18 @@ impl DlFilter {
                     if (*amount - 0.5).abs() > 1e-5 {
                         m.write_f32(2, *amount);
                     }
+                });
+            }
+            Self::DisplacementMap { mask, amount } => {
+                w.write_message(22, |m| {
+                    m.write_message(1, |mm| mask.encode(mm));
+                    write_cg_float(m, 2, *amount, true);
+                });
+            }
+            Self::ChromaticAberrationMap { mask, amount } => {
+                w.write_message(23, |m| {
+                    m.write_message(1, |mm| mask.encode(mm));
+                    write_cg_float(m, 2, *amount, true);
                 });
             }
         }

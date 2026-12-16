@@ -26,9 +26,10 @@ pub use compiler::{
 };
 pub use display_list::{
     encode_archived_state, encode_display_list, encode_platform_font_chunk, ColorHdr, DlContent,
-    DlEffect, DlEffectAnimation, DlFilter, DlImage, DlItem, DlItemValue, DlPaint, DlPath, DlText,
-    DlTextAlign, DlTiming, GradientStop, RbPathBuilder, RbStrokeStyle, Rect, ShadowStyle, Vec2,
-    PROP_ARCHIVES_INTERACTIVE_CONTROLS, PROP_FOREGROUND_LAYER, PROP_IGNORES_EVENTS,
+    DlEffect, DlEffectAnimation, DlFilter, DlFilterMask, DlImage, DlItem, DlItemValue, DlPaint,
+    DlPath, DlPathSet, DlPathSetElement, DlSdfGroupLayer, DlSdfGroupType, DlSdfShape, DlSdfStyle,
+    DlText, DlTextAlign, DlTiming, GradientStop, RbPathBuilder, RbStrokeStyle, Rect, ShadowStyle,
+    Vec2, PROP_ARCHIVES_INTERACTIVE_CONTROLS, PROP_FOREGROUND_LAYER, PROP_IGNORES_EVENTS,
     PROP_PRIVACY_SENSITIVE,
 };
 pub use effects::{

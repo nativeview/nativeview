@@ -6,6 +6,7 @@
 
 pub mod anim;
 pub mod paint;
+pub mod sdf;
 pub mod text;
 
 use crate::proto::{ProtoWriter, WireType};
@@ -14,6 +15,10 @@ pub use anim::{DlEffectAnimation, DlFilter, DlTiming};
 pub use paint::{
     srgb_f32_to_linear, srgb_u8_to_linear, write_cg_float, ColorHdr, DlImage, DlPaint, DlPath,
     GradientStop, RbPathBuilder, RbStrokeStyle, Rect, ShadowStyle, Vec2,
+};
+pub use sdf::{
+    DlFilterMask, DlPathSet, DlPathSetElement, DlSdfGroupLayer, DlSdfGroupType, DlSdfShape,
+    DlSdfStyle,
 };
 pub use text::{encode_platform_font_chunk, DlText, DlTextAlign};
 
@@ -91,6 +96,8 @@ pub enum DlEffect {
         perspective: f32,
         flip_width: f32,
     },
+    /// Effect tag 24: `SDFShape` (`SwiftUI.SDFLayer` / `CASDFLayer` real Apple Liquid Glass).
+    SdfShape(DlSdfShape),
 }
 
 impl DlEffect {
@@ -167,6 +174,7 @@ impl DlEffect {
                     write_cg_float(m, 9, *flip_width, true);
                 });
             }
+            Self::SdfShape(sdf) => w.write_message(24, |m| sdf.encode(m)),
         }
     }
 }

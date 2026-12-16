@@ -115,6 +115,7 @@ struct DisplayListAudit {
     has_variable_blur_filter_tag18: bool,
     has_alpha_threshold_filter_tag21: bool,
     has_rotation_3d_effect_tag22: bool,
+    has_sdf_liquid_glass_effect_tag24: bool,
     has_compositing_group_effect_tag2: bool,
     has_interactive_props_tag10: bool,
     button_intent_chunks: Vec<u32>,
@@ -229,6 +230,9 @@ fn inspect_display_list(bytes: &[u8], audit: &mut DisplayListAudit) -> Result<()
                                         ProtoField::Bytes { field: 22, .. } => {
                                             audit.has_rotation_3d_effect_tag22 = true;
                                         }
+                                        ProtoField::Bytes { field: 24, .. } => {
+                                            audit.has_sdf_liquid_glass_effect_tag24 = true;
+                                        }
                                         _ => {}
                                     }
                                 }
@@ -335,6 +339,19 @@ fn full_nve_view_app_splices_into_valid_chrono_archive() -> Result<(), ChronoErr
                 ) {
                     Text("Toggle Mode")
                 }
+
+                // Pure Apple CASDFLayer Liquid Glass lens (Effect tag 24 SDFShape)
+                Node(
+                    style: TypedStyle::new()
+                        .width_px(96.0)
+                        .height_px(96.0)
+                        .border_radius(22.0),
+                    with: table_fn(|tx, node| {
+                        ChronoEffect::live_glass(6.0, 0.5).apply_to(tx, node);
+                    })
+                ) {
+                    Text("Live Glass")
+                }
             }
         }
     });
@@ -391,6 +408,10 @@ fn full_nve_view_app_splices_into_valid_chrono_archive() -> Result<(), ChronoErr
         assert!(
             audit.has_rotation_3d_effect_tag22,
             "expected ChronoEffect::perspective_3d to emit Effect tag 22 (Rotation3D)"
+        );
+        assert!(
+            audit.has_sdf_liquid_glass_effect_tag24,
+            "expected ChronoEffect::live_glass to emit Effect tag 24 (SDFShape Apple Liquid Glass)"
         );
         assert!(
             audit.has_interactive_props_tag10,

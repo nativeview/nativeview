@@ -12,8 +12,8 @@ use nativeview_widgets::tables::{
 
 use crate::bplist::{encode_bplist, PlistValue};
 use crate::display_list::{
-    ColorHdr, DlContent, DlEffect, DlFilter, DlImage, DlItem, DlPath, Rect, ShadowStyle, Vec2,
-    PROP_ARCHIVES_INTERACTIVE_CONTROLS, PROP_PRIVACY_SENSITIVE,
+    ColorHdr, DlContent, DlEffect, DlFilter, DlImage, DlItem, DlPath, DlSdfShape, Rect,
+    ShadowStyle, Vec2, PROP_ARCHIVES_INTERACTIVE_CONTROLS, PROP_PRIVACY_SENSITIVE,
 };
 use crate::effects::{
     ChronoEffect, CHRONO_EFFECT_LIVE_BACKDROP, CHRONO_EFFECT_METABALL_GROUP,
@@ -145,6 +145,7 @@ impl ChronoArchiveCompiler<'_> {
         let local_frame = Rect::size_only(w, h);
 
         // Clip (`overflow: hidden/clip` or explicit `Visual::CLIP_PATH`).
+        let clip_shape = shape_path.clone();
         if let Some(v) = visual {
             let clip_explicit = scene
                 .read_resource_words(v, Visual::CLIP_PATH)
@@ -167,7 +168,7 @@ impl ChronoArchiveCompiler<'_> {
                 node_items = vec![DlItem::effect(
                     self.alloc_id(),
                     local_frame,
-                    DlEffect::Clip { path: shape_path, eo_fill: false },
+                    DlEffect::Clip { path: clip_shape, eo_fill: false },
                     node_items,
                 )];
             }
@@ -197,6 +198,24 @@ impl ChronoArchiveCompiler<'_> {
         // - CATransform3D m34 perspective (Effect tag 22)
         if let Some(ce) = scene.words_of::<ChronoEffect>(idx) {
             let flags = ChronoEffect::EFFECT_FLAGS.get(ce);
+            if (flags & CHRONO_EFFECT_LIVE_BACKDROP) != 0
+                && (flags & CHRONO_EFFECT_VARIABLE_BLUR) == 0
+                && w > 0.0
+                && h > 0.0
+            {
+                // Real Apple iOS 26/27 GPU Liquid Glass (`SwiftUI.SDFLayer` / `CASDFLayer`,
+                // Effect tag 24): optical displacement lensing + RGB chromatic dispersion +
+                // dual SDF specular rim highlights + foreground `SDFPortalLayer`.
+                let blur_r = ChronoEffect::BLUR_RADIUS.get(ce).max(4.0);
+                let scale = ChronoEffect::BACKDROP_SCALE.get(ce).clamp(0.5, 1.0);
+                let sdf = DlSdfShape::apple_liquid_glass(shape_path, blur_r, scale);
+                node_items = vec![DlItem::effect(
+                    self.alloc_id(),
+                    local_frame,
+                    DlEffect::SdfShape(sdf),
+                    node_items,
+                )];
+            }
             if (flags & CHRONO_EFFECT_METABALL_GROUP) != 0 {
                 let blur_r = ChronoEffect::BLUR_RADIUS.get(ce).max(4.0);
                 let threshold = ChronoEffect::ALPHA_THRESHOLD.get(ce).clamp(0.05, 0.95);
