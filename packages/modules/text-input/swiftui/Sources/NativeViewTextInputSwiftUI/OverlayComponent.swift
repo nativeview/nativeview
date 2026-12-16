@@ -21,6 +21,7 @@ public struct NvTextInputProps: Equatable, Sendable {
     public let maxLength: Int
     public let valueGen: UInt32
     public let spansResourceId: UInt32
+    public let conversationContextResourceId: UInt32
     public let selectionStart: UInt32
     public let selectionEnd: UInt32
     public let selectionGen: UInt32
@@ -39,6 +40,7 @@ public struct NvTextInputProps: Equatable, Sendable {
         maxLength: Int = 0,
         valueGen: UInt32 = 0,
         spansResourceId: UInt32 = 0,
+        conversationContextResourceId: UInt32 = 0,
         selectionStart: UInt32 = 0,
         selectionEnd: UInt32 = 0,
         selectionGen: UInt32 = 0,
@@ -56,6 +58,7 @@ public struct NvTextInputProps: Equatable, Sendable {
         self.maxLength = maxLength
         self.valueGen = valueGen
         self.spansResourceId = secure ? 0 : spansResourceId
+        self.conversationContextResourceId = secure ? 0 : conversationContextResourceId
         self.selectionStart = selectionStart
         self.selectionEnd = selectionEnd
         self.selectionGen = selectionGen
@@ -98,6 +101,9 @@ public struct NvTextInputProps: Equatable, Sendable {
             maxLength: Int(table.u32(row, NvTextInputTables.TextInput.maxLength) ?? 0),
             valueGen: table.u32(row, NvTextInputTables.TextInput.valueGen) ?? 0,
             spansResourceId: secure ? 0 : (table.resource(row, NvTextInputTables.TextInput.spans) ?? 0),
+            conversationContextResourceId: secure
+                ? 0
+                : (table.resource(row, NvTextInputTables.TextInput.conversationContext) ?? 0),
             selectionStart: table.u32(row, NvTextInputTables.TextInput.selectionStart) ?? 0,
             selectionEnd: table.u32(row, NvTextInputTables.TextInput.selectionEnd) ?? 0,
             selectionGen: table.u32(row, NvTextInputTables.TextInput.selectionGen) ?? 0,
@@ -123,6 +129,8 @@ public struct NvTextInputDescriptor: Identifiable, Equatable, Sendable {
     /// Resolved `nv.res.text_input_spans` payload included in descriptor equality so in-place
     /// flat-resource mutations under the same `spansResourceId` trigger SwiftUI updates (#6).
     public let spans: NvTextInputSpans?
+    /// Resolved `nv.res.conversation_context` payload (always `nil` on password fields).
+    public let conversationContext: NvConversationContext?
 
     public init(
         id: NodeId,
@@ -133,7 +141,8 @@ public struct NvTextInputDescriptor: Identifiable, Equatable, Sendable {
         opacity: Double,
         accessibilityLabel: String,
         accessibilityHint: String?,
-        spans: NvTextInputSpans? = nil
+        spans: NvTextInputSpans? = nil,
+        conversationContext: NvConversationContext? = nil
     ) {
         self.id = id
         self.frame = frame
@@ -144,6 +153,7 @@ public struct NvTextInputDescriptor: Identifiable, Equatable, Sendable {
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint
         self.spans = props.secure ? nil : spans
+        self.conversationContext = props.secure ? nil : conversationContext
     }
 
     /// Content rect inside the clipped overlay host view's coordinate space.
@@ -238,6 +248,15 @@ public final class NvTextInputOverlayComponent: NvSwiftUIOverlayComponent, Senda
             else { return nil }
             return decoded
         }()
+        let resolvedConversationContext: NvConversationContext? = {
+            guard !props.secure, props.conversationContextResourceId != 0,
+                  let bytes = tables.flatResource(
+                      props.conversationContextResourceId,
+                      kind: NvTextInputTables.TextInput.conversationContextResourceKind
+                  )
+            else { return nil }
+            return NvConversationContext.decode(bytes)
+        }()
         let a11y = tables.accessibility(nodeIndex)
         let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
         let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
@@ -250,7 +269,8 @@ public final class NvTextInputOverlayComponent: NvSwiftUIOverlayComponent, Senda
             opacity: opacity,
             accessibilityLabel: a11yLabel ?? props.placeholder,
             accessibilityHint: hint,
-            spans: resolvedSpans
+            spans: resolvedSpans,
+            conversationContext: resolvedConversationContext
         )
         return NvAnyOverlayDescriptor(
             id: nodeId,

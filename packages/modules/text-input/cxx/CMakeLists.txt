@@ -14,6 +14,7 @@ if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
   add_executable(nv_text_input_cxx_test
     tests/behavior.cpp
+    tests/conversation.cpp
     tests/core_first.cpp
     tests/spans.cpp
     tests/selection.cpp

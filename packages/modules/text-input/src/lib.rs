@@ -70,6 +70,7 @@
 #![warn(missing_docs)]
 
 pub mod controlled;
+pub mod conversation;
 #[cfg(feature = "editing")]
 pub mod editing;
 pub mod hints;
@@ -80,9 +81,22 @@ use nativeview_abi::{
     EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, NvAbi, SurfaceId, TimestampUs,
     ValidatedEvent,
 };
-use nativeview_store::{NvTable, Res, Str};
+use nativeview_store::{NodeStore, NvTable, Res, ResourceId, Str};
 
 pub use controlled::{ControlledText, TEXT_INPUT_CONTROLLED_POLICY, TEXT_INPUT_MAX_IN_FLIGHT};
+pub use conversation::{
+    ConversationContext, ConversationContextView, ConversationEntriesIter, ConversationEntry,
+    ConversationEntryRef, ConversationFlags, ConversationKind, ConversationParticipant,
+    ConversationParticipantRef, ConversationParticipantsIter, ConversationStrIter,
+    MAX_TEXT_INPUT_CONVERSATION_ENTRIES, MAX_TEXT_INPUT_CONVERSATION_IDS,
+    MAX_TEXT_INPUT_CONVERSATION_ID_BYTES, MAX_TEXT_INPUT_CONVERSATION_PARTICIPANTS,
+    MAX_TEXT_INPUT_CONVERSATION_TEXT_BYTES, MAX_TEXT_INPUT_CONVERSATION_WORDS,
+    TEXT_INPUT_CONVERSATION_FLAG_IS_JUNK,
+    TEXT_INPUT_CONVERSATION_FLAG_RESPONSE_HAS_CUSTOM_SIGNATURE,
+    TEXT_INPUT_CONVERSATION_HASH_START_WORD, TEXT_INPUT_CONVERSATION_HEADER_WORDS,
+    TEXT_INPUT_CONVERSATION_KIND_MAIL, TEXT_INPUT_CONVERSATION_KIND_MESSAGE,
+    TEXT_INPUT_CONVERSATION_POLICY,
+};
 pub use hints::{AutofillHint, InputKind, InputMode};
 pub use selection::{
     decode_selection_payload, encode_selection_payload, utf16_offset_to_utf8_byte,
@@ -215,6 +229,11 @@ pub struct TextInput {
     /// native hosts to apply `(selection_start, selection_end)` after any `value`/`value_gen` sync).
     #[effect(paint)]
     pub selection_gen: u32,
+    /// Optional conversation context (`nv.res.conversation_context`) for OS keyboard / Smart
+    /// Reply / writing-tools suggestions, strictly suppressed on password fields
+    /// ([`is_password_input`]).
+    #[effect(semantics)]
+    pub conversation_context: Res<ConversationContext>,
 }
 
 /// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
@@ -421,10 +440,36 @@ pub fn effective_multiline(ti: TextInputRef<'_>) -> bool {
     ti.multiline() && !is_password_input(ti)
 }
 
+/// Returns the effective `nv.res.conversation_context` [`ResourceId`] for `ti`, strictly
+/// suppressing it (returning [`ResourceId::NONE`]) whenever [`is_password_input`] is true so
+/// password fields never leak conversation context to OS keyboards or on-device AI.
+#[inline]
+pub fn effective_conversation_context_id(ti: TextInputRef<'_>) -> ResourceId {
+    if is_password_input(ti) {
+        ResourceId::NONE
+    } else {
+        ti.conversation_context()
+    }
+}
+
+/// Resolves the effective [`ConversationContextView`] for `ti` from `store`, strictly suppressing
+/// it (returning `None`) whenever [`is_password_input`] is true.
+#[inline]
+pub fn effective_conversation_context<'a>(
+    store: &'a NodeStore,
+    ti: TextInputRef<'_>,
+) -> Option<ConversationContextView<'a>> {
+    let id = effective_conversation_context_id(ti);
+    if id.is_none() {
+        return None;
+    }
+    store.resource::<ConversationContext>(id)
+}
+
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nv.text_input").0);
-const _: () = assert!(TextInput::DESC.words() == 17);
+const _: () = assert!(TextInput::DESC.words() == 18);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 17);
+const _: () = assert!(TextInput::DESC.fields.len() == 18);
 const _: () = assert!(
     (TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
 );

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "nv/text_input/controlled.hpp"
+#include "nv/text_input/conversation.hpp"
 #include "nv/text_input/hints.hpp"
 #include "nv/text_input/nv_text_input_tables.generated.h"
 #include "nv/text_input/spans.hpp"
@@ -23,6 +24,9 @@ namespace nv::text_input {
 
 /// Resource kind `Key64` for `nv.res.text_input_spans` (single-sourced from generated table header).
 inline constexpr host::Key64 kTextInputSpansKind{NV_TABLE_TEXT_INPUT_SPANS_RESOURCE_KIND};
+
+/// Resource kind `Key64` for `nv.res.conversation_context` (single-sourced from generated table header).
+inline constexpr host::Key64 kTextInputConversationContextKind{NV_TABLE_TEXT_INPUT_CONVERSATION_CONTEXT_RESOURCE_KIND};
 
 /// Encodes canonical `spans` into wire bytes for `nv.res.text_input_spans` with exact `xxh64_words`
 /// header hash matching Rust `TextInputSpans::write_words`.
@@ -74,6 +78,7 @@ struct TextInputSnapshot {
   uint32_t selection_start = 0u;  // programmatic selection anchor (UTF-8 byte offset)
   uint32_t selection_end = 0u;    // programmatic selection focus / active caret (UTF-8 byte offset)
   uint32_t selection_gen = 0u;    // `0` = host-owned; bump to apply `(selection_start, selection_end)`
+  uint32_t conversation_context_res = 0u;  // `nv.res.conversation_context` resource ID (`0` = none)
 
   [[nodiscard]] constexpr bool wants(NvTextInputEvent ev) const noexcept {
     return (events & event_set_bit(ev)) != 0u;
@@ -127,6 +132,7 @@ struct TextInputSnapshot {
   out.selection_start = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_START);
   out.selection_end = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_END);
   out.selection_gen = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_GEN);
+  out.conversation_context_res = r.bits(NV_TABLE_TEXT_INPUT_CONVERSATION_CONTEXT);
   return true;
 }
 
@@ -139,6 +145,30 @@ struct TextInputSnapshot {
   const std::span<const uint8_t> bytes = resources.get(snap.spans_res, kTextInputSpansKind);
   if (bytes.empty()) return std::nullopt;
   return decode_text_input_spans(bytes);
+}
+
+/// Resolves & decodes `nv.res.conversation_context` for `snap` via `host::ResourceLookup`.
+/// Strictly suppresses conversation context (returning `std::nullopt`) when
+/// `conversation_context_res == 0` or `snap.effective_secure()` is true.
+[[nodiscard]] inline std::optional<DecodedConversationContext> resolve_conversation_context(
+    const TextInputSnapshot& snap, host::ResourceLookup resources) {
+  if (snap.conversation_context_res == 0u || snap.effective_secure()) return std::nullopt;
+  const std::span<const uint8_t> bytes =
+      resources.get(snap.conversation_context_res, kTextInputConversationContextKind);
+  if (bytes.empty()) return std::nullopt;
+  return decode_conversation_context(bytes);
+}
+
+/// Resolves & decodes `nv.res.conversation_context` for `snap` from any scene guard exposing
+/// `.resource(uint32_t)`, strictly suppressing password fields.
+template <class Guard>
+[[nodiscard]] inline std::optional<DecodedConversationContext> resolve_conversation_context(
+    const TextInputSnapshot& snap, const Guard* guard) {
+  if (guard == nullptr || snap.conversation_context_res == 0u || snap.effective_secure()) return std::nullopt;
+  const std::span<const uint8_t> bytes =
+      host::scene_resource_bytes(guard, snap.conversation_context_res, kTextInputConversationContextKind);
+  if (bytes.empty()) return std::nullopt;
+  return decode_conversation_context(bytes);
 }
 
 /// Resolves & decodes `nv.res.text_input_spans` for `snap` from any scene guard exposing

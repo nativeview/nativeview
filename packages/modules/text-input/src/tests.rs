@@ -10,7 +10,7 @@ nativeview_test_support::install_counting_allocator!();
 fn text_input_table_key_words_defaults_and_roundtrip() {
     assert_eq!(TextInput::DESC.name, "nv.text_input");
     assert_eq!(TextInput::DESC.key, Key64::of("nv.text_input"));
-    assert_eq!(TextInput::DESC.words(), 17);
+    assert_eq!(TextInput::DESC.words(), 18);
     assert_eq!(TextInput::DESC.events_word, 0);
     assert_eq!(TextInput::DESC.realization_priority, 40);
     assert_ne!(
@@ -43,6 +43,7 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
             ("selection_start", 14, 0, 32),
             ("selection_end", 15, 0, 32),
             ("selection_gen", 16, 0, 32),
+            ("conversation_context", 17, 0, 32),
         ]
     );
 
@@ -167,6 +168,7 @@ fn text_input_row_write_and_event_batch_roundtrip() {
         selection_start: 1,
         selection_end: 4,
         selection_gen: 3,
+        conversation_context: None,
     };
     let node = {
         let mut tx = store.tx();

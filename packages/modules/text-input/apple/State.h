@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/text_input/apple/plugin.h>
+#import "ConversationContext.h"
 #import "Spans.h"
 
 #include <nv/text_input/controlled.hpp>
@@ -42,6 +43,7 @@ struct AppleTextInputNodeState {
   nv::apple::NodeStyle last_style{};
   std::optional<nv::text_input::DecodedTextInputSpans> last_spans;
   AppleSpansCacheKey spans_cache;
+  AppleConversationContextCache conversation_cache;
 };
 
 struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState> {

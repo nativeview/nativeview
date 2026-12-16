@@ -3,10 +3,12 @@
 library;
 
 export 'src/nv_text_input_controlled_policy.generated.dart';
+export 'src/nv_text_input_conversation_policy.generated.dart';
 export 'src/nv_text_input_selection_policy.generated.dart';
 export 'src/nv_text_input_spans_policy.generated.dart';
 export 'src/nv_text_input_tables.generated.dart';
 export 'src/nv_text_input_values.generated.dart';
+export 'src/conversation.dart';
 export 'src/hints.dart';
 export 'src/selection.dart';
 export 'src/spans.dart';

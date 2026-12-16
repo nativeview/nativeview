@@ -31,7 +31,7 @@ final class TextInputCheck {
 void runTextInputSuite(TextInputCheck c) {
   // Generated table metadata & event discriminants / listeners.
   c.eq(TextInputTable.key, constId('nv.text_input'), 'TextInputTable.key');
-  c.eq(TextInputTable.words, 17, 'TextInputTable.words');
+  c.eq(TextInputTable.words, 18, 'TextInputTable.words');
   c.eq(TextInputTable.dense, false, 'TextInputTable.dense');
   c.eq(TextInputTable.eventsWord, 0, 'TextInputTable.eventsWord');
   c.eq(NvTextInputTables.all.length, 1, 'NvTextInputTables.all.length');
@@ -598,4 +598,54 @@ void _runTextInputSelectionSuite(TextInputCheck c) {
   c.eq(ime.hasPendingPublish, true, 'deferred gen masks to u32');
   ime.consumePendingGenOnUserEdit();
   c.eq(ime.lastSelectionGen, 0xFFFFFFFF, 'consumed gen is u32-masked');
+
+  // ConversationContext roundtrip, corruption rejection, and password suppression.
+  c.eq(
+    TextInputTable.conversationContextResourceKind,
+    constId('nv.res.conversation_context'),
+    'conversationContextResourceKind',
+  );
+  const mailCtx = NvConversationContext(
+    kind: NvConversationKind.mail,
+    flags: nvTextInputConversationFlagResponseHasCustomSignature,
+    threadId: 'mail-42',
+    responseSubject: 'Re: Roadmap',
+    selfIdentifiers: <String>['me@example.com'],
+    primaryRecipientIdentifiers: <String>['sam@example.com'],
+    secondaryRecipientIdentifiers: <String>['cc@example.com'],
+    participants: <NvConversationParticipant>[
+      NvConversationParticipant(id: 'me@example.com', displayName: 'Alex Rivera'),
+      NvConversationParticipant(id: 'sam@example.com', displayName: 'Samira 日本語 🌅'),
+    ],
+    entries: <NvConversationEntry>[
+      NvConversationEntry(
+        entryId: 'e-1',
+        senderId: 'sam@example.com',
+        text: 'Benchmarks look great! 🚀',
+        sentAtUnixMsLo: 0x12345678,
+        sentAtUnixMsHi: 0x00000196,
+        replyThreadId: 'sub-1',
+        primaryRecipientIds: <String>['me@example.com'],
+      ),
+    ],
+  );
+  final convWire = encodeConversationContext(mailCtx);
+  c.ok(convWire != null, 'encodeConversationContext succeeds');
+  final decodedConv = decodeConversationContext(convWire!);
+  c.ok(decodedConv != null, 'decodeConversationContext succeeds');
+  c.eq(decodedConv!.kind, NvConversationKind.mail, 'conv kind');
+  c.eq(decodedConv.isJunk, false, 'conv isJunk');
+  c.eq(decodedConv.responseHasCustomSignature, true, 'conv custom signature');
+  c.eq(decodedConv.threadId, 'mail-42', 'conv threadId');
+  c.eq(decodedConv.responseSubject, 'Re: Roadmap', 'conv subject');
+  c.eq(decodedConv.participants.length, 2, 'conv participants count');
+  c.eq(decodedConv.entries.length, 1, 'conv entries count');
+  c.eq(decodedConv.entries.first.replyThreadId, 'sub-1', 'conv replyThreadId');
+  c.ok(resolveConversationContext(convWire, secure: false) != null, 'resolve non-secure');
+  c.eq(resolveConversationContext(convWire, secure: true), null, 'suppress on secure');
+  final tamperedConv = Uint8List.fromList(convWire);
+  tamperedConv[0] ^= 1;
+  c.eq(decodeConversationContext(tamperedConv), null, 'reject tampered conv hash');
+  c.eq(decodeConversationContext(convWire.sublist(0, convWire.length - 4)), null,
+      'reject truncated conv');
 }

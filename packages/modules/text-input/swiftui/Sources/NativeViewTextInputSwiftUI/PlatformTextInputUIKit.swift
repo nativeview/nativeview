@@ -83,6 +83,11 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
         if prev == nil || prev?.props.hintInput != props.hintInput {
             NvTextInputHints.apply(props.hintInput, to: field)
         }
+        #if !os(visionOS) && !targetEnvironment(macCatalyst)
+        if prev == nil || prev?.conversationContext != descriptor.conversationContext || prev?.props.secure != props.secure {
+            NvConversationContext.apply(descriptor.conversationContext, secure: props.secure, to: field)
+        }
+        #endif
         if prev == nil || prev?.style != descriptor.style {
             field.font = nvUiFont(for: descriptor.style)
             field.textColor = nvUiColor(for: descriptor.style.color)
@@ -133,6 +138,11 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
         if prev == nil || prev?.props.hintInput != props.hintInput {
             NvTextInputHints.apply(props.hintInput, to: tv)
         }
+        #if !os(visionOS) && !targetEnvironment(macCatalyst)
+        if prev == nil || prev?.conversationContext != descriptor.conversationContext || prev?.props.secure != props.secure {
+            NvConversationContext.apply(descriptor.conversationContext, secure: props.secure, to: tv)
+        }
+        #endif
         if prev == nil || prev?.props.placeholder != props.placeholder {
             coordinator.placeholderLabel?.text = props.placeholder
         }

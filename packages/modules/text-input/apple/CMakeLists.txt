@@ -4,6 +4,7 @@ project(nv_text_input_apple LANGUAGES C CXX OBJC OBJCXX)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 
 set(_nv_text_input_apple_sources
+  ConversationContext.mm
   Hints.mm
   Props.mm
   Spans.mm

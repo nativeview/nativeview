@@ -178,6 +178,10 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                 st.spansDirty = true;
                 syncSpans(st, resourceId, host);
             }
+            if (st.conversationContextResId == resourceId && !st.effectiveSecure) {
+                st.conversationContextDirty = true;
+                syncConversationContext(st, resourceId, host);
+            }
         }
     }
 
@@ -264,14 +268,48 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
 
         final boolean effectiveSecure = NvTextInputHints.isSecure(secure, kind);
         final int spansResId = effectiveSecure ? 0 : table.u32(row, TextInput.SPANS);
+        final int convResId = effectiveSecure ? 0 : table.u32(row, TextInput.CONVERSATION_CONTEXT);
         if (st.effectiveSecure != effectiveSecure) {
             st.effectiveSecure = effectiveSecure;
             st.spansDirty = true;
+            st.conversationContextDirty = true;
         }
         if (spansResId != st.spansResId || (spansResId != 0 && (full || scene.isResourceDirty(spansResId)))) {
             st.spansDirty = true;
         }
+        if (convResId != st.conversationContextResId
+                || (convResId != 0 && (full || scene.isResourceDirty(convResId)))) {
+            st.conversationContextDirty = true;
+        }
         syncSpans(st, spansResId, host);
+        syncConversationContext(st, convResId, host);
+    }
+
+    /** Returns the latest decoded {@link NvConversationContext} for {@code nodeId} (or {@code null} when absent/secure). */
+    public NvConversationContext conversationContextFor(int nodeId) {
+        final NodeState st = states.get(nodeId);
+        return (st == null || st.effectiveSecure) ? null : st.conversationContext;
+    }
+
+    private void syncConversationContext(NodeState st, int convResId, FrameHost host) {
+        if (st.effectiveSecure || convResId == 0) {
+            st.conversationContextResId = 0;
+            st.conversationContext = null;
+            st.conversationContextDirty = false;
+            return;
+        }
+        if (st.conversationContextDirty || st.conversationContextResId != convResId) {
+            st.conversationContextResId = convResId;
+            st.conversationContext = decodeConversationContextResource(host, convResId);
+            st.conversationContextDirty = false;
+        }
+    }
+
+    private static NvConversationContext decodeConversationContextResource(FrameHost host, int resId) {
+        if (host == null || resId == 0) return null;
+        final ByteBuffer buf = host.resource(resId);
+        if (buf == null || !TextInput.CONVERSATION_CONTEXT_RESOURCE_KIND.equals(host.resourceKind())) return null;
+        return NvConversationContext.decode(buf);
     }
 
     private void syncSpans(NodeState st, int spansResId, FrameHost host) {
@@ -464,6 +502,9 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         int spansResId;
         NvTextInputSpans spans;
         boolean spansDirty;
+        int conversationContextResId;
+        NvConversationContext conversationContext;
+        boolean conversationContextDirty;
 
         NodeState(NvEditText edit, FrameHost host) {
             this.edit = edit;

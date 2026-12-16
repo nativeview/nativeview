@@ -55,6 +55,8 @@ data class NvTextInputSnapshot(
     val listeners: Int = 0,
     val spansResId: Int = 0,
     val spans: NvTextInputSpans? = null,
+    val conversationContextResId: Int = 0,
+    val conversationContext: io.github.nativeview.modules.textinput.NvConversationContext? = null,
     val selectionStart: Int = 0,
     val selectionEnd: Int = 0,
     val selectionGen: Int = 0,
@@ -125,11 +127,18 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
         val inputKind = table.u32(row, TextInput.INPUT_KIND)
         val masked = NvTextInputHints.isSecure(secure, inputKind)
         val rawSpansId = if (masked) 0 else table.u32(row, TextInput.SPANS)
+        val rawConvId = if (masked) 0 else table.u32(row, TextInput.CONVERSATION_CONTEXT)
         val prevSnap = prev as? NvTextInputSnapshot
         val spans = when {
             masked || rawSpansId == 0 -> null
             prevSnap != null && prevSnap.spansResId == rawSpansId && reusable(rawSpansId) -> prevSnap.spans
             else -> decodeSpansResource(resources, rawSpansId)
+        }
+        val conversationContext = when {
+            masked || rawConvId == 0 -> null
+            prevSnap != null && prevSnap.conversationContextResId == rawConvId && reusable(rawConvId) ->
+                prevSnap.conversationContext
+            else -> decodeConversationContextResource(resources, rawConvId)
         }
         return NvTextInputSnapshot(
             value = scene.text(table, row, TextInput.VALUE),
@@ -145,6 +154,8 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             listeners = table.events(row, TextInput.EVENTS_WORD),
             spansResId = rawSpansId,
             spans = spans,
+            conversationContextResId = rawConvId,
+            conversationContext = conversationContext,
             selectionStart = table.u32(row, TextInput.SELECTION_START),
             selectionEnd = table.u32(row, TextInput.SELECTION_END),
             selectionGen = table.u32(row, TextInput.SELECTION_GEN),
@@ -417,6 +428,16 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             val res = resources.resource(resId) ?: return null
             if (res.kind != TextInput.SPANS_RESOURCE_KIND) return null
             return NvTextInputSpans.decode(res.bytes)
+        }
+
+        fun decodeConversationContextResource(
+            resources: NvResourceLookup,
+            resId: Int,
+        ): io.github.nativeview.modules.textinput.NvConversationContext? {
+            if (resId == 0) return null
+            val res = resources.resource(resId) ?: return null
+            if (res.kind != TextInput.CONVERSATION_CONTEXT_RESOURCE_KIND) return null
+            return io.github.nativeview.modules.textinput.NvConversationContext.decode(res.bytes)
         }
     }
 }

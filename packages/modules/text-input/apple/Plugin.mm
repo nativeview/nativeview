@@ -501,6 +501,12 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     }
     state_->sync_selection(ctx.node_id, view, props.selection_start, props.selection_end, props.selection_gen,
                            is_text_input_composing_ime(view));
+    const uint32_t conv_res = row.bits(NV_TABLE_TEXT_INPUT_CONVERSATION_CONTEXT);
+    const auto decoded_conv = decode_apple_conversation_context(ctx.resources, conv_res, props.secure_text_entry);
+    if (auto conv_it = state_->nodes.find(ctx.node_id); conv_it != state_->nodes.end()) {
+      apply_text_input_conversation_context(view, decoded_conv ? &*decoded_conv : nullptr, props.secure_text_entry,
+                                            conv_it->second.conversation_cache);
+    }
     apply_text_input_accessibility(view, ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr, props);
 #if TARGET_OS_OSX
     // The field editor may already be attached (focused before this node's first update).
