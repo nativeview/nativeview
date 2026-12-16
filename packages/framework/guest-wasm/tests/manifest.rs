@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -98,6 +98,49 @@ fn url_normalization_rejects_userinfo_and_insecure_http() {
 
     let ok_dev = NormalizedTargetUrl::parse("http://127.0.0.1:8080/app", true).expect("dev loopback");
     assert_eq!(ok_dev.canonical_origin, "http://127.0.0.1:8080");
+}
+
+#[test]
+fn fresh_manifest_is_reused_on_disk_and_reload_revalidates() {
+    let wasm = b"\x00asm\x01\x00\x00\x00warm-cache".to_vec();
+    let manifest = format!(
+        r#"{{"schema_version":1,"app_id":"org.nativeview.test","name":"Warm cache","guest_abi_version":1,
+        "routes":[{{"prefix":"/","wasm":{{"url":"/app.wasm","sha256":"{}","size_bytes":{}}}}}]}}"#,
+        sha256_hex(&wasm), wasm.len()
+    );
+    let server = TestHttpServer::start(3, move |path, req| match path {
+        "/.well-known/nativeview.json" if req.contains("If-None-Match: \"v1\"") => {
+            assert!(req.to_ascii_lowercase().contains("cache-control: no-cache"));
+            (304, vec![("ETag".into(), "\"v1\"".into())], Vec::new())
+        }
+        "/.well-known/nativeview.json" => (
+            200,
+            vec![
+                ("Cache-Control".into(), "max-age=600".into()),
+                ("Age".into(), "5".into()),
+                ("Vary".into(), "Accept-Encoding".into()),
+                ("ETag".into(), "\"v1\"".into()),
+            ],
+            manifest.as_bytes().to_vec(),
+        ),
+        "/app.wasm" => (200, vec![], wasm.clone()),
+        _ => (404, vec![], Vec::new()),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let make_loader = || ManifestLoader::new(ManifestLoaderConfig {
+        allow_local_dev: true,
+        cache_dir: Some(dir.path().to_path_buf()),
+        ..ManifestLoaderConfig::default()
+    });
+    let url = format!("{}/docs", server.addr);
+    assert!(!make_loader().load_for_url(&url).unwrap().cache_hit);
+    assert!(make_loader().load_for_url(&url).unwrap().cache_hit);
+    assert_eq!(server.hits.load(Ordering::Acquire), 2);
+    assert!(make_loader()
+        .load_for_url_cancellable(&url, &AtomicBool::new(false), true)
+        .unwrap()
+        .cache_hit);
+    assert_eq!(server.hits.load(Ordering::Acquire), 3);
 }
 
 #[test]

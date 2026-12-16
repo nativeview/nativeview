@@ -20,6 +20,7 @@ engine-jsc = []
 base64 = { workspace = true }
 brotli-decompressor = { workspace = true }
 flate2 = { workspace = true }
+httpdate = "1.0.3"
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }

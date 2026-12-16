@@ -249,7 +249,7 @@ impl CompanionController {
                 };
                 self.connect_pair(&raw_uri, &parsed.token, info)
             }
-            CompanionUri::OpenUrl { target } => self.start_network_load(target),
+            CompanionUri::OpenUrl { target } => self.start_network_load(target, false),
         }
     }
 
@@ -346,7 +346,10 @@ impl CompanionController {
             return Err(CompanionError::NothingToReload);
         };
         match source {
-            ReloadSource::NetworkUrl(url) => self.open_url(&url),
+            ReloadSource::NetworkUrl(url) => {
+                let target = nativeview_guest_wasm::NormalizedTargetUrl::parse(&url, self.config.allow_local_dev)?;
+                self.start_network_load(target, true)
+            }
             ReloadSource::InMemoryBundle { url, bundle } => self.open_loaded_bundle(&url, *bundle),
             ReloadSource::Pair {
                 raw_uri,

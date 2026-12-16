@@ -5974,6 +5974,7 @@ dependencies = [
  "brotli-decompressor",
  "criterion",
  "flate2",
+ "httpdate",
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-engine",

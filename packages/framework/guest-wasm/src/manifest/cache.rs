@@ -11,12 +11,14 @@ use std::sync::Mutex;
 use base64::Engine as _;
 use brotli_decompressor::Decompressor;
 use flate2::read::GzDecoder;
+use nativeview_codec::{NvCodec, NvDecode, NvEncode};
 use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
 
 use crate::policy::OriginId;
 
-use super::{ManifestError, MAX_WASM_DECOMPRESSED_BYTES};
+use super::freshness::ManifestFreshness;
+use super::{ManifestError, MAX_MANIFEST_BYTES, MAX_WASM_DECOMPRESSED_BYTES};
 
 /// Computes the lowercase 64-character hex SHA-256 digest of `bytes`.
 #[must_use]
@@ -142,12 +144,13 @@ fn read_bounded<R: Read>(reader: &mut R, limit: usize) -> Result<Vec<u8>, Manife
 }
 
 /// Cached manifest metadata stored alongside an origin's `ETag`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub struct CachedManifestEntry {
     /// Raw manifest JSON bytes.
     pub body: Vec<u8>,
     /// Optional HTTP `ETag` header value for conditional `If-None-Match` revalidation.
     pub etag: Option<String>,
+    pub(super) freshness: Option<ManifestFreshness>,
 }
 
 /// Summary returned by [`WasmCache::evict_origin`].
@@ -333,13 +336,17 @@ impl WasmCache {
                 manifests.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()
             }
             CacheBackend::Disk { root, .. } => {
-                let dir = root.join("manifests");
-                let body = fs::read(dir.join(format!("{key}.json"))).ok()?;
-                let etag = fs::read_to_string(dir.join(format!("{key}.etag")))
-                    .ok()
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty());
-                Some(CachedManifestEntry { body, etag })
+                let file = fs::File::open(root.join("manifests").join(format!("{key}.nv"))).ok()?;
+                let mut bytes = Vec::new();
+                // Bound cache reads before decoding data from disk. Metadata is small compared
+                // with the existing network limit for a manifest and its HTTP headers.
+                file.take((MAX_MANIFEST_BYTES + 64 * 1024 + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                if bytes.len() > MAX_MANIFEST_BYTES + 64 * 1024 {
+                    return None;
+                }
+                CachedManifestEntry::decode_exact(&bytes).ok()
             }
         }
     }
@@ -351,29 +358,32 @@ impl WasmCache {
         body: &[u8],
         etag: Option<&str>,
     ) -> Result<(), ManifestError> {
+        self.write_manifest(manifest_url, CachedManifestEntry {
+            body: body.to_vec(),
+            etag: etag.map(ToOwned::to_owned),
+            freshness: None,
+        })
+    }
+
+    fn write_manifest(
+        &self,
+        manifest_url: &str,
+        entry: CachedManifestEntry,
+    ) -> Result<(), ManifestError> {
         let key = sha256_hex(manifest_url.as_bytes());
         match &self.backend {
             CacheBackend::Memory { manifests, .. } => {
-                manifests.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                    key,
-                    CachedManifestEntry {
-                        body: body.to_vec(),
-                        etag: etag.map(ToOwned::to_owned),
-                    },
-                );
+                manifests.lock().unwrap_or_else(|e| e.into_inner()).insert(key, entry);
                 Ok(())
             }
             CacheBackend::Disk { root, .. } => {
                 let dir = root.join("manifests");
                 fs::create_dir_all(&dir)
                     .map_err(|e| ManifestError::CacheIo(e.to_string()))?;
-                atomic_write_file(&dir.join(format!("{key}.json")), body)?;
-                let etag_path = dir.join(format!("{key}.etag"));
-                if let Some(tag) = etag {
-                    atomic_write_file(&etag_path, tag.as_bytes())?;
-                } else {
-                    let _ = fs::remove_file(&etag_path);
-                }
+                let bytes = entry.encode_to_vec().map_err(|e| ManifestError::CacheIo(e.to_string()))?;
+                atomic_write_file(&dir.join(format!("{key}.nv")), &bytes)?;
+                let _ = fs::remove_file(dir.join(format!("{key}.json")));
+                let _ = fs::remove_file(dir.join(format!("{key}.etag")));
                 Ok(())
             }
         }
@@ -387,9 +397,32 @@ impl WasmCache {
         body: &[u8],
         etag: Option<&str>,
     ) -> Result<(), ManifestError> {
-        self.put_manifest(manifest_url, body, etag)?;
+        self.put_manifest_entry_for_origin(origin, manifest_url, CachedManifestEntry {
+            body: body.to_vec(), etag: etag.map(ToOwned::to_owned), freshness: None,
+        })
+    }
+
+    pub(super) fn put_manifest_entry_for_origin(
+        &self,
+        origin: &OriginId,
+        manifest_url: &str,
+        entry: CachedManifestEntry,
+    ) -> Result<(), ManifestError> {
+        self.write_manifest(manifest_url, entry)?;
         let key = sha256_hex(manifest_url.as_bytes());
         self.update_origin_index(origin, |idx| idx.manifest_keys.insert(key))
+    }
+
+    pub(super) fn remove_manifest(&self, manifest_url: &str) {
+        let key = sha256_hex(manifest_url.as_bytes());
+        match &self.backend {
+            CacheBackend::Memory { manifests, .. } => {
+                manifests.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            }
+            CacheBackend::Disk { root, .. } => {
+                let _ = fs::remove_file(root.join("manifests").join(format!("{key}.nv")));
+            }
+        }
     }
 
     /// Evicts cached manifest entries and unshared `.wasm` binaries tracked for `origin`.
@@ -452,11 +485,12 @@ impl WasmCache {
 
                 let manifests_dir = root.join("manifests");
                 for key in &removed_idx.manifest_keys {
-                    let json_path = manifests_dir.join(format!("{key}.json"));
-                    if fs::remove_file(&json_path).is_ok() {
+                    let entry = manifests_dir.join(format!("{key}.nv"));
+                    if fs::remove_file(&entry).is_ok() {
                         evicted.manifest_entries_removed += 1;
                     }
                     let _ = fs::remove_file(manifests_dir.join(format!("{key}.etag")));
+                    let _ = fs::remove_file(manifests_dir.join(format!("{key}.json")));
                 }
 
                 let wasm_dir = root.join("wasm");

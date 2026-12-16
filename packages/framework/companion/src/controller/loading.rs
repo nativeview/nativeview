@@ -38,6 +38,7 @@ struct LoadJob {
     primary: SurfaceRuntimeRef,
     limits: WasmGuestLimits,
     allow_local_dev: bool,
+    revalidate: bool,
     permissions: Arc<PermissionStore>,
 }
 
@@ -68,7 +69,7 @@ impl NetworkLoads {
                     return false;
                 }
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    let bundle = loader.load_for_url_cancellable(&job.url, &job.cancelled)?;
+                    let bundle = loader.load_for_url_cancellable(&job.url, &job.cancelled, job.revalidate)?;
                     if job.cancelled.load(Ordering::Relaxed) {
                         return Err(CompanionError::Manifest(nativeview_http::HttpError::Cancelled.to_string()));
                     }
@@ -141,6 +142,7 @@ impl CompanionController {
     pub(super) fn start_network_load(
         self: &Arc<Self>,
         target: NormalizedTargetUrl,
+        revalidate: bool,
     ) -> Result<(), CompanionError> {
         let primary = self.primary_ref()?;
         if self.mode() == CompanionMode::Loading(target.full_url.clone()) {
@@ -164,6 +166,7 @@ impl CompanionController {
             primary,
             limits: self.config.guest_limits,
             allow_local_dev: self.config.allow_local_dev,
+            revalidate,
             permissions: Arc::clone(&self.permissions),
         });
         self.bump_revision();

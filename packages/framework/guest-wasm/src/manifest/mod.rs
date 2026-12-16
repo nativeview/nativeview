@@ -2,9 +2,13 @@
 //! Ed25519 signature verification, and content-addressed caching.
 
 pub mod cache;
+mod freshness;
 pub mod parse;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
+
+use freshness::ManifestFreshness;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -241,6 +245,7 @@ pub struct LoadedGuestBundle {
 pub struct ManifestLoader {
     client: HttpClient,
     raw_client: HttpClient,
+    accepts_compression: bool,
     allow_local_dev: bool,
     pinned_keys: BTreeMap<String, [u8; 32]>,
     cache: WasmCache,
@@ -275,6 +280,7 @@ impl ManifestLoader {
             None => WasmCache::in_memory(),
         };
         Self {
+            accepts_compression: base_http.accept_compressed,
             client: HttpClient::with_config(base_http),
             raw_client: HttpClient::with_config(raw_http),
             allow_local_dev: config.allow_local_dev,
@@ -292,17 +298,22 @@ impl ManifestLoader {
     /// Resolves `raw_url`, fetches & parses its manifest, verifies signatures and SHA-256, and
     /// returns the ready-to-load [`LoadedGuestBundle`].
     pub fn load_for_url(&self, raw_url: &str) -> Result<LoadedGuestBundle, ManifestError> {
-        self.load_for_url_cancellable(raw_url, &AtomicBool::new(false))
+        self.load_for_url_cancellable(raw_url, &AtomicBool::new(false), false)
     }
 
     /// Like `load_for_url`, but aborts pending transport work when `cancel` is set.
+    /// Set `revalidate` to check the origin even if the cached manifest is fresh.
     pub fn load_for_url_cancellable(
         &self,
         raw_url: &str,
         cancel: &AtomicBool,
+        revalidate: bool,
     ) -> Result<LoadedGuestBundle, ManifestError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(nativeview_http::HttpError::Cancelled.into());
+        }
         let target = NormalizedTargetUrl::parse(raw_url, self.allow_local_dev)?;
-        let (manifest_url, manifest_bytes) = self.discover_manifest(&target, cancel)?;
+        let (manifest_url, manifest_bytes) = self.discover_manifest(&target, cancel, revalidate)?;
         let manifest = parse_manifest_json(&manifest_bytes)?;
         let route = manifest
             .match_route(target.path_only())
@@ -372,9 +383,10 @@ impl ManifestLoader {
         &self,
         target: &NormalizedTargetUrl,
         cancel: &AtomicBool,
+        revalidate: bool,
     ) -> Result<(String, Vec<u8>), ManifestError> {
         let well_known_url = target.well_known_manifest_url();
-        if let Some(bytes) = self.fetch_manifest_url(&well_known_url, &target.canonical_origin, cancel)? {
+        if let Some(bytes) = self.fetch_manifest_url(&well_known_url, &target.canonical_origin, cancel, revalidate)? {
             return Ok((well_known_url, bytes));
         }
 
@@ -414,7 +426,7 @@ impl ManifestLoader {
             ));
         }
         let bytes = self
-            .fetch_manifest_url(&link_url, &target.canonical_origin, cancel)?
+            .fetch_manifest_url(&link_url, &target.canonical_origin, cancel, revalidate)?
             .ok_or_else(|| ManifestError::NotFound(format!("HTTP 404 at {link_url}")))?;
         Ok((link_url, bytes))
     }
@@ -424,6 +436,7 @@ impl ManifestLoader {
         url: &str,
         expected_origin: &str,
         cancel: &AtomicBool,
+        revalidate: bool,
     ) -> Result<Option<Vec<u8>>, ManifestError> {
         let mut req = HttpRequest::get(url);
         req.max_response_bytes = MAX_MANIFEST_BYTES as u32;
@@ -431,7 +444,19 @@ impl ManifestLoader {
             name: "Accept".into(),
             value: "application/json".into(),
         });
+        if revalidate {
+            req.headers.push(HttpHeader {
+                name: "Cache-Control".into(),
+                value: "no-cache".into(),
+            });
+        }
         let cached = self.cache.get_manifest(url);
+        if !revalidate
+            && cached.as_ref().and_then(|entry| entry.freshness)
+                .is_some_and(|freshness| freshness.is_fresh(self.accepts_compression))
+        {
+            return Ok(cached.map(|entry| entry.body));
+        }
         if let Some(ref entry) = cached
             && let Some(ref etag) = entry.etag
         {
@@ -440,6 +465,7 @@ impl ManifestLoader {
                 value: etag.clone(),
             });
         }
+        let requested_at = SystemTime::now();
         let resp = self.client.send_cancellable(&req, cancel)?;
         let final_target = NormalizedTargetUrl::parse(&resp.final_url, self.allow_local_dev)?;
         if final_target.canonical_origin != expected_origin {
@@ -448,9 +474,22 @@ impl ManifestLoader {
                 final_target.canonical_origin
             )));
         }
-        if resp.status == 304
-            && let Some(entry) = cached
-        {
+        let freshness = ManifestFreshness::from_response(&resp, requested_at, self.accepts_compression);
+        let may_store = ManifestFreshness::may_store(&resp);
+        let origin_id = OriginId::from_canonical_origin(expected_origin);
+        if resp.status == 304 && let Some(mut entry) = cached {
+            if entry.etag.is_none()
+                || resp.header("etag").is_some_and(|tag| Some(tag) != entry.etag.as_deref())
+            {
+                return Err(ManifestError::Http(format!("unexpected ETag in 304 for {url}")));
+            }
+            if may_store {
+                entry.freshness = freshness;
+                let body = entry.body.clone();
+                let _ = self.cache.put_manifest_entry_for_origin(&origin_id, url, entry);
+                return Ok(Some(body));
+            }
+            self.cache.remove_manifest(url);
             return Ok(Some(entry.body));
         }
         if resp.status == 404 {
@@ -462,11 +501,15 @@ impl ManifestLoader {
                 resp.status, url
             )));
         }
-        let etag = resp.header("etag");
-        let origin_id = OriginId::from_canonical_origin(expected_origin);
-        let _ = self
-            .cache
-            .put_manifest_for_origin(&origin_id, url, &resp.body, etag);
+        if may_store {
+            let _ = self.cache.put_manifest_entry_for_origin(&origin_id, url, CachedManifestEntry {
+                body: resp.body.clone(),
+                etag: resp.header("etag").map(ToOwned::to_owned),
+                freshness,
+            });
+        } else {
+            self.cache.remove_manifest(url);
+        }
         Ok(Some(resp.body))
     }
 
