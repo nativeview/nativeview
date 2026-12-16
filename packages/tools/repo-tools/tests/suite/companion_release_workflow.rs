@@ -272,6 +272,63 @@ fn testflight_retry_uses_the_published_tag_and_only_builds_ios() {
 }
 
 #[test]
+fn macos_repair_only_uploads_a_repackaged_published_dmg() {
+    let wf = workflow();
+    assert_eq!(
+        wf["on"]["workflow_dispatch"]["inputs"]["macos_repair_sha256"]["type"],
+        "string"
+    );
+    let skip_repair = "${{ !inputs.macos_repair_sha256 }}";
+    for name in ["build-ios", "build-android", "build-windows", "build-linux", "publish-release"] {
+        assert!(
+            job(&wf, name)["if"]
+                .as_str()
+                .is_some_and(|s| s.contains("!inputs.macos_repair_sha256")),
+            "{name} must be skipped on a macOS repair"
+        );
+    }
+
+    let verify = job(&wf, "verify-and-codegen");
+    let (meta, codegen_steps) = steps(verify).split_at(2);
+    let validation = meta[1]["run"].as_str().expect("release validation");
+    for required in ["^[0-9a-f]{64}$", "refs/tags/${TAG}^{commit}", ".isDraft | not"] {
+        assert!(validation.contains(required), "missing validation: {required}");
+    }
+    assert!(codegen_steps.iter().all(|step| step["if"] == skip_repair));
+
+    let mac = job(&wf, "build-macos");
+    assert_eq!(mac["permissions"]["contents"], "read");
+    let mac_steps = steps(mac);
+    assert_eq!(mac_steps[0]["with"]["ref"], "${{ needs.verify-and-codegen.outputs.commit }}");
+    let find_step = |name| mac_steps.iter().find(|step| step["name"] == name).expect(name);
+    let extract = find_step("Extract the verified published macOS executable");
+    assert_eq!(extract["if"], "${{ inputs.macos_repair_sha256 }}");
+    let source = extract["run"].as_str().expect("DMG source script");
+    let (download_and_verify, mount) = source.split_once("hdiutil attach").expect("mount command");
+    assert!(download_and_verify.contains("gh release download \"$TAG\""));
+    assert!(download_and_verify.contains("shasum -a 256 -c -"));
+    assert!(mount.starts_with(" -readonly "));
+    assert!(mount.contains("lipo -verify_arch arm64 x86_64"));
+    assert!(mount.contains("\"$SOURCE_BIN\" \"$NV_COMPANION_PREBUILT_SHELL_BIN\""));
+
+    assert_eq!(find_step("Build universal macOS Companion executable")["if"], skip_repair);
+    let package = find_step("Package universal macOS Companion .app and .dmg");
+    assert!(package.get("if").is_none());
+    let package_run = package["run"].as_str().expect("macOS packaging script");
+    assert!(package_run.contains("[ \"$SIGNED\" != \"true\" ] || [ \"$NOTARIZE\" != \"true\" ]"));
+    assert!(package_run.contains("xcrun stapler validate \"$DMG\""));
+    let uploads: Vec<_> = mac_steps
+        .iter()
+        .filter(|step| uses(step).starts_with("actions/upload-artifact@"))
+        .collect();
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(
+        uploads[0]["with"]["name"],
+        "${{ inputs.macos_repair_sha256 && 'companion-macos-repair' || 'companion-macos' }}"
+    );
+}
+
+#[test]
 fn store_retry_is_independent_and_submits_the_verified_msix() {
     const STORE_WORKFLOW: &str = ".github/workflows/companion-store.yml";
     let wf = workflow();

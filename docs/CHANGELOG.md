@@ -32,6 +32,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - Stage Windows app and Companion manifests as `AppxManifest.xml`, the filename MakeAppx requires at the root of the package.
 - Submit the Windows Companion package to Microsoft Store in a separate job so a Store error does not block GitHub downloads.
 - Build Companion iOS packages with Xcode 26. The release workflow can retry TestFlight from a published Companion tag without rebuilding the other platforms.
+- The Companion release workflow can repackage a published universal macOS DMG by verifying its SHA-256 and signing the existing executable with the selected branch's packaging configuration. The replacement is available as a CI artifact.
 
 ---
 
