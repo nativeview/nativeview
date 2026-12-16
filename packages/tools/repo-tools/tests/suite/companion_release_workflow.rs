@@ -1,4 +1,4 @@
-//! Structural invariants of `.github/workflows/companion-release.yml`.
+//! Structural invariants of the Companion release and delivery workflows.
 
 use std::collections::BTreeSet;
 
@@ -121,13 +121,17 @@ fn companion_release_workflow_permissions_triggers_and_no_shell_injection() {
 #[test]
 fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provenance() {
     let wf = workflow();
+    let toolchain: toml::Value = toml::from_str(&get(&repo_root(), "rust-toolchain.toml"))
+        .expect("workspace toolchain parses");
+    let channel = toolchain["toolchain"]["channel"].as_str().expect("toolchain.channel");
+    let rust_action = format!("dtolnay/rust-toolchain@{channel}");
 
     // Rust targets explicitly installed across all 5 OS jobs.
     let targets_for = |job_name: &str| -> BTreeSet<String> {
         let tc = steps(job(&wf, job_name))
             .iter()
-            .find(|s| uses(s) == "dtolnay/rust-toolchain@stable")
-            .expect("rust-toolchain step");
+            .find(|s| uses(s) == rust_action)
+            .unwrap_or_else(|| panic!("{job_name} must install the workspace toolchain: {rust_action}"));
         tc["with"]["targets"]
             .as_str()
             .expect("targets")
@@ -200,7 +204,6 @@ fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provena
     assert!(linux_run.contains("appimagetool"));
     assert!(!linux_run.contains("/releases/download/continuous/"));
     assert!(linux_run.contains("sha256sum -c -"));
-    assert!(linux_run.contains("unsigned Linux .AppImage fallback"));
 
     // Stage 3 publish job depends on all 5 OS jobs, computes SHA256SUMS-companion.txt,
     // guards v* releases against racing release.yml, and attests SLSA L3.
@@ -217,6 +220,8 @@ fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provena
         ])
     );
     let pub_run = run_text(pub_job);
+    assert!(pub_run.contains("GPG_SIGNING_KEY unset; publishing Linux .AppImage artifacts without .asc signatures"));
+    assert!(pub_run.contains("--detach-sign"));
     assert!(pub_run.contains("! -name 'SHA256SUMS-companion.txt'"));
     assert!(pub_run.contains("mv SHA256SUMS-companion.txt release-assets/SHA256SUMS-companion.txt"));
     assert!(pub_run.contains("sha256sum -c SHA256SUMS-companion.txt"));
@@ -227,4 +232,76 @@ fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provena
             .any(|s| uses(s) == "actions/attest-build-provenance@v2"),
         "publish-release must attest SLSA provenance"
     );
+}
+
+#[test]
+fn testflight_retry_uses_the_published_tag_and_only_builds_ios() {
+    let wf = workflow();
+    let input = &wf["on"]["workflow_dispatch"]["inputs"]["testflight_only"];
+    assert_eq!(input["type"], "boolean");
+    assert_eq!(input["default"], false);
+    let verify = job(&wf, "verify-and-codegen");
+    let verify_run = run_text(verify);
+    assert!(verify_run.contains("refs/tags/${TAG}^{commit}"));
+    assert!(verify_run.contains(".isDraft | not"));
+    assert!(verify_run.contains("commit=$(git rev-parse HEAD)"));
+    for name in ["build-macos", "build-android", "build-windows", "build-linux", "publish-release"] {
+        assert!(
+            job(&wf, name)["if"].as_str().is_some_and(|s| s.contains("!inputs.testflight_only")),
+            "{name} must be skipped on a TestFlight-only retry"
+        );
+    }
+
+    let ios = job(&wf, "build-ios");
+    let checkout = steps(ios)
+        .iter()
+        .find(|s| uses(s).starts_with("actions/checkout@"))
+        .expect("iOS checkout");
+    assert_eq!(checkout["with"]["ref"], "${{ needs.verify-and-codegen.outputs.commit }}");
+    assert!(
+        ios["env"]["DEVELOPER_DIR"].as_str()
+            .and_then(|path| path.strip_prefix("/Applications/Xcode_"))
+            .and_then(|version| version.split('.').next())
+            .and_then(|major| major.parse::<u32>().ok())
+            .is_some_and(|major| major >= 26),
+        "iOS must use an Xcode image eligible for App Store Connect"
+    );
+    let ios_run = run_text(ios);
+    assert!(ios_run.contains("xcrun --sdk iphoneos --show-sdk-version"));
+    assert!(ios_run.contains("TestFlight-only runs require distribution signing and App Store Connect credentials"));
+}
+
+#[test]
+fn store_retry_is_independent_and_submits_the_verified_msix() {
+    const STORE_WORKFLOW: &str = ".github/workflows/companion-store.yml";
+    let wf = workflow();
+    let store_call = job(&wf, "submit-windows-store");
+    assert_eq!(store_call["uses"], format!("./{STORE_WORKFLOW}"));
+    assert_eq!(needs(store_call), set(&["verify-and-codegen", "build-windows"]));
+    assert_eq!(store_call["if"], "${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}");
+    assert!(!needs(job(&wf, "publish-release")).contains("submit-windows-store"));
+    assert!(
+        steps(job(&wf, "build-windows")).iter().any(|s| {
+            uses(s).starts_with("actions/upload-artifact@") && s["with"]["name"] == "companion-windows"
+        })
+    );
+
+    let store_text = get(&repo_root(), STORE_WORKFLOW);
+    let store_wf: Value = serde_yaml_ng::from_str(&store_text).expect("Store workflow parses");
+    assert_eq!(store_wf["on"]["workflow_dispatch"]["inputs"]["release_tag"]["required"], true);
+    assert_eq!(store_wf["permissions"], serde_json::json!({"contents": "read"}));
+    for block in run_blocks(&store_text) {
+        assert!(!block.contains("${{"), "direct GitHub expression in Store run block:\n{block}");
+    }
+    let submit = job(&store_wf, "submit");
+    let source = steps(submit)
+        .iter()
+        .find(|s| uses(s).starts_with("actions/download-artifact@"))
+        .expect("Windows build artifact download");
+    assert_eq!(source["with"]["name"], "companion-windows");
+    let submit_run = run_text(submit);
+    assert!(submit_run.contains("SHA256SUMS-companion.txt"));
+    assert!(submit_run.contains("Get-FileHash"));
+    assert!(submit_run.contains("\"publish\",\n  $msix.FullName,"));
+    assert!(!submit_run.contains("--inputFile"));
 }
