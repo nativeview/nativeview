@@ -28,7 +28,9 @@ pub mod tree_view;
 pub(crate) mod virtual_window;
 pub mod workbench;
 
-pub use inputs::{actions, drag_drop, form_view, forms, range_slider, slider, slider_state, suggestions};
+pub use inputs::{
+    actions, drag_drop, form_view, forms, range_slider, slider, slider_state, stepper, suggestions,
+};
 #[cfg(feature = "button")]
 pub use inputs::{attachment_picker, radio};
 #[cfg(feature = "checkbox")]
@@ -44,6 +46,7 @@ pub use inputs::native_switch;
 #[cfg(feature = "text-input")]
 pub use inputs::text as text_input;
 pub use selection::listbox;
+pub use selection::segmented_control;
 #[cfg(feature = "segmented-control")]
 pub use selection::native_segmented_control;
 #[cfg(feature = "select")]
@@ -56,6 +59,7 @@ pub use selection::{combobox_state, select, select_state};
 pub use date::native_date_picker;
 #[cfg(feature = "time-picker")]
 pub use date::native_time_picker;
+pub use date::time_picker;
 #[cfg(feature = "overlays")]
 pub use date::{
     calendar as date_picker_calendar, grid as date_picker_grid, input as date_picker_input,
@@ -271,8 +275,11 @@ pub use select::Select;
 #[cfg(feature = "overlays")]
 pub use select_state::{enabled_index_of, SelectAction, SelectState, SELECT_PAGE_STEP};
 pub use range_slider::RangeSlider;
+pub use segmented_control::SegmentedControl;
 pub use slider::Slider;
 pub use slider_state::{parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange};
+pub use stepper::Stepper;
+pub use time_picker::TimePicker;
 pub use tooltip::{use_tooltip_trigger, TooltipTrigger, TooltipTriggerContext};
 #[cfg(feature = "overlays")]
 pub use tooltip_state::{

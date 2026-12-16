@@ -120,6 +120,17 @@ fn inv_slider_no_text_input() {
     assert_no_violations("sliders own zero TextInput rows ([INV:slider-no-text-input])", &violations);
 }
 
+/// Enforces `[INV:no-handrolled-ui-controls]`: `packages/framework/docs/src/` must compose
+/// `nativeview-ui` controls instead of hand-rolling `AriaRole::{Switch,Checkbox,Slider,RadioGroup}`.
+#[test]
+fn inv_no_handrolled_ui_controls() {
+    let violations = core_controls_guard::check_no_handrolled_ui_controls(repo_index());
+    assert_no_violations(
+        "docs must use nativeview-ui controls instead of hand-rolled AriaRole controls ([INV:no-handrolled-ui-controls])",
+        &violations,
+    );
+}
+
 /// Enforces `[INV:tooltip-focusable-describedby]`: focusable controls merge the tooltip id into
 /// their own `aria-describedby` and report focus/blur.
 #[test]

@@ -12,11 +12,14 @@ use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Memo, S
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
-    component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    View,
 };
+use crate::presentation::{use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy};
 
 use crate::components::date_picker_calendar::{
-    render_calendar_dialog, CalendarCallbacks, DEFAULT_FALLBACK_DATE,
+    dp_label_view, dp_pos, render_calendar_dialog, resolve_dp, CalendarCallbacks,
+    DEFAULT_FALLBACK_DATE,
 };
 pub use crate::components::date_picker_state::{
     add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
@@ -26,53 +29,9 @@ pub use crate::components::date_picker_state::{
     RangeEndpoint, SegmentKeyOutcome, TimeOfDay,
 };
 use crate::components::interactive::{use_instance_id, InteractionProps};
-use crate::components::overlays::resolve_anchored_position;
-use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
-use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, DatePickerRecipe, DatePickerRecipeProps,
-    DatePickerSlots,
-};
+use crate::positioning::{PositionOptions, Rect, Size, Viewport};
+use crate::recipes::{merge_slot_and_class, DatePickerSlots};
 use crate::theme::use_theme;
-
-fn resolve_dp(open: bool, disabled: bool) -> DatePickerSlots {
-    let props = DatePickerRecipeProps { open, disabled };
-    match try_use_recipe_theme() {
-        Some(sig) => sig.with(|rt| rt.resolve_date_picker(&props)),
-        None => DatePickerRecipe.resolve_slots(&props),
-    }
-}
-
-fn dp_pos(
-    anchor_rect: nativeview_reactive::CopyProp<Option<Rect>>,
-    overlay_size: nativeview_reactive::CopyProp<Option<Size>>,
-    viewport: nativeview_reactive::CopyProp<Option<Viewport>>,
-    position_options: nativeview_reactive::CopyProp<Option<PositionOptions>>,
-) -> (PositionOptions, Option<crate::positioning::ComputedPosition>) {
-    let opts = position_options.get().unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
-    let est = use_theme().text_scale.clamp(1.0, 2.5);
-    let computed = resolve_anchored_position(anchor_rect.get(), overlay_size.get(), viewport.get(), Some(opts.clone()), Size::new(300.0 * est, 320.0 * est));
-    (opts, computed)
-}
-
-fn dp_label_view(
-    label_id: String,
-    label_copy: nativeview_reactive::CopyProp<Option<Cow<'static, str>>>,
-    disabled_copy: nativeview_reactive::CopyProp<bool>,
-    slot_label: StyleSpec,
-) -> impl View {
-    Show::new(
-        move || label_copy.get().is_some(),
-        move || {
-            let lid = label_id.clone();
-            let sl = slot_label.clone();
-            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                .debug_id(lid.clone())
-                .test_id(lid)
-                .data_slot("date-picker-label")
-                .class(move || resolve_dp(false, disabled_copy.get()).label.merge(sl.clone()))
-        },
-    )
-}
 
 /// Accessible locale-aware single-date picker with segmented keyboard typing, localized
 /// 6×7 calendar grid (`role="dialog"`, `role="grid"`, `role="gridcell"`, `aria-selected`,
@@ -101,9 +60,24 @@ pub fn DatePicker(
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: DatePickerSlots,
+    #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    #[cfg(feature = "date-picker")]
+    if disabled_dates.is_none()
+        && untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
+            == PresentationMode::Native
+    {
+        let mut n = crate::components::native_date_picker::NativeDatePicker::builder()
+            .value(value).min_date(min_date).max_date(max_date).disabled(disabled)
+            .accessibility_label(label).test_id(test_id).nv_style(nv_style).with(with);
+        if let Some(cb) = on_change { n = n.on_change(cb); }
+        return AnyView::new(n.build());
+    }
+    #[cfg(not(feature = "date-picker"))]
+    let _ = presentation;
+
     let value_copy = value.into_copy();
     let locale_copy = locale.into_copy();
     let today_copy = today.into_copy();
@@ -257,9 +231,10 @@ pub fn DatePicker(
         },
     );
 
-    Node::new()
-        .test_id(base_id)
-        .data_slot("date-picker")
+    AnyView::new(
+        Node::new()
+            .test_id(base_id)
+            .data_slot("date-picker")
         .with(with)
         .class(move || {
             merge_slot_and_class(
@@ -354,7 +329,8 @@ pub fn DatePicker(
                     }),
                 ),
         )
-        .child(dialog_view)
+        .child(dialog_view),
+    )
 }
 
 /// Accessible locale-aware date-range picker with anchor/hover/normalized-range selection,

@@ -10,7 +10,7 @@ mod types;
 #[cfg(feature = "button")]
 use nativeview_abi::{FlexAlign, FlexJustify};
 #[cfg(feature = "button")]
-use nativeview_reactive::{Callback, CopyProp};
+use nativeview_reactive::{untrack, Callback, CopyProp};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 #[cfg(feature = "button")]
 use nativeview_tables::tables::{AriaTriState, TextAlign};
@@ -19,6 +19,10 @@ use nativeview_tables::tables::AriaRole;
 use nativeview_view::{AnyView, Show};
 use nativeview_view::{component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View};
 
+#[cfg(feature = "button")]
+use crate::presentation::{
+    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
+};
 #[cfg(feature = "button")]
 use crate::components::interactive::with_pressable_states;
 #[cfg(feature = "button")]
@@ -65,6 +69,7 @@ pub(crate) use types::PressHapticProp;
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Button(
+    #[prop(default)] label: OptTextProp,
     #[prop(default)] variant: Prop<ButtonVariant>,
     #[prop(default)] size: Prop<ButtonSize>,
     #[prop(default = false)] loading: Prop<bool>,
@@ -88,10 +93,51 @@ pub fn Button(
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: ButtonSlots,
+    #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
-    children: AnyView,
+    #[prop(default = AnyView::empty())] children: AnyView,
 ) -> impl View {
+    let label_copy = label.into_copy();
+    let has_label = untrack(|| label_copy.get().is_some());
+    if has_label
+        && untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
+            == PresentationMode::Native
+    {
+        let native_label = TextProp::Derived(Box::new(move || {
+            label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))
+        }));
+        let mut native = NativeButton::builder()
+            .label(native_label)
+            .variant(variant)
+            .size(size)
+            .disabled(disabled)
+            .loading(loading)
+            .accessibility_label(accessibility_label)
+            .accessibility_hint(accessibility_hint)
+            .aria_expanded(aria_expanded)
+            .aria_controls(aria_controls)
+            .aria_describedby(aria_describedby)
+            .id(id)
+            .button_type(button_type)
+            .name(name)
+            .value(value)
+            .command(command)
+            .commandfor(commandfor)
+            .popovertarget(popovertarget)
+            .popovertargetaction(popovertargetaction)
+            .test_id(test_id)
+            .nv_style(nv_style)
+            .with(with);
+        if let Some(cb) = on_press {
+            native = native.on_press(cb);
+        }
+        if let Some(act) = action {
+            native = native.action(act);
+        }
+        return AnyView::new(native.build());
+    }
+
     let variant = variant.into_copy();
     let size = size.into_copy();
     let loading = loading.into_copy();
@@ -135,9 +181,14 @@ pub fn Button(
         let sc = spinner_class.clone();
         Text("...").data_slot("button-spinner").class(sc)
     });
+    let label_text = Show::new(
+        move || label_copy.get().is_some(),
+        move || Text(move || label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))),
+    );
     let label_node = Node::new()
         .data_slot("button-label")
         .class(label_class)
+        .child(label_text)
         .child(children);
 
     let mut pressable = Pressable::builder()
@@ -169,7 +220,7 @@ pub fn Button(
     if let Some(act) = action {
         pressable = pressable.action(act);
     }
-    pressable.build()
+    AnyView::new(pressable.build())
 }
 
 /// Square icon-only button built on [`Pressable`] that **requires** `accessibility_label` for

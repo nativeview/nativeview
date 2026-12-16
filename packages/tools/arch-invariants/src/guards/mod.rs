@@ -102,6 +102,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::close_request::check_host_close_sends,
     idx guards::close_request::check_host_close_key_literals,
     idx guards::core_controls::check_slider_no_text_input,
+    idx guards::core_controls::check_no_handrolled_ui_controls,
     idx guards::core_controls::check_tooltip_focusable_describedby,
     idx guards::core_controls::check_controls_form_draft_safe,
     idx native::direct_ffi::check_no_legacy_os_service_ids,

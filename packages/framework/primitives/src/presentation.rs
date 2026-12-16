@@ -215,7 +215,7 @@ pub struct PresentationPolicy {
 impl Default for PresentationPolicy {
     #[inline]
     fn default() -> Self {
-        Self::CUSTOM
+        Self::ADAPTIVE
     }
 }
 
@@ -229,16 +229,15 @@ impl PresentationPolicy {
     /// Always use [`PresentationMode::Native`] (falling back to `NativePopup` -> `Custom`).
     pub const NATIVE: Self = Self::fixed(PresentationMode::Native);
 
-    /// Platform-adaptive preset:
-    /// - iOS / iPadOS -> `Native`
-    /// - macOS / Android / Windows / Linux -> `NativePopup`
+    /// Platform-adaptive preset (native-by-default on OS hosts):
+    /// - Apple (iOS / iPadOS / macOS), Android, Windows, Linux -> `Native`
     /// - Web / Skia / Headless -> `Custom`
     pub const ADAPTIVE: Self = Self::custom()
         .on_ios(PresentationMode::Native)
-        .on_macos(PresentationMode::NativePopup)
-        .on_android(PresentationMode::NativePopup)
-        .on_windows(PresentationMode::NativePopup)
-        .on_linux(PresentationMode::NativePopup)
+        .on_macos(PresentationMode::Native)
+        .on_android(PresentationMode::Native)
+        .on_windows(PresentationMode::Native)
+        .on_linux(PresentationMode::Native)
         .on_web(PresentationMode::Custom)
         .on_skia(PresentationMode::Custom);
 
@@ -472,11 +471,11 @@ pub fn PresentationPolicyProvider(
     children
 }
 
-/// Reads the nearest enclosing [`PresentationPolicy`] (or [`PresentationPolicy::CUSTOM`] if none).
+/// Reads the nearest enclosing [`PresentationPolicy`] (or [`PresentationPolicy::ADAPTIVE`] if none).
 #[inline]
 pub fn use_presentation_policy() -> PresentationPolicy {
     try_use_context::<LocalSignal<PresentationPolicy>>()
-        .map_or(PresentationPolicy::CUSTOM, |sig| sig.get())
+        .map_or(PresentationPolicy::ADAPTIVE, |sig| sig.get())
 }
 
 /// Resolves the effective [`PresentationMode`] for a control given an optional per-component
@@ -511,8 +510,21 @@ mod tests {
             .with::<HostToolkit>(HostToolkit::AppKit);
         assert_eq!(
             PresentationPolicy::ADAPTIVE.resolve_in(&env),
-            PresentationMode::NativePopup
+            PresentationMode::Native
         );
+
+        for (os, tk) in [
+            (PlatformOs::Android, HostToolkit::AndroidCompose),
+            (PlatformOs::Windows, HostToolkit::WinUiFabric),
+            (PlatformOs::Linux, HostToolkit::Gtk),
+        ] {
+            let env = base.with::<PlatformOs>(os).with::<HostToolkit>(tk);
+            assert_eq!(
+                PresentationPolicy::ADAPTIVE.resolve_in(&env),
+                PresentationMode::Native,
+                "expected Native for {os:?}/{tk:?}"
+            );
+        }
 
         // Skia desktop on macOS matches the later `.on_skia(Custom)` rule.
         let env = env.with::<HostToolkit>(HostToolkit::Skia);
@@ -526,6 +538,16 @@ mod tests {
             .with::<HostToolkit>(HostToolkit::WebDom);
         assert_eq!(
             PresentationPolicy::ADAPTIVE.resolve_in(&env),
+            PresentationMode::Custom
+        );
+
+        // Default headless environment (PlatformOs::Unknown + HostToolkit::Headless) stays Custom.
+        assert_eq!(
+            PresentationPolicy::default(),
+            PresentationPolicy::ADAPTIVE
+        );
+        assert_eq!(
+            PresentationPolicy::ADAPTIVE.resolve_in(&base),
             PresentationMode::Custom
         );
     }

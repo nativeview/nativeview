@@ -9,6 +9,7 @@ pub mod listbox;
 pub mod native_segmented_control;
 #[cfg(feature = "select")]
 pub mod native_select;
+pub mod segmented_control;
 #[cfg(feature = "overlays")]
 pub mod select;
 #[cfg(feature = "overlays")]

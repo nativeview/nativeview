@@ -533,3 +533,59 @@ pub(crate) fn render_calendar_dialog(
         )
         .child(grid_node)
 }
+
+pub(crate) fn resolve_dp(open: bool, disabled: bool) -> crate::recipes::DatePickerSlots {
+    use crate::recipes::{try_use_recipe_theme, DatePickerRecipe, DatePickerRecipeProps};
+    use nativeview_style::SlotRecipe;
+    let props = DatePickerRecipeProps { open, disabled };
+    match try_use_recipe_theme() {
+        Some(sig) => sig.with(|rt| rt.resolve_date_picker(&props)),
+        None => DatePickerRecipe.resolve_slots(&props),
+    }
+}
+
+pub(crate) fn dp_pos(
+    anchor_rect: nativeview_reactive::CopyProp<Option<crate::positioning::Rect>>,
+    overlay_size: nativeview_reactive::CopyProp<Option<crate::positioning::Size>>,
+    viewport: nativeview_reactive::CopyProp<Option<crate::positioning::Viewport>>,
+    position_options: nativeview_reactive::CopyProp<Option<crate::positioning::PositionOptions>>,
+) -> (
+    crate::positioning::PositionOptions,
+    Option<crate::positioning::ComputedPosition>,
+) {
+    use crate::components::overlays::resolve_anchored_position;
+    use crate::positioning::{Placement, PositionOptions, Size};
+    let opts = position_options
+        .get()
+        .unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
+    let est = use_theme().text_scale.clamp(1.0, 2.5);
+    let computed = resolve_anchored_position(
+        anchor_rect.get(),
+        overlay_size.get(),
+        viewport.get(),
+        Some(opts.clone()),
+        Size::new(300.0 * est, 320.0 * est),
+    );
+    (opts, computed)
+}
+
+pub(crate) fn dp_label_view(
+    label_id: String,
+    label_copy: nativeview_reactive::CopyProp<Option<std::borrow::Cow<'static, str>>>,
+    disabled_copy: nativeview_reactive::CopyProp<bool>,
+    slot_label: nativeview_style::StyleSpec,
+) -> impl View {
+    use nativeview_view::Show;
+    Show::new(
+        move || label_copy.get().is_some(),
+        move || {
+            let lid = label_id.clone();
+            let sl = slot_label.clone();
+            Text(move || label_copy.get().unwrap_or(std::borrow::Cow::Borrowed("")))
+                .debug_id(lid.clone())
+                .test_id(lid)
+                .data_slot("date-picker-label")
+                .class(move || resolve_dp(false, disabled_copy.get()).label.merge(sl.clone()))
+        },
+    )
+}

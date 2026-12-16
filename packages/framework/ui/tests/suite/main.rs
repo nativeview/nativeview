@@ -15,6 +15,8 @@ mod native;
 mod overlays;
 #[cfg(feature = "overlays")]
 mod positioning_form_history;
+#[cfg(feature = "overlays")]
+mod presentation;
 #[cfg(all(feature = "overlays", feature = "motion", feature = "virtual-list"))]
 mod slice2c_regression;
 mod theme;

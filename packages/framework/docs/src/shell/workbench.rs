@@ -1,27 +1,27 @@
 //! Navbar workbench popover (`docs-workbench-toggle`): color theme (Auto / Light / Dark),
 //! platform look, text size, reduced motion, layout inspector, and the site's native run commands.
 
+use std::borrow::Cow;
+
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_motion::projection::LayoutGroup;
-use nativeview_reactive::{create_effect, LocalSignal};
+use nativeview_reactive::{create_effect, Callback, LocalSignal};
 use nativeview_style::{PlatformKind, TypedStyle};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
-use nativeview_tables::StylePatchExt;
 use nativeview_ui::{
-    external_link_modifier, link_href_modifier, use_theme, PlatformLook, Theme, ThemeMode,
+    external_link_modifier, link_href_modifier, use_theme, ListOption, PlatformLook,
+    SegmentedControl, Switch, Theme, ThemeMode,
 };
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Show, Text, View};
 
 use crate::primitives::qr::handoff_card;
-use crate::primitives::{companion_open_url, Popover, TabItem, TabView};
+use crate::primitives::{companion_open_url, Popover};
 use crate::render::{focusable_mod, html_hard_nav_mod};
 use crate::route::DocsRoute;
 use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
-    above_indicator, control, control_radius, eyebrow, icon, press_ms, quiet_row, row_radius,
-    sliding_fill, surface, text, COMPACT_MAX_PX, THEME_ACTIVE_LAYOUT_ID,
+    control, control_radius, eyebrow, icon, quiet_row, surface, text, COMPACT_MAX_PX,
 };
 
 /// Text-size options as percent (exact equality for the selected tab).
@@ -44,58 +44,32 @@ fn section(label: &'static str, control: impl View + 'static) -> AnyView {
     )
 }
 
-/// A labelled `role="switch"` row.
+/// A labelled row hosting a `nativeview_ui::Switch` (native OS toggle under `ADAPTIVE`).
 fn switch_row(
     test_id: &'static str,
     label: &'static str,
-    on: impl Fn() -> bool + Clone + 'static,
+    on: impl Fn() -> bool + 'static,
     set: impl Fn(bool) + 'static,
 ) -> AnyView {
-    let (on_aria, on_track, on_thumb, on_press) = (on.clone(), on.clone(), on.clone(), on);
     AnyView::new(
         Node::new()
-            .test_id(test_id)
-            .aria(
-                AriaProps::new()
-                    .role(AriaRole::Switch)
-                    .label(label)
-                    .checked(move || Some(if on_aria() { AriaTriState::True } else { AriaTriState::False })),
-            )
-            .with(focusable_mod())
             .style(move || {
                 quiet_row(&use_theme())
                     .width_pct(100.0)
                     .justify_content(FlexJustify::SpaceBetween)
                     .padding_xy(8.0, 6.0)
             })
-            .on_press(move |_| set(!on_press()))
             .child(Text(label).style(move || {
                 let theme = use_theme();
                 text(theme.typography.ui.size, 500, theme.text.primary)
             }))
             .child(
-                Node::new()
-                    .style(move || {
-                        let theme = use_theme();
-                        let on = on_track();
-                        TypedStyle::new()
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .justify_content(if on { FlexJustify::FlexEnd } else { FlexJustify::FlexStart })
-                            .width_px(30.0)
-                            .height_px(18.0)
-                            .padding(2.0)
-                            .radius(999.0)
-                            .bg(if on { theme.text.primary } else { theme.state.active })
-                            .border(1.0, if on { theme.text.primary } else { theme.border.strong })
-                            .transition_all()
-                            .duration_ms(press_ms(&theme))
-                    })
-                    .child(Node::new().style(move || {
-                        let theme = use_theme();
-                        let fill = if on_thumb() { surface::elevated(&theme) } else { theme.text.secondary };
-                        TypedStyle::new().width_px(12.0).height_px(12.0).radius(999.0).bg(fill)
-                    })),
+                Switch::builder()
+                    .test_id(test_id)
+                    .checked(on)
+                    .accessibility_label(label)
+                    .on_change(Callback::new(set))
+                    .build(),
             ),
     )
 }
@@ -150,89 +124,24 @@ fn command_row(state: DocsState, label: &'static str, flags: &'static str, comma
 }
 
 #[component]
-fn ThemeModeOption(mode: ThemeMode) -> impl View {
+fn ThemeModeControl() -> impl View {
     let state = use_docs_state();
-    let (hint, label, glyph) = match mode {
-        ThemeMode::System => ("Follow the system theme", "Auto", icons::MONITOR),
-        ThemeMode::Light => ("Light theme", "Light", icons::SUN),
-        ThemeMode::Dark => ("Dark theme", "Dark", icons::MOON),
-    };
-    let selected = move || state.theme_mode() == mode;
-    let color = move |theme: &Theme| {
-        if selected() { theme.text.primary } else { theme.text.secondary }
-    };
-    Node::new()
-        .test_id(format!("docs-theme-mode-{}", mode.as_str()))
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Button)
-                .label(hint)
-                .pressed(move || Some(if selected() { AriaTriState::True } else { AriaTriState::False })),
-        )
-        .with(focusable_mod())
-        .style(move || {
-            let theme = use_theme();
-            let hover = theme.text.primary;
-            let focus = theme.border.focus;
-            TypedStyle::new()
-                .position_relative()
-                .flex_grow(1.0)
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-                .gap(6.0)
-                .padding_xy(8.0, 5.0)
-                .radius(row_radius(&theme))
-                .cursor(CursorKind::Pointer)
-                .color(color(&theme))
-                .on_hover_with(|p| p.color(hover))
-                .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(1.0))
-        })
-        .on_press(move |_| state.set_theme_mode(mode))
-        .on_key(InteractionEvent::KeyDown, move |cx| {
-            if matches!(cx.event().key(), "Enter" | " " | "Space") {
-                cx.stop_propagation();
+    let options = vec![
+        ListOption::new(ThemeMode::System.as_str(), "Auto"),
+        ListOption::new(ThemeMode::Light.as_str(), "Light"),
+        ListOption::new(ThemeMode::Dark.as_str(), "Dark"),
+    ];
+    SegmentedControl::builder()
+        .test_id("docs-theme-mode")
+        .accessibility_label("Color theme")
+        .options(options)
+        .value(move || Some(Cow::Borrowed(state.theme_mode().as_str())))
+        .on_change(Callback::new(move |val: String| {
+            if let Some(mode) = ThemeMode::ALL.into_iter().find(|m| m.as_str() == val) {
                 state.set_theme_mode(mode);
             }
-        })
-        .child(Show::new(selected, || {
-            // Selection reads as a lifted segment; its 1px edge keeps a 3:1 boundary (WCAG 1.4.11).
-            sliding_fill(THEME_ACTIVE_LAYOUT_ID, |t| {
-                TypedStyle::new()
-                    .bg(surface::elevated(t))
-                    .border(1.0, t.border.strong)
-                    .radius(row_radius(t))
-            })
         }))
-        .child(Node::new().style(above_indicator(TypedStyle::new().flex_row())).child(icon(glyph, 14.0, move |t| color(t))))
-        .child(Text(label).style(move || {
-            let theme = use_theme();
-            above_indicator(text(theme.typography.label.size, 500, color(&theme)))
-        }))
-}
-
-#[component]
-fn ThemeModeControl() -> impl View {
-    LayoutGroup::provide("docs-workbench-theme");
-    let options: Vec<AnyView> = ThemeMode::ALL
-        .into_iter()
-        .map(|mode| AnyView::new(ThemeModeOption::new(mode)))
-        .collect();
-    Node::new()
-        .test_id("docs-theme-mode")
-        .aria(AriaProps::new().role(AriaRole::Group).label("Color theme"))
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .width_pct(100.0)
-                .flex_row()
-                .gap(2.0)
-                .padding(2.0)
-                .radius(control_radius(&theme))
-                .bg(surface::sidebar(&theme))
-                .border(1.0, theme.border.subtle)
-        })
-        .children(options)
+        .build()
 }
 
 /// Whether the current host should emit an `nv://open?url=...` link in `nv.link.href`.
@@ -469,20 +378,36 @@ fn companion_section(state: DocsState, open: LocalSignal<bool>) -> Option<AnyVie
 
 /// Panel offset below the toggle's top edge, and the viewport margin it keeps when clamped.
 fn panel(state: DocsState, open: LocalSignal<bool>) -> Node {
-    let look = TabView::new(
-        "docs-workbench-look",
-        "Platform look",
-        PlatformLook::ALL.into_iter().map(|l| TabItem::new(l, l.label())).collect(),
-        move || state.platform_look(),
-        move |l| state.set_platform_look(l),
-    );
-    let scale = TabView::new(
-        "docs-workbench-text-scale",
-        "Text size",
-        TEXT_SCALES.into_iter().map(|(v, label)| TabItem::new(v, label)).collect(),
-        move || (state.text_scale() * 100.0).round() as u16,
-        move |v| state.set_text_scale(f32::from(v) / 100.0),
-    );
+    let look_options: Vec<ListOption> = PlatformLook::ALL
+        .into_iter()
+        .map(|l| ListOption::new(l.as_str(), l.label()))
+        .collect();
+    let look = SegmentedControl::builder()
+        .test_id("docs-workbench-look")
+        .accessibility_label("Platform look")
+        .options(look_options)
+        .value(move || Some(Cow::Borrowed(state.platform_look().as_str())))
+        .on_change(Callback::new(move |val: String| {
+            if let Some(l) = PlatformLook::ALL.into_iter().find(|l| l.as_str() == val) {
+                state.set_platform_look(l);
+            }
+        }))
+        .build();
+    let scale_options: Vec<ListOption> = TEXT_SCALES
+        .into_iter()
+        .map(|(v, label)| ListOption::new(v.to_string(), label))
+        .collect();
+    let scale = SegmentedControl::builder()
+        .test_id("docs-workbench-text-scale")
+        .accessibility_label("Text size")
+        .options(scale_options)
+        .value(move || Some(Cow::Owned(((state.text_scale() * 100.0).round() as u16).to_string())))
+        .on_change(Callback::new(move |val: String| {
+            if let Ok(v) = val.parse::<u16>() {
+                state.set_text_scale(f32::from(v) / 100.0);
+            }
+        }))
+        .build();
     // The inspector switch drives a host overlay, so it exists only where the host has one.
     let has_inspector = state.with_untracked(|s| s.host_services.layout_inspector().is_some());
     let toggles = Node::new()
@@ -518,8 +443,8 @@ fn panel(state: DocsState, open: LocalSignal<bool>) -> Node {
     Node::new()
         .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
         .child(section("Appearance", ThemeModeControl::new()))
-        .child(section("Platform look", look.tab_list()))
-        .child(section("Text size", scale.tab_list()))
+        .child(section("Platform look", look))
+        .child(section("Text size", scale))
         .child(toggles)
         .child(companion)
         .child(native)

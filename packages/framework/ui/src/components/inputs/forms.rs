@@ -17,11 +17,19 @@ use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::table_value;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_view::{
-    component, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
 };
 
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
+use crate::presentation::{
+    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
+};
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
+#[cfg(feature = "checkbox")]
+use crate::components::native_checkbox::NativeCheckbox;
+#[cfg(feature = "toggle")]
+use crate::components::native_switch::NativeSwitch;
 #[cfg(feature = "toggle")]
 use crate::components::actions::PressHapticProp;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
@@ -58,9 +66,36 @@ pub fn Checkbox(
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: CheckboxSlots,
+    #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
+        == PresentationMode::Native
+    {
+        let mut native = NativeCheckbox::builder()
+            .checked(checked)
+            .disabled(disabled)
+            .label(label)
+            .value(value)
+            .id(id)
+            .aria_describedby(aria_describedby)
+            .accessibility_label(accessibility_label)
+            .test_id(test_id)
+            .nv_style(nv_style)
+            .with(with);
+        if let Some(n) = name {
+            native = native.name(n);
+        }
+        if let Some(cb) = on_change {
+            native = native.on_change(cb);
+        }
+        if let Some(act) = action {
+            native = native.action(act);
+        }
+        return AnyView::new(native.build());
+    }
+
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
@@ -179,7 +214,7 @@ pub fn Checkbox(
         });
     }
 
-    pressable.build()
+    AnyView::new(pressable.build())
 }
 
 /// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle)
@@ -203,9 +238,36 @@ pub fn Switch(
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: SwitchSlots,
+    #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
+        == PresentationMode::Native
+    {
+        let mut native = NativeSwitch::builder()
+            .checked(checked)
+            .disabled(disabled)
+            .label(label)
+            .tint(tint)
+            .id(id)
+            .aria_describedby(aria_describedby)
+            .accessibility_label(accessibility_label)
+            .test_id(test_id)
+            .nv_style(nv_style)
+            .with(with);
+        if let Some(n) = name {
+            native = native.name(n);
+        }
+        if let Some(cb) = on_change {
+            native = native.on_change(cb);
+        }
+        if let Some(act) = action {
+            native = native.action(act);
+        }
+        return AnyView::new(native.build());
+    }
+
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
@@ -359,5 +421,5 @@ pub fn Switch(
         }
     }
 
-    pressable.build()
+    AnyView::new(pressable.build())
 }

@@ -139,7 +139,7 @@ pub fn UiProvider(
     }));
 
     let policy_prop = Prop::Derived(Box::new(move || {
-        presentation.get().unwrap_or(PresentationPolicy::CUSTOM)
+        presentation.get().unwrap_or(PresentationPolicy::ADAPTIVE)
     }));
 
     let inner = AnyView::new(

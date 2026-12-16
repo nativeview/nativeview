@@ -326,6 +326,7 @@ pub use components::{
 };
 #[cfg(feature = "select")]
 pub use components::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
+pub use components::{SegmentedControl, Stepper, TimePicker};
 #[cfg(feature = "charts")]
 pub use components::{ChartSelection, ChartView};
 #[cfg(feature = "date-text")]

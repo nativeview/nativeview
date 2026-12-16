@@ -148,6 +148,7 @@ pub use crate::components::{
 pub use crate::components::{
     NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue,
 };
+pub use crate::components::{SegmentedControl, Stepper, TimePicker};
 #[cfg(feature = "charts")]
 pub use crate::components::{ChartSelection, ChartView};
 #[cfg(feature = "date-text")]

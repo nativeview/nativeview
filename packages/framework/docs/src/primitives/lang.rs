@@ -5,20 +5,16 @@
 //! ([`lang_group_key`]) carries the languages it offers, so [`crate::DocsMarkdownHost`] can map
 //! the group's selection onto the one site-wide language ([`lang_group_selection`]).
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use std::borrow::Cow;
+
 use nativeview_markdown::directives::TabsDirectiveView;
 use nativeview_mdx::{Block, CodeBlock, TabItem};
+use nativeview_reactive::Callback;
 use nativeview_style::TypedStyle;
-use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
-use nativeview_ui::use_theme;
-use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
+use nativeview_ui::{ListOption, Select};
+use nativeview_view::{component, View};
 
-use crate::primitives::{Popover, PopoverPlacement};
-use crate::render::focusable_mod;
-use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsLanguage, DocsState};
-use crate::tokens::{control, icon, quiet_row, row_radius, surface, text, active_fill, DESKTOP_MIN_PX};
 
 /// MDX tag of [`LangTabs`].
 pub const LANG_TABS_TAG: &str = "LangTabs";
@@ -100,79 +96,27 @@ pub fn select_language(state: DocsState, language: DocsLanguage) {
     }
 }
 
-fn language_option(state: DocsState, language: DocsLanguage, close: impl Fn() + 'static) -> AnyView {
-    let selected = move || state.language() == language;
-    AnyView::new(
-        Node::new()
-            .test_id(format!("docs-language-{}", language.as_str()))
-            .aria(
-                AriaProps::new()
-                    .role(AriaRole::Button)
-                    .label(language.label())
-                    .pressed(move || Some(if selected() { AriaTriState::True } else { AriaTriState::False })),
-            )
-            .with(focusable_mod())
-            .style(move || {
-                let theme = use_theme();
-                let st = quiet_row(&theme).justify_content(FlexJustify::SpaceBetween).padding_xy(10.0, 7.0);
-                if selected() { st.bg(active_fill(&theme)) } else { st }
-            })
-            .on_press(move |_| {
-                select_language(state, language);
-                close();
-            })
-            .child(Text(language.label()).style(move || {
-                let theme = use_theme();
-                let color = if selected() { theme.text.primary } else { theme.text.secondary };
-                text(theme.typography.ui.size, if selected() { 600 } else { 500 }, color)
-            }))
-            .child(Show::new(selected, || icon(icons::CHECK, 14.0, |t| t.text.primary))),
-    )
-}
-
-/// Navbar control choosing the SDK language of every language-aware snippet.
+/// Navbar control choosing the SDK language of every language-aware snippet via
+/// `nativeview_ui::Select` (native OS picker under `PresentationPolicy::ADAPTIVE`).
 #[component]
 pub fn LanguageMenu() -> impl View {
     let state = use_docs_state();
-    let popover = Popover::new("docs-language", "SDK language")
-        .trigger_label(move || Some(format!("{} — SDK language", state.language().label())))
-        .width(|| 208.0)
-        .placement(PopoverPlacement::BelowEnd);
-    let open = popover.open_signal();
-    let trigger = Node::new()
-        .style(move || {
-            let theme = use_theme();
-            control(&theme, surface::sidebar(&theme))
-                .height_px(28.0)
-                .padding_xy(8.0, 0.0)
-                .gap(5.0)
-                .cursor(CursorKind::Pointer)
-                .radius(row_radius(&theme))
-        })
-        .child(
-            Node::new()
-                .show_on(MediaQuery::max_width(DESKTOP_MIN_PX - 1))
-                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center))
-                .child(icon(icons::CODE, 14.0, |t| t.text.secondary)),
-        )
-        .child(Text(move || state.language().label()).show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
-            let theme = use_theme();
-            text(theme.typography.label.size, 500, theme.text.primary)
+    let options: Vec<ListOption> = DocsLanguage::ALL
+        .into_iter()
+        .map(|l| ListOption::new(l.as_str(), l.label()))
+        .collect();
+    Select::builder()
+        .test_id("docs-language")
+        .accessibility_label("SDK language")
+        .options(options)
+        .value(move || Some(Cow::Borrowed(state.language().as_str())))
+        .on_change(Callback::new(move |val: String| {
+            if let Some(language) = DocsLanguage::parse(&val) {
+                select_language(state, language);
+            }
         }))
-        .child(icon(icons::CHEVRON_DOWN, 12.0, |t| t.text.secondary));
-    popover.build(trigger, move || {
-        let options: Vec<AnyView> = DocsLanguage::ALL
-            .into_iter()
-            .map(|language| language_option(state, language, move || open.set(false)))
-            .collect();
-        Node::new()
-            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0))
-            .child(Text("SDK language").style(move || {
-                let theme = use_theme();
-                text(theme.typography.caption.size, 600, theme.text.secondary).padding_xy(10.0, 4.0)
-            }))
-            .children(options)
-    })
+        .nv_style(TypedStyle::new().min_width_px(92.0))
+        .build()
 }
 
 #[cfg(test)]

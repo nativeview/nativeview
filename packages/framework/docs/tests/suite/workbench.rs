@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use nativeview_clipboard::ClipboardBackend;
-use nativeview_motion::projection::read_layout_projection;
 use nativeview_docs::tokens::COMPACT_MAX_PX;
 use nativeview_docs::{DocsViewport, LayoutInspectorHook};
 use nativeview_tables::media::MediaQuery;
@@ -32,13 +31,13 @@ fn platform_look_rethemes_the_whole_app_and_auto_restores_docs_tokens() {
     assert_eq!(h.bg(h.find("docs-root")), docs.surface.canvas);
     open(&mut h);
     for look in [PlatformLook::Apple, PlatformLook::Material, PlatformLook::Fluent, PlatformLook::Adwaita] {
-        h.press(&format!("docs-workbench-look-tab-{}", look.as_str()));
+        h.press(&format!("docs-workbench-look-option-{}", look.as_str()));
         assert_eq!(attr(&h, "data-platform-look").as_deref(), Some(look.as_str()));
         let expected = docs.with_platform_look(look);
         assert_eq!(h.bg(h.find("docs-root")), expected.surface.canvas, "{look:?} canvas");
         assert!(h.maybe_find("docs-workbench-panel").is_some(), "{look:?}: panel stays open while choosing");
     }
-    h.press("docs-workbench-look-tab-auto");
+    h.press("docs-workbench-look-option-auto");
     assert_eq!(h.bg(h.find("docs-root")), docs.surface.canvas);
 }
 
@@ -57,8 +56,8 @@ fn text_size_reduced_motion_and_inspector_controls_update_state() {
     assert_eq!(last.load(Ordering::SeqCst), 0, "hook receives the initial closed state");
     open(&mut h);
 
-    for (tab, value) in [("1-3", "1.30"), ("0-85", "0.85"), ("1", "1.00")] {
-        h.press(&format!("docs-workbench-text-scale-tab-{tab}"));
+    for (opt, value) in [("130", "1.30"), ("85", "0.85"), ("100", "1.00")] {
+        h.press(&format!("docs-workbench-text-scale-option-{opt}"));
         assert_eq!(attr(&h, "data-text-scale").as_deref(), Some(value));
     }
 
@@ -94,26 +93,15 @@ fn layout_inspector_switch_needs_a_host_inspector() {
     assert!(h.maybe_find("docs-workbench-inspector").is_none(), "no host hook, no switch");
 }
 
-/// Whether the selected look tab's sliding indicator takes part in shared-element flights.
-fn look_indicator_flies(h: &DocsHarness, tab: &str) -> bool {
-    let store = h.surface.store();
-    let tab = h.find(tab);
-    assert_eq!(h.aria_selected(tab), Some(true), "{tab:?} selected");
-    store.children(tab).iter().any(|&c| read_layout_projection(store, c).is_some_and(|p| p.is_shared()))
-}
-
 #[test]
-fn reduce_motion_zeroes_press_transitions_and_snaps_sliding_indicators() {
+fn reduce_motion_zeroes_press_transitions() {
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
     open(&mut h);
-    h.press("docs-workbench-look-tab-apple");
-    assert!(look_indicator_flies(&h, "docs-workbench-look-tab-apple"), "indicator springs by default");
+    assert_eq!(attr(&h, "data-reduced-motion").as_deref(), Some("false"));
     h.press("docs-workbench-reduced-motion");
-    h.press("docs-workbench-look-tab-material");
-    assert!(!look_indicator_flies(&h, "docs-workbench-look-tab-material"), "Reduce motion: no flight");
+    assert_eq!(attr(&h, "data-reduced-motion").as_deref(), Some("true"));
     h.press("docs-workbench-reduced-motion");
-    h.press("docs-workbench-look-tab-fluent");
-    assert!(look_indicator_flies(&h, "docs-workbench-look-tab-fluent"));
+    assert_eq!(attr(&h, "data-reduced-motion").as_deref(), Some("false"));
     let docs = Theme::preset(Polarity::Light, AppBrand::Docs);
     assert_eq!(nativeview_docs::tokens::press_ms(&docs), u32::from(docs.motion.fast_ms));
     let mut reduced = docs;

@@ -12,8 +12,14 @@ use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaLive, AriaOrientation, AriaRole};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
-    component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp,
-    View,
+    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    TextProp, View,
+};
+
+#[cfg(feature = "slider")]
+use crate::components::native_slider::NativeSlider;
+use crate::presentation::{
+    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
 };
 
 use crate::components::control_chrome::{
@@ -62,9 +68,42 @@ pub fn Slider(
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: SliderSlots,
+    #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    #[cfg(feature = "slider")]
+    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
+        == PresentationMode::Native
+    {
+        let mut native = NativeSlider::builder()
+            .value(value)
+            .min(min)
+            .max(max)
+            .step(step)
+            .page_steps(page_steps)
+            .orientation(orientation)
+            .direction(direction)
+            .disabled(disabled)
+            .label(label)
+            .value_text(value_text)
+            .id(id)
+            .aria_describedby(aria_describedby)
+            .accessibility_label(accessibility_label)
+            .test_id(test_id)
+            .nv_style(nv_style)
+            .with(with);
+        if let Some(n) = name {
+            native = native.name(n);
+        }
+        if let Some(cb) = on_change {
+            native = native.on_change(cb);
+        }
+        return AnyView::new(native.build());
+    }
+    #[cfg(not(feature = "slider"))]
+    let _ = presentation;
+
     let tip_ctx = use_tooltip_trigger();
     let value_copy = value.into_copy();
     let min_copy = min.into_copy();
@@ -266,8 +305,9 @@ pub fn Slider(
         )
     });
 
-    Node::new()
-        .test_id(base_id)
+    AnyView::new(
+        Node::new()
+            .test_id(base_id)
         .data_slot("slider")
         .with(with)
         .class(move || {
@@ -427,5 +467,6 @@ pub fn Slider(
                 ),
         )
         .child(hidden_field)
-        .child(desc_view)
+        .child(desc_view),
+    )
 }

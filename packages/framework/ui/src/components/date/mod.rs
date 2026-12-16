@@ -16,3 +16,4 @@ pub mod picker;
 pub mod range_state;
 #[cfg(feature = "overlays")]
 pub mod state;
+pub mod time_picker;

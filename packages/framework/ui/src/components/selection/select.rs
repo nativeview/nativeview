@@ -10,8 +10,14 @@ use nativeview_reactive::{untrack, Callback, LocalSignal, ReadSignal};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaLive, AriaRole, AriaTriState};
 use nativeview_view::{
-    component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, View,
+    component, AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
+    Text, TextProp, View,
+};
+
+#[cfg(feature = "select")]
+use crate::components::native_select::NativeSelect;
+use crate::presentation::{
+    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
 };
 
 use crate::components::control_chrome::join_describedby;
@@ -48,9 +54,46 @@ pub fn Select(
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: SelectSlots,
+    #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    #[cfg(feature = "select")]
+    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
+        == PresentationMode::Native
+    {
+        let label_copy = label.into_copy();
+        let a11y_copy = accessibility_label.into_copy();
+        let placeholder_copy = placeholder.into_copy();
+        let effective_a11y = OptTextProp::Derived(Box::new(move || {
+            a11y_copy
+                .get()
+                .filter(|s| !s.is_empty())
+                .or_else(|| label_copy.get())
+        }));
+        let native_placeholder = OptTextProp::Derived(Box::new(move || Some(placeholder_copy.get())));
+        let mut native = NativeSelect::builder()
+            .options(options)
+            .value(value)
+            .placeholder(native_placeholder)
+            .disabled(disabled)
+            .id(id)
+            .accessibility_label(effective_a11y)
+            .aria_describedby(aria_describedby)
+            .test_id(test_id)
+            .nv_style(nv_style)
+            .with(with);
+        if let Some(n) = name {
+            native = native.name(n);
+        }
+        if let Some(cb) = on_change {
+            native = native.on_change(cb);
+        }
+        return AnyView::new(native.build());
+    }
+    #[cfg(not(feature = "select"))]
+    let _ = presentation;
+
     let tip_ctx = use_tooltip_trigger();
     let options_copy = options.into_copy();
     let value_copy = value.into_copy();
@@ -523,8 +566,9 @@ pub fn Select(
         )
     });
 
-    Node::new()
-        .test_id(base_id)
+    AnyView::new(
+        Node::new()
+            .test_id(base_id)
         .data_slot("select")
         .with(with)
         .class(move || {
@@ -539,5 +583,6 @@ pub fn Select(
         .child(trigger_node)
         .child(popup_view)
         .child(hidden_field)
-        .child(desc_view)
+        .child(desc_view),
+    )
 }

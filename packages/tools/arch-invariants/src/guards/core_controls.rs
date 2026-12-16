@@ -346,6 +346,46 @@ pub fn check_controls_form_draft_safe(idx: &RepoIndex) -> Vec<Violation> {
     out
 }
 
+const DOCS_SRC_DIR: &str = "packages/framework/docs/src";
+const HANDROLLED_CONTROL_ROLES: &[&str] = &[
+    "AriaRole::Switch",
+    "AriaRole::Checkbox",
+    "AriaRole::Slider",
+    "AriaRole::RadioGroup",
+];
+
+/// Scans one `packages/framework/docs/src/` source for hand-rolled UI control roles.
+pub fn scan_docs_handrolled_controls(rel: &str, src: &str, out: &mut Vec<Violation>) {
+    let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+    for (ln, line) in code_lines(prod) {
+        if let Some(role) = HANDROLLED_CONTROL_ROLES.iter().find(|r| line.contains(**r)) {
+            out.push(Violation::new(
+                rel,
+                ln,
+                line,
+                format!(
+                    "docs hand-rolls `{role}` on raw Node::new(); use nativeview-ui controls (Switch, Checkbox, Slider, SegmentedControl, Select) ([INV:no-handrolled-ui-controls])"
+                ),
+            ));
+        }
+    }
+}
+
+/// Enforces `[INV:no-handrolled-ui-controls]`: `packages/framework/docs/src/` must compose
+/// `nativeview-ui` controls rather than hand-rolling `AriaRole::{Switch,Checkbox,Slider,RadioGroup}`.
+pub fn check_no_handrolled_ui_controls(idx: &RepoIndex) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for rel in idx.rs_files_under(DOCS_SRC_DIR) {
+        if idx.is_test_tooling(&rel) {
+            continue;
+        }
+        if let Some(src) = idx.read_text(&rel) {
+            scan_docs_handrolled_controls(&rel, &src, &mut out);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,5 +566,18 @@ pub fn LeakyViewControl() -> impl View {
         let mut out = Vec::new();
         scan_form_draft_writes(rel, good_view, &mut out);
         assert!(out.is_empty(), "expected clean use_form_value view! control: {out:?}");
+    }
+
+    #[test]
+    fn docs_handrolled_controls_scan_flags_raw_roles_and_ignores_comments_and_tests() {
+        let rel = "packages/framework/docs/src/shell/workbench.rs";
+        let good = "// AriaRole::Switch in a comment is fine\nSwitch::builder().build();\n#[cfg(test)]\nmod tests { fn t() { let _ = AriaRole::Switch; } }\n";
+        let mut out = Vec::new();
+        scan_docs_handrolled_controls(rel, good, &mut out);
+        assert!(out.is_empty(), "{out:?}");
+
+        let bad = "Node::new().aria(AriaProps::new().role(AriaRole::Switch))\nNode::new().aria(AriaProps::new().role(AriaRole::RadioGroup))\n";
+        scan_docs_handrolled_controls(rel, bad, &mut out);
+        assert_eq!(out.len(), 2, "expected Switch + RadioGroup violations: {out:?}");
     }
 }

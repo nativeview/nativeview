@@ -430,7 +430,7 @@ fn live_os_appearance_changes_rethemes_mounted_docs_until_user_pins_a_mode() {
 
     // The user pins Dark via Workbench Appearance; later OS changes no longer override it.
     h.press("docs-workbench-toggle");
-    h.press("docs-theme-mode-dark");
+    h.press("docs-theme-mode-option-dark");
     h.set_os_theme(ColorScheme::Light, ContrastLevel::Standard);
     let root = h.find("docs-root");
     assert_eq!(h.raw_str(root, "data-theme").as_deref(), Some("dark"));
@@ -438,30 +438,34 @@ fn live_os_appearance_changes_rethemes_mounted_docs_until_user_pins_a_mode() {
     assert_eq!(h.bg(root), Theme::preset(Polarity::Dark, AppBrand::Docs).surface.canvas);
 
     // Back to System: the OS appearance applies again immediately.
-    h.press("docs-theme-mode-system");
+    h.press("docs-theme-mode-option-system");
     let root = h.find("docs-root");
     assert_eq!(h.raw_str(root, "data-theme").as_deref(), Some("light"));
     assert_eq!(h.raw_str(root, "data-theme-mode").as_deref(), Some("system"));
 }
 
-/// The System / Light / Dark control lives in the Workbench popover as a group of toggle buttons:
-/// exactly one segment is pressed, and it follows the user's choice.
+/// The System / Light / Dark control lives in the Workbench popover as a SegmentedControl
+/// (`radiogroup` with `radio` options): exactly one segment is checked, and it follows the user's choice.
 #[test]
 fn theme_mode_control_presses_exactly_the_active_mode() {
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
     h.press("docs-workbench-toggle");
     assert_eq!(
         h.raw_str(h.find("docs-theme-mode"), "accessibilityRole").as_deref(),
-        Some("group")
+        Some("radiogroup")
     );
     for (press, expected) in [(None, "system"), (Some("light"), "light"), (Some("dark"), "dark"), (Some("system"), "system")] {
         if let Some(mode) = press {
-            h.press(&format!("docs-theme-mode-{mode}"));
+            h.press(&format!("docs-theme-mode-option-{mode}"));
         }
         for mode in ["system", "light", "dark"] {
-            let seg = h.find(&format!("docs-theme-mode-{mode}"));
-            assert_eq!(h.raw_str(seg, "accessibilityRole").as_deref(), Some("button"));
-            assert_eq!(h.aria_pressed(seg), Some(mode == expected), "{mode} after {press:?}");
+            let seg = h.find(&format!("docs-theme-mode-option-{mode}"));
+            assert_eq!(h.raw_str(seg, "accessibilityRole").as_deref(), Some("radio"));
+            assert_eq!(
+                h.raw_str(seg, "aria-checked").as_deref(),
+                Some(if mode == expected { "true" } else { "false" }),
+                "{mode} after {press:?}"
+            );
         }
     }
 }
@@ -543,7 +547,7 @@ fn theme_follows_os_then_toggle_pins_canvas_and_surface_colors() {
 
     // The user pins dark mode via Workbench Appearance.
     h.press("docs-workbench-toggle");
-    h.press("docs-theme-mode-dark");
+    h.press("docs-theme-mode-option-dark");
     // A pinned scheme survives a later OS change while the OS contrast preference still applies.
     h.set_os_theme(ColorScheme::Light, ContrastLevel::High);
     let root_id = h.find("docs-root");
@@ -557,7 +561,7 @@ fn theme_follows_os_then_toggle_pins_canvas_and_surface_colors() {
     assert_eq!(h.bg(nav_id), dark.surface.base);
 
     // And pins light mode.
-    h.press("docs-theme-mode-light");
+    h.press("docs-theme-mode-option-light");
     let root_id = h.find("docs-root");
     assert_eq!(h.raw_str(root_id, "data-theme").as_deref(), Some("light"));
     assert_eq!(h.bg(root_id), light.surface.canvas);
@@ -667,16 +671,16 @@ fn sidebar_folder_chevron_toggles_and_theme_and_tabs_support_arrow_keys() {
     h.press("docs-nav-toggle-guides");
     assert!(h.maybe_find("docs-nav-guides-quickstart").is_some());
 
-    // Theme toggle buttons inside Workbench activate via Enter and Space without roving tabindex.
+    // Theme segmented control inside Workbench activates via Enter and Space.
     h.press("docs-workbench-toggle");
-    h.keydown("docs-theme-mode-light", "Enter", false, false, false, false);
-    assert_eq!(h.aria_pressed(h.find("docs-theme-mode-light")), Some(true));
-    assert_eq!(h.aria_pressed(h.find("docs-theme-mode-system")), Some(false));
-    h.keydown("docs-theme-mode-dark", " ", false, false, false, false);
-    assert_eq!(h.aria_pressed(h.find("docs-theme-mode-dark")), Some(true));
-    assert_eq!(h.aria_pressed(h.find("docs-theme-mode-light")), Some(false));
-    h.keydown("docs-theme-mode-system", "Enter", false, false, false, false);
-    assert_eq!(h.aria_pressed(h.find("docs-theme-mode-system")), Some(true));
+    h.keydown("docs-theme-mode-option-light", "Enter", false, false, false, false);
+    assert_eq!(h.raw_str(h.find("docs-theme-mode-option-light"), "aria-checked").as_deref(), Some("true"));
+    assert_eq!(h.raw_str(h.find("docs-theme-mode-option-system"), "aria-checked").as_deref(), Some("false"));
+    h.keydown("docs-theme-mode-option-dark", " ", false, false, false, false);
+    assert_eq!(h.raw_str(h.find("docs-theme-mode-option-dark"), "aria-checked").as_deref(), Some("true"));
+    assert_eq!(h.raw_str(h.find("docs-theme-mode-option-light"), "aria-checked").as_deref(), Some("false"));
+    h.keydown("docs-theme-mode-option-system", "Enter", false, false, false, false);
+    assert_eq!(h.raw_str(h.find("docs-theme-mode-option-system"), "aria-checked").as_deref(), Some("true"));
     h.keydown("docs-workbench-panel", "Escape", false, false, false, false);
 
     // :::tabs uses nativeview_ui::TabsRoot and switches panels via ArrowRight.
