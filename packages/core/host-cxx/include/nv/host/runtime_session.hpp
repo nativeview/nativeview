@@ -401,6 +401,12 @@ class RuntimeSession {
     return set_leaf_measurer(table_key, nullptr, nullptr);
   }
 
+  /// Owner thread; advertises the host's `NvCompositorAnimCaps` bitmask (`0` = CPU fallback).
+  [[nodiscard]] NvRuntimeStatus set_compositor_anim_caps(uint32_t caps) noexcept {
+    return valid() ? static_cast<NvRuntimeStatus>(api_->set_compositor_anim_caps(handle_, caps))
+                   : NV_RUNTIME_INVALID_ARG;
+  }
+
   [[nodiscard]] NvRuntimeStatus pair_connect(std::string_view uri, std::string_view token = {}) noexcept {
     return valid() ? static_cast<NvRuntimeStatus>(api_->pair_connect(handle_, str_slice(uri), str_slice(token)))
                    : NV_RUNTIME_INVALID_ARG;

@@ -213,6 +213,11 @@ class HostSession {
     return runtime_.clear_leaf_measurer(table_key);
   }
 
+  /// Advertises the host's `NvCompositorAnimCaps` bitmask (`0` = CPU fallback).
+  [[nodiscard]] NvRuntimeStatus set_compositor_anim_caps(uint32_t caps) noexcept {
+    return runtime_.set_compositor_anim_caps(caps);
+  }
+
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's `MemoryPressureHub`.
   [[nodiscard]] NvRuntimeStatus notify_memory_pressure(
       NvMemoryPressureLevel level, NvMemoryTrimReport* out_report = nullptr) const noexcept {

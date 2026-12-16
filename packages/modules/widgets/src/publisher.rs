@@ -236,6 +236,7 @@ impl WidgetScenePublisher {
             overlays: core::ptr::null(),
             facts: self.facts.as_ptr(),
             fact_count: FACTS as u32,
+            ..NvSceneView::default()
         };
 
         Ok(&self.published_view)

@@ -284,6 +284,13 @@ pub trait FrameTickHook: Send {
         TickDemand::Idle
     }
 
+    /// Updates this hook with the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask
+    /// (`0` = no compositor offload; all animations stay on the CPU publish-override path).
+    #[inline]
+    fn set_compositor_anim_caps(&mut self, _caps: u32) -> TickDemand {
+        TickDemand::Idle
+    }
+
     /// Receives the [`SlotWaker`] of this hook's runtime slot right after registration, so state
     /// changed outside a frame (e.g. a value animated from an event handler) can schedule one.
     #[inline]

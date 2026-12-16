@@ -508,6 +508,13 @@ impl FrameTickRegistry {
         self.notify_all_sticky(now_ms, |h| h.set_reduced_motion(reduced));
     }
 
+    /// Notifies every live hook of the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask
+    /// and merges any resulting scheduling demand sticky into the schedule (zero allocations).
+    #[inline]
+    pub fn set_compositor_anim_caps(&mut self, caps: u32, now_ms: u64) {
+        self.notify_all_sticky(now_ms, |h| h.set_compositor_anim_caps(caps));
+    }
+
     /// Queries every live hook's [`FrameTickHook::demand`] after a store commit and merges any
     /// newly active/timed demands into the schedule (sticky: never clears woken slots or pushes
     /// existing deadlines forward).

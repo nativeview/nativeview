@@ -11,10 +11,10 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 
 use nativeview_abi::{
-    NodeId, NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect,
-    NvRuntimeStatus, NvScrollContainer, NvScrollOffset, NvTickHookRegistrar,
-    NvTickHookVtable, NvTickHookWakeFn, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM,
-    NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NodeId, NvAnimKeyframe, NvCommitView, NvCompositorAnimation, NvEmitCompositorAnimationFn,
+    NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvRuntimeStatus,
+    NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable, NvTickHookWakeFn,
+    NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 
 use super::ffi_catch_unwind;
@@ -56,7 +56,12 @@ pub trait AppTickHook: Send + 'static {
         TickDemand::Idle
     }
 
-    /// Whether a publish must include this hook's overrides.
+    /// Applies the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask (`0` = CPU fallback).
+    fn set_compositor_anim_caps(&mut self, _caps: u32) -> TickDemand {
+        TickDemand::Idle
+    }
+
+    /// Whether a publish must include this hook's overrides or compositor animations.
     fn has_publish_overrides(&self) -> bool {
         false
     }
@@ -68,6 +73,9 @@ pub trait AppTickHook: Send + 'static {
 
     /// Emits the active publish overrides and settled notifications.
     fn collect_publish_overrides(&mut self, _out: &mut PublishOverrideSink<'_>) {}
+
+    /// Emits active compositor-offloaded animation tracks and keyframe slices.
+    fn collect_compositor_animations(&mut self, _out: &mut CompositorAnimSink<'_>) {}
 
     /// Drops per-node state when the surface resets its scene.
     fn on_scene_reset(&mut self) {}
@@ -142,6 +150,27 @@ impl PublishOverrideSink<'_> {
     }
 }
 
+/// The runtime's compositor-animation sink handed to [`AppTickHook::collect_compositor_animations`].
+pub struct CompositorAnimSink<'a> {
+    ctx: *mut c_void,
+    emit_anim: NvEmitCompositorAnimationFn,
+    _borrow: PhantomData<&'a mut ()>,
+}
+
+impl CompositorAnimSink<'_> {
+    /// Emits one compositor-offloaded animation track and its keyframe stops.
+    #[inline]
+    pub fn emit(&mut self, anim: &NvCompositorAnimation, keyframes: &[NvAnimKeyframe]) {
+        let kf_ptr = if keyframes.is_empty() {
+            core::ptr::null()
+        } else {
+            keyframes.as_ptr()
+        };
+        // SAFETY: The runtime's sink is valid for the synchronous collect call.
+        unsafe { (self.emit_anim)(self.ctx, &raw const *anim, kf_ptr, keyframes.len() as u32) };
+    }
+}
+
 /// Registers an app's [`AppTickHook`]s on the surface runtime ([`crate::NvApp::install_tick_hooks`]).
 pub struct TickHookRegistrar<'a> {
     raw: &'a NvTickHookRegistrar,
@@ -191,6 +220,8 @@ pub const fn tick_hook_vtable<H: AppTickHook>() -> NvTickHookVtable {
         on_layout: Some(hook_on_layout::<H>),
         on_scroll: Some(hook_on_scroll::<H>),
         bind_waker: Some(hook_bind_waker::<H>),
+        set_compositor_anim_caps: Some(hook_set_compositor_anim_caps::<H>),
+        collect_compositor_animations: Some(hook_collect_compositor_anims::<H>),
     }
 }
 
@@ -297,6 +328,25 @@ unsafe extern "C" fn hook_set_reduced_motion<H: AppTickHook>(
     out_next_ms: *mut u32,
 ) -> u32 {
     with_hook::<H>("NvTickHookVtable::set_reduced_motion", ctx, out_next_ms, |h| h.set_reduced_motion(reduced != 0))
+}
+
+unsafe extern "C" fn hook_set_compositor_anim_caps<H: AppTickHook>(
+    ctx: *mut c_void,
+    caps: u32,
+    out_next_ms: *mut u32,
+) -> u32 {
+    with_hook::<H>("NvTickHookVtable::set_compositor_anim_caps", ctx, out_next_ms, |h| h.set_compositor_anim_caps(caps))
+}
+
+unsafe extern "C" fn hook_collect_compositor_anims<H: AppTickHook>(
+    ctx: *mut c_void,
+    sink_ctx: *mut c_void,
+    emit_anim: NvEmitCompositorAnimationFn,
+) {
+    with_hook_raw::<H, _>("NvTickHookVtable::collect_compositor_animations", ctx, (), |h| {
+        let mut sink = CompositorAnimSink { ctx: sink_ctx, emit_anim, _borrow: PhantomData };
+        h.collect_compositor_animations(&mut sink);
+    });
 }
 
 unsafe extern "C" fn hook_has_publish_overrides<H: AppTickHook>(ctx: *mut c_void) -> u32 {

@@ -520,6 +520,7 @@ impl RuntimeBuilder {
                     needs_publish: true,
                     app_clock: crate::input::AppClock::default(),
                     reduced_motion: false,
+                    compositor_anim_caps: 0,
                 },
             }),
             }),

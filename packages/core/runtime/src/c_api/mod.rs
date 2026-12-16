@@ -594,7 +594,18 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     add_tick_hook: tick_hook::rt_add_tick_hook,
     remove_tick_hook: tick_hook::rt_remove_tick_hook,
     set_leaf_measurer: hooks::rt_set_leaf_measurer,
+    set_compositor_anim_caps: tick_hook::rt_set_compositor_anim_caps,
 };
+
+/// Direct C ABI export for advertising host compositor animation offload capabilities
+/// (`NvCompositorAnimCaps` bitmask, default `0`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_runtime_set_compositor_anim_caps(
+    handle: NvRuntimeHandle,
+    caps: u32,
+) -> i32 {
+    unsafe { tick_hook::rt_set_compositor_anim_caps(handle, caps) }
+}
 
 /// Single exported C ABI entry point for `libnv_runtime`.
 ///

@@ -254,6 +254,16 @@ class SceneReader {
   /// Open top-layer overlays in back-to-front paint/hit-test order (`NvSceneView::overlays`).
   [[nodiscard]] std::span<const NvOverlayItem> overlays() const noexcept { return overlays_; }
 
+  /// Active compositor-offloaded animation tracks (`NvSceneView::compositor_animations`).
+  [[nodiscard]] std::span<const NvCompositorAnimation> compositor_animations() const noexcept {
+    return compositor_animations_;
+  }
+
+  /// Flat keyframe stops indexed by `compositor_animations()` (`NvSceneView::anim_keyframes`).
+  [[nodiscard]] std::span<const NvAnimKeyframe> anim_keyframes() const noexcept {
+    return anim_keyframes_;
+  }
+
   /// The shared top-layer policy over `overlays()` (`find`, topmost modal / close-request target,
   /// pointer-down light-dismiss).
   [[nodiscard]] TopLayerPolicy top_layer() const noexcept {
@@ -309,6 +319,8 @@ class SceneReader {
                             ? std::string_view(reinterpret_cast<const char*>(v.paragraph_text), v.paragraph_text_len)
                             : std::string_view()),
         overlays_(span_of(v.overlays, v.overlay_count)),
+        compositor_animations_(span_of(v.compositor_animations, v.compositor_animation_count)),
+        anim_keyframes_(span_of(v.anim_keyframes, v.anim_keyframe_count)),
         facts_(facts) {}
 
   template <class T>
@@ -346,6 +358,14 @@ class SceneReader {
     if (const SceneError e = check_slab(v->paragraph_text, v->paragraph_text_len); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->overlays, v->overlay_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->facts, v->fact_count); e != SceneError::None) return e;
+    if (const SceneError e = check_slab(v->compositor_animations, v->compositor_animation_count);
+        e != SceneError::None) {
+      return e;
+    }
+    if (const SceneError e = check_slab(v->anim_keyframes, v->anim_keyframe_count);
+        e != SceneError::None) {
+      return e;
+    }
 
     const bool text_slab_matched =
         cache != nullptr && cache->valid && cache->scene_epoch == v->scene_epoch &&
@@ -508,6 +528,8 @@ class SceneReader {
   std::span<const NvTextRun> paragraph_runs_;
   std::string_view paragraph_text_;
   std::span<const NvOverlayItem> overlays_;
+  std::span<const NvCompositorAnimation> compositor_animations_;
+  std::span<const NvAnimKeyframe> anim_keyframes_;
   SceneFacts facts_;
 };
 

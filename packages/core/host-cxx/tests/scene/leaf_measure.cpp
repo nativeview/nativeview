@@ -323,6 +323,7 @@ NvRuntimeApi make_binder_mock_api() {
     g_binder_mock->bound[table_key] = {fn, ctx};
     return NV_RUNTIME_OK;
   };
+  api.set_compositor_anim_caps = [](NvRuntimeHandle, uint32_t) -> int32_t { return NV_RUNTIME_OK; };
   return api;
 }
 

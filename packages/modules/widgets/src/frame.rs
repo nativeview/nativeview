@@ -240,6 +240,7 @@ impl OwnedWidgetFrame {
             overlays: core::ptr::null(),
             facts: facts.as_ptr().cast::<NvSceneFact>(),
             fact_count: FACTS as u32,
+            ..NvSceneView::default()
         };
 
         Self {

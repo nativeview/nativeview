@@ -159,6 +159,8 @@ pub(crate) struct SurfaceState {
     /// Live OS `prefers-reduced-motion` flag (`set_reduced_motion`), forwarded to scroll physics,
     /// `@media` `MediaEnv`, and every registered (or subsequently added) `FrameTickHook`.
     pub(crate) reduced_motion: bool,
+    /// Host compositor animation offload capability bitmask (`NvCompositorAnimCaps`, default `0`).
+    pub(crate) compositor_anim_caps: u32,
 }
 
 /// Which `ResourceStore` the published view borrows. The replica store lives inline in

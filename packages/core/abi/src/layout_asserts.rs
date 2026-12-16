@@ -364,8 +364,12 @@ const _: () = {
     assert!(offset_of!(NvSceneView, overlays) == 88 + 14 * PTR_SIZE);
     assert!(offset_of!(NvSceneView, facts) == 88 + 15 * PTR_SIZE);
     assert!(offset_of!(NvSceneView, fact_count) == 88 + 16 * PTR_SIZE);
+    assert!(offset_of!(NvSceneView, compositor_animation_count) == 88 + 16 * PTR_SIZE + 4);
+    assert!(offset_of!(NvSceneView, compositor_animations) == 88 + 16 * PTR_SIZE + 8);
+    assert!(offset_of!(NvSceneView, anim_keyframes) == 88 + 17 * PTR_SIZE + 8);
+    assert!(offset_of!(NvSceneView, anim_keyframe_count) == 88 + 18 * PTR_SIZE + 8);
     assert!(size_of::<NvSceneView>().is_multiple_of(8));
-    assert!(size_of::<NvSceneView>() == 88 + 16 * PTR_SIZE + 8);
+    assert!(size_of::<NvSceneView>() == 88 + 18 * PTR_SIZE + 16);
     assert!(offset_of!(NvSceneFact, fact_id) == 0);
     assert!(offset_of!(NvSceneFact, stride) == 8);
     assert!(offset_of!(NvSceneFact, count) == 12);
@@ -433,13 +437,13 @@ const _: () = {
 
     assert!(size_of::<NvTextParagraphView>() == 72);
     assert!(align_of::<NvTextParagraphView>() == 8);
-    assert!(size_of::<NvSceneView>() == 224);
+    assert!(size_of::<NvSceneView>() == 248);
     assert!(size_of::<NvSceneFact>() == 24);
     assert!(align_of::<NvSceneView>() == 8);
     assert!(align_of::<NvMappedPlane>() == 8);
     assert!(align_of::<NvVideoFrame>() == 8);
     assert!(size_of::<crate::runtime::NvLeafMeasureInput>() == 96);
     assert!(align_of::<crate::runtime::NvLeafMeasureInput>() == 8);
-    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 59 * 8);
+    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 60 * 8);
     assert!(align_of::<crate::runtime::NvRuntimeApi>() == 8);
 };

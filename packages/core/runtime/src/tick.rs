@@ -98,6 +98,10 @@ impl SurfaceRuntime {
         } else {
             TickDemand::Idle
         };
+        if inner.state.compositor_anim_caps != 0 {
+            extra_demand = extra_demand
+                .merge(hook.set_compositor_anim_caps(inner.state.compositor_anim_caps).normalize());
+        }
         let mut seed_dirty = false;
         if inner.state.committed_store != 0 {
             let (store, _, state) = inner.split_store_and_state();
@@ -214,6 +218,46 @@ impl SurfaceRuntime {
     /// physics, `@media (prefers-reduced-motion)` `MediaEnv`, and every registered [`FrameTickHook`].
     pub fn set_reduced_motion(&mut self, reduced: bool) -> Result<(), RuntimeError> {
         self.set_reduced_motion_shared(reduced)
+    }
+
+    /// Advertises the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask (default `0`, so
+    /// hosts that do not opt in stay 100% on CPU publish overrides) to every registered and
+    /// subsequently registered [`FrameTickHook`].
+    pub fn set_compositor_anim_caps(&mut self, caps: u32) -> Result<(), RuntimeError> {
+        self.set_compositor_anim_caps_shared(caps)
+    }
+
+    /// Returns the currently advertised [`nativeview_abi::NvCompositorAnimCaps`] bitmask.
+    pub fn compositor_anim_caps(&self) -> Result<u32, RuntimeError> {
+        self.check_not_poisoned()?;
+        self.check_owner_thread()?;
+        let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
+        // SAFETY: Owner-thread affinity and `_guard` serialize reads against mutations.
+        let inner = unsafe { &*self.core.inner.get() };
+        Ok(inner.state.compositor_anim_caps)
+    }
+
+    pub(crate) fn set_compositor_anim_caps_shared(&self, caps: u32) -> Result<(), RuntimeError> {
+        let should_wake = self.with_write(|inner| {
+            let masked = caps & nativeview_abi::NV_COMP_ANIM_CAP_ALL;
+            let changed_caps = inner.state.compositor_anim_caps != masked;
+            inner.state.compositor_anim_caps = masked;
+            let now_ms = inner.state.tick_hooks.last_now_ms().unwrap_or(0);
+            inner.state.tick_hooks.set_compositor_anim_caps(masked, now_ms);
+            let mut changed = changed_caps;
+            if inner.state.tick_hooks.take_publish_dirty() {
+                changed = true;
+            }
+            if changed {
+                inner.state.needs_publish = true;
+            }
+            let demand = inner.state.tick_hooks.next_demand(now_ms);
+            Ok(changed || !demand.is_idle())
+        })?;
+        if should_wake {
+            self.core.wake.trigger();
+        }
+        Ok(())
     }
 
     /// Updates the surface's `@media` environment (color scheme, reduced motion, pointer; viewport

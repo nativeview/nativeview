@@ -511,6 +511,10 @@ impl SurfaceState {
             overlays: slab_ptr(&self.published_overlays),
             facts,
             fact_count,
+            compositor_animation_count: self.publish_overrides.compositor_animations.len() as u32,
+            compositor_animations: slab_ptr(&self.publish_overrides.compositor_animations),
+            anim_keyframes: slab_ptr(&self.publish_overrides.anim_keyframes),
+            anim_keyframe_count: self.publish_overrides.anim_keyframes.len() as u32,
         };
 
         self.published_resources = resources;

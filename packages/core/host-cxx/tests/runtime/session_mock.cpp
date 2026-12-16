@@ -265,6 +265,7 @@ void test_scene_reader_and_session_mock() {
   mock_api.set_leaf_measurer = [](NvRuntimeHandle, uint64_t, NvRuntimeMeasureLeafFn, void*) -> int32_t {
     return NV_RUNTIME_OK;
   };
+  mock_api.set_compositor_anim_caps = [](NvRuntimeHandle, uint32_t) -> int32_t { return NV_RUNTIME_OK; };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);

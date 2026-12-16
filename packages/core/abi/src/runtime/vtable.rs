@@ -384,6 +384,10 @@ pub struct NvRuntimeApi {
         measure: Option<NvRuntimeMeasureLeafFn>,
         ctx: *mut c_void,
     ) -> i32,
+    /// Owner thread; advertises the host's [`super::NvCompositorAnimCaps`] bitmask (default `0`,
+    /// keeping CPU publish overrides unchanged until a host opts in) to every registered
+    /// `FrameTickHook`.
+    pub set_compositor_anim_caps: unsafe extern "C" fn(handle: NvRuntimeHandle, caps: u32) -> i32,
 }
 
 impl NvRuntimeApi {

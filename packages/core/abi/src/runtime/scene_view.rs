@@ -7,8 +7,8 @@ use crate::id::ByteLen;
 use crate::table::NvTableView;
 
 use super::{
-    NvLayoutRect, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvSceneFact, NvScrollOffset,
-    NvTextRun, NV_RUNTIME_SCHEMA_HASH,
+    NvAnimKeyframe, NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvOverlayItem,
+    NvParagraphSpan, NvSceneFact, NvScrollOffset, NvTextRun, NV_RUNTIME_SCHEMA_HASH,
 };
 
 /// Zero-copy borrowed scene view guarded by `scene_acquire` / `scene_release`.
@@ -125,6 +125,14 @@ pub struct NvSceneView {
     pub facts: *const NvSceneFact,
     /// Entries in `facts` (`<= NV_SCENE_FACT_MAX`).
     pub fact_count: u32,
+    /// Number of active compositor-offloaded [`NvCompositorAnimation`] tracks in `compositor_animations`.
+    pub compositor_animation_count: u32,
+    /// Borrowed slice of `compositor_animation_count` [`NvCompositorAnimation`] tracks.
+    pub compositor_animations: *const NvCompositorAnimation,
+    /// Borrowed slice of `anim_keyframe_count` [`NvAnimKeyframe`] stops indexed by `compositor_animations`.
+    pub anim_keyframes: *const NvAnimKeyframe,
+    /// Number of [`NvAnimKeyframe`] entries in `anim_keyframes`.
+    pub anim_keyframe_count: u32,
 }
 
 impl Default for NvSceneView {
@@ -165,6 +173,10 @@ impl Default for NvSceneView {
             overlays: core::ptr::null(),
             facts: core::ptr::null(),
             fact_count: 0,
+            compositor_animation_count: 0,
+            compositor_animations: core::ptr::null(),
+            anim_keyframes: core::ptr::null(),
+            anim_keyframe_count: 0,
         }
     }
 }

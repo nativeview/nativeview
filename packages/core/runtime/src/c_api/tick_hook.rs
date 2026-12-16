@@ -6,11 +6,11 @@ use core::ffi::c_void;
 
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
-    slab_ptr, ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvLayoutRect, NvNodeRow,
-    NvPublishOverride, NvRuntimeHandle, NvRuntimeStatus, NvScrollContainer, NvScrollOffset,
-    NvTickHookRegistrar, NvTickHookVtable, NvTickOutcome, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RECT,
-    NV_SETTLED_RECT,
-    NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    slab_ptr, ColorRgba, NodeId, NvAnimKeyframe, NvBufferSlice, NvCommitView,
+    NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvPublishOverride, NvRuntimeHandle,
+    NvRuntimeStatus, NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable,
+    NvTickOutcome, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RECT,
+    NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, ScenePublishOverrides, SlotWaker, TickDemand, TickHookId,
@@ -142,6 +142,31 @@ unsafe extern "C" fn emit_settled_override(
     if (settled_mask & NV_SETTLED_RECT) != 0 {
         out.settled_rect.push(node_id);
     }
+}
+
+unsafe extern "C" fn emit_compositor_animation(
+    sink_ctx: *mut c_void,
+    anim: *const NvCompositorAnimation,
+    keyframes: *const NvAnimKeyframe,
+    keyframe_count: u32,
+) {
+    if sink_ctx.is_null() || anim.is_null() {
+        return;
+    }
+    // SAFETY: `sink_ctx` borrows `&mut ScenePublishOverrides` for `collect_publish_overrides`.
+    let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
+    // SAFETY: Non-null `anim` points to a readable `NvCompositorAnimation`.
+    let raw = unsafe { *anim };
+    if raw.node_id.is_null() {
+        return;
+    }
+    let kf_slice = if keyframes.is_null() || keyframe_count == 0 {
+        &[][..]
+    } else {
+        // SAFETY: Caller passes `keyframe_count` readable `NvAnimKeyframe` entries.
+        unsafe { core::slice::from_raw_parts(keyframes, keyframe_count as usize) }
+    };
+    out.push_compositor_animation(raw, kf_slice);
 }
 
 /// [`nativeview_abi::NvTickHookWakeFn`] handed to C-ABI hooks: wakes the hook's runtime slot.
@@ -304,17 +329,26 @@ impl FrameTickHook for CAbiTickHook {
     }
 
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
-        let Some(f) = self.vtable.collect_publish_overrides else {
-            return;
-        };
-        // SAFETY: `out` lives for the synchronous call; both trampolines push directly into `out`.
-        unsafe {
-            f(
-                self.ctx.as_ptr(),
-                core::ptr::from_mut(out).cast(),
-                emit_publish_override,
-                emit_settled_override,
-            );
+        if let Some(f) = self.vtable.collect_publish_overrides {
+            // SAFETY: `out` lives for the synchronous call; both trampolines push directly into `out`.
+            unsafe {
+                f(
+                    self.ctx.as_ptr(),
+                    core::ptr::from_mut(out).cast(),
+                    emit_publish_override,
+                    emit_settled_override,
+                );
+            }
+        }
+        if let Some(f) = self.vtable.collect_compositor_animations {
+            // SAFETY: `out` lives for the synchronous call; trampoline pushes directly into `out`.
+            unsafe {
+                f(
+                    self.ctx.as_ptr(),
+                    core::ptr::from_mut(out).cast(),
+                    emit_compositor_animation,
+                );
+            }
         }
     }
 
@@ -348,6 +382,16 @@ impl FrameTickHook for CAbiTickHook {
         let raw = unsafe { f(self.ctx.as_ptr(), u32::from(reduced), &raw mut next_ms) };
         demand_from_abi(raw, next_ms)
     }
+
+    fn set_compositor_anim_caps(&mut self, caps: u32) -> TickDemand {
+        let Some(f) = self.vtable.set_compositor_anim_caps else {
+            return TickDemand::Idle;
+        };
+        let mut next_ms = 0u32;
+        // SAFETY: `ctx` is live until `Drop`.
+        let raw = unsafe { f(self.ctx.as_ptr(), caps, &raw mut next_ms) };
+        demand_from_abi(raw, next_ms)
+    }
 }
 
 pub(super) unsafe extern "C" fn rt_set_reduced_motion(
@@ -356,6 +400,15 @@ pub(super) unsafe extern "C" fn rt_set_reduced_motion(
 ) -> i32 {
     with_runtime("nv_runtime::set_reduced_motion", handle, |rt| {
         rt.set_reduced_motion_shared(reduced != 0)
+    })
+}
+
+pub(super) unsafe extern "C" fn rt_set_compositor_anim_caps(
+    handle: NvRuntimeHandle,
+    caps: u32,
+) -> i32 {
+    with_runtime("nv_runtime::set_compositor_anim_caps", handle, |rt| {
+        rt.set_compositor_anim_caps_shared(caps)
     })
 }
 

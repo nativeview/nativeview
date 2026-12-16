@@ -13,7 +13,7 @@ use crate::ffi::{NvAppHandle, NvBufferSlice, NV_IFACE_TICK_HOOKS};
 use crate::id::NodeId;
 use crate::table::NvTableView;
 
-use super::{NvLayoutRect, NvNodeRow, NvScrollOffset};
+use super::{NvAnimKeyframe, NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvScrollOffset};
 
 abi_consts! {
     pub(super) const TICK_CONSTS;
@@ -255,6 +255,29 @@ abi_callbacks! {
         out_next_ms: *mut u32,
     ) -> u32;
 
+    /// Forwards the host's [`super::NvCompositorAnimCaps`] bitmask into a C-ABI tick hook.
+    pub type NvTickHookCompositorAnimCapsFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        caps: u32,
+        out_next_ms: *mut u32,
+    ) -> u32;
+
+    /// Emits one compositor-offloaded [`NvCompositorAnimation`] track and its keyframe slice into
+    /// the runtime's reusable buffer (`keyframes` may be NULL when `keyframe_count == 0`).
+    pub type NvEmitCompositorAnimationFn = unsafe extern "C" fn(
+        sink_ctx: *mut c_void,
+        anim: *const NvCompositorAnimation,
+        keyframes: *const NvAnimKeyframe,
+        keyframe_count: u32,
+    );
+
+    /// Collects active compositor-offloaded animations into the runtime sink.
+    pub type NvTickHookCollectCompositorAnimsFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        sink_ctx: *mut c_void,
+        emit_anim: NvEmitCompositorAnimationFn,
+    );
+
     /// Boolean query on a C-ABI tick hook (`0` = false, non-zero = true).
     pub type NvTickHookQueryFn = unsafe extern "C" fn(ctx: *mut c_void) -> u32;
 
@@ -398,7 +421,7 @@ pub struct NvCommitView {
 /// Module-free C-ABI `FrameTickHook` vtable registered via [`super::NvRuntimeApi::add_tick_hook`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 104)]
+#[nativeview_abi(size_64 = 120)]
 pub struct NvTickHookVtable {
     /// Must equal `sizeof(NvTickHookVtable)`.
     #[nativeview_abi(offset64 = 0)]
@@ -442,6 +465,12 @@ pub struct NvTickHookVtable {
     /// Optional receiver of the hook's slot wake callback, called once right after registration.
     #[nativeview_abi(offset64 = 96)]
     pub bind_waker: Option<NvTickHookBindWakerFn>,
+    /// Optional handler for host [`super::NvCompositorAnimCaps`] updates.
+    #[nativeview_abi(offset64 = 104)]
+    pub set_compositor_anim_caps: Option<NvTickHookCompositorAnimCapsFn>,
+    /// Optional collector emitting active compositor-offloaded [`NvCompositorAnimation`] tracks.
+    #[nativeview_abi(offset64 = 112)]
+    pub collect_compositor_animations: Option<NvTickHookCollectCompositorAnimsFn>,
 }
 
 /// Registrar the runtime passes to an app's [`NvTickHooksApi::install`]: the app registers its
@@ -500,6 +529,6 @@ const _: () = {
     assert!(offset_of!(NvScrollContainer, virtual_top_spacer) == 20);
 
     assert!(size_of::<NvCommitView>() == 24 + 7 * size_of::<*const u8>());
-    assert!(size_of::<NvTickHookVtable>() == 8 + 12 * size_of::<*const u8>());
+    assert!(size_of::<NvTickHookVtable>() == 8 + 14 * size_of::<*const u8>());
     assert!(size_of::<NvTickHookRegistrar>() == 2 * size_of::<*const u8>());
 };

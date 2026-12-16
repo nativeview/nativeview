@@ -2,7 +2,7 @@
 //! [`super::FrameTickHook`]s to `SurfaceRuntime::publish_scene` without mutating `NodeStore`.
 
 use nativeview_abi::{
-    NvPublishOverride,
+    NvAnimKeyframe, NvCompositorAnimation, NvPublishOverride,
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
     NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
     NV_OVERRIDE_TOP_LAYER_PROMOTE,
@@ -221,6 +221,10 @@ pub struct ScenePublishOverrides {
     /// Nodes whose published layout rect override settled or cancelled since the previous publish,
     /// so hosts receive one final geometry-moved notification restoring canonical layout rects.
     pub settled_rect: Vec<NodeId>,
+    /// Active compositor-offloaded animation tracks published on `NvSceneView::compositor_animations`.
+    pub compositor_animations: Vec<NvCompositorAnimation>,
+    /// Flat keyframe stops indexed by `compositor_animations` and published on `NvSceneView::anim_keyframes`.
+    pub anim_keyframes: Vec<NvAnimKeyframe>,
 }
 
 impl ScenePublishOverrides {
@@ -232,9 +236,12 @@ impl ScenePublishOverrides {
         self.settled_transform.clear();
         self.settled_typography.clear();
         self.settled_rect.clear();
+        self.compositor_animations.clear();
+        self.anim_keyframes.clear();
     }
 
-    /// Returns `true` when neither active overrides nor settled-dirty notifications are queued.
+    /// Returns `true` when neither active overrides nor settled-dirty notifications nor
+    /// compositor-offloaded animations are queued.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -242,6 +249,22 @@ impl ScenePublishOverrides {
             && self.settled_transform.is_empty()
             && self.settled_typography.is_empty()
             && self.settled_rect.is_empty()
+            && self.compositor_animations.is_empty()
+    }
+
+    /// Appends one compositor-offloaded animation track and its keyframe stops (adjusting
+    /// `keyframe_offset` and `keyframe_count` to match the appended slice in `anim_keyframes`).
+    #[inline]
+    pub fn push_compositor_animation(
+        &mut self,
+        mut anim: NvCompositorAnimation,
+        keyframes: &[NvAnimKeyframe],
+    ) {
+        let offset = self.anim_keyframes.len() as u32;
+        self.anim_keyframes.extend_from_slice(keyframes);
+        anim.keyframe_offset = if keyframes.is_empty() { 0 } else { offset };
+        anim.keyframe_count = keyframes.len() as u32;
+        self.compositor_animations.push(anim);
     }
 
     /// Returns `true` when at least one active publish-time override carries a `Transform` channel.
