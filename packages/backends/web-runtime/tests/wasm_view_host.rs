@@ -1,6 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 
-use nativeview_backend_web_runtime::mount_reactive_app_with;
+use nativeview_abi::SurfaceToken;
+use nativeview_backend_web_runtime::{WebDirectState, mount_reactive_app_with};
 use nativeview_view::{SPLIT_HOST_FN, SPLIT_HOST_OBJECT, Text, load_wasm_chunk};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -38,16 +39,15 @@ extern "C" {
 }
 
 #[wasm_bindgen_test]
-async fn browser_mount_installs_split_loader_with_retry_and_unsplit_fallback() {
+async fn browser_direct_host_installs_split_loader_with_retry_and_unsplit_fallback() {
     nativeview_tables::tables::register_core_tables();
     let document = web_sys::window().unwrap().document().unwrap();
     let root = document.create_element("div").unwrap();
     root.set_id("split-test");
     document.body().unwrap().append_child(&root).unwrap();
 
-    let controller = mount_reactive_app_with(|| Text("Split loader test"), "split-test", |_| {})
-        .expect("mount browser session");
-    assert_eq!(load_wasm_chunk("unsplit").await, Ok(()));
+    let _host = WebDirectState::new(SurfaceToken::NULL, Vec::new());
+    assert_eq!(load_wasm_chunk("unsplit_direct_host").await, Ok(()));
 
     let fixture = install_loader(SPLIT_HOST_OBJECT, SPLIT_HOST_FN);
     let first = load_wasm_chunk("reports");
@@ -64,6 +64,9 @@ async fn browser_mount_installs_split_loader_with_retry_and_unsplit_fallback() {
     assert_eq!(fixture.host().calls(), 2);
 
     fixture.restore();
+    let controller = mount_reactive_app_with(|| Text("Split loader test"), "split-test", |_| {})
+        .expect("mount browser session");
+    assert_eq!(load_wasm_chunk("unsplit_session").await, Ok(()));
     controller.unmount();
     root.remove();
 }

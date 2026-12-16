@@ -35,6 +35,7 @@ fn load_wasm_chunk(chunk_id: &str) -> ChunkLoadFuture {
     })
 }
 
+/// Installs browser adapters before either a session or Direct-FFI host mounts views.
 pub(crate) fn install() {
     nativeview_view::set_default_wasm_chunk_loader(load_wasm_chunk);
     nativeview_view::set_surface_warning_sink(|message| {

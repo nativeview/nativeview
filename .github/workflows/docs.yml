@@ -8,9 +8,15 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      demo_screenshot_run_id:
+        description: Reuse screenshots from a successful Docs Site & GitHub Pages run in this repository
+        type: number
+        required: false
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -96,6 +102,7 @@ jobs:
           retention-days: 1
 
   capture-demos:
+    if: ${{ !inputs.demo_screenshot_run_id }}
     name: Capture Demo Screenshots (${{ matrix.label }})
     needs: build-examples
     runs-on: ${{ matrix.os }}
@@ -233,6 +240,7 @@ jobs:
   build-site:
     name: Build Static Landing, Docs & Site
     needs: [build-examples, capture-demos]
+    if: ${{ !cancelled() && needs.build-examples.result == 'success' && (needs.capture-demos.result == 'success' || (inputs.demo_screenshot_run_id && needs.capture-demos.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -275,10 +283,21 @@ jobs:
           name: web-shell-pkg
           path: hosts/web-shell/pkg
 
+      - name: Verify the screenshot source run
+        if: ${{ inputs.demo_screenshot_run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCREENSHOT_RUN: ${{ inputs.demo_screenshot_run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SCREENSHOT_RUN" |
+            jq -e '.path == ".github/workflows/docs.yml" and .conclusion == "success"'
+
       - name: Download and merge live demo screenshot artifacts
         uses: actions/download-artifact@v4
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.demo_screenshot_run_id }}
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.demo_screenshot_run_id || github.run_id }}
           pattern: demos-*
           path: dist/demos-input
           merge-multiple: true
@@ -328,6 +347,9 @@ jobs:
             --site-url https://nativeview.org \
             --web-shell-dist hosts/web-shell \
             --demos-dir dist/demos-input
+
+      - name: Verify packed split routes in Chrome
+        run: node examples/nativeview-docs-site/e2e/split_routes.mjs dist/docs
 
       - name: Build Companion WASM guest bundles (docs-site & kitchen-sink)
         env:

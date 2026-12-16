@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Docs browser startup
+
+- Browser hosts install the split-WASM loader through the same Web runtime whether they use its full session or mount their own app through Direct-FFI.
+- The Pages build checks the packed Download, Examples, Benchmarks, and Progress routes in Chrome before publishing. A manual rebuild can reuse demo screenshots from a successful Pages run.
+
 ## Mobile HTTPS trust
 
 - Companion guest downloads and other requests through the HTTP module use Android system CA files and iOS Security.framework to verify HTTPS servers.

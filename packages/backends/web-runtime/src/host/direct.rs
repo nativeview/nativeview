@@ -150,6 +150,8 @@ pub struct WebDirectState {
 impl WebDirectState {
     /// Creates a new pinned [`WebDirectState`] for `surface` owning the given `ops` tables.
     pub fn new(surface: SurfaceToken, ops: Vec<Box<dyn DirectOpsEntry>>) -> Arc<Self> {
+        #[cfg(target_arch = "wasm32")]
+        crate::wasm::view_host::install();
         let target_id = next_target_id();
         let canon = surface.canonicalize();
         let surface = if canon.is_null() {
