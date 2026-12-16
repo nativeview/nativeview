@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvBox
@@ -41,6 +40,8 @@ import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvSurfaceController
+import io.github.nativeview.compose.NvTextStyle
+import io.github.nativeview.compose.toCompose
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.LeafMeasure
 import io.github.nativeview.host.NativeRuntime
@@ -271,9 +272,8 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
             }
         }
 
-        val density = LocalDensity.current
-        val fontSizeSp = with(density) { style.fontSizeDp.dp.toSp() }
-        val fontWeight = FontWeight(style.fontWeight.coerceIn(1, 1000))
+        val labelStyle = NvTextStyle(fontSize = style.fontSizeDp, fontWeight = style.fontWeight)
+            .toCompose(LocalDensity.current, controller.fontScale)
         val availW = if (node.width > 0f) maxOf(8f, node.width - 2f * hPad) else style.fontSizeDp * 1.15f
         val availH = if (node.height > 0f) maxOf(8f, node.height - 2f * vPad) else style.fontSizeDp * 1.15f
         val spinnerDp = minOf(style.fontSizeDp * 1.15f, minOf(availW, availH))
@@ -294,8 +294,7 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
                 Text(
                     text = snap.label,
                     color = contentColor,
-                    fontSize = fontSizeSp,
-                    fontWeight = fontWeight,
+                    style = labelStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
