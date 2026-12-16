@@ -222,7 +222,6 @@ void remove_layer_style(CALayer *layer) {
 
 bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
   if (view == nil || (kind != NodeKind::Container && kind != NodeKind::Text)) return false;
-  if (view.subviews.count > 0u || view.gestureRecognizers.count > 0u) return false;
   if (kind == NodeKind::Container) {
     if (![view isMemberOfClass:[NvAppleContainerView class]]) return false;
   } else {
@@ -234,9 +233,24 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
     }
 #endif
   }
+  if (view.gestureRecognizers.count > 0u) {
+    NSArray *recognizers = [view.gestureRecognizers copy];
+    for (id gr in recognizers) {
+      if ([NSStringFromClass([gr class]) isEqualToString:@"NvAppleNodePressRecognizer"]) {
+        [view removeGestureRecognizer:gr];
+      } else {
+        return false;
+      }
+    }
+  }
+  if (view.subviews.count > 0u) {
+    NSArray<NvPlatformView *> *subs = [view.subviews copy];
+    for (NvPlatformView *sv in subs) [sv removeFromSuperview];
+  }
   CALayer *layer = view.layer;
   if (layer != nil && layer.sublayers.count > 0u) return false;
   if (layer != nil) {
+    if (layer.animationKeys.count > 0u) [layer removeAllAnimations];
     if (layer.backgroundColor != nil) layer.backgroundColor = nil;
     if (layer.borderColor != nil) layer.borderColor = nil;
     if (layer.borderWidth != 0.0) layer.borderWidth = 0.0;
@@ -257,6 +271,8 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
 #if !TARGET_OS_OSX
   if (!view.userInteractionEnabled) view.userInteractionEnabled = YES;
   if (view.alpha != 1.0) view.alpha = 1.0;
+  if (view.accessibilityViewIsModal) view.accessibilityViewIsModal = NO;
+  if (view.accessibilityElementsHidden) view.accessibilityElementsHidden = NO;
   if ([view isFirstResponder]) [view resignFirstResponder];
 #endif
   if (kind == NodeKind::Container) {

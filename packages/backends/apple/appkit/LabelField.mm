@@ -224,6 +224,7 @@
   self.nvOverline = NO;
   self.nvOverlineColor = nil;
   _accessibilityValueOverride = nil;
+  [self setNeedsDisplay:YES];
 }
 
 @end
