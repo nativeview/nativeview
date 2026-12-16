@@ -487,7 +487,7 @@ fn export_http_direct_macro_emits_valid_c_abi_symbols() {
 
 #[cfg(feature = "https")]
 #[test]
-fn loopback_https_supports_tls13_tls12_http11_alpn_and_rejects_untrusted_cert() {
+fn loopback_https_supports_tls13_tls12_http11_alpn_and_validates_peer_identity() {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
     let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()])
@@ -519,8 +519,9 @@ fn loopback_https_supports_tls13_tls12_http11_alpn_and_rejects_untrusted_cert() 
         let observed_alpn = Arc::new(Mutex::new(None::<Vec<u8>>));
         let alpn_srv = Arc::clone(&observed_alpn);
 
+        let mobile = cfg!(any(target_os = "android", target_os = "ios"));
         let srv = thread::spawn(move || {
-            for _ in 0..2 {
+            for _ in 0..(3 + usize::from(mobile)) {
                 let Ok((tcp, _)) = listener.accept() else {
                     break;
                 };
@@ -576,6 +577,25 @@ fn loopback_https_supports_tls13_tls12_http11_alpn_and_rejects_untrusted_cert() 
             .send(&HttpRequest::get(format!("https://{addr}/check")))
             .expect_err("untrusted self-signed cert must be rejected");
         assert!(matches!(err, HttpError::Io(_)));
+
+        let err = trusted_client
+            .send(&HttpRequest::get(format!("https://localhost:{}/check", addr.port())))
+            .expect_err("a trusted certificate for the wrong host must be rejected");
+        assert!(
+            matches!(&err, HttpError::Io(detail) if detail.contains("not valid for name")),
+            "{err}"
+        );
+
+        if mobile {
+            let system_client = HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback);
+            let err = system_client
+                .send(&HttpRequest::get(format!("https://{addr}/check")))
+                .expect_err("the mobile system trust path must reject a self-signed certificate");
+            assert!(
+                matches!(&err, HttpError::Io(detail) if detail.contains("invalid peer certificate")),
+                "{err}"
+            );
+        }
 
         let _ = srv.join();
     }

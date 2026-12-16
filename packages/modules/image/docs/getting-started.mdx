@@ -17,7 +17,7 @@ nativeview-image = "0.1"
 
 | Feature | Default | Purpose |
 | :--- | :---: | :--- |
-| `https` | No | Enables synchronous `rustls` TLS (`rustls` + `rustls-native-certs`) for `https://` URLs in `StdHttpTransport` (non-`wasm32` only). |
+| `https` | No | Enables TLS for `https://` URLs in `StdHttpTransport` on native targets using OS trust roots. |
 | `layout` | No | Enables `layout_hooks::ImageMeasureHook` (`LeafMeasureHook`) for intrinsic replaced-element sizing in `nativeview-layout`. |
 | `c-api` | No | Exports `#[unsafe(no_mangle)]` `nv_image_cache_*` C ABI symbols for native C++/Swift/Java/Dart hosts. Leave disabled in Rust application dylibs. |
 

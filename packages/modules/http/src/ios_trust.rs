@@ -1,0 +1,87 @@
+//! Security.framework trust evaluation for iOS. The HTTP client owns network access.
+
+use core_foundation::date::{CFDate, kCFAbsoluteTimeIntervalSince1970};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{CertificateError, DigitallySignedStruct, Error, OtherError, SignatureScheme};
+use security_framework::certificate::SecCertificate;
+use security_framework::policy::SecPolicy;
+use security_framework::secure_transport::SslProtocolSide;
+use security_framework::trust::SecTrust;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub(crate) struct IosTrust(pub(crate) WebPkiSupportedAlgorithms);
+
+impl ServerCertVerifier for IosTrust {
+    fn verify_server_cert(
+        &self,
+        leaf: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        let certificates = std::iter::once(leaf)
+            .chain(intermediates)
+            .map(|cert| SecCertificate::from_der(cert.as_ref()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
+        let host = server_name.to_str();
+        let policy = SecPolicy::create_ssl(
+            SslProtocolSide::SERVER,
+            Some(host.strip_suffix('.').unwrap_or(&host)),
+        );
+        let mut trust = SecTrust::create_with_certificates(&certificates, &[policy])
+            .map_err(trust_setup_error)?;
+        // SSL policy enables issuer retrieval by default. Keep certificate-supplied
+        // URLs out of the network path, which requires SSRF validation before dialing.
+        trust
+            .set_network_fetch_allowed(false)
+            .map_err(trust_setup_error)?;
+        // SAFETY: Core Foundation exports this immutable epoch offset.
+        let epoch = unsafe { kCFAbsoluteTimeIntervalSince1970 };
+        #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+        let date = CFDate::new(now.as_secs() as f64 - epoch);
+        trust
+            .set_trust_verify_date(&date)
+            .map_err(trust_setup_error)?;
+        if !ocsp_response.is_empty() {
+            trust
+                .set_trust_ocsp_response(std::iter::once(ocsp_response))
+                .map_err(trust_setup_error)?;
+        }
+        trust.evaluate_with_error().map_err(|err| {
+            let detail = std::io::Error::other(format!("{err} ({})", err.code()));
+            Error::InvalidCertificate(CertificateError::Other(OtherError(Arc::new(detail))))
+        })?;
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        verify_tls12_signature(message, cert, signature, &self.0)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        verify_tls13_signature(message, cert, signature, &self.0)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.supported_schemes()
+    }
+}
+
+fn trust_setup_error(err: security_framework::base::Error) -> Error {
+    Error::Other(OtherError(Arc::new(err)))
+}

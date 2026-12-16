@@ -5623,6 +5623,7 @@ version = "0.1.0"
 dependencies = [
  "brotli-decompressor",
  "bytes",
+ "core-foundation 0.10.1",
  "criterion",
  "flate2",
  "libc",
@@ -5642,6 +5643,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-native-certs",
+ "security-framework",
 ]
 
 [[package]]

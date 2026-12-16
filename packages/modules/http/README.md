@@ -19,7 +19,7 @@ fn fetch_example() -> Result<(), nativeview_http::HttpError> {
 
 ## Features
 
-- `https`: Enables `rustls` + `rustls-native-certs` TLS support for `https://` requests on native targets.
+- `https` enables TLS for `https://` requests on native targets. Android uses the installed system CA files, and iOS evaluates server trust through Security.framework.
 - `rpc`: Enables `HttpRpcTransport`, adapting any `HttpAsyncBackend` (including `DirectHttpEngine` and `WireHttpClient<T>`) to `nativeview_rpc::Transport`.
 
 ## Security Controls

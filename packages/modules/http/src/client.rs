@@ -61,7 +61,7 @@ pub struct HttpClientConfig {
     /// explicit `Accept-Encoding` header.
     pub accept_compressed: bool,
     /// Optional custom `rustls::ClientConfig` (e.g. custom private CA or self-signed test roots).
-    /// When `None`, uses the shared OS native root store with `ring` and `http/1.1` ALPN.
+    /// When `None`, uses the OS system roots with `ring` and `http/1.1` ALPN.
     #[cfg(feature = "https")]
     pub tls_config: Option<Arc<rustls::ClientConfig>>,
 }
@@ -91,15 +91,32 @@ impl Default for HttpClientConfig {
 pub fn tls_config_with_roots(
     roots: rustls::RootCertStore,
 ) -> Result<Arc<rustls::ClientConfig>, HttpError> {
+    let builder = tls_builder(ring_provider())?.with_root_certificates(roots);
+    Ok(finish_tls_config(builder))
+}
+
+#[cfg(feature = "https")]
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
     #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+#[cfg(feature = "https")]
+fn tls_builder(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> Result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier>, HttpError> {
+    rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| HttpError::Io(format!("TLS protocol version init failed: {e}")))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        .map_err(|e| HttpError::Io(format!("TLS protocol version init failed: {e}")))
+}
+
+#[cfg(feature = "https")]
+fn finish_tls_config(
+    builder: rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert>,
+) -> Arc<rustls::ClientConfig> {
+    let mut cfg = builder.with_no_client_auth();
     cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(Arc::new(cfg))
+    Arc::new(cfg)
 }
 
 #[cfg(feature = "https")]
@@ -114,15 +131,63 @@ fn default_tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
         }
     }
 
-    let native = rustls_native_certs::load_native_certs();
-    let mut roots = rustls::RootCertStore::empty();
-    let mut added = 0usize;
-    for cert in native.certs {
-        if roots.add(cert).is_ok() {
-            added += 1;
+    let cfg = platform_tls_config()?;
+    let mut guard = TLS_CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    let cached = guard.get_or_insert(cfg);
+    Ok(Arc::clone(cached))
+}
+
+#[cfg(all(feature = "https", target_os = "ios"))]
+fn platform_tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
+    let provider = ring_provider();
+    let verifier = crate::ios_trust::IosTrust(provider.signature_verification_algorithms);
+    let builder = tls_builder(provider)?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier));
+    Ok(finish_tls_config(builder))
+}
+
+#[cfg(all(feature = "https", not(target_os = "ios")))]
+fn platform_tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
+    #[cfg(target_os = "android")]
+    let roots = android_system_roots(
+        std::path::Path::new("/apex/com.android.conscrypt/cacerts"),
+        std::path::Path::new("/system/etc/security/cacerts"),
+    )?;
+    #[cfg(not(target_os = "android"))]
+    let roots = native_root_store(rustls_native_certs::load_native_certs())?;
+    tls_config_with_roots(roots)
+}
+
+#[cfg(all(feature = "https", any(target_os = "android", all(test, not(target_os = "ios")))))]
+fn android_system_roots(
+    conscrypt: &std::path::Path,
+    system: &std::path::Path,
+) -> Result<rustls::RootCertStore, HttpError> {
+    // Android 14 moved updatable system roots to Conscrypt. Only look in the
+    // system partition on devices without the Conscrypt store.
+    let directory = match conscrypt.try_exists() {
+        Ok(true) => conscrypt,
+        Ok(false) => system,
+        Err(err) => {
+            return Err(HttpError::Io(format!(
+                "failed to locate Android TLS roots: {err}"
+            )));
         }
-    }
-    if added == 0 {
+    };
+    native_root_store(rustls_native_certs::load_certs_from_paths(
+        None,
+        Some(directory),
+    ))
+}
+
+#[cfg(all(feature = "https", not(target_os = "ios")))]
+fn native_root_store(
+    native: rustls_native_certs::CertificateResult,
+) -> Result<rustls::RootCertStore, HttpError> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add_parsable_certificates(native.certs);
+    if roots.is_empty() {
         let detail = native
             .errors
             .first()
@@ -133,10 +198,43 @@ fn default_tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
         )));
     }
 
-    let cfg = tls_config_with_roots(roots)?;
-    let mut guard = TLS_CONFIG.lock().unwrap_or_else(|e| e.into_inner());
-    let cached = guard.get_or_insert(cfg);
-    Ok(Arc::clone(cached))
+    Ok(roots)
+}
+
+#[cfg(all(test, feature = "https", not(target_os = "ios")))]
+#[test]
+fn android_roots_prefer_conscrypt_and_fail_closed_when_it_has_no_usable_roots() {
+    use nativeview_test_support::loader_common::TempDirGuard;
+    use std::fs;
+
+    let tmp = TempDirGuard::new("android-http-trust");
+    let system = tmp.path().join("system");
+    let conscrypt = tmp.path().join("conscrypt");
+    let install_root = |directory: &std::path::Path, subject: &str| {
+        let cert = rcgen::generate_simple_self_signed(vec![subject.to_owned()]).unwrap();
+        fs::write(directory.join("deadbeef.0"), cert.cert.pem()).unwrap();
+        let mut expected = rustls::RootCertStore::empty();
+        expected.add(cert.cert.der().clone()).unwrap();
+        expected.roots
+    };
+
+    assert!(android_system_roots(&conscrypt, &system).is_err());
+    fs::create_dir(&system).unwrap();
+    let system_roots = install_root(&system, "system.example");
+    assert_eq!(
+        android_system_roots(&conscrypt, &system).unwrap().roots,
+        system_roots
+    );
+
+    fs::create_dir(&conscrypt).unwrap();
+    assert!(android_system_roots(&conscrypt, &system).is_err());
+    fs::write(conscrypt.join("bad.0"), "not a certificate").unwrap();
+    assert!(android_system_roots(&conscrypt, &system).is_err());
+    let conscrypt_roots = install_root(&conscrypt, "conscrypt.example");
+    assert_eq!(
+        android_system_roots(&conscrypt, &system).unwrap().roots,
+        conscrypt_roots
+    );
 }
 
 /// Unified SSRF-hardened synchronous HTTP/1.1 + `rustls` client.

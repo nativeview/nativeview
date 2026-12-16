@@ -39,7 +39,7 @@
 //!
 //! | Feature | Default | Description |
 //! | :--- | :---: | :--- |
-//! | `https` | No | Enables `rustls` + `rustls-native-certs` TLS for `https://` requests (non-`wasm32`). |
+//! | `https` | No | Enables TLS for `https://` requests on native targets using OS trust roots. |
 //! | `rpc` | No | Enables [`HttpRpcTransport`] implementing `nativeview_rpc::Transport` over any [`HttpAsyncBackend`]. |
 //! | `devtools` | No | Enables [`HttpDevToolsRecorder`], [`DevToolsHttpClient`], and [`http_devtools_plugin`] (`"nv.http"`). |
 
@@ -74,6 +74,8 @@ pub mod url;
 mod connect;
 #[cfg(not(target_arch = "wasm32"))]
 mod framing;
+#[cfg(all(feature = "https", target_os = "ios"))]
+mod ios_trust;
 #[cfg(not(target_arch = "wasm32"))]
 mod stream;
 

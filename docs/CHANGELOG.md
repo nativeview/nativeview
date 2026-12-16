@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Mobile HTTPS trust
+
+- Companion guest downloads and other requests through the HTTP module use Android system CA files and iOS Security.framework to verify HTTPS servers.
+
 ## Companion guest loading
 
 - Companion allows up to 16,384 elements per WebAssembly table. The docs and Kitchen Sink guest builds use Companion timers, and docs deployment checks the final guest artifacts against Companion’s startup resource limits and import namespace.

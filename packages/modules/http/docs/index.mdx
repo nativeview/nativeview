@@ -52,9 +52,11 @@ fn fetch_json() -> Result<(), nativeview_http::HttpError> {
 
 | Feature | Default | Description |
 | :--- | :---: | :--- |
-| `https` | No | Enables `rustls` + `rustls-native-certs` TLS for `https://` requests on native targets. |
+| `https` | No | Enables TLS for `https://` requests on native targets using OS trust roots. |
 | `rpc` | No | Enables `HttpRpcTransport`, adapting any `HttpAsyncBackend` (`DirectHttpEngine`, `WireHttpClient`) to `nativeview_rpc::Transport`. |
 | `devtools` | No | Enables `HttpDevToolsRecorder`, `DevToolsHttpClient`, and `http_devtools_plugin` (`"nv.http"`). |
+
+With `https` enabled, Android uses the installed system CA files. On iOS, Security.framework evaluates server trust with network retrieval of missing certificates disabled.
 
 ## Supported Platforms
 

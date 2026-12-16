@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 # Opt-in synchronous rustls TLS support for `https://` requests (non-`wasm32`).
-https = ["dep:rustls", "dep:rustls-native-certs"]
+https = ["dep:rustls", "dep:rustls-native-certs", "dep:core-foundation", "dep:security-framework"]
 # Opt-in `nativeview_rpc::Transport` adapter over any `HttpAsyncBackend` (e.g. `DirectHttpEngine` or `WireHttpClient`).
 rpc = ["dep:nativeview-rpc", "dep:bytes"]
 # Opt-in Network DevTools recorder, fault simulator, and runtime NativeView `view!` plugin (zero release bloat when off).
@@ -47,7 +47,13 @@ nativeview-view = { version = "=0.1.0", path = "../../core/view", default-featur
 brotli-decompressor = { workspace = true }
 flate2 = { workspace = true }
 rustls = { workspace = true, optional = true }
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))'.dependencies]
 rustls-native-certs = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+core-foundation = { version = "0.10.1", optional = true }
+security-framework = { version = "3.7.0", default-features = false, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
