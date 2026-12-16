@@ -415,7 +415,8 @@ struct NvAppleAdapter {
         const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables};
         NvPlatformView *view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
         ids[(__bridge const void *)view] = n.id;
-        return AppleView{.view = view, .node_id = n.id, .native_plugin = std::move(nv), .last_subtag = nv->subtag(n.index)};
+        const uint64_t subtag = nv->subtag(n.index);
+        return AppleView{.view = view, .node_id = n.id, .native_plugin = std::move(nv), .last_subtag = subtag};
       }
     }
     NodeView proto{};
