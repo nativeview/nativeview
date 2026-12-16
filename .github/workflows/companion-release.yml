@@ -720,11 +720,28 @@ jobs:
           $pfxPath = Join-Path $env:RUNNER_TEMP "companion-sign.pfx"
           if (Test-Path $pfxPath) { Remove-Item -Force $pfxPath }
 
+      - name: Upload Windows Companion artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-windows
+          path: |
+            dist/companion-windows/*.msix
+            dist/companion-windows/*.zip
+          if-no-files-found: error
+          overwrite: true
+
+  # Store submission has its own outcome so it cannot block the GitHub release.
+  submit-windows-store:
+    name: Submit Windows Companion to Microsoft Store
+    needs: [verify-and-codegen, build-windows]
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    runs-on: windows-latest
+    permissions: {}
+    steps:
       - name: Check optional Microsoft Store submission config
         id: msstore-config
         shell: pwsh
         env:
-          DRY_RUN: ${{ needs.verify-and-codegen.outputs.dry_run }}
           MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
           MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
           MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
@@ -739,19 +756,25 @@ jobs:
             -not [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_SECRET) -and
             -not [string]::IsNullOrWhiteSpace($env:MSSTORE_APP_ID)
           )
-          if ($env:DRY_RUN -eq "true") {
-            Write-Host "::notice::dry_run=true; skipping Microsoft Store submission."
-            "upload=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          } elseif ($hasCreds) {
+          if ($hasCreds) {
             "upload=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           } else {
             Write-Host "::notice::MSSTORE_* secrets unset; skipping Microsoft Store submission."
             "upload=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 
+      - name: Download Windows Companion package
+        if: steps.msstore-config.outputs.upload == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: companion-windows
+          path: dist/companion-windows
+
       - name: Setup Microsoft Store CLI
         if: steps.msstore-config.outputs.upload == 'true'
         uses: microsoft/microsoft-store-apppublisher@v1.1
+        with:
+          version: v0.4.5
 
       - name: Submit Windows Companion (.msix) to Microsoft Store
         if: steps.msstore-config.outputs.upload == 'true'
@@ -780,24 +803,13 @@ jobs:
 
           $publishArgs = @(
             "publish",
-            "dist/companion-windows",
-            "--appId", $env:MSSTORE_APP_ID,
-            "--inputFile", $msix.FullName
+            $msix.FullName,
+            "--appId", $env:MSSTORE_APP_ID
           )
           if (-not [string]::IsNullOrWhiteSpace($env:MSSTORE_FLIGHT_ID)) {
             $publishArgs += @("--flightId", $env:MSSTORE_FLIGHT_ID)
           }
           & msstore @publishArgs
-
-      - name: Upload Windows Companion artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: companion-windows
-          path: |
-            dist/companion-windows/*.msix
-            dist/companion-windows/*.zip
-          if-no-files-found: error
-          overwrite: true
 
   # ---------------------------------------------------------------------------
   # Stage 2e: Linux AppImage (x86_64 + aarch64, GPG .asc or unsigned fallback)
