@@ -127,11 +127,17 @@ fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provena
     let rust_action = format!("dtolnay/rust-toolchain@{channel}");
 
     // Rust targets explicitly installed across all 5 OS jobs.
-    let targets_for = |job_name: &str| -> BTreeSet<String> {
-        let tc = steps(job(&wf, job_name))
+    const MACOS_WORKFLOW: &str = ".github/workflows/companion-macos.yml";
+    let macos_text = get(&repo_root(), MACOS_WORKFLOW);
+    let macos_wf: Value = serde_yaml_ng::from_str(&macos_text).expect("macOS workflow parses");
+    for block in run_blocks(&macos_text) {
+        assert!(!block.contains("${{"), "direct GitHub expression in macOS run block:\n{block}");
+    }
+    let targets_for_job = |j: &Value, label: &str| -> BTreeSet<String> {
+        let tc = steps(j)
             .iter()
             .find(|s| uses(s) == rust_action)
-            .unwrap_or_else(|| panic!("{job_name} must install the workspace toolchain: {rust_action}"));
+            .unwrap_or_else(|| panic!("{label} must install the workspace toolchain: {rust_action}"));
         tc["with"]["targets"]
             .as_str()
             .expect("targets")
@@ -139,8 +145,11 @@ fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provena
             .map(|s| s.trim().to_owned())
             .collect()
     };
+    let targets_for = |job_name: &str| -> BTreeSet<String> {
+        targets_for_job(job(&wf, job_name), job_name)
+    };
     assert_eq!(
-        targets_for("build-macos"),
+        targets_for_job(job(&macos_wf, "build"), "companion-macos.build"),
         set(&["aarch64-apple-darwin", "x86_64-apple-darwin"])
     );
     assert_eq!(
@@ -173,13 +182,26 @@ fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provena
     assert!(verify_run.contains("Cargo.toml"));
 
     // Signing secrets + graceful unsigned/ad-hoc fallback on every OS job.
-    let mac_run = run_text(job(&wf, "build-macos"));
+    let mac_run = run_text(job(&macos_wf, "build"));
     assert!(mac_run.contains("lipo -create"));
     assert!(mac_run.contains("NV_SIGN_APPLE_NOTARIZE=1"));
     assert!(mac_run.contains("ad-hoc unsigned fallback"));
     assert!(mac_run.contains("-DNV_ENABLE_COMPANION=ON"));
     assert!(mac_run.contains("build examples/companion --companion --release -t macos"));
     assert!(mac_run.contains("umask 077"));
+
+    // Automatic macOS runner failover (macos-15 -> macos-15-intel) with no manual runner toggle.
+    assert!(wf["on"]["workflow_dispatch"]["inputs"].get("macos_intel_runner").is_none());
+    let mac_call = job(&wf, "build-macos");
+    let mac_fb = job(&wf, "build-macos-fallback");
+    assert_eq!(mac_call["uses"], format!("./{MACOS_WORKFLOW}"));
+    assert_eq!(mac_call["with"]["runner"], "macos-15");
+    assert_eq!(mac_fb["uses"], format!("./{MACOS_WORKFLOW}"));
+    assert_eq!(mac_fb["with"]["runner"], "macos-15-intel");
+    assert_eq!(needs(mac_fb), set(&["verify-and-codegen", "build-macos"]));
+    let fb_if = mac_fb["if"].as_str().expect("fallback if");
+    assert!(fb_if.contains("needs.build-macos.result != 'success'"));
+    assert!(fb_if.contains("needs.build-macos.outputs.started != 'true'"));
 
     let ios_run = run_text(job(&wf, "build-ios"));
     assert!(ios_run.contains("ios-sim .app.zip fallback"));
@@ -213,6 +235,7 @@ fn companion_release_workflow_covers_all_5_os_targets_fallbacks_and_slsa_provena
         set(&[
             "verify-and-codegen",
             "build-macos",
+            "build-macos-fallback",
             "build-ios",
             "build-android",
             "build-windows",
@@ -245,7 +268,14 @@ fn testflight_retry_uses_the_published_tag_and_only_builds_ios() {
     assert!(verify_run.contains("refs/tags/${TAG}^{commit}"));
     assert!(verify_run.contains(".isDraft | not"));
     assert!(verify_run.contains("commit=$(git rev-parse HEAD)"));
-    for name in ["build-macos", "build-android", "build-windows", "build-linux", "publish-release"] {
+    for name in [
+        "build-macos",
+        "build-macos-fallback",
+        "build-android",
+        "build-windows",
+        "build-linux",
+        "publish-release",
+    ] {
         assert!(
             job(&wf, name)["if"].as_str().is_some_and(|s| s.contains("!inputs.testflight_only")),
             "{name} must be skipped on a TestFlight-only retry"
@@ -299,13 +329,20 @@ fn macos_repair_and_rebuild_only_upload_macos_artifacts() {
             .all(|step| step["if"] == "${{ steps.meta.outputs.macos_mode == 'release' }}")
     );
 
-    let mac = job(&wf, "build-macos");
+    const MACOS_WORKFLOW: &str = ".github/workflows/companion-macos.yml";
+    let macos_wf: Value =
+        serde_yaml_ng::from_str(&get(&repo_root(), MACOS_WORKFLOW)).expect("macOS workflow parses");
+    let mac = job(&macos_wf, "build");
     assert_eq!(mac["permissions"]["contents"], "read");
     let mac_steps = steps(mac);
-    assert_eq!(mac_steps[0]["with"]["ref"], "${{ needs.verify-and-codegen.outputs.commit }}");
+    let checkout = mac_steps
+        .iter()
+        .find(|step| uses(step).starts_with("actions/checkout@"))
+        .expect("macOS checkout");
+    assert_eq!(checkout["with"]["ref"], "${{ inputs.commit }}");
     let find_step = |name| mac_steps.iter().find(|step| step["name"] == name).expect(name);
     let extract = find_step("Extract the verified published macOS executable");
-    assert_eq!(extract["if"], "${{ needs.verify-and-codegen.outputs.macos_mode == 'resign' }}");
+    assert_eq!(extract["if"], "${{ inputs.macos_mode == 'resign' }}");
     let source = extract["run"].as_str().expect("DMG source script");
     let (download_and_verify, mount) = source.split_once("hdiutil attach").expect("mount command");
     assert!(download_and_verify.contains("gh release download \"$TAG\""));
@@ -317,11 +354,11 @@ fn macos_repair_and_rebuild_only_upload_macos_artifacts() {
 
     assert_eq!(
         find_step("Build universal macOS Companion executable")["if"],
-        "${{ needs.verify-and-codegen.outputs.macos_mode != 'resign' }}"
+        "${{ inputs.macos_mode != 'resign' }}"
     );
     assert_eq!(
         find_step("Generate ABI files for the macOS rebuild")["if"],
-        "${{ needs.verify-and-codegen.outputs.macos_mode == 'rebuild' }}"
+        "${{ inputs.macos_mode == 'rebuild' }}"
     );
     let package = find_step("Package universal macOS Companion .app and .dmg");
     assert!(package.get("if").is_none());
