@@ -56,10 +56,21 @@ use crate::StoreLayoutEngine;
 /// The geometry queries the stage needs. Backends with paint-accurate state (live animated
 /// transforms, the painted stacking plan) implement it over their own hit test.
 pub trait PointerHitTest {
-    /// The deepest interaction target at `(x, y)` (falling back to any event target).
+    /// The deepest interaction target at `(x, y)`.
     fn hit_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId>;
     /// The deepest painted node at `(x, y)`, unfiltered (the top-layer press hit).
     fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId>;
+    /// Single-walk combined probe returning `(painted, interaction)` in one reverse paint-order
+    /// traversal when both are needed (e.g. `PointerDown`).
+    #[inline]
+    fn hit_painted_and_interaction(
+        &self,
+        store: &NodeStore,
+        x: f32,
+        y: f32,
+    ) -> (Option<NodeId>, Option<NodeId>) {
+        (self.hit_painted(store, x, y), self.hit_interaction(store, x, y))
+    }
     /// Whether `(x, y)` lies inside the (transform-aware) box of open overlay `ro`.
     fn overlay_contains(&self, store: &NodeStore, ro: ResolvedOverlay, x: f32, y: f32) -> bool;
     /// Resolves live animated / publish-time `Transform2D` overrides for `id` (defaults to `base`).
@@ -88,16 +99,30 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PointerHitTest for SceneOverridesHit
             .hit_test_where_with_overrides(store, x, y, &self.ov, |id| {
                 self.scene.is_interaction_target(store, id)
             })
-            .or_else(|| {
-                self.scene.hit_test_where_with_overrides(store, x, y, &self.ov, |id| {
-                    LaidOutScene::<L>::is_event_target(store, id)
-                })
-            })
     }
 
     #[inline]
     fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.scene.hit_test_where_with_overrides(store, x, y, &self.ov, |_| true)
+    }
+
+    #[inline]
+    fn hit_painted_and_interaction(
+        &self,
+        store: &NodeStore,
+        x: f32,
+        y: f32,
+    ) -> (Option<NodeId>, Option<NodeId>) {
+        let first_painted = core::cell::Cell::new(None);
+        let hit = self
+            .scene
+            .hit_test_where_with_overrides(store, x, y, &self.ov, |id| {
+                if first_painted.get().is_none() {
+                    first_painted.set(Some(id));
+                }
+                self.scene.is_interaction_target(store, id)
+            });
+        (first_painted.get(), hit)
     }
 
     #[inline]
@@ -121,12 +146,29 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PointerHitTest for SceneOverridesHit
 impl<L: StoreLayoutEngine> PointerHitTest for LaidOutScene<L> {
     #[inline]
     fn hit_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        self.hit_test_interaction(store, x, y).or_else(|| self.hit_test(store, x, y))
+        self.hit_test_interaction(store, x, y)
     }
 
     #[inline]
     fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_painted(store, x, y)
+    }
+
+    #[inline]
+    fn hit_painted_and_interaction(
+        &self,
+        store: &NodeStore,
+        x: f32,
+        y: f32,
+    ) -> (Option<NodeId>, Option<NodeId>) {
+        let first_painted = core::cell::Cell::new(None);
+        let hit = self.hit_test_where(store, x, y, |id| {
+            if first_painted.get().is_none() {
+                first_painted.set(Some(id));
+            }
+            self.is_interaction_target(store, id)
+        });
+        (first_painted.get(), hit)
     }
 
     #[inline]
@@ -254,14 +296,19 @@ impl PointerProbe {
             InteractionEvent::PointerUp => true,
             _ => false,
         };
-        if hits {
-            probe.hit = hit.hit_interaction(store, x, y);
-        }
         let down = phase == InteractionEvent::PointerDown;
         let primary = begins && tracker.pointers().would_be_primary(key);
         let modal = down && scene.topmost_modal().is_some();
-        // One painted probe per `Down` serves focus, the top layer and the gesture engine.
-        let painted = if primary || modal || (down && scene.gesture_engine.is_some()) {
+        let need_painted = primary || modal || (down && scene.gesture_engine.is_some());
+        // One combined walk serves both `hit` and `painted` (focus, top layer, gesture engine).
+        let painted = if hits && need_painted {
+            let (p, h) = hit.hit_painted_and_interaction(store, x, y);
+            probe.hit = h;
+            p
+        } else if hits {
+            probe.hit = hit.hit_interaction(store, x, y);
+            None
+        } else if need_painted {
             hit.hit_painted(store, x, y)
         } else {
             None

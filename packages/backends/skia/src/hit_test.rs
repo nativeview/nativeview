@@ -82,12 +82,29 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 impl<L: StoreLayoutEngine> PointerHitTest for SkiaBackend<L> {
     #[inline]
     fn hit_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        self.hit_test_interaction(store, x, y).or_else(|| self.hit_test(store, x, y))
+        self.hit_test_interaction(store, x, y)
     }
 
     #[inline]
     fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_any(store, x, y)
+    }
+
+    #[inline]
+    fn hit_painted_and_interaction(
+        &self,
+        store: &NodeStore,
+        x: f32,
+        y: f32,
+    ) -> (Option<NodeId>, Option<NodeId>) {
+        let first_painted = core::cell::Cell::new(None);
+        let hit = self.hit_test_impl(store, x, y, |id| {
+            if first_painted.get().is_none() {
+                first_painted.set(Some(id));
+            }
+            self.layout_tree.is_interaction_target(store, id)
+        });
+        (first_painted.get(), hit)
     }
 
     #[inline]
