@@ -305,11 +305,10 @@ impl RuntimeApp for WasmGuestApp {
         self.close_request = res.is_close_request();
         self.key_outcome = res.key_outcome();
         let dirty = res.is_dirty();
-        if !vm.is_trapped()
-            && (dirty
-                || self.queues.wake_pending.load(Ordering::Acquire)
-                || self.queues.has_pending.load(Ordering::Acquire))
-        {
+        if dirty {
+            self.primed_render_wire.clear();
+        }
+        if !vm.is_trapped() {
             self.demand_initialized = true;
             Self::refresh_demand(&mut self.cached_demand, self.last_now_ms, &mut vm);
         }
@@ -364,6 +363,9 @@ impl RuntimeApp for WasmGuestApp {
         self.emitted_dirty = self.has_drain_emitted;
         self.demand_initialized = true;
         self.cached_demand = CachedTickDemand::from_guest(res.demand, Some(now_ms));
+        if res.dirty {
+            self.primed_render_wire.clear();
+        }
         res.dirty
     }
 
@@ -436,6 +438,9 @@ impl RuntimeApp for WasmGuestApp {
         } else {
             self.cached_demand = CachedTickDemand::Idle;
         }
+        if dirty {
+            self.primed_render_wire.clear();
+        }
         dirty
     }
 
@@ -459,6 +464,9 @@ impl RuntimeApp for WasmGuestApp {
         let encoded = bw.finish().map_err(|_| CapabilityUnsupported)?;
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         let dirty = vm.set_props(NV_GUEST_PROPS_BIN_MAP, 0, &encoded);
+        if dirty {
+            self.primed_render_wire.clear();
+        }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
             self.demand_initialized = true;
@@ -510,6 +518,7 @@ impl RuntimeApp for WasmGuestApp {
     }
 
     fn restore_state(&mut self, state: &[u8]) -> Result<(), CapabilityUnsupported> {
+        self.primed_render_wire.clear();
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         let _ = vm.set_props(NV_GUEST_PROPS_RESTORE_STATE, 0, state);
         self.emitted_dirty = self.has_drain_emitted;
@@ -531,6 +540,9 @@ impl RuntimeApp for WasmGuestApp {
         }
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         let dirty = vm.direct_msg(NV_GUEST_DIRECT_MSG_HOST_BATCH, 0, 0, 0, batch);
+        if dirty {
+            self.primed_render_wire.clear();
+        }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
             self.demand_initialized = true;
@@ -555,6 +567,9 @@ impl RuntimeApp for WasmGuestApp {
             0,
             payload,
         );
+        if dirty {
+            self.primed_render_wire.clear();
+        }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
             self.demand_initialized = true;
@@ -584,6 +599,9 @@ impl RuntimeApp for WasmGuestApp {
             flags,
             &filtered,
         );
+        if dirty {
+            self.primed_render_wire.clear();
+        }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
             self.demand_initialized = true;
@@ -599,6 +617,9 @@ impl RuntimeApp for WasmGuestApp {
             u32::from(scheme as u8),
             &[],
         );
+        if dirty {
+            self.primed_render_wire.clear();
+        }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
             self.demand_initialized = true;

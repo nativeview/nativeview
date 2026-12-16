@@ -212,31 +212,22 @@ impl CompanionStore {
 
     /// Inserts or promotes `entry` to the front of recent apps (deduplicating by `url`).
     pub fn record_recent_app(&self, entry: RecentAppEntry) {
-        let encoded = {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            cache.recent_apps.items.retain(|e| e.url != entry.url);
-            cache.recent_apps.items.insert(0, entry);
-            cache.recent_apps.items.truncate(MAX_RECENT_APPS);
-            cache.recent_apps.encode_to_vec().ok()
-        };
-        self.enqueue_persist(KEY_RECENT_APPS, encoded);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.recent_apps.items.retain(|e| e.url != entry.url);
+        cache.recent_apps.items.insert(0, entry);
+        cache.recent_apps.items.truncate(MAX_RECENT_APPS);
+        self.enqueue_persist(KEY_RECENT_APPS, cache.recent_apps.encode_to_vec().ok());
     }
 
     /// Removes the recent app matching `url`, returning `true` if an entry was removed.
     pub fn remove_recent_app(&self, url: &str) -> bool {
-        let (removed, encoded) = {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            let before = cache.recent_apps.items.len();
-            cache.recent_apps.items.retain(|e| e.url != url);
-            let removed = cache.recent_apps.items.len() != before;
-            let encoded = if removed {
-                cache.recent_apps.encode_to_vec().ok()
-            } else {
-                None
-            };
-            (removed, encoded)
-        };
-        self.enqueue_persist(KEY_RECENT_APPS, encoded);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let before = cache.recent_apps.items.len();
+        cache.recent_apps.items.retain(|e| e.url != url);
+        let removed = cache.recent_apps.items.len() != before;
+        if removed {
+            self.enqueue_persist(KEY_RECENT_APPS, cache.recent_apps.encode_to_vec().ok());
+        }
         removed
     }
 
@@ -254,35 +245,26 @@ impl CompanionStore {
     /// Inserts or promotes `entry` to the front of recent pair sessions (deduplicating by
     /// `(host, quic_port, wss_port)`).
     pub fn record_recent_pair(&self, entry: RecentPairEntry) {
-        let encoded = {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            cache.recent_pairs.items.retain(|e| {
-                !(e.host == entry.host
-                    && e.quic_port == entry.quic_port
-                    && e.wss_port == entry.wss_port)
-            });
-            cache.recent_pairs.items.insert(0, entry);
-            cache.recent_pairs.items.truncate(MAX_RECENT_PAIRS);
-            cache.recent_pairs.encode_to_vec().ok()
-        };
-        self.enqueue_persist(KEY_RECENT_PAIRS, encoded);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.recent_pairs.items.retain(|e| {
+            !(e.host == entry.host
+                && e.quic_port == entry.quic_port
+                && e.wss_port == entry.wss_port)
+        });
+        cache.recent_pairs.items.insert(0, entry);
+        cache.recent_pairs.items.truncate(MAX_RECENT_PAIRS);
+        self.enqueue_persist(KEY_RECENT_PAIRS, cache.recent_pairs.encode_to_vec().ok());
     }
 
     /// Removes the recent pair session matching `uri`, returning `true` if removed.
     pub fn remove_recent_pair(&self, uri: &str) -> bool {
-        let (removed, encoded) = {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            let before = cache.recent_pairs.items.len();
-            cache.recent_pairs.items.retain(|e| e.uri != uri);
-            let removed = cache.recent_pairs.items.len() != before;
-            let encoded = if removed {
-                cache.recent_pairs.encode_to_vec().ok()
-            } else {
-                None
-            };
-            (removed, encoded)
-        };
-        self.enqueue_persist(KEY_RECENT_PAIRS, encoded);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let before = cache.recent_pairs.items.len();
+        cache.recent_pairs.items.retain(|e| e.uri != uri);
+        let removed = cache.recent_pairs.items.len() != before;
+        if removed {
+            self.enqueue_persist(KEY_RECENT_PAIRS, cache.recent_pairs.encode_to_vec().ok());
+        }
         removed
     }
 
@@ -299,48 +281,36 @@ impl CompanionStore {
 
     /// Records or updates metadata for a visited origin (deduplicating by `origin_id`).
     pub fn record_known_origin(&self, record: OriginRecord) {
-        let encoded = {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            cache
-                .known_origins
-                .items
-                .retain(|o| o.origin_id != record.origin_id);
-            cache.known_origins.items.insert(0, record);
-            cache.known_origins.items.truncate(MAX_KNOWN_ORIGINS);
-            cache.known_origins.encode_to_vec().ok()
-        };
-        self.enqueue_persist(KEY_KNOWN_ORIGINS, encoded);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .known_origins
+            .items
+            .retain(|o| o.origin_id != record.origin_id);
+        cache.known_origins.items.insert(0, record);
+        cache.known_origins.items.truncate(MAX_KNOWN_ORIGINS);
+        self.enqueue_persist(KEY_KNOWN_ORIGINS, cache.known_origins.encode_to_vec().ok());
     }
 
     /// Removes an origin from the known-origins table and recent apps (called on Clear Origin Data).
     pub fn remove_origin(&self, origin_id: &str) {
-        let (enc_origins, enc_apps) = {
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            let before_o = cache.known_origins.items.len();
-            cache
-                .known_origins
-                .items
-                .retain(|o| o.origin_id != origin_id);
-            let enc_origins = if cache.known_origins.items.len() != before_o {
-                cache.known_origins.encode_to_vec().ok()
-            } else {
-                None
-            };
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let before_o = cache.known_origins.items.len();
+        cache
+            .known_origins
+            .items
+            .retain(|o| o.origin_id != origin_id);
+        if cache.known_origins.items.len() != before_o {
+            self.enqueue_persist(KEY_KNOWN_ORIGINS, cache.known_origins.encode_to_vec().ok());
+        }
 
-            let before_a = cache.recent_apps.items.len();
-            cache
-                .recent_apps
-                .items
-                .retain(|a| a.origin_id != origin_id);
-            let enc_apps = if cache.recent_apps.items.len() != before_a {
-                cache.recent_apps.encode_to_vec().ok()
-            } else {
-                None
-            };
-            (enc_origins, enc_apps)
-        };
-        self.enqueue_persist(KEY_KNOWN_ORIGINS, enc_origins);
-        self.enqueue_persist(KEY_RECENT_APPS, enc_apps);
+        let before_a = cache.recent_apps.items.len();
+        cache
+            .recent_apps
+            .items
+            .retain(|a| a.origin_id != origin_id);
+        if cache.recent_apps.items.len() != before_a {
+            self.enqueue_persist(KEY_RECENT_APPS, cache.recent_apps.encode_to_vec().ok());
+        }
     }
 
     #[inline]

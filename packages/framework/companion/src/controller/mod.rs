@@ -10,7 +10,7 @@ mod types;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use nativeview_guest_wasm::{
     LoadedGuestBundle, ManifestLoader, ManifestLoaderConfig, OriginId, PermissionStore, TrustTier,
@@ -50,11 +50,11 @@ pub(super) struct ControllerInner {
     pub(super) reload_source: Option<ReloadSource>,
 }
 
-pub(super) type WakeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+pub(super) type WakeSlot = Arc<RwLock<Option<Arc<dyn Fn() + Send + Sync>>>>;
 
 pub(super) fn fire_wake(slot: &WakeSlot) {
-    let cb = slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(cb) = cb {
+    let guard = slot.read().unwrap_or_else(|e| e.into_inner());
+    if let Some(cb) = guard.as_ref() {
         cb();
     }
 }
@@ -94,7 +94,7 @@ impl CompanionController {
             http_config: config.http_config.clone(),
         };
         let loader = Arc::new(ManifestLoader::new(loader_cfg));
-        let wake_callback: WakeSlot = Arc::new(Mutex::new(None));
+        let wake_callback: WakeSlot = Arc::new(RwLock::new(None));
         Arc::new(Self {
             config,
             network_loads: loading::NetworkLoads::new(
@@ -122,7 +122,7 @@ impl CompanionController {
     /// Registers (or clears when `None`) a thread-safe host wake callback invoked immediately when
     /// a background guest load completes or a UI command is enqueued, eliminating timer poll lag.
     pub fn set_wake_callback(&self, cb: Option<Arc<dyn Fn() + Send + Sync>>) {
-        *self.wake_callback.lock().unwrap_or_else(|e| e.into_inner()) = cb;
+        *self.wake_callback.write().unwrap_or_else(|e| e.into_inner()) = cb;
     }
 
     /// Creates an in-memory [`CompanionController`] with default configuration.

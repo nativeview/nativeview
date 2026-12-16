@@ -193,9 +193,10 @@
 }
 
 - (void)_finishRawDispatch:(bool)changed outcome:(uint32_t)outcome {
+  (void)outcome;
   if (changed) [self _schedulePump];
   if (_tornDown) return;
-  if (changed || outcome != 0u) [self drainEmittedEvents];
+  [self drainEmittedEvents];
 }
 
 - (BOOL)_consumeRawPointerRelease {

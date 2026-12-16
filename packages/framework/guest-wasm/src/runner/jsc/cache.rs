@@ -112,7 +112,7 @@ pub(super) fn compile_or_cached_module(
         prepared.fuel_instrumented,
     )?);
 
-    {
+    let evicted = {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
             let (k, existing) = guard.remove(pos).expect("valid index");
@@ -120,11 +120,15 @@ pub(super) fn compile_or_cached_module(
             guard.push_front((k, existing));
             return Ok(cloned);
         }
-        if guard.len() >= MAX_CACHED_JSC_MODULES {
-            guard.pop_back();
-        }
+        let evicted = if guard.len() >= MAX_CACHED_JSC_MODULES {
+            guard.pop_back()
+        } else {
+            None
+        };
         guard.push_front((key, Arc::clone(&compiled)));
-    }
+        evicted
+    };
+    drop(evicted);
 
     Ok(compiled)
 }
