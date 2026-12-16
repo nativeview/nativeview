@@ -1,5 +1,5 @@
 //! Pluggable AI provider context ([`AiProviderScope`], [`use_ai_provider`]) and composable
-//! Smart Reply hooks & UI ([`use_smart_replies`], [`SmartReplyBar`]) bridging
+//! reply suggestion hooks & UI ([`use_reply_suggestions`], [`ReplySuggestions`]) bridging
 //! `nativeview-text-input`'s [`ConversationContext`] with `nativeview-ai`'s [`AiProvider`].
 
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use nativeview_text_input::ConversationContext;
 use nativeview_view::{component, AnyView, ModifierList, OptProp, OptTextProp, Prop, View};
 
 use crate::components::inputs::suggestions::{
-    SuggestionBar, SuggestionItem, SuggestionRenderContext,
+    SuggestionBar, SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext,
 };
 
 impl From<SmartReplySuggestion> for SuggestionItem {
@@ -28,27 +28,11 @@ impl From<SmartReplySuggestion> for SuggestionItem {
     }
 }
 
-/// Controls when the cross-platform [`SmartReplyBar`] renders UI chips alongside native OS
-/// keyboard smart replies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SmartReplyDisplayMode {
-    /// Use native OS keyboard chips on iOS 18.4+ when the active provider is the native OS
-    /// engine, and render [`SuggestionBar`] on all other platforms (or when a custom AI provider
-    /// is configured).
-    #[default]
-    Auto,
-    /// Always render [`SuggestionBar`] on every platform.
-    Always,
-    /// Rely exclusively on native OS keyboard integration (`UIConversationContext`); never render
-    /// a UI suggestion strip.
-    NativeOnly,
-}
-
 #[derive(Clone)]
 struct AiProviderContext(Arc<dyn AiProvider>);
 
-/// Provides a pluggable [`AiProvider`] to all descendant components (such as [`SmartReplyBar`]
-/// and [`use_smart_replies`]).
+/// Provides a pluggable [`AiProvider`] to all descendant components (such as [`ReplySuggestions`],
+/// [`crate::Input`], and [`use_reply_suggestions`]).
 ///
 /// If omitted, [`use_ai_provider`] defaults to [`AiRouter::default_smart_reply`] (Native OS AI
 /// engine when available, falling back to zero-dependency offline heuristics).
@@ -109,9 +93,9 @@ pub fn conversation_to_smart_reply_request(
     req
 }
 
-/// Reactive state returned by [`use_smart_replies`].
+/// Reactive state returned by [`use_reply_suggestions`].
 #[derive(Clone, Copy)]
-pub struct SmartReplyState {
+pub struct ReplySuggestionsState {
     /// Current suggested replies ready to display in [`SuggestionBar`] or a custom renderer.
     pub suggestions: LocalSignal<Vec<SuggestionItem>>,
     /// Whether an asynchronous AI provider request is currently in flight.
@@ -122,17 +106,20 @@ pub struct SmartReplyState {
     pub provider_id: LocalSignal<String>,
 }
 
-/// Returns whether [`SmartReplyDisplayMode::Auto`] should render a UI suggestion bar on the
+/// Returns whether [`SuggestionDisplayMode::Auto`] should render a UI suggestion bar on the
 /// current target platform for `provider`.
 #[must_use]
-pub fn should_render_smart_reply_bar(mode: SmartReplyDisplayMode, provider: &dyn AiProvider) -> bool {
+pub fn should_render_reply_suggestions(
+    mode: SuggestionDisplayMode,
+    provider: &dyn AiProvider,
+) -> bool {
     match mode {
-        SmartReplyDisplayMode::Always => true,
-        SmartReplyDisplayMode::NativeOnly => false,
-        SmartReplyDisplayMode::Auto => {
+        SuggestionDisplayMode::Always => true,
+        SuggestionDisplayMode::NativeOnly => false,
+        SuggestionDisplayMode::Auto => {
             #[cfg(target_os = "ios")]
             {
-                // On iOS 18.4+, Apple Intelligence renders Smart Replies directly in the keyboard
+                // On iOS 18.4+, Apple Intelligence renders suggestions directly in the keyboard
                 // when using a native-OS-backed provider. Render the UI bar if the app explicitly
                 // plugged in a custom cloud or offline provider.
                 !provider.prefers_native_os_keyboard()
@@ -146,29 +133,29 @@ pub fn should_render_smart_reply_bar(mode: SmartReplyDisplayMode, provider: &dyn
     }
 }
 
-/// Reactively computes Smart Reply suggestions whenever `context` changes, using the ambient
+/// Reactively computes reply suggestions whenever `context` changes, using the ambient
 /// [`AiProvider`] from [`AiProviderScope`] (or [`AiRouter::default_smart_reply`]).
 ///
 /// Synchronous/immediate providers (such as `HeuristicSmartReplyProvider`, `MemoryAiBackend`,
 /// and `FnAiProvider`) resolve immediately on the same frame without spawning background work.
-/// Asynchronous network/LLM providers resolve on a background thread (native) or microtask
-/// (WASM) with generation-based stale-response cancellation.
-pub fn use_smart_replies(
+/// Asynchronous network/LLM providers resolve via `nativeview_reactive::spawn` with
+/// generation-based stale-response cancellation.
+pub fn use_reply_suggestions(
     context: OptProp<ConversationContext>,
     max_suggestions: u8,
     tone_hint: Option<String>,
-) -> SmartReplyState {
+) -> ReplySuggestionsState {
     let provider = use_ai_provider();
-    use_smart_replies_with(context, provider, max_suggestions, tone_hint)
+    use_reply_suggestions_with(context, provider, max_suggestions, tone_hint)
 }
 
-/// Variant of [`use_smart_replies`] accepting an explicit [`AiProvider`].
-pub fn use_smart_replies_with(
+/// Variant of [`use_reply_suggestions`] accepting an explicit [`AiProvider`].
+pub fn use_reply_suggestions_with(
     context: OptProp<ConversationContext>,
     provider: Arc<dyn AiProvider>,
     max_suggestions: u8,
     tone_hint: Option<String>,
-) -> SmartReplyState {
+) -> ReplySuggestionsState {
     let suggestions = LocalSignal::new(Vec::<SuggestionItem>::new());
     let loading = LocalSignal::new(false);
     let error = LocalSignal::new(None::<String>);
@@ -237,7 +224,7 @@ pub fn use_smart_replies_with(
         }
     });
 
-    SmartReplyState {
+    ReplySuggestionsState {
         suggestions,
         loading,
         error,
@@ -245,13 +232,14 @@ pub fn use_smart_replies_with(
     }
 }
 
-/// Composable Smart Reply bar connecting [`ConversationContext`], the ambient [`AiProvider`],
+/// Composable reply suggestion bar connecting [`ConversationContext`], the ambient [`AiProvider`],
 /// and the pluggable [`SuggestionBar`].
 ///
-/// Drop this next to any [`crate::NativeTextInput`] or [`crate::Input`]. Pass `render_item` to
-/// replace the default themed suggestion chips with your own UI.
+/// [`crate::Input`] mounts this automatically when `conversation_context` is supplied. Use
+/// [`ReplySuggestions`] directly when composing with low-level [`crate::NativeTextInput`] or a
+/// custom layout slot, and pass `render_item` to replace the default chips.
 #[component]
-pub fn SmartReplyBar(
+pub fn ReplySuggestions(
     /// Conversation history used to generate contextual reply suggestions.
     #[prop(default)]
     context: OptProp<ConversationContext>,
@@ -260,7 +248,7 @@ pub fn SmartReplyBar(
     provider: Option<Arc<dyn AiProvider>>,
     /// Controls whether the UI bar renders alongside native OS keyboard chips.
     #[prop(default)]
-    display_mode: SmartReplyDisplayMode,
+    display_mode: SuggestionDisplayMode,
     /// Maximum number of reply chips to request (default `3`).
     #[prop(default = 3)]
     max_suggestions: u8,
@@ -287,13 +275,13 @@ pub fn SmartReplyBar(
     with: ModifierList,
 ) -> impl View {
     let active_provider = provider.unwrap_or_else(use_ai_provider);
-    let show_bar = should_render_smart_reply_bar(display_mode, active_provider.as_ref());
+    let show_bar = should_render_reply_suggestions(display_mode, active_provider.as_ref());
     let gated_context = if show_bar {
         context
     } else {
         OptProp::Static(None)
     };
-    let state = use_smart_replies_with(gated_context, active_provider, max_suggestions, tone_hint);
+    let state = use_reply_suggestions_with(gated_context, active_provider, max_suggestions, tone_hint);
 
     let items_prop = Prop::Derived(Box::new(move || {
         if show_bar {
@@ -307,7 +295,7 @@ pub fn SmartReplyBar(
     let mut bar = SuggestionBar::builder()
         .items(items_prop)
         .loading(loading_prop)
-        .aria_label("Smart replies")
+        .aria_label("Reply suggestions")
         .test_id(test_id)
         .class(class)
         .nv_style(nv_style)

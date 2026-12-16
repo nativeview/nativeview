@@ -105,11 +105,13 @@ pub use crate::components::{
 };
 #[cfg(feature = "ai")]
 pub use crate::ai::{
-    conversation_to_smart_reply_request, should_render_smart_reply_bar, use_ai_provider,
-    use_smart_replies, use_smart_replies_with, AiProviderScope, SmartReplyBar,
-    SmartReplyDisplayMode, SmartReplyState,
+    conversation_to_smart_reply_request, should_render_reply_suggestions, use_ai_provider,
+    use_reply_suggestions, use_reply_suggestions_with, AiProviderScope, ReplySuggestions,
+    ReplySuggestionsState,
 };
-pub use crate::components::{SuggestionBar, SuggestionItem, SuggestionRenderContext};
+pub use crate::components::{
+    SuggestionBar, SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext,
+};
 #[cfg(feature = "text-input")]
 pub use crate::components::{
     AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,

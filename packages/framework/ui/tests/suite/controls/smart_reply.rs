@@ -19,8 +19,8 @@ use nativeview_text_input::{
     effective_conversation_context, ConversationContext, TextInput as TextInputTable,
 };
 use nativeview_ui::{
-    AiProviderScope, Button, Input, NativeTextInput, SmartReplyBar, SmartReplyDisplayMode,
-    SuggestionBar, SuggestionItem, SuggestionRenderContext, Theme, ThemeProvider,
+    AiProviderScope, Button, Input, NativeTextInput, ReplySuggestions, SuggestionBar,
+    SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext, Theme, ThemeProvider,
 };
 use nativeview_view::{component, view, IntoAnyView, Node, Text, View};
 
@@ -56,6 +56,7 @@ fn native_text_input_and_input_propagate_conversation_context_and_suppress_for_p
                     label: "Reply",
                     value: "",
                     conversation_context: ctx,
+                    suggestion_display_mode: SuggestionDisplayMode::NativeOnly,
                 )
             }
         }
@@ -205,19 +206,19 @@ fn smart_reply_bar_uses_default_router_and_ambient_ai_provider_scope() {
 
         view! {
             ThemeProvider(theme: Theme::DARK) {
-                SmartReplyBar(
+                ReplySuggestions(
                     test_id: "default-smart-bar",
                     context: ctx.clone(),
-                    display_mode: SmartReplyDisplayMode::Always,
+                    display_mode: SuggestionDisplayMode::Always,
                     on_select: move |item: SuggestionItem| {
                         selected_default.lock().unwrap().push(item.value);
                     },
                 )
                 AiProviderScope(provider: custom_provider) {
-                    SmartReplyBar(
+                    ReplySuggestions(
                         test_id: "scoped-smart-bar",
                         context: ctx,
-                        display_mode: SmartReplyDisplayMode::Always,
+                        display_mode: SuggestionDisplayMode::Always,
                         render_item: move |rc: SuggestionRenderContext| {
                             let tid = format!("scoped-chip-{}", rc.index);
                             Node::new()
@@ -330,10 +331,10 @@ fn smart_reply_bar_resolves_async_provider_via_reactive_spawn() {
         view! {
             ThemeProvider(theme: Theme::DARK) {
                 AiProviderScope(provider: provider) {
-                    SmartReplyBar(
+                    ReplySuggestions(
                         test_id: "async-smart-bar",
                         context: ctx,
-                        display_mode: SmartReplyDisplayMode::Always,
+                        display_mode: SuggestionDisplayMode::Always,
                         on_select: move |item: SuggestionItem| {
                             picked.lock().unwrap().push(item.value);
                         },
@@ -371,4 +372,54 @@ fn smart_reply_bar_resolves_async_provider_via_reactive_spawn() {
     let _ = h.find("suggestion-chip-0");
     h.press("suggestion-chip-0");
     assert_eq!(*picked.lock().unwrap(), vec!["Async ramen!".to_owned()]);
+}
+
+#[test]
+fn input_single_conversation_context_prop_drives_both_field_and_suggestions() {
+    let changes: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let changes_cb = Arc::clone(&changes);
+
+    #[component]
+    fn SinglePropInputApp(changes: Arc<Mutex<Vec<String>>>) -> impl View {
+        let draft = LocalSignal::new(String::new());
+        let ctx = sample_lunch_context();
+        view! {
+            ThemeProvider(theme: Theme::DARK) {
+                Input(
+                    test_id: "unified-chat-input",
+                    label: "Message",
+                    value: draft,
+                    conversation_context: ctx,
+                    suggestion_display_mode: SuggestionDisplayMode::Always,
+                    on_change: move |next: String| {
+                        draft.set(next.clone());
+                        changes.lock().unwrap().push(next);
+                    },
+                )
+            }
+        }
+    }
+
+    let mut h = UiHarness::new(move || {
+        SinglePropInputApp::builder()
+            .changes(Arc::clone(&changes_cb))
+            .build()
+    });
+
+    // 1. NativeTextInput received conversation_context directly.
+    let input_id = h.find("unified-chat-input");
+    {
+        let store = h.surface.store();
+        let row = store.try_row::<TextInputTable>(input_id).unwrap();
+        let ctx_view = effective_conversation_context(store, row)
+            .expect("Input propagates conversation_context to NativeTextInput");
+        assert_eq!(ctx_view.thread_id(), "thread-lunch");
+    }
+
+    // 2. Attached ReplySuggestions chip bar rendered and clicking a chip calls on_change.
+    let _ = h.find("suggestion-chip-0");
+    h.press("suggestion-chip-0");
+    let recorded = changes.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 1);
+    assert!(!recorded[0].is_empty());
 }

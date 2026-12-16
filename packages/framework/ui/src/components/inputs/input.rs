@@ -7,10 +7,15 @@ use nativeview_reactive::{untrack, Callback};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_view::{
-    component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp,
-    View,
+    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    TextProp, View,
 };
 
+#[cfg(feature = "ai")]
+use crate::ai::ReplySuggestions;
+use crate::components::inputs::suggestions::{
+    SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext,
+};
 use crate::components::inputs::text::{
     AutofillHint, ConversationContext, InputMode, NativeTextInput, TextInputSpans, TextSelection,
 };
@@ -32,6 +37,9 @@ pub fn Input(
     #[prop(default = 0)] value_gen: Prop<u32>,
     #[prop(default)] spans: OptProp<TextInputSpans>,
     #[prop(default)] conversation_context: OptProp<ConversationContext>,
+    #[prop(default)] suggestion_display_mode: SuggestionDisplayMode,
+    #[prop(optional, strip_option, into)] on_suggestion_select: Option<Callback<SuggestionItem>>,
+    #[prop(optional, strip_option, into)] render_suggestion: Option<Callback<SuggestionRenderContext, AnyView>>,
     #[prop(default)] selection: OptProp<TextSelection>,
     #[prop(default = 0)] selection_gen: Prop<u32>,
     #[prop(default)] name: OptTextProp,
@@ -82,8 +90,10 @@ pub fn Input(
     let helper_copy = helper_text.into_copy();
     let error_copy = error.into_copy();
     let multiline_copy = multiline.into_copy();
+    let secure_copy = secure.into_copy();
     let read_only_copy = read_only.into_copy();
     let disabled_copy = disabled.into_copy();
+    let conversation_context_copy = conversation_context.into_copy();
     let a11y_label_copy = accessibility_label.into_copy();
     let class_copy = class.into_copy();
     let recipe_theme = try_use_recipe_theme();
@@ -148,12 +158,18 @@ pub fn Input(
         .value(value)
         .value_gen(value_gen)
         .spans(spans)
-        .conversation_context(conversation_context)
+        .conversation_context(OptProp::Derived(Box::new(move || {
+            if secure_copy.get() {
+                None
+            } else {
+                conversation_context_copy.get()
+            }
+        })))
         .selection(selection)
         .selection_gen(selection_gen)
         .placeholder(placeholder)
         .multiline(multiline_copy)
-        .secure(secure)
+        .secure(secure_copy)
         .read_only(read_only_copy)
         .disabled(disabled_copy)
         .autocomplete(autocomplete)
@@ -255,12 +271,42 @@ pub fn Input(
         merge_slot_and_class(resolve_slots().root, slot_root.clone(), class_copy.get())
     }));
 
-    Node::new()
+    let root = Node::new()
         .data_slot("input-root")
         .with(with)
         .class(root_class)
         .style_opt(nv_style)
-        .child(label_view)
-        .child(ti.build())
-        .child(err_view)
+        .child(label_view);
+
+    #[cfg(feature = "ai")]
+    let root = {
+        let gated_ctx = OptProp::Derived(Box::new(move || {
+            if secure_copy.get() || disabled_copy.get() || read_only_copy.get() {
+                None
+            } else {
+                conversation_context_copy.get()
+            }
+        }));
+        let mut bar = ReplySuggestions::builder()
+            .context(gated_ctx)
+            .display_mode(suggestion_display_mode);
+        if let Some(cb) = on_suggestion_select {
+            bar = bar.on_select(cb);
+        } else if let Some(change_cb) = on_change {
+            bar = bar.on_select(move |item: SuggestionItem| {
+                if !untrack(|| disabled_copy.get()) && !untrack(|| read_only_copy.get()) {
+                    let _ = change_cb.try_call(item.value);
+                }
+            });
+        }
+        if let Some(renderer) = render_suggestion {
+            bar = bar.render_item(renderer);
+        }
+        root.child(bar.build())
+    };
+
+    #[cfg(not(feature = "ai"))]
+    let _ = (suggestion_display_mode, on_suggestion_select, render_suggestion);
+
+    root.child(ti.build()).child(err_view)
 }

@@ -20,6 +20,22 @@ use nativeview_view::{
 use crate::components::interactive::{with_pressable_states, InteractionProps};
 use crate::theme::use_theme;
 
+/// Controls when an input's cross-platform suggestion bar renders UI chips alongside native OS
+/// keyboard suggestions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SuggestionDisplayMode {
+    /// Use native OS keyboard chips on iOS 18.4+ when the active provider relies on the native OS
+    /// keyboard, and render [`SuggestionBar`] on all other platforms (or when a custom provider is
+    /// configured).
+    #[default]
+    Auto,
+    /// Always render [`SuggestionBar`] on every platform.
+    Always,
+    /// Rely exclusively on native OS keyboard integration (`UIConversationContext`); never render
+    /// a UI suggestion strip.
+    NativeOnly,
+}
+
 /// One selectable suggestion item displayed by [`SuggestionBar`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct SuggestionItem {

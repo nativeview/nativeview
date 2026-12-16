@@ -210,7 +210,9 @@ pub use text_input::{
     ConversationParticipant, InputKind, InputMode, NativeTextInput, TextInputEvent, TextInputSpan,
     TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
 };
-pub use suggestions::{SuggestionBar, SuggestionItem, SuggestionRenderContext};
+pub use suggestions::{
+    SuggestionBar, SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext,
+};
 pub use interactive::{
     active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,
 };

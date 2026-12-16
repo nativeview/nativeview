@@ -180,11 +180,13 @@ pub use nativeview_primitives::{
 pub use provider::UiProvider;
 #[cfg(feature = "ai")]
 pub use ai::{
-    conversation_to_smart_reply_request, should_render_smart_reply_bar, use_ai_provider,
-    use_smart_replies, use_smart_replies_with, AiProviderScope, SmartReplyBar,
-    SmartReplyDisplayMode, SmartReplyState,
+    conversation_to_smart_reply_request, should_render_reply_suggestions, use_ai_provider,
+    use_reply_suggestions, use_reply_suggestions_with, AiProviderScope, ReplySuggestions,
+    ReplySuggestionsState,
 };
-pub use components::{SuggestionBar, SuggestionItem, SuggestionRenderContext};
+pub use components::{
+    SuggestionBar, SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext,
+};
 
 pub use components::{
     use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,

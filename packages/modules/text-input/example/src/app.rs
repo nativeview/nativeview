@@ -9,7 +9,7 @@ use nativeview_tables::tables::FlexWrap;
 use nativeview_text_input::InputKind;
 use nativeview_ui::{
     AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, NativeTextInput,
-    SmartReplyBar, SmartReplyDisplayMode, SuggestionItem, ThemeConfig, ThemeProvider, use_theme,
+    ReplySuggestions, SuggestionDisplayMode, SuggestionItem, ThemeConfig, ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, View, component, view};
 
@@ -303,9 +303,9 @@ pub fn ShowcaseApp() -> impl View {
                         },
                     )
 
-                    SmartReplyBar(
+                    ReplySuggestions(
                         test_id: "showcase-smart-reply-bar",
-                        display_mode: SmartReplyDisplayMode::Always,
+                        display_mode: SuggestionDisplayMode::Always,
                         context: move || {
                             if enable_conversation.get() && !secure.get() {
                                 Some(build_showcase_conversation())
