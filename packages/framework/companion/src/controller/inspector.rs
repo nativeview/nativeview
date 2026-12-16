@@ -101,13 +101,15 @@ impl CompanionController {
             fuel_budget,
             trapped,
         ) = if let Some(tel) = telemetry {
+            let remaining = tel.fuel_remaining();
+            let used = tel.fuel_used_last_call();
             (
                 tel.log_records(),
                 tel.memory_bytes(),
                 tel.max_memory_bytes(),
-                tel.fuel_remaining(),
-                tel.fuel_used_last_call(),
-                tel.call_fuel_budget(),
+                remaining,
+                used,
+                remaining.saturating_add(used),
                 tel.trap_state(),
             )
         } else {
