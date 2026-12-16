@@ -9,7 +9,7 @@ use nativeview_abi::{
     NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nativeview_app::ReactiveRuntimeApp;
-use nativeview_docs::DocsViewport;
+use nativeview_docs::{DocsRoute, DocsViewport};
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, TickHookRegistrar};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
@@ -138,7 +138,19 @@ impl NvApp for DocsSiteModule {
 
     fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         if let Some(route) = props.get("route").and_then(|v| v.as_str()) {
-            self.route = route.to_string();
+            let normalized = DocsRoute::new(route);
+            let current = self
+                .host
+                .state_handle()
+                .active_route()
+                .unwrap_or_else(|| DocsRoute::new(&self.route));
+            if normalized == current {
+                return false;
+            }
+            self.route = normalized.as_str().to_owned();
+            if self.host.state_handle().navigate(normalized) {
+                return true;
+            }
             self.rebuild_surface();
             return true;
         }
@@ -228,6 +240,12 @@ impl NvApp for DocsSiteModule {
 
     fn snapshot_state(&mut self) -> &[u8] {
         // Binary route snapshot: magic "NVDS" + UTF-8 route bytes.
+        let current = self
+            .host
+            .state_handle()
+            .active_route()
+            .map_or_else(|| self.route.clone(), |r| r.as_str().to_owned());
+        self.route = current;
         self.last_state_buf.clear();
         self.last_state_buf.extend_from_slice(b"NVDS");
         self.last_state_buf.extend_from_slice(self.route.as_bytes());
@@ -239,8 +257,19 @@ impl NvApp for DocsSiteModule {
             && let Ok(route) = std::str::from_utf8(rest)
             && !route.is_empty()
         {
-            self.route = route.to_string();
-            self.rebuild_surface();
+            let normalized = DocsRoute::new(route);
+            let current = self
+                .host
+                .state_handle()
+                .active_route()
+                .unwrap_or_else(|| DocsRoute::new(&self.route));
+            if normalized == current {
+                return;
+            }
+            self.route = normalized.as_str().to_owned();
+            if !self.host.state_handle().navigate(normalized) {
+                self.rebuild_surface();
+            }
         }
     }
 }

@@ -126,7 +126,7 @@ fn modules_index_ssr_lists_overview_tiles_and_every_module() {
         "Modules Hub omits duplicated intro subtitle"
     );
     assert!(
-        !html.contains("data-testid=\"docs-sidebar-desktop\""),
+        html.contains("data-sidebar-collapsed=\"true\""),
         "Modules Hub collapses desktop sidebar by default"
     );
     assert!(

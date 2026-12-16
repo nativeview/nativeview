@@ -374,3 +374,125 @@ fn ios_dynamic_island_safe_area_survives_mobile_measure_rebuild_and_clears_navba
         theme_rect.y
     );
 }
+
+#[test]
+fn set_props_skips_same_route_and_navigates_in_place_without_surface_rebuild() {
+    use nativeview_abi::{NvMapEntry, NvPropsRef, NvValue};
+    use nativeview_tables::tables::{Display, Layout};
+
+    let set_route = |module: &mut DocsSiteModule, route: &str| {
+        let entries = [NvMapEntry::new("route", NvValue::from_str(route))];
+        // SAFETY: `entries` outlives the synchronous `set_props` call.
+        module.set_props(unsafe { NvPropsRef::from_slice(&entries) })
+    };
+
+    let mut module = DocsSiteModule::with_host(SurfaceId::ROOT, DocsHost::headless(true));
+    let _ = module.render(FrameId(1));
+    let root_id = module
+        .surface()
+        .store()
+        .find_by_test_id("docs-root")
+        .expect("docs-root mounted");
+
+    // Startup prime_initial_frame sends {"route": "/"} right after create(): must early-out
+    // with zero rebuild.
+    assert!(
+        !set_route(&mut module, "/"),
+        "set_props with unchanged route must return false and skip rebuild"
+    );
+    assert_eq!(
+        module.surface().store().find_by_test_id("docs-root"),
+        Some(root_id),
+        "docs-root NodeId must be preserved on no-op set_props"
+    );
+
+    // Navigating to /docs/getting-started/quickstart must navigate in place via DocsStateHandle
+    // without rebuilding the ReactiveSurface.
+    let t_nav = Instant::now();
+    assert!(
+        set_route(&mut module, "/docs/getting-started/quickstart"),
+        "set_props to new route must return true"
+    );
+    let _ = module.render(FrameId(2));
+    let nav_quickstart_ms = t_nav.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(
+        module.surface().store().find_by_test_id("docs-root"),
+        Some(root_id),
+        "docs-root NodeId must be preserved on in-place route navigation"
+    );
+    let qs_nodes = module.surface().store().live_nodes().count();
+    let qs_effects = module
+        .surface()
+        .runtime()
+        .devtools_graph_snapshot()
+        .effects
+        .len();
+    let qs_data_attrs = module
+        .surface()
+        .store()
+        .live_nodes()
+        .filter(|&id| module.surface().store().has::<HtmlDataAttrs>(id))
+        .count();
+    let sidebar_id = module
+        .surface()
+        .store()
+        .find_by_test_id("docs-sidebar-desktop")
+        .expect("desktop sidebar mounted");
+
+    // Navigating into /docs/modules (collapsed sidebar by default) must keep docs-sidebar-desktop
+    // mounted with Display::None instead of unmounting 50+ sidebar rows.
+    let t_mod = Instant::now();
+    assert!(set_route(&mut module, "/docs/modules"));
+    let _ = module.render(FrameId(3));
+    let nav_modules_ms = t_mod.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(
+        module.surface().store().find_by_test_id("docs-sidebar-desktop"),
+        Some(sidebar_id),
+        "desktop sidebar must stay mounted on /docs/modules"
+    );
+    assert_eq!(
+        module
+            .surface()
+            .store()
+            .try_row::<Layout>(sidebar_id)
+            .map(|l| l.display()),
+        Some(Display::None),
+        "desktop sidebar must hide via Display::None on /docs/modules"
+    );
+
+    // Navigating back to /docs/getting-started/quickstart reuses the exact same mounted sidebar.
+    let t_back = Instant::now();
+    assert!(set_route(&mut module, "/docs/getting-started/quickstart"));
+    let _ = module.render(FrameId(4));
+    let nav_back_ms = t_back.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(
+        module.surface().store().find_by_test_id("docs-sidebar-desktop"),
+        Some(sidebar_id),
+        "desktop sidebar must be reused on return to quickstart"
+    );
+    assert_ne!(
+        module
+            .surface()
+            .store()
+            .try_row::<Layout>(sidebar_id)
+            .map(|l| l.display()),
+        Some(Display::None),
+        "desktop sidebar must be visible again on quickstart"
+    );
+    let back_effects = module
+        .surface()
+        .runtime()
+        .devtools_graph_snapshot()
+        .effects
+        .len();
+
+    eprintln!(
+        "[perf/docs_site] quickstart: live_nodes={qs_nodes} live_effects={qs_effects} html_data_attrs={qs_data_attrs} nav_ms={nav_quickstart_ms:.2} | ->modules_ms={nav_modules_ms:.2} | ->quickstart_ms={nav_back_ms:.2} back_effects={back_effects}"
+    );
+
+    #[cfg(not(feature = "web"))]
+    assert!(
+        qs_data_attrs <= 1,
+        "non-web docs-site build must emit 0 markdown/docs HtmlDataAttrs rows (got {qs_data_attrs})"
+    );
+}

@@ -19,10 +19,12 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{Separator, link_href_modifier, with_subtle_nav_states};
+#[cfg(feature = "web")]
 use nativeview_view::modifier::table_fn;
 use nativeview_view::{
     component, define_split_view, AnyView, AriaProps, LazyView, ModifierList, Node, Text, View,
 };
+#[cfg(feature = "web")]
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 use crate::benchmarks::BenchmarksPage;
@@ -46,6 +48,7 @@ define_split_view!(download_page_split, "docs_download", || {
 pub(crate) fn hard_nav_link_mod(href: String) -> ModifierList {
     let mut mods = ModifierList::new();
     mods.push(link_href_modifier(href));
+    #[cfg(feature = "web")]
     mods.push(table_fn(|tx, node| {
         tx.edit::<HtmlDataAttrs>(node)
             .entries(Some(&DataAttrList::from_pairs(vec![(
