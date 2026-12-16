@@ -1,0 +1,54 @@
+[package]
+name = "nativeview-widgets-chrono-archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Experimental opt-in compiler from NvSceneView to Apple 0xD1561A71 .chrono-timeline DisplayList Protobuf archives"
+publish = false
+
+[features]
+default = []
+# Opt-in full-app headless Taffy layout + ReactiveSurface publisher for on-device main-app
+# or server-side compilation (never enabled in default `.appex` DAG).
+layout = [
+    "dep:nativeview-app",
+    "dep:nativeview-engine",
+    "dep:nativeview-layout",
+    "dep:nativeview-reactive",
+    "dep:nativeview-runtime",
+    "dep:nativeview-view",
+]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-adaptive-paint = { workspace = true }
+nativeview-blur = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-charts = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-date-text = { workspace = true }
+nativeview-gauge = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-image = { workspace = true }
+nativeview-linking = { workspace = true }
+nativeview-motion = { workspace = true }
+nativeview-paint-effects = { workspace = true }
+nativeview-progress = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-toggle = { workspace = true }
+nativeview-widgets = { workspace = true }
+
+nativeview-app = { workspace = true, optional = true }
+nativeview-engine = { version = "=0.1.0", path = "../../../core/engine", default-features = false, optional = true }
+nativeview-layout = { version = "=0.1.0", path = "../../../core/layout", features = ["taffy"], optional = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-runtime = { version = "=0.1.0", path = "../../../core/runtime", default-features = false, optional = true }
+nativeview-view = { version = "=0.1.0", path = "../../../core/view", default-features = false, optional = true }
+
+[dev-dependencies]
+nativeview-style = { workspace = true }
+
+[lints]
+workspace = true

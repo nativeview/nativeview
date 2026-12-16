@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Experimental Apple `.chrono-timeline` widget compiler
+
+- Added an opt-in experimental compiler (`packages/modules/widgets/chrono-archive`, strictly isolated from App Store widget targets) that compiles laid-out `NvSceneView` trees directly into Apple `.chrono-timeline` `DisplayList` Protobuf archives, including `nv.motion` continuous `@keyframes` animations, `nv.chrono.effect` 3D perspective / live backdrop refraction / variable blur / metaballs, vector controls, and `ArchivableButtonAppIntentModifier` / `ArchivableLinkModifier` hotspots.
+- Added an experimental iOS Simulator demo (`examples/chrono-widgets-demo`) running full `view!` / `TypedStyle` / Taffy apps as iOS Home Screen widgets in both on-device compilation and localhost HTTP streaming modes.
+
 ## Docs browser startup
 
 - Browser hosts install the split-WASM loader through the same Web runtime whether they use its full session or mount their own app through Direct-FFI.

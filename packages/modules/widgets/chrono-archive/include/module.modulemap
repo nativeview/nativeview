@@ -1,0 +1,4 @@
+module CNvChronoInterceptor {
+    header "nv/widgets/chrono_archive/interceptor.h"
+    export *
+}

@@ -1,0 +1,45 @@
+[workspace]
+
+[package]
+name = "nativeview-example-chrono-widgets-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "nv_chrono_widgets_demo"
+crate-type = ["rlib", "staticlib"]
+
+[[bin]]
+name = "chrono-widgets-server"
+path = "src/bin/server.rs"
+
+[dependencies]
+nativeview-abi = { path = "../../packages/core/abi", default-features = false }
+nativeview-adaptive-paint = { path = "../../packages/modules/adaptive-paint" }
+nativeview-canvas = { path = "../../packages/modules/canvas" }
+nativeview-codec = { path = "../../packages/core/codec" }
+nativeview-gauge = { path = "../../packages/modules/gauge" }
+nativeview-hash = { path = "../../packages/core/hash" }
+nativeview-linking = { path = "../../packages/modules/linking" }
+nativeview-motion = { path = "../../packages/modules/motion" }
+nativeview-progress = { path = "../../packages/modules/progress" }
+nativeview-store = { path = "../../packages/core/store" }
+nativeview-style = { path = "../../packages/core/style" }
+nativeview-tables = { path = "../../packages/core/tables" }
+nativeview-view = { path = "../../packages/core/view", default-features = false, features = ["macros"] }
+nativeview-widgets = { path = "../../packages/modules/widgets" }
+nativeview-widgets-chrono-archive = { path = "../../packages/modules/widgets/chrono-archive", features = ["layout"] }
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

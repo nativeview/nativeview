@@ -9032,6 +9032,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-widgets-chrono-archive"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-adaptive-paint",
+ "nativeview-app",
+ "nativeview-blur",
+ "nativeview-canvas",
+ "nativeview-charts",
+ "nativeview-codec",
+ "nativeview-date-text",
+ "nativeview-engine",
+ "nativeview-gauge",
+ "nativeview-hash",
+ "nativeview-image",
+ "nativeview-layout",
+ "nativeview-linking",
+ "nativeview-motion",
+ "nativeview-paint-effects",
+ "nativeview-progress",
+ "nativeview-reactive",
+ "nativeview-runtime",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-svg",
+ "nativeview-tables",
+ "nativeview-toggle",
+ "nativeview-view",
+ "nativeview-widgets",
+]
+
+[[package]]
 name = "nativeview-widgets-macros"
 version = "0.1.0"
 dependencies = [
