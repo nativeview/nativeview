@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use nativeview_abi::{
-    DirectHostRegistry, NvGuestAbiInfo, SurfaceId, SurfaceToken, MAX_HOST_RPC_PAYLOAD_BYTES,
-    NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
+    DirectHostRegistry, EventBatchBuf, NvGuestAbiInfo, SurfaceId, SurfaceToken,
+    MAX_HOST_RPC_PAYLOAD_BYTES, NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
 };
 use nativeview_tables::tables::core_tables_schema_hash;
 use nv_runtime::direct::wire_dispatch::{DirectWireDispatchConfig, DirectWireDispatcher};
@@ -99,6 +99,9 @@ impl GuestVm {
             override_buf: Vec::new(),
             emitted_buf: Vec::new(),
             ev_wire_buf: Vec::new(),
+            ev_batch_buf: EventBatchBuf::new(),
+            scratch_ptr: 0,
+            scratch_cap: 0,
         };
         init_guard.armed = false;
 

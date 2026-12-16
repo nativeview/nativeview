@@ -183,7 +183,7 @@
   } else {
     _rawPointerHandledRelease = NO;
   }
-  [self _finishRawDispatch:changed];
+  [self _finishRawDispatch:changed outcome:outcome];
   return outcome;
 }
 
@@ -192,10 +192,10 @@
   return _session.dispatch_events_ex(_rawPointerEvents.batch(), changed, &disposition, outcome) == NV_RUNTIME_OK;
 }
 
-- (void)_finishRawDispatch:(bool)changed {
+- (void)_finishRawDispatch:(bool)changed outcome:(uint32_t)outcome {
   if (changed) [self syncNativeViewsFromHost];
   if (_tornDown) return;
-  [self drainEmittedEvents];
+  if (changed || outcome != 0u) [self drainEmittedEvents];
 }
 
 - (BOOL)_consumeRawPointerRelease {
@@ -259,7 +259,7 @@
   }
   bool changed = false;
   if (![self _dispatchRawEvents:outcome changed:&changed] || _tornDown) return NO;
-  [self _finishRawDispatch:changed];
+  [self _finishRawDispatch:changed outcome:*outcome];
   return !_tornDown;
 }
 

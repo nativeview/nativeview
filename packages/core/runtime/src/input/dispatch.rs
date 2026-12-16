@@ -108,15 +108,17 @@ impl RuntimeInner {
         close_done: &mut bool,
     ) -> InputDispatchOutcome {
         let prepared = self.prepare_pointer_batch(events);
-        let mut outcome = match prepared.batch {
+        let (mut outcome, dispatched_to_app) = match prepared.batch {
             None => self.dispatch_normed_events_with_outcome(surface_id, events, close_done),
             Some(batch) => {
-                let outcome = self.dispatch_normed_events_with_outcome(surface_id, batch.as_validated(), close_done);
+                let res = self.dispatch_normed_events_with_outcome(surface_id, batch.as_validated(), close_done);
                 self.recycle_pointer_batch(batch);
-                outcome
+                res
             }
         };
-        self.apply_pointer_capture_requests();
+        if dispatched_to_app {
+            self.apply_pointer_capture_requests();
+        }
         outcome.pointer = prepared.outcome;
         outcome.scene_dirty |= prepared.scene_dirty;
         outcome.gesture_pending = prepared.gesture_pending;
@@ -128,7 +130,7 @@ impl RuntimeInner {
         surface_id: SurfaceId,
         events: ValidatedEvents<'_>,
         close_done: &mut bool,
-    ) -> InputDispatchOutcome {
+    ) -> (InputDispatchOutcome, bool) {
         let mut dirty = false;
         let mut scene_dirty = false;
         let mut disposition = Disposition::PassThrough;
@@ -218,7 +220,9 @@ impl RuntimeInner {
         } else {
             events
         };
+        let mut dispatched_to_app = false;
         if !app_events.is_empty() {
+            dispatched_to_app = true;
             if self.state.default_actions.is_empty() {
                 let (app_dirty, app_disp) = self.dispatch_app_fast_no_default_actions(app_events, close_done);
                 dirty |= app_dirty;
@@ -241,6 +245,7 @@ impl RuntimeInner {
         if !self.state.input_synthetic_scratch.is_empty() {
             let mut synthetic = std::mem::take(&mut self.state.input_synthetic_scratch);
             if let Some(app) = self.app.as_mut() {
+                dispatched_to_app = true;
                 dirty |= app.dispatch_events(synthetic.as_validated());
                 let _ = app.take_close_request();
                 let _ = app.take_key_outcome();
@@ -252,13 +257,16 @@ impl RuntimeInner {
         if prevent_default && !disposition.prevents_default() {
             disposition = Disposition::ConsumedPreventDefault;
         }
-        InputDispatchOutcome {
-            dirty,
-            scene_dirty,
-            disposition,
-            pointer: nativeview_layout::PointerOutcomeFlags::empty(),
-            gesture_pending: false,
-        }
+        (
+            InputDispatchOutcome {
+                dirty,
+                scene_dirty,
+                disposition,
+                pointer: nativeview_layout::PointerOutcomeFlags::empty(),
+                gesture_pending: false,
+            },
+            dispatched_to_app,
+        )
     }
 
     /// Fast path when `default_actions` is empty: splits only on close-request keys and runs

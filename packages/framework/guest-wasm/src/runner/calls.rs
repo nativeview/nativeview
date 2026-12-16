@@ -95,6 +95,9 @@ pub(crate) struct GuestVm {
     pub(crate) override_buf: Vec<u8>,
     pub(crate) emitted_buf: Vec<u8>,
     pub(crate) ev_wire_buf: Vec<u8>,
+    pub(crate) ev_batch_buf: EventBatchBuf,
+    pub(crate) scratch_ptr: u32,
+    pub(crate) scratch_cap: u32,
 }
 
 impl GuestVm {
@@ -125,6 +128,8 @@ impl GuestVm {
             .record_call(self.memory_bytes(), budget, self.fuel_remaining());
     }
 
+    /// Allocates a temporary buffer in guest linear memory (for infrequent or large payloads like
+    /// `set_props` / `restore_state` that should not stay pinned in the reusable scratch buffer).
     fn copy_to_guest(&mut self, op: &'static str, bytes: &[u8]) -> Option<(u32, u32)> {
         if bytes.is_empty() {
             return Some((0, 0));
@@ -154,6 +159,66 @@ impl GuestVm {
             return None;
         }
         Some((ptr, len))
+    }
+
+    /// Copies `bytes` into a reusable grow-only allocation in guest linear memory, avoiding
+    /// per-event `nv_hybrid_alloc` + `nv_hybrid_free` WASM crossings in steady state.
+    fn stage_in_guest_scratch(&mut self, op: &'static str, bytes: &[u8]) -> Option<(u32, u32)> {
+        if bytes.is_empty() {
+            return Some((0, 0));
+        }
+        let len = u32::try_from(bytes.len()).ok()?;
+        if self.scratch_ptr == 0 || len > self.scratch_cap {
+            if self.scratch_ptr != 0 && self.scratch_cap != 0 {
+                let old_ptr = core::mem::take(&mut self.scratch_ptr);
+                let old_cap = core::mem::take(&mut self.scratch_cap);
+                if !self.free_in_guest(old_ptr, old_cap) {
+                    return None;
+                }
+            }
+            let target_cap = if len <= 256 { 256 } else { len };
+            let (ptr, cap) = match self.backend.call_alloc(target_cap) {
+                Ok(p) if p != 0 => (p, target_cap),
+                Ok(_) if target_cap != len => match self.backend.call_alloc(len) {
+                    Ok(p) if p != 0 => (p, len),
+                    Ok(_) => {
+                        self.record_custom_trap(
+                            GuestTrapKind::MemoryLimit,
+                            op,
+                            "guest nv_hybrid_alloc returned null",
+                        );
+                        return None;
+                    }
+                    Err(trap) => {
+                        self.record_backend_trap(op, trap);
+                        return None;
+                    }
+                },
+                Ok(_) => {
+                    self.record_custom_trap(
+                        GuestTrapKind::MemoryLimit,
+                        op,
+                        "guest nv_hybrid_alloc returned null",
+                    );
+                    return None;
+                }
+                Err(trap) => {
+                    self.record_backend_trap(op, trap);
+                    return None;
+                }
+            };
+            self.scratch_ptr = ptr;
+            self.scratch_cap = cap;
+        }
+        if !self.backend.write_linear_mem(self.scratch_ptr, bytes) {
+            self.record_custom_trap(
+                GuestTrapKind::InvalidAbiOutput,
+                op,
+                "alloc pointer out of linear memory bounds",
+            );
+            return None;
+        }
+        Some((self.scratch_ptr, len))
     }
 
     fn free_in_guest(&mut self, ptr: u32, len: u32) -> bool {
@@ -227,29 +292,24 @@ impl GuestVm {
     }
 
     pub(crate) fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
-        if self.is_trapped() || self.handle == 0 {
+        if self.is_trapped() || self.handle == 0 || events.is_empty() {
             return DispatchResult::empty();
         }
         self.ev_wire_buf.clear();
-        if !events.is_empty() {
-            let mut batch = EventBatchBuf::with_capacity(events.len(), 0);
-            batch.extend_from_validated(events);
-            if batch.try_encode_wire(&mut self.ev_wire_buf).is_err() {
-                return DispatchResult::empty();
-            }
+        self.ev_batch_buf.clear();
+        self.ev_batch_buf.extend_from_validated(events);
+        if self.ev_batch_buf.try_encode_wire(&mut self.ev_wire_buf).is_err() {
+            return DispatchResult::empty();
         }
         self.set_fuel(self.limits.call_fuel);
         let wire_copy = core::mem::take(&mut self.ev_wire_buf);
-        let Some((ptr, len)) = self.copy_to_guest("nv_guest_dispatch", &wire_copy) else {
+        let Some((ptr, len)) = self.stage_in_guest_scratch("nv_guest_dispatch", &wire_copy) else {
             self.ev_wire_buf = wire_copy;
             return DispatchResult::empty();
         };
         self.ev_wire_buf = wire_copy;
         match self.backend.call_dispatch(self.handle, ptr, len) {
             Ok(bits) => {
-                if !self.free_in_guest(ptr, len) {
-                    return DispatchResult::empty();
-                }
                 self.sync_telemetry(self.limits.call_fuel);
                 DispatchResult::from_bits_truncate(bits)
             }
@@ -431,7 +491,13 @@ impl GuestVm {
             return false;
         }
         self.set_fuel(self.limits.call_fuel);
-        let Some((ptr, len)) = self.copy_to_guest("nv_guest_direct_msg", payload) else {
+        const MAX_SCRATCH_DIRECT_MSG: usize = 4096;
+        let use_scratch = payload.len() <= MAX_SCRATCH_DIRECT_MSG;
+        let Some((ptr, len)) = (if use_scratch {
+            self.stage_in_guest_scratch("nv_guest_direct_msg", payload)
+        } else {
+            self.copy_to_guest("nv_guest_direct_msg", payload)
+        }) else {
             return false;
         };
         match self.backend.call_direct_msg(
@@ -444,7 +510,7 @@ impl GuestVm {
             len,
         ) {
             Ok(v) => {
-                if !self.free_in_guest(ptr, len) {
+                if !use_scratch && !self.free_in_guest(ptr, len) {
                     return false;
                 }
                 v != 0
@@ -492,12 +558,22 @@ impl GuestVm {
     /// Cleanly destroys the guest instance (only when not trapped) and unconditionally tears down
     /// host Direct-FFI sessions, in-flight async ops, and generation fences.
     pub(crate) fn destroy_and_teardown(&mut self) {
-        if self.handle != 0 && !self.is_trapped() {
-            let h = core::mem::take(&mut self.handle);
-            self.set_fuel(self.limits.call_fuel);
-            let _ = self.backend.call_destroy(h);
+        if !self.is_trapped() {
+            if self.scratch_ptr != 0 && self.scratch_cap != 0 {
+                let ptr = core::mem::take(&mut self.scratch_ptr);
+                let cap = core::mem::take(&mut self.scratch_cap);
+                self.set_fuel(self.limits.call_fuel);
+                let _ = self.backend.call_free(ptr, cap);
+            }
+            if self.handle != 0 {
+                let h = core::mem::take(&mut self.handle);
+                self.set_fuel(self.limits.call_fuel);
+                let _ = self.backend.call_destroy(h);
+            }
         } else {
             self.handle = 0;
+            self.scratch_ptr = 0;
+            self.scratch_cap = 0;
         }
         self.teardown_host_resources();
     }
