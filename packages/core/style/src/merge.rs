@@ -34,8 +34,6 @@ impl TypedStyle {
             || self.box_shadows.is_some()
             || self.overflow_axes != 0
             || self.background_fill.is_some()
-            || self.drop_shadow.is_some()
-            || self.background_pattern.is_some()
             || self.clip_path.is_some()
             || self.border_shape.is_some()
     }
@@ -185,9 +183,6 @@ impl TypedStyle {
         }
         if let Some(v) = other.transform { self.transform = Some(v); }
         if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
-        if let Some(v) = other.drop_shadow { self.drop_shadow = Some(v); }
-        if let Some(v) = other.background_pattern { self.background_pattern = Some(v); }
-        if let Some(v) = other.backdrop_filter { self.backdrop_filter = Some(v); }
         if let Some(ref v) = other.clip_path { self.clip_path = Some(v.clone()); }
         match (&mut self.border_shape, &other.border_shape) {
             (dst, Some(v)) => *dst = Some(v.clone()),

@@ -94,7 +94,7 @@
 //! | `tui` | Terminal cell-grid backend (`TuiBackend`), 20 TUI module leaves, and motion hooks | [`backends::tui`](https://docs.rs/nativeview-backend-tui), [`tui`](crate::tui), [`layout`](https://docs.rs/nativeview-layout) |
 //! | `web-core` | Minimal Web DOM backend, runtime, and islands without optional `web-*` module presets or `ssr` | [`web`](crate::web), [`backends::web`](https://docs.rs/nativeview-backend-web), [`backends::web_runtime`](https://docs.rs/nativeview-backend-web-runtime) |
 //! | `web-hydrate` | Opt-in positional SSR DOM hydration on top of `web-core` (zero `ssr`/`base64` dependency) | `web-core` + `hydrate` |
-//! | `web` | Standard browser WASM DOM preset (`web-core` + `web-html`, `web-accessibility`, `web-link`, `web-image`, `web-svg`, `web-motion`, `web-controls`) | [`web`](crate::web), [`backends::web`](https://docs.rs/nativeview-backend-web), [`backends::web_runtime`](https://docs.rs/nativeview-backend-web-runtime) |
+//! | `web` | Standard browser WASM DOM preset (`web-core` + `web-html`, `web-accessibility`, `web-link`, `web-image`, `web-svg`, `web-motion`, `web-paint-effects`, `web-controls`) | [`web`](crate::web), [`backends::web`](https://docs.rs/nativeview-backend-web), [`backends::web_runtime`](https://docs.rs/nativeview-backend-web-runtime) |
 //! | `ssr` | Semantic HTML5 SSR, out-of-order streaming Declarative Shadow DOM SSR over Hyper, and 0ms snapshots (enables `web`) | [`ssr`](https://docs.rs/nativeview-ssr), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`query`](https://docs.rs/nativeview-query) |
 //! | `rpc` / `rpc-web` / `rpc-wasip2` / `rpc-wire` | Integer-keyed CBOR RPC across Hyper, Fetch, WASI-P2, and QUIC/WT/WSS | [`rpc`](https://docs.rs/nativeview-rpc), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`http_web`](https://docs.rs/nativeview-http-web), [`http_wasip2`](https://docs.rs/nativeview-http-wasip2) |
 //! | `query` | Flat-SoA reactive query cache, optimistic layers, and `NV0Q` hydration | [`query`](https://docs.rs/nativeview-query), [`query_view`](https://docs.rs/nativeview-query-view) |
@@ -438,6 +438,12 @@ pub mod modules {
     /// Web DOM & SSR leaf adapter for `nv.motion` (`MotionWebSystem`).
     #[cfg(feature = "web-motion")]
     pub use nativeview_motion_web as motion_web;
+    /// Style tables and builders for drop shadows, background patterns, and backdrop filters.
+    #[cfg(feature = "web-paint-effects")]
+    pub use nativeview_paint_effects as paint_effects;
+    /// Web stylesheet adapters for the paint effects module.
+    #[cfg(feature = "web-paint-effects")]
+    pub use nativeview_paint_effects_web as paint_effects_web;
     /// Determinate and indeterminate progress indicator module.
     #[cfg(any(feature = "ui", feature = "desktop", feature = "tui", feature = "web-controls"))]
     pub use nativeview_progress as progress;

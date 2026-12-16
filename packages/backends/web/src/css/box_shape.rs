@@ -416,7 +416,7 @@ pub(crate) struct ShapePatchCtx {
 
 impl ShapePatchCtx {
     /// Context for a patch with Visual write mask `vm` on a node with base facts `node`.
-    pub(crate) fn new(vm: Option<&[u32]>, clip_patched: bool, node: crate::patch_css::PatchNodeCtx) -> Self {
+    pub(crate) fn new(vm: Option<&[u32]>, clip_patched: bool, node: crate::patch_css::PatchNodeCtx<'_>) -> Self {
         let written = |f: fn(&[u32]) -> bool| vm.is_some_and(f);
         Self {
             owns_clip_path: !clip_patched && !node.clip_path,

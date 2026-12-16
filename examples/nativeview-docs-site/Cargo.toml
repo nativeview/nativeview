@@ -39,6 +39,7 @@ web = [
     "dep:nativeview-gauge-web",
     "dep:nativeview-gestures-web",
     "dep:nativeview-image-web",
+    "dep:nativeview-paint-effects-web",
     "dep:nativeview-inspector-web",
     "dep:nativeview-island-web",
     "dep:nativeview-linking-web",
@@ -85,6 +86,7 @@ nativeview-charts-web = { workspace = true, optional = true }
 nativeview-gauge-web = { workspace = true, optional = true }
 nativeview-gestures-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
+nativeview-paint-effects-web = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, features = ["view", "style", "gestures"] }

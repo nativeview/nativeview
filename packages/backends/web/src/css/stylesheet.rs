@@ -548,15 +548,24 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     let composed_hpad = node_needs_composed_hpad(store, id);
     let include_compositor = node_uses_stylesheet_compositor(store, id);
     out.compositor_in_stylesheet = include_compositor;
-    let patch_node = crate::patch_css::PatchNodeCtx::of(store, id, composed_hpad);
+    let patch_node = crate::patch_css::PatchNodeCtx::of(store, id, composed_hpad, systems);
     let mut decls = String::new();
-    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, &mut decls);
     let struct_mask = active & systems.structural_css_mask();
-    if struct_mask != 0 {
-        systems.for_each_in_mask(struct_mask, |sys| {
-            sys.write_structural_css(store, id, id_scope, &mut decls);
-        });
-    }
+    write_store_node_css_scoped_opts(
+        store,
+        id,
+        include_compositor,
+        id_scope,
+        composed_hpad,
+        |decls| {
+            if struct_mask != 0 {
+                systems.for_each_in_mask(struct_mask, |sys| {
+                    sys.write_structural_css(store, id, id_scope, decls);
+                });
+            }
+        },
+        &mut decls,
+    );
     if !decls.is_empty() {
         let cls = format_content_class_with(naming, "n", "_n", &[decls.as_bytes()]);
         if allow_new || has_rule(&cls) {

@@ -279,6 +279,12 @@ web-motion = [
     "dep:nativeview-motion-web",
 ]
 
+web-paint-effects = [
+    "web-core",
+    "dep:nativeview-paint-effects",
+    "dep:nativeview-paint-effects-web",
+]
+
 web-controls = [
     "web-core",
     "dep:nativeview-button",
@@ -315,6 +321,7 @@ web = [
     "web-image",
     "web-svg",
     "web-motion",
+    "web-paint-effects",
     "web-controls",
 ]
 
@@ -550,6 +557,8 @@ nativeview-linking-web = { workspace = true, optional = true }
 nativeview-media-fit = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, optional = true }
 nativeview-motion-web = { workspace = true, optional = true }
+nativeview-paint-effects = { workspace = true, features = ["style"], optional = true }
+nativeview-paint-effects-web = { workspace = true, optional = true }
 nativeview-progress = { workspace = true, optional = true }
 nativeview-progress-skia = { workspace = true, optional = true }
 nativeview-progress-tui = { workspace = true, optional = true }

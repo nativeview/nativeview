@@ -6,10 +6,10 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackdropFilter, BackgroundFillRes, BackgroundPattern,
-    BackgroundPatternRef, BoxShadows, ColorSchemeHint, CornerCurve, DropShadow, FontStyle,
+    is_translucent_opacity, BackgroundFillRes,
+    BoxShadows, ColorSchemeHint, CornerCurve, FontStyle,
     Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
-    OverscrollBehavior, PatternKind, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
+    OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
     TextContent, TextDecoration, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
     WordBreak,
 };
@@ -22,162 +22,6 @@ use crate::css::box_shape::{
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
-
-pub(crate) fn write_background_pattern_css(pat: BackgroundPatternRef<'_>, out: &mut String) {
-    let kind = pat.kind();
-    let c = ColorRgba::from(pat.color());
-    let spacing = pat.spacing();
-    let stroke = pat.stroke();
-    if kind != PatternKind::None
-        && c.a > 0
-        && spacing.is_finite()
-        && spacing > 0.0
-        && stroke.is_finite()
-        && stroke > 0.0
-    {
-        match kind {
-            PatternKind::None => {}
-            PatternKind::Dots => {
-                out.push_str("background-image:radial-gradient(");
-                c.write_css(out);
-                out.push(' ');
-                crate::css::write_px(stroke, out);
-                out.push_str(",transparent ");
-                crate::css::write_px(stroke, out);
-                out.push_str(");background-size:");
-                crate::css::write_px(spacing, out);
-                out.push(' ');
-                crate::css::write_px(spacing, out);
-                out.push(';');
-            }
-            PatternKind::Grid => {
-                out.push_str("background-image:linear-gradient(to right,");
-                c.write_css(out);
-                out.push(' ');
-                crate::css::write_px(stroke, out);
-                out.push_str(",transparent ");
-                crate::css::write_px(stroke, out);
-                out.push_str("),linear-gradient(to bottom,");
-                c.write_css(out);
-                out.push(' ');
-                crate::css::write_px(stroke, out);
-                out.push_str(",transparent ");
-                crate::css::write_px(stroke, out);
-                out.push_str(");background-size:");
-                crate::css::write_px(spacing, out);
-                out.push(' ');
-                crate::css::write_px(spacing, out);
-                out.push(';');
-            }
-            PatternKind::Stripes => {
-                let angle = if pat.angle_deg().is_finite() { pat.angle_deg() } else { 45.0 };
-                out.push_str("background-image:repeating-linear-gradient(");
-                write_compact_num(angle, out);
-                out.push_str("deg,");
-                c.write_css(out);
-                out.push_str(" 0,");
-                c.write_css(out);
-                out.push(' ');
-                crate::css::write_px(stroke, out);
-                out.push_str(",transparent ");
-                crate::css::write_px(stroke, out);
-                out.push_str(",transparent ");
-                crate::css::write_px(spacing, out);
-                out.push_str(");");
-            }
-            PatternKind::Rings => {
-                let cx = if pat.center_x().is_finite() { pat.center_x().clamp(0.0, 1.0) } else { 0.5 };
-                let cy = if pat.center_y().is_finite() { pat.center_y().clamp(0.0, 1.0) } else { 0.5 };
-                let gap = (spacing - stroke).max(0.0);
-                out.push_str("background-image:repeating-radial-gradient(circle at ");
-                write_compact_num(cx * 100.0, out);
-                out.push_str("% ");
-                write_compact_num(cy * 100.0, out);
-                out.push_str("%,transparent 0,transparent ");
-                crate::css::write_px(gap, out);
-                out.push(',');
-                c.write_css(out);
-                out.push(' ');
-                crate::css::write_px(gap, out);
-                out.push(',');
-                c.write_css(out);
-                out.push(' ');
-                crate::css::write_px(spacing, out);
-                out.push_str(");");
-            }
-        }
-    }
-
-    let ms = pat.mask_start();
-    let me = pat.mask_end();
-    if ms.is_finite() && me.is_finite() && me > ms {
-        let angle = if pat.mask_angle_deg().is_finite() { pat.mask_angle_deg() } else { 180.0 };
-        let s_pct = ms.clamp(0.0, 1.0) * 100.0;
-        let e_pct = me.clamp(0.0, 1.0) * 100.0;
-        for prop in ["mask-image:", "-webkit-mask-image:"] {
-            out.push_str(prop);
-            out.push_str("linear-gradient(");
-            write_compact_num(angle, out);
-            out.push_str("deg,transparent ");
-            write_compact_num(s_pct, out);
-            out.push_str("%,#000 ");
-            write_compact_num(e_pct, out);
-            out.push_str("%);");
-        }
-    }
-}
-
-pub(crate) fn write_backdrop_filter_css(blur_radius: f32, saturate: f32, out: &mut String) {
-    let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
-    let sat = if saturate.is_finite() { saturate.max(0.0) } else { 1.0 };
-    let has_blur = blur > 0.0;
-    let has_sat = (sat - 1.0).abs() > 1e-4;
-    if !has_blur && !has_sat {
-        return;
-    }
-    for prop in ["backdrop-filter:", "-webkit-backdrop-filter:"] {
-        out.push_str(prop);
-        if has_blur {
-            out.push_str("blur(");
-            crate::css::write_px(blur, out);
-            out.push(')');
-        }
-        if has_sat {
-            if has_blur {
-                out.push(' ');
-            }
-            out.push_str("saturate(");
-            write_compact_num(sat * 100.0, out);
-            out.push_str("%)");
-        }
-        out.push(';');
-    }
-}
-
-pub(crate) fn write_drop_shadow_css(
-    offset_x: f32,
-    offset_y: f32,
-    blur_radius: f32,
-    color: Rgba,
-    out: &mut String,
-) {
-    let c = ColorRgba::from(color);
-    if c.a == 0 {
-        return;
-    }
-    let ox = if offset_x.is_finite() { offset_x } else { 0.0 };
-    let oy = if offset_y.is_finite() { offset_y } else { 0.0 };
-    let blur = if blur_radius.is_finite() { blur_radius.max(0.0) } else { 0.0 };
-    out.push_str("filter:drop-shadow(");
-    crate::css::write_px(ox, out);
-    out.push(' ');
-    crate::css::write_px(oy, out);
-    out.push(' ');
-    crate::css::write_px(blur, out);
-    out.push(' ');
-    c.write_css(out);
-    out.push_str(");");
-}
 
 pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &mut String) {
     if !len_dp.is_finite() || len_dp <= 0.0 || axes == ScrollAxes::None {
@@ -305,7 +149,7 @@ pub(super) fn write_patch_corner_and_clip_css(
     clip_id: Option<nativeview_store::ResourceId>,
     border_shape_id: Option<nativeview_store::ResourceId>,
     store: Option<&NodeStore>,
-    node: crate::patch_css::PatchNodeCtx,
+    node: crate::patch_css::PatchNodeCtx<'_>,
     out: &mut String,
 ) {
     let has_border_shape_patch = border_shape_id.is_some();
@@ -340,6 +184,7 @@ pub(super) fn write_visual_and_typography_css(
     store: &NodeStore,
     id: NodeId,
     include_compositor: bool,
+    write_plugin_decls: impl FnOnce(&mut String),
     out: &mut String,
 ) {
     let sem = store
@@ -471,17 +316,7 @@ pub(super) fn write_visual_and_typography_css(
         }
     }
 
-    if let Some(ds) = store.try_row::<DropShadow>(id) {
-        write_drop_shadow_css(ds.offset_x(), ds.offset_y(), ds.blur_radius(), ds.color(), out);
-    }
-
-    if let Some(pat) = store.try_row::<BackgroundPattern>(id) {
-        write_background_pattern_css(pat, out);
-    }
-
-    if let Some(bf) = store.try_row::<BackdropFilter>(id) {
-        write_backdrop_filter_css(bf.blur_radius(), bf.saturate(), out);
-    }
+    write_plugin_decls(out);
 
     if let Some(sc) = store.try_row::<Scroll>(id) {
         match sc.axes() {

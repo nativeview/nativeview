@@ -486,7 +486,7 @@ fn compile_conditional_rules<'a, Q: CssConditionalQuery>(
     rules: impl Iterator<Item = (Q, RowPatchView<'a>)>,
     store: Option<&NodeStore>,
     omit_display: bool,
-    node: PatchNodeCtx,
+    node: PatchNodeCtx<'_>,
     naming: CssClassNaming,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
@@ -527,7 +527,7 @@ pub(crate) fn compile_node_container_rules_view_opts(
     store: Option<&NodeStore>,
     node_is_contents: bool,
     naming: CssClassNaming,
-    node: PatchNodeCtx,
+    node: PatchNodeCtx<'_>,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
     for rule in rules.iter_named() {
@@ -598,7 +598,7 @@ pub(crate) fn compile_node_media_rules_view_opts(
     rules: ResponsiveRulesView<'_>,
     store: Option<&NodeStore>,
     naming: CssClassNaming,
-    node: PatchNodeCtx,
+    node: PatchNodeCtx<'_>,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
     push_show_on_rules(show_on, naming, out);

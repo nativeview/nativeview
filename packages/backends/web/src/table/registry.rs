@@ -9,7 +9,7 @@ use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_engine::ext::slot_registry::SlotRegistryIter;
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
-use nativeview_store::{NodeId, NodeStore, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, RowPatchView, TableSet, TableSlot};
 
 use super::{WebSystemCommitCtx, WebTableEntry};
 use crate::stylesheet::ResolvedNodeStyle;
@@ -23,7 +23,7 @@ pub const DECORATION_ATTR: &str = "data-nv-decoration";
 /// dispatch masks and skips hooks a plugin does not implement.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WebTableCaps(u16);
+pub struct WebTableCaps(u32);
 
 impl WebTableCaps {
     /// No capability hooks enabled.
@@ -64,6 +64,8 @@ impl WebTableCaps {
     pub const FRAME_HOOKS: Self = Self(1 << 14);
     /// Plugin supplies class tokens without generating CSS rules.
     pub const CLASS_TOKENS: Self = Self(1 << 15);
+    /// Plugin implements [`WebTableSystem::write_patch_css`].
+    pub const PATCH_CSS: Self = Self(1 << 16);
     /// General rendering hooks. Controls, listeners, decorations and frame hooks are opt-in.
     pub const ALL: Self = Self(0x01FF).union(Self::CLASS_TOKENS);
 
@@ -215,6 +217,10 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Appends declarations directly into the node's shared structural CSS buffer before hashing.
     fn write_structural_css(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, _out: &mut String) {}
 
+    /// Emits stylesheet declarations for the system's table in a state, media, or container rule.
+    /// This also runs for rules targeting a table the node does not carry in its base style.
+    fn write_patch_css(&self, _store: &NodeStore, _patch: RowPatchView<'_>, _out: &mut String) {}
+
     /// Tokens for an existing stylesheet. Opt in with [`WebTableCaps::CLASS_TOKENS`].
     /// The renderer merges these with accepted rule classes and emits them even in
     /// inline-only fragments. Return an empty string to contribute nothing.
@@ -299,6 +305,7 @@ pub struct WebTableRegistry {
     style_providers: u128,
     class_tokens: u128,
     structural_css: u128,
+    patch_css: u128,
     remove_node: u128,
     ssr_slot: u128,
     ssr_text: u128,
@@ -329,6 +336,7 @@ impl WebTableRegistry {
             style_providers: 0,
             class_tokens: 0,
             structural_css: 0,
+            patch_css: 0,
             remove_node: 0,
             ssr_slot: 0,
             ssr_text: 0,
@@ -361,6 +369,7 @@ impl WebTableRegistry {
         self.style_providers = (self.style_providers & !bit) | if caps.contains(WebTableCaps::STYLE) { bit } else { 0 };
         self.class_tokens = (self.class_tokens & !bit) | if caps.contains(WebTableCaps::CLASS_TOKENS) { bit } else { 0 };
         self.structural_css = (self.structural_css & !bit) | if caps.contains(WebTableCaps::STRUCTURAL_CSS) { bit } else { 0 };
+        self.patch_css = (self.patch_css & !bit) | if caps.contains(WebTableCaps::PATCH_CSS) { bit } else { 0 };
         self.remove_node = (self.remove_node & !bit) | if caps.contains(WebTableCaps::REMOVE_NODE) { bit } else { 0 };
         self.ssr_slot = (self.ssr_slot & !bit) | if caps.contains(WebTableCaps::SSR_SLOT) { bit } else { 0 };
         self.ssr_text = (self.ssr_text & !bit) | if caps.contains(WebTableCaps::SSR_TEXT) { bit } else { 0 };
@@ -394,6 +403,12 @@ impl WebTableRegistry {
     #[inline] pub fn style_providers_mask(&self) -> u128 { self.style_providers }
     /// Bitmask of registered plugins implementing [`WebTableCaps::CLASS_TOKENS`].
     #[inline] pub fn class_tokens_mask(&self) -> u128 { self.class_tokens }
+    pub(crate) fn write_patch_css(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut String) {
+        if self.patch_css != 0 {
+            self.for_each_in_mask(self.patch_css, |system| system.write_patch_css(store, patch, out));
+        }
+    }
+
     /// Bitmask of registered plugins implementing [`WebTableCaps::STRUCTURAL_CSS`].
     #[inline] pub fn structural_css_mask(&self) -> u128 { self.structural_css }
     /// Bitmask of registered plugins implementing [`WebTableCaps::REMOVE_NODE`].

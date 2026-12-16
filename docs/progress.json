@@ -1279,6 +1279,21 @@
         ]
       },
       {
+        "id": "paint-effects",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "web": "cross-verified"
+        },
+        "example_platforms": [],
+        "disposition": "keep",
+        "summary": "Drop shadows, backdrop filters, geometric patterns and fade masks stored as sparse module tables and rendered as Web CSS.",
+        "gaps": [
+          "These style effects have Web rendering only."
+        ]
+      },
+      {
         "id": "progress",
         "category": "ui-primitive",
         "level": "L3",

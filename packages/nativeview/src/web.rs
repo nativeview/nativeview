@@ -3,7 +3,7 @@
 //!
 //! Normal NativeView web applications enable `nativeview` with `features = ["web"]`, which turns
 //! on the standard web capability systems (`web-html`, `web-accessibility`, `web-link`,
-//! `web-image`, `web-svg`, `web-motion`, and `web-controls`). Minimal builds can opt out by
+//! `web-image`, `web-svg`, `web-motion`, `web-paint-effects`, and `web-controls`). Minimal builds can opt out by
 //! selecting `default-features = false, features = ["web-core"]` plus only the specific `web-*`
 //! features they need, or by disabling defaults at runtime via
 //! [`WebAppConfig::with_default_systems`].
@@ -28,6 +28,7 @@ type WebTableRegistrar = Arc<dyn Fn(&mut WebTableRegistry) + Send + Sync>;
 /// - `nativeview-image-web` (`ImageWebSystem` for `<img>`)
 /// - `nativeview-svg-web` (`SvgWebSystem` for `<svg>`)
 /// - `nativeview-motion-web` (`MotionWebSystem` for CSS transitions, springs, keyframes)
+/// - `nativeview-paint-effects-web` (drop shadows, background patterns, and backdrop filters)
 /// - Standard UI control leaves (`Button`, `Pressable`, `Checkbox`, `ColorPicker`, `DatePicker`,
 ///   `Progress`, `SegmentedControl`, `Select`, `Slider`, `Stepper`, `TextInput`, `TimePicker`,
 ///   `Toggle`)
@@ -47,6 +48,8 @@ pub fn register_default_web_systems(registry: &mut WebTableRegistry) {
     registry.register(nativeview_svg_web::SvgWebSystem);
     #[cfg(feature = "web-motion")]
     registry.register(nativeview_motion_web::MotionWebSystem::new());
+    #[cfg(feature = "web-paint-effects")]
+    nativeview_paint_effects_web::register_paint_effects_web(registry);
     #[cfg(feature = "web-controls")]
     {
         registry.register(nativeview_button_web::ButtonWebSystem);
@@ -290,6 +293,7 @@ mod tests {
             feature = "web-image",
             feature = "web-svg",
             feature = "web-motion",
+            feature = "web-paint-effects",
             feature = "web-controls",
         ))]
         assert!(!with_defaults.table_registry().is_empty());

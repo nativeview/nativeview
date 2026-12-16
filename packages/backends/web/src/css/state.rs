@@ -263,7 +263,7 @@ pub(crate) fn compile_node_state_rules_view_opts(
     store: Option<&NodeStore>,
     guard_hover_media: bool,
     naming: CssClassNaming,
-    node: PatchNodeCtx,
+    node: PatchNodeCtx<'_>,
     out: &mut Vec<CompiledStateRule>,
 ) {
     if rules.is_empty() {

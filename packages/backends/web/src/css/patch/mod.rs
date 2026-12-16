@@ -9,7 +9,7 @@ use nativeview_store::{
     prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, Word,
 };
 use nativeview_tables::tables::{
-    BackdropFilter, BackgroundFillRes, BoxShadows, DropShadow, GridItem, GridLayout, GridTracks,
+    BackgroundFillRes, BoxShadows, GridItem, GridLayout, GridTracks,
     Interaction, Isolation, Layout, Scroll, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
@@ -30,8 +30,9 @@ fn write_grid_line_css(g: GridLine, out: &mut String) {
 }
 
 /// Base-style facts of the node a state/conditional patch applies to.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct PatchNodeCtx {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PatchNodeCtx<'a> {
+    systems: Option<&'a crate::WebTableRegistry>,
     /// Horizontal padding composes with the inline-start inset (see `layout::emit_layout_decls`).
     pub(crate) composed_hpad: bool,
     /// The base `Visual::border_shape` is [`BoxShapeWebTier::CustomHybrid`]: its border color
@@ -41,10 +42,11 @@ pub(crate) struct PatchNodeCtx {
     pub(crate) clip_path: bool,
 }
 
-impl PatchNodeCtx {
-    pub(crate) fn of(store: &NodeStore, id: nativeview_store::NodeId, composed_hpad: bool) -> Self {
+impl<'a> PatchNodeCtx<'a> {
+    pub(crate) fn of(store: &NodeStore, id: nativeview_store::NodeId, composed_hpad: bool, systems: &'a crate::WebTableRegistry) -> Self {
         let vis = store.try_row::<Visual>(id);
         Self {
+            systems: Some(systems),
             composed_hpad,
             custom_border_shape: vis
                 .filter(|v| !v.border_shape().is_none())
@@ -76,10 +78,6 @@ struct PatchedTables<'a> {
     scw: &'a [Word],
     scm: &'a [u32],
     has_sc: bool,
-    dsw: &'a [Word],
-    has_ds: bool,
-    bfw: &'a [Word],
-    has_bf: bool,
     bg_fill_id: Option<ResourceId>,
     box_shadows_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
@@ -235,7 +233,7 @@ fn emit_visual_decls(vw: &[Word], vm: &[u32], custom_border_shape: bool, out: &m
 fn emit_row_patch_decls(
     t: PatchedTables<'_>,
     store: Option<&NodeStore>,
-    node: PatchNodeCtx,
+    node: PatchNodeCtx<'_>,
     out: &mut String,
 ) {
     if t.has_l {
@@ -345,33 +343,6 @@ fn emit_row_patch_decls(
         }
     }
 
-    if t.has_ds {
-        let color = DropShadow::COLOR.get(t.dsw);
-        if color.a() == 0 {
-            out.push_str("filter:none;");
-        } else {
-            crate::css::paint::write_drop_shadow_css(
-                DropShadow::OFFSET_X.get(t.dsw),
-                DropShadow::OFFSET_Y.get(t.dsw),
-                DropShadow::BLUR_RADIUS.get(t.dsw),
-                color,
-                out,
-            );
-        }
-    }
-
-    if t.has_bf {
-        let blur = BackdropFilter::BLUR_RADIUS.get(t.bfw);
-        let sat = BackdropFilter::SATURATE.get(t.bfw);
-        let has_blur = blur.is_finite() && blur > 0.0;
-        let has_sat = sat.is_finite() && (sat - 1.0).abs() > 1e-4;
-        if !has_blur && !has_sat {
-            out.push_str("backdrop-filter:none;-webkit-backdrop-filter:none;");
-        } else {
-            crate::css::paint::write_backdrop_filter_css(blur, sat, out);
-        }
-    }
-
     if t.has_i && prop_written(t.im, Interaction::CURSOR) {
         out.push_str("cursor:");
         out.push_str(Interaction::CURSOR.get(t.iw).keyword());
@@ -387,11 +358,9 @@ const _: () = {
     assert!(GridItem::DESC.words() <= 8);
     assert!(Interaction::DESC.words() <= 8);
     assert!(Scroll::DESC.words() <= 16);
-    assert!(DropShadow::DESC.words() <= 8);
-    assert!(BackdropFilter::DESC.words() <= 4);
 };
 
-/// Emits compact CSS declarations for every patched field in a zero-copy [`RowPatchView`],
+/// Emits compact CSS declarations for patched core fields in a zero-copy [`RowPatchView`],
 /// resolving embedded child resources (`BackgroundFillRes`, `GridTracks`) from `store` when given.
 pub fn write_row_patch_view_decls(patch: RowPatchView<'_>, store: Option<&NodeStore>, out: &mut String) {
     write_patch_decls_opts(patch, store, false, PatchNodeCtx::default(), out);
@@ -413,7 +382,7 @@ pub(crate) fn write_patch_decls_opts(
     patch: RowPatchView<'_>,
     store: Option<&NodeStore>,
     omit_display: bool,
-    node: PatchNodeCtx,
+    node: PatchNodeCtx<'_>,
     out: &mut String,
 ) {
     let ln = Layout::DESC.words();
@@ -455,16 +424,6 @@ pub(crate) fn write_patch_decls_opts(
     scw[..scn].copy_from_slice(Scroll::DESC.defaults);
     let has_sc = patch.apply_table_with_mask::<Scroll>(&mut scw[..scn], &mut scm[..scn]);
 
-    let dsn = DropShadow::DESC.words();
-    let mut dsw = [0u32; 8];
-    dsw[..dsn].copy_from_slice(DropShadow::DESC.defaults);
-    let has_ds = patch.apply_table::<DropShadow>(&mut dsw[..dsn]);
-
-    let bfn = BackdropFilter::DESC.words();
-    let mut bfw = [0u32; 4];
-    bfw[..bfn].copy_from_slice(BackdropFilter::DESC.defaults);
-    let has_bf = patch.apply_table::<BackdropFilter>(&mut bfw[..bfn]);
-
     emit_row_patch_decls(
         PatchedTables {
             lw: &lw[..ln],
@@ -487,10 +446,6 @@ pub(crate) fn write_patch_decls_opts(
             scw: &scw[..scn],
             scm: &scm[..scn],
             has_sc,
-            dsw: &dsw[..dsn],
-            has_ds,
-            bfw: &bfw[..bfn],
-            has_bf,
             bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
             box_shadows_id: patch.get_res_id(Visual::BOX_SHADOWS),
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
@@ -503,4 +458,7 @@ pub(crate) fn write_patch_decls_opts(
         node,
         out,
     );
+    if let (Some(store), Some(systems)) = (store, node.systems) {
+        systems.write_patch_css(store, patch, out);
+    }
 }

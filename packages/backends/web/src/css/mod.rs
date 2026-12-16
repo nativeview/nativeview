@@ -401,7 +401,7 @@ pub fn write_store_node_css_scoped(
     out: &mut String,
 ) {
     let composed_hpad = layout_ext::node_needs_composed_hpad(store, id);
-    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, out);
+    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, |_| {}, out);
 }
 
 pub(crate) fn write_store_node_css_scoped_opts(
@@ -410,6 +410,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
     include_compositor: bool,
     id_scope: Option<&str>,
     composed_hpad: bool,
+    write_plugin_decls: impl FnOnce(&mut String),
     out: &mut String,
 ) {
     let size_ct = store
@@ -643,6 +644,6 @@ pub(crate) fn write_store_node_css_scoped_opts(
         }
     }
 
-    paint::write_visual_and_typography_css(store, id, include_compositor, out);
+    paint::write_visual_and_typography_css(store, id, include_compositor, write_plugin_decls, out);
     crate::overlay_anchor::write_overlay_anchor_css_scoped(store, id, id_scope, out);
 }

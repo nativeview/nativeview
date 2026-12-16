@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use nativeview_store::{NodeId, Rgba, Transaction};
+use nativeview_store::{NodeId, Transaction};
 use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
-    AnchorFlags, BackdropFilter, BackgroundFillRes, BackgroundPattern, BoxShadows, DropShadow,
+    AnchorFlags, BackgroundFillRes, BoxShadows,
     Interaction, Overflow, Responsive, Scroll, ScrollAxes, Transform, Visual,
 };
 
@@ -97,21 +97,6 @@ impl TypedStyle {
             let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
             tx.edit::<Visual>(node).box_shadows(bs.as_ref());
         }
-        if let Some((ox, oy, blur, color)) = self.drop_shadow {
-            tx.edit::<DropShadow>(node)
-                .offset_x(ox)
-                .offset_y(oy)
-                .blur_radius(blur)
-                .color(Rgba::from(color));
-        }
-        if let Some(pat) = self.background_pattern {
-            write_background_pattern(tx, node, pat);
-        }
-        if let Some((blur, sat)) = self.backdrop_filter {
-            tx.edit::<BackdropFilter>(node)
-                .blur_radius(blur)
-                .saturate(sat);
-        }
         if (ov_sm & S_BG == 0)
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
             && let Some(ref fill) = self.background_fill
@@ -154,27 +139,6 @@ impl TypedStyle {
         {
             let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
             tx.edit::<Visual>(node).box_shadows(bs.as_ref());
-        }
-        if let Some((ox, oy, blur, color)) = self.drop_shadow
-            && !prev.is_some_and(|p| p.drop_shadow == Some((ox, oy, blur, color)))
-        {
-            tx.edit::<DropShadow>(node)
-                .offset_x(ox)
-                .offset_y(oy)
-                .blur_radius(blur)
-                .color(Rgba::from(color));
-        }
-        if let Some(pat) = self.background_pattern
-            && !prev.is_some_and(|p| p.background_pattern == Some(pat))
-        {
-            write_background_pattern(tx, node, pat);
-        }
-        if let Some((blur, sat)) = self.backdrop_filter
-            && !prev.is_some_and(|p| p.backdrop_filter == Some((blur, sat)))
-        {
-            tx.edit::<BackdropFilter>(node)
-                .blur_radius(blur)
-                .saturate(sat);
         }
         if (ov_sm & S_BG == 0)
             && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
@@ -401,25 +365,6 @@ impl TypedStyle {
             write_anchor_fields(a, tx, node, allow_decl, allow_pos);
         }
     }
-}
-
-#[inline(never)]
-fn write_background_pattern(
-    tx: &mut Transaction<'_>,
-    node: NodeId,
-    pat: crate::BackgroundPatternStyle,
-) {
-    tx.edit::<BackgroundPattern>(node)
-        .kind(pat.kind)
-        .color(Rgba::from(pat.color))
-        .spacing(pat.spacing)
-        .stroke(pat.stroke)
-        .angle_deg(pat.angle_deg)
-        .center_x(pat.center_x)
-        .center_y(pat.center_y)
-        .mask_angle_deg(pat.mask_angle_deg)
-        .mask_start(pat.mask_start)
-        .mask_end(pat.mask_end);
 }
 
 #[inline(never)]

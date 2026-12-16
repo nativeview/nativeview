@@ -1,0 +1,33 @@
+[package]
+name = "nativeview-paint-effects-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "css"]
+categories = ["gui"]
+description = "CSS paint effect table systems for the NativeView web backend."
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-paint-effects = { workspace = true }
+nativeview-store = { workspace = true }
+
+[dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-engine = { workspace = true }
+nativeview-paint-effects = { workspace = true, features = ["style"] }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web paint effects
+
+- Drop shadows, background patterns, fade masks, and backdrop filters are available through the paint effects module. The standard Web preset registers their CSS renderers, including state and responsive rules for drop shadows and backdrop filters.
+
 ## Architecture checks
 
 - The Web backend minifies its inline browser scripts directly from JavaScript without compiling TypeScript or generating source maps. This removes the JSON dependency from the Web backend build and its consumers.

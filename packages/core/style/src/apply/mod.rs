@@ -204,9 +204,6 @@ impl TypedStyle {
     #[inline]
     fn has_visual_extras(&self) -> bool {
         self.box_shadows.is_some()
-            || self.drop_shadow.is_some()
-            || self.background_pattern.is_some()
-            || self.backdrop_filter.is_some()
             || self.background_fill.is_some()
             || self.clip_path.is_some()
             || self.border_shape.is_some()

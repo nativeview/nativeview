@@ -3395,6 +3395,8 @@ dependencies = [
  "nativeview-module-build",
  "nativeview-motion",
  "nativeview-motion-web",
+ "nativeview-paint-effects",
+ "nativeview-paint-effects-web",
  "nativeview-physics",
  "nativeview-progress",
  "nativeview-progress-skia",
@@ -3520,6 +3522,7 @@ dependencies = [
  "nativeview-media-picker",
  "nativeview-native-component",
  "nativeview-notifications",
+ "nativeview-paint-effects",
  "nativeview-progress",
  "nativeview-runtime",
  "nativeview-secure-store",
@@ -4924,6 +4927,7 @@ dependencies = [
  "nativeview-mdx",
  "nativeview-motion",
  "nativeview-motion-web",
+ "nativeview-paint-effects-web",
  "nativeview-progress-schema",
  "nativeview-progress-skia",
  "nativeview-progress-web",
@@ -6269,6 +6273,31 @@ dependencies = [
  "nativeview-host-services",
  "nativeview-hybrid-web",
  "nativeview-notifications",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-paint-effects"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-paint-effects-web"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-paint-effects",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
  "nativeview-workspace-hack",
 ]
 
@@ -8400,6 +8429,7 @@ dependencies = [
  "nativeview-linking",
  "nativeview-linking-web",
  "nativeview-motion-web",
+ "nativeview-paint-effects-web",
  "nativeview-progress-web",
  "nativeview-reactive",
  "nativeview-segmented-control-web",
