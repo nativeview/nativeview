@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SlotRegistry
 import io.github.nativeview.host.TableReader
@@ -99,6 +100,9 @@ interface NvComposePaintComponent : NvComposeComponent {
 
 /** Native-view Compose component (e.g. interactive text inputs, `AndroidView`-backed video, webview, camera leaves). */
 interface NvComposeNativeViewComponent : NvComposeComponent {
+    /** Optional intrinsic size callback for child-free controls, created once per surface. */
+    fun createLeafMeasurer(textMeasurer: () -> NativeRuntime.TextMeasurer?): NativeRuntime.LeafMeasurer? = null
+
     /**
      * When `true`, the component mounts its own Material/native chrome and click handler (e.g. a
      * native button), so `NvSurface` skips wrapping it with a duplicate `nvBox` fill/border and
@@ -161,6 +165,13 @@ class NvComposeComponentRegistry private constructor(private val immutable: Bool
     fun componentAtSlot(slot: Int): NvComposeComponent? = slots.atSlot(slot)
     internal fun activeCount(): Int = slots.activeCount()
     internal fun activeSlot(k: Int): Int = slots.activeSlot(k)
+
+    internal fun installLeafMeasurers(host: NvRuntimeHost, textMeasurer: () -> NativeRuntime.TextMeasurer?) {
+        for (component in slots.values()) {
+            val measurer = (component as? NvComposeNativeViewComponent)?.createLeafMeasurer(textMeasurer)
+            if (measurer != null) host.setLeafMeasurer(component.tableKey, measurer)
+        }
+    }
 
     /** Notifies every registered component of an OS memory pressure signal (`NvAbi.MEMORY_PRESSURE_*`). */
     fun notifyMemoryPressure(level: Int) {

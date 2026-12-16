@@ -54,6 +54,7 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
     var intrinsicListener: Runnable? = null
     var hostBridge: NvHostBridge? = null
     var measurer: NativeRuntime.TextMeasurer? = null
+    val leafMeasurers = mutableMapOf<Key64, NativeRuntime.LeafMeasurer>()
     var closed = false
     var synchronous = true
     var rawPointerEnabled = false
@@ -107,6 +108,11 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
             throw IllegalStateException("setTextMeasurer on a closed surface")
         }
         this.measurer = measurer
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun setLeafMeasurer(tableKey: Key64, measurer: NativeRuntime.LeafMeasurer): Int {
+        leafMeasurers[tableKey] = measurer
         return NvRuntimeAbi.STATUS_OK
     }
 
@@ -281,6 +287,38 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
 }
 
 class NvSurfaceControllerTest {
+    @Test
+    fun nativeLeafSizingUsesTheLatestHostTextMeasurer() {
+        val host = FakeRuntimeHost(TestScene())
+        val key = Key64.of(0x5044_0003L)
+        var currentTextMeasurer: () -> NativeRuntime.TextMeasurer? = { null }
+        val leaf = NativeRuntime.LeafMeasurer { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> true }
+        val registry = NvComposeComponentRegistry().register(object : NvComposeNativeViewComponent {
+            override val tableKey: Key64 = key
+            override fun capture(
+                scene: SceneReader,
+                table: io.github.nativeview.host.TableReader,
+                nodeIndex: Int,
+                resources: NvResourceLookup,
+                prev: NvComponentSnapshot?,
+                reusable: (Int) -> Boolean,
+            ): NvComponentSnapshot? = null
+            override fun createLeafMeasurer(textMeasurer: () -> NativeRuntime.TextMeasurer?): NativeRuntime.LeafMeasurer {
+                currentTextMeasurer = textMeasurer
+                return leaf
+            }
+        })
+        NvSurfaceController(host, registry).use { controller ->
+            assertEquals(leaf, host.leafMeasurers[key])
+            assertNull(currentTextMeasurer())
+            val textMeasurer = NativeRuntime.TextMeasurer { _, _, _, _, _ -> Unit }
+            controller.setTextMeasurer(textMeasurer)
+            assertEquals(textMeasurer, currentTextMeasurer())
+            controller.setTextMeasurer(null)
+            assertNull(currentTextMeasurer())
+        }
+    }
+
     private fun scene() = TestScene().node(2, 1, 0f, 0f, 100f, 40f).also {
         it.set(it.table(NvTables.Text.KEY, NvTables.Text.WORDS), 2, NvTables.Text.TEXT, "Hi")
     }

@@ -60,6 +60,9 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
 
     fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int
 
+    /** Installs a component’s intrinsic sizing callback for the lifetime of this surface. */
+    fun setLeafMeasurer(tableKey: Key64, measurer: NativeRuntime.LeafMeasurer): Int = NvRuntimeAbi.STATUS_OK
+
     /** Ticks and delivers a changed frame; `true` when one was delivered. */
     fun render(): Boolean
 
@@ -213,6 +216,9 @@ class NativeRuntimeHost(
         surface.setViewport(widthDp, heightDp, density)
 
     override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int = surface.setTextMeasurer(measurer)
+
+    override fun setLeafMeasurer(tableKey: Key64, measurer: NativeRuntime.LeafMeasurer): Int =
+        surface.setLeafMeasurer(tableKey, measurer)
 
     override fun render(): Boolean = surface.render()
 

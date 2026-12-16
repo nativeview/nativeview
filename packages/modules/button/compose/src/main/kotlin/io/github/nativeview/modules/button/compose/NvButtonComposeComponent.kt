@@ -42,11 +42,14 @@ import io.github.nativeview.compose.NvNode
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.LeafMeasure
+import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
 import io.github.nativeview.host.generated.NvTables
+import io.github.nativeview.modules.button.NvButtonIntrinsicSize
 import io.github.nativeview.modules.button.NvButtonStyle
 import io.github.nativeview.modules.button.generated.NvButtonTables
 import io.github.nativeview.modules.button.generated.NvButtonValues.ButtonRole
@@ -97,6 +100,17 @@ internal fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
 @Stable
 class NvButtonComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvButtonTables.Button.KEY
+
+    override fun createLeafMeasurer(textMeasurer: () -> NativeRuntime.TextMeasurer?): NativeRuntime.LeafMeasurer {
+        val intrinsicSize = NvButtonIntrinsicSize()
+        val input = LeafMeasure.Input()
+        return NativeRuntime.LeafMeasurer { nodeId, flags, knownW, knownH, availW, availH,
+            availWKind, availHKind, padX, padY, borderW, _, fontSize, fontWeight, rowWords, textSlab, outWh ->
+            input.set(nodeId, flags, knownW, knownH, availW, availH, availWKind, availHKind,
+                padX, padY, borderW, fontSize, fontWeight, rowWords, textSlab)
+            intrinsicSize.measure(textMeasurer(), input, outWh)
+        }
+    }
 
     override val watchesTypography: Boolean = true
 

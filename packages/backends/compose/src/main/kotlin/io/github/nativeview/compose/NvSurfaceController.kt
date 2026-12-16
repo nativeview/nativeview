@@ -157,6 +157,7 @@ class NvSurfaceController(
     private val scratchWriter = BinWriter()
 
     init {
+        components.installLeafMeasurers(host) { activeTextMeasurer }
         host.setFrameListener { reader, resources ->
             val epochChanged = scene.sceneEpoch != 0 && reader.sceneEpoch() != scene.sceneEpoch
             val focusedBefore = if (epochChanged) {
