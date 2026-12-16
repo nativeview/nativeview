@@ -197,6 +197,11 @@
   float rx = sx, ry = sy;
   (void)_session.scroll_to(ev.node_id, sx, sy, &rx, &ry);
   [_reconciler recordNativeScrollOffset:CGPointMake(rx, ry) forNodeId:ev.node_id];
+  if (_activeScene != nullptr) {
+    [_reconciler updateScrollViewportForNodeId:ev.node_id offset:CGPointMake(rx, ry) scene:_activeScene->reader()];
+  } else if (auto guard = _session.acquire_scene()) {
+    [_reconciler updateScrollViewportForNodeId:ev.node_id offset:CGPointMake(rx, ry) scene:guard->reader()];
+  }
   if (ev.kind == NV_SCROLL_EVENT_SCROLL && !wantsScrollEvent) return std::nullopt;
   return ev.kind == NV_SCROLL_EVENT_SNAP ? f.scroll_snap(ev.node_id, rx, ry, scw, sch)
                                          : f.scroll(ev.node_id, sx, sy, scw, sch);

@@ -598,6 +598,97 @@ static void test_uikit_fling_prepare_rect_helper() {
   CHECK(!fling_v(9500.0f, 9800.0f).has_value());
 }
 
+static void test_scroll_viewport_culling() {
+  RCTNvMacComponentView *view = macos_test::make_view();
+  auto slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
+  auto defaults = []<size_t N>(const uint32_t (&d)[N]) {
+    std::array<uint32_t, N> a{};
+    std::copy(std::begin(d), std::end(d), a.begin());
+    return a;
+  };
+  auto fbits = [](float v) { return std::bit_cast<uint32_t>(v); };
+
+  constexpr uint32_t kScroll = 2u;
+  constexpr uint32_t kRowCount = 20u;
+  constexpr uint32_t kRowBase = 10u;
+  constexpr uint32_t kLiveRow = kRowBase + 17u;  // y = 3400..3600, offscreen live-region
+
+  Nv02FrameBuilder f1(1u);
+  f1.declare_core_tables().create_nodes({
+      1u, kScroll,
+      10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u,
+      20u, 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u,
+  });
+  auto sl = defaults(NV_TABLE_LAYOUT_DEFAULTS);
+  f1.patch(slot(NV_TABLE_LAYOUT_KEY), kScroll,
+           set_field(sl, NV_TABLE_LAYOUT_WIDTH, fbits(300.0f)) |
+               set_field(sl, NV_TABLE_LAYOUT_HEIGHT, fbits(200.0f)) |
+               set_field(sl, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN),
+           sl);
+  auto sc = defaults(NV_TABLE_SCROLL_DEFAULTS);
+  f1.patch(slot(NV_TABLE_SCROLL_KEY), kScroll,
+           set_field(sc, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL), sc);
+
+  for (uint32_t i = 0u; i < kRowCount; ++i) {
+    const uint32_t rid = kRowBase + i;
+    auto rl = defaults(NV_TABLE_LAYOUT_DEFAULTS);
+    f1.patch(slot(NV_TABLE_LAYOUT_KEY), rid,
+             set_field(rl, NV_TABLE_LAYOUT_WIDTH, fbits(300.0f)) |
+                 set_field(rl, NV_TABLE_LAYOUT_HEIGHT, fbits(200.0f)) |
+                 set_field(rl, NV_TABLE_LAYOUT_FLEX_SHRINK, fbits(0.0f)),
+             rl);
+    f1.set_string(slot(NV_TABLE_TEXT_KEY), rid, NV_TABLE_TEXT_TEXT.word, "Row");
+    if (rid == kLiveRow) {
+      auto a11y = defaults(NV_TABLE_ACCESSIBILITY_DEFAULTS);
+      f1.patch(slot(NV_TABLE_ACCESSIBILITY_KEY), rid,
+               set_field(a11y, NV_TABLE_ACCESSIBILITY_LIVE, NV_ARIA_LIVE_POLITE), a11y);
+    }
+  }
+  f1.set_children(1u, {kScroll});
+  f1.set_children(kScroll, {
+      10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u,
+      20u, 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u,
+  });
+  const std::vector<uint8_t> bytes1 = f1.finish();
+  CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes1.data() length:bytes1.size()]]);
+
+  NSView *svRaw = [view nativeViewForNodeId:kScroll];
+  CHECK([svRaw isKindOfClass:[NSScrollView class]]);
+  NSScrollView *sv = (NSScrollView *)svRaw;
+  // 1. Exact documentView contentSize driven from scene layout rects (20 * 200 = 4000pt).
+  CHECK(std::abs(sv.documentView.frame.size.height - 4000.0) < 1.0);
+  // 2. Onscreen + 1.0x overscan rows realized; far offscreen rows culled; live-region pinned.
+  CHECK([view nativeViewForNodeId:kRowBase + 0u] != nil);
+  CHECK([view nativeViewForNodeId:kRowBase + 1u] != nil);
+  CHECK([view nativeViewForNodeId:kRowBase + 15u] == nil);
+  CHECK([view nativeViewForNodeId:kRowBase + 19u] == nil);
+  CHECK([view nativeViewForNodeId:kLiveRow] != nil);
+
+  // 3. Live scroll to y = 3000 realizes Row 15 and recycles Row 0 while keeping contentSize exact.
+  [sv.contentView scrollToPoint:NSMakePoint(0.0, 3000.0)];
+  [sv reflectScrolledClipView:sv.contentView];
+  CHECK([view nativeViewForNodeId:kRowBase + 15u] != nil);
+  CHECK([view nativeViewForNodeId:kRowBase + 15u].superview == sv.documentView);
+  CHECK([view nativeViewForNodeId:kRowBase + 0u] == nil);
+  CHECK([view nativeViewForNodeId:kLiveRow] != nil);
+  CHECK(std::abs(sv.documentView.frame.size.height - 4000.0) < 1.0);
+
+  // 4. Programmatic seek back to y = 0 realizes Row 0 and culls Row 15 without dirtying row nodes.
+  Nv02FrameBuilder f2(2u);
+  auto sc2 = defaults(NV_TABLE_SCROLL_DEFAULTS);
+  const uint32_t sc2_mask = set_field(sc2, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL) |
+                            set_field(sc2, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, fbits(0.0f)) |
+                            set_field(sc2, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  f2.patch(slot(NV_TABLE_SCROLL_KEY), kScroll, sc2_mask, sc2);
+  const std::vector<uint8_t> bytes2 = f2.finish();
+  CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes2.data() length:bytes2.size()]]);
+  CHECK([view nativeViewForNodeId:kRowBase + 0u] != nil);
+  CHECK([view nativeViewForNodeId:kRowBase + 15u] == nil);
+  CHECK(std::abs(sv.documentView.frame.size.height - 4000.0) < 1.0);
+
+  [view.nvHost teardownSession];
+}
+
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -606,6 +697,7 @@ int main() {
     test_bounded_inline_reentrancy_termination();
     test_reentrant_render_frame_depth_and_clear_pending();
     test_uikit_fling_prepare_rect_helper();
+    test_scroll_viewport_culling();
     std::printf("macos_scroll_prepare_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

@@ -480,6 +480,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     focusedBefore = [self _focusedNodeId];
     _reconciling = YES;
     _activeScene = &*guard;
+    _reconciler.focusedNodeId = focusedBefore;
     [_reconciler syncFromScene:guard->reader()];
     _activeScene = nullptr;
     _reconciling = NO;

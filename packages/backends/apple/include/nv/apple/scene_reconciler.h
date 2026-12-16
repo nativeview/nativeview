@@ -62,6 +62,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) uint32_t lastReconciledMovedCount;
 @property (nonatomic, readonly) uint32_t lastReconciledRemovedCount;
 @property (nonatomic, readonly) NSUInteger mountedViewCount;
+@property (nonatomic, readonly) NSUInteger realizedViewCount;
+@property (nonatomic, assign) uint32_t focusedNodeId;
 @property (nonatomic, readonly) NSUInteger preallocPoolCount;
 @property (nonatomic, readonly) BOOL needsIdlePrealloc;
 @property (nonatomic, readonly, nullable) NvPlatformView *contentContainerView;
@@ -109,6 +111,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSUInteger materializedPluginCount;
 /// Reconciles the published scene held by `guard`.
 - (void)syncFromScene:(const nv::host::SceneReader &)scene;
+/// Updates scroll-container viewport culling for `nodeId` at `offset` against the current scene.
+- (void)updateScrollViewportForNodeId:(uint32_t)nodeId
+                               offset:(CGPoint)offset
+                                scene:(const nv::host::SceneReader &)scene;
 /// The shared top-layer policy over the open overlays of the last sync.
 - (nv::host::TopLayerPolicy)topLayer;
 #endif

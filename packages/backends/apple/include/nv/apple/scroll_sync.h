@@ -70,11 +70,34 @@ struct ScrollPrepareRect {
 
 template <class Handle, class ContainerFn>
 inline void update_scroll_content_size(id<NvAppleComponentViewAdapter> adapter, const Handle &h,
-                                       const std::unordered_map<const void *, uint32_t> &ids, ContainerFn &&container_of) {
+                                       const nv::host::SceneReader *scene,
+                                       const std::unordered_map<const void *, uint32_t> &ids,
+                                       ContainerFn &&container_of) {
   if (h.kind != NodeKind::Scroll || ![adapter respondsToSelector:@selector(nvUpdateScrollView:contentSize:)]) return;
   // Layout boxes, not transformed bounding boxes: an animating child transform (`nv.transform`)
-  // never resizes the scrollable content.
+  // never resizes the scrollable content. Compute from the scene's layout rects so `contentSize`
+  // stays exact even when offscreen scroll descendants are culled.
   CGSize content = untransformed_frame(h.view).size;
+  if (scene != nullptr) {
+    const uint32_t s_idx = nv::host::node_index(h.node_id);
+    if (const NvLayoutRect *raw_s = scene->rect(s_idx); raw_s != nullptr && scene->is_live(s_idx)) {
+      const NvLayoutRect sr = nv::host::sealed_rect(*raw_s);
+      content.width = std::max<CGFloat>(content.width, sr.width);
+      content.height = std::max<CGFloat>(content.height, sr.height);
+      std::vector<std::span<const uint32_t>> stack;
+      nv::host::detail::for_each_box_child(*scene, s_idx, scene->node_capacity(), stack, [&](uint32_t child_id) {
+        if (scene->top_layer_state(child_id) == NV_TOP_LAYER_STATE_HOISTED) return;
+        const uint32_t c_idx = nv::host::node_index(child_id);
+        if (const NvLayoutRect *raw_c = scene->rect(c_idx)) {
+          const NvLayoutRect cr = nv::host::sealed_rect(*raw_c);
+          content.width = std::max<CGFloat>(content.width, (cr.x - sr.x) + cr.width);
+          content.height = std::max<CGFloat>(content.height, (cr.y - sr.y) + cr.height);
+        }
+      });
+      [adapter nvUpdateScrollView:h.view contentSize:content];
+      return;
+    }
+  }
   for (NvPlatformView *kv in container_of(h).subviews) {
     if (ids.count((__bridge const void *)kv) == 0u) continue;
     const CGRect box = untransformed_frame(kv);
