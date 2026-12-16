@@ -264,6 +264,7 @@
       uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
       alignas(NV_EVENT_ALIGN) const NvEvent aligned = *built;
       (void)_session.dispatch_events_ex(NvEventBatch{&aligned, nullptr, 1u, 0u}, &changed, &disp);
+      if (!_tornDown) [self drainEmittedEvents];
       if (changed) [self _schedulePump];
     } else {
       [self _dispatchEvent:*built];

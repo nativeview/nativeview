@@ -113,7 +113,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   }
   _appAttached = NO;
   _hasViewport = NO;
-  _hasPendingViewport = NO;
+  ++_viewportGen;
   // Destroy the runtime (and the app it owns) before unloading the app's code or unregistering host ops.
   _session.reset();
 }
@@ -356,16 +356,15 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 - (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor {
   if (!(width > 0.0f) || !(height > 0.0f) || !std::isfinite(width) || !std::isfinite(height)) return;
   const float cleanScale = (scaleFactor > 0.0f && std::isfinite(scaleFactor)) ? scaleFactor : 1.0f;
+  const uint64_t gen = ++_viewportGen;
   const BOOL unchanged = _hasViewport &&
                          std::fabs(width - _lastViewportWidth) <= 1e-3f &&
                          std::fabs(height - _lastViewportHeight) <= 1e-3f &&
                          std::fabs(cleanScale - _lastViewportScale) <= 1e-3f;
-  if (!_hasPendingViewport && unchanged) return;
   // A resize from a layout pass inside reconcile would fail with BUSY and be lost: apply it next turn.
   if (_reconciling) {
-    _hasPendingViewport = YES;
     [self _deferToNextTurn:^(NvAppleComponentHost *host) {
-      host->_hasPendingViewport = NO;
+      if (host->_viewportGen != gen) return;
       [host updateSurfaceWidth:width height:height scaleFactor:cleanScale];
     }];
     return;

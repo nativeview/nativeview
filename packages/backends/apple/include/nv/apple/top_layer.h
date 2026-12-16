@@ -127,10 +127,10 @@ void stack_views(NvPlatformView *_Nonnull container, std::span<NvPlatformView *c
         [container insertSubview:v atIndex:0];
       }
 #endif
-      sync_outline_layer_host(v.layer);
     }
     previous = v;
   }
+  for (NvPlatformView *v : views) sync_outline_layer_host(v.layer);
 }
 
 /// Keep separate paint and outline layers with a retained view while it is offscreen.

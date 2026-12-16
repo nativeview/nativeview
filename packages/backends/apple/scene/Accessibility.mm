@@ -268,6 +268,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   if (![value isKindOfClass:[NSNumber class]]) return;
   const double v = [(NSNumber *)value doubleValue];
   if (!std::isfinite(v)) return;
+  nv::apple::clear_node_accessibility_cache(self);
   uint8_t bytes[8];
   std::memcpy(bytes, &v, sizeof(bytes));
   NSData *payload = [NSData dataWithBytes:bytes length:sizeof(bytes)];

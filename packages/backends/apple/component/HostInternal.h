@@ -70,7 +70,7 @@ NS_ASSUME_NONNULL_BEGIN
   BOOL _hasReplayedFrame0;
   BOOL _pumpScheduled;
   BOOL _hasViewport;
-  BOOL _hasPendingViewport;
+  uint64_t _viewportGen;
   float _lastViewportWidth;
   float _lastViewportHeight;
   float _lastViewportScale;

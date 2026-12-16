@@ -434,6 +434,8 @@ struct NvAppleAdapter {
       }
     }
     note_superview_children_changed(h.view);
+    nv::apple::reset_live_announcement_tracking(h.view);
+    nv::apple::clear_node_accessibility_cache(h.view);
     nv::apple::remove_layer_style(h.view.layer);
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
