@@ -147,7 +147,7 @@ internal class NvInteractiveImeController(private val view: View) {
                 object : WindowInsetsAnimationControlListenerCompat {
                     override fun onReady(ctrl: WindowInsetsAnimationControllerCompat, types: Int) {
                         if (!requested) {
-                            ctrl.finish(ctrl.isShownInitially)
+                            ctrl.finish(true)
                             return
                         }
                         controller = ctrl
@@ -198,7 +198,7 @@ internal class NvInteractiveImeController(private val view: View) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val ctrl = controller
         if (ctrl != null && ctrl.isReady) {
-            ctrl.finish(ctrl.isShownInitially)
+            ctrl.finish(true)
         } else if (cancelSignal?.isCanceled == false) {
             cancelSignal?.cancel()
         }

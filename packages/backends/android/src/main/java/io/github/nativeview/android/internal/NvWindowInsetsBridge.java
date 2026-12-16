@@ -351,7 +351,7 @@ public final class NvWindowInsetsBridge {
                         @Override
                         public void onReady(WindowInsetsAnimationController ctrl, int types) {
                             if (!requested) {
-                                ctrl.finish(ctrl.isShownInitially());
+                                ctrl.finish(true);
                                 return;
                             }
                             controller = ctrl;
@@ -406,7 +406,7 @@ public final class NvWindowInsetsBridge {
         public void cancel() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
             if (controller != null && controller.isReady()) {
-                controller.finish(controller.isShownInitially());
+                controller.finish(true);
             } else if (cancelSignal != null && !cancelSignal.isCanceled()) {
                 cancelSignal.cancel();
             }
