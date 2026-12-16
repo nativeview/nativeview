@@ -438,7 +438,7 @@ impl GuestVm {
                     return false;
                 }
                 let dirty = v != 0;
-                if dirty && kind != NV_GUEST_PROPS_COLOR_SCHEME {
+                if dirty {
                     self.needs_keyframe_fuel = true;
                 }
                 dirty

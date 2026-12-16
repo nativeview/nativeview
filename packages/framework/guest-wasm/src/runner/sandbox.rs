@@ -6,12 +6,13 @@ use crate::error::GuestLoadError;
 
 const WASM_PAGE_BYTES: usize = 65_536;
 
-/// Default `wasmi` fuel budget for `nv_guest_create` (250M ops).
-pub const DEFAULT_CREATE_FUEL: u64 = 250_000_000;
+/// Default fuel budget for `nv_guest_create` and full-tree keyframe/remount renders (500M ops).
+pub const DEFAULT_CREATE_FUEL: u64 = 500_000_000;
 
-/// Default `wasmi` fuel budget per `render` / `dispatch` / `tick` / `collect_overrides` /
-/// `set_props` / `direct_msg` call (50M ops).
-pub const DEFAULT_CALL_FUEL: u64 = 50_000_000;
+/// Default fuel budget per `render` / `dispatch` / `tick` / `collect_overrides` /
+/// `set_props` / `direct_msg` call (250M ops; large enough for full-page in-app navigation and
+/// theme switches on complex apps while still catching runaway loops quickly).
+pub const DEFAULT_CALL_FUEL: u64 = 250_000_000;
 
 /// Default linear memory cap (64 MiB).
 pub const DEFAULT_MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;

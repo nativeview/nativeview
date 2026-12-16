@@ -460,3 +460,40 @@ fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher() {
 fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher_jsc() {
     run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(GuestEngineKind::Jsc);
 }
+
+#[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+#[test]
+fn primed_initial_frame_survives_color_scheme_mutation_before_first_render_jsc() {
+    let wasm = compile_real_guest_wasm();
+    let perms = Arc::new(PermissionStore::in_memory());
+    let mut cfg = WasmGuestConfig::new(SurfaceId::new(3, 0), "https://nativeview.org", perms);
+    cfg.engine = GuestEngineKind::Jsc;
+    let mut app = WasmGuestApp::load(wasm, cfg).expect("load guest");
+
+    let route_entry = [NvMapEntry {
+        key: NvStrSlice::from_str("route"),
+        value: NvValue::from_str("/primed"),
+    }];
+    // SAFETY: static string slices live for this synchronous call.
+    app.prime_initial_frame(Some(unsafe { NvPropsRef::from_slice(&route_entry) }));
+    assert!(app.set_color_scheme(ColorScheme::Dark));
+
+    let mut rt = SurfaceRuntime::new(
+        SurfaceId::new(3, 0),
+        Viewport {
+            width: 400.0,
+            height: 800.0,
+            scale_factor: 2.0,
+        },
+    );
+    rt.attach_app(Box::new(app)).expect("attach primed guest");
+    let out1 = rt.tick_ex(1.0 / 60.0, 16).expect("tick 1 (keyframe)");
+    assert!(out1.changed);
+    let out2 = rt.tick_ex(1.0 / 60.0, 32).expect("tick 2 (dark delta)");
+    assert!(out2.changed);
+    let text = read_root_text(&rt);
+    assert!(
+        text.contains("route=/primed") && text.contains("scheme=dark"),
+        "primed guest must deliver keyframe and then dark delta, got: `{text}`"
+    );
+}
