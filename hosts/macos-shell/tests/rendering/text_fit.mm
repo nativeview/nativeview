@@ -747,7 +747,67 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     CHECK(adapter.destroyCount >= 1u);
   }
 
-  // 7. Session teardown immediately drains any remaining pooled views.
+  // 7. Same-frame view recycling: unmounting styled Container + Text and mounting new default
+  //    Container + Text in the same frame reuses the exact view instances with zero stale state.
+  {
+    RCTNvMacComponentView *rv = macos_test::make_view();
+    constexpr uint32_t kBoxA = 2u, kTxtA = 3u, kBoxB = 4u, kTxtB = 5u;
+    auto f32_bits = [](float f) { uint32_t bits = 0u; std::memcpy(&bits, &f, sizeof bits); return bits; };
+    Nv02FrameBuilder fa(1u);
+    fa.declare_core_tables().create_nodes({1u, kBoxA, kTxtA});
+    std::array<uint32_t, NV_TABLE_VISUAL_WORDS> vis{};
+    std::copy(std::begin(NV_TABLE_VISUAL_DEFAULTS), std::end(NV_TABLE_VISUAL_DEFAULTS), vis.begin());
+    fa.patch(core_slot(NV_TABLE_VISUAL_KEY), kBoxA,
+             set_field(vis, NV_TABLE_VISUAL_BACKGROUND, 0xFFFF0000u) |
+                 set_field(vis, NV_TABLE_VISUAL_BORDER_COLOR, 0xFF00FF00u) |
+                 set_field(vis, NV_TABLE_VISUAL_BORDER_WIDTH, f32_bits(3.0f)) |
+                 set_field(vis, NV_TABLE_VISUAL_BORDER_RADIUS, f32_bits(12.0f)) |
+                 set_field(vis, NV_TABLE_VISUAL_OPACITY, f32_bits(0.5f)),
+             vis);
+    std::array<uint32_t, NV_TABLE_ACCESSIBILITY_WORDS> a11y{};
+    std::copy(std::begin(NV_TABLE_ACCESSIBILITY_DEFAULTS), std::end(NV_TABLE_ACCESSIBILITY_DEFAULTS), a11y.begin());
+    fa.patch(core_slot(NV_TABLE_ACCESSIBILITY_KEY), kBoxA,
+             set_field(a11y, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_BUTTON), a11y);
+    fa.set_string(core_slot(NV_TABLE_ACCESSIBILITY_KEY), kBoxA, NV_TABLE_ACCESSIBILITY_LABEL.word, "Stale Button");
+    fa.set_string(core_slot(NV_TABLE_TEXT_KEY), kTxtA, NV_TABLE_TEXT_TEXT.word, "Page A Text");
+    fa.set_children(1u, {kBoxA, kTxtA});
+    const std::vector<uint8_t> bytesA = fa.finish();
+    CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:bytesA.data() length:bytesA.size()]]);
+    NSView *boxA = [rv nativeViewForNodeId:kBoxA];
+    NSView *txtA = [rv nativeViewForNodeId:kTxtA];
+    CHECK(boxA != nil && txtA != nil && boxA.accessibilityElement == YES);
+
+    // Frame 2: remove Page A nodes and mount Page B default nodes in the same frame.
+    Nv02FrameBuilder fb(2u);
+    fb.declare_core_tables().create_nodes({1u, kBoxB, kTxtB});
+    fb.set_string(core_slot(NV_TABLE_TEXT_KEY), kTxtB, NV_TABLE_TEXT_TEXT.word, "Page B Text");
+    fb.set_children(1u, {kBoxB, kTxtB});
+    const std::vector<uint8_t> bytesB = fb.finish();
+    CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:bytesB.data() length:bytesB.size()]]);
+    NSView *boxB = [rv nativeViewForNodeId:kBoxB];
+    NSView *txtB = [rv nativeViewForNodeId:kTxtB];
+    CHECK(boxB == boxA);
+    CHECK(txtB == txtA);
+    CHECK(boxB.layer.backgroundColor == nil);
+    CHECK(boxB.layer.borderWidth == 0.0);
+    CHECK(boxB.layer.cornerRadius == 0.0);
+    CHECK(std::fabs(boxB.layer.opacity - 1.0f) < 1e-4f);
+    CHECK(boxB.accessibilityElement == NO);
+    CHECK(boxB.accessibilityLabel == nil);
+
+    // Unmount Page B -> views sit in recycle pool until memory pressure drains them.
+    Nv02FrameBuilder fc(3u);
+    fc.declare_core_tables().create_nodes({1u});
+    fc.set_children(1u, {});
+    const std::vector<uint8_t> bytesC = fc.finish();
+    CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:bytesC.data() length:bytesC.size()]]);
+    CHECK([rv.nvHost preallocPoolCount] >= 2u);
+    [rv.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
+    CHECK([rv.nvHost preallocPoolCount] == 0u);
+    [rv.nvHost teardownSession];
+  }
+
+  // 8. Session teardown immediately drains any remaining pooled views.
   [view.nvHost teardownSession];
   CHECK([view.nvHost preallocPoolCount] == 0u);
 }

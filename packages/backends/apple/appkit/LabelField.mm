@@ -71,6 +71,12 @@
   return _editor;
 }
 
+- (void)nvResetLayoutCache {
+  _layout = nil;
+  _layoutDrawWidth = 0.0;
+  _layoutGen = 0u;
+}
+
 @end
 
 @implementation NvLabelTextField
@@ -114,6 +120,19 @@
     // Pixel-aligned 1 pt stroke on the top edge (view is flipped) across the zero-inset text box:
     // a half-point offset smears it over two device rows at 1x and leaves device row 0 empty at 2x.
     NSRectFill(NSMakeRect(0.0, 0.0, self.bounds.size.width, 1.0));
+  }
+}
+
+- (void)nvResetForRecycle {
+  self.attributedStringValue = [[NSAttributedString alloc] init];
+  self.nvMaxLines = 0u;
+  self.nvOverline = NO;
+  self.nvOverlineColor = nil;
+  self.usesSingleLineMode = NO;
+  self.cell.wraps = YES;
+  self.selectable = NO;
+  if ([self.cell isKindOfClass:[NvLabelCell class]]) {
+    [(NvLabelCell *)self.cell nvResetLayoutCache];
   }
 }
 

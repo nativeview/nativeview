@@ -1,6 +1,7 @@
 #pragma once
 
 #import <AppKit/AppKit.h>
+#import <nv/apple/support.h>
 
 #include <cstdint>
 
@@ -12,7 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// through `NvAppleTextLayout` (same line breaks, CSS baselines), so text fits its measured box.
 /// Passes mouse hit-testing through to interactive ancestors unless selectable or pressable, and
 /// paints `NV_TEXT_DECORATION_OVERLINE` when enabled.
-@interface NvLabelTextField : NSTextField
+@interface NvLabelTextField : NSTextField <NvRecyclableTextView>
 /// The node's `max_lines` (`0` = unlimited), as `native_paragraph_measure` sees it.
 @property (nonatomic, assign) uint32_t nvMaxLines;
 @property (nonatomic, assign) BOOL nvOverline;
@@ -24,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// selects through its own field editor on the same container and CSS baselines, so selected text
 /// stays put and keeps its `max_lines` cap.
 @interface NvLabelCell : NSTextFieldCell
+- (void)nvResetLayoutCache;
 @end
 
 NS_ASSUME_NONNULL_END

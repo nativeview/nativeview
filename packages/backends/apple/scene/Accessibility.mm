@@ -91,6 +91,36 @@ bool dispatch_a11y_key(NvAppleComponentHost *host, uint32_t nodeId, std::string_
 
 void clear_node_accessibility_cache(NvPlatformView *_Nullable view) {
   if (view == nil) return;
+  if (objc_getAssociatedObject(view, &kNvAppliedA11yKey) != nil) {
+    objc_setAssociatedObject(view, &kNvAppliedA11yKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
+
+void reset_node_accessibility_for_recycle(NvPlatformView *_Nullable view) {
+  if (view == nil) return;
+  if (objc_getAssociatedObject(view, &kNvAppliedA11yKey) == nil) return;
+#if TARGET_OS_OSX
+  view.accessibilityElement = NO;
+  view.accessibilityRole = NSAccessibilityGroupRole;
+  if (view.accessibilitySubrole != nil) view.accessibilitySubrole = nil;
+  view.accessibilityLabel = nil;
+  view.accessibilityHelp = nil;
+  view.accessibilityEnabled = YES;
+  view.accessibilitySelected = NO;
+  view.accessibilityDisclosed = NO;
+  view.accessibilityRequired = NO;
+  view.accessibilityMinValue = nil;
+  view.accessibilityMaxValue = nil;
+  if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
+#else
+  view.isAccessibilityElement = NO;
+  view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+  view.accessibilityElementsHidden = NO;
+  view.accessibilityLabel = nil;
+  view.accessibilityHint = nil;
+  if (![view isKindOfClass:[UIControl class]]) view.accessibilityValue = nil;
+  view.accessibilityTraits = UIAccessibilityTraitNone;
+#endif
   objc_setAssociatedObject(view, &kNvAppliedA11yKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 

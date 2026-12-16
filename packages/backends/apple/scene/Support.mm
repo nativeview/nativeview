@@ -1,6 +1,9 @@
 #import "LayerStyle.h"
 #import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
+#if TARGET_OS_OSX
+#import <nv/apple/mac_label_field.h>
+#endif
 
 #include <cstring>
 #import <nv/apple/text_layout.h>
@@ -210,8 +213,69 @@ NvAppliedLayerStyle *applied_layer_style(CALayer *layer) {
 void remove_layer_style(CALayer *layer) {
   if (layer == nil) return;
   remove_outline_layer(layer);
+  clear_layer_masks(layer);
   [applied_layer_style(layer) removePaint];
-  objc_setAssociatedObject(layer, &kNvLayerStyleCacheKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey) != nil) {
+    objc_setAssociatedObject(layer, &kNvLayerStyleCacheKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
+
+bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
+  if (view == nil || (kind != NodeKind::Container && kind != NodeKind::Text)) return false;
+  if (view.subviews.count > 0u || view.gestureRecognizers.count > 0u) return false;
+  if (kind == NodeKind::Container) {
+    if (![view isMemberOfClass:[NvAppleContainerView class]]) return false;
+  } else {
+#if TARGET_OS_OSX
+    if (![view isMemberOfClass:[NvLabelTextField class]]) return false;
+    NvLabelTextField *lbl = (NvLabelTextField *)view;
+    if (lbl.selectable || lbl.currentEditor != nil) return false;
+#else
+    if ([view isKindOfClass:[UITextView class]] || ![view conformsToProtocol:@protocol(NvRecyclableTextView)]) {
+      return false;
+    }
+#endif
+  }
+  CALayer *layer = view.layer;
+  if (layer != nil && layer.sublayers.count > 0u) return false;
+  if (layer != nil) {
+    if (layer.backgroundColor != nil) layer.backgroundColor = nil;
+    if (layer.borderColor != nil) layer.borderColor = nil;
+    if (layer.borderWidth != 0.0) layer.borderWidth = 0.0;
+    if (layer.cornerRadius != 0.0) layer.cornerRadius = 0.0;
+    if (@available(macOS 10.15, iOS 13.0, *)) {
+      if (layer.cornerCurve != kCACornerCurveCircular) layer.cornerCurve = kCACornerCurveCircular;
+    }
+    if (layer.masksToBounds) layer.masksToBounds = NO;
+    if (layer.opacity != 1.0f) layer.opacity = 1.0f;
+    if (layer.zPosition != 0.0) layer.zPosition = 0.0;
+    if (layer.mask != nil) layer.mask = nil;
+    if (layer.shadowOpacity != 0.0f) layer.shadowOpacity = 0.0f;
+    if (layer.shadowPath != nil) layer.shadowPath = nil;
+  }
+  set_view_transform(view, nv::host::Transform2D{});
+  if (!CGRectIsEmpty(view.frame)) view.frame = CGRectZero;
+  if (view.hidden) view.hidden = NO;
+#if !TARGET_OS_OSX
+  if (!view.userInteractionEnabled) view.userInteractionEnabled = YES;
+  if (view.alpha != 1.0) view.alpha = 1.0;
+  if ([view isFirstResponder]) [view resignFirstResponder];
+#endif
+  if (kind == NodeKind::Container) {
+    NvAppleContainerView *c = (NvAppleContainerView *)view;
+    c.nvNodeId = 0u;
+    c.nvFocusHost = nil;
+    c.nvFocusable = NO;
+    c.nvKeepFocusOnPress = NO;
+    c.nvVisibilityHidden = NO;
+    c.nvPointerEventsNone = NO;
+    c.nvHasClipPath = NO;
+    c.nvHasBoxShape = NO;
+  } else if ([view conformsToProtocol:@protocol(NvRecyclableTextView)]) {
+    [(id<NvRecyclableTextView>)view nvResetForRecycle];
+  }
+  reset_node_accessibility_for_recycle(view);
+  return true;
 }
 
 CALayer *sibling_host(CALayer *layer) {

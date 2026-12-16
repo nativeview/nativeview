@@ -18,7 +18,7 @@ using nv::apple::NodeView;
 /// TextKit layout `native_paragraph_measure` sized it with, CSS baselines included) at its top-left
 /// instead of `UILabel`'s own vertically centered layout; also paints `NV_TEXT_DECORATION_OVERLINE`
 /// on its top edge.
-@interface NvIosLabelView : UILabel
+@interface NvIosLabelView : UILabel <NvRecyclableTextView>
 /// The node's `max_lines` (`0` = unlimited), as `native_paragraph_measure` sees it.
 @property (nonatomic, assign) uint32_t nvMaxLines;
 @property (nonatomic, assign) BOOL nvOverline;
@@ -54,6 +54,18 @@ using nv::apple::NodeView;
       CGContextRestoreGState(ctx);
     }
   }
+}
+
+- (void)nvResetForRecycle {
+  self.attributedText = nil;
+  self.text = nil;
+  self.numberOfLines = 0;
+  _layout = nil;
+  _layoutDrawWidth = 0.0;
+  _layoutGen = 0u;
+  self.nvMaxLines = 0u;
+  self.nvOverline = NO;
+  self.nvOverlineColor = nil;
 }
 @end
 

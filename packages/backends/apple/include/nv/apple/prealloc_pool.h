@@ -15,7 +15,11 @@ namespace nv::apple {
 /// through `NvAppleComponentViewAdapter`, hands them out FIFO on mount, and notifies
 /// `nvWillDestroyNativeView:forNodeId:` when draining so scroll observers/delegates never leak.
 struct PreallocPoolHost {
+  static constexpr nv::host::PreallocBudget kRecycleBudget{
+      128u, 128u, 0u, NV_PREALLOC_MIN_IDLE_SLACK_NS, 0u,
+  };
   nv::host::ViewPool<NvPlatformView *> pool;
+  nv::host::ViewPool<NvPlatformView *> recycle_pool{kRecycleBudget};
 
   static constexpr nv::host::PreallocKind to_prealloc_kind(NodeKind kind) noexcept {
     switch (kind) {
@@ -49,8 +53,16 @@ struct PreallocPoolHost {
       return nil;
     }
 #endif
-    auto hit = pool.acquire(to_prealloc_kind(v.kind));
+    const auto pk = to_prealloc_kind(v.kind);
+    if (auto hit = recycle_pool.acquire(pk)) return *hit;
+    auto hit = pool.acquire(pk);
     return hit ? *hit : nil;
+  }
+
+  bool recycle_view(NodeKind kind, NvPlatformView *_Nullable view) {
+    NSCAssert(NSThread.isMainThread, @"PreallocPoolHost::recycle_view must run on main thread");
+    if (view == nil || (kind != NodeKind::Container && kind != NodeKind::Text)) return false;
+    return recycle_pool.recycle(to_prealloc_kind(kind), view);
   }
 
   SliceResult run_idle_slice(id<NvAppleComponentViewAdapter> _Nullable adapter,
@@ -84,8 +96,11 @@ struct PreallocPoolHost {
   }
 
   size_t drain(id<NvAppleComponentViewAdapter> _Nullable adapter, bool pause) {
-    if (pool.empty()) {
-      if (pause) pool.on_memory_pressure();
+    if (pool.empty() && recycle_pool.empty()) {
+      if (pause) {
+        pool.on_memory_pressure();
+        recycle_pool.on_memory_pressure();
+      }
       return 0u;
     }
     NSCAssert(NSThread.isMainThread, @"PreallocPoolHost::drain must run on main thread");
@@ -93,12 +108,17 @@ struct PreallocPoolHost {
     auto on_drop = [&](NvPlatformView *v) {
       if (notify && v != nil) [adapter nvWillDestroyNativeView:v forNodeId:0u];
     };
-    return pause ? pool.on_memory_pressure_with(on_drop) : pool.drain_with(on_drop);
+    const size_t n1 = pause ? pool.on_memory_pressure_with(on_drop) : pool.drain_with(on_drop);
+    const size_t n2 = pause ? recycle_pool.on_memory_pressure_with(on_drop) : recycle_pool.drain_with(on_drop);
+    return n1 + n2;
   }
 
-  void resume() noexcept { pool.resume(); }
+  void resume() noexcept {
+    pool.resume();
+    recycle_pool.resume();
+  }
   [[nodiscard]] bool needs_prealloc() const noexcept { return pool.needs_prealloc(); }
-  [[nodiscard]] size_t count() const noexcept { return pool.total_size(); }
+  [[nodiscard]] size_t count() const noexcept { return pool.total_size() + recycle_pool.total_size(); }
 };
 
 }  // namespace nv::apple

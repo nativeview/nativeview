@@ -411,6 +411,8 @@ struct NvAppleAdapter {
   }
 
   void destroy(uint32_t node_id, Handle &h) {
+    const bool can_recycle = h.native_plugin == nullptr && h.paint_plugin == nullptr &&
+                             (h.kind == NodeKind::Container || h.kind == NodeKind::Text);
     if (h.native_plugin != nullptr) {
       h.native_plugin->destroy_view(h.view, node_id);
     } else {
@@ -421,10 +423,14 @@ struct NvAppleAdapter {
     }
     note_superview_children_changed(h.view);
     nv::apple::reset_live_announcement_tracking(h.view);
-    nv::apple::clear_node_accessibility_cache(h.view);
     nv::apple::remove_layer_style(h.view.layer);
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
+    if (can_recycle && nv::apple::prepare_view_for_recycle(h.kind, h.view)) {
+      (void)prealloc.recycle_view(h.kind, h.view);
+    } else {
+      nv::apple::clear_node_accessibility_cache(h.view);
+    }
     h = AppleView{};
   }
 

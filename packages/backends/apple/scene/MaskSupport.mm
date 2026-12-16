@@ -1,6 +1,7 @@
 // Core Animation layer path, clip-path (`CAShapeLayer`, EvenOdd `nv.res.box_shape`), scroll fading-edge
 // (`CAGradientLayer`) mask composition, and hit-test containment, split out of `Support.mm`.
 #import <nv/apple/component_view_base.h>
+#import "LayerStyle.h"
 #import <nv/apple/support.h>
 
 #import <QuartzCore/QuartzCore.h>
@@ -141,6 +142,14 @@ CGPathRef create_rrect_path(CGRect r, CGFloat radius, uint8_t curve) {
       },
       [&]() { CGPathCloseSubpath(path); });
   return path;
+}
+
+void clear_layer_masks(CALayer *layer) {
+  if (layer == nil) return;
+  if (objc_getAssociatedObject(layer, &kNvLayerMaskStateKey) != nil) {
+    objc_setAssociatedObject(layer, &kNvLayerMaskStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (layer.mask != nil) layer.mask = nil;
 }
 
 void apply_clip_path_mask(CALayer *layer, std::span<const uint8_t> clip, CGSize box) {

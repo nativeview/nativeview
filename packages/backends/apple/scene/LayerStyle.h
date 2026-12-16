@@ -37,6 +37,7 @@ NvAppliedLayerStyle *applied_layer_style(CALayer *layer);
 CALayer *sibling_host(CALayer *layer);
 void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_changed);
 void sync_box_paint_host(CALayer *layer);
+void clear_layer_masks(CALayer *layer);
 NSDictionary<NSString *, id<CAAction>> *paint_layer_actions();
 
 }  // namespace nv::apple

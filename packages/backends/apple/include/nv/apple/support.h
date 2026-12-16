@@ -37,6 +37,11 @@ typedef UIFont NvPlatformFont;
 #include <string_view>
 #include <vector>
 
+/// Text views that support resetting mutable state before entering the same-frame recycle pool.
+@protocol NvRecyclableTextView <NSObject>
+- (void)nvResetForRecycle;
+@end
+
 namespace nv::apple {
 
 /// Native view class realized for a core runtime node, derived from its attached core tables
@@ -344,6 +349,10 @@ bool box_shape_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSi
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);
 /// Clears cached accessibility semantics for `view` (call on unmount/recycle).
 void clear_node_accessibility_cache(NvPlatformView *_Nullable view);
+/// Resets applied accessibility properties back to pristine defaults if any were written, then clears the cache.
+void reset_node_accessibility_for_recycle(NvPlatformView *_Nullable view);
+/// Validates that `view` is safe to recycle and resets all mutable view, layer, transform, text, and AX state.
+bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view);
 /// Updates live-region announcement tracking for `view`, posting a VoiceOver announcement when a
 /// visible, non-hidden live region's text or politeness changes (and resetting when hidden/cleared).
 void update_live_region_announcement(NvPlatformView *_Nullable view, const NodeSemantics &sem);
