@@ -49,8 +49,7 @@ impl AppTickHook for DeclarativeMotionTickHook {
         // Commit views carry no "resources redefined" list: re-read keyframe words (0 allocs and
         // no state change when they are unchanged).
         self.refresh_all_keyframes(&src);
-        let d = FrameTickHook::demand(self);
-        self.record_demand(d)
+        FrameTickHook::demand(self)
     }
 
     fn on_layout(&mut self, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
@@ -60,29 +59,22 @@ impl AppTickHook for DeclarativeMotionTickHook {
         let demand = self.sync_layout_rects(rects, box_kinds, flags);
         self.cache_scroll_layout(rects, box_kinds);
         self.projection_layout_cached(rects, box_kinds, flags);
-        let d = demand.merge(FrameTickHook::demand(self));
-        self.record_demand(d)
+        demand.merge(FrameTickHook::demand(self))
     }
 
     fn on_scroll(&mut self, offsets: &[NvScrollOffset], containers: &[NvScrollContainer]) -> TickDemand {
         self.projection_scroll(offsets);
-        let d = self
-            .sync_scroll_offsets_cached_parents(offsets, containers)
-            .merge(FrameTickHook::demand(self));
-        self.record_demand(d)
+        self.sync_scroll_offsets_cached_parents(offsets, containers)
+            .merge(FrameTickHook::demand(self))
     }
 
     /// Advances active animation slots without a `NodeStore`.
-    fn tick(&mut self, dt_s: f32, _now_ms: u64) -> TickDemand {
-        let woken_early = self.shared.has_commands.load(std::sync::atomic::Ordering::Acquire)
-            || self.shared.preference().is_reduced() != self.last_applied_reduced;
+    fn tick(&mut self, dt_s: f32, now_ms: u64) -> TickDemand {
         self.drain_storeless_commands();
         self.sync_pending_reduced_motion();
         self.projection_tick(dt_s);
-        let d = self
-            .step_active_slots(dt_s, woken_early, |_| true)
-            .merge(FrameTickHook::demand(self));
-        self.record_demand(d)
+        self.step_active_slots(dt_s, now_ms, |_| true)
+            .merge(FrameTickHook::demand(self))
     }
 
     #[inline]

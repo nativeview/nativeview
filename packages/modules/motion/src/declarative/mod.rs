@@ -63,7 +63,8 @@ pub struct DeclarativeMotionTickHook {
     scroll_specs_dirty: bool,
     last_applied_reduced: bool,
     compositor_anim_caps: u32,
-    pending_after_ms: Option<u32>,
+    current_now_ms: Option<u64>,
+    last_step_now_ms: Option<u64>,
     keyframe_scratch: Vec<NvAnimKeyframe>,
     settled_visual: Vec<NodeId>,
     settled_transform: Vec<NodeId>,
@@ -117,7 +118,8 @@ impl DeclarativeMotionTickHook {
             scroll_specs_dirty: false,
             last_applied_reduced: preference.is_reduced(),
             compositor_anim_caps: 0,
-            pending_after_ms: None,
+            current_now_ms: None,
+            last_step_now_ms: None,
             keyframe_scratch: Vec::new(),
             settled_visual: Vec::new(),
             settled_transform: Vec::new(),
@@ -350,6 +352,7 @@ impl DeclarativeMotionTickHook {
         src: &S,
         delta: CommitChangeSlices<'_>,
     ) -> TickDemand {
+        self.catch_up_offloaded_slots(|id| src.is_live(id));
         if !delta.removed.is_empty() {
             self.retain_live(src);
         }
@@ -402,15 +405,6 @@ impl DeclarativeMotionTickHook {
         self.drain_commands(src);
         self.demand()
     }
-
-    #[inline]
-    pub(super) fn record_demand(&mut self, d: TickDemand) -> TickDemand {
-        self.pending_after_ms = match d.normalize() {
-            TickDemand::AfterMs(ms) => Some(ms),
-            _ => None,
-        };
-        d
-    }
 }
 
 /// Borrowed commit-change slices shared by in-process `ChangeSet` and C-ABI `NvCommitView`.
@@ -449,14 +443,18 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         }
     }
 
+    #[inline]
+    fn on_clock(&mut self, now_ms: u64) {
+        self.current_now_ms = Some(now_ms);
+    }
+
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
         self.shared.reduced_motion.store(reduced, Ordering::Release);
         self.last_applied_reduced = reduced;
         self.sync_scroll_reduced_motion(reduced);
         self.sync_keyframe_preference(MotionPreference::from_reduced_motion(reduced));
         self.projection_preference(MotionPreference::from_reduced_motion(reduced));
-        let d = self.demand();
-        self.record_demand(d)
+        self.demand()
     }
 
     fn set_compositor_anim_caps(&mut self, caps: u32) -> TickDemand {
@@ -467,8 +465,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 self.publish_dirty = true;
             }
         }
-        let d = self.demand();
-        self.record_demand(d)
+        self.demand()
     }
 
     fn on_commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> TickDemand {
@@ -504,16 +501,14 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             }
             self.refresh_all_keyframes(store);
         }
-        let d = self.demand();
-        self.record_demand(d)
+        self.demand()
     }
 
     fn on_layout(&mut self, store: &NodeStore, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
         let demand = self.sync_layout_rects(rects, box_kinds, flags);
         self.cache_scroll_layout(rects, box_kinds);
         self.projection_layout(store, rects, box_kinds, flags);
-        let d = demand.merge(FrameTickHook::demand(self));
-        self.record_demand(d)
+        demand.merge(FrameTickHook::demand(self))
     }
 
     fn on_scroll(
@@ -523,23 +518,18 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         scroll_containers: &[NvScrollContainer],
     ) -> TickDemand {
         self.projection_scroll(scroll_offsets);
-        let d = self
-            .sync_scroll_offsets(scroll_offsets, scroll_containers, |id| store.parent(id))
-            .merge(FrameTickHook::demand(self));
-        self.record_demand(d)
+        self.sync_scroll_offsets(scroll_offsets, scroll_containers, |id| store.parent(id))
+            .merge(FrameTickHook::demand(self))
     }
 
-    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
-        let woken_early = self.shared.has_commands.load(Ordering::Acquire)
-            || self.shared.preference().is_reduced() != self.last_applied_reduced;
+    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, now_ms: u64) -> TickDemand {
+        self.current_now_ms = Some(now_ms);
         let store = tx.store();
         self.drain_commands(store);
         self.sync_pending_reduced_motion();
         self.projection_tick(dt_s);
-        let d = self
-            .step_active_slots(dt_s, woken_early, |id| store.is_live(id))
-            .merge(FrameTickHook::demand(self));
-        self.record_demand(d)
+        self.step_active_slots(dt_s, now_ms, |id| store.is_live(id))
+            .merge(FrameTickHook::demand(self))
     }
 
     #[inline]
@@ -598,7 +588,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         // scene before its first commit only skips that entry animation.
         self.store_commands.clear();
         self.discard_queued_commands();
-        self.pending_after_ms = None;
+        self.last_step_now_ms = None;
         self.publish_dirty = false;
     }
 

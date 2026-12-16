@@ -14,7 +14,7 @@ use nativeview_abi::{
     NV_COMP_ANIM_PROP_TRANSLATE_X,
 };
 use nativeview_motion::{
-    write_animations, write_transitions, AnimationPlayState, AnimationSpec,
+    write_animations, write_transitions, AnimationFillMode, AnimationPlayState, AnimationSpec,
     DeclarativeMotionTickHook, EasingCurve, KeyframeStep, ReducedMotionBehavior, SpringSpec,
     TransitionProperty, TransitionSpec,
 };
@@ -340,4 +340,196 @@ fn partial_caps_offload_supported_channels_and_keep_unsupported_on_cpu() {
     // Because TextColor is still on CPU, TickDemand must remain NextFrame.
     let o = h.tick(16);
     assert_eq!(o.demand, TickDemand::NextFrame);
+}
+
+#[test]
+fn mid_flight_retarget_after_sleep_reverses_from_elapsed_value() {
+    let mut h = Harness::new(NV_COMP_ANIM_CAP_TRANSITION_TIMED);
+    let node = h.commit(|tx| {
+        let n = boxed(tx);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_transitions(
+            tx,
+            n,
+            &[TransitionSpec::new(TransitionProperty::Opacity, 300).easing(EasingCurve::Linear)],
+        );
+        n
+    });
+    let _ = h.tick(16);
+
+    // Start 300ms linear opacity 1.0 -> 0.0 at now_ms = 16.
+    h.commit(|tx| {
+        tx.edit::<Visual>(node).opacity(0.0);
+        node
+    });
+    let (anims, _) = h.compositor_anims();
+    assert_eq!(anims.len(), 1);
+    let gen0 = anims[0].generation;
+    assert!((anims[0].from_f32 - 1.0).abs() < 1e-4);
+    assert!((anims[0].to_f32 - 0.0).abs() < 1e-4);
+
+    // Sleep 150ms (hook is not due; deadline is 316ms), then reverse to 1.0.
+    let o_mid = h.tick(150);
+    assert!(matches!(o_mid.demand, TickDemand::AfterMs(ms) if (140..=160).contains(&ms)));
+
+    h.commit(|tx| {
+        tx.edit::<Visual>(node).opacity(1.0);
+        node
+    });
+    let (anims, _) = h.compositor_anims();
+    assert_eq!(anims.len(), 1);
+    assert_ne!(anims[0].generation, gen0, "retarget must bump generation");
+    assert!(
+        (anims[0].from_f32 - 0.5).abs() < 0.05,
+        "retarget after 150ms of 300ms linear must reverse from ~0.5, got {}",
+        anims[0].from_f32
+    );
+    assert!((anims[0].to_f32 - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn early_wake_at_16ms_does_not_settle_500ms_offloaded_transition() {
+    let mut h = Harness::new(NV_COMP_ANIM_CAP_TRANSITION_TIMED);
+    let node = h.commit(|tx| {
+        let n = boxed(tx);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_transitions(
+            tx,
+            n,
+            &[TransitionSpec::new(TransitionProperty::Opacity, 500).easing(EasingCurve::Linear)],
+        );
+        n
+    });
+    let _ = h.tick(16);
+
+    // Start 500ms offloaded opacity transition.
+    h.commit(|tx| {
+        tx.edit::<Visual>(node).opacity(0.0);
+        node
+    });
+
+    // Wake early at 16ms via an unrelated waker trigger (`frame_waker().wake_all()`).
+    h.rt.frame_waker().wake_all();
+    let o_early = h.tick(16);
+    assert!(
+        matches!(o_early.demand, TickDemand::AfterMs(ms) if (460..=490).contains(&ms)),
+        "early wake at 16ms must NOT settle 500ms transition, got {:?}",
+        o_early.demand
+    );
+    let (anims, _) = h.compositor_anims();
+    assert_eq!(anims.len(), 1, "transition must remain active after early wake");
+
+    // Now sleep past the remaining 484ms -> settles cleanly.
+    let o_done = h.tick(500);
+    assert_eq!(o_done.demand, TickDemand::Idle);
+    let (anims, _) = h.compositor_anims();
+    assert!(anims.is_empty());
+}
+
+#[test]
+fn finite_forwards_offloaded_keyframes_sets_publish_dirty_and_clears_on_settle() {
+    let mut h = Harness::new(NV_COMP_ANIM_CAP_KEYFRAMES_OPACITY);
+    let node = h.commit(|tx| {
+        let n = boxed(tx);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_animations(
+            tx,
+            n,
+            &[AnimationSpec::new(
+                "fade-hold",
+                200,
+                [KeyframeStep::at(0.0).opacity(1.0), KeyframeStep::at(1.0).opacity(0.25)],
+            )
+            .fill_mode(AnimationFillMode::Forwards)],
+        );
+        n
+    });
+    let o0 = h.tick(16);
+    assert!(matches!(o0.demand, TickDemand::AfterMs(_)));
+    let (anims, _) = h.compositor_anims();
+    assert_eq!(anims.len(), 1);
+
+    // Wake past 200ms: must publish (changed == true), remove compositor animation, and hold 0.25.
+    let o_done = h.tick(250);
+    assert_eq!(o_done.demand, TickDemand::Idle);
+    assert!(o_done.changed, "finite Forwards offloaded keyframe must mark publish_dirty on settle");
+    let (anims, _) = h.compositor_anims();
+    assert!(anims.is_empty(), "settled Forwards keyframe must be removed from compositor_animations");
+    let held = h.read(node, Visual::OPACITY).unwrap();
+    assert!((held - 0.25).abs() < 1e-3, "final Forwards pose must be held on CPU, got {held}");
+}
+
+#[test]
+fn non_center_origin_keeps_rotate_scale_on_cpu_but_offloads_translate() {
+    let mut h = Harness::new(NV_COMP_ANIM_CAP_ALL);
+    let node = h.commit(|tx| {
+        let n = boxed(tx);
+        tx.edit::<Transform>(n).origin_x(0.0).origin_y(0.0).rotate_deg(0.0);
+        write_transitions(
+            tx,
+            n,
+            &[TransitionSpec::new(TransitionProperty::Transform, 200).easing(EasingCurve::Linear)],
+        );
+        n
+    });
+    let _ = h.tick(16);
+
+    // Rotate with origin (0, 0) must stay on CPU.
+    h.commit(|tx| {
+        tx.edit::<Transform>(node).rotate_deg(90.0);
+        node
+    });
+    let (anims, _) = h.compositor_anims();
+    assert!(anims.is_empty(), "rotate with origin != (0.5, 0.5) must stay on CPU");
+    assert_eq!(h.tick(16).demand, TickDemand::NextFrame);
+
+    // Settle rotation, then test keyframe rotate with origin (0, 0) -> must stay on CPU.
+    for _ in 0..15 {
+        let _ = h.tick(20);
+    }
+    h.commit(|tx| {
+        write_animations(tx, node, &[AnimationSpec::spin()]);
+        node
+    });
+    let o = h.tick(16);
+    assert_eq!(o.demand, TickDemand::NextFrame, "spin() with origin != (0.5, 0.5) must stay on CPU");
+    let (anims, _) = h.compositor_anims();
+    assert!(anims.is_empty());
+
+    // Clear spin, translate_x with origin (0, 0) CAN still offload.
+    h.commit(|tx| {
+        write_animations(tx, node, &[]);
+        tx.edit::<Transform>(node).translate_x(40.0);
+        node
+    });
+    let (anims, _) = h.compositor_anims();
+    assert_eq!(anims.len(), 1);
+    assert_eq!(anims[0].property, NV_COMP_ANIM_PROP_TRANSLATE_X);
+}
+
+#[test]
+fn pausing_infinite_keyframe_after_sleep_preserves_elapsed_ms() {
+    let mut h = Harness::new(NV_COMP_ANIM_CAP_KEYFRAMES_TRANSFORM);
+    let node = h.commit(|tx| {
+        let n = boxed(tx);
+        write_animations(tx, n, &[AnimationSpec::spin()]);
+        n
+    });
+    let _ = h.tick(16);
+
+    // Sleep 250ms while infinite spin runs on compositor, then pause.
+    let o = h.tick(250);
+    assert_eq!(o.demand, TickDemand::Idle);
+    h.commit(|tx| {
+        write_animations(tx, node, &[AnimationSpec::spin().play_state(AnimationPlayState::Paused)]);
+        node
+    });
+    let (anims, _) = h.compositor_anims();
+    assert_eq!(anims.len(), 1);
+    assert_eq!(anims[0].play_state, NV_COMP_ANIM_PLAY_PAUSED);
+    assert!(
+        (anims[0].elapsed_ms - 250.0).abs() < 20.0,
+        "paused infinite keyframe must catch up elapsed_ms (~250ms), got {}",
+        anims[0].elapsed_ms
+    );
 }

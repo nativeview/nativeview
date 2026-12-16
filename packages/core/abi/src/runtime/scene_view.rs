@@ -180,3 +180,17 @@ impl Default for NvSceneView {
         }
     }
 }
+
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    assert!(offset_of!(NvSceneView, text_slab_epoch) == 72);
+    assert!(offset_of!(NvSceneView, paragraph_epoch) == 80);
+    assert!(offset_of!(NvSceneView, rows) == 88);
+    assert!(size_of::<NvSceneView>().is_multiple_of(8));
+    assert!(offset_of!(NvSceneView, fact_count) == 88 + 16 * size_of::<*const u8>());
+    assert!(offset_of!(NvSceneView, compositor_animation_count) == 88 + 16 * size_of::<*const u8>() + 4);
+    assert!(offset_of!(NvSceneView, compositor_animations) == 88 + 16 * size_of::<*const u8>() + 8);
+    assert!(offset_of!(NvSceneView, anim_keyframes) == 88 + 17 * size_of::<*const u8>() + 8);
+    assert!(offset_of!(NvSceneView, anim_keyframe_count) == 88 + 18 * size_of::<*const u8>() + 8);
+    assert!(size_of::<NvSceneView>() == 88 + 18 * size_of::<*const u8>() + 16);
+};

@@ -5,31 +5,86 @@
 use nativeview_abi::{NodeId, NV_BOX_KIND_BOX};
 use nativeview_engine::{FrameTickHook, NodePublishOverride, TickDemand};
 
+use crate::spring::MotionPreference;
+
 use super::compositor;
 use super::DeclarativeMotionTickHook;
 
 impl DeclarativeMotionTickHook {
-    pub(super) fn step_active_slots(
+    fn step_slot_at(
         &mut self,
-        dt_s: f32,
-        woken_early: bool,
-        is_live: impl Fn(NodeId) -> bool,
-    ) -> TickDemand {
-        let scheduled_after_ms = self.pending_after_ms.take();
-        if self.active_slots.is_empty() {
-            return TickDemand::Idle;
-        }
-        let caps = self.compositor_anim_caps;
-        let deadline_dt_s = if woken_early {
-            dt_s
-        } else {
-            scheduled_after_ms.map_or(dt_s, |ms| (ms as f32 / 1000.0).max(dt_s))
+        i: &mut usize,
+        step_dt: f32,
+        slot_all_offloaded: bool,
+        pref: MotionPreference,
+    ) {
+        let idx = self.active_slots[*i];
+        let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
+            self.active_slots.swap_remove(*i);
+            return;
         };
+        let id = state.id;
+        let mut kf_running_before = 0u32;
+        if slot_all_offloaded {
+            state.keyframes.for_each_track(|t| kf_running_before += u32::from(t.running));
+        }
+        let (moved, settled, rect_settled) = state.step(step_dt, pref);
+        let mut kf_running_after = 0u32;
+        if slot_all_offloaded {
+            state.keyframes.for_each_track(|t| kf_running_after += u32::from(t.running));
+        }
+        let now_holding_exit = state.exit_hold.is_some() && !state.in_exit_hold_list;
+        let still_active = state.has_active();
+        if (moved && !slot_all_offloaded)
+            || (slot_all_offloaded && (!still_active || kf_running_after < kf_running_before))
+            || now_holding_exit
+        {
+            self.publish_dirty = true;
+        }
+        let settled_exit = state.settled_presence_exit();
+        if settled_exit.is_some() {
+            state.presence_exit_reported = true;
+        }
+        if !still_active {
+            state.in_active_list = false;
+            self.active_slots.swap_remove(*i);
+        } else {
+            *i += 1;
+        }
+        self.emit_settled(id, settled, rect_settled);
+        if let Some(token) = settled_exit {
+            crate::presence::settle_exit(token);
+        }
+        if now_holding_exit {
+            self.mark_exit_hold_slot(idx);
+        }
+    }
+
+    /// Advances sleeping compositor-offloaded slots by real wall-clock elapsed time before
+    /// `on_commit` retargets, pauses, or mixes CPU channels onto the same slot.
+    pub(super) fn catch_up_offloaded_slots(&mut self, is_live: impl Fn(NodeId) -> bool) {
+        let Some(now_ms) = self.current_now_ms else {
+            return;
+        };
+        let prev = self.last_step_now_ms;
+        self.last_step_now_ms = Some(now_ms);
+        let caps = self.compositor_anim_caps;
+        if caps == 0 || self.active_slots.is_empty() {
+            return;
+        }
+        let Some(last) = prev else {
+            return;
+        };
+        let elapsed_ms = now_ms.saturating_sub(last);
+        if elapsed_ms == 0 {
+            return;
+        }
+        let elapsed_s = elapsed_ms as f32 / 1000.0;
         let pref = self.shared.preference();
         let mut i = 0usize;
         while i < self.active_slots.len() {
             let idx = self.active_slots[i];
-            let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
+            let Some(state) = self.slots.get(idx).and_then(Option::as_ref) else {
                 self.active_slots.swap_remove(i);
                 continue;
             };
@@ -37,36 +92,51 @@ impl DeclarativeMotionTickHook {
                 self.untrack_slot(idx, false);
                 continue;
             }
-            let id = state.id;
             let slot_all_offloaded =
-                caps != 0 && !matches!(compositor::compute_slot_demand(state, caps), TickDemand::NextFrame);
-            let step_dt = if slot_all_offloaded { deadline_dt_s } else { dt_s };
-            let (moved, settled, rect_settled) = state.step(step_dt, pref);
-            let now_holding_exit = state.exit_hold.is_some() && !state.in_exit_hold_list;
-            if (moved && !slot_all_offloaded) || now_holding_exit {
-                self.publish_dirty = true;
-            }
-            let settled_exit = state.settled_presence_exit();
-            if settled_exit.is_some() {
-                state.presence_exit_reported = true;
-            }
-            let still_active = state.has_active();
-            if !still_active {
-                state.in_active_list = false;
-                self.active_slots.swap_remove(i);
+                !matches!(compositor::compute_slot_demand(state, caps), TickDemand::NextFrame);
+            if slot_all_offloaded {
+                self.step_slot_at(&mut i, elapsed_s, true, pref);
             } else {
                 i += 1;
             }
-            self.emit_settled(id, settled, rect_settled);
-            if let Some(token) = settled_exit {
-                crate::presence::settle_exit(token);
-            }
-            if now_holding_exit {
-                self.mark_exit_hold_slot(idx);
-            }
         }
-        let d = self.demand();
-        self.record_demand(d)
+    }
+
+    pub(super) fn step_active_slots(
+        &mut self,
+        dt_s: f32,
+        now_ms: u64,
+        is_live: impl Fn(NodeId) -> bool,
+    ) -> TickDemand {
+        self.current_now_ms = Some(now_ms);
+        let offloaded_dt_s = match self.last_step_now_ms {
+            Some(last) if now_ms > last => (now_ms - last) as f32 / 1000.0,
+            Some(last) if last == now_ms && now_ms > 0 => 0.0,
+            _ => dt_s,
+        };
+        self.last_step_now_ms = Some(now_ms);
+        if self.active_slots.is_empty() {
+            return TickDemand::Idle;
+        }
+        let caps = self.compositor_anim_caps;
+        let pref = self.shared.preference();
+        let mut i = 0usize;
+        while i < self.active_slots.len() {
+            let idx = self.active_slots[i];
+            let Some(state) = self.slots.get(idx).and_then(Option::as_ref) else {
+                self.active_slots.swap_remove(i);
+                continue;
+            };
+            if !is_live(state.id) {
+                self.untrack_slot(idx, false);
+                continue;
+            }
+            let slot_all_offloaded =
+                caps != 0 && !matches!(compositor::compute_slot_demand(state, caps), TickDemand::NextFrame);
+            let step_dt = if slot_all_offloaded { offloaded_dt_s } else { dt_s };
+            self.step_slot_at(&mut i, step_dt, slot_all_offloaded, pref);
+        }
+        self.demand()
     }
 
     /// Laid-out `[width, height]` of slot `idx` (zero before the first layout).

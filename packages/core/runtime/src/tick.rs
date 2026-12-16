@@ -214,15 +214,12 @@ impl SurfaceRuntime {
         Ok(removed)
     }
 
-    /// Forwards the host OS's live `prefers-reduced-motion` setting (`true` = reduce) into scroll
-    /// physics, `@media (prefers-reduced-motion)` `MediaEnv`, and every registered [`FrameTickHook`].
+    /// Forwards the host OS's live `prefers-reduced-motion` setting (`true` = reduce).
     pub fn set_reduced_motion(&mut self, reduced: bool) -> Result<(), RuntimeError> {
         self.set_reduced_motion_shared(reduced)
     }
 
-    /// Advertises the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask (default `0`, so
-    /// hosts that do not opt in stay 100% on CPU publish overrides) to every registered and
-    /// subsequently registered [`FrameTickHook`].
+    /// Advertises the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask (default `0`).
     pub fn set_compositor_anim_caps(&mut self, caps: u32) -> Result<(), RuntimeError> {
         self.set_compositor_anim_caps_shared(caps)
     }
@@ -233,26 +230,21 @@ impl SurfaceRuntime {
         self.check_owner_thread()?;
         let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: Owner-thread affinity and `_guard` serialize reads against mutations.
-        let inner = unsafe { &*self.core.inner.get() };
-        Ok(inner.state.compositor_anim_caps)
+        Ok(unsafe { &*self.core.inner.get() }.state.compositor_anim_caps)
     }
 
     pub(crate) fn set_compositor_anim_caps_shared(&self, caps: u32) -> Result<(), RuntimeError> {
         let should_wake = self.with_write(|inner| {
             let masked = caps & nativeview_abi::NV_COMP_ANIM_CAP_ALL;
-            let changed_caps = inner.state.compositor_anim_caps != masked;
+            let mut changed = inner.state.compositor_anim_caps != masked;
             inner.state.compositor_anim_caps = masked;
             let now_ms = inner.state.tick_hooks.last_now_ms().unwrap_or(0);
             inner.state.tick_hooks.set_compositor_anim_caps(masked, now_ms);
-            let mut changed = changed_caps;
-            if inner.state.tick_hooks.take_publish_dirty() {
-                changed = true;
-            }
+            changed |= inner.state.tick_hooks.take_publish_dirty();
             if changed {
                 inner.state.needs_publish = true;
             }
-            let demand = inner.state.tick_hooks.next_demand(now_ms);
-            Ok(changed || !demand.is_idle())
+            Ok(changed || !inner.state.tick_hooks.next_demand(now_ms).is_idle())
         })?;
         if should_wake {
             self.core.wake.trigger();
@@ -260,13 +252,8 @@ impl SurfaceRuntime {
         Ok(())
     }
 
-    /// Updates the surface's `@media` environment (color scheme, reduced motion, pointer; viewport
-    /// dimensions stay synchronized with [`Self::set_viewport`]), marking the scene dirty for
-    /// publish and waking the host whenever it changes.
-    pub fn set_media_env(
-        &mut self,
-        env: nativeview_tables::media::MediaEnv,
-    ) -> Result<bool, RuntimeError> {
+    /// Updates the surface's `@media` environment and wakes the host whenever it changes.
+    pub fn set_media_env(&mut self, env: nativeview_tables::media::MediaEnv) -> Result<bool, RuntimeError> {
         self.set_media_env_shared(env)
     }
 
@@ -315,11 +302,7 @@ impl SurfaceRuntime {
     /// Returns the surface's active `@media` environment (`MediaEnv::default()` when headless).
     pub fn media_env(&self) -> Result<nativeview_tables::media::MediaEnv, RuntimeError> {
         self.with_write(|inner| {
-            Ok(inner
-                .state
-                .scene
-                .as_ref()
-                .map_or_else(nativeview_tables::media::MediaEnv::default, LaidOutScene::media_env))
+            Ok(inner.state.scene.as_ref().map_or_else(Default::default, LaidOutScene::media_env))
         })
     }
 
@@ -332,26 +315,17 @@ impl SurfaceRuntime {
                 let mut env = scene.media_env();
                 if env.reduced_motion != reduced {
                     env.reduced_motion = reduced;
-                    if scene.set_media_env(env) {
-                        changed = true;
-                    }
+                    changed |= scene.set_media_env(env);
                 }
-                if scene.set_scroll_reduced_motion(reduced) {
-                    changed = true;
-                }
+                changed |= scene.set_scroll_reduced_motion(reduced);
             }
-            if inner.dispatch_pending_scroll_snaps(self.core.surface_id, now_ms) {
-                changed = true;
-            }
+            changed |= inner.dispatch_pending_scroll_snaps(self.core.surface_id, now_ms);
             inner.state.tick_hooks.set_reduced_motion(reduced, now_ms);
-            if inner.state.tick_hooks.take_publish_dirty() {
-                changed = true;
-            }
+            changed |= inner.state.tick_hooks.take_publish_dirty();
             if changed {
                 inner.state.needs_publish = true;
             }
-            let demand = inner.state.tick_hooks.next_demand(now_ms);
-            Ok(changed || !demand.is_idle())
+            Ok(changed || !inner.state.tick_hooks.next_demand(now_ms).is_idle())
         })?;
         if should_wake {
             self.core.wake.trigger();
@@ -359,12 +333,8 @@ impl SurfaceRuntime {
         Ok(())
     }
 
-    /// Installs a custom [`ScrollPhysicsEngine`] on this surface's scene (no-op on headless
-    /// surfaces).
-    pub fn set_scroll_physics(
-        &mut self,
-        engine: Box<dyn ScrollPhysicsEngine>,
-    ) -> Result<(), RuntimeError> {
+    /// Installs a custom [`ScrollPhysicsEngine`] on this surface's scene (no-op on headless).
+    pub fn set_scroll_physics(&mut self, engine: Box<dyn ScrollPhysicsEngine>) -> Result<(), RuntimeError> {
         self.with_write(|inner| {
             let reduced = inner.state.reduced_motion;
             if let Some(scene) = inner.state.scene.as_mut() {
@@ -375,8 +345,7 @@ impl SurfaceRuntime {
         })
     }
 
-    /// Installs a gesture engine ([`GestureEngine`]) on this surface's scene, fed every raw
-    /// pointer and trackpad sample next to the core arenas (no-op on headless surfaces).
+    /// Installs a [`GestureEngine`] on this surface's scene (no-op on headless).
     pub fn set_gesture_engine(&mut self, engine: Box<dyn GestureEngine>) -> Result<(), RuntimeError> {
         self.with_write(|inner| {
             if let Some(scene) = inner.state.scene.as_mut() {
@@ -387,18 +356,11 @@ impl SurfaceRuntime {
     }
 
     /// Runs one tick at monotonic timestamp `now_ms`, returning [`TickOutcome`].
-    ///
-    /// Does **not** synchronously call the wake callback for `NextFrame` or `AfterMs` demand:
-    /// callers of `tick_ex` own frame pacing via `outcome.demand`.
     pub fn tick_ex(&mut self, dt_s: f32, now_ms: u64) -> Result<TickOutcome, RuntimeError> {
         self.tick_ex_shared(dt_s, now_ms)
     }
 
-    pub(crate) fn tick_ex_shared(
-        &self,
-        dt_s: f32,
-        now_ms: u64,
-    ) -> Result<TickOutcome, RuntimeError> {
+    pub(crate) fn tick_ex_shared(&self, dt_s: f32, now_ms: u64) -> Result<TickOutcome, RuntimeError> {
         let dt = clamp_dt_s(dt_s);
         let (outcome, layout_invalidated) = self.with_write(|inner| {
             // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.

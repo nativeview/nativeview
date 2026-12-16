@@ -93,20 +93,26 @@ const fn keyframe_channel_engine_channel(ch: KeyframeChannel) -> Channel {
     }
 }
 
-fn can_offload_keyframe_channel(spec: AnimationSpecView<'_>, ch: KeyframeChannel, caps: u32) -> bool {
+#[inline]
+fn is_center_origin(t: Transform2D) -> bool {
+    !f32::differs(t.origin_x, 0.5) && !f32::differs(t.origin_y, 0.5)
+}
+
+fn can_offload_keyframe_channel(
+    spec: AnimationSpecView<'_>,
+    ch: KeyframeChannel,
+    caps: u32,
+    center_origin: bool,
+) -> bool {
     let cap = keyframe_channel_cap(ch);
-    if cap == 0 || (caps & cap) == 0 || spec.duration_ms().0 == 0 {
+    if cap == 0 || (caps & cap) == 0 || spec.duration_ms().0 == 0 || easing_to_abi(spec.default_easing()).is_none() {
         return false;
     }
-    if easing_to_abi(spec.default_easing()).is_none() {
+    if matches!(ch, KeyframeChannel::ScaleX | KeyframeChannel::ScaleY | KeyframeChannel::RotateDeg) && !center_origin {
         return false;
     }
-    for i in 0..spec.step_count() {
-        if spec.step_mask(i) & ch.bit() != 0 && easing_to_abi(spec.step_easing(i)).is_none() {
-            return false;
-        }
-    }
-    true
+    (0..spec.step_count())
+        .all(|i| spec.step_mask(i) & ch.bit() == 0 || easing_to_abi(spec.step_easing(i)).is_some())
 }
 
 fn can_offload_channel_anim<V: ChannelValue>(ch: Channel, anim: &ChannelAnim<V>, caps: u32) -> bool {
@@ -126,10 +132,15 @@ fn can_offload_transform_anim(anim: &ChannelAnim<Transform2D>, caps: u32) -> boo
     if !can_offload_channel_anim(Channel::Transform, anim, caps) {
         return false;
     }
-    let from = anim.from_value();
-    let to = anim.target();
-    // `origin_x` / `origin_y` have no compositor animation property; keep on CPU if animating.
-    !f32::differs(from.origin_x, to.origin_x) && !f32::differs(from.origin_y, to.origin_y)
+    let (from, to) = (anim.from_value(), anim.target());
+    if f32::differs(from.origin_x, to.origin_x) || f32::differs(from.origin_y, to.origin_y) {
+        return false;
+    }
+    let rot_or_scale = f32::differs(from.scale_x, to.scale_x)
+        || f32::differs(from.scale_y, to.scale_y)
+        || f32::differs(from.rotate_deg, to.rotate_deg)
+        || anim.spring_params().is_some_and(|(_, s)| s.get(2..5).is_some_and(|a| a.iter().any(|x| x.velocity.abs() > 1e-4)));
+    !rot_or_scale || is_center_origin(from)
 }
 
 /// Transition channels on `state` that are currently offloaded to the host compositor.
@@ -174,6 +185,8 @@ pub(super) fn offloaded_keyframe_channels(state: &NodeMotionState, caps: u32) ->
     if caps == 0 || state.keyframes.is_empty() {
         return ChannelMask::NONE;
     }
+    let center_origin = is_center_origin(state.target.transform)
+        && is_center_origin(state.current_values().transform);
     let mut offloaded = ChannelMask::NONE;
     let mut cpu_needed = ChannelMask::NONE;
     state.keyframes.for_each_track(|track| {
@@ -201,7 +214,7 @@ pub(super) fn offloaded_keyframe_channels(state: &NodeMotionState, caps: u32) ->
                 Channel::Transform => state.scroll_active.has_transform(),
                 _ => false,
             };
-            if !scroll_conflict && can_offload_keyframe_channel(track.spec, ch, caps) {
+            if !scroll_conflict && can_offload_keyframe_channel(track.spec, ch, caps, center_origin) {
                 offloaded = offloaded.with(engine_ch);
             } else {
                 cpu_needed = cpu_needed.with(engine_ch);
@@ -608,25 +621,13 @@ fn emit_slot_compositor_anims(
         }
         if offloaded_tr.contains(Channel::BorderRadius)
             && let Some(a) = &state.channels.border_radius
-            && let Some(c) = build_scalar_transition(
-                state.id,
-                NV_COMP_ANIM_PROP_BORDER_RADIUS,
-                a,
-                a.from_value().max(0.0),
-                a.target().max(0.0),
-            )
+            && let Some(c) = build_scalar_transition(state.id, NV_COMP_ANIM_PROP_BORDER_RADIUS, a, a.from_value().max(0.0), a.target().max(0.0))
         {
             emit(&c, &[]);
         }
         if offloaded_tr.contains(Channel::Opacity)
             && let Some(a) = &state.channels.opacity
-            && let Some(c) = build_scalar_transition(
-                state.id,
-                NV_COMP_ANIM_PROP_OPACITY,
-                a,
-                a.from_value().clamp(0.0, 1.0),
-                a.target().clamp(0.0, 1.0),
-            )
+            && let Some(c) = build_scalar_transition(state.id, NV_COMP_ANIM_PROP_OPACITY, a, a.from_value().clamp(0.0, 1.0), a.target().clamp(0.0, 1.0))
         {
             emit(&c, &[]);
         }

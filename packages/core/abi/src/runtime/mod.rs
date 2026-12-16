@@ -549,29 +549,9 @@ const _: () = {
     assert!(offset_of!(NvTextParagraphView, text) == 16);
     assert!(offset_of!(NvTextParagraphView, font_families_slab) == 16 + size_of::<NvStrSlice>());
     assert!(offset_of!(NvTextParagraphView, runs) == 16 + 2 * size_of::<NvStrSlice>());
-    assert!(
-        offset_of!(NvTextParagraphView, variations)
-            == 16 + 2 * size_of::<NvStrSlice>() + size_of::<*const NvTextRun>()
-    );
-    assert!(
-        size_of::<NvTextParagraphView>()
-            == 16
-                + 2 * size_of::<NvStrSlice>()
-                + size_of::<*const NvTextRun>()
-                + size_of::<*const NvFontVariationAxis>()
-                + 8
-    );
+    assert!(offset_of!(NvTextParagraphView, variations) == 16 + 2 * size_of::<NvStrSlice>() + size_of::<*const NvTextRun>());
+    assert!(size_of::<NvTextParagraphView>() == 16 + 2 * size_of::<NvStrSlice>() + size_of::<*const NvTextRun>() + size_of::<*const NvFontVariationAxis>() + 8);
     assert!(size_of::<NvOverlayItem>() == NV_OVERLAY_ITEM_SIZE);
-    assert!(offset_of!(NvSceneView, text_slab_epoch) == 72);
-    assert!(offset_of!(NvSceneView, paragraph_epoch) == 80);
-    assert!(offset_of!(NvSceneView, rows) == 88);
-    assert!(size_of::<NvSceneView>().is_multiple_of(8));
-    assert!(offset_of!(NvSceneView, fact_count) == 88 + 16 * size_of::<*const u8>());
-    assert!(offset_of!(NvSceneView, compositor_animation_count) == 88 + 16 * size_of::<*const u8>() + 4);
-    assert!(offset_of!(NvSceneView, compositor_animations) == 88 + 16 * size_of::<*const u8>() + 8);
-    assert!(offset_of!(NvSceneView, anim_keyframes) == 88 + 17 * size_of::<*const u8>() + 8);
-    assert!(offset_of!(NvSceneView, anim_keyframe_count) == 88 + 18 * size_of::<*const u8>() + 8);
-    assert!(size_of::<NvSceneView>() == 88 + 18 * size_of::<*const u8>() + 16);
     assert!(size_of::<NvSceneFact>() == 24);
     assert!(size_of::<NvRuntimeConfig>() == 24);
     assert!(align_of::<NvRuntimeConfig>() == 4);

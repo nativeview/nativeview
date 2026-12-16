@@ -478,11 +478,7 @@ impl FrameTickRegistry {
     }
 
     #[inline]
-    fn notify_all_sticky(
-        &mut self,
-        now_ms: u64,
-        mut f: impl FnMut(&mut dyn FrameTickHook) -> TickDemand,
-    ) {
+    fn notify_all_sticky(&mut self, now_ms: u64, mut f: impl FnMut(&mut dyn FrameTickHook) -> TickDemand) {
         self.last_now_ms = Some(MonotonicMs(now_ms));
         if self.order.is_empty() {
             return;
@@ -493,6 +489,7 @@ impl FrameTickRegistry {
             let Some(entry) = self.slots[slot].as_mut() else {
                 continue;
             };
+            entry.hook.on_clock(now_ms);
             let demand = f(entry.hook.as_mut()).normalize();
             timed_changed |= self.merge_slot_demand_sticky(slot, demand, now_ms);
         }
@@ -501,58 +498,37 @@ impl FrameTickRegistry {
         }
     }
 
-    /// Notifies every live hook of an OS `prefers-reduced-motion` change and merges any resulting
-    /// scheduling demand sticky into the schedule (zero allocations).
+    /// Notifies every live hook of an OS `prefers-reduced-motion` change (sticky, 0-alloc).
     #[inline]
     pub fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) {
         self.notify_all_sticky(now_ms, |h| h.set_reduced_motion(reduced));
     }
 
-    /// Notifies every live hook of the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask
-    /// and merges any resulting scheduling demand sticky into the schedule (zero allocations).
+    /// Notifies every live hook of the host's [`nativeview_abi::NvCompositorAnimCaps`] bitmask (sticky, 0-alloc).
     #[inline]
     pub fn set_compositor_anim_caps(&mut self, caps: u32, now_ms: u64) {
         self.notify_all_sticky(now_ms, |h| h.set_compositor_anim_caps(caps));
     }
 
-    /// Queries every live hook's [`FrameTickHook::demand`] after a store commit and merges any
-    /// newly active/timed demands into the schedule (sticky: never clears woken slots or pushes
-    /// existing deadlines forward).
+    /// Queries every live hook's [`FrameTickHook::demand`] after a store commit (sticky, 0-alloc).
     #[inline]
     pub fn refresh_active(&mut self, now_ms: u64) {
         self.notify_all_sticky(now_ms, |h| h.demand());
     }
 
-    /// Store-aware variant of [`Self::refresh_active`] calling [`FrameTickHook::on_commit`]
-    /// so stateful and store-scanning hooks skip unrelated commits with zero allocations.
+    /// Store-aware variant of [`Self::refresh_active`] calling [`FrameTickHook::on_commit`].
     #[inline]
-    pub fn refresh_active_with_store(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        now_ms: u64,
-    ) {
+    pub fn refresh_active_with_store(&mut self, store: &NodeStore, changes: &ChangeSet, now_ms: u64) {
         self.notify_all_sticky(now_ms, |h| h.on_commit(store, changes));
     }
 
-    /// Notifies every live hook of fresh post-layout `rects`, effective laid-out `box_kinds`, and
-    /// `flags` (`NV_LAYOUT_FLAG_*`) immediately before `collect_publish_overrides`, merging any
-    /// resulting demand sticky into the schedule (0-alloc).
+    /// Notifies every live hook of fresh post-layout `rects`, `box_kinds`, and `flags` (sticky, 0-alloc).
     #[inline]
-    pub fn notify_layout(
-        &mut self,
-        store: &NodeStore,
-        rects: &[NvLayoutRect],
-        box_kinds: &[u8],
-        flags: u32,
-        now_ms: u64,
-    ) {
+    pub fn notify_layout(&mut self, store: &NodeStore, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32, now_ms: u64) {
         self.notify_all_sticky(now_ms, |h| h.on_layout(store, rects, box_kinds, flags));
     }
 
-    /// Notifies every live hook of the surface's current logical scroll offsets and cascaded
-    /// scroll containers (both sorted ascending by `node_id`) immediately before
-    /// `collect_publish_overrides`, merging any resulting demand sticky into the schedule (0-alloc).
+    /// Notifies every live hook of current scroll offsets and containers (sticky, 0-alloc).
     #[inline]
     pub fn notify_scroll(&mut self, store: &NodeStore, scroll_offsets: &[NvScrollOffset], scroll_containers: &[NvScrollContainer], now_ms: u64) {
         self.notify_all_sticky(now_ms, |h| h.on_scroll(store, scroll_offsets, scroll_containers));

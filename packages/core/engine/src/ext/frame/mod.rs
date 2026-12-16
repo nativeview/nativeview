@@ -202,6 +202,11 @@ pub trait FrameTickHook: Send {
         self.demand()
     }
 
+    /// Reports the runtime's current monotonic clock `now_ms` before commit/layout/scroll/caps
+    /// notifications so sleeping hooks can catch up elapsed wall-clock time before retargeting.
+    #[inline]
+    fn on_clock(&mut self, _now_ms: u64) {}
+
     /// Mutable store-aware commit notification invoked when the runtime commits store changes.
     ///
     /// Defaults to [`Self::demand_on_commit`]. Stateful hooks (such as declarative transition
