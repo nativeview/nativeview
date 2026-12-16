@@ -38,6 +38,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// stays put and keeps its `max_lines` cap.
 @interface NvLabelCell : NSTextFieldCell
 - (void)nvResetLayoutCache;
+- (void)nvResetForRecycle;
 @end
 
 NS_ASSUME_NONNULL_END

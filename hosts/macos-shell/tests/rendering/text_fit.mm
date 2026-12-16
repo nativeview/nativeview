@@ -820,6 +820,79 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     [rv.nvHost teardownSession];
   }
 
+  // 7b. Selectable text (`NvLabelTextField`) recycling across page navigations: reuses the exact
+  //     view instance, clears field editor / maxLines / overline state, and never leaks into the
+  //     non-selectable `NvAppleStaticTextView` pool.
+  {
+    RCTNvMacComponentView *rv = macos_test::make_view();
+    constexpr uint32_t kSelA = 2u, kSelB = 3u, kStaticB = 4u;
+    Nv02FrameBuilder fa(1u);
+    fa.declare_core_tables().create_nodes({1u, kSelA});
+    fa.set_string(core_slot(NV_TABLE_TEXT_KEY), kSelA, NV_TABLE_TEXT_TEXT.word, "Page A Selectable");
+    std::array<uint32_t, NV_TABLE_TYPOGRAPHY_WORDS> tyA{};
+    std::copy(std::begin(NV_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NV_TABLE_TYPOGRAPHY_DEFAULTS), tyA.begin());
+    fa.patch(core_slot(NV_TABLE_TYPOGRAPHY_KEY), kSelA,
+             set_field(tyA, NV_TABLE_TYPOGRAPHY_USER_SELECT, NV_USER_SELECT_TEXT) |
+                 set_field(tyA, NV_TABLE_TYPOGRAPHY_MAX_LINES, 2u) |
+                 set_field(tyA, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION, NV_TEXT_DECORATION_OVERLINE),
+             tyA);
+    fa.set_children(1u, {kSelA});
+    const std::vector<uint8_t> bytesA = fa.finish();
+    CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:bytesA.data() length:bytesA.size()]]);
+    NSView *selAView = [rv nativeViewForNodeId:kSelA];
+    CHECK([selAView isKindOfClass:[NvLabelTextField class]]);
+    NvLabelTextField *selA = (NvLabelTextField *)selAView;
+    CHECK(selA.nvMaxLines == 2u);
+    CHECK(selA.nvOverline == YES);
+    // Lazily instantiate the cell's field editor and set a non-empty selection range.
+    NSTextView *oldEditor = [(NvLabelCell *)selA.cell fieldEditorForView:selA];
+    CHECK(oldEditor != nil);
+    [oldEditor.textStorage setAttributedString:selA.attributedStringValue];
+    oldEditor.selectedRange = NSMakeRange(0, 4);
+
+    // Frame 2: unmount kSelA, mount new selectable kSelB + non-selectable kStaticB.
+    Nv02FrameBuilder fb(2u);
+    fb.remove_nodes({kSelA}).create_nodes({kSelB, kStaticB});
+    fb.set_string(core_slot(NV_TABLE_TEXT_KEY), kSelB, NV_TABLE_TEXT_TEXT.word, "Page B Selectable");
+    fb.set_string(core_slot(NV_TABLE_TEXT_KEY), kStaticB, NV_TABLE_TEXT_TEXT.word, "Page B Static");
+    std::array<uint32_t, NV_TABLE_TYPOGRAPHY_WORDS> tyB{};
+    std::copy(std::begin(NV_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NV_TABLE_TYPOGRAPHY_DEFAULTS), tyB.begin());
+    fb.patch(core_slot(NV_TABLE_TYPOGRAPHY_KEY), kSelB,
+             set_field(tyB, NV_TABLE_TYPOGRAPHY_USER_SELECT, NV_USER_SELECT_TEXT), tyB);
+    fb.set_children(1u, {kSelB, kStaticB});
+    const std::vector<uint8_t> bytesB = fb.finish();
+    CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:bytesB.data() length:bytesB.size()]]);
+    NSView *selBView = [rv nativeViewForNodeId:kSelB];
+    NSView *staticBView = [rv nativeViewForNodeId:kStaticB];
+    CHECK(selBView == selAView);
+    CHECK([staticBView isKindOfClass:[NvAppleStaticTextView class]]);
+    CHECK(staticBView != selAView);
+    NvLabelTextField *selB = (NvLabelTextField *)selBView;
+    CHECK(selB.nvMaxLines == 0u);
+    CHECK(selB.nvOverline == NO);
+    CHECK(selB.nvOverlineColor == nil);
+    CHECK(selB.selectable == YES);
+    CHECK(selB.editable == NO);
+    CHECK(selB.currentEditor == nil);
+    CHECK([selB.stringValue isEqualToString:@"Page B Selectable"]);
+    // Fresh field editor after recycle has zero stale text or selection.
+    NSTextView *freshEditor = [(NvLabelCell *)selB.cell fieldEditorForView:selB];
+    CHECK(freshEditor != nil && freshEditor != oldEditor);
+    CHECK(freshEditor.selectedRange.length == 0u);
+    CHECK(freshEditor.textStorage.length == 0u);
+
+    // Unmount kSelB -> recycled into selectable pool; memory pressure drains it.
+    Nv02FrameBuilder fc(3u);
+    fc.remove_nodes({kSelB, kStaticB});
+    fc.set_children(1u, {});
+    const std::vector<uint8_t> bytesC = fc.finish();
+    CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:bytesC.data() length:bytesC.size()]]);
+    CHECK([rv.nvHost preallocPoolCount] >= 2u);
+    [rv.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
+    CHECK([rv.nvHost preallocPoolCount] == 0u);
+    [rv.nvHost teardownSession];
+  }
+
   // 8. Session teardown immediately drains any remaining pooled views.
   [view.nvHost teardownSession];
   CHECK([view.nvHost preallocPoolCount] == 0u);

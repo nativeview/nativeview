@@ -226,7 +226,13 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
     if (![view isMemberOfClass:[NvAppleContainerView class]]) return false;
   } else {
 #if TARGET_OS_OSX
-    if (![view isMemberOfClass:[NvAppleStaticTextView class]]) return false;
+    const BOOL isSelectableText = [view isMemberOfClass:[NvLabelTextField class]];
+    if (![view isMemberOfClass:[NvAppleStaticTextView class]] && !isSelectableText) return false;
+    if (isSelectableText) {
+      NvLabelTextField *tf = (NvLabelTextField *)view;
+      if (tf.window != nil) [tf.window endEditingFor:tf];
+      [tf abortEditing];
+    }
 #else
     if ([view isKindOfClass:[UITextView class]] || ![view conformsToProtocol:@protocol(NvRecyclableTextView)]) {
       return false;

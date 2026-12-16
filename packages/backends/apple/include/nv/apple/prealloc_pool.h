@@ -1,6 +1,9 @@
 #pragma once
 
 #import <nv/apple/scene_reconciler.h>
+#if TARGET_OS_OSX
+#import <nv/apple/mac_label_field.h>
+#endif
 
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/clock.hpp>
@@ -8,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace nv::apple {
 
@@ -18,8 +22,13 @@ struct PreallocPoolHost {
   static constexpr nv::host::PreallocBudget kRecycleBudget{
       128u, 128u, 0u, NV_PREALLOC_MIN_IDLE_SLACK_NS, 0u,
   };
+  static constexpr size_t kMaxSelectableTextRecycle = 256u;
   nv::host::ViewPool<NvPlatformView *> pool;
   nv::host::ViewPool<NvPlatformView *> recycle_pool{kRecycleBudget};
+#if TARGET_OS_OSX
+  std::vector<NvPlatformView *> selectable_text_recycle_pool;
+  bool selectable_text_paused = false;
+#endif
 
   static constexpr nv::host::PreallocKind to_prealloc_kind(NodeKind kind) noexcept {
     switch (kind) {
@@ -50,6 +59,13 @@ struct PreallocPoolHost {
     // instead of the pooled lightweight static text view (`NvAppleStaticTextView` / `NvIosLabelView`).
     if (v.kind == NodeKind::Text &&
         (v.style.user_select == NV_USER_SELECT_TEXT || v.style.user_select == NV_USER_SELECT_ALL)) {
+#if TARGET_OS_OSX
+      if (!selectable_text_recycle_pool.empty()) {
+        NvPlatformView *recycled = selectable_text_recycle_pool.back();
+        selectable_text_recycle_pool.pop_back();
+        return recycled;
+      }
+#endif
       return nil;
     }
     const auto pk = to_prealloc_kind(v.kind);
@@ -61,6 +77,15 @@ struct PreallocPoolHost {
   bool recycle_view(NodeKind kind, NvPlatformView *_Nullable view) {
     NSCAssert(NSThread.isMainThread, @"PreallocPoolHost::recycle_view must run on main thread");
     if (view == nil || (kind != NodeKind::Container && kind != NodeKind::Text)) return false;
+#if TARGET_OS_OSX
+    if (kind == NodeKind::Text && [view isMemberOfClass:[NvLabelTextField class]]) {
+      if (selectable_text_paused || selectable_text_recycle_pool.size() >= kMaxSelectableTextRecycle) {
+        return false;
+      }
+      selectable_text_recycle_pool.push_back(view);
+      return true;
+    }
+#endif
     return recycle_pool.recycle(to_prealloc_kind(kind), view);
   }
 
@@ -95,10 +120,18 @@ struct PreallocPoolHost {
   }
 
   size_t drain(id<NvAppleComponentViewAdapter> _Nullable adapter, bool pause) {
-    if (pool.empty() && recycle_pool.empty()) {
+#if TARGET_OS_OSX
+    const bool sel_empty = selectable_text_recycle_pool.empty();
+#else
+    const bool sel_empty = true;
+#endif
+    if (pool.empty() && recycle_pool.empty() && sel_empty) {
       if (pause) {
         pool.on_memory_pressure();
         recycle_pool.on_memory_pressure();
+#if TARGET_OS_OSX
+        selectable_text_paused = true;
+#endif
       }
       return 0u;
     }
@@ -109,15 +142,31 @@ struct PreallocPoolHost {
     };
     const size_t n1 = pause ? pool.on_memory_pressure_with(on_drop) : pool.drain_with(on_drop);
     const size_t n2 = pause ? recycle_pool.on_memory_pressure_with(on_drop) : recycle_pool.drain_with(on_drop);
-    return n1 + n2;
+    size_t n3 = 0u;
+#if TARGET_OS_OSX
+    n3 = selectable_text_recycle_pool.size();
+    for (NvPlatformView *v : selectable_text_recycle_pool) on_drop(v);
+    selectable_text_recycle_pool.clear();
+    if (pause) selectable_text_paused = true;
+#endif
+    return n1 + n2 + n3;
   }
 
   void resume() noexcept {
     pool.resume();
     recycle_pool.resume();
+#if TARGET_OS_OSX
+    selectable_text_paused = false;
+#endif
   }
   [[nodiscard]] bool needs_prealloc() const noexcept { return pool.needs_prealloc(); }
-  [[nodiscard]] size_t count() const noexcept { return pool.total_size() + recycle_pool.total_size(); }
+  [[nodiscard]] size_t count() const noexcept {
+#if TARGET_OS_OSX
+    return pool.total_size() + recycle_pool.total_size() + selectable_text_recycle_pool.size();
+#else
+    return pool.total_size() + recycle_pool.total_size();
+#endif
+  }
 };
 
 }  // namespace nv::apple

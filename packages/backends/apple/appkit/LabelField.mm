@@ -77,6 +77,18 @@
   _layoutGen = 0u;
 }
 
+- (void)nvResetForRecycle {
+  [self nvResetLayoutCache];
+  if (_editor != nil) {
+    [_editor removeFromSuperview];
+    _editor.selectedRange = NSMakeRange(0, 0);
+    [_editorStorage setAttributedString:[[NSAttributedString alloc] init]];
+    _editor = nil;
+    _editorStorage = nil;
+    _editorBaselines = nil;
+  }
+}
+
 @end
 
 @implementation NvLabelTextField
@@ -124,16 +136,22 @@
 }
 
 - (void)nvResetForRecycle {
+  if (self.window != nil) {
+    [self.window endEditingFor:self];
+  }
+  [self abortEditing];
+  self.editable = NO;
+  self.selectable = YES;
   self.attributedStringValue = [[NSAttributedString alloc] init];
   self.nvMaxLines = 0u;
   self.nvOverline = NO;
   self.nvOverlineColor = nil;
   self.usesSingleLineMode = NO;
   self.cell.wraps = YES;
-  self.selectable = NO;
   if ([self.cell isKindOfClass:[NvLabelCell class]]) {
-    [(NvLabelCell *)self.cell nvResetLayoutCache];
+    [(NvLabelCell *)self.cell nvResetForRecycle];
   }
+  [self setNeedsDisplay:YES];
 }
 
 @end
