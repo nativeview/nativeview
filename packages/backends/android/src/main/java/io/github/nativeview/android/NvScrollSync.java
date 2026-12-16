@@ -8,6 +8,7 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.android.internal.NvViewNode;
 import io.github.nativeview.android.internal.NvViewStyle;
+import io.github.nativeview.android.internal.NvWindowInsetsBridge;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
@@ -150,6 +151,25 @@ final class NvScrollSync {
             final NvBoxViews.ScrollSettleTarget target = (NvBoxViews.ScrollSettleTarget) scroller;
             target.setOnUserScrollSettled(() -> onUserScrollSettled(r, node, across, down, surface));
             target.setOnFling(vel -> onUserFling(r, node, across, down, surface, vertical, vel));
+            final NvWindowInsetsBridge.InteractiveImeDrag imeDrag = new NvWindowInsetsBridge.InteractiveImeDrag(scroller);
+            target.setDragCallbacks(new NvBoxViews.DragCallbacks() {
+                @Override public void onDragBegin() {
+                    if (r.reconciling() || r.node(node.id) != node || r.isSubtreeDisabled(node.view)) return;
+                    if (node.keyboardDismissMode == NvTables.Values.KeyboardDismissMode.ON_DRAG) {
+                        NvWindowInsetsBridge.hideSoftInput(scroller);
+                    } else if (node.keyboardDismissMode == NvTables.Values.KeyboardDismissMode.INTERACTIVE) {
+                        imeDrag.begin();
+                    }
+                }
+                @Override public void onDragMove(float dyPx) {
+                    if (node.keyboardDismissMode == NvTables.Values.KeyboardDismissMode.INTERACTIVE) {
+                        imeDrag.onDragMove(dyPx);
+                    }
+                }
+                @Override public void onDragEnd() {
+                    imeDrag.end();
+                }
+            });
         }
     }
 

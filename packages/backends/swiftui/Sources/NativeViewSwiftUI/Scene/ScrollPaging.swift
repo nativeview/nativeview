@@ -2,6 +2,9 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewHost
+#if canImport(UIKit) && !os(watchOS) && !os(tvOS)
+import UIKit
+#endif
 
 public extension NvRuntimeTables {
     func wantsScrollSnap(_ i: Int) -> Bool {
@@ -95,6 +98,46 @@ extension NvSurfaceController {
         let id: NodeId
         let offset: CGPoint
         let requestedSeq: UInt32
+    }
+
+    /// Snapshots scroll containers with `keyboardDismissMode != .none` before a pointer-move drag.
+    func captureKeyboardDismissScrollOffsets() -> [(id: NodeId, offset: CGPoint, requestedSeq: UInt32)] {
+        store.withTables { t -> [(id: NodeId, offset: CGPoint, requestedSeq: UInt32)] in
+            guard let scroll = t.scroll, scroll.rowCount > 0 else { return [] }
+            var out: [(id: NodeId, offset: CGPoint, requestedSeq: UInt32)] = []
+            for r in 0 ..< scroll.rowCount {
+                guard let raw = scroll.owner(r) else { continue }
+                let id = NodeId(raw: raw)
+                guard let i = t.scene.index(of: id),
+                      !t.isDisplayNone(i), !t.isSubtreeDisabled(i),
+                      t.scrollKeyboardDismissMode(i) != .none_
+                else { continue }
+                out.append((id: id, offset: store.scrollOffset(for: id), requestedSeq: t.scrollRequestedSeq(i)))
+            }
+            return out
+        } ?? []
+    }
+
+    /// Dismisses the iOS software keyboard when a user drag scrolls a container with `keyboardDismissMode` enabled.
+    func dismissKeyboardIfScrolledOnDrag(before: [(id: NodeId, offset: CGPoint, requestedSeq: UInt32)]) {
+        let scrolled = store.withTables { t -> Bool in
+            for snap in before {
+                guard let i = t.scene.index(of: snap.id),
+                      !t.isDisplayNone(i), !t.isSubtreeDisabled(i),
+                      t.scrollKeyboardDismissMode(i) != .none_,
+                      t.scrollRequestedSeq(i) == snap.requestedSeq
+                else { continue }
+                let cur = store.scrollOffset(for: snap.id)
+                if abs(cur.x - snap.offset.x) > 0.5 || abs(cur.y - snap.offset.y) > 0.5 {
+                    return true
+                }
+            }
+            return false
+        } ?? false
+        guard scrolled else { return }
+        #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
 
     /// Snapshots current offsets and `requested_scroll_seq` of live enabled paging scroll containers before user scroll input.

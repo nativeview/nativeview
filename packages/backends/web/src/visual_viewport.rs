@@ -221,22 +221,29 @@ mod tests {
         // Identical viewport report is a no-op.
         assert!(!backend.update_visual_viewport(844.0, 508.0, 0.0, 1.0));
 
+        // iOS Safari scrolls visualViewport.offsetTop = 24px -> bottom occlusion drops to 312px.
+        assert!(backend.update_visual_viewport(844.0, 508.0, 24.0, 1.0));
+        assert_eq!(backend.keyboard_insets().height, 312.0);
+        assert!(backend.keyboard_insets().visible());
+
         // Keyboard dismisses back to full height.
         assert!(backend.update_visual_viewport(844.0, 844.0, 0.0, 1.0));
         assert_eq!(backend.keyboard_insets(), KeyboardInsets::HIDDEN);
 
-        // Callback received exactly the 2 state transitions.
+        // Callback received all 3 state transitions.
         let list = observed.borrow();
-        assert_eq!(list.len(), 2);
+        assert_eq!(list.len(), 3);
         assert_eq!(list[0].height, 336.0);
         assert!(list[0].visible());
-        assert_eq!(list[1], KeyboardInsets::HIDDEN);
+        assert_eq!(list[1].height, 312.0);
+        assert!(list[1].visible());
+        assert_eq!(list[2], KeyboardInsets::HIDDEN);
 
         // Event queue received compact 8-byte binary payloads decodable back to KeyboardInsets.
         let mut events = nativeview_abi::EventBatchBuf::new();
         backend.drain_events(&mut events);
         let validated = events.as_validated();
-        assert_eq!(validated.len(), 2);
+        assert_eq!(validated.len(), 3);
         let ev0 = validated.get(0).unwrap();
         assert!(ev0.is_custom());
         assert_eq!(ev0.custom_name(), KEYBOARD_INSETS_EVENT_NAME);

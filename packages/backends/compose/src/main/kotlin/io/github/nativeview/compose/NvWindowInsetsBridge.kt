@@ -3,13 +3,19 @@ package io.github.nativeview.compose
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
+import android.os.CancellationSignal
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -17,7 +23,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.core.graphics.Insets as CompatInsets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsAnimationControlListenerCompat
+import androidx.core.view.WindowInsetsAnimationControllerCompat
+import androidx.core.view.WindowInsetsCompat
 import io.github.nativeview.host.generated.NvAbi
+import kotlin.math.roundToInt
 
 /**
  * Pure encoding & mode-detection helpers for canonical `NV_SERVICE_WINDOW` inset pushes from
@@ -56,16 +69,24 @@ internal object NvWindowInsetsBridge {
         writeF32Le(out, 12, sanitizeNonNeg(leftDp))
     }
 
-    internal fun windowSoftInputMode(context: Context): Int {
+    /** Dismisses the soft keyboard for [view]'s window via [InputMethodManager]. */
+    fun hideSoftInput(view: View) {
+        val token = view.windowToken ?: return
+        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.hideSoftInputFromWindow(token, 0)
+    }
+
+    internal fun findActivity(context: Context): Activity? {
         var c: Context? = context
         while (c is ContextWrapper) {
-            if (c is Activity) {
-                return c.window?.attributes?.softInputMode ?: 0
-            }
+            if (c is Activity) return c
             c = c.baseContext
         }
-        return 0
+        return null
     }
+
+    internal fun windowSoftInputMode(context: Context): Int =
+        findActivity(context)?.window?.attributes?.softInputMode ?: 0
 
     private fun sanitizeNonNeg(v: Float): Float = if (v.isFinite() && v > 0f) v else 0f
 
@@ -80,6 +101,140 @@ internal object NvWindowInsetsBridge {
         dst[off + 1] = ((bits ushr 8) and 0xFF).toByte()
         dst[off + 2] = ((bits ushr 16) and 0xFF).toByte()
         dst[off + 3] = ((bits ushr 24) and 0xFF).toByte()
+    }
+}
+
+/**
+ * API 30+ interactive IME scroll-drag controller backed by
+ * `WindowInsetsControllerCompat.controlWindowInsetsAnimation(IME, ...)` with automatic
+ * cancellation on focus change. Falls back to [NvWindowInsetsBridge.hideSoftInput] on API < 30.
+ */
+internal class NvInteractiveImeController(private val view: View) {
+    private var cancelSignal: CancellationSignal? = null
+    private var controller: WindowInsetsAnimationControllerCompat? = null
+    private var focusListener: ViewTreeObserver.OnGlobalFocusChangeListener? = null
+    private var requested = false
+    private var currentBottomPx = 0f
+    private var pendingDeltaPx = 0f
+    private var lastDeltaY = 0f
+
+    fun onDownwardDrag(dyPx: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            if (dyPx > 0f) NvWindowInsetsBridge.hideSoftInput(view)
+            return
+        }
+        if (!requested) {
+            if (dyPx <= 0f) return
+            val rootInsets = ViewCompat.getRootWindowInsets(view)
+            if (rootInsets == null || !rootInsets.isVisible(WindowInsetsCompat.Type.ime())) return
+            val window = NvWindowInsetsBridge.findActivity(view.context)?.window
+            val wic = if (window != null) androidx.core.view.WindowCompat.getInsetsController(window, view) else null
+            if (wic == null) {
+                NvWindowInsetsBridge.hideSoftInput(view)
+                return
+            }
+            requested = true
+            pendingDeltaPx = dyPx
+            lastDeltaY = dyPx
+            val signal = CancellationSignal()
+            cancelSignal = signal
+            attachFocusGuard()
+            wic.controlWindowInsetsAnimation(
+                WindowInsetsCompat.Type.ime(),
+                -1L,
+                null,
+                signal,
+                object : WindowInsetsAnimationControlListenerCompat {
+                    override fun onReady(ctrl: WindowInsetsAnimationControllerCompat, types: Int) {
+                        if (!requested) {
+                            ctrl.finish(ctrl.isShownInitially)
+                            return
+                        }
+                        controller = ctrl
+                        currentBottomPx = ctrl.currentInsets.bottom.toFloat()
+                        if (pendingDeltaPx > 0f) {
+                            applyDelta(pendingDeltaPx)
+                            pendingDeltaPx = 0f
+                        }
+                    }
+
+                    override fun onFinished(ctrl: WindowInsetsAnimationControllerCompat) {
+                        cleanup()
+                    }
+
+                    override fun onCancelled(ctrl: WindowInsetsAnimationControllerCompat?) {
+                        cleanup()
+                    }
+                },
+            )
+            return
+        }
+        lastDeltaY = dyPx
+        val ctrl = controller
+        if (ctrl == null) {
+            if (dyPx > 0f) pendingDeltaPx += dyPx
+            return
+        }
+        applyDelta(dyPx)
+    }
+
+    fun finish() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val ctrl = controller
+        if (ctrl != null && ctrl.isReady) {
+            val hidden = ctrl.hiddenStateInsets.bottom
+            val shown = ctrl.shownStateInsets.bottom
+            val span = (shown - hidden).coerceAtLeast(1).toFloat()
+            val shownFraction = (currentBottomPx - hidden) / span
+            val keepShown = lastDeltaY < -2f || (lastDeltaY <= 2f && shownFraction > 0.5f)
+            ctrl.finish(keepShown)
+        } else if (cancelSignal?.isCanceled == false) {
+            cancelSignal?.cancel()
+        }
+        cleanup()
+    }
+
+    fun cancel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val ctrl = controller
+        if (ctrl != null && ctrl.isReady) {
+            ctrl.finish(ctrl.isShownInitially)
+        } else if (cancelSignal?.isCanceled == false) {
+            cancelSignal?.cancel()
+        }
+        cleanup()
+    }
+
+    private fun applyDelta(dyPx: Float) {
+        val ctrl = controller ?: return
+        if (!ctrl.isReady) return
+        val hidden = ctrl.hiddenStateInsets.bottom
+        val shown = ctrl.shownStateInsets.bottom
+        if (shown <= hidden) return
+        currentBottomPx = (currentBottomPx - dyPx).coerceIn(hidden.toFloat(), shown.toFloat())
+        val fraction = ((shown - currentBottomPx) / (shown - hidden).toFloat()).coerceIn(0f, 1f)
+        ctrl.setInsetsAndAlpha(CompatInsets.of(0, 0, 0, currentBottomPx.roundToInt()), 1f, fraction)
+    }
+
+    private fun attachFocusGuard() {
+        if (focusListener != null) return
+        val vto = view.viewTreeObserver
+        if (!vto.isAlive) return
+        val listener = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ -> cancel() }
+        focusListener = listener
+        vto.addOnGlobalFocusChangeListener(listener)
+    }
+
+    private fun cleanup() {
+        requested = false
+        controller = null
+        cancelSignal = null
+        pendingDeltaPx = 0f
+        focusListener?.let { listener ->
+            val vto = view.viewTreeObserver
+            if (vto.isAlive) vto.removeOnGlobalFocusChangeListener(listener)
+        }
+        focusListener = null
     }
 }
 
@@ -109,6 +264,69 @@ internal fun NvWindowInsetsObserver(
     val safeArea = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val osAdjustsResize = remember(view) {
         NvWindowInsetsBridge.detectOsAdjustsResize(NvWindowInsetsBridge.windowSoftInputMode(view.context))
+    }
+
+    // API 30+: per-frame WindowInsetsAnimationCompat.Callback so KeyboardInsets.height updates
+    // smoothly on every frame during IME show/hide transitions and interactive scroll drags.
+    DisposableEffect(controller, view, density, osAdjustsResize, surfaceBottomInWindowPx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val animKbBuf = ByteArray(NvAbi.WINDOW_KEYBOARD_INSETS_BYTES)
+            val animLastKb = ByteArray(NvAbi.WINDOW_KEYBOARD_INSETS_BYTES)
+            var hasAnimKb = false
+            val animLoc = IntArray(2)
+            val pxScale = if (density.density > 0f) density.density else 1f
+            ViewCompat.setWindowInsetsAnimationCallback(
+                view,
+                object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    override fun onProgress(
+                        insets: WindowInsetsCompat,
+                        runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+                    ): WindowInsetsCompat {
+                        var hasIme = false
+                        for (i in 0 until runningAnimations.size) {
+                            if ((runningAnimations[i].typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                                hasIme = true
+                                break
+                            }
+                        }
+                        if (hasIme) {
+                            val rawImePx = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                            val surfaceBottom = surfaceBottomInWindowPx?.intValue ?: 0
+                            val rootHeight = view.rootView?.height ?: 0
+                            val localImePx = if (rawImePx > 0) {
+                                when {
+                                    rootHeight > 0 && surfaceBottom > 0 ->
+                                        NvWindowInsetsBridge.clampLocalBottomOcclusionPx(surfaceBottom, rootHeight, rawImePx)
+                                    rootHeight > 0 && view.height > 0 -> {
+                                        view.getLocationInWindow(animLoc)
+                                        NvWindowInsetsBridge.clampLocalBottomOcclusionPx(animLoc[1] + view.height, rootHeight, rawImePx)
+                                    }
+                                    else -> rawImePx.toFloat()
+                                }
+                            } else 0f
+                            val imeDp = localImePx / pxScale
+                            val visible = imeDp > 0.5f
+                            val flags = (if (visible) NvAbi.KEYBOARD_INSET_FLAG_VISIBLE else 0) or
+                                (if (osAdjustsResize) NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE else 0)
+                            NvWindowInsetsBridge.encodeKeyboardInsetsLe(if (visible) imeDp else 0f, 0, flags, animKbBuf)
+                            if (!hasAnimKb || !animLastKb.contentEquals(animKbBuf)) {
+                                animKbBuf.copyInto(animLastKb)
+                                hasAnimKb = true
+                                controller.pushHostEvent(
+                                    NvAbi.SERVICE_WINDOW,
+                                    NvAbi.EVENT_WINDOW_KEYBOARD_INSETS,
+                                    animKbBuf,
+                                )
+                            }
+                        }
+                        return insets
+                    }
+                },
+            )
+            onDispose { ViewCompat.setWindowInsetsAnimationCallback(view, null) }
+        } else {
+            onDispose {}
+        }
     }
 
     LaunchedEffect(controller, view, density, layoutDirection, ime, safeArea, osAdjustsResize, surfaceBottomInWindowPx) {

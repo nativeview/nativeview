@@ -132,6 +132,7 @@ struct ScrollData {
   uint8_t overflow_anchor = NV_OVERFLOW_ANCHOR_AUTO;
   bool paging = false;
   bool bounce = false;
+  uint8_t keyboard_dismiss_mode = NV_KEYBOARD_DISMISS_MODE_NONE;
   float requested_x = NAN;  // programmatic target, NaN = unchanged
   float requested_y = NAN;
   uint32_t requested_seq = 0u;
@@ -594,6 +595,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                           static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_OVERFLOW_ANCHOR)),
                           r.boolean(NV_TABLE_SCROLL_PAGING),
                           r.boolean(NV_TABLE_SCROLL_BOUNCE),
+                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_KEYBOARD_DISMISS_MODE)),
                           detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_X),
                           detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y),
                           r.bits(NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ),

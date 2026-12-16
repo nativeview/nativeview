@@ -285,6 +285,15 @@ using nv::apple::NodeView;
         allow_y && node.scroll_bounce && node.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_NONE;
 #if !TARGET_OS_TV
     scroll.pagingEnabled = node.scroll_paging ? YES : NO;
+    UIScrollViewKeyboardDismissMode dismissMode = UIScrollViewKeyboardDismissModeNone;
+    if (node.scroll_keyboard_dismiss_mode == NV_KEYBOARD_DISMISS_MODE_ON_DRAG) {
+      dismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    } else if (node.scroll_keyboard_dismiss_mode == NV_KEYBOARD_DISMISS_MODE_INTERACTIVE) {
+      dismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    }
+    if (scroll.keyboardDismissMode != dismissMode) {
+      scroll.keyboardDismissMode = dismissMode;
+    }
 #endif
     if ([scroll isKindOfClass:[NvIosScrollView class]]) {
       NvIosScrollView *nvScroll = (NvIosScrollView *)scroll;
@@ -400,7 +409,22 @@ using nv::apple::NodeView;
   [self.nvHost dispatchScrollPrepareOnNodeId:nodeId x:prep->x y:prep->y width:prep->width height:prep->height];
 }
 
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+#if !TARGET_OS_TV
+  if (scrollView.keyboardDismissMode == UIScrollViewKeyboardDismissModeInteractive) {
+    [_windowInsetsObserver beginInteractiveTracking];
+  }
+#else
+  (void)scrollView;
+#endif
+}
+
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+#if !TARGET_OS_TV
+  if (scrollView.keyboardDismissMode == UIScrollViewKeyboardDismissModeInteractive) {
+    [_windowInsetsObserver endInteractiveTracking];
+  }
+#endif
   if (!decelerate) [self _emitScrollSnapIfNeeded:scrollView];
 }
 

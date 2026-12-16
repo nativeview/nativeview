@@ -17,8 +17,8 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::events::scroll_snap::{
-    attach_scroll_listener, attach_scroll_prepare_listener, attach_scroll_snap_listener,
-    ScrollSnapListenerGuard,
+    attach_keyboard_dismiss_scroll, attach_scroll_listener, attach_scroll_prepare_listener,
+    attach_scroll_snap_listener, ScrollSnapListenerGuard,
 };
 use crate::events::{
     collect_ancestors, notify_event, now_us, resolve_anchor_click, target_to_element,
@@ -222,6 +222,8 @@ pub(crate) struct RootEventDelegator {
     scroll: Option<DomListenerGuard>,
     scroll_prepare: Option<[DomListenerGuard; 2]>,
     scrollsnapchange: Option<ScrollSnapListenerGuard>,
+    /// Lazy capture-phase `touchmove` + `scroll` listeners for `Scroll::keyboard_dismiss_mode`.
+    keyboard_dismiss_scroll: Option<[DomListenerGuard; 2]>,
     /// Registration with the document's child-first `keydown` dispatcher.
     keydown: Option<crate::document_host::KeySurfaceRegistration>,
     /// Lazy `keyup` listener attached only while a `KeyUp` subscriber exists.
@@ -276,6 +278,7 @@ impl RootEventDelegator {
             scroll: None,
             scroll_prepare: None,
             scrollsnapchange: None,
+            keyboard_dismiss_scroll: None,
             keydown: None,
             keyup: None,
             pointer_core: None,
@@ -403,6 +406,7 @@ impl RootEventDelegator {
         sync_listener_slot!(self.scroll, want_scroll, attach_scroll_listener(&self.root, &self.sinks, &self.programmatic_scroll_guard));
         sync_listener_slot!(self.scroll_prepare, want_scroll_prepare, attach_scroll_prepare_listener(&self.root, &self.sinks));
         sync_listener_slot!(self.scrollsnapchange, want_scroll_snap, attach_scroll_snap_listener(&self.root, &self.sinks, &self.programmatic_snap_guard));
+        sync_listener_slot!(self.keyboard_dismiss_scroll, st.keyboard_dismiss_scroll_count > 0, attach_keyboard_dismiss_scroll(&self.root, &self.sinks, &self.programmatic_scroll_guard));
         if !want_keydown {
             self.keydown = None;
         } else if self.keydown.is_none() {

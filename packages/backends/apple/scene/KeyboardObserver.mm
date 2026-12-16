@@ -102,10 +102,40 @@ void encode_safe_area_insets_le(
 
 #if !TARGET_OS_OSX
 
+#if !TARGET_OS_TV
+#import <QuartzCore/QuartzCore.h>
+
+@interface NvAppleKeyboardObserver ()
+- (void)_onDisplayLinkTick:(CADisplayLink *)link;
+@end
+
+/// Weak-target proxy breaking the `CADisplayLink` retain cycle.
+@interface NvKeyboardDisplayLinkProxy : NSObject
+- (instancetype)initWithTarget:(NvAppleKeyboardObserver *)target;
+- (void)onTick:(CADisplayLink *)link;
+@end
+
+@implementation NvKeyboardDisplayLinkProxy {
+  __weak NvAppleKeyboardObserver *_target;
+}
+- (instancetype)initWithTarget:(NvAppleKeyboardObserver *)target {
+  if ((self = [super init])) _target = target;
+  return self;
+}
+- (void)onTick:(CADisplayLink *)link {
+  NvAppleKeyboardObserver *target = _target;
+  if (target == nil) { [link invalidate]; return; }
+  [target _onDisplayLinkTick:link];
+}
+@end
+#endif
+
 @implementation NvAppleKeyboardObserver {
 #if !TARGET_OS_TV
   __weak UIView *_view;
-  bool _hasLastKb, _showInFlight, _interactiveGuideActive;
+  CADisplayLink *_displayLink;
+  CFTimeInterval _trackingDeadline;
+  bool _hasLastKb, _showInFlight, _interactiveGuideActive, _interactiveDragActive;
   float _lastKeyboardHeight;
   uint8_t _lastKb[NV_WINDOW_KEYBOARD_INSETS_BYTES];
 #endif
@@ -141,10 +171,61 @@ void encode_safe_area_insets_le(
 - (void)invalidate {
   if (_invalidated) return;
   _invalidated = true;
+#if !TARGET_OS_TV
+  [self _stopDisplayLink];
+#endif
   [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 #if !TARGET_OS_TV
+- (void)_startDisplayLinkForDuration:(double)durationSec {
+  if (_invalidated) return;
+  const CFTimeInterval now = CACurrentMediaTime();
+  const double span = (std::isfinite(durationSec) && durationSec > 0.0) ? (durationSec + 0.12) : 0.35;
+  _trackingDeadline = std::max(_trackingDeadline, now + span);
+  if (_displayLink != nil) return;
+  NvKeyboardDisplayLinkProxy *proxy = [[NvKeyboardDisplayLinkProxy alloc] initWithTarget:self];
+  _displayLink = [CADisplayLink displayLinkWithTarget:proxy selector:@selector(onTick:)];
+  [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)_stopDisplayLink {
+  if (_displayLink != nil) {
+    [_displayLink invalidate];
+    _displayLink = nil;
+  }
+  _trackingDeadline = 0.0;
+}
+
+- (void)_onDisplayLinkTick:(CADisplayLink *)link {
+  (void)link;
+  UIView *view = _view;
+  if (_invalidated || view == nil || view.window == nil) {
+    [self _stopDisplayLink];
+    return;
+  }
+  if (@available(iOS 15.0, *)) {
+    const CGRect guideFrame = view.keyboardLayoutGuide.layoutFrame;
+    if (!CGRectIsNull(guideFrame) && !CGRectIsEmpty(guideFrame)) {
+      const auto res = nv::apple::compute_keyboard_geometry(nv::apple::KeyboardGeometryInput{
+          .view_bounds = view.bounds, .kb_frame_in_view = guideFrame, .is_hide = false,
+          .animation_duration_s = 0.0, .interactive_dismiss = true});
+      if (!_hasLastKb || std::fabs(res.height - _lastKeyboardHeight) > 0.5f) {
+        _interactiveGuideActive = res.height > static_cast<float>(view.safeAreaInsets.bottom) + 1.0f;
+        [self _pushKeyboardResult:res];
+      }
+    } else if (_interactiveGuideActive && _hasLastKb && _lastKeyboardHeight > 0.0f) {
+      _interactiveGuideActive = false;
+      [self _pushKeyboardResult:nv::apple::KeyboardGeometryResult{
+          .height = 0.0f, .animation_duration_ms = 0u,
+          .flags = static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS)}];
+    }
+  }
+  if (!_interactiveDragActive && CACurrentMediaTime() >= _trackingDeadline) {
+    [self _stopDisplayLink];
+  }
+}
+
 - (void)_pushKeyboardResult:(const nv::apple::KeyboardGeometryResult &)res {
   NvAppleComponentHost *host = _host;
   if (host == nil) return;
@@ -169,6 +250,7 @@ void encode_safe_area_insets_le(
   NSDictionary *info = note.userInfo;
   if (NSNumber *isLocal = info[UIKeyboardIsLocalUserInfoKey]; isLocal != nil && !isLocal.boolValue) return;
   NSNumber *durNum = info[UIKeyboardAnimationDurationUserInfoKey];
+  const double durSec = durNum != nil ? durNum.doubleValue : 0.0;
   CGRect localEnd = CGRectZero;
   bool effectiveHide = isHide;
   if (!isHide) {
@@ -181,15 +263,58 @@ void encode_safe_area_insets_le(
     }
   }
   NSNotificationName name = note.name;
+  const bool isWill = [name isEqualToString:UIKeyboardWillShowNotification] ||
+                      [name isEqualToString:UIKeyboardWillHideNotification] ||
+                      [name isEqualToString:UIKeyboardWillChangeFrameNotification];
+  const bool isDid = [name isEqualToString:UIKeyboardDidShowNotification] ||
+                     [name isEqualToString:UIKeyboardDidHideNotification] ||
+                     [name isEqualToString:UIKeyboardDidChangeFrameNotification];
   if (effectiveHide) { _showInFlight = false; _interactiveGuideActive = false; }
   else if ([name isEqualToString:UIKeyboardWillShowNotification]) { _showInFlight = true; _interactiveGuideActive = false; }
   else if ([name isEqualToString:UIKeyboardDidShowNotification] || [name isEqualToString:UIKeyboardDidChangeFrameNotification]) { _showInFlight = false; }
+  if (isWill && durSec > 0.0) {
+    [self _startDisplayLinkForDuration:durSec];
+  } else if (isDid && !_interactiveDragActive) {
+    [self _stopDisplayLink];
+  }
   nv::apple::KeyboardGeometryInput input{
       .view_bounds = view.bounds, .kb_frame_in_view = localEnd, .is_hide = effectiveHide,
-      .animation_duration_s = durNum != nil ? durNum.doubleValue : 0.0, .interactive_dismiss = true};
+      .animation_duration_s = durSec, .interactive_dismiss = true};
   [self _pushKeyboardResult:nv::apple::compute_keyboard_geometry(input)];
 }
 #endif
+
+- (void)setAccessoryDismissPadding:(CGFloat)padding {
+#if !TARGET_OS_TV
+  UIView *view = _view;
+  if (view == nil) return;
+  if (@available(iOS 17.0, *)) {
+    const CGFloat clamped = (std::isfinite(padding) && padding > 0.0) ? padding : 0.0;
+    if ([view.keyboardLayoutGuide respondsToSelector:@selector(setKeyboardDismissPadding:)]) {
+      view.keyboardLayoutGuide.keyboardDismissPadding = clamped;
+    }
+  }
+#else
+  (void)padding;
+#endif
+}
+
+- (void)beginInteractiveTracking {
+#if !TARGET_OS_TV
+  _interactiveDragActive = true;
+  [self _startDisplayLinkForDuration:0.5];
+#endif
+}
+
+- (void)endInteractiveTracking {
+#if !TARGET_OS_TV
+  _interactiveDragActive = false;
+  if (_displayLink != nil) {
+    // Keep tracking briefly for post-drag spring settle before stopping.
+    _trackingDeadline = CACurrentMediaTime() + 0.35;
+  }
+#endif
+}
 
 - (void)syncInteractiveKeyboardLayoutGuide {
 #if !TARGET_OS_TV

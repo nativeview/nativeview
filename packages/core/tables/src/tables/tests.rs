@@ -91,6 +91,7 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     for name in [
         "maintain_visible_content_position",
         "maintain_min_index",
+        "keyboard_dismiss_mode",
     ] {
         let f = Scroll::DESC.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(f.word, paging_word, "{name} must share Word 3 with paging");
@@ -187,6 +188,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
         .overscroll_behavior_x(OverscrollBehavior::Contain)
         .overscroll_behavior_y(OverscrollBehavior::None)
         .overflow_anchor(OverflowAnchor::None)
+        .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
         .set_maintain_visible_content_position(Some(
             MaintainVisibleContentPosition::new(2).autoscroll_to_top_threshold(12.0),
         ))
@@ -321,6 +323,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
     assert_eq!(sc.overscroll_behavior_x(), OverscrollBehavior::Contain);
     assert_eq!(sc.overscroll_behavior_y(), OverscrollBehavior::None);
     assert_eq!(sc.overflow_anchor(), OverflowAnchor::None);
+    assert_eq!(sc.keyboard_dismiss_mode(), KeyboardDismissMode::Interactive);
     assert_eq!(
         sc.maintain_visible_content_position_config(),
         Some(MaintainVisibleContentPosition::new(2).autoscroll_to_top_threshold(12.0))
@@ -378,4 +381,60 @@ fn resource_validators_reject_truncated_and_corrupt_inputs() {
     );
     assert_eq!(merged.table_count(), 40);
     let _ = RowPatchView::from_words(&p1).unwrap();
+}
+
+#[test]
+fn scroll_keyboard_dismiss_mode_defaults_and_roundtrips() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut enc = WireEncoder::default();
+    let mut dec = WireDecoder::default();
+    let mut replica = NodeStore::replica();
+    replica.set_realization_order(core_realization_order());
+
+    let mut wire = Vec::new();
+    let n = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Scroll>(n).axes(ScrollAxes::Vertical);
+        let mut c = ChangeSet::default();
+        tx.commit_into(&mut c);
+        enc.encode(&store, &c, &mut wire);
+        n
+    };
+    {
+        let mut rtx = replica.tx();
+        dec.apply(&mut rtx, &wire).expect("initial NV02 decode");
+        let mut rc = ChangeSet::default();
+        rtx.commit_into(&mut rc);
+    }
+    assert_eq!(
+        store.row::<Scroll>(n).keyboard_dismiss_mode(),
+        KeyboardDismissMode::None
+    );
+    assert_eq!(
+        replica.row::<Scroll>(n).keyboard_dismiss_mode(),
+        KeyboardDismissMode::None
+    );
+
+    for mode in [
+        KeyboardDismissMode::OnDrag,
+        KeyboardDismissMode::Interactive,
+        KeyboardDismissMode::None,
+    ] {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(n).keyboard_dismiss_mode(mode);
+        let mut c = ChangeSet::default();
+        tx.commit_into(&mut c);
+        assert_eq!(store.row::<Scroll>(n).keyboard_dismiss_mode(), mode);
+
+        wire.clear();
+        enc.encode(&store, &c, &mut wire);
+        let mut rtx = replica.tx();
+        dec.apply(&mut rtx, &wire).expect("NV02 decode");
+        let mut rc = ChangeSet::default();
+        rtx.commit_into(&mut rc);
+        assert_eq!(replica.row::<Scroll>(n).keyboard_dismiss_mode(), mode);
+    }
 }

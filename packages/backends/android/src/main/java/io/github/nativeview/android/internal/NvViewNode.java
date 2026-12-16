@@ -25,6 +25,7 @@ public final class NvViewNode {
     /** Pending layout listener waiting to apply a deferred scroll offset once {@code view} lays out. */
     public View.OnLayoutChangeListener pendingScrollListener;
     public boolean scrollPaging;
+    public int keyboardDismissMode;
     public boolean wantsScrollSnap;
     public boolean wantsScrollPrepare;
     public int lastRequestedSeq;

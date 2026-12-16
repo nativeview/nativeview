@@ -161,6 +161,13 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         }
     }
 
+    func setAccessoryDismissPadding(_ padding: CGFloat) {
+        if #available(iOS 17.0, *) {
+            let clamped: CGFloat = padding.isFinite && padding > 0 ? padding : 0
+            keyboardLayoutGuide.keyboardDismissPadding = clamped
+        }
+    }
+
     func removeObservers() {
         guard observersInstalled else { return }
         observersInstalled = false

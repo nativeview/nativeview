@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{DragPayload, EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nativeview_tables::tables::{DragDrop, Interaction, Layout, PointerCaptureMode, Scroll};
+use nativeview_tables::tables::{DragDrop, Interaction, KeyboardDismissMode, Layout, PointerCaptureMode, Scroll};
 use nativeview_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
 use nativeview_engine::drag::{build_internal_drag_payload, DragNodeMeta, DragPayloadRegistry};
@@ -53,6 +53,8 @@ pub const NODE_KIND_DISABLED: u8 = 1 << 3;
 pub const NODE_KIND_GLOBAL_KEY_TARGET: u8 = 1 << 4;
 /// Dense node-kind flag: node carries `Interaction::keep_focus_on_press() == true`.
 pub const NODE_KIND_KEEP_FOCUS: u8 = 1 << 5;
+/// Dense node-kind flag: scroll container has `Scroll::keyboard_dismiss_mode != None`.
+pub const NODE_KIND_KEYBOARD_DISMISS_ON_DRAG: u8 = 1 << 6;
 
 /// Per-surface event subscription tracker + dense node-index kind flags.
 #[derive(Debug, Clone)]
@@ -75,6 +77,8 @@ pub struct WebEventState {
     pub global_key_target_count: u32,
     /// Number of live nodes carrying [`NODE_KIND_KEEP_FOCUS`].
     pub keep_focus_count: u32,
+    /// Number of live scroll containers carrying [`NODE_KIND_KEYBOARD_DISMISS_ON_DRAG`].
+    pub keyboard_dismiss_scroll_count: u32,
     /// Number of live draggable nodes.
     pub draggable_count: u32,
     /// Number of live drop-target nodes.
@@ -109,6 +113,7 @@ impl WebEventState {
             capture_count: 0,
             global_key_target_count: 0,
             keep_focus_count: 0,
+            keyboard_dismiss_scroll_count: 0,
             draggable_count: 0,
             drop_target_count: 0,
             app_key_outcome: None,
@@ -140,16 +145,11 @@ impl WebEventState {
     }
 
     /// Returns `true` when `id` requests primary-button pointer capture (`OnPrimaryDown`).
-    #[inline]
-    pub fn has_capture_primary(&self, id: NodeId) -> bool {
-        (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_CAPTURE_PRIMARY) != 0
-    }
-
+    #[inline] pub fn has_capture_primary(&self, id: NodeId) -> bool { (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_CAPTURE_PRIMARY) != 0 }
     /// Returns `true` when `id` has `Interaction::disabled() == true`.
-    #[inline]
-    pub fn is_disabled(&self, id: NodeId) -> bool {
-        (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_DISABLED) != 0
-    }
+    #[inline] pub fn is_disabled(&self, id: NodeId) -> bool { (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_DISABLED) != 0 }
+    /// Returns `true` when `id` is a scroll container with `keyboard_dismiss_mode != None`.
+    #[inline] pub fn has_keyboard_dismiss_on_drag(&self, id: NodeId) -> bool { (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0 }
 
     /// Returns the cached [`DragNodeMeta`] for `id`.
     #[inline]
@@ -222,6 +222,7 @@ impl WebEventState {
                 adjust_count(&mut self.capture_count, (prev & NODE_KIND_CAPTURE_PRIMARY) != 0, false);
                 adjust_count(&mut self.global_key_target_count, (prev & NODE_KIND_GLOBAL_KEY_TARGET) != 0, false);
                 adjust_count(&mut self.keep_focus_count, (prev & NODE_KIND_KEEP_FOCUS) != 0, false);
+                adjust_count(&mut self.keyboard_dismiss_scroll_count, (prev & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0, false);
                 self.node_kinds[idx] = 0;
             }
             if idx < self.drag_meta.len() {
@@ -248,6 +249,11 @@ impl WebEventState {
                 if inter.global_key_target() { next |= NODE_KIND_GLOBAL_KEY_TARGET; }
                 if inter.keep_focus_on_press() { next |= NODE_KIND_KEEP_FOCUS; }
             }
+            if let Some(scroll) = store.try_row::<Scroll>(id)
+                && scroll.keyboard_dismiss_mode() != KeyboardDismissMode::None
+            {
+                next |= NODE_KIND_KEYBOARD_DISMISS_ON_DRAG;
+            }
             let idx = id.index();
             let prev = self.node_kinds.get(idx).copied().unwrap_or(0);
             if prev != next {
@@ -261,6 +267,7 @@ impl WebEventState {
                 adjust_count(&mut self.capture_count, (prev & NODE_KIND_CAPTURE_PRIMARY) != 0, (next & NODE_KIND_CAPTURE_PRIMARY) != 0);
                 adjust_count(&mut self.global_key_target_count, (prev & NODE_KIND_GLOBAL_KEY_TARGET) != 0, (next & NODE_KIND_GLOBAL_KEY_TARGET) != 0);
                 adjust_count(&mut self.keep_focus_count, (prev & NODE_KIND_KEEP_FOCUS) != 0, (next & NODE_KIND_KEEP_FOCUS) != 0);
+                adjust_count(&mut self.keyboard_dismiss_scroll_count, (prev & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0, (next & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0);
             }
             let next_drag = if let Some(dd) = store.try_row::<DragDrop>(id) {
                 let (mime, data) = (dd.drag_mime(), dd.drag_data());

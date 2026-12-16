@@ -105,6 +105,7 @@ NodeView node_view(const NodeData &n) {
       v.scroll_fading_edge_length = n.scroll.fading_edge_length;
       v.scroll_bounce = n.scroll.bounce;
       v.scroll_paging = n.scroll.paging;
+      v.scroll_keyboard_dismiss_mode = n.scroll.keyboard_dismiss_mode;
       v.scroll_events = n.scroll.events;
       break;
     case nv::host::NodeKind::Text:

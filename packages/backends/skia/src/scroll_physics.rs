@@ -5,6 +5,8 @@
 use nativeview_abi::NodeId;
 use nativeview_layout::{ScrollChainOutcome, ScrollInputKind, ScrollPhysicsEngine, StoreLayoutEngine};
 use nativeview_store::NodeStore;
+use nativeview_tables::interaction::FocusModality;
+use nativeview_tables::tables::{KeyboardDismissMode, Scroll};
 
 use crate::SkiaBackend;
 
@@ -84,8 +86,33 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let outcome = self.layout_tree.scene_mut().apply_scroll_chain(store, start, dx, dy, kind);
         if outcome.any_visual_changed {
             self.sync_scroll_physics_nodes(store, false);
+            if matches!(kind, ScrollInputKind::SmoothPixels { .. }) {
+                self.dismiss_text_input_focus_for_drag_scroll(store);
+            }
         }
         outcome
+    }
+
+    /// Clears focus from a focused editable control when a drag scroll moves any scroll container
+    /// with `Scroll::keyboard_dismiss_mode != KeyboardDismissMode::None`.
+    pub(crate) fn dismiss_text_input_focus_for_drag_scroll(&mut self, store: &NodeStore) {
+        let Some(focused) = self.focused_node else { return };
+        if !self.is_editable_node(store, focused) {
+            return;
+        }
+        let should_dismiss = self
+            .layout_tree
+            .scene()
+            .last_scroll_chain_changed()
+            .iter()
+            .any(|&id| {
+                store
+                    .try_row::<Scroll>(id)
+                    .is_some_and(|s| s.keyboard_dismiss_mode() != KeyboardDismissMode::None)
+            });
+        if should_dismiss {
+            self.set_focused_node_with_modality(store, None, FocusModality::Pointer);
+        }
     }
 
     /// Advances all active scroll animations (`SmoothWheel`, `Momentum`, `RubberBand`) by `dt_s`

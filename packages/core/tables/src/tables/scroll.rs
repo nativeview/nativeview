@@ -85,6 +85,20 @@ impl OverscrollBehavior {
     }
 }
 
+/// Soft-keyboard dismissal policy when a user drags a [`Scroll`] container.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum KeyboardDismissMode {
+    /// Keep the software keyboard open when scrolling.
+    #[default]
+    None = 0,
+    /// Dismiss the software keyboard as soon as a user scroll drag begins.
+    OnDrag = 1,
+    /// Dismiss the software keyboard interactively with the user's scroll drag gesture
+    /// (falls back to `OnDrag` on platforms without interactive IME tracking).
+    Interactive = 2,
+}
+
 /// CSS `overflow-anchor` scroll-anchoring opt-out.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -197,6 +211,9 @@ pub struct Scroll {
     /// Minimum child index eligible for `maintainVisibleContentPosition` anchoring.
     #[effect(composite)]
     pub maintain_min_index: ScrollChildIndex,
+    /// Soft-keyboard dismissal policy when a user drags this scroll container.
+    #[effect(composite)]
+    pub keyboard_dismiss_mode: KeyboardDismissMode,
     /// Optional leading-edge threshold in px for `maintainVisibleContentPosition` auto-pin to 0.
     #[effect(composite)]
     pub autoscroll_to_top_threshold: Option<f32>,

@@ -158,6 +158,8 @@ data class NvNode(
     val fadingEdgeLength: Float = 0f,
     /** `nv.scroll.paging`: snaps user scroll settle to nearest viewport page multiple. */
     val scrollPaging: Boolean = false,
+    /** `nv.scroll.keyboard_dismiss_mode` (`NvTables.Values.KeyboardDismissMode`). */
+    val keyboardDismissMode: Int = NvTables.Values.KeyboardDismissMode.NONE,
     /** Whether this node listens for `NvAbi.SCROLL_EVENT_SNAP`. */
     val wantsScrollSnap: Boolean = false,
     /** Whether this node listens for `NvAbi.SCROLL_EVENT_PREPARE`. */

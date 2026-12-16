@@ -148,6 +148,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     fn settle_resolution(&mut self, store: &NodeStore, r: &PointerResolution) {
         if r.scrolled {
             self.sync_scroll_physics_nodes(store, false);
+            self.dismiss_text_input_focus_for_drag_scroll(store);
         }
         if r.changed {
             let _ = self.apply_interaction_change(store, r.relayout);

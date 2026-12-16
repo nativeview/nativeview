@@ -170,11 +170,13 @@ extension NvSurfaceController {
         let canDragScroll = (event == .pointerDown || event == .pointerMove)
             && (buttons != 0 || pointerType == UInt8(nvPointerTypeTouch))
         let before = canDragScroll ? capturePagingOffsets() : []
+        let dismissBefore = (event == .pointerMove && canDragScroll) ? captureKeyboardDismissScrollOffsets() : []
         var batch = EventBatchBuilder(); swap(&batch, &inboundBatch); batch.clear()
         batch.pushPointerRaw(surface: surfaceId, timestamp: timestampUs ?? NvEvent.nowUs(), event: event, x: x, y: y, pointerId: pointerId, flags: EventFlags().withPointerButton(UInt8(button & 7)), buttons: buttons, pointerType: pointerType, ext: ext)
         let outcome = (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0
         batch.clear(); if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }; pump()
         if !before.isEmpty { noteUserScrollMovement(before: before, forDrag: true) }
+        if !dismissBefore.isEmpty { dismissKeyboardIfScrolledOnDrag(before: dismissBefore) }
         if (event == .pointerUp || event == .pointerCancel), let dragNode = scrollPaging.dragSnapNode {
             scrollPaging.dragSnapNode = nil
             _ = settleScrollSnap(dragNode)

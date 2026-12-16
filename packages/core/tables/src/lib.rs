@@ -153,10 +153,10 @@ pub use style_ext::StylePatchExt;
 pub use test_id::TestIdExt;
 pub use tables::{
     Alignment, ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
-    MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay,
-    OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior, PointerCaptureMode,
-    PointerEvents, Side, TextAlign, TouchAction, UserSelect, compute_fading_edge_extents,
-    fading_edge_mask_stops, is_translucent_opacity,
+    KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
+    OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior,
+    PointerCaptureMode, PointerEvents, Side, TextAlign, TouchAction, UserSelect,
+    compute_fading_edge_extents, fading_edge_mask_stops, is_translucent_opacity,
 };
 pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};
 

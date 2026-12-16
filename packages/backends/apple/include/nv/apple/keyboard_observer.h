@@ -65,7 +65,15 @@ NS_ASSUME_NONNULL_BEGIN
 /// Syncs interactive drag-to-dismiss height from `view.keyboardLayoutGuide.layoutFrame` (iOS 15+).
 - (void)syncInteractiveKeyboardLayoutGuide;
 
-/// Removes all notification observers. Safe to call repeatedly.
+/// Sets `view.keyboardLayoutGuide.keyboardDismissPadding` on iOS 17+ so interactive drag-to-dismiss
+/// starts at the top of an accessory bar (no-op on earlier iOS / tvOS).
+- (void)setAccessoryDismissPadding:(CGFloat)padding;
+
+/// Starts/stops lightweight `CADisplayLink` per-frame tracking during an interactive scroll drag.
+- (void)beginInteractiveTracking;
+- (void)endInteractiveTracking;
+
+/// Removes all notification observers and stops any active display link. Safe to call repeatedly.
 - (void)invalidate;
 
 @end

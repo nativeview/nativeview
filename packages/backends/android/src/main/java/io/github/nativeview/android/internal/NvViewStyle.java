@@ -411,6 +411,7 @@ public final class NvViewStyle {
     public static void applyScrollOverscroll(NvViewNode n, SceneReader s, Tables t, int index, int axes, float density) {
         final int r = s.rowOf(t.scroll, index);
         n.scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING);
+        n.keyboardDismissMode = t.scroll.u32(r, NvTables.Scroll.KEYBOARD_DISMISS_MODE);
         final int scrollEvents = t.scroll.events(r, NvTables.Scroll.EVENTS_WORD);
         n.wantsScrollSnap = (scrollEvents & NvTables.Values.ScrollEventSet.SNAP) != 0;
         n.wantsScrollPrepare = (scrollEvents & NvTables.Values.ScrollEventSet.PREPARE) != 0;

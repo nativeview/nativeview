@@ -49,9 +49,9 @@ pub use resources::{
 };
 pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{
-    FadingEdgeExtents, MaintainVisibleContentPosition, OverflowAnchor, OverscrollBehavior, Scroll,
-    ScrollAxes, ScrollChildIndex, ScrollMut, ScrollRef, Scrollbars, compute_fading_edge_extents,
-    fading_edge_mask_stops,
+    FadingEdgeExtents, KeyboardDismissMode, MaintainVisibleContentPosition, OverflowAnchor,
+    OverscrollBehavior, Scroll, ScrollAxes, ScrollChildIndex, ScrollMut, ScrollRef, Scrollbars,
+    compute_fading_edge_extents, fading_edge_mask_stops,
 };
 pub use visual::{
     CornerCurve, FontStyle,

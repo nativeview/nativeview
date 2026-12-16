@@ -58,9 +58,17 @@ public final class NvBoxViews {
         default void setBoxBorderShape(byte[] shapeBytes, float density) {}
     }
 
+    /** Callbacks for user touch scroll drag gestures (used for keyboard dismiss modes). */
+    public interface DragCallbacks {
+        void onDragBegin();
+        void onDragMove(float dyPx);
+        void onDragEnd();
+    }
+
     public interface ScrollSettleTarget {
         void setOnUserScrollSettled(Runnable onSettled);
         void setOnFling(IntConsumer onFling);
+        default void setDragCallbacks(DragCallbacks callbacks) {}
         void cancelUserScrollSettle();
         void notifyUserScrollChanged();
     }
@@ -473,6 +481,7 @@ public final class NvBoxViews {
         }
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
         @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
+        @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
         @Override public void fling(int velocityY) { super.fling(velocityY); if (onFling != null) onFling.accept(velocityY); }
@@ -505,6 +514,7 @@ public final class NvBoxViews {
         }
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
         @Override public void setOnFling(IntConsumer listener) { onFling = listener; }
+        @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
         @Override public void fling(int velocityX) { super.fling(velocityX); if (onFling != null) onFling.accept(velocityX); }

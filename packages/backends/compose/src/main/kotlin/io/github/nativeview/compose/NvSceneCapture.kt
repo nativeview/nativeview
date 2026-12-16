@@ -314,6 +314,7 @@ object NvSceneCapture {
         var scrollContentHeight = g[3]
         var fadingEdgeLength = 0f
         var scrollPaging = false
+        var keyboardDismissMode = NvTables.Values.KeyboardDismissMode.NONE
         var wantsScrollSnap = false
         var wantsScrollPrepare = false
         if (compSlot >= 0) {
@@ -379,6 +380,7 @@ object NvSceneCapture {
                 scrollContentHeight = extent[1]
                 fadingEdgeLength = maxOf(0f, SceneSemantics.finite(t.scroll.f32(r, NvTables.Scroll.FADING_EDGE_LENGTH), 0f))
                 scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING)
+                keyboardDismissMode = t.scroll.u32(r, NvTables.Scroll.KEYBOARD_DISMISS_MODE)
                 val scrollEvents = t.scroll.events(r, NvTables.Scroll.EVENTS_WORD)
                 wantsScrollSnap = (scrollEvents and NvTables.Values.ScrollEventSet.SNAP) != 0
                 wantsScrollPrepare = (scrollEvents and NvTables.Values.ScrollEventSet.PREPARE) != 0
@@ -405,6 +407,7 @@ object NvSceneCapture {
             scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
             fadingEdgeLength = fadingEdgeLength,
             scrollPaging = scrollPaging,
+            keyboardDismissMode = keyboardDismissMode,
             wantsScrollSnap = wantsScrollSnap,
             wantsScrollPrepare = wantsScrollPrepare,
             layoutDirection = s.facts().layoutDirectionAt(i),

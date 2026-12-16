@@ -178,6 +178,7 @@ struct NodeView {
   float scroll_fading_edge_length{0.0f};
   bool scroll_bounce{false};
   bool scroll_paging{false};
+  uint8_t scroll_keyboard_dismiss_mode{NV_KEYBOARD_DISMISS_MODE_NONE};
   uint32_t scroll_events{0u};
 };
 

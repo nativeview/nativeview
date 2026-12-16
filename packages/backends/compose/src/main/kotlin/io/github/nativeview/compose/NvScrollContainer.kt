@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.SceneSemantics
@@ -89,10 +91,34 @@ internal fun NvScrollContainer(
     val containY = node.scrollsVertically && node.overscrollBehaviorY != NvTables.Values.OverscrollBehavior.AUTO
     val latestContainX by rememberUpdatedState(containX)
     val latestContainY by rememberUpdatedState(containY)
+    val hostView = LocalView.current
+    val interactiveIme = remember(hostView) { NvInteractiveImeController(hostView) }
+    DisposableEffect(interactiveIme) {
+        onDispose { interactiveIme.cancel() }
+    }
     val prepareScratch = remember { FloatArray(4) }
     var scroller = if (node.scrollsHorizontally || node.scrollsVertically) {
-        base.nestedScroll(remember(across, down, controller, density) {
+        base.nestedScroll(remember(across, down, controller, density, hostView, interactiveIme) {
             object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    val cur = latestNode
+                    if (source == NestedScrollSource.UserInput && programmaticDepth.intValue == 0 && !latestDisabled) {
+                        when (cur.keyboardDismissMode) {
+                            NvTables.Values.KeyboardDismissMode.ON_DRAG -> {
+                                if (available.x != 0f || available.y != 0f) {
+                                    NvWindowInsetsBridge.hideSoftInput(hostView)
+                                }
+                            }
+                            NvTables.Values.KeyboardDismissMode.INTERACTIVE -> {
+                                if (available.y != 0f) {
+                                    interactiveIme.onDownwardDrag(available.y)
+                                }
+                            }
+                        }
+                    }
+                    return Offset.Zero
+                }
+
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                     val cur = latestNode
                     if (programmaticDepth.intValue == 0 && !latestDisabled && (consumed.x != 0f || consumed.y != 0f)) {
@@ -111,6 +137,13 @@ internal fun NvScrollContainer(
                         if (latestContainX) available.x else 0f,
                         if (latestContainY) available.y else 0f,
                     )
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (latestNode.keyboardDismissMode == NvTables.Values.KeyboardDismissMode.INTERACTIVE) {
+                        interactiveIme.finish()
+                    }
+                    return Velocity.Zero
                 }
 
                 override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =

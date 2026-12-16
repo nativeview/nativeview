@@ -329,6 +329,12 @@ public struct NvRuntimeTables {
         guard let scroll, let r = row(scroll, i) else { return false }
         return scroll.bool(r, NvTables.Scroll.paging) == true
     }
+    public func scrollKeyboardDismissMode(_ i: Int) -> NvKeyboardDismissMode {
+        guard let scroll, let r = row(scroll, i),
+              let raw = scroll.enumValue(r, NvTables.Scroll.keyboardDismissMode)
+        else { return .none_ }
+        return NvKeyboardDismissMode(rawValue: raw) ?? .none_
+    }
     public func scrollRequestedSeq(_ i: Int) -> UInt32 {
         guard let scroll, let r = row(scroll, i) else { return 0 }
         return scroll.u32(r, NvTables.Scroll.requestedScrollSeq) ?? 0

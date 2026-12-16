@@ -37,6 +37,12 @@ impl ProgrammaticScrollGuard {
             .is_some_and(|expected| scroll_coords_match(expected, (scroll_left, scroll_top)))
     }
 
+    /// Returns `true` when `id` has a pending programmatic `scrollTo` echo guard.
+    #[inline]
+    pub fn has_pending(&self, id: NodeId) -> bool {
+        self.pending.contains_key(&id)
+    }
+
     /// Removes any pending guard entry for `id`.
     #[inline]
     pub fn remove(&mut self, id: NodeId) {
@@ -508,10 +514,62 @@ mod wasm_impl {
             DomListenerGuard::attach_with(root.clone().into(), "scroll", true, true, scroll_cb);
         [wheel_guard, scroll_guard]
     }
+
+    /// Blurs the active text input (`<input>`, `<textarea>`, or `contentEditable`) when a touch
+    /// or pointer scroll begins on a scroll container with `keyboard_dismiss_mode != None`.
+    pub(crate) fn attach_keyboard_dismiss_scroll(
+        root: &web_sys::Element,
+        sinks: &EventSinks,
+        prog_scroll: &Rc<RefCell<ProgrammaticScrollGuard>>,
+    ) -> [DomListenerGuard; 2] {
+        fn blur_active_text_input(root: &web_sys::Element) {
+            let Some(active) = crate::root_active_element(root) else { return };
+            let tag = active.tag_name();
+            let is_text = tag.eq_ignore_ascii_case("INPUT")
+                || tag.eq_ignore_ascii_case("TEXTAREA")
+                || active.dyn_ref::<web_sys::HtmlElement>().is_some_and(|h| h.is_content_editable());
+            if is_text && let Some(html) = active.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = html.blur();
+            }
+        }
+        let r_touch = root.clone();
+        let state_touch = Rc::clone(&sinks.state);
+        let touch_cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
+            let Some(el) = target_to_element(ev.target()) else { return };
+            let chain = collect_ancestors(&el, &r_touch);
+            let st = state_touch.borrow();
+            if chain.iter().any(|&(id, _)| !st.is_disabled(id) && st.has_keyboard_dismiss_on_drag(id)) {
+                drop(st);
+                blur_active_text_input(&r_touch);
+            }
+        });
+        let r_scroll = root.clone();
+        let state_scroll = Rc::clone(&sinks.state);
+        let prog_scroll = Rc::clone(prog_scroll);
+        let scroll_cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
+            let Some(el) = target_to_element(ev.target()) else { return };
+            let chain = collect_ancestors(&el, &r_scroll);
+            let Some(&(id, _)) = chain.first() else { return };
+            if prog_scroll.try_borrow().is_ok_and(|g| g.has_pending(id)) {
+                return;
+            }
+            let should_blur = {
+                let st = state_scroll.borrow();
+                !st.is_disabled(id) && st.has_keyboard_dismiss_on_drag(id)
+            };
+            if should_blur {
+                blur_active_text_input(&r_scroll);
+            }
+        });
+        [
+            DomListenerGuard::attach_with(root.clone().into(), "touchmove", true, true, touch_cb),
+            DomListenerGuard::attach_with(root.clone().into(), "scroll", true, true, scroll_cb),
+        ]
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm_impl::{
-    attach_scroll_listener, attach_scroll_prepare_listener, attach_scroll_snap_listener,
-    ScrollSnapListenerGuard,
+    attach_keyboard_dismiss_scroll, attach_scroll_listener, attach_scroll_prepare_listener,
+    attach_scroll_snap_listener, ScrollSnapListenerGuard,
 };
