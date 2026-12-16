@@ -15,6 +15,11 @@ on:
         required: false
         type: boolean
         default: true
+      testflight_only:
+        description: Rebuild and upload iOS from an existing published Companion release tag
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: companion-release-${{ github.event_name == 'workflow_dispatch' && ((startsWith(inputs.version, 'companion-v') || startsWith(inputs.version, 'v')) && inputs.version || format('companion-v{0}', inputs.version)) || github.ref_name }}
@@ -37,6 +42,7 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      commit: ${{ steps.meta.outputs.commit }}
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       dry_run: ${{ steps.meta.outputs.dry_run }}
@@ -45,6 +51,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.testflight_only && format('refs/tags/{0}', inputs.version) || github.sha }}
 
       - name: Resolve & validate strict SemVer tag
         id: meta
@@ -55,6 +62,8 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          TESTFLIGHT_ONLY: ${{ inputs.testflight_only }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
@@ -64,11 +73,17 @@ jobs:
               *)            TAG="companion-v${INPUT_VERSION}" ;;
             esac
             DRY_RUN="${INPUT_DRY_RUN:-true}"
-            if [ "$DRY_RUN" != "true" ] && [ "$REF_TYPE" != "tag" ]; then
+            if [ "$TESTFLIGHT_ONLY" = "true" ]; then
+              if [ "$DRY_RUN" != "false" ] || ! [[ "$INPUT_VERSION" =~ ^companion-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+                echo "::error::TestFlight-only runs require dry_run=false and a published companion-v tag as version."
+                exit 1
+              fi
+              test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/${TAG}^{commit}")"
+              gh release view "$TAG" --json isDraft,tagName | jq -e --arg tag "$TAG" '.tagName == $tag and (.isDraft | not)' >/dev/null
+            elif [ "$DRY_RUN" != "true" ] && [ "$REF_TYPE" != "tag" ]; then
               echo "::error::Live Companion release via workflow_dispatch (dry_run=false) is only allowed on a Git tag ref (got ref_type='${REF_TYPE}', ref='${REF_NAME}')."
               exit 1
-            fi
-            if [ "$DRY_RUN" != "true" ] && [ "$TAG" != "$REF_NAME" ]; then
+            elif [ "$DRY_RUN" != "true" ] && [ "$TAG" != "$REF_NAME" ]; then
               echo "::error::Live Companion release tag '$TAG' must match checked-out Git tag ref '$REF_NAME'."
               exit 1
             fi
@@ -109,6 +124,7 @@ jobs:
 
           {
             echo "tag=$TAG"
+            echo "commit=$(git rev-parse HEAD)"
             echo "version=$VERSION"
             echo "prerelease=$PRERELEASE"
             echo "dry_run=$DRY_RUN"
@@ -177,6 +193,7 @@ jobs:
   # Stage 2a: macOS Universal .dmg (arm64 + x64, Developer ID + Notarize or Ad-Hoc)
   # ---------------------------------------------------------------------------
   build-macos:
+    if: ${{ !inputs.testflight_only }}
     name: Stage 2 · macOS Universal (.dmg)
     needs: verify-and-codegen
     runs-on: macos-15
@@ -342,11 +359,23 @@ jobs:
     name: Stage 2 · iOS (.ipa / ios-sim fallback)
     needs: verify-and-codegen
     runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     permissions:
       contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify-and-codegen.outputs.commit }}
+
+      - name: Verify the App Store Connect toolchain
+        shell: bash
+        run: |
+          xcodebuild -version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $SDK_VERSION"
+          test "${SDK_VERSION%%.*}" -ge 26
 
       - name: Setup Rust toolchain (iOS device + Simulator)
         uses: dtolnay/rust-toolchain@1.100.1
@@ -450,9 +479,14 @@ jobs:
           DRY_RUN: ${{ needs.verify-and-codegen.outputs.dry_run }}
           SIGNED: ${{ steps.ios-sign.outputs.signed }}
           UPLOAD_TESTFLIGHT: ${{ steps.ios-sign.outputs.upload_testflight }}
+          TESTFLIGHT_ONLY: ${{ inputs.testflight_only }}
         run: |
           set -euo pipefail
           mkdir -p dist/companion-ios
+          if [ "$TESTFLIGHT_ONLY" = "true" ] && { [ "$SIGNED" != "true" ] || [ "$UPLOAD_TESTFLIGHT" != "true" ]; }; then
+            echo "::error::TestFlight-only runs require distribution signing and App Store Connect credentials."
+            exit 1
+          fi
           if [ "$SIGNED" = "true" ]; then
             cargo run --locked --release -p nativeview-cli --bin nv -- \
               build examples/companion --companion --release -t ios --out dist/companion-ios
@@ -496,6 +530,7 @@ jobs:
   # Stage 2c: Android Multi-ABI (arm64-v8a + x86_64) .apk + .aab
   # ---------------------------------------------------------------------------
   build-android:
+    if: ${{ !inputs.testflight_only }}
     name: Stage 2 · Android Multi-ABI (.apk + .aab)
     needs: verify-and-codegen
     runs-on: ubuntu-22.04
@@ -633,6 +668,7 @@ jobs:
   # Stage 2d: Windows x64 (.msix + portable .zip, signtool or unsigned fallback)
   # ---------------------------------------------------------------------------
   build-windows:
+    if: ${{ !inputs.testflight_only }}
     name: Stage 2 · Windows x64 (.msix + .zip)
     needs: verify-and-codegen
     runs-on: windows-latest
@@ -743,6 +779,7 @@ jobs:
   # Stage 2e: Linux AppImage (x86_64 + aarch64, GPG .asc or unsigned fallback)
   # ---------------------------------------------------------------------------
   build-linux:
+    if: ${{ !inputs.testflight_only }}
     name: Stage 2 · Linux AppImage (${{ matrix.arch }})
     needs: verify-and-codegen
     runs-on: ${{ matrix.os }}
@@ -849,7 +886,7 @@ jobs:
       - build-android
       - build-windows
       - build-linux
-    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    if: ${{ !inputs.testflight_only && needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
     environment: release
     permissions:

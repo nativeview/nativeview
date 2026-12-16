@@ -31,6 +31,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - Gave the Windows toast buffer's UTF-16 append routine a Notifications-specific symbol so it links alongside the Filesystem path converter.
 - Stage Windows app and Companion manifests as `AppxManifest.xml`, the filename MakeAppx requires at the root of the package.
 - Submit the Windows Companion package to Microsoft Store in a separate job so a Store error does not block GitHub downloads.
+- Build Companion iOS packages with Xcode 26. The release workflow can retry TestFlight from a published Companion tag without rebuilding the other platforms.
 
 ---
 
