@@ -26,6 +26,7 @@ nativeview-runtime = { workspace = true }
 nativeview-secure-store = { workspace = true }
 nativeview-storage = { workspace = true }
 nativeview-style = { workspace = true }
+nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-ui = { version = "=0.1.0", path = "../ui", default-features = false, features = ["core-controls", "overlays", "toggle"] }
 nativeview-view = { workspace = true, features = ["macros"] }

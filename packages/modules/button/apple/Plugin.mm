@@ -93,10 +93,20 @@ class ButtonViewComponent final : public nv::apple::NativeViewComponent {
     const float min_h = static_cast<float>(NV_BUTTON_HEIGHT_PX[sz]);
     const float pad_x = static_cast<float>(NV_BUTTON_HPAD_PX[sz]);
     const float pad_y = static_cast<float>(NV_BUTTON_VPAD_PX[sz]);
-    const float font_size = (input.flags & NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT) != 0u &&
-                                    std::isfinite(input.font_size) && input.font_size > 0.0f
-                                ? input.font_size
-                                : static_cast<float>(NV_BUTTON_FONT_SIZE_PX[sz]);
+    const bool explicit_font_size =
+        (input.flags & NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT) != 0u &&
+        std::isfinite(input.font_size) && input.font_size > 0.0f;
+    float font_size =
+        explicit_font_size ? input.font_size : static_cast<float>(NV_BUTTON_FONT_SIZE_PX[sz]);
+#if !TARGET_OS_OSX
+    // UIKit chooses the title font when a configuration has no font override.
+    // Measure it at the system text size rather than the styled button token.
+    if (!explicit_font_size) {
+      UIFontTextStyle text_style =
+          sz == NV_BUTTON_SIZE_SM ? UIFontTextStyleSubheadline : UIFontTextStyleBody;
+      font_size = static_cast<float>([UIFont preferredFontForTextStyle:text_style].pointSize);
+    }
+#endif
     const uint16_t font_weight = (input.flags & NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT) != 0u && input.font_weight > 0u
                                      ? input.font_weight
                                      : 600u;

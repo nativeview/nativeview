@@ -4526,6 +4526,7 @@ dependencies = [
  "nativeview-storage",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-system-env",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-ui",

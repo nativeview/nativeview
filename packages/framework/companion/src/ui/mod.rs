@@ -11,11 +11,17 @@ mod qr_scanner;
 use std::sync::Arc;
 
 use nativeview_abi::{ColorScheme, SurfaceId};
-use nativeview_app::ReactiveRuntimeApp;
+use nativeview_app::{ReactiveRuntimeApp, use_direct_event, use_direct_host};
 use nativeview_interop::traits::use_trait;
+use nativeview_reactive::{LocalSignal, create_effect};
 use nativeview_style::TypedStyle;
+use nativeview_system_env::SystemEnvBackend;
+use nativeview_system_env::{
+    DirectSystemEnvClient, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID, ThemeSnapshot,
+    decode_system_env_theme_changed,
+};
 use nativeview_ui::{Theme, ThemeProvider};
-use nativeview_view::view;
+use nativeview_view::{AnyView, View, component, view};
 
 use crate::controller::{CompanionController, RecoveryErrorInfo};
 
@@ -71,11 +77,40 @@ pub const FEATURED_SHOWCASE: &[FeaturedItem] = &[
     },
 ];
 
-/// Resolves the Companion shell [`Theme`] from ambient OS `ColorScheme` traits.
-pub(crate) fn companion_theme() -> Theme {
-    match use_trait::<ColorScheme>() {
-        ColorScheme::Dark => Theme::DARK,
-        ColorScheme::Light => Theme::LIGHT,
+/// Keeps the Companion surface and its system controls in the same appearance.
+#[component]
+fn CompanionTheme(children: AnyView) -> impl View {
+    let host = use_direct_host();
+    let snapshot = LocalSignal::new(None::<ThemeSnapshot>);
+
+    create_effect(move || {
+        let _ = host.binding_revision();
+        let theme = host
+            .client::<DirectSystemEnvClient>()
+            .and_then(|client| client.get_theme().ok())
+            .map(ThemeSnapshot::from);
+        snapshot.set_if_changed(theme);
+    });
+    use_direct_event(NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_THEME_CHANGED, move |payload| {
+        if let Ok(event) = decode_system_env_theme_changed(payload) {
+            snapshot.set_if_changed(Some(ThemeSnapshot::from(event.snapshot)));
+        }
+    });
+
+    view! {
+        ThemeProvider(theme: move || {
+            let system = snapshot.get();
+            let scheme = system
+                .and_then(|theme| theme.color_scheme)
+                .unwrap_or_else(use_trait::<ColorScheme>);
+            let theme = match scheme {
+                ColorScheme::Dark => Theme::DARK,
+                ColorScheme::Light => Theme::LIGHT,
+            };
+            system.map_or(theme, |system| theme.with_text_scale(system.font_scale()))
+        }) {
+            {children}
+        }
     }
 }
 
@@ -110,7 +145,7 @@ pub fn create_launcher_app(
     ReactiveRuntimeApp::from_view(surface_id, move || {
         let ctrl = Arc::clone(&controller);
         view! {
-            ThemeProvider(theme: companion_theme) {
+            CompanionTheme {
                 CompanionLauncherApp(controller: ctrl)
             }
         }
@@ -126,7 +161,7 @@ pub fn create_dev_sheet_app(
     ReactiveRuntimeApp::from_view(surface_id, move || {
         let ctrl = Arc::clone(&controller);
         view! {
-            ThemeProvider(theme: companion_theme) {
+            CompanionTheme {
                 DevSheetApp(controller: ctrl)
             }
         }
@@ -145,7 +180,7 @@ pub fn create_error_recovery_app(
         let ctrl = Arc::clone(&controller);
         let err = error.clone();
         view! {
-            ThemeProvider(theme: companion_theme) {
+            CompanionTheme {
                 ErrorRecoveryView(controller: ctrl, error: err)
             }
         }
