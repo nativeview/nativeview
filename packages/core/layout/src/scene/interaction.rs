@@ -44,6 +44,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.expand_dirty_group_descendants(store);
         let dirty = self.interaction.last_dirty();
+        if self.interaction_epochs.record_incremental(store, dirty) {
+            self.interaction_epoch = self.interaction_epoch.wrapping_add(1).max(1);
+        }
         let _ = self
             .layout
             .sync_interaction_paragraphs(store, &self.interaction, dirty);
@@ -157,13 +160,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &self.interaction
     }
 
-    /// Bumped on every pseudo-state change (pointer, focus, disabled, capture): state-rule
-    /// results may differ since a caller last saw another value.
-    #[inline]
-    pub fn interaction_epoch(&self) -> u64 {
-        self.interaction_epoch
-    }
-
     /// The engine's [`StoreLayoutEngine::responsive_epoch`]: `@media` / `@container` results may
     /// differ since a caller last saw another value.
     #[inline]
@@ -174,6 +170,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub(crate) fn bump_interaction_epoch(&mut self) {
         self.interaction_epoch = self.interaction_epoch.wrapping_add(1).max(1);
+        self.interaction_epochs.bump_all();
     }
 
     /// Returns a mutable reference to the scene's [`InteractionTracker`], bumping `interaction_epoch`.
@@ -571,7 +568,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[cfg(test)]
     pub(crate) fn hover_for_test(&mut self, store: &NodeStore, target: Option<NodeId>, press: bool) {
         use nativeview_engine::tracker::PointerKey;
-        self.bump_interaction_epoch();
         let _ = self.interaction.pointer_move_with(PointerKey::MOUSE, target, |id| store.parent(id));
         let _ = self.sync_interaction_dirty(store);
         if press {
@@ -587,7 +583,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store: &NodeStore,
         target: Option<NodeId>,
     ) -> InteractionChange<'_> {
-        self.bump_interaction_epoch();
         let _ = self
             .interaction
             .set_drag_over_with(target, |id| store.parent(id));
@@ -604,7 +599,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         modality: FocusModality,
     ) -> InteractionChange<'_> {
         self.last_focus_transition = None;
-        self.bump_interaction_epoch();
         let is_text = node_id.is_some_and(|id| nativeview_engine::is_text_entry_node(store, id));
         let _ = self
             .interaction

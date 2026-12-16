@@ -65,9 +65,9 @@ pub(crate) struct SceneDelta {
     hoisted_next: Vec<NodeId>,
     /// Nodes whose top-layer hoisted membership transitioned this frame (reused).
     top_layer_changed: Vec<NodeId>,
-    /// The scene's `(responsive_epoch, interaction_epoch)` that `box_kinds` reflects; `None`
-    /// until the first frame after a reset, which resolves every slot once.
-    kind_epochs: Option<(u64, u64)>,
+    /// The scene's `(responsive_epoch, interaction_global_epoch, interaction_box_epoch)` that
+    /// `box_kinds` reflects; `None` until the first frame after a reset, which resolves every slot.
+    kind_epochs: Option<(u64, u64, u64)>,
     /// `true` once a full `1..cap` pass has hydrated `rects`/`locals` since the last reset.
     rects_hydrated: bool,
     pub(crate) dirty: Vec<u32>,
@@ -309,8 +309,12 @@ impl SceneDelta {
     ) {
         let cascade = scene.style_cascade();
         let effective_box = |id| cascade.effective_box(store, id);
-        let epochs = (scene.responsive_epoch(), scene.interaction_epoch());
-        let Some((responsive, interaction)) = self.kind_epochs.replace(epochs) else {
+        let epochs = (
+            scene.responsive_epoch(),
+            scene.interaction_global_epoch(),
+            scene.interaction_box_epoch(),
+        );
+        let Some((responsive, interaction_global, interaction_box)) = self.kind_epochs.replace(epochs) else {
             for idx in 1..store.capacity() {
                 if let Some(id) = store.id_at(idx) {
                     self.refresh_box_kind(store, id, effective_box);
@@ -356,8 +360,12 @@ impl SceneDelta {
                 self.refresh_box_kind(store, id, effective_box);
             }
         }
-        if interaction != epochs.1 {
+        if interaction_global != epochs.1 {
             for &id in store.row_owners::<Interaction>() {
+                self.refresh_box_kind(store, id, effective_box);
+            }
+        } else if interaction_box != epochs.2 {
+            for &id in scene.pending_interaction_dirty() {
                 self.refresh_box_kind(store, id, effective_box);
             }
         }

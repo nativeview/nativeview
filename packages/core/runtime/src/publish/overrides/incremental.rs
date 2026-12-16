@@ -69,6 +69,13 @@ impl PublishOverrideBuffers {
         for &id in changes.created.iter().chain(&changes.touched) {
             push_live(id, &mut self.override_stamp, &mut self.dirty_nodes);
         }
+        let inter_dirty_seq = scene.interaction_dirty_seq();
+        if self.last_interaction_dirty_seq != inter_dirty_seq {
+            self.last_interaction_dirty_seq = inter_dirty_seq;
+            for &id in scene.pending_interaction_dirty() {
+                push_live(id, &mut self.override_stamp, &mut self.dirty_nodes);
+            }
+        }
         for slot in [Visual::slot(), Transform::slot(), Typography::slot(), Responsive::slot()] {
             if let Some(tc) = changes.table(slot) {
                 for &id in tc.nodes.iter().chain(&tc.detached) {

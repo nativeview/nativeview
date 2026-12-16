@@ -65,7 +65,7 @@ impl ScrollRefreshKey {
                 .table_words_epoch(Interaction::slot(), INTERACTION_STATE_RULES_MASK),
             ephemeral_resource_epoch: store.ephemeral_resource_epoch(),
             responsive_epoch: scene.responsive_epoch(),
-            interaction_epoch: scene.interaction_epoch(),
+            interaction_epoch: scene.interaction_scroll_epoch(),
         }
     }
 }

@@ -26,7 +26,7 @@ fn sync_focus_batch(
         if ev.interaction() == Some(InteractionEvent::KeyDown)
             && let Some(sc) = scene.as_deref_mut()
         {
-            sc.interaction_tracker_mut().reset_click_count();
+            sc.reset_click_count();
         }
         changed |= sync_incoming_focus_event(store, scene.as_deref_mut(), headless_focused, &ev);
     }

@@ -200,7 +200,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         super::StackingCacheKey {
             store: store.instance_id(),
             stacking_epoch: store_stacking_epoch(store, has_state_rules),
-            interaction_epoch: if has_state_rules { self.interaction_epoch } else { 0 },
+            interaction_epoch: if has_state_rules {
+                self.interaction_epochs.stacking
+            } else {
+                0
+            },
             overlay_gen: self.overlays.generation(),
             responsive_epoch: self.layout.responsive_epoch(),
         }

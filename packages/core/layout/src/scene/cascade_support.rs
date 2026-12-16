@@ -172,3 +172,227 @@ pub(crate) fn state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
         })
     })
 }
+
+/// Subsystem impact flags for a node's `StateRules`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StateRuleEffects {
+    pub(crate) stacking: bool,
+    pub(crate) scroll: bool,
+    pub(crate) facts: bool,
+    pub(crate) box_kind: bool,
+}
+
+/// Classifies which subsystems a node's `StateRules` can affect in one pass.
+pub(crate) fn classify_state_rules(
+    rules: nativeview_tables::tables::StateRulesView<'_>,
+) -> StateRuleEffects {
+    use nativeview_tables::tables::{Interaction, Overlay, Scroll, Visual};
+    let mut fx = StateRuleEffects::default();
+    for (_, pv) in rules.iter() {
+        let patches_display = pv.get_prop(Layout::DISPLAY).is_some();
+        let patches_position = pv.get_prop(Layout::POSITION).is_some();
+        let patches_container = pv.get_prop(Layout::CONTAINER_TYPE).is_some();
+        let patches_direction = pv.get_prop(Layout::DIRECTION).is_some();
+        let patches_overflow =
+            pv.get_prop(Visual::OVERFLOW_X).is_some() || pv.get_prop(Visual::OVERFLOW_Y).is_some();
+        let patches_visibility = pv.get_prop(Visual::VISIBILITY).is_some();
+        let patches_overlay = pv.has_table::<Overlay>();
+
+        if patches_display || patches_position || patches_container {
+            fx.box_kind = true;
+            fx.stacking = true;
+        }
+        if patches_overflow
+            || patches_visibility
+            || patches_overlay
+            || pv.get_prop(Visual::Z_INDEX).is_some()
+            || pv.get_prop(Visual::OPACITY).is_some()
+            || pv.get_prop(Visual::ISOLATION).is_some()
+            || pv.get_res_id(Visual::CLIP_PATH).is_some()
+            || pv.get_res_id(Visual::BORDER_SHAPE).is_some()
+            || pv.has_table::<TransformTable>()
+            || pv.has_table::<Scroll>()
+            || pv.get_prop(Interaction::POINTER_EVENTS).is_some()
+            || pv.get_prop(Interaction::CAPTURES_TEXT_KEYS).is_some()
+        {
+            fx.stacking = true;
+        }
+        if patches_overflow
+            || patches_display
+            || patches_direction
+            || pv.get_prop(Scroll::AXES).is_some()
+            || pv.get_prop(Visual::BORDER_WIDTH).is_some()
+        {
+            fx.scroll = true;
+        }
+        if patches_display
+            || patches_direction
+            || patches_visibility
+            || patches_overlay
+            || pv.has_table::<Interaction>()
+        {
+            fx.facts = true;
+        }
+    }
+    fx
+}
+
+const INTERACTION_DIRTY_CAP: usize = 256;
+
+/// Granular per-subsystem interaction epochs and accumulated incremental dirty `NodeId`s.
+pub(crate) struct InteractionEpochs {
+    pub(crate) global: u64,
+    pub(crate) stacking: u64,
+    pub(crate) scroll: u64,
+    pub(crate) facts: u64,
+    pub(crate) box_kind: u64,
+    pub(crate) dirty_seq: u64,
+    pub(crate) pending_dirty: Vec<NodeId>,
+}
+
+impl InteractionEpochs {
+    #[inline]
+    pub(crate) const fn new() -> Self {
+        Self {
+            global: 1,
+            stacking: 1,
+            scroll: 1,
+            facts: 1,
+            box_kind: 1,
+            dirty_seq: 0,
+            pending_dirty: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn bump_all(&mut self) {
+        self.global = self.global.wrapping_add(1).max(1);
+        self.stacking = self.stacking.wrapping_add(1).max(1);
+        self.scroll = self.scroll.wrapping_add(1).max(1);
+        self.facts = self.facts.wrapping_add(1).max(1);
+        self.box_kind = self.box_kind.wrapping_add(1).max(1);
+        self.dirty_seq = self.dirty_seq.wrapping_add(1).max(1);
+        self.pending_dirty.clear();
+    }
+
+    /// Inspects incremental dirty `NodeId`s and bumps only the subsystem epochs touched by their
+    /// `StateRules`. Returns `true` if at least one dirty node has `StateRules`.
+    pub(crate) fn record_incremental(&mut self, store: &NodeStore, dirty: &[NodeId]) -> bool {
+        let mut any_rules = false;
+        let mut fx = StateRuleEffects::default();
+        let mut overflowed = false;
+        for &id in dirty {
+            let Some(rules) = state_rules_of(store, id) else {
+                continue;
+            };
+            any_rules = true;
+            let r = classify_state_rules(rules);
+            fx.stacking |= r.stacking;
+            fx.scroll |= r.scroll;
+            fx.facts |= r.facts;
+            fx.box_kind |= r.box_kind;
+            if !overflowed {
+                if self.pending_dirty.len() < INTERACTION_DIRTY_CAP {
+                    self.pending_dirty.push(id);
+                } else {
+                    overflowed = true;
+                }
+            }
+        }
+        if !any_rules {
+            return false;
+        }
+        if overflowed {
+            self.bump_all();
+            return true;
+        }
+        self.dirty_seq = self.dirty_seq.wrapping_add(1).max(1);
+        if fx.stacking {
+            self.stacking = self.stacking.wrapping_add(1).max(1);
+        }
+        if fx.scroll {
+            self.scroll = self.scroll.wrapping_add(1).max(1);
+        }
+        if fx.facts {
+            self.facts = self.facts.wrapping_add(1).max(1);
+        }
+        if fx.box_kind {
+            self.box_kind = self.box_kind.wrapping_add(1).max(1);
+        }
+        true
+    }
+
+    #[inline]
+    pub(crate) fn clear_pending_dirty(&mut self) {
+        self.pending_dirty.clear();
+    }
+}
+
+impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
+    /// Bumped when any state-rule-bearing node's pseudo-state changes or on global interaction
+    /// invalidation.
+    #[inline]
+    pub fn interaction_epoch(&self) -> u64 {
+        self.interaction_epoch
+    }
+
+    /// Bumped only on non-incremental / global interaction invalidations (not on incremental
+    /// hover/active/focus transitions whose exact dirty `NodeId`s are tracked).
+    #[inline]
+    pub fn interaction_global_epoch(&self) -> u64 {
+        self.interaction_epochs.global
+    }
+
+    /// Bumped only when a dirty node's `StateRules` can affect `StackingPlan` or on global
+    /// interaction invalidation.
+    #[inline]
+    pub fn interaction_stacking_epoch(&self) -> u64 {
+        self.interaction_epochs.stacking
+    }
+
+    /// Bumped only when a dirty node's `StateRules` can affect scroll containers or on global
+    /// interaction invalidation.
+    #[inline]
+    pub fn interaction_scroll_epoch(&self) -> u64 {
+        self.interaction_epochs.scroll
+    }
+
+    /// Bumped only when a dirty node's `StateRules` can affect derived `SceneFacts` (`Focusable` /
+    /// `LayoutDirection`) or on global interaction invalidation.
+    #[inline]
+    pub fn interaction_facts_epoch(&self) -> u64 {
+        self.interaction_epochs.facts
+    }
+
+    /// Bumped only when a dirty node's `StateRules` can affect `box_kinds` (`display` / `position`
+    /// / `container_type`) or on global interaction invalidation.
+    #[inline]
+    pub fn interaction_box_epoch(&self) -> u64 {
+        self.interaction_epochs.box_kind
+    }
+
+    /// Monotonic sequence bumped whenever incremental `pending_interaction_dirty` receives entries.
+    #[inline]
+    pub fn interaction_dirty_seq(&self) -> u64 {
+        self.interaction_epochs.dirty_seq
+    }
+
+    /// Accumulated incremental dirty `NodeId`s with `StateRules` since the last publish clear.
+    #[inline]
+    pub fn pending_interaction_dirty(&self) -> &[NodeId] {
+        &self.interaction_epochs.pending_dirty
+    }
+
+    /// Clears the accumulated incremental dirty `NodeId`s after publish consumers have processed them.
+    #[inline]
+    pub fn clear_pending_interaction_dirty(&mut self) {
+        self.interaction_epochs.clear_pending_dirty();
+    }
+
+    /// Resets the multi-click sequence counter (e.g. on `KeyDown`) without bumping
+    /// `interaction_epoch` or invalidating `scroll_bounds_cache`.
+    #[inline]
+    pub fn reset_click_count(&mut self) {
+        self.interaction.reset_click_count();
+    }
+}

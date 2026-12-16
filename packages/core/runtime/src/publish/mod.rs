@@ -453,6 +453,7 @@ impl SurfaceState {
         };
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), Some(changes), rows_slice.len());
+        scene.clear_pending_interaction_dirty();
         let text_slab = store.text_slab();
         let text_slab_epoch = store.text_slab_epoch();
         let children_slab = store.children_slab();

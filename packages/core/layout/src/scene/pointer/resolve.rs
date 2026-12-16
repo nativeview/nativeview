@@ -153,7 +153,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Applies the tracker's latest pseudo-state transition (epoch, inline paragraphs, relayout).
     pub(super) fn sync_tracker(&mut self, store: &NodeStore, r: &mut PointerResolution) {
         if !self.interaction.last_dirty().is_empty() {
-            self.bump_interaction_epoch();
             r.changed = true;
             r.relayout |= self.sync_interaction_dirty(store);
         }

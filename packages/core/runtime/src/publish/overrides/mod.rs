@@ -56,7 +56,7 @@ impl CascadeGlobalEpochs {
             token_epoch: store.tokens().epoch(),
             token_scope_epoch: store.tokens().scope_epoch(),
             responsive_epoch: scene.responsive_epoch(),
-            interaction_epoch: scene.interaction_epoch(),
+            interaction_epoch: scene.interaction_global_epoch(),
             ephemeral_resource_epoch: store.ephemeral_resource_epoch(),
             a11y_epoch: store.table_epoch(Accessibility::slot()),
             interaction_table_epoch: store.table_epoch(Interaction::slot()),
@@ -79,6 +79,8 @@ pub(super) struct DirtyPatch {
 pub(crate) struct PublishOverrideBuffers {
     incremental_ready: bool,
     global_epochs: CascadeGlobalEpochs,
+    pub(super) last_interaction_dirty_seq: u64,
+    full_apply_count: u64,
     rows_active: bool,
     rows_hydrated_store: u64,
     rows_structure_epoch: u64,
@@ -140,10 +142,15 @@ impl PublishOverrideBuffers {
 
     /// Discards all cached shadow snapshots (scene epoch reset or store replacement).
     #[inline]
+    pub(crate) fn full_apply_count(&self) -> u64 {
+        self.full_apply_count
+    }
+
     pub(crate) fn reset_cache(&mut self) {
         self.clear_published();
         self.incremental_ready = false;
         self.global_epochs = CascadeGlobalEpochs::default();
+        self.last_interaction_dirty_seq = 0;
         self.rows_hydrated_store = 0;
         self.rows_structure_epoch = 0;
         self.rows.clear();
@@ -353,6 +360,7 @@ impl PublishOverrideBuffers {
             self.finalize_shadow_rows(store, changes, false);
             r
         } else {
+            self.full_apply_count = self.full_apply_count.wrapping_add(1);
             let r = self.apply_full(
                 store,
                 scene,
@@ -365,6 +373,7 @@ impl PublishOverrideBuffers {
                 &mut patch_count,
             );
             self.global_epochs = cur_epochs;
+            self.last_interaction_dirty_seq = scene.interaction_dirty_seq();
             self.incremental_ready = cur_epochs.store_id != 0;
             self.finalize_shadow_rows(store, changes, true);
             r

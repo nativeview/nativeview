@@ -104,6 +104,7 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) text_measurer: Arc<dyn TextMeasurer>,
     pub(crate) interaction: InteractionTracker,
     pub(crate) interaction_epoch: u64,
+    pub(crate) interaction_epochs: cascade_support::InteractionEpochs,
     /// Core gesture arenas of the active pointers (`scene::pointer::gesture`).
     pub(crate) gestures: nativeview_engine::ext::gesture::GestureArenas,
     /// Resolved live OS gesture settings (`set_gesture_settings`).
@@ -207,6 +208,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             text_measurer,
             interaction: InteractionTracker::new(),
             interaction_epoch: 1,
+            interaction_epochs: cascade_support::InteractionEpochs::new(),
             gestures: Default::default(),
             gesture: nativeview_abi::runtime::NvGestureSettings::DEFAULT,
             gesture_engine: None,
@@ -326,6 +328,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             text_measurer: self.text_measurer,
             interaction: self.interaction,
             interaction_epoch: self.interaction_epoch,
+            interaction_epochs: self.interaction_epochs,
             gestures: self.gestures,
             gesture: self.gesture,
             gesture_engine: self.gesture_engine,

@@ -506,4 +506,24 @@ impl SurfaceRuntime {
         let inner = unsafe { &*self.core.inner.get() };
         Ok(inner.pair.as_ref().map_or(0, |pair| pair.pending_inbound()))
     }
+
+    /// Diagnostic hot-path counters: `(stacking_build_count, override_full_apply_count, interaction_epoch)`.
+    #[doc(hidden)]
+    pub fn debug_hotpath_counters(&self) -> Result<(u64, u64, u64), RuntimeError> {
+        self.check_not_poisoned()?;
+        let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
+        // SAFETY: `read_guard()` prevents concurrent writes to `inner`.
+        let inner = unsafe { &*self.core.inner.get() };
+        let stacking = inner
+            .state
+            .scene
+            .as_ref()
+            .map_or(0, |s| s.stacking_plan_build_count());
+        let inter_epoch = inner
+            .state
+            .scene
+            .as_ref()
+            .map_or(0, |s| s.interaction_epoch());
+        Ok((stacking, inner.state.override_buffers.full_apply_count(), inter_epoch))
+    }
 }

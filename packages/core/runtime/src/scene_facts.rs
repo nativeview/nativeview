@@ -91,7 +91,7 @@ impl DeriveInputs {
             store: frame.store.instance_id(),
             capacity,
             responsive_epoch: frame.scene.responsive_epoch(),
-            interaction_epoch: frame.scene.interaction_epoch(),
+            interaction_epoch: frame.scene.interaction_facts_epoch(),
             topmost_modal: frame.scene.topmost_modal(),
         }
     }
