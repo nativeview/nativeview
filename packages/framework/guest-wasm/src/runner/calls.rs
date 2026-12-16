@@ -2,167 +2,21 @@
 //! unconditional trap/detach teardown ([`GuestVm`]).
 
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::Arc;
 
 use nativeview_abi::{
-    decode_publish_overrides_with, unpack_wasm_slice, ColorRgba, DirectHostRegistry,
-    DispatchResult, EventBatchBuf, FrameId, GuestTickDemand, GuestTickResult, NodeId,
-    NvHostCallbacks, NvLayoutRect, NvPublishOverride, SurfaceToken, ValidatedEvents,
-    NV_GUEST_PROPS_COLOR_SCHEME,
+    decode_publish_overrides_with, unpack_wasm_slice, DirectHostRegistry, DispatchResult,
+    EventBatchBuf, FrameId, GuestTickResult, NodeId, NvHostCallbacks, NvPublishOverride,
+    SurfaceToken, ValidatedEvents, NV_GUEST_PROPS_COLOR_SCHEME,
 };
-use nativeview_engine::ext::frame::TickDemand;
-use nativeview_engine::NodePublishOverride;
-use nativeview_tables::Transform2D;
 
 use crate::error::{GuestTrapKind, GuestTrapState};
 use crate::sanitize::Nv02Sanitizer;
 
 use super::backend::{BackendInstance, BackendTrap, GuestBackend};
+use super::hooks::OverrideSyncState;
 use super::telemetry::GuestTelemetryState;
 use super::WasmGuestLimits;
-
-/// Double-buffered publish-override snapshot shared between guest execution and the UI-thread
-/// [`super::hooks::GuestOverridesTickHook`].
-#[derive(Default)]
-struct OverrideSnapshot {
-    overrides: Vec<NodePublishOverride>,
-    settled: Vec<(NodeId, u32)>,
-}
-
-/// Shared non-blocking override coordination state read by [`super::hooks::GuestOverridesTickHook`]
-/// with zero allocations and zero mutex locks when idle, and never blocking on `GuestVm`.
-pub(crate) struct OverrideSyncState {
-    pub(crate) has_overrides: AtomicBool,
-    pub(crate) publish_dirty: AtomicBool,
-    snapshot: Mutex<OverrideSnapshot>,
-}
-
-impl OverrideSyncState {
-    pub(crate) fn new() -> Self {
-        Self {
-            has_overrides: AtomicBool::new(false),
-            publish_dirty: AtomicBool::new(false),
-            snapshot: Mutex::new(OverrideSnapshot::default()),
-        }
-    }
-
-    pub(crate) fn publish(&self, raw_overrides: &[NvPublishOverride], settled: &[(NodeId, u32)]) {
-        let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-        guard.overrides.clear();
-        guard
-            .overrides
-            .extend(raw_overrides.iter().copied().map(node_override_from_abi));
-        guard.settled.extend_from_slice(settled);
-        drop(guard);
-        self.has_overrides.store(true, Ordering::Release);
-        self.publish_dirty.store(true, Ordering::Release);
-    }
-
-    #[inline]
-    pub(crate) fn clear_if_active(&self) {
-        if !self.has_overrides.swap(false, Ordering::AcqRel) {
-            return;
-        }
-        self.publish_dirty.store(false, Ordering::Release);
-        if let Ok(mut guard) = self.snapshot.try_lock() {
-            guard.overrides.clear();
-            guard.settled.clear();
-        }
-    }
-
-    pub(crate) fn try_read_into(
-        &self,
-        out_overrides: &mut Vec<NodePublishOverride>,
-        out_settled: &mut Vec<(NodeId, u32)>,
-    ) -> bool {
-        let mut guard = match self.snapshot.try_lock() {
-            Ok(g) => g,
-            Err(TryLockError::WouldBlock) => return false,
-            Err(TryLockError::Poisoned(p)) => p.into_inner(),
-        };
-        out_overrides.clear();
-        out_overrides.extend_from_slice(&guard.overrides);
-        out_settled.clear();
-        out_settled.append(&mut guard.settled);
-        true
-    }
-}
-
-#[inline]
-fn node_override_from_abi(raw: NvPublishOverride) -> NodePublishOverride {
-    NodePublishOverride {
-        node: raw.node_id,
-        mask: raw.mask,
-        background: ColorRgba::from_u32(raw.background),
-        border_color: ColorRgba::from_u32(raw.border_color),
-        border_radius: raw.border_radius,
-        opacity: raw.opacity,
-        text_color: ColorRgba::from_u32(raw.text_color),
-        transform: Transform2D {
-            translate_x: raw.translate_x,
-            translate_y: raw.translate_y,
-            scale_x: raw.scale_x,
-            scale_y: raw.scale_y,
-            rotate_deg: raw.rotate_deg,
-            origin_x: raw.origin_x,
-            origin_y: raw.origin_y,
-        },
-        rect: NvLayoutRect {
-            x: raw.rect_x,
-            y: raw.rect_y,
-            width: raw.rect_width,
-            height: raw.rect_height,
-        },
-        clip_rect: NvLayoutRect {
-            x: raw.clip_x,
-            y: raw.clip_y,
-            width: raw.clip_width,
-            height: raw.clip_height,
-        },
-        clip_radius: raw.clip_radius,
-    }
-}
-
-/// Cached O(1) side-effect-free scheduling demand updated after every guest boundary call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum CachedTickDemand {
-    #[default]
-    Idle,
-    NextFrame,
-    AtDeadline(u64),
-    RelativeAfterMs(u32),
-}
-
-impl CachedTickDemand {
-    #[inline]
-    pub(crate) fn from_guest(demand: GuestTickDemand, now_ms: Option<u64>) -> Self {
-        match demand.normalize() {
-            GuestTickDemand::Idle => Self::Idle,
-            GuestTickDemand::NextFrame => Self::NextFrame,
-            GuestTickDemand::AfterMs(ms) => match now_ms {
-                Some(now) => Self::AtDeadline(now.saturating_add(u64::from(ms))),
-                None => Self::RelativeAfterMs(ms),
-            },
-        }
-    }
-
-    #[inline]
-    pub(crate) fn demand_at(self, now_ms: u64) -> TickDemand {
-        match self {
-            Self::Idle => TickDemand::Idle,
-            Self::NextFrame => TickDemand::NextFrame,
-            Self::RelativeAfterMs(ms) => TickDemand::AfterMs(ms),
-            Self::AtDeadline(deadline) => {
-                if now_ms >= deadline {
-                    TickDemand::NextFrame
-                } else {
-                    TickDemand::AfterMs((deadline - now_ms).min(u64::from(u32::MAX)) as u32)
-                }
-            }
-        }
-    }
-}
 
 /// Owned sandbox VM driving one `nv_guest` instance over a [`BackendInstance`].
 pub(crate) struct GuestVm {
@@ -391,13 +245,20 @@ impl GuestVm {
         if self.ev_batch_buf.try_encode_wire(&mut self.ev_wire_buf).is_err() {
             return DispatchResult::empty();
         }
-        self.set_fuel(self.limits.call_fuel);
         let wire_copy = core::mem::take(&mut self.ev_wire_buf);
-        let Some((ptr, len)) = self.stage_in_guest_scratch("nv_guest_dispatch", &wire_copy) else {
-            self.ev_wire_buf = wire_copy;
+        let res = self.dispatch_wire_bytes(&wire_copy);
+        self.ev_wire_buf = wire_copy;
+        res
+    }
+
+    pub(crate) fn dispatch_wire_bytes(&mut self, wire_bytes: &[u8]) -> DispatchResult {
+        if self.is_trapped() || self.handle == 0 || wire_bytes.is_empty() {
+            return DispatchResult::empty();
+        }
+        self.set_fuel(self.limits.call_fuel);
+        let Some((ptr, len)) = self.stage_in_guest_scratch("nv_guest_dispatch", wire_bytes) else {
             return DispatchResult::empty();
         };
-        self.ev_wire_buf = wire_copy;
         match self.backend.call_dispatch(self.handle, ptr, len) {
             Ok(bits) => {
                 self.sync_telemetry(self.limits.call_fuel);

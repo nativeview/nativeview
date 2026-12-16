@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(feature = "engine-wasmi"), allow(dead_code))]
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +21,9 @@ use crate::policy::{OriginPolicyProxy, ProxyAction, SVC_NOTIFICATIONS};
 
 use super::queues::{GuestAsyncQueues, PendingAsyncCall, MAX_PENDING_ASYNC_CALLS};
 
+/// Maximum queued deferred `METHOD_WINDOW_SET_INSPECTOR` calls from a dedicated guest worker.
+const MAX_DEFERRED_INSPECTOR_CALLS: usize = 64;
+
 /// Engine-agnostic mutable host state shared by all WASM execution backends.
 pub(crate) struct GuestHostCore {
     pub(crate) proxy: Arc<OriginPolicyProxy>,
@@ -29,6 +33,10 @@ pub(crate) struct GuestHostCore {
     pub(crate) start_instant: Instant,
     pub(crate) stashed_reply: Option<Vec<u8>>,
     pub(crate) host_callbacks: Option<NvHostCallbacks>,
+    /// When running on a dedicated worker thread, `METHOD_WINDOW_SET_INSPECTOR` requests are
+    /// queued here for safe execution on the UI/owner thread instead of invoking raw
+    /// `host_callbacks` from the worker thread.
+    pub(crate) deferred_inspector_calls: Option<Arc<Mutex<VecDeque<(u64, Vec<u8>)>>>>,
     pub(crate) abi_validated: bool,
 }
 
@@ -285,6 +293,17 @@ pub(crate) fn handle_service_window(
         if end > mem.byte_len() {
             return NvModStatus::InvalidArg.as_i32();
         }
+    }
+    if let Some(ref deferred) = core.deferred_inspector_calls {
+        let mut q = deferred.lock().unwrap_or_else(|e| e.into_inner());
+        if q.len() >= MAX_DEFERRED_INSPECTOR_CALLS {
+            let _ = q.pop_front();
+        }
+        q.push_back((request_id, req.to_vec()));
+        drop(q);
+        core.queues.trigger_wake();
+        let _ = mem.write_u32(resp_len_out, 0);
+        return NvModStatus::Ok.as_i32();
     }
     let Some(cb) = core.host_callbacks else {
         return NvModStatus::Unsupported.as_i32();

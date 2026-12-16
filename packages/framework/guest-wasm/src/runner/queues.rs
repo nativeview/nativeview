@@ -41,11 +41,13 @@ pub(crate) struct PendingAsyncCall {
     pub(crate) post_reply: PostReplyAction,
 }
 
-/// Thread-safe inbound completion & event queue bridging [`DirectWireSink`] onto the owner thread.
+/// Thread-safe inbound completion & event queue bridging [`DirectWireSink`] onto the owner thread
+/// (or directly onto the dedicated guest worker thread when `worker_waker` is installed).
 pub(crate) struct GuestAsyncQueues {
     pub(crate) has_pending: AtomicBool,
     pub(crate) wake_pending: AtomicBool,
     pub(crate) wake_bridge: Mutex<Option<Arc<WakeBridge>>>,
+    pub(crate) worker_waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) completions: Mutex<VecDeque<PendingCompletion>>,
     pub(crate) events: Mutex<VecDeque<PendingEvent>>,
     pub(crate) next_internal_call_id: AtomicU64,
@@ -58,11 +60,16 @@ impl GuestAsyncQueues {
             has_pending: AtomicBool::new(false),
             wake_pending: AtomicBool::new(false),
             wake_bridge: Mutex::new(None),
+            worker_waker: Mutex::new(None),
             completions: Mutex::new(VecDeque::new()),
             events: Mutex::new(VecDeque::new()),
             next_internal_call_id: AtomicU64::new(1),
             pending_calls: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn set_worker_waker(&self, waker: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.worker_waker.lock().unwrap_or_else(|e| e.into_inner()) = waker;
     }
 
     #[inline]
@@ -77,6 +84,15 @@ impl GuestAsyncQueues {
 
     pub(crate) fn trigger_wake(&self) {
         self.wake_pending.store(true, Ordering::Release);
+        let worker_cb = self
+            .worker_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(cb) = worker_cb {
+            cb();
+            return;
+        }
         let bridge = self
             .wake_bridge
             .lock()

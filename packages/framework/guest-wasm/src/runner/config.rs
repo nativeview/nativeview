@@ -11,6 +11,17 @@ use crate::sanitize::Nv02SanitizerConfig;
 
 use super::{GuestEngineKind, WasmGuestLimits};
 
+/// Execution threading model for [`super::WasmGuestApp`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GuestExecutionMode {
+    /// Execute guest WASM calls synchronously on the caller's thread (deterministic unit tests).
+    #[default]
+    Inline,
+    /// Own the guest VM on a dedicated OS thread (`nv-guest-worker`) so WASM execution never
+    /// blocks the UI / `SurfaceRuntime` owner thread.
+    DedicatedThread,
+}
+
 /// Construction parameters for [`super::WasmGuestApp::load`].
 #[derive(Clone)]
 pub struct WasmGuestConfig {
@@ -28,6 +39,8 @@ pub struct WasmGuestConfig {
     pub limits: WasmGuestLimits,
     /// WebAssembly execution engine selection (default [`GuestEngineKind::Auto`]).
     pub engine: GuestEngineKind,
+    /// Execution threading model (default [`GuestExecutionMode::Inline`]).
+    pub execution_mode: GuestExecutionMode,
     /// `NV02` `ImageSrc` / font URI sanitizer configuration.
     pub sanitizer: Nv02SanitizerConfig,
     /// Per-origin Direct-FFI policy configuration.
@@ -60,6 +73,7 @@ impl WasmGuestConfig {
             dpr: 1.0,
             limits: WasmGuestLimits::default(),
             engine: GuestEngineKind::Auto,
+            execution_mode: GuestExecutionMode::Inline,
             sanitizer,
             policy,
             permissions,
