@@ -30,6 +30,13 @@ pub trait AiProvider: Send + Sync {
     /// Static capability metadata reported by this provider.
     fn capabilities(&self) -> AiCapabilities;
 
+    /// Returns `true` when this provider relies on the OS keyboard's native suggestion UI
+    /// (such as Apple Intelligence on iOS 18.4+ `UIConversationContext`) so UI layers can avoid
+    /// rendering a duplicate suggestion strip in `Auto` mode.
+    fn prefers_native_os_keyboard(&self) -> bool {
+        false
+    }
+
     /// Queries current runtime availability without executing inference.
     fn availability(&self) -> BoxFuture<'_, AiAvailability>;
 

@@ -90,8 +90,8 @@ impl GenAiProvider {
             client,
             config: GenAiConfig {
                 model,
-                base_url: Some(base_url),
-                is_local: true,
+                base_url: Some(base_url.clone()),
+                is_local: is_loopback_url(&base_url),
                 has_explicit_api_key: false,
             },
         }
@@ -162,7 +162,7 @@ impl AiProvider for GenAiProvider {
             on_device: self.config.is_local,
             supports_text_generation: true,
             supports_smart_reply: true,
-            supports_streaming: true,
+            supports_streaming: false,
             backend_name: self.id.clone(),
         }
     }
@@ -239,12 +239,6 @@ fn ensure_trailing_slash(mut url: String) -> String {
     url
 }
 
-fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    n.len() <= h.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
-}
-
 fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
     haystack
         .as_bytes()
@@ -253,9 +247,21 @@ fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
 }
 
 fn is_loopback_url(url: &str) -> bool {
-    contains_ascii_ci(url, "://localhost")
-        || contains_ascii_ci(url, "://127.0.0.1")
-        || contains_ascii_ci(url, "://[::1]")
+    let Some((_, after_scheme)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, hp)| hp);
+    if let Some(rest) = host_port.strip_prefix("[::1]") {
+        return rest.is_empty() || rest.starts_with(':');
+    }
+    let host = host_port.split(':').next().unwrap_or("");
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1"
 }
 
 /// Checks whether the standard API key environment variable for `model` is set and non-empty.

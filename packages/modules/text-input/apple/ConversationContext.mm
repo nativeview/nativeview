@@ -76,7 +76,9 @@ UIConversationContext *_Nonnull build_uikit_conversation_context(
     entry.entryIdentifier = nv::apple::nsstring_from_utf8_or_empty(e.entry_id);
     entry.senderIdentifier = nv::apple::nsstring_from_utf8_or_empty(e.sender_id);
     entry.text = nv::apple::nsstring_from_utf8_or_empty(e.text);
-    entry.sentDate = [NSDate dateWithTimeIntervalSince1970:static_cast<NSTimeInterval>(e.sent_at_unix_ms) / 1000.0];
+    entry.sentDate = (e.sent_at_unix_ms > 0)
+                         ? [NSDate dateWithTimeIntervalSince1970:static_cast<NSTimeInterval>(e.sent_at_unix_ms) / 1000.0]
+                         : [NSDate date];
     entry.replyThreadIdentifier =
         e.reply_thread_id.has_value() ? nv::apple::nsstring_from_utf8_or_empty(*e.reply_thread_id) : nil;
     NSMutableSet<NSString *> *recips = [NSMutableSet setWithCapacity:e.primary_recipient_ids.size()];

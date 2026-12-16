@@ -127,6 +127,19 @@ impl AiProvider for AiRouter {
         &self.id
     }
 
+    fn prefers_native_os_keyboard(&self) -> bool {
+        let mut saw_native = false;
+        for provider in &self.providers {
+            if provider.prefers_native_os_keyboard() {
+                saw_native = true;
+            } else if provider.id() != "heuristic" {
+                // App explicitly configured a custom cloud or offline provider in the router.
+                return false;
+            }
+        }
+        saw_native
+    }
+
     fn capabilities(&self) -> AiCapabilities {
         let mut on_device = false;
         let mut supports_text_generation = false;

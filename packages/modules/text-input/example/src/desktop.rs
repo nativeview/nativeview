@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn headless_skia_smoke_verifies_presets_masking_spans_and_events() {
         let report = run_headless_smoke(None).expect("text-input Skia smoke must succeed");
-        assert_eq!(report.presets_verified, 5);
+        assert_eq!(report.presets_verified, FieldPreset::ALL.len());
         assert!(report.secure_mask_diff_pixels >= 32);
         assert!(report.spans_diff_pixels >= 48);
         assert!(report.events_verified);

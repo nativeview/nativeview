@@ -403,11 +403,13 @@ public extension NvConversationContext {
         context.participantNameByIdentifier = names
 
         context.entries = entries.map { e in
-            let entry = UIConversationEntry()
+            let entry = UIConversationContext.Entry()
             entry.entryIdentifier = e.entryId
             entry.senderIdentifier = e.senderId
             entry.text = e.text
-            entry.sentDate = Date(timeIntervalSince1970: Double(e.sentAtUnixMs) / 1000.0)
+            entry.sentDate = e.sentAtUnixMs > 0
+                ? Date(timeIntervalSince1970: Double(e.sentAtUnixMs) / 1000.0)
+                : Date()
             entry.replyThreadIdentifier = e.replyThreadId
             entry.primaryRecipientIdentifiers = Set(e.primaryRecipientIds)
             return entry

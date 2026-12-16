@@ -192,18 +192,18 @@ pub fn SuggestionBar(
         indexed_items,
         |(_, item): &(usize, SuggestionItem)| item.id.clone(),
         move |row_sig: ReadSignal<(usize, SuggestionItem)>| {
-            let (idx, item) = row_sig.get();
             let on_select_cb = on_select;
-            let item_for_select = item.clone();
             let select = Callback::new(move |()| {
                 if let Some(cb) = on_select_cb {
-                    let _ = cb.try_call(item_for_select.clone());
+                    let (_, current) = row_sig.get();
+                    let _ = cb.try_call(current);
                 }
             });
 
             if let Some(custom_render) = render_item {
+                let (idx, item) = row_sig.get();
                 let ctx = SuggestionRenderContext {
-                    item: item.clone(),
+                    item,
                     index: idx,
                     select,
                 };
@@ -212,7 +212,7 @@ pub fn SuggestionBar(
                 }
             }
 
-            default_suggestion_chip(item, idx, select).into_any_view()
+            default_suggestion_chip(row_sig, select).into_any_view()
         },
     );
 
@@ -245,20 +245,16 @@ pub fn SuggestionBar(
 }
 
 fn default_suggestion_chip(
-    item: SuggestionItem,
-    index: usize,
+    row_sig: ReadSignal<(usize, SuggestionItem)>,
     select: Callback<()>,
 ) -> impl View {
-    let label = item.label.clone();
-    let chip_tid = format!("suggestion-chip-{index}");
-
     Node::new()
-        .test_id(chip_tid)
+        .test_id(move || format!("suggestion-chip-{}", row_sig.get().0))
         .data_slot("suggestion-chip")
         .aria(
             AriaProps::new()
                 .role(AriaRole::Option)
-                .label(label.clone()),
+                .label(move || row_sig.get().1.label),
         )
         .with(InteractionProps::new().focusable(true).tab_index(0i16))
         .on_event::<nativeview_tables::tables::Interaction>(
@@ -280,5 +276,5 @@ fn default_suggestion_chip(
                 .cursor(CursorKind::Pointer);
             with_pressable_states(base, &t, t.surface.raised, false)
         })
-        .child(Text(label))
+        .child(Text(move || row_sig.get().1.label))
 }

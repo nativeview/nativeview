@@ -92,6 +92,10 @@ impl AiProvider for NativeOsAiProvider {
         self.fallback_capabilities.clone()
     }
 
+    fn prefers_native_os_keyboard(&self) -> bool {
+        true
+    }
+
     fn availability(&self) -> BoxFuture<'_, AiAvailability> {
         let avail = match &self.client {
             Some(client) => client.availability().unwrap_or(AiAvailability::Unavailable),
@@ -112,8 +116,10 @@ impl AiProvider for NativeOsAiProvider {
             });
         };
         Box::pin(async move {
-            let (future, on_done) = callback_future();
-            client.generate_text(req, on_done);
+            let (mut future, on_done) = callback_future();
+            if let Some(req_id) = client.generate_text(req, on_done) {
+                future.attach_cancel(client, req_id);
+            }
             future.await.map_err(AiError::from)
         })
     }
@@ -130,8 +136,10 @@ impl AiProvider for NativeOsAiProvider {
             });
         };
         Box::pin(async move {
-            let (future, on_done) = callback_future();
-            client.suggest_replies(req, on_done);
+            let (mut future, on_done) = callback_future();
+            if let Some(req_id) = client.suggest_replies(req, on_done) {
+                future.attach_cancel(client, req_id);
+            }
             future.await.map_err(AiError::from)
         })
     }
@@ -146,6 +154,28 @@ struct CallbackState<T> {
 
 struct CallbackFuture<T> {
     state: Arc<Mutex<CallbackState<T>>>,
+    cancel_handle: Option<(Arc<DirectAiClient>, u64)>,
+}
+
+impl<T> CallbackFuture<T> {
+    fn attach_cancel(&mut self, client: Arc<DirectAiClient>, request_id: u64) {
+        self.cancel_handle = Some((client, request_id));
+    }
+}
+
+impl<T> Drop for CallbackFuture<T> {
+    fn drop(&mut self) {
+        if let Some((client, req_id)) = self.cancel_handle.take() {
+            let done = self
+                .state
+                .lock()
+                .map(|g| g.result.is_some())
+                .unwrap_or(true);
+            if !done {
+                client.cancel(req_id);
+            }
+        }
+    }
 }
 
 impl<T> Future for CallbackFuture<T> {
@@ -182,7 +212,13 @@ fn callback_future<T: Send + 'static>() -> (CallbackFuture<T>, DoneCallback<T>) 
             w.wake();
         }
     });
-    (CallbackFuture { state }, cb)
+    (
+        CallbackFuture {
+            state,
+            cancel_handle: None,
+        },
+        cb,
+    )
 }
 
 /// Deterministic in-memory [`AiBackend`] + [`AiAsyncBackend`] for headless tests and non-wasm

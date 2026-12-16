@@ -44,6 +44,8 @@ test('generates text and smart replies via LanguageModel Prompt API', async () =
 
   try {
     const host = new WebAiHost(null, mockRuntime);
+    assert.equal(host.availability(), 3);
+    await host.refreshAvailability();
     assert.equal(host.availability(), 0);
     assert.equal(host.capabilities().supportsTextGeneration, true);
 

@@ -31,7 +31,7 @@ nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-style = { path = "../../../core/style" }
 nativeview-tables = { path = "../../../core/tables" }
 nativeview-text-input = { path = ".." }
-nativeview-ui = { path = "../../../framework/ui" }
+nativeview-ui = { path = "../../../framework/ui", features = ["ai"] }
 nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-backend-web = { path = "../../../backends/web", optional = true }

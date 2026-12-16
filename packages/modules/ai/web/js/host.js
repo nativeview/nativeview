@@ -113,7 +113,7 @@ export class WebAiHost {
   constructor(_events, rt) {
     this.rt = rt;
     /** @type {AiAvailability} */
-    this.cachedAvailability = getLanguageModelApi() ? AVAIL_AVAILABLE : AVAIL_UNAVAILABLE;
+    this.cachedAvailability = AVAIL_UNAVAILABLE;
     this.refreshAvailability();
   }
 
@@ -121,27 +121,32 @@ export class WebAiHost {
     const api = getLanguageModelApi();
     if (!api) {
       this.cachedAvailability = AVAIL_UNAVAILABLE;
-      return;
+      return Promise.resolve(this.cachedAvailability);
     }
     if (typeof api.availability === 'function') {
-      api
+      return api
         .availability()
         .then((state) => {
           this.cachedAvailability = mapAvailabilityState(state);
+          return this.cachedAvailability;
         })
         .catch(() => {
           this.cachedAvailability = AVAIL_UNAVAILABLE;
+          return this.cachedAvailability;
         });
     } else if (typeof api.capabilities === 'function') {
-      api
+      return api
         .capabilities()
         .then((caps) => {
           this.cachedAvailability = mapAvailabilityState(caps?.available);
+          return this.cachedAvailability;
         })
         .catch(() => {
           this.cachedAvailability = AVAIL_UNAVAILABLE;
+          return this.cachedAvailability;
         });
     }
+    return Promise.resolve(this.cachedAvailability);
   }
 
   /** @returns {AiAvailability} */

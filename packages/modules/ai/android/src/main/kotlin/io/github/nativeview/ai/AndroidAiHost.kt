@@ -18,8 +18,9 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /**
  * Android Direct-FFI AI host implementing [HybridAiHost].
@@ -27,14 +28,17 @@ import java.util.concurrent.Executors
  * Uses Android API 29+ [TextClassificationManager.getTextClassifier] and
  * `suggestConversationActions(ConversationActions.Request)` for native on-device Smart Replies
  * without external ML dependencies. General text generation returns [WireCodec.ModStatus.UNSUPPORTED]
- * so `AiRouter` can seamlessly fall through to an LLM or ExecuTorch provider.
+ * so `AiRouter` falls through to an LLM or ExecuTorch provider.
  */
 class AndroidAiHost(
     private val context: Context,
-    private val workerExecutor: Executor = Executors.newSingleThreadExecutor(),
-) : HybridAiHost {
+    private val workerExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "nv-ai-android-worker").apply { isDaemon = true }
+    },
+    private val ownsExecutor: Boolean = true,
+) : HybridAiHost, AutoCloseable {
 
-    private val cancelled = ConcurrentHashMap.newKeySet<Long>()
+    private val activeTasks = ConcurrentHashMap<Long, Future<*>>()
 
     override fun availability(surfaceToken: Long): AiAvailability {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -81,23 +85,18 @@ class AndroidAiHost(
             onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
             return
         }
-        if (requestId != 0L && cancelled.remove(requestId)) {
-            onDone(WireCodec.ModStatus.CANCELLED.code, null)
-            return
-        }
-
         val entries = request.entries.filter { it.text.isNotBlank() }
         if (entries.isEmpty()) {
             onDone(WireCodec.ModStatus.OK.code, emptyList())
             return
         }
 
-        workerExecutor.execute {
-            if (requestId != 0L && cancelled.remove(requestId)) {
-                onDone(WireCodec.ModStatus.CANCELLED.code, null)
-                return@execute
-            }
+        val future = workerExecutor.submit {
             try {
+                if (Thread.currentThread().isInterrupted) {
+                    onDone(WireCodec.ModStatus.CANCELLED.code, null)
+                    return@submit
+                }
                 val maxSuggestions = (if (request.maxSuggestions == 0) 3 else request.maxSuggestions)
                     .coerceIn(1, 8)
                 val messages = entries.takeLast(10).map { entry ->
@@ -127,9 +126,9 @@ class AndroidAiHost(
                     .build()
 
                 val actions = manager.textClassifier.suggestConversationActions(convReq)
-                if (requestId != 0L && cancelled.remove(requestId)) {
+                if (Thread.currentThread().isInterrupted) {
                     onDone(WireCodec.ModStatus.CANCELLED.code, null)
-                    return@execute
+                    return@submit
                 }
 
                 val suggestions = actions.conversationActions
@@ -149,13 +148,30 @@ class AndroidAiHost(
                 onDone(WireCodec.ModStatus.OK.code, suggestions)
             } catch (_: Throwable) {
                 onDone(WireCodec.ModStatus.INTERNAL_ERROR.code, null)
+            } finally {
+                if (requestId != 0L) {
+                    activeTasks.remove(requestId)
+                }
             }
+        }
+        if (requestId != 0L) {
+            activeTasks[requestId] = future
         }
     }
 
     override fun cancel(surfaceToken: Long, requestId: Long) {
         if (requestId != 0L) {
-            cancelled.add(requestId)
+            activeTasks.remove(requestId)?.cancel(true)
+        }
+    }
+
+    override fun close() {
+        for (task in activeTasks.values) {
+            task.cancel(true)
+        }
+        activeTasks.clear()
+        if (ownsExecutor) {
+            workerExecutor.shutdownNow()
         }
     }
 }

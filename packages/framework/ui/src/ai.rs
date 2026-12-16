@@ -3,7 +3,7 @@
 //! `nativeview-text-input`'s [`ConversationContext`] with `nativeview-ai`'s [`AiProvider`].
 
 use std::sync::Arc;
-use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+use std::task::{Context, Poll, Waker};
 
 use nativeview_ai::{AiProvider, AiRouter, SmartReplyEntry, SmartReplyRequest, SmartReplySuggestion};
 use nativeview_reactive::{
@@ -133,9 +133,9 @@ pub fn should_render_smart_reply_bar(mode: SmartReplyDisplayMode, provider: &dyn
             #[cfg(target_os = "ios")]
             {
                 // On iOS 18.4+, Apple Intelligence renders Smart Replies directly in the keyboard
-                // when using the default native OS / router chain. Render the UI bar if the app
-                // explicitly plugged in a custom remote/offline provider.
-                !matches!(provider.id(), "native-os" | "router")
+                // when using a native-OS-backed provider. Render the UI bar if the app explicitly
+                // plugged in a custom cloud or offline provider.
+                !provider.prefers_native_os_keyboard()
             }
             #[cfg(not(target_os = "ios"))]
             {
@@ -200,8 +200,7 @@ pub fn use_smart_replies_with(
 
         // Fast path: poll once immediately so zero-latency providers (heuristic, in-memory,
         // cached) populate suggestions synchronously on the same frame with zero flicker.
-        let waker = noop_waker();
-        let mut poll_cx = Context::from_waker(&waker);
+        let mut poll_cx = Context::from_waker(Waker::noop());
         match fut.as_mut().poll(&mut poll_cx) {
             Poll::Ready(Ok(items)) => {
                 suggestions.set(items.into_iter().map(SuggestionItem::from).collect());
@@ -289,7 +288,12 @@ pub fn SmartReplyBar(
 ) -> impl View {
     let active_provider = provider.unwrap_or_else(use_ai_provider);
     let show_bar = should_render_smart_reply_bar(display_mode, active_provider.as_ref());
-    let state = use_smart_replies_with(context, active_provider, max_suggestions, tone_hint);
+    let gated_context = if show_bar {
+        context
+    } else {
+        OptProp::Static(None)
+    };
+    let state = use_smart_replies_with(gated_context, active_provider, max_suggestions, tone_hint);
 
     let items_prop = Prop::Derived(Box::new(move || {
         if show_bar {
@@ -315,15 +319,4 @@ pub fn SmartReplyBar(
         bar = bar.render_item(renderer);
     }
     bar.build()
-}
-
-fn noop_waker() -> Waker {
-    const VTABLE: RawWakerVTable = RawWakerVTable::new(
-        |_| RawWaker::new(core::ptr::null(), &VTABLE),
-        |_| {},
-        |_| {},
-        |_| {},
-    );
-    // SAFETY: The vtable methods are pure no-ops that never dereference the null pointer.
-    unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VTABLE)) }
 }

@@ -120,6 +120,7 @@ pub fn NativeTextInput(
 
     let row_prop = Prop::Derived(Box::new(move || {
         let kind = resolved_kind.get();
+        let is_secure = secure_copy.get() || kind == InputKind::Password;
         TextInputValue {
             value: value_copy.get().into_owned(),
             placeholder: placeholder_copy
@@ -131,7 +132,7 @@ pub fn NativeTextInput(
                 .map(Cow::into_owned)
                 .unwrap_or_default(),
             multiline: multiline_copy.get(),
-            secure: secure_copy.get() || kind == InputKind::Password,
+            secure: is_secure,
             read_only: read_only_copy.get(),
             required: required_copy.get(),
             input_kind: kind,
@@ -141,7 +142,11 @@ pub fn NativeTextInput(
             max_length: max_length_copy.get(),
             value_gen: value_gen_copy.get(),
             spans: spans_copy.get(),
-            conversation_context: conversation_context_copy.get(),
+            conversation_context: if is_secure {
+                None
+            } else {
+                conversation_context_copy.get()
+            },
             selection_start: selection_copy.get().map_or(0, |s| s.anchor),
             selection_end: selection_copy.get().map_or(0, |s| s.focus),
             selection_gen: selection_gen_copy.get(),

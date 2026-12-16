@@ -164,6 +164,38 @@ public final class NvConversationContext {
         return (flags & FLAG_RESPONSE_HAS_CUSTOM_SIGNATURE) != 0;
     }
 
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof NvConversationContext)) return false;
+        NvConversationContext that = (NvConversationContext) o;
+        return contentHash == that.contentHash
+                && kind == that.kind
+                && flags == that.flags
+                && threadId.equals(that.threadId)
+                && responseSubject.equals(that.responseSubject)
+                && selfIdentifiers.equals(that.selfIdentifiers)
+                && primaryRecipientIdentifiers.equals(that.primaryRecipientIdentifiers)
+                && secondaryRecipientIdentifiers.equals(that.secondaryRecipientIdentifiers)
+                && participants.equals(that.participants)
+                && entries.equals(that.entries);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(
+                contentHash,
+                kind,
+                flags,
+                threadId,
+                responseSubject,
+                selfIdentifiers,
+                primaryRecipientIdentifiers,
+                secondaryRecipientIdentifiers,
+                participants,
+                entries);
+    }
+
     /**
      * Resolves and decodes {@code bytes}, returning {@code null} whenever {@code secure} is
      * {@code true} so password fields never leak conversation context to Android keyboards or AI.

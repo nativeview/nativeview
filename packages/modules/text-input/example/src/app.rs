@@ -9,12 +9,13 @@ use nativeview_tables::tables::FlexWrap;
 use nativeview_text_input::InputKind;
 use nativeview_ui::{
     AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, NativeTextInput,
-    ThemeConfig, ThemeProvider, use_theme,
+    SmartReplyBar, SmartReplyDisplayMode, SuggestionItem, ThemeConfig, ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, View, component, view};
 
 use crate::state::{
-    FieldPreset, build_showcase_spans, effective_mode_label, format_value_preview,
+    FieldPreset, build_showcase_conversation, build_showcase_spans, effective_mode_label,
+    format_value_preview,
 };
 
 /// Input surface backdrop contrasting cleanly with both plain text and styled-span highlights.
@@ -34,6 +35,7 @@ pub fn ShowcaseApp() -> impl View {
     let multiline = LocalSignal::new(initial.multiline);
     let read_only = LocalSignal::new(initial.read_only);
     let enable_spans = LocalSignal::new(initial.enable_spans);
+    let enable_conversation = LocalSignal::new(initial.enable_conversation);
     let input_kind = LocalSignal::new(initial.input_kind);
     let input_mode = LocalSignal::new(initial.input_mode);
     let autofill = LocalSignal::new(initial.autofill);
@@ -55,6 +57,7 @@ pub fn ShowcaseApp() -> impl View {
         multiline.set(spec.multiline);
         read_only.set(spec.read_only);
         enable_spans.set(spec.enable_spans);
+        enable_conversation.set(spec.enable_conversation);
         input_kind.set(spec.input_kind);
         input_mode.set(spec.input_mode);
         autofill.set(spec.autofill);
@@ -300,6 +303,23 @@ pub fn ShowcaseApp() -> impl View {
                         },
                     )
 
+                    SmartReplyBar(
+                        test_id: "showcase-smart-reply-bar",
+                        display_mode: SmartReplyDisplayMode::Always,
+                        context: move || {
+                            if enable_conversation.get() && !secure.get() {
+                                Some(build_showcase_conversation())
+                            } else {
+                                None
+                            }
+                        },
+                        on_select: move |item: SuggestionItem| {
+                            value.set(item.value);
+                            bump_gen();
+                            change_count.set(change_count.peek().saturating_add(1));
+                        },
+                    )
+
                     NativeTextInput(
                         test_id: "showcase-input",
                         accessibility_label: "Text input showcase field",
@@ -312,6 +332,13 @@ pub fn ShowcaseApp() -> impl View {
                         input_kind: move || input_kind.get(),
                         input_mode: move || input_mode.get(),
                         autocomplete: move || autofill.get(),
+                        conversation_context: move || {
+                            if enable_conversation.get() && !secure.get() {
+                                Some(build_showcase_conversation())
+                            } else {
+                                None
+                            }
+                        },
                         spans: move || {
                             if enable_spans.get() && !secure.get() {
                                 Some(build_showcase_spans(&value.get()))

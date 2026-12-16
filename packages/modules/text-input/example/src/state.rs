@@ -3,7 +3,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_text_input::{
-    AutofillHint, InputKind, InputMode, TextInputSpan, TextInputSpans,
+    AutofillHint, ConversationContext, InputKind, InputMode, TextInputSpan, TextInputSpans,
 };
 
 /// Field presets exercising single-line hints, password masking, multiline editing, and rich spans.
@@ -19,6 +19,8 @@ pub enum FieldPreset {
     Multiline,
     /// Single-line styled-span input demonstrating color, highlight, bold, italic, underline, monospace, and strikethrough.
     StyledSpans,
+    /// Chat reply field wired with `ConversationContext` + `SmartReplyBar`.
+    SmartReply,
 }
 
 /// Complete configuration snapshot for a [`FieldPreset`].
@@ -33,16 +35,18 @@ pub struct PresetSpec {
     pub multiline: bool,
     pub read_only: bool,
     pub enable_spans: bool,
+    pub enable_conversation: bool,
 }
 
 impl FieldPreset {
     /// Every preset in display order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::PlainText,
         Self::Email,
         Self::Password,
         Self::Multiline,
         Self::StyledSpans,
+        Self::SmartReply,
     ];
 
     /// Short UI button label.
@@ -54,6 +58,7 @@ impl FieldPreset {
             Self::Password => "Password",
             Self::Multiline => "Multiline",
             Self::StyledSpans => "Styled Spans",
+            Self::SmartReply => "Smart Reply",
         }
     }
 
@@ -66,6 +71,7 @@ impl FieldPreset {
             Self::Password => "preset-password",
             Self::Multiline => "preset-multiline",
             Self::StyledSpans => "preset-spans",
+            Self::SmartReply => "preset-smart-reply",
         }
     }
 
@@ -83,6 +89,7 @@ impl FieldPreset {
                 multiline: false,
                 read_only: false,
                 enable_spans: false,
+                enable_conversation: false,
             },
             Self::Email => PresetSpec {
                 initial_value: "ada@nativeview.dev",
@@ -94,6 +101,7 @@ impl FieldPreset {
                 multiline: false,
                 read_only: false,
                 enable_spans: false,
+                enable_conversation: false,
             },
             Self::Password => PresetSpec {
                 initial_value: "hunter2-secret",
@@ -106,6 +114,7 @@ impl FieldPreset {
                 multiline: true,
                 read_only: false,
                 enable_spans: false,
+                enable_conversation: false,
             },
             Self::Multiline => PresetSpec {
                 initial_value: "Line 1: NativeView Engine\nLine 2: Zero-VDOM NodeStore\nLine 3: Skia + Web parity",
@@ -117,6 +126,7 @@ impl FieldPreset {
                 multiline: true,
                 read_only: false,
                 enable_spans: false,
+                enable_conversation: false,
             },
             Self::StyledSpans => PresetSpec {
                 initial_value: "deploy nv.text_input @urgent old_api",
@@ -128,9 +138,33 @@ impl FieldPreset {
                 multiline: false,
                 read_only: false,
                 enable_spans: true,
+                enable_conversation: false,
+            },
+            Self::SmartReply => PresetSpec {
+                initial_value: "",
+                placeholder: "Reply to Sam or pick a smart reply above…",
+                input_kind: InputKind::Text,
+                input_mode: InputMode::Text,
+                autofill: None,
+                secure: false,
+                multiline: false,
+                read_only: false,
+                enable_spans: false,
+                enable_conversation: true,
             },
         }
     }
+}
+
+/// Builds the sample chat [`ConversationContext`] used by the `SmartReply` showcase preset.
+#[must_use]
+pub fn build_showcase_conversation() -> ConversationContext {
+    ConversationContext::message("showcase-lunch")
+        .me("u_me", "Alex")
+        .participant("u_sam", "Sam")
+        .say("u_sam", "Are we still on for lunch at 12:30?")
+        .say("u_me", "Yep! Where should we go?")
+        .say("u_sam", "Should we grab ramen or tacos?")
 }
 
 /// Computes deterministic non-overlapping [`TextInputSpans`] highlighting showcase tokens inside `text`.
