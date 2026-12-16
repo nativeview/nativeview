@@ -7,6 +7,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 ## Companion desktop release builds
 
 - Fixed Windows Companion release compilation under MSVC. The deep-link listener constructs its private implementation out of line, the Companion bridge reads local development settings through Win32, and splash metrics initialize the callback snapshot before attempting to acquire it.
+- Gave the Windows toast buffer's UTF-16 append routine a Notifications-specific symbol so it links alongside the Filesystem path converter.
 
 ---
 

@@ -188,7 +188,7 @@ static int nv_reply_text(const NvUserInputData* data, ULONG count, NvToastBuf* o
         wcscmp(data[i].key, L"" NV_TOAST_REPLY_INPUT_ID) != 0) {
       continue;
     }
-    if (!nv_win_wide_to_utf8(data[i].value, -1, out)) return 0;
+    if (!nv_toast_buf_append_wide(out, data[i].value, -1)) return 0;
     if (out->len > NV_MAX_NOTIFICATION_REPLY_BYTES) {
       size_t n = NV_MAX_NOTIFICATION_REPLY_BYTES;
       while (n > 0u && ((uint8_t)out->data[n] & 0xC0u) == 0x80u) --n;
@@ -208,7 +208,7 @@ static HRESULT STDMETHODCALLTYPE act_activate(NvActivationCallback* self, LPCWST
   NvToastBuf utf8 = {0};
   NvToastBuf reply = {0};
   NvToastArgs* args = (NvToastArgs*)malloc(sizeof(NvToastArgs));
-  if (args != NULL && invoked_args != NULL && nv_win_wide_to_utf8(invoked_args, -1, &utf8) &&
+  if (args != NULL && invoked_args != NULL && nv_toast_buf_append_wide(&utf8, invoked_args, -1) &&
       utf8.len > 0u && nv_toast_args_decode((const uint8_t*)utf8.data, utf8.len, args)) {
     const int has_reply = args->text_input && nv_reply_text(data, count, &reply) &&
                           reply.len > 0u;

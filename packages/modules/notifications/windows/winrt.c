@@ -92,7 +92,7 @@ wchar_t* nv_win_utf8_to_wide(const uint8_t* s, size_t len) {
   return out;
 }
 
-int nv_win_wide_to_utf8(const wchar_t* s, int len, NvToastBuf* out) {
+int nv_toast_buf_append_wide(NvToastBuf* out, const wchar_t* s, int len) {
   if (s == NULL) return 0;
   if (len < 0) len = (int)wcslen(s);
   if (len == 0) return 1;
@@ -142,7 +142,7 @@ int nv_winrt_content_ids(NvXmlDocument* doc, NvToastArgs* args, uint8_t* title, 
       SUCCEEDED(NV_CALL(ser, GetXml, &xml))) {
     UINT32 n = 0u;
     PCWSTR raw = api->WindowsGetStringRawBuffer(xml, &n);
-    if (raw != NULL && n > 0u && n <= 0x7FFFFFFFu && nv_win_wide_to_utf8(raw, (int)n, &utf8)) {
+    if (raw != NULL && n > 0u && n <= 0x7FFFFFFFu && nv_toast_buf_append_wide(&utf8, raw, (int)n)) {
       /* The unescaped `launch` value is never longer than the serialized document. */
       uint8_t* launch = (uint8_t*)malloc(utf8.len + 1u);
       size_t launch_len = 0u;

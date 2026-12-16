@@ -104,7 +104,7 @@ static int emit_raw(NvToastSink* sink, NvRawNotification* raw) {
   NvWinPushPayload* payload = NULL;
   /* Every UTF-16 unit encodes to at least one UTF-8 byte: bound before converting. */
   if (wide != NULL && units <= NV_WIN_PUSH_MAX_PAYLOAD_BYTES &&
-      (units == 0u || nv_win_wide_to_utf8(wide, (int)units, &utf8))) {
+      (units == 0u || nv_toast_buf_append_wide(&utf8, wide, (int)units))) {
     payload = (NvWinPushPayload*)malloc(sizeof(NvWinPushPayload));
   }
   const uint64_t seq = (uint64_t)InterlockedIncrement64(&g_push_seq);
@@ -239,7 +239,7 @@ int32_t nv_toast_engine_register_push(NvToastEngine* e, uint64_t request_id,
     UINT32 n = 0u;
     PCWSTR raw = nv_winrt_api()->WindowsGetStringRawBuffer(uri, &n);
     if (raw == NULL || n == 0u || n > NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES ||
-        !nv_win_wide_to_utf8(raw, (int)n, &utf8) ||
+        !nv_toast_buf_append_wide(&utf8, raw, (int)n) ||
         utf8.len > NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES) {
       hr = E_UNEXPECTED;
     }

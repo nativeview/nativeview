@@ -21,7 +21,7 @@ int nv_winrt_content_ids(NvXmlDocument* doc, NvToastArgs* args, uint8_t* title, 
 /* `malloc`ed NUL-terminated UTF-16 copy of UTF-8 bytes (NULL on invalid input / OOM). */
 wchar_t* nv_win_utf8_to_wide(const uint8_t* s, size_t len);
 /* Appends the UTF-8 form of `len` UTF-16 units (`len < 0`: NUL-terminated). */
-int nv_win_wide_to_utf8(const wchar_t* s, int len, NvToastBuf* out);
+int nv_toast_buf_append_wide(NvToastBuf* out, const wchar_t* s, int len);
 int nv_win_is_packaged(void);
 /* Windows 11 22H2+ (build 22546+) renders `scenario="urgent"` toasts. */
 int nv_win_supports_urgent_scenario(void);
