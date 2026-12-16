@@ -1,0 +1,3 @@
+-keep class io.github.nativeview.ai.** { *; }
+-keep class io.github.nativeview.hybrid.AiHybridSpec** { *; }
+-keep class io.github.nativeview.hybrid.HybridAiHost** { *; }

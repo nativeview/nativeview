@@ -155,6 +155,8 @@ pub const SLOT_SHARE: ServiceSlotId = ServiceSlotId::from_const::<13>();
 pub const SLOT_SPLASH: ServiceSlotId = ServiceSlotId::from_const::<14>();
 /// Built-in dense slot ID for the zero-permission media picker & system capture capability (`15`).
 pub const SLOT_MEDIA_PICKER: ServiceSlotId = ServiceSlotId::from_const::<15>();
+/// Built-in dense slot ID for the universal pluggable AI capability (`16`).
+pub const SLOT_AI: ServiceSlotId = ServiceSlotId::from_const::<16>();
 
 /// Associates a typed service interface (`dyn SomeBackend` or concrete `T`) with its compile-time
 /// dense [`ServiceSlotId`], enabling zero-argument `slots.get::<dyn SomeBackend>()` calls.

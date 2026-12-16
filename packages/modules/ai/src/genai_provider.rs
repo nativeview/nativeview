@@ -1,0 +1,283 @@
+//! Cloud and local HTTP LLM provider backed by the `genai` crate (non-wasm32 targets).
+
+use genai::adapter::AdapterKind;
+use genai::chat::{ChatMessage, ChatOptions, ChatRequest};
+use genai::resolver::{AuthData, Endpoint, ServiceTargetResolver};
+use genai::{Client, ModelIden, ServiceTarget};
+
+use crate::provider::{AiProvider, BoxFuture};
+use crate::spec::{
+    AiAvailability, AiCapabilities, AiGenerationRequest, AiGenerationResponse, AiMessageRole,
+};
+use crate::AiError;
+
+/// Default localhost endpoint for Ollama's OpenAI-compatible/native API.
+pub const DEFAULT_OLLAMA_ENDPOINT: &str = "http://localhost:11434/v1/";
+
+/// Configuration snapshot describing how a [`GenAiProvider`] connects to its model endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenAiConfig {
+    /// Model identifier passed to `genai` (e.g. `"gpt-4o-mini"`, `"claude-3-5-haiku-latest"`, `"llama3.2"`).
+    pub model: String,
+    /// Optional custom endpoint URL (set for Ollama or OpenAI-compatible servers).
+    pub base_url: Option<String>,
+    /// Whether this provider targets a local loopback endpoint (`on_device = true`).
+    pub is_local: bool,
+    /// Whether an explicit API key was supplied (vs reading provider env vars).
+    pub has_explicit_api_key: bool,
+}
+
+/// Pluggable LLM provider wrapping [`genai::Client`].
+///
+/// Supports OpenAI, Anthropic, Gemini, Groq, DeepSeek, Ollama, and any OpenAI-compatible server
+/// (LM Studio, vLLM, OpenRouter).
+pub struct GenAiProvider {
+    id: String,
+    client: Result<Client, String>,
+    config: GenAiConfig,
+}
+
+impl GenAiProvider {
+    /// Creates a provider using `genai`'s default provider resolution and standard environment
+    /// variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, etc.).
+    #[must_use]
+    pub fn new(model: impl Into<String>) -> Self {
+        let model = model.into();
+        let id = format!("genai:{model}");
+        let client = Client::new().map_err(|err| err.to_string());
+        Self {
+            id,
+            client,
+            config: GenAiConfig {
+                model,
+                base_url: None,
+                is_local: false,
+                has_explicit_api_key: false,
+            },
+        }
+    }
+
+    /// Creates a provider targeting a local Ollama server (`http://localhost:11434/v1/`).
+    #[must_use]
+    pub fn ollama(model: impl Into<String>) -> Self {
+        Self::ollama_at(DEFAULT_OLLAMA_ENDPOINT, model)
+    }
+
+    /// Creates a provider targeting an Ollama server at a custom `base_url`.
+    #[must_use]
+    pub fn ollama_at(base_url: impl Into<String>, model: impl Into<String>) -> Self {
+        let model = model.into();
+        let base_url = ensure_trailing_slash(base_url.into());
+        let id = format!("genai:ollama:{model}");
+        let endpoint_url = base_url.clone();
+        let model_name = model.clone();
+
+        let resolver = ServiceTargetResolver::from_resolver_fn(
+            move |mut target: ServiceTarget| -> genai::resolver::Result<ServiceTarget> {
+                target.endpoint = Endpoint::from_owned(endpoint_url.clone());
+                target.auth = AuthData::from_single("ollama");
+                target.model = ModelIden::new(AdapterKind::Ollama, model_name.clone());
+                Ok(target)
+            },
+        );
+        let client = Client::builder()
+            .with_service_target_resolver(resolver)
+            .build()
+            .map_err(|err| err.to_string());
+
+        Self {
+            id,
+            client,
+            config: GenAiConfig {
+                model,
+                base_url: Some(base_url),
+                is_local: true,
+                has_explicit_api_key: false,
+            },
+        }
+    }
+
+    /// Creates a provider targeting any OpenAI-compatible HTTP server (LM Studio, vLLM,
+    /// OpenRouter, Together, etc.).
+    #[must_use]
+    pub fn openai_compatible(
+        base_url: impl Into<String>,
+        api_key: impl Into<String>,
+        model: impl Into<String>,
+    ) -> Self {
+        let model = model.into();
+        let base_url = ensure_trailing_slash(base_url.into());
+        let api_key = api_key.into();
+        let is_local = is_loopback_url(&base_url);
+        let has_explicit_api_key = !api_key.is_empty();
+        let id = format!("genai:openai-compat:{model}");
+
+        let endpoint_url = base_url.clone();
+        let key_clone = api_key;
+        let model_name = model.clone();
+
+        let resolver = ServiceTargetResolver::from_resolver_fn(
+            move |mut target: ServiceTarget| -> genai::resolver::Result<ServiceTarget> {
+                target.endpoint = Endpoint::from_owned(endpoint_url.clone());
+                target.auth = if key_clone.is_empty() {
+                    AuthData::None
+                } else {
+                    AuthData::from_single(key_clone.clone())
+                };
+                target.model = ModelIden::new(AdapterKind::OpenAI, model_name.clone());
+                Ok(target)
+            },
+        );
+        let client = Client::builder()
+            .with_service_target_resolver(resolver)
+            .build()
+            .map_err(|err| err.to_string());
+
+        Self {
+            id,
+            client,
+            config: GenAiConfig {
+                model,
+                base_url: Some(base_url),
+                is_local,
+                has_explicit_api_key,
+            },
+        }
+    }
+
+    /// Returns the provider's configuration snapshot.
+    #[must_use]
+    pub const fn config(&self) -> &GenAiConfig {
+        &self.config
+    }
+}
+
+impl AiProvider for GenAiProvider {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn capabilities(&self) -> AiCapabilities {
+        AiCapabilities {
+            on_device: self.config.is_local,
+            supports_text_generation: true,
+            supports_smart_reply: true,
+            supports_streaming: true,
+            backend_name: self.id.clone(),
+        }
+    }
+
+    fn availability(&self) -> BoxFuture<'_, AiAvailability> {
+        let available = self.client.is_ok()
+            && (self.config.is_local
+                || self.config.has_explicit_api_key
+                || infer_env_key_present(&self.config.model));
+        Box::pin(async move {
+            if available {
+                AiAvailability::Available
+            } else {
+                AiAvailability::Unavailable
+            }
+        })
+    }
+
+    fn generate(
+        &self,
+        req: AiGenerationRequest,
+    ) -> BoxFuture<'_, Result<AiGenerationResponse, AiError>> {
+        Box::pin(async move {
+            let client = self
+                .client
+                .as_ref()
+                .map_err(|err| AiError::Backend(err.clone()))?;
+
+            let mut chat_messages = Vec::with_capacity(req.messages.len());
+            for msg in &req.messages {
+                let mapped = match msg.role {
+                    AiMessageRole::System => ChatMessage::system(msg.content.clone()),
+                    AiMessageRole::User => ChatMessage::user(msg.content.clone()),
+                    AiMessageRole::Assistant => ChatMessage::assistant(msg.content.clone()),
+                };
+                chat_messages.push(mapped);
+            }
+
+            let mut chat_req = ChatRequest::new(chat_messages);
+            if let Some(system_prompt) = req.system_prompt {
+                chat_req = chat_req.with_system(system_prompt);
+            }
+
+            let mut options = ChatOptions::default();
+            if let Some(max_tokens) = req.max_tokens {
+                options = options.with_max_tokens(max_tokens);
+            }
+            if let Some(temperature) = req.temperature {
+                options = options.with_temperature(f64::from(temperature));
+            }
+
+            let resp = client
+                .exec_chat(&self.config.model, chat_req, Some(&options))
+                .await
+                .map_err(|err| AiError::Backend(err.to_string()))?;
+
+            let text = resp.first_text().unwrap_or_default().to_owned();
+            let finish_reason = resp.stop_reason.as_ref().map(|r| r.raw().to_owned());
+            let model = resp.provider_model_iden.model_name.to_string();
+
+            Ok(AiGenerationResponse {
+                text,
+                model,
+                finish_reason,
+            })
+        })
+    }
+}
+
+fn ensure_trailing_slash(mut url: String) -> String {
+    if !url.ends_with('/') {
+        url.push('/');
+    }
+    url
+}
+
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    n.len() <= h.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    contains_ascii_ci(url, "://localhost")
+        || contains_ascii_ci(url, "://127.0.0.1")
+        || contains_ascii_ci(url, "://[::1]")
+}
+
+/// Checks whether the standard API key environment variable for `model` is set and non-empty.
+fn infer_env_key_present(model: &str) -> bool {
+    let candidates: &[&str] =
+        if starts_with_ascii_ci(model, "claude") || starts_with_ascii_ci(model, "anthropic::") {
+            &["ANTHROPIC_API_KEY"]
+        } else if starts_with_ascii_ci(model, "gemini") {
+            &["GEMINI_API_KEY"]
+        } else if starts_with_ascii_ci(model, "deepseek") {
+            &["DEEPSEEK_API_KEY"]
+        } else if starts_with_ascii_ci(model, "grok") || starts_with_ascii_ci(model, "xai::") {
+            &["XAI_API_KEY"]
+        } else if starts_with_ascii_ci(model, "groq::") {
+            &["GROQ_API_KEY"]
+        } else if starts_with_ascii_ci(model, "ollama::") {
+            return true;
+        } else {
+            &["OPENAI_API_KEY"]
+        };
+
+    candidates
+        .iter()
+        .any(|var| std::env::var(var).is_ok_and(|v| !v.trim().is_empty()))
+}

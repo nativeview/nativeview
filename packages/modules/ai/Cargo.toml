@@ -1,0 +1,40 @@
+[package]
+name = "nativeview-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Universal pluggable AI capability module with on-device OS bridges, cloud/local LLM providers, offline model runtime, and smart reply routing"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "ai", "llm", "smart-reply", "cross-platform"]
+categories = ["gui", "api-bindings"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+
+[package.metadata.docs.rs]
+features = ["spec", "genai"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec", "genai"]
+spec = []
+# Cloud and local HTTP LLM backends via the `genai` crate (non-wasm32 targets only).
+genai = ["dep:genai"]
+# Optional ExecuTorch on-device runtime wiring (non-wasm32 targets only; requires libexecutorch).
+executorch = ["dep:executorch"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+genai = { version = "0.7", optional = true }
+executorch = { version = "0.14", optional = true }
+
+[lints]
+workspace = true
+
+[package.metadata.nativeview]
+swift_target = "NativeViewAiApple"
+java_package = "io.github.nativeview.ai"

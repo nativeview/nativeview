@@ -93,6 +93,8 @@ members = [
     "packages/modules/accessibility/web",
     "packages/modules/accessibility/windows",
     "packages/modules/adaptive-paint",
+    "packages/modules/ai",
+    "packages/modules/ai/web",
     "packages/modules/paint-effects",
     "packages/modules/paint-effects/web",
     "packages/modules/app-scene",
@@ -378,6 +380,8 @@ nativeview-accessibility = { version = "=0.1.0", path = "packages/modules/access
 nativeview-accessibility-web = { version = "=0.1.0", path = "packages/modules/accessibility/web" }
 nativeview-accessibility-windows = { path = "packages/modules/accessibility/windows" }
 nativeview-adaptive-paint = { version = "=0.1.0", path = "packages/modules/adaptive-paint" }
+nativeview-ai = { version = "=0.1.0", path = "packages/modules/ai" }
+nativeview-ai-web = { path = "packages/modules/ai/web" }
 nativeview-paint-effects = { version = "=0.1.0", path = "packages/modules/paint-effects" }
 nativeview-paint-effects-web = { version = "=0.1.0", path = "packages/modules/paint-effects/web" }
 nativeview-app-scene = { path = "packages/modules/app-scene" }

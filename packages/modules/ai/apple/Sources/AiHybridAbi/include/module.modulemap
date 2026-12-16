@@ -1,0 +1,4 @@
+module AiHybridAbi {
+    header "../../../../cxx/include/nv/ai/AiHybridAbi.generated.h"
+    export *
+}
