@@ -16,6 +16,7 @@ use nativeview_tables::tables::{
 };
 use wasm_bindgen::{JsCast, JsValue};
 
+use super::dom::check_visibility;
 use crate::WebBackend;
 
 const WEB_ANCHOR_AXIS_X: u8 = 1 << 0;
@@ -75,17 +76,21 @@ fn css_keyword(style: &web_sys::CssStyleDeclaration, property: &str) -> JsValue 
     js_sys::Reflect::get(style, &JsValue::from_str(property)).unwrap_or(JsValue::UNDEFINED)
 }
 
+fn dom_anchor_display(style: &web_sys::CssStyleDeclaration) -> Display {
+    match css_keyword(style, "display") {
+        value if value == "none" => Display::None,
+        value if value == "contents" => Display::Contents,
+        _ => Display::Block,
+    }
+}
+
 fn dom_anchor_box(style: &web_sys::CssStyleDeclaration) -> ScrollAnchorBox {
     let overflow_clips = |axis| {
         let value = css_keyword(style, axis);
         value.is_string() && value != "" && value != "visible"
     };
     ScrollAnchorBox {
-        display: match css_keyword(style, "display") {
-            value if value == "none" => Display::None,
-            value if value == "contents" => Display::Contents,
-            _ => Display::Block,
-        },
+        display: dom_anchor_display(style),
         position: match css_keyword(style, "position") {
             value if value == "absolute" => Position::Absolute,
             value if value == "fixed" => Position::Fixed,
@@ -200,6 +205,16 @@ impl WebBackend {
                         |style| dom_anchor_box(&style),
                     )
             };
+            let is_contents = |id| {
+                let el = connected_el(id);
+                // A rendered box rules out display: contents. A negative answer is ambiguous
+                // (for example display: none), so check the live cascade for those elements.
+                el.and_then(check_visibility) != Some(true)
+                    && el.and_then(computed_style).map_or_else(
+                        || fallback.display(store, id) == Display::Contents,
+                        |style| dom_anchor_display(&style) == Display::Contents,
+                    )
+            };
             let is_rtl = computed_style(el)
                 .map_or_else(|| fallback.is_rtl(store, container), |style| css_keyword(&style, "direction") == "rtl");
             let is_connected = |id| connected_el(id).is_some();
@@ -221,6 +236,7 @@ impl WebBackend {
                     monotonic_1d,
                 },
                 &style_of,
+                is_contents,
                 is_connected,
                 |id| connected_el(id).and_then(dom_rect_as_layout),
             ) else { continue };

@@ -340,6 +340,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     monotonic_1d: false,
                 },
                 &style_of,
+                |id| cascade.display(store, id) == Display::Contents,
                 was_laid_out,
                 rect_of,
             )

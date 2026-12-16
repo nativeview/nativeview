@@ -13,28 +13,11 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::interaction::FocusModality;
 use nativeview_tables::semantics::{SemanticStyleOracle, StaticSemanticOracle};
 use nativeview_tables::tables::Interaction;
-use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::JsCast;
 
+use super::dom::check_visibility;
 use crate::key_events::parse_dom_node_id;
 use crate::WebBackend;
-
-#[wasm_bindgen]
-extern "C" {
-    /// An `Element` viewed through `checkVisibility()` (not yet in `web-sys`).
-    #[wasm_bindgen(extends = web_sys::Element, js_name = Element)]
-    type VisibilityElement;
-    /// `Element.checkVisibility()`; throws where unsupported.
-    #[wasm_bindgen(method, catch, js_name = checkVisibility)]
-    fn check_visibility(this: &VisibilityElement) -> Result<bool, wasm_bindgen::JsValue>;
-}
-
-/// Whether the browser renders `el` (its own and its ancestors' computed styles); `true` where
-/// `checkVisibility()` is unsupported.
-#[inline]
-fn is_dom_rendered(el: &web_sys::Element) -> bool {
-    el.unchecked_ref::<VisibilityElement>().check_visibility().unwrap_or(true)
-}
 
 /// Post-commit [`SemanticStyleOracle`]: the static rows plus the browser's own cascade (`@media`,
 /// `@container`, state rules emitted as CSS) read from the committed DOM, which the native style
@@ -174,7 +157,10 @@ fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
 
 #[inline]
 pub(crate) fn is_dom_focusable(el: &web_sys::Element) -> bool {
-    if el.has_attribute("hidden") || el.has_attribute("disabled") || !is_dom_rendered(el) {
+    if el.has_attribute("hidden")
+        || el.has_attribute("disabled")
+        || check_visibility(el) == Some(false)
+    {
         return false;
     }
     let tag = el.tag_name();

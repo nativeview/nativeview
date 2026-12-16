@@ -504,9 +504,10 @@ fn maintain_both_axes_zero_area_rejection_reset_survival_and_virtual_spacer() {
 
 #[test]
 fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
-    use std::cell::Cell;
     use nativeview_engine::LayoutRect;
     use nativeview_layout::{MaintainAnchorParams, ScrollAnchorBox, store_find_maintain_anchor};
+    use nativeview_tables::tables::{Display, Position};
+    use std::cell::Cell;
 
     register_core_tables();
     let mut store = NodeStore::new();
@@ -519,16 +520,17 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
             .height(Length::points(400.0))
             .flex_direction(FlexDirection::Column);
         let mut items = Vec::with_capacity(1000);
-        for _ in 0..1000 {
+        let nested = tx.create();
+        for i in 0..1000 {
             let n = tx.create();
             tx.edit::<Layout>(n)
                 .width(Length::points(300.0))
                 .height(Length::points(40.0))
                 .flex_shrink(0.0);
+            let child = if i == 599 { nested } else { tx.create() };
+            tx.set_children(n, &[child]);
             items.push(n);
         }
-        let nested = tx.create();
-        tx.set_children(items[599], &[nested]);
         tx.set_children(sc, &items);
         tx.set_children(NodeId::ROOT, &[sc]);
         tx.commit_into(&mut changes);
@@ -545,13 +547,19 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
     let pos_map: std::collections::HashMap<NodeId, usize> =
         items.iter().enumerate().map(|(i, &id)| (id, i)).collect();
 
-    let style_of = |_| ScrollAnchorBox {
-        display: nativeview_tables::tables::Display::Flex,
-        position: nativeview_tables::tables::Position::Static,
-        clips_overflow: false,
+    let wrapper_is_contents = Cell::new(false);
+    let is_contents = |id| wrapper_is_contents.get() && id == items[599];
+    let style_reads = Cell::new(0usize);
+    let style_of = |id| {
+        style_reads.set(style_reads.get() + 1);
+        ScrollAnchorBox {
+            display: if is_contents(id) { Display::Contents } else { Display::Flex },
+            position: Position::Static,
+            clips_overflow: false,
+        }
     };
 
-    let reads = Cell::new(0usize);
+    let rect_reads = Cell::new(0usize);
     let params = MaintainAnchorParams {
         viewport: vp,
         allow_x: false,
@@ -562,34 +570,28 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
         monotonic_1d: true,
     };
     let rect_of = |id| {
-        reads.set(reads.get() + 1);
+        rect_reads.set(rect_reads.get() + 1);
         let y = if id == nested { 23_995.0 } else { *pos_map.get(&id)? as f32 * 40.0 };
         Some(LayoutRect { x: 0.0, y, width: 300.0, height: 40.0 })
     };
+    let find = |params| {
+        store_find_maintain_anchor(&store, sc, params, &style_of, is_contents, |_| true, rect_of)
+            .map(|(id, _)| id)
+    };
 
-    let found = store_find_maintain_anchor(&store, sc, params, &style_of, |_| true, rect_of);
-    assert_eq!(found.map(|(id, _)| id), Some(items[600]));
-    assert!(reads.get() <= 16, "cold lookup used {} rect reads", reads.get());
+    assert_eq!(find(params), Some(items[600]));
+    assert!(rect_reads.get() <= 16, "cold lookup used {} rect reads", rect_reads.get());
+    assert!(style_reads.get() <= 16, "cold lookup used {} style reads", style_reads.get());
 
-    reads.set(0);
+    rect_reads.set(0);
+    style_reads.set(0);
     let params = MaintainAnchorParams { hint: Some(items[600]), ..params };
-    let found = store_find_maintain_anchor(&store, sc, params, &style_of, |_| true, rect_of);
-    assert_eq!(found.map(|(id, _)| id), Some(items[600]));
-    assert!(reads.get() <= 2, "hint lookup used {} rect reads", reads.get());
+    assert_eq!(find(params), Some(items[600]));
+    assert!(rect_reads.get() <= 2, "hint lookup used {} rect reads", rect_reads.get());
+    assert!(style_reads.get() <= 2, "hint lookup used {} style reads", style_reads.get());
 
     // A computed contents wrapper ahead of the hint can contribute a visible earlier anchor.
-    let contents_style = |id| ScrollAnchorBox {
-        display: if id == items[599] {
-            nativeview_tables::tables::Display::Contents
-        } else {
-            style_of(id).display
-        },
-        ..style_of(id)
-    };
-    let found = store_find_maintain_anchor(&store, sc, params, &contents_style, |_| true, rect_of);
-    assert_eq!(found.map(|(id, _)| id), Some(nested));
-
-    let params = MaintainAnchorParams { min_index: 600, ..params };
-    let found = store_find_maintain_anchor(&store, sc, params, &contents_style, |_| true, rect_of);
-    assert_eq!(found.map(|(id, _)| id), Some(items[600]));
+    wrapper_is_contents.set(true);
+    assert_eq!(find(params), Some(nested));
+    assert_eq!(find(MaintainAnchorParams { min_index: 600, ..params }), Some(items[600]));
 }

@@ -202,7 +202,7 @@ pub struct MaintainAnchorParams {
     pub monotonic_1d: bool,
 }
 
-struct MaintainSearchCtx<'a, F, G, S> {
+struct MaintainSearchCtx<'a, F, G, S, C> {
     store: &'a NodeStore,
     vp: LayoutRect,
     ax: bool,
@@ -211,13 +211,15 @@ struct MaintainSearchCtx<'a, F, G, S> {
     is_prev_connected: &'a F,
     rect_of: &'a G,
     style_of: &'a S,
+    is_contents: &'a C,
 }
 
-impl<F, G, S> MaintainSearchCtx<'_, F, G, S>
+impl<F, G, S, C> MaintainSearchCtx<'_, F, G, S, C>
 where
     F: Fn(NodeId) -> bool,
     G: Fn(NodeId) -> Option<LayoutRect>,
     S: Fn(NodeId) -> ScrollAnchorBox,
+    C: Fn(NodeId) -> bool,
 {
     fn eligible_rect(&self, id: NodeId) -> Option<(LayoutRect, ScrollAnchorBox)> {
         if !is_anchor_node(self.store, id) || !(self.is_prev_connected)(id) {
@@ -270,7 +272,7 @@ where
                         .children(id)
                         .iter()
                         .any(|&child| is_anchor_node(self.store, child))
-                    && (self.style_of)(id).display == Display::Contents
+                    && (self.is_contents)(id)
             })
         {
             return None;
@@ -281,7 +283,7 @@ where
             let cid = kids[start];
             if is_anchor_node(self.store, cid)
                 && (self.is_prev_connected)(cid)
-                && (self.style_of)(cid).display != Display::Contents
+                && !(self.is_contents)(cid)
             {
                 seen += 1;
             }
@@ -402,11 +404,15 @@ where
 /// 1D lists of eligible boxes, falling back
 /// cleanly to recursive traversal for `ScrollAxes::Both`, grids, wrapping containers, and
 /// `Display::Contents` subtrees.
+///
+/// `is_contents` must agree with the display reported by `style_of`. It allows callers to answer
+/// the topology question without reading the full box style of every sibling.
 pub fn store_find_maintain_anchor(
     store: &NodeStore,
     list_parent: NodeId,
     params: MaintainAnchorParams,
     style_of: &impl Fn(NodeId) -> ScrollAnchorBox,
+    is_contents: impl Fn(NodeId) -> bool,
     is_prev_connected: impl Fn(NodeId) -> bool,
     rect_of: impl Fn(NodeId) -> Option<LayoutRect>,
 ) -> Option<(NodeId, LayoutRect)> {
@@ -419,6 +425,7 @@ pub fn store_find_maintain_anchor(
         is_prev_connected: &is_prev_connected,
         rect_of: &rect_of,
         style_of,
+        is_contents: &is_contents,
     };
     if params.monotonic_1d
         && let Some(res) = ctx.find_fast_1d(list_parent, params.min_index, params.hint)

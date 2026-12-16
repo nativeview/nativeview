@@ -812,3 +812,6 @@ fn scrollsnapchange_dispatches_scroll_snap_event_lazily() {
     drop(backend);
     container.remove();
 }
+
+#[path = "wasm_dom/scroll_probe.rs"]
+mod scroll_probe;

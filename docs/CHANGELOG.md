@@ -21,6 +21,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 ## Scroll anchoring
 
 - Native and Web scroll anchoring share candidate selection. Anchoring uses effective display, positioning, overflow, and direction, including browser CSS on mounted Web elements. Large lists with boxless wrappers use tree traversal so their visible descendants can be selected as anchors.
+- Web scroll anchoring checks whether rows render a box before reading their computed styles. This reduces style reads in large nested lists while preserving anchors inside CSS boxless wrappers.
 
 ---
 

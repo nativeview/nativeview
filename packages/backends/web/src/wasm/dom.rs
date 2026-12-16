@@ -5,11 +5,28 @@
 use nativeview_abi::table::effect;
 use nativeview_tables::tables::{Interaction, Overlay, Responsive, Scroll};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::JsCast;
 
 use crate::events::RootEventDelegator;
 use crate::scroll_dom::apply_compositor_properties_live;
 use crate::WebBackend;
+
+#[wasm_bindgen]
+extern "C" {
+    /// An `Element` viewed through `checkVisibility()` (not yet in `web-sys`).
+    #[wasm_bindgen(extends = web_sys::Element, js_name = Element)]
+    type VisibilityElement;
+    /// `Element.checkVisibility()`; throws where unsupported.
+    #[wasm_bindgen(method, catch, js_name = checkVisibility)]
+    fn check_visibility(this: &VisibilityElement) -> Result<bool, wasm_bindgen::JsValue>;
+}
+
+/// Queries the browser's default visibility check, which includes whether an element has a box.
+#[inline]
+pub(super) fn check_visibility(el: &web_sys::Element) -> Option<bool> {
+    el.unchecked_ref::<VisibilityElement>().check_visibility().ok()
+}
 
 impl WebBackend {
     /// Mounts a new live [`WebBackend`] into `container` on `wasm32`, clearing any static loading
