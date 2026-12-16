@@ -1,4 +1,5 @@
 #import <nv/apple/scene_reconciler.h>
+#import <QuartzCore/QuartzCore.h>
 #import <nv/apple/component_host.h>
 #import <nv/apple/paint_host_view.h>
 #import <nv/apple/prealloc_pool.h>
@@ -34,6 +35,10 @@ using host::TableReader; using host::UnmountItem;
 namespace {
 
 CGRect cg_rect(const NvLayoutRect &r) { return CGRectMake(r.x, r.y, r.width, r.height); }
+struct ScopedDisableActions {
+  ScopedDisableActions() { [CATransaction begin]; [CATransaction setDisableActions:YES]; }
+  ~ScopedDisableActions() { [CATransaction commit]; }
+};
 
 struct AppleView {
   NvPlatformView *view = nil;
@@ -176,10 +181,7 @@ struct NvAppleAdapter {
     const RegisteredComponent *rc = plugins.at_slot(primary_slot);
     if (rc == nullptr) {
       for (MountItem<AppleView> &m : mounts) {
-        AppleView h;
-        h.view = [[NvPlatformView alloc] initWithFrame:CGRectZero];
-        h.node_id = m.id;
-        h.batch_mounted = true;
+        AppleView h{.view = [[NvPlatformView alloc] initWithFrame:CGRectZero], .node_id = m.id, .batch_mounted = true};
         ids[(__bridge const void *)h.view] = m.id;
         *m.handle = std::move(h);
       }
@@ -190,14 +192,8 @@ struct NvAppleAdapter {
       for (MountItem<AppleView> &m : mounts) {
         NvApplePaintHostView *hostView = [[NvApplePaintHostView alloc] initWithFrame:CGRectZero];
         [hostView setPaintComponent:pc forNodeId:m.id];
-        AppleView h;
-        h.view = hostView;
-        h.kind = NodeKind::Container;
-        h.node_id = m.id;
-        h.paint_plugin = pc;
-        h.batch_mounted = true;
         ids[(__bridge const void *)hostView] = m.id;
-        *m.handle = std::move(h);
+        *m.handle = AppleView{.view = hostView, .node_id = m.id, .paint_plugin = pc, .batch_mounted = true};
         sync_node_chrome(s, tables, *m.handle, m.index, true);
       }
       return;
@@ -208,15 +204,10 @@ struct NvAppleAdapter {
       apple::NodeChrome chrome = apple::read_node_chrome(s, tables, m.index, wants_view);
       resolve_style_resources(chrome.view);
       const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, m.id, m.index, &tables};
-      AppleView h;
-      h.view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
-      h.kind = NodeKind::Container;
-      h.node_id = m.id;
-      h.native_plugin = nv;
-      h.last_subtag = nv->subtag(m.index);
-      h.batch_mounted = true;
-      ids[(__bridge const void *)h.view] = m.id;
-      *m.handle = std::move(h);
+      NvPlatformView *view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
+      ids[(__bridge const void *)view] = m.id;
+      *m.handle = AppleView{
+          .view = view, .node_id = m.id, .native_plugin = nv, .batch_mounted = true, .last_subtag = nv->subtag(m.index)};
       chrome_synced_nodes.insert(m.id);
       apply_plugin_chrome(*m.handle, chrome.view);
       apply_z_and_place(*m.handle, chrome.view.style.z_index, chrome.geometry);
@@ -367,23 +358,18 @@ struct NvAppleAdapter {
         auto nv = std::static_pointer_cast<NativeViewComponent>(mod->plugin);
         const NodeView v = nv::apple::node_view(n);
         const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables};
-        AppleView h;
-        h.view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
-        h.kind = NodeKind::Container;
-        h.node_id = n.id;
-        h.last_subtag = nv->subtag(n.index);
-        h.native_plugin = std::move(nv);
-        ids[(__bridge const void *)h.view] = n.id;
-        return h;
+        NvPlatformView *view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
+        ids[(__bridge const void *)view] = n.id;
+        return AppleView{.view = view, .node_id = n.id, .native_plugin = std::move(nv), .last_subtag = nv->subtag(n.index)};
       }
     }
-    const NodeView v = nv::apple::node_view(n);
-    AppleView h;
-    h.view = prealloc.acquire_for_node(v) ?: [views nvCreateNativeViewForNode:v] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
-    h.kind = v.kind;
-    h.node_id = n.id;
-    ids[(__bridge const void *)h.view] = n.id;
-    return h;
+    NodeView proto{};
+    proto.node_id = n.id;
+    proto.kind = nv::apple::node_kind(n);
+    proto.style.user_select = n.text_style.user_select;
+    NvPlatformView *view = prealloc.acquire_for_node(proto) ?: [views nvCreateNativeViewForNode:proto] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
+    ids[(__bridge const void *)view] = n.id;
+    return AppleView{.view = view, .kind = proto.kind, .node_id = n.id};
   }
 
   void update(Handle &h, const NodeData &n) {
@@ -639,6 +625,7 @@ struct NvAppleAdapter {
 
 - (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;
+  const ScopedDisableActions disableActions;
   size_t updated = _tree.sync(scene, _tables, _adapter);
   if (_adapter.resync_subtag_needed) { _tree.force_resync(); updated += _tree.sync(scene, _tables, _adapter); }
   _lastReconciledDirtyCount = static_cast<uint32_t>(updated + _adapter.batch_extra_dirty.size());

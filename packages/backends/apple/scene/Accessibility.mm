@@ -98,6 +98,17 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   if (view == nil) return;
   NvAppliedAccessibility *cached =
       static_cast<NvAppliedAccessibility *>(objc_getAssociatedObject(view, &kNvAppliedA11yKey));
+  const bool hasLive = sem.live.has_value() && *sem.live != NV_ARIA_LIVE_OFF;
+  const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
+      (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role ||
+       sem.current.has_value() || sem.selected.has_value() || sem.expanded.has_value() || hasLive);
+  // Fast path: pristine layout container with default non-element, non-live, non-hidden semantics
+  // needs zero `setAccessibility*:` calls and zero `objc_setAssociatedObject` allocations.
+  if (cached == nil && kind == NodeKind::Container && !isElement && !hasLive &&
+      !sem.hidden && !sem.disabled && !sem.focusable && !sem.keep_focus_on_press &&
+      [view isKindOfClass:[NvAppleContainerView class]]) {
+    return;
+  }
 #if !TARGET_OS_OSX
   const bool needsSubviewCheck = (sem.role == A11yRole::Group || sem.role == A11yRole::ListItem);
   const bool hasSubviews = needsSubviewCheck ? (view.subviews.count > 0u) : false;
@@ -130,10 +141,6 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     ((NvAppleContainerView *)view).nvFocusable = sem.focusable;
     ((NvAppleContainerView *)view).nvKeepFocusOnPress = sem.keep_focus_on_press;
   }
-  const bool hasLive = sem.live.has_value() && *sem.live != NV_ARIA_LIVE_OFF;
-  const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
-      (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role ||
-       sem.current.has_value() || sem.selected.has_value() || sem.expanded.has_value() || hasLive);
   const bool isSelected = isElement && ((sem.selected.has_value() && *sem.selected == NV_ARIA_TRI_STATE_TRUE) || sem.current.has_value());
   NSString *hintStr = isElement ? nsstring_or_nil_from_utf8(sem.hint) : nil;
   NSString *expStr = (isElement && sem.expanded.has_value())

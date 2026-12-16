@@ -321,9 +321,17 @@ void reset_live_announcement_tracking(NvPlatformView *_Nullable view) {
 
 void update_live_region_announcement(NvPlatformView *_Nullable view, const NodeSemantics &sem) {
   if (view == nil) return;
-  objc_setAssociatedObject(view, &kNvA11yHiddenKey, sem.hidden ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (sem.hidden) {
+    if (objc_getAssociatedObject(view, &kNvA11yHiddenKey) == nil) {
+      objc_setAssociatedObject(view, &kNvA11yHiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+  } else if (objc_getAssociatedObject(view, &kNvA11yHiddenKey) != nil) {
+    objc_setAssociatedObject(view, &kNvA11yHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
   if (sem.hidden || !sem.live.has_value() || *sem.live == NV_ARIA_LIVE_OFF || has_hidden_view_ancestor(view)) {
-    objc_setAssociatedObject(view, &kNvLiveStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (objc_getAssociatedObject(view, &kNvLiveStateKey) != nil) {
+      objc_setAssociatedObject(view, &kNvLiveStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     return;
   }
   const std::string &msg = !sem.label.empty() ? sem.label : sem.value;
