@@ -6,7 +6,7 @@ use nativeview_engine::ext::frame::{
 };
 use nativeview_layout::{GestureEngine, LaidOutScene, ScrollPhysicsEngine};
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{EventFlags, SurfaceId, TimestampUs};
 
 use crate::builder::RuntimeError;
 use crate::host_router::RuntimeHostRouter;
@@ -427,16 +427,53 @@ impl RuntimeInner {
             false
         };
 
-        if let Some(ref mut app) = self.app
+        let app_async_active = if let Some(ref mut app) = self.app
             && app.poll_async_work()
         {
             self.state.needs_render = true;
-        }
+            true
+        } else {
+            false
+        };
 
         self.tick_app_clock(surface_id, now_ms);
 
         let next_frame = self.state.frame_id.next();
         let _ = self.pump_app_renders(next_frame, &mut has_changes)?;
+
+        if app_async_active || has_changes {
+            self.apply_pointer_capture_requests();
+            let async_close_request = self
+                .app
+                .as_mut()
+                .is_some_and(|app| app.take_close_request());
+            if async_close_request
+                && let Some(target) = self
+                    .state
+                    .scene
+                    .as_ref()
+                    .and_then(LaidOutScene::close_request_target)
+            {
+                let mut close_batch = std::mem::take(&mut self.state.close_request_batch);
+                close_batch.clear();
+                close_batch.push_custom_with_flags(
+                    surface_id,
+                    target,
+                    TimestampUs(now_ms.saturating_mul(1_000)),
+                    "close",
+                    &[],
+                    EventFlags::NO_BUBBLE,
+                );
+                if let Some(app) = self.app.as_mut() {
+                    if app.dispatch_events(close_batch.as_validated()) {
+                        self.state.needs_render = true;
+                    }
+                    let _ = app.take_close_request();
+                    let _ = app.take_key_outcome();
+                }
+                self.state.close_request_batch = close_batch;
+            }
+        }
 
         let (pair_follow_up, armed_pair_ack) = if self.pair.is_some() {
             self.drain_pair_frames(&mut has_changes)

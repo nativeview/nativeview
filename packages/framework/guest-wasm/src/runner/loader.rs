@@ -97,6 +97,8 @@ impl GuestVm {
             snapshot_buf: Vec::new(),
             capture_buf: Vec::new(),
             override_buf: Vec::new(),
+            override_decoded_buf: Vec::new(),
+            override_settled_buf: Vec::new(),
             emitted_buf: Vec::new(),
             ev_wire_buf: Vec::new(),
             ev_batch_buf: EventBatchBuf::new(),

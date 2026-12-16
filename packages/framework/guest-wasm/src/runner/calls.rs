@@ -2,14 +2,18 @@
 //! unconditional trap/detach teardown ([`GuestVm`]).
 
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, TryLockError};
 
 use nativeview_abi::{
-    unpack_wasm_slice, DirectHostRegistry, DispatchResult, EventBatchBuf, FrameId, GuestTickDemand,
-    GuestTickResult, NvHostCallbacks, SurfaceToken, ValidatedEvents, NV_GUEST_PROPS_COLOR_SCHEME,
+    decode_publish_overrides_with, unpack_wasm_slice, ColorRgba, DirectHostRegistry,
+    DispatchResult, EventBatchBuf, FrameId, GuestTickDemand, GuestTickResult, NodeId,
+    NvHostCallbacks, NvLayoutRect, NvPublishOverride, SurfaceToken, ValidatedEvents,
+    NV_GUEST_PROPS_COLOR_SCHEME,
 };
 use nativeview_engine::ext::frame::TickDemand;
+use nativeview_engine::NodePublishOverride;
+use nativeview_tables::Transform2D;
 
 use crate::error::{GuestTrapKind, GuestTrapState};
 use crate::sanitize::Nv02Sanitizer;
@@ -18,12 +22,20 @@ use super::backend::{BackendInstance, BackendTrap, GuestBackend};
 use super::telemetry::GuestTelemetryState;
 use super::WasmGuestLimits;
 
-/// Shared atomic override coordination state read by [`super::hooks::GuestOverridesTickHook`]
-/// with zero allocations and zero mutex locks when idle.
+/// Double-buffered publish-override snapshot shared between guest execution and the UI-thread
+/// [`super::hooks::GuestOverridesTickHook`].
+#[derive(Default)]
+struct OverrideSnapshot {
+    overrides: Vec<NodePublishOverride>,
+    settled: Vec<(NodeId, u32)>,
+}
+
+/// Shared non-blocking override coordination state read by [`super::hooks::GuestOverridesTickHook`]
+/// with zero allocations and zero mutex locks when idle, and never blocking on `GuestVm`.
 pub(crate) struct OverrideSyncState {
     pub(crate) has_overrides: AtomicBool,
     pub(crate) publish_dirty: AtomicBool,
-    pub(crate) last_now_ms: AtomicU64,
+    snapshot: Mutex<OverrideSnapshot>,
 }
 
 impl OverrideSyncState {
@@ -31,8 +43,84 @@ impl OverrideSyncState {
         Self {
             has_overrides: AtomicBool::new(false),
             publish_dirty: AtomicBool::new(false),
-            last_now_ms: AtomicU64::new(0),
+            snapshot: Mutex::new(OverrideSnapshot::default()),
         }
+    }
+
+    pub(crate) fn publish(&self, raw_overrides: &[NvPublishOverride], settled: &[(NodeId, u32)]) {
+        let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.overrides.clear();
+        guard
+            .overrides
+            .extend(raw_overrides.iter().copied().map(node_override_from_abi));
+        guard.settled.extend_from_slice(settled);
+        drop(guard);
+        self.has_overrides.store(true, Ordering::Release);
+        self.publish_dirty.store(true, Ordering::Release);
+    }
+
+    #[inline]
+    pub(crate) fn clear_if_active(&self) {
+        if !self.has_overrides.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        self.publish_dirty.store(false, Ordering::Release);
+        if let Ok(mut guard) = self.snapshot.try_lock() {
+            guard.overrides.clear();
+            guard.settled.clear();
+        }
+    }
+
+    pub(crate) fn try_read_into(
+        &self,
+        out_overrides: &mut Vec<NodePublishOverride>,
+        out_settled: &mut Vec<(NodeId, u32)>,
+    ) -> bool {
+        let mut guard = match self.snapshot.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::WouldBlock) => return false,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        };
+        out_overrides.clear();
+        out_overrides.extend_from_slice(&guard.overrides);
+        out_settled.clear();
+        out_settled.append(&mut guard.settled);
+        true
+    }
+}
+
+#[inline]
+fn node_override_from_abi(raw: NvPublishOverride) -> NodePublishOverride {
+    NodePublishOverride {
+        node: raw.node_id,
+        mask: raw.mask,
+        background: ColorRgba::from_u32(raw.background),
+        border_color: ColorRgba::from_u32(raw.border_color),
+        border_radius: raw.border_radius,
+        opacity: raw.opacity,
+        text_color: ColorRgba::from_u32(raw.text_color),
+        transform: Transform2D {
+            translate_x: raw.translate_x,
+            translate_y: raw.translate_y,
+            scale_x: raw.scale_x,
+            scale_y: raw.scale_y,
+            rotate_deg: raw.rotate_deg,
+            origin_x: raw.origin_x,
+            origin_y: raw.origin_y,
+        },
+        rect: NvLayoutRect {
+            x: raw.rect_x,
+            y: raw.rect_y,
+            width: raw.rect_width,
+            height: raw.rect_height,
+        },
+        clip_rect: NvLayoutRect {
+            x: raw.clip_x,
+            y: raw.clip_y,
+            width: raw.clip_width,
+            height: raw.clip_height,
+        },
+        clip_radius: raw.clip_radius,
     }
 }
 
@@ -93,6 +181,8 @@ pub(crate) struct GuestVm {
     pub(crate) snapshot_buf: Vec<u8>,
     pub(crate) capture_buf: Vec<u8>,
     pub(crate) override_buf: Vec<u8>,
+    pub(crate) override_decoded_buf: Vec<NvPublishOverride>,
+    pub(crate) override_settled_buf: Vec<(NodeId, u32)>,
     pub(crate) emitted_buf: Vec<u8>,
     pub(crate) ev_wire_buf: Vec<u8>,
     pub(crate) ev_batch_buf: EventBatchBuf,
@@ -375,16 +465,43 @@ impl GuestVm {
                 return None;
             }
         };
-        self.override_sync.last_now_ms.store(now_ms, Ordering::Release);
-        self.override_sync
-            .has_overrides
-            .store(parsed.has_overrides, Ordering::Release);
         if parsed.has_overrides {
-            self.override_sync
-                .publish_dirty
-                .store(true, Ordering::Release);
+            self.refresh_overrides_snapshot(now_ms);
+            if self.is_trapped() {
+                return None;
+            }
+        } else {
+            self.override_sync.clear_if_active();
         }
         Some(parsed)
+    }
+
+    pub(crate) fn refresh_overrides_snapshot(&mut self, now_ms: u64) {
+        self.override_decoded_buf.clear();
+        self.override_settled_buf.clear();
+        let has_bytes = !self.collect_overrides(now_ms).is_empty();
+        if !has_bytes {
+            self.override_sync.clear_if_active();
+            return;
+        }
+        let decode_res = decode_publish_overrides_with(
+            &self.override_buf,
+            |raw| self.override_decoded_buf.push(raw),
+            |node, mask| self.override_settled_buf.push((node, mask)),
+        );
+        if let Err(err) = decode_res {
+            self.override_decoded_buf.clear();
+            self.override_settled_buf.clear();
+            self.override_sync.clear_if_active();
+            self.record_custom_trap(
+                GuestTrapKind::InvalidAbiOutput,
+                "nv_guest_collect_overrides",
+                format!("corrupt publish override payload: {err}"),
+            );
+            return;
+        }
+        self.override_sync
+            .publish(&self.override_decoded_buf, &self.override_settled_buf);
     }
 
     pub(crate) fn collect_overrides(&mut self, now_ms: u64) -> &[u8] {
@@ -402,9 +519,7 @@ impl GuestVm {
         };
         let (ptr, len) = unpack_wasm_slice(packed);
         if len == 0 {
-            self.override_sync
-                .has_overrides
-                .store(false, Ordering::Release);
+            self.override_sync.clear_if_active();
             return &[];
         }
         let Some(raw) = self.backend.read_linear_mem(ptr, len) else {
@@ -613,9 +728,7 @@ impl GuestVm {
         };
         self.telemetry.record_trap(state.clone(), budget);
         self.handle = 0;
-        self.override_sync
-            .has_overrides
-            .store(false, Ordering::Release);
+        self.override_sync.clear_if_active();
         self.teardown_host_resources();
         state
     }

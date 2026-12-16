@@ -251,9 +251,7 @@ impl Drop for WasmGuestApp {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        self.override_sync
-            .has_overrides
-            .store(false, Ordering::Release);
+        self.override_sync.clear_if_active();
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         vm.destroy_and_teardown();
     }
@@ -361,10 +359,9 @@ impl RuntimeApp for WasmGuestApp {
         // SAFETY: `SurfaceRuntime` passes its registrar for this synchronous call only.
         let mut hooks = unsafe { TickHookRegistrar::from_raw(registrar) };
         let _ = hooks.add(Box::new(DeclarativeMotionTickHook::new()));
-        let _ = hooks.add(Box::new(GuestOverridesTickHook::new(
-            Arc::clone(&self.vm),
-            Arc::clone(&self.override_sync),
-        )));
+        let _ = hooks.add(Box::new(GuestOverridesTickHook::new(Arc::clone(
+            &self.override_sync,
+        ))));
     }
 
     fn tick(&mut self, now_ms: u64) -> bool {
