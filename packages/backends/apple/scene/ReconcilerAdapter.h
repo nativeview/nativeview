@@ -168,8 +168,8 @@ struct NvAppleAdapter {
     if (tables != nullptr && tree != nullptr) {
       cull.prepare(
           s, *tables, plugins, focused_node_id,
-          [this, &s](uint32_t sid, uint32_t sidx) {
-            return apple::resolved_scroll_target_offset(s, *tables, sid, sidx, tree->find(sid));
+          [this, &s](uint32_t sid, uint32_t) {
+            return apple::resolved_scroll_target_offset(s, sid, tree->find(sid));
           },
           [this](uint32_t nid) {
             const AppleView *h = tree->find(nid);
@@ -471,13 +471,14 @@ struct NvAppleAdapter {
   void update(Handle &h, const NodeData &n) {
     if (h.native_plugin == nullptr && h.kind != NodeKind::Scroll) {
       const bool want_culled = cull.should_cull(n.index);
-      if (h.culled && want_culled) return;
-      if (!h.culled && want_culled) { cull_view(n.id, h); return; }
+      if (h.culled && want_culled) { queue_parent_scroll(n.parent); return; }
+      if (!h.culled && want_culled) { cull_view(n.id, h); queue_parent_scroll(n.parent); return; }
       if (h.culled && !want_culled) {
         NodeView proto{}; proto.node_id = n.id; proto.kind = h.kind; proto.style.user_select = n.text_style.user_select;
         h.view = prealloc.acquire_for_node(proto) ?: [views nvCreateNativeViewForNode:proto] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
         ids[(__bridge const void *)h.view] = n.id;
         h.culled = false;
+        cull_relink_parents.push_back(n.index);
         if (n.parent != 0u) cull_relink_parents.push_back(host::node_index(n.parent));
       }
     }
@@ -506,7 +507,10 @@ struct NvAppleAdapter {
     note_parent_children_changed(n.parent);
   }
 
-  void move(Handle &h, const NodeGeometry &g) { if (!h.culled && h.view != nil) place(h, g); }
+  void move(Handle &h, const NodeGeometry &g) {
+    if (!h.culled && h.view != nil) place(h, g);
+    else queue_parent_scroll(g.parent);
+  }
 
   void update_root(const NodeData &n) {
     NvPlatformView *root = [views nvHostRootView];
@@ -528,6 +532,7 @@ struct NvAppleAdapter {
     }
     note_superview_children_changed(h.view);
     nv::apple::reset_live_announcement_tracking(h.view);
+    animations.remove_node(node_id, h.view.layer);
     nv::apple::remove_layer_style(h.view.layer);
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
@@ -599,8 +604,12 @@ struct NvAppleAdapter {
       [(id<NvContentBoxView>)h.view setNvContentBox:cg_rect(g.content)];
     }
     queue_scroll(h);
-    if (g.parent != 0u) {
-      if (AppleView *parent = tree->find(g.parent)) queue_scroll(*parent);
+    queue_parent_scroll(g.parent);
+  }
+
+  void queue_parent_scroll(uint32_t parent_id) {
+    if (parent_id != 0u) {
+      if (AppleView *parent = tree->find(parent_id)) queue_scroll(*parent);
     }
   }
 

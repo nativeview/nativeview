@@ -147,7 +147,13 @@ using host::SceneTables;
         return v != nullptr && !v->culled && v->view != nil;
       },
       transitions);
-  if (changed) apple::reconcile_cull_transitions(_adapter, scene, _tables, transitions);
+  if (changed) {
+    apple::reconcile_cull_transitions(_adapter, scene, _tables, transitions);
+    _adapter.animations.sync(scene, [self](uint32_t nid) {
+      AppleView *v = self->_tree.find(nid);
+      return apple::anim_layer_for_view(v ? v->view : nil);
+    });
+  }
 }
 
 @end

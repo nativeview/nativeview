@@ -111,6 +111,7 @@ struct ScrollCullPlanner {
     if (id == focused_node_id && focused_node_id != 0u) return true;
     if (nv::host::is_display_contents(scene, idx)) return true;
     if (scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) return true;
+    if (tables.transform.at(idx, row).present()) return true;
     if (plugins.has_slot(row.primary_slot) || plugins.match_view_bitset(row.table_set) != nullptr) {
       return true;
     }
@@ -176,7 +177,9 @@ struct ScrollCullPlanner {
       return true;
     }
 
-    if (active_band == nullptr || !active_band->active) {
+    if (active_band == nullptr || !active_band->active ||
+        scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) {
+      cull_mask[idx] = 0u;
       if (const auto kids = scene.node_children(idx)) {
         for (const uint32_t child : *kids) {
           (void)walk_prepare(scene, tables, plugins, nv::host::node_index(child), nullptr,
@@ -225,8 +228,12 @@ struct ScrollCullPlanner {
     if (row == nullptr) return false;
     const uint32_t id = nv::host::make_node_id(idx, row->generation);
 
-    // Stop at nested scroll containers (they manage their own viewport band).
-    if (tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll) return true;
+    // Stop at nested scroll containers (they manage their own viewport band) and hoisted
+    // top-layer overlays (they render in the overlay container, never clipped by the scroll view).
+    if (tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll ||
+        scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) {
+      return true;
+    }
 
     const bool pinned = is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
     const bool was_realized = is_currently_realized(id);
@@ -260,30 +267,18 @@ struct ScrollCullPlanner {
   }
 };
 
-/// Resolves the target scroll offset for `scroll_id` BEFORE realizing children so programmatic
-/// seeks (`requested_scroll_seq`) realize the target viewport band directly.
+/// Resolves the clamped scroll offset for `scroll_id` from `scene.scroll_offset(scroll_id)`
+/// (already reconciled and clamped by `LaidOutScene::reconcile_scroll_offsets`).
 template <class Handle>
 [[nodiscard]] inline std::pair<float, float> resolved_scroll_target_offset(
-    const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
-    uint32_t scroll_id, uint32_t scroll_idx, const Handle *h) noexcept {
+    const nv::host::SceneReader &scene, uint32_t scroll_id, const Handle *h) noexcept {
   const NvScrollOffset off = scene.scroll_offset(scroll_id);
-  float tx = std::isfinite(off.x) ? off.x : 0.0f;
-  float ty = std::isfinite(off.y) ? off.y : 0.0f;
-  if (const NvNodeRow *row = scene.row(scroll_idx)) {
-    if (const auto sr = tables.scroll.at(scroll_idx, *row); sr.present()) {
-      const uint32_t req_seq = sr.bits(NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ);
-      const bool has_seek = req_seq != 0u && (h == nullptr || req_seq != h->last_requested_scroll_seq);
-      if (has_seek) {
-        if (const auto rx = sr.opt_f32(NV_TABLE_SCROLL_REQUESTED_SCROLL_X); rx && std::isfinite(*rx)) tx = *rx;
-        if (const auto ry = sr.opt_f32(NV_TABLE_SCROLL_REQUESTED_SCROLL_Y); ry && std::isfinite(*ry)) ty = *ry;
-        return {tx, ty};
-      }
-    }
-  }
-  if (h != nullptr && h->has_applied_scroll) {
-    if (std::abs(tx - h->last_applied_scroll_x) <= 0.5f && std::abs(ty - h->last_applied_scroll_y) <= 0.5f) {
-      return {h->last_applied_scroll_x, h->last_applied_scroll_y};
-    }
+  const float tx = std::isfinite(off.x) ? off.x : 0.0f;
+  const float ty = std::isfinite(off.y) ? off.y : 0.0f;
+  if (h != nullptr && h->has_applied_scroll &&
+      std::abs(tx - h->last_applied_scroll_x) <= 0.5f &&
+      std::abs(ty - h->last_applied_scroll_y) <= 0.5f) {
+    return {h->last_applied_scroll_x, h->last_applied_scroll_y};
   }
   return {tx, ty};
 }

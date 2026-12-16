@@ -197,6 +197,7 @@
   float rx = sx, ry = sy;
   (void)_session.scroll_to(ev.node_id, sx, sy, &rx, &ry);
   [_reconciler recordNativeScrollOffset:CGPointMake(rx, ry) forNodeId:ev.node_id];
+  _reconciler.focusedNodeId = [self _focusedNodeId];
   if (_activeScene != nullptr) {
     [_reconciler updateScrollViewportForNodeId:ev.node_id offset:CGPointMake(rx, ry) scene:_activeScene->reader()];
   } else if (auto guard = _session.acquire_scene()) {

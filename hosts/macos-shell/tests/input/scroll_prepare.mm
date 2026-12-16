@@ -611,13 +611,17 @@ static void test_scroll_viewport_culling() {
   constexpr uint32_t kScroll = 2u;
   constexpr uint32_t kRowCount = 20u;
   constexpr uint32_t kRowBase = 10u;
-  constexpr uint32_t kLiveRow = kRowBase + 17u;  // y = 3400..3600, offscreen live-region
+  constexpr uint32_t kLiveRow = kRowBase + 17u;    // y = 3400..3600, offscreen live-region
+  constexpr uint32_t kOverlayRow = kRowBase + 18u; // y = 3600..3800, holds a hoisted overlay
+  constexpr uint32_t kHoistedOverlay = 30u;
+  constexpr uint32_t kHoistedChild = 31u;
 
   Nv02FrameBuilder f1(1u);
   f1.declare_core_tables().create_nodes({
       1u, kScroll,
       10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u,
       20u, 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u,
+      kHoistedOverlay, kHoistedChild,
   });
   auto sl = defaults(NV_TABLE_LAYOUT_DEFAULTS);
   f1.patch(slot(NV_TABLE_LAYOUT_KEY), kScroll,
@@ -644,11 +648,30 @@ static void test_scroll_viewport_culling() {
                set_field(a11y, NV_TABLE_ACCESSIBILITY_LIVE, NV_ARIA_LIVE_POLITE), a11y);
     }
   }
+  auto ovl = defaults(NV_TABLE_LAYOUT_DEFAULTS);
+  f1.patch(slot(NV_TABLE_LAYOUT_KEY), kHoistedOverlay,
+           set_field(ovl, NV_TABLE_LAYOUT_WIDTH, fbits(160.0f)) |
+               set_field(ovl, NV_TABLE_LAYOUT_HEIGHT, fbits(80.0f)),
+           ovl);
+  auto ov = defaults(NV_TABLE_OVERLAY_DEFAULTS);
+  f1.patch(slot(NV_TABLE_OVERLAY_KEY), kHoistedOverlay,
+           set_field(ov, NV_TABLE_OVERLAY_OPTIONS, NV_OVERLAY_FLAGS_OPEN) |
+               set_field(ov, NV_TABLE_OVERLAY_LAYER, static_cast<uint32_t>(NV_OVERLAY_LAYER_MODAL)),
+           ov);
+  auto ovcl = defaults(NV_TABLE_LAYOUT_DEFAULTS);
+  f1.patch(slot(NV_TABLE_LAYOUT_KEY), kHoistedChild,
+           set_field(ovcl, NV_TABLE_LAYOUT_WIDTH, fbits(120.0f)) |
+               set_field(ovcl, NV_TABLE_LAYOUT_HEIGHT, fbits(40.0f)),
+           ovcl);
+  f1.set_string(slot(NV_TABLE_TEXT_KEY), kHoistedChild, NV_TABLE_TEXT_TEXT.word, "OverlayBody");
+
   f1.set_children(1u, {kScroll});
   f1.set_children(kScroll, {
       10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u,
       20u, 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u,
   });
+  f1.set_children(kOverlayRow, {kHoistedOverlay});
+  f1.set_children(kHoistedOverlay, {kHoistedChild});
   const std::vector<uint8_t> bytes1 = f1.finish();
   CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes1.data() length:bytes1.size()]]);
 
@@ -657,20 +680,26 @@ static void test_scroll_viewport_culling() {
   NSScrollView *sv = (NSScrollView *)svRaw;
   // 1. Exact documentView contentSize driven from scene layout rects (20 * 200 = 4000pt).
   CHECK(std::abs(sv.documentView.frame.size.height - 4000.0) < 1.0);
-  // 2. Onscreen + 1.0x overscan rows realized; far offscreen rows culled; live-region pinned.
+  // 2. Onscreen + 1.0x overscan rows realized; far offscreen rows culled; live-region & hoisted
+  //    overlay descendants remain realized.
   CHECK([view nativeViewForNodeId:kRowBase + 0u] != nil);
   CHECK([view nativeViewForNodeId:kRowBase + 1u] != nil);
   CHECK([view nativeViewForNodeId:kRowBase + 15u] == nil);
   CHECK([view nativeViewForNodeId:kRowBase + 19u] == nil);
   CHECK([view nativeViewForNodeId:kLiveRow] != nil);
+  CHECK([view nativeViewForNodeId:kHoistedOverlay] != nil);
+  CHECK([view nativeViewForNodeId:kHoistedChild] != nil);
 
-  // 3. Live scroll to y = 3000 realizes Row 15 and recycles Row 0 while keeping contentSize exact.
+  // 3. Live scroll to y = 3000 realizes Row 15 and recycles Row 0 while keeping contentSize exact
+  //    and keeping hoisted overlay descendants realized.
   [sv.contentView scrollToPoint:NSMakePoint(0.0, 3000.0)];
   [sv reflectScrolledClipView:sv.contentView];
   CHECK([view nativeViewForNodeId:kRowBase + 15u] != nil);
   CHECK([view nativeViewForNodeId:kRowBase + 15u].superview == sv.documentView);
   CHECK([view nativeViewForNodeId:kRowBase + 0u] == nil);
   CHECK([view nativeViewForNodeId:kLiveRow] != nil);
+  CHECK([view nativeViewForNodeId:kHoistedOverlay] != nil);
+  CHECK([view nativeViewForNodeId:kHoistedChild] != nil);
   CHECK(std::abs(sv.documentView.frame.size.height - 4000.0) < 1.0);
 
   // 4. Programmatic seek back to y = 0 realizes Row 0 and culls Row 15 without dirtying row nodes.
@@ -684,6 +713,24 @@ static void test_scroll_viewport_culling() {
   CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes2.data() length:bytes2.size()]]);
   CHECK([view nativeViewForNodeId:kRowBase + 0u] != nil);
   CHECK([view nativeViewForNodeId:kRowBase + 15u] == nil);
+  CHECK([view nativeViewForNodeId:kHoistedOverlay] != nil);
+  CHECK([view nativeViewForNodeId:kHoistedChild] != nil);
+  CHECK(std::abs(sv.documentView.frame.size.height - 4000.0) < 1.0);
+
+  // 5. Out-of-range programmatic seek (y = 999999) clamps to max scroll (3800pt) and realizes
+  //    bottom rows instead of blanking the viewport with an unclamped cull band.
+  Nv02FrameBuilder f3(3u);
+  auto sc3 = defaults(NV_TABLE_SCROLL_DEFAULTS);
+  const uint32_t sc3_mask = set_field(sc3, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL) |
+                            set_field(sc3, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, fbits(999999.0f)) |
+                            set_field(sc3, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  f3.patch(slot(NV_TABLE_SCROLL_KEY), kScroll, sc3_mask, sc3);
+  const std::vector<uint8_t> bytes3 = f3.finish();
+  CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes3.data() length:bytes3.size()]]);
+  CHECK([view nativeViewForNodeId:kRowBase + 19u] != nil);
+  CHECK([view nativeViewForNodeId:kRowBase + 0u] == nil);
+  CHECK([view nativeViewForNodeId:kHoistedOverlay] != nil);
+  CHECK([view nativeViewForNodeId:kHoistedChild] != nil);
   CHECK(std::abs(sv.documentView.frame.size.height - 4000.0) < 1.0);
 
   [view.nvHost teardownSession];

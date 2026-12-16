@@ -82,18 +82,24 @@ inline void update_scroll_content_size(id<NvAppleComponentViewAdapter> adapter, 
     const uint32_t s_idx = nv::host::node_index(h.node_id);
     if (const NvLayoutRect *raw_s = scene->rect(s_idx); raw_s != nullptr && scene->is_live(s_idx)) {
       const NvLayoutRect sr = nv::host::sealed_rect(*raw_s);
+      const bool is_rtl = scene->is_rtl(s_idx);
+      CGFloat min_x = 0.0;
       content.width = std::max<CGFloat>(content.width, sr.width);
       content.height = std::max<CGFloat>(content.height, sr.height);
       std::vector<std::span<const uint32_t>> stack;
       nv::host::detail::for_each_box_child(*scene, s_idx, scene->node_capacity(), stack, [&](uint32_t child_id) {
         if (scene->top_layer_state(child_id) == NV_TOP_LAYER_STATE_HOISTED) return;
         const uint32_t c_idx = nv::host::node_index(child_id);
+        if (nv::host::is_display_none(*scene, c_idx)) return;
         if (const NvLayoutRect *raw_c = scene->rect(c_idx)) {
           const NvLayoutRect cr = nv::host::sealed_rect(*raw_c);
-          content.width = std::max<CGFloat>(content.width, (cr.x - sr.x) + cr.width);
+          const CGFloat rel_x = cr.x - sr.x;
+          if (is_rtl) min_x = std::min(min_x, rel_x);
+          content.width = std::max<CGFloat>(content.width, rel_x + cr.width);
           content.height = std::max<CGFloat>(content.height, (cr.y - sr.y) + cr.height);
         }
       });
+      if (is_rtl) content.width = std::max<CGFloat>(content.width, sr.width - min_x);
       [adapter nvUpdateScrollView:h.view contentSize:content];
       return;
     }
