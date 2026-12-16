@@ -12,7 +12,7 @@ use cq_harness::{Harness, Leaves, VIEWPORT, build_card_grid, resize_column};
 use nativeview_arch_invariants::repo_index;
 use nativeview_engine::Viewport;
 use nativeview_layout::TaffyStoreLayout;
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, RowPatch};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
 use nativeview_tables::tables::{
@@ -21,16 +21,9 @@ use nativeview_tables::tables::{
 
 /// Enforces [INV:container-query-cycle-free-single-pass]: a query container's queried size never
 /// depends on the descendants that query it (CSS Containment 3 size containment), so a
-/// self-sizing descendant that would flip the breakpoint it depends on converges in one pass,
-/// and `container-type` costs zero extra `Layout` words.
+/// self-sizing descendant that would flip the breakpoint it depends on converges in one pass.
 #[test]
 fn container_queries_resolve_in_one_cycle_free_pass() {
-    assert_eq!(
-        Layout::DESC.defaults.len(),
-        26,
-        "[INV:container-query-cycle-free-single-pass] container-type must pack into existing Layout words"
-    );
-
     let mut store = NodeStore::new();
     store.set_realization_order(core_realization_order());
     let mut changes = ChangeSet::default();

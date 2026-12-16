@@ -88,7 +88,7 @@ impl RepoIndex {
     fn build() -> Self {
         let root = repo_root();
         let tracked = git_tracked_files(&root);
-        let graph = package_graph(&root, true);
+        let graph = package_graph(&root, "--locked");
         Self::new(root.clone(), root, tracked, Arc::new(graph), BTreeMap::new(), Arc::default())
     }
 
@@ -123,7 +123,7 @@ impl RepoIndex {
         tracked.extend(overlay.keys().cloned());
         materialize(&self.root, &overlay, scratch);
         let graph = if overlay.keys().any(|r| r == "Cargo.toml" || r.ends_with("/Cargo.toml")) {
-            Arc::new(package_graph(scratch, false))
+            Arc::new(package_graph(scratch, "--offline"))
         } else {
             Arc::clone(&self.graph)
         };
@@ -325,10 +325,11 @@ pub fn repo_index() -> &'static RepoIndex {
     REPO_INDEX.get_or_init(RepoIndex::build)
 }
 
-fn package_graph(workspace: &Path, locked: bool) -> PackageGraph {
+fn package_graph(workspace: &Path, option: &str) -> PackageGraph {
     let mut cmd = MetadataCommand::new();
-    let options: &[&str] = if locked { &["--offline", "--locked"] } else { &["--offline"] };
-    cmd.current_dir(workspace).other_options(options.iter().copied());
+    // The real lockfile pins resolution while Cargo fills any missing cache entries. Shadow
+    // workspaces resolve their temporary lockfiles offline using the workspace's cached packages.
+    cmd.current_dir(workspace).other_options([option]);
     PackageGraph::from_command(&mut cmd).expect("guppy failed to load workspace cargo metadata")
 }
 

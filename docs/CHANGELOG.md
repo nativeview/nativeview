@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Architecture checks
+
+- The workspace graph loads locked dependencies through Cargo on a cold cache. The container-query behavior guard verifies convergence, and the table schema test verifies that containment shares an existing layout word.
+
+---
+
 ## Companion desktop release builds
 
 - Fixed Windows Companion release compilation under MSVC. The deep-link listener constructs its private implementation out of line, the Companion bridge reads local development settings through Win32, and splash metrics initialize the callback snapshot before attempting to acquire it.
