@@ -49,6 +49,29 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
                                                            return [weakSelf resourceBytesForId:resourceId expectedKind:expectedKind];
                                                          }];
     _reconciler.componentHost = self;
+    {
+      nv::apple::NativePopoverCallbacks cb;
+      cb.resolve_anchor = [weakSelf](uint32_t anchorNodeId) -> NvPlatformView * {
+        NvAppleComponentHost *h = weakSelf;
+        return h != nil ? [h->_reconciler nativeViewForNodeId:anchorNodeId] : nil;
+      };
+      cb.on_os_dismiss = [weakSelf](uint32_t overlayNodeId, uint32_t anchorNodeId) {
+        (void)anchorNodeId;
+        NvAppleComponentHost *h = weakSelf;
+        if (h != nil) [h _handleNativePopoverOsDismissForNodeId:overlayNodeId];
+      };
+#if !TARGET_OS_OSX
+      cb.make_press_recognizer = [weakSelf](float ox, float oy) -> UIGestureRecognizer * {
+        NvAppleComponentHost *h = weakSelf;
+        return h != nil ? [h _makeTopLayerPressRecognizerWithOffset:CGPointMake(ox, oy)] : nil;
+      };
+      cb.update_press_recognizer_offset = [weakSelf](UIGestureRecognizer *rec, float ox, float oy) {
+        NvAppleComponentHost *h = weakSelf;
+        if (h != nil) [h _updateTopLayerPressRecognizer:rec offset:CGPointMake(ox, oy)];
+      };
+#endif
+      [_reconciler setNativePopoverCallbacks:std::move(cb)];
+    }
     (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
                                           &nv::apple::native_paragraph_hit_test, nullptr);
     (void)_session.set_compositor_anim_caps(NV_COMP_ANIM_CAP_ALL);

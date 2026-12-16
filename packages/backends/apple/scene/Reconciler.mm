@@ -1,5 +1,7 @@
 #import "ReconcilerAdapter.h"
 
+#include <nv/host/clock.hpp>
+
 namespace apple = nv::apple;
 namespace host = nv::host;
 using apple::ComponentPlugin;
@@ -53,6 +55,32 @@ using host::SceneTables;
 - (nullable NvPlatformView *)contentContainerView { return _adapter.top_layer.content; }
 - (nullable NvAppleOverlayContainerView *)overlayContainerView { return _adapter.top_layer.overlay; }
 - (nv::host::TopLayerPolicy)topLayer { return _tree.top_layer(); }
+
+- (void)setNativePopoverCallbacks:(nv::apple::NativePopoverCallbacks)callbacks {
+  _adapter.top_layer.set_native_popover_callbacks(std::move(callbacks));
+}
+
+#if TARGET_OS_OSX
+- (std::optional<nv::apple::NativePopoverHit>)findNativePopoverForWindow:(nullable NSWindow *)window {
+  return _adapter.top_layer.find_popover_for_window(window);
+}
+
+- (BOOL)isNativePopoverWindow:(nullable NSWindow *)window {
+  return _adapter.top_layer.contains_popover_window(window) ? YES : NO;
+}
+
+- (BOOL)isViewInNativePopover:(nullable NSView *)view {
+  return _adapter.top_layer.is_view_in_popover(view) ? YES : NO;
+}
+
+- (nullable NSView *)focusedViewInNativePopovers {
+  return _adapter.top_layer.focused_popover_view();
+}
+#endif
+
+- (BOOL)shouldSuppressPopoverAnchorClickForNodeId:(uint32_t)nodeId {
+  return _adapter.top_layer.should_suppress_anchor_click(nodeId, nv::host::steady_now_us()) ? YES : NO;
+}
 
 - (NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId {
   const AppleView *h = _tree.find(nodeId);

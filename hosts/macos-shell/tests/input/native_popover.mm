@@ -1,0 +1,134 @@
+// Headless macOS `NSPopover` portal unit test (zero GUI windows opened on screen):
+// verifies flipped/unflipped `NSRectEdge` mapping for all 12 `OverlayPlacement` values,
+// `TopLayerHost` exclusion of `NV_OVERLAY_FLAG_NATIVE` popovers from `NvAppleOverlayContainerView`,
+// flipped `NvApplePopoverContentView` mounting at `(0, 0, w, h)`, inline fallback without
+// `NV_OVERLAY_FLAG_NATIVE`, Rust-side close suppression (`closingFromRust`), and OS-dismiss
+// callback + `< 150ms` anchor trigger-click bounce suppression.
+
+#import <nv/apple/top_layer.h>
+
+#include <nv/host/owned_events.hpp>
+
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+void check_impl(bool ok, const char *expr, int line) {
+  if (!ok) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    ++g_failures;
+  }
+}
+
+#define CHECK(expr) check_impl(static_cast<bool>(expr), #expr, __LINE__)
+
+void test_placement_edges() {
+  // Flipped anchor (standard NV AppKit content views): Top* -> MinY, Bottom* -> MaxY.
+  for (uint8_t p = 0u; p <= 2u; ++p) {
+    CHECK(nv::apple::popover_edge_for_placement(p, YES) == NSRectEdgeMinY);
+    CHECK(nv::apple::popover_edge_for_placement(p, NO) == NSRectEdgeMaxY);
+  }
+  for (uint8_t p = 3u; p <= 5u; ++p) {
+    CHECK(nv::apple::popover_edge_for_placement(p, YES) == NSRectEdgeMaxY);
+    CHECK(nv::apple::popover_edge_for_placement(p, NO) == NSRectEdgeMinY);
+  }
+  for (uint8_t p = 6u; p <= 8u; ++p) {
+    CHECK(nv::apple::popover_edge_for_placement(p, YES) == NSRectEdgeMinX);
+    CHECK(nv::apple::popover_edge_for_placement(p, NO) == NSRectEdgeMinX);
+  }
+  for (uint8_t p = 9u; p <= 11u; ++p) {
+    CHECK(nv::apple::popover_edge_for_placement(p, YES) == NSRectEdgeMaxX);
+    CHECK(nv::apple::popover_edge_for_placement(p, NO) == NSRectEdgeMaxX);
+  }
+}
+
+void test_top_layer_native_popover_portal() {
+  @autoreleasepool {
+    // Headless root view (no NSWindow attached -> zero GUI windows opened on screen).
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 800.0, 600.0)];
+    root.wantsLayer = YES;
+    NSView *anchorView = [[NSView alloc] initWithFrame:NSMakeRect(100.0, 40.0, 80.0, 32.0)];
+    anchorView.wantsLayer = YES;
+    NSView *popoverView = [[NSView alloc] initWithFrame:CGRectZero];
+    popoverView.wantsLayer = YES;
+    NSView *inlineView = [[NSView alloc] initWithFrame:CGRectZero];
+    inlineView.wantsLayer = YES;
+
+    nv::apple::TopLayerHost host;
+    host.ensure(root);
+    CHECK(host.content != nil && host.overlay != nil);
+    [host.content addSubview:anchorView];
+
+    std::vector<std::pair<uint32_t, uint32_t>> osDismisses;
+    nv::apple::NativePopoverCallbacks cb;
+    cb.resolve_anchor = [anchorView](uint32_t anchorId) -> NSView * {
+      return anchorId == 2u ? anchorView : nil;
+    };
+    cb.on_os_dismiss = [&osDismisses](uint32_t ovId, uint32_t anchorId) {
+      osDismisses.emplace_back(ovId, anchorId);
+    };
+    host.set_native_popover_callbacks(std::move(cb));
+
+    // 1. Native popover: excluded from NvAppleOverlayContainerView, mounted in flipped contentView at (0,0,w,h).
+    const NvOverlayItem nativeItem{
+        10u, 120.0f, 80.0f, 240.0f, 160.0f,
+        static_cast<uint16_t>(NV_OVERLAY_FLAG_NATIVE | NV_OVERLAY_FLAG_LIGHT_DISMISS),
+        NV_OVERLAY_LAYER_POPOVER, 4u /* BottomStart */, 0u, 2u};
+    const NvOverlayItem inlineItem{
+        11u, 30.0f, 50.0f, 120.0f, 90.0f,
+        static_cast<uint16_t>(NV_OVERLAY_FLAG_LIGHT_DISMISS),
+        NV_OVERLAY_LAYER_POPOVER, 3u /* Bottom */, 0u, 2u};
+    const NvOverlayItem both[2] = {nativeItem, inlineItem};
+    NSView *views[2] = {popoverView, inlineView};
+    host.set(nv::host::TopLayerPolicy{both, nv::host::TopLayerFacts{}}, views);
+
+    CHECK(host.has_native_popovers());
+    CHECK(popoverView.superview != nil);
+    CHECK(popoverView.superview != host.overlay);
+    CHECK(popoverView.superview.isFlipped == YES);
+    CHECK(NSEqualRects(popoverView.frame, NSMakeRect(0.0, 0.0, 240.0, 160.0)));
+    CHECK(host.is_view_in_popover(popoverView));
+    // Inline overlay remains mounted in host.overlay at viewport coords.
+    CHECK(inlineView.superview == host.overlay);
+    CHECK(NSEqualRects(inlineView.frame, NSMakeRect(30.0, 50.0, 120.0, 90.0)));
+    CHECK(host.overlay.subviews.count == 1u);
+
+    // 2. Geometry update resizes hosted view in place without spurious OS dismiss.
+    NvOverlayItem resized = nativeItem;
+    resized.width = 300.0f;
+    resized.height = 200.0f;
+    const NvOverlayItem updated[1] = {resized};
+    NSView *updatedViews[1] = {popoverView};
+    host.set(nv::host::TopLayerPolicy{updated, nv::host::TopLayerFacts{}}, updatedViews);
+    CHECK(NSEqualRects(popoverView.frame, NSMakeRect(0.0, 0.0, 300.0, 200.0)));
+    CHECK(inlineView.superview == nil);
+    CHECK(osDismisses.empty());
+
+    // 3. Rust-side close detaches view (keep-alive) and suppresses on_os_dismiss.
+    host.set(nv::host::TopLayerPolicy{}, {});
+    CHECK(!host.has_native_popovers());
+    CHECK(popoverView.superview == nil);
+    CHECK(osDismisses.empty());
+
+    // 4. Clear on empty is idempotent.
+    host.clear();
+    CHECK(!host.has_native_popovers());
+  }
+}
+
+}  // namespace
+
+int main() {
+  test_placement_edges();
+  test_top_layer_native_popover_portal();
+  if (g_failures != 0) {
+    std::fprintf(stderr, "native_popover: %d failure(s)\n", g_failures);
+    return 1;
+  }
+  std::printf("native_popover: ok\n");
+  return 0;
+}

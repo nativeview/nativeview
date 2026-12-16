@@ -1,9 +1,11 @@
 #pragma once
 
 #import <nv/apple/table_plugin.h>
+#import <nv/apple/top_layer.h>
 
 #ifdef __cplusplus
 #include <nv/host/top_layer_policy.hpp>
+#include <optional>
 #endif
 
 NS_ASSUME_NONNULL_BEGIN
@@ -117,6 +119,15 @@ NS_ASSUME_NONNULL_BEGIN
                                 scene:(const nv::host::SceneReader &)scene;
 /// The shared top-layer policy over the open overlays of the last sync.
 - (nv::host::TopLayerPolicy)topLayer;
+/// Installs host callbacks for native OS popover portals.
+- (void)setNativePopoverCallbacks:(nv::apple::NativePopoverCallbacks)callbacks;
+#if TARGET_OS_OSX
+- (std::optional<nv::apple::NativePopoverHit>)findNativePopoverForWindow:(nullable NSWindow *)window;
+- (BOOL)isNativePopoverWindow:(nullable NSWindow *)window;
+- (BOOL)isViewInNativePopover:(nullable NSView *)view;
+- (nullable NSView *)focusedViewInNativePopovers;
+#endif
+- (BOOL)shouldSuppressPopoverAnchorClickForNodeId:(uint32_t)nodeId;
 #endif
 
 @end

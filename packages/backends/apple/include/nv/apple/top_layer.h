@@ -12,7 +12,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -139,25 +142,78 @@ inline void detach_view(NvPlatformView *_Nonnull view) {
   sync_outline_layer_host(view.layer);
 }
 
+class NativePopoverManager;
+
+/// Lookup result for an active macOS `NSPopover` window.
+struct NativePopoverHit {
+  uint32_t node_id = 0u;
+  NvPlatformView *_Nullable content_view = nil;
+  float origin_x = 0.0f;
+  float origin_y = 0.0f;
+};
+
+/// Host callbacks used by `TopLayerHost`'s native OS popover portals.
+struct NativePopoverCallbacks {
+  std::function<NvPlatformView *_Nullable(uint32_t anchor_node_id)> resolve_anchor;
+  std::function<void(uint32_t overlay_node_id, uint32_t anchor_node_id)> on_os_dismiss;
+#if !TARGET_OS_OSX
+  std::function<UIGestureRecognizer *_Nullable(float origin_x, float origin_y)> make_press_recognizer;
+  std::function<void(UIGestureRecognizer *_Nonnull recognizer, float origin_x, float origin_y)>
+      update_press_recognizer_offset;
+#endif
+};
+
+#if TARGET_OS_OSX
+/// Maps `OverlayPlacement` (`0..=11`) to AppKit `NSRectEdge`, branching on `anchorIsFlipped`.
+[[nodiscard]] NSRectEdge popover_edge_for_placement(uint8_t placement, BOOL anchorIsFlipped) noexcept;
+#else
+/// Maps `OverlayPlacement` (`0..=11`) to UIKit `UIPopoverArrowDirection`.
+[[nodiscard]] UIPopoverArrowDirection popover_arrow_directions_for_placement(uint8_t placement) noexcept;
+#endif
+
 /// The two root layers and the mounted top layer of one host.
 class TopLayerHost {
  public:
   NvAppleContentContainerView *_Nullable content = nil;
   NvAppleOverlayContainerView *_Nullable overlay = nil;
 
+  TopLayerHost();
+  ~TopLayerHost();
+  TopLayerHost(TopLayerHost &&) noexcept;
+  TopLayerHost &operator=(TopLayerHost &&) noexcept;
+  TopLayerHost(const TopLayerHost &) = delete;
+  TopLayerHost &operator=(const TopLayerHost &) = delete;
+
+  /// Installs host callbacks for native OS popover portals (`NSPopover` / `UIPopoverPresentationController`).
+  void set_native_popover_callbacks(NativePopoverCallbacks callbacks);
   /// Creates / re-frames both layers inside `root` (the overlay layer always on top).
   void ensure(NvPlatformView *_Nullable root);
   /// Mounts `policy.overlays()[i]` (back to front) with `views[i]` (nil: not realized): a scrim
   /// behind every input-blocking overlay, overlays under the topmost modal and all content inert.
+  /// Native popover overlays (`NV_OVERLAY_LAYER_POPOVER` + `NV_OVERLAY_FLAG_NATIVE`) are excluded
+  /// from `overlay` and hosted in platform-native OS popover portals.
   /// A closed overlay is only detached: its view stays alive in the tree (keep-alive).
   void set(const nv::host::TopLayerPolicy &policy, std::span<NvPlatformView *const> views);
-  /// Detaches every overlay and scrim and lifts inertness.
+  /// Detaches every overlay, scrim, and native popover portal and lifts inertness.
   void clear();
 
+  [[nodiscard]] bool has_native_popovers() const noexcept;
+#if TARGET_OS_OSX
+  [[nodiscard]] std::optional<NativePopoverHit> find_popover_for_window(NSWindow *_Nullable window) const noexcept;
+  [[nodiscard]] bool contains_popover_window(NSWindow *_Nullable window) const noexcept;
+  [[nodiscard]] bool is_view_in_popover(NSView *_Nullable view) const noexcept;
+  [[nodiscard]] NSView *_Nullable focused_popover_view() const noexcept;
+#endif
+  [[nodiscard]] bool should_suppress_anchor_click(uint32_t anchor_node_id, uint64_t now_us);
+
  private:
+  __weak NvPlatformView *_Nullable root_ = nil;
   std::vector<NvAppleOverlayScrimView *> scrims_;
   /// Scratch: the desired overlay-layer stack of the last `set`.
   std::vector<NvPlatformView *> stack_;
+  /// Scratch: active native popover node IDs of the last `set`.
+  std::vector<uint32_t> native_ids_;
+  std::unique_ptr<NativePopoverManager> native_popovers_;
 };
 
 }  // namespace nv::apple

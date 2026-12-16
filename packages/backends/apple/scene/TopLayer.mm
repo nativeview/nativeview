@@ -1,4 +1,5 @@
 #import <nv/apple/top_layer.h>
+#import "NativePopover.h"
 
 #include <algorithm>
 
@@ -115,8 +116,18 @@ View *make_layer(NvPlatformView *root) {
 
 }  // namespace
 
+TopLayerHost::TopLayerHost() : native_popovers_(std::make_unique<NativePopoverManager>()) {}
+TopLayerHost::~TopLayerHost() { clear(); }
+TopLayerHost::TopLayerHost(TopLayerHost &&) noexcept = default;
+TopLayerHost &TopLayerHost::operator=(TopLayerHost &&) noexcept = default;
+
+void TopLayerHost::set_native_popover_callbacks(NativePopoverCallbacks callbacks) {
+  if (native_popovers_) native_popovers_->set_callbacks(std::move(callbacks));
+}
+
 void TopLayerHost::ensure(NvPlatformView *root) {
   if (root == nil) return;
+  root_ = root;
   if (content == nil) content = make_layer<NvAppleContentContainerView>(root);
   if (overlay == nil) overlay = make_layer<NvAppleOverlayContainerView>(root);
   fill_root(content, root);
@@ -139,13 +150,20 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
   const bool modal_open = modal < items.size();
   const CGRect bounds = overlay.bounds;
   stack_.clear();
+  native_ids_.clear();
   size_t scrims = 0u;
   NSUInteger active_start = 0u;
+  NvPlatformView *root = root_;
   for (size_t i = 0u; i < items.size() && i < views.size(); ++i) {
     NvPlatformView *v = views[i];
     if (v == nil) continue;
     const NvOverlayItem &ov = items[i];
     if (i == modal) active_start = static_cast<NSUInteger>(stack_.size());
+    if (ov.layer == NV_OVERLAY_LAYER_POPOVER && nv::host::overlay_is_native(ov) && native_popovers_) {
+      native_ids_.push_back(ov.node_id);
+      native_popovers_->open_or_update(ov, v, root);
+      continue;
+    }
     if (nv::host::overlay_blocks_input(ov)) {
       if (scrims == scrims_.size()) scrims_.push_back([[NvAppleOverlayScrimView alloc] initWithFrame:bounds]);
       NvAppleOverlayScrimView *scrim = scrims_[scrims++];
@@ -167,6 +185,7 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
 #endif
     stack_.push_back(v);
   }
+  if (native_popovers_) native_popovers_->prune(native_ids_);
   // Detach what is no longer mounted: closed overlays (alive in the tree) and spare scrims.
   NSArray<NvPlatformView *> *mounted = overlay.subviews;
   for (NSUInteger j = mounted.count; j-- > 0u;) {
@@ -179,6 +198,7 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
 }
 
 void TopLayerHost::clear() {
+  if (native_popovers_) native_popovers_->clear();
   if (overlay != nil) {
     NSArray<NvPlatformView *> *mounted = overlay.subviews;
     for (NSUInteger j = mounted.count; j-- > 0u;) detach_view(mounted[j]);
@@ -186,7 +206,34 @@ void TopLayerHost::clear() {
   }
   scrims_.clear();
   stack_.clear();
+  native_ids_.clear();
   if (content != nil) content.nvInert = NO;
+}
+
+bool TopLayerHost::has_native_popovers() const noexcept {
+  return native_popovers_ && !native_popovers_->empty();
+}
+
+#if TARGET_OS_OSX
+std::optional<NativePopoverHit> TopLayerHost::find_popover_for_window(NSWindow *window) const noexcept {
+  return native_popovers_ ? native_popovers_->find_for_window(window) : std::nullopt;
+}
+
+bool TopLayerHost::contains_popover_window(NSWindow *window) const noexcept {
+  return native_popovers_ && native_popovers_->contains_window(window);
+}
+
+bool TopLayerHost::is_view_in_popover(NSView *view) const noexcept {
+  return native_popovers_ && native_popovers_->is_view_inside(view);
+}
+
+NSView *TopLayerHost::focused_popover_view() const noexcept {
+  return native_popovers_ ? native_popovers_->focused_view() : nil;
+}
+#endif
+
+bool TopLayerHost::should_suppress_anchor_click(uint32_t anchor_node_id, uint64_t now_us) {
+  return native_popovers_ && native_popovers_->should_suppress_anchor_click(anchor_node_id, now_us);
 }
 
 }  // namespace nv::apple

@@ -16,6 +16,7 @@
 /// enclosing `UIScrollView`s and native recognizers yield immediately.
 @interface NvAppleTopLayerPressRecognizer : UIGestureRecognizer
 @property (nonatomic, weak) NvAppleComponentHost *nvHost;
+@property (nonatomic, assign) CGPoint nvOriginOffset;
 @end
 
 @implementation NvAppleTopLayerPressRecognizer {
@@ -53,7 +54,8 @@
   for (UITouch *touch in touches) {
     const uint32_t tid = [self _idForTouch:touch create:(kind == NV_INTERACTION_EVENT_POINTER_DOWN)];
     if (tid == 0u) continue;
-    const CGPoint pt = [touch locationInView:root];
+    const CGPoint local = [touch locationInView:root];
+    const CGPoint pt = CGPointMake(local.x + self.nvOriginOffset.x, local.y + self.nvOriginOffset.y);
     const uint8_t ptype = touch.type == UITouchTypePencil ? NV_POINTER_TYPE_PEN : NV_POINTER_TYPE_TOUCH;
     const float pressure =
         touch.maximumPossibleForce > 0.0 ? static_cast<float>(touch.force / touch.maximumPossibleForce) : 0.0f;
@@ -78,8 +80,9 @@
     NSMutableSet<UITouch *> *keep = nil;
     for (UITouch *touch in touches) {
       if (nv::apple::owns_native_pointer(touch.view)) {
-        const BOOL blocked =
-            host.hasOpenTopLayerOverlay && [host pressTopLayerAtPoint:[touch locationInView:self.view] hitView:touch.view];
+        const CGPoint local = [touch locationInView:self.view];
+        const CGPoint pt = CGPointMake(local.x + self.nvOriginOffset.x, local.y + self.nvOriginOffset.y);
+        const BOOL blocked = host.hasOpenTopLayerOverlay && [host pressTopLayerAtPoint:pt hitView:touch.view];
         if (!blocked) { [self ignoreTouch:touch forEvent:event]; continue; }
       }
       if (keep == nil) keep = [NSMutableSet setWithCapacity:touches.count];
@@ -132,12 +135,23 @@
 
 #if !TARGET_OS_OSX
 - (UIGestureRecognizer *)_makeTopLayerPressRecognizer {
+  return [self _makeTopLayerPressRecognizerWithOffset:CGPointZero];
+}
+
+- (UIGestureRecognizer *)_makeTopLayerPressRecognizerWithOffset:(CGPoint)offset {
   NvAppleTopLayerPressRecognizer *recognizer = [[NvAppleTopLayerPressRecognizer alloc] initWithTarget:nil action:nil];
   recognizer.nvHost = self;
+  recognizer.nvOriginOffset = offset;
   recognizer.cancelsTouchesInView = NO;
   recognizer.delaysTouchesBegan = NO;
   recognizer.delaysTouchesEnded = NO;
   return recognizer;
+}
+
+- (void)_updateTopLayerPressRecognizer:(UIGestureRecognizer *)recognizer offset:(CGPoint)offset {
+  if ([recognizer isKindOfClass:[NvAppleTopLayerPressRecognizer class]]) {
+    ((NvAppleTopLayerPressRecognizer *)recognizer).nvOriginOffset = offset;
+  }
 }
 #endif
 
@@ -281,11 +295,27 @@
 - (BOOL)_forwardMouseEvent:(NSEvent *)event {
   NSView *root = [_adapter nvHostRootView];
   NvAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
-  if (overlay == nil || event.window == nil || event.window != root.window) return NO;
-  const NSPoint p = [overlay convertPoint:event.locationInWindow fromView:nil];  // flipped: viewport space
+  if (overlay == nil || event.window == nil) return NO;
+
+  const BOOL inRootWindow = (event.window == root.window);
+  std::optional<nv::apple::NativePopoverHit> popHit;
+  if (!inRootWindow) {
+    popHit = [_reconciler findNativePopoverForWindow:event.window];
+    if (!popHit.has_value() || popHit->content_view == nil) return NO;
+  }
+
+  NSView *hitRoot = inRootWindow ? root : popHit->content_view;
+  const NSPoint localPt = inRootWindow
+                              ? [overlay convertPoint:event.locationInWindow fromView:nil]
+                              : [popHit->content_view convertPoint:event.locationInWindow fromView:nil];
+  const NSRect localBounds = inRootWindow ? overlay.bounds : popHit->content_view.bounds;
+  const NSPoint p = inRootWindow
+                        ? localPt
+                        : NSMakePoint(popHit->origin_x + localPt.x, popHit->origin_y + localPt.y);
+
   const NSEventType t = event.type;
   if (t == NSEventTypeMagnify || t == NSEventTypeRotate) {
-    return [self _forwardTrackpadEvent:event at:p inside:NSPointInRect(p, overlay.bounds)];
+    return [self _forwardTrackpadEvent:event at:p inside:NSPointInRect(localPt, localBounds)];
   }
   NvInteractionEvent kind = NV_INTERACTION_EVENT_POINTER_MOVE;
   uint8_t button = 0u;
@@ -304,7 +334,7 @@
       break;
     case NSEventTypeMouseExited:
       // Ignore subview tracking-area exits while the cursor is still inside the surface bounds.
-      if (NSPointInRect(p, overlay.bounds)) return NO;
+      if (NSPointInRect(localPt, localBounds)) return NO;
       kind = NV_INTERACTION_EVENT_POINTER_LEAVE;
       break;
     default:
@@ -314,13 +344,30 @@
       (t == NSEventTypeLeftMouseDragged || t == NSEventTypeRightMouseDragged || t == NSEventTypeOtherMouseDragged ||
        t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp || t == NSEventTypeOtherMouseUp ||
        t == NSEventTypeMouseExited);
-  if (!isDragOrUp && !NSPointInRect(p, overlay.bounds)) return NO;
+  if (!isDragOrUp && !NSPointInRect(localPt, localBounds)) return NO;
+
+  // Suppress trigger-click bounce when `NSPopoverBehaviorTransient` just dismissed on this anchor.
+  if (inRootWindow && t == NSEventTypeLeftMouseUp && _suppressPopoverClickUp) {
+    _suppressPopoverClickUp = NO;
+    return YES;
+  }
+  if (inRootWindow && t == NSEventTypeLeftMouseDown && root.superview != nil) {
+    NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
+    for (NSView *v = hit; v != nil; v = v.superview) {
+      const uint32_t nid = [_reconciler nodeIdForNativeView:v];
+      if (nid != 0u && [_reconciler shouldSuppressPopoverAnchorClickForNodeId:nid]) {
+        _suppressPopoverClickUp = YES;
+        return YES;
+      }
+    }
+  }
+
   // Let native pointer-owning controls (e.g. sliders, segmented controls, color wells) handle
   // `LeftMouseDown` directly; run `pressTopLayerAtPoint:hitView:` first if an overlay is open.
-  if (t == NSEventTypeLeftMouseDown && root.superview != nil) {
-    NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
+  if (t == NSEventTypeLeftMouseDown && hitRoot.superview != nil) {
+    NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
     if (nv::apple::owns_native_pointer(hit)) {
-      if (![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
+      if (inRootWindow && ![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
       return NO;
     }
   }

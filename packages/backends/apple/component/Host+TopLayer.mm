@@ -86,7 +86,11 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 
 #if TARGET_OS_OSX
 /// The focused view: a text field edits through the window's field editor, whose delegate is it.
+/// Checks active native popover windows first when a popover is key or holds a focused view.
 - (nullable NSView *)_focusedView {
+  if (NSView *popFocused = [_reconciler focusedViewInNativePopovers]; popFocused != nil) {
+    return popFocused;
+  }
   NSResponder *fr = [_adapter nvHostRootView].window.firstResponder;
   if ([fr isKindOfClass:[NSText class]] && [((NSText *)fr).delegate isKindOfClass:[NSView class]]) {
     fr = (NSView *)((NSText *)fr).delegate;
@@ -137,7 +141,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
     (void)[_reconciler blurNodeId:cur];
   }
 #if TARGET_OS_OSX
-  NSWindow *window = [_adapter nvHostRootView].window;
+  NSWindow *window = view.window ?: [_adapter nvHostRootView].window;
   return window != nil && [window makeFirstResponder:view];  // nil: the window itself, off inert content
 #else
   if (view != nil) {
@@ -199,6 +203,21 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
         return true;
       });
   _settlingFocus = NO;
+}
+
+- (void)_handleNativePopoverOsDismissForNodeId:(uint32_t)nodeId {
+  if (_tornDown || nodeId == 0u) return;
+  if (_reconciling) {
+    [self _deferToNextTurn:^(NvAppleComponentHost *host) {
+      [host _handleNativePopoverOsDismissForNodeId:nodeId];
+    }];
+    return;
+  }
+  _pressCloses.clear();
+  if (_pressCloses.push_custom(_surfaceId, nodeId, nv::host::EventFactory::now_us(), "close", {},
+                               NV_EVENT_FLAG_NO_BUBBLE)) {
+    [self _dispatchBatch:_pressCloses.batch()];
+  }
 }
 
 - (BOOL)forwardKey:(NSString *)key
@@ -307,14 +326,17 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
       NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
   NSView *root = [_adapter nvHostRootView];
   NvAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
+  const BOOL inHostWindow = (event.window == root.window) || [_reconciler isNativePopoverWindow:event.window];
   if (event.keyCode != kTabKeyCode || (event.modifierFlags & kDisallowedModifiers) != 0u ||
-      root == nil || event.window != root.window) {
+      root == nil || !inHostWindow) {
     return NO;
   }
   const bool hasModal = [_reconciler topLayer].topmost_modal() != 0u;
   NSView *start = [self _focusedView];
   if (!hasModal && _virtualFocusedNodeId == 0u &&
-      (start == nil || (![start isDescendantOf:root] && (overlay == nil || ![start isDescendantOf:overlay])))) {
+      (start == nil ||
+       (![start isDescendantOf:root] && (overlay == nil || ![start isDescendantOf:overlay]) &&
+        ![_reconciler isViewInNativePopover:start]))) {
     return NO;
   }
   const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
@@ -408,6 +430,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   _mouseButtonsMask = 0u;
   _trackpadActive = 0u;
   _rawPointerHandledRelease = NO;
+  _suppressPopoverClickUp = NO;
   ++_rawReleaseGen;
 }
 

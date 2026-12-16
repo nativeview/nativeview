@@ -21,6 +21,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/PaintHostView.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Nodes.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Reconciler.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/NativePopover.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TopLayer.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Transform.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host.mm"

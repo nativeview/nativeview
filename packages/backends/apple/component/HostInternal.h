@@ -59,6 +59,7 @@ NS_ASSUME_NONNULL_BEGIN
   nv::host::OwnedEvents _rawPointerEvents;
   nv::host::OwnedEvents _emittedEvents;
   BOOL _rawPointerHandledRelease;
+  BOOL _suppressPopoverClickUp;
   uint64_t _rawReleaseGen;
   uint16_t _mouseButtonsMask;
   /// Trackpad gestures begun over the surface and not yet ended (bit 0 magnify, bit 1 rotate).
@@ -188,6 +189,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (uint32_t)_focusedNodeId;
 /// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
 - (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
+/// Emits a non-bubbling `"close"` custom event to `nodeId` when an OS popover dismisses.
+- (void)_handleNativePopoverOsDismissForNodeId:(uint32_t)nodeId;
 @end
 
 /// Raw pointer hooks, implemented by `NvAppleComponentHost (Pointer)`.
@@ -216,6 +219,12 @@ NS_ASSUME_NONNULL_BEGIN
 #else
 /// Creates the UIKit raw pointer / top-layer touch recognizer bound to this host.
 - (UIGestureRecognizer *)_makeTopLayerPressRecognizer;
+/// Creates a UIKit touch recognizer bound to this host with a surface-viewport origin offset
+/// (for native `UIPopoverPresentationController` content views).
+- (UIGestureRecognizer *)_makeTopLayerPressRecognizerWithOffset:(CGPoint)offset;
+/// Updates the surface-viewport origin offset of a recognizer returned by
+/// `_makeTopLayerPressRecognizerWithOffset:`.
+- (void)_updateTopLayerPressRecognizer:(UIGestureRecognizer *)recognizer offset:(CGPoint)offset;
 #endif
 @end
 

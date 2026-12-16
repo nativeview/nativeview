@@ -120,6 +120,7 @@ foreach(_entry
   text_fit:rendering/text_fit
   shortcuts:input/shortcuts
   press_focus:input/press_focus
+  native_popover:input/native_popover
   markdown_editor:platform/markdown_editor
   motion_card:platform/motion_card
   blur:rendering/blur
