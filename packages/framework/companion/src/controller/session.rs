@@ -211,9 +211,13 @@ pub(super) fn prepare_guest(
     );
     guest_cfg.execution_mode = GuestExecutionMode::DedicatedThread;
     guest_cfg.limits = limits;
-    // Verified first-party signed bundles opt out of JSC bytecode fuel instrumentation to avoid
-    // linear disassembly and loop-header overhead while keeping Memory/Table caps enforced.
-    if bundle.trust_tier == TrustTier::VerifiedOfficial {
+    // Verified first-party signed bundles and explicit local-dev bundles opt out of JSC bytecode
+    // fuel instrumentation to avoid linear disassembly and loop-header overhead while keeping
+    // Memory/Table caps enforced. Untrusted third-party HTTPS bundles keep full fuel instrumentation.
+    if matches!(
+        bundle.trust_tier,
+        TrustTier::VerifiedOfficial | TrustTier::LocalDev
+    ) {
         guest_cfg.limits.jsc_fuel_instrumentation = false;
     }
     guest_cfg.sanitizer.asset_base = bundle
