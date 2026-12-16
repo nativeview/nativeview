@@ -107,16 +107,6 @@ impl CompanionController {
         let telemetry = guest.telemetry();
         primary.attach_app(Box::new(guest))?;
 
-        // Deliver initial `route` prop per §5.1.
-        let route_val = NvValue::str(NvStrSlice::from_str(&bundle.route_path));
-        let route_entry = [NvMapEntry {
-            key: NvStrSlice::from_str("route"),
-            value: route_val,
-        }];
-        // SAFETY: `route_entry` and its `NvStrSlice` pointers stay valid for this synchronous call.
-        let props = unsafe { NvPropsRef::from_slice(&route_entry) };
-        let _ = primary.set_props(props);
-
         let now_ms = Self::current_timestamp_ms();
         let wasm_size = bundle.wasm_bytes.len() as u64;
         self.store.record_recent_app(RecentAppEntry {
@@ -240,5 +230,16 @@ pub(super) fn prepare_guest(
         ..OriginPolicyConfig::new(bundle.canonical_origin.clone())
     };
 
-    WasmGuestApp::load(&bundle.wasm_bytes, guest_cfg).map_err(CompanionError::from)
+    let mut guest = WasmGuestApp::load(&bundle.wasm_bytes, guest_cfg).map_err(CompanionError::from)?;
+    // Deliver initial `route` prop (§5.1) and eagerly render + sanitize the first NV02 keyframe
+    // off the UI thread so attaching on the UI thread is instant.
+    let route_val = NvValue::str(NvStrSlice::from_str(&bundle.route_path));
+    let route_entry = [NvMapEntry {
+        key: NvStrSlice::from_str("route"),
+        value: route_val,
+    }];
+    // SAFETY: `route_entry` and its `NvStrSlice` pointers stay valid for this synchronous call.
+    let props = unsafe { NvPropsRef::from_slice(&route_entry) };
+    guest.prime_initial_frame(Some(props));
+    Ok(guest)
 }

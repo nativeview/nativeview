@@ -189,6 +189,8 @@ class Bridge {
   mutable std::mutex wake_mu_;
   VoidFn wake_fn_;
 
+  static void on_session_wake(void* user_data) noexcept;
+
   OpenDevSheetFn open_dev_sheet_fn_;
   VoidFn close_dev_sheet_fn_;
   VoidFn focus_dev_sheet_fn_;

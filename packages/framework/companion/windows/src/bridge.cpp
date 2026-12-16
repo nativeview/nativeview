@@ -149,6 +149,7 @@ bool Bridge::initialize(NvRuntimeHandle primary_runtime, std::string* out_error)
 
 void Bridge::shutdown() noexcept {
   if (alive_) alive_->store(false, std::memory_order_release);
+  session_.set_wake_callback(nullptr, nullptr);
   {
     std::lock_guard<std::mutex> lock(wake_mu_);
     wake_fn_ = nullptr;
@@ -295,9 +296,26 @@ void Bridge::set_dev_sheet_factory(OpenDevSheetFn open_fn, VoidFn close_fn, Void
   focus_dev_sheet_fn_ = std::move(focus_fn);
 }
 
+void Bridge::on_session_wake(void* user_data) noexcept {
+  auto* self = static_cast<Bridge*>(user_data);
+  if (self == nullptr) return;
+  VoidFn wake;
+  {
+    std::lock_guard<std::mutex> lock(self->wake_mu_);
+    wake = self->wake_fn_;
+  }
+  if (wake) wake();
+}
+
 void Bridge::set_wake_callback(VoidFn wake_fn) {
-  std::lock_guard<std::mutex> lock(wake_mu_);
-  wake_fn_ = std::move(wake_fn);
+  const bool has_cb = static_cast<bool>(wake_fn);
+  {
+    std::lock_guard<std::mutex> lock(wake_mu_);
+    wake_fn_ = std::move(wake_fn);
+  }
+  if (session_.valid()) {
+    session_.set_wake_callback(has_cb ? &Bridge::on_session_wake : nullptr, has_cb ? this : nullptr);
+  }
 }
 
 bool Bridge::open_dev_sheet(std::string* out_error) {

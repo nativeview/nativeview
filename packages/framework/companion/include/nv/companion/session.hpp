@@ -218,6 +218,12 @@ class Session {
     return rc;
   }
 
+  void set_wake_callback(void (*callback)(void*), void* user_data) noexcept {
+    if (handle_ != nullptr) {
+      (void)nv_companion_set_wake_callback(handle_, callback, user_data);
+    }
+  }
+
  private:
   explicit Session(NvCompanion* h) noexcept : handle_(h) {}
 

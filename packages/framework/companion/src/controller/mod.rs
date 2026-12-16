@@ -50,12 +50,22 @@ pub(super) struct ControllerInner {
     pub(super) reload_source: Option<ReloadSource>,
 }
 
+pub(super) type WakeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+
+pub(super) fn fire_wake(slot: &WakeSlot) {
+    let cb = slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(cb) = cb {
+        cb();
+    }
+}
+
 /// Central Companion Shell coordinator driving primary/dev-sheet surfaces, guest sandboxes,
 /// pairing sessions, persistent recents, and origin permissions.
 pub struct CompanionController {
     pub(super) config: CompanionConfig,
     pub(super) loader: Arc<ManifestLoader>,
     network_loads: loading::NetworkLoads,
+    wake_callback: WakeSlot,
     pub(super) store: CompanionStore,
     pub(super) permissions: Arc<PermissionStore>,
     pub(super) inner: Mutex<ControllerInner>,
@@ -84,9 +94,14 @@ impl CompanionController {
             http_config: config.http_config.clone(),
         };
         let loader = Arc::new(ManifestLoader::new(loader_cfg));
+        let wake_callback: WakeSlot = Arc::new(Mutex::new(None));
         Arc::new(Self {
             config,
-            network_loads: loading::NetworkLoads::new(Arc::clone(&loader)),
+            network_loads: loading::NetworkLoads::new(
+                Arc::clone(&loader),
+                Arc::clone(&wake_callback),
+            ),
+            wake_callback,
             loader,
             store,
             permissions,
@@ -102,6 +117,12 @@ impl CompanionController {
             state_revision: SharedSignal::new(0),
             permissions_focus_nonce: SharedSignal::new(0),
         })
+    }
+
+    /// Registers (or clears when `None`) a thread-safe host wake callback invoked immediately when
+    /// a background guest load completes or a UI command is enqueued, eliminating timer poll lag.
+    pub fn set_wake_callback(&self, cb: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.wake_callback.lock().unwrap_or_else(|e| e.into_inner()) = cb;
     }
 
     /// Creates an in-memory [`CompanionController`] with default configuration.
@@ -402,6 +423,7 @@ impl CompanionController {
             .unwrap_or_else(|e| e.into_inner())
             .push_back(cmd);
         self.wake_surfaces();
+        fire_wake(&self.wake_callback);
     }
 
     /// Drains and executes pending [`CompanionCommand`]s queued prior to this call on the owner

@@ -4,7 +4,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
+use std::thread::{self, JoinHandle};
 
 use nativeview_codec::{NvCodec, NvDecode, NvEncode};
 use nativeview_guest_wasm::TrustTier;
@@ -117,10 +119,36 @@ pub const fn trust_tier_from_u8(raw: u8) -> TrustTier {
     }
 }
 
+#[derive(Default)]
+struct StoreCache {
+    recent_apps: RecentAppList,
+    recent_pairs: RecentPairList,
+    known_origins: KnownOriginList,
+}
+
+struct PersistMsg {
+    key: &'static [u8],
+    bytes: Vec<u8>,
+}
+
 /// Persistent binary store for Companion recent apps, pair sessions, and visited origin records.
+/// Reads serve from an in-memory mirror with zero disk I/O; disk writes flush asynchronously on a
+/// single background thread (and drain cleanly on [`Drop`]) so UI-thread attaches never stall.
 pub struct CompanionStore {
-    kv: Mutex<KvStoreManager>,
+    cache: Mutex<StoreCache>,
+    writer_tx: Option<Sender<PersistMsg>>,
+    writer_thread: Option<JoinHandle<()>>,
     data_root: Option<PathBuf>,
+}
+
+impl Drop for CompanionStore {
+    fn drop(&mut self) {
+        // Close the channel first so the writer drains all queued persists and exits cleanly.
+        self.writer_tx.take();
+        if let Some(handle) = self.writer_thread.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 impl CompanionStore {
@@ -128,7 +156,9 @@ impl CompanionStore {
     #[must_use]
     pub fn in_memory() -> Self {
         Self {
-            kv: Mutex::new(KvStoreManager::in_memory()),
+            cache: Mutex::new(StoreCache::default()),
+            writer_tx: None,
+            writer_thread: None,
             data_root: None,
         }
     }
@@ -138,8 +168,27 @@ impl CompanionStore {
     pub fn with_data_root(data_root: impl Into<PathBuf>) -> Self {
         let root = data_root.into();
         let shell_dir = root.join("companion_shell");
+        let mut kv = KvStoreManager::with_root_dir(shell_dir);
+        let initial = StoreCache {
+            recent_apps: load_kv_list(&mut kv, KEY_RECENT_APPS),
+            recent_pairs: load_kv_list(&mut kv, KEY_RECENT_PAIRS),
+            known_origins: load_kv_list(&mut kv, KEY_KNOWN_ORIGINS),
+        };
+        let (tx, rx) = mpsc::channel::<PersistMsg>();
+        let writer_thread = thread::Builder::new()
+            .name("nv-companion-kv".into())
+            .spawn(move || {
+                while let Ok(msg) = rx.recv() {
+                    if let Ok(store) = kv.get_or_open(NS_COMPANION_SHELL) {
+                        let _ = store.put(msg.key, &msg.bytes);
+                    }
+                }
+            })
+            .ok();
         Self {
-            kv: Mutex::new(KvStoreManager::with_root_dir(shell_dir)),
+            cache: Mutex::new(initial),
+            writer_tx: writer_thread.as_ref().map(|_| tx),
+            writer_thread,
             data_root: Some(root),
         }
     }
@@ -153,114 +202,163 @@ impl CompanionStore {
     /// Returns all persisted recent apps ordered most-recent first.
     #[must_use]
     pub fn recent_apps(&self) -> Vec<RecentAppEntry> {
-        self.load_list::<RecentAppList>(KEY_RECENT_APPS).items
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .recent_apps
+            .items
+            .clone()
     }
 
     /// Inserts or promotes `entry` to the front of recent apps (deduplicating by `url`).
     pub fn record_recent_app(&self, entry: RecentAppEntry) {
-        let mut list = self.load_list::<RecentAppList>(KEY_RECENT_APPS);
-        list.items.retain(|e| e.url != entry.url);
-        list.items.insert(0, entry);
-        list.items.truncate(MAX_RECENT_APPS);
-        self.save_list(KEY_RECENT_APPS, &list);
+        let encoded = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.recent_apps.items.retain(|e| e.url != entry.url);
+            cache.recent_apps.items.insert(0, entry);
+            cache.recent_apps.items.truncate(MAX_RECENT_APPS);
+            cache.recent_apps.encode_to_vec().ok()
+        };
+        self.enqueue_persist(KEY_RECENT_APPS, encoded);
     }
 
     /// Removes the recent app matching `url`, returning `true` if an entry was removed.
     pub fn remove_recent_app(&self, url: &str) -> bool {
-        let mut list = self.load_list::<RecentAppList>(KEY_RECENT_APPS);
-        let before = list.items.len();
-        list.items.retain(|e| e.url != url);
-        let removed = list.items.len() != before;
-        if removed {
-            self.save_list(KEY_RECENT_APPS, &list);
-        }
+        let (removed, encoded) = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            let before = cache.recent_apps.items.len();
+            cache.recent_apps.items.retain(|e| e.url != url);
+            let removed = cache.recent_apps.items.len() != before;
+            let encoded = if removed {
+                cache.recent_apps.encode_to_vec().ok()
+            } else {
+                None
+            };
+            (removed, encoded)
+        };
+        self.enqueue_persist(KEY_RECENT_APPS, encoded);
         removed
     }
 
     /// Returns all persisted recent dev pair sessions ordered most-recent first.
     #[must_use]
     pub fn recent_pairs(&self) -> Vec<RecentPairEntry> {
-        self.load_list::<RecentPairList>(KEY_RECENT_PAIRS).items
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .recent_pairs
+            .items
+            .clone()
     }
 
     /// Inserts or promotes `entry` to the front of recent pair sessions (deduplicating by
     /// `(host, quic_port, wss_port)`).
     pub fn record_recent_pair(&self, entry: RecentPairEntry) {
-        let mut list = self.load_list::<RecentPairList>(KEY_RECENT_PAIRS);
-        list.items.retain(|e| {
-            !(e.host == entry.host
-                && e.quic_port == entry.quic_port
-                && e.wss_port == entry.wss_port)
-        });
-        list.items.insert(0, entry);
-        list.items.truncate(MAX_RECENT_PAIRS);
-        self.save_list(KEY_RECENT_PAIRS, &list);
+        let encoded = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.recent_pairs.items.retain(|e| {
+                !(e.host == entry.host
+                    && e.quic_port == entry.quic_port
+                    && e.wss_port == entry.wss_port)
+            });
+            cache.recent_pairs.items.insert(0, entry);
+            cache.recent_pairs.items.truncate(MAX_RECENT_PAIRS);
+            cache.recent_pairs.encode_to_vec().ok()
+        };
+        self.enqueue_persist(KEY_RECENT_PAIRS, encoded);
     }
 
     /// Removes the recent pair session matching `uri`, returning `true` if removed.
     pub fn remove_recent_pair(&self, uri: &str) -> bool {
-        let mut list = self.load_list::<RecentPairList>(KEY_RECENT_PAIRS);
-        let before = list.items.len();
-        list.items.retain(|e| e.uri != uri);
-        let removed = list.items.len() != before;
-        if removed {
-            self.save_list(KEY_RECENT_PAIRS, &list);
-        }
+        let (removed, encoded) = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            let before = cache.recent_pairs.items.len();
+            cache.recent_pairs.items.retain(|e| e.uri != uri);
+            let removed = cache.recent_pairs.items.len() != before;
+            let encoded = if removed {
+                cache.recent_pairs.encode_to_vec().ok()
+            } else {
+                None
+            };
+            (removed, encoded)
+        };
+        self.enqueue_persist(KEY_RECENT_PAIRS, encoded);
         removed
     }
 
     /// Returns all known visited origins ordered most-recent first.
     #[must_use]
     pub fn known_origins(&self) -> Vec<OriginRecord> {
-        self.load_list::<KnownOriginList>(KEY_KNOWN_ORIGINS).items
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .known_origins
+            .items
+            .clone()
     }
 
     /// Records or updates metadata for a visited origin (deduplicating by `origin_id`).
     pub fn record_known_origin(&self, record: OriginRecord) {
-        let mut list = self.load_list::<KnownOriginList>(KEY_KNOWN_ORIGINS);
-        list.items.retain(|o| o.origin_id != record.origin_id);
-        list.items.insert(0, record);
-        list.items.truncate(MAX_KNOWN_ORIGINS);
-        self.save_list(KEY_KNOWN_ORIGINS, &list);
+        let encoded = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache
+                .known_origins
+                .items
+                .retain(|o| o.origin_id != record.origin_id);
+            cache.known_origins.items.insert(0, record);
+            cache.known_origins.items.truncate(MAX_KNOWN_ORIGINS);
+            cache.known_origins.encode_to_vec().ok()
+        };
+        self.enqueue_persist(KEY_KNOWN_ORIGINS, encoded);
     }
 
     /// Removes an origin from the known-origins table and recent apps (called on Clear Origin Data).
     pub fn remove_origin(&self, origin_id: &str) {
-        let mut origins = self.load_list::<KnownOriginList>(KEY_KNOWN_ORIGINS);
-        let before_o = origins.items.len();
-        origins.items.retain(|o| o.origin_id != origin_id);
-        if origins.items.len() != before_o {
-            self.save_list(KEY_KNOWN_ORIGINS, &origins);
-        }
+        let (enc_origins, enc_apps) = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            let before_o = cache.known_origins.items.len();
+            cache
+                .known_origins
+                .items
+                .retain(|o| o.origin_id != origin_id);
+            let enc_origins = if cache.known_origins.items.len() != before_o {
+                cache.known_origins.encode_to_vec().ok()
+            } else {
+                None
+            };
 
-        let mut apps = self.load_list::<RecentAppList>(KEY_RECENT_APPS);
-        let before_a = apps.items.len();
-        apps.items.retain(|a| a.origin_id != origin_id);
-        if apps.items.len() != before_a {
-            self.save_list(KEY_RECENT_APPS, &apps);
-        }
+            let before_a = cache.recent_apps.items.len();
+            cache
+                .recent_apps
+                .items
+                .retain(|a| a.origin_id != origin_id);
+            let enc_apps = if cache.recent_apps.items.len() != before_a {
+                cache.recent_apps.encode_to_vec().ok()
+            } else {
+                None
+            };
+            (enc_origins, enc_apps)
+        };
+        self.enqueue_persist(KEY_KNOWN_ORIGINS, enc_origins);
+        self.enqueue_persist(KEY_RECENT_APPS, enc_apps);
     }
 
-    fn load_list<T: NvDecode + Default>(&self, key: &[u8]) -> T {
-        let mut guard = self.kv.lock().unwrap_or_else(|e| e.into_inner());
-        let Ok(store) = guard.get_or_open(NS_COMPANION_SHELL) else {
-            return T::default();
-        };
-        let Ok(Some(bytes)) = store.get_ref(key) else {
-            return T::default();
-        };
-        T::decode_exact(bytes).unwrap_or_default()
-    }
-
-    fn save_list<T: NvEncode>(&self, key: &[u8], value: &T) {
-        let Ok(bytes) = value.encode_to_vec() else {
-            return;
-        };
-        let mut guard = self.kv.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(store) = guard.get_or_open(NS_COMPANION_SHELL) {
-            let _ = store.put(key, &bytes);
+    #[inline]
+    fn enqueue_persist(&self, key: &'static [u8], encoded: Option<Vec<u8>>) {
+        if let (Some(tx), Some(bytes)) = (&self.writer_tx, encoded) {
+            let _ = tx.send(PersistMsg { key, bytes });
         }
     }
+}
+
+fn load_kv_list<T: NvDecode + Default>(kv: &mut KvStoreManager, key: &[u8]) -> T {
+    let Ok(store) = kv.get_or_open(NS_COMPANION_SHELL) else {
+        return T::default();
+    };
+    let Ok(Some(bytes)) = store.get_ref(key) else {
+        return T::default();
+    };
+    T::decode_exact(bytes).unwrap_or_default()
 }
 
 /// Recursively sums file sizes inside `dir` (returns `0` when the directory does not exist).

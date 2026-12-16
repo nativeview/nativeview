@@ -1,0 +1,68 @@
+//! Construction configuration ([`WasmGuestConfig`]) for [`super::WasmGuestApp::load`].
+
+use std::sync::Arc;
+
+use nativeview_abi::{ColorScheme, SurfaceId};
+use nativeview_interop::PlatformOs;
+use nativeview_style::PlatformKind;
+
+use crate::policy::{OriginPolicyConfig, PermissionStore};
+use crate::sanitize::Nv02SanitizerConfig;
+
+use super::{GuestEngineKind, WasmGuestLimits};
+
+/// Construction parameters for [`super::WasmGuestApp::load`].
+#[derive(Clone)]
+pub struct WasmGuestConfig {
+    /// Surface identifier bound to the guest.
+    pub surface_id: SurfaceId,
+    /// Host operating system reported to `nv_guest_create`.
+    pub platform_os: PlatformOs,
+    /// Host platform kind reported to `nv_guest_create`.
+    pub platform_kind: PlatformKind,
+    /// Initial ambient OS color scheme.
+    pub color_scheme: ColorScheme,
+    /// Initial display scale factor (DPR).
+    pub dpr: f32,
+    /// Fuel & memory limits.
+    pub limits: WasmGuestLimits,
+    /// WebAssembly execution engine selection (default [`GuestEngineKind::Auto`]).
+    pub engine: GuestEngineKind,
+    /// `NV02` `ImageSrc` / font URI sanitizer configuration.
+    pub sanitizer: Nv02SanitizerConfig,
+    /// Per-origin Direct-FFI policy configuration.
+    pub policy: OriginPolicyConfig,
+    /// Shared per-origin [`PermissionStore`].
+    pub permissions: Arc<PermissionStore>,
+}
+
+impl WasmGuestConfig {
+    /// Creates a default config targeting `canonical_origin` on `surface_id`.
+    #[must_use]
+    pub fn new(
+        surface_id: SurfaceId,
+        canonical_origin: impl Into<String>,
+        permissions: Arc<PermissionStore>,
+    ) -> Self {
+        let origin = canonical_origin.into();
+        let sanitizer = Nv02SanitizerConfig {
+            asset_base: Some(origin.clone()),
+            ..Nv02SanitizerConfig::default()
+        };
+        let mut policy = OriginPolicyConfig::new(origin);
+        policy.surface_id = Some(surface_id);
+        policy.asset_base = sanitizer.asset_base.clone();
+        Self {
+            surface_id,
+            platform_os: PlatformOs::current(),
+            platform_kind: PlatformKind::current(),
+            color_scheme: ColorScheme::Light,
+            dpr: 1.0,
+            limits: WasmGuestLimits::default(),
+            engine: GuestEngineKind::Auto,
+            sanitizer,
+            policy,
+            permissions,
+        }
+    }
+}

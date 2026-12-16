@@ -322,6 +322,42 @@ pub unsafe extern "C" fn nv_companion_poll(companion: *mut NvCompanionHandle) ->
     )
 }
 
+/// Registers (or clears when `callback` is null) a thread-safe host wake callback invoked when
+/// background guest loads finish or UI commands are queued.
+///
+/// # Safety
+/// `companion` must be a live [`NvCompanionHandle`]. When `callback` is non-null, `callback` and
+/// `user_data` must remain valid until cleared via `nv_companion_set_wake_callback(companion, None, null)`
+/// or `nv_companion_destroy(companion)`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_companion_set_wake_callback(
+    companion: *mut NvCompanionHandle,
+    callback: Option<unsafe extern "C" fn(*mut core::ffi::c_void)>,
+    user_data: *mut core::ffi::c_void,
+) -> i32 {
+    companion_catch_unwind(
+        "nv_companion_set_wake_callback",
+        NvRuntimeStatus::Panic.as_i32(),
+        || {
+            // SAFETY: Validated non-null inside `borrow_handle`.
+            let Some(h) = (unsafe { borrow_handle(companion) }) else {
+                set_last_error("null NvCompanionHandle");
+                return NvRuntimeStatus::InvalidArg.as_i32();
+            };
+            let wrapped = callback.map(|cb| {
+                let raw_data = user_data as usize;
+                Arc::new(move || {
+                    // SAFETY: Caller guarantees `cb` and `user_data` are thread-safe and live
+                    // until cleared or destroyed.
+                    unsafe { cb(raw_data as *mut core::ffi::c_void) };
+                }) as Arc<dyn Fn() + Send + Sync>
+            });
+            h.controller.set_wake_callback(wrapped);
+            NvRuntimeStatus::Ok.as_i32()
+        },
+    )
+}
+
 /// Copies the calling thread's last Companion error into `out_buf` (NUL-terminated) and returns
 /// the full UTF-8 byte length.
 ///

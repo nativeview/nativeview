@@ -14,7 +14,9 @@ use nativeview_resources::{
 use nv_runtime::SurfaceRuntimeRef;
 
 use super::session::prepare_guest;
-use super::{CompanionController, CompanionError, CompanionMode, ReloadSource};
+use super::{
+    fire_wake, CompanionController, CompanionError, CompanionMode, ReloadSource, WakeSlot,
+};
 use crate::ui::create_loading_app;
 
 type PreparedGuest = Result<(LoadedGuestBundle, WasmGuestApp), CompanionError>;
@@ -54,7 +56,7 @@ pub(super) struct NetworkLoads {
 }
 
 impl NetworkLoads {
-    pub(super) fn new(loader: Arc<ManifestLoader>) -> Self {
+    pub(super) fn new(loader: Arc<ManifestLoader>, wake_callback: WakeSlot) -> Self {
         let state = Arc::new(Mutex::new(LoadState::default()));
         let results = Arc::clone(&state);
         let worker = ResourceWorkerPool::new(
@@ -92,10 +94,11 @@ impl NetworkLoads {
                     };
                     pending.ready = Some(outcome);
                 }
-                // Signal a visible change to the loading view as well as a wake. Hosts which
-                // poll commands after frame delivery need a changed frame to run that poll.
+                // Signal a visible change to the loading view, wake the surface, and fire any
+                // host bridge wake callback immediately so GTK/Windows don't wait for a poll timer.
                 job.ready.set(true);
                 job.primary.wake();
+                fire_wake(&wake_callback);
                 false
             },
         );

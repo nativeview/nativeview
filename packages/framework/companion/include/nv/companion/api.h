@@ -57,6 +57,13 @@ NV_RUNTIME_API uint32_t nv_companion_is_guest_active(const NvCompanion* companio
  * thread. Returns the number of commands executed (>= 0), or a negative `NvRuntimeStatus`. */
 NV_RUNTIME_API int32_t nv_companion_poll(NvCompanion* companion);
 
+/* Registers (or clears when `callback` is NULL) a thread-safe host wake callback invoked
+ * immediately when background guest loads finish or UI commands are queued. */
+NV_RUNTIME_API int32_t nv_companion_set_wake_callback(
+    NvCompanion* companion,
+    void (*callback)(void* user_data),
+    void* user_data);
+
 /* Copies the calling thread's last Companion error into `out_buf` (NUL-terminated) and returns
  * the full UTF-8 byte length. */
 NV_RUNTIME_API size_t nv_companion_last_error(uint8_t* out_buf, size_t cap);

@@ -4,6 +4,7 @@
 
 mod backend;
 mod calls;
+mod config;
 mod hooks;
 mod host_core;
 mod loader;
@@ -16,6 +17,7 @@ pub(crate) mod jsc;
 mod wasmi;
 
 pub use backend::GuestEngineKind;
+pub use config::WasmGuestConfig;
 pub use sandbox::{
     validate_guest_artifact, WasmGuestLimits, DEFAULT_CALL_FUEL, DEFAULT_CREATE_FUEL,
     DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_TABLE_ELEMENTS, MAX_CONFIGURABLE_MEMORY_BYTES,
@@ -36,77 +38,19 @@ use nativeview_abi::{
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{AppFrame, CapabilityUnsupported, RuntimeApp, TickHookRegistrar, WakeBridge};
-use nativeview_interop::PlatformOs;
 use nativeview_motion::DeclarativeMotionTickHook;
-use nativeview_style::PlatformKind;
 
 use crate::error::{GuestLoadError, GuestLogBuffer, GuestLogRecord, GuestTrapState};
-use crate::policy::{OriginId, OriginPolicyConfig, OriginPolicyProxy, PermissionStore};
-use crate::sanitize::{Nv02Sanitizer, Nv02SanitizerConfig};
+use crate::policy::{OriginId, OriginPolicyProxy};
+use crate::sanitize::Nv02Sanitizer;
 
-use calls::{CachedTickDemand, GuestVm, OverrideSyncState};
 use backend::GuestBackend;
+use calls::{CachedTickDemand, GuestVm, OverrideSyncState};
 use hooks::GuestOverridesTickHook;
 use queues::GuestAsyncQueues;
 use telemetry::GuestTelemetryState;
 
-/// Construction parameters for [`WasmGuestApp::load`].
-#[derive(Clone)]
-pub struct WasmGuestConfig {
-    /// Surface identifier bound to the guest.
-    pub surface_id: SurfaceId,
-    /// Host operating system reported to `nv_guest_create`.
-    pub platform_os: PlatformOs,
-    /// Host platform kind reported to `nv_guest_create`.
-    pub platform_kind: PlatformKind,
-    /// Initial ambient OS color scheme.
-    pub color_scheme: ColorScheme,
-    /// Initial display scale factor (DPR).
-    pub dpr: f32,
-    /// Fuel & memory limits.
-    pub limits: WasmGuestLimits,
-    /// WebAssembly execution engine selection (default [`GuestEngineKind::Auto`]).
-    pub engine: GuestEngineKind,
-    /// `NV02` `ImageSrc` / font URI sanitizer configuration.
-    pub sanitizer: Nv02SanitizerConfig,
-    /// Per-origin Direct-FFI policy configuration.
-    pub policy: OriginPolicyConfig,
-    /// Shared per-origin [`PermissionStore`].
-    pub permissions: Arc<PermissionStore>,
-}
-
-impl WasmGuestConfig {
-    /// Creates a default config targeting `canonical_origin` on `surface_id`.
-    #[must_use]
-    pub fn new(
-        surface_id: SurfaceId,
-        canonical_origin: impl Into<String>,
-        permissions: Arc<PermissionStore>,
-    ) -> Self {
-        let origin = canonical_origin.into();
-        let sanitizer = Nv02SanitizerConfig {
-            asset_base: Some(origin.clone()),
-            ..Nv02SanitizerConfig::default()
-        };
-        let mut policy = OriginPolicyConfig::new(origin);
-        policy.surface_id = Some(surface_id);
-        policy.asset_base = sanitizer.asset_base.clone();
-        Self {
-            surface_id,
-            platform_os: PlatformOs::current(),
-            platform_kind: PlatformKind::current(),
-            color_scheme: ColorScheme::Light,
-            dpr: 1.0,
-            limits: WasmGuestLimits::default(),
-            engine: GuestEngineKind::Auto,
-            sanitizer,
-            policy,
-            permissions,
-        }
-    }
-}
-
-/// Sandboxed `wasmi` 2.0.x guest application implementing [`RuntimeApp`] for `SurfaceRuntime`.
+/// Sandboxed `wasmi` 2.0.x / Apple JSC guest application implementing [`RuntimeApp`] for `SurfaceRuntime`.
 pub struct WasmGuestApp {
     vm: Arc<Mutex<GuestVm>>,
     proxy: Arc<OriginPolicyProxy>,
@@ -115,6 +59,7 @@ pub struct WasmGuestApp {
     override_sync: Arc<OverrideSyncState>,
     telemetry: Arc<GuestTelemetryState>,
     last_render_wire: Vec<u8>,
+    primed_render_wire: Vec<u8>,
     last_snapshot: Vec<u8>,
     last_emitted_batch: EventBatchBuf,
     cached_demand: CachedTickDemand,
@@ -172,6 +117,7 @@ impl WasmGuestApp {
             override_sync,
             telemetry,
             last_render_wire: Vec::new(),
+            primed_render_wire: Vec::new(),
             last_snapshot: Vec::new(),
             last_emitted_batch: EventBatchBuf::new(),
             cached_demand: CachedTickDemand::Idle,
@@ -252,6 +198,29 @@ impl WasmGuestApp {
             .fuel_remaining()
     }
 
+    /// Delivers optional initial props (e.g. `route`) and eagerly renders + sanitizes the first
+    /// `NV02` keyframe (`FrameId(1)`) off the UI thread so the first [`RuntimeApp::render_frame`]
+    /// on the UI thread returns in O(1) with zero WASM crossings.
+    pub fn prime_initial_frame(&mut self, props: Option<NvPropsRef<'_>>) {
+        if let Some(p) = props {
+            let _ = self.set_props(p);
+        }
+        let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
+        if vm.is_trapped() {
+            return;
+        }
+        let has_frame = vm.render(FrameId(1));
+        if has_frame {
+            self.primed_render_wire.clear();
+            core::mem::swap(&mut self.primed_render_wire, &mut vm.render_buf);
+        }
+        self.emitted_dirty = self.has_drain_emitted;
+        if !vm.is_trapped() {
+            self.demand_initialized = true;
+            Self::refresh_demand(&mut self.cached_demand, self.last_now_ms, &mut vm);
+        }
+    }
+
     fn refresh_demand(cached: &mut CachedTickDemand, now_ms: Option<u64>, vm: &mut GuestVm) {
         if let Some(res) = vm.tick(now_ms.unwrap_or(0), 0) {
             *cached = CachedTickDemand::from_guest(res.demand, now_ms);
@@ -279,6 +248,10 @@ impl Drop for WasmGuestApp {
 impl RuntimeApp for WasmGuestApp {
     fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
         self.last_render_wire.clear();
+        if !self.primed_render_wire.is_empty() {
+            core::mem::swap(&mut self.last_render_wire, &mut self.primed_render_wire);
+            return AppFrame::Wire(&self.last_render_wire);
+        }
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         if vm.is_trapped() {
             return AppFrame::Clean;
