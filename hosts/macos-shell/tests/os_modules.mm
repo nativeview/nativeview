@@ -6,6 +6,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <nv/apple/component_host.h>
+#import <nv/apple/mac_label_field.h>
 #import "../Modules.h"
 #import <nv/apple/window_manager.h>
 #import <nv/macos_shell/component_view.h>
@@ -36,6 +37,7 @@ namespace {
 
 NSString *label_text(RCTNvMacComponentView *view, uint32_t node) {
   NSView *v = [view nativeViewForNodeId:node];
+  if ([v isKindOfClass:[NvAppleStaticTextView class]]) return ((NvAppleStaticTextView *)v).stringValue;
   return [v isKindOfClass:[NSTextField class]] ? ((NSTextField *)v).stringValue : nil;
 }
 

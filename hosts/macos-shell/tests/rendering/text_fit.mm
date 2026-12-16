@@ -658,27 +658,30 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
   CHECK([view.nvHost preallocPoolCount] == kExpectedPoolTotal);
   CHECK([view.nvHost runIdlePreallocSlice] == 0u);
 
-  // 3. Reconciling new Container + selectable Text + Scroll nodes acquires from the prealloc pool
-  //    (macOS `NvLabelTextField` reuses the Text pool even when `user_select == TEXT`).
+  // 3. Reconciling new Container + static Text + selectable Text + Scroll nodes acquires
+  //    Container, static Text (`NvAppleStaticTextView`), and Scroll from the prealloc pool, while
+  //    selectable Text (`user_select == TEXT`) creates `NvLabelTextField` bypassing the static pool.
   auto core_slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
-  constexpr uint32_t kBox = 2u, kText = 3u, kScroll = 4u;
+  constexpr uint32_t kBox = 2u, kStaticText = 3u, kScroll = 4u, kSelectableText = 5u;
   Nv02FrameBuilder b(1u);
-  b.declare_core_tables().create_nodes({1u, kBox, kText, kScroll});
-  b.set_string(core_slot(NV_TABLE_TEXT_KEY), kText, NV_TABLE_TEXT_TEXT.word, "Pooled selectable text");
+  b.declare_core_tables().create_nodes({1u, kBox, kStaticText, kScroll, kSelectableText});
+  b.set_string(core_slot(NV_TABLE_TEXT_KEY), kStaticText, NV_TABLE_TEXT_TEXT.word, "Pooled static text");
+  b.set_string(core_slot(NV_TABLE_TEXT_KEY), kSelectableText, NV_TABLE_TEXT_TEXT.word, "Selectable text");
   std::array<uint32_t, NV_TABLE_TYPOGRAPHY_WORDS> ty{};
   std::copy(std::begin(NV_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NV_TABLE_TYPOGRAPHY_DEFAULTS), ty.begin());
-  b.patch(core_slot(NV_TABLE_TYPOGRAPHY_KEY), kText,
+  b.patch(core_slot(NV_TABLE_TYPOGRAPHY_KEY), kSelectableText,
           set_field(ty, NV_TABLE_TYPOGRAPHY_USER_SELECT, NV_USER_SELECT_TEXT), ty);
   std::array<uint32_t, NV_TABLE_SCROLL_WORDS> sc{};
   std::copy(std::begin(NV_TABLE_SCROLL_DEFAULTS), std::end(NV_TABLE_SCROLL_DEFAULTS), sc.begin());
   b.patch(core_slot(NV_TABLE_SCROLL_KEY), kScroll,
           set_field(sc, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL), sc);
-  b.set_children(1u, {kBox, kText, kScroll});
+  b.set_children(1u, {kBox, kStaticText, kScroll, kSelectableText});
   const std::vector<uint8_t> frame = b.finish();
   CHECK([view.nvHost submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]]);
   CHECK([view.nvHost preallocPoolCount] == kExpectedPoolTotal - 3u);
   CHECK([view nativeViewForNodeId:kBox] != nil);
-  CHECK([view nativeViewForNodeId:kText] != nil);
+  CHECK([[view nativeViewForNodeId:kStaticText] isKindOfClass:[NvAppleStaticTextView class]]);
+  CHECK([[view nativeViewForNodeId:kSelectableText] isKindOfClass:[NvLabelTextField class]]);
   NSView *scrollView = [view nativeViewForNodeId:kScroll];
   CHECK([scrollView isKindOfClass:[NSScrollView class]]);
   NSView *doc = ((NSScrollView *)scrollView).documentView;
@@ -788,6 +791,9 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     NSView *txtB = [rv nativeViewForNodeId:kTxtB];
     CHECK(boxB == boxA);
     CHECK(txtB == txtA);
+    CHECK([txtB isKindOfClass:[NvAppleStaticTextView class]]);
+    CHECK([txtB.accessibilityRole isEqualToString:NSAccessibilityStaticTextRole]);
+    CHECK([txtB.accessibilityValue isEqual:@"Page B Text"]);
     CHECK(boxB.layer.backgroundColor == nil);
     CHECK(boxB.layer.borderWidth == 0.0);
     CHECK(boxB.layer.cornerRadius == 0.0);

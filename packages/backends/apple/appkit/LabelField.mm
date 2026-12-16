@@ -137,3 +137,93 @@
 }
 
 @end
+
+@implementation NvAppleStaticTextView {
+  NSAttributedString *_attributedStringValue;
+  NvAppleTextLayout *_layout;
+  CGFloat _layoutDrawWidth;
+  uint64_t _layoutGen;
+  id _accessibilityValueOverride;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+  if ((self = [super initWithFrame:frameRect])) {
+    self.wantsLayer = YES;
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (NSAttributedString *)attributedStringValue {
+  if (_attributedStringValue == nil) _attributedStringValue = [[NSAttributedString alloc] init];
+  return _attributedStringValue;
+}
+
+- (void)setAttributedStringValue:(NSAttributedString *)attributedStringValue {
+  NSAttributedString *next = attributedStringValue != nil ? [attributedStringValue copy] : [[NSAttributedString alloc] init];
+  if (_attributedStringValue != nil && [_attributedStringValue isEqualToAttributedString:next]) return;
+  _attributedStringValue = next;
+  [self setNeedsDisplay:YES];
+}
+
+- (NSString *)stringValue {
+  return _attributedStringValue != nil ? _attributedStringValue.string : @"";
+}
+
+- (void)setNvMaxLines:(uint32_t)maxLines {
+  if (_nvMaxLines == maxLines) return;
+  _nvMaxLines = maxLines;
+  [self setNeedsDisplay:YES];
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+  return nv::apple::takes_node_presses(self) ? [super hitTest:point] : nil;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSAttributedString *text = _attributedStringValue;
+  const CGFloat width = self.bounds.size.width;
+  if (text.length == 0u || width <= 0.0) return;
+  const uint64_t gen = [NvAppleTextLayout cacheGeneration];
+  if (_layout == nil || _layoutGen != gen || _layoutDrawWidth != width ||
+      ![_layout matchesText:text maxLines:_nvMaxLines]) {
+    _layout = [NvAppleTextLayout cachedLayoutForText:text width:width maxLines:_nvMaxLines];
+    _layoutDrawWidth = width;
+    _layoutGen = gen;
+  }
+  [_layout drawAtPoint:CGPointZero];
+  if (self.nvOverline) {
+    NSColor *col = self.nvOverlineColor ?: NSColor.labelColor;
+    [col setFill];
+    NSRectFill(NSMakeRect(0.0, 0.0, width, 1.0));
+  }
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  return [super accessibilityRole] ?: NSAccessibilityStaticTextRole;
+}
+
+- (id)accessibilityValue {
+  return _accessibilityValueOverride ?: self.stringValue;
+}
+
+- (void)setAccessibilityValue:(id)accessibilityValue {
+  _accessibilityValueOverride = accessibilityValue;
+}
+
+- (void)nvResetForRecycle {
+  _attributedStringValue = nil;
+  _layout = nil;
+  _layoutDrawWidth = 0.0;
+  _layoutGen = 0u;
+  _nvMaxLines = 0u;
+  self.nvOverline = NO;
+  self.nvOverlineColor = nil;
+  _accessibilityValueOverride = nil;
+}
+
+@end

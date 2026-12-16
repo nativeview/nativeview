@@ -55,6 +55,7 @@ RCTNvMacComponentView *make_view() {
 
 NSString *label_text(RCTNvMacComponentView *view, uint32_t node) {
   NSView *v = [view nativeViewForNodeId:node];
+  if ([v isKindOfClass:[NvAppleStaticTextView class]]) return ((NvAppleStaticTextView *)v).stringValue;
   return [v isKindOfClass:[NSTextField class]] ? ((NSTextField *)v).stringValue : nil;
 }
 
@@ -346,8 +347,8 @@ void test_typography_parity() {
 
   RCTNvMacComponentView *tview = make_view();
   CHECK([tview.nvHost submitNv02Frame:[NSData dataWithBytes:tframe.data() length:tframe.size()]]);
-  NvLabelTextField *lbl = (NvLabelTextField *)[tview nativeViewForNodeId:2u];
-  CHECK([lbl isKindOfClass:[NvLabelTextField class]]);
+  NvAppleStaticTextView *lbl = (NvAppleStaticTextView *)[tview nativeViewForNodeId:2u];
+  CHECK([lbl isKindOfClass:[NvAppleStaticTextView class]]);
   CHECK(lbl.nvMaxLines == 2u);
   NSDictionary<NSAttributedStringKey, id> *attrs = [lbl.attributedStringValue attributesAtIndex:0 effectiveRange:nullptr];
   NSFont *lblFont = attrs[NSFontAttributeName];
@@ -366,10 +367,8 @@ void test_typography_parity() {
   }
 
   // `white_space: pre` must NOT force single-line mode or 1-line cap!
-  NSTextField *preLbl = (NSTextField *)[tview nativeViewForNodeId:3u];
-  CHECK([preLbl isKindOfClass:[NSTextField class]]);
-  CHECK(!preLbl.usesSingleLineMode && [preLbl isKindOfClass:[NvLabelTextField class]] &&
-        ((NvLabelTextField *)preLbl).nvMaxLines == 0u);
+  NvAppleStaticTextView *preLbl = (NvAppleStaticTextView *)[tview nativeViewForNodeId:3u];
+  CHECK([preLbl isKindOfClass:[NvAppleStaticTextView class]] && preLbl.nvMaxLines == 0u);
   CHECK(preLbl.frame.size.height > 40.0);  // 3 lines tall, not collapsed to 1 line
 
   // Mixed LTR + RTL BiDi hit-test: clicking the right half of the first RTL glyph MUST hit the
@@ -482,8 +481,8 @@ void test_typography_parity() {
   const std::vector<uint8_t> oneRunFrame = oneRunFb.finish();
   RCTNvMacComponentView *oneRunView = make_view();
   CHECK([oneRunView.nvHost submitNv02Frame:[NSData dataWithBytes:oneRunFrame.data() length:oneRunFrame.size()]]);
-  NSTextField *oneRunLbl = (NSTextField *)[oneRunView nativeViewForNodeId:2u];
-  CHECK([oneRunLbl isKindOfClass:[NSTextField class]]);
+  NvAppleStaticTextView *oneRunLbl = (NvAppleStaticTextView *)[oneRunView nativeViewForNodeId:2u];
+  CHECK([oneRunLbl isKindOfClass:[NvAppleStaticTextView class]]);
   CHECK(oneRunLbl.attributedStringValue.length > 0u);
   NSDictionary<NSAttributedStringKey, id> *oneAttrs =
       [oneRunLbl.attributedStringValue attributesAtIndex:0 effectiveRange:nullptr];

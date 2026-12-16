@@ -91,7 +91,7 @@ void run_basic_runtime_a11y_tests() {
     }
     CHECK(real.nvNodeCount > 10u);
     NSUInteger labels = 0;
-    for (NSTextField *field in views_of_class(real, [NSTextField class])) labels += field.stringValue.length > 0 ? 1u : 0u;
+    for (NSView *field in label_views(real)) labels += text_view_string(field).length > 0 ? 1u : 0u;
     CHECK(labels > 0u);
     // No label's text exceeds the frame layout gave it, and no pill loses its background.
     const auto check_fit = [&](const char *section) {

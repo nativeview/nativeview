@@ -46,13 +46,12 @@ struct PreallocPoolHost {
 
   NvPlatformView * _Nullable acquire_for_node(const NodeView &v) {
     NSCAssert(NSThread.isMainThread, @"PreallocPoolHost::acquire_for_node must run on main thread");
-#if !TARGET_OS_OSX
-    // Selectable iOS text nodes realize `NvIosSelectableTextView` instead of `NvIosLabelView`.
+    // Selectable text nodes realize `NvLabelTextField` (macOS) / `NvIosSelectableTextView` (iOS)
+    // instead of the pooled lightweight static text view (`NvAppleStaticTextView` / `NvIosLabelView`).
     if (v.kind == NodeKind::Text &&
         (v.style.user_select == NV_USER_SELECT_TEXT || v.style.user_select == NV_USER_SELECT_ALL)) {
       return nil;
     }
-#endif
     const auto pk = to_prealloc_kind(v.kind);
     if (auto hit = recycle_pool.acquire(pk)) return *hit;
     auto hit = pool.acquire(pk);

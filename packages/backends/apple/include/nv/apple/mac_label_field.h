@@ -7,12 +7,24 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// `NodeKind::Text` label: a non-editable `NSTextField` (selection via the field editor,
-/// static-text accessibility) whose `NvLabelCell` sizes its attributed string with
-/// `nv::apple::attributed_text_size` (as the runtime's paragraph measurer does) and draws it
-/// through `NvAppleTextLayout` (same line breaks, CSS baselines), so text fits its measured box.
-/// Passes mouse hit-testing through to interactive ancestors unless selectable or pressable, and
-/// paints `NV_TEXT_DECORATION_OVERLINE` when enabled.
+/// Lightweight non-selectable `NodeKind::Text` view on macOS: a plain flipped `NSView` (no
+/// `NSTextField`, no `NSControl`, no `NSTextFieldCell`, no field editor) that draws directly via
+/// cached `NvAppleTextLayout`, exposes `NSAccessibilityStaticTextRole` + `accessibilityValue`,
+/// passes hit-testing through unless pressable, and recycles cleanly through `PreallocPoolHost`.
+@interface NvAppleStaticTextView : NSView <NvRecyclableTextView>
+@property (nonatomic, copy) NSAttributedString *attributedStringValue;
+@property (nonatomic, readonly, copy) NSString *stringValue;
+@property (nonatomic, assign) uint32_t nvMaxLines;
+@property (nonatomic, assign) BOOL nvOverline;
+@property (nonatomic, strong, nullable) NSColor *nvOverlineColor;
+@end
+
+/// Selectable `NodeKind::Text` label (`user-select: text | all`): a non-editable `NSTextField`
+/// (selection via the field editor, static-text accessibility) whose `NvLabelCell` sizes its
+/// attributed string with `nv::apple::attributed_text_size` (as the runtime's paragraph measurer
+/// does) and draws it through `NvAppleTextLayout` (same line breaks, CSS baselines), so text fits
+/// its measured box. Passes mouse hit-testing through to interactive ancestors unless selectable or
+/// pressable, and paints `NV_TEXT_DECORATION_OVERLINE` when enabled.
 @interface NvLabelTextField : NSTextField <NvRecyclableTextView>
 /// The node's `max_lines` (`0` = unlimited), as `native_paragraph_measure` sees it.
 @property (nonatomic, assign) uint32_t nvMaxLines;

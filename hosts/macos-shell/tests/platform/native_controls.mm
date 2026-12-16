@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 
 #import <nv/apple/component_host.h>
+#import <nv/apple/mac_label_field.h>
 #import <nv/apple/node_press.h>
 #import <nv/button/apple/plugin.h>
 #import <nv/checkbox/apple/plugin.h>
@@ -56,9 +57,22 @@ NSArray *views_of_class(NSView *root, Class cls) {
   return out;
 }
 
+NSString *text_of_view(NSView *v) {
+  if ([v isKindOfClass:[NvAppleStaticTextView class]]) return ((NvAppleStaticTextView *)v).stringValue;
+  if ([v isKindOfClass:[NSTextField class]]) return ((NSTextField *)v).stringValue;
+  return nil;
+}
+
+NSArray<NSView *> *all_label_views(NSView *root) {
+  NSMutableArray<NSView *> *out = [NSMutableArray array];
+  [out addObjectsFromArray:views_of_class(root, [NvAppleStaticTextView class])];
+  [out addObjectsFromArray:views_of_class(root, [NSTextField class])];
+  return out;
+}
+
 NSString *find_status_text(NSView *root) {
-  for (NSTextField *tf in views_of_class(root, [NSTextField class])) {
-    NSString *s = tf.stringValue;
+  for (NSView *tf in all_label_views(root)) {
+    NSString *s = text_of_view(tf);
     if (s != nil && [s containsString:@"presses="] && [s containsString:@"switch="] &&
         [s containsString:@"checkbox="] && [s containsString:@"slider="]) {
       return s;
@@ -68,8 +82,8 @@ NSString *find_status_text(NSView *root) {
 }
 
 NSView *find_native_controls_card(NSView *root) {
-  for (NSTextField *tf in views_of_class(root, [NSTextField class])) {
-    if ([tf.stringValue isEqualToString:@"Native OS Controls vs. Styled Controls"]) {
+  for (NSView *tf in all_label_views(root)) {
+    if ([text_of_view(tf) isEqualToString:@"Native OS Controls vs. Styled Controls"]) {
       // Walk up two levels: header row -> Card container
       NSView *p = tf.superview;
       if (p != nil && p.superview != nil) return p.superview;
@@ -305,8 +319,8 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
     // Switch Kitchen Sink to Light theme via its "Theme: Auto" button + Aqua window appearance.
     auto click_theme_toggle = [&]() {
       NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:root];
-      for (NSTextField *tf in views_of_class(root, [NSTextField class])) {
-        if ([tf.stringValue hasPrefix:@"Theme:"]) {
+      for (NSView *tf in all_label_views(root)) {
+        if ([text_of_view(tf) hasPrefix:@"Theme:"]) {
           for (NSView *v = tf.superview; v != nil && v != root; v = v.superview) {
             const uint32_t nid = [host nodeIdForNativeView:v];
             if (nid != 0u) {

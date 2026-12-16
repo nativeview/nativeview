@@ -90,7 +90,8 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   // then only its overflowing children can take (or block) the drop, as `-hitTest:` decides.
   const bool inside = container == self || NSPointInRect(pt, container.bounds);
   const bool containerOpaqueBlocker = inside && containerId != 0u && _opaqueBlockers.contains(containerId) &&
-                                      ![container isKindOfClass:[NvLabelTextField class]];
+                                      ![container isKindOfClass:[NvLabelTextField class]] &&
+                                      ![container isKindOfClass:[NvAppleStaticTextView class]];
   if (containerId != 0u && _disabledNodes.contains(containerId)) {
     return MacDropHitResult{0u, NV_DROP_EFFECT_NONE, containerOpaqueBlocker};
   }

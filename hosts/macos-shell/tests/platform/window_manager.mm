@@ -66,10 +66,10 @@ int main() {
     NV_CHECK([v1 attachNvInterface:&DemoApp::get_interface surfaceId:1u]);
     NV_CHECK([v2 attachNvInterface:&DemoApp::get_interface surfaceId:2u]);
     [v2 simulatePressOnNodeId:DemoApp::kButton atPoint:NSMakePoint(4, 4)];
-    NSTextField *lbl1 = (NSTextField *)[v1 nativeViewForNodeId:DemoApp::kLabel];
-    NSTextField *lbl2 = (NSTextField *)[v2 nativeViewForNodeId:DemoApp::kLabel];
-    NV_CHECK([lbl1.stringValue isEqualToString:@"Clicks: 0"]);  // independent runtime surfaces
-    NV_CHECK([lbl2.stringValue isEqualToString:@"Clicks: 1"]);
+    NSView *lbl1 = [v1 nativeViewForNodeId:DemoApp::kLabel];
+    NSView *lbl2 = [v2 nativeViewForNodeId:DemoApp::kLabel];
+    NV_CHECK([[lbl1 valueForKey:@"stringValue"] isEqualToString:@"Clicks: 0"]);  // independent runtime surfaces
+    NV_CHECK([[lbl2 valueForKey:@"stringValue"] isEqualToString:@"Clicks: 1"]);
 
     // Title, bounds, and always-on-top mutations.
     NV_CHECK([mgr setTitle:@"Primary Updated" forSurfaceId:1u]);

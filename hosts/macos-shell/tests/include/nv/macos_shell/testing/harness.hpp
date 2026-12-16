@@ -59,9 +59,27 @@ inline NSArray *views_of_class(NSView *root, Class cls) {
   return found;
 }
 
+inline NSString *text_view_string(NSView *v) {
+  if ([v isKindOfClass:[NvAppleStaticTextView class]]) return ((NvAppleStaticTextView *)v).stringValue;
+  if ([v isKindOfClass:[NSTextField class]]) return ((NSTextField *)v).stringValue;
+  return nil;
+}
+
+inline NSAttributedString *text_view_attributed(NSView *v) {
+  if ([v isKindOfClass:[NvAppleStaticTextView class]]) return ((NvAppleStaticTextView *)v).attributedStringValue;
+  if ([v isKindOfClass:[NSTextField class]]) return ((NSTextField *)v).attributedStringValue;
+  return nil;
+}
+
+inline NSArray<NSView *> *label_views(NSView *root) {
+  NSMutableArray<NSView *> *out = [NSMutableArray array];
+  [out addObjectsFromArray:views_of_class(root, [NvAppleStaticTextView class])];
+  [out addObjectsFromArray:views_of_class(root, [NSTextField class])];
+  return out;
+}
+
 inline NSString *label_text(NvAppKitSurfaceView *view, uint32_t node) {
-  NSView *v = [view nativeViewForNodeId:node];
-  return [v isKindOfClass:[NSTextField class]] ? ((NSTextField *)v).stringValue : nil;
+  return text_view_string([view nativeViewForNodeId:node]);
 }
 
 inline bool near(CGFloat a, CGFloat b) { return std::fabs(a - b) < 0.5; }
@@ -98,12 +116,13 @@ inline NSArray<NSString *> *labels_in_unsafe_area(NSView *root, NSEdgeInsets ins
   NSMutableArray<NSString *> *out = [NSMutableArray array];
   const NSRect safe = NSMakeRect(insets.left, insets.top, root.bounds.size.width - insets.left - insets.right,
                                  root.bounds.size.height - insets.top - insets.bottom);
-  for (NSTextField *field in views_of_class(root, [NSTextField class])) {
-    if (field.hiddenOrHasHiddenAncestor || field.stringValue.length == 0u || NSIsEmptyRect(field.visibleRect)) continue;
+  for (NSView *field in label_views(root)) {
+    NSString *s = text_view_string(field);
+    if (field.hiddenOrHasHiddenAncestor || s.length == 0u || NSIsEmptyRect(field.visibleRect)) continue;
     const NSRect r = [field convertRect:field.bounds toView:root];
     if (NSIsEmptyRect(r) || NSMinY(r) >= NSMaxY(safe)) continue;  // below the fold, not under a bar
     if (NSMinY(r) < NSMinY(safe) || NSMinX(r) < NSMinX(safe) || NSMaxX(r) > NSMaxX(safe)) {
-      [out addObject:[NSString stringWithFormat:@"\"%@\" %.0f,%.0f", field.stringValue, NSMinX(r), NSMinY(r)]];
+      [out addObject:[NSString stringWithFormat:@"\"%@\" %.0f,%.0f", s, NSMinX(r), NSMinY(r)]];
     }
   }
   return out;
@@ -168,9 +187,9 @@ inline NSData *typography_scene(uint64_t revision) {
 /// The attribute `key` a label draws its first character with (labels draw their attributed
 /// string; field-level `font` / `textColor` are not set).
 inline id label_attribute(RCTNvMacComponentView *view, uint32_t node, NSAttributedStringKey key) {
-  NSView *v = [view nativeViewForNodeId:node];
-  if (![v isKindOfClass:[NSTextField class]] || ((NSTextField *)v).attributedStringValue.length == 0u) return nil;
-  return [((NSTextField *)v).attributedStringValue attribute:key atIndex:0u effectiveRange:nullptr];
+  NSAttributedString *attr = text_view_attributed([view nativeViewForNodeId:node]);
+  if (attr == nil || attr.length == 0u) return nil;
+  return [attr attribute:key atIndex:0u effectiveRange:nullptr];
 }
 
 inline CGFloat font_size(RCTNvMacComponentView *view, uint32_t node) {
@@ -178,20 +197,33 @@ inline CGFloat font_size(RCTNvMacComponentView *view, uint32_t node) {
   return font != nil ? font.pointSize : -1.0;
 }
 
-/// Visible labels whose laid-out frame is too small for the text the cell draws (a wrapped word
+/// Visible labels whose laid-out frame is too small for the text the view draws (a wrapped word
 /// pushed onto a line past the frame, or a single line wider than it), as `"text" w x h need`.
 inline NSArray<NSString *> *clipped_labels(NSView *root) {
   NSMutableArray<NSString *> *out = [NSMutableArray array];
-  for (NSTextField *field in views_of_class(root, [NSTextField class])) {
-    if (field.editable || field.hiddenOrHasHiddenAncestor) continue;
-    const NSSize box = field.bounds.size;
-    if (field.stringValue.length == 0u || box.width <= 0.0 || box.height <= 0.0) continue;
+  for (NSView *v in label_views(root)) {
+    if (v.hiddenOrHasHiddenAncestor) continue;
+    const NSSize box = v.bounds.size;
+    NSString *str = text_view_string(v);
+    if (str.length == 0u || box.width <= 0.0 || box.height <= 0.0) continue;
+    if ([v isKindOfClass:[NvAppleStaticTextView class]]) {
+      NvAppleStaticTextView *sv = (NvAppleStaticTextView *)v;
+      if (sv.nvMaxLines > 0u) continue;
+      const CGSize need = nv::apple::attributed_text_size(sv.attributedStringValue, box.width, 0u);
+      if (std::ceil(need.width) > box.width + 0.5 || std::ceil(need.height) > box.height + 0.5) {
+        [out addObject:[NSString stringWithFormat:@"\"%@\" %.2fx%.2f need %.2fx%.2f", str, box.width,
+                                                  box.height, std::ceil(need.width), std::ceil(need.height)]];
+      }
+      continue;
+    }
+    NSTextField *field = (NSTextField *)v;
+    if (field.editable) continue;
     // A `max_lines` label truncates on purpose; nowrap labels (buttons, badges, pills) are checked.
     if ([field isKindOfClass:[NvLabelTextField class]] && ((NvLabelTextField *)field).nvMaxLines > 0u) continue;
     const NSSize need = field.cell.wraps ? [field.cell cellSizeForBounds:NSMakeRect(0, 0, box.width, CGFLOAT_MAX)]
                                          : field.cell.cellSize;
     if (need.width > box.width + 0.5 || need.height > box.height + 0.5) {
-      [out addObject:[NSString stringWithFormat:@"\"%@\" %.2fx%.2f need %.2fx%.2f", field.stringValue, box.width,
+      [out addObject:[NSString stringWithFormat:@"\"%@\" %.2fx%.2f need %.2fx%.2f", str, box.width,
                                                 box.height, need.width, need.height]];
     }
   }

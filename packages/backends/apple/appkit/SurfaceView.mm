@@ -208,8 +208,12 @@ using nv::apple::NodeView;
 
 - (NSView *)nvCreateNativeViewForNode:(const NodeView &)node {
   switch (node.kind) {
-    case NodeKind::Text:
-      return [[NvLabelTextField alloc] initWithFrame:NSZeroRect];
+    case NodeKind::Text: {
+      const bool selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
+                               node.style.user_select == NV_USER_SELECT_ALL);
+      return selectable ? [[NvLabelTextField alloc] initWithFrame:NSZeroRect]
+                        : [[NvAppleStaticTextView alloc] initWithFrame:NSZeroRect];
+    }
     case NodeKind::Scroll: {
       NvMacScrollView *scroll = [[NvMacScrollView alloc] initWithFrame:NSZeroRect];
       scroll.hasVerticalScroller = YES;
@@ -255,7 +259,25 @@ using nv::apple::NodeView;
     c.nvNodeId = node.node_id;
     c.nvFocusHost = self.nvHost;
   }
-  if ([view isKindOfClass:[NvLabelTextField class]]) {
+  if ([view isKindOfClass:[NvAppleStaticTextView class]]) {
+    NvAppleStaticTextView *lbl = (NvAppleStaticTextView *)view;
+    const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
+    lbl.nvMaxLines = node.style.max_lines;
+    const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
+    NSColor *nextOverlineColor = overline ? nv::apple::color_from_rgba(node.style.text_rgba) : nil;
+    const BOOL overlineColorChanged =
+        overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
+    if (lbl.nvOverline != overline || overlineColorChanged) {
+      lbl.nvOverline = overline;
+      lbl.nvOverlineColor = nextOverlineColor;
+      [lbl setNeedsDisplay:YES];
+    }
+    NSAttributedString *attributed =
+        node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
+    if (![lbl.attributedStringValue isEqualToAttributedString:attributed]) {
+      lbl.attributedStringValue = attributed;
+    }
+  } else if ([view isKindOfClass:[NvLabelTextField class]]) {
     NvLabelTextField *lbl = (NvLabelTextField *)view;
     NSColor *color = nv::apple::color_from_rgba(node.style.text_rgba);
     // A label draws its attributed string (font, color, alignment, wrap mode, line height all in
