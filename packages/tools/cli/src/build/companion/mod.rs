@@ -27,7 +27,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nativeview_cli::manifest::{AndroidAppLink, EntitlementValue, LinkMode, NvManifest};
+use nativeview_cli::manifest::{AndroidAppLink, LinkMode, NvManifest};
 
 use crate::build::apple::ios_bundle::ios_cargo_env;
 use crate::build::host_cache::{staticlib_suffix_for_windows_msvc, HostShell};
@@ -215,18 +215,9 @@ pub(crate) fn apply_companion_manifest_defaults(base: &NvManifest) -> NvManifest
             list.push("nv".to_owned());
         }
     }
-    const ASSOC_KEY: &str = "com.apple.developer.associated-domains";
     const APPLINK_VAL: &str = "applinks:nativeview.org";
-    match m.apple.entitlements.get_mut(ASSOC_KEY) {
-        Some(EntitlementValue::Array(items)) if !items.iter().any(|v| v == APPLINK_VAL) => {
-            items.push(APPLINK_VAL.to_owned());
-        }
-        None => {
-            m.apple
-                .entitlements
-                .insert(ASSOC_KEY.to_owned(), EntitlementValue::Array(vec![APPLINK_VAL.to_owned()]));
-        }
-        _ => {}
+    if !m.apple.associated_domains.iter().any(|v| v == APPLINK_VAL) {
+        m.apple.associated_domains.push(APPLINK_VAL.to_owned());
     }
     if !m
         .android

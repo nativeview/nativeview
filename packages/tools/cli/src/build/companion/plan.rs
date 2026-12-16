@@ -106,11 +106,19 @@ pub(crate) fn format_companion_plan_with_env(
     Ok(out)
 }
 
-fn associated_domains_summary(manifest: &NvManifest) -> String {
-    match manifest.apple.entitlements.get("com.apple.developer.associated-domains") {
-        Some(EntitlementValue::Array(items)) => items.join(", "),
-        _ => "<none>".to_owned(),
+fn associated_domains_summary(manifest: &NvManifest, include_ios: bool) -> String {
+    let mut domains = match manifest.apple.entitlements.get("com.apple.developer.associated-domains") {
+        Some(EntitlementValue::Array(items)) => items.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
+    };
+    if include_ios {
+        for domain in &manifest.apple.associated_domains {
+            if !domains.contains(&domain.as_str()) {
+                domains.push(domain);
+            }
+        }
     }
+    if domains.is_empty() { "<none>".to_owned() } else { domains.join(", ") }
 }
 
 fn push_desktop_steps(
@@ -219,7 +227,7 @@ fn format_macos_plan(
          \x20 cmd       {}\n",
         bundle.display(),
         manifest.apple.url_schemes.join(", "),
-        associated_domains_summary(manifest),
+        associated_domains_summary(manifest, false),
         dmg.display(),
         dmg_cmd.format_redacted(),
     ));
@@ -295,7 +303,7 @@ fn format_ios_sim_plan(
         bld.join(" "),
         bundle.display(),
         manifest.apple.url_schemes.join(", "),
-        associated_domains_summary(manifest),
+        associated_domains_summary(manifest, true),
         zip.display(),
         build_ios_sim_zip_command(&bundle, &zip).format_redacted(),
     ));
@@ -377,7 +385,7 @@ fn format_ios_plan(
         bld.join(" "),
         xcodeproj.display(),
         manifest.apple.url_schemes.join(", "),
-        associated_domains_summary(manifest),
+        associated_domains_summary(manifest, true),
         ipa.display(),
     ));
     if xcode_only {

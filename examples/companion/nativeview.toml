@@ -37,9 +37,7 @@ photos = "Native View Companion accesses your photo library when an opened app r
 min_macos = "13.0"
 min_ios = "17.0"
 url_schemes = ["nv"]
-
-[apple.entitlements]
-"com.apple.developer.associated-domains" = ["applinks:nativeview.org"]
+associated_domains = ["applinks:nativeview.org"]
 
 [android]
 min_sdk = 24

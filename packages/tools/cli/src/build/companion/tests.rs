@@ -65,10 +65,9 @@ fn companion_manifest_loads_and_emits_all_5_os_deep_links_and_permissions() {
     assert!(ios_plist.contains("<key>NSCameraUsageDescription</key>"));
     assert!(ios_plist.contains("<key>NSMicrophoneUsageDescription</key>"));
 
-    // 2. Apple entitlements: Associated Domains applinks:nativeview.org on both macOS and iOS.
-    let mac_ent = manifest.emit_apple_entitlements_plist().expect("mac entitlements");
-    assert!(mac_ent.contains("<key>com.apple.developer.associated-domains</key>"));
-    assert!(mac_ent.contains("<string>applinks:nativeview.org</string>"));
+    // 2. iOS Universal Links use the device provisioning profile. macOS uses the URL scheme.
+    let mac_ent = manifest.emit_apple_entitlements_plist().unwrap_or_default();
+    assert!(!mac_ent.contains("com.apple.developer.associated-domains"));
 
     let ios_ent = manifest.emit_ios_entitlements_plist().expect("ios entitlements");
     assert!(ios_ent.contains("<key>com.apple.developer.associated-domains</key>"));
@@ -116,6 +115,7 @@ fn companion_defaults_fill_missing_deep_links_and_abis() {
     assert!(hydrated.windows.url_schemes.contains(&"nv".to_owned()));
     assert!(hydrated.linux.url_schemes.contains(&"nv".to_owned()));
     assert!(hydrated.emit_ios_entitlements_plist().unwrap().contains("applinks:nativeview.org"));
+    assert!(hydrated.emit_apple_entitlements_plist().is_none());
     assert!(hydrated.android.app_links.iter().any(|l| l.host == "nativeview.org" && l.auto_verify));
     assert_eq!(hydrated.android.resolved_abis(), vec!["arm64-v8a", "x86_64"]);
 }
@@ -188,7 +188,7 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
     assert!(mac_out.contains("hdiutil create"));
     assert!(mac_out.contains(&format!("-{}-unsigned.dmg", std::env::consts::ARCH)));
     assert!(mac_out.contains("ad-hoc unsigned fallback"));
-    assert!(mac_out.contains("applinks:nativeview.org"));
+    assert!(mac_out.contains("domains   <none>"));
     assert!(!mac_out.contains("App cdylib"));
 
     // 2. macOS (Developer ID + notarytool + universal prebuilt binary signed path)

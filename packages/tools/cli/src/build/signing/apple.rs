@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 use nativeview_cli::manifest::{NvManifest, SigningModeConfig};
@@ -628,6 +629,23 @@ pub(crate) fn sign_apple_bundle_with_config(
     } else {
         None
     };
+
+    if config.platform == ApplePlatform::Macos
+        && config.provisioning_profile.is_none()
+        && let Some(path) = entitlements_path.as_deref()
+    {
+        let entitlement = Command::new("/usr/libexec/PlistBuddy")
+            .args(["-c", "Print :com.apple.developer.associated-domains"])
+            .arg(path)
+            .output()
+            .map_err(|e| format!("failed to inspect macOS signing entitlements: {e}"))?;
+        if entitlement.status.success() {
+            return Err(
+                "macOS Associated Domains requires a matching provisioning profile. Configure [signing.apple].provisioning_profile, or use [apple].associated_domains for iOS-only Universal Links."
+                    .to_owned(),
+            );
+        }
+    }
 
     let nested = collect_nested_apple_signables(app_bundle, explicit_dylib);
     let cmds = build_apple_codesign_commands(

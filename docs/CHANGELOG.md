@@ -27,6 +27,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Companion desktop release builds
 
+- Companion’s default Universal Links are iOS-only. macOS keeps its `nv://` scheme, and signing rejects profileless macOS Associated Domains entitlements before creating an app that the system would refuse to launch.
 - Fixed Windows Companion release compilation under MSVC. The deep-link listener constructs its private implementation out of line, the Companion bridge reads local development settings through Win32, and splash metrics initialize the callback snapshot before attempting to acquire it.
 - Gave the Windows toast buffer's UTF-16 append routine a Notifications-specific symbol so it links alongside the Filesystem path converter.
 - Stage Windows app and Companion manifests as `AppxManifest.xml`, the filename MakeAppx requires at the root of the package.

@@ -18,6 +18,7 @@ use super::apple::{
     collect_nested_apple_signables, embedded_provisioning_profile_dest, resolve_apple_signing,
     AppleNotarizeAuth, ApplePlatform, ResolvedAppleMode, ResolvedAppleSigning,
 };
+
 use super::linux::{
     build_linux_sign_commands, detached_signature_path, resolve_linux_signing, ResolvedLinuxSigning,
 };
@@ -682,6 +683,42 @@ fn nested_apple_signables_are_sorted_bottom_up() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_signing_rejects_associated_domains_without_a_profile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = NvManifest::parse_toml(
+        "[apple.entitlements]\n\"com.apple.developer.associated-domains\" = [\"applinks:example.com\"]\n",
+    )
+    .unwrap();
+    let xml = manifest.emit_apple_entitlements_plist().unwrap();
+    let entitlements_file = tmp.path().join("Entitlements.plist");
+    fs::write(&entitlements_file, &xml).unwrap();
+    for (entitlements_file, generated) in [
+        (None, Some(xml.as_str())),
+        (Some(entitlements_file), None),
+    ] {
+        let signing = ResolvedAppleSigning {
+            platform: ApplePlatform::Macos,
+            mode: ResolvedAppleMode::Adhoc,
+            team_id: None,
+            provisioning_profile: None,
+            entitlements_file,
+            notarize: None,
+        };
+        let error = super::apple::sign_apple_bundle_with_config(
+            tmp.path(),
+            &tmp.path().join("Example.app"),
+            "Example",
+            "org.example.app",
+            None,
+            generated,
+            &signing,
+        )
+        .unwrap_err();
+        assert!(error.contains("macOS Associated Domains requires a matching provisioning profile"));
+    }
+}
 #[cfg(target_os = "macos")]
 #[test]
 fn live_macos_package_and_sign_bundle_with_keychain_entitlements_and_profile() {
