@@ -272,19 +272,18 @@ fn testflight_retry_uses_the_published_tag_and_only_builds_ios() {
 }
 
 #[test]
-fn macos_repair_only_uploads_a_repackaged_published_dmg() {
+fn macos_repair_and_rebuild_only_upload_macos_artifacts() {
     let wf = workflow();
-    assert_eq!(
-        wf["on"]["workflow_dispatch"]["inputs"]["macos_repair_sha256"]["type"],
-        "string"
-    );
-    let skip_repair = "${{ !inputs.macos_repair_sha256 }}";
+    let inputs = &wf["on"]["workflow_dispatch"]["inputs"];
+    assert_eq!(inputs["macos_repair_sha256"]["type"], "string");
+    assert_eq!(inputs["macos_rebuild"]["type"], "boolean");
+    assert_eq!(inputs["macos_rebuild"]["default"], false);
     for name in ["build-ios", "build-android", "build-windows", "build-linux", "publish-release"] {
         assert!(
             job(&wf, name)["if"]
                 .as_str()
-                .is_some_and(|s| s.contains("!inputs.macos_repair_sha256")),
-            "{name} must be skipped on a macOS repair"
+                .is_some_and(|s| s.contains("needs.verify-and-codegen.outputs.macos_mode == 'release'")),
+            "{name} must be skipped on a macOS repair or rebuild"
         );
     }
 
@@ -294,7 +293,11 @@ fn macos_repair_only_uploads_a_repackaged_published_dmg() {
     for required in ["^[0-9a-f]{64}$", "refs/tags/${TAG}^{commit}", ".isDraft | not"] {
         assert!(validation.contains(required), "missing validation: {required}");
     }
-    assert!(codegen_steps.iter().all(|step| step["if"] == skip_repair));
+    assert!(
+        codegen_steps
+            .iter()
+            .all(|step| step["if"] == "${{ steps.meta.outputs.macos_mode == 'release' }}")
+    );
 
     let mac = job(&wf, "build-macos");
     assert_eq!(mac["permissions"]["contents"], "read");
@@ -302,7 +305,7 @@ fn macos_repair_only_uploads_a_repackaged_published_dmg() {
     assert_eq!(mac_steps[0]["with"]["ref"], "${{ needs.verify-and-codegen.outputs.commit }}");
     let find_step = |name| mac_steps.iter().find(|step| step["name"] == name).expect(name);
     let extract = find_step("Extract the verified published macOS executable");
-    assert_eq!(extract["if"], "${{ inputs.macos_repair_sha256 }}");
+    assert_eq!(extract["if"], "${{ needs.verify-and-codegen.outputs.macos_mode == 'resign' }}");
     let source = extract["run"].as_str().expect("DMG source script");
     let (download_and_verify, mount) = source.split_once("hdiutil attach").expect("mount command");
     assert!(download_and_verify.contains("gh release download \"$TAG\""));
@@ -312,21 +315,31 @@ fn macos_repair_only_uploads_a_repackaged_published_dmg() {
     assert!(mount.contains("'x86_64 arm64'|'arm64 x86_64'"));
     assert!(mount.contains("\"$SOURCE_BIN\" \"$NV_COMPANION_PREBUILT_SHELL_BIN\""));
 
-    assert_eq!(find_step("Build universal macOS Companion executable")["if"], skip_repair);
+    assert_eq!(
+        find_step("Build universal macOS Companion executable")["if"],
+        "${{ needs.verify-and-codegen.outputs.macos_mode != 'resign' }}"
+    );
+    assert_eq!(
+        find_step("Generate ABI files for the macOS rebuild")["if"],
+        "${{ needs.verify-and-codegen.outputs.macos_mode == 'rebuild' }}"
+    );
     let package = find_step("Package universal macOS Companion .app and .dmg");
     assert!(package.get("if").is_none());
     let package_run = package["run"].as_str().expect("macOS packaging script");
     assert!(package_run.contains("[ \"$SIGNED\" != \"true\" ] || [ \"$NOTARIZE\" != \"true\" ]"));
     assert!(package_run.contains("xcrun stapler validate \"$DMG\""));
+    assert!(package_run.contains("ARTIFACT=companion-macos-rebuild"));
+    assert!(package_run.contains("ARTIFACT=companion-macos-repair"));
+    assert!(package_run.contains("-rebuild-${SOURCE_COMMIT:0:12}.dmg"));
+    assert!(package_run.contains("shasum -a 256 \"$REBUILD_DMG\""));
+    assert!(package_run.contains("--arg source_commit \"$SOURCE_COMMIT\""));
     let uploads: Vec<_> = mac_steps
         .iter()
         .filter(|step| uses(step).starts_with("actions/upload-artifact@"))
         .collect();
     assert_eq!(uploads.len(), 1);
-    assert_eq!(
-        uploads[0]["with"]["name"],
-        "${{ inputs.macos_repair_sha256 && 'companion-macos-repair' || 'companion-macos' }}"
-    );
+    assert_eq!(uploads[0]["with"]["name"], "${{ steps.package.outputs.artifact }}");
+    assert!(uploads[0]["with"]["path"].as_str().unwrap().contains("*-rebuild-*.json"));
 }
 
 #[test]
