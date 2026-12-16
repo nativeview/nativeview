@@ -74,6 +74,7 @@ pub(super) fn run_worker_thread(
     let has_drain_emitted = vm.backend.has_drain_emitted();
     let mut next_frame_id = FrameId(1);
     let mut last_now_ms: Option<u64> = None;
+    let mut was_trapped = vm.is_trapped();
 
     loop {
         let work = {
@@ -134,9 +135,25 @@ pub(super) fn run_worker_thread(
                         CachedTickDemand::Idle,
                         false,
                     );
-                    continue;
-                }
-                let Some(res) = vm.tick(now_ms, NV_GUEST_TICK_PHASE_FRAME) else {
+                } else if let Some(res) = vm.tick(now_ms, NV_GUEST_TICK_PHASE_FRAME) {
+                    let demand = CachedTickDemand::from_guest(res.demand, Some(now_ms));
+                    let rendered = if res.dirty {
+                        render_next_frame(&mut vm, &mut next_frame_id)
+                    } else {
+                        None
+                    };
+                    let captures = collect_captures(&mut vm);
+                    let emitted = collect_emitted(&mut vm, has_drain_emitted);
+                    publish_worker_step(
+                        &shared,
+                        rendered,
+                        captures,
+                        false,
+                        emitted,
+                        demand,
+                        res.has_overrides,
+                    );
+                } else {
                     publish_worker_step(
                         &shared,
                         None,
@@ -146,26 +163,12 @@ pub(super) fn run_worker_thread(
                         CachedTickDemand::Idle,
                         false,
                     );
-                    continue;
-                };
-                let demand = CachedTickDemand::from_guest(res.demand, Some(now_ms));
-                let rendered = if res.dirty {
-                    render_next_frame(&mut vm, &mut next_frame_id)
-                } else {
-                    None
-                };
-                let captures = collect_captures(&mut vm);
-                let emitted = collect_emitted(&mut vm, has_drain_emitted);
-                publish_worker_step(
-                    &shared,
-                    rendered,
-                    captures,
-                    false,
-                    emitted,
-                    demand,
-                    res.has_overrides,
-                );
+                }
             }
+        }
+        if !was_trapped && vm.is_trapped() {
+            was_trapped = true;
+            shared.wake_host();
         }
     }
 
@@ -227,7 +230,7 @@ fn handle_worker_cmd(
             ..
         } => {
             if vm.is_trapped() {
-                if let Some(tx) = reply {
+                if let Some((tx, _)) = reply {
                     let _ = tx.send(DispatchReply {
                         dirty: false,
                         close_request: false,
@@ -247,13 +250,15 @@ fn handle_worker_cmd(
             let close_request = res.is_close_request();
             let key_outcome = res.key_outcome();
             // Send synchronous KeyDown reply BEFORE rendering so a slow render never stalls AppKit.
-            let reply_delivered = if let Some(tx) = reply {
-                tx.send(DispatchReply {
-                    dirty,
-                    close_request,
-                    key_outcome,
-                })
-                .is_ok()
+            let reply_delivered = if let Some((tx, timed_out)) = reply {
+                !timed_out.load(std::sync::atomic::Ordering::Acquire)
+                    && tx
+                        .send(DispatchReply {
+                            dirty,
+                            close_request,
+                            key_outcome,
+                        })
+                        .is_ok()
             } else {
                 false
             };
@@ -385,6 +390,15 @@ fn handle_worker_poll_async(
                 &c.payload,
             );
             if vm.is_trapped() {
+                publish_worker_step(
+                    shared,
+                    None,
+                    Vec::new(),
+                    false,
+                    None,
+                    CachedTickDemand::Idle,
+                    false,
+                );
                 return;
             }
         }
@@ -403,6 +417,15 @@ fn handle_worker_poll_async(
                 &ev.payload,
             );
             if vm.is_trapped() {
+                publish_worker_step(
+                    shared,
+                    None,
+                    Vec::new(),
+                    false,
+                    None,
+                    CachedTickDemand::Idle,
+                    false,
+                );
                 return;
             }
         }
@@ -529,6 +552,9 @@ fn publish_worker_step(
         if let Some(emitted) = emitted_wire
             && !emitted.is_empty()
         {
+            if out.pending_emitted.len() >= super::mailbox::MAX_PENDING_EMITTED {
+                let _ = out.pending_emitted.pop_front();
+            }
             out.pending_emitted.push_back(emitted);
             should_wake = true;
         }

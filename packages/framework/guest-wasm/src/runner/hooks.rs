@@ -65,6 +65,7 @@ pub(crate) struct OverrideSyncState {
     pub(crate) has_overrides: AtomicBool,
     pub(crate) publish_dirty: AtomicBool,
     snapshot: Mutex<OverrideSnapshot>,
+    waker: Mutex<Option<TickHookWaker>>,
 }
 
 impl OverrideSyncState {
@@ -73,6 +74,18 @@ impl OverrideSyncState {
             has_overrides: AtomicBool::new(false),
             publish_dirty: AtomicBool::new(false),
             snapshot: Mutex::new(OverrideSnapshot::default()),
+            waker: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn bind_waker(&self, waker: TickHookWaker) {
+        *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
+    }
+
+    #[inline]
+    fn wake_tick_hook(&self) {
+        if let Some(w) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            w.wake();
         }
     }
 
@@ -86,6 +99,7 @@ impl OverrideSyncState {
         drop(guard);
         self.has_overrides.store(true, Ordering::Release);
         self.publish_dirty.store(true, Ordering::Release);
+        self.wake_tick_hook();
     }
 
     #[inline]
@@ -93,11 +107,12 @@ impl OverrideSyncState {
         if !self.has_overrides.swap(false, Ordering::AcqRel) {
             return;
         }
-        self.publish_dirty.store(false, Ordering::Release);
-        if let Ok(mut guard) = self.snapshot.try_lock() {
-            guard.overrides.clear();
-            guard.settled.clear();
-        }
+        let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.overrides.clear();
+        guard.settled.clear();
+        drop(guard);
+        self.publish_dirty.store(true, Ordering::Release);
+        self.wake_tick_hook();
     }
 
     pub(crate) fn try_read_into(
@@ -231,6 +246,7 @@ impl AppTickHook for GuestOverridesTickHook {
     }
 
     fn bind_waker(&mut self, waker: TickHookWaker) {
+        self.sync.bind_waker(waker.clone());
         self.waker = Some(waker);
     }
 }

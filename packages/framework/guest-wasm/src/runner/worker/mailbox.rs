@@ -6,17 +6,19 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex};
 
-use nativeview_abi::{ColorScheme, HostServiceId, KeyOutcome};
+use nativeview_abi::{ColorScheme, HostServiceId, KeyOutcome, NodeId};
 use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::WakeBridge;
 
 use super::super::hooks::CachedTickDemand;
 
+pub(super) const MAX_PENDING_EMITTED: usize = 128;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CoalesceKind {
     None,
     PointerMove,
-    Scroll,
+    Scroll(NodeId),
 }
 
 pub(super) struct DispatchReply {
@@ -35,7 +37,7 @@ pub(super) enum WorkerCmd {
         wire_bytes: Vec<u8>,
         has_user_activation: bool,
         coalesce_kind: CoalesceKind,
-        reply: Option<SyncSender<DispatchReply>>,
+        reply: Option<(SyncSender<DispatchReply>, Arc<AtomicBool>)>,
     },
     SetProps {
         encoded: Vec<u8>,
@@ -123,6 +125,7 @@ impl WorkerOutput {
         !self.ready_frames.is_empty()
             || !self.pending_captures.is_empty()
             || self.pending_close_request
+            || !self.pending_emitted.is_empty()
     }
 }
 

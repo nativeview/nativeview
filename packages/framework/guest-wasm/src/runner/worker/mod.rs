@@ -169,6 +169,7 @@ impl DedicatedGuestWorker {
         let mut has_user_activation = false;
         let mut has_key_down = false;
         let mut all_pointer_move = true;
+        let mut scroll_target: Option<nativeview_abi::NodeId> = None;
         let mut all_scroll = true;
         for ev in events.iter() {
             match ev.interaction() {
@@ -185,7 +186,15 @@ impl DedicatedGuestWorker {
                     }
                 }
                 Some(InteractionEvent::PointerMove) => all_scroll = false,
-                _ if ev.scroll_event().is_some() => all_pointer_move = false,
+                _ if matches!(ev.scroll_event(), Some(nativeview_abi::ScrollEvent::Scroll)) => {
+                    all_pointer_move = false;
+                    let target = ev.target();
+                    match scroll_target {
+                        None => scroll_target = Some(target),
+                        Some(prev) if prev == target => {}
+                        Some(_) => all_scroll = false,
+                    }
+                }
                 _ => {
                     all_pointer_move = false;
                     all_scroll = false;
@@ -197,7 +206,7 @@ impl DedicatedGuestWorker {
         } else if all_pointer_move {
             CoalesceKind::PointerMove
         } else if all_scroll {
-            CoalesceKind::Scroll
+            scroll_target.map_or(CoalesceKind::None, CoalesceKind::Scroll)
         } else {
             CoalesceKind::None
         };
@@ -218,11 +227,12 @@ impl DedicatedGuestWorker {
 
         if has_key_down {
             let (tx, rx) = mpsc::sync_channel(1);
+            let timed_out = Arc::new(AtomicBool::new(false));
             self.shared.enqueue(WorkerCmd::Dispatch {
                 wire_bytes,
                 has_user_activation,
                 coalesce_kind: CoalesceKind::None,
-                reply: Some(tx),
+                reply: Some((tx, Arc::clone(&timed_out))),
             });
             match rx.recv_timeout(KEYDOWN_SYNC_WAIT) {
                 Ok(reply) => {
@@ -231,6 +241,12 @@ impl DedicatedGuestWorker {
                     reply.dirty || self.shared.has_ready_output.load(Ordering::Acquire)
                 }
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                    timed_out.store(true, Ordering::Release);
+                    if let Ok(reply) = rx.try_recv() {
+                        self.close_request = reply.close_request;
+                        self.key_outcome = reply.key_outcome;
+                        return reply.dirty || self.shared.has_ready_output.load(Ordering::Acquire);
+                    }
                     self.close_request = false;
                     self.key_outcome = KeyOutcome::Unconsumed;
                     self.shared.has_ready_output.load(Ordering::Acquire)

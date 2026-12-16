@@ -301,7 +301,6 @@ pub(crate) fn handle_service_window(
         }
         q.push_back((request_id, req.to_vec()));
         drop(q);
-        core.queues.trigger_wake();
         let _ = mem.write_u32(resp_len_out, 0);
         return NvModStatus::Ok.as_i32();
     }
