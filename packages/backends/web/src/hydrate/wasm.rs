@@ -12,7 +12,7 @@ use crate::hydrate::{
 use crate::{StyleSheetCache, WebBackend};
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
-export function nv_promote_dsd_stream_host(container) {
+export function nv_promote_dsd_stream_host(container, canMove) {
   const host = container && container.querySelector('[data-nv-dsd-host]');
   if (!host) return false;
   const doc = container.ownerDocument || document;
@@ -59,7 +59,7 @@ export function nv_promote_dsd_stream_host(container) {
   }
 
   const moveNode = (parent, node, refNode) => {
-    if (typeof parent.moveBefore === 'function') {
+    if (canMove) {
       try { parent.moveBefore(node, refNode || null); return; } catch (_) {}
     }
     if (refNode) parent.insertBefore(node, refNode);
@@ -136,7 +136,7 @@ export function nv_promote_dsd_stream_host(container) {
 }
 ")]
 extern "C" {
-    fn nv_promote_dsd_stream_host(container: &web_sys::Element) -> bool;
+    fn nv_promote_dsd_stream_host(container: &web_sys::Element, can_move: bool) -> bool;
 }
 
 /// Whether an SSR `<style>`'s rules are whole. A `data-nv-ssr-chunk` style still inside the
@@ -379,7 +379,7 @@ impl WebBackend {
     pub fn hydrate_into(container: web_sys::Element) -> Self {
         let mut backend = Self::attach_into(container.clone(), false);
         let seeded = seed_all_ssr_styles(&container, &mut backend.stylesheet);
-        let _ = nv_promote_dsd_stream_host(&container);
+        let _ = nv_promote_dsd_stream_host(&container, crate::web_caps().has(crate::WebCap::MoveBefore));
         let root = find_hydrate_root(&container);
         let root_hash = root.as_ref().and_then(|r| r.get_attribute("data-nv-ssr-hash"));
         backend.hydration_report = HydrationReport::begin(seeded, root_hash.as_deref());

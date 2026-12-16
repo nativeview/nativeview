@@ -145,7 +145,7 @@ mod wasm_impl {
     use nativeview_abi::{NodeId, ScrollEvent};
     use nativeview_tables::tables::Scroll;
     use wasm_bindgen::closure::Closure;
-    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen::JsCast;
 
     use crate::events::{
         collect_ancestors, resolve_scroll_dispatch, resolve_scroll_prepare_dispatch,
@@ -156,21 +156,6 @@ mod wasm_impl {
     use super::{compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollSnapFallbackTracker};
 
     const SCROLL_SNAP_DEBOUNCE_MS: i32 = 120;
-
-    /// Feature-detects a DOM event handler property (`onscrollsnapchange` / `onscrollend`) on
-    /// `window` or `Element.prototype`.
-    fn supports_dom_event_prop(prop: &str) -> bool {
-        let key = JsValue::from_str(prop);
-        if let Some(win) = web_sys::window()
-            && js_sys::Reflect::has(win.as_ref(), &key).unwrap_or(false)
-        {
-            return true;
-        }
-        js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("Element"))
-            .ok()
-            .and_then(|ctor| js_sys::Reflect::get(&ctor, &JsValue::from_str("prototype")).ok())
-            .is_some_and(|proto| js_sys::Reflect::has(&proto, &key).unwrap_or(false))
-    }
 
     struct PendingDebounce {
         handle: i32,
@@ -247,7 +232,7 @@ mod wasm_impl {
     ) -> ScrollSnapListenerGuard {
         let timers: Rc<RefCell<HashMap<NodeId, PendingDebounce>>> =
             Rc::new(RefCell::new(HashMap::default()));
-        if supports_dom_event_prop("onscrollsnapchange") {
+        if crate::web_caps().has(crate::WebCap::ScrollSnapEvents) {
             let r = root.clone();
             let sinks = sinks.clone();
             let prog_snap = Rc::clone(prog_snap);
@@ -284,7 +269,7 @@ mod wasm_impl {
         }
 
         let fallback = Rc::new(RefCell::new(ScrollSnapFallbackTracker::default()));
-        if supports_dom_event_prop("onscrollend") {
+        if crate::web_caps().has(crate::WebCap::ScrollEnd) {
             let r = root.clone();
             let sinks = sinks.clone();
             let prog_snap = Rc::clone(prog_snap);

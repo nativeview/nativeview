@@ -2,7 +2,6 @@
 
 #[cfg(target_arch = "wasm32")]
 pub mod api;
-pub mod color_scheme;
 #[cfg(target_arch = "wasm32")]
 pub mod controller;
 pub mod device_tier;
@@ -16,7 +15,6 @@ pub mod pair;
 pub mod popup;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod registry;
-pub mod safe_area;
 #[cfg(target_arch = "wasm32")]
 pub mod snapshot;
 #[cfg(all(target_arch = "wasm32", feature = "ssr"))]
@@ -25,6 +23,7 @@ pub mod ssr;
 pub(crate) mod view_host;
 #[cfg(target_arch = "wasm32")]
 pub mod wake;
+pub mod window_env;
 
 /// Resolves an element's solid sRGB background through the browser's CSS cascade.
 #[cfg(all(target_arch = "wasm32", feature = "computed-style"))]

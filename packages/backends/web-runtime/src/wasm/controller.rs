@@ -13,7 +13,7 @@ use crate::wasm_api::{
     active_shell_count_raw, remove_active_shell_if_generation, set_hud_status,
     teardown_active_shell,
 };
-use crate::wasm::safe_area::SafeAreaProbeHandle;
+use crate::wasm::window_env::WindowEnvHandle;
 use crate::wasm_snapshot::SnapshotTrigger;
 #[cfg(feature = "ssr")]
 use crate::wasm_ssr::SsrRenderResult;
@@ -27,7 +27,7 @@ pub struct WebSurfaceController {
     pub(crate) generation: u64,
     pub(crate) restored_from_snapshot: bool,
     pub(crate) suspended: Rc<Cell<bool>>,
-    pub(crate) safe_area_probe: Option<SafeAreaProbeHandle>,
+    pub(crate) window_env: WindowEnvHandle,
     pub(crate) async_wake: AsyncWakeHandle,
     pub(crate) session: Rc<RefCell<WebAppSession>>,
     pub(crate) snapshot_trigger: Option<SnapshotTrigger>,
@@ -217,12 +217,14 @@ impl WebSurfaceController {
         }
     }
 
+    /// Soft-keyboard height (CSS px) last delivered to the surface's `KeyboardInsets` trait.
     pub fn keyboard_inset_height(&self) -> f32 {
-        self.session.borrow().backend().keyboard_insets().height
+        self.window_env.keyboard().height
     }
 
+    /// Whether the last delivered `KeyboardInsets` show a visible soft keyboard.
     pub fn keyboard_visible(&self) -> bool {
-        self.session.borrow().backend().keyboard_insets().visible()
+        self.window_env.keyboard().visible()
     }
 
     /// Returns `true` when the lazy per-node `ResizeObserver` is currently active on this surface.
@@ -271,17 +273,13 @@ impl WebSurfaceController {
             if paused {
                 guard.pacer_mut().cancel_all();
             } else if was {
-                if let Some(ref probe) = self.safe_area_probe {
-                    probe.reprobe(&mut guard);
-                }
+                self.window_env.reprobe(&mut guard);
                 self.async_wake.wake();
                 let _ = self.async_wake.run_event_pump(&mut guard);
                 let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
             }
         } else if was && !paused {
-            if let Some(ref probe) = self.safe_area_probe {
-                probe.mark_pending_reprobe();
-            }
+            self.window_env.mark_pending_reprobe();
             self.async_wake.wake();
         }
     }

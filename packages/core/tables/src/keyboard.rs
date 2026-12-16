@@ -280,6 +280,30 @@ pub fn keyboard_insets_from_visual_viewport(
     }
 }
 
+/// Derives [`KeyboardInsets`] for a browser that resizes the layout viewport when the soft keyboard
+/// opens (`interactive-widget=resizes-content`): the keyboard covers `baseline_height -
+/// layout_height`, where `baseline_height` is the tallest layout height seen at the current width.
+///
+/// The surface already sits above the keyboard, so a visible result carries
+/// [`KeyboardInsetFlags::OS_ADJUSTS_RESIZE`]. Shrinks below
+/// [`VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX`] (browser toolbars) report hidden.
+#[inline]
+pub fn keyboard_insets_from_layout_resize(baseline_height: f32, layout_height: f32) -> KeyboardInsets {
+    if !baseline_height.is_finite() || !layout_height.is_finite() || layout_height <= 0.0 {
+        return KeyboardInsets::HIDDEN;
+    }
+    let shrink = baseline_height - layout_height;
+    if shrink >= VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX {
+        KeyboardInsets::new(
+            shrink,
+            0,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
+        )
+    } else {
+        KeyboardInsets::HIDDEN
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,5 +417,31 @@ mod tests {
             keyboard_insets_from_visual_viewport(844.0, 422.0, 0.0, 2.0),
             KeyboardInsets::HIDDEN
         );
+    }
+
+    #[test]
+    fn layout_resize_derivation_reports_os_adjusted_keyboard() {
+        // Chrome Android `resizes-content`: 852 -> 516 layout height = 336px keyboard.
+        let kb = keyboard_insets_from_layout_resize(852.0, 516.0);
+        assert!(kb.visible() && kb.os_adjusts_resize());
+        assert_eq!(kb.height, 336.0);
+        // The surface already shrank, so sticky bottom UI adds nothing.
+        assert_eq!(effective_bottom_inset(34.0, kb), 0.0);
+
+        // Exactly the threshold counts; toolbar-sized shrinks do not.
+        assert!(keyboard_insets_from_layout_resize(852.0, 852.0 - VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX).visible());
+        assert_eq!(keyboard_insets_from_layout_resize(852.0, 796.0), KeyboardInsets::HIDDEN);
+        // Growth past the baseline, zero, negative and non-finite inputs are hidden.
+        for (base, layout) in [
+            (852.0, 900.0),
+            (852.0, 0.0),
+            (852.0, -10.0),
+            (f32::NAN, 500.0),
+            (852.0, f32::NAN),
+            (f32::INFINITY, 500.0),
+            (852.0, f32::INFINITY),
+        ] {
+            assert_eq!(keyboard_insets_from_layout_resize(base, layout), KeyboardInsets::HIDDEN, "{base} {layout}");
+        }
     }
 }

@@ -6,24 +6,24 @@
 use wasm_bindgen::prelude::wasm_bindgen;
 
 #[wasm_bindgen(inline_js = "
-function nvMove(parent, child, before) {
-  if (typeof parent.moveBefore === 'function' && parent.isConnected && child.isConnected) {
+function nvMove(canMove, parent, child, before) {
+  if (canMove && parent.isConnected && child.isConnected) {
     try { parent.moveBefore(child, before); return true; } catch (_) {}
   }
   return false;
 }
-export function nv_place_child(parent, child, before) {
-  if (nvMove(parent, child, before)) return true;
+export function nv_place_child(canMove, parent, child, before) {
+  if (nvMove(canMove, parent, child, before)) return true;
   try { parent.insertBefore(child, before); } catch (_) {}
   return false;
 }
-export function nv_retag_element(oldEl, freshEl) {
+export function nv_retag_element(canMove, oldEl, freshEl) {
   const parent = oldEl.parentNode;
   let preserved = false;
   if (parent && oldEl.isConnected) {
     parent.insertBefore(freshEl, oldEl);
     preserved = true;
-    while (preserved && oldEl.firstChild) preserved = nvMove(freshEl, oldEl.firstChild, null);
+    while (preserved && oldEl.firstChild) preserved = nvMove(canMove, freshEl, oldEl.firstChild, null);
   }
   while (oldEl.firstChild) freshEl.appendChild(oldEl.firstChild);
   if (freshEl.parentNode) oldEl.remove(); else oldEl.replaceWith(freshEl);
@@ -31,17 +31,31 @@ export function nv_retag_element(oldEl, freshEl) {
 }
 ")]
 extern "C" {
-    /// Places `child` before `before` (append when `None`) inside `parent`; `true` when a
-    /// connected `child` moved with `moveBefore()` (state preserved).
     #[wasm_bindgen(js_name = nv_place_child)]
-    pub(crate) fn place_child(
+    fn place_child_with(
+        can_move: bool,
         parent: &web_sys::Element,
         child: &web_sys::Element,
         before: Option<&web_sys::Node>,
     ) -> bool;
 
-    /// Replaces `old` with `fresh` (a retag), moving `old`'s children into `fresh`; `true` when
-    /// every child moved with `moveBefore()` (descendant state preserved).
     #[wasm_bindgen(js_name = nv_retag_element)]
-    pub(crate) fn retag_element(old: &web_sys::Element, fresh: &web_sys::Element) -> bool;
+    fn retag_element_with(can_move: bool, old: &web_sys::Element, fresh: &web_sys::Element) -> bool;
+}
+
+#[inline]
+fn can_move() -> bool {
+    crate::web_caps().has(crate::WebCap::MoveBefore)
+}
+
+/// Places `child` before `before` (append when `None`) inside `parent`; `true` when a connected
+/// `child` moved with `moveBefore()` (state preserved).
+pub(crate) fn place_child(parent: &web_sys::Element, child: &web_sys::Element, before: Option<&web_sys::Node>) -> bool {
+    place_child_with(can_move(), parent, child, before)
+}
+
+/// Replaces `old` with `fresh` (a retag), moving `old`'s children into `fresh`; `true` when every
+/// child moved with `moveBefore()` (descendant state preserved).
+pub(crate) fn retag_element(old: &web_sys::Element, fresh: &web_sys::Element) -> bool {
+    retag_element_with(can_move(), old, fresh)
 }

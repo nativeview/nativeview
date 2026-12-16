@@ -18,6 +18,7 @@ use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_interop::traits::reactive::ReactiveTraitStore;
 use nativeview_interop::traits::{SafeAreaInsets, TraitStore};
 use nativeview_reactive::{LocalSignal, Signal};
+use nativeview_tables::keyboard::{keyboard_insets_from_layout_resize, keyboard_insets_from_visual_viewport};
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
@@ -565,13 +566,28 @@ fn KeyboardAvoidingApp() -> impl View {
     TraitProvider::new(store, KeyboardAvoidingInner::builder().build())
 }
 
+/// Applies `kb` through the canonical `SERVICE_WINDOW` host-event route every host (the web
+/// window-environment source included) uses: encode, then dispatch into the trait store.
+fn push_keyboard_insets(h: &mut UiHarness, store: &ReactiveTraitStore, kb: KeyboardInsets) {
+    use nativeview_abi::{encode_single_push_into, NV_EVENT_WINDOW_KEYBOARD_INSETS, SERVICE_WINDOW};
+    use nativeview_interop::traits::dispatch_window_inset_records;
+
+    let mut buf = [0u8; 64];
+    let batch = encode_single_push_into(&mut buf, SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &kb.to_le_bytes())
+        .expect("keyboard batch fits");
+    h.surface.in_root_scope(|| {
+        let out = dispatch_window_inset_records(batch, store).expect("canonical batch");
+        assert!(out.any_trait_changed && !out.has_other_records);
+    });
+    h.render();
+}
+
 #[test]
 fn keyboard_insets_and_avoiding_view_handle_visual_viewport_and_zero_double_padding() {
     UNRELATED_RENDERS.with(|c| c.set(0));
     TEST_TRAIT_STORE.with(|s| *s.borrow_mut() = None);
 
     let mut h = UiHarness::new(|| KeyboardAvoidingApp::builder().build());
-    let mut web = WebBackend::new();
     let store = TEST_TRAIT_STORE
         .with(|s| s.borrow().clone())
         .expect("trait store provided");
@@ -582,13 +598,9 @@ fn keyboard_insets_and_avoiding_view_handle_visual_viewport_and_zero_double_padd
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);
 
     // 2. Web `visualViewport` shrinks (layout=844, visual=508 -> 336px overlay keyboard).
-    assert!(web.update_visual_viewport(844.0, 508.0, 0.0, 1.0));
-    let kb_open = web.keyboard_insets();
+    let kb_open = keyboard_insets_from_visual_viewport(844.0, 508.0, 0.0, 1.0);
     assert!(kb_open.visible() && !kb_open.os_adjusts_resize() && kb_open.height == 336.0);
-    h.surface.in_root_scope(|| {
-        assert!(store.set::<KeyboardInsets>(kb_open));
-    });
-    h.render();
+    push_keyboard_insets(&mut h, &store, kb_open);
 
     // iOS/overlay uses max(34, 336) = 336 (NOT 370).
     assert_eq!(h.text_of("kb-readout"), "true:336:false:336");
@@ -597,34 +609,21 @@ fn keyboard_insets_and_avoiding_view_handle_visual_viewport_and_zero_double_padd
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);
 
     // 3. Interactive iOS drag-dismiss partially open below home indicator (height=18, visible=true).
-    h.surface.in_root_scope(|| {
-        assert!(store.set::<KeyboardInsets>(KeyboardInsets::new(
-            18.0,
-            0,
-            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
-        )));
-    });
-    h.render();
+    push_keyboard_insets(
+        &mut h,
+        &store,
+        KeyboardInsets::new(18.0, 0, KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS),
+    );
     assert_eq!(h.padding(h.find("composer")).bottom, 34.0);
 
-    // 4. Host reports `OS_ADJUSTS_RESIZE` (legacy Android adjustResize) -> 0.0 (zero double-padding).
-    h.surface.in_root_scope(|| {
-        assert!(store.set::<KeyboardInsets>(KeyboardInsets::new(
-            300.0,
-            200,
-            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
-        )));
-    });
-    h.render();
+    // 4. Browser resized the layout viewport (`interactive-widget=resizes-content`) or Android
+    //    `adjustResize`: the surface already sits above the keyboard -> 0.0 (zero double-padding).
+    push_keyboard_insets(&mut h, &store, keyboard_insets_from_layout_resize(852.0, 552.0));
     assert_eq!(h.text_of("kb-readout"), "true:300:true:0");
     assert_eq!(h.padding(h.find("composer")).bottom, 0.0);
 
     // 5. Web `visualViewport` restores to full height -> keyboard dismissed -> safe_area.bottom=34.
-    assert!(web.update_visual_viewport(844.0, 844.0, 0.0, 1.0));
-    h.surface.in_root_scope(|| {
-        assert!(store.set::<KeyboardInsets>(web.keyboard_insets()));
-    });
-    h.render();
+    push_keyboard_insets(&mut h, &store, keyboard_insets_from_visual_viewport(844.0, 844.0, 0.0, 1.0));
     assert_eq!(h.text_of("kb-readout"), "false:0:false:34");
     assert_eq!(h.padding(h.find("composer")).bottom, 34.0);
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);

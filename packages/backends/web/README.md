@@ -86,8 +86,9 @@ assert!(doc.starts_with("<!doctype html>"));
   CSS pseudo-state rules ([`StyleSheetCache`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=StyleSheetCache)).
 - [`events`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=events): Per-surface [`WebEventState`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebEventState), WAI-ARIA arrow-key ownership ([`ArrowOwner`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=ArrowOwner)),
   key dispatch ([`WebKeyDispatcher`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebKeyDispatcher)), and pre-hydration event replay.
-- [`aria`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=aria), [`html`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=html), [`sanitize`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=sanitize), [`document_host`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=document_host), [`overlay_anchor`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=overlay_anchor), and
-  [`visual_viewport`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=visual_viewport): Shared WAI-ARIA, HTML escaping, scoping, and viewport utilities.
+- [`caps`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=caps): [`WebCaps`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebCaps), the browser feature bitset probed once per document.
+- [`aria`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=aria), [`html`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=html), [`sanitize`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=sanitize), [`document_host`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=document_host), and [`overlay_anchor`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=overlay_anchor): Shared WAI-ARIA,
+  HTML escaping, scoping, and anchoring utilities.
 
 ## License
 

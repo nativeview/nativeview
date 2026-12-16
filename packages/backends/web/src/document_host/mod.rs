@@ -29,9 +29,11 @@
 //! - **Channels**: retained typed byte channels (`__nvHost.channels`, ids of
 //!   `nativeview_interop::channel`, e.g. `CHANNEL_ID_THEME` carrying a 12-byte `RawThemeSnapshot`): the
 //!   host page publishes, islands subscribe; payloads are copied across modules, never JSON.
+//! - **Capabilities**: `__nvHost.caps`, the names of the [`crate::caps::WebCaps`] the first module
+//!   probed; later modules adopt them instead of probing again, and devtools can read them.
 
 /// Version of the `document.__nvHost` rendezvous record. Bump on any field or signature change.
-pub const DOCUMENT_HOST_PROTOCOL: u32 = 2;
+pub const DOCUMENT_HOST_PROTOCOL: u32 = 3;
 
 /// Attribute stamped (empty value) on every NV mount root. Event walks from a target stop at the
 /// first one they meet, so a parent never sees a nested surface's nodes.
@@ -96,6 +98,8 @@ pub(crate) use cascade::flush_document_styles;
 pub use cascade::create_style_element;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use keys::{register_key_surface, KeySurfaceRegistration};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::{publish_caps, shared_caps};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use palette::PaletteSheet;
 #[cfg(target_arch = "wasm32")]

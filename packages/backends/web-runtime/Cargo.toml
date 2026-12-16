@@ -55,7 +55,7 @@ nativeview-wire-core = { workspace = true }
 js-sys = { workspace = true }
 nativeview-style-syntax = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Node", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
+web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Node", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "VisualViewport", "WebSocket", "Window", "console"] }
 
 [dev-dependencies]
 nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }

@@ -1,15 +1,18 @@
-//! Live headless-Chrome `wasm32` integration tests for `SafeAreaInsetGuard`, `--nv-rtl`
-//! inheritance, sub-millipixel/negative `calc()` padding, and composed conditional padding:
+//! Live headless-Chrome `wasm32` integration tests for the window-environment source (safe area,
+//! soft keyboard), `--nv-rtl` inheritance, sub-millipixel/negative `calc()` padding, and composed
+//! conditional padding:
 //! - installs before `run_boot_pump` so Frame 1 renders with live browser safe-area insets
 //!   (no Frame-1 `ZERO` -> Frame-2 reflow, and `frame_id == FrameId(1)`)
 //! - propagates inset updates on `orientationchange` and `resize`
 //! - removes the hidden DOM probe element cleanly on drop (`remove_active_shell`)
+//! - routes `visualViewport` keyboard occlusion into the `KeyboardInsets` trait (`keyboard`)
 //!
 //! Run in headless Google Chrome via:
-//! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-backend-web-runtime --target wasm32-unknown-unknown --test wasm_safe_area`
+//! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-backend-web-runtime --target wasm32-unknown-unknown --test wasm_window_env`
 
 #![cfg(target_arch = "wasm32")]
 
+mod keyboard;
 mod rtl_padding;
 
 use std::cell::Cell;
@@ -79,7 +82,7 @@ fn safe_area_guard_seeds_frame_1_propagates_updates_and_cleans_up_on_drop() {
             assert_eq!(
                 session.frame_id(),
                 FrameId(1),
-                "SafeAreaInsetGuard pre-boot seeding must not trigger an extra frame before Frame 1"
+                "window-environment pre-boot seeding must not trigger an extra frame before Frame 1"
             );
             let readout = root_for_hook
                 .query_selector("[data-testid=\"sa-readout\"]")
@@ -154,7 +157,7 @@ fn safe_area_guard_seeds_frame_1_propagates_updates_and_cleans_up_on_drop() {
     let probe = doc
         .query_selector("[data-nv-safe-area-probe=\"1\"]")
         .expect("query probe")
-        .expect("SafeAreaInsetGuard probe element must be mounted");
+        .expect("window-environment safe-area probe must be mounted");
     assert_eq!(probe.get_attribute("aria-hidden").as_deref(), Some("true"));
 
     // Simulate landscape rotation via `orientationchange`.
@@ -187,7 +190,7 @@ fn safe_area_guard_seeds_frame_1_propagates_updates_and_cleans_up_on_drop() {
         doc.query_selector("[data-nv-safe-area-probe=\"1\"]")
             .expect("query probe after drop")
             .is_none(),
-        "SafeAreaInsetGuard must remove its DOM probe element on drop"
+        "the window environment must remove its DOM probe element on drop"
     );
 
     // Subsequent resize event after teardown must be a harmless no-op.
@@ -292,7 +295,14 @@ fn safe_area_guard_hydrates_ssr_zero_cleanly_to_live_probed_insets() {
     );
     assert_eq!(ctrl.hydration_replaced_count(), 0, "must adopt SSR nodes without replacing");
     assert!(ctrl.hydration_adopted_count() > 0, "must adopt SSR DOM nodes");
-    assert_eq!(ctrl.session().borrow().frame_id(), FrameId(1));
+    // Frame 1 hydrates the server HTML; the deferred browser color scheme then commits one more
+    // frame only when it differs from the server's light default.
+    let prefers_dark = window
+        .match_media("(prefers-color-scheme: dark)")
+        .ok()
+        .flatten()
+        .is_some_and(|q| q.matches());
+    assert_eq!(ctrl.session().borrow().frame_id(), FrameId(if prefers_dark { 2 } else { 1 }));
 
     // Adopted element identity is preserved AND Frame 1 patched both readout and computed padding.
     let live_box_el = root
@@ -397,7 +407,7 @@ fn safe_area_guard_reprobes_on_resume_and_handles_inherited_rtl_asymmetric_notch
         "suspended surface must not apply orientation updates until resumed"
     );
 
-    // Resume surface: SafeAreaInsetGuard must re-probe immediately without waiting for another event.
+    // Resume surface: the window environment must re-probe immediately without waiting for another event.
     ctrl.set_suspended(false);
     assert_eq!(
         readout.text_content().as_deref(),

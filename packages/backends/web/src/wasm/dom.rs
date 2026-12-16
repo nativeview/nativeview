@@ -56,7 +56,6 @@ impl WebBackend {
             .layout_observer
             .attach(container.clone(), backend.event_sinks());
         backend.mount_root = Some(container);
-        backend.attach_visual_viewport_listener();
         backend
     }
 
@@ -73,12 +72,11 @@ impl WebBackend {
     }
 
     /// Immediately tears down all root DOM listeners, key surface registration, native event
-    /// bridges, visual-viewport listeners, and overlay fallback observers for surface unmount.
+    /// bridges, and overlay fallback observers for surface unmount.
     pub fn detach_dom(&mut self) {
         self.delegated_events = None;
         self.layout_observer.detach();
         self.native_event_bridges = crate::native_events::NativeEventBridges::default();
-        self.visual_viewport_tracker = None;
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
         self.box_shapes.clear();

@@ -75,9 +75,6 @@ mod live {
     use super::ClientRect;
 
     #[wasm_bindgen(inline_js = "
-export function nv_supports_dialog_closedby() {
-  return typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
-}
 export function nv_sync_popover_state(el, open, sourceEl) {
   if (!el || !el.isConnected) return;
   try {
@@ -99,7 +96,6 @@ export function nv_toggle_event_closed(ev) {
 }
 ")]
     extern "C" {
-        fn nv_supports_dialog_closedby() -> bool;
         fn nv_sync_popover_state(
             el: &web_sys::Element,
             open: bool,
@@ -244,7 +240,7 @@ export function nv_toggle_event_closed(ev) {
                 || overlay
                     .as_ref()
                     .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
-            let emulated = light_dismiss && !(native_any && nv_supports_dialog_closedby());
+            let emulated = light_dismiss && !(native_any && nativeview_backend_web::web_caps().has(nativeview_backend_web::WebCap::DialogClosedBy));
             track(el, open.then_some(OpenMode { light_dismiss, modal, emulated }), "");
         } else if row.popover().is_some() {
             if super::should_preserve_native_auto_popover(

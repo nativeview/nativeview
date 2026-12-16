@@ -72,8 +72,9 @@
 //!   CSS pseudo-state rules ([`StyleSheetCache`]).
 //! - [`events`]: Per-surface [`WebEventState`], WAI-ARIA arrow-key ownership ([`ArrowOwner`]),
 //!   key dispatch ([`WebKeyDispatcher`]), and pre-hydration event replay.
-//! - [`aria`], [`html`], [`sanitize`], [`document_host`], [`overlay_anchor`], and
-//!   [`visual_viewport`]: Shared WAI-ARIA, HTML escaping, scoping, and viewport utilities.
+//! - [`caps`]: [`WebCaps`], the browser feature bitset probed once per document.
+//! - [`aria`], [`html`], [`sanitize`], [`document_host`], and [`overlay_anchor`]: Shared WAI-ARIA,
+//!   HTML escaping, scoping, and anchoring utilities.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -81,6 +82,7 @@
 #![warn(missing_docs)]
 
 pub mod aria;
+pub mod caps;
 pub mod css;
 pub mod document_host;
 pub mod events;
@@ -94,7 +96,6 @@ pub mod snapshot;
 #[cfg(feature = "ssr")]
 pub mod ssr;
 pub mod table;
-pub mod visual_viewport;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
@@ -138,7 +139,6 @@ use nativeview_abi::hash::HashMap;
 #[cfg(target_arch = "wasm32")]
 use nativeview_abi::NodeId;
 use nativeview_abi::{EventBatchBuf, SurfaceId};
-use nativeview_tables::keyboard::KeyboardInsets;
 use nativeview_engine::Viewport;
 use nativeview_store::{ChangeSet, NodeStore};
 
@@ -231,10 +231,9 @@ pub use table_system::{
     is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, RealizedWebNode, WebStoreRenderer,
     WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR,
 };
-pub use visual_viewport::{
-    effective_bottom_inset, keyboard_insets_from_visual_viewport, KEYBOARD_INSETS_EVENT_NAME,
-    VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
-};
+pub use caps::{ProbeTarget, WebCap, WebCapProbe, WebCaps};
+#[cfg(target_arch = "wasm32")]
+pub use caps::web_caps;
 
 /// Unified Web DOM / WASM / SSR / Hydration [`nativeview_engine::StoreBackend`].
 pub struct WebBackend {
@@ -249,8 +248,6 @@ pub struct WebBackend {
     pub(crate) pending_events: Rc<RefCell<EventBatchBuf>>,
     pub(crate) event_state: Rc<RefCell<WebEventState>>,
     pub(crate) drag_contributors: nativeview_engine::drag::DragPayloadRegistry,
-    pub(crate) keyboard_insets: Rc<Cell<KeyboardInsets>>,
-    pub(crate) on_keyboard_insets: Rc<RefCell<Option<visual_viewport::KeyboardInsetsCallback>>>,
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
     pub(crate) key_hooks: Rc<key_events::WebKeyHooks>,
     #[cfg(feature = "hydrate")]
@@ -281,8 +278,6 @@ pub struct WebBackend {
     pub(crate) dropped_files: Rc<RefCell<nativeview_engine::drag::DroppedFileLru<web_sys::File>>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_event_bridges: native_events::NativeEventBridges,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) visual_viewport_tracker: Option<visual_viewport::VisualViewportTracker>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) created_scratch: nativeview_abi::hash::HashSet<NodeId>,
     #[cfg(target_arch = "wasm32")]
@@ -373,8 +368,6 @@ impl WebBackend {
             pending_events: Rc::new(RefCell::new(EventBatchBuf::new())),
             event_state: Rc::new(RefCell::new(WebEventState::new())),
             drag_contributors: nativeview_engine::drag::DragPayloadRegistry::new(),
-            keyboard_insets: Rc::new(Cell::new(KeyboardInsets::default())),
-            on_keyboard_insets: Rc::new(RefCell::new(None)),
             on_event: Rc::new(RefCell::new(None)),
             key_hooks: Rc::default(),
             #[cfg(feature = "hydrate")]
@@ -403,8 +396,6 @@ impl WebBackend {
             dropped_files: Rc::new(RefCell::new(nativeview_engine::drag::DroppedFileLru::new())),
             #[cfg(target_arch = "wasm32")]
             native_event_bridges: native_events::NativeEventBridges::default(),
-            #[cfg(target_arch = "wasm32")]
-            visual_viewport_tracker: None,
             #[cfg(target_arch = "wasm32")]
             created_scratch: nativeview_abi::hash::HashSet::default(),
             #[cfg(target_arch = "wasm32")]

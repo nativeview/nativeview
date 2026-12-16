@@ -23,6 +23,7 @@ export function nv_document_host(doc, version) {
   h.keyListener ??= null;
   h.replay ??= {};
   h.channels ??= new Map();
+  h.caps ??= null;
   return h;
 }
 export function nv_remove(list, item) {
@@ -91,6 +92,10 @@ extern "C" {
     pub(super) fn set_key_listener(this: &DocumentHost, value: &JsValue);
     #[wasm_bindgen(method, getter)]
     pub(super) fn replay(this: &DocumentHost) -> js_sys::Object;
+    #[wasm_bindgen(method, getter)]
+    fn caps(this: &DocumentHost) -> Option<Array>;
+    #[wasm_bindgen(method, setter)]
+    fn set_caps(this: &DocumentHost, value: &Array);
 }
 
 thread_local! {
@@ -107,6 +112,19 @@ pub(super) fn document_host(doc: &web_sys::Document) -> DocumentHost {
         )));
     }
     host
+}
+
+/// Capability names another module already probed in this document (`__nvHost.caps`).
+pub(crate) fn shared_caps(doc: &web_sys::Document) -> Option<Vec<String>> {
+    document_host(doc)
+        .caps()
+        .map(|names| names.iter().filter_map(|v| v.as_string()).collect())
+}
+
+/// Publishes the probed capability `names` on `__nvHost.caps`.
+pub(crate) fn publish_caps<'a>(doc: &web_sys::Document, names: impl Iterator<Item = &'a str>) {
+    let list: Array = names.map(JsValue::from_str).collect();
+    document_host(doc).set_caps(&list);
 }
 
 /// Drops `mount_id`'s pre-hydration replay drain (an island unmounted before it hydrated): its

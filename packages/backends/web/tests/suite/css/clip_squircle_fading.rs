@@ -136,7 +136,8 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
 /// rounded polygon vertices always, `shape()` geometry only without `clip-path: shape()` support.
 #[test]
 fn clip_path_overlay_only_for_shapes_css_cannot_paint_exactly() {
-    use nativeview_backend_web::css::{SUPPORTS_CLIP_PATH_SHAPE, needs_wasm_clip_path_overlay};
+    use nativeview_backend_web::WebCap;
+    use nativeview_backend_web::css::needs_wasm_clip_path_overlay;
     use nativeview_store::{FlatResource, ValidatedWords};
     use nativeview_tables::{CornerSpec, ShapeCmd, px};
 
@@ -150,7 +151,7 @@ fn clip_path_overlay_only_for_shapes_css_cannot_paint_exactly() {
             shape_fn_supported
         });
         if let Some(cond) = asked {
-            assert_eq!(cond, SUPPORTS_CLIP_PATH_SHAPE);
+            assert_eq!(cond, WebCap::ClipPathShape);
         }
         out
     };

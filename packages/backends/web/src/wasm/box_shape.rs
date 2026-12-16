@@ -15,7 +15,6 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 use nativeview_tables::tables::{Layout, Visual};
 use nativeview_tables::{BoxShape, BoxShapeView};
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::css::box_shape::{
@@ -27,15 +26,6 @@ use crate::wasm::layout_observer::extract_entry_size;
 
 const VECTOR_NS: &str = "http://www.w3.org/2000/svg";
 
-#[wasm_bindgen(inline_js = "
-export function nv_css_supports(cond) {
-  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports(cond);
-}
-")]
-extern "C" {
-    /// `CSS.supports(<supports-condition>)`.
-    fn nv_css_supports(cond: &str) -> bool;
-}
 
 /// Path stroke reading the node's border color custom property, so state and conditional rules
 /// recolor the overlay without a re-render.
@@ -59,15 +49,14 @@ struct TrackedShape {
 }
 
 /// The `nv.res.box_shape` resource `res` when the overlay must render it: as the `clip_path`
-/// (`clip`) or as the `border_shape`, given the cached `CSS.supports` answers.
+/// (`clip`) or as the `border_shape`, given the browser's [`crate::WebCaps`].
 fn overlay_shape<'s>(
     store: &'s NodeStore,
     res: ResourceId,
     clip: bool,
-    supports: &mut Vec<(&'static str, bool)>,
 ) -> Option<BoxShapeView<'s>> {
     let view = active_box_shape(store, res)?;
-    let sup = |cond| css_supports_cached(supports, cond);
+    let sup = |cap| crate::web_caps().has(cap);
     let needed = if clip { needs_wasm_clip_path_overlay(view, sup) } else { needs_wasm_box_shape_overlay(view, sup) };
     needed.then_some(view)
 }
@@ -130,8 +119,6 @@ impl Drop for ActiveShapeObserver {
 pub(crate) struct BoxShapeOverlayManager {
     shared: Rc<RefCell<SharedBoxShapeState>>,
     observer: Option<ActiveShapeObserver>,
-    /// Cached `CSS.supports` answers per `@supports` condition.
-    supports: Vec<(&'static str, bool)>,
 }
 
 impl BoxShapeOverlayManager {
@@ -239,8 +226,8 @@ impl BoxShapeOverlayManager {
             return;
         };
         let (border_res, clip_res) = (vis.border_shape(), vis.clip_path());
-        let border_view = overlay_shape(store, border_res, false, &mut self.supports);
-        let clip_view = overlay_shape(store, clip_res, true, &mut self.supports);
+        let border_view = overlay_shape(store, border_res, false);
+        let clip_view = overlay_shape(store, clip_res, true);
         if border_view.is_none() && clip_view.is_none() {
             if self.remove(id) { dom_shadow.invalidate_attr(id, "style"); }
             return;
@@ -314,14 +301,6 @@ impl BoxShapeOverlayManager {
         self.observer = None;
         if let Ok(mut guard) = self.shared.try_borrow_mut() { guard.element_to_id = None; }
     }
-}
-
-/// `CSS.supports(cond)`, asked once per condition.
-fn css_supports_cached(cache: &mut Vec<(&'static str, bool)>, cond: &'static str) -> bool {
-    if let Some(&(_, ok)) = cache.iter().find(|(c, _)| *c == cond) { return ok; }
-    let ok = nv_css_supports(cond);
-    cache.push((cond, ok));
-    ok
 }
 
 #[inline]

@@ -1,7 +1,8 @@
 use nativeview_backend_web::css::box_shape::{
     BoxShapeWebTier, classify_box_shape_web, native_border_supports_condition,
-    SUPPORTS_BORDER_SHAPE_ROUND, SUPPORTS_CORNER_SHAPE, needs_wasm_box_shape_overlay,
+    needs_wasm_box_shape_overlay,
 };
+use nativeview_backend_web::WebCap;
 use nativeview_backend_web::css::patch::write_row_patch_view_decls;
 use nativeview_backend_web::{
     SHAPE_CHROME_ATTR, WebBackend, write_css_border_shape, write_css_clip_shape, write_path_data,
@@ -42,7 +43,7 @@ fn css_and_svg_emitters_cover_all_box_shapes_and_tiers() {
 
     assert_eq!(classify_box_shape_web(check_view), BoxShapeWebTier::CustomHybrid);
     assert!(needs_wasm_box_shape_overlay(check_view, |_| false));
-    assert!(needs_wasm_box_shape_overlay(check_view, |c| c != SUPPORTS_BORDER_SHAPE_ROUND));
+    assert!(needs_wasm_box_shape_overlay(check_view, |c| c != WebCap::BorderShapeRound));
     assert!(!needs_wasm_box_shape_overlay(check_view, |_| true));
 
     // Heterogeneous vertex radii always need the WASM overlay even when `border-shape` is supported.
@@ -71,9 +72,9 @@ fn css_and_svg_emitters_cover_all_box_shapes_and_tiers() {
     let mixed_words = as_view_words(mixed);
     let mixed_view = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&mixed_words).unwrap());
     assert_eq!(classify_box_shape_web(mixed_view), BoxShapeWebTier::CustomHybrid);
-    assert_eq!(native_border_supports_condition(mixed_view), Some("(corner-shape:scoop)"));
+    assert_eq!(native_border_supports_condition(mixed_view), Some(WebCap::CornerShape));
     assert!(needs_wasm_box_shape_overlay(mixed_view, |_| false));
-    assert!(!needs_wasm_box_shape_overlay(mixed_view, |c| c == SUPPORTS_CORNER_SHAPE));
+    assert!(!needs_wasm_box_shape_overlay(mixed_view, |c| c == WebCap::CornerShape));
 
     let mut mixed_clip = String::new();
     assert!(write_css_clip_shape(mixed_view, &mut mixed_clip));

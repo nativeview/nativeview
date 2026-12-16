@@ -2,7 +2,6 @@
 //! scoping, DOM focus, and scroll-into-view for the `wasm32` controller. Every decision is a
 //! pure [`crate::rules`] call over facts read here.
 
-use std::sync::OnceLock;
 
 use js_sys::{Function, Reflect};
 use nativeview_backend_web::parse_dom_node_id;
@@ -436,15 +435,7 @@ fn dom_focus_of(el: &web_sys::Element) -> DomFocus {
 /// `scrollIntoView` options and CSSOM `scroll-behavior` shipped together (Chromium 61); older
 /// TV engines (Tizen 3-4: Chromium 47-56) coerce the options object to `true` (align to top).
 fn supports_scroll_into_view_options() -> bool {
-    static SUPPORTED: OnceLock<bool> = OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
-        document()
-            .and_then(|d| d.document_element())
-            .and_then(|root| Reflect::get(&root, &JsValue::from_str("style")).ok())
-            .is_some_and(|style| {
-                Reflect::has(&style, &JsValue::from_str("scrollBehavior")).unwrap_or(false)
-            })
-    })
+    nativeview_backend_web::web_caps().has(nativeview_backend_web::WebCap::SmoothScroll)
 }
 
 /// Scrolls every scroll container of `el` the minimum needed to show it.

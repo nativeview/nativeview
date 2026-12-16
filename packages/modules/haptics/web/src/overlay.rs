@@ -164,27 +164,9 @@ mod dom {
         {
             return b;
         }
-        let has_switch = js_sys::Reflect::get(&global, &JsValue::from_str("HTMLInputElement"))
-            .ok()
-            .filter(|v| !v.is_undefined() && !v.is_null())
-            .and_then(|ctor| js_sys::Reflect::get(&ctor, &JsValue::from_str("prototype")).ok())
-            .filter(|v| v.is_object())
-            .is_some_and(|proto| {
-                js_sys::Reflect::has(&proto, &JsValue::from_str("switch")).unwrap_or(false)
-            });
-        let Some(nav) = js_sys::Reflect::get(&global, &JsValue::from_str("navigator"))
-            .ok()
-            .filter(|v| v.is_object())
-        else {
-            return false;
-        };
-        let has_vibrate =
-            js_sys::Reflect::has(&nav, &JsValue::from_str("vibrate")).unwrap_or(false);
-        let touch_points = js_sys::Reflect::get(&nav, &JsValue::from_str("maxTouchPoints"))
-            .ok()
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0);
-        has_switch && !has_vibrate && touch_points > 0.0
+        use nativeview_backend_web::WebCap;
+        let caps = nativeview_backend_web::web_caps();
+        caps.has(WebCap::InputSwitch) && !caps.has(WebCap::Vibrate) && caps.has(WebCap::Touch)
     }
 
     fn create_overlay(doc: &web_sys::Document) -> Option<web_sys::Element> {

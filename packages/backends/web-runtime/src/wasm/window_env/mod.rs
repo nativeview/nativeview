@@ -1,0 +1,133 @@
+//! The browser window environment a surface reads as traits: safe-area insets
+//! (`env(safe-area-inset-*)`), soft-keyboard insets ([`keyboard`]) and the preferred color scheme
+//! (`prefers-color-scheme`).
+//!
+//! One source samples all three, keeps the last delivered [`WindowEnv`], and hands only what
+//! changed to the session: inset changes as one canonical `SERVICE_WINDOW` host-event batch
+//! (`NV_EVENT_WINDOW_SAFE_AREA_INSETS`, `NV_EVENT_WINDOW_KEYBOARD_INSETS`, the records every other
+//! host sends), the color scheme through the session's color-scheme input. Before Frame 1 the
+//! values are seeded without a frame; afterwards one frame commits all changes of a sample.
+
+pub mod keyboard;
+#[cfg(target_arch = "wasm32")]
+mod live;
+#[cfg(test)]
+mod tests;
+
+use nativeview_abi::{
+    ColorScheme, NvHostEventBatchBuilder, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
+};
+use nativeview_interop::SafeAreaInsets;
+use nativeview_tables::keyboard::KeyboardInsets;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use live::{WindowEnvGuard, WindowEnvHandle};
+
+/// Maps a `(prefers-color-scheme: dark)` match to [`ColorScheme`].
+#[inline]
+pub const fn color_scheme_from_dark_match(matches_dark: bool) -> ColorScheme {
+    if matches_dark {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    }
+}
+
+/// Parses a CSS pixel value string (e.g. `"59px"`, `"0px"`) into a finite non-negative `f32`.
+#[inline]
+pub(crate) fn parse_css_px(raw: &str) -> f32 {
+    let trimmed = raw.trim();
+    let num = trimmed.strip_suffix("px").unwrap_or(trimmed).trim();
+    match nativeview_abi::num::parse_f32(num) {
+        Some(v) if v.is_finite() && v > 0.0 => v,
+        _ => 0.0,
+    }
+}
+
+/// One sample of the browser window environment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowEnv {
+    /// `env(safe-area-inset-*)`.
+    pub safe_area: SafeAreaInsets,
+    /// Soft-keyboard occlusion.
+    pub keyboard: KeyboardInsets,
+    /// `prefers-color-scheme`; `None` until delivered (SSR hydration defers it past Frame 1 so
+    /// the hydrated tree matches the server HTML).
+    pub color_scheme: Option<ColorScheme>,
+}
+
+impl WindowEnv {
+    /// What a session assumes before the first delivery.
+    pub const INITIAL: Self = Self {
+        safe_area: SafeAreaInsets::ZERO,
+        keyboard: KeyboardInsets::HIDDEN,
+        color_scheme: None,
+    };
+}
+
+/// Which [`WindowEnv`] fields an event invalidates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EnvSignals(u8);
+
+impl EnvSignals {
+    /// Nothing.
+    pub const NONE: Self = Self(0);
+    /// [`WindowEnv::safe_area`].
+    pub const SAFE_AREA: Self = Self(1);
+    /// [`WindowEnv::keyboard`].
+    pub const KEYBOARD: Self = Self(2);
+    /// [`WindowEnv::color_scheme`].
+    pub const COLOR_SCHEME: Self = Self(4);
+    /// Every field.
+    pub const ALL: Self = Self(7);
+
+    /// `self ∪ other`.
+    #[inline]
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// `self \ other`.
+    #[inline]
+    #[must_use]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// Whether every signal of `other` is in `self`.
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// Whether no signal is set.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// The `SERVICE_WINDOW` host-event batch carrying the inset fields of `next` that differ from
+/// `prev` (`None` when the insets are unchanged). Safe area precedes keyboard, as on native hosts.
+pub fn encode_inset_changes(prev: &WindowEnv, next: &WindowEnv) -> Option<Vec<u8>> {
+    let safe_area = next.safe_area.sanitized();
+    let safe_area_changed = safe_area != prev.safe_area.sanitized();
+    let keyboard_changed = next.keyboard != prev.keyboard;
+    if !safe_area_changed && !keyboard_changed {
+        return None;
+    }
+    let mut builder = NvHostEventBatchBuilder::with_capacity(96);
+    if safe_area_changed {
+        builder
+            .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &safe_area.to_le_bytes())
+            .ok()?;
+    }
+    if keyboard_changed {
+        builder
+            .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &next.keyboard.to_le_bytes())
+            .ok()?;
+    }
+    Some(builder.into_bytes())
+}

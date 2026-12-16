@@ -10,6 +10,8 @@ use nativeview_tables::{
     PolyVerticesView, ShapeCmd, ShapeCmdsView, emit_box_shape, emit_box_shape_view,
 };
 
+use crate::caps::WebCap;
+
 use super::resolved_style::ResolvedNodeStyle;
 use super::tokens::write_semantic_color_var;
 use super::{CssClassNaming, WriteCss, format_plugin_class};
@@ -17,17 +19,6 @@ use super::{CssClassNaming, WriteCss, format_plugin_class};
 /// Attribute marking the backend-managed internal vector border overlay child so child-slot
 /// reconciliation and SSR hydration strictly ignore it.
 pub const SHAPE_CHROME_ATTR: &str = "data-nv-shape-chrome";
-/// CSS `@supports` condition for native `corner-shape`.
-pub const SUPPORTS_CORNER_SHAPE: &str = "(corner-shape:scoop)";
-/// CSS `@supports` condition for native `border-shape`.
-pub const SUPPORTS_BORDER_SHAPE: &str = "(border-shape:polygon(0 0))";
-/// CSS `@supports` condition for native `border-shape: polygon(round ...)`.
-pub const SUPPORTS_BORDER_SHAPE_ROUND: &str =
-    "(border-shape:polygon(round 1px, 0 0, 100% 0, 0 100%))";
-/// CSS `@supports` condition for native `border-shape: shape(...)`.
-pub const SUPPORTS_BORDER_SHAPE_PATH: &str = "(border-shape:shape(from 0px 0px, line to 1px 1px, close))";
-/// CSS `@supports` condition for `clip-path: shape(...)`.
-pub const SUPPORTS_CLIP_PATH_SHAPE: &str = "(clip-path:shape(from 0px 0px, line to 1px 1px, close))";
 /// Custom property carrying a [`BoxShapeWebTier::CustomHybrid`] node's border color: the
 /// rectangular CSS border stays transparent, and the native `border-shape` upgrade and the vector
 /// overlay stroke read the color from here, so state and conditional rules recolor it.
@@ -66,19 +57,19 @@ pub fn classify_box_shape_web(shape: BoxShapeView<'_>) -> BoxShapeWebTier {
     }
 }
 
-/// Returns the `@supports` feature-query condition under which a browser natively paints borders
+/// Returns the [`WebCap`] (its `@supports` condition) under which a browser natively paints borders
 /// along a [`BoxShapeWebTier::CustomHybrid`] shape without needing the WASM overlay.
 #[inline]
-pub fn native_border_supports_condition(shape: BoxShapeView<'_>) -> Option<&'static str> {
+pub fn native_border_supports_condition(shape: BoxShapeView<'_>) -> Option<WebCap> {
     if classify_box_shape_web(shape) != BoxShapeWebTier::CustomHybrid { return None; }
     match shape {
-        BoxShapeView::Rect { .. } => Some(SUPPORTS_CORNER_SHAPE),
+        BoxShapeView::Rect { .. } => Some(WebCap::CornerShape),
         BoxShapeView::RoundedPolygon(verts) => {
-            uniform_sharp_radius(verts).map(|r| if r <= 1e-3 { SUPPORTS_BORDER_SHAPE } else { SUPPORTS_BORDER_SHAPE_ROUND })
+            uniform_sharp_radius(verts).map(|r| if r <= 1e-3 { WebCap::BorderShape } else { WebCap::BorderShapeRound })
         }
-        BoxShapeView::Inset { corners, .. } if !all_round(corners) => Some(SUPPORTS_BORDER_SHAPE_PATH),
-        BoxShapeView::Circle { .. } | BoxShapeView::Ellipse { .. } | BoxShapeView::Inset { .. } => Some(SUPPORTS_BORDER_SHAPE),
-        BoxShapeView::Path(_) => Some(SUPPORTS_BORDER_SHAPE_PATH),
+        BoxShapeView::Inset { corners, .. } if !all_round(corners) => Some(WebCap::BorderShapePath),
+        BoxShapeView::Circle { .. } | BoxShapeView::Ellipse { .. } | BoxShapeView::Inset { .. } => Some(WebCap::BorderShape),
+        BoxShapeView::Path(_) => Some(WebCap::BorderShapePath),
         BoxShapeView::None | BoxShapeView::Capsule => None,
     }
 }
@@ -103,9 +94,9 @@ fn all_round(corners: [CornerSpec; 4]) -> bool {
 ///
 /// Exact complement of [`native_border_supports_condition`].
 #[inline]
-pub fn needs_wasm_box_shape_overlay(shape: BoxShapeView<'_>, supports: impl FnOnce(&'static str) -> bool) -> bool {
+pub fn needs_wasm_box_shape_overlay(shape: BoxShapeView<'_>, supports: impl FnOnce(WebCap) -> bool) -> bool {
     classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid
-        && native_border_supports_condition(shape).is_none_or(|cond| !supports(cond))
+        && native_border_supports_condition(shape).is_none_or(|cap| !supports(cap))
 }
 
 /// Returns `true` when CSS `clip-path` cannot paint `Visual::clip_path` `shape` exactly, so the live
@@ -113,15 +104,15 @@ pub fn needs_wasm_box_shape_overlay(shape: BoxShapeView<'_>, supports: impl FnOn
 /// `polygon()` has no vertex rounding), or `shape()` (custom corners, paths) where the browser
 /// lacks it per `supports`.
 #[inline]
-pub fn needs_wasm_clip_path_overlay(shape: BoxShapeView<'_>, supports: impl FnOnce(&'static str) -> bool) -> bool {
+pub fn needs_wasm_clip_path_overlay(shape: BoxShapeView<'_>, supports: impl FnOnce(WebCap) -> bool) -> bool {
     match shape {
         BoxShapeView::RoundedPolygon(verts) => {
             verts.len() >= 3 && (0..verts.len()).any(|i| verts.get(i).is_some_and(|v| v.radius > 1e-3))
         }
         BoxShapeView::Rect { corners } | BoxShapeView::Inset { corners, .. } if !all_round(corners) => {
-            !supports(SUPPORTS_CLIP_PATH_SHAPE)
+            !supports(WebCap::ClipPathShape)
         }
-        BoxShapeView::Path(cmds) => !cmds.is_empty() && !supports(SUPPORTS_CLIP_PATH_SHAPE),
+        BoxShapeView::Path(cmds) => !cmds.is_empty() && !supports(WebCap::ClipPathShape),
         _ => false,
     }
 }
@@ -171,7 +162,13 @@ pub(crate) fn push_border_shape_supports_rule(
     out: &mut ResolvedNodeStyle,
 ) {
     let Some(vis) = store.try_row::<Visual>(id).filter(|v| !v.border_shape().is_none()) else { return };
-    let Some(cond) = store.resource::<BoxShapeRes>(vis.border_shape()).and_then(native_border_supports_condition) else { return };
+    let Some(cond) = store
+        .resource::<BoxShapeRes>(vis.border_shape())
+        .and_then(native_border_supports_condition)
+        .and_then(WebCap::css_condition)
+    else {
+        return;
+    };
     let decls = if vis.clip_path().is_none() {
         "border-color:var(--nv-bs-bc);clip-path:none;"
     } else {

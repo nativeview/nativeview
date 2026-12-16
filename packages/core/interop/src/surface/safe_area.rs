@@ -273,6 +273,18 @@ impl SafeAreaInsets {
         }
     }
 
+    /// Encodes the sanitized insets into the canonical 16-byte little-endian
+    /// `NV_EVENT_WINDOW_SAFE_AREA_INSETS` payload (`top, right, bottom, left`).
+    #[inline]
+    #[must_use]
+    pub const fn to_le_bytes(self) -> [u8; 16] {
+        let s = self.sanitized();
+        let (t, r, b, l) = (s.top.to_le_bytes(), s.right.to_le_bytes(), s.bottom.to_le_bytes(), s.left.to_le_bytes());
+        [
+            t[0], t[1], t[2], t[3], r[0], r[1], r[2], r[3], b[0], b[1], b[2], b[3], l[0], l[1], l[2], l[3],
+        ]
+    }
+
     #[inline]
     pub(crate) fn validate(self) -> Result<(), InteropError> {
         if self.top.is_finite()

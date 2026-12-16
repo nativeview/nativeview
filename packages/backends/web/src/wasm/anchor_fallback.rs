@@ -23,8 +23,8 @@ use nativeview_tables::tables::{
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::prelude::wasm_bindgen;
 
+use crate::caps::WebCap;
 use crate::css::write_px;
 use crate::events::DomListenerGuard;
 use crate::overlay_anchor::{
@@ -33,23 +33,6 @@ use crate::overlay_anchor::{
     side_css_keyword,
 };
 
-#[wasm_bindgen(inline_js = "
-export function nv_supports_css_anchor() {
-  return typeof CSS !== 'undefined'
-    && typeof CSS.supports === 'function'
-    && CSS.supports('anchor-name', '--a')
-    && CSS.supports('position-area', 'bottom center');
-}
-export function nv_supports_css_anchored_queries() {
-  return typeof CSS !== 'undefined'
-    && typeof CSS.supports === 'function'
-    && CSS.supports('container-type', 'anchored');
-}
-")]
-extern "C" {
-    fn nv_supports_css_anchor() -> bool;
-    fn nv_supports_css_anchored_queries() -> bool;
-}
 
 fn clear_fallback_styles(el: &web_sys::Element) {
     let _ = el.remove_attribute("data-nv-anchor-fallback");
@@ -121,8 +104,8 @@ pub(crate) struct OverlayAnchorFallbackManager {
 impl Default for OverlayAnchorFallbackManager {
     fn default() -> Self {
         Self {
-            supports_css_anchor: nv_supports_css_anchor(),
-            supports_css_anchored_queries: nv_supports_css_anchored_queries(),
+            supports_css_anchor: crate::web_caps().has(WebCap::AnchorPositioning),
+            supports_css_anchored_queries: crate::web_caps().has(WebCap::AnchoredContainerQueries),
             entries: Rc::new(RefCell::new(HashMap::default())),
             anchor_index: AnchorIndex::new(),
             dfs_stack: Vec::new(),

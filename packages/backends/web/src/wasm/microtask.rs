@@ -22,11 +22,7 @@ export function nv_web_queue_microtask(id, cb) {
     pendingMicrotasks.delete(id);
     try { fn(); } catch (_) {}
   };
-  if (typeof queueMicrotask === 'function') {
-    queueMicrotask(run);
-  } else {
-    Promise.resolve().then(run);
-  }
+  queueMicrotask(run);
 }
 export function nv_web_queue_macrotask(id, cb) {
   const timerId = setTimeout(() => {
@@ -50,11 +46,7 @@ export function nv_web_pending_microtask_count() {
 }
 export function nv_web_schedule_reap(cb) {
   const run = () => { try { cb(); } catch (_) {} };
-  if (typeof queueMicrotask === 'function') {
-    queueMicrotask(run);
-  } else {
-    Promise.resolve().then(run);
-  }
+  queueMicrotask(run);
 }
 ")]
 extern "C" {

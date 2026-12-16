@@ -11,7 +11,6 @@ use wasm_bindgen::prelude::*;
 
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 use crate::wasm_controller::WebSurfaceController;
-use crate::wasm::color_scheme::ColorSchemeGuard;
 #[cfg(feature = "multi-window")]
 pub(crate) use crate::wasm::registry::primary_surface_id_if_mounted;
 pub(crate) use crate::wasm::registry::{
@@ -21,7 +20,7 @@ pub(crate) use crate::wasm::registry::{
 pub use crate::wasm::registry::{
     active_shell_count_raw, active_surface_ids_raw, remove_active_shell,
 };
-use crate::wasm::safe_area::SafeAreaInsetGuard;
+use crate::wasm::window_env::{EnvSignals, WindowEnvGuard};
 #[cfg(feature = "dev")]
 use crate::wasm_hotreload::connect_hot_reload;
 #[cfg(feature = "multi-window")]
@@ -327,29 +326,18 @@ where
         }
     }
 
-    // Install the safe-area probe before `run_boot_pump` so Frame 1 mounts/hydrates with the
-    // real browser `env(safe-area-inset-*)` values instead of rendering `ZERO` and reflowing on Frame 2.
-    let safe_area_guard = SafeAreaInsetGuard::install(
+    // Install the window environment before `run_boot_pump` so Frame 1 mounts with the real
+    // safe-area and keyboard insets (no `ZERO` Frame 1 and reflow on Frame 2). CSR seeds the
+    // color scheme too (no light flash); SSR hydration defers it past Frame 1 so the hydrated tree
+    // matches the server HTML.
+    let window_env = WindowEnvGuard::install(
         &window,
         &session,
         Rc::clone(&suspended),
         async_wake.handle(),
+        if should_hydrate { EnvSignals::COLOR_SCHEME } else { EnvSignals::NONE },
     );
-    let safe_area_probe = safe_area_guard.as_ref().map(SafeAreaInsetGuard::handle);
-
-    // For CSR boots, seed `(prefers-color-scheme: dark)` before Frame 1 to avoid a light flash.
-    // For SSR hydration, install immediately after `run_boot_pump` so the hydrated tree matches
-    // server-rendered HTML before applying the client's dark/light preference.
-    let mut color_scheme_guard = if !should_hydrate {
-        ColorSchemeGuard::install(
-            &window,
-            &session,
-            Rc::clone(&suspended),
-            async_wake.handle(),
-        )
-    } else {
-        None
-    };
+    let window_env_handle = window_env.handle();
 
     {
         let mut guard = session.borrow_mut();
@@ -362,14 +350,7 @@ where
             t.schedule_debounced();
         }
     }
-    if color_scheme_guard.is_none() {
-        color_scheme_guard = ColorSchemeGuard::install(
-            &window,
-            &session,
-            Rc::clone(&suspended),
-            async_wake.handle(),
-        );
-    }
+    window_env_handle.release_deferred(&session, &async_wake.handle());
     let _ = container.set_attribute("data-nv-live", "1");
 
     let (guards, on_teardown) = if let Some(attach) = hooks.on_attach_guards.take() {
@@ -433,8 +414,7 @@ where
             #[cfg(feature = "dev")]
             _hot_reload: hot_reload,
             _resize_listener: resize_listener,
-            _safe_area_guard: safe_area_guard,
-            _color_scheme_guard: color_scheme_guard,
+            window_env,
             _visibility_pressure: visibility_pressure,
             _snapshot_guard: snapshot_guard,
             _async_wake: async_wake,
@@ -453,7 +433,7 @@ where
         generation,
         restored_from_snapshot,
         suspended,
-        safe_area_probe,
+        window_env: window_env_handle,
         async_wake: wake_for_ctrl,
         session,
         snapshot_trigger,

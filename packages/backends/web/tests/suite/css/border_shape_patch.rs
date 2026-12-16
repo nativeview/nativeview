@@ -1,9 +1,8 @@
 //! Web W2 `border_shape` cascade: `@supports` upgrade specificity, `--nv-bs-bc` border-color
 //! plumbing through state/responsive patches, shape resets, and native `border-shape` gating.
 
-use nativeview_backend_web::css::box_shape::{
-    SUPPORTS_BORDER_SHAPE_PATH, native_border_supports_condition,
-};
+use nativeview_backend_web::css::box_shape::native_border_supports_condition;
+use nativeview_backend_web::WebCap;
 use nativeview_backend_web::{WebBackend, write_css_border_shape, write_css_clip_shape};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId, Rgba, RowPatch, ValidatedWords};
@@ -146,14 +145,14 @@ fn path_and_non_round_inset_shapes_use_shape_function_gating() {
         ShapeCmd::LineTo(px(0.0), pct(100.0)),
         ShapeCmd::Close,
     ]);
-    with_view(path, |v| assert_eq!(native_border_supports_condition(v), Some(SUPPORTS_BORDER_SHAPE_PATH)));
+    with_view(path, |v| assert_eq!(native_border_supports_condition(v), Some(WebCap::BorderShapePath)));
 
     let bevel_inset = BoxShape::Inset {
         top: px(4.0), right: px(4.0), bottom: px(4.0), left: px(4.0),
         corners: [CornerSpec::bevel(10.0); 4],
     };
     with_view(bevel_inset.clone(), |v| {
-        assert_eq!(native_border_supports_condition(v), Some(SUPPORTS_BORDER_SHAPE_PATH));
+        assert_eq!(native_border_supports_condition(v), Some(WebCap::BorderShapePath));
         let mut clip = String::new();
         assert!(write_css_clip_shape(v, &mut clip));
         assert_eq!(

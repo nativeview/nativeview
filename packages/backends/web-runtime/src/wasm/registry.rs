@@ -10,8 +10,7 @@ use wasm_bindgen::JsValue;
 
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 use crate::session_host::defer_session_unbind_host;
-use crate::wasm::color_scheme::ColorSchemeGuard;
-use crate::wasm::safe_area::SafeAreaInsetGuard;
+use crate::wasm::window_env::WindowEnvGuard;
 #[cfg(feature = "dev")]
 use crate::wasm_hotreload::HotReloadSocket;
 use crate::wasm_snapshot::{SnapshotPersistenceGuard, SnapshotTrigger};
@@ -29,8 +28,7 @@ pub(crate) struct ActiveShell {
     #[cfg(feature = "dev")]
     pub(crate) _hot_reload: Option<HotReloadSocket>,
     pub(crate) _resize_listener: Option<WindowResizeListener>,
-    pub(crate) _safe_area_guard: Option<SafeAreaInsetGuard>,
-    pub(crate) _color_scheme_guard: Option<ColorSchemeGuard>,
+    pub(crate) window_env: WindowEnvGuard,
     pub(crate) _visibility_pressure: Option<VisibilityMemoryPressureGuard>,
     pub(crate) _snapshot_guard: Option<SnapshotPersistenceGuard>,
     pub(crate) _async_wake: WebAsyncWakeGuard,
@@ -135,21 +133,15 @@ pub(crate) fn pump_surface_async_work(
         Some((
             Rc::clone(&active.session),
             active.snapshot_trigger.clone(),
-            active._safe_area_guard.as_ref().map(SafeAreaInsetGuard::handle),
-            active._color_scheme_guard.as_ref().map(ColorSchemeGuard::handle),
+            active.window_env.handle(),
         ))
     });
-    let Some((session, snapshot_trigger, safe_area_probe, color_scheme_probe)) = target else {
+    let Some((session, snapshot_trigger, window_env)) = target else {
         return PumpNext::Done;
     };
     match session.try_borrow_mut() {
         Ok(mut guard) => {
-            if let Some(ref probe) = safe_area_probe {
-                probe.flush_pending_reprobe(&mut guard);
-            }
-            if let Some(ref probe) = color_scheme_probe {
-                probe.flush_pending_reprobe(&mut guard);
-            }
+            window_env.flush_pending(&mut guard);
             let ev_rendered = match guard.pump_events() {
                 Ok(timing) => timing.is_some(),
                 Err(err) => {

@@ -17,7 +17,7 @@
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use js_sys::{Object, Reflect};
+use js_sys::Object;
 use nativeview_backend_web::document_host::create_style_element;
 use nativeview_engine::LayoutRect;
 use wasm_bindgen::JsValue;
@@ -65,7 +65,7 @@ impl Lifted {
         let placeholder = placeholder(&doc, rect, placement)?;
         parent.insert_before(&placeholder, Some(el)).ok()?;
         let _ = el.set_attribute(LIFT_ATTR, "");
-        let popover = Reflect::has(el, &JsValue::from_str("showPopover")).unwrap_or(false)
+        let popover = nativeview_backend_web::web_caps().has(nativeview_backend_web::WebCap::Popover)
             && el.set_attribute("popover", "manual").is_ok()
             && call0(el, "showPopover")
             // A cancelled `beforetoggle` leaves it closed.
