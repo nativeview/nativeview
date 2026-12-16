@@ -22,6 +22,7 @@ use nativeview_abi::NV_GUEST_ABI_VERSION;
 use nativeview_cli::manifest::NvManifest;
 use serde::{Deserialize, Serialize};
 
+use super::options::{append_wasm_rustflag, WASM_TARGET_RUSTFLAGS_ENV};
 use super::target::{ResolvedBuildPlan, WASM_TARGET};
 use crate::cargo_env::sdk::sha256_file_hex;
 use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, BuildProfile};
@@ -35,6 +36,12 @@ pub(crate) const WASM_GUEST_META_FILENAME: &str = "wasm-guest-meta.json";
 pub(crate) const WASM_GUEST_FEATURE: &str = "wasm-guest";
 /// Brotli compression quality used for precompressed `.wasm.br` sidecars.
 pub(crate) const BROTLI_QUALITY: &str = "11";
+/// Initial linear memory linker flag (16 MiB = 256 pages) for `wasm-guest` artifacts.
+///
+/// Prevents repeated `memory.grow` `_platform_memmove` stalls in JavaScriptCore during render
+/// while staying well under the 64 MiB sandbox cap and adding zero bytes to the `.wasm` binary
+/// (linear memory is zero-initialized).
+pub(crate) const WASM_GUEST_INITIAL_MEMORY_FLAG: &str = "-C link-arg=--initial-memory=16777216";
 
 /// Compression-tuned `wasm-opt` pass list (`docs/research/wasm-size/toolchain.md` §5),
 /// single-sourced in `nativeview_web_pack::wasm_opt`.
@@ -188,17 +195,28 @@ fn next_temp_path(out_dir: &Path, stem: &str) -> PathBuf {
     out_dir.join(format!(".{stem}.tmp-{}-{seq}", std::process::id()))
 }
 
-/// Builds the Cargo [`BuildArtifactSpec`] for a Companion WASM guest (`wasm32-unknown-unknown`).
+/// Appends `-C link-arg=--initial-memory=16777216` to an existing `RUSTFLAGS` string unless an
+/// explicit `--initial-memory` linker flag is already configured.
+pub(crate) fn append_wasm_initial_memory_flag(existing: Option<&str>) -> String {
+    append_wasm_rustflag(existing, WASM_GUEST_INITIAL_MEMORY_FLAG, "--initial-memory")
+}
+
+/// Builds the Cargo [`BuildArtifactSpec`] for a Companion WASM guest (`wasm32-unknown-unknown`)
+/// using explicit `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS` / `RUSTFLAGS` inputs.
 ///
 /// Always passes `--no-default-features` so browser (`web`/`web-dom`/`wasm-bindgen`) or native
 /// defaults never leak into the guest binary. Enables `--features wasm-guest` when the package
-/// explicitly declares it under `[features]`, plus any unique `extra_features`. Uses
-/// [`BuildProfile::NvSize`] (`--profile nv-size` + `strip="debuginfo"` for `wasm32`) by default on
-/// release builds so `target/wasm32-unknown-unknown/release/` is never invalidated.
-pub(crate) fn app_wasm_guest_spec(
+/// explicitly declares it under `[features]`, plus any unique `extra_features`. Sets a 16 MiB
+/// initial linear memory (`--initial-memory=16777216`) so `dlmalloc` avoids repeated `memory.grow`
+/// copies in JSC. Uses [`BuildProfile::NvSize`] (`--profile nv-size` + `strip="debuginfo"` for
+/// `wasm32`) by default on release builds so `target/wasm32-unknown-unknown/release/` is never
+/// invalidated.
+pub(crate) fn app_wasm_guest_spec_with_env(
     app: &AppContext,
     profile: BuildProfile,
     extra_features: &[String],
+    target_rustflags: Option<&str>,
+    rustflags: Option<&str>,
 ) -> BuildArtifactSpec {
     let mut features = Vec::new();
     if app.has_wasm_guest_feature {
@@ -208,6 +226,14 @@ pub(crate) fn app_wasm_guest_spec(
         if !features.iter().any(|existing| existing == f) {
             features.push(f.clone());
         }
+    }
+    let mut env = BTreeMap::new();
+    env.insert(
+        WASM_TARGET_RUSTFLAGS_ENV.to_owned(),
+        append_wasm_initial_memory_flag(target_rustflags),
+    );
+    if let Some(rf) = rustflags.map(str::trim).filter(|s| !s.is_empty()) {
+        env.insert("RUSTFLAGS".to_owned(), append_wasm_initial_memory_flag(Some(rf)));
     }
     BuildArtifactSpec {
         manifest_path: Some(app.manifest_path.clone()),
@@ -224,9 +250,26 @@ pub(crate) fn app_wasm_guest_spec(
         custom_profile: None,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
-        env: BTreeMap::new(),
+        env,
         expected_suffix: ".wasm".to_owned(),
     }
+}
+
+/// Builds the Cargo [`BuildArtifactSpec`] for a Companion WASM guest (`wasm32-unknown-unknown`).
+pub(crate) fn app_wasm_guest_spec(
+    app: &AppContext,
+    profile: BuildProfile,
+    extra_features: &[String],
+) -> BuildArtifactSpec {
+    let target_rustflags = env::var(WASM_TARGET_RUSTFLAGS_ENV).ok();
+    let rustflags = env::var("RUSTFLAGS").ok();
+    app_wasm_guest_spec_with_env(
+        app,
+        profile,
+        extra_features,
+        target_rustflags.as_deref(),
+        rustflags.as_deref(),
+    )
 }
 
 /// Formats the deterministic `--dry-run` build plan for `--target wasm-guest`.

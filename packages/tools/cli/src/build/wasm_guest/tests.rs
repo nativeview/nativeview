@@ -11,9 +11,11 @@ use nativeview_cli::manifest::{LinkMode, NvManifest};
 use tempfile::tempdir;
 
 use super::{
-    app_wasm_guest_spec, post_process_wasm_guest, safe_cli_path, validate_lib_name, ExternalTool,
-    WasmGuestMetadata, WasmGuestPostProcessOptions, WASM_GUEST_FEATURE, WASM_GUEST_META_FILENAME,
+    app_wasm_guest_spec, app_wasm_guest_spec_with_env, post_process_wasm_guest, safe_cli_path,
+    validate_lib_name, ExternalTool, WasmGuestMetadata, WasmGuestPostProcessOptions,
+    WASM_GUEST_FEATURE, WASM_GUEST_INITIAL_MEMORY_FLAG, WASM_GUEST_META_FILENAME,
 };
+use crate::build::options::WASM_TARGET_RUSTFLAGS_ENV;
 use crate::build::apple::ios_device::IosDeviceBuildOptions;
 use crate::build::pipeline::{
     ensure_matching_host_os, filter_platform_for_target, resolve_target_and_shell,
@@ -136,16 +138,48 @@ fn target_parsing_shell_validation_cli_and_out_dir() {
 fn cargo_spec_strips_default_features_uses_nv_size_profile_and_never_enables_web() {
     // Package without an explicit `wasm-guest` feature: `--no-default-features` only.
     let app_plain = sample_app(false);
-    let dbg_spec = app_wasm_guest_spec(&app_plain, BuildProfile::Debug, &[]);
+    let dbg_spec = app_wasm_guest_spec_with_env(&app_plain, BuildProfile::Debug, &[], None, None);
     assert_eq!(dbg_spec.target_triple.as_deref(), Some(WASM_TARGET));
     assert!(dbg_spec.no_default_features);
     assert!(dbg_spec.features.is_empty());
     assert_eq!(dbg_spec.profile, BuildProfile::Debug);
-    assert!(dbg_spec.env.is_empty());
+    assert_eq!(
+        dbg_spec.env.get(WASM_TARGET_RUSTFLAGS_ENV).map(String::as_str),
+        Some(WASM_GUEST_INITIAL_MEMORY_FLAG)
+    );
+    assert!(!dbg_spec.env.contains_key("RUSTFLAGS"));
     let dbg_args = dbg_spec.cargo_args();
     assert!(dbg_args.contains(&"--no-default-features".to_owned()));
     assert!(!dbg_args.contains(&"--features".to_owned()));
     assert!(!dbg_args.iter().any(|a| a == "web" || a == "web-dom"));
+
+    // Preserves existing target/global RUSTFLAGS and never duplicates `--initial-memory`.
+    let merged = app_wasm_guest_spec_with_env(
+        &app_plain,
+        BuildProfile::NvSize,
+        &[],
+        Some("-C target-feature=+simd128"),
+        Some("-D warnings"),
+    );
+    assert_eq!(
+        merged.env.get(WASM_TARGET_RUSTFLAGS_ENV).map(String::as_str),
+        Some("-C target-feature=+simd128 -C link-arg=--initial-memory=16777216")
+    );
+    assert_eq!(
+        merged.env.get("RUSTFLAGS").map(String::as_str),
+        Some("-D warnings -C link-arg=--initial-memory=16777216")
+    );
+    let custom_mem = app_wasm_guest_spec_with_env(
+        &app_plain,
+        BuildProfile::NvSize,
+        &[],
+        Some("-C link-arg=--initial-memory=33554432"),
+        None,
+    );
+    assert_eq!(
+        custom_mem.env.get(WASM_TARGET_RUSTFLAGS_ENV).map(String::as_str),
+        Some("-C link-arg=--initial-memory=33554432")
+    );
 
     // Release build uses `BuildProfile::NvSize` with `strip="debuginfo"` for wasm32 so
     // `target/wasm32-unknown-unknown/release/` is never invalidated and `target_features` stays intact.

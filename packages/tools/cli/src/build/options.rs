@@ -298,18 +298,23 @@ pub(crate) fn app_cdylib_spec(
 /// Linker flag appended to `wasm32-unknown-unknown` release/size builds so `nativeview-web-pack`
 /// can partition `elem[0]` indirect function-table slots during `wasm-split`.
 const WASM_EMIT_RELOCS_FLAG: &str = "-C link-arg=--emit-relocs";
-const WASM_TARGET_RUSTFLAGS_ENV: &str = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
+pub(crate) const WASM_TARGET_RUSTFLAGS_ENV: &str = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
+
+/// Appends `flag` to an existing `RUSTFLAGS` string unless `needle` is already present.
+pub(crate) fn append_wasm_rustflag(existing: Option<&str>, flag: &str, needle: &str) -> String {
+    let Some(trimmed) = existing.map(str::trim).filter(|s| !s.is_empty()) else {
+        return flag.to_owned();
+    };
+    if trimmed.contains(needle) {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed} {flag}")
+    }
+}
 
 /// Appends `-C link-arg=--emit-relocs` to an existing `RUSTFLAGS` string without duplicating it.
 pub(crate) fn append_wasm_emit_relocs_flag(existing: Option<&str>) -> String {
-    let Some(trimmed) = existing.map(str::trim).filter(|s| !s.is_empty()) else {
-        return WASM_EMIT_RELOCS_FLAG.to_owned();
-    };
-    if trimmed.contains("--emit-relocs") {
-        trimmed.to_owned()
-    } else {
-        format!("{trimmed} {WASM_EMIT_RELOCS_FLAG}")
-    }
+    append_wasm_rustflag(existing, WASM_EMIT_RELOCS_FLAG, "--emit-relocs")
 }
 
 /// Builds the Cargo [`BuildArtifactSpec`] for an app's `wasm32-unknown-unknown` web `cdylib`
