@@ -5,9 +5,9 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nativeview_abi::{NvMapEntry, NvPropsRef, NvStrSlice, NvValue};
+use nativeview_abi::{NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
 use nativeview_guest_wasm::{
-    GuestTrapState, LoadedGuestBundle, OriginId, OriginPolicyConfig, WasmGuestApp, WasmGuestConfig,
+    GuestTrapState, LoadedGuestBundle, OriginId, OriginPolicyConfig, PermissionStore, WasmGuestApp, WasmGuestConfig, WasmGuestLimits,
 };
 
 use crate::storage::{trust_tier_to_u8, OriginRecord, RecentAppEntry, RecentPairEntry};
@@ -84,29 +84,25 @@ impl CompanionController {
         reload_source: ReloadSource,
     ) -> Result<(), CompanionError> {
         let primary = self.primary_ref()?;
-        let origin_id = OriginId::from_canonical_origin(&bundle.canonical_origin);
-        let mut guest_cfg = WasmGuestConfig::new(
+        let guest = prepare_guest(
+            &bundle,
             primary.surface_id(),
-            bundle.canonical_origin.clone(),
+            self.config.guest_limits,
+            self.config.allow_local_dev,
             Arc::clone(&self.permissions),
-        );
-        guest_cfg.limits = self.config.guest_limits;
-        guest_cfg.sanitizer.asset_base = bundle
-            .manifest
-            .asset_base
-            .clone()
-            .or_else(|| Some(format!("{}/", bundle.canonical_origin)));
-        guest_cfg.sanitizer.allow_local_dev = self.config.allow_local_dev;
-        guest_cfg.policy = OriginPolicyConfig {
-            canonical_origin: bundle.canonical_origin.clone(),
-            surface_id: Some(primary.surface_id()),
-            asset_base: guest_cfg.sanitizer.asset_base.clone(),
-            allowed_http_origins: bundle.manifest.permissions.http_origins.clone(),
-            allow_local_dev: self.config.allow_local_dev,
-            ..OriginPolicyConfig::new(bundle.canonical_origin.clone())
-        };
+        )?;
+        self.attach_prepared_guest(url, bundle, reload_source, guest)
+    }
 
-        let guest = WasmGuestApp::load(&bundle.wasm_bytes, guest_cfg)?;
+    pub(super) fn attach_prepared_guest(
+        self: &Arc<Self>,
+        url: &str,
+        bundle: LoadedGuestBundle,
+        reload_source: ReloadSource,
+        guest: WasmGuestApp,
+    ) -> Result<(), CompanionError> {
+        let primary = self.primary_ref()?;
+        let origin_id = OriginId::from_canonical_origin(&bundle.canonical_origin);
         let telemetry = guest.telemetry();
         primary.attach_app(Box::new(guest))?;
 
@@ -207,4 +203,36 @@ impl CompanionController {
             .and_then(|d| u64::try_from(d.as_millis()).ok())
             .unwrap_or(0)
     }
+}
+
+/// Prepares a host-independent guest VM without attaching it to a UI surface.
+pub(super) fn prepare_guest(
+    bundle: &LoadedGuestBundle,
+    surface_id: SurfaceId,
+    limits: WasmGuestLimits,
+    allow_local_dev: bool,
+    permissions: Arc<PermissionStore>,
+) -> Result<WasmGuestApp, CompanionError> {
+    let mut guest_cfg = WasmGuestConfig::new(
+        surface_id,
+        bundle.canonical_origin.clone(),
+        permissions,
+    );
+    guest_cfg.limits = limits;
+    guest_cfg.sanitizer.asset_base = bundle
+        .manifest
+        .asset_base
+        .clone()
+        .or_else(|| Some(format!("{}/", bundle.canonical_origin)));
+    guest_cfg.sanitizer.allow_local_dev = allow_local_dev;
+    guest_cfg.policy = OriginPolicyConfig {
+        canonical_origin: bundle.canonical_origin.clone(),
+        surface_id: Some(surface_id),
+        asset_base: guest_cfg.sanitizer.asset_base.clone(),
+        allowed_http_origins: bundle.manifest.permissions.http_origins.clone(),
+        allow_local_dev: allow_local_dev,
+        ..OriginPolicyConfig::new(bundle.canonical_origin.clone())
+    };
+
+    WasmGuestApp::load(&bundle.wasm_bytes, guest_cfg).map_err(CompanionError::from)
 }

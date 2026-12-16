@@ -4,6 +4,7 @@
 pub mod cache;
 pub mod parse;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -291,8 +292,17 @@ impl ManifestLoader {
     /// Resolves `raw_url`, fetches & parses its manifest, verifies signatures and SHA-256, and
     /// returns the ready-to-load [`LoadedGuestBundle`].
     pub fn load_for_url(&self, raw_url: &str) -> Result<LoadedGuestBundle, ManifestError> {
+        self.load_for_url_cancellable(raw_url, &AtomicBool::new(false))
+    }
+
+    /// Like `load_for_url`, but aborts pending transport work when `cancel` is set.
+    pub fn load_for_url_cancellable(
+        &self,
+        raw_url: &str,
+        cancel: &AtomicBool,
+    ) -> Result<LoadedGuestBundle, ManifestError> {
         let target = NormalizedTargetUrl::parse(raw_url, self.allow_local_dev)?;
-        let (manifest_url, manifest_bytes) = self.discover_manifest(&target)?;
+        let (manifest_url, manifest_bytes) = self.discover_manifest(&target, cancel)?;
         let manifest = parse_manifest_json(&manifest_bytes)?;
         let route = manifest
             .match_route(target.path_only())
@@ -336,12 +346,16 @@ impl ManifestLoader {
                 &route.wasm,
                 &target.canonical_origin,
                 trust_tier,
+                cancel,
             )?;
             self.cache
                 .put_wasm_for_origin(&origin_id, &route.wasm.sha256, &bytes)?;
             (bytes, false)
         };
 
+        if cancel.load(Ordering::Relaxed) {
+            return Err(nativeview_http::HttpError::Cancelled.into());
+        }
         Ok(LoadedGuestBundle {
             canonical_origin: target.canonical_origin,
             route_prefix: route.prefix,
@@ -357,9 +371,10 @@ impl ManifestLoader {
     fn discover_manifest(
         &self,
         target: &NormalizedTargetUrl,
+        cancel: &AtomicBool,
     ) -> Result<(String, Vec<u8>), ManifestError> {
         let well_known_url = target.well_known_manifest_url();
-        if let Some(bytes) = self.fetch_manifest_url(&well_known_url, &target.canonical_origin)? {
+        if let Some(bytes) = self.fetch_manifest_url(&well_known_url, &target.canonical_origin, cancel)? {
             return Ok((well_known_url, bytes));
         }
 
@@ -371,7 +386,7 @@ impl ManifestLoader {
             name: "Accept".into(),
             value: "text/html".into(),
         });
-        let html_resp = self.client.send(&html_req)?;
+        let html_resp = self.client.send_cancellable(&html_req, cancel)?;
         let html_final = NormalizedTargetUrl::parse(&html_resp.final_url, self.allow_local_dev)?;
         if html_final.canonical_origin != target.canonical_origin {
             return Err(ManifestError::InvalidUrl(format!(
@@ -399,7 +414,7 @@ impl ManifestLoader {
             ));
         }
         let bytes = self
-            .fetch_manifest_url(&link_url, &target.canonical_origin)?
+            .fetch_manifest_url(&link_url, &target.canonical_origin, cancel)?
             .ok_or_else(|| ManifestError::NotFound(format!("HTTP 404 at {link_url}")))?;
         Ok((link_url, bytes))
     }
@@ -408,6 +423,7 @@ impl ManifestLoader {
         &self,
         url: &str,
         expected_origin: &str,
+        cancel: &AtomicBool,
     ) -> Result<Option<Vec<u8>>, ManifestError> {
         let mut req = HttpRequest::get(url);
         req.max_response_bytes = MAX_MANIFEST_BYTES as u32;
@@ -424,7 +440,7 @@ impl ManifestLoader {
                 value: etag.clone(),
             });
         }
-        let resp = self.client.send(&req)?;
+        let resp = self.client.send_cancellable(&req, cancel)?;
         let final_target = NormalizedTargetUrl::parse(&resp.final_url, self.allow_local_dev)?;
         if final_target.canonical_origin != expected_origin {
             return Err(ManifestError::InvalidUrl(format!(
@@ -460,6 +476,7 @@ impl ManifestLoader {
         spec: &WasmAssetSpec,
         expected_origin: &str,
         trust_tier: TrustTier,
+        cancel: &AtomicBool,
     ) -> Result<Vec<u8>, ManifestError> {
         let mut req = HttpRequest::get(wasm_url);
         req.max_response_bytes = MAX_WASM_DECOMPRESSED_BYTES as u32;
@@ -467,7 +484,7 @@ impl ManifestLoader {
             name: "Accept-Encoding".into(),
             value: "br, gzip".into(),
         });
-        let resp = self.raw_client.send(&req)?;
+        let resp = self.raw_client.send_cancellable(&req, cancel)?;
         let final_target = NormalizedTargetUrl::parse(&resp.final_url, self.allow_local_dev)?;
         if trust_tier != TrustTier::VerifiedOfficial
             && final_target.canonical_origin != expected_origin

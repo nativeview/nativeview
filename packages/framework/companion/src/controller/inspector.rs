@@ -77,6 +77,7 @@ impl CompanionController {
 
         let deep_link = match &mode {
             CompanionMode::Launcher => "nv://home".to_owned(),
+            CompanionMode::Loading(url) => format_open_deep_link(url),
             CompanionMode::WasmGuest(g) => format_open_deep_link(&g.url),
             CompanionMode::PairSession(p) => p.uri.clone(),
             CompanionMode::ErrorRecovery(e) => e

@@ -5,6 +5,7 @@ mod clipboard;
 mod dev_sheet;
 mod error_recovery;
 mod launcher;
+mod loading;
 mod permissions;
 mod qr_scanner;
 
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use nativeview_abi::{ColorScheme, SurfaceId};
 use nativeview_app::{ReactiveRuntimeApp, use_direct_event, use_direct_host};
 use nativeview_interop::traits::use_trait;
-use nativeview_reactive::{LocalSignal, create_effect};
+use nativeview_reactive::{LocalSignal, SharedSignal, create_effect};
 use nativeview_style::TypedStyle;
 use nativeview_system_env::SystemEnvBackend;
 use nativeview_system_env::{
@@ -24,6 +25,7 @@ use nativeview_ui::{Theme, ThemeProvider};
 use nativeview_view::{AnyView, View, component, view};
 
 use crate::controller::{CompanionController, RecoveryErrorInfo};
+use loading::LoadingView;
 
 pub use dev_sheet::DevSheetApp;
 pub use error_recovery::ErrorRecoveryView;
@@ -163,6 +165,21 @@ pub fn create_dev_sheet_app(
         view! {
             CompanionTheme {
                 DevSheetApp(controller: ctrl)
+            }
+        }
+    })
+}
+
+/// Builds the host-owned loading surface for a pending network navigation.
+pub(crate) fn create_loading_app(
+    surface_id: SurfaceId,
+    controller: Arc<CompanionController>,
+    ready: SharedSignal<bool>,
+) -> ReactiveRuntimeApp {
+    ReactiveRuntimeApp::from_view(surface_id, move || {
+        view! {
+            CompanionTheme {
+                LoadingView(controller: Arc::clone(&controller), ready: ready.clone())
             }
         }
     })

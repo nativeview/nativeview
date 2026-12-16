@@ -147,6 +147,8 @@ pub enum CompanionMode {
     /// Companion Home Launcher UI.
     #[default]
     Launcher,
+    /// Loading and preparing a guest at the target URL.
+    Loading(String),
     /// Sandboxed `wasmi` guest application.
     WasmGuest(ActiveGuestInfo),
     /// Live `nv://pair` workstation session over `nativeview-wire`.

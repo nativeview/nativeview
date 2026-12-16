@@ -92,6 +92,11 @@ fn c_api_full_lifecycle_open_reload_go_home_and_safe_teardown() {
             nv_companion_open_url(companion, NvStrSlice::from_str(&target)),
             NvRuntimeStatus::Ok.as_i32()
         );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while nv_companion_is_guest_active(companion) == 0 && std::time::Instant::now() < deadline {
+            assert!(nv_companion_poll(companion) >= 0);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         assert_eq!(nv_companion_is_guest_active(companion), 1);
 
         // Tick both surfaces through `NvRuntimeApi::tick`.
@@ -107,6 +112,11 @@ fn c_api_full_lifecycle_open_reload_go_home_and_safe_teardown() {
 
         // Reload, poll, and return home.
         assert_eq!(nv_companion_reload(companion), NvRuntimeStatus::Ok.as_i32());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while nv_companion_is_guest_active(companion) == 0 && std::time::Instant::now() < deadline {
+            assert!(nv_companion_poll(companion) >= 0);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         assert_eq!(nv_companion_is_guest_active(companion), 1);
         assert_eq!(nv_companion_poll(companion), 0);
         assert_eq!(nv_companion_go_home(companion), NvRuntimeStatus::Ok.as_i32());

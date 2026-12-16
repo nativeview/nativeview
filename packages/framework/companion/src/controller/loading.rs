@@ -1,0 +1,203 @@
+//! Bounded off-thread guest preparation. Surface attachment stays on the owner thread.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use nativeview_guest_wasm::{
+    LoadedGuestBundle, ManifestLoader, NormalizedTargetUrl, OriginId, PermissionStore, WasmGuestApp, WasmGuestLimits,
+};
+use nativeview_reactive::SharedSignal;
+use nativeview_resources::{
+    ResourceGeneration, ResourceWorkerConfig, ResourceWorkerJob, ResourceWorkerPool,
+};
+use nv_runtime::SurfaceRuntimeRef;
+
+use super::session::prepare_guest;
+use super::{CompanionController, CompanionError, CompanionMode, ReloadSource};
+use crate::ui::create_loading_app;
+
+type PreparedGuest = Result<(LoadedGuestBundle, WasmGuestApp), CompanionError>;
+
+struct Pending {
+    target: NormalizedTargetUrl,
+    cancelled: Arc<AtomicBool>,
+    ready: Option<PreparedGuest>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+struct LoadJob {
+    url: String,
+    cancelled: Arc<AtomicBool>,
+    ready: SharedSignal<bool>,
+    primary: SurfaceRuntimeRef,
+    limits: WasmGuestLimits,
+    allow_local_dev: bool,
+    permissions: Arc<PermissionStore>,
+}
+
+#[derive(Default)]
+struct LoadState {
+    generation: u64,
+    pending: Option<Pending>,
+}
+
+pub(super) struct NetworkLoads {
+    state: Arc<Mutex<LoadState>>,
+    worker: ResourceWorkerPool<(), LoadJob>,
+}
+
+impl NetworkLoads {
+    pub(super) fn new(loader: Arc<ManifestLoader>) -> Self {
+        let state = Arc::new(Mutex::new(LoadState::default()));
+        let results = Arc::clone(&state);
+        let worker = ResourceWorkerPool::new(
+            ResourceWorkerConfig {
+                name_prefix: "nv-companion-load",
+                max_queue_cap: 1,
+                worker_count: Some(1),
+            },
+            move |job: ResourceWorkerJob<(), LoadJob>| {
+                let job = job.payload;
+                if job.cancelled.load(Ordering::Relaxed) {
+                    return false;
+                }
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    let bundle = loader.load_for_url_cancellable(&job.url, &job.cancelled)?;
+                    if job.cancelled.load(Ordering::Relaxed) {
+                        return Err(CompanionError::Manifest(nativeview_http::HttpError::Cancelled.to_string()));
+                    }
+                    let guest = prepare_guest(
+                        &bundle,
+                        job.primary.surface_id(),
+                        job.limits,
+                        job.allow_local_dev,
+                        job.permissions,
+                    )?;
+                    Ok((bundle, guest))
+                }))
+                .unwrap_or_else(|_| Err(CompanionError::GuestLoad("guest preparation failed unexpectedly".to_owned())));
+                {
+                    let mut state = results.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(pending) = state.pending.as_mut().filter(|pending| {
+                        Arc::ptr_eq(&pending.cancelled, &job.cancelled) && job.primary.is_alive()
+                    }) else {
+                        return false;
+                    };
+                    pending.ready = Some(outcome);
+                }
+                // Signal a visible change to the loading view as well as a wake. Hosts which
+                // poll commands after frame delivery need a changed frame to run that poll.
+                job.ready.set(true);
+                job.primary.wake();
+                false
+            },
+        );
+        Self { state, worker }
+    }
+
+    fn enqueue(&self, target: NormalizedTargetUrl, payload: LoadJob) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.generation = state.generation.wrapping_add(1).max(1);
+        let generation = state.generation;
+        state.pending = Some(Pending {
+            target,
+            cancelled: Arc::clone(&payload.cancelled),
+            ready: None,
+        });
+        self.worker.enqueue(ResourceWorkerJob {
+            key: (),
+            generation: ResourceGeneration(generation),
+            frame_epoch: generation,
+            payload,
+        });
+    }
+
+    pub(super) fn cancel(&self) -> bool {
+        let pending = self.state.lock().unwrap_or_else(|e| e.into_inner()).pending.take();
+        pending.is_some()
+    }
+
+    fn take_ready(&self) -> Option<(NormalizedTargetUrl, PreparedGuest)> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let ready = state.pending.as_mut()?.ready.take()?;
+        let pending = state.pending.take().expect("ready load has a pending request");
+        Some((pending.target.clone(), ready))
+    }
+}
+
+impl Drop for NetworkLoads {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl CompanionController {
+    pub(super) fn start_network_load(
+        self: &Arc<Self>,
+        target: NormalizedTargetUrl,
+    ) -> Result<(), CompanionError> {
+        let primary = self.primary_ref()?;
+        if self.mode() == CompanionMode::Loading(target.full_url.clone()) {
+            return Ok(());
+        }
+        let ready = SharedSignal::new(false);
+        let loading = create_loading_app(primary.surface_id(), Arc::clone(self), ready.clone());
+        primary.attach_app(Box::new(loading))?;
+        let url = target.full_url.clone();
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.mode = CompanionMode::Loading(url.clone());
+            inner.active_telemetry = None;
+            inner.reload_source = Some(ReloadSource::NetworkUrl(url.clone()));
+        }
+        self.guest_active.store(false, Ordering::Release);
+        self.network_loads.enqueue(target, LoadJob {
+            url,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            ready,
+            primary,
+            limits: self.config.guest_limits,
+            allow_local_dev: self.config.allow_local_dev,
+            permissions: Arc::clone(&self.permissions),
+        });
+        self.bump_revision();
+        Ok(())
+    }
+
+    pub(super) fn finish_network_load(self: &Arc<Self>) -> Result<bool, CompanionError> {
+        let Some((target, ready)) = self.network_loads.take_ready() else {
+            return Ok(false);
+        };
+        let url = target.full_url;
+        let reload = ReloadSource::NetworkUrl(url.clone());
+        let outcome = ready.and_then(|(bundle, guest)| {
+            self.attach_prepared_guest(&url, bundle, reload.clone(), guest)
+        });
+        if let Err(ref err) = outcome {
+            let (title, detail, origin) = if let CompanionError::Manifest(detail) = err {
+                ("Unable to Load Origin", detail.clone(), None)
+            } else {
+                (
+                    "Failed to Start App",
+                    err.to_string(),
+                    Some(OriginId::from_canonical_origin(&target.canonical_origin)),
+                )
+            };
+            self.enter_error_recovery(
+                title,
+                detail,
+                Some(url),
+                origin,
+                Some(reload),
+                None,
+            );
+        }
+        outcome.map(|()| true)
+    }
+}

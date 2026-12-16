@@ -5015,6 +5015,7 @@ dependencies = [
  "nativeview-interop",
  "nativeview-layout",
  "nativeview-reactive",
+ "nativeview-resources",
  "nativeview-runtime",
  "nativeview-secure-store",
  "nativeview-storage",

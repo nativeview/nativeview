@@ -3,15 +3,19 @@
 //! idle Launcher tick latency.
 
 use std::hint::black_box;
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::SurfaceId;
 use nativeview_codec::{NvDecode, NvEncode};
 use nativeview_companion::{
-    classify_uri_scheme, CompanionController, CompanionUri, RecentAppEntry,
+    classify_uri_scheme, CompanionConfig, CompanionController, CompanionUri, RecentAppEntry,
 };
 use nativeview_engine::Viewport;
 use nv_runtime::SurfaceRuntime;
+
+nativeview_test_support::install_counting_allocator!();
 
 fn bench_companion(c: &mut Criterion) {
     let open_uri = "nv://open?url=https%3A%2F%2Fnativeview.org%2Fdocs%2Fmodules%2Fcamera%3Ftab%3Dapi";
@@ -81,6 +85,43 @@ fn bench_companion(c: &mut Criterion) {
         .expect("attach primary");
     let _ = primary.tick_ex(1.0 / 60.0, 16).expect("warmup 1");
     let _ = primary.tick_ex(1.0 / 60.0, 32).expect("warmup 2");
+
+    // Keep an origin listening without answering so guest I/O cannot complete
+    // inside the measured owner-thread operation.
+    let origin = TcpListener::bind("127.0.0.1:0").expect("bind stalled origin");
+    let target = format!("http://{}/docs", origin.local_addr().unwrap());
+    let loading = CompanionController::new(CompanionConfig {
+        allow_local_dev: true,
+        ..CompanionConfig::default()
+    });
+    let mut surface = SurfaceRuntime::new(
+        SurfaceId::new(2, 0),
+        Viewport { width: 480.0, height: 840.0, scale_factor: 2.0 },
+    );
+    loading.attach_primary(surface.weak_ref()).unwrap();
+    surface.tick_ex(1.0 / 60.0, 16).unwrap();
+    let ((), allocs) = nativeview_test_support::count_allocs(|| {
+        loading.open_url(&target).unwrap();
+        surface.tick_ex(1.0 / 60.0, 32).unwrap();
+    });
+    loading.go_home().unwrap();
+    eprintln!("Companion open-to-loading-frame owner-thread allocations: {allocs}");
+
+    c.bench_function("companion/open_to_loading_frame", |b| {
+        let mut now_ms = 48;
+        b.iter_custom(|iterations| {
+            let mut duration = Duration::ZERO;
+            for _ in 0..iterations {
+                let started = Instant::now();
+                loading.open_url(black_box(&target)).unwrap();
+                black_box(surface.tick_ex(1.0 / 60.0, now_ms).unwrap().changed);
+                duration += started.elapsed();
+                loading.go_home().unwrap();
+                now_ms += 16;
+            }
+            duration
+        });
+    });
 
     c.bench_function("companion/dev_sheet_snapshot", |b| {
         b.iter(|| {

@@ -4,7 +4,10 @@
 
 mod common;
 
-use std::fs;
+use std::{fs, thread};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use nativeview_abi::SurfaceId;
 use nativeview_companion::{
@@ -32,6 +35,17 @@ fn make_surface(id: u32) -> SurfaceRuntime {
             scale_factor: 2.0,
         },
     )
+}
+
+fn wait_for_guest(controller: &Arc<CompanionController>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !controller.is_guest_active() && Instant::now() < deadline {
+        controller.poll_commands().expect("poll guest load");
+        if !controller.is_guest_active() {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert!(controller.is_guest_active(), "guest did not attach");
 }
 
 #[test]
@@ -161,8 +175,8 @@ fn local_loopback_http_manifest_discovery_loads_verified_guest() {
 
     let target = format!("{}/examples/studio", server.base_url);
     controller.open_url(&target).expect("open loopback manifest URL");
-
-    assert!(controller.is_guest_active());
+    assert!(matches!(controller.mode(), CompanionMode::Loading(_)));
+    wait_for_guest(&controller);
     let g = match controller.mode() {
         CompanionMode::WasmGuest(g) => Some(g),
         _ => None,
@@ -175,6 +189,7 @@ fn local_loopback_http_manifest_discovery_loads_verified_guest() {
 
     // Second load hits the disk content-addressed `.wasm` cache.
     controller.reload().expect("reload from cache");
+    wait_for_guest(&controller);
     let g2 = match controller.mode() {
         CompanionMode::WasmGuest(g) => Some(g),
         _ => None,
@@ -192,6 +207,7 @@ fn local_loopback_http_manifest_discovery_loads_verified_guest() {
     controller
         .open_url(&target)
         .expect("reopen after cache eviction");
+    wait_for_guest(&controller);
     let g3 = match controller.mode() {
         CompanionMode::WasmGuest(g) => Some(g),
         _ => None,
@@ -201,6 +217,44 @@ fn local_loopback_http_manifest_discovery_loads_verified_guest() {
         !g3.cache_hit,
         "clear_origin_data must evict origin's cached .wasm"
     );
+}
+
+#[test]
+fn slow_network_load_draws_progress_and_cannot_replace_a_newer_navigation() {
+    let gate = Arc::new(AtomicBool::new(false));
+    let slow = LocalManifestServer::spawn_with_manifest_gate(
+        "Obsolete guest", build_test_guest_wasm("obsolete", false), Arc::clone(&gate),
+    );
+    let fast = LocalManifestServer::spawn("Current guest", build_test_guest_wasm("current", false));
+    let controller = CompanionController::new(CompanionConfig {
+        allow_local_dev: true,
+        ..CompanionConfig::default()
+    });
+    let mut surface = make_surface(1);
+    controller.attach_primary(surface.weak_ref()).unwrap();
+
+    let old = format!("{}/old", slow.base_url);
+    controller.open_url(&old).unwrap();
+    assert_eq!(controller.mode(), CompanionMode::Loading(old));
+    slow.wait_for_manifest_request();
+    let loading_frame = surface.tick_ex(1.0 / 60.0, 16).unwrap();
+    assert!(loading_frame.changed, "Render progress while the manifest is stalled");
+
+    controller.enqueue_command(CompanionCommand::GoHome);
+    controller.poll_commands().unwrap();
+    assert_eq!(controller.mode(), CompanionMode::Launcher);
+
+    let new = format!("{}/new", fast.base_url);
+    controller.open_url(&new).unwrap();
+    wait_for_guest(&controller);
+    // The abandoned server was still waiting for permission to respond while the new guest loaded.
+    gate.store(true, Ordering::Release);
+    controller.poll_commands().unwrap();
+    let CompanionMode::WasmGuest(guest) = controller.mode() else {
+        panic!("current guest should remain attached");
+    };
+    assert_eq!(guest.url, new);
+    assert_eq!(guest.app_name, "Current guest");
 }
 
 #[test]

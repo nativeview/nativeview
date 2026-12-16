@@ -4,6 +4,7 @@
 //! lock-free Dev Sheet telemetry snapshots.
 
 mod inspector;
+mod loading;
 mod session;
 mod types;
 
@@ -53,7 +54,8 @@ pub(super) struct ControllerInner {
 /// pairing sessions, persistent recents, and origin permissions.
 pub struct CompanionController {
     pub(super) config: CompanionConfig,
-    pub(super) loader: ManifestLoader,
+    pub(super) loader: Arc<ManifestLoader>,
+    network_loads: loading::NetworkLoads,
     pub(super) store: CompanionStore,
     pub(super) permissions: Arc<PermissionStore>,
     pub(super) inner: Mutex<ControllerInner>,
@@ -81,9 +83,11 @@ impl CompanionController {
             cache_dir: config.data_root.as_ref().map(|r| r.join("cache")),
             http_config: config.http_config.clone(),
         };
+        let loader = Arc::new(ManifestLoader::new(loader_cfg));
         Arc::new(Self {
             config,
-            loader: ManifestLoader::new(loader_cfg),
+            network_loads: loading::NetworkLoads::new(Arc::clone(&loader)),
+            loader,
             store,
             permissions,
             inner: Mutex::new(ControllerInner {
@@ -171,6 +175,7 @@ impl CompanionController {
         let surface_id = runtime.surface_id();
         let launcher = create_launcher_app(surface_id, Arc::clone(self));
         runtime.attach_app(Box::new(launcher))?;
+        self.network_loads.cancel();
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.primary = Some(runtime);
@@ -224,13 +229,18 @@ impl CompanionController {
         Ok(())
     }
 
-    /// Parses and executes any canonical Companion URI (`nv://home`, `nv://open?url=...`,
-    /// `nv://pair?...`, `https://...`, or loopback `http://...` in local dev mode).
+    /// Routes a canonical Companion URI on the surface owner thread.
+    ///
+    /// A remote guest load returns once the loading surface is mounted. The owner
+    /// finishes guest attachment or presents an error in `poll_commands`.
     pub fn open_url(self: &Arc<Self>, raw: &str) -> Result<(), CompanionError> {
         let uri = CompanionUri::parse(raw, self.config.allow_local_dev)?;
         match uri {
             CompanionUri::Home => self.go_home(),
             CompanionUri::Pair { raw_uri, parsed } => {
+                if self.network_loads.cancel() {
+                    self.go_home()?;
+                }
                 let info = ActivePairInfo {
                     uri: raw_uri.clone(),
                     host: parsed.host.clone(),
@@ -239,42 +249,7 @@ impl CompanionController {
                 };
                 self.connect_pair(&raw_uri, &parsed.token, info)
             }
-            CompanionUri::OpenUrl { target } => {
-                let _ = self.primary_ref()?;
-                let url = target.full_url.clone();
-                match self.loader.load_for_url(&url) {
-                    Ok(bundle) => {
-                        let res = self.attach_guest_bundle(
-                            &url,
-                            bundle,
-                            ReloadSource::NetworkUrl(url.clone()),
-                        );
-                        if let Err(ref err) = res {
-                            self.enter_error_recovery(
-                                "Failed to Start App",
-                                err.to_string(),
-                                Some(url.clone()),
-                                Some(OriginId::from_canonical_origin(&target.canonical_origin)),
-                                Some(ReloadSource::NetworkUrl(url)),
-                                None,
-                            );
-                        }
-                        res
-                    }
-                    Err(err) => {
-                        let msg = err.to_string();
-                        self.enter_error_recovery(
-                            "Unable to Load Origin",
-                            msg.clone(),
-                            Some(url.clone()),
-                            Some(OriginId::from_canonical_origin(&target.canonical_origin)),
-                            Some(ReloadSource::NetworkUrl(url)),
-                            None,
-                        );
-                        Err(CompanionError::Manifest(msg))
-                    }
-                }
-            }
+            CompanionUri::OpenUrl { target } => self.start_network_load(target),
         }
     }
 
@@ -284,6 +259,7 @@ impl CompanionController {
         url: &str,
         bundle: LoadedGuestBundle,
     ) -> Result<(), CompanionError> {
+        self.network_loads.cancel();
         let reload_source = ReloadSource::InMemoryBundle {
             url: url.to_owned(),
             bundle: Box::new(bundle.clone()),
@@ -344,6 +320,7 @@ impl CompanionController {
     /// Detaches any active WASM guest or pair session and mounts `CompanionLauncherApp`.
     pub fn go_home(self: &Arc<Self>) -> Result<(), CompanionError> {
         let primary = self.primary_ref()?;
+        self.network_loads.cancel();
         let _ = primary.pair_disconnect();
         let launcher = create_launcher_app(primary.surface_id(), Arc::clone(self));
         primary.attach_app(Box::new(launcher))?;
@@ -426,16 +403,13 @@ impl CompanionController {
 
     /// Drains and executes pending [`CompanionCommand`]s queued prior to this call on the owner
     /// thread (bounded to the pre-existing queue length per poll). Returns the number of commands
-    /// processed.
+    /// processed, including completion of a pending guest load.
     pub fn poll_commands(self: &Arc<Self>) -> Result<usize, CompanionError> {
         let budget = self
             .commands
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .len();
-        if budget == 0 {
-            return Ok(0);
-        }
         let mut count = 0usize;
         let mut first_err: Option<CompanionError> = None;
         for _ in 0..budget {
@@ -466,6 +440,12 @@ impl CompanionController {
             {
                 first_err = Some(err);
             }
+        }
+        match self.finish_network_load() {
+            Ok(true) => count += 1,
+            Ok(false) => {}
+            Err(err) if first_err.is_none() => first_err = Some(err),
+            Err(_) => {}
         }
         if let Some(err) = first_err {
             return Err(err);

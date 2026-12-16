@@ -136,6 +136,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                         move || {
                             snap.with(|s| match &s.mode {
                                 CompanionMode::Launcher => "Companion Home".to_owned(),
+                                CompanionMode::Loading(_) => "Loading app".to_owned(),
                                 CompanionMode::WasmGuest(g) => g.app_name.clone(),
                                 CompanionMode::PairSession(p) => format!("Paired: {}", p.host),
                                 CompanionMode::ErrorRecovery(e) => e.title.clone(),
@@ -154,6 +155,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                         move || {
                             snap.with(|s| match &s.mode {
                                 CompanionMode::Launcher => "Host launcher active".to_owned(),
+                                CompanionMode::Loading(url) => url.clone(),
                                 CompanionMode::WasmGuest(g) => {
                                     format!("{} · route {}", g.canonical_origin, g.route)
                                 }
@@ -171,6 +173,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                     label: move || {
                         snap.with(|s| match &s.mode {
                             CompanionMode::Launcher => "Launcher",
+                            CompanionMode::Loading(_) => "Loading",
                             CompanionMode::WasmGuest(g) => trust_badge(g.trust_tier).0,
                             CompanionMode::PairSession(_) => {
                                 if s.pair_connected {
@@ -184,7 +187,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                     },
                     variant: move || {
                         snap.with(|s| match &s.mode {
-                            CompanionMode::Launcher => BadgeVariant::Neutral,
+                            CompanionMode::Launcher | CompanionMode::Loading(_) => BadgeVariant::Neutral,
                             CompanionMode::WasmGuest(g) => trust_badge(g.trust_tier).1,
                             CompanionMode::PairSession(_) => {
                                 if s.pair_connected {

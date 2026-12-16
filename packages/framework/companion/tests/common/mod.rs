@@ -8,6 +8,7 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use nativeview_abi::{NV_GUEST_ABI_VERSION, NV_HOST_LOG_INFO};
 use nativeview_guest_wasm::manifest::sha256_hex;
@@ -220,11 +221,16 @@ pub fn build_test_guest_wasm(log_msg: &str, trap_on_render: bool) -> Vec<u8> {
 pub struct LocalManifestServer {
     pub base_url: String,
     stop: Arc<AtomicBool>,
+    manifest_requested: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl LocalManifestServer {
     pub fn spawn(app_name: &str, wasm_bytes: Vec<u8>) -> Self {
+        Self::spawn_with_manifest_gate(app_name, wasm_bytes, Arc::new(AtomicBool::new(true)))
+    }
+
+    pub fn spawn_with_manifest_gate(app_name: &str, wasm_bytes: Vec<u8>, gate: Arc<AtomicBool>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         listener
             .set_nonblocking(true)
@@ -256,6 +262,8 @@ impl LocalManifestServer {
 
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
+        let manifest_requested = Arc::new(AtomicBool::new(false));
+        let requested = Arc::clone(&manifest_requested);
         let handle = thread::spawn(move || {
             while !stop_flag.load(Ordering::Acquire) {
                 match listener.accept() {
@@ -270,6 +278,13 @@ impl LocalManifestServer {
                             .and_then(|l| l.split_whitespace().nth(1))
                             .unwrap_or("/");
                         if path == "/.well-known/nativeview.json" {
+                            requested.store(true, Ordering::Release);
+                            while !gate.load(Ordering::Acquire) && !stop_flag.load(Ordering::Acquire) {
+                                thread::sleep(Duration::from_millis(2));
+                            }
+                            if stop_flag.load(Ordering::Acquire) {
+                                break;
+                            }
                             let body = manifest_json.as_bytes();
                             let header = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -301,7 +316,18 @@ impl LocalManifestServer {
         Self {
             base_url,
             stop,
+            manifest_requested,
             handle: Some(handle),
+        }
+    }
+}
+
+impl LocalManifestServer {
+    pub fn wait_for_manifest_request(&self) {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !self.manifest_requested.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < until, "manifest request did not start");
+            thread::sleep(Duration::from_millis(2));
         }
     }
 }

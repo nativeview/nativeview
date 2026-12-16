@@ -183,7 +183,8 @@ pub unsafe extern "C" fn nv_companion_attach_dev_sheet(
 }
 
 /// Routes a canonical Companion URI (`https://...`, `nv://open?url=...`, `nv://pair?...`,
-/// `nv://home`) on the attached primary surface.
+/// `nv://home`) on the attached primary surface. Remote opens are accepted
+/// asynchronously. Call `nv_companion_poll` on the owner thread to finish loading.
 ///
 /// # Safety
 /// `companion` must be a live [`NvCompanionHandle`] and `url_utf8` a readable UTF-8 slice.

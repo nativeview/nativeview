@@ -15,6 +15,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Companion guest loading
 
+- Companion prepares remote guests off the platform UI thread. A cancellable loading screen stays responsive during network requests and WebAssembly initialization.
 - Companion allows up to 16,384 elements per WebAssembly table. The docs and Kitchen Sink guest builds use Companion timers, and docs deployment checks the final guest artifacts against Companion’s startup resource limits and import namespace.
 
 ## Web paint effects
