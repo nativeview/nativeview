@@ -29,6 +29,11 @@ on:
         required: false
         type: boolean
         default: false
+      macos_intel_runner:
+        description: Build the universal macOS DMG on an Intel runner when Apple Silicon runners are unavailable
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: companion-release-${{ github.event_name == 'workflow_dispatch' && ((startsWith(inputs.version, 'companion-v') || startsWith(inputs.version, 'v')) && inputs.version || format('companion-v{0}', inputs.version)) || github.ref_name }}
@@ -234,7 +239,7 @@ jobs:
     if: ${{ !inputs.testflight_only }}
     name: Stage 2 · macOS Universal (.dmg)
     needs: verify-and-codegen
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_intel_runner && 'macos-15-intel' || 'macos-15' }}
     permissions:
       contents: read
     env:
