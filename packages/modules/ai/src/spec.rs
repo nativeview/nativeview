@@ -18,11 +18,27 @@ pub mod ffi {
         Unsupported = 4,
     }
 
+    /// Controls whether inference must stay on-device or may use remote / Private Cloud Compute models.
+    #[repr(u8)]
+    #[nv_hybrid_enum]
+    pub enum AiLocality {
+        /// On-device only; never send prompts off-device.
+        LocalOnly = 0,
+        /// Prefer on-device; fall back to Private Cloud Compute or remote if unavailable.
+        PreferLocal = 1,
+        /// Allow remote or Private Cloud Compute; may also use on-device.
+        AllowRemote = 2,
+        /// Require Private Cloud Compute or a remote model.
+        RemoteOnly = 3,
+    }
+
     /// Declared capabilities of an AI backend.
     #[nv_hybrid_struct]
     pub struct AiCapabilities {
         /// Whether inference executes locally on-device without network calls.
         pub on_device: bool,
+        /// Whether inference can execute via Private Cloud Compute or a remote model endpoint.
+        pub supports_remote: bool,
         /// Whether general text generation (`generate_text`) is supported.
         pub supports_text_generation: bool,
         /// Whether conversational smart reply suggestions (`suggest_replies`) are supported.
@@ -69,6 +85,8 @@ pub mod ffi {
         pub max_tokens: Option<u32>,
         /// Optional sampling temperature (typically `0.0..=2.0`).
         pub temperature: Option<f32>,
+        /// Optional locality constraint overriding the router's default policy.
+        pub locality: Option<AiLocality>,
     }
 
     /// Result returned by text generation.
@@ -106,6 +124,8 @@ pub mod ffi {
         pub max_suggestions: u8,
         /// Optional tone guidance (e.g. `"casual"`, `"concise"`, `"formal"`).
         pub tone_hint: Option<String>,
+        /// Optional locality constraint overriding the router's default policy.
+        pub locality: Option<AiLocality>,
     }
 
     /// Single contextual reply suggestion returned by [`AiSpec::suggest_replies`].

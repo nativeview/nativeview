@@ -110,6 +110,7 @@ impl AiProvider for OfflineModelProvider {
     fn capabilities(&self) -> AiCapabilities {
         AiCapabilities {
             on_device: true,
+            supports_remote: false,
             supports_text_generation: true,
             supports_smart_reply: true,
             supports_streaming: false,

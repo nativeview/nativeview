@@ -83,6 +83,7 @@ class CallbackAiHost final : public nv::hybrid::HybridAiHost {
     }
     nv::hybrid::AiCapabilities caps{};
     caps.onDevice = false;
+    caps.supportsRemote = false;
     caps.supportsTextGeneration = false;
     caps.supportsSmartReply = false;
     caps.supportsStreaming = false;

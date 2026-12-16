@@ -269,6 +269,7 @@ impl AiProvider for DeferredProvider {
     fn capabilities(&self) -> AiCapabilities {
         AiCapabilities {
             on_device: false,
+            supports_remote: true,
             supports_text_generation: false,
             supports_smart_reply: true,
             supports_streaming: false,

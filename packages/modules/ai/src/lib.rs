@@ -50,9 +50,9 @@ pub use provider::{
 pub use router::{AiRouter, FallbackPolicy};
 pub use spec::{
     box_ai_host_ops, AiAsyncBackend, AiAvailability, AiBackend, AiCapabilities,
-    AiGenerationRequest, AiGenerationResponse, AiMessage, AiMessageRole, AiProvider as SpecAiProvider,
-    AiService, DirectAiClient, NvModAiHostOps, SmartReplyEntry, SmartReplyRequest,
-    SmartReplySuggestion, NV_MOD_AI_SCHEMA_HASH, NV_MOD_AI_SERVICE_ID,
+    AiGenerationRequest, AiGenerationResponse, AiLocality, AiMessage, AiMessageRole,
+    AiProvider as SpecAiProvider, AiService, DirectAiClient, NvModAiHostOps, SmartReplyEntry,
+    SmartReplyRequest, SmartReplySuggestion, NV_MOD_AI_SCHEMA_HASH, NV_MOD_AI_SERVICE_ID,
 };
 
 /// Wire method ID for [`AiBackend::availability`].
@@ -197,6 +197,7 @@ impl AiGenerationRequest {
             messages: vec![AiMessage::user(user_prompt)],
             max_tokens: None,
             temperature: None,
+            locality: None,
         }
     }
 
@@ -208,6 +209,7 @@ impl AiGenerationRequest {
             messages,
             max_tokens: None,
             temperature: None,
+            locality: None,
         }
     }
 
@@ -229,6 +231,13 @@ impl AiGenerationRequest {
     #[must_use]
     pub const fn with_temperature(mut self, temperature: f32) -> Self {
         self.temperature = Some(temperature);
+        self
+    }
+
+    /// Sets the locality constraint for this request.
+    #[must_use]
+    pub const fn with_locality(mut self, locality: AiLocality) -> Self {
+        self.locality = Some(locality);
         self
     }
 }
@@ -282,6 +291,7 @@ impl SmartReplyRequest {
             entries,
             max_suggestions: 3,
             tone_hint: None,
+            locality: None,
         }
     }
 
@@ -298,4 +308,21 @@ impl SmartReplyRequest {
         self.tone_hint = Some(tone_hint.into());
         self
     }
+
+    /// Sets the locality constraint for this request.
+    #[must_use]
+    pub const fn with_locality(mut self, locality: AiLocality) -> Self {
+        self.locality = Some(locality);
+        self
+    }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+    #[doc = include_str!("../docs/providers-and-locality.mdx")]
+    mod providers_and_locality {}
 }

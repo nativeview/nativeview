@@ -1,0 +1,79 @@
+---
+title: "AI"
+description: "Pluggable text generation and contextual smart replies across on-device OS engines, local/cloud HTTP LLMs, offline model runtimes, and deterministic heuristic fallbacks."
+order: 0
+stage: module-ai
+---
+
+# AI (`nativeview-ai`)
+
+`nativeview-ai` exposes a single object-safe `AiProvider` trait and an ordered `AiRouter` fallback chain for text generation and contextual smart replies. Applications can combine native OS AI backends, local or cloud HTTP LLM endpoints, offline model runtimes, and zero-dependency heuristic fallbacks while controlling whether prompts stay on-device via `AiLocality`.
+
+## Quickstart
+
+Build an `AiRouter` with `AiLocality::LocalOnly`, inspect its capabilities, and request contextual smart replies offline:
+
+```rust
+use nativeview_ai::{
+    AiLocality, AiProvider, AiRouter, HeuristicSmartReplyProvider, SmartReplyEntry,
+    SmartReplyRequest,
+};
+
+fn main() {
+    let router = AiRouter::local_only()
+        .with_native_os()
+        .with_heuristic_fallback();
+
+    let caps = router.capabilities();
+    assert!(caps.on_device);
+    assert!(!caps.supports_remote);
+    assert!(caps.supports_smart_reply);
+
+    let req = SmartReplyRequest::new(vec![
+        SmartReplyEntry::incoming("alex", "Coffee or tea?", 1_700_000_000_000)
+            .with_sender_name("Alex"),
+    ])
+    .with_max_suggestions(3)
+    .with_locality(AiLocality::LocalOnly);
+
+    let heuristic = HeuristicSmartReplyProvider::new();
+    let replies = heuristic.suggest_sync(&req);
+    assert_eq!(replies[0].text, "Coffee");
+    assert_eq!(replies[1].text, "Tea");
+}
+```
+
+## Capabilities
+
+- **Unified provider trait (`AiProvider`)**: object-safe `Arc<dyn AiProvider>` interface covering `availability`, `capabilities`, `generate`, and `suggest_replies`.
+- **Ordered fallback routing (`AiRouter`)**: skips unavailable or unsupported providers automatically and falls through according to `FallbackPolicy`.
+- **Explicit locality enforcement (`AiLocality`)**: restrict requests to on-device execution (`LocalOnly`), prefer on-device with remote fallback (`PreferLocal`), allow remote or Private Cloud Compute (`AllowRemote`), or require remote execution (`RemoteOnly`).
+- **Smart reply prompt & response helpers**: `format_smart_reply_prompt` and `parse_smart_reply_lines` adapt any text-generation model into a contextual reply provider.
+- **Zero-dependency heuristic fallback (`HeuristicSmartReplyProvider`)**: deterministic offline reply suggestions for choices, scheduling, greetings, thanks, apologies, and yes/no questions.
+
+## Supported Platforms
+
+| Platform / Host | Native AI Engine | Leaf Crate / Package | Capabilities & Locality Notes |
+| --- | --- | --- | --- |
+| **macOS, iOS, visionOS** | Apple `FoundationModels` (`SystemLanguageModel.default` on OS 26+, `PrivateCloudComputeLanguageModel` on OS 27+) | `NativeViewAiApple` | Text generation and smart replies. Honors `LocalOnly` (strictly on-device), `PreferLocal` (on-device then Private Cloud Compute), `AllowRemote` (PCC then on-device), and `RemoteOnly` (PCC only). |
+| **Android** | `TextClassificationManager` (`suggestConversationActions`, API 29+) | `io.github.nativeview.ai` | On-device smart replies (`supports_remote = false`). Rejects `RemoteOnly` requests cleanly so `AiRouter` can fall through. |
+| **Web** | Browser Prompt API (`LanguageModel`) | `nativeview-ai-web` | On-device text generation and smart replies (`supports_remote = false`). Returns `Unavailable` when the browser API is absent and rejects `RemoteOnly`. |
+| **Windows, Linux, macOS (C++)** | Pluggable `nv::ai::CallbackAiHost` | `packages/modules/ai/cxx` | Embedder-supplied callbacks for availability, capabilities, generation, smart replies, and cancellation. |
+| **Dart / Flutter** | `DartAiHost` + `AiPlatformAdapter` | `nativeview_ai_dart` | Direct-FFI host wrapper with `UnsupportedAiAdapter` and `InMemoryAiAdapter` for testing. |
+| **Non-wasm32 HTTP LLMs** | `GenAiProvider` (`genai` feature) | `nativeview-ai` | OpenAI, Anthropic, Gemini, Groq, DeepSeek, local Ollama, and OpenAI-compatible servers (LM Studio, vLLM, OpenRouter). |
+| **Offline Local Models** | `OfflineModelProvider` + `OfflineModelRuntime` | `nativeview-ai` | Runtime-agnostic `.pte`/weights descriptor (`OfflineModelSpec`) with optional `executorch` feature wiring. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/ai/getting-started"
+    description="Add nativeview-ai, build text generation and smart reply requests, configure AiRouter fallback policies, and test with FnAiProvider."
+  />
+  <Card
+    title="Providers & Locality"
+    href="/modules/ai/providers-and-locality"
+    description="Configure AiLocality policies, Apple FoundationModels Private Cloud Compute, GenAiProvider endpoints, and OfflineModelProvider."
+  />
+</Cards>

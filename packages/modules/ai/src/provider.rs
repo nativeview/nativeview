@@ -125,12 +125,14 @@ pub fn format_smart_reply_prompt(req: &SmartReplyRequest) -> Option<AiGeneration
     }
     transcript.push_str("\nSuggested replies for Me:");
 
-    Some(
-        AiGenerationRequest::prompt(transcript)
-            .with_system_prompt(system_prompt)
-            .with_max_tokens(128)
-            .with_temperature(0.4),
-    )
+    let mut gen_req = AiGenerationRequest::prompt(transcript)
+        .with_system_prompt(system_prompt)
+        .with_max_tokens(128)
+        .with_temperature(0.4);
+    if let Some(locality) = req.locality {
+        gen_req = gen_req.with_locality(locality);
+    }
+    Some(gen_req)
 }
 
 /// Parses raw model output into deduplicated, clean [`SmartReplySuggestion`] items.
@@ -235,6 +237,7 @@ where
         let id = id.into();
         let capabilities = AiCapabilities {
             on_device: false,
+            supports_remote: true,
             supports_text_generation: true,
             supports_smart_reply: true,
             supports_streaming: false,

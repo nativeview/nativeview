@@ -160,6 +160,7 @@ impl AiProvider for GenAiProvider {
     fn capabilities(&self) -> AiCapabilities {
         AiCapabilities {
             on_device: self.config.is_local,
+            supports_remote: !self.config.is_local,
             supports_text_generation: true,
             supports_smart_reply: true,
             supports_streaming: false,

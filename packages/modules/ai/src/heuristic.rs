@@ -149,6 +149,7 @@ impl AiProvider for HeuristicSmartReplyProvider {
     fn capabilities(&self) -> AiCapabilities {
         AiCapabilities {
             on_device: true,
+            supports_remote: false,
             supports_text_generation: false,
             supports_smart_reply: true,
             supports_streaming: false,

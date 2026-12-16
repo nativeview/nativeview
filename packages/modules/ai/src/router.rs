@@ -6,8 +6,8 @@ use crate::heuristic::HeuristicSmartReplyProvider;
 use crate::native::NativeOsAiProvider;
 use crate::provider::{AiProvider, BoxFuture};
 use crate::spec::{
-    AiAvailability, AiCapabilities, AiGenerationRequest, AiGenerationResponse, DirectAiClient,
-    SmartReplyRequest, SmartReplySuggestion,
+    AiAvailability, AiCapabilities, AiGenerationRequest, AiGenerationResponse, AiLocality,
+    DirectAiClient, SmartReplyRequest, SmartReplySuggestion,
 };
 use crate::AiError;
 
@@ -43,6 +43,7 @@ pub struct AiRouter {
     id: String,
     providers: Vec<Arc<dyn AiProvider>>,
     policy: FallbackPolicy,
+    default_locality: Option<AiLocality>,
 }
 
 impl Default for AiRouter {
@@ -59,7 +60,14 @@ impl AiRouter {
             id: "ai-router".into(),
             providers: Vec::new(),
             policy: FallbackPolicy::default(),
+            default_locality: None,
         }
+    }
+
+    /// Creates an empty [`AiRouter`] locked to [`AiLocality::LocalOnly`].
+    #[must_use]
+    pub fn local_only() -> Self {
+        Self::new().with_locality(AiLocality::LocalOnly)
     }
 
     /// Creates the default smart-reply chain: Native OS AI first, then the zero-dependency
@@ -81,6 +89,19 @@ impl AiRouter {
     pub const fn with_fallback_policy(mut self, policy: FallbackPolicy) -> Self {
         self.policy = policy;
         self
+    }
+
+    /// Sets the default [`AiLocality`] policy applied when a request does not specify one.
+    #[must_use]
+    pub const fn with_locality(mut self, locality: AiLocality) -> Self {
+        self.default_locality = Some(locality);
+        self
+    }
+
+    /// Returns the router's configured default [`AiLocality`], if any.
+    #[must_use]
+    pub const fn default_locality(&self) -> Option<AiLocality> {
+        self.default_locality
     }
 
     /// Appends any [`AiProvider`] to the end of the routing chain.
@@ -142,18 +163,29 @@ impl AiProvider for AiRouter {
 
     fn capabilities(&self) -> AiCapabilities {
         let mut on_device = false;
+        let mut supports_remote = false;
         let mut supports_text_generation = false;
         let mut supports_smart_reply = false;
         let mut supports_streaming = false;
         for provider in &self.providers {
             let caps = provider.capabilities();
+            if !provider_matches_locality(&caps, self.default_locality) {
+                continue;
+            }
             on_device |= caps.on_device;
+            supports_remote |= caps.supports_remote;
             supports_text_generation |= caps.supports_text_generation;
             supports_smart_reply |= caps.supports_smart_reply;
             supports_streaming |= caps.supports_streaming;
         }
+        if self.default_locality == Some(AiLocality::LocalOnly) {
+            supports_remote = false;
+        } else if self.default_locality == Some(AiLocality::RemoteOnly) {
+            on_device = false;
+        }
         AiCapabilities {
             on_device,
+            supports_remote,
             supports_text_generation,
             supports_smart_reply,
             supports_streaming,
@@ -165,6 +197,9 @@ impl AiProvider for AiRouter {
         Box::pin(async move {
             let mut best = AiAvailability::Unsupported;
             for provider in &self.providers {
+                if !provider_matches_locality(&provider.capabilities(), self.default_locality) {
+                    continue;
+                }
                 let avail = provider.availability().await;
                 if avail == AiAvailability::Available {
                     return AiAvailability::Available;
@@ -179,12 +214,17 @@ impl AiProvider for AiRouter {
 
     fn generate(
         &self,
-        req: AiGenerationRequest,
+        mut req: AiGenerationRequest,
     ) -> BoxFuture<'_, Result<AiGenerationResponse, AiError>> {
         Box::pin(async move {
+            let resolved = req.locality.or(self.default_locality).unwrap_or(AiLocality::PreferLocal);
+            req.locality = Some(resolved);
+
+            let ordered = ordered_providers(&self.providers, resolved);
             let mut last_err: Option<AiError> = None;
-            for provider in &self.providers {
-                if !provider.capabilities().supports_text_generation {
+            for provider in ordered {
+                let caps = provider.capabilities();
+                if !caps.supports_text_generation || !provider_matches_locality(&caps, Some(resolved)) {
                     continue;
                 }
                 if provider.availability().await != AiAvailability::Available {
@@ -206,12 +246,17 @@ impl AiProvider for AiRouter {
 
     fn suggest_replies(
         &self,
-        req: SmartReplyRequest,
+        mut req: SmartReplyRequest,
     ) -> BoxFuture<'_, Result<Vec<SmartReplySuggestion>, AiError>> {
         Box::pin(async move {
+            let resolved = req.locality.or(self.default_locality).unwrap_or(AiLocality::PreferLocal);
+            req.locality = Some(resolved);
+
+            let ordered = ordered_providers(&self.providers, resolved);
             let mut last_err: Option<AiError> = None;
-            for provider in &self.providers {
-                if !provider.capabilities().supports_smart_reply {
+            for provider in ordered {
+                let caps = provider.capabilities();
+                if !caps.supports_smart_reply || !provider_matches_locality(&caps, Some(resolved)) {
                     continue;
                 }
                 if provider.availability().await != AiAvailability::Available {
@@ -231,6 +276,35 @@ impl AiProvider for AiRouter {
             }
             Ok(Vec::new())
         })
+    }
+}
+
+const fn provider_matches_locality(caps: &AiCapabilities, locality: Option<AiLocality>) -> bool {
+    match locality {
+        Some(AiLocality::LocalOnly) => caps.on_device,
+        Some(AiLocality::RemoteOnly) => caps.supports_remote,
+        Some(AiLocality::PreferLocal | AiLocality::AllowRemote) | None => true,
+    }
+}
+
+fn ordered_providers(
+    providers: &[Arc<dyn AiProvider>],
+    locality: AiLocality,
+) -> Vec<&Arc<dyn AiProvider>> {
+    if locality == AiLocality::PreferLocal {
+        let mut local = Vec::with_capacity(providers.len());
+        let mut remote = Vec::new();
+        for p in providers {
+            if p.capabilities().on_device {
+                local.push(p);
+            } else {
+                remote.push(p);
+            }
+        }
+        local.extend(remote);
+        local
+    } else {
+        providers.iter().collect()
     }
 }
 

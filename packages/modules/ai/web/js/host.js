@@ -22,6 +22,8 @@ const AVAIL_DOWNLOADING = /** @type {AiAvailability} */ (2);
 const AVAIL_UNAVAILABLE = /** @type {AiAvailability} */ (3);
 const AVAIL_UNSUPPORTED = /** @type {AiAvailability} */ (4);
 
+const LOCALITY_REMOTE_ONLY = 3;
+
 /**
  * @typedef {{
  *   availability?: () => Promise<string>,
@@ -160,6 +162,7 @@ export class WebAiHost {
     const present = getLanguageModelApi() !== null;
     return {
       onDevice: true,
+      supportsRemote: false,
       supportsTextGeneration: present,
       supportsSmartReply: present,
       supportsStreaming: false,
@@ -172,6 +175,9 @@ export class WebAiHost {
    * @returns {Promise<AiGenerationResponse>}
    */
   async generateText(request) {
+    if (request.locality === LOCALITY_REMOTE_ONLY) {
+      throw this.rt.fail(this.rt.Unsupported, 'Browser Prompt API (LanguageModel) is on-device only');
+    }
     const api = getLanguageModelApi();
     if (!api) {
       throw this.rt.fail(this.rt.Unsupported, 'Browser Prompt API (LanguageModel) is unavailable');
@@ -233,6 +239,7 @@ export class WebAiHost {
       messages: [{ role: 1, content: `Conversation:\n${transcript}\n\nSuggested replies for Me:`, sender: null, timestampMs: null }],
       maxTokens: 128,
       temperature: 0.4,
+      locality: request.locality ?? null,
     });
     return parseReplyLines(resp.text, limit);
   }

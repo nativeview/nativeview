@@ -11,6 +11,7 @@ import io.github.nativeview.hybrid.AiAvailability
 import io.github.nativeview.hybrid.AiCapabilities
 import io.github.nativeview.hybrid.AiGenerationRequest
 import io.github.nativeview.hybrid.AiGenerationResponse
+import io.github.nativeview.hybrid.AiLocality
 import io.github.nativeview.hybrid.HybridAiHost
 import io.github.nativeview.hybrid.SmartReplyRequest
 import io.github.nativeview.hybrid.SmartReplySuggestion
@@ -54,6 +55,7 @@ class AndroidAiHost(
                 context.getSystemService(TextClassificationManager::class.java) != null
         return AiCapabilities(
             onDevice = true,
+            supportsRemote = false,
             supportsTextGeneration = false,
             supportsSmartReply = smartReplySupported,
             supportsStreaming = false,
@@ -76,6 +78,10 @@ class AndroidAiHost(
         request: SmartReplyRequest,
         onDone: (Int, List<SmartReplySuggestion>?) -> Unit,
     ) {
+        if (request.locality == AiLocality.RemoteOnly) {
+            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
+            return
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
             return

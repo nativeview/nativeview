@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "ai", "llm", "smart-reply", "cross-platform"]
 categories = ["gui", "api-bindings"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**"]
 
 [package.metadata.docs.rs]
 features = ["spec", "genai"]

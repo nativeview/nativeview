@@ -23,6 +23,7 @@ final class UnsupportedAiAdapter implements AiPlatformAdapter {
   @override
   AiCapabilities capabilitiesSync() => const AiCapabilities(
         onDevice: false,
+        supportsRemote: false,
         supportsTextGeneration: false,
         supportsSmartReply: false,
         supportsStreaming: false,
@@ -65,6 +66,7 @@ final class InMemoryAiAdapter implements AiPlatformAdapter {
   @override
   AiCapabilities capabilitiesSync() => AiCapabilities(
         onDevice: true,
+        supportsRemote: false,
         supportsTextGeneration: availability == AiAvailability.available,
         supportsSmartReply: availability == AiAvailability.available,
         supportsStreaming: false,

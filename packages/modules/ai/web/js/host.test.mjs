@@ -19,6 +19,7 @@ test('reports Unavailable when LanguageModel is absent', () => {
   const host = new WebAiHost(null, mockRuntime);
   assert.equal(host.availability(), 3);
   assert.equal(host.capabilities().supportsTextGeneration, false);
+  assert.equal(host.capabilities().supportsRemote, false);
 });
 
 test('generates text and smart replies via LanguageModel Prompt API', async () => {
@@ -54,15 +55,29 @@ test('generates text and smart replies via LanguageModel Prompt API', async () =
       messages: [{ role: 1, content: 'Hi', sender: null, timestampMs: null }],
       maxTokens: 32,
       temperature: 0.2,
+      locality: 0,
     });
     assert.equal(gen.text, 'Hello from Prompt API');
     assert.equal(gen.model, 'chrome-language-model');
     assert.equal(destroyed, true);
 
+    await assert.rejects(
+      () =>
+        host.generateText({
+          systemPrompt: null,
+          messages: [{ role: 1, content: 'Hi', sender: null, timestampMs: null }],
+          maxTokens: null,
+          temperature: null,
+          locality: 3,
+        }),
+      (err) => err && err.code === mockRuntime.Unsupported,
+    );
+
     const replies = await host.suggestReplies({
       entries: [{ senderId: 'u1', senderName: 'Alex', text: 'Lunch at noon?', isSelf: false, sentAtUnixMs: 1 }],
       maxSuggestions: 3,
       toneHint: 'casual',
+      locality: null,
     });
     assert.deepEqual(
       replies.map((r) => r.text),

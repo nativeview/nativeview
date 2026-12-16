@@ -9,9 +9,9 @@ import FoundationModels
 
 /// Apple Direct-FFI AI host implementing `HybridAiHost`.
 ///
-/// Uses Apple's on-device `FoundationModels` (`SystemLanguageModel.default` and
-/// `LanguageModelSession`) on macOS 26 / iOS 26+ when available, and returns
-/// `.unavailable` / `ModStatus.unsupported` cleanly on older OS versions or hardware
+/// Uses Apple's on-device `FoundationModels` (`SystemLanguageModel.default`) on macOS 26 / iOS 26+
+/// and `PrivateCloudComputeLanguageModel` on macOS 27 / iOS 27+ according to `AiLocality`,
+/// returning `.unavailable` / `ModStatus.unsupported` cleanly on older OS versions or hardware
 /// without Apple Intelligence support.
 public final class AppleAiHost: HybridAiHost, Sendable {
     private let lock = NSLock()
@@ -33,6 +33,13 @@ public final class AppleAiHost: HybridAiHost, Sendable {
         _ = surface
         #if canImport(FoundationModels)
         if #available(macOS 26.0, iOS 26.0, visionOS 26.0, *) {
+            if case .available = SystemLanguageModel.default.availability {
+                return .available
+            }
+            if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *),
+               PrivateCloudComputeLanguageModel().isAvailable {
+                return .available
+            }
             switch SystemLanguageModel.default.availability {
             case .available:
                 return .available
@@ -43,6 +50,10 @@ public final class AppleAiHost: HybridAiHost, Sendable {
                 case .appleIntelligenceNotEnabled:
                     return .unavailable
                 case .deviceNotEligible:
+                    if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *),
+                       case .unavailable(.systemNotReady) = PrivateCloudComputeLanguageModel().availability {
+                        return .unavailable
+                    }
                     return .unsupported
                 @unknown default:
                     return .unavailable
@@ -58,8 +69,15 @@ public final class AppleAiHost: HybridAiHost, Sendable {
     public func capabilities(surface: NvSurfaceToken) throws -> AiCapabilities {
         let avail = try availability(surface: surface)
         let ready = avail == .available
+        var supportsRemote = false
+        #if canImport(FoundationModels)
+        if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *) {
+            supportsRemote = PrivateCloudComputeLanguageModel().isAvailable
+        }
+        #endif
         return AiCapabilities(
             onDevice: true,
+            supportsRemote: supportsRemote,
             supportsTextGeneration: ready,
             supportsSmartReply: ready,
             supportsStreaming: false,
@@ -79,15 +97,12 @@ public final class AppleAiHost: HybridAiHost, Sendable {
             let task = Task { [weak self] in
                 defer { self?.removeTask(requestId: requestId) }
                 do {
-                    guard case .available = SystemLanguageModel.default.availability else {
+                    guard let (session, modelName) = Self.makeSession(
+                        locality: request.locality ?? .preferLocal,
+                        instructions: request.systemPrompt
+                    ) else {
                         completion(.failure(.status(ModStatus.notFound.rawValue)))
                         return
-                    }
-                    let session: LanguageModelSession
-                    if let instructions = request.systemPrompt, !instructions.isEmpty {
-                        session = LanguageModelSession(instructions: instructions)
-                    } else {
-                        session = LanguageModelSession()
                     }
                     let prompt = Self.formatMessagesPrompt(request.messages)
                     var options = GenerationOptions()
@@ -101,7 +116,7 @@ public final class AppleAiHost: HybridAiHost, Sendable {
                     }
                     completion(.success(AiGenerationResponse(
                         text: response.content,
-                        model: "apple-foundation-models",
+                        model: modelName,
                         finishReason: "stop"
                     )))
                 } catch is CancellationError {
@@ -116,6 +131,53 @@ public final class AppleAiHost: HybridAiHost, Sendable {
         #endif
         completion(.failure(.status(ModStatus.unsupported.rawValue)))
     }
+
+    #if canImport(FoundationModels)
+    @available(macOS 26.0, iOS 26.0, visionOS 26.0, *)
+    private static func makeSession(
+        locality: AiLocality,
+        instructions: String?
+    ) -> (LanguageModelSession, String)? {
+        let trimmedInstructions = instructions.flatMap { $0.isEmpty ? nil : $0 }
+
+        func makeLocalSession() -> (LanguageModelSession, String)? {
+            guard case .available = SystemLanguageModel.default.availability else {
+                return nil
+            }
+            let session = if let trimmedInstructions {
+                LanguageModelSession(instructions: trimmedInstructions)
+            } else {
+                LanguageModelSession()
+            }
+            return (session, "apple-foundation-models")
+        }
+
+        func makePccSession() -> (LanguageModelSession, String)? {
+            if #available(macOS 27.0, iOS 27.0, visionOS 27.0, *) {
+                let pcc = PrivateCloudComputeLanguageModel()
+                guard pcc.isAvailable else { return nil }
+                let session = if let trimmedInstructions {
+                    LanguageModelSession(model: pcc, instructions: trimmedInstructions)
+                } else {
+                    LanguageModelSession(model: pcc)
+                }
+                return (session, "apple-pcc-foundation-models")
+            }
+            return nil
+        }
+
+        switch locality {
+        case .localOnly:
+            return makeLocalSession()
+        case .preferLocal:
+            return makeLocalSession() ?? makePccSession()
+        case .allowRemote:
+            return makePccSession() ?? makeLocalSession()
+        case .remoteOnly:
+            return makePccSession()
+        }
+    }
+    #endif
 
     public func suggestReplies(
         surface: NvSurfaceToken,
@@ -147,7 +209,8 @@ public final class AppleAiHost: HybridAiHost, Sendable {
                 ),
             ],
             maxTokens: 128,
-            temperature: 0.4
+            temperature: 0.4,
+            locality: request.locality
         )
         generateText(surface: surface, requestId: requestId, request: genReq) { result in
             switch result {

@@ -1,0 +1,148 @@
+---
+title: "Providers & Locality"
+description: "Control on-device versus remote execution with AiLocality, Apple FoundationModels Private Cloud Compute, GenAiProvider endpoints, and OfflineModelProvider."
+order: 2
+---
+
+# Providers & Locality
+
+## `AiLocality` Policies
+
+Every `AiGenerationRequest` and `SmartReplyRequest` carries an optional `locality: Option<AiLocality>`, and `AiRouter` accepts a default policy via `.with_locality(...)` or `AiRouter::local_only()`.
+
+When a request is routed, `AiRouter` resolves the effective locality as `request.locality.or(router.default_locality()).unwrap_or(AiLocality::PreferLocal)` and forwards that resolved value inside the request to each attempted provider:
+
+| Variant | Router Filtering & Ordering | Typical Use Case |
+| --- | --- | --- |
+| `AiLocality::LocalOnly` | Skips any provider with `on_device == false`. Prompts never leave the device. | Sensitive text, private notes, strict offline mode. |
+| `AiLocality::PreferLocal` | Tries `on_device == true` providers before remote providers, falling back to remote if local providers are unavailable. | Default balanced mode for chat and drafting. |
+| `AiLocality::AllowRemote` | Keeps provider registration order; allows both remote / Private Cloud Compute and on-device providers. | Tasks where a cloud or Private Cloud Compute model is acceptable or preferred. |
+| `AiLocality::RemoteOnly` | Skips any provider with `supports_remote == false`. | Tasks requiring a larger remote or Private Cloud Compute model. |
+
+```rust
+use nativeview_ai::{AiCapabilities, AiLocality, AiProvider, AiRouter, FnAiProvider};
+
+fn main() {
+    let remote = FnAiProvider::new("cloud", |_| unreachable!());
+    let local = FnAiProvider::new("on-device", |_| unreachable!()).with_capabilities(
+        AiCapabilities {
+            on_device: true,
+            supports_remote: false,
+            supports_text_generation: true,
+            supports_smart_reply: true,
+            supports_streaming: false,
+            backend_name: "on-device".into(),
+        },
+    );
+
+    let local_router = AiRouter::local_only()
+        .with_provider(remote)
+        .with_provider(local);
+
+    let caps = local_router.capabilities();
+    assert!(caps.on_device);
+    assert!(!caps.supports_remote);
+    assert_eq!(local_router.default_locality(), Some(AiLocality::LocalOnly));
+}
+```
+
+## Apple `FoundationModels` & Private Cloud Compute
+
+On Apple platforms (`NativeViewAiApple`), `AppleAiHost` bridges `FoundationModels` and honors the forwarded `AiLocality`:
+
+- **`LocalOnly`**: uses `SystemLanguageModel.default` strictly on-device and never invokes Private Cloud Compute.
+- **`PreferLocal`** (or `None`): uses `SystemLanguageModel.default` when available; on macOS 27 / iOS 27 / visionOS 27+, falls back to `PrivateCloudComputeLanguageModel` when available.
+- **`AllowRemote`**: uses `PrivateCloudComputeLanguageModel` on OS 27+ when available, falling back to `SystemLanguageModel.default`.
+- **`RemoteOnly`**: requires `PrivateCloudComputeLanguageModel` on OS 27+ and reports unavailable if it is not ready.
+
+`AppleAiHost.capabilities()` sets `supports_remote = true` dynamically when `PrivateCloudComputeLanguageModel().isAvailable` is true on OS 27+.
+
+<Callout kind="info" title="On-Device-Only Platform Hosts">
+`AndroidAiHost`, `WebAiHost`, `OfflineModelProvider`, and `HeuristicSmartReplyProvider` report `supports_remote = false`. When a request specifies `AiLocality::RemoteOnly`, `AiRouter` skips them automatically and the native hosts reject direct `RemoteOnly` calls with `Unsupported`.
+</Callout>
+
+## Cloud & Local HTTP LLMs (`GenAiProvider`)
+
+On non-`wasm32` targets with the `genai` feature enabled, `GenAiProvider` wraps `genai::Client`:
+
+- **Cloud models (`GenAiProvider::new`)**: resolves OpenAI, Anthropic, Gemini, DeepSeek, Groq, and xAI models via standard API key environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, etc.). Reports `on_device = false`, `supports_remote = true`.
+- **Local Ollama (`GenAiProvider::ollama`)**: targets `http://localhost:11434/v1/` and detects loopback URLs, reporting `on_device = true`, `supports_remote = false`.
+- **OpenAI-compatible servers (`GenAiProvider::openai_compatible`)**: works with local servers (LM Studio, local vLLM) as well as remote gateways (OpenRouter, Together). Loopback URLs report `on_device = true, supports_remote = false`; remote URLs report `on_device = false, supports_remote = true`.
+
+```rust
+#[cfg(all(feature = "genai", not(target_arch = "wasm32")))]
+fn main() {
+    use nativeview_ai::{AiProvider, GenAiProvider};
+
+    let ollama = GenAiProvider::ollama("llama3.2");
+    assert!(ollama.capabilities().on_device);
+    assert!(!ollama.capabilities().supports_remote);
+
+    let cloud = GenAiProvider::new("gpt-4o-mini");
+    assert!(!cloud.capabilities().on_device);
+    assert!(cloud.capabilities().supports_remote);
+
+    let lm_studio = GenAiProvider::openai_compatible(
+        "http://127.0.0.1:1234/v1",
+        "lm-studio",
+        "qwen2.5-7b-instruct",
+    );
+    assert!(lm_studio.capabilities().on_device);
+    assert!(!lm_studio.capabilities().supports_remote);
+}
+
+#[cfg(not(all(feature = "genai", not(target_arch = "wasm32"))))]
+fn main() {}
+```
+
+## Offline On-Device Models (`OfflineModelProvider`)
+
+`OfflineModelProvider` pairs a local `OfflineModelSpec` (model binary path, tokenizer path, context window) with any `OfflineModelRuntime` implementation (such as ExecuTorch, llama.cpp, or ONNX Runtime). It always reports `on_device = true` and `supports_remote = false`, and reports `AiAvailability::Downloadable` while model files are missing on disk.
+
+```rust
+use std::path::PathBuf;
+use nativeview_ai::{
+    AiError, AiGenerationRequest, AiGenerationResponse, AiProvider, BoxFuture,
+    OfflineModelProvider, OfflineModelRuntime, OfflineModelSpec,
+};
+
+struct EchoRuntime;
+
+impl OfflineModelRuntime for EchoRuntime {
+    fn runtime_name(&self) -> &str {
+        "echo"
+    }
+
+    fn is_ready(&self, _spec: &OfflineModelSpec) -> bool {
+        true
+    }
+
+    fn generate(
+        &self,
+        spec: &OfflineModelSpec,
+        req: AiGenerationRequest,
+    ) -> BoxFuture<'_, Result<AiGenerationResponse, AiError>> {
+        let model = spec.model_id.clone();
+        let text = req.messages.last().map(|m| m.content.clone()).unwrap_or_default();
+        Box::pin(async move {
+            Ok(AiGenerationResponse {
+                text,
+                model,
+                finish_reason: Some("stop".into()),
+            })
+        })
+    }
+}
+
+fn main() {
+    let spec = OfflineModelSpec::new(
+        "llama-3.2-1b-q4",
+        PathBuf::from("/models/llama.pte"),
+        PathBuf::from("/models/tokenizer.json"),
+        4096,
+    );
+    let provider = OfflineModelProvider::new(spec, EchoRuntime);
+    assert!(provider.capabilities().on_device);
+    assert!(!provider.capabilities().supports_remote);
+}
+```

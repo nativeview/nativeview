@@ -1,0 +1,137 @@
+---
+title: "Getting Started"
+description: "Add nativeview-ai, construct AiGenerationRequest and SmartReplyRequest payloads, configure AiRouter fallback chains, and write deterministic tests."
+order: 1
+---
+
+# Getting Started
+
+## Installation
+
+Add `nativeview-ai` to your `Cargo.toml`. By default, the `spec` and `genai` features are enabled (with `genai` active on non-`wasm32` targets).
+
+```toml
+[dependencies]
+nativeview-ai = "0.1"
+```
+
+To omit the HTTP client stack on native targets, disable default features and enable only `spec`:
+
+```toml
+[dependencies]
+nativeview-ai = { version = "0.1", default-features = false, features = ["spec"] }
+```
+
+## Text Generation Requests
+
+Build single-turn or multi-turn prompts with `AiGenerationRequest`. Optional sampling parameters (`max_tokens`, `temperature`) and `locality` can be attached with builder methods.
+
+```rust
+use nativeview_ai::{AiGenerationRequest, AiLocality, AiMessage};
+
+fn main() {
+    let single = AiGenerationRequest::prompt("Summarize the release notes in two bullets.")
+        .with_system_prompt("Be concise.")
+        .with_max_tokens(120)
+        .with_temperature(0.3)
+        .with_locality(AiLocality::PreferLocal);
+
+    assert_eq!(single.messages.len(), 1);
+    assert_eq!(single.locality, Some(AiLocality::PreferLocal));
+
+    let multi = AiGenerationRequest::from_messages(vec![
+        AiMessage::system("Answer in one sentence."),
+        AiMessage::user("What does AiRouter do?").with_sender("alice"),
+        AiMessage::assistant("It tries registered AiProviders in order."),
+        AiMessage::user("Does it support locality?"),
+    ]);
+
+    assert_eq!(multi.messages.len(), 4);
+}
+```
+
+## Smart Reply Requests
+
+Pass chronological conversation entries (newest last) to `SmartReplyRequest`. Mark messages from the local user with `SmartReplyEntry::outgoing` and other participants with `SmartReplyEntry::incoming`.
+
+```rust
+use nativeview_ai::{
+    format_smart_reply_prompt, parse_smart_reply_lines, AiLocality, SmartReplyEntry,
+    SmartReplyRequest,
+};
+
+fn main() {
+    let req = SmartReplyRequest::new(vec![
+        SmartReplyEntry::incoming("sam", "Are you free for lunch at 12?", 1_700_000_000_000)
+            .with_sender_name("Sam"),
+    ])
+    .with_max_suggestions(3)
+    .with_tone_hint("casual")
+    .with_locality(AiLocality::LocalOnly);
+
+    let prompt = format_smart_reply_prompt(&req).expect("non-empty conversation");
+    assert_eq!(prompt.locality, Some(AiLocality::LocalOnly));
+
+    let parsed = parse_smart_reply_lines("1. Sounds good!\n2. Can we do 12:30?\n- Sounds good!\n", 3);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].text, "Sounds good!");
+    assert_eq!(parsed[1].text, "Can we do 12:30?");
+}
+```
+
+## Configuring `AiRouter` and `FallbackPolicy`
+
+`AiRouter` tries registered providers in priority order, skipping any provider that lacks the required capability, does not satisfy the effective `AiLocality`, or is not currently `AiAvailability::Available`.
+
+`FallbackPolicy` controls what happens when an available provider returns an error:
+
+- `FallbackPolicy::OnUnavailableOrUnsupported` (default): falls through only on `AiError::Unavailable`, `AiError::Unsupported`, or matching host statuses.
+- `FallbackPolicy::OnAnyBackendError`: also falls through on transient backend/network errors while still stopping on `AiError::Cancelled` and `AiError::InvalidRequest`.
+- `FallbackPolicy::NeverAfterAttempt`: returns the first error from an attempted provider without trying later providers.
+
+```rust
+use nativeview_ai::{
+    AiError, AiGenerationRequest, AiGenerationResponse, AiProvider, AiRouter, FallbackPolicy,
+    FnAiProvider,
+};
+
+pub async fn run_with_fallback() -> Result<AiGenerationResponse, AiError> {
+    let primary = FnAiProvider::new("primary", |_| {
+        Err(AiError::Backend("upstream timeout".into()))
+    });
+    let backup = FnAiProvider::new("backup", |_| {
+        Ok(AiGenerationResponse {
+            text: "Handled by backup".into(),
+            model: "backup-v1".into(),
+            finish_reason: Some("stop".into()),
+        })
+    });
+
+    let router = AiRouter::new()
+        .with_fallback_policy(FallbackPolicy::OnAnyBackendError)
+        .with_provider(primary)
+        .with_provider(backup);
+
+    router.generate(AiGenerationRequest::prompt("Hello")).await
+}
+```
+
+## Default Smart-Reply Chain
+
+For chat and messaging inputs that need suggestions out of the box without API keys, `AiRouter::default_smart_reply()` chains `NativeOsAiProvider` followed by `HeuristicSmartReplyProvider`.
+
+```rust
+use nativeview_ai::{AiProvider, AiRouter, SmartReplyEntry, SmartReplyRequest};
+
+pub async fn suggest_for_chat(entries: Vec<SmartReplyEntry>) -> Vec<String> {
+    let router = AiRouter::default_smart_reply();
+    let req = SmartReplyRequest::new(entries).with_max_suggestions(3);
+    router
+        .suggest_replies(req)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.text)
+        .collect()
+}
+```

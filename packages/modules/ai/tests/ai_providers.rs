@@ -7,8 +7,8 @@ use std::thread::{self, Thread};
 
 use nativeview_ai::{
     format_smart_reply_prompt, parse_smart_reply_lines, AiAvailability, AiCapabilities, AiError,
-    AiGenerationRequest, AiGenerationResponse, AiMessage, AiProvider, AiRouter, BoxFuture,
-    FallbackPolicy, FnAiProvider, HeuristicSmartReplyProvider, MemoryAiBackend,
+    AiGenerationRequest, AiGenerationResponse, AiLocality, AiMessage, AiProvider, AiRouter,
+    BoxFuture, FallbackPolicy, FnAiProvider, HeuristicSmartReplyProvider, MemoryAiBackend,
     NativeOsAiProvider, OfflineModelProvider, OfflineModelRuntime, OfflineModelSpec,
     SmartReplyEntry, SmartReplyRequest, SmartReplySuggestion,
 };
@@ -314,12 +314,112 @@ fn native_os_provider_without_client_reports_unsupported() {
         nativeview_ai::AiBackend::capabilities(&mem).expect("mem capabilities"),
         AiCapabilities {
             on_device: true,
+            supports_remote: false,
             supports_text_generation: true,
             supports_smart_reply: true,
             supports_streaming: false,
             backend_name: "test-memory".into(),
         }
     );
+}
+
+#[test]
+fn router_locality_enforces_local_only_remote_only_and_prefer_local() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let remote_calls = Arc::new(AtomicUsize::new(0));
+    let local_calls = Arc::new(AtomicUsize::new(0));
+    let seen_locality = Arc::new(std::sync::Mutex::new(None));
+
+    let remote_calls_c = Arc::clone(&remote_calls);
+    let remote = FnAiProvider::new("remote-cloud", move |req| {
+        remote_calls_c.fetch_add(1, Ordering::SeqCst);
+        Ok(AiGenerationResponse {
+            text: format!("remote:{:?}", req.locality),
+            model: "cloud-v1".into(),
+            finish_reason: Some("stop".into()),
+        })
+    })
+    .with_capabilities(AiCapabilities {
+        on_device: false,
+        supports_remote: true,
+        supports_text_generation: true,
+        supports_smart_reply: true,
+        supports_streaming: false,
+        backend_name: "remote-cloud".into(),
+    });
+
+    let local_calls_c = Arc::clone(&local_calls);
+    let seen_locality_c = Arc::clone(&seen_locality);
+    let local = FnAiProvider::new("local-device", move |req| {
+        local_calls_c.fetch_add(1, Ordering::SeqCst);
+        *seen_locality_c.lock().unwrap() = req.locality;
+        Ok(AiGenerationResponse {
+            text: "local-ok".into(),
+            model: "local-v1".into(),
+            finish_reason: Some("stop".into()),
+        })
+    })
+    .with_capabilities(AiCapabilities {
+        on_device: true,
+        supports_remote: false,
+        supports_text_generation: true,
+        supports_smart_reply: true,
+        supports_streaming: false,
+        backend_name: "local-device".into(),
+    });
+
+    // 1. LocalOnly router skips remote providers completely.
+    let local_only_router = AiRouter::local_only().with_provider(FnAiProvider::new(
+        "blocked-remote",
+        |_| panic!("remote provider must never be called under LocalOnly"),
+    ));
+    assert!(!local_only_router.capabilities().supports_remote);
+    let err = block_on(local_only_router.generate(AiGenerationRequest::prompt("secret")))
+        .expect_err("LocalOnly blocks remote-only router");
+    assert!(matches!(err, AiError::Unavailable(_)));
+
+    // 2. Register remote BEFORE local; PreferLocal still tries local first and forwards locality.
+    let router = AiRouter::new().with_provider(remote).with_provider(local);
+    let resp = block_on(
+        router.generate(AiGenerationRequest::prompt("hi").with_locality(AiLocality::PreferLocal)),
+    )
+    .expect("PreferLocal picks local first");
+    assert_eq!(resp.model, "local-v1");
+    assert_eq!(local_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(remote_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(*seen_locality.lock().unwrap(), Some(AiLocality::PreferLocal));
+
+    // 3. RemoteOnly skips local-only providers and forwards RemoteOnly to remote provider.
+    let resp = block_on(
+        router.generate(AiGenerationRequest::prompt("hi").with_locality(AiLocality::RemoteOnly)),
+    )
+    .expect("RemoteOnly routes to remote provider");
+    assert_eq!(resp.model, "cloud-v1");
+    assert_eq!(resp.text, "remote:Some(RemoteOnly)");
+    assert_eq!(local_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(remote_calls.load(Ordering::SeqCst), 1);
+
+    // 4. RemoteOnly on a local-only router returns Unavailable without calling local provider.
+    let only_local_router = AiRouter::new().with_provider(
+        FnAiProvider::new("only-local", |_| {
+            panic!("local-only provider must not be called under RemoteOnly")
+        })
+        .with_capabilities(AiCapabilities {
+            on_device: true,
+            supports_remote: false,
+            supports_text_generation: true,
+            supports_smart_reply: true,
+            supports_streaming: false,
+            backend_name: "only-local".into(),
+        }),
+    );
+    let err = block_on(
+        only_local_router
+            .generate(AiGenerationRequest::prompt("hi").with_locality(AiLocality::RemoteOnly)),
+    )
+    .expect_err("RemoteOnly blocks local-only providers");
+    assert!(matches!(err, AiError::Unavailable(_)));
 }
 
 #[cfg(all(feature = "genai", not(target_arch = "wasm32")))]
@@ -332,21 +432,27 @@ fn genai_provider_config_builders() {
     assert_eq!(cloud.config().model, "gpt-4o-mini");
     assert!(!cloud.config().is_local);
     assert!(!cloud.capabilities().on_device);
+    assert!(cloud.capabilities().supports_remote);
 
     let ollama = GenAiProvider::ollama("llama3.2");
     assert_eq!(ollama.id(), "genai:ollama:llama3.2");
     assert!(ollama.config().is_local);
     assert!(ollama.capabilities().on_device);
+    assert!(!ollama.capabilities().supports_remote);
     assert_eq!(block_on(ollama.availability()), AiAvailability::Available);
 
     let lm_studio = GenAiProvider::openai_compatible("http://127.0.0.1:1234/v1", "lm-studio", "qwen2.5");
     assert!(lm_studio.config().is_local);
     assert!(lm_studio.config().has_explicit_api_key);
+    assert!(lm_studio.capabilities().on_device);
+    assert!(!lm_studio.capabilities().supports_remote);
     assert_eq!(lm_studio.config().base_url.as_deref(), Some("http://127.0.0.1:1234/v1/"));
     assert_eq!(block_on(lm_studio.availability()), AiAvailability::Available);
 
     let remote = GenAiProvider::openai_compatible("https://openrouter.ai/api/v1", "sk-test", "openai/gpt-4o-mini");
     assert!(!remote.config().is_local);
     assert!(remote.config().has_explicit_api_key);
+    assert!(!remote.capabilities().on_device);
+    assert!(remote.capabilities().supports_remote);
     assert_eq!(block_on(remote.availability()), AiAvailability::Available);
 }

@@ -22,7 +22,7 @@ final class AppleAiHostTests: XCTestCase {
         host.suggestReplies(
             surface: surface,
             requestId: 1,
-            request: SmartReplyRequest(entries: [], maxSuggestions: 3, toneHint: nil)
+            request: SmartReplyRequest(entries: [], maxSuggestions: 3, toneHint: nil, locality: .localOnly)
         ) { result in
             if case .success(let list) = result {
                 XCTAssertTrue(list.isEmpty)

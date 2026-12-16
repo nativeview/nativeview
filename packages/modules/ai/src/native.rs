@@ -41,6 +41,7 @@ impl NativeOsAiProvider {
             client: None,
             fallback_capabilities: AiCapabilities {
                 on_device: true,
+                supports_remote: false,
                 supports_text_generation: true,
                 supports_smart_reply: true,
                 supports_streaming: false,
@@ -63,6 +64,7 @@ impl NativeOsAiProvider {
             client: Some(client),
             fallback_capabilities: AiCapabilities {
                 on_device: true,
+                supports_remote: false,
                 supports_text_generation: true,
                 supports_smart_reply: true,
                 supports_streaming: false,
@@ -237,6 +239,7 @@ impl Default for MemoryAiBackend {
             availability: AiAvailability::Unavailable,
             capabilities: AiCapabilities {
                 on_device: true,
+                supports_remote: false,
                 supports_text_generation: false,
                 supports_smart_reply: false,
                 supports_streaming: false,
@@ -260,6 +263,7 @@ impl MemoryAiBackend {
             availability: AiAvailability::Available,
             capabilities: AiCapabilities {
                 on_device: true,
+                supports_remote: false,
                 supports_text_generation: true,
                 supports_smart_reply: true,
                 supports_streaming: false,
