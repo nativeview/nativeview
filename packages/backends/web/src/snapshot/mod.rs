@@ -69,7 +69,7 @@ pub enum SnapshotApp<'a> {
 const SNAPSHOT_BOOT_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/snapshot_boot.min.js"));
 
 /// Generates a deterministic synchronous `<script data-nv-snapshot-boot>` tag compiled from
-/// `packages/backends/web/js/snapshot_boot.ts` at build time via `oxc`, emitted right after the
+/// `packages/backends/web/js/snapshot_boot.js` at build time via `oxc`, emitted right after the
 /// mount element and BEFORE the module script fetches WASM:
 /// 1. `?reset=1` clears stored snapshot + state keys and skips cached paint.
 /// 2. Reads `nv:snap:<app>:v<ver>` synchronously from `localStorage` (only when matching

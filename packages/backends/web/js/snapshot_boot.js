@@ -1,7 +1,7 @@
 // Instant localStorage snapshot paint before WASM boots.
 // Compiled and minified at build time by `packages/backends/web/build.rs` (oxc).
 
-export default (mountId: string, magic: string, staticSlug: string, staticVer: string): void => {
+export default (mountId, magic, staticSlug, staticVer) => {
   try {
     const storage = localStorage;
     const doc = document;
@@ -9,7 +9,7 @@ export default (mountId: string, magic: string, staticSlug: string, staticVer: s
     if (!mountEl) return;
 
     const params = new URL(location.href).searchParams;
-    const getParam = (name: string): string | null => params.get(name);
+    const getParam = (name) => params.get(name);
     const slug = staticSlug || mountEl.dataset.nvApp;
     const schemaVer = staticVer || mountEl.dataset.nvSchema;
     const suffix = `:${slug}:v${schemaVer}`;
@@ -22,7 +22,7 @@ export default (mountId: string, magic: string, staticSlug: string, staticVer: s
       return;
     }
 
-    const raw = storage[snapKey] as string | undefined;
+    const raw = storage[snapKey];
     const headerEnd = raw ? raw.indexOf("\n") : -1;
     if (
       !slug ||
@@ -55,12 +55,13 @@ export default (mountId: string, magic: string, staticSlug: string, staticVer: s
       return;
     }
 
-    const upsertStyle = (kind: string, css: string, hashAttr?: string): void => {
+    const upsertStyle = (kind, css, hashAttr) => {
       const attr = `data-nv-${kind}`;
       const styleEl =
-        doc.querySelector(`[${attr}]`) ?? doc.head.appendChild(doc.createElement("style"));
+        doc.querySelector(`[${attr}]`) ??
+        doc.head.appendChild(doc.createElement("style"));
       styleEl.setAttribute(attr, "");
-      if (hashAttr) (styleEl as HTMLElement).dataset.nvHashes = hashAttr;
+      if (hashAttr) styleEl.dataset.nvHashes = hashAttr;
       styleEl.textContent = css;
     };
 
@@ -71,7 +72,7 @@ export default (mountId: string, magic: string, staticSlug: string, staticVer: s
 
     if (scrollSpec) {
       const scrollers = mountEl.querySelectorAll(".nv-s");
-      scrollSpec.replace(/(\d+):(\d+)/g, (_, indexStr: string, scrollTopStr: string) => {
+      scrollSpec.replace(/(\d+):(\d+)/g, (_, indexStr, scrollTopStr) => {
         const scroller = scrollers[+indexStr];
         if (scroller) scroller.scrollTop = +scrollTopStr;
         return "";

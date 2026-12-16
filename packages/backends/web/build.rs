@@ -1,25 +1,20 @@
-//! Build-time TypeScript -> minified ES browser script compiler for `packages/backends/web/js/*.ts`.
-//!
-//! Uses pure-Rust `oxc` (parse -> semantic -> TS strip -> compress + mangle -> minified codegen)
-//! so inline scripts stay readable TypeScript sources in `js/` while emitting minimal bytes with
-//! zero external Node/Bun build dependencies.
+//! Minifies the inline browser scripts at build time using Oxc's JavaScript parser,
+//! minifier and code generator. Inline scripts need neither transpilation nor source maps.
 
 use std::env;
 use std::fs;
 use std::path::Path;
 
 use oxc::allocator::Allocator;
-use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
 use oxc::parser::Parser;
-use oxc::semantic::SemanticBuilder;
 use oxc::span::SourceType;
-use oxc::transformer::{TransformOptions, Transformer};
+use oxc_codegen::{Codegen, CodegenOptions};
 
 const SCRIPTS: &[(&str, &str)] = &[
-    ("js/replay_page.ts", "replay_page.min.js"),
-    ("js/replay_island.ts", "replay_island.min.js"),
-    ("js/snapshot_boot.ts", "snapshot_boot.min.js"),
+    ("js/replay_page.js", "replay_page.min.js"),
+    ("js/replay_island.js", "replay_island.min.js"),
+    ("js/snapshot_boot.js", "snapshot_boot.min.js"),
 ];
 
 fn main() {
@@ -31,7 +26,7 @@ fn main() {
         let src_path = Path::new(&manifest_dir).join(src_rel);
         let source = fs::read_to_string(&src_path)
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", src_path.display()));
-        let minified = compile_and_minify_ts(&src_path, &source);
+        let minified = minify_script(&src_path, &source);
         assert!(
             !minified.to_ascii_lowercase().contains("</script"),
             "{src_rel} minified output contains raw `</script` breakout sequence"
@@ -42,9 +37,9 @@ fn main() {
     }
 }
 
-fn compile_and_minify_ts(path: &Path, source: &str) -> String {
+fn minify_script(path: &Path, source: &str) -> String {
     let allocator = Allocator::default();
-    let source_type = SourceType::ts().with_module(true);
+    let source_type = SourceType::mjs();
     let parsed = Parser::new(&allocator, source, source_type).parse();
     assert!(
         parsed.diagnostics.is_empty(),
@@ -53,16 +48,6 @@ fn compile_and_minify_ts(path: &Path, source: &str) -> String {
         parsed.diagnostics
     );
     let mut program = parsed.program;
-
-    let scoping = SemanticBuilder::new().build(&program).semantic.into_scoping();
-    let transformed = Transformer::new(&allocator, path, &TransformOptions::default())
-        .build_with_scoping(scoping, &mut program);
-    assert!(
-        transformed.diagnostics.is_empty(),
-        "oxc transform diagnostics in {}: {:?}",
-        path.display(),
-        transformed.diagnostics
-    );
 
     let min_opts = MinifierOptions {
         mangle: Some(MangleOptions::default()),

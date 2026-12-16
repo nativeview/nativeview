@@ -6,6 +6,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Architecture checks
 
+- The Web backend minifies its inline browser scripts directly from JavaScript without compiling TypeScript or generating source maps. This removes the JSON dependency from the Web backend build and its consumers.
 - The workspace graph loads locked dependencies through Cargo on a cold cache. The container-query behavior guard verifies convergence, and the table schema test verifies that containment shares an existing layout word.
 
 ---

@@ -52,7 +52,7 @@ const REPLAY_PAGE_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/replay_page
 const REPLAY_ISLAND_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/replay_island.min.js"));
 
 /// Minified, self-contained inline `<script data-nv-replay>` tag compiled from
-/// `packages/backends/web/js/replay_{page,island}.ts` at build time via `oxc`. Captures
+/// `packages/backends/web/js/replay_{page,island}.js` at build time via `oxc`. Captures
 /// pre-hydration interactions inside `#mount_id` (emitted right after the mount element) and
 /// registers its drain as `document.__nvHost.replay[mount_id]` (plus
 /// `document.__nvHost.nav[mount_id]` for in-flight pre-hydration JS-SPA navigations in
