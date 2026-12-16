@@ -281,12 +281,13 @@ pub fn web_main() {
 }
 "#;
 
+    let head_meta = nativeview_tables::document_head::DOCUMENT_HEAD_META.replace('\n', "\n  ");
     let index_html = format!(
         r#"<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  {head_meta}
   <title>{name}</title>
 </head>
 <body>

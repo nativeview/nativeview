@@ -5,7 +5,7 @@ use nativeview_arch_invariants::{
     apple_platforms_guard, assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag,
     dom_readback, hot_path, hygiene, inline_style_keys, is_self_invariant_file, progress_guard,
     purity, repo_index, scene_abi_guard, showcase_docs_guard, spec_registry, theme_hygiene,
-    ui_focus_guard, Stage, Violation,
+    ui_focus_guard, viewport_meta_guard, Stage, Violation,
 };
 
 // ============================================================================
@@ -129,6 +129,15 @@ fn zero_python_sources_or_invocations() {
     assert_no_violations(
         "Zero tracked Python sources and zero Python interpreter invocations (scripts, CI, docs)",
         &hygiene::zero_python::check_zero_python(repo_index()),
+    );
+}
+
+/// Enforces [INV:canonical-viewport-meta].
+#[test]
+fn web_pages_declare_the_canonical_viewport_and_color_scheme() {
+    assert_no_violations(
+        "Every web page carries nativeview_tables::document_head's viewport and color-scheme meta",
+        &viewport_meta_guard::check_canonical_viewport_meta(repo_index()),
     );
 }
 

@@ -21,6 +21,7 @@ pub mod progress;
 pub mod showcase_docs;
 pub mod state_border;
 pub mod ui_focus;
+pub mod viewport_meta;
 
 use crate::{
     ast_enums, dag, dup_functions, guards, host_runtimes, hygiene, inline_style_keys,
@@ -127,6 +128,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::hot_path::check_hot_path_perf_and_utf8,
     idx hygiene::hot_path::check_zero_fnv1a_repo_wide,
     idx hygiene::zero_python::check_zero_python,
+    idx guards::viewport_meta::check_canonical_viewport_meta,
     idx hygiene::dom_readback::check_web_dom_access,
     idx hygiene::hot_path::check_zero_per_node_downcast_ref,
     idx hygiene::hot_path::check_zero_overhead_component_dispatch,

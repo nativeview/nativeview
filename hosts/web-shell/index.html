@@ -2,7 +2,8 @@
 <html lang="en">
 	<head>
 		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+		<meta name="color-scheme" content="light dark" />
 		<link
 			rel="icon"
 			type="image/svg+xml"
@@ -44,7 +45,6 @@
 				padding: 0;
 				width: 100%;
 				max-width: 100%;
-				min-height: 100vh;
 				height: 100%;
 				overflow-x: hidden;
 				background: var(--bg);
@@ -58,8 +58,7 @@
 				flex-direction: column;
 				width: 100%;
 				max-width: 100%;
-				min-height: 100vh;
-				height: 100vh;
+				height: 100dvh;
 				overflow: hidden;
 				background: var(--bg);
 			}
@@ -497,7 +496,7 @@
 									if (popup) {
 										dtPopup = popup;
 										popup.document.title = "NativeView DevTools";
-										popup.document.body.style.cssText = "margin:0;padding:0;height:100vh;background:#0b1120;display:flex;";
+										popup.document.body.style.cssText = "margin:0;padding:0;height:100dvh;background:#0b1120;display:flex;";
 										popup.document.body.innerHTML = '<div id="nv-devtools-popup-root" style="flex:1;display:flex;min-height:0;"></div>';
 										const root = popup.document.getElementById("nv-devtools-popup-root");
 										if (root) {

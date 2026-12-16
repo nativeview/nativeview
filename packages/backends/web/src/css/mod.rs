@@ -71,7 +71,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(:root:dir(rtl),[dir=\"rtl\" i],[dir=\"auto\" i]:dir(rtl)){--nv-rtl:1}",
     ":where([dir=\"ltr\" i],[dir=\"auto\" i]:dir(ltr)){--nv-rtl:0}",
     ":where(html,body){margin:0;padding:0;min-height:100%}",
-    ":where(body){display:flex;flex-direction:column;min-height:100vh}",
+    ":where(body){display:flex;flex-direction:column;min-height:100dvh}",
     ":where(#app){display:flex;flex-direction:column;flex:1 1 auto;width:100%}",
     ":where(.nv){display:flex;flex-direction:column;min-width:0;min-height:0}",
     // Scroll content keeps CSS's automatic minimum size on the scrolling axes: with the `min-*:0`

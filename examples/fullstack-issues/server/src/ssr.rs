@@ -123,9 +123,10 @@ pub fn render_demo_login_page(boot_wasm: bool) -> Response<HttpBody> {
     } else {
         "0-JS streaming SSR mode active (run ./hosts/web-shell/build.sh --dev issues for WASM hydration)."
     };
+    let head_meta = nativeview_tables::document_head::DOCUMENT_HEAD_META;
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         {head_meta}\
          <title>{PAGE_TITLE} — Sign In</title>\
          <link rel=\"icon\" href=\"data:,\">\
          <style nonce=\"{nonce}\">\

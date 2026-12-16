@@ -9,6 +9,7 @@ pub mod variants;
 
 use core::fmt::Write as _;
 
+use nativeview_tables::document_head::DOCUMENT_HEAD_META;
 use nativeview_tables::tables::TextContent;
 use nativeview_store::{NodeId, NodeStore};
 
@@ -346,7 +347,7 @@ impl WebBackend {
         doc.push_str("<!doctype html><html lang=\"");
         push_attr_escaped(lang, &mut doc);
         doc.push_str("\"><head><meta charset=\"utf-8\">");
-        doc.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+        doc.push_str(DOCUMENT_HEAD_META);
         doc.push_str("<title>");
         push_text_escaped(&opts.title, &mut doc);
         doc.push_str("</title>");

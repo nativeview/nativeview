@@ -44,7 +44,21 @@ pub(crate) fn subscribe_host_theme_channel(window: &web_sys::Window, session: We
     Some(nativeview_backend_web::document_host::subscribe_channel(&doc, nativeview_interop::CHANNEL_ID_THEME, cb))
 }
 
+/// Pins the document's `color-scheme` to the app's active scheme, so browser-drawn UI (canvas,
+/// scrollbars, form controls) and Safari's automatic dark mode follow the app rather than the OS.
+/// `None` (follow the OS) restores the base stylesheet's `light dark`.
+fn sync_document_color_scheme(scheme: Option<ColorScheme>) {
+    let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
+    let Some(style) = wasm_bindgen::JsCast::dyn_ref::<web_sys::HtmlElement>(&root).map(web_sys::HtmlElement::style) else { return };
+    let _ = match scheme {
+        Some(ColorScheme::Dark) => style.set_property("color-scheme", "dark"),
+        Some(ColorScheme::Light) => style.set_property("color-scheme", "light"),
+        None => style.remove_property("color-scheme").map(drop),
+    };
+}
+
 pub(crate) fn dispatch_appearance(session: &mut WebAppSession, theme: ThemeSnapshot) {
+    sync_document_color_scheme(theme.color_scheme);
     let ev = SystemEnvThemeChangedEvent { snapshot: RawThemeSnapshot::from(theme) };
     let Ok(payload) = nativeview_abi::codec::try_write_fixed::<12>(|w| nativeview_abi::codec::NvEncode::encode(&ev, w)) else { return };
     if let Err(err) = session.dispatch_direct_event(NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_THEME_CHANGED, NV_DIRECT_EVENT_FLAG_RETAINED, &payload) {

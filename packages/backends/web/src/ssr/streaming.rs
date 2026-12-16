@@ -17,6 +17,8 @@
 use core::fmt::{self, Write as _};
 use std::collections::BTreeSet;
 
+use nativeview_tables::document_head::DOCUMENT_HEAD_META;
+
 use crate::css::NV_BASE_RESET_CSS;
 use crate::html::{
     push_async_boot_script, push_attr_escaped, push_query_payload_tag, push_style_css_escaped,
@@ -307,7 +309,9 @@ pub fn write_document_head(
     let nonce = opts.style_nonce.as_deref();
     out.push_str("<!doctype html>\n<html lang=\"");
     push_attr_escaped(lang, out);
-    out.push_str("\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>");
+    out.push_str("\">\n<head>\n<meta charset=\"UTF-8\">\n");
+    out.push_str(DOCUMENT_HEAD_META);
+    out.push_str("\n<title>");
     push_text_escaped(&opts.title, out);
     out.push_str("</title>\n");
     if let Some(desc) = opts.description.as_deref().filter(|s| !s.is_empty()) {

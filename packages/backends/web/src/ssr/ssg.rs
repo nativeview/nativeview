@@ -19,6 +19,7 @@
 //! All `<style>` payloads go through `</style` breakout escaping.
 
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_tables::document_head::DOCUMENT_HEAD_META;
 use nativeview_tables::tables::core_realization_order;
 use nativeview_engine::{BackendError, NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;
@@ -160,7 +161,9 @@ impl WebBackend {
         );
         out.push_str("<!doctype html>\n<html lang=\"");
         push_attr_escaped(lang, &mut out);
-        out.push_str("\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>");
+        out.push_str("\">\n<head>\n<meta charset=\"UTF-8\">\n");
+    out.push_str(DOCUMENT_HEAD_META);
+    out.push_str("\n<title>");
         push_text_escaped(&opts.title, &mut out);
         out.push_str("</title>\n");
         let description = opts.description.as_deref();
