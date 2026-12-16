@@ -25,6 +25,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Scene style resolution
+
+- Fixed fixed-anchor positioning, resize tracking, scroll border widths, and hit-test shapes to read effective styles. The accessibility audit uses the host's resolved solid background where available.
+- Web stylesheet emission and native scroll indexing share the same enumeration of authored conditional patches.
+
+---
+
 ## Universal Live Notifications Across All 6 Platforms (`packages/modules/notifications`)
 
 - **Universal factorization (`packages/modules/notifications/src/{spec,contract,c_abi,validate,builder,memory}.rs`)**: factored live-updating notifications into one orthogonal `NotificationRequest::live: Option<LiveNotification>` primitive (`LivePhase`, `LiveProgress` with segments/milestones/icons, `LiveTimer`, `LiveSurfaceKind`) plus `live_push_token` / `live_push_to_start_token` events and `NotificationsCapabilities` (`live_surface`, `supports_live_promoted`, `supports_live_progress`, `supports_live_timer`) — reusing every platform's existing `schedule_or_show`, `cancel_notification`, `actions`, `url`, `clicked`, `list_delivered`, and push plumbing with zero duplication.

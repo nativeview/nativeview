@@ -13,6 +13,7 @@ use nativeview_tables::tables::{Display, Layout as NvLayout};
 use crate::StoreLayoutEngine;
 
 use super::LaidOutScene;
+use super::style_cascade::StyleCascade;
 
 /// Sub-pixel hysteresis threshold in CSS/logical pixels shared with Web `ResizeObserver`:
 /// subsequent `LayoutEvent::Resize` observations with `|new_w - old_w| < 0.25 && |new_h - old_h| < 0.25`
@@ -106,6 +107,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return;
         }
         let resize_bit = 1u32 << LayoutEvent::Resize.event_id().raw();
+        let cascade = StyleCascade {
+            responsive: &self.layout,
+            interaction: Some(&self.interaction),
+            inert: Some(&self.overlays),
+        };
         let last_sizes = &mut self.last_resize_sizes;
         if !last_sizes.is_empty() {
             for &id in &changes.removed {
@@ -120,9 +126,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     if (dirty_mask & disp_bit) != 0 {
                         let idx = id.index();
                         if idx < last_sizes.len()
-                            && store
-                                .try_row::<NvLayout>(id)
-                                .is_some_and(|l| l.display() == Display::None)
+                            && cascade.display(store, id) == Display::None
                         {
                             last_sizes[idx] = ResizeTrackSlot::UNEMITTED;
                         }

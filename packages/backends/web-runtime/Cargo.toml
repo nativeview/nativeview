@@ -26,6 +26,7 @@ dev = [
     "ssr",
     "nativeview-app/hot-reload",
     "nativeview-store/devtools",
+    "dep:nativeview-style-syntax",
     "nativeview-engine/devtools",
     "nativeview-view/devtools",
 ]
@@ -50,6 +51,7 @@ nativeview-wire-core = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
+nativeview-style-syntax = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "ErrorEvent", "Event", "History", "HtmlElement", "Location", "MediaQueryList", "MessageEvent", "Node", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
 

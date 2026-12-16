@@ -144,6 +144,9 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                 selected_node: overlay.selected_node(),
                 hovered_node: overlay.hovered_node(),
                 layout_of: &|id| lt.layout_of(id),
+                background_of: &|store, id| Some(lt.scene().style_cascade().scalar(
+                    store, id, nativeview_tables::tables::Visual::BACKGROUND,
+                )),
                 diagnostics_of: &|s, id, rect| compute_node_diagnostics(s, id, rect, vp, lt.layout_engine().box_edges_of(id)),
                 hit_test: &|s, x, y| lt.scene().hit_test_painted(s, x, y),
                 heat_of: &|id| {

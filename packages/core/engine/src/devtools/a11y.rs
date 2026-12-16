@@ -1,13 +1,13 @@
 //! Live semantic Accessibility tree projection and automated WCAG 2.x audit (`devtools` feature).
 //!
 //! Reads directly from core [`NodeStore`] tables (`Accessibility`, `Interaction`, `TextContent`,
-//! `Visual`, `Typography`, `DebugId`) plus host-computed [`LayoutRect`]s with zero module
+//! `Visual`, `Typography`, `DebugId`) plus host-computed bounds and background colors, with zero module
 //! dependencies, running identically on Skia, Web, Headless, and TUI hosts.
 
 use std::collections::BTreeMap;
 
 use nativeview_abi::NodeId;
-use nativeview_store::{NodeStore, Rgba, MAX_TREE_DEPTH};
+use nativeview_store::{NodeStore, NvTable, Rgba, MAX_TREE_DEPTH};
 use nativeview_tables::tables::{
     Accessibility, AriaRole, AriaTriState, DebugId, Interaction, TextContent, Typography, Visual,
 };
@@ -28,14 +28,13 @@ pub(crate) fn compute_a11y_audit(store: &NodeStore, ctx: &DevToolsContext<'_>) -
     let mut seen_test_ids: BTreeMap<String, Vec<u32>> = BTreeMap::new();
 
     if store.is_live(NodeId::ROOT) {
-        let root_bg = effective_bg(store, NodeId::ROOT, Rgba::WHITE);
         walk_a11y(
             store,
             ctx,
             NodeId::ROOT,
             0,
             false,
-            root_bg,
+            Rgba::WHITE,
             &mut nodes,
             &mut issues,
             &mut last_heading_level,
@@ -97,7 +96,10 @@ fn walk_a11y(
         }
     }
 
-    let bg = effective_bg(store, id, inherited_bg);
+    let background = (ctx.background_of)(store, id).unwrap_or_else(|| {
+        Visual::BACKGROUND.get(store.words(id, Visual::slot()).unwrap_or(Visual::DESC.defaults))
+    });
+    let bg = composite_over(background, inherited_bg);
     let a11y = store.try_row::<Accessibility>(id);
     let inter = store.try_row::<Interaction>(id);
     let explicit_hidden = a11y.as_ref().is_some_and(|a| a.hidden());
@@ -398,16 +400,6 @@ fn primary_table_name(store: &NodeStore, id: NodeId) -> String {
     "container".to_owned()
 }
 
-fn effective_bg(store: &NodeStore, id: NodeId, inherited: Rgba) -> Rgba {
-    if let Some(vis) = store.try_row::<Visual>(id) {
-        let bg = vis.background();
-        if bg.a() > 0 {
-            return composite_over(bg, inherited);
-        }
-    }
-    inherited
-}
-
 fn resolve_typography(store: &NodeStore, id: NodeId) -> Option<(Rgba, f32, u16)> {
     let mut cur = Some(id);
     for _ in 0..64 {
@@ -546,5 +538,12 @@ mod tests {
         assert!(audit.error_count >= 2);
         assert!(audit.warning_count >= 2);
         assert!(audit.nodes.iter().any(|n| n.node_id == h3_id.raw() && n.role == "heading"));
+
+        let dark_background = DevToolsContext {
+            background_of: &|_, id| (id == NodeId::ROOT).then_some(Rgba::rgb(0, 0, 0)),
+            ..ctx
+        };
+        let audit = compute_a11y_audit(&store, &dark_background);
+        assert!(!audit.issues.iter().any(|i| i.node_id == txt_id.raw() && i.code == "LOW_CONTRAST"));
     }
 }

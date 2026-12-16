@@ -13,11 +13,12 @@ use nativeview_store::{
 #[cfg(feature = "taffy")]
 use nativeview_store::Word;
 use nativeview_tables::interaction::{InteractionState, visit_state_rules_in_cascade};
+pub(crate) use nativeview_tables::interaction::state_rules_of;
 use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{
     Accessibility, AriaTriState, ContainerType, Direction, Display, Interaction, Isolation, Layout,
-    LayoutRef, Overflow, Position, Scroll, StateRules, StateRulesView, Transform as TransformTable,
+    LayoutRef, Overflow, Position, Scroll, Transform as TransformTable,
     Visibility, Visual, is_closed_overlay,
 };
 use nativeview_tables::transform::Transform2D;
@@ -266,6 +267,18 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             }
         });
         out
+    }
+
+    /// Reads a scalar through the cascade, falling back to the authored value or table default.
+    #[inline]
+    pub fn scalar<T: NvTable, V: ScalarField>(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        prop: Prop<T, V>,
+    ) -> V {
+        self.patched(store, id, prop)
+            .unwrap_or_else(|| prop.get(store.words(id, T::slot()).unwrap_or(T::DESC.defaults)))
     }
 
     /// `id`'s effective `display`, the one definition layout, top-layer hoisting, paint,
@@ -533,15 +546,6 @@ impl EffectiveBox {
         !matches!(self.display, Display::None | Display::Contents)
             && matches!(self.position, Position::Absolute | Position::Fixed)
     }
-}
-
-/// `id`'s `StateRules` resource: the one place the cascade's state tier is looked up.
-#[inline]
-pub(crate) fn state_rules_of(store: &NodeStore, id: NodeId) -> Option<StateRulesView<'_>> {
-    store
-        .try_row::<Interaction>(id)
-        .filter(|row| !row.state_rules().is_none())
-        .and_then(|row| store.resource::<StateRules>(row.state_rules()))
 }
 
 /// Reads semantic UI states from `Accessibility` (and `Interaction::disabled`) for `id`.

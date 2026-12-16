@@ -11,10 +11,8 @@
 use nativeview_abi::{NodeId, NvScrollContainer, NV_BOX_KIND_BOX};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeSlotTable, NodeStore, NvTable, RowPatchView};
-use nativeview_tables::tables::{
-    ContainerRules, Interaction, Layout, Overflow, Overlay, Responsive, ResponsiveRules, Scroll,
-    StateRules, Visual,
-};
+use nativeview_tables::interaction::conditional_patches;
+use nativeview_tables::tables::{Interaction, Layout, Overflow, Overlay, Responsive, Scroll, Visual};
 
 use super::shadow::advance_epoch;
 
@@ -92,28 +90,7 @@ fn is_non_scroll_table_candidate(store: &NodeStore, id: NodeId) -> bool {
     {
         return true;
     }
-    if let Some(resp) = store.try_row::<Responsive>(id) {
-        if !resp.rules().is_none()
-            && let Some(rules) = store.resource::<ResponsiveRules>(resp.rules())
-            && rules.iter().any(|(_, pv)| patch_touches_scroll_axes(pv))
-        {
-            return true;
-        }
-        if !resp.container_rules().is_none()
-            && let Some(rules) = store.resource::<ContainerRules>(resp.container_rules())
-            && rules.iter().any(|(_, pv)| patch_touches_scroll_axes(pv))
-        {
-            return true;
-        }
-    }
-    if let Some(inter) = store.try_row::<Interaction>(id)
-        && !inter.state_rules().is_none()
-        && let Some(rules) = store.resource::<StateRules>(inter.state_rules())
-        && rules.iter().any(|(_, pv)| patch_touches_scroll_axes(pv))
-    {
-        return true;
-    }
-    false
+    conditional_patches(store, id).any(patch_touches_scroll_axes)
 }
 
 /// Reusable grow-only incremental index of published [`NvScrollContainer`] descriptors.

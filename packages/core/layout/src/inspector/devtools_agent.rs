@@ -185,6 +185,9 @@ mod tests {
             selected_node: None,
             hovered_node: None,
             layout_of: &|id| scene.layout_of(id),
+            background_of: &|store, id| Some(scene.style_cascade().scalar(
+                store, id, nativeview_tables::tables::Visual::BACKGROUND,
+            )),
             diagnostics_of: &|s, id, rect| compute_node_diagnostics(s, id, rect, vp, None),
             hit_test: &|s, x, y| scene.hit_test_painted(s, x, y),
             heat_of: &|_| NodeHeatInfo::default(),

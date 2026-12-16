@@ -355,28 +355,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// state-rule patches.
     #[inline]
     pub fn effective_clip_path_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
-        let mut patched: Option<ResourceId> = None;
-        self.style_cascade().visit(store, id, |_, pv| {
-            if let Some(rid) = pv.get_res_id(Visual::CLIP_PATH) { patched = Some(rid); }
-        });
-        let rid = patched.unwrap_or_else(|| {
-            if store.is_live(id) { store.row::<Visual>(id).clip_path() } else { ResourceId::NONE }
-        });
-        (!rid.is_none()).then_some(rid)
+        self.style_cascade().visual_res(store, id, Visual::CLIP_PATH, |v| v.clip_path())
     }
 
     /// Resolves the effective `BoxShapeRes` resource id for `id` (`Visual::border_shape`),
     /// respecting responsive and state-rule patches.
     #[inline]
     pub fn effective_border_shape_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
-        let mut patched: Option<ResourceId> = None;
-        self.style_cascade().visit(store, id, |_, pv| {
-            if let Some(rid) = pv.get_res_id(Visual::BORDER_SHAPE) { patched = Some(rid); }
-        });
-        let rid = patched.unwrap_or_else(|| {
-            if store.is_live(id) { store.row::<Visual>(id).border_shape() } else { ResourceId::NONE }
-        });
-        (!rid.is_none()).then_some(rid)
+        self.style_cascade().visual_res(store, id, Visual::BORDER_SHAPE, |v| v.border_shape())
     }
 
     /// Resolves the effective `Scroll::fading_edge_length` in logical pixels (`>= 0.0`).

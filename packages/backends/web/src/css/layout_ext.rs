@@ -2,10 +2,8 @@
 //! in [`crate::WebBackend`].
 
 use nativeview_store::{Length, NodeId, NodeStore, RowPatchView};
-use nativeview_tables::tables::{
-    ContainerRules, Direction, Interaction, Layout, LayoutRef, Responsive, ResponsiveRules,
-    StateRules, Transform, Visual,
-};
+use nativeview_tables::interaction::conditional_patches;
+use nativeview_tables::tables::{Direction, Layout, LayoutRef, Transform, Visual};
 use nativeview_tables::transform::Transform2D;
 
 use crate::css::{canonical_f32, write_calc_px, write_compact_length, write_px};
@@ -104,38 +102,13 @@ impl HpadPatchFlags {
 ///
 /// Nodes without conditional rules exit immediately in O(1) without scanning any patches.
 pub(crate) fn node_needs_composed_hpad(store: &NodeStore, id: NodeId) -> bool {
-    let inter_rules = store
-        .try_row::<Interaction>(id)
-        .map(|i| i.state_rules())
-        .filter(|r| !r.is_none());
-    let resp = store.try_row::<Responsive>(id);
-    let resp_rules = resp.map(|r| r.rules()).filter(|r| !r.is_none());
-    let cq_rules = resp.map(|r| r.container_rules()).filter(|r| !r.is_none());
-    if inter_rules.is_none() && resp_rules.is_none() && cq_rules.is_none() {
+    let mut patches = conditional_patches(store, id).peekable();
+    if patches.peek().is_none() {
         return false;
     }
-
     let mut flags = HpadPatchFlags::default();
-    if let Some(rid) = inter_rules
-        && let Some(rules) = store.resource::<StateRules>(rid)
-    {
-        for (_, pv) in rules.iter() {
-            flags.scan(pv);
-        }
-    }
-    if let Some(rid) = resp_rules
-        && let Some(rules) = store.resource::<ResponsiveRules>(rid)
-    {
-        for (_, pv) in rules.iter() {
-            flags.scan(pv);
-        }
-    }
-    if let Some(rid) = cq_rules
-        && let Some(rules) = store.resource::<ContainerRules>(rid)
-    {
-        for rule in rules.iter_named() {
-            flags.scan(rule.patch);
-        }
+    for patch in patches {
+        flags.scan(patch);
     }
 
     if flags.phys {
@@ -183,35 +156,7 @@ fn patch_touches_compositor(pv: RowPatchView<'_>) -> bool {
 ///
 /// Nodes without conditional rules exit immediately in O(1).
 pub(crate) fn node_uses_stylesheet_compositor(store: &NodeStore, id: NodeId) -> bool {
-    let inter_rules = store
-        .try_row::<Interaction>(id)
-        .map(|i| i.state_rules())
-        .filter(|r| !r.is_none());
-    let resp = store.try_row::<Responsive>(id);
-    let resp_rules = resp.map(|r| r.rules()).filter(|r| !r.is_none());
-    let cq_rules = resp.map(|r| r.container_rules()).filter(|r| !r.is_none());
-    if inter_rules.is_none() && resp_rules.is_none() && cq_rules.is_none() {
-        return false;
-    }
-    if let Some(rid) = inter_rules
-        && let Some(rules) = store.resource::<StateRules>(rid)
-        && rules.iter().any(|(_, pv)| patch_touches_compositor(pv))
-    {
-        return true;
-    }
-    if let Some(rid) = resp_rules
-        && let Some(rules) = store.resource::<ResponsiveRules>(rid)
-        && rules.iter().any(|(_, pv)| patch_touches_compositor(pv))
-    {
-        return true;
-    }
-    if let Some(rid) = cq_rules
-        && let Some(rules) = store.resource::<ContainerRules>(rid)
-        && rules.iter_named().any(|rule| patch_touches_compositor(rule.patch))
-    {
-        return true;
-    }
-    false
+    conditional_patches(store, id).any(patch_touches_compositor)
 }
 
 /// Emits base `--nv-p*` custom properties and composed `padding-left`/`padding-right` `calc()`

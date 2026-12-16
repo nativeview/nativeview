@@ -345,9 +345,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 {
                     continue;
                 }
-                if store
-                    .try_row::<NvLayout>(nid)
-                    .is_some_and(|l| l.position() == NvPosition::Fixed)
+                let effective = self.style_cascade().effective_box(store, nid);
+                if effective.is_out_of_flow()
+                    && effective.position == NvPosition::Fixed
                     && let Some(resp) = store.try_row::<Responsive>(nid)
                     && resp.has_anchor_target()
                 {

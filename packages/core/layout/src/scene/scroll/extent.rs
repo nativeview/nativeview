@@ -77,12 +77,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         let (content_width, content_height) = self.scroll_content_size(store, id)?;
         let is_rtl = cascade.is_rtl(store, id);
-        let mut bw = store.try_row::<Visual>(id).map_or(0.0, |v| v.border_width());
-        cascade.visit(store, id, |_, pv| {
-            if let Some(v) = pv.get_prop(Visual::BORDER_WIDTH) {
-                bw = v;
-            }
-        });
+        let bw = cascade.scalar(store, id, Visual::BORDER_WIDTH);
         let border_width = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
         let virtual_top_spacer = store
             .try_row::<Scroll>(id)

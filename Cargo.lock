@@ -3898,6 +3898,7 @@ dependencies = [
  "nativeview-resources",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-style-syntax",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",

@@ -4,9 +4,42 @@
 //! deterministic cascade resolution.
 
 use nativeview_abi::define_bitflags;
-use nativeview_store::{RowPatch, RowPatchView};
+use nativeview_store::{NodeId, NodeStore, RowPatch, RowPatchView};
 
-use crate::tables::StateRulesView;
+use crate::tables::{
+    ContainerRules, Interaction, Responsive, ResponsiveRules, StateRules, StateRulesView,
+};
+
+/// Returns the authored state rules for a node without matching any pseudo-state.
+#[inline]
+pub fn state_rules_of(store: &NodeStore, id: NodeId) -> Option<StateRulesView<'_>> {
+    let rules = store.try_row::<Interaction>(id)?.state_rules();
+    store.resource::<StateRules>(rules)
+}
+
+/// Iterates over all authored conditional patches, independent of which rules currently match.
+///
+/// Use this for stylesheet emission and candidate indexing. Resolve values with the scene
+/// cascade or the browser's computed style.
+pub fn conditional_patches(store: &NodeStore, id: NodeId) -> impl Iterator<Item = RowPatchView<'_>> {
+    let responsive = store.try_row::<Responsive>(id);
+    let media = responsive.and_then(|row| store.resource::<ResponsiveRules>(row.rules()));
+    let containers =
+        responsive.and_then(|row| store.resource::<ContainerRules>(row.container_rules()));
+    media
+        .into_iter()
+        .flat_map(|rules| rules.iter().map(|(_, patch)| patch))
+        .chain(
+            containers
+                .into_iter()
+                .flat_map(|rules| rules.iter_named().map(|rule| rule.patch)),
+        )
+        .chain(
+            state_rules_of(store, id)
+                .into_iter()
+                .flat_map(|rules| rules.iter().map(|(_, patch)| patch)),
+        )
+}
 
 const STACK_RULE_CAP: usize = 16;
 
