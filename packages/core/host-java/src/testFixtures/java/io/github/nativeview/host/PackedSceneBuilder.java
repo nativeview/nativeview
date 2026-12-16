@@ -592,7 +592,7 @@ public final class PackedSceneBuilder {
             ovBuf.putFloat(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_HEIGHT, o.height);
             ovBuf.putShort(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS, (short) o.flags);
             ovBuf.put(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER, (byte) o.layer);
-            ovBuf.put(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD, (byte) 0);
+            ovBuf.put(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_PLACEMENT, (byte) 0);
             ovBuf.putInt(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_BACKDROP_COLOR, o.backdropColor);
             ovBuf.putInt(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID, o.anchorIndex == 0 ? 0 : nodeId(o.anchorIndex));
         }

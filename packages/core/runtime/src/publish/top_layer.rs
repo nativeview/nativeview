@@ -171,7 +171,7 @@ impl TopLayerShadow {
             height: f32::from_bits(h),
             flags: NvOverlayFlags::NONE,
             layer: NvOverlayLayer::POPOVER,
-            _pad: 0,
+            placement: 0,
             backdrop_color: 0,
             anchor_node_id: NodeId::NULL,
         }));

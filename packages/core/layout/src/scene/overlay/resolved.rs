@@ -5,7 +5,9 @@
 
 use nativeview_abi::{ColorRgba, NvOverlayFlags, NvOverlayItem};
 use nativeview_store::NodeId;
-use nativeview_tables::tables::{OverlayLayer, OverlayPlacement, ResolvedAnchorFallback};
+use nativeview_tables::tables::{
+    OverlayLayer, OverlayPlacement, OverlayPresentation, ResolvedAnchorFallback,
+};
 
 /// Reconciled viewport-space geometry and layer metadata for one open top-layer `Overlay`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,6 +26,8 @@ pub struct ResolvedOverlay {
     pub placement: OverlayPlacement,
     /// Semantic top-layer z-order band (`Tooltip`, `Popover`, `Menu`, `Modal`).
     pub layer: OverlayLayer,
+    /// Surface presentation mode (`Inline` vs `Native` OS popover portal).
+    pub presentation: OverlayPresentation,
     /// `true` when this overlay is modal (makes lower layers inert and blocks outside hits).
     pub is_modal: bool,
     /// `true` when [`Self::backdrop_color`] should be painted as a viewport scrim behind the overlay.
@@ -74,6 +78,10 @@ impl ResolvedOverlay {
         flags.set(NvOverlayFlags::BACKDROP_SCRIM, self.has_backdrop_scrim);
         flags.set(NvOverlayFlags::LIGHT_DISMISS, self.light_dismiss);
         flags.set(NvOverlayFlags::CLOSE_ON_ESCAPE, self.close_on_escape);
+        flags.set(
+            NvOverlayFlags::NATIVE,
+            self.presentation == OverlayPresentation::Native,
+        );
         NvOverlayItem {
             node_id: self.node,
             x: self.origin_x,
@@ -82,7 +90,7 @@ impl ResolvedOverlay {
             height: self.height,
             flags,
             layer: self.layer.into(),
-            _pad: 0,
+            placement: self.placement as u8,
             backdrop_color: self.backdrop_color.to_u32(),
             anchor_node_id: self.anchor,
         }

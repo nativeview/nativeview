@@ -145,8 +145,11 @@ nativeview_abi_macros::abi_consts! {
     /// `NvOverlayItem::flags`: an unconsumed close request (`Escape` / `GoBack` key down) emits
     /// a target-only `Custom { name: "close" }` to this overlay; the runtime routes it, hosts never do.
     pub const NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE: u16 = 1 << 3;
+    /// `NvOverlayItem::flags`: present this overlay in a platform-native OS popover window
+    /// (`NSPopover` on macOS, `UIPopoverPresentationController` on iOS) when supported.
+    pub const NV_OVERLAY_FLAG_NATIVE: u16 = 1 << 4;
     /// Every defined `NvOverlayItem::flags` bit; readers reject any other bit.
-    pub const NV_OVERLAY_FLAG_MASK: u16 = 0xF;
+    pub const NV_OVERLAY_FLAG_MASK: u16 = 0x1F;
     /// `NvOverlayItem::layer`: anchored or manual popover.
     pub const NV_OVERLAY_LAYER_POPOVER: u8 = 0;
     /// `NvOverlayItem::layer`: modal dialog / sheet.
@@ -157,6 +160,9 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_OVERLAY_LAYER_MENU: u8 = 3;
     /// Largest valid `NvOverlayItem::layer`; readers reject anything above it.
     pub const NV_OVERLAY_LAYER_MAX: u8 = 3;
+    /// Largest valid `NvOverlayItem::placement` (`0..=11`, matching `OverlayPlacement`);
+    /// readers reject anything above it.
+    pub const NV_OVERLAY_PLACEMENT_MAX: u8 = 11;
     /// Most entries a reader accepts in `NvSceneView::facts` (scanned once per frame).
     pub const NV_SCENE_FACT_MAX: u32 = 16;
     /// `top_layer_states` scene fact: not a top-layer root.

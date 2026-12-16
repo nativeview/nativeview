@@ -111,7 +111,7 @@ test('top-layer overlays and ingress rejections', () => {
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, -1, 10, 0, 1) })), 'neg width');
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 4) })), 'bad layer');
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0x80, 1) })), 'bad flags');
-  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1, 1) })), 'non-zero pad');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1, 12) })), 'placement past max');
   expectScene('missingSlab', () => new SceneReader(mkSlabs({ overlays: new DataView(new ArrayBuffer(20)) })), 'ragged overlays slab');
 });
 

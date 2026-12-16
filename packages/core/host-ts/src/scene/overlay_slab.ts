@@ -21,6 +21,7 @@ import {
   NV_OVERLAY_ITEM_LAYOUT,
   NV_OVERLAY_ITEM_SIZE,
   NV_OVERLAY_LAYER_MAX,
+  NV_OVERLAY_PLACEMENT_MAX,
   NV_TOP_LAYER_STATE_HOISTED,
   NV_TOP_LAYER_STATE_NONE,
 } from '../generated/nv_abi.generated.ts';
@@ -198,8 +199,8 @@ export class OverlaySlab implements TopLayerTree {
         throw new SceneError('invalidOverlay', `overlay ${i} invalid rect`);
       }
       const flags = items.getUint16(at + OVL.flags, true);
-      if (items.getUint8(at + OVL.layer) > NV_OVERLAY_LAYER_MAX || items.getUint8(at + OVL.pad) !== 0 || (flags & ~NV_OVERLAY_FLAG_MASK) !== 0) {
-        throw new SceneError('invalidOverlay', `overlay ${i} invalid flags/layer/pad`);
+      if (items.getUint8(at + OVL.layer) > NV_OVERLAY_LAYER_MAX || items.getUint8(at + OVL.placement) > NV_OVERLAY_PLACEMENT_MAX || (flags & ~NV_OVERLAY_FLAG_MASK) !== 0) {
+        throw new SceneError('invalidOverlay', `overlay ${i} invalid flags/layer/placement`);
       }
       if (this.states[idx] !== NV_TOP_LAYER_STATE_HOISTED) {
         throw new SceneError('invalidTopLayerState', `overlay ${i} node ${nid} not hoisted`);

@@ -144,8 +144,9 @@ final class RuntimeSceneTest {
                 (byte) (io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_LAYER_MAX + 1)), "bad overlay layer")
                 == SceneException.Kind.INVALID_OVERLAY, "bad overlay layer");
         c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].put(
-                io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD, (byte) 1), "non-zero overlay pad")
-                == SceneException.Kind.INVALID_OVERLAY, "non-zero overlay pad");
+                io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_ITEM_OFFSET_PLACEMENT,
+                (byte) (io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_PLACEMENT_MAX + 1)), "bad overlay placement")
+                == SceneException.Kind.INVALID_OVERLAY, "bad overlay placement");
     }
 
     static void paragraphs(Check c) {

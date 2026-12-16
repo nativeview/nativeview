@@ -62,7 +62,7 @@ public protocol OverlayItemABI {
     var height: Float { get }
     var flags: UInt16 { get }
     var layer: UInt8 { get }
-    var _pad: UInt8 { get }
+    var placement: UInt8 { get }
     var backdrop_color: UInt32 { get }
     /// Live `NodeId` of the resolved anchor, `0` when unanchored.
     var anchor_node_id: UInt32 { get }

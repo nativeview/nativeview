@@ -468,7 +468,8 @@ class SceneReader {
           ov.width < 0.0f || ov.height < 0.0f) {
         return SceneError::InvalidOverlay;
       }
-      if (ov.layer > NV_OVERLAY_LAYER_MAX || ov._pad != 0u || (ov.flags & ~NV_OVERLAY_FLAG_MASK) != 0u) {
+      if (ov.layer > NV_OVERLAY_LAYER_MAX || ov.placement > NV_OVERLAY_PLACEMENT_MAX ||
+          (ov.flags & ~NV_OVERLAY_FLAG_MASK) != 0u) {
         return SceneError::InvalidOverlay;
       }
       if (facts.top_layer_states_at(idx) != NV_TOP_LAYER_STATE_HOISTED) return SceneError::InvalidTopLayerState;

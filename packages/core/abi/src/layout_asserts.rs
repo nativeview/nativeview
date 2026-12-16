@@ -340,7 +340,7 @@ const _: () = {
     assert!(offset_of!(NvOverlayItem, height) == 16);
     assert!(offset_of!(NvOverlayItem, flags) == 20);
     assert!(offset_of!(NvOverlayItem, layer) == 22);
-    assert!(offset_of!(NvOverlayItem, _pad) == 23);
+    assert!(offset_of!(NvOverlayItem, placement) == 23);
     assert!(offset_of!(NvOverlayItem, backdrop_color) == 24);
     assert!(offset_of!(NvOverlayItem, anchor_node_id) == 28);
 

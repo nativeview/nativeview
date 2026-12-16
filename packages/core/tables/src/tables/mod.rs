@@ -37,8 +37,8 @@ pub use layout::{
 };
 pub use overlay::{
     Alignment, AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch, Overlay,
-    OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, ResolvedAnchorFallback,
-    Side, TopLayerState, DEFAULT_OVERLAY_BACKDROP,
+    OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayPresentation, OverlayRef,
+    ResolvedAnchorFallback, Side, TopLayerState, DEFAULT_OVERLAY_BACKDROP,
 };
 pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,

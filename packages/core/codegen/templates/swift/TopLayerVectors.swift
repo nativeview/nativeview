@@ -31,7 +31,7 @@ let topLayerTrees: [[UInt32: UInt32]] = [
 
 private func item(_ node: UInt32, _ x: Float, _ y: Float, _ w: Float, _ h: Float, _ flags: UInt16, _ layer: UInt8,
                   _ color: UInt32, _ anchor: UInt32) -> NvTestOverlayItem {
-    NvTestOverlayItem(node_id: node, x: x, y: y, width: w, height: h, flags: flags, layer: layer, _pad: 0,
+    NvTestOverlayItem(node_id: node, x: x, y: y, width: w, height: h, flags: flags, layer: layer, placement: 0,
                        backdrop_color: color, anchor_node_id: anchor)
 }
 

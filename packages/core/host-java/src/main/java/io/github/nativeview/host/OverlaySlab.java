@@ -91,9 +91,10 @@ public final class OverlaySlab implements TopLayerTree {
             }
             final int flags = ov.getShort(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS) & 0xFFFF;
             final int layer = ov.get(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER) & 0xFF;
-            final int pad = ov.get(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD) & 0xFF;
-            if (layer > NvRuntimeAbi.OVERLAY_LAYER_MAX || pad != 0 || (flags & ~NvRuntimeAbi.OVERLAY_FLAG_MASK) != 0) {
-                invalid(i, "flags/layer/pad invalid");
+            final int placement = ov.get(at + NvRuntimeAbi.OVERLAY_ITEM_OFFSET_PLACEMENT) & 0xFF;
+            if (layer > NvRuntimeAbi.OVERLAY_LAYER_MAX || placement > NvRuntimeAbi.OVERLAY_PLACEMENT_MAX
+                    || (flags & ~NvRuntimeAbi.OVERLAY_FLAG_MASK) != 0) {
+                invalid(i, "flags/layer/placement invalid");
             }
             if (facts.topLayerStatesAt(idx) != NvRuntimeAbi.TOP_LAYER_STATE_HOISTED) {
                 throw new SceneException(SceneException.Kind.INVALID_TOP_LAYER_STATE, "overlay " + i + " not hoisted");

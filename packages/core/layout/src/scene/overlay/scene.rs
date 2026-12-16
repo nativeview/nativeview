@@ -413,6 +413,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let base_rect = self.layout.layout_of(id).unwrap_or_default();
         let opts = ov.options();
         let layer = ov.layer();
+        let presentation = ov.presentation();
         let is_modal = layer == OverlayLayer::Modal;
         let has_backdrop_scrim = is_modal || opts.contains(OverlayFlags::BACKDROP_SCRIM);
         let light_dismiss = opts.light_dismiss_on(layer);
@@ -511,6 +512,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 height,
                 placement: computed.placement,
                 layer,
+                presentation,
                 is_modal,
                 has_backdrop_scrim,
                 light_dismiss,
@@ -621,6 +623,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             height: h,
             placement: ov.placement(),
             layer,
+            presentation,
             is_modal,
             has_backdrop_scrim,
             light_dismiss,

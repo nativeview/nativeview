@@ -156,6 +156,7 @@ fn ov(node: u32, (x, y, width, height): (f32, f32, f32, f32), flags: u8, anchor:
         height,
         placement: OverlayPlacement::Bottom,
         layer: if is_modal { OverlayLayer::Modal } else { OverlayLayer::Popover },
+        presentation: nativeview_tables::tables::OverlayPresentation::Inline,
         is_modal,
         has_backdrop_scrim: flags & SCRIM != 0,
         light_dismiss: flags & LIGHT != 0,

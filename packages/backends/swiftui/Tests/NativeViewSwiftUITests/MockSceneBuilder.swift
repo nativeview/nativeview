@@ -47,7 +47,7 @@ struct SceneBuilder {
             node_id: id.raw,
             x: Float(rect.minX), y: Float(rect.minY),
             width: Float(rect.width), height: Float(rect.height),
-            flags: flags, layer: layer, _pad: 0, backdrop_color: backdropColor, anchor_node_id: anchor.raw
+            flags: flags, layer: layer, placement: 0, backdrop_color: backdropColor, anchor_node_id: anchor.raw
         ))
     }
 

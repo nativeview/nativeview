@@ -180,7 +180,7 @@ fn promoted_node_hoists_at_its_layout_box_and_settles_back_without_layout_change
             height: r.height,
             flags: NvOverlayFlags::NONE,
             layer: NvOverlayLayer::POPOVER,
-            _pad: 0,
+            placement: 0,
             backdrop_color: 0,
             anchor_node_id: NodeId::NULL,
         }],

@@ -24,6 +24,7 @@ fn ov(id: u32, flags: u8, x: f32, anchor: u32) -> ResolvedOverlay {
         height: 50.0,
         placement: OverlayPlacement::Bottom,
         layer: OverlayLayer::Popover,
+        presentation: nativeview_tables::tables::OverlayPresentation::Inline,
         is_modal: flags & MODAL != 0,
         has_backdrop_scrim: false,
         light_dismiss: flags & LIGHT != 0,

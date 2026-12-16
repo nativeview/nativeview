@@ -382,7 +382,7 @@ final class SceneReaderTests: XCTestCase {
         let good = NvTestOverlayItem(
             node_id: NodeId(index: 2, generation: 1).raw,
             x: 24, y: 36, width: 220, height: 110,
-            flags: flags, layer: UInt8(nvOverlayLayerTooltip), _pad: 0,
+            flags: flags, layer: UInt8(nvOverlayLayerTooltip), placement: 0,
             backdrop_color: 0x8C2A_170F, anchor_node_id: NodeId(index: 1, generation: 0).raw
         )
         // Slot 1 hidden (closed overlay root), slot 2 hoisted (the open overlay).
@@ -454,12 +454,12 @@ final class SceneReaderTests: XCTestCase {
             }
         }
 
-        // Dead slot / stale gen / NaN / negative width / bad layer / unknown flag bits / non-zero pad
-        func item(_ id: UInt32, x: Float = 0, width: Float = 10, flags: UInt16 = 0, layer: UInt8 = 1, pad: UInt8 = 0,
+        // Dead slot / stale gen / NaN / negative width / bad layer / unknown flag bits / bad placement
+        func item(_ id: UInt32, x: Float = 0, width: Float = 10, flags: UInt16 = 0, layer: UInt8 = 1, placement: UInt8 = 0,
                   anchor: UInt32 = 0)
             -> NvTestOverlayItem {
             NvTestOverlayItem(node_id: id, x: x, y: 0, width: width, height: 10, flags: flags, layer: layer,
-                               _pad: pad, backdrop_color: 0, anchor_node_id: anchor)
+                               placement: placement, backdrop_color: 0, anchor_node_id: anchor)
         }
         let bads: [NvTestOverlayItem] = [
             item(good.node_id, anchor: NodeId(index: 3, generation: 2).raw),
@@ -471,7 +471,7 @@ final class SceneReaderTests: XCTestCase {
             item(good.node_id, layer: UInt8(nvOverlayLayerMax) + 1),
             item(good.node_id, flags: 0x80),
             item(good.node_id, flags: UInt16(nvOverlayFlagMask) + 1),
-            item(good.node_id, pad: 1),
+            item(good.node_id, placement: UInt8(nvOverlayPlacementMax) + 1),
         ]
         for bad in bads {
             withUnsafePointer(to: bad) { ptr in

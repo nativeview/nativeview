@@ -18,7 +18,7 @@ private struct MapTree: TopLayerTree {
 
 private func item(_ id: UInt32, x: Float, y: Float, w: Float = 10, h: Float = 10, flags: UInt32,
                   color: UInt32 = 0, anchor: UInt32 = 0) -> NvTestOverlayItem {
-    NvTestOverlayItem(node_id: id, x: x, y: y, width: w, height: h, flags: UInt16(flags), layer: 0, _pad: 0,
+    NvTestOverlayItem(node_id: id, x: x, y: y, width: w, height: h, flags: UInt16(flags), layer: 0, placement: 0,
                        backdrop_color: color, anchor_node_id: anchor)
 }
 

@@ -6,6 +6,18 @@ use nativeview_store::{word_flags, NvTable, Rgba, Str, WordEnum};
 /// Default modal backdrop scrim (`rgba(15, 23, 42, 140)`), matching the Web `::backdrop` fallback.
 pub const DEFAULT_OVERLAY_BACKDROP: Rgba = Rgba::new(15, 23, 42, 140);
 
+/// Presentation surface mode for an [`Overlay`].
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum OverlayPresentation {
+    /// Rendered inline inside the host's in-surface top-layer container.
+    #[default]
+    Inline = 0,
+    /// Hosted in a platform-native OS popover window (`NSPopover` on macOS,
+    /// `UIPopoverPresentationController` on iOS) when supported by the backend.
+    Native = 1,
+}
+
 /// Semantic top-layer tier of a floating [`Overlay`].
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -499,6 +511,10 @@ pub struct Overlay {
     /// the existing flags/enums word (0 extra words).
     #[effect(layout, paint)]
     pub size_match: AnchorSizeMatch,
+    /// Surface presentation mode (`Inline` in-surface top layer vs `Native` OS popover portal).
+    /// Packs into the existing flags/enums word (0 extra words).
+    #[effect(realize, layout, paint)]
+    pub presentation: OverlayPresentation,
     /// Backdrop scrim color painted behind the overlay when it has a scrim (theme `scrim` token).
     #[effect(paint)]
     #[default(DEFAULT_OVERLAY_BACKDROP)]

@@ -27,7 +27,7 @@ NV_STATIC_ASSERT(offsetof(NvOverlayItem, width) == 12, "NvOverlayItem.width @12"
 NV_STATIC_ASSERT(offsetof(NvOverlayItem, height) == 16, "NvOverlayItem.height @16");
 NV_STATIC_ASSERT(offsetof(NvOverlayItem, flags) == 20, "NvOverlayItem.flags @20");
 NV_STATIC_ASSERT(offsetof(NvOverlayItem, layer) == 22, "NvOverlayItem.layer @22");
-NV_STATIC_ASSERT(offsetof(NvOverlayItem, _pad) == 23, "NvOverlayItem._pad @23");
+NV_STATIC_ASSERT(offsetof(NvOverlayItem, placement) == 23, "NvOverlayItem.placement @23");
 NV_STATIC_ASSERT(offsetof(NvOverlayItem, backdrop_color) == 24, "NvOverlayItem.backdrop_color @24");
 NV_STATIC_ASSERT(offsetof(NvSceneView, overlay_count) == 68, "NvSceneView.overlay_count @68");
 NV_STATIC_ASSERT(offsetof(NvSceneView, text_slab_epoch) == 72, "NvSceneView.text_slab_epoch @72");
@@ -251,7 +251,7 @@ void test_scene_reader_overlays() {
   bad.flags = static_cast<uint16_t>(NV_OVERLAY_FLAG_MASK + 1u);  // first unknown bit
   reject_item(bad);
   bad = good;
-  bad._pad = 1u;
+  bad.placement = NV_OVERLAY_PLACEMENT_MAX + 1u;
   reject_item(bad);
   // Duplicate node ids: rejected at ingress (hosts key views, scrims and focus by node id).
   {
@@ -435,6 +435,7 @@ void test_same_overlay_compares_every_field() {
   CHECK(diff([](NvOverlayItem& o) { o.height = 41.0f; }));
   CHECK(diff([](NvOverlayItem& o) { o.flags = NV_OVERLAY_FLAG_MODAL; }));
   CHECK(diff([](NvOverlayItem& o) { o.layer = NV_OVERLAY_LAYER_MODAL; }));
+  CHECK(diff([](NvOverlayItem& o) { o.placement = 5u; }));
   CHECK(diff([](NvOverlayItem& o) { o.backdrop_color = 0xFF000000u; }));
   CHECK(diff([](NvOverlayItem& o) { o.anchor_node_id = 6u; }));
   CHECK(diff([](NvOverlayItem& o) { o.anchor_node_id = 0u; }));

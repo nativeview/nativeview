@@ -456,5 +456,5 @@ void runRuntimeScene(Check c) {
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, nvOverlayLayerMax + 1)), 'bad overlay layer');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0x80, 1)), 'bad overlay flags');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, nvOverlayFlagMask + 1, 1)), 'unknown overlay flag');
-  expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 1)), 'non-zero overlay pad');
+  expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 12)), 'placement past max');
 }

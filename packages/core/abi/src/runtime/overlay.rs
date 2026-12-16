@@ -8,7 +8,7 @@ use crate::id::NodeId;
 use super::{
     NV_OVERLAY_FLAG_BACKDROP_SCRIM, NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE,
     NV_OVERLAY_FLAG_LIGHT_DISMISS, NV_OVERLAY_FLAG_MASK, NV_OVERLAY_FLAG_MODAL,
-    NV_OVERLAY_LAYER_MAX, NV_OVERLAY_LAYER_MENU, NV_OVERLAY_LAYER_MODAL,
+    NV_OVERLAY_FLAG_NATIVE, NV_OVERLAY_LAYER_MAX, NV_OVERLAY_LAYER_MENU, NV_OVERLAY_LAYER_MODAL,
     NV_OVERLAY_LAYER_POPOVER, NV_OVERLAY_LAYER_TOOLTIP,
 };
 
@@ -25,6 +25,8 @@ crate::define_bitflags! {
         const LIGHT_DISMISS = NV_OVERLAY_FLAG_LIGHT_DISMISS;
         /// Target of an unconsumed close request (`Escape` / `GoBack` key down).
         const CLOSE_ON_ESCAPE = NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE;
+        /// Present in a platform-native OS popover window when supported by the host.
+        const NATIVE = NV_OVERLAY_FLAG_NATIVE;
     }
 }
 
@@ -92,9 +94,9 @@ pub struct NvOverlayItem {
     /// `NV_OVERLAY_LAYER_*` tier; values above `NV_OVERLAY_LAYER_MAX` are invalid.
     #[nativeview_abi(offset = 22)]
     pub layer: NvOverlayLayer,
-    /// Explicit zero padding (`0`).
+    /// Resolved `OverlayPlacement` discriminant (`0..=NV_OVERLAY_PLACEMENT_MAX`) after collision flipping.
     #[nativeview_abi(offset = 23)]
-    pub _pad: u8,
+    pub placement: u8,
     /// Backdrop scrim color, RGBA8888 (`r | g << 8 | b << 16 | a << 24`, like
     /// `NvTextRun::color`); meaningful only with `NV_OVERLAY_FLAG_BACKDROP_SCRIM`.
     #[nativeview_abi(offset = 24)]

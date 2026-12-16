@@ -81,7 +81,7 @@ typedef struct NvTestOverlayItem {
   float height;
   uint16_t flags;
   uint8_t layer;
-  uint8_t _pad;
+  uint8_t placement;
   uint32_t backdrop_color;
   uint32_t anchor_node_id;
 } NvTestOverlayItem;

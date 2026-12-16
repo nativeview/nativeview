@@ -60,16 +60,20 @@ namespace nv::host {
 [[nodiscard]] constexpr bool overlay_light_dismiss(const NvOverlayItem& ov) noexcept {
   return (ov.flags & NV_OVERLAY_FLAG_LIGHT_DISMISS) != 0u;
 }
+/// The overlay requests platform-native OS popover presentation (`NSPopover` / `UIPopoverPresentationController`).
+[[nodiscard]] constexpr bool overlay_is_native(const NvOverlayItem& ov) noexcept {
+  return (ov.flags & NV_OVERLAY_FLAG_NATIVE) != 0u;
+}
 /// The overlay blocks input to everything painted below it (modal barrier or backdrop scrim).
 [[nodiscard]] constexpr bool overlay_blocks_input(const NvOverlayItem& ov) noexcept {
   return (ov.flags & (NV_OVERLAY_FLAG_MODAL | NV_OVERLAY_FLAG_BACKDROP_SCRIM)) != 0u;
 }
 static_assert(sizeof(NvOverlayItem) == 32u, "same_overlay compares every NvOverlayItem field: extend it");
-/// Field-wise equality (the C struct has no `operator==`; `_pad` is validated zero).
+/// Field-wise equality (the C struct has no `operator==`).
 [[nodiscard]] constexpr bool same_overlay(const NvOverlayItem& a, const NvOverlayItem& b) noexcept {
   return a.node_id == b.node_id && a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
-         a.flags == b.flags && a.layer == b.layer && a.backdrop_color == b.backdrop_color &&
-         a.anchor_node_id == b.anchor_node_id;
+         a.flags == b.flags && a.layer == b.layer && a.placement == b.placement &&
+         a.backdrop_color == b.backdrop_color && a.anchor_node_id == b.anchor_node_id;
 }
 /// Scrim color as straight-alpha channels (`backdrop_color` is RGBA8888 `r | g<<8 | b<<16 | a<<24`).
 /// The one scrim rule: an item paints its `backdrop_color` only with `BACKDROP_SCRIM`; otherwise

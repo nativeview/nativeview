@@ -14,6 +14,7 @@ import '../generated/nv_abi_const.generated.dart'
         nvOverlayFlagModal,
         nvOverlayItemSize,
         nvOverlayLayerMax,
+        nvOverlayPlacementMax,
         nvTopLayerStateHoisted,
         nvTopLayerStateNone;
 import 'reader.dart' show SceneErrorKind, SceneException, SceneReader;
@@ -54,8 +55,8 @@ final class OverlaySlab {
       final x = _itemsF[b + _wX], y = _itemsF[b + _wY], w = _itemsF[b + _wW], h = _itemsF[b + _wH];
       if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite || w < 0 || h < 0) _invalid(i, 'invalid rect');
       final bits = _items[b + _wBits];
-      if (((bits >>> 16) & 0xFF) > nvOverlayLayerMax || (bits >>> 24) != 0 || (bits & 0xFFFF & ~nvOverlayFlagMask) != 0) {
-        _invalid(i, 'invalid flags/layer/pad');
+      if (((bits >>> 16) & 0xFF) > nvOverlayLayerMax || (bits >>> 24) > nvOverlayPlacementMax || (bits & 0xFFFF & ~nvOverlayFlagMask) != 0) {
+        _invalid(i, 'invalid flags/layer/placement');
       }
       if (topLayerStates[index] != nvTopLayerStateHoisted) {
         throw SceneException(SceneErrorKind.invalidTopLayerState, 'overlay $i node $nid not hoisted');

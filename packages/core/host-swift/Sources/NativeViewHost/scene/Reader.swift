@@ -309,7 +309,8 @@ public struct SceneReader<View: SceneViewABI> {
             guard ov.x.isFinite, ov.y.isFinite, ov.width.isFinite, ov.height.isFinite,
                   ov.width >= 0, ov.height >= 0
             else { throw .invalidOverlay }
-            guard UInt32(ov.layer) <= nvOverlayLayerMax, ov._pad == 0, UInt32(ov.flags) & ~nvOverlayFlagMask == 0
+            guard UInt32(ov.layer) <= nvOverlayLayerMax, UInt32(ov.placement) <= nvOverlayPlacementMax,
+                  UInt32(ov.flags) & ~nvOverlayFlagMask == 0
             else { throw .invalidOverlay }
             guard UInt32(facts.topLayerStatesAt(UInt32(idx))) == nvTopLayerStateHoisted else { throw .invalidTopLayerState }
         }
