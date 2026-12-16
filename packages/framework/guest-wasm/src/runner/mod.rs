@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{
     encode_bin_value, BinWriter, ColorScheme, EventBatchBuf, FrameId, HostServiceId,
     InteractionEvent, KeyOutcome, NvDirectHostEnv, NvHostCallbacks, NvPropsRef,
-    NvTickHookRegistrar, SurfaceId, ValidatedEvents, NV_GUEST_DIRECT_MSG_COMPLETION,
+    NvTickHookRegistrar, ValidatedEvents, NV_GUEST_DIRECT_MSG_COMPLETION,
     NV_GUEST_DIRECT_MSG_EVENT, NV_GUEST_DIRECT_MSG_HOST_BATCH, NV_GUEST_PROPS_BIN_MAP,
     NV_GUEST_PROPS_COLOR_SCHEME, NV_GUEST_PROPS_RESTORE_STATE, NV_GUEST_TICK_PHASE_FRAME,
     NV_GUEST_TICK_PHASE_POLL_ASYNC,
