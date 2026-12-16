@@ -26,29 +26,24 @@ use crate::tokens::{
     NAV_TAB_LAYOUT_ID,
 };
 
-fn is_section_active(state: DocsState, id: &str) -> bool {
-    let active = state.active_route();
-    state.with_untracked(|s| s.config.active_section_for(active.as_str()).is_some_and(|sec| sec.id == id))
-}
-
 /// One section tab (`docs-section-<id>`): quiet text, primary when active, sitting on the shared
 /// [`NAV_TAB_LAYOUT_ID`] highlight that glides between tabs.
 fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
     let href = state.config().resolve_href(&sec.default_route);
     let route = DocsRoute::new(&sec.default_route);
-    let (id_aria, id_fill, id_text) = (sec.id.clone(), sec.id.clone(), sec.id.clone());
+    let is_active = state.is_section_active_signal(&sec.id);
     AnyView::new(
         Node::new()
             .test_id(format!("docs-section-{}", sec.id))
             .aria(AriaProps::new().role(AriaRole::Link).current(move || {
-                is_section_active(state, &id_aria).then_some(AriaCurrent::Page)
+                is_active.get().then_some(AriaCurrent::Page)
             }))
             .with(focusable_mod())
             .with(link_href_modifier(href))
             .style(move || quiet_row(&use_theme()).padding_xy(8.0, 4.0).gap(6.0))
             .on_press(move |_| navigate_to(state, route.clone()))
             .child(Show::new(
-                move || is_section_active(state, &id_fill),
+                move || is_active.get(),
                 || {
                     sliding_fill(NAV_TAB_LAYOUT_ID, |t| {
                         TypedStyle::new().bg(active_fill(t)).radius(row_radius(t))
@@ -57,7 +52,7 @@ fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
             ))
             .child(Text(sec.label).style(move || {
                 let theme = use_theme();
-                let color = if is_section_active(state, &id_text) {
+                let color = if is_active.get() {
                     theme.text.primary
                 } else {
                     theme.text.secondary

@@ -355,7 +355,10 @@ fn DocsShellRoot() -> impl View {
                 };
 
                 AnyView::new((
-                    Show::new(move || !state.sidebar_collapsed(), || DocsSidebar::new(false)),
+                    // Keep the desktop sidebar mounted and toggle `Display::None` so navigating
+                    // into/out of collapsed-sidebar hub pages (e.g. `/docs/modules`) never
+                    // tears down and rebuilds 50+ sidebar rows.
+                    DocsSidebar::new(false),
                     Node::new()
                         .test_id("docs-main-inset")
                         .style(move || {

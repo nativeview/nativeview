@@ -18,7 +18,7 @@ use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{Separator, Theme, link_href_modifier, use_theme, with_pressable_states};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
-use crate::render::{focusable_mod, html_data_attrs};
+use crate::render::{focusable_mod, html_data_attrs_with};
 use crate::shell::Breadcrumbs;
 use crate::tokens::control_radius;
 use crate::state::{navigate_to, use_docs_state};
@@ -229,10 +229,9 @@ fn ApiIndexView(index: Arc<ApiIndex>) -> impl View {
                     Node::new()
                         .test_id(tid)
                         .debug_id(anchor_id.clone())
-                        .with(html_data_attrs(vec![(
-                            "docs-heading-id".to_owned(),
-                            anchor_id,
-                        )]))
+                        .with(html_data_attrs_with(move || {
+                            vec![("docs-heading-id".to_owned(), anchor_id)]
+                        }))
                         .aria(AriaProps::new().role(AriaRole::Link).label(name.clone()))
                         .with(focusable_mod())
                         .with(link_href_modifier(href))

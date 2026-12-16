@@ -17,7 +17,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Prop, Show, Text, View};
 
-use crate::render::{focusable_mod, html_data_attrs, scroll_y};
+use crate::render::{focusable_mod, html_data_attrs_static, scroll_y};
 use crate::search_helpers::search_match_segments;
 use crate::shell::icons;
 use crate::state::{navigate_to_target, use_docs_state, DocsState, SearchIndexSource};
@@ -81,7 +81,7 @@ fn HighlightedSearchText(
             if is_match {
                 AnyView::new(
                     Text(seg)
-                        .with(html_data_attrs(vec![("search-match".to_owned(), "true".to_owned())]))
+                        .with(html_data_attrs_static(&[("search-match", "true")]))
                         .style(move || {
                             let theme = use_theme();
                             TypedStyle::new()

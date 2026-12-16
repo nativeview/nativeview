@@ -4,6 +4,8 @@
 mod follow_os;
 mod handle;
 mod nav;
+mod selector;
+mod signals;
 
 pub use nav::{
     navigate_to, navigate_to_target, sync_route_from_router, try_use_docs_state, use_docs_state,
@@ -15,10 +17,10 @@ use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::{ReducedMotion, TextScale};
 use nativeview_mdx::{ApiIndex, CompiledPage, PrevNext, SearchHit};
 use nativeview_reactive::{
-    batch, untrack, use_shared_signal, FlatStr, SharedSignal, SharedSignalHandle, StoredValue,
+    batch, current_scope_id, untrack, use_shared_signal, FlatStr, LocalSignal, SharedSignal,
+    SharedSignalHandle, StoredValue,
 };
-use nativeview_ui::{Appearance, PlatformLook, Theme, ThemeMode};
-use nativeview_view::ReactiveStore;
+use nativeview_ui::{PlatformLook, Theme, ThemeMode};
 
 use crate::config::DocsSiteConfig;
 use crate::registry::{CustomPageRenderer, PlaygroundEntry};
@@ -28,69 +30,8 @@ use crate::theme::docs_theme;
 
 pub use follow_os::use_follow_os_appearance;
 pub use handle::DocsStateHandle;
-
-/// Fine-grained reactive UI projection of [`DocsAppState`] via `#[derive(ReactiveStore)]`.
-///
-/// Each field has its own reactive signal/trigger so updating `search_query`, `active_anchor`,
-/// `copied_code_key`, or `mobile_drawer_open` notifies strictly its dependent views.
-#[derive(ReactiveStore)]
-pub struct DocsUiSignals {
-    /// Active normalized route path.
-    pub route: FlatStr,
-    /// Whether the `⌘K` search modal is open.
-    pub search_open: bool,
-    /// Current text entered in the search input.
-    pub search_query: FlatStr,
-    /// Zero-based selected search hit index.
-    pub search_selected: u32,
-    /// Whether the mobile slide-over sidebar drawer is open.
-    pub mobile_drawer_open: bool,
-    /// Whether the desktop left sidebar is collapsed.
-    pub sidebar_collapsed: bool,
-    /// Monotonic counter bumped whenever a code block is copied.
-    pub copied_code_seq: u64,
-    /// Monotonic counter bumped whenever an anchor jump is triggered.
-    pub anchor_nav_seq: u64,
-    /// Monotonic sequence number for declarative scroll requests.
-    pub requested_scroll_seq: u32,
-    /// Encoded [`ThemeMode`] preference byte.
-    pub theme_mode_u8: u8,
-    /// Sanitized Dynamic Type text scale multiplier.
-    pub text_scale: f32,
-    /// Encoded [`PlatformLook`] byte.
-    pub platform_look_u8: u8,
-    /// Encoded [`DocsLanguage`] byte.
-    pub language_u8: u8,
-    /// Whether motion is reduced.
-    pub reduced_motion: bool,
-    /// Whether the layout inspector overlay is shown.
-    pub inspector_open: bool,
-    /// Revision counter bumped when an active tab changes.
-    pub tabs_rev: u64,
-    /// Mirror of [`crate::SidebarDisclosure::rev`]: bumped when a sidebar folder or category
-    /// opens or closes or the sidebar filter changes.
-    pub sidebar_rev: u64,
-    /// Revision counter bumped when the search index is replaced.
-    pub search_index_rev: u64,
-    /// Revision counter bumped when the API reference index is replaced.
-    pub api_index_rev: u64,
-    /// Revision counter bumped when viewport dimensions change.
-    pub viewport_rev: u64,
-    /// Active [`nativeview_router::RouteEntry::entry_id`] for scoped `StateSlab` scroll restoration.
-    pub history_entry_id: u64,
-    /// Last known host color scheme and contrast appearance.
-    #[ephemeral]
-    pub appearance: Appearance,
-    /// Currently active ToC heading anchor slug.
-    #[ephemeral]
-    pub active_anchor: Option<String>,
-    /// Key of the code block currently displaying `"Copied"` feedback.
-    #[ephemeral]
-    pub copied_code_key: Option<String>,
-    /// Target vertical scroll offset for the latest scroll request.
-    #[ephemeral]
-    pub requested_scroll_y: Option<f32>,
-}
+pub use signals::{DocsUiSignals, DocsUiSignalsStore};
+use selector::KeyedSelector;
 
 /// `Copy` reactive docs state handle provided to all `nativeview-docs` components.
 ///
@@ -101,12 +42,20 @@ pub struct DocsUiSignals {
 pub struct DocsState {
     shared: StoredValue<SharedSignal<DocsAppState>>,
     handle: StoredValue<SharedSignalHandle<DocsAppState>>,
+    route_selector: KeyedSelector<DocsRoute>,
+    section_selector: KeyedSelector<Option<String>>,
     /// Fine-grained reactive field signals synchronized from the backing [`DocsAppState`].
     pub signals: DocsUiSignalsStore,
 }
 
 impl DocsState {
     pub(crate) fn mount_from(initial: DocsAppState) -> (Self, SharedSignal<DocsAppState>) {
+        let root_scope = current_scope_id();
+        let initial_route = initial.active_route.clone();
+        let initial_section = initial
+            .config
+            .active_section_for(initial_route.as_str())
+            .map(|sec| sec.id.clone());
         let (requested_scroll_y, requested_scroll_seq) = initial.scroll_spy.requested_scroll();
         let initial_signals = DocsUiSignalsStore::new(DocsUiSignals {
             route: FlatStr::from(initial.active_route.as_str()),
@@ -140,6 +89,8 @@ impl DocsState {
         let state = Self {
             shared: StoredValue::new(shared.clone()),
             handle: StoredValue::new(handle),
+            route_selector: KeyedSelector::new(root_scope, initial_route),
+            section_selector: KeyedSelector::new(root_scope, initial_section),
             signals: initial_signals,
         };
         (state, shared)
@@ -189,6 +140,15 @@ impl DocsState {
         batch(|| {
             if untrack(|| sigs.route_signal().with_view(|cur| cur != route.as_str())) {
                 let _ = sigs.route_signal().set_str(&route);
+                let next_route = DocsRoute::new(&route);
+                if self.route_selector.set(next_route.clone()) {
+                    let next_section = self.with_untracked(|s| {
+                        s.config
+                            .active_section_for(next_route.as_str())
+                            .map(|sec| sec.id.clone())
+                    });
+                    self.section_selector.set(next_section);
+                }
             }
             sigs.set_search_open(search_open);
             if untrack(|| {
@@ -279,6 +239,19 @@ impl DocsState {
     /// Reactive active route (tracks only `route`).
     pub fn active_route(&self) -> DocsRoute {
         self.signals.route_signal().with_view(|s| DocsRoute::new(s))
+    }
+
+    /// Fine-grained O(1) keyed signal that is `true` iff `target` is the active route.
+    /// On route change, only the previous and next active route signals notify (instead of
+    /// waking every sidebar row).
+    pub fn is_route_active_signal(&self, target: &DocsRoute) -> LocalSignal<bool> {
+        self.route_selector.signal_for(target)
+    }
+
+    /// Fine-grained O(1) keyed signal that is `true` iff `section_id` is the active navigation
+    /// section. On route change, only sections whose active state flipped notify.
+    pub fn is_section_active_signal(&self, section_id: &str) -> LocalSignal<bool> {
+        self.section_selector.signal_for(&Some(section_id.to_owned()))
     }
 
     /// Reactive unscaled docs theme (tracks `theme_mode_u8`, `appearance`, `platform_look_u8`, and

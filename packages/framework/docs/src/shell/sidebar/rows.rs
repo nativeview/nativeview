@@ -4,6 +4,7 @@
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_mdx::NavNode;
+use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState, TextTransform};
 use nativeview_ui::{link_href_modifier, use_theme, Link as UiLink, Separator};
@@ -11,7 +12,6 @@ use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use super::tree::SidebarGroup;
 use crate::render::focusable_mod;
-use crate::route::DocsRoute;
 use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
@@ -82,9 +82,9 @@ fn row_badge(badge: Option<String>) -> Option<impl View> {
     })
 }
 
-fn active_highlight(state: DocsState, target: DocsRoute) -> impl View {
+fn active_highlight(is_active: LocalSignal<bool>) -> impl View {
     Show::new(
-        move || state.active_route() == target,
+        move || is_active.get(),
         || {
             sliding_fill(SIDEBAR_ACTIVE_LAYOUT_ID, |theme| {
                 TypedStyle::new().bg(active_fill(theme)).radius(row_radius(theme))
@@ -106,11 +106,11 @@ fn page_link(
     let config = state.config();
     let target = config.docs_route_for_content(content_route);
     let href = config.resolve_href(target.as_str());
-    let (t_aria, t_label, t_fill) = (target.clone(), target.clone(), target.clone());
+    let is_active = state.is_route_active_signal(&target);
     Node::new()
         .test_id(test_id)
         .aria(AriaProps::new().role(AriaRole::Link).current(move || {
-            (state.active_route() == t_aria).then_some(AriaCurrent::Page)
+            is_active.get().then_some(AriaCurrent::Page)
         }))
         .with(focusable_mod())
         .with(link_href_modifier(href))
@@ -124,8 +124,8 @@ fn page_link(
             if strong { row.flex_grow(1.0) } else { row.width_pct(100.0) }
         })
         .on_press(move |_| navigate_to(state, target.clone()))
-        .child(active_highlight(state, t_fill))
-        .child(row_label(title, move || state.active_route() == t_label, strong))
+        .child(active_highlight(is_active))
+        .child(row_label(title, move || is_active.get(), strong))
         .child(row_badge(badge))
 }
 

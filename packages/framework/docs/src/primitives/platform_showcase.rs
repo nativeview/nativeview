@@ -14,7 +14,7 @@ use nativeview_view::{AnyView, AriaProps, Match, ModifierList, Node, Text, View,
 use crate::config::DocsSiteConfig;
 use crate::hooks::try_use_docs_state;
 use crate::primitives::tabs::{TabIndicator, TabItem, TabView};
-use crate::render::html_data_attrs;
+use crate::render::html_data_attrs_with;
 use crate::state::{DemoCaptureEntry, DemoManifest, DemoPlatform};
 use crate::tokens::{card_radius, surface, text};
 
@@ -193,16 +193,18 @@ fn capture_image_view(
     height: u32,
     visible_when_dark: Option<bool>,
 ) -> AnyView {
-    let mut attrs = vec![
-        ("demo".to_owned(), demo_id),
-        ("platform".to_owned(), platform.slug().to_owned()),
-        ("loading".to_owned(), "lazy".to_owned()),
-    ];
-    if let Some(variant) = theme_variant {
-        attrs.push(("theme-variant".to_owned(), variant.to_owned()));
-    }
     let mut img_mods = ModifierList::new();
-    img_mods.push(html_data_attrs(attrs));
+    img_mods.push(html_data_attrs_with(move || {
+        let mut attrs = vec![
+            ("demo".to_owned(), demo_id),
+            ("platform".to_owned(), platform.slug().to_owned()),
+            ("loading".to_owned(), "lazy".to_owned()),
+        ];
+        if let Some(variant) = theme_variant {
+            attrs.push(("theme-variant".to_owned(), variant.to_owned()));
+        }
+        attrs
+    }));
 
     let aspect = (width > 0 && height > 0).then(|| width as f32 / height as f32);
     let mut image = Image::new(ImageSrc::from(src_url))
@@ -370,10 +372,12 @@ fn platform_capture_view(
                 .role(AriaRole::TabPanel)
                 .labelled_by(format!("{id_prefix}-tab-{}", platform.slug())),
         )
-        .with(html_data_attrs(vec![
-            ("demo".to_owned(), demo_id),
-            ("platform".to_owned(), platform.slug().to_owned()),
-        ]))
+        .with(html_data_attrs_with(move || {
+            vec![
+                ("demo".to_owned(), demo_id),
+                ("platform".to_owned(), platform.slug().to_owned()),
+            ]
+        }))
         .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
         .child(
             Node::new()
@@ -503,7 +507,9 @@ pub fn PlatformShowcase(
     let root = Node::new()
         .test_id(id_prefix)
         .aria(AriaProps::new().role(AriaRole::Region).label(display_title))
-        .with(html_data_attrs(vec![("demo".to_owned(), demo_id)]))
+        .with(html_data_attrs_with(move || {
+            vec![("demo".to_owned(), demo_id)]
+        }))
         .style(move || {
             let theme = use_theme();
             let base = TypedStyle::new()

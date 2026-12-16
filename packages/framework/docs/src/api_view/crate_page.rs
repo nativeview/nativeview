@@ -21,7 +21,7 @@ use crate::primitives::crate_doc::{
 use crate::primitives::platform_showcase::PlatformShowcase;
 use crate::primitives::tabs::filter_field;
 use crate::primitives::zoom::DocsLinkExt;
-use crate::render::{BlocksView, html_data_attrs};
+use crate::render::{BlocksView, html_data_attrs_with};
 use crate::route::DocsRoute;
 use crate::shell::Breadcrumbs;
 use crate::state::{DocsState, use_docs_state};
@@ -262,10 +262,9 @@ fn hairline_items_section(
     let section_id = format!("section-{anchor}");
     let heading = Node::new()
         .debug_id(section_id.clone())
-        .with(html_data_attrs(vec![(
-            "docs-heading-id".to_owned(),
-            section_id,
-        )]))
+        .with(html_data_attrs_with(move || {
+            vec![("docs-heading-id".to_owned(), section_id)]
+        }))
         .aria(AriaProps::new().role(AriaRole::Heading).level(2))
         .style(
             TypedStyle::new()

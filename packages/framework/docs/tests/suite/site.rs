@@ -473,31 +473,42 @@ fn theme_mode_control_presses_exactly_the_active_mode() {
 #[test]
 fn desktop_sidebar_toggle_and_collapsed_index_sidebar() {
     use nativeview_docs::DocsNavSection;
+    use nativeview_tables::tables::{Display, Layout};
+
+    let sidebar_display = |h: &DocsHarness| {
+        let id = h.find("docs-sidebar-desktop");
+        h.surface.store().try_row::<Layout>(id).map(|l| l.display())
+    };
 
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
-    assert!(h.maybe_find("docs-sidebar-desktop").is_some(), "sidebar open on standard doc page");
+    assert_ne!(sidebar_display(&h), Some(Display::None), "sidebar open on standard doc page");
     assert_eq!(h.raw_str(h.find("docs-root"), "data-sidebar-collapsed").as_deref(), Some("false"));
 
-    // Toggle button collapses and expands the desktop sidebar.
+    // Toggle button collapses and expands the desktop sidebar without unmounting it.
+    let before_id = h.find("docs-sidebar-desktop");
     h.press("docs-sidebar-toggle");
-    assert!(h.maybe_find("docs-sidebar-desktop").is_none(), "toggle collapses sidebar");
+    assert_eq!(h.find("docs-sidebar-desktop"), before_id, "sidebar stays mounted when collapsed");
+    assert_eq!(sidebar_display(&h), Some(Display::None), "toggle collapses sidebar via display: none");
     assert_eq!(h.raw_str(h.find("docs-root"), "data-sidebar-collapsed").as_deref(), Some("true"));
 
     h.press("docs-sidebar-toggle");
-    assert!(h.maybe_find("docs-sidebar-desktop").is_some(), "toggle expands sidebar");
+    assert_eq!(h.find("docs-sidebar-desktop"), before_id, "sidebar reuses mounted node on expand");
+    assert_ne!(sidebar_display(&h), Some(Display::None), "toggle expands sidebar");
     assert_eq!(h.raw_str(h.find("docs-root"), "data-sidebar-collapsed").as_deref(), Some("false"));
 
     // Hub section configured with collapsed index sidebar starts collapsed on its index route
-    // and automatically opens when navigating to a child page.
+    // and automatically opens when navigating to a child page without remounting sidebar rows.
     let cfg = build_config().with_sections(vec![
         DocsNavSection::new("overview", "Overview", "/", "/")
             .with_collapsed_index_sidebar(true),
         DocsNavSection::new("guides", "Guides", "/guides", "/guides/quickstart"),
     ]);
     let mut hub = DocsHarness::mount_with("/", DocsViewport::desktop_default(), cfg, None);
-    assert!(hub.maybe_find("docs-sidebar-desktop").is_none(), "collapsed by default on hub index");
+    let hub_sidebar_id = hub.find("docs-sidebar-desktop");
+    assert_eq!(sidebar_display(&hub), Some(Display::None), "collapsed by default on hub index");
     hub.press("docs-section-guides");
-    assert!(hub.maybe_find("docs-sidebar-desktop").is_some(), "opens automatically on guide page");
+    assert_eq!(hub.find("docs-sidebar-desktop"), hub_sidebar_id, "sidebar preserved across hub->guide navigation");
+    assert_ne!(sidebar_display(&hub), Some(Display::None), "opens automatically on guide page");
 }
 
 /// Rendered-contrast guard: every visible text run of the mounted fixture site (shell, MDX

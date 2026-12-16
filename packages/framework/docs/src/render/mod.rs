@@ -29,7 +29,8 @@ pub use markdown::{
 };
 pub use nativeview_markdown::html::focusable_mod;
 pub(crate) use nativeview_markdown::html::{
-    html_data_attrs, html_data_attrs_reactive, html_hard_nav_mod, scroll_y,
+    html_data_attrs_reactive, html_data_attrs_static, html_data_attrs_with, html_hard_nav_mod,
+    scroll_y,
 };
 
 use nativeview_markdown::{provide_markdown_host_context, try_use_markdown_host_context};
@@ -322,10 +323,9 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
     Node::new()
         .test_id("docs-article")
         .aria(AriaProps::new().role(AriaRole::Article).label(page_title))
-        .with(html_data_attrs(vec![(
-            "route".to_owned(),
-            public_route.to_string(),
-        )]))
+        .with(html_data_attrs_with(move || {
+            vec![("route".to_owned(), public_route.to_string())]
+        }))
         .style(TypedStyle::new().width_pct(100.0).flex_col().gap(18.0))
         .child(
             Node::new()

@@ -17,7 +17,7 @@ use nativeview_ui::{
 use nativeview_view::{AnyView, AriaProps, Node, Prop, Text};
 
 use crate::api_view::{ApiKindBadge, ApiSignatureView};
-use crate::render::{focusable_mod, html_data_attrs};
+use crate::render::{focusable_mod, html_data_attrs_with};
 use crate::route::DocsRoute;
 use crate::state::{DocsAppState, DocsState, navigate_to_target};
 
@@ -129,10 +129,10 @@ pub(crate) fn api_symbol_link(
         )))
         .with(focusable_mod())
         .with(link_href_modifier(symbol.href.clone()))
-        .with(html_data_attrs(vec![(
-            "api-symbol".to_owned(),
-            symbol.display_path.clone(),
-        )]))
+        .with(html_data_attrs_with({
+            let display_path = symbol.display_path.clone();
+            move || vec![("api-symbol".to_owned(), display_path)]
+        }))
         .style(move || symbol_style(&use_theme(), style))
         .on_press(move |_| {
             if let Some(open_sig) = open {

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use nativeview_mdx::{ApiIndex, ApiIndexError, SearchIndex, SearchIndexError};
 use nativeview_reactive::SharedSignal;
 
+use crate::route::DocsRoute;
 use crate::state::{DocsAppState, SearchIndexSource};
 
 static NEXT_BIND_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -129,6 +130,23 @@ impl DocsStateHandle {
     ) -> bool {
         self.write_with(|s| s.set_scroll_spy_layout(viewport_height, headings))
             .unwrap_or(false)
+    }
+
+    /// Returns the active route of the mounted docs surface, if bound.
+    pub fn active_route(&self) -> Option<DocsRoute> {
+        self.read_with(|s| s.active_route.clone())
+    }
+
+    /// Navigates the mounted docs surface to `route` in place (without rebuilding the surface),
+    /// returning `true` when the route changed.
+    pub fn navigate(&self, route: DocsRoute) -> bool {
+        let changed = self
+            .read_with(|s| s.active_route != route)
+            .unwrap_or(false);
+        if !changed {
+            return false;
+        }
+        self.write_with(|s| s.navigate(route)).is_some()
     }
 
     /// Navigates the mounted page to `#anchor` on the current route.

@@ -14,7 +14,7 @@ use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 use crate::api_view::code_links::repo_url;
 use crate::api_view::internals::{host_internals_disclosure, is_host_internal_method};
 use crate::api_view::{ApiKindBadge, ApiSignatureView, normalize_rustdoc_markdown};
-use crate::render::{BlocksView, focusable_mod, html_data_attrs};
+use crate::render::{BlocksView, focusable_mod, html_data_attrs_with};
 use crate::shell::Breadcrumbs;
 use crate::state::{navigate_to_target, use_docs_state};
 use crate::tokens::{row_radius, text};
@@ -240,10 +240,9 @@ fn member_section(
             .child(
                 Node::new()
                     .debug_id(section_id.clone())
-                    .with(html_data_attrs(vec![(
-                        "docs-heading-id".to_owned(),
-                        section_id,
-                    )]))
+                    .with(html_data_attrs_with(move || {
+                        vec![("docs-heading-id".to_owned(), section_id)]
+                    }))
                     .aria(AriaProps::new().role(AriaRole::Heading).level(2))
                     .style(
                         TypedStyle::new()
@@ -369,10 +368,9 @@ fn ApiMemberRow(member: ApiMember, item_route: String, divided: bool) -> impl Vi
             Node::new()
                 .test_id(format!("docs-api-member-{}", member.name))
                 .debug_id(anchor_id.clone())
-                .with(html_data_attrs(vec![(
-                    "docs-heading-id".to_owned(),
-                    anchor_id,
-                )]))
+                .with(html_data_attrs_with(move || {
+                    vec![("docs-heading-id".to_owned(), anchor_id)]
+                }))
                 .style(
                     TypedStyle::new()
                         .width_pct(100.0)

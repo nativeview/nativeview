@@ -12,7 +12,7 @@ pub use rows::route_test_id_slug;
 use nativeview_motion::projection::LayoutGroup;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaCurrent, AriaRole};
+use nativeview_tables::tables::{AriaCurrent, AriaRole, Display};
 use nativeview_ui::{link_href_modifier, use_theme, Orientation, Separator, Sheet, SheetSide};
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
 
@@ -54,25 +54,19 @@ fn mobile_sections(state: DocsState) -> Option<impl View> {
             .map(|sec| {
                 let route = DocsRoute::new(&sec.default_route);
                 let href = route.href(&config.base_path);
-                let (id_aria, id_fill, id_text) = (sec.id.clone(), sec.id.clone(), sec.id.clone());
-                let is_active = move |id: &str| {
-                    let active = state.active_route();
-                    state.with_untracked(|s| {
-                        s.config.active_section_for(active.as_str()).is_some_and(|s| s.id == id)
-                    })
-                };
+                let is_active = state.is_section_active_signal(&sec.id);
                 AnyView::new(
                     Node::new()
                         .test_id(format!("docs-mobile-section-{}", sec.id))
                         .aria(AriaProps::new().role(AriaRole::Link).current(move || {
-                            is_active(&id_aria).then_some(AriaCurrent::Page)
+                            is_active.get().then_some(AriaCurrent::Page)
                         }))
                         .with(focusable_mod())
                         .with(link_href_modifier(href))
                         .style(move || quiet_row(&use_theme()).padding_xy(10.0, 7.0))
                         .on_press(move |_| navigate_to(state, route.clone()))
                         .child(nativeview_view::Show::new(
-                            move || is_active(&id_fill),
+                            move || is_active.get(),
                             || {
                                 sliding_fill("docs-mobile-section-active", |t| {
                                     TypedStyle::new().bg(active_fill(t)).radius(row_radius(t))
@@ -81,7 +75,7 @@ fn mobile_sections(state: DocsState) -> Option<impl View> {
                         ))
                         .child(Text(sec.label).style(move || {
                             let theme = use_theme();
-                            let on = is_active(&id_text);
+                            let on = is_active.get();
                             let color = if on { theme.text.primary } else { theme.text.secondary };
                             above_indicator(text(theme.typography.ui.size, if on { 600 } else { 500 }, color))
                         })),
@@ -191,12 +185,17 @@ pub fn DocsSidebar(mobile_overlay: bool) -> impl View {
             )
             .style(move || {
                 let theme = use_theme();
-                TypedStyle::new()
+                let style = TypedStyle::new()
                     .width_px(SIDEBAR_WIDTH)
                     .height_pct(100.0)
                     .flex_shrink(0.0)
                     .flex_row()
-                    .bg(surface::sidebar(&theme))
+                    .bg(surface::sidebar(&theme));
+                if state.sidebar_collapsed() {
+                    style.display(Display::None)
+                } else {
+                    style
+                }
             })
             .child(
                 Node::new()
