@@ -5,7 +5,7 @@
 mod actor;
 mod mailbox;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::thread::JoinHandle;
@@ -188,7 +188,7 @@ impl DedicatedGuestWorker {
                 Some(InteractionEvent::PointerMove) => all_scroll = false,
                 _ if matches!(ev.scroll_event(), Some(nativeview_abi::ScrollEvent::Scroll)) => {
                     all_pointer_move = false;
-                    let target = ev.target();
+                    let target = ev.node();
                     match scroll_target {
                         None => scroll_target = Some(target),
                         Some(prev) if prev == target => {}
