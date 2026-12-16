@@ -368,6 +368,7 @@ const fn table(name: &'static str, fields: &'static [FieldDesc]) -> TableDesc {
         storage: Storage::Sparse,
         flags: 0,
         realization_priority: 0,
+        semantic_role: None,
         defaults: &[0],
         word_effects: &[0],
         str_words: 0,

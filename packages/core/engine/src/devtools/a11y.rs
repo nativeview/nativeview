@@ -111,6 +111,10 @@ fn walk_a11y(
     let role_opt = a11y
         .as_ref()
         .and_then(|a| a.role())
+        .or_else(|| {
+            let slot = store.get(id)?.primary_slot();
+            AriaRole::try_from_word(store.table_desc(slot)?.semantic_role?)
+        })
         .or_else(|| infer_role(&primary));
 
     // Check 1: Focusable inside aria-hidden subtree.
@@ -337,7 +341,6 @@ fn infer_role(primary: &str) -> Option<AriaRole> {
         "nv.checkbox" => Some(AriaRole::Checkbox),
         "nv.toggle" => Some(AriaRole::Switch),
         "nv.slider" => Some(AriaRole::Slider),
-        "nv.image" => Some(AriaRole::Image),
         "nv.progress" => Some(AriaRole::ProgressBar),
         "nv.text" => Some(AriaRole::Text),
         _ => None,
@@ -463,6 +466,43 @@ fn truncate_name(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::{LayoutRect, Viewport};
+
+    #[test]
+    fn audit_uses_component_role_until_explicitly_overridden() {
+        #[derive(nativeview_store::NvTable)]
+        #[nv_table(name = "test.graphic", priority = 1, semantic_role = AriaRole::Image)]
+        struct Graphic {
+            #[effect(semantics)]
+            value: bool,
+        }
+
+        nativeview_tables::tables::register_core_tables();
+        let mut store = NodeStore::new();
+        let (implicit, explicit) = {
+            let mut tx = store.tx();
+            let implicit = tx.create();
+            let explicit = tx.create();
+            for id in [implicit, explicit] {
+                tx.append_child(NodeId::ROOT, id);
+                tx.edit::<Graphic>(id).value(true);
+            }
+            tx.edit::<Accessibility>(explicit).role(Some(AriaRole::Presentation));
+            tx.commit_into(&mut nativeview_store::ChangeSet::default());
+            (implicit, explicit)
+        };
+        let audit = compute_a11y_audit(&store, &DevToolsContext::noop(Viewport::default()));
+        assert!(audit.nodes.iter().any(|node| node.node_id == implicit.raw() && node.role == "img"));
+        assert_eq!(
+            audit
+                .issues
+                .iter()
+                .filter(|issue| issue.code == "MISSING_NAME")
+                .map(|issue| issue.node_id)
+                .collect::<Vec<_>>(),
+            vec![implicit.raw()],
+        );
+        assert!(!audit.nodes.iter().any(|node| node.node_id == explicit.raw() && node.role == "img"));
+    }
 
     #[test]
     fn wcag_contrast_black_on_white_is_21() {

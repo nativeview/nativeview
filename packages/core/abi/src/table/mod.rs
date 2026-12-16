@@ -263,6 +263,9 @@ pub struct TableDesc {
     /// Declarative realization priority (`0` = non-realizing / modifier table; `1..=255` = realizing
     /// component priority where higher wins and ties break deterministically by `TableKey`).
     pub realization_priority: u8,
+    /// Implicit accessibility role for semantic inspection, encoded as an AriaRole word.
+    /// This process-local metadata does not change the row layout or wire contract.
+    pub semantic_role: Option<Word>,
     /// Default row word values (`len == word_effects.len()`).
     pub defaults: &'static [Word],
     /// Effect class per word (`len == defaults.len()`).

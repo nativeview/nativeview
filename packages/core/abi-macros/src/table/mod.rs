@@ -46,6 +46,7 @@ struct Table {
     dense: bool,
     flags: u16,
     priority: u8,
+    semantic_role: Option<String>,
     inherited: bool,
     events_ty: Option<String>,
     fields: Vec<Field>,
@@ -260,6 +261,7 @@ fn check_no_method_collisions(
 
 fn parse(tokens: &[Tok]) -> Result<Table, String> {
     let mut pos = 0;
+    let mut semantic_role = None;
     let (mut name, mut dense, mut flags, mut priority, mut inherited, mut events_ty) =
         (None, true, 0u16, None::<u8>, false, None::<String>);
     while is_punct(tokens, pos, '#') {
@@ -288,6 +290,20 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                         }
                         inherited = true;
                         i += 1;
+                    }
+                    "semantic_role" => {
+                        if semantic_role.is_some() || !is_punct(kv, i + 1, '=') {
+                            return Err("#[nv_table]: expected one `semantic_role = <AriaRole>`".into());
+                        }
+                        i += 2;
+                        let start = i;
+                        while i < kv.len() && !is_punct(kv, i, ',') {
+                            i += 1;
+                        }
+                        if i == start {
+                            return Err("#[nv_table]: `semantic_role` needs a role value".into());
+                        }
+                        semantic_role = Some(render_tokens(&kv[start..i]));
                     }
                     "events" => {
                         if !is_punct(kv, i + 1, '=') {
@@ -452,6 +468,7 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
         dense,
         flags,
         priority: priority.unwrap_or(0),
+        semantic_role,
         inherited,
         events_ty,
         fields,

@@ -21,14 +21,14 @@ use crate::cargo_env::{
     build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, BuildProfile, NvSdkRoot,
 };
 
-pub(crate) const IOS_STATIC_HOST_CMAKE_TARGET: &str = "nv_ios_shell_core";
+pub(crate) const IOS_STATIC_HOST_CMAKE_TARGET: &str = "nv_ios_shell_archive_inputs";
 pub(crate) const NV_APP_FRAMEWORK_NAME: &str = "NvApp";
 const MERGED_HOST_STAMP_SEED: u64 = 0x4E56_494F_5348_4F53;
 
 /// Parsed transitive link manifest emitted by `nv_write_ios_link_manifest` in `hosts/ios-shell`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct IosLinkManifest {
-    pub libs: Vec<PathBuf>,
+    pub archive_inputs: Vec<PathBuf>,
     pub frameworks: Vec<String>,
     pub link_flags: Vec<String>,
 }
@@ -182,10 +182,10 @@ pub(crate) fn ios_static_host_cmake_configure_args(
 pub(crate) fn parse_ios_link_manifest(text: &str) -> IosLinkManifest {
     let mut out = IosLinkManifest::default();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if let Some(p) = line.strip_prefix("LIB:") {
+        if let Some(p) = line.strip_prefix("OBJECT:").or_else(|| line.strip_prefix("LIB:")) {
             let pb = PathBuf::from(p.trim());
-            if !pb.as_os_str().is_empty() && !out.libs.contains(&pb) {
-                out.libs.push(pb);
+            if !pb.as_os_str().is_empty() && !out.archive_inputs.contains(&pb) {
+                out.archive_inputs.push(pb);
             }
         } else if let Some(fw) = line.strip_prefix("FRAMEWORK:") {
             let fw = fw.trim().to_owned();
@@ -202,11 +202,11 @@ pub(crate) fn parse_ios_link_manifest(text: &str) -> IosLinkManifest {
     out
 }
 
-fn compute_libs_stamp(libs: &[PathBuf]) -> Result<String, String> {
-    let mut buf = Vec::with_capacity(libs.len() * 64);
-    for p in libs {
+fn compute_archive_stamp(inputs: &[PathBuf]) -> Result<String, String> {
+    let mut buf = Vec::with_capacity(inputs.len() * 64);
+    for p in inputs {
         let meta = fs::metadata(p)
-            .map_err(|e| format!("missing static library '{}': {e}", p.display()))?;
+            .map_err(|e| format!("missing archive input '{}': {e}", p.display()))?;
         let mtime = meta
             .modified()
             .ok()
@@ -221,11 +221,11 @@ fn compute_libs_stamp(libs: &[PathBuf]) -> Result<String, String> {
     Ok(format!("{:016x}", xxh64(&buf, MERGED_HOST_STAMP_SEED)))
 }
 
-fn merge_static_libs(libs: &[PathBuf], output: &Path) -> Result<(), String> {
-    if libs.is_empty() {
-        return Err("iOS link manifest contained zero static libraries".to_owned());
+fn build_host_archive(inputs: &[PathBuf], output: &Path) -> Result<(), String> {
+    if inputs.is_empty() {
+        return Err("iOS link manifest contained no archive inputs".to_owned());
     }
-    let stamp = compute_libs_stamp(libs)?;
+    let stamp = compute_archive_stamp(inputs)?;
     let stamp_path = output.with_extension("a.stamp");
     if output.is_file()
         && fs::read_to_string(&stamp_path)
@@ -245,8 +245,8 @@ fn merge_static_libs(libs: &[PathBuf], output: &Path) -> Result<(), String> {
         "-o".to_owned(),
         output.display().to_string(),
     ];
-    for lib in libs {
-        args.push(lib.display().to_string());
+    for input in inputs {
+        args.push(input.display().to_string());
     }
     run_checked("xcrun", &args)?;
     fs::write(&stamp_path, format!("{stamp}\n"))
@@ -367,7 +367,7 @@ pub(crate) fn ensure_ios_static_host(
     })?;
     let link_manifest = parse_ios_link_manifest(&raw_manifest);
     let merged_lib = build_dir.join("libnv_ios_host.a");
-    println!("==> Merging static iOS host archive ({} libs)...", link_manifest.libs.len());
-    merge_static_libs(&link_manifest.libs, &merged_lib)?;
+    println!("==> Assembling iOS host archive ({} inputs)...", link_manifest.archive_inputs.len());
+    build_host_archive(&link_manifest.archive_inputs, &merged_lib)?;
     Ok((merged_lib, link_manifest))
 }

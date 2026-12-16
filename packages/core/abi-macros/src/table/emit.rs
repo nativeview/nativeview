@@ -522,6 +522,10 @@ pub(super) fn emit(t: &Table) -> String {
         None => "::core::option::Option::None".to_owned(),
     };
     let priority = t.priority;
+    let semantic_role = t.semantic_role.as_ref().map_or_else(
+        || "::core::option::Option::None".to_owned(),
+        |role| format!("::core::option::Option::Some(({role}).to_word())"),
+    );
     let has_events_impl = if let Some(ev_ty) = &t.events_ty {
         format!(
             r#"
@@ -581,6 +585,7 @@ const _: () = {{
             storage: {S}::Storage::{storage},
             flags: __NV_FINAL_FLAGS,
             realization_priority: {priority},
+            semantic_role: {semantic_role},
             defaults: &__NV_DEFAULTS_ARR,
             word_effects: &__NV_EFFECTS_ARR,
             str_words: __NV_LAYOUT.str_words,

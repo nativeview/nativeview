@@ -2,14 +2,12 @@
 // Do not edit by hand (`[INV:generated-files-hygiene]`, `[INV:host-conformance-single-source]`).
 #pragma once
 
-#include <nv/clipboard/ClipboardHybridAbi.generated.h>
-#include <nv/desktop_menu/DesktopMenuHybridAbi.generated.h>
-#include <nv/filesystem/FilesystemHybridAbi.generated.h>
+{% for header in module_headers -%}
+#include <{{ header }}>
+{% endfor -%}
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/host/direct_hybrid.hpp>
 #include <nv/host/utf8.h>
-#include <nv/linking/LinkingHybridAbi.generated.h>
-#include <nv/system_env/SystemEnvHybridAbi.generated.h>
 
 #include <array>
 #include <cstdint>

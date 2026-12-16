@@ -190,11 +190,6 @@ pub fn abi_generated_files(
         nativeview_codegen::generate_pack_conformance_files(&pack_vectors)
             .map_err(|e| format!("pack conformance codegen failed: {e}"))?,
     );
-    let pack_direct_vectors = host_conformance::pack_direct_conformance_vectors();
-    files.extend(
-        nativeview_codegen::generate_pack_direct_conformance_files(&pack_direct_vectors)
-            .map_err(|e| format!("pack direct conformance codegen failed: {e}"))?,
-    );
     let specs = discovered_specs(out_root)?;
     let module_layouts = discovered_module_layouts(out_root, &specs)?;
     files.extend(
@@ -206,6 +201,7 @@ pub fn abi_generated_files(
     );
     let direct_files = nativeview_codegen::generate_direct_spec_host_files(&specs)
         .map_err(|e| format!("Direct-FFI spec codegen failed: {e}"))?;
+    files.extend(host_conformance::pack_direct_files(&direct_files)?);
     files.push(
         nativeview_codegen::generate_android_direct_jni_cmake(&specs, &direct_files)
             .map_err(|e| format!("Android Direct-FFI CMake manifest codegen failed: {e}"))?,

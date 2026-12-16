@@ -56,6 +56,7 @@ pub struct PackDirectConformanceVectors {
 #[template(path = "c/pack_direct_conformance.hpp", escape = "none")]
 struct CxxPackDirectConformance<'a> {
     v: &'a PackDirectConformanceVectors,
+    module_headers: &'a [&'a str],
 }
 
 fn validate(v: &PackDirectConformanceVectors) -> Result<(), CodegenError> {
@@ -99,8 +100,9 @@ fn validate(v: &PackDirectConformanceVectors) -> Result<(), CodegenError> {
 /// Generates `pack_direct_conformance.generated.hpp` in `packages/core/host-cxx/tests/support/`.
 pub fn generate_pack_direct_conformance_files(
     v: &PackDirectConformanceVectors,
+    module_headers: &[&str],
 ) -> Result<Vec<GeneratedFile>, CodegenError> {
     validate(v)?;
     let path = format!("{CXX}/tests/support/include/nv/host/testing/pack_direct_conformance.generated.hpp");
-    Ok(vec![render_with_cap(&CxxPackDirectConformance { v }, path, 256 * 1024)?])
+    Ok(vec![render_with_cap(&CxxPackDirectConformance { v, module_headers }, path, 256 * 1024)?])
 }

@@ -16,8 +16,8 @@ use nativeview_abi::{
 use nativeview_codec::ByteWriter;
 use nativeview_codegen::abi::jni_frame;
 use nativeview_codegen::{
-    ConformanceCase, ConformanceCheck, HostConformanceVectors, PackDirectConformanceVectors,
-    PackDirectExpectedMenuItem,
+    ConformanceCase, ConformanceCheck, GeneratedFile, HostConformanceVectors,
+    PackDirectConformanceVectors, PackDirectExpectedMenuItem,
 };
 use nativeview_engine::Viewport;
 use nativeview_host_conformance::{
@@ -35,7 +35,26 @@ pub(crate) fn pack_conformance_vectors() -> Result<HostConformanceVectors, Strin
     vectors_from_cases(pack_cases(), &[])
 }
 
-pub(crate) fn pack_direct_conformance_vectors() -> PackDirectConformanceVectors {
+pub(crate) fn pack_direct_files(direct_files: &[GeneratedFile]) -> Result<Vec<GeneratedFile>, String> {
+    let headers = ["clipboard", "desktop-menu", "filesystem", "linking", "system-env"]
+        .map(|module| {
+            let prefix = format!("packages/modules/{module}/cxx/include/");
+            direct_files
+                .iter()
+                .find_map(|file| {
+                    file.relative_path
+                        .strip_prefix(&prefix)
+                        .filter(|header| header.ends_with("HybridAbi.generated.h"))
+                })
+                .ok_or_else(|| format!("pack direct conformance: missing generated ABI header for {module}"))
+        })
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    nativeview_codegen::generate_pack_direct_conformance_files(&pack_direct_conformance_vectors(), &headers)
+        .map_err(|e| format!("pack direct conformance codegen failed: {e}"))
+}
+
+fn pack_direct_conformance_vectors() -> PackDirectConformanceVectors {
     let v = direct_pack_vectors();
     let map_item = |e: nativeview_host_conformance::ExpectedMenuItem| PackDirectExpectedMenuItem {
         item_id: e.item_id,

@@ -2,15 +2,16 @@ include_guard(GLOBAL)
 
 # Walks transitive `LINK_LIBRARIES` and `INTERFACE_LINK_LIBRARIES` of `<target>` and emits
 # `<out_file>` (at CMake generate time) with one record per line:
+#   OBJECT:<absolute-path-to-.o>
 #   LIB:<absolute-path-to-.a>
 #   FRAMEWORK:<FrameworkName>
 #   LINKFLAG:<linker-flag>
 #
-# Used by `cargo nv build/run -t ios` so the generated Xcode project links the exact static
-# archive set and Apple system frameworks required by the selected `NV_MODULES`.
-function(nv_write_ios_link_manifest target out_file)
+# Creates `build_target` to build every target whose artifacts the CLI packages for Xcode.
+function(nv_write_ios_link_manifest target build_target out_file)
   set(_queue "${target}")
   set(_visited "")
+  set(_objects "")
   set(_libs "")
   set(_frameworks "")
   set(_flags "")
@@ -33,6 +34,8 @@ function(nv_write_ios_link_manifest target out_file)
     get_target_property(_type "${_cur}" TYPE)
     if(_type STREQUAL "STATIC_LIBRARY")
       list(APPEND _libs "$<TARGET_FILE:${_cur}>")
+    elseif(_type STREQUAL "OBJECT_LIBRARY")
+      list(APPEND _objects "OBJECT:$<JOIN:$<TARGET_OBJECTS:${_cur}>,\nOBJECT:>")
     endif()
 
     set(_raw "")
@@ -91,7 +94,7 @@ function(nv_write_ios_link_manifest target out_file)
     list(REMOVE_DUPLICATES _flags)
   endif()
 
-  set(_lines "")
+  set(_lines ${_objects})
   foreach(_l IN LISTS _libs)
     list(APPEND _lines "LIB:${_l}")
   endforeach()
@@ -103,4 +106,6 @@ function(nv_write_ios_link_manifest target out_file)
   endforeach()
   string(JOIN "\n" _content ${_lines})
   file(GENERATE OUTPUT "${out_file}" CONTENT "${_content}\n")
+  add_custom_target(${build_target})
+  add_dependencies(${build_target} ${_visited})
 endfunction()

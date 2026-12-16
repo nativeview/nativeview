@@ -400,6 +400,10 @@ pub fn extract_cmake_host_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
         }
         let Some(name) = cmd.args.first() else { continue };
         let rest = &cmd.args[1..];
+        // Object targets only compile sources. They produce no linkable SDK artifact.
+        if rest.first().is_some_and(|kind| kind == "OBJECT") {
+            continue;
+        }
         if rest.iter().any(|a| matches!(a.as_str(), "IMPORTED" | "ALIAS")) {
             continue;
         }

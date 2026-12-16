@@ -226,6 +226,10 @@ fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmak
             "hosts/qt-shell/ExtraLib.cmake",
             "add_library(nv_sneaky_host_lib STATIC sneaky.cpp)\n",
         ),
+        (
+            "hosts/ios-shell/CMakeLists.txt",
+            "add_library(nv_shell_objects OBJECT main.mm OsModules.mm)\n",
+        ),
     ];
     let v = run(&entries);
     // Expected:

@@ -43,6 +43,7 @@ nativeview-media-fit = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
@@ -50,7 +51,6 @@ nativeview-view = { workspace = true, optional = true }
 nativeview-http = { workspace = true }
 
 [dev-dependencies]
-nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

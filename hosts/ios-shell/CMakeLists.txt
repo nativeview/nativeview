@@ -26,7 +26,7 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/apple" "${
 
 option(NV_ENABLE_OS_MODULES "Enable Apple OS Direct-FFI modules on iOS" ON)
 option(NV_ENABLE_E2E_PROBE "Compile self-terminating iOS Simulator E2E probe mode (NV_IOS_E2E_PROBE=1)" OFF)
-option(NV_IOS_BUILD_STATIC_HOST "Build nv_ios_shell_core static archive + link manifest for Xcode/iOS device apps" OFF)
+option(NV_IOS_BUILD_STATIC_HOST "Compile shell objects and emit the link manifest for Xcode/iOS device apps" OFF)
 set(NV_STATIC_APP_LIB "" CACHE FILEPATH "Optional static app archive linked directly into nv_ios_shell")
 
 # Emit a plain iOS Simulator Mach-O executable (not an Xcode .app bundle) so `nv build -t ios-sim`
@@ -40,8 +40,8 @@ if(NV_ENABLE_E2E_PROBE)
   list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm e2e/probe_native_component.mm)
 endif()
 if(NV_IOS_BUILD_STATIC_HOST)
-  add_library(nv_ios_shell_core STATIC ${NV_IOS_SHELL_SOURCES})
-  set(_nv_ios_target nv_ios_shell_core)
+  add_library(nv_ios_shell_objects OBJECT ${NV_IOS_SHELL_SOURCES})
+  set(_nv_ios_target nv_ios_shell_objects)
 else()
   add_executable(nv_ios_shell ${NV_IOS_SHELL_SOURCES})
   set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)
@@ -78,5 +78,7 @@ if(NV_ENABLE_COMPANION)
   target_link_libraries(${_nv_ios_target} PRIVATE nv::companion_apple)
 endif()
 if(NV_IOS_BUILD_STATIC_HOST)
-  nv_write_ios_link_manifest(nv_ios_shell_core "${CMAKE_BINARY_DIR}/nv_ios_link_manifest.txt")
+  nv_write_ios_link_manifest(
+    ${_nv_ios_target} nv_ios_shell_archive_inputs "${CMAKE_BINARY_DIR}/nv_ios_link_manifest.txt"
+  )
 endif()

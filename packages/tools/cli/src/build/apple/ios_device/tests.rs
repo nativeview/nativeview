@@ -30,7 +30,9 @@ impl EnvLookup for MapEnv {
 #[test]
 fn parses_ios_link_manifest_deduplicating_libs_frameworks_and_flags() {
     let raw = "\
-LIB:/tmp/a/libnv_ios_shell_core.a
+OBJECT:/tmp/a/main.mm.o
+OBJECT:/tmp/a/OsModules.mm.o
+OBJECT:/tmp/a/main.mm.o
 LIB:/tmp/a/libnv_runtime.a
 LIB:/tmp/a/libnv_runtime.a
 FRAMEWORK:UIKit
@@ -42,8 +44,12 @@ LINKFLAG:-liconv
 ";
     let m = parse_ios_link_manifest(raw);
     assert_eq!(
-        m.libs,
-        vec![PathBuf::from("/tmp/a/libnv_ios_shell_core.a"), PathBuf::from("/tmp/a/libnv_runtime.a")]
+        m.archive_inputs,
+        vec![
+            PathBuf::from("/tmp/a/main.mm.o"),
+            PathBuf::from("/tmp/a/OsModules.mm.o"),
+            PathBuf::from("/tmp/a/libnv_runtime.a"),
+        ]
     );
     assert_eq!(m.frameworks, vec!["UIKit", "Foundation", "Security"]);
     assert_eq!(m.link_flags, vec!["-liconv"]);

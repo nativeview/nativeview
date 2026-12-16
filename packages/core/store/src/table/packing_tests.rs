@@ -398,6 +398,7 @@ fn schema_hash_and_static_desc_matches_discriminate_resource_kinds() {
         storage: nativeview_abi::table::Storage::Sparse,
         flags: 0,
         realization_priority: 0,
+        semantic_role: None,
         defaults: TWO_RES_DEFAULTS,
         word_effects: TWO_RES_EFFECTS,
         str_words: 0,

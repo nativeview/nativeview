@@ -10,6 +10,8 @@ use nativeview_store::{
     Rgba, Str, ValidatedWords,
 };
 
+use nativeview_tables::tables::AriaRole;
+
 use crate::policy::MAX_IMAGE_URL_BYTES;
 
 /// Maximum encoded `ImageSrc::EncodedBytes` payload size (32 MiB).
@@ -110,7 +112,13 @@ impl FlatResource for ImageSrc {
 
 /// Image node table (`nv.image`, 7 words).
 #[derive(NvTable)]
-#[nv_table(name = "nv.image", storage = "sparse", flags = "publish | no_inline_context", priority = 50)]
+#[nv_table(
+    name = "nv.image",
+    storage = "sparse",
+    flags = "publish | no_inline_context",
+    priority = 50,
+    semantic_role = AriaRole::Image
+)]
 pub struct Image {
     /// Image source flat resource (`nv.res.image_src`).
     #[effect(realize, paint, measure)]
