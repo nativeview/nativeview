@@ -45,7 +45,7 @@ const PLATFORMS: [CompanionPlatform; 5] = [
         format_badge: ".dmg · Universal",
         host_stack: "AppKit (macos-shell)",
         artifact: "NativeViewCompanion-v<ver>-universal.dmg",
-        details: "Universal arm64 + x86_64 disk image. Registers the nv:// URL scheme, nativeview.org Universal Links, and Cmd+Shift+K Dev Sheet.",
+        details: "Universal arm64 + x86_64 disk image. Opens nv:// links and provides the Cmd+Shift+K Dev Sheet.",
         cta_label: "Download macOS .dmg ↗",
     },
     CompanionPlatform {
