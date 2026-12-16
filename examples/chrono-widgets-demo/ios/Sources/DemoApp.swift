@@ -92,7 +92,11 @@ private struct ChronoControlPanelView: View {
     private func trigger(_ actionId: String, _ payload: String) {
         Task {
             await ChronoDemoBootstrap.dispatchAction(actionId: actionId, payload: payload)
-            WidgetCenter.shared.reloadAllTimelines()
+            if let kind = ChronoDemoBootstrap.reloadKind(for: actionId) {
+                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+            } else {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
             await MainActor.run {
                 stateText = ChronoDemoBootstrap.readStateText()
                 statusLine = "Dispatched \(actionId) (\(mode.label))."

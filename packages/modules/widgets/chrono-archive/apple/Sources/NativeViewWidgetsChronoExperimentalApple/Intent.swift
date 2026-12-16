@@ -9,18 +9,21 @@ import WidgetKit
 
 /// Runtime handler invoked when a user taps an `ArchivableButtonAppIntentModifier` hotspot in a
 /// compiled `.chrono-timeline` widget.
+///
+/// Returning a widget `kind` reloads only that widget (`WidgetCenter.shared.reloadTimelines(ofKind:)`)
+/// so sibling widgets keep their GPU animations uninterrupted; returning `nil` reloads all timelines.
 public enum NvChronoActionRouter {
     private final class Box: @unchecked Sendable {
         private let lock = NSLock()
-        private var handler: (@Sendable (String, String) async -> Void)?
+        private var handler: (@Sendable (String, String) async -> String?)?
 
-        func set(_ fn: (@Sendable (String, String) async -> Void)?) {
+        func set(_ fn: (@Sendable (String, String) async -> String?)?) {
             lock.lock()
             handler = fn
             lock.unlock()
         }
 
-        func get() -> (@Sendable (String, String) async -> Void)? {
+        func get() -> (@Sendable (String, String) async -> String?)? {
             lock.lock()
             let fn = handler
             lock.unlock()
@@ -30,14 +33,15 @@ public enum NvChronoActionRouter {
 
     private static let box = Box()
 
-    public static func register(handler: @escaping @Sendable (String, String) async -> Void) {
+    public static func register(handler: @escaping @Sendable (String, String) async -> String?) {
         box.set(handler)
     }
 
-    internal static func dispatch(actionId: String, payload: String) async {
+    internal static func dispatch(actionId: String, payload: String) async -> String? {
         if let handler = box.get() {
-            await handler(actionId, payload)
+            return await handler(actionId, payload)
         }
+        return nil
     }
 }
 
@@ -66,9 +70,13 @@ public struct NvChronoActionIntent: AppIntent {
     }
 
     public func perform() async throws -> some IntentResult {
-        await NvChronoActionRouter.dispatch(actionId: actionId, payload: payload)
+        let reloadKind = await NvChronoActionRouter.dispatch(actionId: actionId, payload: payload)
         #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
+        if let reloadKind, !reloadKind.isEmpty {
+            WidgetCenter.shared.reloadTimelines(ofKind: reloadKind)
+        } else {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         #endif
         return .result()
     }

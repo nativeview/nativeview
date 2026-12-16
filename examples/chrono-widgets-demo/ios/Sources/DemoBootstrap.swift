@@ -102,21 +102,36 @@ public enum ChronoDemoBootstrap {
         return (try? String(contentsOf: p, encoding: .utf8)) ?? "edition=7\nrefract=1\nmetaball=1\nholo_tab=0\n"
     }
 
-    /// Dispatches a discrete action either locally via Rust FFI or to the streaming server.
+    /// Maps an action identifier to the specific widget kind it affects so sibling widgets do not reload.
+    public static func reloadKind(for actionId: String) -> String? {
+        switch actionId {
+        case "mint_edition", "switch_tab":
+            return kindHolo
+        case "cycle_refract":
+            return kindGlass
+        case "cycle_metaball":
+            return kindMetaballs
+        default:
+            return nil
+        }
+    }
+
+    /// Dispatches a discrete action either locally via Rust FFI or to the streaming server
+    /// (falling back to on-device state mutation when the streaming server is unreachable).
     public static func dispatchAction(actionId: String, payload: String) async {
-        switch currentMode() {
-        case .serverStreaming:
-            if let url = URL(string: currentServerURLString()) {
-                let client = NvChronoStreamingClient(baseURL: url)
-                _ = await client.dispatchActionOverHTTP(actionId: actionId, payload: payload)
+        if currentMode() == .serverStreaming,
+           let url = URL(string: currentServerURLString())
+        {
+            let client = NvChronoStreamingClient(baseURL: url)
+            if await client.dispatchActionOverHTTP(actionId: actionId, payload: payload) {
+                return
             }
-        case .onDevice:
-            let dirPath = stateDirectory().path
-            actionId.withCString { aid in
-                payload.withCString { pay in
-                    dirPath.withCString { dir in
-                        _ = nvChronoDemoDispatchAction(aid, pay, dir)
-                    }
+        }
+        let dirPath = stateDirectory().path
+        actionId.withCString { aid in
+            payload.withCString { pay in
+                dirPath.withCString { dir in
+                    _ = nvChronoDemoDispatchAction(aid, pay, dir)
                 }
             }
         }
@@ -125,6 +140,7 @@ public enum ChronoDemoBootstrap {
     private static let installedOnce: Bool = {
         NvChronoActionRouter.register { actionId, payload in
             await dispatchAction(actionId: actionId, payload: payload)
+            return reloadKind(for: actionId)
         }
         return NvChronoExperimentalHook.install { request in
             let kind = request.widgetKind ?? ""
