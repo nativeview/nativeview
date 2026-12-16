@@ -103,7 +103,7 @@ pub fn ErrorRecoveryView(
                                     .overflow_wrap(OverflowWrap::Anywhere)
                             })
                     }
-                    ScaledRow(justify: "flex-start", stacked_align: FlexAlign::FlexStart) {
+                    ScaledRow(justify: "flex-start") {
                         {retry}
                         NativeButton(
                             label: "Copy error",
