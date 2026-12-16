@@ -490,6 +490,16 @@ impl DocsHarness {
         self.render();
     }
 
+    pub fn custom_event(&mut self, tid: &str, name: &str) {
+        let id = self.find(tid);
+        let ts = TimestampUs(self.next_ts());
+        let mut batch = EventBatchBuf::new();
+        batch.push_custom(SurfaceId::ROOT, id, ts, name, &[]);
+        let handled = self.surface.dispatch_events(batch.as_validated());
+        assert!(handled, "custom '{name}' on '{tid}' should be handled");
+        self.render();
+    }
+
     pub fn keydown(&mut self, tid: &str, key: &str, meta: bool, ctrl: bool, shift: bool, alt: bool) {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());

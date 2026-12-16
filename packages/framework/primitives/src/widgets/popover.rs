@@ -6,14 +6,20 @@ use std::borrow::Cow;
 
 use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, CopyProp};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, OverlayLayer};
+use nativeview_tables::tables::{
+    AriaHasPopup, AriaRole, AriaTriState, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
+    OverlayPresentation,
+};
 use nativeview_view::{
-    component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ControlledSignal,
-    ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    component, table_effect, use_controlled_signal, AnyModifier, AnyView, AriaProps, ChildrenFn,
+    ControlledSignal, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
 };
 
 use crate::id::use_instance_id;
-use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close, CloseLatch};
+use crate::overlay::{use_close_latch, with_overlay_close, CloseLatch};
+use crate::presentation::{
+    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
+};
 use crate::pressable::Pressable;
 
 #[derive(Clone)]
@@ -23,6 +29,19 @@ struct PopoverContext {
     close_on_escape: CopyProp<bool>,
     close_on_outside: CopyProp<bool>,
     content_id: String,
+    trigger_anchor_id: String,
+    anchor_id: CopyProp<Option<Cow<'static, str>>>,
+    placement: CopyProp<OverlayPlacement>,
+    offset_px: CopyProp<f32>,
+    presentation: CopyProp<Option<PresentationPolicy>>,
+}
+
+#[inline]
+fn resolve_overlay_presentation(policy: Option<PresentationPolicy>) -> OverlayPresentation {
+    match use_presentation_mode(policy, PresentationCaps::CUSTOM_AND_POPUP) {
+        PresentationMode::Native | PresentationMode::NativePopup => OverlayPresentation::Native,
+        PresentationMode::Custom => OverlayPresentation::Inline,
+    }
 }
 
 impl PopoverContext {
@@ -51,6 +70,10 @@ pub fn Root(
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = true)] close_on_outside: Prop<bool>,
+    #[prop(default)] anchor_id: OptTextProp,
+    #[prop(default = OverlayPlacement::Bottom)] placement: Prop<OverlayPlacement>,
+    #[prop(default = 8.0)] offset_px: Prop<f32>,
+    #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] id: OptTextProp,
     children: AnyView,
 ) -> impl View {
@@ -69,6 +92,11 @@ pub fn Root(
         close_on_escape: close_on_escape.into_copy(),
         close_on_outside: close_on_outside.into_copy(),
         content_id: format!("{base_id}-content"),
+        trigger_anchor_id: format!("{base_id}-trigger"),
+        anchor_id: anchor_id.into_copy(),
+        placement: placement.into_copy(),
+        offset_px: offset_px.into_copy(),
+        presentation: presentation.into_copy(),
     });
 
     children
@@ -78,6 +106,7 @@ pub fn Root(
 #[component]
 pub fn Trigger(
     #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] anchor_id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
@@ -100,6 +129,25 @@ pub fn Trigger(
         .as_ref()
         .map(|c| OptTextProp::Static(Some(Cow::Owned(c.content_id.clone()))))
         .unwrap_or_default();
+    let resolved_anchor = untrack(|| anchor_id.get())
+        .map(Cow::into_owned)
+        .or_else(|| {
+            ctx.as_ref().map(|c| {
+                untrack(|| c.anchor_id.get())
+                    .map(Cow::into_owned)
+                    .unwrap_or_else(|| c.trigger_anchor_id.clone())
+            })
+        });
+    let mut with = with;
+    if let Some(name) = resolved_anchor {
+        with.push(AnyModifier::new(table_effect(
+            Prop::Static(name),
+            |tx, node, anchor: &String| {
+                tx.edit::<nativeview_tables::tables::Responsive>(node)
+                    .anchor_name(anchor.as_str());
+            },
+        )));
+    }
     let on_press = ctx.map(|c| Callback::new(move |()| c.toggle()));
 
     let mut b = Pressable::builder()
@@ -125,6 +173,10 @@ pub fn Trigger(
 /// Floating popover content mounted in the popover overlay layer while [`Root`] is open.
 #[component]
 pub fn Content(
+    #[prop(default)] anchor_id: OptTextProp,
+    #[prop(default)] placement: OptProp<OverlayPlacement>,
+    #[prop(default)] offset_px: OptProp<f32>,
+    #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
@@ -132,6 +184,10 @@ pub fn Content(
     children: ChildrenFn,
 ) -> impl View {
     let ctx = try_use_context::<PopoverContext>();
+    let anchor_override = anchor_id.into_copy();
+    let placement_override = placement.into_copy();
+    let offset_override = offset_px.into_copy();
+    let presentation_override = presentation.into_copy();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let tid_copy = test_id.into_copy();
@@ -151,12 +207,41 @@ pub fn Content(
             });
             let c_close = c.clone();
             let on_close = Callback::new(move |()| c_close.set_open(false));
-            mods.extend_list(overlay_modifiers(
-                OverlayLayer::Popover,
-                open_copy,
-                c.close_on_escape,
-                c.close_on_outside,
-            ));
+            let c_ov = c.clone();
+            let overlay_cfg = Prop::Derived(Box::new(move || {
+                let mut flags = OverlayFlags::FLIP | OverlayFlags::SHIFT;
+                if open_copy.get() {
+                    flags |= OverlayFlags::OPEN;
+                }
+                if c_ov.close_on_escape.get() {
+                    flags |= OverlayFlags::CLOSE_ON_ESCAPE;
+                }
+                if c_ov.close_on_outside.get() {
+                    flags |= OverlayFlags::LIGHT_DISMISS;
+                }
+                let anchor = anchor_override
+                    .get()
+                    .or_else(|| c_ov.anchor_id.get())
+                    .map(Cow::into_owned)
+                    .unwrap_or_else(|| c_ov.trigger_anchor_id.clone());
+                let resolved_placement = placement_override.get().unwrap_or_else(|| c_ov.placement.get());
+                let resolved_offset = offset_override.get().unwrap_or_else(|| c_ov.offset_px.get());
+                let policy = presentation_override.get().or_else(|| c_ov.presentation.get());
+                let resolved_pres = resolve_overlay_presentation(policy);
+                (flags, anchor, resolved_placement, resolved_offset, resolved_pres)
+            }));
+            mods.push(AnyModifier::new(table_effect(
+                overlay_cfg,
+                |tx, node, (flags, anchor, placement, offset_px, pres)| {
+                    tx.edit::<Overlay>(node)
+                        .layer(OverlayLayer::Popover)
+                        .anchor_id(anchor)
+                        .placement(*placement)
+                        .offset_px(*offset_px)
+                        .options(*flags)
+                        .presentation(*pres);
+                },
+            )));
             content_id = Some(c.content_id.clone());
             close_hook = Some((open_copy, on_close));
         }

@@ -103,13 +103,12 @@ pub fn SegmentedControl(
         |opt| opt.value.clone(),
         move |row: ReadSignal<ListOption>| {
             let opt_val = row.peek().value;
-            let opt_val_sel = opt_val.clone();
             let opt_val_press = opt_val.clone();
             let opt_val_key = opt_val.clone();
             let seg_tid = format!("{group_tid}-option-{opt_val}");
             let is_opt_disabled = move || disabled_copy.get() || row.with(|o| o.disabled);
             let is_selected =
-                move || value_copy.get().as_deref() == Some(opt_val_sel.as_str());
+                move || row.with(|o| value_copy.get().as_deref() == Some(o.value.as_str()));
 
             Node::new()
                 .test_id(seg_tid)
@@ -136,12 +135,16 @@ pub fn SegmentedControl(
                                 0i16
                             } else {
                                 let cur = value_copy.get();
-                                let any_sel = opts_copy.with(|list| {
+                                let any_sel = options_copy.with(|list| {
                                     list.iter().any(|o| !o.disabled && cur.as_deref() == Some(o.value.as_str()))
                                 });
                                 let is_first_enabled = !any_sel
-                                    && opts_copy.with(|list| {
-                                        list.iter().position(|o| !o.disabled) == Some(idx)
+                                    && options_copy.with(|list| {
+                                        row.with(|cur_opt| {
+                                            list.iter()
+                                                .find(|o| !o.disabled)
+                                                .is_some_and(|o| o.value == cur_opt.value)
+                                        })
                                     });
                                 if is_first_enabled { 0i16 } else { -1i16 }
                             })

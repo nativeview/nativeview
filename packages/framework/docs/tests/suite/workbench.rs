@@ -122,8 +122,13 @@ fn panel_closes_on_escape_toggle_and_click_away() {
     h.press("docs-workbench-toggle");
     assert!(h.maybe_find("docs-workbench-panel").is_none(), "toggle closes");
     open(&mut h);
-    h.press("docs-workbench-dismiss");
-    assert!(h.maybe_find("docs-workbench-panel").is_none(), "click-away closes");
+    let panel = h.find("docs-workbench-panel");
+    let ov = h.surface.store().try_row::<nativeview_tables::tables::Overlay>(panel).expect("panel owns nv.overlay");
+    assert_eq!(ov.layer(), nativeview_tables::tables::OverlayLayer::Popover);
+    assert!(ov.options().contains(nativeview_tables::tables::OverlayFlags::LIGHT_DISMISS));
+    assert!(ov.options().contains(nativeview_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE));
+    h.custom_event("docs-workbench-panel", "close");
+    assert!(h.maybe_find("docs-workbench-panel").is_none(), "light-dismiss close closes");
 }
 
 #[test]
