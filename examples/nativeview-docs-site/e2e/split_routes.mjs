@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -30,11 +31,16 @@ async function verifySplitRoutes(distDir) {
           const origin = `http://127.0.0.1:${port}`;
           const assetUrl = JSON.stringify(new URL(asset, origin).href);
           await cdp.navigate(origin + route);
-          await cdp.waitFor(
-            `window.__NV_DOCS_ERROR__ || (window.__NV_DOCS__ && performance.getEntriesByName(${assetUrl}).length > 0)`,
-            15000,
-            `hydration and WASM chunk fetch for ${route} (${chunk})`,
-          );
+          try {
+            await cdp.waitFor(
+              `window.__NV_DOCS_ERROR__ || (window.__NV_DOCS__ && performance.getEntriesByName(${assetUrl}).length > 0)`,
+              15000,
+              `hydration and WASM chunk fetch for ${route} (${chunk})`,
+            );
+          } catch (error) {
+            const errors = [...cdp.pageErrors, ...cdp.consoleErrors];
+            throw new Error(`${error.message}. Browser errors: ${errors.join(" | ") || "none"}`, { cause: error });
+          }
           // Wait for the continuation that mounts the view after the fetch.
           await cdp.eval("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
           assert(!(await cdp.eval("window.__NV_DOCS_ERROR__")), `${route} hydration failed`);
@@ -49,8 +55,12 @@ async function verifySplitRoutes(distDir) {
       server.close();
     }
   } finally {
-    chrome.proc.kill("SIGTERM");
-    fs.rmSync(chrome.userDataDir, { recursive: true, force: true });
+    if (chrome.proc.exitCode === null && chrome.proc.signalCode === null) {
+      const exited = once(chrome.proc, "exit");
+      chrome.proc.kill("SIGTERM");
+      await exited;
+    }
+    fs.rmSync(chrome.userDataDir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
