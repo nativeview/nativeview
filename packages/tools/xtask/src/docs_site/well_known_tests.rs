@@ -41,6 +41,15 @@ impl Drop for TempDir {
     }
 }
 
+fn wasm_fixture(name: &str) -> Vec<u8> {
+    let len = u8::try_from(name.len()).unwrap();
+    assert!(len < 127);
+    let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+    wasm.extend_from_slice(&[0, len + 1, len]); // custom section and its name
+    wasm.extend_from_slice(name.as_bytes());
+    wasm
+}
+
 fn write_fake_guest(
     dir: &Path,
     lib_name: &str,
@@ -89,9 +98,9 @@ fn emits_all_three_well_known_files_and_parses_with_guest_wasm_scanner() {
     let docs_stage = tmp.path().join("staging/docs-site");
     let out_dir = tmp.path().join("dist/docs");
 
-    let ks_bytes = b"\0asm\x01\0\0\0kitchen-sink-payload";
+    let ks_bytes: &[u8] = &wasm_fixture("kitchen-sink-payload");
     let ks_br = b"fake-br-ks";
-    let docs_bytes = b"\0asm\x01\0\0\0docs-site-payload-longer";
+    let docs_bytes: &[u8] = &wasm_fixture("docs-site-payload-longer");
     let docs_br = b"fake-br-docs";
     let table_hash = format!("0x{:016x}", nativeview_tables::tables::core_tables_schema_hash());
 
@@ -218,7 +227,7 @@ fn emits_signed_manifest_and_custom_apple_android_identifiers() {
     let tmp = TempDir::new("signed");
     let docs_stage = tmp.path().join("staging/docs");
     let out_dir = tmp.path().join("out");
-    let wasm_bytes = b"\0asm\x01\0\0\0signed-docs";
+    let wasm_bytes: &[u8] = &wasm_fixture("signed-docs");
     write_fake_guest(&docs_stage, "docs_guest", wasm_bytes, None, "0x0123456789abcdef", &[]);
 
     let seed = [0x42u8; 32];
@@ -296,9 +305,9 @@ fn rejects_sha_mismatch_and_invalid_route_args() {
 
     let tmp = TempDir::new("tampered");
     let stage = tmp.path().join("stage");
-    write_fake_guest(&stage, "app", b"\0asm\x01\0\0\0good", None, "0x1", &[]);
+    write_fake_guest(&stage, "app", &wasm_fixture("good"), None, "0x1", &[]);
     // Tamper with wasm after metadata was generated.
-    fs::write(stage.join("app.wasm"), b"\0asm\x01\0\0\0evil").unwrap();
+    fs::write(stage.join("app.wasm"), wasm_fixture("evil")).unwrap();
 
     let err = emit_well_known(&WellKnownOptions {
         out_dir: tmp.path().join("out"),
@@ -357,7 +366,7 @@ fn fails_on_missing_wasm_br_and_cleans_up_stale_br_when_omitted() {
     let tmp = TempDir::new("br-cleanup");
     let stage = tmp.path().join("stage");
     let out_dir = tmp.path().join("out");
-    let wasm = b"\0asm\x01\0\0\0br-test";
+    let wasm: &[u8] = &wasm_fixture("br-test");
 
     // 1. Metadata declares wasm_br, but file is missing on disk -> must fail loudly.
     write_fake_guest(&stage, "app", wasm, Some(b"compressed"), "0x1", &[]);
@@ -408,6 +417,35 @@ fn fails_on_missing_wasm_br_and_cleans_up_stale_br_when_omitted() {
 }
 
 #[test]
+fn rejects_browser_import_before_publishing_guest() {
+    let tmp = TempDir::new("browser-guest");
+    let stage = tmp.path().join("staging");
+    let out = tmp.path().join("dist");
+
+    // (module (import "browser" "timer" (func)))
+    let wasm = b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x02\x11\x01\x07browser\x05timer\0\0";
+    write_fake_guest(&stage, "app", wasm, None, "0x1", &[]);
+    let error = emit_well_known(&WellKnownOptions {
+        out_dir: out.clone(),
+        site_url: DEFAULT_SITE_URL.to_owned(),
+        app_id: DEFAULT_APP_ID.to_owned(),
+        name: DEFAULT_APP_NAME.to_owned(),
+        routes: vec![RouteStagingInput {
+            prefix: "/".to_owned(),
+            staging_dir: stage,
+            public_stem: None,
+        }],
+        apple_team_id: None,
+        android_sha256: None,
+        ed25519_signing_key: None,
+    })
+    .expect_err("browser imports cannot be published as a Companion guest");
+    assert!(error.contains("unsupported guest import browser.timer"), "{error}");
+    assert!(!out.join("companion/app.wasm").exists());
+    assert!(!out.join(".well-known/nativeview.json").exists());
+}
+
+#[test]
 fn rejects_non_url_safe_public_stem_and_duplicate_trailing_slash_prefixes() {
     for bad in [
         "/=dist/a:foo?bar",
@@ -430,8 +468,8 @@ fn rejects_non_url_safe_public_stem_and_duplicate_trailing_slash_prefixes() {
     let tmp = TempDir::new("dup-prefix");
     let s1 = tmp.path().join("s1");
     let s2 = tmp.path().join("s2");
-    write_fake_guest(&s1, "a", b"\0asm\x01\0\0\0a", None, "0x1", &[]);
-    write_fake_guest(&s2, "b", b"\0asm\x01\0\0\0b", None, "0x1", &[]);
+    write_fake_guest(&s1, "a", &wasm_fixture("a"), None, "0x1", &[]);
+    write_fake_guest(&s2, "b", &wasm_fixture("b"), None, "0x1", &[]);
 
     // Direct struct input with non-URL-safe `:` stem must also be rejected by `emit_well_known`.
     let bad_stem_err = emit_well_known(&WellKnownOptions {
@@ -486,7 +524,7 @@ fn rejects_symlinks_in_staging_dir() {
 
     let tmp = TempDir::new("symlink");
     let outside = tmp.path().join("secret.wasm");
-    let payload = b"\0asm\x01\0\0\0outside-secret";
+    let payload: &[u8] = &wasm_fixture("outside-secret");
     fs::write(&outside, payload).unwrap();
 
     let stage = tmp.path().join("stage");
@@ -517,7 +555,7 @@ fn accepts_pem_wrapped_multiline_ed25519_key_and_trims_app_id_and_name() {
     let tmp = TempDir::new("pem-key");
     let stage = tmp.path().join("stage");
     let out_dir = tmp.path().join("out");
-    write_fake_guest(&stage, "docs_guest", b"\0asm\x01\0\0\0pem", None, "0xabc", &[]);
+    write_fake_guest(&stage, "docs_guest", &wasm_fixture("pem"), None, "0xabc", &[]);
 
     let rng = SystemRandom::new();
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("generate pkcs8");

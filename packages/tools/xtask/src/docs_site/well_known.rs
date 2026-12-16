@@ -289,6 +289,10 @@ pub(crate) fn emit_well_known(opts: &WellKnownOptions) -> Result<WellKnownSummar
             ));
         }
 
+        nativeview_guest_wasm::validate_guest_artifact(&wasm_bytes).map_err(|error| {
+            format!("cannot publish guest wasm '{}': {error}", wasm_src.display())
+        })?;
+
         let public_stem = route
             .public_stem
             .clone()

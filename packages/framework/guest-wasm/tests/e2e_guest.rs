@@ -18,14 +18,88 @@ use nativeview_codec::{ByteReader, DEFAULT_MAX_BYTES};
 use nativeview_engine::{RuntimeApp, Viewport};
 use nativeview_guest_wasm::{
     GuestEngineKind, GuestLoadError, GuestTrapKind, PermissionStore, WasmGuestApp, WasmGuestConfig,
-    WasmGuestLimits,
+    validate_guest_artifact, WasmGuestLimits, DEFAULT_MAX_TABLE_ELEMENTS,
 };
 use nativeview_tables::tables::core_tables_schema_hash;
 use nv_runtime::SurfaceRuntime;
 
 use e2e_fixture::{
-    compile_real_guest_wasm, read_root_opacity, read_root_text, SyntheticGuestSpec,
+    compile_real_guest_wasm, leb_i64, read_root_opacity, read_root_text, SyntheticGuestSpec,
 };
+
+#[cfg(any(
+    feature = "engine-wasmi",
+    all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))
+))]
+#[test]
+fn guest_table_limit_matches_publication_and_runtime() {
+    // The limit must accommodate guests of the published docs site's size.
+    assert!(WasmGuestLimits::default().max_table_elements >= 10_602);
+    let cap = u32::try_from(DEFAULT_MAX_TABLE_ELEMENTS).unwrap();
+
+    let engines = [
+        #[cfg(feature = "engine-wasmi")]
+        GuestEngineKind::Wasmi,
+        #[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
+        GuestEngineKind::Jsc,
+    ];
+
+    for initial in [cap, cap + 1] {
+        let wasm = SyntheticGuestSpec {
+            table_initial: Some(initial),
+            ..SyntheticGuestSpec::default()
+        }
+        .build();
+        assert_eq!(validate_guest_artifact(&wasm).is_ok(), initial == cap);
+
+        for &engine in &engines {
+            let mut cfg = WasmGuestConfig::new(
+                SurfaceId::new(1, 0),
+                "https://nativeview.org",
+                Arc::new(PermissionStore::in_memory()),
+            );
+            cfg.engine = engine;
+            match WasmGuestApp::load(&wasm, cfg) {
+                Ok(_) if initial == cap => {}
+                Err(GuestLoadError::Instantiate(_)) if initial > cap => {}
+                Ok(_) => panic!("{engine:?} admitted a table beyond the cap"),
+                Err(err) => panic!("{engine:?} rejected a table at the cap: {err}"),
+            }
+        }
+    }
+
+    // Grow the unbounded table to the cap, then require the next growth to return -1.
+    let mut create_body = vec![0x00]; // no locals
+    for expected in [i64::from(cap - 1), -1] {
+        create_body.extend_from_slice(&[
+            0xd0, 0x70, // ref.null func
+            0x41, 0x01, // i32.const 1
+            0xfc, 0x0f, 0x00, // table.grow 0
+            0x41, // i32.const expected
+        ]);
+        leb_i64(expected, &mut create_body);
+        create_body.extend_from_slice(&[0x47, 0x04, 0x40, 0x00, 0x0b]); // if unequal, trap
+    }
+    create_body.extend_from_slice(&[0x41, 0x01, 0x0b]); // return guest handle 1
+    let wasm = SyntheticGuestSpec {
+        table_initial: Some(cap - 1),
+        create_body,
+        ..SyntheticGuestSpec::default()
+    }
+    .build();
+    validate_guest_artifact(&wasm).expect("an unbounded table can be clamped");
+    for engine in engines {
+        let mut cfg = WasmGuestConfig::new(
+            SurfaceId::new(1, 0),
+            "https://nativeview.org",
+            Arc::new(PermissionStore::in_memory()),
+        );
+        cfg.engine = engine;
+        if let Err(err) = WasmGuestApp::load(&wasm, cfg) {
+            panic!("{engine:?} did not enforce the growth cap: {err}");
+        }
+    }
+}
 
 fn run_incompatible_abi_is_rejected_before_guest_create(engine: GuestEngineKind) {
     let spec = SyntheticGuestSpec {

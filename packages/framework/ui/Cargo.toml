@@ -84,6 +84,7 @@ web-dom = [
     "dep:wasm-bindgen",
     "dep:web-sys",
     "nativeview-i18n/web-dom",
+    "nativeview-primitives/web-dom",
     "nativeview-timer?/web-dom",
 ]
 

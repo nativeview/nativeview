@@ -20,6 +20,9 @@ use wasmparser::{
 
 use crate::error::GuestLoadError;
 
+use super::super::sandbox::{
+    max_memory_pages, validate_and_clamp_memory, validate_and_clamp_table,
+};
 use super::super::WasmGuestLimits;
 use fuel::{
     append_vec_section, build_instrumented_code_section, collect_fuel_points, encode_fuel_exports,
@@ -28,7 +31,6 @@ use fuel::{
 };
 
 const WASM_HEADER: [u8; 8] = [0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00];
-const WASM_PAGE_BYTES: usize = 65_536;
 
 /// Rewritten WebAssembly module ready for `new WebAssembly.Module(...)` in JSC.
 pub(crate) struct PreparedWasm {
@@ -59,7 +61,7 @@ pub(crate) fn prepare_wasm_for_jsc(
     wasm_bytes: &[u8],
     limits: WasmGuestLimits,
 ) -> Result<PreparedWasm, GuestLoadError> {
-    let max_pages = u64::from(((limits.max_memory_bytes / WASM_PAGE_BYTES).max(1)) as u32);
+    let max_pages = max_memory_pages(limits);
     let max_table_elements = limits.max_table_elements as u64;
 
     let mut sections: Vec<ParsedSection> = Vec::new();
@@ -410,50 +412,6 @@ const fn section_order(id: u8) -> u8 {
         11 => 13,
         _ => 14,
     }
-}
-
-fn validate_and_clamp_memory(
-    mut mem: MemoryType,
-    max_pages: u64,
-) -> Result<MemoryType, GuestLoadError> {
-    if mem.initial > max_pages {
-        return Err(GuestLoadError::Instantiate(format!(
-            "memory initial pages ({}) exceed limit ({})",
-            mem.initial, max_pages
-        )));
-    }
-    if let Some(m) = mem.maximum {
-        if m < mem.initial {
-            return Err(GuestLoadError::Compile(format!(
-                "memory maximum ({m}) is smaller than initial ({})",
-                mem.initial
-            )));
-        }
-    }
-    mem.maximum = Some(mem.maximum.map_or(max_pages, |m| m.min(max_pages)));
-    Ok(mem)
-}
-
-fn validate_and_clamp_table(
-    mut tab: TableType,
-    max_elements: u64,
-) -> Result<TableType, GuestLoadError> {
-    if tab.initial > max_elements {
-        return Err(GuestLoadError::Instantiate(format!(
-            "table initial elements ({}) exceed limit ({})",
-            tab.initial, max_elements
-        )));
-    }
-    if let Some(m) = tab.maximum {
-        if m < tab.initial {
-            return Err(GuestLoadError::Compile(format!(
-                "table maximum ({m}) is smaller than initial ({})",
-                tab.initial
-            )));
-        }
-    }
-    tab.maximum = Some(tab.maximum.map_or(max_elements, |m| m.min(max_elements)));
-    Ok(tab)
 }
 
 fn rewrite_import_section(

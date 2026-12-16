@@ -45,6 +45,7 @@ pub fn wasm_section(id: u8, body: &[u8], out: &mut Vec<u8>) {
 pub struct SyntheticGuestSpec {
     pub abi_version: u32,
     pub schema_hash: u64,
+    pub table_initial: Option<u32>,
     pub start_body: Option<Vec<u8>>,
     pub free_body: Vec<u8>,
     pub create_body: Vec<u8>,
@@ -59,6 +60,7 @@ impl Default for SyntheticGuestSpec {
         Self {
             abi_version: NV_GUEST_ABI_VERSION,
             schema_hash: core_tables_schema_hash(),
+            table_initial: None,
             start_body: None,
             free_body: vec![0x00, 0x0B],
             create_body: vec![0x00, 0x41, 0x01, 0x0B],
@@ -121,6 +123,12 @@ impl SyntheticGuestSpec {
             leb_u32(*t, &mut fs);
         }
         wasm_section(3, &fs, &mut wasm);
+
+        if let Some(initial) = self.table_initial {
+            let mut table = vec![0x01, 0x70, 0x00]; // one unbounded funcref table
+            leb_u32(initial, &mut table);
+            wasm_section(4, &table, &mut wasm);
+        }
 
         wasm_section(5, &[0x01, 0x00, 0x01], &mut wasm);
 

@@ -8,6 +8,7 @@ mod hooks;
 mod host_core;
 mod loader;
 mod queues;
+mod sandbox;
 mod telemetry;
 #[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
 pub(crate) mod jsc;
@@ -15,6 +16,10 @@ pub(crate) mod jsc;
 mod wasmi;
 
 pub use backend::GuestEngineKind;
+pub use sandbox::{
+    validate_guest_artifact, WasmGuestLimits, DEFAULT_CALL_FUEL, DEFAULT_CREATE_FUEL,
+    DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_TABLE_ELEMENTS, MAX_CONFIGURABLE_MEMORY_BYTES,
+};
 pub use telemetry::WasmGuestTelemetry;
 
 use std::sync::atomic::Ordering;
@@ -43,74 +48,6 @@ use calls::{CachedTickDemand, GuestVm, OverrideSyncState};
 use hooks::GuestOverridesTickHook;
 use queues::GuestAsyncQueues;
 use telemetry::GuestTelemetryState;
-
-/// Default `wasmi` fuel budget for `nv_guest_create` (250M ops).
-pub const DEFAULT_CREATE_FUEL: u64 = 250_000_000;
-
-/// Default `wasmi` fuel budget per `render` / `dispatch` / `tick` / `collect_overrides` /
-/// `set_props` / `direct_msg` call (50M ops).
-pub const DEFAULT_CALL_FUEL: u64 = 50_000_000;
-
-/// Default linear memory cap (64 MiB).
-pub const DEFAULT_MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
-
-/// Absolute upper bound for linear memory cap configurable in developer settings (128 MiB).
-pub const MAX_CONFIGURABLE_MEMORY_BYTES: usize = 128 * 1024 * 1024;
-
-/// Default maximum table elements per guest instance.
-pub const DEFAULT_MAX_TABLE_ELEMENTS: usize = 10_000;
-
-/// Compute and memory resource caps enforced on every [`WasmGuestApp`] instance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WasmGuestLimits {
-    /// Fuel budget for `nv_guest_create`.
-    pub create_fuel: u64,
-    /// Fuel budget for each subsequent guest export invocation.
-    pub call_fuel: u64,
-    /// Linear memory byte cap (default 64 MiB, max 128 MiB).
-    pub max_memory_bytes: usize,
-    /// Maximum WebAssembly table elements (default 10,000).
-    pub max_table_elements: usize,
-    /// Injects deterministic WASM fuel-metering instrumentation on the Apple JSC backend
-    /// (default `true`). Verified first-party signed bundles may opt out when zero loop
-    /// overhead is desired while retaining Memory/Table cap enforcement.
-    pub jsc_fuel_instrumentation: bool,
-}
-
-impl Default for WasmGuestLimits {
-    fn default() -> Self {
-        Self {
-            create_fuel: DEFAULT_CREATE_FUEL,
-            call_fuel: DEFAULT_CALL_FUEL,
-            max_memory_bytes: DEFAULT_MAX_MEMORY_BYTES,
-            max_table_elements: DEFAULT_MAX_TABLE_ELEMENTS,
-            jsc_fuel_instrumentation: true,
-        }
-    }
-}
-
-impl WasmGuestLimits {
-    /// Validates limits against hard sandbox upper bounds.
-    pub fn validate(&self) -> Result<(), GuestLoadError> {
-        if self.create_fuel == 0 || self.call_fuel == 0 {
-            return Err(GuestLoadError::InvalidConfig(
-                "fuel budgets must be non-zero".into(),
-            ));
-        }
-        if self.max_memory_bytes == 0 || self.max_memory_bytes > MAX_CONFIGURABLE_MEMORY_BYTES {
-            return Err(GuestLoadError::InvalidConfig(format!(
-                "max_memory_bytes ({}) must be in 1..={MAX_CONFIGURABLE_MEMORY_BYTES}",
-                self.max_memory_bytes
-            )));
-        }
-        if self.max_table_elements == 0 {
-            return Err(GuestLoadError::InvalidConfig(
-                "max_table_elements must be non-zero".into(),
-            ));
-        }
-        Ok(())
-    }
-}
 
 /// Construction parameters for [`WasmGuestApp::load`].
 #[derive(Clone)]

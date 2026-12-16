@@ -15,13 +15,14 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["button", "checkbox", "context-menu", "haptics", "text-input", "overlays", "web-html"]
+default = ["button", "checkbox", "context-menu", "haptics", "text-input", "overlays", "web-html", "web-dom"]
 button = ["dep:nativeview-button"]
 checkbox = ["dep:nativeview-checkbox", "button"]
 context-menu = ["dep:nativeview-context-menu", "button"]
 haptics = ["dep:nativeview-haptics"]
 text-input = ["dep:nativeview-text-input"]
 overlays = ["dep:nativeview-layout", "dep:nativeview-timer"]
+web-dom = ["nativeview-timer?/web-dom"]
 web-html = ["dep:nativeview-web-html"]
 
 [dependencies]
@@ -38,7 +39,7 @@ nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true, optional = true }
-nativeview-timer = { workspace = true, optional = true }
+nativeview-timer = { version = "=0.1.0", path = "../timer", default-features = false, optional = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 
