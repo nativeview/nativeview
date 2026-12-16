@@ -111,7 +111,8 @@ pub use context::RenderProbe;
 pub use context::{with_mount_cx, ChildTarget, MountCx};
 pub use control::{
     clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
-    reset_wasm_chunk_cache, set_wasm_chunk_loader, split_export_symbol, validate_chunk_id,
+    reset_wasm_chunk_cache, set_default_wasm_chunk_loader, set_wasm_chunk_loader,
+    split_export_symbol, validate_chunk_id,
     BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, ErrorBoundary, For, ForKeyed, ForKeyedRange,
     KeyedRemount, LazyCache, LazyView, LoadWasmChunkFuture, Match, MatchSwitch, Show, SplitChunk,
     SplitChunkError, SuspenseBoundary, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN,
@@ -143,6 +144,7 @@ pub use safe_area::{
     use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
 pub use nativeview_tables::tables::AriaRole;
+pub use surface::set_surface_warning_sink;
 pub use surface::ReactiveSurface;
 pub use theme::{
     use_length_token, use_style_env, use_theme_scope, use_theme_style_cache, use_theme_values,

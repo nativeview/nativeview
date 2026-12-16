@@ -102,6 +102,8 @@ impl WebAppSession {
         mut backend: WebBackend,
         viewport: Viewport,
     ) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        crate::wasm::view_host::install();
         app.register_web_systems(&mut backend);
         backend.set_viewport(surface_id, viewport);
         app.apply_initial_viewport(surface_id, viewport);

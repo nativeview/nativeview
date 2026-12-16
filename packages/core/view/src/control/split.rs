@@ -1,7 +1,7 @@
 //! Single-source WASM split-point boundary contract (`nv_split`) and deduplicated chunk loader.
 //!
-//! Defines the canonical symbol prefix ([`SPLIT_SYMBOL_PREFIX`]), browser host hook
-//! (`document.__nvHost.loadWasmChunk`), chunk ID validation, deduplicated in-flight chunk
+//! Defines the canonical symbol prefix ([`SPLIT_SYMBOL_PREFIX`]), chunk ID validation,
+//! the host loader registration seam, and deduplicated in-flight chunk
 //! loading, [`SplitChunk`], and the [`define_split_view!`] / [`lazy_split_view!`] macros shared
 //! with `nativeview-web-pack`'s multi-chunk `wasm-split` pass.
 //!
@@ -9,8 +9,8 @@
 //!   Frame 0 with zero async overhead.
 //! - On **`wasm32`**, [`define_split_view!`] emits an `#[inline(never)]` export named
 //!   `__nv_split_<chunk_id>` and awaits [`load_wasm_chunk`] before invoking it. In unsplit
-//!   dev/debug builds where `document.__nvHost?.loadWasmChunk` is absent, [`load_wasm_chunk`]
-//!   resolves immediately and invokes the view constructor in-process.
+//!   builds without a host chunk loader, [`load_wasm_chunk`] resolves immediately and invokes
+//!   the view constructor in-process.
 
 use core::cell::RefCell;
 use core::fmt;
@@ -216,6 +216,7 @@ struct ChunkRegistry {
     loaded: FxHashSet<Box<str>>,
     in_flight: FxHashMap<Box<str>, Rc<RefCell<InFlightChunk>>>,
     custom_loader: Option<ChunkLoaderFn>,
+    default_loader: Option<fn(&str) -> ChunkLoadFuture>,
 }
 
 thread_local! {
@@ -227,6 +228,11 @@ thread_local! {
 #[must_use]
 pub fn is_wasm_chunk_loaded(chunk_id: &str) -> bool {
     CHUNK_REGISTRY.with(|reg| reg.borrow().loaded.contains(chunk_id))
+}
+
+/// Registers the current thread's platform chunk loader, used when no custom loader is set.
+pub fn set_default_wasm_chunk_loader(loader: fn(&str) -> ChunkLoadFuture) {
+    CHUNK_REGISTRY.with(|reg| reg.borrow_mut().default_loader = Some(loader));
 }
 
 /// Registers a custom chunk loader on the current thread (used by custom hosts and tests).
@@ -252,101 +258,18 @@ pub fn reset_wasm_chunk_cache() {
     });
 }
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
-mod browser_hook {
-    use core::cell::RefCell;
-    use core::future::Future;
-    use core::pin::Pin;
-    use core::task::{Context, Poll, Waker};
-    use std::rc::Rc;
-
-    use wasm_bindgen::closure::Closure;
-    use wasm_bindgen::prelude::*;
-
-    use super::ChunkLoadFuture;
-
-    #[wasm_bindgen(inline_js = r#"
-export function nvLoadWasmChunk(chunkId, onDone) {
-  try {
-    const host = typeof document !== "undefined" ? document.__nvHost : undefined;
-    const loader = host && host.loadWasmChunk;
-    if (typeof loader !== "function") {
-      onDone(true, "");
-      return;
-    }
-    Promise.resolve(loader.call(host, chunkId)).then(
-      () => onDone(true, ""),
-      (err) => onDone(false, err && err.message ? String(err.message) : String(err))
-    );
-  } catch (err) {
-    onDone(false, err && err.message ? String(err.message) : String(err));
-  }
-}
-"#)]
-    extern "C" {
-        #[wasm_bindgen(js_name = nvLoadWasmChunk)]
-        fn nv_load_wasm_chunk_js(chunk_id: &str, on_done: &JsValue);
-    }
-
-    struct JsChunkState {
-        outcome: Option<Result<(), String>>,
-        waker: Option<Waker>,
-    }
-
-    struct JsChunkFuture {
-        state: Rc<RefCell<JsChunkState>>,
-    }
-
-    impl Future for JsChunkFuture {
-        type Output = Result<(), String>;
-
-        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-            let mut st = self.state.borrow_mut();
-            if let Some(res) = st.outcome.take() {
-                return Poll::Ready(res);
-            }
-            st.waker = Some(cx.waker().clone());
-            Poll::Pending
-        }
-    }
-
-    pub(super) fn load_via_browser_host(chunk_id: &str) -> ChunkLoadFuture {
-        let state = Rc::new(RefCell::new(JsChunkState {
-            outcome: None,
-            waker: None,
-        }));
-        let state_cb = Rc::clone(&state);
-        // `nvLoadWasmChunk` guarantees `onDone` is invoked exactly once on every path, so
-        // `Closure::once_into_js` releases its Rust allocation immediately upon settlement.
-        let on_done = Closure::once_into_js(move |ok: bool, err_msg: String| {
-            let waker = {
-                let mut st = state_cb.borrow_mut();
-                st.outcome = Some(if ok { Ok(()) } else { Err(err_msg) });
-                st.waker.take()
-            };
-            if let Some(w) = waker {
-                w.wake();
-            }
-        });
-        nv_load_wasm_chunk_js(chunk_id, &on_done);
-        Box::pin(JsChunkFuture { state })
-    }
-}
-
 fn start_raw_chunk_load(chunk_id: &str) -> ChunkLoadFuture {
-    let custom = CHUNK_REGISTRY.with(|reg| reg.borrow().custom_loader.clone());
+    let (custom, default) = CHUNK_REGISTRY.with(|reg| {
+        let reg = reg.borrow();
+        (reg.custom_loader.clone(), reg.default_loader)
+    });
     if let Some(loader) = custom {
         return loader(chunk_id);
     }
-    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
-    {
-        browser_hook::load_via_browser_host(chunk_id)
-    }
-    #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom")))]
-    {
-        let _ = chunk_id;
-        Box::pin(core::future::ready(Ok(())))
-    }
+    default.map_or_else(
+        || Box::pin(core::future::ready(Ok(()))) as ChunkLoadFuture,
+        |load| load(chunk_id),
+    )
 }
 
 /// Future returned by [`load_wasm_chunk`].

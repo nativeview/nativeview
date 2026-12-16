@@ -196,6 +196,7 @@ where
         height: 0.0,
         scale_factor: 1.0,
     };
+    super::view_host::install();
     let mut session_val = build_session(surface_id, WebBackend::new(), deferred_vp);
     let snapshot_key = match embedded_key {
         Some(explicit) => explicit,

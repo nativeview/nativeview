@@ -16,6 +16,8 @@ use nativeview_engine::{
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
 
+mod diagnostics;
+pub use diagnostics::set_surface_warning_sink;
 #[cfg(feature = "hot-reload")]
 mod hot_reload;
 #[cfg(feature = "devtools")]
@@ -501,7 +503,7 @@ impl ReactiveSurface {
             {
                 self.unpolled_work_warning_count += 1;
             }
-            emit_unpolled_work_warning(self.surface_id);
+            diagnostics::emit_unpolled_work_warning(self.surface_id);
         }
     }
 
@@ -682,34 +684,5 @@ impl Drop for ReactiveSurface {
         mount_cx.dispose_scope(ScopeId::ROOT);
         mount_cx.tx.commit_into(&mut self.last_changes);
         self.post_mount.clear();
-    }
-}
-
-fn emit_unpolled_work_warning(surface_id: SurfaceId) {
-    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
-    {
-        use wasm_bindgen::prelude::*;
-
-        #[wasm_bindgen(inline_js = r#"
-export function nvWarnUnpolledWork(msg) {
-  if (typeof console !== "undefined" && typeof console.warn === "function") {
-    console.warn(msg);
-  }
-}
-"#)]
-        extern "C" {
-            #[wasm_bindgen(js_name = nvWarnUnpolledWork)]
-            fn nv_warn_unpolled_work_js(msg: &str);
-        }
-
-        nv_warn_unpolled_work_js(&format!(
-            "nativeview-view: surface {surface_id:?} has queued async tasks (`spawn_in_scope` / `LazyView`) but `ReactiveSurface::poll_work()` has never been called; futures will not make progress. Use `nativeview-web-runtime` or drive `ReactiveSurface::poll_work()` + `ReactiveSurface::wait_for_work()` from your host loop."
-        ));
-    }
-    #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom")))]
-    {
-        eprintln!(
-            "nativeview-view: surface {surface_id:?} has queued async tasks (`spawn_in_scope` / `LazyView`) but `ReactiveSurface::poll_work()` has never been called; futures will not make progress. Use `nativeview-web-runtime` or drive `ReactiveSurface::poll_work()` + `ReactiveSurface::wait_for_work()` from your host loop."
-        );
     }
 }

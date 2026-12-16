@@ -26,7 +26,8 @@ pub use list::For;
 pub use range::ForKeyedRange;
 pub use split::{
     clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
-    reset_wasm_chunk_cache, set_wasm_chunk_loader, split_export_symbol, validate_chunk_id,
+    reset_wasm_chunk_cache, set_default_wasm_chunk_loader, set_wasm_chunk_loader,
+    split_export_symbol, validate_chunk_id,
     ChunkLoadFuture, ChunkLoaderFn, LoadWasmChunkFuture, SplitChunk, SplitChunkError,
     MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
     SPLIT_SYMBOL_PREFIX,
