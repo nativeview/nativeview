@@ -15,14 +15,17 @@
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, NvTable};
 use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
-use nativeview_tables::tables::{Display, Overflow, OverflowAnchor, Overlay, Position, Scroll};
+use nativeview_tables::tables::{Display, OverflowAnchor, Scroll};
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
-use super::super::style_cascade::StackingStyle;
 use super::super::LaidOutScene;
 use super::extent::{AxisAnchorTarget, axis_anchor_is_partial, compute_axis_anchor_target};
-use super::ScrollOffsets;
+use super::maintain::{is_anchor_node, is_out_of_flow};
+use super::{
+    MaintainAnchorParams, ScrollAnchorBox, ScrollOffsets, store_find_maintain_anchor,
+    store_resolve_maintain_list_parent,
+};
 
 const ANCHOR_AXIS_X: u8 = 1 << 0;
 const ANCHOR_AXIS_Y: u8 = 1 << 1;
@@ -54,13 +57,6 @@ pub(crate) struct ScrollAnchorAdjustment {
     pub dy: f32,
     pub snap_to_start_x: bool,
     pub snap_to_start_y: bool,
-}
-
-/// A scroll container or a box whose cascaded overflow clips (anchoring stops descending).
-#[inline]
-fn is_clip_box(store: &NodeStore, id: NodeId, style: &StackingStyle) -> bool {
-    let clips = |o: Option<Overflow>| o.is_some_and(|o| o != Overflow::Visible);
-    store.has::<Scroll>(id) || clips(style.overflow_x) || clips(style.overflow_y)
 }
 
 /// Returns `true` when `candidate` is still a live descendant of `ancestor` in `store`.
@@ -130,11 +126,11 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
     }
     let cascade = scene.style_cascade();
     for &cid in store.children(parent) {
-        if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
+        if !is_anchor_node(store, cid) {
             continue;
         }
         // One cascade visit: display, position and overflow as layout and paint see them.
-        let style = cascade.stacking_style(store, cid);
+        let style = ScrollAnchorBox::from_cascade(&cascade, store, cid);
         match style.display {
             Display::None => continue,
             Display::Contents => {
@@ -146,7 +142,7 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
             _ => {}
         }
         // Out-of-flow boxes are never anchor candidates (CSS Scroll Anchoring 1 §2.2).
-        if matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky) {
+        if is_out_of_flow(style.position) {
             continue;
         }
         let Some(r) = scene.layout.layout_of(cid) else {
@@ -159,170 +155,11 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
         // CSS Scroll Anchoring Level 1 §2.2: descend through partially-visible unclipped in-flow
         // wrapper boxes (e.g. `scrollview > column > items`), stopping at scroll or clipping boxes.
         if !vp.fully_contains(r)
-            && !is_clip_box(store, cid, &style)
+            && !style.stops_descent(store, cid)
             && !store.children(cid).is_empty()
             && let Some(inner) = find_first_visible_anchor(scene, store, cid, vp, depth + 1)
         {
             return Some(inner);
-        }
-        return Some((cid, r));
-    }
-    None
-}
-
-/// Returns `true` when `parent` contains at least one live non-inline, in-flow box child
-/// (flattening `Display::Contents`), preventing 1-item lists with inline-only content from
-/// descending into their single item.
-fn has_non_inline_box_child<L: StoreLayoutEngine>(
-    scene: &LaidOutScene<L>,
-    store: &NodeStore,
-    parent: NodeId,
-    depth: usize,
-) -> bool {
-    if depth > MAX_TREE_DEPTH {
-        return false;
-    }
-    let cascade = scene.style_cascade();
-    for &cid in store.children(parent) {
-        if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
-            continue;
-        }
-        let style = cascade.stacking_style(store, cid);
-        match style.display {
-            Display::None => continue,
-            Display::Contents => {
-                if has_non_inline_box_child(scene, store, cid, depth + 1) {
-                    return true;
-                }
-            }
-            _ => {
-                if !matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
-/// Resolves the item-list parent for `maintainVisibleContentPosition`: descends through single
-/// unclipped in-flow box wrappers (`ScrollView > Outer > ContentColumn > [items...]`) while
-/// ignoring out-of-flow / `Display::None` siblings, counting newly inserted siblings (so a 1-item
-/// list receiving a prepended sibling stays on the list parent), and requiring wrapper candidates
-/// to contain at least one non-inline box child.
-fn resolve_maintain_list_parent<L: StoreLayoutEngine>(
-    scene: &LaidOutScene<L>,
-    store: &NodeStore,
-    container: NodeId,
-) -> NodeId {
-    let cascade = scene.style_cascade();
-    let mut cur = container;
-    for _ in 0..MAX_TREE_DEPTH {
-        let mut single: Option<(NodeId, StackingStyle)> = None;
-        let mut multiple = false;
-        for &cid in store.children(cur) {
-            if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
-                continue;
-            }
-            let style = cascade.stacking_style(store, cid);
-            if style.display == Display::None
-                || matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky)
-            {
-                continue;
-            }
-            if single.is_some() {
-                multiple = true;
-                break;
-            }
-            single = Some((cid, style));
-        }
-        if multiple {
-            return cur;
-        }
-        let Some((only, style)) = single else {
-            return cur;
-        };
-        if style.display != Display::Contents
-            && scene.layout.layout_of(only).is_some()
-            && !is_clip_box(store, only, &style)
-            && has_non_inline_box_child(scene, store, only, 0)
-        {
-            cur = only;
-        } else {
-            return cur;
-        }
-    }
-    cur
-}
-
-fn find_maintain_visible_anchor<L: StoreLayoutEngine>(
-    scene: &LaidOutScene<L>,
-    store: &NodeStore,
-    parent: NodeId,
-    vp: AnchorSearchViewport,
-    min_index: usize,
-    child_index: &mut usize,
-    depth: usize,
-) -> Option<(NodeId, LayoutRect)> {
-    if depth > MAX_TREE_DEPTH {
-        return None;
-    }
-    let cascade = scene.style_cascade();
-    for &cid in store.children(parent) {
-        if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
-            continue;
-        }
-        let style = cascade.stacking_style(store, cid);
-        if style.display == Display::Contents {
-            if let Some(found) = find_maintain_visible_anchor(
-                scene,
-                store,
-                cid,
-                vp,
-                min_index,
-                child_index,
-                depth + 1,
-            ) {
-                return Some(found);
-            }
-            continue;
-        }
-        let Some(r) = scene.layout.layout_of(cid) else {
-            // Newly inserted nodes were absent on the previous frame and must not shift `min_index`.
-            continue;
-        };
-        let idx = *child_index;
-        *child_index += 1;
-        if idx < min_index {
-            continue;
-        }
-        if style.display == Display::None
-            || matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky)
-        {
-            continue;
-        }
-        // Reject zero-area candidates on both single-axis and `ScrollAxes::Both` (RN #55545/#58187).
-        if !r.is_finite() || r.width <= 0.0 || r.height <= 0.0 || !vp.intersects(r) {
-            continue;
-        }
-        // Descend through oversized/partially-visible unclipped wrappers (e.g. `[Header,
-        // ListColumn > [items]]`, nested wrappers, 2D grids) with `min_index = 0`.
-        if !vp.fully_contains(r)
-            && !is_clip_box(store, cid, &style)
-            && !store.children(cid).is_empty()
-        {
-            let mut inner_idx = 0usize;
-            if let Some(inner) = find_maintain_visible_anchor(
-                scene,
-                store,
-                cid,
-                vp,
-                0,
-                &mut inner_idx,
-                depth + 1,
-            ) {
-                return Some(inner);
-            }
         }
         return Some((cid, r));
     }
@@ -479,16 +316,32 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             allow_y: active_y,
         };
         let found = if maintain {
-            let list_parent = resolve_maintain_list_parent(self, store, container);
-            let mut idx = 0usize;
-            find_maintain_visible_anchor(
-                self,
+            let cascade = self.style_cascade();
+            let style_of = |id| ScrollAnchorBox::from_cascade(&cascade, store, id);
+            let rect_of = |id| self.layout.layout_of(id);
+            let was_laid_out = |id| rect_of(id).is_some();
+            let list_parent =
+                store_resolve_maintain_list_parent(store, container, &style_of, was_laid_out);
+            store_find_maintain_anchor(
                 store,
                 list_parent,
-                search_vp,
-                sc.maintain_min_index().as_usize(),
-                &mut idx,
-                0,
+                MaintainAnchorParams {
+                    viewport: LayoutRect {
+                        x: search_vp.left,
+                        y: search_vp.top,
+                        width: vp_rect.width,
+                        height: vp_rect.height,
+                    },
+                    allow_x: active_x,
+                    allow_y: active_y,
+                    is_rtl,
+                    min_index: sc.maintain_min_index().as_usize(),
+                    hint: None,
+                    monotonic_1d: false,
+                },
+                &style_of,
+                was_laid_out,
+                rect_of,
             )
         } else {
             find_first_visible_anchor(self, store, container, search_vp, 0)

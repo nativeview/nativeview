@@ -6,14 +6,13 @@ use nativeview_abi::table::effect;
 use nativeview_abi::ScrollEvent;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    AxisAnchorTarget, axis_anchor_is_partial, compute_axis_anchor_target,
-    MaintainAnchorParams, store_find_maintain_anchor, store_is_rtl,
-    store_maintain_container_affected,
-    store_resolve_maintain_list_parent,
+    AxisAnchorTarget, MaintainAnchorParams, NoResponsivePatches, ScrollAnchorBox, StyleCascade,
+    axis_anchor_is_partial, compute_axis_anchor_target, store_find_maintain_anchor,
+    store_maintain_container_affected, store_resolve_maintain_list_parent,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
-    is_translucent_opacity, Isolation, OverflowAnchor, Scroll, Transform, Visual,
+    Display, Isolation, OverflowAnchor, Position, Scroll, Transform, Visual, is_translucent_opacity,
 };
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -65,6 +64,48 @@ fn dom_rect_as_layout(el: &web_sys::Element) -> Option<LayoutRect> {
     let (x, y, w, h) = (r.left() as f32, r.top() as f32, r.width() as f32, r.height() as f32);
     (x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
         .then_some(LayoutRect { x, y, width: w, height: h })
+}
+
+fn computed_style(el: &web_sys::Element) -> Option<web_sys::CssStyleDeclaration> {
+    el.owner_document()?.default_view()?.get_computed_style(el).ok()?
+}
+
+fn css_is(style: &web_sys::CssStyleDeclaration, property: &str, value: &str) -> bool {
+    style.get_property_value(property).is_ok_and(|actual| actual == value)
+}
+
+fn dom_anchor_box(style: &web_sys::CssStyleDeclaration) -> ScrollAnchorBox {
+    let overflow_clips = |axis| {
+        style.get_property_value(axis).is_ok_and(|value| !value.is_empty() && value != "visible")
+    };
+    ScrollAnchorBox {
+        display: match style.get_property_value("display").as_deref() {
+            Ok("none") => Display::None,
+            Ok("contents") => Display::Contents,
+            _ => Display::Block,
+        },
+        position: match style.get_property_value("position").as_deref() {
+            Ok("absolute") => Position::Absolute,
+            Ok("fixed") => Position::Fixed,
+            Ok("sticky") => Position::Sticky,
+            _ => Position::Static,
+        },
+        clips_overflow: overflow_clips("overflow-x") || overflow_clips("overflow-y"),
+    }
+}
+
+fn dom_uses_monotonic_flex(
+    style: &web_sys::CssStyleDeclaration,
+    ax: bool,
+    ay: bool,
+    rtl: bool,
+) -> bool {
+    ax != ay
+        && matches!(style.get_property_value("display").as_deref(), Ok("flex" | "inline-flex"))
+        && css_is(style, "writing-mode", "horizontal-tb")
+        && css_is(style, "flex-wrap", "nowrap")
+        && css_is(style, "flex-direction", if ax { "row" } else { "column" })
+        && (!ax || css_is(style, "direction", if rtl { "rtl" } else { "ltr" }))
 }
 
 #[inline]
@@ -140,9 +181,30 @@ impl WebBackend {
             if !ax && !ay { continue; }
             let Some(el) = self.live_elements.get(&container).filter(|e| e.is_connected()) else { continue };
             let Some(vp) = dom_rect_as_layout(el) else { continue };
-            let is_rtl = store_is_rtl(store, container);
-            let is_connected = |id: NodeId| self.live_elements.get(&id).is_some_and(|e| e.is_connected());
-            let list_parent = store_resolve_maintain_list_parent(store, container, is_connected);
+            // Capture from the styles that produced the current DOM geometry. New nodes lack a
+            // previous DOM box, but their authored box still informs wrapper resolution.
+            let fallback = StyleCascade {
+                responsive: &NoResponsivePatches,
+                interaction: None,
+                inert: None,
+            };
+            let connected_el = |id| self.live_elements.get(&id).filter(|e| e.is_connected());
+            let style_of = |id| {
+                connected_el(id)
+                    .and_then(computed_style)
+                    .map_or_else(
+                        || ScrollAnchorBox::from_cascade(&fallback, store, id),
+                        |style| dom_anchor_box(&style),
+                    )
+            };
+            let is_rtl = computed_style(el)
+                .map_or_else(|| fallback.is_rtl(store, container), |style| css_is(&style, "direction", "rtl"));
+            let is_connected = |id| connected_el(id).is_some();
+            let list_parent =
+                store_resolve_maintain_list_parent(store, container, &style_of, is_connected);
+            let monotonic_1d = connected_el(list_parent)
+                .and_then(computed_style)
+                .is_some_and(|style| dom_uses_monotonic_flex(&style, ax, ay, is_rtl));
             let Some((anchor, r)) = store_find_maintain_anchor(
                 store,
                 list_parent,
@@ -153,9 +215,11 @@ impl WebBackend {
                     is_rtl,
                     min_index: sc.maintain_min_index().as_usize(),
                     hint,
+                    monotonic_1d,
                 },
+                &style_of,
                 is_connected,
-                |id| self.live_elements.get(&id).filter(|e| e.is_connected()).and_then(dom_rect_as_layout),
+                |id| connected_el(id).and_then(dom_rect_as_layout),
             ) else { continue };
             self.maintain_scroll_nodes[i].1 = Some(anchor);
             let px = ax && axis_anchor_is_partial(r.x, r.x + r.width, vp.x, vp.x + vp.width, is_rtl);
@@ -272,7 +336,7 @@ impl WebBackend {
         self.last_requested_scroll_seq[idx] = (id, seq);
 
         let (cur_x, cur_y) = read_scroll_xy_f64(el);
-        let is_rtl = store_is_rtl(store, id);
+        let is_rtl = computed_style(el).is_some_and(|style| css_is(&style, "direction", "rtl"));
         let nx = sc.requested_scroll_x().filter(|v| v.is_finite()).map_or(cur_x, |rx| {
             if is_rtl { (rx as f64).min(0.0) } else { (rx as f64).max(0.0) }
         });

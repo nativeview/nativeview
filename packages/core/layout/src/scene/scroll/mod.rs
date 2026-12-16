@@ -21,7 +21,7 @@ mod maintain;
 mod reconcile;
 
 pub use maintain::{
-    MaintainAnchorParams, store_find_maintain_anchor, store_is_rtl,
+    MaintainAnchorParams, ScrollAnchorBox, store_find_maintain_anchor,
     store_maintain_container_affected, store_resolve_maintain_list_parent,
 };
 

@@ -506,12 +506,12 @@ fn maintain_both_axes_zero_area_rejection_reset_survival_and_virtual_spacer() {
 fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
     use std::cell::Cell;
     use nativeview_engine::LayoutRect;
-    use nativeview_layout::{MaintainAnchorParams, store_find_maintain_anchor};
+    use nativeview_layout::{MaintainAnchorParams, ScrollAnchorBox, store_find_maintain_anchor};
 
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
-    let (sc, items) = {
+    let (sc, items, nested) = {
         let mut tx = store.tx();
         let sc = tx.create();
         tx.edit::<Layout>(sc)
@@ -527,10 +527,12 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
                 .flex_shrink(0.0);
             items.push(n);
         }
+        let nested = tx.create();
+        tx.set_children(items[599], &[nested]);
         tx.set_children(sc, &items);
         tx.set_children(NodeId::ROOT, &[sc]);
         tx.commit_into(&mut changes);
-        (sc, items)
+        (sc, items, nested)
     };
 
     // Simulate a 1,000-item list scrolled to item 600 (y = 24,000..24,400).
@@ -543,67 +545,51 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
     let pos_map: std::collections::HashMap<NodeId, usize> =
         items.iter().enumerate().map(|(i, &id)| (id, i)).collect();
 
-    // 1. Cold lookup (no hint): binary search finds items[600] in O(log N) <= 16 rect reads!
-    let reads = Cell::new(0usize);
-    let found = store_find_maintain_anchor(
-        &store,
-        sc,
-        MaintainAnchorParams {
-            viewport: vp,
-            allow_x: false,
-            allow_y: true,
-            is_rtl: false,
-            min_index: 0,
-            hint: None,
-        },
-        |_| true,
-        |id| {
-            reads.set(reads.get() + 1);
-            let idx = *pos_map.get(&id)?;
-            Some(LayoutRect {
-                x: 0.0,
-                y: (idx as f32) * 40.0,
-                width: 300.0,
-                height: 40.0,
-            })
-        },
-    );
-    assert_eq!(found.map(|(id, _)| id), Some(items[600]));
-    assert!(
-        reads.get() <= 16,
-        "binary search over 1,000 items must use <= 16 rect reads, used {}",
-        reads.get()
-    );
+    let style_of = |_| ScrollAnchorBox {
+        display: nativeview_tables::tables::Display::Flex,
+        position: nativeview_tables::tables::Position::Static,
+        clips_overflow: false,
+    };
 
-    // 2. Warm lookup with cached hint: finds items[600] in O(1) <= 2 rect reads!
+    let reads = Cell::new(0usize);
+    let params = MaintainAnchorParams {
+        viewport: vp,
+        allow_x: false,
+        allow_y: true,
+        is_rtl: false,
+        min_index: 0,
+        hint: None,
+        monotonic_1d: true,
+    };
+    let rect_of = |id| {
+        reads.set(reads.get() + 1);
+        let y = if id == nested { 23_995.0 } else { *pos_map.get(&id)? as f32 * 40.0 };
+        Some(LayoutRect { x: 0.0, y, width: 300.0, height: 40.0 })
+    };
+
+    let found = store_find_maintain_anchor(&store, sc, params, &style_of, |_| true, rect_of);
+    assert_eq!(found.map(|(id, _)| id), Some(items[600]));
+    assert!(reads.get() <= 16, "cold lookup used {} rect reads", reads.get());
+
     reads.set(0);
-    let found_hint = store_find_maintain_anchor(
-        &store,
-        sc,
-        MaintainAnchorParams {
-            viewport: vp,
-            allow_x: false,
-            allow_y: true,
-            is_rtl: false,
-            min_index: 0,
-            hint: Some(items[600]),
+    let params = MaintainAnchorParams { hint: Some(items[600]), ..params };
+    let found = store_find_maintain_anchor(&store, sc, params, &style_of, |_| true, rect_of);
+    assert_eq!(found.map(|(id, _)| id), Some(items[600]));
+    assert!(reads.get() <= 2, "hint lookup used {} rect reads", reads.get());
+
+    // A computed contents wrapper ahead of the hint can contribute a visible earlier anchor.
+    let contents_style = |id| ScrollAnchorBox {
+        display: if id == items[599] {
+            nativeview_tables::tables::Display::Contents
+        } else {
+            style_of(id).display
         },
-        |_| true,
-        |id| {
-            reads.set(reads.get() + 1);
-            let idx = *pos_map.get(&id)?;
-            Some(LayoutRect {
-                x: 0.0,
-                y: (idx as f32) * 40.0,
-                width: 300.0,
-                height: 40.0,
-            })
-        },
-    );
-    assert_eq!(found_hint.map(|(id, _)| id), Some(items[600]));
-    assert!(
-        reads.get() <= 2,
-        "cached hint lookup must use <= 2 rect reads, used {}",
-        reads.get()
-    );
+        ..style_of(id)
+    };
+    let found = store_find_maintain_anchor(&store, sc, params, &contents_style, |_| true, rect_of);
+    assert_eq!(found.map(|(id, _)| id), Some(nested));
+
+    let params = MaintainAnchorParams { min_index: 600, ..params };
+    let found = store_find_maintain_anchor(&store, sc, params, &contents_style, |_| true, rect_of);
+    assert_eq!(found.map(|(id, _)| id), Some(items[600]));
 }

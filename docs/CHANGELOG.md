@@ -12,6 +12,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Scroll anchoring
+
+- Native and Web scroll anchoring share candidate selection. Anchoring uses effective display, positioning, overflow, and direction, including browser CSS on mounted Web elements. Large lists with boxless wrappers use tree traversal so their visible descendants can be selected as anchors.
+
+---
+
 ## Companion desktop release builds
 
 - Fixed Windows Companion release compilation under MSVC. The deep-link listener constructs its private implementation out of line, the Companion bridge reads local development settings through Win32, and splash metrics initialize the callback snapshot before attempting to acquire it.

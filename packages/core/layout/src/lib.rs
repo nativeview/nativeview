@@ -150,9 +150,9 @@ pub use scene::{
     default_px_per_line, effective_scrollbar_content, for_each_scrollbar_thumb_geom,
     intersect_rects, intersects_clip, layout_snapshot_of, scrollbar_thumb_drag_offset,
     scrollbar_thumbs, shows_scrollbars, SCROLLBAR_THUMB_COLOR, normalize_shift_wheel,
-    MaintainAnchorParams, push_unique_node, resolve_node_sc_state, store_find_maintain_anchor,
-    store_is_rtl,
-    store_maintain_container_affected, store_resolve_maintain_list_parent, visible_item_band,
+    MaintainAnchorParams, ScrollAnchorBox, push_unique_node, resolve_node_sc_state,
+    store_find_maintain_anchor, store_maintain_container_affected,
+    store_resolve_maintain_list_parent, visible_item_band,
     visible_point_band, visual_snapshot_of,
 };
 pub use anchor::{

@@ -12,7 +12,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    register_core_tables, Accessibility, AriaRelations, Direction, FlexDirection, Interaction,
+    register_core_tables, Accessibility, AriaRelations, FlexDirection, Interaction,
     Layout, MaintainVisibleContentPosition, Scroll, ScrollAxes, TextContent, Visual,
 };
 use wasm_bindgen::JsCast;
@@ -604,6 +604,7 @@ fn dom_maintain_scroll_same_frame_enable_min_index_threshold_and_explicit_seek()
 fn dom_maintain_scroll_rtl_horizontal_and_ssr_hydration() {
     // Part A: Live Chrome RTL horizontal scroll anchoring (`scrollLeft <= 0`).
     let container = make_mount_container("nv-wasm-dom-maintain-rtl");
+    container.set_attribute("dir", "rtl").expect("ambient DOM direction");
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut backend = WebBackend::mount_into(container.clone());
@@ -614,8 +615,7 @@ fn dom_maintain_scroll_rtl_horizontal_and_ssr_hydration() {
         tx.edit::<Layout>(sc)
             .width(Length::points(300.0))
             .height(Length::points(100.0))
-            .flex_direction(FlexDirection::Row)
-            .direction(Direction::Rtl);
+            .flex_direction(FlexDirection::Row);
         tx.edit::<Scroll>(sc)
             .axes(ScrollAxes::Horizontal)
             .set_maintain_visible_content_position(Some(MaintainVisibleContentPosition::new(0)));
