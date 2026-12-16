@@ -457,7 +457,7 @@ export default async function init(url) {{
     #[test]
     fn release_web_pack_wires_declared_web_fonts_into_manifest_html_and_headers() {
         use nativeview_cli::manifest::WebFontSpec;
-        use nativeview_web_pack::DEFAULT_INLINE_FONT_MAX_BYTES;
+        use nativeview_web_delivery::font::DEFAULT_INLINE_FONT_MAX_BYTES;
 
         let tmp = tempfile::tempdir().expect("tempdir");
         let raw_dir = tmp.path().join("raw-bindgen");

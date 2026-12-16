@@ -23,7 +23,9 @@ use crate::build::apple::devicectl::resolve_apple_team_id;
 use crate::build::apple::ios_bundle::{
     package_ios_sim_app_bundle, resolve_apple_sdk, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
 };
-use crate::build::apple::ios_device::{parse_ios_link_manifest, IOS_STATIC_HOST_CMAKE_TARGET};
+use crate::build::apple::ios_device::{
+    build_host_archive, parse_ios_link_manifest, IOS_STATIC_HOST_CMAKE_TARGET,
+};
 use crate::build::apple::macos_bundle::{
     package_macos_app_bundle, run_checked as run_apple_checked, MacosBundleSpec,
 };
@@ -295,17 +297,7 @@ pub(crate) fn build_ios_companion(
         .map_err(|e| format!("missing nv_ios_link_manifest.txt: {e}"))?;
     let link_manifest = parse_ios_link_manifest(&raw_manifest);
     let merged_lib = build_dir.join("libnv_ios_host.a");
-    let mut libtool_args = vec![
-        "libtool".to_owned(),
-        "-static".to_owned(),
-        "-no_warning_for_no_symbols".to_owned(),
-        "-o".to_owned(),
-        merged_lib.display().to_string(),
-    ];
-    for lib in &link_manifest.libs {
-        libtool_args.push(lib.display().to_string());
-    }
-    run_apple_checked("xcrun", &libtool_args)?;
+    build_host_archive(&link_manifest.archive_inputs, &merged_lib)?;
 
     copy_file_ensuring_parent(&merged_lib, &plan.out_dir.join("HostLibs/iphoneos/libnv_ios_host.a"))?;
 

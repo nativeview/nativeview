@@ -40,6 +40,7 @@ pub(crate) use config::{
 };
 #[allow(unused_imports)]
 pub(crate) use host::{
+    build_host_archive,
     ensure_ios_static_host, ios_device_app_cdylib_spec, ios_device_app_clip_cdylib_spec,
     ios_device_app_clip_rustc_args, ios_static_host_cache_dir,
     ios_static_host_cmake_configure_args, parse_ios_link_manifest, IosLinkManifest,

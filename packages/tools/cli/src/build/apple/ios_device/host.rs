@@ -221,7 +221,7 @@ fn compute_archive_stamp(inputs: &[PathBuf]) -> Result<String, String> {
     Ok(format!("{:016x}", xxh64(&buf, MERGED_HOST_STAMP_SEED)))
 }
 
-fn build_host_archive(inputs: &[PathBuf], output: &Path) -> Result<(), String> {
+pub(crate) fn build_host_archive(inputs: &[PathBuf], output: &Path) -> Result<(), String> {
     if inputs.is_empty() {
         return Err("iOS link manifest contained no archive inputs".to_owned());
     }
