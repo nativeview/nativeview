@@ -70,27 +70,29 @@ fn computed_style(el: &web_sys::Element) -> Option<web_sys::CssStyleDeclaration>
     el.owner_document()?.default_view()?.get_computed_style(el).ok()?
 }
 
-fn css_is(style: &web_sys::CssStyleDeclaration, property: &str, value: &str) -> bool {
-    style.get_property_value(property).is_ok_and(|actual| actual == value)
+// Compare CSSOM keywords on the JS side, avoiding temporary Rust strings during traversal.
+fn css_keyword(style: &web_sys::CssStyleDeclaration, property: &str) -> JsValue {
+    js_sys::Reflect::get(style, &JsValue::from_str(property)).unwrap_or(JsValue::UNDEFINED)
 }
 
 fn dom_anchor_box(style: &web_sys::CssStyleDeclaration) -> ScrollAnchorBox {
     let overflow_clips = |axis| {
-        style.get_property_value(axis).is_ok_and(|value| !value.is_empty() && value != "visible")
+        let value = css_keyword(style, axis);
+        value.is_string() && value != "" && value != "visible"
     };
     ScrollAnchorBox {
-        display: match style.get_property_value("display").as_deref() {
-            Ok("none") => Display::None,
-            Ok("contents") => Display::Contents,
+        display: match css_keyword(style, "display") {
+            value if value == "none" => Display::None,
+            value if value == "contents" => Display::Contents,
             _ => Display::Block,
         },
-        position: match style.get_property_value("position").as_deref() {
-            Ok("absolute") => Position::Absolute,
-            Ok("fixed") => Position::Fixed,
-            Ok("sticky") => Position::Sticky,
+        position: match css_keyword(style, "position") {
+            value if value == "absolute" => Position::Absolute,
+            value if value == "fixed" => Position::Fixed,
+            value if value == "sticky" => Position::Sticky,
             _ => Position::Static,
         },
-        clips_overflow: overflow_clips("overflow-x") || overflow_clips("overflow-y"),
+        clips_overflow: overflow_clips("overflowX") || overflow_clips("overflowY"),
     }
 }
 
@@ -100,12 +102,13 @@ fn dom_uses_monotonic_flex(
     ay: bool,
     rtl: bool,
 ) -> bool {
+    let display = css_keyword(style, "display");
     ax != ay
-        && matches!(style.get_property_value("display").as_deref(), Ok("flex" | "inline-flex"))
-        && css_is(style, "writing-mode", "horizontal-tb")
-        && css_is(style, "flex-wrap", "nowrap")
-        && css_is(style, "flex-direction", if ax { "row" } else { "column" })
-        && (!ax || css_is(style, "direction", if rtl { "rtl" } else { "ltr" }))
+        && (display == "flex" || display == "inline-flex")
+        && css_keyword(style, "writingMode") == "horizontal-tb"
+        && css_keyword(style, "flexWrap") == "nowrap"
+        && css_keyword(style, "flexDirection") == if ax { "row" } else { "column" }
+        && (!ax || css_keyword(style, "direction") == if rtl { "rtl" } else { "ltr" })
 }
 
 #[inline]
@@ -198,7 +201,7 @@ impl WebBackend {
                     )
             };
             let is_rtl = computed_style(el)
-                .map_or_else(|| fallback.is_rtl(store, container), |style| css_is(&style, "direction", "rtl"));
+                .map_or_else(|| fallback.is_rtl(store, container), |style| css_keyword(&style, "direction") == "rtl");
             let is_connected = |id| connected_el(id).is_some();
             let list_parent =
                 store_resolve_maintain_list_parent(store, container, &style_of, is_connected);
@@ -336,7 +339,7 @@ impl WebBackend {
         self.last_requested_scroll_seq[idx] = (id, seq);
 
         let (cur_x, cur_y) = read_scroll_xy_f64(el);
-        let is_rtl = computed_style(el).is_some_and(|style| css_is(&style, "direction", "rtl"));
+        let is_rtl = computed_style(el).is_some_and(|style| css_keyword(&style, "direction") == "rtl");
         let nx = sc.requested_scroll_x().filter(|v| v.is_finite()).map_or(cur_x, |rx| {
             if is_rtl { (rx as f64).min(0.0) } else { (rx as f64).max(0.0) }
         });
