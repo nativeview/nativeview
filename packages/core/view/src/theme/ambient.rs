@@ -65,7 +65,12 @@ pub(crate) fn synthesize_ambient_style_env() -> StyleEnv {
     let Some(ctx) = try_use_context::<TraitScopeContext>() else {
         return StyleEnv::default();
     };
-    if ctx.layers.is_none() && in_scope(ScopeId::ROOT, || try_use_context::<TraitScopeContext>().is_some()) {
+    if ctx.layers.is_none()
+        && in_scope(ScopeId::ROOT, || {
+            try_use_context::<TraitScopeContext>()
+                .is_some_and(|root_ctx| root_ctx.root_store == ctx.root_store)
+        })
+    {
         let cached = provide_ambient_style_env_in_scope(ScopeId::ROOT);
         return cached.0.get().0;
     }

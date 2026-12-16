@@ -53,7 +53,10 @@ impl HostParagraphMeasurer {
         // `nowrap` / `pre` never wrap: the host gets an unconstrained width regardless of probe.
         let wraps = paragraph.white_space != WhiteSpace::NoWrap as u8
             && paragraph.white_space != WhiteSpace::Pre as u8;
-        let max_width = max_width.filter(|_| wraps).unwrap_or(f32::INFINITY);
+        let max_width = match max_width.filter(|_| wraps) {
+            Some(w) if w.is_finite() => w.max(0.0),
+            _ => f32::INFINITY,
+        };
         self.cache
             .get_or_measure(paragraph, max_width, layout_hash, || {
                 let (mut width, mut height) = (0.0f32, 0.0f32);

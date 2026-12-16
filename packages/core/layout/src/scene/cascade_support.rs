@@ -220,6 +220,7 @@ pub(crate) fn classify_state_rules(
         if patches_overflow
             || patches_display
             || patches_direction
+            || patches_overlay
             || pv.get_prop(Scroll::AXES).is_some()
             || pv.get_prop(Visual::BORDER_WIDTH).is_some()
         {
