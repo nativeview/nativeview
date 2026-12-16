@@ -105,9 +105,9 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
         val intrinsicSize = NvButtonIntrinsicSize()
         val input = LeafMeasure.Input()
         return NativeRuntime.LeafMeasurer { nodeId, flags, knownW, knownH, availW, availH,
-            availWKind, availHKind, padX, padY, borderW, _, fontSize, fontWeight, rowWords, textSlab, outWh ->
+            availWKind, availHKind, padX, padY, borderW, aspectRatio, fontSize, fontWeight, rowWords, textSlab, outWh ->
             input.set(nodeId, flags, knownW, knownH, availW, availH, availWKind, availHKind,
-                padX, padY, borderW, fontSize, fontWeight, rowWords, textSlab)
+                padX, padY, borderW, aspectRatio, fontSize, fontWeight, rowWords, textSlab)
             intrinsicSize.measure(textMeasurer(), input, outWh)
         }
     }
