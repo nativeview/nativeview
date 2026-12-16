@@ -60,6 +60,7 @@ pub struct WasmGuestApp {
     telemetry: Arc<GuestTelemetryState>,
     last_render_wire: Vec<u8>,
     primed_render_wire: Vec<u8>,
+    primed_followup_dirty: bool,
     last_snapshot: Vec<u8>,
     last_emitted_batch: EventBatchBuf,
     cached_demand: CachedTickDemand,
@@ -118,6 +119,7 @@ impl WasmGuestApp {
             telemetry,
             last_render_wire: Vec::new(),
             primed_render_wire: Vec::new(),
+            primed_followup_dirty: false,
             last_snapshot: Vec::new(),
             last_emitted_batch: EventBatchBuf::new(),
             cached_demand: CachedTickDemand::Idle,
@@ -212,6 +214,7 @@ impl WasmGuestApp {
         let has_frame = vm.render(FrameId(1));
         if has_frame {
             self.primed_render_wire.clear();
+            self.primed_followup_dirty = false;
             core::mem::swap(&mut self.primed_render_wire, &mut vm.render_buf);
         }
         self.emitted_dirty = self.has_drain_emitted;
@@ -226,6 +229,17 @@ impl WasmGuestApp {
             *cached = CachedTickDemand::from_guest(res.demand, now_ms);
         } else {
             *cached = CachedTickDemand::Idle;
+        }
+    }
+
+    /// Records that guest state changed while an already-emitted primed keyframe is still queued
+    /// for delivery to the host. We must never discard `primed_render_wire` (doing so would drop
+    /// the guest's only `NV02` keyframe and desync the replica store); instead we deliver the
+    /// keyframe first and immediately request a follow-up frame for the delta.
+    #[inline]
+    fn mark_primed_followup(primed_wire: &[u8], followup_dirty: &mut bool) {
+        if !primed_wire.is_empty() {
+            *followup_dirty = true;
         }
     }
 }
@@ -250,8 +264,12 @@ impl RuntimeApp for WasmGuestApp {
         self.last_render_wire.clear();
         if !self.primed_render_wire.is_empty() {
             core::mem::swap(&mut self.last_render_wire, &mut self.primed_render_wire);
+            if self.primed_followup_dirty {
+                self.cached_demand = CachedTickDemand::NextFrame;
+            }
             return AppFrame::Wire(&self.last_render_wire);
         }
+        self.primed_followup_dirty = false;
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         if vm.is_trapped() {
             return AppFrame::Clean;
@@ -306,7 +324,7 @@ impl RuntimeApp for WasmGuestApp {
         self.key_outcome = res.key_outcome();
         let dirty = res.is_dirty();
         if dirty {
-            self.primed_render_wire.clear();
+            Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         }
         if !vm.is_trapped() {
             self.demand_initialized = true;
@@ -364,13 +382,18 @@ impl RuntimeApp for WasmGuestApp {
         self.demand_initialized = true;
         self.cached_demand = CachedTickDemand::from_guest(res.demand, Some(now_ms));
         if res.dirty {
-            self.primed_render_wire.clear();
+            Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         }
-        res.dirty
+        let followup =
+            self.primed_render_wire.is_empty() && core::mem::take(&mut self.primed_followup_dirty);
+        res.dirty || followup
     }
 
     #[inline]
     fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        if self.primed_followup_dirty {
+            return TickDemand::NextFrame;
+        }
         self.cached_demand.demand_at(now_ms)
     }
 
@@ -439,9 +462,11 @@ impl RuntimeApp for WasmGuestApp {
             self.cached_demand = CachedTickDemand::Idle;
         }
         if dirty {
-            self.primed_render_wire.clear();
+            Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         }
-        dirty
+        let followup =
+            self.primed_render_wire.is_empty() && core::mem::take(&mut self.primed_followup_dirty);
+        dirty || followup
     }
 
     fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
@@ -465,7 +490,7 @@ impl RuntimeApp for WasmGuestApp {
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         let dirty = vm.set_props(NV_GUEST_PROPS_BIN_MAP, 0, &encoded);
         if dirty {
-            self.primed_render_wire.clear();
+            Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
@@ -518,7 +543,7 @@ impl RuntimeApp for WasmGuestApp {
     }
 
     fn restore_state(&mut self, state: &[u8]) -> Result<(), CapabilityUnsupported> {
-        self.primed_render_wire.clear();
+        Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         let _ = vm.set_props(NV_GUEST_PROPS_RESTORE_STATE, 0, state);
         self.emitted_dirty = self.has_drain_emitted;
@@ -541,7 +566,7 @@ impl RuntimeApp for WasmGuestApp {
         let mut vm = self.vm.lock().unwrap_or_else(|e| e.into_inner());
         let dirty = vm.direct_msg(NV_GUEST_DIRECT_MSG_HOST_BATCH, 0, 0, 0, batch);
         if dirty {
-            self.primed_render_wire.clear();
+            Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
@@ -568,7 +593,7 @@ impl RuntimeApp for WasmGuestApp {
             payload,
         );
         if dirty {
-            self.primed_render_wire.clear();
+            Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
@@ -600,7 +625,7 @@ impl RuntimeApp for WasmGuestApp {
             &filtered,
         );
         if dirty {
-            self.primed_render_wire.clear();
+            Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
@@ -618,7 +643,7 @@ impl RuntimeApp for WasmGuestApp {
             &[],
         );
         if dirty {
-            self.primed_render_wire.clear();
+            Self::mark_primed_followup(&self.primed_render_wire, &mut self.primed_followup_dirty);
         }
         self.emitted_dirty = self.has_drain_emitted;
         if !vm.is_trapped() {
