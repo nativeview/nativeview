@@ -18,8 +18,9 @@ use nativeview_tables::tables::{CornerCurve, TextContent, Visibility, Visual};
 use crate::archive::FileArchiveWriter;
 use crate::display_list::{
     encode_archived_state, encode_platform_font_chunk, ColorHdr, DlContent, DlEffect, DlItem,
-    DlPaint, DlPath, DlText, RbPathBuilder, Rect, Vec2,
+    DlPaint, DlPath, DlText, GradientStop, RbPathBuilder, Rect, ShadowStyle, Vec2,
 };
+use crate::effects::{ChronoEffect, CHRONO_EFFECT_LIVE_BACKDROP};
 use crate::error::ChronoError;
 use crate::manifest::{
     encode_content_layer_tag_chunk, encode_widget_url_chunk, ArchiveStateSlot, ArchiveTemplate,
@@ -279,10 +280,29 @@ impl<'tpl> ChronoArchiveCompiler<'tpl> {
         }
 
         // 2. Live CABackdropLayer surface (from `nv.blur_surface`, `nv.backdrop_filter`, or `nv.chrono.effect`).
+        let is_live_glass = scene
+            .words_of::<ChronoEffect>(idx)
+            .is_some_and(|ce| (ChronoEffect::EFFECT_FLAGS.get(ce) & CHRONO_EFFECT_LIVE_BACKDROP) != 0);
         if w > 0.0
             && h > 0.0
             && let Some(backdrop) = self.build_backdrop_content(scene, idx)
         {
+            if is_live_glass {
+                // Soft ambient elevation shadow beneath the floating Liquid Glass lens.
+                local_items.push(DlItem::content(
+                    self.alloc_id(),
+                    Rect::size_only(w, h),
+                    DlContent::Shadow {
+                        path: shape_path.clone(),
+                        style: ShadowStyle {
+                            color: ColorHdr::from_srgb_f32(0.0, 0.0, 0.0, 0.34),
+                            radius: 12.0,
+                            offset: Vec2::new(0.0, 6.0),
+                            inset: false,
+                        },
+                    },
+                ));
+            }
             let b_item = DlItem::content(self.alloc_id(), Rect::size_only(w, h), backdrop);
             if radius > 0.01 {
                 local_items.push(DlItem::effect(
@@ -293,6 +313,24 @@ impl<'tpl> ChronoArchiveCompiler<'tpl> {
                 ));
             } else {
                 local_items.push(b_item);
+            }
+            if is_live_glass {
+                // Subtle internal meniscus sheen (bright top-left reflection + soft bottom rim bounce).
+                let sheen = DlPaint::LinearGradient {
+                    stops: vec![
+                        GradientStop { color: ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.28), location: 0.0 },
+                        GradientStop { color: ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.06), location: 0.36 },
+                        GradientStop { color: ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.02), location: 0.72 },
+                        GradientStop { color: ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.16), location: 1.0 },
+                    ],
+                    start: Vec2::new(0.08, 0.0),
+                    end: Vec2::new(0.92, 1.0),
+                };
+                local_items.push(DlItem::content(
+                    self.alloc_id(),
+                    Rect::size_only(w, h),
+                    DlContent::Shape { path: shape_path.clone(), paint: sheen, eo_fill: false },
+                ));
             }
         }
 
@@ -392,7 +430,41 @@ impl<'tpl> ChronoArchiveCompiler<'tpl> {
         }
 
         // 7. Border ring painted on top of content via even-odd outer-minus-inner rounded rect.
-        if let Some(v) = visual {
+        // For Liquid Glass nodes, paint a directional 135-deg specular bevel gradient rim.
+        if is_live_glass && w > 3.0 && h > 3.0 {
+            let rim_w = visual
+                .map(|v| Visual::BORDER_WIDTH.get(v))
+                .filter(|&bw| bw > 0.0)
+                .unwrap_or(1.5);
+            let mut pb = RbPathBuilder::new();
+            pb.add_rounded_rect(0.0, 0.0, w, h, radius);
+            pb.add_rounded_rect(
+                rim_w,
+                rim_w,
+                (w - rim_w * 2.0).max(0.0),
+                (h - rim_w * 2.0).max(0.0),
+                (radius - rim_w).max(0.0),
+            );
+            let specular_rim = DlPaint::LinearGradient {
+                stops: vec![
+                    GradientStop { color: ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.92), location: 0.0 },
+                    GradientStop { color: ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.22), location: 0.40 },
+                    GradientStop { color: ColorHdr::from_srgb_f32(0.76, 0.90, 1.0, 0.16), location: 0.64 },
+                    GradientStop { color: ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.66), location: 1.0 },
+                ],
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(1.0, 1.0),
+            };
+            local_items.push(DlItem::content(
+                self.alloc_id(),
+                Rect::size_only(w, h),
+                DlContent::Shape {
+                    path: DlPath::RbPath(pb.encode_bytes()),
+                    paint: specular_rim,
+                    eo_fill: true,
+                },
+            ));
+        } else if let Some(v) = visual {
             let bw = Visual::BORDER_WIDTH.get(v);
             if bw > 0.0
                 && w > bw * 2.0

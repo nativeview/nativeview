@@ -13,7 +13,9 @@ use nativeview_motion::{
 use nativeview_progress::Progress;
 use nativeview_store::{NodeId, Rgba, Transaction};
 use nativeview_style::TypedStyle;
-use nativeview_tables::paint::{BackgroundFill, GradientStop as TableGradStop, LinearGradient};
+use nativeview_tables::paint::{
+    BackgroundFill, GradientStop as TableGradStop, LinearGradient, RadialGradient,
+};
 use nativeview_tables::tables::{BackgroundFillRes, CornerCurve, Overflow, Visual};
 use nativeview_view::{table_fn, view, Modifier, View};
 use nativeview_widgets::tables::{WidgetAction, WidgetActionCodec, WidgetActionPayload};
@@ -107,24 +109,6 @@ fn infinite_float_mod(
             [
                 KeyframeStep::at(0.0).translate_x(dx_from).translate_y(dy_from),
                 KeyframeStep::at(1.0).translate_x(dx_to).translate_y(dy_to),
-            ],
-        )
-        .easing(EasingCurve::EaseInOut)
-        .infinite()
-        .direction(AnimationDirection::Alternate);
-        write_animations(tx, node, &[spec]);
-    })
-}
-
-/// Attaches an infinite continuous `nv.motion` `@keyframes` scale/pulse animation (Effect tag 11).
-fn infinite_pulse_mod(id: &'static str, from_s: f32, to_s: f32, duration_ms: u32) -> impl Modifier {
-    table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
-        let spec = AnimationSpec::new(
-            id,
-            duration_ms,
-            [
-                KeyframeStep::at(0.0).scale_x(from_s).scale_y(from_s),
-                KeyframeStep::at(1.0).scale_x(to_s).scale_y(to_s),
             ],
         )
         .easing(EasingCurve::EaseInOut)
@@ -348,8 +332,26 @@ fn build_holo_studio_widget(state: DemoState) -> impl View {
     }
 }
 
-/// 2. Small Widget: "NV Live Glass" — live `CABackdropLayer` refraction (Content tag 11) +
-/// `VariableBlurStyle` alpha-masked progressive blur (Filter tag 18) over animated drifting orbs.
+/// Writes a soft radial-gradient glowing orb fill (smooth feathered edge, zero aliasing).
+fn write_radial_orb(tx: &mut Transaction<'_>, node: NodeId, core: ColorRgba) {
+    let mid = ColorRgba::rgba(core.r, core.g, core.b, 185);
+    let edge = ColorRgba::rgba(core.r, core.g, core.b, 0);
+    let fill = BackgroundFillRes(BackgroundFill::Radial(RadialGradient::new(
+        0.5,
+        0.5,
+        1.0,
+        vec![
+            TableGradStop::new(0.0, core),
+            TableGradStop::new(0.52, mid),
+            TableGradStop::new(1.0, edge),
+        ],
+    )));
+    tx.set_resource(node, Visual::BACKGROUND_FILL, Some(&fill));
+}
+
+/// 2. Small Widget: "NV Live Glass" — flicker-free Apple Liquid Glass (`CABackdropLayer`
+/// with opaque dithered blur + saturation boost + meniscus sheen + directional specular bevel rim)
+/// floating over soft radial-glow drifting orbs.
 fn build_live_glass_widget(state: DemoState) -> impl View {
     let btn_label = format!("✦ Refract #{}", state.refract_count);
     let palette = state.refract_count % 3;
@@ -377,64 +379,119 @@ fn build_live_glass_widget(state: DemoState) -> impl View {
         .height_pct(100.0)
         .padding(12.0)
         .justify_content(FlexJustify::SpaceBetween)
-        .background(ColorRgba::rgba(24, 18, 52, 255));
+        .background(ColorRgba::rgba(14, 13, 34, 255));
 
     let glass_mod = table_fn(|tx: &mut Transaction<'_>, node: NodeId| {
-        ChronoEffect::live_glass(14.0, 0.5).apply_to(tx, node);
+        ChronoEffect::live_glass(16.0, 1.0).apply_to(tx, node);
     });
 
-    let clip_mod = table_fn(|tx: &mut Transaction<'_>, node: NodeId| {
+    let root_bg_mod = table_fn(|tx: &mut Transaction<'_>, node: NodeId| {
         tx.set(node, Visual::OVERFLOW_X, Overflow::Hidden);
         tx.set(node, Visual::OVERFLOW_Y, Overflow::Hidden);
+        write_linear_grad(
+            tx,
+            node,
+            145.0,
+            &[
+                (0.0, Rgba::new(14, 12, 34, 255)),
+                (0.55, Rgba::new(26, 18, 56, 255)),
+                (1.0, Rgba::new(12, 16, 38, 255)),
+            ],
+        );
+    });
+
+    let orb1_mod = table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
+        write_radial_orb(tx, node, orb1_c);
+        let spec = AnimationSpec::new(
+            "glass_orb_1",
+            3_600,
+            [
+                KeyframeStep::at(0.0).translate_x(-8.0).translate_y(-6.0),
+                KeyframeStep::at(1.0).translate_x(18.0).translate_y(12.0),
+            ],
+        )
+        .easing(EasingCurve::EaseInOut)
+        .infinite()
+        .direction(AnimationDirection::Alternate);
+        write_animations(tx, node, &[spec]);
+    });
+
+    let orb2_mod = table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
+        write_radial_orb(tx, node, orb2_c);
+        let spec = AnimationSpec::new(
+            "glass_orb_2",
+            4_200,
+            [
+                KeyframeStep::at(0.0).translate_x(12.0).translate_y(-8.0),
+                KeyframeStep::at(1.0).translate_x(-14.0).translate_y(14.0),
+            ],
+        )
+        .easing(EasingCurve::EaseInOut)
+        .infinite()
+        .direction(AnimationDirection::Alternate);
+        write_animations(tx, node, &[spec]);
+    });
+
+    let orb3_mod = table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
+        write_radial_orb(tx, node, orb3_c);
+        let spec = AnimationSpec::new(
+            "glass_orb_3",
+            3_000,
+            [
+                KeyframeStep::at(0.0).scale_x(0.88).scale_y(0.88),
+                KeyframeStep::at(1.0).scale_x(1.18).scale_y(1.18),
+            ],
+        )
+        .easing(EasingCurve::EaseInOut)
+        .infinite()
+        .direction(AnimationDirection::Alternate);
+        write_animations(tx, node, &[spec]);
     });
 
     view! {
-        Node(style: root_style, with: clip_mod) {
+        Node(style: root_style, with: root_bg_mod) {
             Node(
                 style: TypedStyle::new()
                     .position_absolute()
-                    .inset_left_px(12.0)
-                    .inset_top_px(16.0)
-                    .width_px(64.0)
-                    .height_px(64.0)
-                    .border_radius(32.0)
-                    .background(orb1_c),
-                with: infinite_float_mod("glass_orb_1", -6.0, -4.0, 14.0, 10.0, 2800)
+                    .inset_left_px(2.0)
+                    .inset_top_px(8.0)
+                    .width_px(92.0)
+                    .height_px(92.0)
+                    .border_radius(46.0),
+                with: orb1_mod
             ) {}
             Node(
                 style: TypedStyle::new()
                     .position_absolute()
-                    .inset_left_px(56.0)
-                    .inset_top_px(34.0)
-                    .width_px(58.0)
-                    .height_px(58.0)
-                    .border_radius(29.0)
-                    .background(orb2_c),
-                with: infinite_float_mod("glass_orb_2", 10.0, -8.0, -10.0, 12.0, 3200)
+                    .inset_left_px(44.0)
+                    .inset_top_px(24.0)
+                    .width_px(88.0)
+                    .height_px(88.0)
+                    .border_radius(44.0),
+                with: orb2_mod
             ) {}
             Node(
                 style: TypedStyle::new()
                     .position_absolute()
-                    .inset_left_px(96.0)
-                    .inset_top_px(12.0)
-                    .width_px(46.0)
-                    .height_px(46.0)
-                    .border_radius(23.0)
-                    .background(orb3_c),
-                with: infinite_pulse_mod("glass_orb_3", 0.85, 1.2, 2200)
+                    .inset_left_px(86.0)
+                    .inset_top_px(2.0)
+                    .width_px(76.0)
+                    .height_px(76.0)
+                    .border_radius(38.0),
+                with: orb3_mod
             ) {}
             Node(
                 style: TypedStyle::new()
                     .flex_col()
-                    .width_px(96.0)
+                    .width_px(108.0)
                     .height_px(96.0)
-                    .padding(10.0)
+                    .padding(12.0)
                     .justify_content(FlexJustify::Center)
-                    .border_radius(18.0)
-                    .border(1.0, ColorRgba::rgba(255, 255, 255, 120)),
+                    .border_radius(22.0)
+                    .border(1.5, ColorRgba::rgba(255, 255, 255, 180)),
                 with: glass_mod
             ) {
-                Node(style: TypedStyle::new().font_size(14.5).font_weight(700).color(ColorRgba::rgba(255, 255, 255, 255))) {
+                Node(style: TypedStyle::new().font_size(15.0).font_weight(700).color(ColorRgba::rgba(255, 255, 255, 255))) {
                     Text("Live\nGlass")
                 }
             }

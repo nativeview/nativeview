@@ -280,7 +280,10 @@ fn full_nve_view_app_splices_into_valid_chrono_archive() -> Result<(), ChronoErr
                     .background(Rgba::new(15, 23, 42, 255).into())
                     .border_radius(22.0),
                 with: table_fn(|tx, node| {
-                    ChronoEffect::live_glass(14.0, 0.5).apply_to(tx, node);
+                    let mut glass = ChronoEffect::live_glass(14.0, 0.5);
+                    glass.effect_flags |=
+                        nativeview_widgets_chrono_archive::CHRONO_EFFECT_VARIABLE_BLUR;
+                    glass.apply_to(tx, node);
                 })
             ) {
                 // 3D perspective card + infinite @keyframes floating motion (Effect tags 11 & 22)

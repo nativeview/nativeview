@@ -76,11 +76,12 @@ impl ChronoEffect {
         }
     }
 
-    /// Convenience constructor for a live `CABackdropLayer` + `VariableBlurStyle` glass surface.
+    /// Convenience constructor for a flicker-free Apple Liquid Glass surface (`CABackdropLayer`
+    /// with opaque dithered blur, saturation boost, meniscus sheen, and specular bevel rim).
     #[inline]
     pub const fn live_glass(blur_radius: f32, backdrop_scale: f32) -> Self {
         Self {
-            effect_flags: CHRONO_EFFECT_LIVE_BACKDROP | CHRONO_EFFECT_VARIABLE_BLUR,
+            effect_flags: CHRONO_EFFECT_LIVE_BACKDROP,
             perspective_m34: 0.0,
             rotate_x_deg: 0.0,
             rotate_y_deg: 0.0,
@@ -88,6 +89,21 @@ impl ChronoEffect {
             blur_radius,
             alpha_threshold: 0.5,
             backdrop_scale,
+        }
+    }
+
+    /// Convenience constructor for a `VariableBlurStyle` alpha-masked progressive blur (Filter tag 18).
+    #[inline]
+    pub const fn variable_blur(blur_radius: f32) -> Self {
+        Self {
+            effect_flags: CHRONO_EFFECT_VARIABLE_BLUR,
+            perspective_m34: 0.0,
+            rotate_x_deg: 0.0,
+            rotate_y_deg: 0.0,
+            translate_z: 0.0,
+            blur_radius,
+            alpha_threshold: 0.5,
+            backdrop_scale: 1.0,
         }
     }
 

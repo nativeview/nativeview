@@ -33,7 +33,7 @@ impl ChronoArchiveCompiler<'_> {
         let chunk_index = match self.variable_blur_mask_chunk {
             Some(idx) => idx,
             None => {
-                let png = generate_vertical_alpha_mask_png(4, 32, 0.0, 1.0);
+                let png = generate_vertical_alpha_mask_png(1, 64, 0.0, 1.0);
                 let idx = self.writer.push_dedup(png);
                 self.variable_blur_mask_chunk = Some(idx);
                 idx
@@ -42,8 +42,8 @@ impl ChronoArchiveCompiler<'_> {
         DlImage {
             chunk_index,
             scale: 1.0,
-            pixel_width: 4.0,
-            pixel_height: 32.0,
+            pixel_width: 1.0,
+            pixel_height: 64.0,
             mask_color: None,
         }
     }
@@ -56,24 +56,27 @@ impl ChronoArchiveCompiler<'_> {
         if let Some(ce) = scene.words_of::<ChronoEffect>(idx) {
             let flags = ChronoEffect::EFFECT_FLAGS.get(ce);
             if (flags & CHRONO_EFFECT_LIVE_BACKDROP) != 0 {
-                let radius = ChronoEffect::BLUR_RADIUS.get(ce).max(10.0);
-                let scale = ChronoEffect::BACKDROP_SCALE.get(ce).clamp(0.1, 1.0);
+                let radius = ChronoEffect::BLUR_RADIUS.get(ce).max(12.0);
+                let scale = ChronoEffect::BACKDROP_SCALE.get(ce).clamp(0.25, 1.0);
                 let mut filters = Vec::new();
+                filters.push(DlFilter::Saturation(1.85));
+                filters.push(DlFilter::Brightness(0.06));
                 if (flags & CHRONO_EFFECT_VARIABLE_BLUR) != 0 {
                     let mask = self.variable_blur_mask_image();
                     filters.push(DlFilter::VariableBlur {
                         radius,
-                        is_opaque: false,
-                        dither: false,
+                        is_opaque: true,
+                        dither: true,
                         mask,
                     });
                 } else {
-                    filters.push(DlFilter::Blur { radius, is_opaque: false, dither: false });
+                    // Match Apple's own `CABackdropLayer` recipe (`is_opaque: true, dither: true`)
+                    // so moving background elements blur smoothly with zero temporal shimmer.
+                    filters.push(DlFilter::Blur { radius, is_opaque: true, dither: true });
                 }
-                filters.push(DlFilter::Saturation(1.4));
                 return Some(DlContent::Backdrop {
                     scale,
-                    tint: ColorHdr::from_srgb_f32(1.0, 1.0, 1.0, 0.08),
+                    tint: ColorHdr::CLEAR,
                     filters,
                 });
             }
@@ -234,7 +237,7 @@ impl ChronoArchiveCompiler<'_> {
                     DlEffect::Filter(DlFilter::VariableBlur {
                         radius: blur_r,
                         is_opaque: false,
-                        dither: false,
+                        dither: true,
                         mask,
                     }),
                     node_items,
