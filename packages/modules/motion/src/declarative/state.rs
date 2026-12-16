@@ -342,13 +342,18 @@ impl NodeMotionState {
         Some(NvLayoutRect { x, y, width, height })
     }
 
-    /// The node's full publish override: exit hold, then transition channels, then keyframe
-    /// animations (`box_size` resolves percent translations), then the anchored rect and
-    /// scroll-driven values. `None` when nothing is overridden.
-    pub(super) fn compose_override(&self, box_size: [f32; 2]) -> Option<NodePublishOverride> {
+    /// The node's full publish override: exit hold, then non-offloaded transition channels, then
+    /// non-offloaded keyframe animations (`box_size` resolves percent translations), then the
+    /// anchored rect and scroll-driven values. `None` when nothing is overridden on CPU.
+    pub(super) fn compose_override(&self, box_size: [f32; 2], caps: u32) -> Option<NodePublishOverride> {
         let mut ov = self.exit_hold.unwrap_or_else(|| NodePublishOverride::new(self.id));
-        let (values, kf_mask) = self.keyframes.apply(self.current_values(), box_size, ChannelMask::ALL);
-        write_channels(&mut ov, self.channels.active_mask().union(kf_mask), &values);
+        let cpu_tr_mask = self
+            .channels
+            .active_mask()
+            .without(super::compositor::offloaded_transition_mask(self, caps));
+        let cpu_kf_only = ChannelMask::ALL.without(super::compositor::offloaded_keyframe_channels(self, caps));
+        let (values, kf_mask) = self.keyframes.apply(self.current_values(), box_size, cpu_kf_only);
+        write_channels(&mut ov, cpu_tr_mask.union(kf_mask), &values);
         if self.rect.is_active()
             && let Some(cur) = self.current_rect()
         {

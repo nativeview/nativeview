@@ -11,6 +11,7 @@ use crate::keyframes::{
 };
 use crate::spring::MotionPreference;
 
+use super::channel::next_track_generation;
 use super::node::{ChannelMask, ChannelValues};
 
 const ALL_BITS: u16 = KeyframeChannel::ALL_BITS;
@@ -20,9 +21,20 @@ const ALL_BITS: u16 = KeyframeChannel::ALL_BITS;
 struct Clock {
     id: Key64,
     elapsed_s: f64,
+    generation: u32,
 }
 
-const _: () = assert!(core::mem::size_of::<Clock>() == 16);
+/// Read-only snapshot of one `@keyframes` track inside [`KeyframePlayer`] for compositor offload.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KeyframeTrackView<'a> {
+    pub spec: AnimationSpecView<'a>,
+    pub elapsed_s: f64,
+    pub generation: u32,
+    pub filter: u16,
+    pub visible: bool,
+    pub running: bool,
+    pub paused: bool,
+}
 
 /// What one animation contributes under the current preference.
 #[derive(Debug, Clone, Copy)]
@@ -137,7 +149,11 @@ impl KeyframePlayer {
                 let id = spec.id();
                 // Each previous clock continues at most one animation.
                 let kept = self.previous.iter().position(|c| c.id == id).map(|i| self.previous.remove(i).elapsed_s);
-                self.clocks.push(Clock { id, elapsed_s: kept.unwrap_or(0.0) });
+                self.clocks.push(Clock {
+                    id,
+                    elapsed_s: kept.unwrap_or(0.0),
+                    generation: next_track_generation(),
+                });
             }
             self.previous.clear();
         }
@@ -155,9 +171,46 @@ impl KeyframePlayer {
             return KeyframeChange::default();
         }
         self.pref = pref;
+        for clock in &mut self.clocks {
+            clock.generation = next_track_generation();
+        }
         let before = self.visible;
         self.refresh();
         KeyframeChange { moved: true, ended: before.without(self.visible) }
+    }
+
+    /// Bumps generations of any tracks using percent translations so hosts pick up new box sizes.
+    pub(crate) fn bump_percent_generations(&mut self) {
+        if !self.percent || self.words.is_empty() {
+            return;
+        }
+        let view = AnimationsView::from_validated(&self.words);
+        for (spec, clock) in view.iter().zip(self.clocks.iter_mut()) {
+            if spec.translate_unit() == TranslateUnit::Percent {
+                clock.generation = next_track_generation();
+            }
+        }
+    }
+
+    /// Visits every keyframe track in list order with its resolved preference effect.
+    pub(crate) fn for_each_track(&self, mut f: impl FnMut(KeyframeTrackView<'_>)) {
+        let Some(view) = self.view() else {
+            return;
+        };
+        for (spec, clock) in view.iter().zip(&self.clocks) {
+            let e = effect_of(spec, clock.elapsed_s, self.pref);
+            let paused = spec.play_state() == AnimationPlayState::Paused
+                || (self.pref.is_reduced() && spec.reduced_motion() == ReducedMotionBehavior::Pause);
+            f(KeyframeTrackView {
+                spec,
+                elapsed_s: clock.elapsed_s,
+                generation: clock.generation,
+                filter: e.filter,
+                visible: e.progress.is_some(),
+                running: e.running,
+                paused,
+            });
+        }
     }
 
     fn refresh(&mut self) {

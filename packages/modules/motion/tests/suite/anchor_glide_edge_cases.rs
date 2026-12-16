@@ -530,6 +530,7 @@ fn c_abi_rejects_short_vtable_and_non_finite_rect_override() {
         priority: 10, demand: None, on_commit: None, tick: Some(dummy_tick), set_reduced_motion: None,
         has_publish_overrides: Some(always_has), take_publish_dirty: None, collect_publish_overrides: Some(emit_nan),
         on_scene_reset: None, destroy: None, on_layout: None, on_scroll: None, bind_waker: None,
+        set_compositor_anim_caps: None, collect_compositor_animations: None,
     };
     let mut view = NvSceneView::default();
     // SAFETY: `handle`, `vtable`, `boxed_node`, `buf`, and `view` are valid for the duration of this FFI sequence.

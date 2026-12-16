@@ -2,6 +2,8 @@
 //! [`TimedTransition`] over any [`ChannelValue`] (`f32`, premultiplied [`ColorRgba`],
 //! 7-axis [`Transform2D`]), with zero allocations.
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use nativeview_abi::ColorRgba;
 use nativeview_physics::EasingCurve;
 use nativeview_tables::transform::Transform2D;
@@ -10,6 +12,19 @@ use crate::clock::TimedTransition;
 use crate::interpolate::{lerp_color_rgba, lerp_f32, lerp_transform_2d};
 use crate::spring::{MotionPreference, SpringSpec, SpringState};
 use crate::table::TransitionSpec;
+
+static NEXT_TRACK_GEN: AtomicU32 = AtomicU32::new(1);
+
+/// Returns a non-zero monotonic generation ID for compositor-offloaded animation tracks.
+#[inline]
+pub(crate) fn next_track_generation() -> u32 {
+    let g = NEXT_TRACK_GEN.fetch_add(1, Ordering::Relaxed);
+    if g == 0 {
+        NEXT_TRACK_GEN.fetch_add(1, Ordering::Relaxed).max(1)
+    } else {
+        g
+    }
+}
 
 /// A value one [`ChannelAnim`] can animate: decomposes into independent spring axes and
 /// interpolates linearly for eased timed transitions.
@@ -162,8 +177,12 @@ enum Kind<V: ChannelValue> {
     Spring {
         spec: SpringSpec,
         springs: V::Springs,
+        initial_springs: V::Springs,
+        from: V,
         target: V,
         delay_s: f32,
+        initial_delay_s: f32,
+        elapsed_s: f32,
         reduced_motion_instant: bool,
     },
     Timed {
@@ -182,6 +201,7 @@ enum Kind<V: ChannelValue> {
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelAnim<V: ChannelValue> {
     kind: Kind<V>,
+    generation: u32,
     just_started: bool,
 }
 
@@ -222,11 +242,16 @@ impl<V: ChannelValue> ChannelAnim<V> {
             if springs.as_ref().iter().all(|s| s.is_settled(&spring)) {
                 return None;
             }
+            let start_val = V::from_springs(&springs);
             Kind::Spring {
                 spec: spring,
                 springs,
+                initial_springs: springs,
+                from: start_val,
                 target,
                 delay_s,
+                initial_delay_s: delay_s,
+                elapsed_s: 0.0,
                 reduced_motion_instant: spec.reduced_motion_instant,
             }
         } else {
@@ -239,7 +264,7 @@ impl<V: ChannelValue> ChannelAnim<V> {
             }
             Kind::Timed { from, to: target, timer }
         };
-        Some(Self { kind, just_started: true })
+        Some(Self { kind, generation: next_track_generation(), just_started: true })
     }
 
     /// The value to present this frame.
@@ -274,6 +299,73 @@ impl<V: ChannelValue> ChannelAnim<V> {
                 (settled / s.len() as f32).clamp(0.05, 1.0)
             }
         }
+    }
+
+    /// Monotonic generation ID bumped on every start or retarget.
+    #[inline]
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// Starting value at the last start or retarget.
+    #[inline]
+    pub fn from_value(&self) -> V {
+        match &self.kind {
+            Kind::Spring { from, .. } => *from,
+            Kind::Timed { from, .. } => *from,
+        }
+    }
+
+    /// Initial delay in milliseconds.
+    #[inline]
+    pub fn delay_ms(&self) -> f32 {
+        match &self.kind {
+            Kind::Spring { initial_delay_s, .. } => *initial_delay_s * 1000.0,
+            Kind::Timed { timer, .. } => timer.delay_s * 1000.0,
+        }
+    }
+
+    /// Elapsed time in milliseconds since start or retarget.
+    #[inline]
+    pub fn elapsed_ms(&self) -> f32 {
+        match &self.kind {
+            Kind::Spring { elapsed_s, .. } => *elapsed_s * 1000.0,
+            Kind::Timed { timer, .. } => timer.elapsed_s * 1000.0,
+        }
+    }
+
+    /// Timed transition parameters `(duration_ms, easing)`, or `None` for springs.
+    #[inline]
+    pub fn timed_params(&self) -> Option<(f32, EasingCurve)> {
+        match &self.kind {
+            Kind::Timed { timer, .. } => Some((timer.duration_s * 1000.0, timer.easing)),
+            Kind::Spring { .. } => None,
+        }
+    }
+
+    /// Spring parameters `(spec, initial_springs_at_start)`, or `None` for timed transitions.
+    #[inline]
+    pub fn spring_params(&self) -> Option<(SpringSpec, &[SpringState])> {
+        match &self.kind {
+            Kind::Spring { spec, initial_springs, .. } => Some((*spec, initial_springs.as_ref())),
+            Kind::Timed { .. } => None,
+        }
+    }
+
+    /// Remaining time until this channel settles, in milliseconds (at least `1` while active).
+    #[inline]
+    pub fn remaining_ms(&self) -> u32 {
+        let rem_s = match &self.kind {
+            Kind::Timed { timer, .. } => (timer.delay_s + timer.duration_s - timer.elapsed_s).max(0.0),
+            Kind::Spring { spec, springs, delay_s, .. } => {
+                let settle_s = springs
+                    .as_ref()
+                    .iter()
+                    .fold(0.0f32, |m, s| m.max(s.settle_duration_s(spec)));
+                (*delay_s + settle_s).max(0.0)
+            }
+        };
+        (rem_s * 1000.0).ceil().clamp(1.0, u32::MAX as f32) as u32
     }
 
     /// The live spring axes (value and velocity per axis), or `None` for eased transitions.
@@ -314,7 +406,10 @@ impl<V: ChannelValue> ChannelAnim<V> {
             return (false, false);
         }
         match &mut self.kind {
-            Kind::Spring { spec, springs, target, delay_s, .. } => {
+            Kind::Spring { spec, springs, target, delay_s, elapsed_s, .. } => {
+                if dt_s.is_finite() && dt_s > 0.0 {
+                    *elapsed_s += dt_s;
+                }
                 let dt = consume_delay(delay_s, dt_s);
                 if dt <= 0.0 {
                     return (false, false);

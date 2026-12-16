@@ -167,6 +167,13 @@ impl DeclarativeMotionTickHook {
         }
         // Percent keyframe translations follow the new box sizes on the next publish.
         if self.keyframes_use_box_size() {
+            if self.compositor_anim_caps != 0 {
+                for &idx in &self.keyframe_slots {
+                    if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
+                        state.keyframes.bump_percent_generations();
+                    }
+                }
+            }
             self.publish_dirty = true;
         }
     }

@@ -6,7 +6,10 @@ use nativeview_abi::{
     NvCommitView, NvLayoutRect, NvScrollContainer, NvScrollOffset, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM,
     NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
-use nativeview_engine::{AppTickHook, FrameTickHook, PublishOverrideSink, TickDemand, TickHookWaker, TickPriority};
+use nativeview_engine::{
+    AppTickHook, CompositorAnimSink, FrameTickHook, PublishOverrideSink, TickDemand, TickHookWaker,
+    TickPriority,
+};
 
 use super::source::CommitViewSource;
 use super::{CommitChangeSlices, DeclarativeMotionTickHook};
@@ -46,7 +49,8 @@ impl AppTickHook for DeclarativeMotionTickHook {
         // Commit views carry no "resources redefined" list: re-read keyframe words (0 allocs and
         // no state change when they are unchanged).
         self.refresh_all_keyframes(&src);
-        FrameTickHook::demand(self)
+        let d = FrameTickHook::demand(self);
+        self.record_demand(d)
     }
 
     fn on_layout(&mut self, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
@@ -56,25 +60,39 @@ impl AppTickHook for DeclarativeMotionTickHook {
         let demand = self.sync_layout_rects(rects, box_kinds, flags);
         self.cache_scroll_layout(rects, box_kinds);
         self.projection_layout_cached(rects, box_kinds, flags);
-        demand.merge(FrameTickHook::demand(self))
+        let d = demand.merge(FrameTickHook::demand(self));
+        self.record_demand(d)
     }
 
     fn on_scroll(&mut self, offsets: &[NvScrollOffset], containers: &[NvScrollContainer]) -> TickDemand {
         self.projection_scroll(offsets);
-        self.sync_scroll_offsets_cached_parents(offsets, containers).merge(FrameTickHook::demand(self))
+        let d = self
+            .sync_scroll_offsets_cached_parents(offsets, containers)
+            .merge(FrameTickHook::demand(self));
+        self.record_demand(d)
     }
 
     /// Advances active animation slots without a `NodeStore`.
     fn tick(&mut self, dt_s: f32, _now_ms: u64) -> TickDemand {
+        let woken_early = self.shared.has_commands.load(std::sync::atomic::Ordering::Acquire)
+            || self.shared.preference().is_reduced() != self.last_applied_reduced;
         self.drain_storeless_commands();
         self.sync_pending_reduced_motion();
         self.projection_tick(dt_s);
-        self.step_active_slots(dt_s, |_| true).merge(FrameTickHook::demand(self))
+        let d = self
+            .step_active_slots(dt_s, woken_early, |_| true)
+            .merge(FrameTickHook::demand(self));
+        self.record_demand(d)
     }
 
     #[inline]
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
         FrameTickHook::set_reduced_motion(self, reduced)
+    }
+
+    #[inline]
+    fn set_compositor_anim_caps(&mut self, caps: u32) -> TickDemand {
+        FrameTickHook::set_compositor_anim_caps(self, caps)
     }
 
     #[inline]
@@ -101,6 +119,10 @@ impl AppTickHook for DeclarativeMotionTickHook {
                 out.settled(id, mask);
             }
         }
+    }
+
+    fn collect_compositor_animations(&mut self, out: &mut CompositorAnimSink<'_>) {
+        self.for_each_compositor_animation(|anim, kfs| out.emit(anim, kfs));
     }
 
     #[inline]

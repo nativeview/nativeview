@@ -10,6 +10,7 @@
 
 mod c_abi_bridge;
 mod commands;
+mod compositor;
 mod keyframes;
 mod layout;
 mod presence;
@@ -22,7 +23,9 @@ mod state;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::{NodeId, NvLayoutRect, NvScrollContainer, NvScrollOffset};
+use nativeview_abi::{
+    NodeId, NvAnimKeyframe, NvLayoutRect, NvScrollContainer, NvScrollOffset, NV_COMP_ANIM_CAP_ALL,
+};
 use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, SlotWaker, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
@@ -59,6 +62,9 @@ pub struct DeclarativeMotionTickHook {
     scroll_eval_layout_epoch: u64,
     scroll_specs_dirty: bool,
     last_applied_reduced: bool,
+    compositor_anim_caps: u32,
+    pending_after_ms: Option<u32>,
+    keyframe_scratch: Vec<NvAnimKeyframe>,
     settled_visual: Vec<NodeId>,
     settled_transform: Vec<NodeId>,
     settled_typography: Vec<NodeId>,
@@ -110,6 +116,9 @@ impl DeclarativeMotionTickHook {
             scroll_eval_layout_epoch: 0,
             scroll_specs_dirty: false,
             last_applied_reduced: preference.is_reduced(),
+            compositor_anim_caps: 0,
+            pending_after_ms: None,
+            keyframe_scratch: Vec::new(),
             settled_visual: Vec::new(),
             settled_transform: Vec::new(),
             settled_typography: Vec::new(),
@@ -394,48 +403,13 @@ impl DeclarativeMotionTickHook {
         self.demand()
     }
 
-    fn step_active_slots(&mut self, dt_s: f32, is_live: impl Fn(NodeId) -> bool) -> TickDemand {
-        if self.active_slots.is_empty() {
-            return TickDemand::Idle;
-        }
-        let pref = self.shared.preference();
-        let mut i = 0usize;
-        while i < self.active_slots.len() {
-            let idx = self.active_slots[i];
-            let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
-                self.active_slots.swap_remove(i);
-                continue;
-            };
-            if !is_live(state.id) {
-                self.untrack_slot(idx, false);
-                continue;
-            }
-            let id = state.id;
-            let (moved, settled, rect_settled) = state.step(dt_s, pref);
-            if moved {
-                self.publish_dirty = true;
-            }
-            let settled_exit = state.settled_presence_exit();
-            if settled_exit.is_some() {
-                state.presence_exit_reported = true;
-            }
-            let still_active = state.has_active();
-            let now_holding_exit = state.exit_hold.is_some() && !state.in_exit_hold_list;
-            if !still_active {
-                state.in_active_list = false;
-                self.active_slots.swap_remove(i);
-            } else {
-                i += 1;
-            }
-            self.emit_settled(id, settled, rect_settled);
-            if let Some(token) = settled_exit {
-                crate::presence::settle_exit(token);
-            }
-            if now_holding_exit {
-                self.mark_exit_hold_slot(idx);
-            }
-        }
-        self.demand()
+    #[inline]
+    pub(super) fn record_demand(&mut self, d: TickDemand) -> TickDemand {
+        self.pending_after_ms = match d.normalize() {
+            TickDemand::AfterMs(ms) => Some(ms),
+            _ => None,
+        };
+        d
     }
 }
 
@@ -464,15 +438,14 @@ impl FrameTickHook for DeclarativeMotionTickHook {
 
     #[inline]
     fn demand(&self) -> TickDemand {
-        if !self.active_slots.is_empty()
-            || self.projection.needs_tick()
+        if self.projection.needs_tick()
             || !self.pending_projection.is_empty()
             || self.shared.has_commands.load(Ordering::Acquire)
             || self.shared.preference().is_reduced() != self.last_applied_reduced
         {
             TickDemand::NextFrame
         } else {
-            TickDemand::Idle
+            self.active_slots_demand()
         }
     }
 
@@ -482,7 +455,20 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.sync_scroll_reduced_motion(reduced);
         self.sync_keyframe_preference(MotionPreference::from_reduced_motion(reduced));
         self.projection_preference(MotionPreference::from_reduced_motion(reduced));
-        self.demand()
+        let d = self.demand();
+        self.record_demand(d)
+    }
+
+    fn set_compositor_anim_caps(&mut self, caps: u32) -> TickDemand {
+        let masked = caps & NV_COMP_ANIM_CAP_ALL;
+        if self.compositor_anim_caps != masked {
+            self.compositor_anim_caps = masked;
+            if !self.active_slots.is_empty() || !self.keyframe_slots.is_empty() {
+                self.publish_dirty = true;
+            }
+        }
+        let d = self.demand();
+        self.record_demand(d)
     }
 
     fn on_commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> TickDemand {
@@ -518,14 +504,16 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             }
             self.refresh_all_keyframes(store);
         }
-        self.demand()
+        let d = self.demand();
+        self.record_demand(d)
     }
 
     fn on_layout(&mut self, store: &NodeStore, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
         let demand = self.sync_layout_rects(rects, box_kinds, flags);
         self.cache_scroll_layout(rects, box_kinds);
         self.projection_layout(store, rects, box_kinds, flags);
-        demand.merge(FrameTickHook::demand(self))
+        let d = demand.merge(FrameTickHook::demand(self));
+        self.record_demand(d)
     }
 
     fn on_scroll(
@@ -535,16 +523,23 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         scroll_containers: &[NvScrollContainer],
     ) -> TickDemand {
         self.projection_scroll(scroll_offsets);
-        self.sync_scroll_offsets(scroll_offsets, scroll_containers, |id| store.parent(id))
-            .merge(FrameTickHook::demand(self))
+        let d = self
+            .sync_scroll_offsets(scroll_offsets, scroll_containers, |id| store.parent(id))
+            .merge(FrameTickHook::demand(self));
+        self.record_demand(d)
     }
 
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
+        let woken_early = self.shared.has_commands.load(Ordering::Acquire)
+            || self.shared.preference().is_reduced() != self.last_applied_reduced;
         let store = tx.store();
         self.drain_commands(store);
         self.sync_pending_reduced_motion();
         self.projection_tick(dt_s);
-        self.step_active_slots(dt_s, |id| store.is_live(id)).merge(FrameTickHook::demand(self))
+        let d = self
+            .step_active_slots(dt_s, woken_early, |id| store.is_live(id))
+            .merge(FrameTickHook::demand(self));
+        self.record_demand(d)
     }
 
     #[inline]
@@ -567,6 +562,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
 
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
         self.for_each_override(|ov| out.entries.push(ov));
+        self.for_each_compositor_animation(|anim, kfs| out.push_compositor_animation(*anim, kfs));
         self.drain_projection_settled(|id| {
             out.settled_visual.push(id);
             out.settled_transform.push(id);
@@ -602,6 +598,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         // scene before its first commit only skips that entry animation.
         self.store_commands.clear();
         self.discard_queued_commands();
+        self.pending_after_ms = None;
         self.publish_dirty = false;
     }
 

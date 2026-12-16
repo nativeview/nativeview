@@ -17,6 +17,7 @@ mod node;
 mod rect;
 
 pub use channel::{ChannelAnim, ChannelValue, ColorAnim, ScalarAnim, TransformAnim};
+pub(crate) use keyframes::KeyframeTrackView;
 pub use keyframes::{KeyframeChange, KeyframePlayer};
 pub use node::{
     Channel, ChannelMask, ChannelStep, ChannelValues, NodeChannels, RetargetOutcome, SettledGroups,
