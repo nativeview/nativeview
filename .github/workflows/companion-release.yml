@@ -730,86 +730,14 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # Store submission has its own outcome so it cannot block the GitHub release.
+  # Store submission does not gate the GitHub release.
   submit-windows-store:
-    name: Submit Windows Companion to Microsoft Store
     needs: [verify-and-codegen, build-windows]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
-    runs-on: windows-latest
-    permissions: {}
-    steps:
-      - name: Check optional Microsoft Store submission config
-        id: msstore-config
-        shell: pwsh
-        env:
-          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
-          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
-          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
-          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
-          MSSTORE_APP_ID: ${{ secrets.MSSTORE_APP_ID }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $hasCreds = (
-            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_TENANT_ID) -and
-            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_SELLER_ID) -and
-            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_ID) -and
-            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_SECRET) -and
-            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_APP_ID)
-          )
-          if ($hasCreds) {
-            "upload=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          } else {
-            Write-Host "::notice::MSSTORE_* secrets unset; skipping Microsoft Store submission."
-            "upload=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          }
-
-      - name: Download Windows Companion package
-        if: steps.msstore-config.outputs.upload == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: companion-windows
-          path: dist/companion-windows
-
-      - name: Setup Microsoft Store CLI
-        if: steps.msstore-config.outputs.upload == 'true'
-        uses: microsoft/microsoft-store-apppublisher@v1.1
-        with:
-          version: v0.4.5
-
-      - name: Submit Windows Companion (.msix) to Microsoft Store
-        if: steps.msstore-config.outputs.upload == 'true'
-        shell: pwsh
-        env:
-          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
-          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
-          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
-          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
-          MSSTORE_APP_ID: ${{ secrets.MSSTORE_APP_ID }}
-          MSSTORE_FLIGHT_ID: ${{ secrets.MSSTORE_FLIGHT_ID }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-
-          $msix = Get-ChildItem "dist/companion-windows" -Filter "*.msix" | Select-Object -First 1
-          if (-not $msix) {
-            throw "No .msix package found in dist/companion-windows for Microsoft Store submission."
-          }
-
-          msstore reconfigure `
-            --tenantId $env:MSSTORE_TENANT_ID `
-            --sellerId $env:MSSTORE_SELLER_ID `
-            --clientId $env:MSSTORE_CLIENT_ID `
-            --clientSecret $env:MSSTORE_CLIENT_SECRET
-
-          $publishArgs = @(
-            "publish",
-            $msix.FullName,
-            "--appId", $env:MSSTORE_APP_ID
-          )
-          if (-not [string]::IsNullOrWhiteSpace($env:MSSTORE_FLIGHT_ID)) {
-            $publishArgs += @("--flightId", $env:MSSTORE_FLIGHT_ID)
-          }
-          & msstore @publishArgs
+    permissions:
+      contents: read
+    uses: ./.github/workflows/companion-store.yml
+    secrets: inherit
 
   # ---------------------------------------------------------------------------
   # Stage 2e: Linux AppImage (x86_64 + aarch64, GPG .asc or unsigned fallback)

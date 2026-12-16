@@ -1,0 +1,130 @@
+name: Companion Microsoft Store
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published Companion release tag to submit (for example companion-v0.1.0)
+        required: true
+        type: string
+
+# Serialize submissions so they cannot compete for the same Partner Center draft.
+concurrency:
+  group: companion-microsoft-store
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    name: Submit Windows Companion to Microsoft Store
+    runs-on: windows-latest
+    steps:
+      - name: Check optional Microsoft Store submission config
+        id: msstore-config
+        shell: pwsh
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          MSSTORE_APP_ID: ${{ secrets.MSSTORE_APP_ID }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $hasCreds = (
+            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_TENANT_ID) -and
+            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_SELLER_ID) -and
+            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_ID) -and
+            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_SECRET) -and
+            -not [string]::IsNullOrWhiteSpace($env:MSSTORE_APP_ID)
+          )
+          if ($hasCreds) {
+            "upload=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Write-Host "::notice::MSSTORE_* secrets unset; skipping Microsoft Store submission."
+            "upload=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Download Windows Companion package
+        if: steps.msstore-config.outputs.upload == 'true' && inputs.release_tag == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: companion-windows
+          path: dist/companion-windows
+
+      - name: Download the published Windows package
+        if: steps.msstore-config.outputs.upload == 'true' && inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          if ($env:RELEASE_TAG -cnotmatch '^companion-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$') {
+            throw "Expected a companion-v release tag."
+          }
+          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json isDraft,tagName | ConvertFrom-Json
+          if ($release.isDraft -or $release.tagName -cne $env:RELEASE_TAG) {
+            throw "The requested tag must identify a published Companion release."
+          }
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --dir dist/companion-windows --pattern "*.msix" --pattern "SHA256SUMS-companion.txt"
+
+      - name: Setup Microsoft Store CLI
+        if: steps.msstore-config.outputs.upload == 'true'
+        uses: microsoft/microsoft-store-apppublisher@v1.1
+        with:
+          version: v0.4.5
+
+      - name: Submit Windows Companion (.msix) to Microsoft Store
+        if: steps.msstore-config.outputs.upload == 'true'
+        shell: pwsh
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          MSSTORE_APP_ID: ${{ secrets.MSSTORE_APP_ID }}
+          MSSTORE_FLIGHT_ID: ${{ secrets.MSSTORE_FLIGHT_ID }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          $packages = @(Get-ChildItem "dist/companion-windows" -File -Filter "*.msix")
+          if ($packages.Count -ne 1) {
+            throw "Expected exactly one MSIX package for Microsoft Store submission."
+          }
+          $msix = $packages[0]
+
+          if ($env:RELEASE_TAG) {
+            $pattern = '^([a-fA-F0-9]{64})\s+\*?' + [regex]::Escape($msix.Name) + '$'
+            $checksums = @(Select-String -Path "dist/companion-windows/SHA256SUMS-companion.txt" -Pattern $pattern)
+            $actual = (Get-FileHash -LiteralPath $msix.FullName -Algorithm SHA256).Hash
+            if ($checksums.Count -ne 1 -or $checksums[0].Matches[0].Groups[1].Value -ine $actual) {
+              throw "The published MSIX does not match the release checksum."
+            }
+          }
+
+          msstore reconfigure `
+            --tenantId $env:MSSTORE_TENANT_ID `
+            --sellerId $env:MSSTORE_SELLER_ID `
+            --clientId $env:MSSTORE_CLIENT_ID `
+            --clientSecret $env:MSSTORE_CLIENT_SECRET
+
+          $publishArgs = @(
+            "publish",
+            $msix.FullName,
+            "--appId", $env:MSSTORE_APP_ID
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:MSSTORE_FLIGHT_ID)) {
+            $publishArgs += @("--flightId", $env:MSSTORE_FLIGHT_ID)
+          }
+          & msstore @publishArgs
