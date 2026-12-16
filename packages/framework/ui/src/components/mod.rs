@@ -73,8 +73,8 @@ pub use layout::disclosure;
 #[cfg(feature = "button")]
 pub use layout::tabs;
 pub use layout::{
-    collapsible, dock, foldable, keyboard_avoiding, navbar, safe_area, split_pane,
-    split_pane_state, titlebar,
+    collapsible, dock, foldable, keyboard_accessory, keyboard_avoiding, keyboard_sticky,
+    keyboard_toolbar, navbar, safe_area, split_pane, split_pane_state, titlebar,
 };
 pub use titlebar::{use_titlebar_insets, TitlebarInsetsProvider, WindowTitlebar};
 pub use foldable::{
@@ -216,9 +216,18 @@ pub use suggestions::{
 pub use interactive::{
     active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,
 };
+pub use keyboard_accessory::{
+    is_accessory_visible, AccessoryVisibility, KeyboardAccessoryView,
+};
 pub use keyboard_avoiding::{
-    effective_bottom_inset, use_effective_bottom_inset, use_keyboard_insets, KeyboardAvoidingView,
-    KeyboardInsetFlags, KeyboardInsets,
+    effective_bottom_inset, use_effective_bottom_inset, use_keyboard_accessory_inset,
+    use_keyboard_insets, KeyboardAccessoryInset, KeyboardAvoidingView, KeyboardInsetFlags,
+    KeyboardInsets,
+};
+pub use keyboard_sticky::{keyboard_sticky_bottom_offset, KeyboardStickyView};
+pub use keyboard_toolbar::{
+    KeyboardToolbar, KeyboardToolbarContent, KeyboardToolbarDone, KeyboardToolbarNext,
+    KeyboardToolbarPrev,
 };
 pub use safe_area::{
     use_safe_area_insets, use_window_safe_area_insets, AppShell, SafeArea, SafeAreaEdges,

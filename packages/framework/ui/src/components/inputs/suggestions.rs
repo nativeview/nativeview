@@ -272,7 +272,12 @@ fn default_suggestion_chip(
                 .role(AriaRole::Option)
                 .label(move || row_sig.get().1.label),
         )
-        .with(InteractionProps::new().focusable(true).tab_index(0i16))
+        .with(
+            InteractionProps::new()
+                .focusable(true)
+                .tab_index(0i16)
+                .keep_focus_on_press(true),
+        )
         .on_event::<nativeview_tables::tables::Interaction>(
             InteractionEvent::Press,
             move |_| {

@@ -1,17 +1,58 @@
-//! Reactive soft-keyboard inset hooks ([`use_keyboard_insets`], [`use_effective_bottom_inset`])
-//! and [`KeyboardAvoidingView`] layout container built directly on `nativeview_interop::traits::use_trait`.
+//! Reactive soft-keyboard inset hooks ([`use_keyboard_insets`], [`use_keyboard_accessory_inset`],
+//! [`use_effective_bottom_inset`]), [`KeyboardAccessoryInset`] coordination context, and
+//! [`KeyboardAvoidingView`] layout container built directly on `nativeview_interop::traits::use_trait`.
 
 use nativeview_abi::EdgeInsets;
 pub use nativeview_interop::traits::{
     effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets, SafeAreaEdges, SafeAreaInsets,
 };
 use nativeview_interop::traits::use_trait;
+use nativeview_reactive::{try_use_context, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_view::{
     component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TraitValueScope, View,
 };
 
 use crate::components::layout::safe_area::use_safe_area_insets;
+
+/// Clamps non-finite or negative inset values to `0.0`.
+#[inline]
+pub(crate) fn sanitize_inset(value: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        0.0
+    }
+}
+
+/// Reactive context carrying the vertical height (in logical points/dp) reserved at the bottom of
+/// the viewport by an enclosing [`crate::KeyboardAccessoryView`].
+///
+/// Defaults to `0.0` when no [`crate::KeyboardAccessoryView`] is active in scope.
+#[derive(Debug, Clone, Copy)]
+pub struct KeyboardAccessoryInset {
+    height: LocalSignal<f32>,
+}
+
+impl KeyboardAccessoryInset {
+    /// Creates a new [`KeyboardAccessoryInset`] backed by a reactive [`LocalSignal`].
+    #[inline]
+    pub const fn new(height: LocalSignal<f32>) -> Self {
+        Self { height }
+    }
+
+    /// Reads the current sanitized accessory height (`>= 0.0`, finite) reactively.
+    #[inline]
+    pub fn get(self) -> f32 {
+        sanitize_inset(self.height.get())
+    }
+
+    /// Returns the underlying reactive signal.
+    #[inline]
+    pub const fn signal(self) -> LocalSignal<f32> {
+        self.height
+    }
+}
 
 /// Subscribes strictly to the [`KeyboardInsets`] trait from the nearest trait scope
 /// (zero re-renders on unrelated trait updates).
@@ -20,14 +61,21 @@ pub fn use_keyboard_insets() -> KeyboardInsets {
     use_trait::<KeyboardInsets>()
 }
 
+/// Returns the reactive bottom inset (in logical points/dp) reserved by any enclosing
+/// [`crate::KeyboardAccessoryView`], or `0.0` when no accessory is visible or mounted.
+#[inline]
+pub fn use_keyboard_accessory_inset() -> f32 {
+    try_use_context::<KeyboardAccessoryInset>().map_or(0.0, KeyboardAccessoryInset::get)
+}
+
 /// Computes the reactive effective bottom inset (in logical points/dp) from the active
-/// [`SafeAreaInsets`] and [`KeyboardInsets`] traits using [`effective_bottom_inset`], reading the
-/// host-reported [`KeyboardInsets::os_adjusts_resize`] flag automatically.
+/// [`SafeAreaInsets`], [`KeyboardInsets`], and any enclosing [`KeyboardAccessoryInset`], reading
+/// the host-reported [`KeyboardInsets::os_adjusts_resize`] flag automatically.
 #[inline]
 pub fn use_effective_bottom_inset() -> f32 {
     let safe_area = use_trait::<SafeAreaInsets>();
     let keyboard = use_keyboard_insets();
-    effective_bottom_inset(safe_area.bottom, keyboard)
+    effective_bottom_inset(safe_area.bottom, keyboard) + use_keyboard_accessory_inset()
 }
 
 /// Flex column container that automatically applies bottom padding matching the effective soft
@@ -68,13 +116,9 @@ pub fn KeyboardAvoidingView(
             } else {
                 0.0
             };
-            let extra_raw = extra_bottom_padding.get();
-            let extra = if extra_raw.is_finite() {
-                extra_raw.max(0.0)
-            } else {
-                0.0
-            };
-            let bottom = effective_bottom_inset(safe_bottom, keyboard) + extra;
+            let extra = sanitize_inset(extra_bottom_padding.get());
+            let accessory = use_keyboard_accessory_inset();
+            let bottom = effective_bottom_inset(safe_bottom, keyboard) + accessory + extra;
 
             TypedStyle::new()
                 .flex_col()
