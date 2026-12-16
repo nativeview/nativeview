@@ -65,6 +65,7 @@ fn main() {
 - **Controlled text & selection** using `value_gen` and `selection_gen` counters alongside directional UTF-8 `TextSelection` and UTF-8 ↔ UTF-16 helpers.
 - **IME composition lifecycle** via `CompositionStart`, `CompositionUpdate`, and `CompositionEnd` events.
 - **Inline styled spans** (`TextInputSpans`) for foreground color, background highlight, font weight (`1..=1000`), italic, underline, strikethrough, and monospace ranges.
+- **Conversation context** (`ConversationContext`) for messaging and mail reply history, forwarded to iOS 18.4+ `UIConversationContext`, Android `TextClassifier`, and `SuggestionBar` / `SmartReplyBar`, and automatically suppressed on password fields.
 - **Validation & accessibility fields** (`required`, `read_only`, `min_length`, `max_length`, `pattern`, and semantic roles/labels).
 
 ## Supported Platforms
@@ -104,5 +105,10 @@ fn main() {
     title="Testing & Platforms"
     href="/modules/text-input/testing-and-platforms"
     description="Write headless Rust tests with EventBatchBuf and CountingAlloc, register Web and Skia host systems, and review per-platform behavior."
+  />
+  <Card
+    title="Conversation Context & Replies"
+    href="/modules/text-input/conversation-context"
+    description="Attach messaging and mail ConversationContext threads to TextInput, enforce password suppression, and wire platform smart replies."
   />
 </Cards>

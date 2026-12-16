@@ -490,4 +490,6 @@ mod mdx_doctests {
     mod selection_ime_and_spans {}
     #[doc = include_str!("../docs/testing-and-platforms.mdx")]
     mod testing_and_platforms {}
+    #[doc = include_str!("../docs/conversation-context.mdx")]
+    mod conversation_context {}
 }

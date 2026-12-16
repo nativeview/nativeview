@@ -1,0 +1,233 @@
+---
+title: "Conversation Context & Replies"
+description: "Attach messaging and mail ConversationContext threads to TextInput for iOS 18.4+ UIConversationContext, Android TextClassifier smart replies, and cross-platform SuggestionBar workflows."
+order: 4
+---
+
+# Conversation Context & Replies
+
+`ConversationContext` attaches recent messaging or email history to a `TextInput` so OS keyboards, writing tools, and on-device reply engines can suggest context-aware replies. The payload is stored as a flat `NodeStore` resource (`nv.res.conversation_context`) with `xxh64` integrity verification and decoded with zero heap allocations via `ConversationContextView`.
+
+## Messaging Threads
+
+Start a chat or SMS thread with `ConversationContext::message(thread_id)`. Register the local user with `.me(id, display_name)`, other participants with `.participant(id, display_name)`, and chronological messages with `.say(sender_id, text)` or explicit `.entry(ConversationEntry::new(...))` records. Use `.is_junk(true)` to mark spam/junk threads.
+
+```rust
+use nativeview_store::FlatResource;
+use nativeview_text_input::{
+    ConversationContext, ConversationContextView, ConversationEntry, ConversationKind,
+};
+
+fn main() {
+    let ctx = ConversationContext::message("lunch-thread")
+        .me("u_me", "Alex")
+        .participant("u_sam", "Sam")
+        .primary_recipient("u_sam")
+        .is_junk(false)
+        .say("u_sam", "Are we still on for lunch at 12:30?")
+        .say("u_me", "Yep! Where should we go?")
+        .entry(
+            ConversationEntry::new("msg-3", "u_sam", "Should we grab ramen or tacos?")
+                .sent_at_unix_ms(1_744_000_000_000)
+                .reply_to("lunch-thread")
+                .primary_recipient("u_me"),
+        );
+
+    let mut words = Vec::new();
+    assert!(ctx.write_words(&mut words));
+
+    let view = ConversationContextView::decode(&words).expect("valid conversation context");
+    assert_eq!(view.kind(), ConversationKind::Message);
+    assert_eq!(view.thread_id(), "lunch-thread");
+    assert!(!view.is_junk());
+    assert_eq!(view.participant_count(), 2);
+    assert_eq!(view.entry_count(), 3);
+
+    let last = view.entries().last().expect("third entry");
+    assert_eq!(last.entry_id, "msg-3");
+    assert_eq!(last.text, "Should we grab ramen or tacos?");
+    assert_eq!(last.reply_thread_id, Some("lunch-thread"));
+}
+```
+
+`.say(...)` generates a deterministic `entry_id` from the thread ID, index, sender, and message text. Use `.entry(ConversationEntry::new(...))` when you need explicit IDs, Unix timestamps (`sent_at_unix_ms`), inline sub-thread replies (`reply_to`), or per-entry recipients (`primary_recipient` / `primary_recipients`).
+
+## Mail Threads
+
+Start an email thread with `ConversationContext::mail(thread_id)` and configure mail-specific metadata: `.response_subject(...)`, `.response_has_custom_signature(...)`, `.primary_recipient(...)`, and `.secondary_recipient(...)` (CC/BCC).
+
+```rust
+use nativeview_store::FlatResource;
+use nativeview_text_input::{ConversationContext, ConversationContextView, ConversationKind};
+
+fn main() {
+    let mail = ConversationContext::mail("mail-q3-plan")
+        .response_subject("Re: Q3 Release Schedule")
+        .response_has_custom_signature(true)
+        .me("alex@example.com", "Alex Rivera")
+        .participant("jordan@example.com", "Jordan Lee")
+        .primary_recipient("jordan@example.com")
+        .secondary_recipient("eng-leads@example.com")
+        .say("jordan@example.com", "Can we cut the release branch on Thursday?");
+
+    let mut words = Vec::new();
+    assert!(mail.write_words(&mut words));
+
+    let view = ConversationContextView::decode(&words).expect("valid mail context");
+    assert_eq!(view.kind(), ConversationKind::Mail);
+    assert_eq!(view.response_subject(), "Re: Q3 Release Schedule");
+    assert!(view.response_has_custom_signature());
+    assert_eq!(
+        view.secondary_recipient_identifiers().collect::<Vec<_>>(),
+        vec!["eng-leads@example.com"]
+    );
+}
+```
+
+## Attaching `conversation_context` to `TextInput`
+
+### In `NodeStore`
+
+Pass `Some(&ctx)` to `.conversation_context(...)` on a `TextInput` row editor, and read it back through `effective_conversation_context(&store, row)`:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{effective_conversation_context, ConversationContext, TextInput};
+
+fn main() {
+    let ctx = ConversationContext::message("dm-42")
+        .me("u_me", "Alex")
+        .participant("u_sam", "Sam")
+        .say("u_sam", "On my way!");
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<TextInput>(node)
+        .placeholder("Reply to Sam")
+        .conversation_context(Some(&ctx));
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<TextInput>(node).expect("text input row");
+    let view = effective_conversation_context(&store, row).expect("context attached");
+    assert_eq!(view.thread_id(), "dm-42");
+    assert_eq!(view.entry_count(), 1);
+}
+```
+
+### In `nativeview-ui` (`Input` and `NativeTextInput`)
+
+Both `Input` and `NativeTextInput` accept a reactive `conversation_context` prop (`OptProp<ConversationContext>`). Pair either component with `SmartReplyBar` (built on `nativeview-ai` and `SuggestionBar`) to render reply chips on platforms without native keyboard suggestions, or use `SmartReplyDisplayMode::Always` to show chips everywhere:
+
+```rust,ignore
+use nativeview_text_input::ConversationContext;
+use nativeview_ui::{
+    Input, NativeTextInput, SmartReplyBar, SmartReplyDisplayMode, SuggestionItem,
+};
+use nativeview_view::{component, view, LocalSignal, View};
+
+#[component]
+pub fn ChatReplyComposer() -> impl View {
+    let draft = LocalSignal::new(String::new());
+    let value_gen = LocalSignal::new(0u32);
+
+    let thread = || {
+        ConversationContext::message("lunch-thread")
+            .me("u_me", "Alex")
+            .participant("u_sam", "Sam")
+            .say("u_sam", "Should we grab ramen or tacos?")
+    };
+
+    view! {
+        SmartReplyBar(
+            display_mode: SmartReplyDisplayMode::Auto,
+            context: move || Some(thread()),
+            on_select: move |item: SuggestionItem| {
+                draft.set(item.value);
+                value_gen.set(value_gen.peek().wrapping_add(1));
+            },
+        )
+        // High-level themed Input:
+        Input(
+            label: "Reply",
+            placeholder: "Message Sam…",
+            value: move || draft.get(),
+            value_gen: move || value_gen.get(),
+            conversation_context: move || Some(thread()),
+            on_change: move |next: String| draft.set(next),
+        )
+        // Or low-level NativeTextInput directly:
+        NativeTextInput(
+            accessibility_label: "Quick reply",
+            value: move || draft.get(),
+            value_gen: move || value_gen.get(),
+            conversation_context: move || Some(thread()),
+            on_change: move |next: String| draft.set(next),
+        )
+    }
+}
+```
+
+Wrap a subtree in `AiProviderScope` to supply a custom `nativeview_ai::AiProvider` or `AiRouter`; without one, `SmartReplyBar` uses `AiRouter::default_smart_reply`.
+
+## Automatic Password-Field Suppression
+
+`effective_conversation_context(&store, row)` returns `None` (and `effective_conversation_context_id(row)` returns `ResourceId::NONE`) whenever `is_password_input(row)` is `true` — whether triggered by `secure(true)` or `input_kind(InputKind::Password)`. Every native platform leaf enforces the same rule before decoding or forwarding the resource, so password fields never expose conversation context to OS keyboards or on-device AI.
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{
+    effective_conversation_context, is_password_input, ConversationContext, InputKind, TextInput,
+};
+
+fn main() {
+    let ctx = ConversationContext::message("dm-1")
+        .me("me", "Me")
+        .say("other", "Can you confirm?");
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let normal = tx.create();
+    let secure_field = tx.create();
+    let password_kind = tx.create();
+    tx.set_children(NodeId::ROOT, &[normal, secure_field, password_kind]);
+
+    tx.edit::<TextInput>(normal).conversation_context(Some(&ctx));
+    tx.edit::<TextInput>(secure_field)
+        .secure(true)
+        .conversation_context(Some(&ctx));
+    tx.edit::<TextInput>(password_kind)
+        .input_kind(InputKind::Password)
+        .conversation_context(Some(&ctx));
+    tx.commit_into(&mut ChangeSet::default());
+
+    let normal_row = store.try_row::<TextInput>(normal).expect("normal");
+    let secure_row = store.try_row::<TextInput>(secure_field).expect("secure");
+    let pw_row = store.try_row::<TextInput>(password_kind).expect("password");
+
+    assert!(!is_password_input(normal_row));
+    assert!(effective_conversation_context(&store, normal_row).is_some());
+
+    assert!(is_password_input(secure_row));
+    assert!(effective_conversation_context(&store, secure_row).is_none());
+
+    assert!(is_password_input(pw_row));
+    assert!(effective_conversation_context(&store, pw_row).is_none());
+}
+```
+
+## Platform Behavior
+
+| Platform / Host | Native API / Decoder | Smart-Reply & Update Behavior |
+| --- | --- | --- |
+| **iOS 18.4+ (UIKit / SwiftUI)** | `UIConversationContext` (`UIMessageConversationContext` / `UIMailConversationContext`) | Populates `field.conversationContext` / `textView.conversationContext` on `UITextField` and `UITextView`. While the field is first responder, notifies `inputDelegate` (`conversationContext(_:didChange:)`) on content-hash changes so keyboard suggestions update live without redundant allocations on unchanged frames. |
+| **Android API 29+ (Views & Compose)** | `NvConversationContext` + `TextClassifier.suggestConversationActions` | Decodes the flat resource in `NvTextInputAndroidComponent` and `NvTextInputComposeComponent`. `toConversationActionsRequest(maxSuggestions)` and `suggestConversationActions(context, maxSuggestions)` bridge directly to Android's `TextClassificationManager` (call off the main thread). |
+| **macOS (AppKit / SwiftUI)** | `nv::text_input::decode_conversation_context` / `NvConversationContext` | Decodes and validates the flat resource with password suppression; compose reply UI via `nativeview-ai` and `SuggestionBar` / `SmartReplyBar`. |
+| **Web & Desktop (Skia)** | `ConversationContextView::decode` (`effective_conversation_context`) | Reads the validated flat resource directly in Rust with zero allocations; compose reply chips via `nativeview-ai` and `SuggestionBar` / `SmartReplyBar`. |
+| **Windows (Win32), Linux (GTK4), Qt** | `nv::text_input::resolve_conversation_context` (`nv/text_input/conversation.hpp`) | Shared C++20 flat-resource decoder with `xxh64` verification and password suppression; pair with `nativeview-ai` and `SuggestionBar` / `SmartReplyBar` for reply UI. |
+| **Flutter** | `decodeConversationContext` / `resolveConversationContext` (`nativeview_text_input_dart`) | Pure-Dart flat-resource decoder with `xxh64` verification and password suppression; pair with `nativeview-ai` and `SuggestionBar` / `SmartReplyBar` for reply UI. |
+
+<Callout kind="info" title="Avoiding Duplicate Reply Strips on iOS 18.4+">
+When using `SmartReplyBar` with `SmartReplyDisplayMode::Auto` (the default), the UI chip bar defers to the native OS keyboard on iOS 18.4+ when the active `AiProvider` is the native OS engine, and renders `SuggestionBar` on all other platforms or when a custom `AiProvider` is active.
+</Callout>
