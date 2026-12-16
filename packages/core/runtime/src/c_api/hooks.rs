@@ -522,6 +522,7 @@ mod tests {
             measure: record,
             hit_test: None,
             ctx: SendPtr(core::ptr::null_mut()),
+            cache: ParagraphMeasureCache::new(),
         };
         for size in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert_eq!(m.measure("x", &TextStyle::sized(size), None), (0.0, 0.0));
