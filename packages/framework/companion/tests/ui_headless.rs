@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{EventBatchBuf, NodeId, NvSceneView, SurfaceId, TimestampUs};
+use nativeview_button::{Button as NativeButtonTable, ButtonMeasureHook};
 use nativeview_camera::{
     box_camera_host_ops, BarcodeDetected, BarcodeFormat, CameraPreviewTable, MemoryCameraBackend,
 };
@@ -273,6 +274,9 @@ fn recovery_copies_exact_diagnostic_and_url_and_keeps_navigation_available() {
             scale_factor: 1.0,
         },
     );
+    surface
+        .register_measure_hook(NativeButtonTable::slot(), Arc::new(ButtonMeasureHook))
+        .unwrap();
     controller.attach_primary(surface.weak_ref()).unwrap();
 
     let url = "https://example.com/wasm?first=one%20two&second=%E2%9C%93";
@@ -295,6 +299,12 @@ fn recovery_copies_exact_diagnostic_and_url_and_keeps_navigation_available() {
     assert!(texts.contains(&error.title));
     assert!(texts.contains(&error.detail));
     assert!(!texts.iter().any(|text| text == "Host Recovery"));
+    {
+        let scene = surface.acquire_scene().expect("recovery scene");
+        let buttons = find_table_view(scene.view(), NativeButtonTable::slot().0 as u32)
+            .expect("recovery must mount platform button primitives");
+        assert_eq!(buttons.row_count, 3);
+    }
     for id in [
         "companion-error-copy-btn",
         "companion-error-reload-btn",
@@ -365,6 +375,9 @@ fn recovery_without_retry_or_url_copies_multiline_diagnostic_verbatim() {
             scale_factor: 1.0,
         },
     );
+    surface
+        .register_measure_hook(NativeButtonTable::slot(), Arc::new(ButtonMeasureHook))
+        .unwrap();
     let detail = format!("Unexpected response ☃\n  at {}\n", "x".repeat(4096));
     let app = create_error_recovery_app(
         sid,

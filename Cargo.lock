@@ -4510,6 +4510,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-app",
+ "nativeview-button",
  "nativeview-camera",
  "nativeview-clipboard",
  "nativeview-codec",

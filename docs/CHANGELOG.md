@@ -35,6 +35,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Companion error recovery
 
+- Recovery actions use NativeView UI’s `NativeButton` to get the host platform’s button appearance and interaction states.
 - Companion shows guest failures in a scrollable recovery screen with Copy error, Retry when available, and Home. Copy error puts the diagnostic and source URL on the system clipboard and reports the result. The Dev Sheet also reports whether copying a deep link succeeded.
 
 ## Companion desktop release builds

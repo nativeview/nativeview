@@ -32,6 +32,7 @@ nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-wire-core = { workspace = true }
 
 [dev-dependencies]
+nativeview-button = { workspace = true, features = ["layout"] }
 nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }

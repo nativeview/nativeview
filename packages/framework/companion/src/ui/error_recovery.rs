@@ -6,7 +6,7 @@ use nativeview_abi::{Dimension, FlexAlign};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, OverflowWrap, ScrollAxes, WhiteSpace};
-use nativeview_ui::{AppShell, Button, ButtonSize, ButtonVariant, Col, ScaledRow, use_theme};
+use nativeview_ui::{AppShell, ButtonVariant, Col, NativeButton, ScaledRow, use_theme};
 use nativeview_view::{AriaProps, ModifierList, ScrollProps, Show, View, component, view};
 
 use crate::controller::{CompanionCommand, CompanionController, RecoveryErrorInfo};
@@ -40,16 +40,13 @@ pub fn ErrorRecoveryView(
         move || {
             let controller = Arc::clone(&retry_controller);
             view! {
-                Button(
+                NativeButton(
+                    label: "Retry",
                     variant: ButtonVariant::Primary,
-                    size: ButtonSize::Sm,
                     nv_style: touch_target(),
-                    accessibility_label: "Retry",
                     test_id: "companion-error-reload-btn",
                     on_press: move |()| controller.enqueue_command(CompanionCommand::Reload),
-                ) {
-                    "Retry"
-                }
+                )
             }
         },
     );
@@ -107,11 +104,11 @@ pub fn ErrorRecoveryView(
                             })
                     }
                     ScaledRow(justify: "flex-start", stacked_align: FlexAlign::FlexStart) {
-                        Button(
-                            variant: ButtonVariant::Outline,
-                            size: ButtonSize::Sm,
+                        {retry}
+                        NativeButton(
+                            label: "Copy error",
+                            variant: ButtonVariant::Secondary,
                             nv_style: touch_target(),
-                            accessibility_label: "Copy error",
                             test_id: "companion-error-copy-btn",
                             on_press: move |()| {
                                 let message = if copy_text(&report) {
@@ -121,20 +118,14 @@ pub fn ErrorRecoveryView(
                                 };
                                 copy_status.set(message);
                             },
-                        ) {
-                            "Copy error"
-                        }
-                        {retry}
-                        Button(
+                        )
+                        NativeButton(
+                            label: "Home",
                             variant: if can_reload { ButtonVariant::Ghost } else { ButtonVariant::Primary },
-                            size: ButtonSize::Sm,
                             nv_style: touch_target(),
-                            accessibility_label: "Home",
                             test_id: "companion-error-home-btn",
                             on_press: move |()| controller.enqueue_command(CompanionCommand::GoHome),
-                        ) {
-                            "Home"
-                        }
+                        )
                     }
                     {status}
                     Col {
