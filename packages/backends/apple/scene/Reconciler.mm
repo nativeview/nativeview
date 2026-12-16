@@ -1,3 +1,4 @@
+#import "Animation.h"
 #import <nv/apple/scene_reconciler.h>
 #import <QuartzCore/QuartzCore.h>
 #import <nv/apple/component_host.h>
@@ -93,6 +94,7 @@ struct NvAppleAdapter {
   std::unordered_set<uint32_t> prepared_paint_nodes;
   host::ResourceUsers extra_paint_res_users;
   nv::apple::PreallocPoolHost prealloc;
+  nv::apple::CompositorAnimApplier animations;
 
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
   void resolve_style_resources(NodeView &v, const NvTextParagraphView *para = nullptr) const {
@@ -150,6 +152,9 @@ struct NvAppleAdapter {
     }
     scroll_queue.clear();
     apple::flush_scroll_offsets(views, scene, tree, pending_scroll_seeks, scrolled_nodes);
+    if (scene != nullptr && tree != nullptr) {
+      animations.sync(*scene, [this](uint32_t nid) { AppleView *h = tree->find(nid); return apple::anim_layer_for_view(h ? h->view : nil); });
+    }
     scene = nullptr;
   }
 
@@ -231,6 +236,7 @@ struct NvAppleAdapter {
       note_superview_children_changed(h.view);
       nv::apple::reset_live_announcement_tracking(h.view);
       nv::apple::clear_node_accessibility_cache(h.view);
+      animations.remove_node(u.id, h.view.layer);
       nv::apple::remove_layer_style(h.view.layer);
       ids.erase((__bridge const void *)h.view);
       [h.view removeFromSuperview];
@@ -605,6 +611,7 @@ struct NvAppleAdapter {
 
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
+  _adapter.animations.clear();
   nv::apple::remove_layer_style([_adapter.views nvHostRootView].layer);
   _adapter.prealloc.drain(_adapter.views, false);
   _adapter.plugins.clear_all_plugins();

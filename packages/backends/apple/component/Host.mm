@@ -51,6 +51,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     _reconciler.componentHost = self;
     (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
                                           &nv::apple::native_paragraph_hit_test, nullptr);
+    (void)_session.set_compositor_anim_caps(NV_COMP_ANIM_CAP_ALL);
     NvAppleHostWakeBox *box = [NvAppleHostWakeBox new];
     box.host = self;
     _wakeCtx = (void *)CFBridgingRetain(box);
