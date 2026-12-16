@@ -8,6 +8,7 @@
 //! [`ThemeOverride`]s cleanly on top of the nearest ancestor scope without mutating outer or
 //! sibling subtrees.
 
+mod ambient;
 mod fingerprint;
 
 use std::borrow::Cow;
@@ -15,10 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::ColorRgba;
-use nativeview_interop::traits::{
-    use_trait, ColorScheme, HighContrast, KeyboardInsets, Locale, PlatformOs, PointerKind,
-    ReducedMotion, ScaleFactor, TextScale, TraitScopeContext, UiDensity,
-};
+use nativeview_interop::traits::TraitScopeContext;
 use nativeview_reactive::{
     create_child_scope, create_effect_in_scope, create_effect_with_payload_in_scope,
     current_scope_id, in_scope, on_node_cleanup_in_scope, provide_context_in_scope,
@@ -26,16 +24,20 @@ use nativeview_reactive::{
 };
 use nativeview_store::TokenPaletteId;
 use nativeview_style::{
-    IntoColorExpr, LengthExpr, PlatformKind, StyleEnv, ThemeOverride, ThemeStyleCache, ThemeValues,
+    IntoColorExpr, LengthExpr, StyleEnv, ThemeOverride, ThemeStyleCache, ThemeValues,
 };
 
+pub(crate) use self::ambient::{
+    ambient_theme_values, provide_ambient_style_env_in_scope, synthesize_ambient_style_env,
+    AmbientStyleEnvMemo,
+};
+use self::ambient::mount_ambient_theme_signal;
 use self::fingerprint::{
     opt_style_env_bits_eq, style_env_bits_eq, theme_values_content_eq, ThemeEpochLedger,
 };
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
 use crate::prop::{IntoOptProp, IntoProp, OptProp, Prop};
-use crate::safe_area::use_safe_area_insets;
 use crate::view::{AnyView, IntoAnyView, View};
 
 thread_local! {
@@ -456,6 +458,11 @@ impl View for ScopedTheme {
         let Some(child_scope) = create_child_scope(effect_scope) else {
             return;
         };
+        if try_use_context::<AmbientStyleEnvMemo>().is_none()
+            && try_use_context::<TraitScopeContext>().is_some()
+        {
+            provide_ambient_style_env_in_scope(child_scope);
+        }
         provide_context_in_scope(
             child_scope,
             ThemeScope {
@@ -510,74 +517,6 @@ pub(crate) fn resolve_env_for_scope(scope: Option<&ThemeScope>) -> StyleEnv {
     }
 }
 
-pub(crate) fn ambient_theme_values() -> ThemeValues {
-    if try_use_context::<TraitScopeContext>().is_none() {
-        return ThemeValues::light();
-    }
-    let scheme = use_trait::<ColorScheme>();
-    let high_contrast = use_trait::<HighContrast>();
-    match (scheme, high_contrast) {
-        (ColorScheme::Dark, true) => ThemeValues::high_contrast_dark(),
-        (ColorScheme::Dark, false) => ThemeValues::dark(),
-        (ColorScheme::Light, true) => ThemeValues::high_contrast_light(),
-        (ColorScheme::Light, false) => ThemeValues::light(),
-    }
-}
-
-pub(crate) fn synthesize_ambient_style_env() -> StyleEnv {
-    if try_use_context::<TraitScopeContext>().is_none() {
-        return StyleEnv::default();
-    }
-    let platform = platform_kind_from_os(use_trait::<PlatformOs>());
-    let is_rtl = use_trait::<Locale>().is_rtl();
-    let safe = use_safe_area_insets();
-    let keyboard = use_trait::<KeyboardInsets>();
-    let dpr = use_trait::<ScaleFactor>();
-    let text_scale = use_trait::<TextScale>();
-    let density_scale = match use_trait::<UiDensity>() {
-        UiDensity::Compact => 0.8,
-        UiDensity::Comfortable => 1.0,
-        UiDensity::Spacious => 1.15,
-    };
-    let reduced_motion = use_trait::<ReducedMotion>();
-    let coarse_pointer = matches!(use_trait::<PointerKind>(), PointerKind::Coarse);
-
-    StyleEnv {
-        platform,
-        is_rtl,
-        safe_insets: [safe.top, safe.right, safe.bottom, safe.left],
-        keyboard_bottom: if keyboard.visible()
-            && !keyboard.os_adjusts_resize()
-            && keyboard.height.is_finite()
-            && keyboard.height > 0.0
-        {
-            keyboard.height
-        } else {
-            0.0
-        },
-        dpr,
-        text_scale,
-        density_scale,
-        reduced_motion,
-        coarse_pointer,
-    }
-}
-
-fn mount_ambient_theme_signal(effect_scope: nativeview_reactive::ScopeId) -> LocalSignal<ThemeValues> {
-    if try_use_context::<TraitScopeContext>().is_none() {
-        return LocalSignal::new_in_scope(effect_scope, ThemeValues::light());
-    }
-    let initial = in_scope(effect_scope, || untrack(ambient_theme_values));
-    let sig = LocalSignal::new_in_scope(effect_scope, initial);
-    create_effect_in_scope(effect_scope, move || {
-        let next = ambient_theme_values();
-        if sig.with_untracked(|cur| !theme_values_content_eq(cur, &next)) {
-            let _ = sig.try_set(next);
-        }
-    });
-    sig
-}
-
 fn resolve_scoped_theme(
     parent_theme: Option<LocalSignal<ThemeValues>>,
     theme_opt: Option<&Prop<ThemeValues>>,
@@ -610,18 +549,4 @@ fn resolve_scoped_env_opt(
         Some(e) => Some(*e),
         None => parent_env.and_then(ScopedEnvSource::get),
     })
-}
-
-#[inline]
-fn platform_kind_from_os(os: PlatformOs) -> PlatformKind {
-    match os {
-        PlatformOs::Ios => PlatformKind::Ios,
-        PlatformOs::Android => PlatformKind::Android,
-        PlatformOs::MacOs => PlatformKind::Macos,
-        PlatformOs::Windows => PlatformKind::Windows,
-        PlatformOs::Linux => PlatformKind::Linux,
-        PlatformOs::Web => PlatformKind::Web,
-        PlatformOs::TvOs | PlatformOs::AndroidTv => PlatformKind::Tv,
-        PlatformOs::Unknown | PlatformOs::WatchOs | PlatformOs::VisionOs => PlatformKind::runtime(),
-    }
 }

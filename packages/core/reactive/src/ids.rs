@@ -313,13 +313,123 @@ pub(crate) enum DepId {
     Memo(MemoId),
 }
 
+use rustc_hash::FxHashSet;
+
+const SUBSET_SPILL_THRESHOLD: usize = 16;
+
+/// Overflow storage for [`InlineSubSet`] once more than 4 subscribers attach.
+///
+/// Stays a compact `Vec` up to [`SUBSET_SPILL_THRESHOLD`] entries, then promotes to a
+/// `Box<FxHashSet<ObserverId>>` so high-fanout signals (e.g. theme / ambient env) have O(1)
+/// insert, lookup, and removal while keeping deterministic iteration via `FxHasher`.
+#[derive(Clone, Debug, Default)]
+enum SubOverflow {
+    #[default]
+    None,
+    Small(Vec<ObserverId>),
+    Large(Box<FxHashSet<ObserverId>>),
+}
+
+impl SubOverflow {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::Small(v) => v.is_empty(),
+            Self::Large(s) => s.is_empty(),
+        }
+    }
+
+    #[inline]
+    fn contains(&self, obs: ObserverId) -> bool {
+        match self {
+            Self::None => false,
+            Self::Small(v) => v.contains(&obs),
+            Self::Large(s) => s.contains(&obs),
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, obs: ObserverId) -> bool {
+        match self {
+            Self::None => {
+                let mut v = Vec::with_capacity(4);
+                v.push(obs);
+                *self = Self::Small(v);
+                true
+            }
+            Self::Small(v) => {
+                if v.contains(&obs) {
+                    return false;
+                }
+                if v.len() >= SUBSET_SPILL_THRESHOLD {
+                    let mut set = FxHashSet::with_capacity_and_hasher(
+                        v.len() + 1,
+                        Default::default(),
+                    );
+                    set.extend(v.iter().copied());
+                    set.insert(obs);
+                    *self = Self::Large(Box::new(set));
+                } else {
+                    v.push(obs);
+                }
+                true
+            }
+            Self::Large(s) => s.insert(obs),
+        }
+    }
+
+    #[inline]
+    fn remove(&mut self, obs: ObserverId) -> bool {
+        match self {
+            Self::None => false,
+            Self::Small(v) => {
+                if let Some(pos) = v.iter().position(|&x| x == obs) {
+                    v.swap_remove(pos);
+                    true
+                } else {
+                    false
+                }
+            }
+            Self::Large(s) => s.remove(&obs),
+        }
+    }
+
+    #[inline]
+    fn pop_small(&mut self) -> Option<ObserverId> {
+        match self {
+            Self::Small(v) => v.pop(),
+            Self::None | Self::Large(_) => None,
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        match self {
+            Self::None => {}
+            Self::Small(v) => v.clear(),
+            Self::Large(s) => s.clear(),
+        }
+    }
+
+    #[inline]
+    fn copy_into(&self, out: &mut Vec<ObserverId>) {
+        match self {
+            Self::None => {}
+            Self::Small(v) => out.extend_from_slice(v),
+            Self::Large(s) => out.extend(s.iter().copied()),
+        }
+    }
+}
+
 /// Inline subscriber set holding up to 4 [`ObserverId`]s on the slot itself before spilling to
-/// a `Vec`: **0 heap allocations** for the common `<= 4` subscriber case.
+/// a `Vec` (and to a `Box<FxHashSet<ObserverId>>` past 16 overflow entries): **0 heap allocations**
+/// for the common `<= 4` subscriber case and **O(1)** insert/remove/contains for large sets.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct InlineSubSet {
     inline: [Option<ObserverId>; 4],
     inline_len: u8,
-    overflow: Vec<ObserverId>,
+    overflow: SubOverflow,
 }
 
 impl InlineSubSet {
@@ -328,7 +438,7 @@ impl InlineSubSet {
         Self {
             inline: [None; 4],
             inline_len: 0,
-            overflow: Vec::new(),
+            overflow: SubOverflow::None,
         }
     }
 
@@ -337,31 +447,25 @@ impl InlineSubSet {
         self.inline_len == 0 && self.overflow.is_empty()
     }
 
-
-    #[inline]
-    pub(crate) fn contains(&self, obs: ObserverId) -> bool {
-        for slot in &self.inline[..self.inline_len as usize] {
-            if *slot == Some(obs) {
-                return true;
-            }
-        }
-        self.overflow.contains(&obs)
-    }
-
     /// Inserts `obs` if not already present. Returns `true` if newly inserted.
     #[inline]
     pub(crate) fn insert(&mut self, obs: ObserverId) -> bool {
-        if self.contains(obs) {
-            return false;
+        let len = self.inline_len as usize;
+        for slot in &self.inline[..len] {
+            if *slot == Some(obs) {
+                return false;
+            }
         }
-        let idx = self.inline_len as usize;
-        if idx < 4 {
-            self.inline[idx] = Some(obs);
+        if len < 4 {
+            if self.overflow.contains(obs) {
+                return false;
+            }
+            self.inline[len] = Some(obs);
             self.inline_len += 1;
+            true
         } else {
-            self.overflow.push(obs);
+            self.overflow.insert(obs)
         }
-        true
     }
 
     /// Removes `obs` if present, compacting inline slots without heap allocation.
@@ -371,7 +475,7 @@ impl InlineSubSet {
         for i in 0..len {
             if self.inline[i] == Some(obs) {
                 let last = len - 1;
-                if let Some(pulled) = self.overflow.pop() {
+                if let Some(pulled) = self.overflow.pop_small() {
                     self.inline[i] = Some(pulled);
                 } else {
                     self.inline[i] = self.inline[last];
@@ -381,11 +485,7 @@ impl InlineSubSet {
                 return true;
             }
         }
-        if let Some(pos) = self.overflow.iter().position(|&x| x == obs) {
-            self.overflow.swap_remove(pos);
-            return true;
-        }
-        false
+        self.overflow.remove(obs)
     }
 
     /// Clears all subscribers while retaining any allocated overflow capacity.
@@ -396,7 +496,6 @@ impl InlineSubSet {
         self.overflow.clear();
     }
 
-
     /// Copies all subscribers into `out` without allocating when `out` has capacity.
     #[inline]
     pub(crate) fn copy_into(&self, out: &mut Vec<ObserverId>) {
@@ -405,7 +504,7 @@ impl InlineSubSet {
                 out.push(obs);
             }
         }
-        out.extend_from_slice(&self.overflow);
+        self.overflow.copy_into(out);
     }
 }
 

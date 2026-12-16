@@ -15,6 +15,7 @@ use nativeview_reactive::{
 use crate::context::{ChildTarget, MountCx};
 use crate::control::{Match, Show};
 use crate::prop::{IntoProp, Prop};
+use crate::theme::provide_ambient_style_env_in_scope;
 use crate::view::{AnyView, ChildrenFn, View};
 
 /// Provides a root [`ReactiveTraitStore`] to its descendant subtree.
@@ -37,6 +38,7 @@ impl<V: View> View for TraitProvider<V> {
             return;
         };
         provide_root_trait_store_in_scope(scope, self.store);
+        provide_ambient_style_env_in_scope(scope);
         in_scope(scope, || {
             self.children.mount(cx, target);
         });
@@ -90,6 +92,7 @@ impl<V: View> View for TraitScope<V> {
             return;
         };
         provide_context_in_scope(child_scope, parent_ctx.with_layer(layer_sig));
+        provide_ambient_style_env_in_scope(child_scope);
         in_scope(child_scope, || {
             self.children.mount(cx, target);
         });
