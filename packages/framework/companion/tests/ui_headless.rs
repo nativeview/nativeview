@@ -3,14 +3,18 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{EventBatchBuf, NodeId, NvSceneView, SurfaceId, TimestampUs};
 use nativeview_camera::{
     box_camera_host_ops, BarcodeDetected, BarcodeFormat, CameraPreviewTable, MemoryCameraBackend,
 };
-use nativeview_companion::{CompanionController, CompanionMode, FEATURED_SHOWCASE};
+use nativeview_clipboard::{box_clipboard_host_ops, MemoryClipboard};
+use nativeview_companion::{
+    create_error_recovery_app, CompanionController, CompanionMode, RecoveryErrorInfo,
+    FEATURED_SHOWCASE,
+};
 use nativeview_engine::Viewport;
 use nativeview_guest_wasm::{Capability, OriginId, PermissionDecision, TrustTier};
 use nativeview_store::NvTable;
@@ -18,6 +22,8 @@ use nativeview_tables::tables::{DebugId, TextContent};
 use nv_runtime::{nv_runtime_direct_event_sink, SurfaceRuntime};
 
 use common::build_test_guest_wasm;
+
+static CLIPBOARD_TEST: Mutex<()> = Mutex::new(());
 
 fn find_table_view(view: &NvSceneView, slot_index: u32) -> Option<&NvTableView> {
     if view.tables.is_null() || view.table_count == 0 {
@@ -184,6 +190,10 @@ fn launcher_renders_showcase_and_toggles_qr_scanner_camera_preview() {
 
 #[test]
 fn dev_sheet_renders_guest_telemetry_copies_deep_link_and_exits_to_home() {
+    let _clipboard_lock = CLIPBOARD_TEST.lock().unwrap();
+    let clipboard = Arc::new(MemoryClipboard::new());
+    let ops = box_clipboard_host_ops(Arc::clone(&clipboard));
+    assert_eq!(ops.register_global(), nativeview_abi::NvModStatus::Ok);
     let controller = CompanionController::in_memory();
     let vp = Viewport {
         width: 480.0,
@@ -236,7 +246,7 @@ fn dev_sheet_renders_guest_telemetry_copies_deep_link_and_exits_to_home() {
     // Click Copy Deep Link in DevSheet.
     click_test_id(&mut dev_sheet, d_sid, "devsheet-copy-link-btn");
     assert_eq!(
-        controller.last_copied_link().as_deref(),
+        clipboard.text().as_deref(),
         Some("nv://open?url=https%3A%2F%2Fnativeview.org%2Fexamples%2Fstudio")
     );
 
@@ -246,6 +256,139 @@ fn dev_sheet_renders_guest_telemetry_copies_deep_link_and_exits_to_home() {
     assert_eq!(processed, 1);
     assert!(!controller.is_guest_active());
     assert!(matches!(controller.mode(), CompanionMode::Launcher));
+    drop(dev_sheet);
+    ops.unregister_global();
+}
+
+#[test]
+fn recovery_copies_exact_diagnostic_and_url_and_keeps_navigation_available() {
+    let _clipboard_lock = CLIPBOARD_TEST.lock().unwrap();
+    let controller = CompanionController::in_memory();
+    let sid = SurfaceId::new(3, 0);
+    let mut surface = SurfaceRuntime::new(
+        sid,
+        Viewport {
+            width: 240.0,
+            height: 240.0,
+            scale_factor: 1.0,
+        },
+    );
+    controller.attach_primary(surface.weak_ref()).unwrap();
+
+    let url = "https://example.com/wasm?first=one%20two&second=%E2%9C%93";
+    assert!(
+        controller
+            .open_wasm_bytes(
+                url,
+                "Broken app",
+                TrustTier::ThirdPartyHttps,
+                b"invalid wasm"
+            )
+            .is_err()
+    );
+    let CompanionMode::ErrorRecovery(error) = controller.mode() else {
+        panic!("invalid guest must open recovery");
+    };
+    assert_eq!(error.target_url.as_deref(), Some(url));
+    surface.tick_ex(1.0 / 60.0, 32).unwrap();
+    let texts = collect_texts(&surface);
+    assert!(texts.contains(&error.title));
+    assert!(texts.contains(&error.detail));
+    assert!(!texts.iter().any(|text| text == "Host Recovery"));
+    for id in [
+        "companion-error-copy-btn",
+        "companion-error-reload-btn",
+        "companion-error-home-btn",
+    ] {
+        let (_, x, y) = find_node_by_test_id(&surface, id).expect(id);
+        assert!(
+            x > 0.0 && x < 240.0 && y > 0.0 && y < 240.0,
+            "{id} at {x},{y}"
+        );
+    }
+
+    click_test_id(&mut surface, sid, "companion-error-copy-btn");
+    assert!(
+        collect_texts(&surface)
+            .iter()
+            .any(|text| text == "Couldn’t copy error to clipboard.")
+    );
+
+    let clipboard = Arc::new(MemoryClipboard::new());
+    let ops = box_clipboard_host_ops(Arc::clone(&clipboard));
+    assert_eq!(ops.register_global(), nativeview_abi::NvModStatus::Ok);
+    click_test_id(&mut surface, sid, "companion-error-copy-btn");
+    assert_eq!(
+        clipboard.text().unwrap(),
+        format!("{}\n\n{}\n\nURL: {url}", error.title, error.detail)
+    );
+    assert!(
+        collect_texts(&surface)
+            .iter()
+            .any(|text| text == "Error copied to clipboard.")
+    );
+
+    click_test_id(&mut surface, sid, "companion-error-reload-btn");
+    assert!(
+        controller.poll_commands().is_err(),
+        "retry must reattempt the invalid bundle"
+    );
+    assert!(matches!(controller.mode(), CompanionMode::ErrorRecovery(_)));
+    surface.tick_ex(1.0 / 60.0, 32).unwrap();
+    assert!(
+        !collect_texts(&surface)
+            .iter()
+            .any(|text| text.contains("copied to clipboard"))
+    );
+
+    click_test_id(&mut surface, sid, "companion-error-home-btn");
+    assert_eq!(controller.poll_commands().unwrap(), 1);
+    assert!(matches!(controller.mode(), CompanionMode::Launcher));
+    drop(surface);
+    ops.unregister_global();
+}
+
+#[test]
+fn recovery_without_retry_or_url_copies_multiline_diagnostic_verbatim() {
+    let _clipboard_lock = CLIPBOARD_TEST.lock().unwrap();
+    let clipboard = Arc::new(MemoryClipboard::new());
+    let ops = box_clipboard_host_ops(Arc::clone(&clipboard));
+    assert_eq!(ops.register_global(), nativeview_abi::NvModStatus::Ok);
+
+    let controller = CompanionController::in_memory();
+    let sid = SurfaceId::new(4, 0);
+    let mut surface = SurfaceRuntime::new(
+        sid,
+        Viewport {
+            width: 320.0,
+            height: 220.0,
+            scale_factor: 1.0,
+        },
+    );
+    let detail = format!("Unexpected response ☃\n  at {}\n", "x".repeat(4096));
+    let app = create_error_recovery_app(
+        sid,
+        controller,
+        RecoveryErrorInfo {
+            title: "Unable to Start App".to_owned(),
+            detail: detail.clone(),
+            target_url: None,
+            origin_id: None,
+            can_reload: false,
+            trap: None,
+        },
+    );
+    surface.attach_app(Box::new(app)).unwrap();
+    surface.tick_ex(1.0 / 60.0, 32).unwrap();
+    assert!(find_node_by_test_id(&surface, "companion-error-reload-btn").is_none());
+    assert!(find_node_by_test_id(&surface, "companion-error-url").is_none());
+    click_test_id(&mut surface, sid, "companion-error-copy-btn");
+    assert_eq!(
+        clipboard.text().unwrap(),
+        format!("Unable to Start App\n\n{detail}")
+    );
+    drop(surface);
+    ops.unregister_global();
 }
 
 #[test]

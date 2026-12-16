@@ -5,8 +5,6 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_app::use_direct_host;
-use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
 use nativeview_guest_wasm::{GuestLogLevel, TrustTier};
 use nativeview_reactive::{use_shared_signal, LocalSignal, Memo};
 use nativeview_style::TypedStyle;
@@ -18,6 +16,7 @@ use nativeview_view::{component, view, For, ScrollProps, Show, View};
 
 use crate::controller::{CompanionCommand, CompanionController, CompanionMode};
 use crate::storage::format_byte_size;
+use crate::ui::clipboard::{clipboard_status, use_copy_text};
 use crate::ui::{mono_text_style, muted_text_style, section_heading_style};
 
 fn trust_badge(tier: TrustTier) -> (&'static str, BadgeVariant) {
@@ -42,10 +41,10 @@ fn log_level_badge(level: GuestLogLevel) -> (&'static str, BadgeVariant) {
 /// Companion Home.
 #[component]
 pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
-    let host = use_direct_host();
+    let copy_text = use_copy_text();
     let rev = use_shared_signal(controller.state_revision());
     let refresh_tick = LocalSignal::new(0u64);
-    let copy_feedback = LocalSignal::new(Option::<String>::None);
+    let copy_feedback = LocalSignal::new("");
 
     let snap = {
         let ctrl = Arc::clone(&controller);
@@ -59,20 +58,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
     let ctrl_reload = Arc::clone(&controller);
     let ctrl_perms = Arc::clone(&controller);
     let ctrl_home = Arc::clone(&controller);
-    let ctrl_copy = Arc::clone(&controller);
-
-    let copy_banner = Show::new(
-        move || copy_feedback.get().is_some(),
-        move || {
-            view! {
-                Text(
-                    move || copy_feedback.get().unwrap_or_default(),
-                    test_id: "devsheet-copy-feedback",
-                    style: move || muted_text_style(&use_theme()),
-                )
-            }
-        },
-    );
+    let copy_status = clipboard_status(copy_feedback, "devsheet-copy-feedback");
 
     let empty_logs = Show::new(
         move || snap.with(|s| s.console_logs.is_empty()),
@@ -245,11 +231,12 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                     test_id: "devsheet-copy-link-btn",
                     on_press: move |()| {
                         let link = snap.with(|s| s.deep_link.clone());
-                        if let Some(clip) = host.client::<DirectClipboardClient>() {
-                            let _ = clip.write_text(&link);
-                        }
-                        ctrl_copy.set_last_copied_link(link.clone());
-                        copy_feedback.set(Some(format!("Copied: {link}")));
+                        let message = if copy_text(&link) {
+                            "Deep link copied to clipboard."
+                        } else {
+                            "Couldn’t copy deep link to clipboard."
+                        };
+                        copy_feedback.set(message);
                     },
                 ) {
                     "Copy Deep Link"
@@ -272,7 +259,7 @@ pub fn DevSheetApp(controller: Arc<CompanionController>) -> impl View {
                 }
             }
 
-            { copy_banner }
+            {copy_status}
 
             // Live Telemetry Card
             Card(variant: CardVariant::Elevated, padding: 14.0, gap: 8.0) {

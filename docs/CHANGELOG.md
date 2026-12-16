@@ -29,6 +29,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Companion error recovery
+
+- Companion shows guest failures in a scrollable recovery screen with Copy error, Retry when available, and Home. Copy error puts the diagnostic and source URL on the system clipboard and reports the result. The Dev Sheet also reports whether copying a deep link succeeded.
+
 ## Companion desktop release builds
 
 - Companion’s default Universal Links are iOS-only. macOS keeps its `nv://` scheme, and signing rejects profileless macOS Associated Domains entitlements before creating an app that the system would refuse to launch.

@@ -47,7 +47,6 @@ pub(super) struct ControllerInner {
     pub(super) mode: CompanionMode,
     pub(super) active_telemetry: Option<WasmGuestTelemetry>,
     pub(super) reload_source: Option<ReloadSource>,
-    pub(super) last_copied_link: Option<String>,
 }
 
 /// Central Companion Shell coordinator driving primary/dev-sheet surfaces, guest sandboxes,
@@ -93,7 +92,6 @@ impl CompanionController {
                 mode: CompanionMode::Launcher,
                 active_telemetry: None,
                 reload_source: None,
-                last_copied_link: None,
             }),
             guest_active: AtomicBool::new(false),
             commands: Mutex::new(VecDeque::new()),
@@ -473,25 +471,6 @@ impl CompanionController {
             return Err(err);
         }
         Ok(count)
-    }
-
-    /// Records the most recently copied deep link (for Dev Sheet visual confirmation & tests).
-    pub fn set_last_copied_link(&self, link: String) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_copied_link = Some(link);
-        self.bump_revision();
-    }
-
-    /// Returns the most recently copied deep link, if any.
-    #[must_use]
-    pub fn last_copied_link(&self) -> Option<String> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last_copied_link
-            .clone()
     }
 
     pub(super) fn primary_ref(&self) -> Result<SurfaceRuntimeRef, CompanionError> {

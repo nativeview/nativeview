@@ -1,6 +1,7 @@
 //! Declarative `nativeview-view` (`view!`) + `nativeview-ui` apps for the Companion Launcher,
 //! QR Scanner, Permissions & Storage Inspector, host-isolated Dev Sheet, and Error Recovery UI.
 
+mod clipboard;
 mod dev_sheet;
 mod error_recovery;
 mod launcher;
