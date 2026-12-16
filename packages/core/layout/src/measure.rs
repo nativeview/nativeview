@@ -342,6 +342,22 @@ pub trait TextMeasurer: Send + Sync {
         default_measure_paragraph(self, paragraph, max_width)
     }
 
+    /// Measures `paragraph` with an optional precomputed `layout_hash` (e.g. from
+    /// [`crate::ParagraphStore::layout_hash`]) so caching measurers can key lookups in O(1).
+    #[inline]
+    fn measure_paragraph_keyed(
+        &self,
+        paragraph: &NvTextParagraphView,
+        max_width: Option<f32>,
+        _layout_hash: Option<u64>,
+    ) -> (f32, f32) {
+        self.measure_paragraph(paragraph, max_width)
+    }
+
+    /// Clears any internal measurement cache (e.g. when viewport DPR / font metrics change).
+    #[inline]
+    fn clear_cache(&self) {}
+
     /// Hit-tests content-box local `(local_x, local_y)` inside a paragraph laid out to
     /// `box_width`, returning the hit run's owning `NodeId` (`None` on trailing whitespace/miss).
     fn hit_test_paragraph(
@@ -550,6 +566,21 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
         max_width: Option<f32>,
     ) -> (f32, f32) {
         (**self).measure_paragraph(paragraph, max_width)
+    }
+
+    #[inline]
+    fn measure_paragraph_keyed(
+        &self,
+        paragraph: &NvTextParagraphView,
+        max_width: Option<f32>,
+        layout_hash: Option<u64>,
+    ) -> (f32, f32) {
+        (**self).measure_paragraph_keyed(paragraph, max_width, layout_hash)
+    }
+
+    #[inline]
+    fn clear_cache(&self) {
+        (**self).clear_cache();
     }
 
     fn hit_test_paragraph(

@@ -274,6 +274,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Sets the viewport; returns `true` when it changed (the next pass re-runs layout).
     pub fn set_viewport(&mut self, viewport: Viewport) -> bool {
         let changed = self.viewport != viewport;
+        if self.viewport.scale_factor.to_bits() != viewport.scale_factor.to_bits() {
+            self.text_measurer.clear_cache();
+        }
         self.viewport = viewport;
         changed
     }

@@ -4,6 +4,7 @@
 
 mod compile;
 pub mod measure;
+pub mod measure_cache;
 mod sync;
 
 use nativeview_abi::{

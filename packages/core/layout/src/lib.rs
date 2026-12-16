@@ -120,6 +120,7 @@ pub use text_metrics::{
     fallback_line_metrics, paragraph_start_byte,
 };
 pub use paragraph::{InheritedText, ParagraphStore};
+pub use paragraph::measure_cache::{ParagraphMeasureCache, paragraph_view_layout_hash};
 pub use paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
     heuristic_paragraph_run_bounds, paragraph_run_variations, paragraph_runs, paragraph_text_str,

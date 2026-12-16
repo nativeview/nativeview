@@ -15,8 +15,8 @@ use nativeview_abi::{
 };
 use nativeview_engine::HotPatchMsg;
 use nativeview_layout::{
-    AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, TextMeasurer, TextStyle,
-    heuristic_hit_test_paragraph,
+    AvailableSpace, LeafMeasureContext, LeafMeasureHook, ParagraphMeasureCache, Size, TextMeasurer,
+    TextStyle, heuristic_hit_test_paragraph,
 };
 use nativeview_store::{Length, ResourceId, TableSlot};
 use nativeview_tables::tables::{Layout, Typography, Visual, WhiteSpace, has_visual_children};
@@ -30,6 +30,47 @@ struct HostParagraphMeasurer {
     measure: NvRuntimeMeasureParagraphFn,
     hit_test: Option<NvRuntimeHitTestParagraphFn>,
     ctx: SendPtr,
+    cache: ParagraphMeasureCache,
+}
+
+impl HostParagraphMeasurer {
+    #[inline]
+    fn measure_paragraph_impl(
+        &self,
+        paragraph: &NvTextParagraphView,
+        max_width: Option<f32>,
+        layout_hash: Option<u64>,
+    ) -> (f32, f32) {
+        let runs = nativeview_layout::paragraph_runs(paragraph);
+        if runs.is_empty()
+            || paragraph.text.len == 0
+            || runs
+                .iter()
+                .any(|r| !r.font_size.is_finite() || r.font_size <= 0.0)
+        {
+            return (0.0, 0.0);
+        }
+        // `nowrap` / `pre` never wrap: the host gets an unconstrained width regardless of probe.
+        let wraps = paragraph.white_space != WhiteSpace::NoWrap as u8
+            && paragraph.white_space != WhiteSpace::Pre as u8;
+        let max_width = max_width.filter(|_| wraps).unwrap_or(f32::INFINITY);
+        self.cache
+            .get_or_measure(paragraph, max_width, layout_hash, || {
+                let (mut width, mut height) = (0.0f32, 0.0f32);
+                // SAFETY: The host guarantees `measure(ctx, ..)` stays callable until replaced or
+                // destroyed; `paragraph` and both out slots outlive the synchronous call.
+                unsafe {
+                    (self.measure)(
+                        self.ctx.as_ptr(),
+                        paragraph,
+                        max_width,
+                        &raw mut width,
+                        &raw mut height,
+                    );
+                }
+                (finite_non_neg_f32(width), finite_non_neg_f32(height))
+            })
+    }
 }
 
 impl TextMeasurer for HostParagraphMeasurer {
@@ -98,32 +139,20 @@ impl TextMeasurer for HostParagraphMeasurer {
         paragraph: &NvTextParagraphView,
         max_width: Option<f32>,
     ) -> (f32, f32) {
-        let runs = nativeview_layout::paragraph_runs(paragraph);
-        if runs.is_empty()
-            || paragraph.text.len == 0
-            || runs
-                .iter()
-                .any(|r| !r.font_size.is_finite() || r.font_size <= 0.0)
-        {
-            return (0.0, 0.0);
-        }
-        // `nowrap` / `pre` never wrap: the host gets an unconstrained width regardless of probe.
-        let wraps = paragraph.white_space != WhiteSpace::NoWrap as u8
-            && paragraph.white_space != WhiteSpace::Pre as u8;
-        let max_width = max_width.filter(|_| wraps).unwrap_or(f32::INFINITY);
-        let (mut width, mut height) = (0.0f32, 0.0f32);
-        // SAFETY: The host guarantees `measure(ctx, ..)` stays callable until replaced or destroyed;
-        // `paragraph` and both out slots outlive the synchronous call.
-        unsafe {
-            (self.measure)(
-                self.ctx.as_ptr(),
-                paragraph,
-                max_width,
-                &raw mut width,
-                &raw mut height,
-            );
-        }
-        (finite_non_neg_f32(width), finite_non_neg_f32(height))
+        self.measure_paragraph_impl(paragraph, max_width, None)
+    }
+
+    fn measure_paragraph_keyed(
+        &self,
+        paragraph: &NvTextParagraphView,
+        max_width: Option<f32>,
+        layout_hash: Option<u64>,
+    ) -> (f32, f32) {
+        self.measure_paragraph_impl(paragraph, max_width, layout_hash)
+    }
+
+    fn clear_cache(&self) {
+        self.cache.clear();
     }
 
     fn hit_test_paragraph(
@@ -161,6 +190,7 @@ pub(super) unsafe extern "C" fn rt_set_paragraph_measurer(
                 measure,
                 hit_test,
                 ctx: SendPtr(ctx),
+                cache: ParagraphMeasureCache::new(),
             }) as Arc<dyn TextMeasurer>
         });
         rt.set_text_measurer_shared(measurer)

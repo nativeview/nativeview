@@ -343,7 +343,13 @@ impl<'s> LayoutView<'s> {
                 AvailableSpace::MinContent => Some(0.0),
                 AvailableSpace::MaxContent => None,
             });
-        let (mw, mh) = self.measurer.measure_paragraph(&active_view, max_width);
+        let layout_hash = scratch_guard
+            .as_deref()
+            .and_then(|s| s.store.layout_hash(id))
+            .or_else(|| self.paragraphs.layout_hash(id));
+        let (mw, mh) = self
+            .measurer
+            .measure_paragraph_keyed(&active_view, max_width, layout_hash);
         drop(scratch_guard);
         let safe_w = clamp_non_neg(mw);
         let safe_h = clamp_non_neg(mh);
