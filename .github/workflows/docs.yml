@@ -13,6 +13,10 @@ on:
         description: Reuse screenshots from a successful Docs Site & GitHub Pages run in this repository
         type: number
         required: false
+      verified_site_run_id:
+        description: Deploy the already Chrome-verified Pages artifact from a successful run of this workflow
+        type: number
+        required: false
 
 permissions:
   contents: read
@@ -26,6 +30,7 @@ concurrency:
 
 jobs:
   build-examples:
+    if: ${{ !inputs.verified_site_run_id }}
     name: Build WASM Example Apps (Studio & Kitchen Sink)
     runs-on: ubuntu-latest
     steps:
@@ -240,7 +245,7 @@ jobs:
   build-site:
     name: Build Static Landing, Docs & Site
     needs: [build-examples, capture-demos]
-    if: ${{ !cancelled() && needs.build-examples.result == 'success' && (needs.capture-demos.result == 'success' || (inputs.demo_screenshot_run_id && needs.capture-demos.result == 'skipped')) }}
+    if: ${{ !cancelled() && !inputs.verified_site_run_id && needs.build-examples.result == 'success' && (needs.capture-demos.result == 'success' || (inputs.demo_screenshot_run_id && needs.capture-demos.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -379,9 +384,42 @@ jobs:
         with:
           path: dist/docs
 
+  reuse-verified-site:
+    name: Reuse Chrome-verified Pages artifact
+    if: ${{ inputs.verified_site_run_id }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the source run and Chrome result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_RUN: ${{ inputs.verified_site_run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SITE_RUN" |
+            jq -e '.path == ".github/workflows/docs.yml" and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SITE_RUN/jobs" |
+            jq -e 'any(.jobs[]; .name == "Build Static Landing, Docs & Site" and .conclusion == "success" and
+              any(.steps[]; .name == "Verify packed split routes in Chrome" and .conclusion == "success"))'
+
+      - name: Download the verified Pages tar
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verified_site_run_id }}
+          name: github-pages
+          path: dist/verified-pages
+
+      - name: Stage the unmodified tar for deployment
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: dist/verified-pages/artifact.tar
+          if-no-files-found: error
+          compression-level: 0
+
   deploy:
     name: Deploy to GitHub Pages
-    needs: build-site
+    needs: [build-site, reuse-verified-site]
+    if: ${{ !cancelled() && (needs.build-site.result == 'success' || needs.reuse-verified-site.result == 'success') }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
