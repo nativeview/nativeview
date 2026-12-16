@@ -135,7 +135,15 @@ pub fn SegmentedControl(
                             } else if is_selected() {
                                 0i16
                             } else {
-                                -1i16
+                                let cur = value_copy.get();
+                                let any_sel = opts_copy.with(|list| {
+                                    list.iter().any(|o| !o.disabled && cur.as_deref() == Some(o.value.as_str()))
+                                });
+                                let is_first_enabled = !any_sel
+                                    && opts_copy.with(|list| {
+                                        list.iter().position(|o| !o.disabled) == Some(idx)
+                                    });
+                                if is_first_enabled { 0i16 } else { -1i16 }
                             })
                         }),
                 )
@@ -150,6 +158,7 @@ pub fn SegmentedControl(
                         .justify_content(FlexJustify::Center)
                         .padding_xy(theme.spacing.sm, theme.spacing.xs)
                         .radius(theme.radius.sm)
+                        .border(1.0, nativeview_abi::ColorRgba::TRANSPARENT)
                         .cursor(if dis {
                             CursorKind::Default
                         } else {

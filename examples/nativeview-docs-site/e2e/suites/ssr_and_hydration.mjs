@@ -194,7 +194,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   console.log("    ✓ Hero Preview Card tabs (Live UI -> view! Code -> Binary IR) verified");
 
   // Theme toggle Dark -> Light -> Screenshot 2 -> Dark
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-light"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').click()`);
   await cdp.waitFor(`window.__NV_DOCS__.dark_mode === false`, 4000, "light theme switch");
   const lightBg = await cdp.eval(`getComputedStyle(document.querySelector('[data-testid="docs-root"]')).backgroundColor`);
   // `Theme::preset(Polarity::Light, AppBrand::Docs).surface.canvas` (#f6f6f8).
@@ -202,7 +202,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   await cdp.capturePng(path.join(shotsDir, "landing-desktop-light.png"));
   console.log(`    ✓ Landing light mode verified (landing-desktop-light.png captured)`);
 
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-system"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-system"]').click()`);
   await cdp.waitFor(`window.__NV_DOCS__.dark_mode === true`, 4000, "dark theme restore");
 
   // Live Progress Teaser & L4 nativeview-charts Benchmark Explorer on `/`: verify SVG charts, Log10/Linear switch, category filter & Table view

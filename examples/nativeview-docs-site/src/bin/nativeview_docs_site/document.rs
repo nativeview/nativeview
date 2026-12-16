@@ -237,8 +237,8 @@ pub(crate) fn island_example_body_scripts(base_path: &str) -> String {
     de.setAttribute("data-nv-appearance",token);
     de.setAttribute("data-theme",token.startsWith("light")?"light":"dark");
     for(const m of["system","light","dark"]){{
-      const btn=d.querySelector('[data-testid="docs-theme-mode-'+m+'"]');
-      if(btn)btn.setAttribute("aria-pressed",m===mode?"true":"false");
+      const btn=d.querySelector('[data-testid="docs-theme-mode-option-'+m+'"]');
+      if(btn)btn.setAttribute("aria-checked",m===mode?"true":"false");
     }}
     publishTheme(token);
   }}
@@ -256,9 +256,9 @@ pub(crate) fn island_example_body_scripts(base_path: &str) -> String {
   publishTheme(initialToken);
   function wire(){{
     for(const m of["system","light","dark"]){{
-      const btn=d.querySelector('[data-testid="docs-theme-mode-'+m+'"]');
+      const btn=d.querySelector('[data-testid="docs-theme-mode-option-'+m+'"]');
       if(btn){{
-        btn.setAttribute("aria-pressed",m===currentMode()?"true":"false");
+        btn.setAttribute("aria-checked",m===currentMode()?"true":"false");
         btn.addEventListener("click",(e)=>{{e.preventDefault();applyMode(m);}});
       }}
     }}

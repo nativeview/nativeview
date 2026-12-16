@@ -95,7 +95,7 @@ export async function runThemeScenarios({ createPageCdp, debugPort, origin, shot
   console.log("    ✓ Live OS appearance changes re-theme mid-session (light, increased contrast, dark)");
 
   // 3. Pinned user mode: SPA popstate + reload keep it; System clears it.
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-light"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').click()`);
   await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false`, 4000, "pin light");
   const stored = await cdp.eval(`({ ls: localStorage.getItem("nv-docs-theme-mode"), attr: document.documentElement.getAttribute("data-theme-mode"), appearance: document.documentElement.getAttribute("data-nv-appearance") })`);
   assert(stored.ls === "light" && stored.attr === "light" && stored.appearance === "light", `pinned mode persisted: ${JSON.stringify(stored)}`);
@@ -115,7 +115,7 @@ export async function runThemeScenarios({ createPageCdp, debugPort, origin, shot
   assert(reloaded.mode === "light" && reloaded.m === 0, `reload restored the pinned mode: ${JSON.stringify(reloaded)}`);
   await cdp.capturePng(path.join(shotsDir, "theme-pinned-light-on-dark-os.png"));
 
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-system"]').click()`);
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-system"]').click()`);
   await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "system" && window.__NV_DOCS__.dark_mode === true`, 4000, "back to System");
   const cleared = await cdp.eval(`({ ls: localStorage.getItem("nv-docs-theme-mode"), attr: document.documentElement.getAttribute("data-theme-mode") })`);
   assert(cleared.ls === null && cleared.attr === null, `System clears the pinned mode: ${JSON.stringify(cleared)}`);

@@ -108,7 +108,7 @@ fn live_os_changes_retheme_and_rebuilds_keep_the_user_mode() {
 
     // The user pins Light via Workbench Appearance: the host reads it from the shared cell...
     site.press("docs-workbench-toggle");
-    site.press("docs-theme-mode-light");
+    site.press("docs-theme-mode-option-light");
     assert_eq!(host.theme_mode(), ThemeMode::Light);
     assert!(!host.theme().is_dark(), "host chrome resolves the pinned mode");
     // ...and a host rebuild (browser popstate, native route prop) keeps it.

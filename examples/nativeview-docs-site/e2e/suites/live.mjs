@@ -203,7 +203,7 @@ export async function runLiveExamplesSuite({
       ksBgDark && ksBgDark !== "rgba(0, 0, 0, 0)" && ksBgDark !== "transparent",
       `Expected painted dark background on kitchen-sink-root, got ${JSON.stringify(ksBgDark)}`
     );
-    await exCdp.eval(`document.querySelector('[data-testid="docs-theme-mode-light"]').click()`);
+    await exCdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').click()`);
     await exCdp.waitFor(
       `(() => {
         const el = document.querySelector('#island-kitchen-sink [data-testid="kitchen-sink-root"]');
@@ -213,7 +213,7 @@ export async function runLiveExamplesSuite({
       5000,
       "Kitchen Sink island live light theme via CHANNEL_ID_THEME"
     );
-    await exCdp.eval(`document.querySelector('[data-testid="docs-theme-mode-system"]').click()`);
+    await exCdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-system"]').click()`);
     await exCdp.waitFor(
       `(() => {
         const el = document.querySelector('#island-kitchen-sink [data-testid="kitchen-sink-root"]');

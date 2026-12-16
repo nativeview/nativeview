@@ -386,7 +386,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   const themeGroupAria = await cdp.eval(`(() => {
     const group = document.querySelector('[data-testid="docs-theme-mode"]');
     const btns = ["system", "light", "dark"].map((m) => {
-      const el = document.querySelector('[data-testid="docs-theme-mode-' + m + '"]');
+      const el = document.querySelector('[data-testid="docs-theme-mode-option-' + m + '"]');
       return el ? { role: el.getAttribute("role"), pressed: el.getAttribute("aria-pressed"), tabIndex: el.tabIndex } : null;
     });
     return { role: group?.getAttribute("role"), btns };
@@ -397,21 +397,21 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
       && themeGroupAria.btns[0].pressed === "true",
     `Expected theme toggle group with role=button + aria-pressed: ${JSON.stringify(themeGroupAria)}`
   );
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-light"]').focus()`);
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').focus()`);
   await realKey(cdp, { key: "Enter", code: "Enter", keyCode: 13 });
   await cdp.waitFor(
-    `window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false && document.documentElement.getAttribute("data-nv-appearance") === "light" && document.querySelector('[data-testid="docs-theme-mode-light"]')?.getAttribute("aria-pressed") === "true"`,
+    `window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false && document.documentElement.getAttribute("data-nv-appearance") === "light" && document.querySelector('[data-testid="docs-theme-mode-option-light"]')?.getAttribute("aria-checked") === "true"`,
     3000,
     "Theme Enter -> Light + data-nv-appearance + aria-pressed"
   );
-  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-dark"]').focus()`);
+  await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-dark"]').focus()`);
   await realKey(cdp, { key: " ", code: "Space", keyCode: 32 });
   await cdp.waitFor(
-    `window.__NV_DOCS__.theme_mode === "dark" && window.__NV_DOCS__.dark_mode === true && document.documentElement.getAttribute("data-nv-appearance") === "dark" && document.querySelector('[data-testid="docs-theme-mode-dark"]')?.getAttribute("aria-pressed") === "true"`,
+    `window.__NV_DOCS__.theme_mode === "dark" && window.__NV_DOCS__.dark_mode === true && document.documentElement.getAttribute("data-nv-appearance") === "dark" && document.querySelector('[data-testid="docs-theme-mode-option-dark"]')?.getAttribute("aria-checked") === "true"`,
     3000,
     "Theme Space -> Dark + data-nv-appearance + aria-pressed"
   );
-  await realClick(cdp, '[data-testid="docs-theme-mode-light"]');
+  await realClick(cdp, '[data-testid="docs-theme-mode-option-light"]');
   await cdp.waitFor(
     `window.__NV_DOCS__.theme_mode === "light" && window.__NV_DOCS__.dark_mode === false`,
     3000,
@@ -419,7 +419,7 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   );
   await cdp.eval(`document.activeElement?.blur()`);
   await cdp.capturePng(path.join(shotsDir, "desktop-1280-docs-light.png"));
-  await realClick(cdp, '[data-testid="docs-theme-mode-system"]');
+  await realClick(cdp, '[data-testid="docs-theme-mode-option-system"]');
   await cdp.waitFor(`window.__NV_DOCS__.theme_mode === "system" && window.__NV_DOCS__.dark_mode === true && document.documentElement.getAttribute("data-nv-appearance") === "dark"`, 3000, "Theme restore System");
 
   // Cmd+click and Ctrl+click on an internal docs link must NOT prevent default AND must NOT

@@ -63,18 +63,18 @@ fn markdown_twin_of_a_stage_page_ends_with_its_demo() {
 #[test]
 fn sdk_language_is_chosen_once_and_follows_the_sdk_pages() {
     let mut h = InteractiveHarness::mount("/docs/sdks/swift");
-    assert!(h.text_of("docs-language-toggle").contains("Swift"), "an SDK page selects its language");
+    assert!(h.text_of("docs-language-trigger").contains("Swift"), "an SDK page selects its language");
 
     // On an SDK page the menu opens the chosen language's page.
-    h.press("docs-language-toggle");
-    h.press("docs-language-kotlin");
+    h.press("docs-language-trigger");
+    h.press("docs-language-option-kotlin");
     assert_eq!(h.text_of("docs-page-title"), "Kotlin / Android");
-    assert!(h.maybe_find("docs-language-panel").is_none(), "choosing closes the menu");
+    assert!(h.maybe_find("docs-language-listbox").is_none(), "choosing closes the menu");
 
     // Elsewhere it only switches the language-aware snippets.
     let mut h = InteractiveHarness::mount("/docs/sdks");
-    h.press("docs-language-toggle");
-    h.press(&format!("docs-language-{}", DocsLanguage::Dart.as_str()));
+    h.press("docs-language-trigger");
+    h.press(&format!("docs-language-option-{}", DocsLanguage::Dart.as_str()));
     assert_eq!(h.text_of("docs-page-title"), "Language SDKs");
-    assert!(h.text_of("docs-language-toggle").contains("Dart"));
+    assert!(h.text_of("docs-language-trigger").contains("Dart"));
 }
