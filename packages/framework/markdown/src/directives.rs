@@ -15,7 +15,7 @@ use crate::blocks::tasks::task_offsets;
 use crate::blocks::BlocksView;
 use crate::cards::{card_columns, CardsGridView};
 use crate::host::{test_id_prefix, try_use_markdown_host_context};
-use crate::html::html_data_attrs;
+use crate::html::html_data_attrs_static;
 use crate::recipes::{callout_styles, CalloutSlots};
 use crate::theme::callout_tone;
 use crate::view::try_use_markdown_callbacks;
@@ -193,10 +193,7 @@ pub fn CalloutView(
         .test_id(format!("{}-callout-{scope_key}", test_id_prefix()))
         .data_slot("md-callout")
         .aria(AriaProps::new().role(AriaRole::Region))
-        .with(html_data_attrs(vec![(
-            "callout-kind".to_owned(),
-            kind.as_str().to_owned(),
-        )]))
+        .with(html_data_attrs_static(&[("callout-kind", kind.as_str())]))
         .class(styles.class_with(|s| &s.root, class.into_copy()))
         .child(
             Node::new()

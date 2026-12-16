@@ -14,7 +14,7 @@ use nativeview_ui::recipes::provide_reactive_theme_signal;
 use nativeview_view::{component, AnyView, Prop, View};
 
 pub(crate) use resolved::{
-    callout_styles, code_block_styles, use_prose_cx, CodeStyles, ProseCx, ProseStyles, Resolved,
+    callout_styles, code_block_styles, use_prose_cx, CodeStyles, ProseCx, ProseStyles,
 };
 
 recipe! {

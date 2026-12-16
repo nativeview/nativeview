@@ -2,45 +2,113 @@
 //! modifiers used across `nativeview-markdown` and downstream shells such as `nativeview-docs`.
 
 use nativeview_tables::tables::{DebugId, Interaction, ScrollAxes};
-use nativeview_view::{
-    table_effect, table_fn, AnyModifier, IntoProp, ModifierList, Node, ScrollProps,
-};
-use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement};
+use nativeview_view::{table_fn, AnyModifier, IntoProp, ModifierList, Node, ScrollProps};
+#[cfg(feature = "web-dom")]
+use nativeview_view::table_effect;
+#[cfg(feature = "web-dom")]
+use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics};
+use nativeview_web_html::SemanticElement;
 
-/// Attaches a semantic HTML5 tag hint (`nativeview-web-html`) to a node.
+/// Attaches a semantic HTML5 tag hint (`nativeview-web-html`) to a node on `web-dom` builds.
+/// On non-`web-dom` targets (native / WASM guest), this is a zero-allocation no-op.
 #[inline]
 pub fn html_semantic(element: SemanticElement) -> AnyModifier {
-    AnyModifier::new(table_fn(move |tx, node| {
-        tx.edit::<HtmlSemantics>(node).element(Some(element));
-    }))
+    #[cfg(feature = "web-dom")]
+    {
+        AnyModifier::new(table_fn(move |tx, node| {
+            tx.edit::<HtmlSemantics>(node).element(Some(element));
+        }))
+    }
+    #[cfg(not(feature = "web-dom"))]
+    {
+        let _ = element;
+        AnyModifier::new(())
+    }
 }
 
-/// Attaches static `data-*` attribute pairs (`HtmlDataAttrs`) to a node.
+/// Attaches static `data-*` attribute pairs (`HtmlDataAttrs`) to a node on `web-dom` builds.
+/// On non-`web-dom` targets (native / WASM guest), this is a no-op with zero wire overhead.
+/// Prefer [`html_data_attrs_static`] or [`html_data_attrs_with`] to avoid allocating `pairs`
+/// before calling on non-`web-dom` builds.
 #[inline]
 pub fn html_data_attrs(pairs: Vec<(String, String)>) -> AnyModifier {
-    AnyModifier::new(table_fn(move |tx, node| {
-        if !pairs.is_empty() {
-            tx.edit::<HtmlDataAttrs>(node)
-                .entries(Some(&DataAttrList::from_pairs(pairs)));
-        } else if tx.store().has::<HtmlDataAttrs>(node) {
-            tx.detach::<HtmlDataAttrs>(node);
-        }
-    }))
+    #[cfg(feature = "web-dom")]
+    {
+        AnyModifier::new(table_fn(move |tx, node| {
+            if !pairs.is_empty() {
+                tx.edit::<HtmlDataAttrs>(node)
+                    .entries(Some(&DataAttrList::from_pairs(pairs)));
+            } else if tx.store().has::<HtmlDataAttrs>(node) {
+                tx.detach::<HtmlDataAttrs>(node);
+            }
+        }))
+    }
+    #[cfg(not(feature = "web-dom"))]
+    {
+        let _ = pairs;
+        AnyModifier::new(())
+    }
 }
 
-/// Attaches reactive `data-*` attribute pairs (`HtmlDataAttrs`) to a node.
+/// Attaches static `data-*` attribute pairs on `web-dom` builds; zero allocations and zero wire
+/// overhead on non-`web-dom` targets.
+#[inline]
+pub fn html_data_attrs_static(pairs: &[(&str, &str)]) -> AnyModifier {
+    #[cfg(feature = "web-dom")]
+    {
+        if pairs.is_empty() {
+            return AnyModifier::new(());
+        }
+        let owned: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        html_data_attrs(owned)
+    }
+    #[cfg(not(feature = "web-dom"))]
+    {
+        let _ = pairs;
+        AnyModifier::new(())
+    }
+}
+
+/// Lazily builds and attaches static `data-*` attribute pairs on `web-dom` builds; never invokes
+/// `f` on non-`web-dom` targets (zero allocations, zero wire overhead).
+#[inline]
+pub fn html_data_attrs_with(f: impl FnOnce() -> Vec<(String, String)>) -> AnyModifier {
+    #[cfg(feature = "web-dom")]
+    {
+        html_data_attrs(f())
+    }
+    #[cfg(not(feature = "web-dom"))]
+    {
+        let _ = f;
+        AnyModifier::new(())
+    }
+}
+
+/// Attaches reactive `data-*` attribute pairs (`HtmlDataAttrs`) to a node on `web-dom` builds.
+/// On non-`web-dom` targets, attaches zero reactive effects and never evaluates `prop`.
 #[inline]
 pub fn html_data_attrs_reactive<M>(
     prop: impl IntoProp<Vec<(String, String)>, M>,
 ) -> AnyModifier {
-    AnyModifier::new(table_effect(prop, |tx, node, pairs| {
-        if !pairs.is_empty() {
-            tx.edit::<HtmlDataAttrs>(node)
-                .entries(Some(&DataAttrList::from_pairs(pairs.clone())));
-        } else if tx.store().has::<HtmlDataAttrs>(node) {
-            tx.detach::<HtmlDataAttrs>(node);
-        }
-    }))
+    #[cfg(feature = "web-dom")]
+    {
+        AnyModifier::new(table_effect(prop, |tx, node, pairs| {
+            if !pairs.is_empty() {
+                tx.edit::<HtmlDataAttrs>(node)
+                    .entries(Some(&DataAttrList::from_pairs(pairs.clone())));
+            } else if tx.store().has::<HtmlDataAttrs>(node) {
+                tx.detach::<HtmlDataAttrs>(node);
+            }
+        }))
+    }
+    #[cfg(not(feature = "web-dom"))]
+    {
+        let _ = prop;
+        AnyModifier::new(())
+    }
 }
 
 /// Emits `data-nv-hard-nav="true"` when `hard_nav` is `true` so external/non-SPA links retain
@@ -48,7 +116,7 @@ pub fn html_data_attrs_reactive<M>(
 #[inline]
 pub fn html_hard_nav_mod(hard_nav: bool) -> AnyModifier {
     if hard_nav {
-        html_data_attrs(vec![("nv-hard-nav".to_owned(), "true".to_owned())])
+        html_data_attrs_static(&[("nv-hard-nav", "true")])
     } else {
         AnyModifier::new(())
     }

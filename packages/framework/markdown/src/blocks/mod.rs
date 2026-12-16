@@ -18,7 +18,7 @@ use crate::code_block::CodeBlockView;
 use crate::components::ComponentBlockView;
 use crate::directives::DirectiveBlockView;
 use crate::host::{MarkdownHostContext, test_id_prefix, try_use_markdown_host_context};
-use crate::html::{data_slot_mod, focusable_mod, html_data_attrs, on_enter};
+use crate::html::{data_slot_mod, focusable_mod, html_data_attrs_with, on_enter};
 use crate::inlines::InlinesView;
 use crate::math::MathBlockView;
 use crate::recipes::{ProseCx, use_prose_cx};
@@ -219,11 +219,11 @@ fn heading_view(
         )
         .class(class);
     if is_toc_heading {
+        let heading_id_attr = id.clone();
         container = container
-            .with(html_data_attrs(vec![(
-                format!("{prefix}-heading-id"),
-                id.clone(),
-            )]))
+            .with(html_data_attrs_with(move || {
+                vec![(format!("{prefix}-heading-id"), heading_id_attr)]
+            }))
             .on_layout(move |cx| {
                 if let Some(h) = host.as_ref() {
                     h.on_heading_layout(&id, cx.event().y());

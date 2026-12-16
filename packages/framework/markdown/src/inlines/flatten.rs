@@ -89,7 +89,7 @@ impl Flattener {
             } => self.link_inline(text, url, title, st),
             Inline::Autolink { url, .. } => match resolve_safe_link(self.cx.host.as_ref(), &url) {
                 Some(resolved) => {
-                    let label = text_view(url.clone(), RunStyle { link: true, ..st }, self.cx.rt);
+                    let label = text_view(url.clone(), RunStyle { link: true, ..st }, &self.cx.rt);
                     let link = self.link(url, resolved, None, label, false);
                     self.runs.push(Run::View(link));
                 }
@@ -103,7 +103,7 @@ impl Flattener {
                 None => {}
             },
             Inline::Math(latex) => {
-                let font_size = self.cx.rt.font_size;
+                let font_size = self.cx.font_size_prop;
                 let math = AnyView::new(
                     InlineMathView::new(
                         latex,
@@ -128,15 +128,14 @@ impl Flattener {
     }
 
     fn code(&mut self, code: String, st: RunStyle) {
-        let font_size = self.cx.rt.font_size;
+        let font_size = self.cx.font_size_prop;
         let custom = (!st.link)
             .then_some(self.cx.host.as_ref())
             .flatten()
             .and_then(|h| h.render_inline_code(&code, (move || font_size.get()).into_prop()));
         // A host override (e.g. an API link with a hover card) is an inline run of the
         // paragraph, so it wraps word by word with its neighbours; its overlays are out of flow.
-        let run = custom
-            .unwrap_or_else(|| code_run(code, self.cx.rt, st, &self.cx.prose, self.cx.prefix));
+        let run = custom.unwrap_or_else(|| code_run(code, &self.cx.rt, st, self.cx.prefix));
         self.runs.push(Run::View(run));
     }
 
@@ -171,8 +170,11 @@ impl Flattener {
             self.widget(link);
         } else {
             self.hard_break |= inner.hard_break;
-            let rt = self.cx.rt;
-            let runs: Vec<AnyView> = inner.runs.into_iter().map(|r| r.into_view(rt)).collect();
+            let runs: Vec<AnyView> = inner
+                .runs
+                .into_iter()
+                .map(|r| r.into_view(&self.cx.rt))
+                .collect();
             let link = self.link(url, resolved, Some(a11y), AnyView::new(runs), false);
             self.runs.push(Run::View(link));
         }
@@ -193,7 +195,23 @@ impl Flattener {
         let press_href = resolved.href.clone();
         let ctx_href = resolved.href.clone();
         let ctx_label = a11y.clone().unwrap_or_else(|| url.clone());
-        let rt = self.cx.rt;
+        let base = TypedStyle::new()
+            .font_size(self.cx.rt.font_size as f32)
+            .color(self.cx.rt.theme.text.link);
+        let base = if boxed {
+            base.display(Display::InlineFlex)
+        } else {
+            base
+        };
+        let nav_style = with_subtle_nav_states(base, &self.cx.rt.theme, false);
+        let link_style = match &self.cx.rt.link_slot {
+            Some(slot) => {
+                let mut s = slot.clone();
+                s.merge(&nav_style);
+                s
+            }
+            None => nav_style,
+        };
         let activate = move || dispatch_markdown_link(host.as_ref(), &url, &press_href);
         let press = activate.clone();
         let node = Node::new()
@@ -203,19 +221,7 @@ impl Flattener {
             .with(focusable_mod())
             .with(link_href_modifier(resolved.href))
             .with(html_hard_nav_mod(resolved.is_hard_nav))
-            .class(self.cx.prose.class(|s| &s.slots.link))
-            .style(move || {
-                let theme = use_theme();
-                let base = TypedStyle::new()
-                    .font_size(rt.font_size.get() as f32)
-                    .color(theme.text.link);
-                let base = if boxed {
-                    base.display(Display::InlineFlex)
-                } else {
-                    base
-                };
-                with_subtle_nav_states(base, &theme, false)
-            })
+            .style(link_style)
             .on_press(move |_| press())
             .on_context_menu(move |cx| {
                 dispatch_markdown_link_context(

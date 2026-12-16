@@ -255,3 +255,101 @@ fn code_block_selects_tokens_not_chrome_and_scrolls_long_lines_horizontally() {
         "gutter stays aligned"
     );
 }
+
+#[test]
+fn multi_code_block_page_uses_single_reactive_boundary_per_block_and_paragraph() {
+    use nativeview_reactive::LocalSignal;
+    use nativeview_ui::{Theme, ThemeProvider};
+    use nativeview_web_html::HtmlDataAttrs;
+
+    const MULTI_BLOCK_DOC: &str = "\
+# Quickstart
+
+Install `nativeview` with **zero** boilerplate and *native* speed via [the CLI](https://nativeview.org/cli).
+
+```rust
+use nativeview::prelude::*;
+
+#[component]
+pub fn Counter(initial: i32) -> impl View {
+    let count = Signal::new(initial);
+    Node::new()
+        .style(TypedStyle::new().flex_col().gap(8.0).padding(16.0))
+        .on_press(move |_| count.update(|n| *n += 1))
+        .child(Text(move || format!(\"Count: {}\", count.get())))
+}
+```
+
+Run `cargo nv dev` to launch the **hot-reload** server, then edit `src/main.rs` and watch *instant* updates.
+
+```rust
+pub fn render_scene(store: &mut NodeStore, frame_id: FrameId) -> &[u8] {
+    let root = store.root();
+    let count = store.live_nodes().count();
+    if count > 0 {
+        store.commit(frame_id)
+    } else {
+        &[]
+    }
+}
+```
+
+Configure `Cargo.toml` with `default-features = false` for **Companion WASM** guests or `features = [\"web\"]` for *browser* hydration.
+
+```rust
+pub struct AppConfig {
+    pub title: String,
+    pub dark_mode: bool,
+    pub max_items: usize,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self { title: String::from(\"NativeView\"), dark_mode: true, max_items: 128 }
+    }
+}
+```
+";
+
+    let t0 = std::time::Instant::now();
+    let theme_slot = std::rc::Rc::new(std::cell::Cell::new(None::<LocalSignal<Theme>>));
+    let slot_for_mount = std::rc::Rc::clone(&theme_slot);
+    let (mut surface, _backend) = mount(900.0, move || {
+        let sig = LocalSignal::new(Theme::DARK);
+        slot_for_mount.set(Some(sig));
+        ThemeProvider::new()
+            .theme(move || sig.get())
+            .children(MarkdownView::new(MULTI_BLOCK_DOC.to_owned()))
+    });
+    let elapsed_us = t0.elapsed().as_micros();
+    let store = surface.store();
+    let live_nodes = store.live_nodes().count();
+    let data_attrs_rows = store
+        .live_nodes()
+        .filter(|&id| store.has::<HtmlDataAttrs>(id))
+        .count();
+
+    // Flipping theme wakes every theme-subscribed effect in the document.
+    let sig = theme_slot.get().expect("theme signal mounted");
+    sig.set(Theme::LIGHT);
+    let flush = surface.runtime().flush();
+    let theme_effects_run = flush.effects_run;
+    let _ = surface.reconcile(FrameId(2));
+
+    eprintln!(
+        "[perf/markdown] multi_code_block_doc: live_nodes={live_nodes} theme_effects_run={theme_effects_run} html_data_attrs_rows={data_attrs_rows} mount_us={elapsed_us}"
+    );
+
+    // 3 Rust code blocks (~30 lines, ~200+ syntax tokens) + 1 heading + 3 paragraphs:
+    // Previously this created 250+ per-token/per-line/per-span reactive effects.
+    // With single reactive boundaries per code block & paragraph, total theme effects stay well under 80.
+    assert!(
+        theme_effects_run < 80,
+        "expected < 80 theme effects with single-boundary code blocks & paragraphs, got {theme_effects_run}"
+    );
+    #[cfg(not(feature = "web-dom"))]
+    assert_eq!(
+        data_attrs_rows, 0,
+        "non-web-dom build must emit 0 HtmlDataAttrs rows"
+    );
+}

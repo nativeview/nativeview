@@ -12,13 +12,17 @@ mod runs;
 
 use nativeview_abi::ColorRgba;
 use nativeview_mdx::Inline;
-use nativeview_view::{AnyView, Match, OptProp, Prop, View, component};
+use nativeview_style::{StyleEnv, ThemeValues};
+use nativeview_ui::{Theme, use_theme};
+use nativeview_view::{
+    AnyView, Match, OptProp, Prop, View, component, use_style_env, use_theme_values,
+};
 
-use crate::host::{test_id_prefix, try_use_markdown_host_context};
+use crate::host::{MarkdownHostContext, test_id_prefix, try_use_markdown_host_context};
 use crate::recipes::use_prose_cx;
 use crate::view::MarkdownSelectable;
 use flatten::Flattener;
-use runs::{InlineCx, RunStyle, RunTheme, render_pieces};
+use runs::{InlineCx, ResolvedRunTheme, RunStyle, render_pieces};
 
 /// Flatten inline nodes to plain text (used for accessible labels and link hints).
 #[must_use]
@@ -65,6 +69,32 @@ fn has_overridable_code(inline: &Inline) -> bool {
     }
 }
 
+/// `true` when `inline` (or a descendant) references prose slot styles (`inline_code`, `link`,
+/// `image`) that depend on `ThemeValues`/`StyleEnv`/`ProseCx`.
+fn needs_prose_slots(inline: &Inline) -> bool {
+    match inline {
+        Inline::Code(_) | Inline::Link { .. } | Inline::Autolink { .. } | Inline::Image { .. } => {
+            true
+        }
+        Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+            c.iter().any(needs_prose_slots)
+        }
+        Inline::Text(_)
+        | Inline::HardBreak
+        | Inline::Math(_)
+        | Inline::InlineComponent(_) => false,
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct InlineRenderKey {
+    theme: Theme,
+    font_size: u32,
+    line_height_bits: Option<u32>,
+    slot_key: Option<(ThemeValues, StyleEnv, usize)>,
+    host_rev: u64,
+}
+
 fn render_inlines(inlines: Vec<Inline>, cx: &InlineCx) -> AnyView {
     let mut flat = Flattener::new(cx.clone());
     flat.children(inlines, RunStyle::default());
@@ -94,25 +124,66 @@ pub fn InlinesView(
     line_height: OptProp<f32>,
 ) -> impl View {
     let host = try_use_markdown_host_context();
-    let cx = InlineCx {
-        rt: RunTheme {
-            font_size: font_size.into_copy(),
-            base_weight: if bold { 700 } else { 400 },
-            color_override,
+    let has_slots = inlines.iter().any(needs_prose_slots);
+    let has_code = host.is_some() && inlines.iter().any(has_overridable_code);
+    let font_size = font_size.into_copy();
+    let line_height = line_height.into_copy();
+    let base_weight = if bold { 700 } else { 400 };
+    let prose = use_prose_cx();
+    let prefix = test_id_prefix();
+    let selectable = MarkdownSelectable::ambient();
+
+    // Single theme + font_size + host-revision reactive boundary per paragraph: resolves inline
+    // styles once and builds static-styled runs (0 per-span reactive effects).
+    let prose_for_key = prose.clone();
+    let host_for_key = host.clone();
+    Match::new(
+        move || InlineRenderKey {
+            theme: use_theme(),
+            font_size: font_size.get(),
+            line_height_bits: line_height.get().map(f32::to_bits),
+            slot_key: has_slots.then(|| {
+                (
+                    use_theme_values(),
+                    use_style_env(),
+                    prose_for_key.with(|s| core::ptr::from_ref(s) as usize),
+                )
+            }),
+            host_rev: if has_code {
+                host_for_key
+                    .as_ref()
+                    .map_or(0, MarkdownHostContext::inline_code_revision)
+            } else {
+                0
+            },
         },
-        prose: use_prose_cx(),
-        prefix: test_id_prefix(),
-        host: host.clone(),
-        line_height: line_height.into_copy(),
-        selectable: MarkdownSelectable::ambient(),
-    };
-    // Paragraphs with overridable inline code re-render when the host's override inputs change
-    // (e.g. an API index loading after mount); all others render once.
-    match host.filter(|_| inlines.iter().any(has_overridable_code)) {
-        Some(host) => AnyView::new(Match::new(
-            move || host.inline_code_revision(),
-            move |_: &u64| render_inlines(inlines.clone(), &cx),
-        )),
-        None => render_inlines(inlines, &cx),
-    }
+        move |key: &InlineRenderKey| {
+            let (inline_code_slot, link_slot) = match &key.slot_key {
+                Some((tv, env, _)) => prose.with(|s| {
+                    (
+                        Some(s.slots.inline_code.resolve(tv, env)),
+                        Some(s.slots.link.resolve(tv, env)),
+                    )
+                }),
+                None => (None, None),
+            };
+            let cx = InlineCx {
+                rt: ResolvedRunTheme {
+                    theme: key.theme,
+                    font_size: key.font_size,
+                    base_weight,
+                    color_override,
+                    inline_code_slot,
+                    link_slot,
+                },
+                font_size_prop: font_size,
+                prose: prose.clone(),
+                host: host.clone(),
+                line_height: key.line_height_bits.map(f32::from_bits),
+                selectable,
+                prefix,
+            };
+            render_inlines(inlines.clone(), &cx)
+        },
+    )
 }

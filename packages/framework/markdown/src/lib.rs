@@ -52,8 +52,8 @@ pub use host::{
     MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink, DEFAULT_TEST_ID_PREFIX,
 };
 pub use html::{
-    data_slot_mod, focusable_mod, html_data_attrs, html_data_attrs_reactive, html_hard_nav_mod,
-    html_semantic, scroll_y,
+    data_slot_mod, focusable_mod, html_data_attrs, html_data_attrs_reactive,
+    html_data_attrs_static, html_data_attrs_with, html_hard_nav_mod, html_semantic, scroll_y,
 };
 pub use inlines::{inlines_plain_text, InlinesView};
 pub use math::{InlineMathView, MathBlockView};

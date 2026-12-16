@@ -2,6 +2,7 @@
 //! highlighted-line accent, theme code font stack, live-region copy feedback, and clipboard copy.
 
 mod ambient;
+mod lines;
 
 pub use ambient::{
     AmbientCodeHighlighter, has_ambient_code_highlighter, has_matching_ambient_code_highlighter,
@@ -11,29 +12,25 @@ pub use ambient::{
 };
 
 use nativeview_abi::FlexAlign;
-use nativeview_mdx::{
-    CodeBlock, HighlightLine, HighlightSpan, LinkedRun, highlight_code, highlighted_source,
-    overlay_code_refs,
-};
+use nativeview_mdx::{CodeBlock, HighlightLine, highlight_code, highlighted_source};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
     AlignSelf, AriaLive, AriaRole, Overflow, ScrollAxes, UserSelect, WhiteSpace,
 };
-use nativeview_ui::{AttributedText, Separator, use_theme};
+use nativeview_ui::{Separator, use_theme};
 use nativeview_view::{
     AnyView, AriaProps, Match, Node, Prop, ScrollProps, Show, Text, View, component,
+    use_style_env, use_theme_values,
 };
 
-use crate::host::{
-    CodeReference, MarkdownHostContext, test_id_prefix, try_use_markdown_host_context,
-};
-use crate::html::{focusable_mod, html_data_attrs};
-use crate::recipes::{CodeBlockSlots, CodeStyles, Resolved, code_block_styles};
-use crate::theme::syntax_color;
+use crate::host::{MarkdownHostContext, test_id_prefix, try_use_markdown_host_context};
+use crate::html::{focusable_mod, html_data_attrs_static};
+use crate::recipes::{CodeBlockSlots, code_block_styles};
 use crate::view::{MarkdownSelectable, dispatch_standalone_copy};
 
 use ambient::{is_code_highlighting_deferred, resolve_active_highlighter};
+use lines::{CodeLines, CodeLinesKey, ResolvedCodeLineStyles};
 
 /// Renders a compiled [`nativeview_mdx::CodeBlock`] with syntax tokens, optional title bar, line
 /// highlights, and Copy button.
@@ -201,24 +198,44 @@ pub fn HighlightedCodeView(
                 .to_string()
                 .len(),
             line_numbers: display_line_numbers,
-            styles: styles.clone(),
             selectable,
             prefix,
         };
-        // Host references (e.g. API links) re-resolve when the host's data revision changes.
-        match host_for_refs.filter(|_| lang.as_deref().is_some_and(|l| !l.trim().is_empty())) {
-            Some(host) => AnyView::new(Match::new(
-                {
-                    let host = host.clone();
-                    move || host.inline_code_revision()
-                },
-                move |_: &u64| {
-                    let refs = host.code_references(lang.as_deref(), &highlighted_source(&lines));
-                    body.render(&lines, &refs)
-                },
-            )),
-            None => body.render(&lines, &[]),
-        }
+        // Single theme + host-reference reactive boundary per code block: resolves syntax palette
+        // and slot styles once, then emits static-styled lines and token runs (0 per-token effects).
+        let host_for_refs =
+            host_for_refs.filter(|_| lang.as_deref().is_some_and(|l| !l.trim().is_empty()));
+        let host_for_key = host_for_refs.clone();
+        let styles_for_key = styles.clone();
+        let styles_for_render = styles.clone();
+        AnyView::new(Match::new(
+            move || CodeLinesKey {
+                theme: use_theme(),
+                tv: use_theme_values(),
+                env: use_style_env(),
+                styles_ptr: styles_for_key.with(|s| core::ptr::from_ref(s) as usize),
+                host_rev: host_for_key
+                    .as_ref()
+                    .map_or(0, MarkdownHostContext::inline_code_revision),
+            },
+            move |key: &CodeLinesKey| {
+                let resolved = styles_for_render.with(|s| {
+                    ResolvedCodeLineStyles::resolve(
+                        s,
+                        &key.theme,
+                        &key.tv,
+                        &key.env,
+                        body.gutter_digits,
+                        body.selectable,
+                    )
+                });
+                let refs = host_for_refs
+                    .as_ref()
+                    .map(|h| h.code_references(lang.as_deref(), &highlighted_source(&lines)))
+                    .unwrap_or_default();
+                body.render(&lines, &refs, &resolved)
+            },
+        ))
     };
 
     Node::new()
@@ -260,10 +277,7 @@ pub fn HighlightedCodeView(
                                         .label("Copy code to clipboard"),
                                 )
                                 .with(focusable_mod())
-                                .with(html_data_attrs(vec![(
-                                    "code-copy".to_owned(),
-                                    "true".to_owned(),
-                                )]))
+                                .with(html_data_attrs_static(&[("code-copy", "true")]))
                                 .class(move || {
                                     button_styles.with(|s| {
                                         if copied_for_button() {
@@ -356,143 +370,4 @@ pub fn HighlightedCodeView(
                         .child(body_view),
                 ),
         )
-}
-
-/// Line-number gutter width fitting `digits` monospace digits (at least the 2-digit default), so
-/// 4+ digit snippets stay aligned.
-fn gutter_width(theme: &nativeview_ui::Theme, digits: usize) -> f32 {
-    let digit_w = theme.typography.label.size * 0.62;
-    theme
-        .scaled_control_px(26.0)
-        .max(digit_w * digits as f32 + theme.scaled_control_px(6.0))
-}
-
-/// Line rows of a highlighted code body (gutter, highlight marker, token paragraph).
-struct CodeLines {
-    gutter_digits: usize,
-    line_numbers: bool,
-    styles: Resolved<CodeStyles>,
-    selectable: MarkdownSelectable,
-    prefix: &'static str,
-}
-
-impl CodeLines {
-    /// Rows of `lines`, wrapping the tokens each of `refs` covers in its host link chrome.
-    fn render(&self, lines: &[HighlightLine], refs: &[CodeReference]) -> AnyView {
-        let ranges: Vec<_> = refs.iter().map(|r| r.range.clone()).collect();
-        let runs = overlay_code_refs(lines, &ranges);
-        let rows: Vec<AnyView> = lines
-            .iter()
-            .zip(runs)
-            .map(|(line, runs)| self.row(line, runs, refs))
-            .collect();
-        AnyView::new(rows)
-    }
-
-    fn row(&self, line: &HighlightLine, runs: Vec<LinkedRun>, refs: &[CodeReference]) -> AnyView {
-        let styles = &self.styles;
-        let tokens_view: AnyView = if runs.is_empty() {
-            AnyView::new(Text(" ").style(move || TypedStyle::new().color(use_theme().syntax.plain)))
-        } else {
-            let spans: Vec<AnyView> = runs
-                .into_iter()
-                .map(|run| {
-                    let tokens: Vec<AnyView> = run.spans.into_iter().map(token_view).collect();
-                    let tokens = AnyView::new(tokens);
-                    // Every piece of one reference sits inside a single link.
-                    match run.link.and_then(|i| refs.get(i)) {
-                        Some(reference) => (reference.wrap)(tokens),
-                        None => tokens,
-                    }
-                })
-                .collect();
-            AnyView::new(spans)
-        };
-        let gutter_digits = self.gutter_digits;
-        let line_no_view = self.line_numbers.then(|| {
-            Text(line.line_no.to_string())
-                .data_slot("md-code-line-number")
-                .class(styles.class(|s| &s.slots.line_number))
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .min_width_px(gutter_width(&theme, gutter_digits))
-                        .font_size(theme.typography.label.size)
-                        .font_family(theme.typography.code.family.css())
-                        .user_select(UserSelect::None)
-                })
-        });
-        let (line_class, marker_class) = if line.highlighted {
-            (
-                styles.class(|s| &s.highlighted_line),
-                styles.class(|s| &s.highlighted_marker),
-            )
-        } else {
-            (
-                styles.class(|s| &s.slots.line),
-                styles.class(|s| &s.slots.line_marker),
-            )
-        };
-        let mut row = Node::new()
-            .data_slot("md-code-line")
-            .class(line_class)
-            .child(
-                Node::new()
-                    .data_slot("md-code-line-marker")
-                    .class(marker_class)
-                    .style(TypedStyle::new().user_select(UserSelect::None)),
-            )
-            .child(line_no_view)
-            .child(code_line_paragraph(
-                tokens_view,
-                self.selectable,
-                self.prefix,
-            ));
-        if line.highlighted {
-            row = row.with(html_data_attrs(vec![(
-                "data-line-highlighted".to_owned(),
-                "true".to_owned(),
-            )]));
-        }
-        AnyView::new(row)
-    }
-}
-
-/// One syntax-colored token of a code line.
-fn token_view(span: HighlightSpan) -> AnyView {
-    let kind = span.kind;
-    AnyView::new(
-        Text(span.text)
-            .with(html_data_attrs(vec![(
-                "data-token".to_owned(),
-                kind.as_str().to_owned(),
-            )]))
-            .style(move || TypedStyle::new().color(syntax_color(&use_theme().syntax, kind))),
-    )
-}
-
-/// One code line as a single `NvParagraphSpan` root: syntax tokens are inline runs sharing the
-/// code font, `WhiteSpace::Pre` (no wrapping), and the ambient selection policy.
-fn code_line_paragraph(
-    tokens: AnyView,
-    selectable: MarkdownSelectable,
-    prefix: &str,
-) -> AttributedText {
-    AttributedText::new()
-        .test_id(format!("{prefix}-code-tokens"))
-        .children(tokens)
-        .nv_style(move || {
-            let theme = use_theme();
-            Some(
-                TypedStyle::new()
-                    .flex_grow(1.0)
-                    .flex_shrink(0.0)
-                    .font_size(theme.typography.code.size)
-                    .font_family(theme.typography.code.family.css())
-                    .line_height_ratio(theme.typography.code.line_height)
-                    .white_space(WhiteSpace::Pre)
-                    .color(theme.syntax.plain)
-                    .user_select(selectable.user_select()),
-            )
-        })
 }
