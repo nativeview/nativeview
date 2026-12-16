@@ -1,5 +1,6 @@
 // Core Animation layer path, clip-path (`CAShapeLayer`, EvenOdd `nv.res.box_shape`), scroll fading-edge
 // (`CAGradientLayer`) mask composition, and hit-test containment, split out of `Support.mm`.
+#import <nv/apple/component_view_base.h>
 #import <nv/apple/support.h>
 
 #import <QuartzCore/QuartzCore.h>
@@ -145,6 +146,9 @@ CGPathRef create_rrect_path(CGRect r, CGFloat radius, uint8_t curve) {
 void apply_clip_path_mask(CALayer *layer, std::span<const uint8_t> clip, CGSize box) {
   if (layer == nil) return;
   const bool active = nv::host::box_shape_active(clip);
+  if ([layer.delegate isKindOfClass:[NvAppleContainerView class]]) {
+    ((NvAppleContainerView *)layer.delegate).nvHasClipPath = active ? YES : NO;
+  }
   NvLayerMaskState *state = nv_mask_state(layer, active);
   if (state == nil) return;
   state->clipPathBytes.assign(clip.begin(), clip.end());
@@ -156,6 +160,9 @@ void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool c
                           CGSize box) {
   if (layer == nil) return;
   const bool active = !bytes.empty();
+  if ([layer.delegate isKindOfClass:[NvAppleContainerView class]]) {
+    ((NvAppleContainerView *)layer.delegate).nvHasBoxShape = active ? YES : NO;
+  }
   NvLayerMaskState *state = nv_mask_state(layer, active);
   if (state == nil) return;
   state->borderShapeBytes.assign(bytes.begin(), bytes.end());

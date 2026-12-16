@@ -12,6 +12,7 @@ if(NOT TARGET nv_backend_apple)
     "${_nv_apple_core_dir}/text.m"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ValueBridge.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Support.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/Accessibility.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/MaskSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ShapeSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextLayout.mm"

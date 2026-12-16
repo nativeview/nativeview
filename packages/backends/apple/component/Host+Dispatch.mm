@@ -173,15 +173,22 @@
 }
 
 - (std::optional<NvEvent>)_prepareValidatedScrollEvent:(const nv::apple::PendingScrollEvent &)ev {
-  if (ev.node_id == 0u || ![self _canDispatchScrollKind:ev.kind nodeId:ev.node_id]) return std::nullopt;
+  if (ev.node_id == 0u) return std::nullopt;
   const nv::host::EventFactory f{_surfaceId};
   if (ev.kind == NV_SCROLL_EVENT_PREPARE) {
+    if (![self _canDispatchScrollKind:ev.kind nodeId:ev.node_id]) return std::nullopt;
     if (!std::isfinite(ev.x) || !std::isfinite(ev.y) || !std::isfinite(ev.cw) || !std::isfinite(ev.ch) ||
         ev.cw < 0.0f || ev.ch < 0.0f) {
       return std::nullopt;
     }
     // Speculative lookahead rect: MUST NOT mutate runtime `scroll_offset`.
     return f.scroll_prepare(ev.node_id, ev.x, ev.y, ev.cw, ev.ch);
+  }
+  BOOL wantsScrollEvent = YES;
+  if (ev.kind == NV_SCROLL_EVENT_SCROLL) {
+    if (![self _scrollNodeLive:ev.node_id wantsScrollEvent:&wantsScrollEvent]) return std::nullopt;
+  } else if (![self _canDispatchScrollKind:ev.kind nodeId:ev.node_id]) {
+    return std::nullopt;
   }
   const float sx = std::isfinite(ev.x) ? ev.x : 0.0f;
   const float sy = std::isfinite(ev.y) ? ev.y : 0.0f;
@@ -190,6 +197,7 @@
   float rx = sx, ry = sy;
   (void)_session.scroll_to(ev.node_id, sx, sy, &rx, &ry);
   [_reconciler recordNativeScrollOffset:CGPointMake(rx, ry) forNodeId:ev.node_id];
+  if (ev.kind == NV_SCROLL_EVENT_SCROLL && !wantsScrollEvent) return std::nullopt;
   return ev.kind == NV_SCROLL_EVENT_SNAP ? f.scroll_snap(ev.node_id, rx, ry, scw, sch)
                                          : f.scroll(ev.node_id, sx, sy, scw, sch);
 }
@@ -250,7 +258,17 @@
     [self _enqueuePendingScroll:pending];
     return;
   }
-  if (const auto built = [self _prepareValidatedScrollEvent:pending]) [self _dispatchEvent:*built];
+  if (const auto built = [self _prepareValidatedScrollEvent:pending]) {
+    if (kind == NV_SCROLL_EVENT_SCROLL) {
+      bool changed = false;
+      uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+      alignas(NV_EVENT_ALIGN) const NvEvent aligned = *built;
+      (void)_session.dispatch_events_ex(NvEventBatch{&aligned, nullptr, 1u, 0u}, &changed, &disp);
+      if (changed) [self _schedulePump];
+    } else {
+      [self _dispatchEvent:*built];
+    }
+  }
 }
 
 - (void)dispatchScrollOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {

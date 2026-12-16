@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NvAppleHostWakeBox : NSObject {
  @package
   std::atomic<bool> _intrinsicInvalidationPosted;
+  std::atomic<bool> _pumpPosted;
 }
 @property (nonatomic, weak) NvAppleComponentHost *host;
 - (void)onDisplayLink:(id)sender;
@@ -68,6 +69,11 @@ NS_ASSUME_NONNULL_BEGIN
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;
   BOOL _pumpScheduled;
+  BOOL _hasViewport;
+  BOOL _hasPendingViewport;
+  float _lastViewportWidth;
+  float _lastViewportHeight;
+  float _lastViewportScale;
   dispatch_source_t _Nullable _tickTimer;
   id _Nullable _displayLink;
   /// `YES` while views are being reconciled: UIKit / AppKit callbacks fired by view updates
@@ -135,6 +141,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Runs `block` with this host on the next main-queue turn, unless the host is gone by then (the
 /// block never retains it). For calls made during reconcile, which must not re-enter the runtime.
 - (void)_deferToNextTurn:(void (^)(NvAppleComponentHost *host))block;
+/// Schedules a coalesced single-hop `renderFrame` on the next main-queue turn.
+- (void)_schedulePump;
 /// Ticks the runtime synchronously after an inline mid-reconcile scroll drain and reconciles any
 /// newly published scene inside the same `CATransaction`.
 - (void)_pumpInlineAfterScrollDrain;
@@ -149,6 +157,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface NvAppleComponentHost (SessionInternal)
 - (BOOL)_canDispatchScrollKind:(NvScrollEvent)kind nodeId:(uint32_t)nodeId;
+- (BOOL)_scrollNodeLive:(uint32_t)nodeId wantsScrollEvent:(BOOL *_Nullable)outWantsScroll;
 - (void)_syncIntrinsicSizeCallback;
 - (void)_cancelTickPacing;
 - (void)_syncTickPacing:(NvTickOutcome)outcome;

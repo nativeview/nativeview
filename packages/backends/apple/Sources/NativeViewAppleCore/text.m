@@ -23,7 +23,7 @@
 #endif
 
 #define NV_HAS_NS_UI (TARGET_OS_OSX || ((TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_VISION) && !TARGET_OS_WATCH))
-enum { kNvMaxFontCache = 256u };
+enum { kNvMaxFontCache = 1024u };
 typedef enum { G_NONE = 0, G_SERIF, G_SANS, G_MONO, G_CURSIVE, G_FANTASY, G_SYS } NvGenericFam;
 
 static bool nv_ieq(const char *a, size_t n, const char *b) {
@@ -191,11 +191,13 @@ static bool nv_visit_fam(const char *name, size_t len, bool quoted, void *raw) {
 
 static NSLock *nv_font_cache_lock;
 static NSMutableDictionary<NSString *, id> *nv_font_cache;
+static NSMutableArray<NSString *> *nv_font_cache_order;
 static void nv_ensure_font_cache(void) {
   static dispatch_once_t o;
   dispatch_once(&o, ^{
     nv_font_cache_lock = [[NSLock alloc] init];
-    nv_font_cache = [NSMutableDictionary dictionary];
+    nv_font_cache = [NSMutableDictionary dictionaryWithCapacity:128u];
+    nv_font_cache_order = [NSMutableArray arrayWithCapacity:128u];
   });
 }
 
@@ -203,6 +205,7 @@ void nv_apple_text_clear_font_cache(void) {
   nv_ensure_font_cache();
   [nv_font_cache_lock lock];
   [nv_font_cache removeAllObjects];
+  [nv_font_cache_order removeAllObjects];
   [nv_font_cache_lock unlock];
 }
 
@@ -253,15 +256,30 @@ CTFontRef nv_apple_text_copy_font_with_variations(
   @autoreleasepool {
     nv_ensure_font_cache();
     const float fs = (float)size; uint32_t bits = 0u; memcpy(&bits, &fs, sizeof(bits));
-    NSString *fstr = (fam && flen > 0u) ? [[NSString alloc] initWithBytes:fam length:flen encoding:NSUTF8StringEncoding] : @"";
-    NSMutableString *key = [NSMutableString stringWithFormat:@"%u|%u|%d|%@", bits, (unsigned)weight, italic ? 1 : 0, fstr ?: @""];
-    if (axes && axisCount > 0u) {
+    NSString *key = nil;
+    if (!axes || axisCount == 0u) {
+      char stackBuf[256];
+      const int prefixLen = snprintf(stackBuf, sizeof(stackBuf), "%u|%u|%d|", bits, (unsigned)weight, italic ? 1 : 0);
+      if (prefixLen > 0 && (!fam || flen == 0u)) {
+        key = [[NSString alloc] initWithBytes:stackBuf length:(NSUInteger)prefixLen encoding:NSASCIIStringEncoding];
+      } else if (prefixLen > 0 && fam && flen > 0u && (size_t)prefixLen + flen < sizeof(stackBuf)) {
+        memcpy(stackBuf + prefixLen, fam, flen);
+        key = [[NSString alloc] initWithBytes:stackBuf length:(NSUInteger)prefixLen + flen encoding:NSUTF8StringEncoding];
+      }
+      if (!key) {
+        NSString *fstr = (fam && flen > 0u) ? [[NSString alloc] initWithBytes:fam length:flen encoding:NSUTF8StringEncoding] : @"";
+        key = [NSString stringWithFormat:@"%u|%u|%d|%@", bits, (unsigned)weight, italic ? 1 : 0, fstr ?: @""];
+      }
+    } else {
+      NSString *fstr = (fam && flen > 0u) ? [[NSString alloc] initWithBytes:fam length:flen encoding:NSUTF8StringEncoding] : @"";
+      NSMutableString *mkey = [NSMutableString stringWithFormat:@"%u|%u|%d|%@", bits, (unsigned)weight, italic ? 1 : 0, fstr ?: @""];
       for (size_t i = 0u; i < axisCount; ++i) {
         uint32_t vbits = 0u;
         const float v = axes[i].value == 0.0f ? 0.0f : axes[i].value;
         memcpy(&vbits, &v, sizeof(vbits));
-        [key appendFormat:@"|%x:%x", axes[i].tag, vbits];
+        [mkey appendFormat:@"|%x:%x", axes[i].tag, vbits];
       }
+      key = [mkey copy];
     }
     [nv_font_cache_lock lock];
     id hit = nv_font_cache[key];
@@ -273,8 +291,17 @@ CTFontRef nv_apple_text_copy_font_with_variations(
     CTFontRef res = nv_apply_variations(c.res ?: nv_sys_font(size, weight, w, italic), size, axes, axisCount);
     if (res) {
       [nv_font_cache_lock lock];
-      if (nv_font_cache.count >= kNvMaxFontCache) [nv_font_cache removeAllObjects];
-      nv_font_cache[[key copy]] = (__bridge id)res;
+      if (!nv_font_cache[key]) {
+        if (nv_font_cache.count >= kNvMaxFontCache) {
+          const NSUInteger evictCount = nv_font_cache_order.count / 2u;
+          for (NSUInteger i = 0u; i < evictCount; ++i) {
+            [nv_font_cache removeObjectForKey:nv_font_cache_order[i]];
+          }
+          if (evictCount > 0u) [nv_font_cache_order removeObjectsInRange:NSMakeRange(0u, evictCount)];
+        }
+        nv_font_cache[key] = (__bridge id)res;
+        [nv_font_cache_order addObject:key];
+      }
       [nv_font_cache_lock unlock];
     }
     return res;
@@ -509,12 +536,23 @@ CGSize nv_apple_text_ct_suggest_size(CFAttributedStringRef attr, CGFloat limit, 
   CFRelease(fs); return CGSizeMake(ceil(sz.width), ceil(sz.height));
 }
 
+static CGFloat nv_ct_measure_word_width(NSAttributedString *sub) {
+  if (!sub || sub.length == 0u) return 0.0;
+  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)sub);
+  if (!line) return 0.0;
+  const double adv = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+  const double ws = CTLineGetTrailingWhitespaceWidth(line);
+  CFRelease(line);
+  const double vis = adv - ws;
+  return vis > 0.0 ? ceil(vis) : 0.0;
+}
+
 static CGSize nv_ct_measure_attr(NSAttributedString *attr, NvAppleTextWrap wrap, bool isMin, CGFloat maxW, uint32_t maxLines, BOOL singleRun) {
   if (!attr.length) return CGSizeZero;
   const NvAppleTextWrap probe = isMin ? nv_apple_text_wrap_min_content(wrap) : wrap;
   CGFloat limit = CGFLOAT_MAX;
   if (probe != NV_APPLE_TEXT_WRAP_NONE) {
-    if (isMin) limit = nv_apple_text_min_content_width(attr, probe, singleRun, ^CGFloat(NSAttributedString *sub) { return nv_apple_text_ct_suggest_size((__bridge CFAttributedStringRef)sub, CGFLOAT_MAX, 0u).width; });
+    if (isMin) limit = nv_apple_text_min_content_width(attr, probe, singleRun, ^CGFloat(NSAttributedString *sub) { return nv_ct_measure_word_width(sub); });
     else if (isfinite(maxW) && maxW > 0.0) limit = maxW;
   }
   return nv_apple_text_ct_suggest_size((__bridge CFAttributedStringRef)attr, limit, maxLines);

@@ -92,6 +92,7 @@ struct NodeSemantics {
   std::optional<uint8_t> checked;
   std::optional<uint8_t> expanded;
   std::optional<uint8_t> live;
+  bool operator==(const NodeSemantics &) const = default;
 };
 
 /// Paint style of one node resolved from `nv.visual` + inherited `nv.typography`.
@@ -341,6 +342,8 @@ bool box_shape_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSi
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);
+/// Clears cached accessibility semantics for `view` (call on unmount/recycle).
+void clear_node_accessibility_cache(NvPlatformView *_Nullable view);
 /// Updates live-region announcement tracking for `view`, posting a VoiceOver announcement when a
 /// visible, non-hidden live region's text or politeness changes (and resetting when hidden/cleared).
 void update_live_region_announcement(NvPlatformView *_Nullable view, const NodeSemantics &sem);

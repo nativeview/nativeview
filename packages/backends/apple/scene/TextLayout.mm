@@ -19,7 +19,7 @@ typedef UIColor NvLayoutColor;
 
 namespace {
 
-constexpr size_t kMaxCachedLayouts = 256u;
+constexpr size_t kMaxCachedLayouts = 4096u;
 constexpr NSUInteger kMaxCachedTextLen = 2048u;
 
 /// The fixed line height of `para` (`minimumLineHeight == maximumLineHeight`), or `0` (auto).

@@ -54,6 +54,8 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 @property (nonatomic, assign) BOOL nvKeepFocusOnPress;
 @property (nonatomic, assign) BOOL nvVisibilityHidden;
 @property (nonatomic, assign) BOOL nvPointerEventsNone;
+@property (nonatomic, assign) BOOL nvHasClipPath;
+@property (nonatomic, assign) BOOL nvHasBoxShape;
 @end
 
 /// Shared iOS & macOS view hosting one runtime surface through `NvAppleComponentHost`.

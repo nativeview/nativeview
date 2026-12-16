@@ -397,6 +397,23 @@
   return YES;
 }
 
+- (BOOL)_scrollNodeLive:(uint32_t)nodeId wantsScrollEvent:(BOOL *_Nullable)outWantsScroll {
+  if (outWantsScroll != nullptr) *outWantsScroll = NO;
+  auto guard = _session.acquire_scene();
+  if (!guard) return NO;
+  const nv::host::SceneReader &sr = guard->reader();
+  const uint32_t idx = nv::host::node_index(nodeId);
+  const NvNodeRow *row = sr.is_live(idx) ? sr.row(idx) : nullptr;
+  if (row == nullptr || row->generation != nv::host::node_generation(nodeId)) return NO;
+  if (outWantsScroll != nullptr) {
+    nv::host::BoundTable scroll;
+    scroll.bind(sr, NV_TABLE_SCROLL_DESC);
+    const nv::host::RowRef r = scroll.at(idx, *row);
+    *outWantsScroll = (r.present() && (r.events(NV_TABLE_SCROLL_EVENTS_WORD) & NV_SCROLL_EVENT_SET_SCROLL) != 0u) ? YES : NO;
+  }
+  return YES;
+}
+
 - (BOOL)_canDispatchScrollKind:(NvScrollEvent)kind nodeId:(uint32_t)nodeId {
   auto guard = _session.acquire_scene();
   if (!guard) return NO;

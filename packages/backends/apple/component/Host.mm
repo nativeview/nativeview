@@ -57,8 +57,13 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     const NvRuntimeStatus wake = _session.set_wake_callback(
         [](void *ctx) {
           NvAppleHostWakeBox *b = (__bridge NvAppleHostWakeBox *)ctx;
+          if (b->_pumpPosted.exchange(true, std::memory_order_acq_rel)) return;
           dispatch_async(dispatch_get_main_queue(), ^{
-            [b.host _schedulePump];
+            b->_pumpPosted.store(false, std::memory_order_release);
+            NvAppleComponentHost *strongSelf = b.host;
+            if (strongSelf == nil || strongSelf->_tornDown) return;
+            strongSelf->_pumpScheduled = NO;
+            [strongSelf renderFrame];
           });
         },
         _wakeCtx);
@@ -107,6 +112,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     _wakeCtx = nullptr;
   }
   _appAttached = NO;
+  _hasViewport = NO;
+  _hasPendingViewport = NO;
   // Destroy the runtime (and the app it owns) before unloading the app's code or unregistering host ops.
   _session.reset();
 }
@@ -236,7 +243,21 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 #pragma mark - Frames
 
 - (void)_schedulePump {
-  if (_pumpScheduled || _tornDown) return;
+  if (_tornDown) return;
+  if (_wakeCtx != nullptr) {
+    NvAppleHostWakeBox *b = (__bridge NvAppleHostWakeBox *)_wakeCtx;
+    if (b->_pumpPosted.exchange(true, std::memory_order_acq_rel)) return;
+    _pumpScheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      b->_pumpPosted.store(false, std::memory_order_release);
+      NvAppleComponentHost *strongSelf = b.host;
+      if (strongSelf == nil || strongSelf->_tornDown) return;
+      strongSelf->_pumpScheduled = NO;
+      [strongSelf renderFrame];
+    });
+    return;
+  }
+  if (_pumpScheduled) return;
   _pumpScheduled = YES;
   __weak NvAppleComponentHost *weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -333,15 +354,30 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 #pragma mark - Layout
 
 - (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor {
-  if (!(width > 0.0f) || !(height > 0.0f)) return;
+  if (!(width > 0.0f) || !(height > 0.0f) || !std::isfinite(width) || !std::isfinite(height)) return;
+  const float cleanScale = (scaleFactor > 0.0f && std::isfinite(scaleFactor)) ? scaleFactor : 1.0f;
+  const BOOL unchanged = _hasViewport &&
+                         std::fabs(width - _lastViewportWidth) <= 1e-3f &&
+                         std::fabs(height - _lastViewportHeight) <= 1e-3f &&
+                         std::fabs(cleanScale - _lastViewportScale) <= 1e-3f;
+  if (!_hasPendingViewport && unchanged) return;
   // A resize from a layout pass inside reconcile would fail with BUSY and be lost: apply it next turn.
   if (_reconciling) {
+    _hasPendingViewport = YES;
     [self _deferToNextTurn:^(NvAppleComponentHost *host) {
-      [host updateSurfaceWidth:width height:height scaleFactor:scaleFactor];
+      host->_hasPendingViewport = NO;
+      [host updateSurfaceWidth:width height:height scaleFactor:cleanScale];
     }];
     return;
   }
-  if (_session.set_viewport(width, height, scaleFactor > 0.0f ? scaleFactor : 1.0f) == NV_RUNTIME_OK) [self renderFrame];
+  if (unchanged) return;
+  if (_session.set_viewport(width, height, cleanScale) == NV_RUNTIME_OK) {
+    _hasViewport = YES;
+    _lastViewportWidth = width;
+    _lastViewportHeight = height;
+    _lastViewportScale = cleanScale;
+    [self renderFrame];
+  }
 }
 
 - (BOOL)getRootLayoutSize:(CGSize *)outSize {

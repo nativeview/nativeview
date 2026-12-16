@@ -284,6 +284,7 @@ static void test_appkit_prepare_content_in_rect() {
 
   // Seed runtime scroll_offset at (0, 120) so we can prove Prepare never mutates it.
   [view.nvHost dispatchScrollOnNodeId:kPrepScroll x:0.0f y:120.0f contentWidth:300.0f contentHeight:2000.0f];
+  spin();
   auto read_scroll_y = [&]() -> float {
     __block float out = -1.0f;
     [view.nvHost withSceneReader:^(const nv::host::SceneReader &sr) {

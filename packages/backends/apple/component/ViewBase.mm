@@ -42,13 +42,13 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
   NSView *superview = self.superview;
   if (self.hidden || superview == nil) return nil;
   const BOOL inside = NSPointInRect(point, self.frame);  // both in the superview's coordinates
-  if (!inside && nv::apple::clips_overflow(self)) return nil;
+  const bool clips = nv::apple::clips_overflow(self);
+  if (!inside && clips) return nil;
   const NSPoint local = [self convertPoint:point fromView:superview];
-  if (!nv::apple::clip_path_contains_point(self.layer, local, self.bounds.size)) return nil;
+  if (self.nvHasClipPath && !nv::apple::clip_path_contains_point(self.layer, local, self.bounds.size)) return nil;
   // `border_shape` gates children only when it clips them; overflowing children of a
   // `overflow: visible` shape (e.g. a badge in a cutout) stay hittable.
-  const bool clips = nv::apple::clips_overflow(self);
-  const bool in_shape = nv::apple::box_shape_contains_point(self.layer, local, self.bounds.size);
+  const bool in_shape = !self.nvHasBoxShape || nv::apple::box_shape_contains_point(self.layer, local, self.bounds.size);
   if (clips && !in_shape) return nil;
   for (NSView *sub in self.subviews.reverseObjectEnumerator) {
     if (NSView *hit = [sub hitTest:local]) return hit;
@@ -59,10 +59,10 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
   if (!self.userInteractionEnabled || self.hidden) return nil;
   const BOOL inside = [self pointInside:point withEvent:event];
-  if (!inside && nv::apple::clips_overflow(self)) return nil;
-  if (!nv::apple::clip_path_contains_point(self.layer, point, self.bounds.size)) return nil;
   const bool clips = nv::apple::clips_overflow(self);
-  const bool in_shape = nv::apple::box_shape_contains_point(self.layer, point, self.bounds.size);
+  if (!inside && clips) return nil;
+  if (self.nvHasClipPath && !nv::apple::clip_path_contains_point(self.layer, point, self.bounds.size)) return nil;
+  const bool in_shape = !self.nvHasBoxShape || nv::apple::box_shape_contains_point(self.layer, point, self.bounds.size);
   if (clips && !in_shape) return nil;
   for (UIView *sub in self.subviews.reverseObjectEnumerator) {
     if (UIView *hit = [sub hitTest:[self convertPoint:point toView:sub] withEvent:event]) return hit;
@@ -396,6 +396,8 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
     NvAppleContainerView *c = (NvAppleContainerView *)view;
     c.nvVisibilityHidden = !node.style.visible;
     c.nvPointerEventsNone = node.style.pointer_events_none;
+    c.nvHasClipPath = !node.style.clip_path_bytes.empty() ? YES : NO;
+    c.nvHasBoxShape = !node.style.border_shape_bytes.empty() ? YES : NO;
   }
   const bool paintsContent = node.kind == nv::apple::NodeKind::Text || [view isKindOfClass:[NvApplePaintHostView class]];
   nv::apple::apply_common_layer_style(view.layer, node.style, node.frame.size, paintsContent);

@@ -10,8 +10,11 @@
 
 #include <nv/host/top_layer_policy.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -43,12 +46,14 @@ NS_ASSUME_NONNULL_END
 namespace nv::apple {
 
 /// Stacks `views` bottom to top in `container` (adding the missing ones), touching UIKit / AppKit
-/// only when the subviews `managed` selects are not already in that order.
+/// only when the subviews `managed` selects are not already in that order, and repositioning only
+/// views outside the longest already-ordered subsequence.
 template <class Managed>
 void stack_views(NvPlatformView *_Nonnull container, std::span<NvPlatformView *const> views, Managed &&managed) {
+  NSArray<NvPlatformView *> *subs = container.subviews;
   size_t k = 0u;
   bool same = true;
-  for (NvPlatformView *sv in container.subviews) {
+  for (NvPlatformView *sv in subs) {
     if (!managed(sv)) continue;
     if (k >= views.size() || views[k] != sv) {
       same = false;
@@ -57,20 +62,75 @@ void stack_views(NvPlatformView *_Nonnull container, std::span<NvPlatformView *c
     ++k;
   }
   if (same && k == views.size()) return;
-  NvPlatformView *previous = nil;
-  for (NvPlatformView *v : views) {
-#if TARGET_OS_OSX
-    [container addSubview:v positioned:NSWindowAbove relativeTo:previous];
-#else
-    if (previous == nil) {
-      [container insertSubview:v atIndex:0];
+  if (views.empty()) return;
+
+  // Map current managed subviews to their bottom-to-top rank in `container`.
+  std::unordered_map<const void *, size_t> curPos;
+  curPos.reserve(subs.count);
+  size_t rank = 0u;
+  for (NvPlatformView *sv in subs) {
+    if (managed(sv)) curPos.emplace((__bridge const void *)sv, rank++);
+  }
+
+  // Compute Longest Increasing Subsequence (LIS) of already-mounted views in `views`:
+  // those views are already in strictly increasing relative order and need zero AppKit/UIKit moves.
+  const size_t n = views.size();
+  constexpr size_t kMissing = std::numeric_limits<size_t>::max();
+  std::vector<size_t> tailsRank;
+  std::vector<size_t> tailsIdx;
+  std::vector<size_t> pred(n, kMissing);
+  tailsRank.reserve(n);
+  tailsIdx.reserve(n);
+  for (size_t i = 0u; i < n; ++i) {
+    const auto it = curPos.find((__bridge const void *)views[i]);
+    if (it == curPos.end()) continue;
+    const size_t r = it->second;
+    const auto pos = std::lower_bound(tailsRank.begin(), tailsRank.end(), r);
+    const size_t len = static_cast<size_t>(pos - tailsRank.begin());
+    if (len > 0u) pred[i] = tailsIdx[len - 1u];
+    if (pos == tailsRank.end()) {
+      tailsRank.push_back(r);
+      tailsIdx.push_back(i);
     } else {
-      [container insertSubview:v aboveSubview:previous];
+      *pos = r;
+      tailsIdx[len] = i;
     }
+  }
+
+  std::vector<uint8_t> inPlace(n, 0u);
+  NvPlatformView *firstInPlace = nil;
+  if (!tailsIdx.empty()) {
+    for (size_t cur = tailsIdx.back(); cur != kMissing; cur = pred[cur]) {
+      inPlace[cur] = 1u;
+      firstInPlace = views[cur];
+    }
+  }
+
+  NvPlatformView *previous = nil;
+  for (size_t i = 0u; i < n; ++i) {
+    NvPlatformView *v = views[i];
+    if (!inPlace[i]) {
+#if TARGET_OS_OSX
+      if (previous != nil) {
+        [container addSubview:v positioned:NSWindowAbove relativeTo:previous];
+      } else if (firstInPlace != nil) {
+        [container addSubview:v positioned:NSWindowBelow relativeTo:firstInPlace];
+      } else {
+        [container addSubview:v positioned:NSWindowAbove relativeTo:nil];
+      }
+#else
+      if (previous != nil) {
+        [container insertSubview:v aboveSubview:previous];
+      } else if (firstInPlace != nil) {
+        [container insertSubview:v belowSubview:firstInPlace];
+      } else {
+        [container insertSubview:v atIndex:0];
+      }
 #endif
+      sync_outline_layer_host(v.layer);
+    }
     previous = v;
   }
-  for (NvPlatformView *v : views) sync_outline_layer_host(v.layer);
 }
 
 /// Keep separate paint and outline layers with a retained view while it is offscreen.

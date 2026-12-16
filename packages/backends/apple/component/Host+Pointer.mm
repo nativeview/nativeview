@@ -193,7 +193,7 @@
 }
 
 - (void)_finishRawDispatch:(bool)changed outcome:(uint32_t)outcome {
-  if (changed) [self syncNativeViewsFromHost];
+  if (changed) [self _schedulePump];
   if (_tornDown) return;
   if (changed || outcome != 0u) [self drainEmittedEvents];
 }

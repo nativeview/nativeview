@@ -239,6 +239,7 @@ struct NvAppleAdapter {
       }
       note_superview_children_changed(h.view);
       nv::apple::reset_live_announcement_tracking(h.view);
+      nv::apple::clear_node_accessibility_cache(h.view);
       nv::apple::remove_layer_style(h.view.layer);
       ids.erase((__bridge const void *)h.view);
       [h.view removeFromSuperview];
@@ -255,6 +256,8 @@ struct NvAppleAdapter {
       NvAppleContainerView *c = (NvAppleContainerView *)h.view;
       c.nvVisibilityHidden = !v.style.visible;
       c.nvPointerEventsNone = v.style.pointer_events_none;
+      c.nvHasClipPath = !v.style.clip_path_bytes.empty() ? YES : NO;
+      c.nvHasBoxShape = !v.style.border_shape_bytes.empty() ? YES : NO;
     }
     h.border_radius = v.style.border_shape_bytes.empty() ? v.style.border_radius : 0.0f;
     apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size, true);

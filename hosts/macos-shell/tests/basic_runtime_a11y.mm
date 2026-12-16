@@ -5,7 +5,24 @@
 #import <nv/image/apple/plugin.h>
 #import <nv/apple/keyboard_observer.h>
 #import <nv/apple/paint_host_view.h>
+#import <nv/apple/text_layout.h>
 #import <nv/svg/apple/plugin.h>
+
+@interface NvA11yWriteSpyView : NvAppleContainerView
+@property (nonatomic, assign) NSUInteger labelWriteCount;
+@property (nonatomic, assign) NSUInteger roleWriteCount;
+@end
+
+@implementation NvA11yWriteSpyView
+- (void)setAccessibilityLabel:(NSString *)accessibilityLabel {
+  _labelWriteCount += 1u;
+  [super setAccessibilityLabel:accessibilityLabel];
+}
+- (void)setAccessibilityRole:(NSAccessibilityRole)accessibilityRole {
+  _roleWriteCount += 1u;
+  [super setAccessibilityRole:accessibilityRole];
+}
+@end
 
 /// Minimal test app recording VoiceOver accessibility action dispatches.
 struct A11yActionSpy {
@@ -394,5 +411,96 @@ void run_basic_runtime_a11y_tests() {
       }
     }
     CHECK(saw_press && saw_menu && saw_inc && saw_dec && saw_num && !saw_disabled);
+  }
+
+  // 13. `updateSurfaceWidth:height:scaleFactor:` is a no-op when viewport is unchanged.
+  {
+    RCTNvMacComponentView *vpView = make_view();
+    CHECK([vpView attachNvInterface:&A11yActionSpy::get_interface surfaceId:1u]);
+    [vpView.nvHost updateSurfaceWidth:640.0f height:480.0f scaleFactor:2.0f];
+    __block NSUInteger frames = 0u;
+    vpView.nvHost.onBeforeFrame = ^{ ++frames; };
+    for (int i = 0; i < 8; ++i) {
+      [vpView.nvHost updateSurfaceWidth:640.0f height:480.0f scaleFactor:2.0f];
+    }
+    [vpView.nvHost updateSurfaceWidth:640.0004f height:480.0004f scaleFactor:2.0f];
+    CHECK(frames == 0u);
+    [vpView.nvHost updateSurfaceWidth:641.0f height:480.0f scaleFactor:2.0f];
+    CHECK(frames == 1u);
+    [vpView.nvHost updateSurfaceWidth:641.0f height:480.0f scaleFactor:1.0f];
+    CHECK(frames == 2u);
+    vpView.nvHost.onBeforeFrame = nil;
+    [vpView teardownNvSession];
+  }
+
+  // 14. `native_paragraph_measure` min-content probing must not pollute `SharedLayoutCache` with
+  //     per-word entries or evict cached full paragraphs.
+  {
+    [NvAppleTextLayout clearSharedCache];
+    [NvAppleTextLayout resetCacheStats];
+    nv::apple::TextSpec spec{};
+    spec.font_size = 14.0f;
+    NSAttributedString *cachedPara = nv::apple::attributed_text("Full paragraph that must stay cached.", spec);
+    NvAppleTextLayout *orig = [NvAppleTextLayout cachedLayoutForText:cachedPara width:300.0 maxLines:0u];
+    CHECK(orig != nil);
+    uint64_t hitsBefore = 0u, missesBefore = 0u;
+    NSUInteger entriesBefore = 0u;
+    [NvAppleTextLayout getCacheStatsHits:&hitsBefore misses:&missesBefore entries:&entriesBefore];
+    CHECK(entriesBefore == 1u);
+
+    std::string manyWords;
+    for (int i = 0; i < 60; ++i) {
+      if (i > 0) manyWords.push_back(' ');
+      manyWords += "uniqueWord" + std::to_string(i);
+    }
+    NvTextRun run{};
+    run.text_off = 0u;
+    run.text_len = static_cast<uint32_t>(manyWords.size());
+    run.node_id = 1u;
+    run.color = 0xFF000000u;
+    run.font_size = 14.0f;
+    run.font_weight = 400u;
+    NvTextParagraphView pv{};
+    pv.run_count = 1u;
+    pv.text = NvStrSlice{reinterpret_cast<const uint8_t *>(manyWords.data()), manyWords.size()};
+    pv.runs = &run;
+    float minW = 0.0f, minH = 0.0f;
+    nv::apple::native_paragraph_measure(nullptr, &pv, 0.0f, &minW, &minH);
+    CHECK(minW > 0.0f && minH > 0.0f);
+
+    uint64_t hitsMid = 0u, missesMid = 0u;
+    NSUInteger entriesMid = 0u;
+    [NvAppleTextLayout getCacheStatsHits:&hitsMid misses:&missesMid entries:&entriesMid];
+    // At most the full paragraph itself may be inserted; none of the 60 individual words.
+    CHECK(entriesMid <= entriesBefore + 1u);
+
+    NvAppleTextLayout *again = [NvAppleTextLayout cachedLayoutForText:cachedPara width:300.0 maxLines:0u];
+    uint64_t hitsAfter = 0u, missesAfter = 0u;
+    [NvAppleTextLayout getCacheStatsHits:&hitsAfter misses:&missesAfter entries:nullptr];
+    CHECK(again == orig && hitsAfter == hitsMid + 1u);
+  }
+
+  // 15. `apply_node_accessibility` diff cache skips redundant AppKit accessibility writes.
+  {
+    NvA11yWriteSpyView *spy = [[NvA11yWriteSpyView alloc] initWithFrame:NSMakeRect(0, 0, 100, 40)];
+    nv::apple::NodeSemantics sem{};
+    sem.role = nv::apple::A11yRole::Button;
+    sem.label = "Save";
+    sem.has_explicit_label = true;
+    nv::apple::apply_node_accessibility(spy, nv::apple::NodeKind::Container, sem);
+    CHECK(spy.labelWriteCount == 1u && spy.roleWriteCount == 1u);
+
+    for (int i = 0; i < 5; ++i) {
+      nv::apple::apply_node_accessibility(spy, nv::apple::NodeKind::Container, sem);
+    }
+    CHECK(spy.labelWriteCount == 1u && spy.roleWriteCount == 1u);
+
+    sem.label = "Saved";
+    nv::apple::apply_node_accessibility(spy, nv::apple::NodeKind::Container, sem);
+    CHECK(spy.labelWriteCount == 2u && spy.roleWriteCount == 2u);
+
+    nv::apple::clear_node_accessibility_cache(spy);
+    nv::apple::apply_node_accessibility(spy, nv::apple::NodeKind::Container, sem);
+    CHECK(spy.labelWriteCount == 3u && spy.roleWriteCount == 3u);
   }
 }
