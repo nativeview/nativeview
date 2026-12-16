@@ -7,7 +7,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -119,13 +118,12 @@ namespace detail {
   return false;
 }
 
-/// Resolves whether local dev mode (`http://` loopback loading) is enabled, honoring an explicit
-/// override first and otherwise checking `NV_COMPANION_ALLOW_LOCAL_DEV=1|true|yes`.
+/// Enables local dev mode (`http://` loopback loading) for an explicit override or a truthy
+/// `NV_COMPANION_ALLOW_LOCAL_DEV` value read by the platform bridge.
 [[nodiscard]] inline bool resolve_allow_local_dev(
-    std::optional<bool> override_val = std::nullopt) noexcept {
+    std::optional<bool> override_val, const auto& read_env) {
   if (override_val.has_value()) return *override_val;
-  const char* raw = std::getenv("NV_COMPANION_ALLOW_LOCAL_DEV");
-  if (raw == nullptr || raw[0] == '\0') return false;
+  const auto raw = read_env("NV_COMPANION_ALLOW_LOCAL_DEV");
   const std::string_view v = detail::trim_ascii_ws(raw);
   return v == "1" || detail::ascii_iequals(v, "true") || detail::ascii_iequals(v, "yes");
 }

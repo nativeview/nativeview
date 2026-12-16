@@ -103,7 +103,7 @@ std::optional<std::string> select_initial_uri(
 
 Bridge::Bridge(BridgeConfig config)
     : config_(std::move(config)),
-      allow_local_dev_(resolve_allow_local_dev(config_.allow_local_dev)) {}
+      allow_local_dev_(resolve_allow_local_dev(config_.allow_local_dev, read_env)) {}
 
 Bridge::~Bridge() noexcept { shutdown(); }
 

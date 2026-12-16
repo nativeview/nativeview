@@ -128,7 +128,7 @@ std::optional<CompanionAction> action_for_command(uint16_t cmd_id) noexcept {
 
 Bridge::Bridge(BridgeConfig config)
     : config_(std::move(config)),
-      allow_local_dev_(resolve_allow_local_dev(config_.allow_local_dev)) {}
+      allow_local_dev_(resolve_allow_local_dev(config_.allow_local_dev, read_env_utf8)) {}
 
 Bridge::~Bridge() noexcept { shutdown(); }
 
@@ -360,7 +360,7 @@ HWND Bridge::primary_hwnd() noexcept {
 bool Bridge::try_forward_launch_options(
     const nv::host::LaunchOptions& opts, std::string_view channel) {
   const auto uri = select_initial_uri(
-      opts.launch_url, opts.pair_uri, resolve_allow_local_dev());
+      opts.launch_url, opts.pair_uri, resolve_allow_local_dev(std::nullopt, read_env_utf8));
   if (!uri.has_value()) return false;
   return nv::linking_win::forward_url_to_instance(channel, *uri);
 }

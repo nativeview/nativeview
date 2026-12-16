@@ -33,7 +33,7 @@ class InboundUrlListener {
  public:
   using Callback = std::function<void(std::string_view)>;
 
-  InboundUrlListener() noexcept = default;
+  InboundUrlListener() noexcept;
   ~InboundUrlListener() noexcept;
   InboundUrlListener(const InboundUrlListener&) = delete;
   InboundUrlListener& operator=(const InboundUrlListener&) = delete;

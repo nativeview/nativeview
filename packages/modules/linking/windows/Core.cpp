@@ -71,6 +71,7 @@ struct InboundUrlListener::Impl {
   }
 };
 
+InboundUrlListener::InboundUrlListener() noexcept = default;
 InboundUrlListener::~InboundUrlListener() noexcept = default;
 InboundUrlListener::InboundUrlListener(InboundUrlListener&& other) noexcept = default;
 InboundUrlListener& InboundUrlListener::operator=(InboundUrlListener&& other) noexcept = default;

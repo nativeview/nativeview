@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Companion desktop release builds
+
+- Fixed Windows Companion release compilation under MSVC. The deep-link listener constructs its private implementation out of line, the Companion bridge reads local development settings through Win32, and splash metrics initialize the callback snapshot before attempting to acquire it.
+
+---
+
 ## Universal Live Notifications Across All 6 Platforms (`packages/modules/notifications`)
 
 - **Universal factorization (`packages/modules/notifications/src/{spec,contract,c_abi,validate,builder,memory}.rs`)**: factored live-updating notifications into one orthogonal `NotificationRequest::live: Option<LiveNotification>` primitive (`LivePhase`, `LiveProgress` with segments/milestones/icons, `LiveTimer`, `LiveSurfaceKind`) plus `live_push_token` / `live_push_to_start_token` events and `NotificationsCapabilities` (`live_surface`, `supports_live_promoted`, `supports_live_progress`, `supports_live_timer`) — reusing every platform's existing `schedule_or_show`, `cancel_notification`, `actions`, `url`, `clicked`, `list_delivered`, and push plumbing with zero duplication.

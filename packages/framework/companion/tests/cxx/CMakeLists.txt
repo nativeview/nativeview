@@ -28,6 +28,9 @@ target_link_libraries(nv_companion_cxx_bridge_test PRIVATE
   nv::host_cxx
   nv::runtime
 )
+if(APPLE)
+  target_link_libraries(nv_companion_cxx_bridge_test PRIVATE "-framework JavaScriptCore")
+endif()
 nv_host_sanitize(nv_companion_windows nv_companion_gtk nv_companion_cxx_bridge_test)
 if(TARGET nv_linking_win)
   nv_host_sanitize(nv_linking_win)

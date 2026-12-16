@@ -446,7 +446,7 @@ int32_t nv_splash_win_state(NvSplashWinHost* host, uint8_t* out_state) {
 int32_t nv_splash_win_metrics(NvSplashWinHost* host, NvSplashMetricsData* out_metrics) {
   if (host == NULL || out_metrics == NULL) return NV_SPLASH_INVALID_ARG;
 
-  NvSplashWinPresenter presenter;
+  NvSplashWinPresenter presenter = {0};
   uint8_t just_completed = 0u;
   uint8_t state_snapshot = NV_SPLASH_STATE_HIDDEN;
   NvSplashMetricsData fallback;

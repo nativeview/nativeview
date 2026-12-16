@@ -74,6 +74,22 @@ void test_uri_classification() {
   EXPECT_TRUE(!is_routable_uri("file:///tmp/evil.wasm", true));
 }
 
+void test_local_dev_override() {
+  using nv::companion::resolve_allow_local_dev;
+  for (const std::string_view value : {"1", " TrUe\t", "\r\nYES "}) {
+    EXPECT_TRUE(resolve_allow_local_dev(std::nullopt, [value](const char*) { return value; }));
+  }
+  for (const std::string_view value : {"", "0", "false", "yes please"}) {
+    EXPECT_TRUE(!resolve_allow_local_dev(std::nullopt, [value](const char*) { return value; }));
+  }
+  const auto unexpected_read = [](const char*) -> std::string_view {
+    EXPECT_TRUE(false);
+    return {};
+  };
+  EXPECT_TRUE(resolve_allow_local_dev(true, unexpected_read));
+  EXPECT_TRUE(!resolve_allow_local_dev(false, unexpected_read));
+}
+
 void test_windows_paths_and_routing() {
   namespace win = nv::companion::windows;
 
@@ -378,6 +394,7 @@ void test_gtk_bridge_live_c_abi() {
 
 int main() {
   test_uri_classification();
+  test_local_dev_override();
   test_windows_paths_and_routing();
   test_gtk_paths_and_actions();
   test_windows_bridge_live_c_abi();
