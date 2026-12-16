@@ -624,13 +624,20 @@ void check_memory_pressure_and_dynamic_type_invalidation() {
 }
 
 void pump_default_runloop_once() {
-  // Attach a short-lived timer so CFRunLoopRunInMode enters `kCFRunLoopBeforeWaiting`.
+  // Attach a short-lived timer and a one-shot `kCFRunLoopAfterWaiting` observer so
+  // `CFRunLoopRunInMode` executes at most one `kCFRunLoopBeforeWaiting` idle cycle.
+  CFRunLoopObserverRef stopAfterWait = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopAfterWaiting, false, 0,
+      ^(CFRunLoopObserverRef, CFRunLoopActivity) { CFRunLoopStop(CFRunLoopGetMain()); });
   CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(
       kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.001, 0.0, 0, 0, ^(CFRunLoopTimerRef) {});
+  CFRunLoopAddObserver(CFRunLoopGetMain(), stopAfterWait, kCFRunLoopDefaultMode);
   CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode);
   CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
   CFRunLoopRemoveTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode);
+  CFRunLoopRemoveObserver(CFRunLoopGetMain(), stopAfterWait, kCFRunLoopDefaultMode);
   CFRelease(timer);
+  CFRelease(stopAfterWait);
 }
 
 void check_coretext_prewarm_and_idle_view_prealloc() {
@@ -782,7 +789,7 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
 
     // Frame 2: remove Page A nodes and mount Page B default nodes in the same frame.
     Nv02FrameBuilder fb(2u);
-    fb.declare_core_tables().create_nodes({1u, kBoxB, kTxtB});
+    fb.remove_nodes({kBoxA, kTxtA}).create_nodes({kBoxB, kTxtB});
     fb.set_string(core_slot(NV_TABLE_TEXT_KEY), kTxtB, NV_TABLE_TEXT_TEXT.word, "Page B Text");
     fb.set_children(1u, {kBoxB, kTxtB});
     const std::vector<uint8_t> bytesB = fb.finish();
@@ -803,7 +810,7 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
 
     // Unmount Page B -> views sit in recycle pool until memory pressure drains them.
     Nv02FrameBuilder fc(3u);
-    fc.declare_core_tables().create_nodes({1u});
+    fc.remove_nodes({kBoxB, kTxtB});
     fc.set_children(1u, {});
     const std::vector<uint8_t> bytesC = fc.finish();
     CHECK([rv.nvHost submitNv02Frame:[NSData dataWithBytes:bytesC.data() length:bytesC.size()]]);
