@@ -28,6 +28,7 @@ web = [
     "dep:nativeview-accessibility-web",
     "dep:nativeview-backend-web",
     "dep:nativeview-backend-web-runtime",
+    "nativeview-backend-web-runtime/computed-style",
     "dep:nativeview-button-web",
     "dep:nativeview-camera-web",
     "dep:nativeview-canvas-web",

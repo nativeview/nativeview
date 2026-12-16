@@ -291,6 +291,7 @@ impl SandboxEngine {
                 selected_node: selected,
                 hovered_node: hovered,
                 layout_of: &|id| backend.layout_of(id),
+                background_of: &|store, id| backend.background_of(store, id),
                 diagnostics_of: &|s, id, rect| {
                     compute_node_diagnostics(
                         s,

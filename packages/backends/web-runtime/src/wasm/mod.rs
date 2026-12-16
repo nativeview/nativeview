@@ -25,3 +25,21 @@ pub mod ssr;
 pub(crate) mod view_host;
 #[cfg(target_arch = "wasm32")]
 pub mod wake;
+
+/// Resolves an element's solid sRGB background through the browser's CSS cascade.
+#[cfg(all(target_arch = "wasm32", feature = "computed-style"))]
+pub fn computed_srgb_background(element: &web_sys::Element) -> Option<nativeview_store::Rgba> {
+    use nativeview_style_syntax::{CssColorExpr, parse_color_expr};
+
+    let style = web_sys::window()?.get_computed_style(element).ok()??;
+    let color = style.get_property_value("background-color").ok()?;
+    let CssColorExpr::Rgb { r, g, b, alpha } = parse_color_expr(&color).ok()? else {
+        return None;
+    };
+    Some(nativeview_store::Rgba::new(
+        r.round() as u8,
+        g.round() as u8,
+        b.round() as u8,
+        (alpha.unwrap_or(1.0) * 255.0).round() as u8,
+    ))
+}

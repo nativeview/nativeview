@@ -36,6 +36,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - Fixed fixed-anchor positioning, resize tracking, scroll border widths, and hit-test shapes to read effective styles. The accessibility audit uses the host's resolved solid background where available.
 - Web stylesheet emission and native scroll indexing share the same enumeration of authored conditional patches.
+- The docs sandbox uses the same browser background lookup as Web DevTools and supplies its headless cascade on native builds.
 
 ---
 

@@ -195,19 +195,8 @@ impl WebAppSession {
                 background_of: &|_, id| {
                     #[cfg(target_arch = "wasm32")]
                     {
-                        use nativeview_style_syntax::{CssColorExpr, parse_color_expr};
                         let element = backend_ref.live_elements().get(&id)?;
-                        let style = web_sys::window()?.get_computed_style(element).ok()??;
-                        let color = style.get_property_value("background-color").ok()?;
-                        let CssColorExpr::Rgb { r, g, b, alpha } = parse_color_expr(&color).ok()? else {
-                            return None;
-                        };
-                        Some(nativeview_store::Rgba::new(
-                            r.round() as u8,
-                            g.round() as u8,
-                            b.round() as u8,
-                            (alpha.unwrap_or(1.0) * 255.0).round() as u8,
-                        ))
+                        crate::wasm::computed_srgb_background(element)
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     { let _ = id; None }

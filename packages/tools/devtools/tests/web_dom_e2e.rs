@@ -112,6 +112,7 @@ impl WebAppFixture {
                 selected_node: None,
                 hovered_node: None,
                 layout_of: &|_| None,
+                background_of: &|_, _| None,
                 diagnostics_of: &|_, _, _| Default::default(),
                 hit_test: &|_, _, _| None,
                 heat_of: &|_| NodeHeatInfo::default(),

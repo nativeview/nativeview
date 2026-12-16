@@ -12,7 +12,7 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::BackendApplyStats;
 use nativeview_engine::{BackendError, LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::ResolvedBoxEdges;
-use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_store::{ChangeSet, NodeStore, Rgba};
 use nativeview_view::devtools::PluginSurfaceMirrorHandle;
 
 pub(super) struct SandboxBackend {
@@ -40,6 +40,26 @@ impl SandboxBackend {
         #[cfg(all(target_arch = "wasm32", feature = "web"))]
         {
             wasm_dom::box_edges_of(&self.mirror, id)
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+        {
+            let _ = id;
+            None
+        }
+    }
+
+    pub(super) fn background_of(&self, _store: &NodeStore, id: NodeId) -> Option<Rgba> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Some(self.inner.scene().style_cascade().scalar(
+                _store,
+                id,
+                nativeview_tables::tables::Visual::BACKGROUND,
+            ))
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        {
+            wasm_dom::background_of(&self.mirror, id)
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
         {
@@ -205,6 +225,15 @@ mod wasm_dom {
             width: er.width() as f32,
             height: er.height() as f32,
         })
+    }
+
+    pub(super) fn background_of(
+        mirror: &PluginSurfaceMirrorHandle,
+        id: NodeId,
+    ) -> Option<nativeview_store::Rgba> {
+        let (_, _, preview) = preview_container()?;
+        let element = element_for_node(&preview, mirror, id)?;
+        nativeview_backend_web_runtime::wasm::computed_srgb_background(&element)
     }
 
     pub(super) fn box_edges_of(

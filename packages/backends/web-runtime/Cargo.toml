@@ -20,13 +20,15 @@ default = []
 hydrate = ["nativeview-backend-web/hydrate"]
 # Server/client SSR rendering (`SsrOutput`, `SsrRenderResult`).
 ssr = ["nativeview-backend-web/ssr"]
+# Convert browser-computed solid colors for diagnostic clients.
+computed-style = ["dep:nativeview-style-syntax"]
 # Dev hot-reload WebSocket (`HotPatchMsg`) and `NvWireFrame` pairing client.
 dev = [
     "hydrate",
     "ssr",
     "nativeview-app/hot-reload",
     "nativeview-store/devtools",
-    "dep:nativeview-style-syntax",
+    "computed-style",
     "nativeview-engine/devtools",
     "nativeview-view/devtools",
 ]

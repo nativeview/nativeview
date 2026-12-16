@@ -132,6 +132,9 @@ impl InspectedFixture {
                 selected_node: selected,
                 hovered_node: hovered,
                 layout_of: &|id| backend.layout_of(id),
+                background_of: &|store, id| {
+                    Some(backend.scene().style_cascade().scalar(store, id, Visual::BACKGROUND))
+                },
                 diagnostics_of: &|s, id, rect| {
                     compute_node_diagnostics(s, id, rect, vp, backend.layout_engine().box_edges_of(id))
                 },
