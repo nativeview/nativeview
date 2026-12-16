@@ -25,5 +25,6 @@ pub mod radio;
 pub mod range_slider;
 pub mod slider;
 pub mod slider_state;
+pub mod suggestions;
 #[cfg(feature = "text-input")]
 pub mod text;

@@ -28,7 +28,7 @@ pub mod tree_view;
 pub(crate) mod virtual_window;
 pub mod workbench;
 
-pub use inputs::{actions, drag_drop, form_view, forms, range_slider, slider, slider_state};
+pub use inputs::{actions, drag_drop, form_view, forms, range_slider, slider, slider_state, suggestions};
 #[cfg(feature = "button")]
 pub use inputs::{attachment_picker, radio};
 #[cfg(feature = "checkbox")]
@@ -206,9 +206,11 @@ pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptio
 pub use native_switch::{NativeSwitch, ToggleValue};
 #[cfg(feature = "text-input")]
 pub use text_input::{
-    AutofillHint, InputKind, InputMode, NativeTextInput, TextInputEvent, TextInputSpan,
+    AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
+    ConversationParticipant, InputKind, InputMode, NativeTextInput, TextInputEvent, TextInputSpan,
     TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
 };
+pub use suggestions::{SuggestionBar, SuggestionItem, SuggestionRenderContext};
 pub use interactive::{
     active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,
 };

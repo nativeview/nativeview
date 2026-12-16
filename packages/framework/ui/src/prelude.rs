@@ -103,11 +103,19 @@ pub use crate::components::{
     ErrorFallback, FormSubmitButton, IconButton, NativeButton, Pressable, PressableValue,
     RadioGroup, TabList, TabPanel, TabTrigger, TabsRoot, UiError, UiErrorReport,
 };
+#[cfg(feature = "ai")]
+pub use crate::ai::{
+    conversation_to_smart_reply_request, should_render_smart_reply_bar, use_ai_provider,
+    use_smart_replies, use_smart_replies_with, AiProviderScope, SmartReplyBar,
+    SmartReplyDisplayMode, SmartReplyState,
+};
+pub use crate::components::{SuggestionBar, SuggestionItem, SuggestionRenderContext};
 #[cfg(feature = "text-input")]
 pub use crate::components::{
-    AutofillHint, FormField, FormHiddenField, Input, InputKind, InputMode, NativeTextInput,
-    TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputTable,
-    TextInputValue, TextSelection,
+    AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
+    ConversationParticipant, FormField, FormHiddenField, Input, InputKind, InputMode,
+    NativeTextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans,
+    TextInputTable, TextInputValue, TextSelection,
 };
 #[cfg(feature = "checkbox")]
 pub use crate::components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};

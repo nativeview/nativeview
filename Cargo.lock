@@ -8457,6 +8457,7 @@ dependencies = [
  "nativeview-accessibility",
  "nativeview-accessibility-web",
  "nativeview-adaptive-paint",
+ "nativeview-ai",
  "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",

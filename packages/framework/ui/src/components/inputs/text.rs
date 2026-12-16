@@ -11,7 +11,8 @@ use nativeview_tables::tables::{
     AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, Interaction,
 };
 pub use nativeview_text_input::{
-    text_input_selection, AutofillHint, InputKind, InputMode, TextInput as TextInputTable,
+    text_input_selection, AutofillHint, ConversationContext, ConversationEntry, ConversationFlags,
+    ConversationKind, ConversationParticipant, InputKind, InputMode, TextInput as TextInputTable,
     TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputValue,
     TextSelection,
 };
@@ -34,6 +35,7 @@ pub fn NativeTextInput(
     #[prop(default)] value: TextProp,
     #[prop(default = 0)] value_gen: Prop<u32>,
     #[prop(default)] spans: OptProp<TextInputSpans>,
+    #[prop(default)] conversation_context: OptProp<ConversationContext>,
     #[prop(default)] selection: OptProp<TextSelection>,
     #[prop(default = 0)] selection_gen: Prop<u32>,
     #[prop(default)] placeholder: OptTextProp,
@@ -84,6 +86,7 @@ pub fn NativeTextInput(
     let value_copy = value.into_copy();
     let value_gen_copy = value_gen.into_copy();
     let spans_copy = spans.into_copy();
+    let conversation_context_copy = conversation_context.into_copy();
     let selection_copy = selection.into_copy();
     let selection_gen_copy = selection_gen.into_copy();
     let placeholder_copy = placeholder.into_copy();
@@ -138,6 +141,7 @@ pub fn NativeTextInput(
             max_length: max_length_copy.get(),
             value_gen: value_gen_copy.get(),
             spans: spans_copy.get(),
+            conversation_context: conversation_context_copy.get(),
             selection_start: selection_copy.get().map_or(0, |s| s.anchor),
             selection_end: selection_copy.get().map_or(0, |s| s.focus),
             selection_gen: selection_gen_copy.get(),

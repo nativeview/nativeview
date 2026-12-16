@@ -12,7 +12,7 @@ use nativeview_view::{
 };
 
 use crate::components::inputs::text::{
-    AutofillHint, InputMode, NativeTextInput, TextInputSpans, TextSelection,
+    AutofillHint, ConversationContext, InputMode, NativeTextInput, TextInputSpans, TextSelection,
 };
 use crate::components::interactive::use_instance_id;
 use crate::components::tooltip::{
@@ -31,6 +31,7 @@ pub fn Input(
     #[prop(default)] value: TextProp,
     #[prop(default = 0)] value_gen: Prop<u32>,
     #[prop(default)] spans: OptProp<TextInputSpans>,
+    #[prop(default)] conversation_context: OptProp<ConversationContext>,
     #[prop(default)] selection: OptProp<TextSelection>,
     #[prop(default = 0)] selection_gen: Prop<u32>,
     #[prop(default)] name: OptTextProp,
@@ -147,6 +148,7 @@ pub fn Input(
         .value(value)
         .value_gen(value_gen)
         .spans(spans)
+        .conversation_context(conversation_context)
         .selection(selection)
         .selection_gen(selection_gen)
         .placeholder(placeholder)

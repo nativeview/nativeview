@@ -138,6 +138,8 @@
 #![warn(missing_docs)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(feature = "ai")]
+pub mod ai;
 pub mod audit;
 pub mod components;
 pub mod focus;
@@ -176,6 +178,13 @@ pub use nativeview_primitives::{
     SelectionHandle, SelectionPoint, SelectionRange,
 };
 pub use provider::UiProvider;
+#[cfg(feature = "ai")]
+pub use ai::{
+    conversation_to_smart_reply_request, should_render_smart_reply_bar, use_ai_provider,
+    use_smart_replies, use_smart_replies_with, AiProviderScope, SmartReplyBar,
+    SmartReplyDisplayMode, SmartReplyState,
+};
+pub use components::{SuggestionBar, SuggestionItem, SuggestionRenderContext};
 
 pub use components::{
     use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,
@@ -284,9 +293,10 @@ pub use components::{
 };
 #[cfg(feature = "text-input")]
 pub use components::{
-    AutofillHint, FormField, FormHiddenField, Input, InputKind, InputMode, NativeTextInput,
-    TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputTable,
-    TextInputValue, TextSelection,
+    AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
+    ConversationParticipant, FormField, FormHiddenField, Input, InputKind, InputMode,
+    NativeTextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans,
+    TextInputTable, TextInputValue, TextSelection,
 };
 #[cfg(feature = "checkbox")]
 pub use components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};

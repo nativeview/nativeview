@@ -11,6 +11,8 @@ mod link_component;
 mod pressable_triggers;
 #[cfg(all(feature = "overlays", feature = "web-html"))]
 mod production;
+#[cfg(feature = "ai")]
+mod smart_reply;
 mod text_input_component;
 mod toggle_progress;
 mod widget_primitives;

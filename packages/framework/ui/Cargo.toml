@@ -41,11 +41,13 @@ all-widgets = [
     "overlays",
     "motion",
     "web-html",
+    "ai",
 ]
 
 # Individual opt-in widget / capability features
 button = ["dep:nativeview-button", "nativeview-primitives/button"]
 text-input = ["dep:nativeview-text-input", "nativeview-primitives/text-input"]
+ai = ["dep:nativeview-ai", "text-input"]
 icons = ["dep:nativeview-icons", "svg"]
 linking = ["dep:nativeview-linking"]
 shortcuts = ["dep:nativeview-shortcuts"]
@@ -92,6 +94,7 @@ web-dom = [
 nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-adaptive-paint = { workspace = true, features = ["view"], optional = true }
+nativeview-ai = { workspace = true, optional = true }
 nativeview-app = { workspace = true }
 nativeview-button = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
