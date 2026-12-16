@@ -16,7 +16,7 @@ use crate::dictionary::{
     DCB_BROTLI_QUALITY, DictionaryOptions, generate_wasm_dictionaries,
 };
 use crate::js_bundle::WasmUrlRewrite;
-use crate::manifest::{AssetRecord, DictionaryRecord};
+use nativeview_web_delivery::manifest::{AssetRecord, DictionaryRecord};
 use crate::pack::{PackError, PackOptions, join_rel};
 use crate::wasm_opt::{WasmOptOptions, WasmOptReport, optimize_wasm};
 use crate::wasm_split::{

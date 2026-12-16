@@ -76,9 +76,8 @@ fn early_hints_link_header_includes_entry_chunks_and_wasm() {
 #[test]
 fn font_packing_inlines_small_critical_woff2_and_preloads_large_critical_external_only() {
     use nativeview_web_pack::html::rewrite_standalone_html;
-    use nativeview_web_pack::{
-        DEFAULT_INLINE_FONT_MAX_BYTES, FontAssetSpec, FontDelivery, FontDisplay,
-    };
+    use nativeview_web_delivery::font::{DEFAULT_INLINE_FONT_MAX_BYTES, FontDelivery, FontDisplay};
+    use nativeview_web_pack::font::FontAssetSpec;
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let src = tmp.path().join("src");

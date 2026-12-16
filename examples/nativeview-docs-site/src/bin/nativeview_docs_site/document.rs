@@ -11,8 +11,8 @@ use nativeview_island::attr as island_attr;
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, CompiledSite, api_crate_shard_path};
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{AppBrand, Polarity, Theme};
-use nativeview_web_pack::boot_plan::{IslandAssetSpec, SpeculationPolicy, WebBootPlan};
-use nativeview_web_pack::manifest::{AssetManifest, resolve_asset_url};
+use nativeview_web_delivery::boot_plan::{IslandAssetSpec, SpeculationPolicy, WebBootPlan};
+use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 
 /// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
 /// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
@@ -468,7 +468,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use nativeview_docs::DemoManifest;
-    use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
+    use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
 
     fn sample_manifest() -> AssetManifest {
         AssetManifest {

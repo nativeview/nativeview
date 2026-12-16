@@ -78,7 +78,7 @@ use nativeview_backend_web::StreamingError;
 use nativeview_query::DehydrateError;
 
 pub use nativeview_tables::ClientHintsSnapshot;
-pub use nativeview_web_pack::boot_plan::{
+pub use nativeview_web_delivery::boot_plan::{
     AdaptiveBootPolicy, DeviceTier, EarlyCacheMode, EarlyCredentials, EarlyFetchMethod,
     EarlyFetchSpec, EarlySyncSpec, IslandAssetSpec, PreconnectOrigin, SpeculationPolicy,
     WebBootPlan, WebHydrationMode,

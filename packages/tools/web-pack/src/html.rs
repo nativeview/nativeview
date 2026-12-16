@@ -5,8 +5,8 @@ use std::sync::LazyLock;
 
 use regex::{NoExpand, Regex};
 
-use crate::boot_plan::WebBootPlan;
-use crate::manifest::AssetManifest;
+use nativeview_web_delivery::boot_plan::WebBootPlan;
+use nativeview_web_delivery::manifest::AssetManifest;
 
 static LINK_TAG_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<link\b[^>]*>").ok());
@@ -60,7 +60,7 @@ pub fn rewrite_standalone_html_with_plan(
     plan: &WebBootPlan,
 ) -> String {
     let mut rewritten = html.to_owned();
-    if plan.hydration_mode == crate::boot_plan::WebHydrationMode::Full
+    if plan.hydration_mode == nativeview_web_delivery::boot_plan::WebHydrationMode::Full
         && let Some(ref manifest) = plan.manifest
     {
         let entry_url = manifest.entry_url(&plan.base_path);
@@ -256,7 +256,7 @@ fn inject_head_links(html: &str, indented: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boot_plan::SpeculationPolicy;
+    use nativeview_web_delivery::boot_plan::SpeculationPolicy;
 
     #[test]
     fn link_idempotency_checks_rel_and_href_pairs_case_insensitively() {

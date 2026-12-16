@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::thread;
 
-use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+use nativeview_web_pack::manifest_json::encode_asset_manifest;
+use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
 
 use super::{ServeMode, serve_with_mode};
 
@@ -106,7 +107,7 @@ fn setup_release_fixture(root: &Path) {
     };
     fs::write(
         root.join("assets.manifest.json"),
-        manifest.to_json_pretty().expect("manifest json"),
+        encode_asset_manifest(&manifest).expect("manifest json"),
     )
     .expect("manifest");
 }

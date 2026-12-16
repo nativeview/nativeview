@@ -21,8 +21,8 @@ use nativeview_reactive::{provide_context_in_scope, ScopeId, SuspenseRegistry, W
 use nativeview_store::NodeStore;
 use nativeview_view::ReactiveSurface;
 use nativeview_web_html::register_web_html_tables;
-use nativeview_web_pack::boot_plan::WebHydrationMode;
-use nativeview_web_pack::font::format_font_style_tag;
+use nativeview_web_delivery::boot_plan::WebHydrationMode;
+use nativeview_web_delivery::font::format_font_style_tag;
 
 use crate::options::SsrPageOptions;
 use crate::reactive::snapshot::{has_state_slots, push_state_snapshot_tag};
@@ -104,7 +104,7 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
     if let Some(early) = page
         .boot_plan
         .as_ref()
-        .and_then(nativeview_web_pack::boot_plan::WebBootPlan::early_start_script_tag)
+        .and_then(nativeview_web_delivery::boot_plan::WebBootPlan::early_start_script_tag)
     {
         out.push_str(&early);
         out.push('\n');

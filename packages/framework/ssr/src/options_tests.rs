@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use nativeview_view::Text;
-use nativeview_web_pack::boot_plan::{IslandAssetSpec, WebBootPlan, WebHydrationMode};
-use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+use nativeview_web_delivery::boot_plan::{IslandAssetSpec, WebBootPlan, WebHydrationMode};
+use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
 
 use super::*;
 use crate::ReactiveSsr;

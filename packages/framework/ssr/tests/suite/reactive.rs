@@ -497,7 +497,7 @@ async fn reactive_ssr_real_tcp_disconnect_cancels_hanging_task_under_250ms() {
 #[tokio::test(flavor = "current_thread")]
 async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header() {
     use std::collections::BTreeMap;
-    use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+    use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
 
     let manifest = AssetManifest {
         schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
@@ -566,7 +566,7 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
 
     // Also verify fonts from `AssetManifest`: inlined critical font + external critical font + non-critical font,
     // with CSP nonce stamped onto `<style nonce="..." data-nv-fonts>`.
-    use nativeview_web_pack::font::{FontAssetRecord, FontDelivery, FontDisplay};
+    use nativeview_web_delivery::font::{FontAssetRecord, FontDelivery, FontDisplay};
     let mut font_manifest = manifest.clone();
     font_manifest.fonts = vec![
         FontAssetRecord {

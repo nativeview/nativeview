@@ -5,12 +5,12 @@ use core::time::Duration;
 use http::StatusCode;
 use nativeview_backend_web::WebBackend;
 use nativeview_tables::ClientHintsSnapshot;
-use nativeview_web_pack::boot_plan::{
+use nativeview_web_delivery::boot_plan::{
     AdaptiveBootPolicy, DeviceTier, EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin,
     SpeculationPolicy, WebBootPlan, WebHydrationMode,
 };
-use nativeview_web_pack::font::FontPreload;
-use nativeview_web_pack::manifest::{
+use nativeview_web_delivery::font::FontPreload;
+use nativeview_web_delivery::manifest::{
     AssetManifest, contains_header_control_chars, resolve_asset_url,
 };
 

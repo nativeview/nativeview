@@ -50,6 +50,7 @@ members = [
     "packages/framework/rpc-wire",
     "packages/framework/server",
     "packages/framework/ssr",
+    "packages/framework/web-delivery",
     "packages/framework/http-hyper",
     "packages/framework/http-web",
     "packages/framework/http-wasip2",
@@ -345,6 +346,7 @@ nativeview-rpc = { version = "=0.1.0", path = "packages/framework/rpc" }
 nativeview-rpc-wire = { version = "=0.1.0", path = "packages/framework/rpc-wire" }
 nativeview-server = { version = "=0.1.0", path = "packages/framework/server" }
 nativeview-ssr = { version = "=0.1.0", path = "packages/framework/ssr" }
+nativeview-web-delivery = { version = "=0.1.0", path = "packages/framework/web-delivery" }
 nativeview-http-hyper = { version = "=0.1.0", path = "packages/framework/http-hyper" }
 nativeview-http-web = { version = "=0.1.0", path = "packages/framework/http-web" }
 nativeview-http-wasip2 = { version = "=0.1.0", path = "packages/framework/http-wasip2" }

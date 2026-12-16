@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_web_pack::manifest::AssetManifest;
+use nativeview_web_delivery::manifest::AssetManifest;
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 
 /// File stem of the docs-site cdylib and of everything `wasm-bindgen` writes for it
@@ -385,7 +385,7 @@ export default async function init(p) {{
 
         let manifest = AssetManifest {
             schema_version: 1,
-            entry: nativeview_web_pack::manifest::AssetRecord {
+            entry: nativeview_web_delivery::manifest::AssetRecord {
                 path: format!("assets/{BUNDLE_STEM}.222222222222.js"),
                 hash: "222222222222".to_owned(),
                 raw_bytes: 10,
@@ -396,7 +396,7 @@ export default async function init(p) {{
             chunks: Vec::new(),
             wasm: None,
             assets: std::collections::BTreeMap::new(),
-            dictionaries: vec![nativeview_web_pack::manifest::DictionaryRecord {
+            dictionaries: vec![nativeview_web_delivery::manifest::DictionaryRecord {
                 dict_sha256: "a".repeat(64),
                 dcb_path: format!("assets/{active_dcb}"),
                 dcb_bytes: 10,

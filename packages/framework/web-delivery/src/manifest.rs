@@ -100,18 +100,6 @@ impl fmt::Display for BudgetExceeded {
 impl std::error::Error for BudgetExceeded {}
 
 impl AssetManifest {
-    /// Serializes the manifest as pretty-printed JSON with a trailing newline.
-    pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
-        let mut s = serde_json::to_string_pretty(self)?;
-        s.push('\n');
-        Ok(s)
-    }
-
-    /// Parses an [`AssetManifest`] from JSON text.
-    pub fn from_json(raw: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(raw)
-    }
-
     /// Iterates over every code asset in the bundle (`entry`, `chunks`, and optional `wasm`).
     pub fn code_records(&self) -> impl Iterator<Item = (&'static str, &AssetRecord)> {
         std::iter::once(("entry", &self.entry))
@@ -514,7 +502,7 @@ pub fn contains_header_control_chars(value: &str) -> bool {
 /// Normalizes a public URL `base_path` into a root-relative prefix (either `""` for root or
 /// `"/<segment/path>"` without a trailing slash), stripping leading `.` / `./` and ensuring a
 /// leading `/`.
-pub(crate) fn normalize_root_base_path(base_path: &str) -> String {
+pub fn normalize_root_base_path(base_path: &str) -> String {
     let mut s = base_path.trim();
     while let Some(rest) = s.strip_prefix("./") {
         s = rest;
@@ -531,7 +519,7 @@ pub(crate) fn normalize_root_base_path(base_path: &str) -> String {
 }
 
 /// Joins a normalized root-relative `base_path` with `rel_path`, always starting with `/`.
-pub(crate) fn resolve_root_asset_url(base_path: &str, rel_path: &str) -> String {
+pub fn resolve_root_asset_url(base_path: &str, rel_path: &str) -> String {
     let base = normalize_root_base_path(base_path);
     let rel = rel_path.trim_start_matches('/');
     if rel.is_empty() {

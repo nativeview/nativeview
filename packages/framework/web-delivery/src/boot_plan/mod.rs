@@ -11,6 +11,7 @@ mod early_start;
 mod island;
 mod url;
 
+use nativeview_codec::json::push_string;
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{AssetManifest, contains_header_control_chars, escape_attr, resolve_asset_url};
@@ -112,7 +113,8 @@ impl SpeculationPolicy {
     /// `<!--` breakouts are impossible even with arbitrary `exclude_paths`.
     #[must_use]
     pub fn script_tag(&self) -> Option<String> {
-        let selector_json = serde_json::to_string(SPECULATION_EXCLUDE_SELECTOR).ok()?;
+        let mut selector_json = String::new();
+        push_string(&mut selector_json, SPECULATION_EXCLUDE_SELECTOR);
         let json = match self {
             Self::Disabled => return None,
             Self::ModeratePrefetch => format!(
@@ -133,8 +135,10 @@ impl SpeculationPolicy {
                     {
                         continue;
                     }
-                    let encoded = serde_json::to_string(trimmed).ok()?;
-                    clauses.push(format!(r#"{{"not":{{"href_matches":{encoded}}}}}"#));
+                    let mut clause = String::from(r#"{"not":{"href_matches":"#);
+                    push_string(&mut clause, trimmed);
+                    clause.push_str("}}");
+                    clauses.push(clause);
                 }
                 clauses.push(format!(
                     r#"{{"not":{{"selector_matches":{selector_json}}}}}"#

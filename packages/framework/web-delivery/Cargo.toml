@@ -1,0 +1,19 @@
+[package]
+name = "nativeview-web-delivery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Shared web asset metadata, preload headers, and browser boot markup."
+
+[dependencies]
+nativeview-codec = { workspace = true }
+nativeview-tables = { workspace = true, features = ["serde"] }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

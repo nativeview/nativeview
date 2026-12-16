@@ -206,7 +206,7 @@ pub(crate) fn handle_connection(
         .is_some_and(|v| v.eq_ignore_ascii_case("HTTP/1.1"));
 
     if let Some(location) = redirect.and_then(|r| r(target, req_headers.host.as_deref()))
-        && !nativeview_web_pack::manifest::contains_header_control_chars(&location)
+        && !nativeview_web_delivery::manifest::contains_header_control_chars(&location)
     {
         let header = format!(
             "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"

@@ -17,19 +17,18 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 # `wasm-opt` (`sort_wat` / `sort_funcs` / `optimize_wasm`) compiles without `oxc` or compression
 # so lightweight repo tooling can share WAT sorting.
-# `manifest` exposes `AssetManifest`, `early_hints_link_header`, and hosting config emitters
-# without pulling in `regex`, `oxc`, `brotli`, `flate2`, or `sha2` (used by `nativeview-ssr`).
 default = ["bundle"]
 wasm-opt = ["dep:regex"]
-manifest = ["dep:serde", "dep:serde_json", "dep:nativeview-tables"]
 bundle = [
     "wasm-opt",
-    "manifest",
     "dep:base64",
     "dep:brotli",
     "dep:flate2",
     "dep:nativeview-hash",
+    "dep:nativeview-web-delivery",
     "dep:oxc",
+    "dep:serde",
+    "dep:serde_json",
     "dep:sha2",
     "dep:wasm-encoder",
     "dep:wasmparser",
@@ -41,7 +40,7 @@ base64 = { workspace = true, optional = true }
 brotli = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 nativeview-hash = { workspace = true, optional = true }
-nativeview-tables = { workspace = true, optional = true, features = ["serde"] }
+nativeview-web-delivery = { workspace = true, optional = true }
 oxc = { workspace = true, optional = true, features = ["ast_visit", "codegen", "mangler", "minifier", "semantic"] }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

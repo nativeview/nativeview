@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use nativeview_codec::json::push_string;
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::contains_header_control_chars;
@@ -252,35 +253,6 @@ impl EarlySyncSpec {
     }
 }
 
-#[derive(Serialize)]
-struct EarlyFetchWire<'a> {
-    m: &'static str,
-    u: &'a str,
-    a: &'a str,
-    c: &'static str,
-    cm: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    b: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-struct EarlySyncWire<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    wt: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ws: Option<&'a str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    p: Vec<&'a str>,
-}
-
-#[derive(Serialize)]
-struct EarlyConfigWire<'a> {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    f: Vec<EarlyFetchWire<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    s: Option<EarlySyncWire<'a>>,
-}
-
 pub(crate) fn format_early_rpc_query_url(
     base_url: &str,
     rpc_prefix: &str,
@@ -376,7 +348,7 @@ pub(crate) fn render_early_start_script(
     fetches: &[EarlyFetchSpec],
     sync: Option<&EarlySyncSpec>,
 ) -> Option<String> {
-    let mut wire_fetches = Vec::with_capacity(fetches.len());
+    let mut wire_fetches = String::new();
     let mut seen_fetches = BTreeSet::new();
     for spec in fetches {
         let Some(url) = validate_fetch_url(&spec.url) else {
@@ -404,42 +376,43 @@ pub(crate) fn render_early_start_script(
         if !seen_fetches.insert((spec.method, url)) {
             continue;
         }
-        wire_fetches.push(EarlyFetchWire {
-            m: spec.method.as_str(),
-            u: url,
-            a: accept,
-            c: spec.credentials.as_str(),
-            cm: spec.effective_cache_mode().as_str(),
-            b: body,
-        });
+        if !wire_fetches.is_empty() {
+            wire_fetches.push(',');
+        }
+        wire_fetches.push('{');
+        push_string_fields(
+            &mut wire_fetches,
+            [
+                ("m", Some(spec.method.as_str())),
+                ("u", Some(url)),
+                ("a", Some(accept)),
+                ("c", Some(spec.credentials.as_str())),
+                ("cm", Some(spec.effective_cache_mode().as_str())),
+                ("b", body),
+            ],
+        );
+        wire_fetches.push('}');
     }
 
-    let wire_sync = sync.and_then(|s| {
-        let wt = s
-            .webtransport_url
-            .as_deref()
-            .and_then(validate_webtransport_url);
-        let ws = s.ws_url.as_deref().and_then(validate_ws_url);
-        if wt.is_none() && ws.is_none() {
-            return None;
-        }
-        let p: Vec<&str> = s
-            .protocols
-            .iter()
-            .filter_map(|proto| sanitize_non_empty(proto))
-            .collect();
-        Some(EarlySyncWire { wt, ws, p })
-    });
-
+    let wire_sync = sync.and_then(render_sync_config);
     if wire_fetches.is_empty() && wire_sync.is_none() {
         return None;
     }
 
-    let cfg = EarlyConfigWire {
-        f: wire_fetches,
-        s: wire_sync,
-    };
-    let json = serde_json::to_string(&cfg).ok()?;
+    let mut json = String::from("{");
+    if !wire_fetches.is_empty() {
+        json.push_str(r#""f":["#);
+        json.push_str(&wire_fetches);
+        json.push(']');
+        if wire_sync.is_some() {
+            json.push(',');
+        }
+    }
+    if let Some(sync) = wire_sync {
+        json.push_str(r#""s":"#);
+        json.push_str(&sync);
+    }
+    json.push('}');
     let safe_json = escape_script_json(&json);
 
     let mut out =
@@ -449,4 +422,52 @@ pub(crate) fn render_early_start_script(
     out.push_str(&safe_json);
     out.push_str(");</script>");
     Some(out)
+}
+
+
+fn render_sync_config(spec: &EarlySyncSpec) -> Option<String> {
+    let wt = spec
+        .webtransport_url
+        .as_deref()
+        .and_then(validate_webtransport_url);
+    let ws = spec.ws_url.as_deref().and_then(validate_ws_url);
+    if wt.is_none() && ws.is_none() {
+        return None;
+    }
+
+    let mut json = String::from("{");
+    push_string_fields(&mut json, [("wt", wt), ("ws", ws)]);
+    let mut protocols = spec
+        .protocols
+        .iter()
+        .filter_map(|proto| sanitize_non_empty(proto));
+    if let Some(first) = protocols.next() {
+        json.push_str(r#","p":["#);
+        push_string(&mut json, first);
+        for proto in protocols {
+            json.push(',');
+            push_string(&mut json, proto);
+        }
+        json.push(']');
+    }
+    json.push('}');
+    Some(json)
+}
+
+fn push_string_fields<'a>(
+    json: &mut String,
+    fields: impl IntoIterator<Item = (&'static str, Option<&'a str>)>,
+) {
+    for (index, (key, value)) in fields
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .enumerate()
+    {
+        if index != 0 {
+            json.push(',');
+        }
+        push_string(json, key);
+        json.push(':');
+        push_string(json, value);
+    }
 }

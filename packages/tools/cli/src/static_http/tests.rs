@@ -8,6 +8,7 @@ use std::thread;
 use nativeview_tables::client_hints::{
     SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
+use nativeview_web_pack::manifest_json::encode_asset_manifest;
 use nativeview_web_pack::dictionary::{available_dictionary_header, decode_dcb};
 use nativeview_web_pack::wasm_opt::WasmOptOptions;
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
@@ -322,8 +323,8 @@ fn make_test_manifest(
     dict_sha256: String,
     dcb_path: String,
     dcb_bytes: u64,
-) -> nativeview_web_pack::manifest::AssetManifest {
-    use nativeview_web_pack::manifest::{AssetManifest, AssetRecord, DictionaryRecord};
+) -> nativeview_web_delivery::manifest::AssetManifest {
+    use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord, DictionaryRecord};
     AssetManifest {
         schema_version: 1,
         entry: AssetRecord {
@@ -379,7 +380,7 @@ fn dcb_path_traversal_is_rejected_and_falls_back_cleanly() {
             evil_path.to_owned(),
             99,
         );
-        fs::write(root.join("assets.manifest.json"), manifest.to_json_pretty().expect("json"))
+        fs::write(root.join("assets.manifest.json"), encode_asset_manifest(&manifest).expect("json"))
             .expect("write manifest");
 
         let resp = send_http_get(
@@ -458,7 +459,7 @@ fn release_http_handles_repeated_headers_qvalues_duplicate_dict_and_crlf_sanitiz
         dcb_rel.to_owned(),
         wasm_dcb.len() as u64,
     );
-    fs::write(root.join("assets.manifest.json"), manifest.to_json_pretty().expect("json"))
+    fs::write(root.join("assets.manifest.json"), encode_asset_manifest(&manifest).expect("json"))
         .expect("manifest");
 
     let addr = spawn_test_server(&root, ServeMode::Release);

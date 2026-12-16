@@ -3,9 +3,9 @@
 #[cfg(test)]
 mod tests;
 
-use nativeview_web_pack::boot_plan::PreconnectOrigin;
+use nativeview_web_delivery::boot_plan::PreconnectOrigin;
 use nativeview_web_pack::dictionary::DEFAULT_DICTIONARY_HISTORY_LIMIT;
-use nativeview_web_pack::font::{
+use nativeview_web_delivery::font::{
     DEFAULT_FONT_STYLE, DEFAULT_FONT_WEIGHT, DEFAULT_INLINE_FONT_MAX_BYTES, FontDisplay,
 };
 use nativeview_web_pack::hosting::HostingAdapter;

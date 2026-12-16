@@ -4,8 +4,8 @@ use std::fs;
 use serde_json::Value;
 
 use super::*;
-use crate::boot_plan::PreconnectOrigin;
-use crate::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
+use nativeview_web_delivery::boot_plan::PreconnectOrigin;
+use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
 
 fn sample_manifest() -> AssetManifest {
     AssetManifest {

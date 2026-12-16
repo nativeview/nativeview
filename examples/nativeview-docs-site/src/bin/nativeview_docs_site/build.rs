@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use nativeview_backend_web::{SsrDocumentOptions, SsrHydrationMode, WebBackend};
 use nativeview_docs::{DemoManifest, DocsViewport};
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
-use nativeview_web_pack::manifest::resolve_asset_url;
+use nativeview_web_delivery::manifest::resolve_asset_url;
 
 use crate::api_pages::{
     ApiPageInputs, ApiPagesStamp, api_crate_for_public_route, collect_api_ssr_routes,

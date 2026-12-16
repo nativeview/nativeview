@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cache::{BuildCache, CacheStats, step_cache_key, write_atomic};
 use crate::compress::BROTLI_LGWIN;
-use crate::manifest::DictionaryRecord;
+use nativeview_web_delivery::manifest::DictionaryRecord;
 
 static HISTORY_SEQ: AtomicU64 = AtomicU64::new(1);
 

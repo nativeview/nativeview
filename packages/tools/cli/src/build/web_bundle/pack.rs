@@ -5,14 +5,14 @@ use std::fs;
 use std::path::Path;
 
 use nativeview_cli::manifest::{WebExtensionSection, WebSection};
-use nativeview_web_pack::boot_plan::{PreconnectOrigin, SpeculationPolicy, WebBootPlan};
+use nativeview_web_delivery::boot_plan::{PreconnectOrigin, SpeculationPolicy, WebBootPlan};
 use nativeview_web_pack::font::FontAssetSpec;
 use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions};
 use nativeview_web_pack::html::{
     rewrite_pkg_entry_specifiers, rewrite_standalone_html_with_plan,
 };
 use nativeview_web_pack::js_bundle::{JsBundleOptions, bundle_esm_entry};
-use nativeview_web_pack::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest};
+use nativeview_web_delivery::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest};
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 
 use crate::cargo_env::LogLineSink;

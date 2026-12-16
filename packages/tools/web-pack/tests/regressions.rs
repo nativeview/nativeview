@@ -13,12 +13,12 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use nativeview_web_pack::boot_plan::{SpeculationPolicy, WebBootPlan};
+use nativeview_web_delivery::boot_plan::{SpeculationPolicy, WebBootPlan};
 use nativeview_web_pack::html::{
     rewrite_pkg_entry_specifiers, rewrite_standalone_html, rewrite_standalone_html_with_plan,
 };
 use nativeview_web_pack::js_bundle::{JsBundleOptions, WasmUrlRewrite, bundle_esm_entry};
-use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
 use nativeview_web_pack::wasm_opt::{WasmOptOptions, optimize_wasm};
 
 fn run_node_json(script: &str) -> Option<serde_json::Value> {

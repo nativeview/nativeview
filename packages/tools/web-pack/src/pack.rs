@@ -5,20 +5,22 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use nativeview_web_delivery::font::DEFAULT_INLINE_FONT_MAX_BYTES;
+use nativeview_web_delivery::manifest::{
+    ASSET_MANIFEST_FILENAME, ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord,
+    BudgetExceeded,
+};
+
 use crate::cache::{BuildCache, CacheStats};
 use crate::compress::{
     content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars_cached,
 };
 use crate::dictionary::DEFAULT_DICTIONARY_HISTORY_LIMIT;
-use crate::font::{DEFAULT_INLINE_FONT_MAX_BYTES, FontAssetSpec, pack_font_assets};
+use crate::font::{FontAssetSpec, pack_font_assets};
 use crate::hosting::{
     HostingAdapter, HostingConfigOptions, HostingConfigOutcome, emit_hosting_config,
 };
 use crate::js_bundle::{JsBundleOptions, bundle_esm_entry};
-use crate::manifest::{
-    ASSET_MANIFEST_FILENAME, ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord,
-    BudgetExceeded,
-};
 use crate::pack_wasm::pack_wasm_asset;
 use crate::wasm_opt::{WasmOptOptions, WasmOptReport};
 
@@ -382,8 +384,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     // 4. Write canonical `assets.manifest.json`.
     let manifest_path = if opts.write_manifest {
         let path = opts.out_dir.join(ASSET_MANIFEST_FILENAME);
-        let json = manifest
-            .to_json_pretty()
+        let json = crate::manifest_json::encode_asset_manifest(&manifest)
             .map_err(|e| PackError::Message(format!("failed to serialize manifest: {e}")))?;
         fs::write(&path, json)
             .map_err(|e| PackError::Message(format!("failed to write {}: {e}", path.display())))?;

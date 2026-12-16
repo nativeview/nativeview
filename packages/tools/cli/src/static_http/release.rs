@@ -14,15 +14,16 @@ use std::path::{Path, PathBuf};
 use nativeview_tables::client_hints::{
     SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
-use nativeview_web_pack::boot_plan::WebBootPlan;
+use nativeview_web_delivery::boot_plan::WebBootPlan;
+use nativeview_web_delivery::manifest::{
+    ASSET_MANIFEST_FILENAME, AssetManifest, contains_header_control_chars,
+};
 use nativeview_web_pack::compress::content_hash_12;
 use nativeview_web_pack::dictionary::parse_available_dictionary_header;
 use nativeview_web_pack::hosting::{
     IMMUTABLE_CACHE_CONTROL, REVALIDATE_CACHE_CONTROL, VARY_ENCODING_AND_DICTIONARY,
 };
-use nativeview_web_pack::manifest::{
-    ASSET_MANIFEST_FILENAME, AssetManifest, contains_header_control_chars,
-};
+use nativeview_web_pack::manifest_json::decode_asset_manifest;
 
 use super::{mime_type_for, resolve_static_file, write_not_found};
 
@@ -273,7 +274,7 @@ fn find_nearest_asset_manifest(root: &Path, resolved: &Path) -> Option<(PathBuf,
 
 fn load_asset_manifest(dir: &Path) -> Option<AssetManifest> {
     let raw = fs::read_to_string(dir.join(ASSET_MANIFEST_FILENAME)).ok()?;
-    AssetManifest::from_json(&raw).ok()
+    decode_asset_manifest(&raw).ok()
 }
 
 fn relative_slash_path(root: &Path, file: &Path) -> Option<String> {

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::boot_plan::{PreconnectOrigin, WebBootPlan};
-use crate::manifest::{
+use nativeview_web_delivery::boot_plan::{PreconnectOrigin, WebBootPlan};
+use nativeview_web_delivery::manifest::{
     AssetManifest, contains_header_control_chars, normalize_root_base_path, resolve_root_asset_url,
 };
 

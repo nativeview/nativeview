@@ -4379,6 +4379,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-view-syntax",
+ "nativeview-web-delivery",
  "nativeview-web-pack",
  "nativeview-wire",
  "nativeview-workspace-hack",
@@ -4983,6 +4984,7 @@ dependencies = [
  "nativeview-toggle-web",
  "nativeview-ui",
  "nativeview-view",
+ "nativeview-web-delivery",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-web-pack",
@@ -7173,9 +7175,9 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-web-delivery",
  "nativeview-web-html",
  "nativeview-web-html-web",
- "nativeview-web-pack",
  "nativeview-workspace-hack",
  "tokio",
 ]
@@ -8224,6 +8226,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-web-delivery"
+version = "0.1.0"
+dependencies = [
+ "nativeview-codec",
+ "nativeview-tables",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nativeview-web-dom-bench"
 version = "0.1.0"
 dependencies = [
@@ -8306,7 +8318,7 @@ dependencies = [
  "brotli-decompressor",
  "flate2",
  "nativeview-hash",
- "nativeview-tables",
+ "nativeview-web-delivery",
  "nativeview-workspace-hack",
  "oxc",
  "regex",

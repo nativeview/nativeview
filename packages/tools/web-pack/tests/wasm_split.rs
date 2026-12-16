@@ -14,8 +14,8 @@ use std::borrow::Cow;
 use std::fs;
 use std::process::Command;
 
-use nativeview_web_pack::boot_plan::WebBootPlan;
-use nativeview_web_pack::manifest::AssetManifest;
+use nativeview_web_delivery::boot_plan::WebBootPlan;
+use nativeview_web_pack::manifest_json::decode_asset_manifest;
 use nativeview_web_pack::wasm_opt::WasmOptOptions;
 use nativeview_web_pack::wasm_split::{SplitResult, split_wasm_module};
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
@@ -537,7 +537,7 @@ export { __wbg_init as default };
 
     // 1. Manifest records primary wasm + lazy wasm_chunks with SRI and .br/.gz sidecars.
     let manifest_raw = fs::read_to_string(out_dir.join("assets.manifest.json")).expect("manifest");
-    let manifest = AssetManifest::from_json(&manifest_raw).expect("parse manifest");
+    let manifest = decode_asset_manifest(&manifest_raw).expect("parse manifest");
     assert_eq!(manifest.wasm_chunks.len(), 2);
     for id in ["alpha", "beta"] {
         let rec = &manifest.wasm_chunks[id];

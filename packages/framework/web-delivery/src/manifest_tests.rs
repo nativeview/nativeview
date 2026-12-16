@@ -86,9 +86,9 @@ fn wasm_chunks_are_lazy_not_preloaded_and_backwards_compatible() {
         "aabbccddeeff",
     );
     // Empty `wasm_chunks` is omitted from serialized JSON for backwards compatibility.
-    let json_empty = m.to_json_pretty().expect("serialize empty");
+    let json_empty = serde_json::to_string(&m).expect("serialize empty");
     assert!(!json_empty.contains("wasm_chunks"));
-    let parsed_legacy = AssetManifest::from_json(&json_empty).expect("parse legacy");
+    let parsed_legacy = serde_json::from_str::<AssetManifest>(&json_empty).expect("parse legacy");
     assert!(parsed_legacy.wasm_chunks.is_empty());
 
     // Populated `wasm_chunks` round-trip in JSON, appear in size table, but are NEVER preloaded.
@@ -103,9 +103,9 @@ fn wasm_chunks_are_lazy_not_preloaded_and_backwards_compatible() {
             integrity: Some("sha384-alpha".to_owned()),
         },
     );
-    let json = m.to_json_pretty().expect("serialize");
+    let json = serde_json::to_string(&m).expect("serialize");
     assert!(json.contains("\"wasm_chunks\""));
-    let parsed = AssetManifest::from_json(&json).expect("round-trip");
+    let parsed = serde_json::from_str::<AssetManifest>(&json).expect("round-trip");
     assert_eq!(parsed, m);
 
     let tags = m.head_preload_tags("/");

@@ -91,7 +91,7 @@ fn rejects_invalid_web_adapter_and_zero_budget_or_history() {
 
 #[test]
 fn parses_web_fonts_and_inline_font_threshold() {
-    use nativeview_web_pack::font::{DEFAULT_INLINE_FONT_MAX_BYTES, FontDisplay};
+    use nativeview_web_delivery::font::{DEFAULT_INLINE_FONT_MAX_BYTES, FontDisplay};
 
     let default_manifest = NvManifest::parse_toml("[web]\n").expect("default web");
     assert_eq!(default_manifest.web.inline_font_max_bytes, DEFAULT_INLINE_FONT_MAX_BYTES);

@@ -342,6 +342,23 @@ fn early_start_validates_url_schemes_and_base64_bodies() {
 }
 
 #[test]
+fn sync_only_boot_config_omits_absent_fields_and_escapes_protocols() {
+    let protocol = "</ScRiPt>\\\"é";
+    let plan = WebBootPlan::new("/").with_early_sync(
+        EarlySyncSpec::ws("wss://sync.example.com/room")
+            .with_protocols(["", "  ", protocol, "nv-sync"]),
+    );
+    let tag = plan.early_start_script_tag().expect("sync-only tag");
+    assert_eq!(
+        extract_early_json(&tag),
+        serde_json::json!({
+            "s": {"ws": "wss://sync.example.com/room", "p": [protocol, "nv-sync"]}
+        }),
+    );
+    assert_eq!(tag.to_ascii_lowercase().matches("</script").count(), 1);
+}
+
+#[test]
 fn early_start_cache_modes_deduplication_and_iife_hardening() {
     let plan = WebBootPlan::new("/")
         .with_early_get_fetch("/rpc/dup")

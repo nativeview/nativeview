@@ -13,9 +13,10 @@ use std::process::Command;
 
 use brotli_decompressor::Decompressor as BrotliDecompressor;
 use flate2::read::GzDecoder;
+use nativeview_web_pack::manifest_json::decode_asset_manifest;
 use nativeview_web_pack::html::{rewrite_pkg_entry_specifiers, rewrite_standalone_html};
 use nativeview_web_pack::js_bundle::{JsBundleOptions, WasmUrlRewrite, bundle_esm_entry};
-use nativeview_web_pack::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest};
+use nativeview_web_delivery::manifest::ASSET_MANIFEST_SCHEMA_VERSION;
 use nativeview_web_pack::wasm_opt::{WasmOptOptions, optimize_wasm};
 use nativeview_web_pack::{BundleInput, ExtraAssetInput, PackError, PackOptions, pack_web_bundle};
 
@@ -415,7 +416,7 @@ fn manifest_json_round_trip_preload_tags_multi_chunk_and_budget() {
 
     let manifest_raw =
         fs::read_to_string(out_dir.join("assets.manifest.json")).expect("read manifest");
-    let parsed = AssetManifest::from_json(&manifest_raw).expect("parse manifest");
+    let parsed = decode_asset_manifest(&manifest_raw).expect("parse manifest");
     assert_eq!(parsed, packed.manifest);
     assert_eq!(parsed.schema_version, ASSET_MANIFEST_SCHEMA_VERSION);
     assert_eq!(parsed.chunks.len(), 1);
