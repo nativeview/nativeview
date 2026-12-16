@@ -367,7 +367,7 @@ fn format_desktop_plan(
             if shell != HostShell::Tui {
                 out.push_str(&format!(
                     "  msix  {} (+ Assets\\*.png)\n",
-                    plan.out_dir.join("Package.appxmanifest").display()
+                    plan.out_dir.join(super::pipeline::WINDOWS_MANIFEST_FILENAME).display()
                 ));
             }
             append_windows_signing_plan(

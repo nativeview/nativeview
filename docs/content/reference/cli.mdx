@@ -107,7 +107,7 @@ Loads a compiled NV `cdylib` (building it automatically if `--package` is given)
 
 ## `cargo nv build`
 
-Builds any NV app from `Cargo.toml` + optional `nativeview.toml` for desktop (macOS real Mach-O `.app` bundle, Linux GTK4/Qt6/Skia staged bundle, Windows Win32/Skia staged bundle with MSIX `Package.appxmanifest`, or `--shell tui` staging `nativeview-tui-shell` alongside the app `cdylib` directly on macOS/Linux/Windows with no `.app` bundle or MSIX manifest), iOS Simulator (`aarch64-apple-ios-sim` signed `.app` bundle via `hosts/ios-shell/CMakeLists.txt`), physical iPhone (`aarch64-apple-ios` `<Executable>.xcodeproj` + `Frameworks/NvApp.framework` + `xcodebuild -allowProvisioningUpdates`), Android (`--shell view` zero-Gradle APK or `--shell compose` cached Jetpack Compose APK), or Web (PWA + optional Manifest V3 browser extension). Transitive `[package.metadata.nativeview] host_module` dependencies are auto-detected from `cargo metadata` and passed to CMake (`-DNV_MODULES=...`) or Compose Gradle synthesis using a shared host cache (`<target_dir>/nv-hosts/...`) with zero recursive Cargo invocations.
+Builds any NV app from `Cargo.toml` + optional `nativeview.toml` for desktop (macOS real Mach-O `.app` bundle, Linux GTK4/Qt6/Skia staged bundle, Windows Win32/Skia staged bundle with MSIX `AppxManifest.xml`, or `--shell tui` staging `nativeview-tui-shell` alongside the app `cdylib` directly on macOS/Linux/Windows with no `.app` bundle or MSIX manifest), iOS Simulator (`aarch64-apple-ios-sim` signed `.app` bundle via `hosts/ios-shell/CMakeLists.txt`), physical iPhone (`aarch64-apple-ios` `<Executable>.xcodeproj` + `Frameworks/NvApp.framework` + `xcodebuild -allowProvisioningUpdates`), Android (`--shell view` zero-Gradle APK or `--shell compose` cached Jetpack Compose APK), or Web (PWA + optional Manifest V3 browser extension). Transitive `[package.metadata.nativeview] host_module` dependencies are auto-detected from `cargo metadata` and passed to CMake (`-DNV_MODULES=...`) or Compose Gradle synthesis using a shared host cache (`<target_dir>/nv-hosts/...`) with zero recursive Cargo invocations.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
@@ -146,7 +146,7 @@ icon = "assets/mark.svg"
 - macOS app bundles include a multi-resolution `AppIcon.icns`. This applies to the AppKit and Skia shells.
 - iOS Simulator builds and generated iPhone projects use the same 1024 × 1024 app icon. Transparent areas are filled with white for iOS. Use an opaque square source to choose the background color.
 - Android View and Compose apps use launcher PNGs for `mdpi` through `xxxhdpi`. The splash image width has no effect on the launcher icon.
-- Windows packages use the icon for the logos in `Package.appxmanifest`. Linux Companion AppDirs use it for the desktop entry.
+- Windows packages use the icon for the logos in `AppxManifest.xml`. Linux Companion AppDirs use it for the desktop entry.
 - Web builds include 192- and 512-pixel PNGs in the web app manifest. If you also build a Manifest V3 extension, its manifest and toolbar use 16-, 32-, 48-, and 128-pixel PNGs.
 
 The icon and `[app.splash]` are independent. You can point both at the same file. Omitting `icon` keeps the platform defaults.
@@ -171,7 +171,7 @@ hold = "first-frame"            # "first-frame" (default) or "manual"
 | **Android (`-t android`)** | Emits `Theme.NvSplash`, `values`/`values-night` colors, `values-v31/styles.xml`, `drawable/nv_splash_layer.xml`, `nv.splash.*` `<meta-data>`, and `mdpi`–`xxxhdpi` adaptive splash PNGs packaged with `aapt2` (View shell) or Gradle/AGP (Compose shell). |
 | **Web (`-t web`)** | Stages splash images under `assets/`, emits `manifest.webmanifest` (`background_color` and `theme_color`) with `<link rel="manifest">`, and injects `#nv-splash` (`data-nv-splash-hold`) + `#nv-splash-style` into `index.html`. |
 | **macOS (`-t macos`)** | Rasterizes `@1x`/`@2x` PNGs (`NvSplashImage`, optional `NvSplashImageDark`) into `Contents/Resources/` and writes `NvSplash*` keys into `Contents/Info.plist`. |
-| **Windows (`-t windows`)** | Without `app.icon`, draws the image centered on `background` into the `Assets\*.png` logos that `Package.appxmanifest` references. |
+| **Windows (`-t windows`)** | Without `app.icon`, draws the image centered on `background` into the `Assets\*.png` logos that `AppxManifest.xml` references. |
 
 ### Permissions (`[permissions]` in `nativeview.toml`)
 
@@ -225,7 +225,7 @@ internetClient = false
 
 ### Windows Package Manifest (`[windows]`)
 
-`cargo nv build -t windows` writes `Package.appxmanifest` and its `Assets\*.png` logos next to the staged shell executable, so the output directory can be packed with `MakeAppx pack /d <out> /p app.msix` and signed. The package identity comes from `[app]` (`id`, `name`, Cargo version as `major.minor.patch.0`) with the build machine's architecture (`x64`, `arm64`, or `x86`), and the capabilities from `[permissions]` plus `[windows.capabilities]`. `min_version` may not be newer than `max_version_tested`:
+`cargo nv build -t windows` writes `AppxManifest.xml` and its `Assets\*.png` logos next to the staged shell executable, so the output directory can be packed with `MakeAppx pack /d <out> /p app.msix` and signed. The package identity comes from `[app]` (`id`, `name`, Cargo version as `major.minor.patch.0`) with the build machine's architecture (`x64`, `arm64`, or `x86`), and the capabilities from `[permissions]` plus `[windows.capabilities]`. `min_version` may not be newer than `max_version_tested`:
 
 ```toml
 [windows]

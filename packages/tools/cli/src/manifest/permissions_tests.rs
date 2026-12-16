@@ -66,7 +66,7 @@ fn android(manifest: &NvManifest) -> (BTreeMap<String, Option<String>>, BTreeMap
 
 /// `<Capabilities>` children in document order as `"<element> <Name>"`.
 fn windows_capabilities(xml: &str) -> Vec<String> {
-    let doc = roxmltree::Document::parse(xml).expect("well-formed Package.appxmanifest");
+    let doc = roxmltree::Document::parse(xml).expect("well-formed AppxManifest.xml");
     let caps = doc.descendants().find(|n| n.has_tag_name("Capabilities")).expect("Capabilities");
     caps.children()
         .filter(roxmltree::Node::is_element)

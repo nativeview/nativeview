@@ -1,6 +1,6 @@
 //! Declarative `nativeview.toml` app manifest schema (`#[serde(deny_unknown_fields)]`) and
 //! deterministic platform manifest emitters (macOS/iOS `Info.plist`, Apple entitlements,
-//! Android `AndroidManifest.xml`, Windows `Package.appxmanifest`, and Web MV3 `manifest.json`).
+//! Android `AndroidManifest.xml`, Windows `AppxManifest.xml`, and Web MV3 `manifest.json`).
 
 /// Compiled macOS icon in `Contents/Resources`, referenced by `CFBundleIconFile`.
 pub const MACOS_ICON_FILE: &str = "AppIcon.icns";
@@ -922,7 +922,7 @@ impl NvManifest {
         emit::emit_android_manifest_xml(self, info, shell)
     }
 
-    /// Emits a complete MSIX `Package.appxmanifest` for a full-trust desktop app whose entry
+    /// Emits a complete MSIX `AppxManifest.xml` for a full-trust desktop app whose entry
     /// executable inside the package is `executable` (e.g. `"nativeview-windows-shell.exe"`),
     /// built for `arch`. Capabilities come from `[permissions]` plus `[windows.capabilities]`;
     /// logos are the [`WINDOWS_LOGOS`] files.

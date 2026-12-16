@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nativeview_cli::manifest::{NvManifest, WindowsArch};
+use nativeview_cli::manifest::NvManifest;
 
 use super::commands::{
     build_appimagetool_command, build_makeappx_command, linux_appimage_path, stage_linux_appdir,
@@ -27,7 +27,7 @@ use crate::build::signing::windows::{
     resolve_windows_signing, sign_windows_artifacts, ResolvedWindowsSigning,
 };
 use crate::build::signing::{find_tool_on_path, run_resolved_command, OsEnv};
-use crate::build::artwork::write_windows_logos;
+use crate::build::pipeline::stage_windows_package_manifest;
 use crate::build::target::{
     ensure_matching_host_os, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
 };
@@ -147,12 +147,7 @@ pub(crate) fn build_windows_companion(
         to_sign.push(dst);
     }
 
-    let arch = WindowsArch::from_rust_arch(env::consts::ARCH)
-        .ok_or_else(|| format!("unsupported Windows MSIX arch '{}'", env::consts::ARCH))?;
-    let appx_xml = manifest.emit_windows_appxmanifest(&info, &exe_filename, arch);
-    fs::write(stage_dir.join("Package.appxmanifest"), appx_xml)
-        .map_err(|e| format!("failed to write Package.appxmanifest: {e}"))?;
-    write_windows_logos(&app.manifest_dir, &manifest.app, &stage_dir)?;
+    let arch = stage_windows_package_manifest(manifest, app, exe_filename.as_ref(), &stage_dir)?;
 
     let signed = !matches!(signing, ResolvedWindowsSigning::Disabled);
     if signed {

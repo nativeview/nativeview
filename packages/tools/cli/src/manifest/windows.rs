@@ -1,4 +1,4 @@
-//! `[windows]` section and the MSIX `Package.appxmanifest` emitter.
+//! `[windows]` section and the MSIX `AppxManifest.xml` emitter.
 //!
 //! ```toml
 //! [windows]
@@ -141,7 +141,7 @@ pub struct WindowsSection {
     pub max_version_tested: String,
     /// Final capability set: `[permissions]` lowering plus `[windows.capabilities]`.
     pub capabilities: BTreeSet<WindowsCapability>,
-    /// Custom URI protocols registered as `<uap:Protocol Name="...">` in `Package.appxmanifest`.
+    /// Custom URI protocols registered as `<uap:Protocol Name="...">` in `AppxManifest.xml`.
     pub url_schemes: Vec<String>,
 }
 
@@ -365,7 +365,7 @@ pub const WINDOWS_LOGOS: &[(&str, u32)] = &[
     ("Assets\\Square150x150Logo.png", 150),
 ];
 
-/// Emits a complete MSIX `Package.appxmanifest` for a full-trust desktop app whose entry
+/// Emits a complete MSIX `AppxManifest.xml` for a full-trust desktop app whose entry
 /// executable is `executable` (file name inside the package, e.g. `"app-shell.exe"`) built for
 /// `arch`.
 pub(super) fn emit_windows_appxmanifest(

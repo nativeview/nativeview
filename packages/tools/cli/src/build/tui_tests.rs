@@ -195,7 +195,7 @@ fn windows_tui_dry_run_skips_msix_manifest_and_macos_tui_handles_or_rejects_sign
     let root = cargo_env::find_workspace_root();
     let app_dir = root.join("packages/modules/camera/example");
 
-    // Windows `--shell tui` must NOT emit MSIX `Package.appxmanifest` or splash PNGs.
+    // Windows `--shell tui` must NOT emit MSIX `AppxManifest.xml` or splash PNGs.
     let win_tui = run_build_command(
         AppBuildOptions {
             app_path: Some(app_dir.clone()),
@@ -211,7 +211,7 @@ fn windows_tui_dry_run_skips_msix_manifest_and_macos_tui_handles_or_rejects_sign
     assert!(win_tui.contains("target:   windows (shell=tui)"), "{win_tui}");
     assert!(win_tui.contains("nativeview-tui-shell.exe"), "{win_tui}");
     assert!(
-        !win_tui.contains("Package.appxmanifest") && !win_tui.contains("msix"),
+        !win_tui.contains("AppxManifest.xml") && !win_tui.contains("msix"),
         "windows --shell tui must skip MSIX manifest staging: {win_tui}"
     );
 
@@ -228,7 +228,7 @@ fn windows_tui_dry_run_skips_msix_manifest_and_macos_tui_handles_or_rejects_sign
         &root,
     )
     .expect("windows skia dry-run plan");
-    assert!(win_gui.contains("Package.appxmanifest"), "{win_gui}");
+    assert!(win_gui.contains("AppxManifest.xml"), "{win_gui}");
 
     // macOS `--shell tui` with explicit `--sign-identity` emits `codesign` for staged binaries.
     let mac_signed = run_build_command(

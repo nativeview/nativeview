@@ -1,6 +1,6 @@
 //! Unified `[permissions]` table: one capability registry ([`CAPABILITIES`]) lowered into Apple
 //! `Info.plist` usage descriptions and entitlements, Android `<uses-permission>` /
-//! `<uses-feature>`, and Windows `Package.appxmanifest` capabilities.
+//! `<uses-feature>`, and Windows `AppxManifest.xml` capabilities.
 //!
 //! ```toml
 //! [permissions]

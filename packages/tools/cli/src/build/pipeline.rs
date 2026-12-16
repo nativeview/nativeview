@@ -94,24 +94,27 @@ fn build_desktop_app_artifact(
     }
 }
 
-/// Writes `Package.appxmanifest` and the logo PNGs it references next to the staged shell, so
+pub(super) const WINDOWS_MANIFEST_FILENAME: &str = "AppxManifest.xml";
+
+/// Writes `AppxManifest.xml` and the logo PNGs it references next to the staged shell, so
 /// `MakeAppx pack /d <out_dir>` (or `Add-AppxPackage -Register`) can package the app as MSIX.
-fn stage_windows_package_manifest(
+pub(super) fn stage_windows_package_manifest(
     manifest: &NvManifest,
     app: &AppContext,
     shell_name: &std::ffi::OsStr,
     out_dir: &Path,
-) -> Result<(), String> {
+) -> Result<WindowsArch, String> {
     let executable = shell_name
         .to_str()
         .ok_or_else(|| format!("non-UTF-8 shell name '{}'", shell_name.display()))?;
     // Windows builds run on the target machine, so the shell and app are host-architecture.
     let arch = WindowsArch::from_rust_arch(env::consts::ARCH)
         .ok_or_else(|| format!("MSIX packages do not support the '{}' architecture", env::consts::ARCH))?;
-    let path = out_dir.join("Package.appxmanifest");
+    let path = out_dir.join(WINDOWS_MANIFEST_FILENAME);
     fs::write(&path, manifest.emit_windows_appxmanifest(&app.manifest_app_info(), executable, arch))
         .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
-    super::artwork::write_windows_logos(&app.manifest_dir, &manifest.app, out_dir)
+    super::artwork::write_windows_logos(&app.manifest_dir, &manifest.app, out_dir)?;
+    Ok(arch)
 }
 
 fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvSdkRoot, String> {

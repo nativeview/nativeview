@@ -24,7 +24,7 @@ pub(crate) fn linux_icon_png(manifest_dir: &Path, app: &AppSection) -> Result<Ve
         .map_err(|e| format!("failed to encode fallback icon PNG: {e}"))
 }
 
-/// Writes the [`WINDOWS_LOGOS`] PNGs that `Package.appxmanifest` references into `package_dir`:
+/// Writes the [`WINDOWS_LOGOS`] PNGs that `AppxManifest.xml` references into `package_dir`:
 /// the app icon, or the `[app.splash]` image centered on the splash background, a plain square in that
 /// background without an image, or a transparent square without `[app.splash]`.
 pub(crate) fn write_windows_logos(

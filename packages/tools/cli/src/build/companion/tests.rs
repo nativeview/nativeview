@@ -90,13 +90,13 @@ fn companion_manifest_loads_and_emits_all_5_os_deep_links_and_permissions() {
     let gradle = render_compose_build_gradle("org.nativeview.companion", &manifest, &info, true);
     assert!(gradle.contains("abiFilters += listOf(\"arm64-v8a\", \"x86_64\")"));
 
-    // 4. Windows Package.appxmanifest: uap:Protocol Name="nv" + webcam/microphone capabilities.
+    // 4. Windows AppxManifest.xml: uap:Protocol Name="nv" + webcam/microphone capabilities.
     let appx = manifest.emit_windows_appxmanifest(&info, "NativeViewCompanion.exe", WindowsArch::X64);
     assert!(appx.contains("<uap:Extension Category=\"windows.protocol\">"));
     assert!(appx.contains("<uap:Protocol Name=\"nv\">"));
     assert!(appx.contains("<DeviceCapability Name=\"webcam\" />"));
     assert!(appx.contains("<DeviceCapability Name=\"microphone\" />"));
-    let parsed_appx = roxmltree::Document::parse(&appx).expect("valid Package.appxmanifest XML");
+    let parsed_appx = roxmltree::Document::parse(&appx).expect("valid AppxManifest.xml XML");
     assert_eq!(parsed_appx.root_element().tag_name().name(), "Package");
 
     // 5. Linux .desktop: MimeType=x-scheme-handler/nv; + %u Exec arg.
@@ -376,11 +376,35 @@ fn five_os_companion_dry_run_plans_use_unified_runtime_and_graceful_unsigned_fal
         format_companion_plan_with_env(&app, &sdk, &manifest, &win_plan, None, false, &empty_env)
             .expect("windows fallback plan");
     assert!(win_fallback_out.contains(CMAKE_ENABLE_COMPANION_FLAG));
+    let appx_path = win_plan.out_dir.join("msix-stage").join("AppxManifest.xml");
+    assert!(win_fallback_out.contains(appx_path.to_string_lossy().as_ref()));
     assert!(win_fallback_out.contains("MakeAppx pack"));
     assert!(win_fallback_out.contains("-x64-unsigned.msix"));
     assert!(win_fallback_out.contains("-x64-portable.zip"));
     assert!(win_fallback_out.contains("uap:Protocol Name=\"nv\""));
     assert!(win_fallback_out.contains("unsigned .msix + portable .zip fallback"));
+
+    let stage = tempfile::tempdir().expect("Windows package staging directory");
+    let executable = "NativeViewCompanion.exe";
+    fs::write(stage.path().join(executable), b"shell placeholder").unwrap();
+    crate::build::pipeline::stage_windows_package_manifest(
+        &manifest,
+        &app,
+        executable.as_ref(),
+        stage.path(),
+    )
+    .expect("stage the package manifest and its logos");
+    let xml = fs::read_to_string(stage.path().join("AppxManifest.xml")).unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let application = doc.descendants().find(|node| node.has_tag_name((
+        "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
+        "Application",
+    ))).unwrap();
+    assert_eq!(application.attribute("Executable"), Some(executable));
+    for &(logo, _) in nativeview_cli::manifest::WINDOWS_LOGOS {
+        assert!(xml.contains(logo), "missing logo reference {logo}");
+        assert!(stage.path().join(logo.replace('\\', "/")).is_file(), "missing staged logo {logo}");
+    }
 
     // 8. Windows (signed PFX -> signtool + timestamp, redacted secret)
     let win_signed_env = MapEnv::from_pairs(&[

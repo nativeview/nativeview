@@ -496,7 +496,7 @@ fn format_windows_plan(
         "[3/3] Windows Companion MSIX + portable .zip\n\
          \x20 manifest  {} (uap:Protocol Name=\"{}\")\n\
          \x20 msix      {}\n  portable  {}\n  cmd       {}\n",
-        stage_dir.join("Package.appxmanifest").display(),
+        stage_dir.join(crate::build::pipeline::WINDOWS_MANIFEST_FILENAME).display(),
         manifest.windows.url_schemes.join(","),
         msix.display(),
         zip.display(),
