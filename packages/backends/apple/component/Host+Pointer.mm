@@ -351,6 +351,9 @@
     _suppressPopoverClickUp = NO;
     return YES;
   }
+  if (t == NSEventTypeLeftMouseDown) {
+    _suppressPopoverClickUp = NO;
+  }
   if (inRootWindow && t == NSEventTypeLeftMouseDown && root.superview != nil) {
     NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
     for (NSView *v = hit; v != nil; v = v.superview) {

@@ -208,8 +208,9 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   (void)notification;
   _presented = NO;
   if (_closingFromRust) return;
-  void (^cb)(uint32_t, uint32_t) = _onOsDismiss;
-  if (cb != nil) cb(_nodeId, _anchorNodeId);
+  NvAppleNativePopoverPortal *strongSelf = self;
+  void (^cb)(uint32_t, uint32_t) = strongSelf->_onOsDismiss;
+  if (cb != nil) cb(strongSelf->_nodeId, strongSelf->_anchorNodeId);
 }
 #else
 - (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller {
@@ -226,8 +227,9 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
   (void)presentationController;
   _presented = NO;
   if (_closingFromRust) return;
-  void (^cb)(uint32_t, uint32_t) = _onOsDismiss;
-  if (cb != nil) cb(_nodeId, _anchorNodeId);
+  NvAppleNativePopoverPortal *strongSelf = self;
+  void (^cb)(uint32_t, uint32_t) = strongSelf->_onOsDismiss;
+  if (cb != nil) cb(strongSelf->_nodeId, strongSelf->_anchorNodeId);
 }
 #endif
 
@@ -325,7 +327,7 @@ bool NativePopoverManager::is_view_inside(NSView *view) const noexcept {
 NSView *NativePopoverManager::focused_view() const noexcept {
   for (const Entry &e : portals_) {
     NSWindow *w = [e.portal popoverWindow];
-    if (w == nil) continue;
+    if (w == nil || !w.isKeyWindow) continue;
     NSResponder *fr = w.firstResponder;
     if ([fr isKindOfClass:[NSText class]] && [((NSText *)fr).delegate isKindOfClass:[NSView class]]) {
       fr = (NSView *)((NSText *)fr).delegate;

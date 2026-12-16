@@ -100,12 +100,16 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
 
 #if TARGET_OS_OSX
 /// Native `NSPopUpButton` subclass preserving first-click activation and runtime focus forwarding.
-@interface NvMacPopUpButton : NSPopUpButton
+@interface NvMacPopUpButton : NSPopUpButton <NvNativePointerView>
 @property (nonatomic, assign) uint32_t nvNodeId;
 @property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
 @end
 
 @implementation NvMacPopUpButton
+
+- (BOOL)nvOwnsNativePointer {
+  return self.enabled;
+}
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   (void)event;

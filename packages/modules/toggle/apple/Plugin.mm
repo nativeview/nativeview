@@ -18,12 +18,16 @@
 
 #if TARGET_OS_OSX
 /// Native `NSSwitch` subclass preserving first-click activation and runtime focus forwarding.
-@interface NvMacSwitch : NSSwitch
+@interface NvMacSwitch : NSSwitch <NvNativePointerView>
 @property (nonatomic, assign) uint32_t nvNodeId;
 @property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
 @end
 
 @implementation NvMacSwitch
+
+- (BOOL)nvOwnsNativePointer {
+  return self.enabled;
+}
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   (void)event;
