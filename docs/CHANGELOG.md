@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Rolling balance on Windows: reduced motion, screen-reader name, text-input recreation
+
+- The OS reduced-motion preference reaches the app's `ReducedMotion` trait on every native host. Before, the trait followed the OS only on the web, and declarative motion reads the trait: with Windows animation effects off, the leaving glyph of a `TransitionText` jumped a full line instead of cross-fading. `SERVICE_WINDOW` gains `NV_EVENT_WINDOW_REDUCED_MOTION` (a `u32`, latched by `WindowStateLatch` and replayed when an app attaches). The runtime pushes it from `set_reduced_motion` / `set_media_env`, and the Skia desktop session pushes it when the system-env theme event reports the preference.
+- AccessKit names a text node that has an explicit label by that label (`Role::Label` takes its name from its value). The rolling balance's UIA element had an empty name; it now reads the final amount.
+- Windows text input: switching a field between single-line, multiline, secure and rich text recreates the control in place and keeps the user's selection and focus. The component used to report a subtag, so the host remounted the node and dropped both.
+- The C++ pairing test server (`LoopbackPairServer`) echoes the offered `Sec-WebSocket-Protocol`, matching the `nv.v2` subprotocol the wire client offers.
+- Tests: `nv_windows_shell_test` loads the kitchen-sink dylib and checks the rolling balance on Direct2D (glyphs clipped while rolling, unchanged characters still, settle to the new amount, and a cross-fade without movement under reduced motion); `WindowStateLatch` reduced-motion latch and replay; interop window dispatch; the Skia shell's OS reduced motion reaching the trait; AccessKit label naming. The whole `nv_windows_shell_test` passes again.
+
 ## Paired apps follow the thin client's host (`NvWireKind::HostEvents`)
 
 - The pairing protocol carried no host events, so a remote app never learned the toolkit or realized tables of the host that renders it: on every `nv://pair` thin client its controls stayed drawn, and insets never arrived either.
