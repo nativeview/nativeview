@@ -431,6 +431,95 @@ On the web the browser lays out text, so the mark is CSS `text-overflow`:
 - One `nowrap` line (`truncate`): ellipsis, clip, and custom strings through `text-overflow: "<string>"` (drawn by Chrome 159, Firefox 159 and Safari 27.2). Browsers without string support show the ellipsis instead.
 - Several lines: `-webkit-line-clamp`, which always ends in an ellipsis, so a custom string shows as an ellipsis there. `text-clip` caps the height at the clamp's line height instead.
 
+## Filters & Backdrop Filters
+
+`filter` applies to a node and everything inside it; `backdrop-filter` applies to what is painted behind the node, inside its border shape (a frosted panel). Both take a list of functions applied in order, with the CSS meanings.
+
+| Utility | Builder | Function |
+| :--- | :--- | :--- |
+| `blur-{xs,sm,md,lg,xl,2xl,3xl}` `blur-[6px]` `blur-none` | `.blur(8.0)` | Gaussian blur; the length is the standard deviation (4 / 8 / 12 / 16 / 24 / 40 / 64 px) |
+| `brightness-125` `brightness-[1.75]` | `.brightness(1.25)` | `1` is unchanged |
+| `contrast-150` | `.contrast(1.5)` | `1` is unchanged |
+| `grayscale` `grayscale-50` | `.grayscale(1.0)` | `0..=1` |
+| `hue-rotate-90` `-hue-rotate-15` `hue-rotate-[0.5turn]` | `.hue_rotate(90.0)` | degrees, not wrapped |
+| `invert` `invert-25` | `.invert(1.0)` | `0..=1` |
+| `saturate-150` | `.saturate(1.5)` | `1` is unchanged |
+| `sepia` `sepia-50` | `.sepia(1.0)` | `0..=1` |
+| `drop-shadow-{xs,sm,md,lg,xl,2xl,none}` | `.drop_shadow(x, y, blur, color)` | a shadow of the node's alpha silhouette |
+| — | `.filter_opacity(0.5)` | the `opacity()` filter function (the layer opacity stays `.opacity(..)` / `opacity-*`) |
+| `filter-none` | `.filter(FilterList::NONE)` | removes every function |
+| `backdrop-blur-md` `backdrop-saturate-150` `backdrop-opacity-50` … `backdrop-filter-none` | `.backdrop_blur(12.0)`, `.backdrop_saturate(1.5)`, … `.backdrop_filter(list)` | the same functions on the backdrop |
+
+The per-function builders and utilities set one function each and keep a fixed order (blur, brightness, contrast, grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow), so class order does not matter and the last utility for a function wins. To control the order, or to use the same function twice, pass a whole list:
+
+```rust title="A frosted panel and a whole filter list"
+use nativeview::prelude::*;
+use nativeview::style::{Filter, FilterList};
+
+let glass = TypedStyle::new()
+    .bg(ColorRgba::rgba(255, 255, 255, 46))
+    .backdrop_blur(16.0)
+    .backdrop_saturate(1.8);
+
+let photo = TypedStyle::new().filter([Filter::Sepia(0.6), Filter::Blur(2.0), Filter::Sepia(0.3)]);
+let plain = TypedStyle::new().filter(FilterList::NONE);
+```
+
+### Non-CSS functions
+
+| Function | Effect |
+| :--- | :--- |
+| `Filter::Matrix(ColorMatrix)` | any 4×5 color matrix on unpremultiplied sRGB, like SVG `feColorMatrix` |
+| `Filter::Dilate { x, y }` / `Filter::Erode { x, y }` | grows / shrinks shapes by a radius, like SVG `feMorphology` |
+| `Filter::DirectionalBlur { angle, blur }` | a blur along one direction (motion blur); `angle` in degrees, `0` is horizontal |
+| `Filter::DropShadow { spread, .. }` | grows (`> 0`) or shrinks the shadow's silhouette before blurring it |
+
+A die-cut "sticker" outline is a white shadow with a spread and no offset or blur, followed by a soft shadow under both:
+
+```rust title="Sticker outline"
+use nativeview::prelude::*;
+use nativeview::style::Filter;
+
+let sticker = TypedStyle::new().filter([
+    Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread: 6.0, color: ColorRgba::WHITE.into() },
+    Filter::DropShadow { x: 0.0, y: 4.0, blur: 6.0, spread: 0.0, color: ColorRgba::rgba(0, 0, 0, 90).into() },
+]);
+```
+
+### Animating filters
+
+`transition_filter()` (`transition-filter`) animates both lists; `transition_all()` includes them. A transition interpolates function by function when both lists have the same functions in the same order. When one list is shorter and matches the start of the other, it is padded with the missing functions at their neutral values (`blur(0)`, `saturate(1)`, a transparent shadow), so `blur-sm hover:grayscale` animates in. Lists with different functions at the same position switch without a transition, as in browsers. To toggle effects smoothly, keep every function in the list and set the ones that are off to their neutral value:
+
+```rust title="Toggles that always animate"
+use nativeview::prelude::*;
+use nativeview::style::{Filter, FilterList};
+
+fn tile_style(blur_on: bool, hue_on: bool) -> TypedStyle {
+    let list: FilterList = [
+        Filter::Blur(if blur_on { 8.0 } else { 0.0 }),
+        Filter::HueRotate(if hue_on { 180.0 } else { 0.0 }),
+    ]
+    .into();
+    TypedStyle::new().filter(list).transition_filter().duration_ms(600)
+}
+```
+
+`FilterList::interpolate(&to, t)` returns the same in-between list a transition shows, for scrubbing a filter with a gesture or slider.
+
+Every platform renders the same color math: the engine computes each color function's matrix and folds adjacent ones, so hosts only apply blurs, color matrices, shadows, morphology and directional blurs.
+
+| Platform | `filter` | `backdrop-filter` |
+| :--- | :--- | :--- |
+| Web | CSS `filter` (non-CSS functions as inline SVG filters) | CSS `backdrop-filter` |
+| Skia (desktop, iOS, Android) | yes | yes |
+| iOS (UIKit) | blur, color functions, drop shadow (no spread); no morphology or directional blur | yes |
+| macOS (AppKit) | yes, through Core Image; drop shadow without spread | yes |
+| SwiftUI | blur, color functions, drop shadow | — |
+| Android Views / Compose | Android 12+; morphology, directional blur and spread need Android 13+; below 12 only color functions (Views) | — |
+| Flutter | everything except drop shadows | yes (layer tree) |
+| GTK 4 | blur, color functions, drop shadow | — |
+| Qt Widgets | yes (on the CPU) | — |
+
 ## Custom Shapes
 
 `rounded-{tl,tr,br,bl}-*` sets single corner radii and `corner-{round,squircle,bevel,scoop,notch}` (or `corner-tl-scoop` for one corner) sets the corner style. For outlines beyond four corners, such as corner cutouts, ticket notches, speech-bubble arrows, and rounded polygons, use `TypedStyle::border_shape(BoxShape::...)`; `TypedStyle::clip_path` clips content to a separate shape. See [Shapes, Cutouts & Clipping](/guides/shapes).
