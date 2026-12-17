@@ -248,13 +248,20 @@ pub fn assert_no_violations(invariant: &str, violations: &[Violation]) {
     }
 }
 
-/// The failure message of `invariant`: up to 60 violations with their snippets.
+/// The failure message of `invariant`: up to 60 violations with their snippets (all of them under
+/// `NV_INVARIANTS_FULL=1`).
 pub fn violations_report(invariant: &str, violations: &[Violation]) -> String {
+    // `NV_INVARIANTS_FULL=1` lists every violation (a fix sweep needs the whole list).
+    let shown = if std::env::var("NV_INVARIANTS_FULL").is_ok_and(|raw| is_truthy_env(raw.trim())) {
+        violations.len()
+    } else {
+        60
+    };
     let mut msg = format!(
         "\nArchitectural invariant violated: {invariant} ({} violation(s)):\n",
         violations.len()
     );
-    for v in violations.iter().take(60) {
+    for v in violations.iter().take(shown) {
         if v.line > 0 {
             msg.push_str(&format!("  - {}:{}: {}\n", v.path, v.line, v.reason));
         } else {
@@ -264,10 +271,10 @@ pub fn violations_report(invariant: &str, violations: &[Violation]) -> String {
             msg.push_str(&format!("      snippet: {}\n", v.snippet));
         }
     }
-    if violations.len() > 60 {
+    if violations.len() > shown {
         msg.push_str(&format!(
-            "  ... and {} more violation(s)\n",
-            violations.len() - 60
+            "  ... and {} more violation(s) (NV_INVARIANTS_FULL=1 lists all)\n",
+            violations.len() - shown
         ));
     }
     msg

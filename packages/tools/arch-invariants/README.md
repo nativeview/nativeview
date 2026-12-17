@@ -13,4 +13,6 @@ Standalone mechanical architectural invariant verifier for the `native-view-engi
 ```bash
 cargo test --locked -p nativeview-arch-invariants
 NV_REPORT_INVARIANTS=1 cargo test --locked -p nativeview-arch-invariants -- --nocapture
+# every violation, not the first 60 per invariant
+NV_INVARIANTS_FULL=1 cargo nextest run --locked -p nativeview-arch-invariants --no-fail-fast
 ```
