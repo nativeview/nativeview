@@ -48,8 +48,10 @@ GtkAccessibleRole aria_role_to_gtk(uint8_t role) noexcept {
 #if GTK_CHECK_VERSION(4, 14, 0)
     case NV_ARIA_ROLE_ARTICLE: return GTK_ACCESSIBLE_ROLE_ARTICLE;
 #endif
+    // GTK has no complementary / contentinfo roles, and `LANDMARK` is abstract (GTK rejects it
+    // with a critical). `REGION` is the concrete ARIA landmark GTK offers.
     case NV_ARIA_ROLE_COMPLEMENTARY:
-    case NV_ARIA_ROLE_CONTENT_INFO: return GTK_ACCESSIBLE_ROLE_LANDMARK;  // no dedicated GTK roles
+    case NV_ARIA_ROLE_CONTENT_INFO: return GTK_ACCESSIBLE_ROLE_REGION;
     case NV_ARIA_ROLE_BANNER: return GTK_ACCESSIBLE_ROLE_BANNER;
     case NV_ARIA_ROLE_FORM: return GTK_ACCESSIBLE_ROLE_FORM;
     case NV_ARIA_ROLE_REGION: return GTK_ACCESSIBLE_ROLE_REGION;

@@ -9,8 +9,10 @@
 #include <nv/image/source.hpp>
 #if NV_MOD_IMAGE
 #include <nv/assets/file.hpp>
+#include <nv/image/gtk/paintable.hpp>
 #endif
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -237,16 +239,40 @@ void test_a11y_inputs_images_and_styles() {
   NV_CHECK(paintable(kImgBytes) != nullptr && gdk_paintable_get_intrinsic_width(paintable(kImgBytes)) == 4);
   NV_CHECK(paintable(kImgFile) != nullptr && gdk_paintable_get_intrinsic_height(paintable(kImgFile)) == 3);
   NV_CHECK(paintable(kImgBad) == nullptr);
-  NV_CHECK(gtk_picture_get_content_fit(GTK_PICTURE(host.widget_for_node_id(kImgUrl))) == GTK_CONTENT_FIT_CONTAIN);
-  NV_CHECK(gtk_picture_get_content_fit(GTK_PICTURE(host.widget_for_node_id(kImgBytes))) == GTK_CONTENT_FIT_COVER);
+  // `framing.fit` is placed by the framed paintable (fit + position + view box), not by GtkPicture:
+  // the picture hands it the whole widget box (`FILL`) and the paintable paints only the fitted rect.
+  NV_CHECK(nv::image_gtk::is_framed_paintable(paintable(kImgUrl)));
+  NV_CHECK(gtk_picture_get_content_fit(GTK_PICTURE(host.widget_for_node_id(kImgUrl))) == GTK_CONTENT_FIT_FILL);
+  const auto painted_rect = [&](uint32_t id, double w, double h) {
+    GtkSnapshot* snap = gtk_snapshot_new();
+    gdk_paintable_snapshot(paintable(id), GDK_SNAPSHOT(snap), w, h);
+    GskRenderNode* node = gtk_snapshot_free_to_node(snap);
+    // Painted area (a clip node, or the texture node itself when the clip is redundant).
+    graphene_rect_t painted = GRAPHENE_RECT_INIT(-1.0f, -1.0f, 0.0f, 0.0f);
+    if (node != nullptr) {
+      gsk_render_node_get_bounds(node, &painted);
+      gsk_render_node_unref(node);
+    }
+    return painted;
+  };
+  const auto rect_is = [](const graphene_rect_t& r, float x, float y, float w, float h) {
+    return std::abs(r.origin.x - x) < 1e-3f && std::abs(r.origin.y - y) < 1e-3f &&
+           std::abs(r.size.width - w) < 1e-3f && std::abs(r.size.height - h) < 1e-3f;
+  };
+  // CONTAIN: the 2x2 image letterboxes to a centered 10x10 square inside a 20x10 box.
+  NV_CHECK(rect_is(painted_rect(kImgUrl, 20.0, 10.0), 5.0f, 0.0f, 10.0f, 10.0f));
+  // Default COVER: the 4x3 image fills the whole 20x10 box (cropped vertically).
+  NV_CHECK(rect_is(painted_rect(kImgBytes, 20.0, 10.0), 0.0f, 0.0f, 20.0f, 10.0f));
+  NV_CHECK(rect_is(painted_rect(kImgBytes, 10.0, 20.0), 0.0f, 0.0f, 10.0f, 20.0f));
   // Explicit non-default ARIA role on an Image matches both AT-SPI widget role and host semantics.
   NV_CHECK(role_of(host.widget_for_node_id(kImgUrl)) == GTK_ACCESSIBLE_ROLE_IMG);
   NV_CHECK(role_of(host.widget_for_node_id(kImgRoleTab)) == GTK_ACCESSIBLE_ROLE_TAB);
   NV_CHECK(host.accessibility_info_for_node_id(kImgRoleTab)->role == GTK_ACCESSIBLE_ROLE_TAB);
   // CPU tinting: red 4x3 PNG tinted solid blue produces B=255, G=0, R=0, A=255 pixels.
+  // The picture shows a framed paintable; sample the (tinted) texture it frames.
   const auto sample_bgra = [](GdkPaintable* p) {
-    NV_CHECK(p != nullptr && GDK_IS_TEXTURE(p));
-    GdkTexture* t = GDK_TEXTURE(p);
+    GdkTexture* t = nv::image_gtk::framed_paintable_texture(p);
+    NV_CHECK(t != nullptr);
     const int tw = gdk_texture_get_width(t);
     const int th = gdk_texture_get_height(t);
     NV_CHECK(tw > 0 && th > 0);
@@ -274,7 +300,9 @@ void test_a11y_inputs_images_and_styles() {
   app.w.define_resource(64u, nv::image::kImageSrcKind, nv::image::encode_image_bytes(red));
   app.w.set(kImgBad, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_SRC, 64u);
   flush(host);
-  NV_CHECK(paintable(kImgBad) == paintable(kImgBytes) && img_comp->cache().hits() == hits_before_reuse + 1u);
+  // Each picture owns its framed paintable; the cached texture inside is what is shared.
+  const auto texture = [&](uint32_t id) { return nv::image_gtk::framed_paintable_texture(paintable(id)); };
+  NV_CHECK(texture(kImgBad) != nullptr && texture(kImgBad) == texture(kImgBytes) && img_comp->cache().hits() == hits_before_reuse + 1u);
   // Re-decode contract: an unrelated update keeps the applied texture without a cache lookup;
   // the same id republished with new bytes (node row untouched) re-resolves it.
   const uint64_t lookups = img_comp->cache().hits() + img_comp->cache().misses();
@@ -376,9 +404,42 @@ void test_rejecting_controlled_input() {
 #endif
 }
 
+// Every `nv.accessibility.role` value (including unknown ones) maps to a concrete GTK role:
+// `gtk_widget_set_accessible_role` / the `accessible-role` property reject GTK's abstract roles
+// (`gtk_accessible_role_is_abstract`, not public API, mirrored here).
+void test_aria_roles_map_to_concrete_gtk_roles() {
+  const auto is_abstract = [](GtkAccessibleRole r) {
+    switch (r) {
+      case GTK_ACCESSIBLE_ROLE_COMMAND:
+      case GTK_ACCESSIBLE_ROLE_COMPOSITE:
+      case GTK_ACCESSIBLE_ROLE_INPUT:
+      case GTK_ACCESSIBLE_ROLE_LANDMARK:
+      case GTK_ACCESSIBLE_ROLE_RANGE:
+      case GTK_ACCESSIBLE_ROLE_SECTION:
+      case GTK_ACCESSIBLE_ROLE_SECTION_HEAD:
+      case GTK_ACCESSIBLE_ROLE_SELECT:
+      case GTK_ACCESSIBLE_ROLE_STRUCTURE:
+      case GTK_ACCESSIBLE_ROLE_WIDGET: return true;
+      default: return false;
+    }
+  };
+  for (unsigned role = 0u; role <= 0xFFu; ++role) {
+    NV_CHECK(!is_abstract(aria_role_to_gtk(static_cast<uint8_t>(role))));
+  }
+  NV_CHECK(aria_role_to_gtk(NV_ARIA_ROLE_COMPLEMENTARY) == GTK_ACCESSIBLE_ROLE_REGION);
+  NV_CHECK(aria_role_to_gtk(NV_ARIA_ROLE_CONTENT_INFO) == GTK_ACCESSIBLE_ROLE_REGION);
+  // The concrete role is accepted by a real widget (an abstract one would log a critical).
+  GtkWidget* aside = GTK_WIDGET(g_object_new(GTK_TYPE_BOX, "accessible-role",
+                                             aria_role_to_gtk(NV_ARIA_ROLE_COMPLEMENTARY), nullptr));
+  NV_CHECK(gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(aside)) == GTK_ACCESSIBLE_ROLE_REGION);
+  g_object_ref_sink(aside);
+  g_object_unref(aside);
+}
+
 }  // namespace
 
 void nv_test_gtk_a11y_and_media() {
   test_a11y_inputs_images_and_styles();
   test_rejecting_controlled_input();
+  test_aria_roles_map_to_concrete_gtk_roles();
 }
