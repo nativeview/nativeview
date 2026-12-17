@@ -584,44 +584,26 @@ impl ReconnectingWireClient {
     }
 
     /// Queues an upstream `EventBatch`, reliable frame, unreliable datagram, or `KeyframeRequest`.
-    pub fn send_events(&self, event_ring_bytes: impl Into<Vec<u8>>) -> Result<(), NvWireTransportError> {
-        self.send_events_tracked(event_ring_bytes).map(|_| ())
-    }
-
+    pub fn send_events(&self, event_ring_bytes: impl Into<Vec<u8>>) -> Result<(), NvWireTransportError> { self.send_events_tracked(event_ring_bytes).map(|_| ()) }
     /// Queues a reliable [`NvWireFrame`] onto the active session.
-    pub fn send_frame(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> {
-        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Frame { session_id, frame })
-    }
-
+    pub fn send_frame(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> { self.try_enqueue_outbound(true, |session_id| OutboundCmd::Frame { session_id, frame }) }
     /// Queues an unreliable RFC 9221 datagram [`NvWireFrame`] onto the active session.
-    pub fn send_datagram(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> {
-        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Datagram { session_id, frame })
-    }
-
+    pub fn send_datagram(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> { self.try_enqueue_outbound(true, |session_id| OutboundCmd::Datagram { session_id, frame }) }
     /// Queues an explicit `KeyframeRequest` on the active session.
-    pub fn request_keyframe(&self) -> Result<(), NvWireTransportError> {
-        self.try_enqueue_outbound(false, |session_id| OutboundCmd::RequestKeyframe { session_id })
-    }
-
+    pub fn request_keyframe(&self) -> Result<(), NvWireTransportError> { self.try_enqueue_outbound(false, |session_id| OutboundCmd::RequestKeyframe { session_id }) }
     /// Records a coalesced, lock-free `FrameAck` for `session_id` (0 allocs, never dropped).
-    pub fn send_frame_ack(&self, session_id: u64, acked_sequence: u32, status: u8) {
-        self.shared.frame_ack.record(session_id, acked_sequence, status);
-    }
+    pub fn send_frame_ack(&self, session_id: u64, acked_sequence: u32, status: u8) { self.shared.frame_ack.record(session_id, acked_sequence, status); }
 
     /// Installs or clears the wake callback, firing immediately if items or auth errors are pending.
     pub fn set_wake_callback(&self, cb: Option<WireWakeCallback>) {
         let (old, should_fire) = {
             let mut guard = self.shared.wake.write().unwrap_or_else(|e| e.into_inner());
             let old = std::mem::replace(&mut *guard, cb);
-            let pending = guard.is_some()
-                && (!self.inbound_rx.is_empty()
-                    || self.shared.auth_rejections.load(Ordering::Acquire) > 0);
+            let pending = guard.is_some() && (!self.inbound_rx.is_empty() || self.shared.auth_rejections.load(Ordering::Acquire) > 0);
             (old, pending)
         };
         drop(old);
-        if should_fire {
-            self.shared.fire_wake();
-        }
+        if should_fire { self.shared.fire_wake(); }
     }
 
     /// Flushes already-queued outbound frames in FIFO order, closes gracefully, and joins worker.

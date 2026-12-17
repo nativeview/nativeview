@@ -532,8 +532,15 @@ mod native_bridge {
                         }
                         continue;
                     }
+                    let mut any_err = false;
                     for c in dirty_caches {
-                        let _ = c.flush();
+                        if c.flush().is_err() {
+                            any_err = true;
+                        }
+                    }
+                    if any_err {
+                        FLUSH_IN_FLIGHT.store(false, Ordering::Release);
+                        break;
                     }
                 }
             })

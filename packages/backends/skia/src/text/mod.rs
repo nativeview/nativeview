@@ -14,23 +14,14 @@ mod tests;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
-
 use cosmic_text::{Attrs, Family, FontSystem, Weight};
 use nativeview_layout::{CaretRect, TextHitPosition, TextMeasurer, TextMetrics, TextStyle};
-
 pub use font_source::CosmicFontSource;
-use nativeview_resources::{
-    MemoryPressureHub, MemoryPressureLevel, MemoryTrimOutcome, MemoryTrimParticipant,
-};
-
+use nativeview_resources::{MemoryPressureHub, MemoryPressureLevel, MemoryTrimOutcome, MemoryTrimParticipant};
 use crate::font::BitmapFontTextMeasurer;
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 use crate::text_cache::{line_height_for, sanitize_font_size, sanitize_font_weight, MeasureCacheEntry};
-
-pub use crate::text_cache::{
-    parse_font_weight, SkiaShapedGlyph, SkiaShapedRuns, TextAlign, DEFAULT_FONT_SIZE,
-    DEFAULT_FONT_WEIGHT, LINE_HEIGHT_MULTIPLIER,
-};
+pub use crate::text_cache::{parse_font_weight, SkiaShapedGlyph, SkiaShapedRuns, TextAlign, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, LINE_HEIGHT_MULTIPLIER};
 
 const MAX_MEASURE_CACHE_ENTRIES: usize = 4096;
 const MAX_MEASURE_CACHE_BYTES: usize = 2 * 1024 * 1024;
@@ -114,17 +105,22 @@ impl CosmicTextEngine {
             #[cfg(not(target_os = "macos"))]
             if needs_async_full_scan {
                 let bg = Arc::clone(&engine);
+                let seeded = bg.loaded_font_count.load(Ordering::Acquire);
                 let _ = std::thread::Builder::new().name("nv-font-full-scan".into()).spawn(move || {
                     let full_db = fallback::load_full_system_font_db();
-                    let count = full_db.len();
                     let mut fs = bg.lock_font_system();
-                    let cur_locale = fs.locale().to_owned();
-                    fs.fs = fallback::make_font_system(cur_locale, full_db);
+                    if bg.loaded_font_count.load(Ordering::Acquire) == seeded {
+                        let cur_locale = fs.locale().to_owned();
+                        fs.fs = fallback::make_font_system(cur_locale, full_db);
+                    } else {
+                        fs.fs.db_mut().load_system_fonts();
+                    }
                     fallback::warm_font_system_fallbacks(&mut fs);
-                    drop(fs);
+                    let count = fs.fs.db().len();
                     bg.loaded_font_count.store(count, Ordering::Release);
                     bg.has_system_fonts.store(count > 0, Ordering::Release);
                     bg.font_epoch.fetch_add(1, Ordering::AcqRel);
+                    drop(fs);
                     bg.clear_caches();
                 });
             }

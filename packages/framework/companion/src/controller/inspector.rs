@@ -269,6 +269,12 @@ impl CompanionController {
                         );
                     computed.push((origin_id.as_hex().to_owned(), bytes));
                 }
+                let still_known: std::collections::BTreeSet<String> = this
+                    .store
+                    .known_origins()
+                    .into_iter()
+                    .map(|r| OriginId::from_canonical_origin(&r.canonical_origin).as_hex().to_owned())
+                    .collect();
                 let mut changed = false;
                 {
                     let mut cache = this
@@ -276,7 +282,7 @@ impl CompanionController {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     for (hex, bytes) in computed {
-                        if cache.insert(hex, bytes) != Some(bytes) {
+                        if still_known.contains(&hex) && cache.insert(hex, bytes) != Some(bytes) {
                             changed = true;
                         }
                     }

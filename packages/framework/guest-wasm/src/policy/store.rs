@@ -236,22 +236,20 @@ impl PermissionStore {
 
     /// Sets and asynchronously persists the [`PermissionDecision`] for `(origin, cap)`.
     pub fn set_decision(&self, origin: &OriginId, cap: Capability, decision: PermissionDecision) {
-        {
-            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
-            if decision == PermissionDecision::Prompt {
-                if let Some(caps) = guard.decisions.get_mut(origin.as_hex()) {
-                    caps.remove(&cap);
-                    if caps.is_empty() {
-                        guard.decisions.remove(origin.as_hex());
-                    }
+        let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+        if decision == PermissionDecision::Prompt {
+            if let Some(caps) = guard.decisions.get_mut(origin.as_hex()) {
+                caps.remove(&cap);
+                if caps.is_empty() {
+                    guard.decisions.remove(origin.as_hex());
                 }
-            } else {
-                guard
-                    .decisions
-                    .entry(origin.as_hex().to_owned())
-                    .or_default()
-                    .insert(cap, decision);
             }
+        } else {
+            guard
+                .decisions
+                .entry(origin.as_hex().to_owned())
+                .or_default()
+                .insert(cap, decision);
         }
         let key = perm_key(origin, cap);
         if decision == PermissionDecision::Prompt {
@@ -266,6 +264,7 @@ impl PermissionStore {
                 val: vec![decision.to_byte()],
             });
         }
+        drop(guard);
     }
 
     /// Grants `(origin, cap)`.
@@ -292,14 +291,12 @@ impl PermissionStore {
     /// Records a rewritten `secure-store` `(prefixed_service, account)` entry owned by `origin`
     /// so [`Self::clear_origin_data`] can deterministically delete every secret.
     pub fn record_secure_key(&self, origin: &OriginId, prefixed_service: &str, account: &str) {
-        {
-            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
-            guard
-                .secure_keys
-                .entry(origin.as_hex().to_owned())
-                .or_default()
-                .insert((prefixed_service.to_owned(), account.to_owned()));
-        }
+        let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+        guard
+            .secure_keys
+            .entry(origin.as_hex().to_owned())
+            .or_default()
+            .insert((prefixed_service.to_owned(), account.to_owned()));
         let key = secure_index_key(origin, prefixed_service, account);
         let mut val = Vec::with_capacity(8 + prefixed_service.len() + account.len());
         val.extend_from_slice(&(prefixed_service.len() as u32).to_le_bytes());
@@ -311,17 +308,16 @@ impl PermissionStore {
             key,
             val,
         });
+        drop(guard);
     }
 
     /// Removes a tracked `secure-store` key from the origin's index.
     pub fn forget_secure_key(&self, origin: &OriginId, prefixed_service: &str, account: &str) {
-        {
-            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
-            if let Some(keys) = guard.secure_keys.get_mut(origin.as_hex()) {
-                keys.remove(&(prefixed_service.to_owned(), account.to_owned()));
-                if keys.is_empty() {
-                    guard.secure_keys.remove(origin.as_hex());
-                }
+        let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(keys) = guard.secure_keys.get_mut(origin.as_hex()) {
+            keys.remove(&(prefixed_service.to_owned(), account.to_owned()));
+            if keys.is_empty() {
+                guard.secure_keys.remove(origin.as_hex());
             }
         }
         let key = secure_index_key(origin, prefixed_service, account);
@@ -329,6 +325,7 @@ impl PermissionStore {
             namespace: NS_SECURE_INDEX,
             key,
         });
+        drop(guard);
     }
 
     /// Lists all tracked `secure-store` `(prefixed_service, account)` pairs for `origin` without disk I/O.
@@ -347,20 +344,17 @@ impl PermissionStore {
     /// so callers can offload Keychain IPC and directory deletion to a background thread.
     #[must_use]
     pub fn take_origin_for_clear(&self, origin: &OriginId) -> (usize, Vec<(String, String)>) {
-        let (cleared_caps, tracked_keys) = {
-            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
-            let caps = guard
-                .decisions
-                .remove(origin.as_hex())
-                .map(|m| m.into_keys().collect::<Vec<_>>())
-                .unwrap_or_default();
-            let keys = guard
-                .secure_keys
-                .remove(origin.as_hex())
-                .map(|s| s.into_iter().collect::<Vec<_>>())
-                .unwrap_or_default();
-            (caps, keys)
-        };
+        let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+        let cleared_caps = guard
+            .decisions
+            .remove(origin.as_hex())
+            .map(|m| m.into_keys().collect::<Vec<_>>())
+            .unwrap_or_default();
+        let tracked_keys = guard
+            .secure_keys
+            .remove(origin.as_hex())
+            .map(|s| s.into_iter().collect::<Vec<_>>())
+            .unwrap_or_default();
         for cap in &cleared_caps {
             self.enqueue_write(KvWriteOp::Delete {
                 namespace: NS_PERMISSIONS,
@@ -373,6 +367,7 @@ impl PermissionStore {
                 key: secure_index_key(origin, svc, acct),
             });
         }
+        drop(guard);
         (cleared_caps.len(), tracked_keys)
     }
 

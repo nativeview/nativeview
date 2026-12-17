@@ -105,6 +105,9 @@ pub(crate) async fn activate_session(
     inbound_tx: &Sender<WireInboundItem>,
     inbound_drain: &Receiver<WireInboundItem>,
 ) -> u64 {
+    if shared.stop.load(Ordering::Acquire) {
+        return 0;
+    }
     let sid = shared.next_session_seq.fetch_add(1, Ordering::AcqRel);
     shared.set_last_error(None);
     shared
