@@ -636,7 +636,7 @@ fn run_fifo_multi_frame_delta_ordering_test(engine: GuestEngineKind) {
 
 fn run_clean_shutdown_and_drop_test(engine: GuestEngineKind) {
     let frame1 = encode_single_text_keyframe("shutdown-ok");
-    let wasm = build_scripted_guest_wasm(&[frame1], 25, 0);
+    let wasm = build_scripted_guest_wasm(&[frame1.clone()], 25, 0);
 
     // Drop immediately after load, after prime_initial_frame, and while mid-render.
     for i in 0..5 {
@@ -655,6 +655,22 @@ fn run_clean_shutdown_and_drop_test(engine: GuestEngineKind) {
         }
         drop(app);
     }
+
+    // Verify dropping mid-render does not block the UI thread on a 150ms guest stall.
+    let slow_wasm = build_scripted_guest_wasm(&[frame1], 150, 0);
+    let mut slow_app = WasmGuestApp::load(
+        &slow_wasm,
+        make_config(engine, GuestExecutionMode::DedicatedThread),
+    )
+    .unwrap();
+    let _ = slow_app.render_frame(nativeview_abi::FrameId(1));
+    let t_drop = Instant::now();
+    drop(slow_app);
+    let drop_elapsed = t_drop.elapsed();
+    assert!(
+        drop_elapsed < Duration::from_millis(25),
+        "{engine:?} DedicatedGuestWorker::drop must not block on 150ms in-flight render, took {drop_elapsed:?}"
+    );
 
     // Verify KeyOutcome::Unconsumed is returned cleanly when dropping/idle.
     let mut app = WasmGuestApp::load(

@@ -478,6 +478,7 @@ impl DedicatedGuestWorker {
 impl Drop for DedicatedGuestWorker {
     fn drop(&mut self) {
         self.queues.set_worker_waker(None);
+        self.host_callbacks = None;
         self.shared
             .wake_bridge
             .lock()
@@ -490,10 +491,15 @@ impl Drop for DedicatedGuestWorker {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             mb.shutdown = true;
+            mb.queue.clear();
+            mb.pending_tick = None;
+            mb.poll_async = false;
         }
         self.shared.condvar.notify_all();
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
+        // Detach the worker thread instead of blocking the UI thread on `join()`.
+        // All state shared with the worker is `'static + Arc`-owned; once any in-flight
+        // guest call finishes, the worker observes `mb.shutdown`, runs `destroy_and_teardown`,
+        // and exits cleanly with OS-reclaimed thread resources.
+        drop(self.handle.take());
     }
 }

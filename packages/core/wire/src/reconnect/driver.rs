@@ -634,21 +634,26 @@ impl ReconnectingWireClient {
             self.shared.stop.store(true, Ordering::Release);
             self.shared.stop_notify.notify_waiters();
         }
-        self.finish_shutdown();
+        self.finish_shutdown(true);
     }
 
-    /// Stops the worker thread immediately and closes any active connection.
-    pub fn shutdown(&mut self) {
+    /// Signals the worker thread to stop and detaches it without blocking the caller thread.
+    pub fn shutdown(&mut self) { self.shutdown_inner(false); }
+
+    /// Stops the worker thread immediately and blocks until the worker thread exits.
+    pub fn shutdown_and_join(&mut self) { self.shutdown_inner(true); }
+
+    fn shutdown_inner(&mut self, join: bool) {
         self.set_wake_callback(None);
         self.shared.stop.store(true, Ordering::Release);
         self.shared.stop_notify.notify_waiters();
         self.outbound_tx.take();
         self.rpc_out_tx.take();
-        self.finish_shutdown();
+        self.finish_shutdown(join);
     }
 
-    fn finish_shutdown(&mut self) {
-        if let Some(handle) = self.worker.take() { let _ = handle.join(); }
+    fn finish_shutdown(&mut self, join: bool) {
+        if let Some(handle) = self.worker.take() && join { let _ = handle.join(); }
         self.shared.active_session_id.store(0, Ordering::Release);
         self.shared.connected.store(false, Ordering::Release);
         self.shared.dedicated_rpc_stream.store(false, Ordering::Release);
