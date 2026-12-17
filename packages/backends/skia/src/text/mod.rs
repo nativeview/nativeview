@@ -102,7 +102,7 @@ impl CosmicTextEngine {
     /// [`MemoryPressureHub::global`].
     pub fn shared() -> Arc<Self> {
         Arc::clone(SHARED_ENGINE.get_or_init(|| {
-            let (locale, db) = fallback::scan_system_locale_and_db();
+            let (locale, db, needs_async_full_scan) = fallback::scan_system_locale_and_db();
             let _ = SYSTEM_LOCALE.set(locale.clone());
             let engine = Arc::new(Self::from_font_system_inner(
                 fallback::make_font_system(locale, db),
@@ -111,6 +111,25 @@ impl CosmicTextEngine {
             fallback::warm_font_system_fallbacks(&mut engine.lock_font_system());
             engine.hub_registered.store(true, Ordering::Release);
             MemoryPressureHub::global().register_weak(Arc::downgrade(&engine) as std::sync::Weak<dyn MemoryTrimParticipant>);
+            #[cfg(not(target_os = "macos"))]
+            if needs_async_full_scan {
+                let bg = Arc::clone(&engine);
+                let _ = std::thread::Builder::new().name("nv-font-full-scan".into()).spawn(move || {
+                    let full_db = fallback::load_full_system_font_db();
+                    let count = full_db.len();
+                    let mut fs = bg.lock_font_system();
+                    let cur_locale = fs.locale().to_owned();
+                    fs.fs = fallback::make_font_system(cur_locale, full_db);
+                    fallback::warm_font_system_fallbacks(&mut fs);
+                    drop(fs);
+                    bg.loaded_font_count.store(count, Ordering::Release);
+                    bg.has_system_fonts.store(count > 0, Ordering::Release);
+                    bg.font_epoch.fetch_add(1, Ordering::AcqRel);
+                    bg.clear_caches();
+                });
+            }
+            #[cfg(target_os = "macos")]
+            let _ = needs_async_full_scan;
             engine
         }))
     }

@@ -201,6 +201,11 @@ impl DiskShaderCache {
         self.dirty.store(true, Ordering::Release);
     }
 
+    #[inline]
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
+    }
+
     /// Atomically writes all cached entries to disk if modified since last flush.
     pub(crate) fn flush(&self) -> std::io::Result<()> {
         if !self.dirty.swap(false, Ordering::AcqRel) {
@@ -483,14 +488,58 @@ mod native_bridge {
         let Some(reg) = REGISTRY.get() else {
             return;
         };
-        let caches: Vec<&'static DiskShaderCache> = reg
+        let has_dirty = reg
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .values()
-            .map(|h| h.cache)
-            .collect();
-        for c in caches {
-            let _ = c.flush();
+            .any(|h| h.cache.is_dirty());
+        if !has_dirty {
+            return;
+        }
+        static FLUSH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+        if FLUSH_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        // Offload up to 8 MiB encode + atomic write + rename to a background thread so
+        // swapchain teardown never stalls the UI thread.
+        if std::thread::Builder::new()
+            .name("nv-skia-pso-flush".into())
+            .spawn(move || {
+                loop {
+                    let dirty_caches: Vec<&'static DiskShaderCache> = reg
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .values()
+                        .map(|h| h.cache)
+                        .filter(|c| c.is_dirty())
+                        .collect();
+                    if dirty_caches.is_empty() {
+                        FLUSH_IN_FLIGHT.store(false, Ordering::Release);
+                        let still_dirty = reg
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .values()
+                            .any(|h| h.cache.is_dirty());
+                        if !still_dirty
+                            || FLUSH_IN_FLIGHT
+                                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                                .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                    for c in dirty_caches {
+                        let _ = c.flush();
+                    }
+                }
+            })
+            .is_err()
+        {
+            FLUSH_IN_FLIGHT.store(false, Ordering::Release);
         }
     }
 

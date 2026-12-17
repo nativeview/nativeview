@@ -128,7 +128,7 @@ mod imp {
         command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         _device: Retained<ProtocolObject<dyn MTLDevice>>,
         consecutive_drawable_misses: u8,
-        deferred_pso_warmed: bool,
+        deferred_pso_stage: u8,
         context_lost: bool,
         loss_reason: Option<GpuContextLossReason>,
         loss_code: i32,
@@ -142,11 +142,15 @@ mod imp {
             command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
             device: Retained<ProtocolObject<dyn MTLDevice>>,
         ) -> Self {
-            let deferred_pso_warmed = matches!(target, MetalTarget::Offscreen { .. });
+            let deferred_pso_stage = if matches!(target, MetalTarget::Offscreen { .. }) {
+                crate::gpu::pso::DEFERRED_PSO_STAGE_COUNT
+            } else {
+                0
+            };
             Self {
                 target, pending_cmd_bufs: PendingCmdRing::new(), staged_retired: Vec::new(),
                 direct_context, command_queue, _device: device, consecutive_drawable_misses: 0,
-                deferred_pso_warmed, context_lost: false, loss_reason: None, loss_code: 0,
+                deferred_pso_stage, context_lost: false, loss_reason: None, loss_code: 0,
                 loss_detail: None,
             }
         }
@@ -511,9 +515,12 @@ mod imp {
                 let committed = commit_cmd_buf_with_retired(&self.command_queue, Some(&drawable), retired)?;
                 self.push_pending_command_buffer(committed)?;
                 self.poll_pending_command_buffers()?;
-                if !self.deferred_pso_warmed {
-                    self.deferred_pso_warmed = true;
-                    crate::gpu::pso::maybe_warmup_deferred_ui_pipelines(&mut self.direct_context);
+                if self.deferred_pso_stage < crate::gpu::pso::DEFERRED_PSO_STAGE_COUNT {
+                    crate::gpu::pso::maybe_warmup_deferred_ui_pipeline_stage(
+                        &mut self.direct_context,
+                        self.deferred_pso_stage,
+                    );
+                    self.deferred_pso_stage += 1;
                 }
             }
             Ok(())

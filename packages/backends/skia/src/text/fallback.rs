@@ -117,21 +117,71 @@ static SYSTEM_FONT_SCAN_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// On macOS, seeds only the CoreText default UI sans-serif, monospace, and serif font files (~4
 /// files) instead of crawling ~800+ system faces on disk; missing scripts, emoji, and CSS families
 /// resolve on demand via CoreText (`text/apple.rs`).
-pub(crate) fn scan_system_locale_and_db() -> (String, cosmic_text::fontdb::Database) {
+///
+/// On non-macOS platforms, attempts to seed a minimal core UI font set immediately so cold startup
+/// never blocks the main thread on a full `load_system_fonts()` crawl, returning `true` for
+/// `needs_async_full_scan` so the caller can complete the full scan on a background thread.
+pub(crate) fn scan_system_locale_and_db() -> (String, cosmic_text::fontdb::Database, bool) {
     let locale = sys_locale::get_locale().unwrap_or_else(|| String::from("en-US"));
     #[cfg(target_os = "macos")]
-    let db = super::apple::seed_macos_core_fonts();
+    let (db, needs_async_full_scan) = (super::apple::seed_macos_core_fonts(), false);
     #[cfg(not(target_os = "macos"))]
-    let db = {
+    let (db, needs_async_full_scan) = {
         let mut db = cosmic_text::fontdb::Database::new();
-        db.load_system_fonts();
-        db.set_monospace_family("Noto Sans Mono");
-        db.set_sans_serif_family("Open Sans");
-        db.set_serif_family("DejaVu Serif");
-        db
+        let seeded = seed_non_macos_core_fonts(&mut db);
+        if !seeded {
+            db.load_system_fonts();
+        }
+        apply_default_generic_families(&mut db);
+        (db, seeded)
     };
     SYSTEM_FONT_SCAN_COUNT.fetch_add(1, Ordering::Release);
-    (locale, db)
+    (locale, db, needs_async_full_scan)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn load_full_system_font_db() -> cosmic_text::fontdb::Database {
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.load_system_fonts();
+    apply_default_generic_families(&mut db);
+    db
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_default_generic_families(db: &mut cosmic_text::fontdb::Database) {
+    db.set_monospace_family("Noto Sans Mono");
+    db.set_sans_serif_family("Open Sans");
+    db.set_serif_family("DejaVu Serif");
+}
+
+#[cfg(not(target_os = "macos"))]
+fn seed_non_macos_core_fonts(db: &mut cosmic_text::fontdb::Database) -> bool {
+    #[cfg(target_os = "windows")]
+    const CANDIDATES: &[&str] = &[
+        "C:\\Windows\\Fonts\\segoeui.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "C:\\Windows\\Fonts\\consola.ttf",
+    ];
+    #[cfg(target_os = "android")]
+    const CANDIDATES: &[&str] = &[
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/DroidSansMono.ttf",
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    const CANDIDATES: &[&str] = &[
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    ];
+    for path in CANDIDATES {
+        let p = std::path::Path::new(path);
+        if p.is_file() {
+            let _ = db.load_font_file(p);
+        }
+    }
+    !db.is_empty()
 }
 
 #[inline]
