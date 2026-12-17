@@ -1,8 +1,6 @@
 use crate::common;
 
 use nativeview_tables::TestIdExt;
-use std::path::Path;
-use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root};
 
 use crate::common::{MultiBackendHarness, register_studio_tables};
 use nativeview_abi::{
@@ -187,8 +185,7 @@ fn live_pairing_binary_delta_and_dynamic_cdylib_hotswap_with_studio() {
         "expected direct CommandDelta < 15 KB/s @ 60 edits/sec (zero reverse-parsing), got {kbps_60:.2} KB/s"
     );
 
-    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")));
-    let dylib_path = build_workspace_cdylib(&root, "nativeview-studio-workspace");
+    let dylib_path = common::studio_cdylib_path();
 
     let plugin_sid = SurfaceId::ROOT;
     let mut hot = HotAppInstance::load(&dylib_path, plugin_sid, 1, None)

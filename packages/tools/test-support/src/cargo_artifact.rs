@@ -77,19 +77,19 @@ struct BuildCacheKey {
 
 /// Walks ancestors from `manifest_dir` until the Cargo workspace root containing `[workspace]` in
 /// `Cargo.toml` is found.
-pub fn workspace_root(manifest_dir: &Path) -> PathBuf {
-    for dir in manifest_dir.ancestors() {
-        let cargo_toml = dir.join("Cargo.toml");
-        if let Ok(contents) = std::fs::read_to_string(&cargo_toml)
-            && contents.lines().any(|line| line.trim() == "[workspace]")
-        {
-            return dir.to_path_buf();
-        }
-    }
-    panic!(
-        "failed to locate Cargo workspace root above {}",
-        manifest_dir.display()
-    );
+///
+/// # Errors
+///
+/// No ancestor of `manifest_dir` holds a workspace `Cargo.toml`.
+pub fn workspace_root(manifest_dir: &Path) -> Result<PathBuf, String> {
+    manifest_dir
+        .ancestors()
+        .find(|dir| {
+            std::fs::read_to_string(dir.join("Cargo.toml"))
+                .is_ok_and(|contents| contents.lines().any(|line| line.trim() == "[workspace]"))
+        })
+        .map(Path::to_path_buf)
+        .ok_or_else(|| format!("failed to locate Cargo workspace root above {}", manifest_dir.display()))
 }
 
 /// Builds `package` as a workspace `cdylib` (once per test process per build configuration) and
@@ -98,7 +98,11 @@ pub fn workspace_root(manifest_dir: &Path) -> PathBuf {
 /// The first call in a test process always invokes Cargo so stale artifacts left over from earlier
 /// commits or profiles are never loaded; subsequent calls in the same test process reuse the
 /// freshly verified path while the file still exists on disk.
-pub fn build_workspace_cdylib(workspace_root: &Path, package: &str) -> PathBuf {
+///
+/// # Errors
+///
+/// Cargo cannot be spawned, the build fails, or Cargo reports no existing `cdylib` for `package`.
+pub fn build_workspace_cdylib(workspace_root: &Path, package: &str) -> Result<PathBuf, String> {
     static CACHE: OnceLock<Mutex<HashMap<BuildCacheKey, PathBuf>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
 
@@ -116,17 +120,21 @@ pub fn build_workspace_cdylib(workspace_root: &Path, package: &str) -> PathBuf {
     if let Some(cached) = guard.get(&key)
         && cached.is_file()
     {
-        return cached.clone();
+        return Ok(cached.clone());
     }
 
-    let built = build_workspace_cdylib_fresh_with_profile(workspace_root, package, &key.profile);
+    let built = build_workspace_cdylib_fresh_with_profile(workspace_root, package, &key.profile)?;
     guard.insert(key, built.clone());
-    built
+    Ok(built)
 }
 
 /// Unconditionally invokes `cargo build --package <package> --lib` for the active test profile
 /// and extracts the exact built `cdylib` path from Cargo's JSON artifact stream.
-pub fn build_workspace_cdylib_fresh(workspace_root: &Path, package: &str) -> PathBuf {
+///
+/// # Errors
+///
+/// Same as [`build_workspace_cdylib`].
+pub fn build_workspace_cdylib_fresh(workspace_root: &Path, package: &str) -> Result<PathBuf, String> {
     build_workspace_cdylib_fresh_with_profile(workspace_root, package, &CargoProfile::active())
 }
 
@@ -140,7 +148,7 @@ fn build_workspace_cdylib_fresh_with_profile(
     workspace_root: &Path,
     package: &str,
     profile: &CargoProfile,
-) -> PathBuf {
+) -> Result<PathBuf, String> {
     let mut cmd = Command::new(cargo_binary());
     cmd.current_dir(workspace_root).args([
         "build",
@@ -153,31 +161,20 @@ fn build_workspace_cdylib_fresh_with_profile(
 
     let output = cmd
         .output()
-        .unwrap_or_else(|err| panic!("failed to invoke cargo build -p {package}: {err}"));
-    assert!(
-        output.status.success(),
-        "cargo build -p {package} failed ({}):\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    let artifact = parse_cdylib_artifact_from_json(
-        &output.stdout,
-        package,
-        std::env::consts::DLL_SUFFIX,
-    )
-    .unwrap_or_else(|err| {
-        panic!(
-            "{err}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-    });
-    assert!(
-        artifact.is_file(),
-        "cargo reported cdylib artifact that does not exist on disk: {}",
-        artifact.display()
-    );
-    artifact
+        .map_err(|err| format!("failed to invoke cargo build -p {package}: {err}"))?;
+    let stderr = || String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.status.success() {
+        return Err(format!("cargo build -p {package} failed ({}):\n{}", output.status, stderr()));
+    }
+    let artifact = parse_cdylib_artifact_from_json(&output.stdout, package, std::env::consts::DLL_SUFFIX)
+        .map_err(|err| format!("{err}\nstderr:\n{}", stderr()))?;
+    if !artifact.is_file() {
+        return Err(format!(
+            "cargo reported cdylib artifact that does not exist on disk: {}",
+            artifact.display()
+        ));
+    }
+    Ok(artifact)
 }
 
 /// Parses Cargo `--message-format=json` stdout and returns the built `cdylib` filename ending

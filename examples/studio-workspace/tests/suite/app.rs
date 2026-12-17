@@ -1,7 +1,7 @@
 use crate::common;
 
 use nativeview_tables::TestIdExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::common::{
     MultiBackendHarness, live_node_ids, register_studio_tables, write_ppm,
@@ -23,7 +23,6 @@ use nativeview_studio_workspace_app::{
     SyncTransportMode, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION,
     WorkspaceState,
 };
-use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root};
 use nativeview_ui::{Appearance, ColorHex, Theme};
 
 /// The Studio theme the harness renders (its `StudioSystemEnv` reports a dark, standard-contrast
@@ -457,11 +456,6 @@ fn history_is_bounded_and_nv_app_snapshot_restore_roundtrips_cleanly() {
     assert_eq!(decoded, s2);
 }
 
-fn studio_cdylib_path() -> PathBuf {
-    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")));
-    build_workspace_cdylib(&root, "nativeview-studio-workspace")
-}
-
 fn studio_replica(vp: Viewport) -> StoreWireReplica<HeadlessBackend> {
     register_studio_tables();
     let mut backend = HeadlessBackend::new();
@@ -480,7 +474,7 @@ fn press_hot_id(host: &mut StoreWireReplica<HeadlessBackend>, inst: &mut HotAppI
 
 #[test]
 fn tier2_cdylib_hotswap_loads_via_nv_get_interface_and_preserves_full_state() {
-    let dylib_path = studio_cdylib_path();
+    let dylib_path = common::studio_cdylib_path();
     let vp = Viewport { width: 960.0, height: 640.0, scale_factor: 1.0 };
     let mut host = studio_replica(vp);
 
@@ -510,7 +504,7 @@ fn tier2_cdylib_hotswap_loads_via_nv_get_interface_and_preserves_full_state() {
 
 #[test]
 fn tier2_cdylib_rejects_incompatible_state_snapshot_and_wire_schema() {
-    let dylib_path = studio_cdylib_path();
+    let dylib_path = common::studio_cdylib_path();
     let vp = Viewport { width: 960.0, height: 640.0, scale_factor: 1.0 };
     let mut host = studio_replica(vp);
 

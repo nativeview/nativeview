@@ -48,11 +48,11 @@ struct ReadyInfo {
 }
 
 fn workspace_root() -> PathBuf {
-    find_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+    find_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("workspace root")
 }
 
 fn kitchen_sink_cdylib_path() -> PathBuf {
-    build_workspace_cdylib(&workspace_root(), "nativeview-example-kitchen-sink")
+    build_workspace_cdylib(&workspace_root(), "nativeview-example-kitchen-sink").expect("kitchen-sink cdylib")
 }
 
 fn parse_ready_line(line: &str) -> Option<ReadyInfo> {

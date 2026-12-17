@@ -264,8 +264,8 @@ fn module_snapshot_and_restore_preserves_full_gallery_state() {
 
 #[test]
 fn tier2_cdylib_hotswap_preserves_state_across_generations() {
-    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")));
-    let dylib_path = build_workspace_cdylib(&root, "nativeview-example-kitchen-sink");
+    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("workspace root");
+    let dylib_path = build_workspace_cdylib(&root, "nativeview-example-kitchen-sink").expect("nativeview-example-kitchen-sink cdylib");
 
     let mut host = HeadlessBackend::new();
     host.set_viewport(
