@@ -1,7 +1,8 @@
-//! Interactive `"native-controls"` playground mounting all 11 OS-native `Native*` leaf controls
-//! (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeProgress`, `NativeSlider`,
-//! `NativeStepper`, `NativeSelect`, `NativeSegmentedControl`, `NativeDatePicker`,
-//! `NativeTimePicker`, `NativeColorPicker`) with live reactive readouts.
+//! Interactive `"native-controls"` playground mounting all 11 OS-native controls with live reactive
+//! readouts: the labelled ones (`Switch`, `Checkbox`, `Slider`, `Select`, `DatePicker`) under
+//! `PresentationPolicy::NATIVE`, which composes their visible label around the OS-native leaf, and
+//! the `Native*` leaves (`NativeButton`, `NativeProgress`, `NativeStepper`,
+//! `NativeSegmentedControl`, `NativeTimePicker`, `NativeColorPicker`).
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_i18n::{CalendarDate, CalendarTime};
@@ -9,10 +10,10 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, CheckboxState, ListOption,
-    NativeButton, NativeCheckbox, NativeColorPicker, NativeDatePicker, NativeProgress,
-    NativeSegmentedControl, NativeSelect, NativeSlider, NativeStepper, NativeSwitch,
-    NativeTimePicker, Orientation, Separator, use_theme,
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Checkbox, CheckboxState, DatePicker,
+    ListOption, NativeButton, NativeColorPicker, NativeProgress, NativeSegmentedControl,
+    NativeStepper, NativeTimePicker, Orientation, PresentationPolicy, Select, Separator, Slider,
+    Switch, use_theme,
 };
 use nativeview_view::{AnyView, Node, Text, View, component, view};
 
@@ -80,14 +81,15 @@ pub fn NativeControlsPlayground() -> impl View {
                 variant: ButtonVariant::Primary,
                 on_press: move |()| presses.set(presses.peek().saturating_add(1)),
             )
-            NativeSwitch(checked: auto_sync, label: "Auto-sync", on_change: move |v| auto_sync.set(v))
-            NativeCheckbox(checked: check_state, label: "Tri-state", on_change: move |_| { /* cycle */ })
-            NativeSlider(value: level, min: 0.0, max: 100.0, step: 5.0, on_change: move |v| level.set(v))
+            // Labelled controls under NATIVE show their label next to the OS-native leaf.
+            Switch(checked: auto_sync, label: "Auto-sync", presentation: PresentationPolicy::NATIVE, on_change: move |v| auto_sync.set(v))
+            Checkbox(checked: check_state, label: "Tri-state", presentation: PresentationPolicy::NATIVE, on_change: move |_| { /* cycle */ })
+            Slider(value: level, min: 0.0, max: 100.0, step: 5.0, label: "Output level", presentation: PresentationPolicy::NATIVE, on_change: move |v| level.set(v))
             NativeProgress(value: move || level.get() as f32, total: 100.0)
             NativeStepper(value: retries, min: 0.0, max: 10.0, step: 1.0, wraps: wraps, on_change: move |v| retries.set(v))
-            NativeSelect(options: vec![ListOption::new("web", "Web")], value: move || target.get(), on_change: move |v| target.set(Some(v)))
+            Select(options: vec![ListOption::new("web", "Web")], value: move || target.get(), label: "Target", presentation: PresentationPolicy::NATIVE, on_change: move |v| target.set(Some(v)))
             NativeSegmentedControl(options: vec![ListOption::new("day", "Day"), ListOption::new("week", "Week")], value: move || Some(range.get()), on_change: move |v| range.set(v))
-            NativeDatePicker(value: move || date.get(), on_change: move |v| date.set(v))
+            DatePicker(value: move || date.get(), label: "Release date", presentation: PresentationPolicy::NATIVE, on_change: move |v| date.set(v))
             NativeTimePicker(value: move || time.get(), use_24h: use_24h, on_change: move |v| time.set(v))
             NativeColorPicker(value: accent, on_change: move |c| accent.set(c))
         }
@@ -340,7 +342,7 @@ pub fn NativeControlsDemo() -> impl View {
     );
 
     let switch_card = control_card(
-        "2. NativeSwitch",
+        "2. Switch (native)",
         AnyView::new(view! {
             Badge(
                 test_id: "pg-nc-switch-readout",
@@ -349,22 +351,19 @@ pub fn NativeControlsDemo() -> impl View {
             )
         }),
         AnyView::new(view! {
-            Node(style: inline_row_style()) {
-                NativeSwitch(
-                    test_id: "pg-nc-switch",
-                    checked: switch_on,
-                    disabled: disabled_all,
-                    label: "Auto-sync",
-                    on_change: move |v: bool| switch_on.set(v),
-                    nv_style: TypedStyle::new().flex_shrink(0.0),
-                )
-                Text("Auto-sync workspace", style: label_text_style)
-            }
+            Switch(
+                test_id: "pg-nc-switch",
+                checked: switch_on,
+                disabled: disabled_all,
+                label: "Auto-sync workspace",
+                presentation: PresentationPolicy::NATIVE,
+                on_change: move |v: bool| switch_on.set(v),
+            )
         }),
     );
 
     let checkbox_card = control_card(
-        "3. NativeCheckbox",
+        "3. Checkbox (native)",
         AnyView::new(view! {
             Badge(
                 test_id: "pg-nc-checkbox-readout",
@@ -373,22 +372,19 @@ pub fn NativeControlsDemo() -> impl View {
             )
         }),
         AnyView::new(view! {
-            Node(style: inline_row_style()) {
-                NativeCheckbox(
-                    test_id: "pg-nc-checkbox",
-                    checked: checkbox_state,
-                    disabled: disabled_all,
-                    label: "Tri-state selection",
-                    on_change: move |_: bool| checkbox_state.set(next_checkbox_state(checkbox_state.peek())),
-                    nv_style: TypedStyle::new().flex_shrink(0.0),
-                )
-                Text("Tri-state selection (click to cycle)", style: label_text_style)
-            }
+            Checkbox(
+                test_id: "pg-nc-checkbox",
+                checked: checkbox_state,
+                disabled: disabled_all,
+                label: "Tri-state selection (click to cycle)",
+                presentation: PresentationPolicy::NATIVE,
+                on_change: move |_: bool| checkbox_state.set(next_checkbox_state(checkbox_state.peek())),
+            )
         }),
     );
 
     let slider_card = control_card(
-        "4. NativeSlider",
+        "4. Slider (native)",
         AnyView::new(view! {
             Badge(
                 test_id: "pg-nc-slider-readout",
@@ -397,7 +393,7 @@ pub fn NativeControlsDemo() -> impl View {
             )
         }),
         AnyView::new(view! {
-            NativeSlider(
+            Slider(
                 test_id: "pg-nc-slider",
                 value: slider_val,
                 min: 0.0,
@@ -406,6 +402,7 @@ pub fn NativeControlsDemo() -> impl View {
                 orientation: Orientation::Horizontal,
                 disabled: disabled_all,
                 label: "Output level",
+                presentation: PresentationPolicy::NATIVE,
                 on_change: move |v: f64| slider_val.set(v),
                 on_commit: move |v: f64| {
                     slider_val.set(v);
@@ -482,7 +479,7 @@ pub fn NativeControlsDemo() -> impl View {
     );
 
     let select_card = control_card(
-        "7. NativeSelect",
+        "7. Select (native)",
         AnyView::new(view! {
             Badge(
                 test_id: "pg-nc-select-readout",
@@ -491,13 +488,14 @@ pub fn NativeControlsDemo() -> impl View {
             )
         }),
         AnyView::new(view! {
-            NativeSelect(
+            Select(
                 test_id: "pg-nc-select",
                 options: target_options,
                 value: move || selected_target.get(),
                 placeholder: "Choose target platform",
                 disabled: disabled_all,
-                accessibility_label: "Target platform",
+                label: "Target platform",
+                presentation: PresentationPolicy::NATIVE,
                 on_change: move |v: String| selected_target.set(Some(v)),
                 nv_style: TypedStyle::new().width_pct(100.0),
             )
@@ -527,7 +525,7 @@ pub fn NativeControlsDemo() -> impl View {
     );
 
     let date_card = control_card(
-        "9. NativeDatePicker",
+        "9. DatePicker (native)",
         AnyView::new(view! {
             Badge(
                 test_id: "pg-nc-date-readout",
@@ -536,14 +534,14 @@ pub fn NativeControlsDemo() -> impl View {
             )
         }),
         AnyView::new(view! {
-            NativeDatePicker(
+            DatePicker(
                 test_id: "pg-nc-date",
                 value: move || picked_date.get(),
                 min_date: MIN_DATE,
                 max_date: MAX_DATE,
-                placeholder: "YYYY-MM-DD",
                 disabled: disabled_all,
-                accessibility_label: "Release target date",
+                label: "Release target date",
+                presentation: PresentationPolicy::NATIVE,
                 on_change: move |next: Option<CalendarDate>| picked_date.set(next),
                 nv_style: TypedStyle::new().width_pct(100.0),
             )
