@@ -50,6 +50,7 @@ std::unique_ptr<NvWinHost> NvWinHost::create(WinHostConfig config, std::string* 
 NvWinHost::NvWinHost(WinHostConfig config, std::unique_ptr<host::HostSession> session)
     : config_(config), session_(std::move(session)) {
   tree_.set_native_context(WinNativeSyncContext{nullptr, this, config_.scale_factor, nullptr, nullptr, nullptr});
+  push_host_environment();
 }
 
 NvWinHost::~NvWinHost() {
@@ -121,8 +122,16 @@ bool NvWinHost::apply_props(std::span<const NvMapEntry> props) { const bool ok =
 bool NvWinHost::apply_hot_patch(std::span<const uint8_t> patch) { const bool changed = session_->apply_hot_patch(patch); sync_views(); return changed; }
 void NvWinHost::set_event_callback(EventCallback callback) { session_->set_event_sink(std::move(callback)); }
 void NvWinHost::set_wake_poster(host::HostSession::WakePoster poster) { session_->set_wake_poster(std::move(poster)); }
-bool NvWinHost::register_paint_component(std::unique_ptr<WinPaintComponent> component) { return tree_.register_paint_component(std::move(component), &leaf_measurers_, session_ ? &session_->runtime() : nullptr); }
-bool NvWinHost::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) { return tree_.register_native_view_component(std::move(component), &leaf_measurers_, session_ ? &session_->runtime() : nullptr); }
+bool NvWinHost::register_paint_component(std::unique_ptr<WinPaintComponent> component) {
+  if (!tree_.register_paint_component(std::move(component), &leaf_measurers_, &session_->runtime())) return false;
+  push_host_environment();
+  return true;
+}
+bool NvWinHost::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) {
+  if (!tree_.register_native_view_component(std::move(component), &leaf_measurers_, &session_->runtime())) return false;
+  push_host_environment();
+  return true;
+}
 
 bool NvWinHost::tick_live_paint() {
   const uint64_t before = tree_.revision();

@@ -251,8 +251,8 @@ void test_a11y_images_and_visuals() {
       host.paint_components().find_paint_by_key(NV_TABLE_IMAGE_KEY));
   NV_CHECK(img_comp != nullptr);
   NV_CHECK(img_comp->resolved_image_for(kImgUrl).width() == 2);
-  NV_CHECK(img_comp->entry_for(kImgUrl)->fit == NV_IMAGE_FIT_CONTAIN &&
-            img_comp->entry_for(kImgBytes)->fit == NV_IMAGE_FIT_COVER);
+  NV_CHECK(img_comp->entry_for(kImgUrl)->framing.fit == NV_IMAGE_FIT_CONTAIN &&
+            img_comp->entry_for(kImgBytes)->framing.fit == NV_IMAGE_FIT_COVER);
   NV_CHECK(img_comp->resolved_image_for(kImgBytes).width() == 4 &&
             img_comp->resolved_image_for(kImgFile).height() == 3);
   NV_CHECK(img_comp->resolved_image_for(kImgBad).isNull());

@@ -1,4 +1,5 @@
 #include <nv/gtk/internal.hpp>
+#include <nv/host/host_environment.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -101,6 +102,7 @@ NvGtkHost::NvGtkHost(GtkHostConfig config)
 
   (void)session_->runtime().set_paragraph_measurer(&NvGtkHost::measure_trampoline, &NvGtkHost::hit_test_trampoline, this);
   install_wake_poster();
+  push_host_environment();
 #if GLIB_CHECK_VERSION(2, 64, 0)
   memory_monitor_ = g_memory_monitor_dup_default();
   if (memory_monitor_ != nullptr) {
@@ -333,21 +335,23 @@ bool NvGtkHost::submit_frame(std::span<const uint8_t> nv02) {
 }
 
 bool NvGtkHost::register_paint_component(std::unique_ptr<GtkPaintComponent> component) {
-  if (!components_.register_paint(std::move(component), &leaf_measurers_,
-                                  session_ ? &session_->runtime() : nullptr)) {
-    return false;
-  }
-  tree_.force_resync();
-  return true;
+  return components_.register_paint(std::move(component), &leaf_measurers_, &session_->runtime()) &&
+         components_changed();
 }
 
 bool NvGtkHost::register_native_view_component(std::unique_ptr<GtkNativeViewComponent> component) {
-  if (!components_.register_native(std::move(component), &leaf_measurers_,
-                                   session_ ? &session_->runtime() : nullptr)) {
-    return false;
-  }
+  return components_.register_native(std::move(component), &leaf_measurers_, &session_->runtime()) &&
+         components_changed();
+}
+
+bool NvGtkHost::components_changed() {
   tree_.force_resync();
+  push_host_environment();
   return true;
+}
+
+void NvGtkHost::push_host_environment() const {
+  (void)host::push_host_environment(*session_, NV_HOST_TOOLKIT_GTK, components_.table_keys());
 }
 
 // --- App state & dev loop ----------------------------------------------------------------------

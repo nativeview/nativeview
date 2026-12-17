@@ -62,6 +62,7 @@ inline bool register_qt_native_component(ImplT& impl, std::unique_ptr<Comp> comp
     return false;
   }
   impl.tree_.force_resync();
+  impl.push_host_environment();
   return true;
 }
 

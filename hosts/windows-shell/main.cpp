@@ -80,8 +80,11 @@ int screenshot(nv::host::LaunchOptions& o) {
   int rc = 0;
   {
     std::string error;
-    const auto host = NvWinHost::create(
-        nv::win::WinHostConfig{1u, static_cast<float>(o.width), static_cast<float>(o.height), o.scale}, &error);
+    const auto host = NvWinHost::create(nv::win::WinHostConfig{.surface_id = 1u,
+                                                               .width = static_cast<float>(o.width),
+                                                               .height = static_cast<float>(o.height),
+                                                               .scale_factor = o.scale},
+                                        &error);
     if (host != nullptr) {
       nv::host_modules::register_component_plugins(*host, direct_modules.optional_modules());
     }

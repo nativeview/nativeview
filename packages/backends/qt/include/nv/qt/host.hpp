@@ -8,6 +8,7 @@
 #include <nv/qt/semantics.hpp>
 
 #include <nv/host/core_resources.hpp>
+#include <nv/host/host_environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
@@ -26,6 +27,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 class QKeyEvent;
 class QNativeGestureEvent;
@@ -118,6 +120,12 @@ class QtHost {
   [[nodiscard]] const QtPaintRegistry& paint_components() const noexcept { return paint_components_; }
   [[nodiscard]] QtPaintRegistry& paint_components() noexcept { return paint_components_; }
   void prune_paint_resources() noexcept { paint_components_.prune_resources(); }
+  /// Reports the Qt toolkit and every registered plugin's table (paint and native) to the runtime,
+  /// which replays it to every app it attaches: controls choose their OS-native leaf only for
+  /// declared tables. Runs at session start and after every plugin registration.
+  void push_host_environment() const {
+    (void)host::push_host_environment(*session_, NV_HOST_TOOLKIT_QT, native_table_keys(paint_components_.table_keys()));
+  }
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and component caches.
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
     if (session_) (void)session_->notify_memory_pressure(level);
@@ -270,6 +278,8 @@ class QtHost {
   virtual void after_sync() {}
   /// Runs right after `boot_frame0_*` replaces the scene so hosts clear stale focus/input state.
   virtual void on_frame0_booted() {}
+  /// `keys` plus the derived host's native-view plugin tables (`ComponentRegistry::table_keys`).
+  [[nodiscard]] virtual std::vector<uint64_t> native_table_keys(std::vector<uint64_t> keys) const { return keys; }
   /// Forces the derived host's `RetainedTree` to run a full pass after plugin registration.
   virtual void force_resync() noexcept {}
   /// Drains native plugins whose decoded resource state invalidated cached leaf measurements.

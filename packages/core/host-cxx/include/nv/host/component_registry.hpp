@@ -11,6 +11,7 @@
 //     ABI v15 `dirty_owners`, `detached_owners`, and `ResourceUsers`-routed `dirty_resources`.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -386,6 +387,16 @@ class ComponentRegistry {
   }
 
   /// Cold-path lookup by table key (diagnostics/tests).
+  /// `keys` plus each registered plugin's `table_key()` not yet in it (paint, then native): the realized
+  /// tables a host reports via `push_host_environment`; split registries chain (`b.table_keys(a.table_keys())`).
+  [[nodiscard]] std::vector<uint64_t> table_keys(std::vector<uint64_t> keys = {}) const {
+    auto add = [&keys](uint64_t key) {
+      if (std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+    };
+    for (const auto& p : paint_plugins_) add(p->table_key());
+    for (const auto& n : native_plugins_) add(n->table_key());
+    return keys;
+  }
   [[nodiscard]] PaintComp* find_paint_by_key(uint64_t key) const noexcept { return find_in(paint_plugins_, key); }
   [[nodiscard]] NativeComp* find_native_by_key(uint64_t key) const noexcept { return find_in(native_plugins_, key); }
   template <class Fn>

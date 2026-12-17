@@ -263,6 +263,9 @@ class NvQtQuickItem::Impl final : public QtHost {
   void after_sync() override;
   void on_frame0_booted() override;
   void force_resync() noexcept override { tree_.force_resync(); }
+  [[nodiscard]] std::vector<uint64_t> native_table_keys(std::vector<uint64_t> keys) const override {
+    return native_components_.table_keys(std::move(keys));
+  }
   bool drain_native_leaf_measure_dirty() noexcept override {
     return runtime_session() != nullptr &&
            native_components_.drain_leaf_measure_dirty(leaf_measurers(), *runtime_session());

@@ -2,6 +2,7 @@
 
 #include <nv/windows/visual_tree.hpp>
 
+#include <nv/host/host_environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
@@ -29,6 +30,13 @@ struct WinHostConfig {
   float width = 640.0f;  // DIPs
   float height = 420.0f;
   float scale_factor = 1.0f;
+  /// `NV_HOST_TOOLKIT_*` reported to the runtime: Win32 (HWND + Direct2D) by default, WinUI / Fabric
+  /// when embedded in react-native-windows, headless where the portable model runs off Windows.
+#if defined(_WIN32)
+  uint32_t host_toolkit = NV_HOST_TOOLKIT_WIN32;
+#else
+  uint32_t host_toolkit = NV_HOST_TOOLKIT_HEADLESS;
+#endif
 };
 
 /// Outcome of surface-level keyboard handling (`handle_key`).
@@ -98,6 +106,12 @@ class NvWinHost {
   /// Called on the UI thread after every `sync_views` pass, even when the scene did not change.
   void set_on_post_sync(ChangeCallback callback) { on_post_sync_ = std::move(callback); }
 
+  /// Reports `config().host_toolkit` and every registered plugin's table to the runtime, which
+  /// replays it to every app it attaches: controls choose their OS-native leaf only for declared
+  /// tables. Runs at creation and after every plugin registration.
+  void push_host_environment() const {
+    (void)host::push_host_environment(*session_, config_.host_toolkit, tree_.components().table_keys());
+  }
   /// Registers a `WinPaintComponent` or `WinNativeViewComponent` plugin.
   bool register_paint_component(std::unique_ptr<WinPaintComponent> component);
   bool register_native_view_component(std::unique_ptr<WinNativeViewComponent> component);

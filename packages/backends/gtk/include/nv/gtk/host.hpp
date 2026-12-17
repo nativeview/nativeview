@@ -338,6 +338,11 @@ class NvGtkHost {
   [[nodiscard]] uint32_t find_key_target(uint32_t start_id, NvInteractionEvent kind) const noexcept;
   // Top layer (TopLayer.cpp).
   void install_top_layer_press();
+  /// After a plugin registration: full resync and a fresh `push_host_environment` (always `true`).
+  bool components_changed();
+  /// Reports the GTK toolkit and every registered plugin's table to the runtime, which replays it to
+  /// every app it attaches: controls choose their OS-native leaf only for declared tables.
+  void push_host_environment() const;
   void report_gesture_settings();
   [[nodiscard]] GtkScrimSlot& scrim_slot(size_t index);
   void set_overlay_inert(GtkNodeView& view, bool inert);

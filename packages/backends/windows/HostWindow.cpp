@@ -242,8 +242,8 @@ bool NvWinHostWindow::create(HINSTANCE instance, std::string* error) {
     return false;
   };
   if (host_ == nullptr) {
-    host_ = NvWinHost::create(WinHostConfig{options_.surface_id, static_cast<float>(std::max(1, options_.width)),
-                                             static_cast<float>(std::max(1, options_.height)), 1.0f},
+    host_ = NvWinHost::create(WinHostConfig{.surface_id = options_.surface_id, .width = static_cast<float>(std::max(1, options_.width)),
+                                             .height = static_cast<float>(std::max(1, options_.height))},
                                error);
     if (host_ == nullptr) return fail("creating the runtime surface failed");
   }

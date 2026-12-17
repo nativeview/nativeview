@@ -118,6 +118,7 @@ void QtHost::create_session() {
   }
   (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);
   leaf_measurers_.bind_all(session_->runtime());
+  push_host_environment();
   session_->set_event_sink(sink_);
   std::weak_ptr<std::atomic<bool>> alive = alive_;
   auto report_gestures = [alive, this] {
@@ -219,6 +220,7 @@ bool QtHost::register_paint_component(std::unique_ptr<QtPaintComponent> componen
   if (component) component->attach_host(this);
   if (!paint_components_.register_paint(std::move(component), &leaf_measurers_, runtime_session())) return false;
   force_resync();
+  push_host_environment();
   return true;
 }
 

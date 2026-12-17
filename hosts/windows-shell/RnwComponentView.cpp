@@ -168,6 +168,7 @@ winrt::com_ptr<NvRnwComponentUserData> initialize_view_host(rnw_comp::ViewCompon
       .width = metrics.Frame.Width > 0.0f ? metrics.Frame.Width : 480.0f,
       .height = metrics.Frame.Height > 0.0f ? metrics.Frame.Height : 320.0f,
       .scale_factor = metrics.PointScaleFactor > 0.0f ? metrics.PointScaleFactor : 1.0f,
+      .host_toolkit = NV_HOST_TOOLKIT_WINUI_FABRIC,
   });
   if (user_data->host == nullptr) return user_data;  // no runtime / DirectWrite: an empty view
 
