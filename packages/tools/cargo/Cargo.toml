@@ -1,0 +1,20 @@
+[package]
+name = "nativeview-cargo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Cargo workspace-root discovery and `--message-format=json` compiler-artifact extraction shared by the `nv` CLI, repo tooling, and integration tests."
+keywords = ["nativeview", "cargo", "build", "artifact"]
+categories = ["development-tools::build-utils"]
+
+[dependencies]
+serde_json = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

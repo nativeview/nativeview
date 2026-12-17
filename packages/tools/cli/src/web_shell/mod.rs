@@ -13,6 +13,7 @@ use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_abi::xxh64;
+use nativeview_cargo::artifact::{parse_cdylib_artifact, ArtifactOwner};
 
 use crate::cargo_env;
 
@@ -365,7 +366,7 @@ pub(crate) fn stage_web_shell_dev_bundle_logged(
         log_sink,
     )?;
     let wasm_input =
-        cargo_env::parse_cdylib_artifact_from_json(&stdout, "", "nativeview_web_shell", ".wasm")?;
+        parse_cdylib_artifact(&stdout, ArtifactOwner::Name("nativeview_web_shell"), ".wasm")?;
     if !wasm_input.is_file() {
         return Err(format!(
             "expected compiled WASM artifact at '{}'",

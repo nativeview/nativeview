@@ -4959,6 +4959,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-cargo"
+version = "0.1.0"
+dependencies = [
+ "nativeview-workspace-hack",
+ "serde_json",
+]
+
+[[package]]
 name = "nativeview-charts"
 version = "0.1.0"
 dependencies = [
@@ -5094,6 +5102,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-assets",
  "nativeview-backend-headless",
+ "nativeview-cargo",
  "nativeview-clipboard",
  "nativeview-codegen",
  "nativeview-engine",
@@ -5656,6 +5665,7 @@ dependencies = [
  "nativeview-canvas",
  "nativeview-canvas-skia",
  "nativeview-canvas-web",
+ "nativeview-cargo",
  "nativeview-charts",
  "nativeview-charts-web",
  "nativeview-checkbox-skia",
@@ -5926,6 +5936,7 @@ dependencies = [
  "nativeview-canvas",
  "nativeview-canvas-skia",
  "nativeview-canvas-web",
+ "nativeview-cargo",
  "nativeview-checkbox",
  "nativeview-checkbox-skia",
  "nativeview-checkbox-web",
@@ -6116,6 +6127,7 @@ name = "nativeview-golden"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-cargo",
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "png",
@@ -8131,6 +8143,7 @@ dependencies = [
  "nativeview-canvas",
  "nativeview-canvas-skia",
  "nativeview-canvas-web",
+ "nativeview-cargo",
  "nativeview-clipboard",
  "nativeview-desktop-menu",
  "nativeview-engine",
@@ -8442,6 +8455,7 @@ dependencies = [
 name = "nativeview-test-support"
 version = "0.1.0"
 dependencies = [
+ "nativeview-cargo",
  "nativeview-workspace-hack",
 ]
 

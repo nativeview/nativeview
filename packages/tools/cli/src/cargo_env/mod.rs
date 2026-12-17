@@ -18,7 +18,7 @@ pub use app_context::{
 pub use artifact::{
     build_artifact, build_artifact_with_log_sink, build_artifact_with_rustc_args,
     build_artifact_with_siblings, build_package_cdylib, build_package_cdylib_in,
-    build_workspace_bin_in, parse_cdylib_artifact_from_json, run_cargo_json_command,
+    build_workspace_bin_in, run_cargo_json_command,
     run_cargo_json_command_logged, run_command_output_logged, ArtifactKind, BuildArtifactSpec,
     BuildProfile, BuiltCdylib, LogLineSink,
 };
@@ -29,8 +29,6 @@ pub use public_cache::{
     DEFAULT_PUBLIC_OCI_REPOSITORY, ENV_NO_REMOTE_CACHE, KACHE_OCI_AUTH_ENV_VARS,
     PUBLIC_OCI_CONFIG_FILENAME,
 };
-#[cfg(test)]
-pub use artifact::parse_bin_artifact_from_json;
 
 /// Parsed subset of `cargo metadata --format-version 1` (with or without `--no-deps`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,20 +481,10 @@ pub fn workspace_root_from_meta(meta: Option<&CargoMetadata>) -> PathBuf {
     if let Some(m) = meta && m.workspace_root.is_dir() {
         return m.workspace_root.clone();
     }
-    if let Ok(mut cur) = std::env::current_dir() {
-        loop {
-            let candidate = cur.join("Cargo.toml");
-            if candidate.is_file()
-                && std::fs::read_to_string(&candidate).map(|s| s.contains("[workspace]")).unwrap_or(false)
-            {
-                return cur;
-            }
-            if !cur.pop() {
-                break;
-            }
-        }
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("..")
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| nativeview_cargo::find_workspace_root(&cwd))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join(".."))
 }
 
 /// Resolves the enclosing Cargo workspace root.

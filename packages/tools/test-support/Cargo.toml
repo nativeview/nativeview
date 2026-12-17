@@ -6,6 +6,9 @@ license.workspace = true
 publish = false
 description = "Shared test tooling: the thread-local counting global allocator and cross-backend fixtures"
 
+[dependencies]
+nativeview-cargo = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }
 

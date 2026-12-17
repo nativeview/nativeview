@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, Stdio};
 use std::sync::Arc;
 
+use nativeview_cargo::artifact::{parse_cdylib_artifact, ArtifactOwner};
+
 use crate::build::options::AppFeatureSelection;
 use crate::build::pipeline::app_cdylib_spec;
 use crate::cargo_env::{self, AppContext, BuildProfile};
@@ -219,12 +221,12 @@ pub(crate) fn build_package_cdylib_detailed(
         return Err((msg, diags));
     }
 
-    let dylib_path = cargo_env::parse_cdylib_artifact_from_json(
-        &out.stdout,
-        &app.package_id,
-        &app.lib_name,
-        std::env::consts::DLL_SUFFIX,
-    )
+    let owner = if app.package_id.is_empty() {
+        ArtifactOwner::Name(&app.lib_name)
+    } else {
+        ArtifactOwner::PackageId(&app.package_id)
+    };
+    let dylib_path = parse_cdylib_artifact(&out.stdout, owner, std::env::consts::DLL_SUFFIX)
     .map_err(|e| (e, Vec::new()))?;
     Ok(dylib_path)
 }

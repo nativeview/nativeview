@@ -145,6 +145,7 @@ nativeview-backend-headless = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-backend-web = { version = "=0.1.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"], optional = true }
 nativeview-canvas-skia = { workspace = true }
+nativeview-cargo = { workspace = true }
 nativeview-example-kitchen-sink-app = { workspace = true, features = ["web"], optional = true }
 nativeview-golden = { workspace = true }
 nativeview-studio-workspace-app = { workspace = true, features = ["web"], optional = true }

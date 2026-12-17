@@ -10,7 +10,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root as find_workspace_root};
+use nativeview_cargo::find_workspace_root;
+use nativeview_test_support::cargo_artifact::build_workspace_cdylib;
 
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;

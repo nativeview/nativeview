@@ -83,7 +83,10 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         "{}{base_path}",
         opts.site_url.trim().trim_end_matches('/')
     );
-    let repo_root = find_workspace_root();
+    let repo_root = env::current_dir()
+        .ok()
+        .and_then(|cwd| nativeview_cargo::find_workspace_root(&cwd))
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."));
     let target_dir = resolve_target_dir(&repo_root, opts.target_dir.as_deref());
 
     fs::create_dir_all(&opts.out)
@@ -554,27 +557,6 @@ fn stage_history_data(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn find_workspace_root() -> PathBuf {
-    if let Ok(mut cur) = env::current_dir() {
-        loop {
-            let candidate = cur.join("Cargo.toml");
-            if candidate.is_file()
-                && fs::read_to_string(&candidate)
-                    .map(|s| s.contains("[workspace]"))
-                    .unwrap_or(false)
-            {
-                return cur;
-            }
-            if !cur.pop() {
-                break;
-            }
-        }
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
 }
 
 fn resolve_target_dir_with_env(

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use nativeview_cargo::artifact::{ArtifactOwner, parse_cdylib_artifact};
 use nativeview_web_delivery::manifest::AssetManifest;
 use nativeview_web_pack::{BundleInput, PackOptions, pack_web_bundle};
 
@@ -66,7 +67,7 @@ pub(crate) fn build_wasm_hydration_bundle(
         return Err(format!("cargo wasm32 build failed with status {}", out.status));
     }
 
-    let wasm_input = parse_cdylib_artifact_from_json(&out.stdout, BUNDLE_STEM, ".wasm")?;
+    let wasm_input = parse_cdylib_artifact(&out.stdout, ArtifactOwner::Name(BUNDLE_STEM), ".wasm")?;
     if !wasm_input.is_file() {
         return Err(format!(
             "expected compiled WASM artifact at {}",
@@ -228,74 +229,9 @@ fn clean_stale_docs_wasm_assets(
     Ok(())
 }
 
-fn parse_cdylib_artifact_from_json(
-    stdout: &[u8],
-    lib_name: &str,
-    suffix: &str,
-) -> Result<PathBuf, String> {
-    let normalized = lib_name.replace('-', "_");
-    let mut found: Option<PathBuf> = None;
-    for line in stdout.split(|&b| b == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(line) else {
-            continue;
-        };
-        if msg.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
-            continue;
-        }
-        let matches_target = msg
-            .pointer("/target/name")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|n| n.replace('-', "_") == normalized);
-        if !matches_target {
-            continue;
-        }
-        let is_cdylib = msg
-            .pointer("/target/crate_types")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("cdylib")))
-            || msg
-                .pointer("/target/kind")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("cdylib")));
-        if !is_cdylib {
-            continue;
-        }
-        if let Some(files) = msg.get("filenames").and_then(serde_json::Value::as_array) {
-            for f in files.iter().filter_map(serde_json::Value::as_str) {
-                if f.ends_with(suffix) {
-                    found = Some(PathBuf::from(f));
-                }
-            }
-        }
-    }
-    found.ok_or_else(|| {
-        format!("cargo JSON output contained no `cdylib` artifact ending with '{suffix}' for '{lib_name}'")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_cdylib_artifact_from_json_handles_custom_target_and_windows_import_libs() {
-        let json = br#"
-{"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nativeview_studio_workspace"},"filenames":["/t/aarch64-apple-darwin/debug/libnativeview_studio_workspace.dylib"]}
-{"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nativeview_example_kitchen_sink"},"filenames":["C:\\t\\x86_64-pc-windows-msvc\\debug\\nativeview_example_kitchen_sink.dll.lib","C:\\t\\x86_64-pc-windows-msvc\\debug\\nativeview_example_kitchen_sink.dll"]}
-"#;
-        assert_eq!(
-            parse_cdylib_artifact_from_json(json, "nativeview-studio-workspace", ".dylib").unwrap(),
-            PathBuf::from("/t/aarch64-apple-darwin/debug/libnativeview_studio_workspace.dylib")
-        );
-        assert_eq!(
-            parse_cdylib_artifact_from_json(json, "nativeview_example_kitchen_sink", ".dll").unwrap(),
-            PathBuf::from(r"C:\t\x86_64-pc-windows-msvc\debug\nativeview_example_kitchen_sink.dll")
-        );
-        assert!(parse_cdylib_artifact_from_json(json, "missing", ".dylib").is_err());
-    }
 
     #[test]
     fn pack_docs_wasm_from_bindgen_dir_packs_hashed_bundle_and_prunes_stale() {
@@ -395,6 +331,7 @@ export default async function init(p) {{
             },
             chunks: Vec::new(),
             wasm: None,
+            wasm_chunks: std::collections::BTreeMap::new(),
             assets: std::collections::BTreeMap::new(),
             dictionaries: vec![nativeview_web_delivery::manifest::DictionaryRecord {
                 dict_sha256: "a".repeat(64),

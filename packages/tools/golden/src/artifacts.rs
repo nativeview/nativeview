@@ -208,20 +208,8 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// Canonical workspace root enclosing `start`, matching the canonicalized artifact path.
 fn find_workspace_root(start: &Path) -> Option<PathBuf> {
-    let mut cur = if start.is_file() {
-        start.parent()?
-    } else {
-        start
-    };
-    loop {
-        let manifest = cur.join("Cargo.toml");
-        if manifest.is_file()
-            && let Ok(text) = fs::read_to_string(&manifest)
-            && text.contains("[workspace]")
-        {
-            return Some(fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf()));
-        }
-        cur = cur.parent()?;
-    }
+    let root = nativeview_cargo::find_workspace_root(start)?;
+    Some(fs::canonicalize(&root).unwrap_or(root))
 }

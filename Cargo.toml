@@ -71,6 +71,7 @@ members = [
     "packages/framework/companion/runtime",
     "packages/framework/vault",
     "packages/tools/abi-codegen",
+    "packages/tools/cargo",
     "packages/tools/cli",
     "packages/tools/workspace-hack",
     "packages/tools/xtask",
@@ -301,6 +302,7 @@ panic = "deny"
 [workspace.dependencies]
 nativeview = { version = "=0.1.0", path = "packages/nativeview" }
 nativeview-bench-schema = { path = "packages/tools/bench-schema" }
+nativeview-cargo = { version = "=0.1.0", path = "packages/tools/cargo" }
 nativeview-golden = { path = "packages/tools/golden" }
 nativeview-host-conformance = { path = "packages/tools/host-conformance" }
 nativeview-progress-schema = { path = "packages/tools/progress-schema" }

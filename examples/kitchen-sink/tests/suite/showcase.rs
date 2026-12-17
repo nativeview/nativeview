@@ -4,12 +4,11 @@
 
 use std::path::Path;
 
-use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root};
-
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_web::WebBackend;
+use nativeview_cargo::find_workspace_root;
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_example_kitchen_sink_app::{
@@ -19,6 +18,7 @@ use nativeview_example_kitchen_sink_app::{
 };
 use nativeview_i18n::CalendarDate;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::cargo_artifact::build_workspace_cdylib;
 use nativeview_ui::DateRange;
 
 use super::common::{press_test_id, register_all_skia_systems, register_all_web_systems};
@@ -264,7 +264,7 @@ fn module_snapshot_and_restore_preserves_full_gallery_state() {
 
 #[test]
 fn tier2_cdylib_hotswap_preserves_state_across_generations() {
-    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("workspace root");
+    let root = find_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("workspace root");
     let dylib_path = build_workspace_cdylib(&root, "nativeview-example-kitchen-sink").expect("nativeview-example-kitchen-sink cdylib");
 
     let mut host = HeadlessBackend::new();

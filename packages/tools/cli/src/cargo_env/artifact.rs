@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
 use std::sync::Arc;
 
+use nativeview_cargo::artifact::{parse_bin_artifact, parse_lib_artifact, ArtifactOwner};
+
 /// Thread-safe callback receiving `(is_stderr, line)` from subprocess stdout/stderr pipes so
 /// background dev rebuilds never leak directly onto an active TUI terminal.
 pub type LogLineSink = Arc<dyn Fn(bool, &str) + Send + Sync>;
@@ -285,119 +287,6 @@ impl BuildArtifactSpec {
     }
 }
 
-fn artifact_matches_package(msg: &serde_json::Value, package_id: &str, target_name: &str) -> bool {
-    if !package_id.is_empty() {
-        return msg.get("package_id").and_then(serde_json::Value::as_str) == Some(package_id);
-    }
-    msg.pointer("/target/name")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|n| n.replace('-', "_") == target_name.replace('-', "_"))
-}
-
-fn array_contains_str(val: Option<&serde_json::Value>, needle: &str) -> bool {
-    val.and_then(serde_json::Value::as_array)
-        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(needle)))
-}
-
-/// Extracts the matched library artifact plus all sibling `filenames` from that Cargo JSON message.
-pub(crate) fn parse_lib_artifact_with_siblings_from_json(
-    stdout: &[u8],
-    package_id: &str,
-    lib_name: &str,
-    crate_type: &str,
-    suffix: &str,
-) -> Result<(PathBuf, Vec<PathBuf>), String> {
-    let mut found: Option<(PathBuf, Vec<PathBuf>)> = None;
-    for line in stdout.split(|&b| b == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(line) else { continue };
-        if msg.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
-            continue;
-        }
-        if !artifact_matches_package(&msg, package_id, lib_name) {
-            continue;
-        }
-        let matches_type = array_contains_str(msg.pointer("/target/crate_types"), crate_type)
-            || array_contains_str(msg.pointer("/target/kind"), crate_type);
-        if !matches_type {
-            continue;
-        }
-        if let Some(files) = msg.get("filenames").and_then(serde_json::Value::as_array) {
-            let all_files: Vec<PathBuf> =
-                files.iter().filter_map(serde_json::Value::as_str).map(PathBuf::from).collect();
-            for f in &all_files {
-                if f.to_string_lossy().ends_with(suffix) {
-                    found = Some((f.clone(), all_files.clone()));
-                }
-            }
-        }
-    }
-    found.ok_or_else(|| {
-        format!("cargo JSON output contained no `{crate_type}` artifact ending with '{suffix}' for '{lib_name}'")
-    })
-}
-
-/// Extracts the authoritative compiled library artifact (`cdylib` or `staticlib`) from Cargo JSON.
-pub(crate) fn parse_lib_artifact_from_json(
-    stdout: &[u8],
-    package_id: &str,
-    lib_name: &str,
-    crate_type: &str,
-    suffix: &str,
-) -> Result<PathBuf, String> {
-    parse_lib_artifact_with_siblings_from_json(stdout, package_id, lib_name, crate_type, suffix)
-        .map(|(p, _)| p)
-}
-
-/// Extracts the authoritative compiled `cdylib` artifact path from Cargo JSON output.
-pub fn parse_cdylib_artifact_from_json(
-    stdout: &[u8],
-    package_id: &str,
-    lib_name: &str,
-    suffix: &str,
-) -> Result<PathBuf, String> {
-    parse_lib_artifact_from_json(stdout, package_id, lib_name, "cdylib", suffix)
-}
-
-/// Extracts the authoritative compiled binary executable path from Cargo JSON output.
-pub fn parse_bin_artifact_from_json(
-    stdout: &[u8],
-    package_id: &str,
-    bin_name: &str,
-) -> Result<PathBuf, String> {
-    let mut found: Option<PathBuf> = None;
-    for line in stdout.split(|&b| b == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(line) else { continue };
-        if msg.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
-            continue;
-        }
-        if !package_id.is_empty()
-            && msg.get("package_id").and_then(serde_json::Value::as_str) != Some(package_id)
-        {
-            continue;
-        }
-        if !array_contains_str(msg.pointer("/target/kind"), "bin") {
-            continue;
-        }
-        if msg.pointer("/target/name").and_then(serde_json::Value::as_str) != Some(bin_name) {
-            continue;
-        }
-        if let Some(exe) = msg
-            .get("executable")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            found = Some(PathBuf::from(exe));
-        }
-    }
-    found.ok_or_else(|| format!("cargo JSON output contained no `bin` executable artifact for '{bin_name}'"))
-}
-
 fn run_command_stdout_with_stderr_sink(
     cmd: &mut ProcessCommand,
     description: &str,
@@ -482,23 +371,20 @@ pub fn build_artifact_with_siblings_and_rustc_args_logged(
     }
     let desc = format!("cargo {}", spec.cargo_args_with_rustc(rustc_args).join(" "));
     let stdout = run_command_stdout_with_stderr_sink(&mut cmd, &desc, log_sink)?;
+    let owner = if spec.package_id.is_empty() {
+        ArtifactOwner::Name(&spec.artifact_name)
+    } else {
+        ArtifactOwner::PackageId(&spec.package_id)
+    };
     let (path, siblings) = match spec.kind {
-        ArtifactKind::Cdylib => parse_lib_artifact_with_siblings_from_json(
-            &stdout,
-            &spec.package_id,
-            &spec.artifact_name,
-            "cdylib",
-            &spec.expected_suffix,
-        )?,
-        ArtifactKind::Staticlib => parse_lib_artifact_with_siblings_from_json(
-            &stdout,
-            &spec.package_id,
-            &spec.artifact_name,
-            "staticlib",
-            &spec.expected_suffix,
-        )?,
+        ArtifactKind::Cdylib | ArtifactKind::Staticlib => {
+            let crate_type = if spec.kind == ArtifactKind::Cdylib { "cdylib" } else { "staticlib" };
+            let lib = parse_lib_artifact(&stdout, owner, crate_type, &spec.expected_suffix)?;
+            (lib.path, lib.files)
+        }
         ArtifactKind::Bin => {
-            let p = parse_bin_artifact_from_json(&stdout, &spec.package_id, &spec.artifact_name)?;
+            let package_id = Some(spec.package_id.as_str()).filter(|id| !id.is_empty());
+            let p = parse_bin_artifact(&stdout, package_id, &spec.artifact_name)?;
             (p.clone(), vec![p])
         }
     };

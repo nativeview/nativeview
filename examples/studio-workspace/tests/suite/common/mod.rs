@@ -291,7 +291,7 @@ pub fn unique_test_dir(tag: &str) -> PathBuf {
 
 /// Freshly built `nativeview-studio-workspace` cdylib for hot-load tests.
 pub fn studio_cdylib_path() -> PathBuf {
-    use nativeview_test_support::cargo_artifact::{build_workspace_cdylib, workspace_root};
-    let root = workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("workspace root");
+    use nativeview_test_support::cargo_artifact::build_workspace_cdylib;
+    let root = nativeview_cargo::find_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("workspace root");
     build_workspace_cdylib(&root, "nativeview-studio-workspace").expect("studio cdylib")
 }

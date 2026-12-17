@@ -67,6 +67,7 @@ nativeview-sync-web = { version = "=0.1.0", path = "../../packages/framework/syn
 web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 
 [dev-dependencies]
+nativeview-cargo = { workspace = true }
 nativeview-accessibility-web = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-backend-headless = { workspace = true }
