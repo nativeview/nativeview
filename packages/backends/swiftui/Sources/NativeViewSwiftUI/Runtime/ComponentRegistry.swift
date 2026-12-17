@@ -310,6 +310,16 @@ public final class NvSwiftUIComponentRegistry: @unchecked Sendable {
         return overlayEntries
     }
 
+    /// The table key of every registered paint component and of every overlay that mounts its
+    /// native view on this platform, ascending and unique: what this host realizes, as reported in
+    /// `NV_EVENT_WINDOW_HOST_ENVIRONMENT`. An overlay that only paints a passive fallback here is
+    /// left out, so the control draws its own interactive UI instead.
+    public var realizedTableKeys: [Key64] {
+        lock.lock(); let paintSnap = entries; let overlaySnap = overlayEntries; lock.unlock()
+        let keys = paintSnap.map(\.tableKey) + overlaySnap.lazy.filter(\.mountsNativeOverlays).map(\.tableKey)
+        return Set(keys).sorted { $0.value < $1.value }
+    }
+
     public func unregister(tableKey: Key64) {
         lock.lock()
         let before = entries.count + overlayEntries.count

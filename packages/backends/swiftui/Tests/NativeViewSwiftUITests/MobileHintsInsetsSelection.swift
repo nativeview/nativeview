@@ -118,6 +118,7 @@ final class NvMobileHintsInsetsSelectionTests: XCTestCase {
 
         // 5. Controller pushes SERVICE_WINDOW payloads directly into runtime with zero frame churn.
         let controller = try NvSurfaceController(surfaceId: 11, getInterface: noApp, runtimeApi: MockRuntime.api)
+        m.pushedEvents.removeAll() // the session-start host environment report
         controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowKeyboardInsets, payload: kbBytes)
         let saBytes = NvWindowInsetsGeometry.encodeSafeAreaLE(top: 59, right: 0, bottom: 34, left: 0)
         XCTAssertEqual(saBytes.count, Int(nvWindowSafeAreaInsetsBytes))

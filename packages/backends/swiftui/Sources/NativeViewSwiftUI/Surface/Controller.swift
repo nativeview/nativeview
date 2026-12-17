@@ -71,7 +71,7 @@ public final class NvSurfaceController: ObservableObject {
     private var tickTimer: DispatchSourceTimer?
     private var memoryPressureObserver: NvMemoryPressureObserver?
     private var reduceMotionObserver: NSObjectProtocol?
-    private var leafMeasurerObserverId: UInt64 = 0
+    private var componentsObserverId: UInt64 = 0
     private var registeredLeafMeasurers: [Key64: ObjectIdentifier] = [:]
     internal var onTickSchedule: ((_ demand: UInt32, _ delayMs: UInt32) -> Void)?
     private let intrinsicLock = NSLock()
@@ -131,13 +131,13 @@ public final class NvSurfaceController: ObservableObject {
         }
         #endif
         memoryPressureObserver = NvMemoryPressureObserver { level in _ = weakSelf.value?.notifyMemoryPressure(level) }
-        syncLeafMeasurers()
-        leafMeasurerObserverId = components.addObserver {
+        componentsChanged()
+        componentsObserverId = components.addObserver {
             if Thread.isMainThread {
-                weakSelf.value?.syncLeafMeasurers()
+                weakSelf.value?.componentsChanged()
             } else {
                 DispatchQueue.main.async {
-                    weakSelf.value?.syncLeafMeasurers()
+                    weakSelf.value?.componentsChanged()
                     weakSelf.value?.schedulePump()
                 }
             }
@@ -160,13 +160,26 @@ public final class NvSurfaceController: ObservableObject {
             #endif
         }
         memoryPressureObserver?.stop()
-        if leafMeasurerObserverId != 0 { store.components.removeObserver(leafMeasurerObserverId) }
+        if componentsObserverId != 0 { store.components.removeObserver(componentsObserverId) }
         scrollPaging.reset()
         cancelTickTimer()
         // Explicitly unregister and drain runtime callbacks before `session` tears down.
         _ = try? session.setIntrinsicSizeInvalidatedHandler(nil)
         _ = try? session.setWakeHandler(nil)
         session.clearAllLeafMeasurers()
+    }
+
+    /// Follows a change of the registered components: leaf measurers and the host environment.
+    private func componentsChanged() {
+        syncLeafMeasurers()
+        pushHostEnvironment()
+    }
+
+    /// Reports the SwiftUI toolkit and the tables `store.components` realizes
+    /// (`NV_EVENT_WINDOW_HOST_ENVIRONMENT`); the runtime replays it to every app it attaches.
+    public func pushHostEnvironment() {
+        let payload = NvHostEnvironment.encode(toolkit: nvHostToolkitSwiftui, tableKeys: store.components.realizedTableKeys)
+        pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowHostEnvironment, payload: Data(payload))
     }
 
     /// Synchronizes host intrinsic leaf measurers from `store.components` onto `session`.
