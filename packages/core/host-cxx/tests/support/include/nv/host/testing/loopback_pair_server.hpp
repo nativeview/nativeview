@@ -110,6 +110,25 @@ inline std::string base64(std::span<const uint8_t> in) {
   return out;
 }
 
+/// Value of the first `name` header line in an HTTP request (`name` includes the colon; header
+/// names are case-insensitive), without leading spaces; empty when absent.
+inline std::string header_value(std::string_view req, std::string_view name) {
+  for (size_t line = req.find("\r\n"); line != std::string_view::npos; line = req.find("\r\n", line + 2u)) {
+    const size_t start = line + 2u;
+    if (req.size() - start < name.size()) break;
+    bool same = true;
+    for (size_t i = 0; i < name.size() && same; ++i) {
+      const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+      same = lower(req[start + i]) == lower(name[i]);
+    }
+    if (!same) continue;
+    size_t s = start + name.size();
+    while (s < req.size() && req[s] == ' ') ++s;
+    return std::string(req.substr(s, req.find("\r\n", s) - s));
+  }
+  return {};
+}
+
 inline void push_u32(std::vector<uint8_t>& out, uint32_t v) {
   for (unsigned s = 0u; s < 32u; s += 8u) out.push_back(static_cast<uint8_t>(v >> s));
 }
@@ -219,15 +238,16 @@ class LoopbackPairServer {
       if (n <= 0) break;
       req.append(buf, static_cast<size_t>(n));
     }
-    std::string key;
-    if (const size_t at = req.find("Sec-WebSocket-Key:"); at != std::string::npos) {
-      size_t s = at + 18u;
-      while (s < req.size() && req[s] == ' ') ++s;
-      key = req.substr(s, req.find("\r\n", s) - s);
-    }
+    const std::string key = header_value(req, "Sec-WebSocket-Key:");
+    // RFC 6455 4.2.2: a server selects one of the subprotocols the client offered; the client
+    // rejects a 101 without one after offering any.
+    const std::string offered = header_value(req, "Sec-WebSocket-Protocol:");
+    const std::string protocol = offered.substr(0u, offered.find_first_of(", "));
     const auto digest = sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
-    const std::string resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                             "Sec-WebSocket-Accept: " + base64(digest) + "\r\n\r\n";
+    std::string resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                       "Sec-WebSocket-Accept: " + base64(digest) + "\r\n";
+    if (!protocol.empty()) resp += "Sec-WebSocket-Protocol: " + protocol + "\r\n";
+    resp += "\r\n";
     send_all(c, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(resp.data()), resp.size()));
     (void)::recv(c, buf, sizeof(buf), 0);  // the client's Hello (best effort)
     std::vector<uint8_t> ack;  // HelloAck: surface id 1, schema 2, caps 0
