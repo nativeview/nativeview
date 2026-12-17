@@ -102,6 +102,13 @@ impl OverrideSyncState {
         *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
     }
 
+    /// Forgets the hook's waker. A [`TickHookWaker`] is valid only until its hook is destroyed,
+    /// while `GuestVm` keeps publishing (and clearing on drop) after the runtime destroyed its
+    /// hooks; the lock orders this after any wake in flight.
+    fn unbind_waker(&self) {
+        *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     #[inline]
     fn wake_tick_hook(&self) {
         if let Some(w) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -160,7 +167,8 @@ impl OverrideSyncState {
 /// [`AppTickHook`] registered automatically by [`super::WasmGuestApp::install_tick_hooks`].
 ///
 /// When `has_overrides == false` (idle steady state), every method performs at most one atomic
-/// load with zero heap allocations, zero mutex acquisitions, and zero WASM invocations.
+/// load with zero heap allocations, zero mutex acquisitions, and zero WASM invocations. Held
+/// overrides of settled animations cost no frames: demand follows `publish_dirty` only.
 /// When `has_overrides == true`, it reads the latest snapshot published by `GuestVm` via a
 /// non-blocking `try_lock`, never blocking the UI thread on guest WASM execution.
 pub(crate) struct GuestOverridesTickHook {
@@ -183,12 +191,21 @@ impl GuestOverridesTickHook {
     }
 }
 
+impl Drop for GuestOverridesTickHook {
+    fn drop(&mut self) {
+        self.sync.unbind_waker();
+    }
+}
+
 impl AppTickHook for GuestOverridesTickHook {
     const PRIORITY: TickPriority = TickPriority::MOTION;
 
+    /// A frame only while a snapshot the guest published waits for its publish: the guest's own
+    /// tick demand drives running animations, and the overrides a settled animation holds are
+    /// re-emitted on every later publish without asking for frames.
     #[inline]
     fn demand(&self) -> TickDemand {
-        if self.sync.has_overrides.load(Ordering::Acquire) {
+        if self.sync.publish_dirty.load(Ordering::Acquire) {
             TickDemand::NextFrame
         } else {
             TickDemand::Idle
@@ -197,10 +214,7 @@ impl AppTickHook for GuestOverridesTickHook {
 
     #[inline]
     fn tick(&mut self, _dt_s: f32, _now_ms: u64) -> TickDemand {
-        if !self.sync.has_overrides.load(Ordering::Acquire) {
-            return TickDemand::Idle;
-        }
-        TickDemand::NextFrame
+        self.demand()
     }
 
     #[inline]
@@ -247,5 +261,91 @@ impl AppTickHook for GuestOverridesTickHook {
     fn bind_waker(&mut self, waker: TickHookWaker) {
         self.sync.bind_waker(waker.clone());
         self.waker = Some(waker);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use nativeview_abi::{FrameId, NvTickHookRegistrar, SurfaceId, ValidatedEvents};
+    use nativeview_engine::{AppFrame, RuntimeApp, TickHookRegistrar, Viewport};
+    use nv_runtime::SurfaceRuntime;
+
+    use super::{GuestOverridesTickHook, GuestResources, OverrideSyncState};
+
+    /// Registers only the overrides hook, the way `WasmGuestApp::install_tick_hooks` does.
+    struct HookApp(Arc<OverrideSyncState>);
+
+    impl RuntimeApp for HookApp {
+        fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+            AppFrame::Clean
+        }
+
+        fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+            false
+        }
+
+        fn install_tick_hooks(&mut self, registrar: &NvTickHookRegistrar) {
+            // SAFETY: `SurfaceRuntime` passes its registrar for this synchronous call only.
+            let mut hooks = unsafe { TickHookRegistrar::from_raw(registrar) };
+            hooks
+                .add(Box::new(GuestOverridesTickHook::new(Arc::clone(&self.0))))
+                .expect("add overrides hook");
+        }
+    }
+
+    fn runtime(sync: &Arc<OverrideSyncState>) -> SurfaceRuntime {
+        let mut rt = SurfaceRuntime::new(
+            SurfaceId::ROOT,
+            Viewport { width: 320.0, height: 240.0, scale_factor: 1.0 },
+        );
+        rt.attach_app(Box::new(HookApp(Arc::clone(sync)))).expect("attach");
+        rt
+    }
+
+    /// Frames until the runtime reports idle, `None` past `limit`.
+    fn frames_to_idle(rt: &mut SurfaceRuntime, now_ms: &mut u64, limit: usize) -> Option<usize> {
+        (1..=limit).find(|_| {
+            *now_ms += 16;
+            rt.tick_ex(1.0 / 60.0, *now_ms).expect("tick_ex").demand.is_idle()
+        })
+    }
+
+    #[test]
+    fn held_overrides_publish_once_then_cost_no_frames() {
+        let sync = Arc::new(OverrideSyncState::new());
+        let mut rt = runtime(&sync);
+        let mut now_ms = 0;
+        assert!(frames_to_idle(&mut rt, &mut now_ms, 8).is_some());
+
+        // A settled guest animation keeps its end value as an override (`has_overrides` stays set).
+        sync.publish(&[], &[], &GuestResources::default());
+        assert!(!rt.tick_ex(1.0 / 60.0, now_ms + 16).expect("tick").demand.is_idle());
+        now_ms += 16;
+        let frames = frames_to_idle(&mut rt, &mut now_ms, 8).expect("held overrides must settle");
+        assert!(frames <= 2, "held overrides took {frames} frames to settle");
+        assert!(sync.has_overrides.load(std::sync::atomic::Ordering::Acquire));
+
+        // A later snapshot wakes the runtime again, then settles again.
+        sync.publish(&[], &[], &GuestResources::default());
+        assert!(frames_to_idle(&mut rt, &mut now_ms, 8).is_some());
+        sync.clear_if_active();
+        assert!(frames_to_idle(&mut rt, &mut now_ms, 8).is_some());
+    }
+
+    #[test]
+    fn guest_publishes_after_the_runtime_dropped_its_hooks_are_safe() {
+        let sync = Arc::new(OverrideSyncState::new());
+        let mut rt = runtime(&sync);
+        let mut now_ms = 0;
+        sync.publish(&[], &[], &GuestResources::default());
+        assert!(frames_to_idle(&mut rt, &mut now_ms, 8).is_some());
+        drop(rt);
+        // `GuestVm` outlives the hook (it clears overrides in its own `Drop`): neither call may
+        // reach the destroyed hook's waker.
+        sync.publish(&[], &[], &GuestResources::default());
+        sync.clear_if_active();
+        assert!(sync.waker.lock().unwrap().is_none());
     }
 }
