@@ -421,10 +421,8 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
                 .setIncludePad(false);
         if (maxLines > 0) b.setMaxLines(maxLines);
         final StaticLayout layout = b.build();
-        float widestPx = 0f;
-        for (int i = 0; i < layout.getLineCount(); i++) widestPx = Math.max(widestPx, layout.getLineWidth(i));
-        out[0] = ceilWidthDp(widestPx, d);
-        out[1] = (float) Math.ceil(layout.getHeight() / d);
+        out[0] = ceilWidthDp(widestClampedPx(layout, maxLines), d);
+        out[1] = (float) Math.ceil(clampedHeightPx(layout, maxLines) / d);
         if (pKey != null) {
             final MeasureEntry entry = new MeasureEntry(out[0], out[1], null, layout);
             synchronized (cacheLock) {
@@ -433,6 +431,22 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
                 }
             }
         }
+    }
+
+    /** Lines `layout` paints under `maxLines` (`setMaxLines` without ellipsize still lays out every line). */
+    private static int clampedLines(StaticLayout layout, int maxLines) {
+        return maxLines > 0 ? Math.min(layout.getLineCount(), maxLines) : layout.getLineCount();
+    }
+
+    private static float widestClampedPx(StaticLayout layout, int maxLines) {
+        float widestPx = 0f;
+        for (int i = 0, n = clampedLines(layout, maxLines); i < n; i++) widestPx = Math.max(widestPx, layout.getLineWidth(i));
+        return widestPx;
+    }
+
+    private static int clampedHeightPx(StaticLayout layout, int maxLines) {
+        final int lines = clampedLines(layout, maxLines);
+        return lines > 0 && lines < layout.getLineCount() ? layout.getLineBottom(lines - 1) : layout.getHeight();
     }
 
     @Override
@@ -503,10 +517,9 @@ public final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
             layout = b.build();
             if (pKey != null) {
                 paragraphCacheMisses.incrementAndGet();
-                float widestPx = 0f;
-                for (int i = 0; i < layout.getLineCount(); i++) widestPx = Math.max(widestPx, layout.getLineWidth(i));
                 final MeasureEntry entry = new MeasureEntry(
-                        ceilWidthDp(widestPx, d), (float) Math.ceil(layout.getHeight() / d), null, layout);
+                        ceilWidthDp(widestClampedPx(layout, maxLines), d),
+                        (float) Math.ceil(clampedHeightPx(layout, maxLines) / d), null, layout);
                 synchronized (cacheLock) {
                     if (cacheEpoch.get() == epochBefore) {
                         paragraphCache.put(pKey, entry);
