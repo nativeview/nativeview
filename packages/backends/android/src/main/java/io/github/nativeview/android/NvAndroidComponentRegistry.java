@@ -4,6 +4,8 @@ import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SlotRegistry;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.WindowEvents;
+import io.github.nativeview.host.generated.NvAbi;
 
 import java.util.Objects;
 import java.util.function.IntConsumer;
@@ -31,6 +33,13 @@ public final class NvAndroidComponentRegistry {
 
     public boolean isEmpty() { return slots.isEmpty(); }
     public int size() { return slots.size(); }
+    /** Registered table keys in registration order (raw {@code Key64} bits). */
+    public long[] tableKeys() { return slots.tableKeys(); }
+
+    /** Reports the Android Views toolkit and {@link #tableKeys} to {@code sink} now and on every new key until closed. */
+    SlotRegistry.Subscription reportHostEnvironment(WindowEvents.Sink sink) {
+        return WindowEvents.reportHostEnvironment(NvAbi.HOST_TOOLKIT_ANDROID_VIEWS, slots, sink);
+    }
 
     boolean bind(SceneReader scene) {
         if (!slots.bind(scene)) return false;

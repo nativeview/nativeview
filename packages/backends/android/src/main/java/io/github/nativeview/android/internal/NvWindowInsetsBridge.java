@@ -18,6 +18,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 
+import io.github.nativeview.host.WindowEvents;
 import io.github.nativeview.host.generated.NvAbi;
 
 import java.util.Arrays;
@@ -30,15 +31,10 @@ import java.util.List;
  * with deduplication (zero steady-state allocations on 120Hz IME animation frames).
  */
 public final class NvWindowInsetsBridge {
-    /** Destination for canonical {@code NV_SERVICE_WINDOW} inset payloads. */
-    public interface PushSink {
-        void push(int serviceId, int eventId, byte[] payload);
-    }
-
     private static final float LEGACY_IME_THRESHOLD_DP = 100f;
 
     private final View target;
-    private final PushSink sink;
+    private final WindowEvents.Sink sink;
     private float density;
     private final boolean osAdjustsResize;
     private final byte[] kbBuf = new byte[NvAbi.WINDOW_KEYBOARD_INSETS_BYTES];
@@ -54,11 +50,11 @@ public final class NvWindowInsetsBridge {
     private ViewTreeObserver.OnGlobalLayoutListener legacyListener;
     private boolean attached;
 
-    public NvWindowInsetsBridge(View target, float density, PushSink sink) {
+    public NvWindowInsetsBridge(View target, float density, WindowEvents.Sink sink) {
         this(target, density, detectOsAdjustsResize(windowSoftInputMode(target.getContext())), sink);
     }
 
-    public NvWindowInsetsBridge(View target, float density, boolean osAdjustsResize, PushSink sink) {
+    public NvWindowInsetsBridge(View target, float density, boolean osAdjustsResize, WindowEvents.Sink sink) {
         this.target = target;
         this.density = density > 0f && Float.isFinite(density) ? density : 1f;
         this.osAdjustsResize = osAdjustsResize;
@@ -88,24 +84,6 @@ public final class NvWindowInsetsBridge {
         if (imeBottomPx <= 0 || rootHeightPx <= 0) return 0f;
         final int belowViewPx = Math.max(0, rootHeightPx - viewBottomInWindow);
         return Math.max(0f, imeBottomPx - belowViewPx);
-    }
-
-    /** Encodes canonical 8-byte LE {@code NV_EVENT_WINDOW_KEYBOARD_INSETS} payload in place. */
-    public static void encodeKeyboardInsetsLe(float heightDp, int durationMs, int flags, byte[] out) {
-        final float h = (Float.isFinite(heightDp) && heightDp > 0f) ? heightDp : 0f;
-        final int clampedDur = Math.max(0, Math.min(65535, durationMs));
-        final int effFlags = h > 0f ? flags : (flags & ~NvAbi.KEYBOARD_INSET_FLAG_VISIBLE);
-        writeF32Le(out, 0, h);
-        writeU16Le(out, 4, clampedDur);
-        writeU16Le(out, 6, effFlags);
-    }
-
-    /** Encodes canonical 16-byte LE {@code NV_EVENT_WINDOW_SAFE_AREA_INSETS} payload in place. */
-    public static void encodeSafeAreaInsetsLe(float topDp, float rightDp, float bottomDp, float leftDp, byte[] out) {
-        writeF32Le(out, 0, sanitizeNonNeg(topDp));
-        writeF32Le(out, 4, sanitizeNonNeg(rightDp));
-        writeF32Le(out, 8, sanitizeNonNeg(bottomDp));
-        writeF32Le(out, 12, sanitizeNonNeg(leftDp));
     }
 
     public void attach() {
@@ -280,7 +258,7 @@ public final class NvWindowInsetsBridge {
     }
 
     private void pushKeyboard(float heightDp, int durationMs, int flags) {
-        encodeKeyboardInsetsLe(heightDp, durationMs, flags, kbBuf);
+        WindowEvents.encodeKeyboardInsets(heightDp, durationMs, flags, kbBuf);
         if (hasLastKb && Arrays.equals(lastKb, kbBuf)) return;
         System.arraycopy(kbBuf, 0, lastKb, 0, kbBuf.length);
         hasLastKb = true;
@@ -288,7 +266,7 @@ public final class NvWindowInsetsBridge {
     }
 
     private void pushSafeArea(float topDp, float rightDp, float bottomDp, float leftDp) {
-        encodeSafeAreaInsetsLe(topDp, rightDp, bottomDp, leftDp, safeBuf);
+        WindowEvents.encodeSafeAreaInsets(topDp, rightDp, bottomDp, leftDp, safeBuf);
         if (hasLastSafe && Arrays.equals(lastSafe, safeBuf)) return;
         System.arraycopy(safeBuf, 0, lastSafe, 0, safeBuf.length);
         hasLastSafe = true;
@@ -451,22 +429,5 @@ public final class NvWindowInsetsBridge {
         if (activity == null) return 0;
         final Window w = activity.getWindow();
         return w != null && w.getAttributes() != null ? w.getAttributes().softInputMode : 0;
-    }
-
-    private static float sanitizeNonNeg(float v) {
-        return Float.isFinite(v) && v > 0f ? v : 0f;
-    }
-
-    private static void writeU16Le(byte[] dst, int off, int v) {
-        dst[off] = (byte) (v & 0xFF);
-        dst[off + 1] = (byte) ((v >>> 8) & 0xFF);
-    }
-
-    private static void writeF32Le(byte[] dst, int off, float v) {
-        final int bits = Float.floatToRawIntBits(v);
-        dst[off] = (byte) (bits & 0xFF);
-        dst[off + 1] = (byte) ((bits >>> 8) & 0xFF);
-        dst[off + 2] = (byte) ((bits >>> 16) & 0xFF);
-        dst[off + 3] = (byte) ((bits >>> 24) & 0xFF);
     }
 }

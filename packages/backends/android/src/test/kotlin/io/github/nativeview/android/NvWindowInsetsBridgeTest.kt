@@ -108,18 +108,6 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
         assertEquals(0f, emptyShowBb.getFloat(0), 0.01f)
         assertEquals(0, emptyShowBb.getShort(6).toInt() and NvAbi.KEYBOARD_INSET_FLAG_VISIBLE)
 
-        // Encoder itself clears VISIBLE when height <= 0.
-        val rawBuf = ByteArray(NvAbi.WINDOW_KEYBOARD_INSETS_BYTES)
-        NvWindowInsetsBridge.encodeKeyboardInsetsLe(
-            0f,
-            250,
-            NvAbi.KEYBOARD_INSET_FLAG_VISIBLE or NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
-            rawBuf,
-        )
-        val rawBb = ByteBuffer.wrap(rawBuf).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(0f, rawBb.getFloat(0), 0.01f)
-        assertEquals(NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE, rawBb.getShort(6).toInt() and 0xFFFF)
-
         // Legacy API 28+ DisplayCutout merge preserves notch safe-area insets.
         val legacyPushes = ArrayList<Triple<Int, Int, ByteArray>>()
         val legacyBridge = NvWindowInsetsBridge(root, 2f, false) { svc, ev, bytes ->

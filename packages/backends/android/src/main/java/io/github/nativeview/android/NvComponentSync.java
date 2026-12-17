@@ -15,7 +15,9 @@ import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.Kind;
+import io.github.nativeview.host.SlotRegistry;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.WindowEvents;
 
 /** Component-table reconciliation helpers extracted from {@link NvSceneRenderer}. */
 final class NvComponentSync {
@@ -152,13 +154,23 @@ final class NvComponentSync {
         });
     }
 
-    /** Clears every component's intrinsic leaf measurer from {@code backend} during teardown. */
-    static void clearLeafMeasurers(NvAndroidComponentRegistry registry, NvAndroidViewSurface.SurfaceBackend backend) {
+    /**
+     * Binds {@code registry} to {@code backend}: installs every component's leaf measurer and
+     * reports the Android Views toolkit with every registered table key to {@code hostEvents} now
+     * and whenever a new key is registered, until the returned subscription is closed.
+     */
+    static SlotRegistry.Subscription bindHost(
+            NvAndroidComponentRegistry registry,
+            NvAndroidViewSurface.SurfaceBackend backend,
+            WindowEvents.Sink hostEvents,
+            Context context,
+            NvSceneRenderer renderer,
+            NativeRuntime.TextMeasurer textMeasurer,
+            LeafMeasure.Input scratch) {
         for (NvAndroidComponent comp : registry.allComponents()) {
-            if (comp.hasLeafMeasurer() && comp.tableKey() != null) {
-                backend.setLeafMeasurer(comp.tableKey(), null);
-            }
+            bindLeafMeasurer(comp, backend, context, renderer, textMeasurer, scratch);
         }
+        return registry.reportHostEnvironment(hostEvents);
     }
 
     /**

@@ -511,7 +511,7 @@ class NvSurfaceControllerTest {
         assertEquals(NvRuntimeAbi.STATUS_OK, c.pushHostEvent(0x0010, 1, byteArrayOf(8)))
         assertEquals(NvRuntimeAbi.STATUS_OK, c.publishHostChannel(42, 1, byteArrayOf(9)))
         assertEquals(1, host.hostCompletions.size)
-        assertEquals(1, host.hostPushEvents.size)
+        assertEquals(0x0010, host.hostPushEvents.last().first)
         assertEquals(1, host.hostChannels.size)
     }
 

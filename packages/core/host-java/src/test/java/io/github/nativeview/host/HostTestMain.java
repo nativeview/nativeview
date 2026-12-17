@@ -25,6 +25,7 @@ public final class HostTestMain {
         BoxShapeAndEffectsTest.run(c);
         IdlePreallocPlannerTest.run(c);
         Transform2DTest.run(c);
+        WindowEventsTest.run(c);
         System.out.println("host-java: " + c.passed + " checks passed, " + c.failed + " failed");
         if (c.failed != 0) System.exit(1);
     }

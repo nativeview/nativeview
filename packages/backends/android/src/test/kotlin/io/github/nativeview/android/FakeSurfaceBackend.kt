@@ -155,7 +155,12 @@ internal class FakeSurfaceBackend : NvAndroidViewSurface.SurfaceBackend {
         return NvRuntimeAbi.STATUS_OK
     }
 
-    override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int = NvRuntimeAbi.STATUS_OK
+    val hostEvents = ArrayList<Triple<Int, Int, ByteArray?>>()
+
+    override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int {
+        hostEvents.add(Triple(serviceId, eventId, payload?.copyOf()))
+        return NvRuntimeAbi.STATUS_OK
+    }
 
     override fun notifyMemoryPressure(level: Int): Int {
         memoryPressureLevels.add(level)

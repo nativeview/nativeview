@@ -14,6 +14,8 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SlotRegistry
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.WindowEvents
+import io.github.nativeview.host.generated.NvAbi
 import java.nio.ByteBuffer
 
 /**
@@ -160,16 +162,27 @@ class NvComposeComponentRegistry private constructor(private val immutable: Bool
     val isEmpty: Boolean get() = slots.isEmpty
     val size: Int get() = slots.size()
 
+    /** Registered table keys in registration order (raw [Key64.value] bits). */
+    fun tableKeys(): LongArray = slots.tableKeys()
+
     internal fun bind(scene: SceneReader): Boolean = slots.bind(scene)
     internal fun resolveSlot(scene: SceneReader, index: Int): Int = slots.resolveSlot(scene, index)
     fun componentAtSlot(slot: Int): NvComposeComponent? = slots.atSlot(slot)
     internal fun activeCount(): Int = slots.activeCount()
     internal fun activeSlot(k: Int): Int = slots.activeSlot(k)
 
-    internal fun installLeafMeasurers(host: NvRuntimeHost, textMeasurer: () -> NativeRuntime.TextMeasurer?) {
+    /**
+     * Binds this registry to [host]: installs each native-view component's leaf measurer and reports
+     * the Compose toolkit with every registered table key now and whenever a new key is registered,
+     * until the returned subscription is closed.
+     */
+    internal fun bindHost(host: NvRuntimeHost, textMeasurer: () -> NativeRuntime.TextMeasurer?): SlotRegistry.Subscription {
         for (component in slots.values()) {
             val measurer = (component as? NvComposeNativeViewComponent)?.createLeafMeasurer(textMeasurer)
             if (measurer != null) host.setLeafMeasurer(component.tableKey, measurer)
+        }
+        return WindowEvents.reportHostEnvironment(NvAbi.HOST_TOOLKIT_ANDROID_COMPOSE, slots) { service, event, payload ->
+            host.pushHostEvent(service, event, payload)
         }
     }
 

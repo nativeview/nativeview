@@ -156,8 +156,9 @@ class NvSurfaceController(
     private var lastViewport = FloatArray(3)
     private val scratchWriter = BinWriter()
 
+    private val hostBinding = components.bindHost(host) { activeTextMeasurer }
+
     init {
-        components.installLeafMeasurers(host) { activeTextMeasurer }
         host.setFrameListener { reader, resources ->
             val epochChanged = scene.sceneEpoch != 0 && reader.sceneEpoch() != scene.sceneEpoch
             val focusedBefore = if (epochChanged) {
@@ -598,15 +599,11 @@ class NvSurfaceController(
     ): SurfaceMeasure? =
         host.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)
 
-    fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int {
-        if (listener == null && closed) return NvRuntimeAbi.STATUS_OK
-        return host.setIntrinsicSizeInvalidatedListener(listener)
-    }
+    fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int =
+        if (listener == null && closed) NvRuntimeAbi.STATUS_OK else host.setIntrinsicSizeInvalidatedListener(listener)
 
-    fun setHostBridge(bridge: NvHostBridge?): Int {
-        if (bridge == null && closed) return NvRuntimeAbi.STATUS_OK
-        return host.setHostCallbackBridge(bridge)
-    }
+    fun setHostBridge(bridge: NvHostBridge?): Int =
+        if (bridge == null && closed) NvRuntimeAbi.STATUS_OK else host.setHostCallbackBridge(bridge)
 
     fun completeHostRequest(requestId: Long, hostStatus: Int, payload: ByteArray? = null): Int =
         host.completeHostRequest(requestId, hostStatus, payload)
@@ -641,6 +638,7 @@ class NvSurfaceController(
         onEvent = null
         onAfterFrame = null
         closed = true
+        hostBinding.close()
         resetOverlayFocus()
         host.close()
     }

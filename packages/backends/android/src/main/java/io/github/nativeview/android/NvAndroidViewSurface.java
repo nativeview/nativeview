@@ -22,7 +22,9 @@ import io.github.nativeview.host.LeafMeasure;
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.RuntimeSurface;
 import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.SlotRegistry;
 import io.github.nativeview.host.SurfaceMeasure;
+import io.github.nativeview.host.WindowEvents;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
@@ -105,6 +107,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private final LeafMeasure.Input leafMeasureScratch = new LeafMeasure.Input();
     private final NvBackCloseRequest back;
     private final NvWindowInsetsBridge insetsBridge;
+    private final SlotRegistry.Subscription hostBinding;
     private final NvReducedMotionObserver reducedMotionObserver;
     private final KeySend keySend = new KeySend();
     private final EventRingReader eventRingReader = new EventRingReader();
@@ -155,9 +158,8 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.renderer.setFontScale(fontScale);
         this.renderer.setTextMeasurer(textMeasurer);
         this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKeyEx(down, code, 0, flags));
-        this.insetsBridge = new NvWindowInsetsBridge(this, density, (sid, eid, payload) -> {
-            if (!destroyed) backend.pushHostEvent(sid, eid, payload);
-        });
+        final WindowEvents.Sink hostEvents = (sid, eid, payload) -> { if (!destroyed) backend.pushHostEvent(sid, eid, payload); };
+        this.insetsBridge = new NvWindowInsetsBridge(this, density, hostEvents);
         this.reducedMotionObserver = new NvReducedMotionObserver(context, mainHandler, reduced -> {
             if (!destroyed) backend.setReducedMotion(reduced);
         });
@@ -170,9 +172,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
             @Override public void afterFrame(FrameHost host) { if (!destroyed) renderer.afterFrame(host); }
         });
         backend.setTextMeasurer(textMeasurer);
-        for (NvAndroidComponent comp : renderer.components().allComponents()) {
-            NvComponentSync.bindLeafMeasurer(comp, backend, getContext(), renderer, textMeasurer, leafMeasureScratch);
-        }
+        this.hostBinding = NvComponentSync.bindHost(renderer.components(), backend, hostEvents, getContext(), renderer, textMeasurer, leafMeasureScratch);
         if (context != null) {
             final ViewConfiguration vc = ViewConfiguration.get(context);
             backend.setGestureSettings(vc.getScaledTouchSlop() / density, 0f,
@@ -538,6 +538,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         try {
             backend.setEmittedEventConsumer(null);
         } finally {
+            hostBinding.close();
             insetsBridge.detach();
             reducedMotionObserver.unregister();
             renderer.prealloc().destroy();
