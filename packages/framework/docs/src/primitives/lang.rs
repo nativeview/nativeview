@@ -10,8 +10,8 @@ use std::borrow::Cow;
 use nativeview_markdown::directives::TabsDirectiveView;
 use nativeview_mdx::{Block, CodeBlock, TabItem};
 use nativeview_reactive::Callback;
-use nativeview_style::TypedStyle;
-use nativeview_ui::{ListOption, Select};
+use nativeview_style::{tw, TypedStyle};
+use nativeview_ui::{ListOption, Select, SelectSlots};
 use nativeview_view::{component, View};
 
 use crate::state::{navigate_to, use_docs_state, DocsLanguage, DocsState};
@@ -115,7 +115,14 @@ pub fn LanguageMenu() -> impl View {
                 select_language(state, language);
             }
         }))
-        .nv_style(TypedStyle::new().min_width_px(92.0))
+        // Navbar density: the 28px row of the search trigger and icon buttons, not the 180x36
+        // default form-field box (which overflowed the 44px bar and squeezed its neighbours).
+        .nv_style(TypedStyle::new().width_px(112.0).height_px(28.0).flex_shrink(0.0))
+        .slots(SelectSlots {
+            trigger: tw!("min-h-0 h-7 py-0 px-2"),
+            value: tw!("text-sm"),
+            ..SelectSlots::default()
+        })
         .build()
 }
 
