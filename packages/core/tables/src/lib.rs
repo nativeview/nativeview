@@ -67,8 +67,9 @@
 //! - [`semantics`] & [`a11y_action`] — WAI-ARIA role/accname resolution, semantic queries, and
 //!   platform-independent assistive-technology actions.
 //! - [`snapshots`] & [`layout_ext`] — Compact layout/visual snapshots, CSS Grid types, and
-//!   `position: sticky` clamping math.
-//! - [`keyboard`] & [`client_hints`] — Cross-platform soft-keyboard insets and RFC 8941 SSR
+//!   `position: sticky` clamping math; [`reveal`] — one-axis scroll-into-view deltas.
+//! - [`keyboard`] & [`client_hints`] — Cross-platform soft-keyboard insets, [`keyboard::KeyboardMode`],
+//!   browser keyboard geometry, and RFC 8941 SSR
 //!   `Sec-CH-*` Client Hints parsing.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -86,6 +87,7 @@ pub mod keyboard;
 pub mod layout_ext;
 pub mod media;
 pub mod paint;
+pub mod reveal;
 pub mod semantics;
 pub use semantics::query as semantics_query;
 pub mod shape;
@@ -129,7 +131,7 @@ pub use interaction::{
 };
 pub use keyboard::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
-    KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+    KeyboardInsets, KeyboardMode, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 pub use layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,

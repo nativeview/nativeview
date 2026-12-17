@@ -119,13 +119,14 @@ fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
         visual_offset_top: 0.0,
         visual_scale: 1.0,
         editable_focus: focus,
+        ..ViewportSample::default()
     };
 
     // Pre-boot seed: safe area + hidden keyboard + light scheme render in Frame 1.
     let mut last = WindowEnv::INITIAL;
     let boot = WindowEnv {
         safe_area: SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
-        keyboard: tracker.insets(sample(852.0, 852.0, false)),
+        keyboard: tracker.read(sample(852.0, 852.0, false)).insets,
         color_scheme: Some(ColorScheme::Light),
     };
     assert!(session.seed_host_events(&encode_inset_changes(&last, &boot).unwrap()));
@@ -134,27 +135,27 @@ fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
     assert!(session.render_html().contains("kb=false:0:false sa=59:34 eff=34 light"), "{}", session.render_html());
 
     // Overlay keyboard (iOS Safari): max(safe, keyboard), never the sum.
-    let open = WindowEnv { keyboard: tracker.insets(sample(852.0, 516.0, true)), ..last };
+    let open = WindowEnv { keyboard: tracker.read(sample(852.0, 516.0, true)).insets, ..last };
     assert_eq!(open.keyboard, keyboard_insets_from_visual_viewport(852.0, 516.0, 0.0, 1.0));
     assert!(session.dispatch_host_events(&encode_inset_changes(&last, &open).unwrap()).unwrap().is_some());
     last = open;
     assert!(session.render_html().contains("kb=true:336:false sa=59:34 eff=336"), "{}", session.render_html());
 
     // Layout-resize keyboard (Chrome with `resizes-content`): the surface already shrank.
-    let closed = WindowEnv { keyboard: tracker.insets(sample(852.0, 852.0, false)), ..last };
+    let closed = WindowEnv { keyboard: tracker.read(sample(852.0, 852.0, false)).insets, ..last };
     assert!(session.dispatch_host_events(&encode_inset_changes(&last, &closed).unwrap()).unwrap().is_some());
     last = closed;
-    let resized = WindowEnv { keyboard: tracker.insets(sample(516.0, 516.0, true)), ..last };
+    let resized = WindowEnv { keyboard: tracker.read(sample(516.0, 516.0, true)).insets, ..last };
     assert!(session.dispatch_host_events(&encode_inset_changes(&last, &resized).unwrap()).unwrap().is_some());
     last = resized;
     assert!(session.render_html().contains("kb=true:336:true sa=59:34 eff=0"), "{}", session.render_html());
 
     // A repeated identical sample encodes nothing and commits no frame.
-    let again = WindowEnv { keyboard: tracker.insets(sample(516.0, 516.0, true)), ..last };
+    let again = WindowEnv { keyboard: tracker.read(sample(516.0, 516.0, true)).insets, ..last };
     assert_eq!(encode_inset_changes(&last, &again), None);
 
     // Dismissal restores the safe-area bottom.
-    let dismissed = WindowEnv { keyboard: tracker.insets(sample(852.0, 852.0, true)), ..last };
+    let dismissed = WindowEnv { keyboard: tracker.read(sample(852.0, 852.0, true)).insets, ..last };
     assert!(session.dispatch_host_events(&encode_inset_changes(&last, &dismissed).unwrap()).unwrap().is_some());
     assert!(session.render_html().contains("kb=false:0:false sa=59:34 eff=34"), "{}", session.render_html());
 

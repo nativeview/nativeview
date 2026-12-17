@@ -3,6 +3,7 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::reveal::reveal_delta;
 use nativeview_tables::tables::Scroll;
 use nativeview_tables::transform::{Transform2D, affine_map_aabb};
 
@@ -89,20 +90,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let (vis_x0, vis_x1) = (cur_x0 - shift_x, cur_x1 - shift_x);
                 let (vis_y0, vis_y1) = (cur_y0 - shift_y, cur_y1 - shift_y);
 
-                let dx = if vis_x0 < view.x {
-                    vis_x0 - view.x
-                } else if vis_x1 > view.x + view.width {
-                    (vis_x1 - (view.x + view.width)).min(vis_x0 - view.x)
-                } else {
-                    0.0
-                };
-                let dy = if vis_y0 < view.y {
-                    vis_y0 - view.y
-                } else if vis_y1 > view.y + view.height {
-                    (vis_y1 - (view.y + view.height)).min(vis_y0 - view.y)
-                } else {
-                    0.0
-                };
+                let dx = reveal_delta(vis_x0, vis_x1, view.x, view.x + view.width);
+                let dy = reveal_delta(vis_y0, vis_y1, view.y, view.y + view.height);
 
                 if dx.abs() > 1e-3 || dy.abs() > 1e-3 {
                     let target_x = (sx + dx).max(0.0);

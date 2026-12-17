@@ -5,13 +5,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use nativeview_abi::FrameId;
-use nativeview_backend_web::{web_caps, DomListenerGuard, WebCap};
+use nativeview_backend_web::{web_caps, DomListenerGuard, WebCap, WebCaps};
 use nativeview_interop::SafeAreaInsets;
-use nativeview_tables::keyboard::KeyboardInsets;
+use nativeview_tables::keyboard::{KeyboardInsets, KeyboardMode, KeyboardRect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
 use super::keyboard::{EnvEventSource, KeyboardTier, KeyboardTracker, ViewportSample};
+use super::reveal::reveal_focused_field;
 use super::{
     color_scheme_from_dark_match, encode_inset_changes, parse_css_px, EnvSignals, WindowEnv,
 };
@@ -34,8 +35,11 @@ const SAFE_AREA_EVENTS: &[(EnvEventSource, &str)] =
 
 struct EnvState {
     window: web_sys::Window,
+    caps: WebCaps,
     probe: Option<web_sys::Element>,
     visual_viewport: Option<web_sys::VisualViewport>,
+    /// `navigator.virtualKeyboard`.
+    virtual_keyboard: Option<web_sys::EventTarget>,
     dark_query: Option<web_sys::MediaQueryList>,
     keyboard: RefCell<KeyboardTracker>,
     last: Cell<WindowEnv>,
@@ -46,7 +50,45 @@ struct EnvState {
     active: Cell<bool>,
 }
 
+/// What a keyboard sample leaves to do after delivery.
+#[derive(Clone, Copy)]
+struct KeyboardFollowUp {
+    layout_height: f32,
+    undo_pan: bool,
+}
+
 impl EnvState {
+    /// Chooses the keyboard tier for `mode` and configures the document for it.
+    fn apply_keyboard_mode(&self, mode: KeyboardMode) {
+        let tier = KeyboardTier::detect(self.caps, mode);
+        let policy = tier.document_policy(self.caps, mode);
+        if let (Some(vk), Some(overlays)) = (self.virtual_keyboard.as_ref(), policy.overlays_content) {
+            let _ = js_sys::Reflect::set(vk, &JsValue::from_str("overlaysContent"), &JsValue::from_bool(overlays));
+        }
+        if let Some(widget) = policy.interactive_widget
+            && let Some(meta) = self.window.document().and_then(|d| d.query_selector("meta[name=viewport]").ok().flatten())
+        {
+            let content = widget.viewport_meta_content();
+            if meta.get_attribute("content").as_deref() != Some(content) {
+                let _ = meta.set_attribute("content", content);
+            }
+        }
+        self.keyboard.borrow_mut().set_tier(tier);
+    }
+
+    fn keyboard_rect(&self) -> KeyboardRect {
+        let Some(rect) = self
+            .virtual_keyboard
+            .as_ref()
+            .and_then(|vk| js_sys::Reflect::get(vk, &JsValue::from_str("boundingRect")).ok())
+            .filter(|r| r.is_object())
+        else {
+            return KeyboardRect::default();
+        };
+        let num = |key: &str| js_sys::Reflect::get(&rect, &JsValue::from_str(key)).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+        KeyboardRect { x: num("x"), y: num("y"), width: num("width"), height: num("height") }
+    }
+
     fn measure_safe_area(&self) -> SafeAreaInsets {
         let Some(probe) = self.probe.as_ref() else { return SafeAreaInsets::ZERO };
         let Ok(Some(style)) = self.window.get_computed_style(probe) else {
@@ -72,30 +114,45 @@ impl EnvState {
             .visual_viewport
             .as_ref()
             .map_or((layout_height, 0.0, 1.0), |vv| (vv.height() as f32, vv.offset_top() as f32, vv.scale() as f32));
+        let doc = self.window.document();
+        let page_scrolls = doc
+            .as_ref()
+            .and_then(web_sys::Document::document_element)
+            .is_some_and(|root| root.scroll_height() as f32 > layout_height + 1.0);
+        let keyboard_rect = match self.keyboard.borrow().tier() {
+            KeyboardTier::VirtualKeyboard => self.keyboard_rect(),
+            KeyboardTier::VisualViewport => KeyboardRect::default(),
+        };
         ViewportSample {
             layout_width,
             layout_height,
             visual_height,
             visual_offset_top,
             visual_scale,
-            editable_focus: self.window.document().and_then(|d| d.active_element()).is_some_and(|el| accepts_text(&el)),
+            editable_focus: doc.and_then(|d| d.active_element()).is_some_and(|el| accepts_text(&el)),
+            page_scrolls,
+            keyboard_rect,
         }
     }
 
-    fn sample(&self, signals: EnvSignals) -> WindowEnv {
+    fn sample(&self, signals: EnvSignals) -> (WindowEnv, Option<KeyboardFollowUp>) {
         let mut next = self.last.get();
+        let mut follow_up = None;
         if signals.contains(EnvSignals::SAFE_AREA) {
             next.safe_area = self.measure_safe_area();
         }
         if signals.contains(EnvSignals::KEYBOARD) {
-            next.keyboard = self.keyboard.borrow_mut().insets(self.viewport_sample());
+            let sample = self.viewport_sample();
+            let reading = self.keyboard.borrow_mut().read(sample);
+            next.keyboard = reading.insets;
+            follow_up = Some(KeyboardFollowUp { layout_height: sample.layout_height, undo_pan: reading.undo_pan });
         }
         if signals.contains(EnvSignals::COLOR_SCHEME)
             && let Some(q) = self.dark_query.as_ref()
         {
             next.color_scheme = Some(color_scheme_from_dark_match(q.matches()));
         }
-        next
+        (next, follow_up)
     }
 
     /// Re-samples `signals` (minus deferred ones) and delivers what changed.
@@ -109,12 +166,20 @@ impl EnvState {
             return;
         }
         let prev = self.last.get();
-        let next = self.sample(signals);
-        if next == prev {
-            return;
+        let (next, follow_up) = self.sample(signals);
+        if let Some(f) = follow_up
+            && f.undo_pan
+        {
+            self.window.scroll_to_with_x_and_y(0.0, 0.0);
         }
-        self.last.set(next);
-        deliver(session, &prev, &next);
+        if next != prev {
+            self.last.set(next);
+            deliver(session, &prev, &next);
+        }
+        // After delivery, so `KeyboardAvoidingView` padding is already laid out.
+        if let Some(f) = follow_up {
+            reveal_focused_field(&self.window, f.layout_height, next.keyboard);
+        }
     }
 
     /// Syncs `signals` now, or queues them for the next async pump when the session is borrowed.
@@ -146,7 +211,7 @@ fn deliver(session: &mut WebAppSession, prev: &WindowEnv, next: &WindowEnv) {
 }
 
 /// Whether `el` takes text input and therefore summons the soft keyboard.
-fn accepts_text(el: &web_sys::Element) -> bool {
+pub(super) fn accepts_text(el: &web_sys::Element) -> bool {
     match el.tag_name().as_str() {
         "TEXTAREA" => true,
         "INPUT" => !matches!(
@@ -191,6 +256,17 @@ impl WindowEnvHandle {
         }
     }
 
+    /// Applies the app's [`KeyboardMode`] (re-detecting the keyboard tier) and re-samples.
+    pub(crate) fn set_keyboard_mode(&self, mode: KeyboardMode, session: &RefCell<WebAppSession>, wake: &AsyncWakeHandle) {
+        self.0.apply_keyboard_mode(mode);
+        self.0.sync_or_defer(session, EnvSignals::KEYBOARD, wake);
+    }
+
+    /// The keyboard tier samples are read with.
+    pub(crate) fn keyboard_tier(&self) -> KeyboardTier {
+        self.0.keyboard.borrow().tier()
+    }
+
     /// The keyboard insets last delivered to the session.
     pub(crate) fn keyboard(&self) -> KeyboardInsets {
         self.0.last.get().keyboard
@@ -214,18 +290,28 @@ impl WindowEnvGuard {
         deferred: EnvSignals,
     ) -> Self {
         let caps = web_caps();
-        let tier = KeyboardTier::detect(caps);
+        let virtual_keyboard = caps
+            .has(WebCap::VirtualKeyboard)
+            .then(|| js_sys::Reflect::get(&window.navigator(), &JsValue::from_str("virtualKeyboard")).ok())
+            .flatten()
+            .and_then(|vk| vk.dyn_into::<web_sys::EventTarget>().ok());
         let state = Rc::new(EnvState {
             window: window.clone(),
+            caps,
             probe: install_safe_area_probe(window),
             visual_viewport: window.visual_viewport(),
+            virtual_keyboard,
             dark_query: window.match_media(PREFERS_DARK_MEDIA_QUERY).ok().flatten(),
-            keyboard: RefCell::new(KeyboardTracker::new(tier, caps.has(WebCap::Touch))),
+            keyboard: RefCell::new(KeyboardTracker::new(
+                KeyboardTier::detect(caps, KeyboardMode::Auto),
+                caps.has(WebCap::Touch),
+            )),
             last: Cell::new(WindowEnv::INITIAL),
             pending: Cell::new(EnvSignals::NONE),
             deferred: Cell::new(deferred),
             active: Cell::new(true),
         });
+        state.apply_keyboard_mode(KeyboardMode::Auto);
 
         let mut routes: Vec<(web_sys::EventTarget, &'static str, EnvSignals)> = Vec::new();
         let mut route = |target: Option<web_sys::EventTarget>, name: &'static str, signals: EnvSignals| {
@@ -238,14 +324,19 @@ impl WindowEnvGuard {
         let target_of = |source: EnvEventSource| -> Option<web_sys::EventTarget> {
             match source {
                 EnvEventSource::Window => Some(window.clone().into()),
+                EnvEventSource::Document => window.document().map(Into::into),
                 EnvEventSource::VisualViewport => state.visual_viewport.clone().map(Into::into),
+                EnvEventSource::VirtualKeyboard => state.virtual_keyboard.clone(),
             }
         };
         for &(source, name) in SAFE_AREA_EVENTS {
             route(target_of(source), name, EnvSignals::SAFE_AREA);
         }
-        for &(source, name) in tier.event_sources() {
-            route(target_of(source), name, EnvSignals::KEYBOARD);
+        // Every tier's sources: the app may switch tiers through its keyboard mode.
+        for tier in KeyboardTier::ALL {
+            for &(source, name) in tier.event_sources() {
+                route(target_of(source), name, EnvSignals::KEYBOARD);
+            }
         }
         route(state.dark_query.clone().map(Into::into), "change", EnvSignals::COLOR_SCHEME);
 

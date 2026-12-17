@@ -3,8 +3,11 @@
 //! `[INV:canonical-viewport-meta]`.
 
 macro_rules! viewport_content {
+    ($widget:literal) => {
+        concat!("width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=", $widget)
+    };
     () => {
-        "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+        viewport_content!("resizes-content")
     };
 }
 
@@ -25,6 +28,26 @@ pub const VIEWPORT_META_CONTENT: &str = viewport_content!();
 /// `<meta name="color-scheme">` content: the page renders both schemes itself, so browsers never
 /// recolor it (Safari's automatic dark mode skips pages that declare a scheme).
 pub const COLOR_SCHEME_META_CONTENT: &str = color_scheme_content!();
+
+/// The `interactive-widget` viewport key: what an open soft keyboard resizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InteractiveWidget {
+    /// The layout viewport shrinks above the keyboard (the static default of every page).
+    ResizesContent,
+    /// Only the visual viewport shrinks; the page keeps its size and the keyboard overlays it.
+    ResizesVisual,
+}
+
+impl InteractiveWidget {
+    /// The full `<meta name="viewport">` content with this `interactive-widget` value; the web
+    /// runtime writes it when the app's keyboard mode differs from the static default.
+    pub const fn viewport_meta_content(self) -> &'static str {
+        match self {
+            Self::ResizesContent => viewport_content!("resizes-content"),
+            Self::ResizesVisual => viewport_content!("resizes-visual"),
+        }
+    }
+}
 
 /// Both meta tags, in the order pages carry them.
 pub const DOCUMENT_HEAD_META: &str = concat!(
@@ -51,5 +74,13 @@ mod tests {
             assert!(VIEWPORT_META_CONTENT.split(", ").any(|p| p == part), "{part}");
         }
         assert!(!VIEWPORT_META_CONTENT.contains('"') && !COLOR_SCHEME_META_CONTENT.contains('"'));
+        assert_eq!(InteractiveWidget::ResizesContent.viewport_meta_content(), VIEWPORT_META_CONTENT);
+    }
+
+    #[test]
+    fn interactive_widget_variants_differ_only_in_the_widget_key() {
+        let visual = InteractiveWidget::ResizesVisual.viewport_meta_content();
+        assert_eq!(visual, VIEWPORT_META_CONTENT.replace("resizes-content", "resizes-visual"));
+        assert_eq!(visual.matches("interactive-widget=").count(), 1);
     }
 }

@@ -11,6 +11,8 @@
 pub mod keyboard;
 #[cfg(target_arch = "wasm32")]
 mod live;
+#[cfg(target_arch = "wasm32")]
+mod reveal;
 #[cfg(test)]
 mod tests;
 

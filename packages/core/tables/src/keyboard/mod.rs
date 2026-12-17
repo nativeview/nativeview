@@ -1,9 +1,17 @@
-//! Cross-platform soft keyboard insets (`KeyboardInsets`), double-padding-free avoidance
-//! geometry (`effective_bottom_inset`), and Web `window.visualViewport` occlusion calculation.
+//! Cross-platform soft keyboard insets ([`KeyboardInsets`]), the app's keyboard presentation
+//! choice ([`KeyboardMode`]), double-padding-free avoidance geometry ([`effective_bottom_inset`]),
+//! and the browser keyboard geometry the web host derives insets from ([`browser`]).
 
-/// Minimum vertical visual-viewport occlusion (in logical CSS px) treated as a virtual keyboard
-/// rather than browser chrome or subpixel rounding jitter.
-pub const VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX: f32 = 80.0;
+pub mod browser;
+#[cfg(test)]
+mod tests;
+
+pub use browser::{
+    keyboard_insets_from_layout_resize, keyboard_insets_from_virtual_keyboard,
+    keyboard_insets_from_visual_viewport, keyboard_pan_to_undo, keyboard_reveal_limit, KeyboardRect,
+    KEYBOARD_DOCK_MIN_WIDTH_RATIO, KEYBOARD_DOCK_SLACK_PX, KEYBOARD_REVEAL_MARGIN_PX,
+    PINCH_ZOOM_SCALE, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+};
 
 use core::mem::{align_of, offset_of, size_of};
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
@@ -245,203 +253,37 @@ pub fn effective_bottom_inset(safe_area_bottom: f32, keyboard: KeyboardInsets) -
     safe.max(kb_height)
 }
 
-/// Derives [`KeyboardInsets`] from browser `window.innerHeight` and `window.visualViewport`
-/// (`height`, `offsetTop`, `scale`) geometry.
-///
-/// Ignores pinch-zoomed viewports (`visual_scale > 1.05`) and minor chrome/rounding deltas below
-/// [`VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX`].
-#[inline]
-pub fn keyboard_insets_from_visual_viewport(
-    layout_height: f32,
-    visual_height: f32,
-    visual_offset_top: f32,
-    visual_scale: f32,
-) -> KeyboardInsets {
-    if !layout_height.is_finite()
-        || !visual_height.is_finite()
-        || layout_height <= 0.0
-        || visual_height <= 0.0
-    {
-        return KeyboardInsets::HIDDEN;
-    }
-    if visual_scale.is_finite() && visual_scale > 1.05 {
-        return KeyboardInsets::HIDDEN;
-    }
-    let offset = if visual_offset_top.is_finite() {
-        visual_offset_top.max(0.0)
-    } else {
-        0.0
-    };
-    let occluded = (layout_height - (visual_height + offset)).max(0.0);
-    if occluded >= VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX {
-        KeyboardInsets::new(occluded, 0, KeyboardInsetFlags::VISIBLE)
-    } else {
-        KeyboardInsets::HIDDEN
-    }
+/// How an app wants the soft keyboard to meet its surface.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum KeyboardMode {
+    /// The host picks: overlay where the platform reports the keyboard's exact geometry (iOS,
+    /// Chromium's VirtualKeyboard API), resize elsewhere.
+    #[default]
+    Auto,
+    /// The keyboard covers the bottom of the surface; [`KeyboardInsets`] report the covered height
+    /// and `KeyboardAvoidingView` / [`effective_bottom_inset`] lift content above it.
+    Overlay,
+    /// The platform shrinks the surface above the keyboard; visible [`KeyboardInsets`] carry
+    /// [`KeyboardInsetFlags::OS_ADJUSTS_RESIZE`] so content is not lifted twice.
+    Resize,
 }
 
-/// Derives [`KeyboardInsets`] for a browser that resizes the layout viewport when the soft keyboard
-/// opens (`interactive-widget=resizes-content`): the keyboard covers `baseline_height -
-/// layout_height`, where `baseline_height` is the tallest layout height seen at the current width.
-///
-/// The surface already sits above the keyboard, so a visible result carries
-/// [`KeyboardInsetFlags::OS_ADJUSTS_RESIZE`]. Shrinks below
-/// [`VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX`] (browser toolbars) report hidden.
-#[inline]
-pub fn keyboard_insets_from_layout_resize(baseline_height: f32, layout_height: f32) -> KeyboardInsets {
-    if !baseline_height.is_finite() || !layout_height.is_finite() || layout_height <= 0.0 {
-        return KeyboardInsets::HIDDEN;
-    }
-    let shrink = baseline_height - layout_height;
-    if shrink >= VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX {
-        KeyboardInsets::new(
-            shrink,
-            0,
-            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
-        )
-    } else {
-        KeyboardInsets::HIDDEN
-    }
-}
+impl KeyboardMode {
+    /// Every mode.
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Overlay, Self::Resize];
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn effective_bottom_inset_prevents_double_padding_and_home_indicator_sum() {
-        // Keyboard closed -> respects bottom safe area regardless of resize mode.
-        assert_eq!(effective_bottom_inset(34.0, KeyboardInsets::HIDDEN), 34.0);
-        let closed_resize = KeyboardInsets::new(0.0, 0, KeyboardInsetFlags::OS_ADJUSTS_RESIZE);
-        assert_eq!(effective_bottom_inset(24.0, closed_resize), 24.0);
-
-        // Stale non-zero height while visible == false is ignored.
-        let stale_closed =
-            KeyboardInsets::new(310.0, 250, KeyboardInsetFlags::INTERACTIVE_DISMISS);
-        assert_eq!(effective_bottom_inset(34.0, stale_closed), 34.0);
-        let stale_closed_resize = KeyboardInsets::new(
-            310.0,
-            250,
-            KeyboardInsetFlags::INTERACTIVE_DISMISS | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
-        );
-        assert_eq!(effective_bottom_inset(24.0, stale_closed_resize), 24.0);
-
-        // iOS / edge-to-edge overlay: max(safe_area_bottom, keyboard.height), NEVER sum!
-        let ios_open = KeyboardInsets::new(
-            336.0,
-            250,
-            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
-        );
-        assert_eq!(effective_bottom_inset(34.0, ios_open), 336.0);
-        assert_eq!(ios_open.effective_bottom_inset(34.0), 336.0);
-
-        // iOS interactive drag-dismiss below home-indicator height smoothly floors at safe area.
-        let ios_dragging = KeyboardInsets::new(
-            18.0,
-            0,
-            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
-        );
-        assert_eq!(effective_bottom_inset(34.0, ios_dragging), 34.0);
-
-        // Android adjustResize: zero double-padding when keyboard is open.
-        let android_open = KeyboardInsets::new(
-            300.0,
-            200,
-            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
-        );
-        assert!(android_open.os_adjusts_resize());
-        assert_eq!(effective_bottom_inset(24.0, android_open), 0.0);
-
-        // Non-finite, negative & zero-height show notifications normalize to hidden (`!visible()`, RN #59559).
-        let zero_show = KeyboardInsets::new(
-            0.0,
-            250,
-            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
-        );
-        assert_eq!(zero_show.height, 0.0);
-        assert!(!zero_show.visible());
-        assert!(zero_show.interactive_dismiss());
-        assert_eq!(effective_bottom_inset(34.0, zero_show), 34.0);
-
-        let mut raw_empty_show = [0u8; 8];
-        raw_empty_show[4..6].copy_from_slice(&250u16.to_le_bytes());
-        raw_empty_show[6..8].copy_from_slice(&KeyboardInsetFlags::VISIBLE.bits().to_le_bytes());
-        let decoded_empty = KeyboardInsets::from_le_bytes(raw_empty_show);
-        assert_eq!(decoded_empty.height, 0.0);
-        assert!(!decoded_empty.visible());
-
-        assert_eq!(
-            effective_bottom_inset(
-                f32::NAN,
-                KeyboardInsets::new(-10.0, 0, KeyboardInsetFlags::VISIBLE),
-            ),
-            0.0
-        );
-        assert_eq!(
-            effective_bottom_inset(
-                -5.0,
-                KeyboardInsets::new(f32::INFINITY, 0, KeyboardInsetFlags::VISIBLE),
-            ),
-            0.0
-        );
-
-        // Canonical 8-byte LE wire roundtrip truncates unknown reserved bits.
-        let wire = ios_open.to_le_bytes();
-        assert_eq!(KeyboardInsets::from_le_bytes(wire), ios_open);
-        let mut polluted = wire;
-        polluted[7] = 0xFF;
-        assert_eq!(KeyboardInsets::from_le_bytes(polluted), ios_open);
-    }
-
-    #[test]
-    fn visual_viewport_derivation_handles_keyboard_chrome_and_pinch_zoom() {
-        // Mobile Safari keyboard opens: layout=844, visual=508 -> occluded=336px.
-        let kb = keyboard_insets_from_visual_viewport(844.0, 508.0, 0.0, 1.0);
-        assert!(kb.visible());
-        assert!(!kb.os_adjusts_resize());
-        assert_eq!(kb.height, 336.0);
-
-        // Account for visualViewport.offsetTop when scrolled.
-        let kb_scrolled = keyboard_insets_from_visual_viewport(844.0, 508.0, 20.0, 1.0);
-        assert!(kb_scrolled.visible());
-        assert_eq!(kb_scrolled.height, 316.0);
-
-        // Small URL-bar delta (< 80px) does not falsely report a keyboard.
-        assert_eq!(
-            keyboard_insets_from_visual_viewport(844.0, 790.0, 0.0, 1.0),
-            KeyboardInsets::HIDDEN
-        );
-
-        // Pinch-zoom shrinks visualViewport.height without opening a keyboard.
-        assert_eq!(
-            keyboard_insets_from_visual_viewport(844.0, 422.0, 0.0, 2.0),
-            KeyboardInsets::HIDDEN
-        );
-    }
-
-    #[test]
-    fn layout_resize_derivation_reports_os_adjusted_keyboard() {
-        // Chrome Android `resizes-content`: 852 -> 516 layout height = 336px keyboard.
-        let kb = keyboard_insets_from_layout_resize(852.0, 516.0);
-        assert!(kb.visible() && kb.os_adjusts_resize());
-        assert_eq!(kb.height, 336.0);
-        // The surface already shrank, so sticky bottom UI adds nothing.
-        assert_eq!(effective_bottom_inset(34.0, kb), 0.0);
-
-        // Exactly the threshold counts; toolbar-sized shrinks do not.
-        assert!(keyboard_insets_from_layout_resize(852.0, 852.0 - VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX).visible());
-        assert_eq!(keyboard_insets_from_layout_resize(852.0, 796.0), KeyboardInsets::HIDDEN);
-        // Growth past the baseline, zero, negative and non-finite inputs are hidden.
-        for (base, layout) in [
-            (852.0, 900.0),
-            (852.0, 0.0),
-            (852.0, -10.0),
-            (f32::NAN, 500.0),
-            (852.0, f32::NAN),
-            (f32::INFINITY, 500.0),
-            (852.0, f32::INFINITY),
-        ] {
-            assert_eq!(keyboard_insets_from_layout_resize(base, layout), KeyboardInsets::HIDDEN, "{base} {layout}");
+    /// The lowercase name (`auto`, `overlay`, `resize`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Overlay => "overlay",
+            Self::Resize => "resize",
         }
+    }
+
+    /// The mode named `name` (see [`Self::name`]), ASCII case-insensitive.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(name.trim()))
     }
 }

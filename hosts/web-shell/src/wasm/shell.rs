@@ -145,6 +145,7 @@ delegate_wasm!(WebAppController, inner, {
     clear_snapshot() -> ();
     keyboard_inset_height() -> f32;
     keyboard_visible() -> bool;
+    keyboard_os_resize() -> bool;
     dispatch_viewport_resize(w: f32, h: f32) -> Result<bool, JsValue>;
     dispatch_keydown(key: &str, meta: bool, ctrl: bool) -> Result<bool, JsValue>;
     set_suspended(paused: bool) -> ();
@@ -160,6 +161,12 @@ delegate_wasm!(WebAppController, inner, {
 
 #[wasm_bindgen]
 impl WebAppController {
+    /// The browser signal the soft keyboard is read from (`virtual-keyboard`, `visual-viewport`).
+    pub fn keyboard_tier(&self) -> String { self.inner.keyboard_tier().to_owned() }
+    /// Applies a soft-keyboard mode by name (`auto`, `overlay`, `resize`); `false` for unknown names.
+    pub fn set_keyboard_mode(&self, name: &str) -> bool {
+        nativeview_tables::keyboard::KeyboardMode::from_name(name).map(|m| self.inner.set_keyboard_mode(m)).is_some()
+    }
     #[cfg(feature = "inspector")]
     pub fn inspector_flags(&self) -> u8 { self.inner.session().borrow().backend().inspector_flags().bits() }
     #[cfg(feature = "inspector")]

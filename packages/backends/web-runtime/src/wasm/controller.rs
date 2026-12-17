@@ -227,6 +227,23 @@ impl WebSurfaceController {
         self.window_env.keyboard().visible()
     }
 
+    /// Whether the last delivered `KeyboardInsets` say the browser resized the page above the
+    /// keyboard (`OS_ADJUSTS_RESIZE`).
+    pub fn keyboard_os_resize(&self) -> bool {
+        self.window_env.keyboard().os_adjusts_resize()
+    }
+
+    /// Applies the app's soft-keyboard presentation (document-wide: the VirtualKeyboard API's
+    /// `overlaysContent` or the viewport meta's `interactive-widget`) and re-samples the keyboard.
+    pub fn set_keyboard_mode(&self, mode: nativeview_tables::keyboard::KeyboardMode) {
+        self.window_env.set_keyboard_mode(mode, &self.session, &self.async_wake);
+    }
+
+    /// The browser signal the keyboard is read from (`virtual-keyboard` or `visual-viewport`).
+    pub fn keyboard_tier(&self) -> &'static str {
+        self.window_env.keyboard_tier().name()
+    }
+
     /// Returns `true` when the lazy per-node `ResizeObserver` is currently active on this surface.
     pub fn has_layout_observer(&self) -> bool {
         self.session.borrow().backend().has_layout_observer()
