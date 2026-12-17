@@ -12,7 +12,9 @@ use nativeview_mdx::{Block, Inline};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, UserSelect};
 use nativeview_ui::{Separator, link_href_modifier, use_theme, with_subtle_nav_states};
-use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
+use nativeview_view::{
+    AnyView, AriaProps, MountBudget, Node, ProgressiveMount, Text, View, component,
+};
 
 use crate::code_block::CodeBlockView;
 use crate::components::ComponentBlockView;
@@ -29,7 +31,30 @@ use list::ListView;
 use table::TableView;
 use tasks::task_offsets;
 
+fn block_contains_anchor(block: &Block, target: &str) -> bool {
+    match block {
+        Block::Heading { id, .. } => id == target,
+        Block::Blockquote { blocks, .. } => blocks.iter().any(|b| block_contains_anchor(b, target)),
+        Block::List { items, .. } => items
+            .iter()
+            .any(|item| item.blocks.iter().any(|b| block_contains_anchor(b, target))),
+        _ => false,
+    }
+}
+
+fn find_anchor_block_index(blocks: &[Block], anchor: &str) -> Option<usize> {
+    let target = anchor.trim().trim_start_matches('#');
+    if target.is_empty() {
+        return None;
+    }
+    blocks.iter().position(|b| block_contains_anchor(b, target))
+}
+
 /// Renders an ordered list of [`Block`] AST nodes with stable scope keys.
+///
+/// Long documents mount progressively via [`ProgressiveMount`] (first 16 blocks on Frame 1,
+/// streaming remaining blocks across follow-up frames) while `#anchor` deep links mount
+/// synchronously through the target heading on Frame 1 and SSR mounts 100% eagerly.
 #[component]
 pub fn BlocksView(
     /// Ordered block AST nodes.
@@ -40,18 +65,28 @@ pub fn BlocksView(
     /// (`0` for a document root); nested renderers pass each subtree its exact offset.
     #[prop(default)]
     task_base: usize,
+    /// Optional `#anchor` heading ID to mount synchronously through on Frame 1.
+    #[prop(default)]
+    ensure_anchor: Option<String>,
+    /// Optional explicit [`MountBudget`] overriding the context default.
+    #[prop(default)]
+    budget: Option<MountBudget>,
 ) -> impl View {
     // Resolve the document's prose slots once for every descendant (no-op inside `MarkdownView`).
     let _ = use_prose_cx();
+    let ensure_idx = ensure_anchor
+        .as_deref()
+        .and_then(|a| find_anchor_block_index(&blocks, a));
     let bases = task_offsets(task_base, blocks.iter().map(slice::from_ref));
-    let children: Vec<AnyView> = blocks
-        .into_iter()
-        .zip(bases)
-        .enumerate()
-        .map(|(idx, (block, base))| {
-            AnyView::new(BlockView::new(block, format!("{scope_prefix}-{idx}"), base))
-        })
-        .collect();
+    let items: Vec<(Block, usize)> = blocks.into_iter().zip(bases).collect();
+    let mut progressive = ProgressiveMount::new(items, move |(block, base), idx| {
+        AnyView::new(BlockView::new(block, format!("{scope_prefix}-{idx}"), base))
+    })
+    .ensure_index(ensure_idx)
+    .estimated_item_height(48.0);
+    if let Some(b) = budget {
+        progressive = progressive.budget(b);
+    }
     Node::new()
         .style(move || {
             TypedStyle::new()
@@ -59,7 +94,7 @@ pub fn BlocksView(
                 .flex_col()
                 .gap(use_theme().scaled_control_px(14.0))
         })
-        .children(children)
+        .child(progressive)
 }
 
 #[component]

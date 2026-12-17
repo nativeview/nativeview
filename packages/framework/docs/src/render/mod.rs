@@ -277,6 +277,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         })
         .map(|m| m.slug.clone());
 
+    let active_anchor = state.with_untracked(|s| s.active_anchor.clone());
     let body = if let Some(demo_id) = auto_showcase_demo {
         let split_idx = body_blocks
             .iter()
@@ -286,6 +287,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         let rest_blocks = lead_blocks.split_off(split_idx);
         let showcase = PlatformShowcase::new(demo_id)
             .title(Some(format!("{page_title} across platforms")));
+        let lead_anchor = active_anchor.clone();
         AnyView::new(
             Node::new()
                 .style(move || {
@@ -297,14 +299,15 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                 })
                 .child((!lead_blocks.is_empty()).then(|| {
                     BlocksView::new(lead_blocks, format!("{scope_prefix}-lead"))
+                        .ensure_anchor(lead_anchor)
                 }))
                 .child(showcase)
                 .child((!rest_blocks.is_empty()).then(|| {
-                    BlocksView::new(rest_blocks, scope_prefix)
+                    BlocksView::new(rest_blocks, scope_prefix).ensure_anchor(active_anchor)
                 })),
         )
     } else {
-        AnyView::new(BlocksView::new(body_blocks, scope_prefix))
+        AnyView::new(BlocksView::new(body_blocks, scope_prefix).ensure_anchor(active_anchor))
     };
     let body = match stage {
         Some(stage_id) => {

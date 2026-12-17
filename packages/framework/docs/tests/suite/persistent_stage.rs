@@ -16,9 +16,10 @@ use nativeview_docs::{
 };
 use nativeview_mdx::{CompileOptions, SiteSource, compile_site};
 use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
-use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::TextContent;
 use nativeview_view::{Node, ReactiveSurface, Text};
+
+use crate::common::find_visible_test_id_where;
 
 struct StageHarness {
     surface: ReactiveSurface,
@@ -44,7 +45,7 @@ impl StageHarness {
     }
 
     fn find(&self, test_id: &str) -> Option<NodeId> {
-        self.surface.store().find_by_test_id(test_id)
+        find_visible_test_id_where(self.surface.store(), |tid| tid == test_id)
     }
 
     fn text_of(&self, test_id: &str) -> String {

@@ -28,7 +28,7 @@ use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, dump_scope_subtree,
     in_scope, untrack, with_scope_snapshot, ScopeId, Signal,
 };
-use nativeview_router::DEFAULT_SNAPSHOT_LRU_CAPACITY;
+use nativeview_router::{KeepAliveSwitch, DEFAULT_SNAPSHOT_LRU_CAPACITY};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
@@ -317,30 +317,33 @@ fn DocsShellRoot() -> impl View {
         move || state.current_custom_page().is_some(),
         move |is_custom: &bool| {
             if *is_custom {
-                AnyView::new(Match::new(
-                    move || state.active_route(),
-                    move |route: &DocsRoute| {
-                        let rendered = state
-                            .with_untracked(|s| s.custom_pages.get(route.as_str()).cloned())
-                            .map_or_else(AnyView::empty, |render_fn| render_fn());
-                        page_scroll(Node::new(), state)
-                            .test_id("docs-custom-scroll")
-                            .aria(AriaProps::new().role(AriaRole::Main))
-                            .style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .flex_grow(1.0)
-                                    .flex_shrink(1.0)
-                                    .min_height_px(0.0)
-                                    .width_pct(100.0)
-                                    .height_pct(100.0)
-                                    .flex_col()
-                                    .align_items(FlexAlign::Center)
-                                    .bg(theme.surface.canvas)
-                            })
-                            .child(rendered)
-                    },
-                ))
+                AnyView::new(
+                    KeepAliveSwitch::new(
+                        move || state.active_route(),
+                        move |route: &DocsRoute| {
+                            let rendered = state
+                                .with_untracked(|s| s.custom_pages.get(route.as_str()).cloned())
+                                .map_or_else(AnyView::empty, |render_fn| render_fn());
+                            page_scroll(Node::new(), state)
+                                .test_id("docs-custom-scroll")
+                                .aria(AriaProps::new().role(AriaRole::Main))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .flex_grow(1.0)
+                                        .flex_shrink(1.0)
+                                        .min_height_px(0.0)
+                                        .width_pct(100.0)
+                                        .height_pct(100.0)
+                                        .flex_col()
+                                        .align_items(FlexAlign::Center)
+                                        .bg(theme.surface.canvas)
+                                })
+                                .child(rendered)
+                        },
+                    )
+                    .max_entries(6),
+                )
             } else {
                 let container_style = article_container_style;
                 let toc_enabled_mobile = move || {

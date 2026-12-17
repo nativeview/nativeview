@@ -1,6 +1,5 @@
 //! Shared fixture site and headless test harness for `nativeview-docs` integration tests.
 
-use nativeview_tables::TestIdExt;
 use std::sync::Arc;
 
 use nativeview_abi::{
@@ -13,8 +12,8 @@ use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Responsive, ResponsiveRules, TextContent,
-    Visual,
+    Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Display, Layout, Responsive,
+    ResponsiveRules, TextContent, Visual,
 };
 use nativeview_view::{component, AriaProps, Node, ReactiveSurface, Text, View};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
@@ -195,6 +194,40 @@ pub fn build_playgrounds() -> Arc<PlaygroundRegistry> {
     Arc::new(reg)
 }
 
+pub fn find_visible_test_id_where(
+    store: &nativeview_store::NodeStore,
+    pred: impl Fn(&str) -> bool,
+) -> Option<NodeId> {
+    fn is_in_hidden_subtree(store: &nativeview_store::NodeStore, mut id: NodeId) -> bool {
+        loop {
+            if store
+                .try_row::<Layout>(id)
+                .is_some_and(|l| l.display() == Display::None)
+            {
+                return true;
+            }
+            let Some(parent) = store.parent(id) else {
+                return false;
+            };
+            id = parent;
+        }
+    }
+
+    let mut hidden_fallback = None;
+    for id in store.live_nodes() {
+        if store
+            .try_row::<DebugId>(id)
+            .is_some_and(|d| pred(d.test_id()))
+        {
+            if !is_in_hidden_subtree(store, id) {
+                return Some(id);
+            }
+            hidden_fallback.get_or_insert(id);
+        }
+    }
+    hidden_fallback
+}
+
 pub struct DocsHarness {
     pub surface: ReactiveSurface,
     pub backend: HeadlessBackend,
@@ -326,7 +359,7 @@ impl DocsHarness {
     }
 
     pub fn maybe_find(&self, tid: &str) -> Option<NodeId> {
-        self.surface.store().find_by_test_id(tid)
+        self.find_matching(|candidate| candidate == tid)
     }
 
     pub fn find(&self, tid: &str) -> NodeId {
@@ -350,7 +383,7 @@ impl DocsHarness {
     }
 
     pub fn find_matching(&self, pred: impl Fn(&str) -> bool) -> Option<NodeId> {
-        self.surface.store().find_by_test_id_where(pred)
+        find_visible_test_id_where(self.surface.store(), pred)
     }
 
     pub fn bg(&self, id: NodeId) -> ColorRgba {

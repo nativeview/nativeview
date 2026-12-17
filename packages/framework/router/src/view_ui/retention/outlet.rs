@@ -128,33 +128,23 @@ impl<R: Routable> RetainedOutlet<R> {
     fn mount_retained_stack(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let outlet_scope = current_scope_id();
         let nav = self.nav;
-        let renderer = self.renderer;
-        let policy = self.policy;
         let edge_swipe_enabled = self.edge_swipe_enabled;
         let gesture = self.gesture;
-        let wrap_devtools = self.wrap_devtools;
-
         let slots_view = RetainedStackSlots {
             outlet_scope,
             nav,
-            renderer,
-            policy,
+            renderer: self.renderer,
+            policy: self.policy,
             edge_swipe_enabled,
             gesture,
-            wrap_devtools,
+            wrap_devtools: self.wrap_devtools,
         };
-
         if edge_swipe_enabled {
             crate::view_ui::back::wrap_edge_swipe_container(nav, gesture, AnyView::new(slots_view))
                 .mount(cx, target);
         } else {
             Node::new()
-                .style(
-                    TypedStyle::new()
-                        .position_relative()
-                        .width_pct(100.0)
-                        .height_pct(100.0),
-                )
+                .style(TypedStyle::new().position_relative().width_pct(100.0).height_pct(100.0))
                 .child(slots_view)
                 .mount(cx, target);
         }

@@ -5,6 +5,7 @@
 //! column while the live stage stays mounted uninterrupted.
 
 use nativeview_reactive::{on_cleanup, provide_context};
+use nativeview_router::KeepAliveSwitch;
 use nativeview_style::TypedStyle;
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, Match, Node, Show, Text, View, component};
@@ -20,9 +21,10 @@ use crate::state::{DocsState, StageSlot, try_use_stage_context, use_docs_state};
 use crate::tokens::{card_radius, surface};
 
 /// Swaps the active reading-column page (API page, compiled MDX article, or empty-route notice)
-/// whenever `state.active_route()` changes, without touching any enclosing persistent stage.
+/// whenever `state.active_route()` changes, caching up to 6 recently viewed pages via
+/// [`KeepAliveSwitch`] (`Display::None` + suspended scope) without touching any persistent stage.
 fn reading_column_view(state: DocsState) -> AnyView {
-    let article_view = Match::new(
+    let article_view = KeepAliveSwitch::new(
         move || (state.active_route(), state.signals.api_index_rev().get()),
         move |_: &(DocsRoute, u64)| {
             if state.with_untracked(|s| s.is_api_route()) {
@@ -54,7 +56,8 @@ fn reading_column_view(state: DocsState) -> AnyView {
                 ))
             }
         },
-    );
+    )
+    .max_entries(6);
 
     AnyView::new((
         article_view,
