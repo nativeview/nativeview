@@ -404,7 +404,21 @@ impl<A: DesktopApp> DesktopSession<A> {
                 self.last_font_scale_x1000 = Some(*fs);
             }
         }
-        let app_handled = self.app.dispatch_host_event(event);
+        let mut app_handled = self.app.dispatch_host_event(event);
+        if let DesktopHostEvent::DirectEvent { reduce_animations: Some(rm), .. } = event {
+            // The OS preference also reaches the app's `ReducedMotion` trait, which declarative
+            // motion (presence, content transitions) reads to swap movement for a cross-fade.
+            const LEN: usize = match nativeview_abi::single_record_batch_len(4) { Some(n) => n, None => 0 };
+            let mut buf = [0u8; LEN];
+            if let Ok(batch) = nativeview_abi::encode_single_push_into(
+                &mut buf,
+                nativeview_abi::NV_SERVICE_WINDOW,
+                nativeview_abi::NV_EVENT_WINDOW_REDUCED_MOTION,
+                &u32::from(*rm).to_le_bytes(),
+            ) {
+                app_handled |= self.app.dispatch_host_batch(batch);
+            }
+        }
         if scale_invalidated && !app_handled {
             let _ = self.replica.commit_changes(&ChangeSet::default());
         }

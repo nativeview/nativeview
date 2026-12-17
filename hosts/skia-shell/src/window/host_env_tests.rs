@@ -56,3 +56,20 @@ fn skia_shell_reports_its_registered_tables_and_native_gets_only_those_leaves() 
     assert!(!native_select(store, "adaptive"), "ADAPTIVE on Skia draws the select");
     assert!(native_select(store, "native"), "NATIVE gets the nv.select leaf Skia realizes");
 }
+
+#[test]
+fn os_reduced_motion_reaches_the_apps_reduced_motion_trait() {
+    use nativeview_interop::traits::ReducedMotion;
+    use nativeview_system_env::ThemeSnapshot;
+
+    let _lock = DIRECT_REGISTRY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || Node::new().child(select("s")));
+    let mut host = DesktopWindowHost::new_runtime_app_with_bridge(app, DesktopPreviewOptions::default(), SkiaHostServices::new())
+        .expect("skia shell host");
+
+    for os in [true, false] {
+        let theme = ThemeSnapshot { reduced_motion: os, ..Default::default() };
+        let _ = host.session_mut().dispatch_host_event(&crate::services::theme_to_host_event(theme));
+        assert_eq!(host.session().app().app().traits().peek::<ReducedMotion>(), os, "declarative motion follows the OS preference");
+    }
+}
