@@ -331,10 +331,10 @@ fn html_invoker_preserves_html_semantics_and_form_clears_action_target() {
                 form_tgt.set(None);
             })
             .child(Text("Clear"));
-        let keep_button_sem = ModifierList::new().with(table_fn(|tx, node| {
+        let keep_button_sem = || table_fn(|tx, node| {
             tx.edit::<HtmlSemantics>(node)
                 .element(Some(SemanticElement::Button));
-        }));
+        });
         view! {
             ThemeProvider(theme: Theme::LIGHT) {
                 Col {
@@ -594,14 +594,14 @@ fn switch_runtime_disabled_guard_and_checkbox_action_parity() {
                     Checkbox(
                         test_id: "cb-inert",
                         checked: CheckboxState::Unchecked,
-                        action: ToggleAction::from_modifier(link_href_modifier("nv://cb-inert")),
+                        action: ToggleAction::from_modifier(|| link_href_modifier("nv://cb-inert")),
                     )
                     Checkbox(
                         test_id: "cb-dual",
                         checked: cb_checked,
                         disabled: cb_disabled,
                         action: ToggleAction::new(
-                            link_href_modifier("nv://cb-dual"),
+                            || link_href_modifier("nv://cb-dual"),
                             move |next: bool| {
                                 cb_checked.set(CheckboxState::from(next));
                                 cb_log.with_mut(|v| v.push(next));

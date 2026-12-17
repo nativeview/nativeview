@@ -53,7 +53,7 @@ fn ui_controls_in_widget_batch_session_emit_tables_without_in_process_listeners(
                 .test_id("ui-batch-btn")
                 .variant(ButtonVariant::Primary)
                 .size(ButtonSize::Sm)
-                .action(PressAction::from_modifier(widget_action_effect(
+                .action(PressAction::from_modifier(move || widget_action_effect(
                     move || {
                         let id = entry.with(|e| e.effective_epoch_s as u64);
                         quick_complete(id)
@@ -66,7 +66,7 @@ fn ui_controls_in_widget_batch_session_emit_tables_without_in_process_listeners(
                 .test_id("ui-batch-switch")
                 .checked(move || entry.with(|e| !e.state_bytes.is_empty() && e.state_bytes[0] != 0))
                 .label("Done")
-                .action(ToggleAction::from_modifier(
+                .action(ToggleAction::from_modifier(move ||
                     widget_toggle_action_for_domain::<TodoState>(set_todo_done(42)),
                 ))
                 .build();
@@ -192,7 +192,7 @@ fn ui_controls_in_app_mode_dispatch_domain_and_dual_mode_actions_and_respect_dis
 
         let domain_btn = Button::builder()
             .test_id("app-domain-btn")
-            .action(PressAction::from_modifier(
+            .action(PressAction::from_modifier(move ||
                 widget_press_action_for_domain::<TodoState>(quick_complete(7)),
             ))
             .children(AnyView::new(Text("Domain Complete")))
@@ -202,7 +202,7 @@ fn ui_controls_in_app_mode_dispatch_domain_and_dual_mode_actions_and_respect_dis
         let dual_btn = Button::builder()
             .test_id("app-dual-btn")
             .action(PressAction::new(
-                widget_press_action(quick_complete(8)),
+                || widget_press_action(quick_complete(8)),
                 move |()| dp.set(dp.get() + 1),
             ))
             .children(AnyView::new(Text("Dual Complete")))
@@ -213,7 +213,7 @@ fn ui_controls_in_app_mode_dispatch_domain_and_dual_mode_actions_and_respect_dis
             .test_id("app-disabled-btn")
             .disabled(true)
             .action(PressAction::new(
-                widget_press_action(quick_complete(9)),
+                || widget_press_action(quick_complete(9)),
                 move |()| dis_b.set(dis_b.get() + 1),
             ))
             .children(AnyView::new(Text("Disabled")))
@@ -223,7 +223,7 @@ fn ui_controls_in_app_mode_dispatch_domain_and_dual_mode_actions_and_respect_dis
             .test_id("app-domain-switch")
             .checked(move || domain_sig.with(|s| s.done))
             .label("Domain Switch")
-            .action(ToggleAction::from_modifier(
+            .action(ToggleAction::from_modifier(move ||
                 widget_toggle_action_for_domain::<TodoState>(set_todo_done(7)),
             ))
             .build();
@@ -234,7 +234,7 @@ fn ui_controls_in_app_mode_dispatch_domain_and_dual_mode_actions_and_respect_dis
             .checked(move || domain_sig.with(|s| s.done))
             .label("Dual Switch")
             .action(ToggleAction::new(
-                widget_toggle_action(set_todo_done(8)),
+                || widget_toggle_action(set_todo_done(8)),
                 move |next| dt.set(Some(next)),
             ))
             .build();

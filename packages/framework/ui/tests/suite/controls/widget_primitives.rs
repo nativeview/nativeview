@@ -267,11 +267,11 @@ fn button_guards_inert_event_click_and_composes_press_action_with_modifiers() {
     LOG.with(|l| l.borrow_mut().clear());
 
     fn app() -> impl View {
-        let action_both = PressAction::new(link_mod("nv://action-both"), |()| {
+        let action_both = PressAction::new(|| link_mod("nv://action-both"), |()| {
             LOG.with(|l| l.borrow_mut().push("action-both"));
         });
-        let action_table_only = PressAction::from_modifier(link_mod("nv://table-only"));
-        let icon_action = PressAction::new(link_mod("nv://icon-action"), |()| {
+        let action_table_only = PressAction::from_modifier(|| link_mod("nv://table-only"));
+        let icon_action = PressAction::new(|| link_mod("nv://icon-action"), |()| {
             LOG.with(|l| l.borrow_mut().push("icon-action"));
         });
 
@@ -283,7 +283,7 @@ fn button_guards_inert_event_click_and_composes_press_action_with_modifiers() {
                 Button(
                     test_id: "btn-table-only",
                     action: action_table_only,
-                    with: z_index_list(7),
+                    with: || z_index_list(7),
                 ) {
                     Text("Declarative")
                 }
@@ -291,14 +291,14 @@ fn button_guards_inert_event_click_and_composes_press_action_with_modifiers() {
                     test_id: "btn-both",
                     on_press: move |()| LOG.with(|l| l.borrow_mut().push("on-press")),
                     action: action_both,
-                    with: z_index_list(9),
+                    with: || z_index_list(9),
                 ) {
                     Text("Run")
                 }
                 Button(
                     test_id: "btn-disabled",
                     disabled: true,
-                    action: PressAction::new(link_mod("nv://disabled"), |()| {
+                    action: PressAction::new(|| link_mod("nv://disabled"), |()| {
                         LOG.with(|l| l.borrow_mut().push("disabled"));
                     }),
                 ) {
@@ -440,10 +440,10 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
         let checked = Signal::new(false);
         let toggle_tint = ColorRgba::rgb(52, 199, 89);
 
-        let dual_action = ToggleAction::new(link_mod("nv://toggle-dual"), move |next: bool| {
+        let dual_action = ToggleAction::new(|| link_mod("nv://toggle-dual"), move |next: bool| {
             TOGGLES.with(|t| t.borrow_mut().push(("action", next)));
         });
-        let table_only_action = ToggleAction::from_modifier(link_mod("nv://toggle-only"));
+        let table_only_action = ToggleAction::from_modifier(|| link_mod("nv://toggle-only"));
 
         let sw_dual = Switch::builder()
             .test_id("sw-dual")
@@ -455,7 +455,7 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
                 checked.set(next);
             })
             .action(dual_action)
-            .with(z_index_list(11))
+            .with(|| z_index_list(11))
             .build();
 
         #[cfg(feature = "overlays")]
@@ -482,7 +482,7 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
                 TOGGLES.with(|t| t.borrow_mut().push(("disabled-switch", next)));
             })
             .action(table_only_action)
-            .with(z_index_list(4))
+            .with(|| z_index_list(4))
             .build();
 
         ThemeProvider::builder()

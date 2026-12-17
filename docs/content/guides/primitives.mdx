@@ -46,7 +46,25 @@ A control only shows its OS-native leaf when the host it runs in can render that
 - Popovers ask for an OS popover window (`OverlayPresentation::Native`) only when the host declares one (`NV_HOST_CAP_NATIVE_OVERLAY`). AppKit (`NSPopover`) and UIKit (`UIPopoverPresentationController`) declare it; on every other host the popover draws its own background and border. `ContextMenu` shows the OS menu only on hosts that declare `nv.context_menu`.
 - With no host report at all (unit tests, server rendering), every control draws itself.
 
-A custom control with its own native leaf resolves its mode the same way with `use_leaf_presentation_mode::<Table>(policy)`, where `Table` is the leaf's node table. An anchored panel of your own resolves its `Overlay` presentation with `use_overlay_presentation(policy)`, and draws its chrome when that returns `OverlayPresentation::Inline`. Any other control passes the host keys of its native leaf and native popup to `PresentationCaps::declared_by_host(leaf, popup)` and resolves with `use_presentation_mode(policy, caps)`.
+The decision follows changes after mount. When the host's report arrives after the first frame (an `nv://pair` session whose host connects later, or a host that reports late), or when a `PresentationPolicyProvider` policy or a control's `presentation` prop is reactive and changes, mounted controls switch between their native leaf and their own drawing. Values you pass in (`value`, `checked`) carry over to the new rendering, and keyboard focus moves to the control that replaced the focused one. When the host report is already there at mount, the first frame shows the final rendering, with no intermediate frame.
+
+Because such a control can mount its root more than once, the switching controls (`Select`, `SegmentedControl`, `Switch`, `Checkbox`, `Slider`, `Stepper`, `Button`, `DatePicker`, `TimePicker`) take `with:` as a closure that builds the modifiers, and `PressAction` / `ToggleAction` take a closure that builds their node modifier:
+
+```rust title="Modifiers and actions on a control that switches presentation"
+view! {
+    Switch(
+        test_id: "lamp",
+        with: || table_fn(|tx, node| {
+            tx.edit::<Visual>(node).z_index(Some(4));
+        }),
+        action: ToggleAction::from_modifier(|| {
+            widget_toggle_action_for_domain::<LampDomain>(set_power())
+        }),
+    )
+}
+```
+
+A custom control with its own native leaf resolves its mode the same way with `use_leaf_presentation_mode::<Table>(policy)`, where `Table` is the leaf's node table. An anchored panel of your own resolves its `Overlay` presentation with `use_overlay_presentation(policy)`, and draws its chrome when that returns `OverlayPresentation::Inline`. Any other control passes the host keys of its native leaf and native popup to `PresentationCaps::declared_by_host(leaf, popup)` and resolves with `use_presentation_mode(policy, caps)`. To switch a leaf control as the mode changes, pass both renderings to `leaf_presentation::<Table, _, _>(policy, native, drawn)`, where `policy` is `presentation.into_copy()` and each closure builds its rendering from `Copy` props (`into_copy()`).
 
 ```rust title="Authoring a custom PresentationPolicy and reading the resolved mode"
 use nativeview_primitives::{

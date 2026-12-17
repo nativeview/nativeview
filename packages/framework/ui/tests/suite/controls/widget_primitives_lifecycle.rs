@@ -26,7 +26,7 @@ use nativeview_ui::{
     TypedSurfaceStyle, TypedTextStyle,
 };
 use nativeview_view::{
-    table_cleanup, table_fn, view, AnyView, Modifier, ModifierList, Node, Text, View, WhenModifier,
+    table_cleanup, table_fn, view, AnyView, Modifier, Node, Text, View, WhenModifier,
     WhenTableModifier,
 };
 #[cfg(feature = "web-html")]
@@ -70,11 +70,13 @@ fn dynamic_some_to_none_detaches_html_invoker_action_and_with_modifier_rows() {
             .test_id("to-cleared")
             .on_press(move |_| phase.set(Phase::AllCleared));
 
-        let action = PressAction::from_modifier(WhenTableModifier::<Link, _, _>::new(
-            move || phase.get() != Phase::AllCleared,
-            || link_mod("nv://dyn-action"),
-        ));
-        let extra_with = ModifierList::new().with(WhenModifier::new(
+        let action = PressAction::from_modifier(move || {
+            WhenTableModifier::<Link, _, _>::new(
+                move || phase.get() != Phase::AllCleared,
+                || link_mod("nv://dyn-action"),
+            )
+        });
+        let extra_with = move || WhenModifier::new(
             move || phase.get() == Phase::AllSet,
             || {
                 (
@@ -84,7 +86,7 @@ fn dynamic_some_to_none_detaches_html_invoker_action_and_with_modifier_rows() {
                     }),
                 )
             },
-        ));
+        );
 
         let dyn_btn = Button::builder()
             .test_id("dyn-btn")
@@ -527,7 +529,7 @@ fn switch_form_draft_restoration_forwards_to_toggle_action_when_on_change_none()
             c
         });
 
-        let action = ToggleAction::new(link_mod("nv://alerts"), move |next: bool| {
+        let action = ToggleAction::new(|| link_mod("nv://alerts"), move |next: bool| {
             RESTORED.with(|r| r.borrow_mut().push(next));
             checked.set(next);
         });

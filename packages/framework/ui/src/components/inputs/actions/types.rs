@@ -2,7 +2,7 @@
 //! [`super::NativeButton`], [`super::Button`], [`super::IconButton`], and [`super::Badge`].
 
 use nativeview_reactive::Callback;
-use nativeview_view::{AnyModifier, Modifier};
+use nativeview_view::{Modifier, ModifierFn};
 
 #[cfg(feature = "button")]
 pub use nativeview_button::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant, PressableValue};
@@ -19,8 +19,11 @@ pub(crate) type PressHapticProp = nativeview_haptics::PressHaptic;
 pub(crate) type PressHapticProp = nativeview_primitives::pressable::DisabledPressHaptic;
 
 /// Declarative action bound to an interactive control (`Pressable`, `NativeButton`, `Button`,
-/// `IconButton`, `Checkbox`, `Switch`), pairing a node [`AnyModifier`] with an optional in-process
+/// `IconButton`, `Checkbox`, `Switch`), pairing a node [`ModifierFn`] with an optional in-process
 /// [`Callback<Arg>`].
+///
+/// The modifier is a factory: a control that switches between its OS-native leaf and its own
+/// drawing re-applies the action to every root it mounts.
 ///
 /// - [`Self::from_modifier`] attaches declarative node table rows (for example `nv.widget.action`
 ///   for host-dispatched WidgetKit/AppIntent actions) without subscribing to in-process press/key
@@ -28,10 +31,20 @@ pub(crate) type PressHapticProp = nativeview_primitives::pressable::DisabledPres
 /// - `invoke` handles gated in-process interactive callbacks (invoked only when the control is not
 ///   `disabled`/`loading`).
 pub struct ControlAction<Arg: 'static = ()> {
-    /// Declarative node modifier attached when the control mounts.
-    pub modifier: AnyModifier,
+    /// Declarative node modifier factory applied to the control's root on every mount.
+    pub modifier: ModifierFn,
     /// Optional in-process callback invoked on enabled user activation.
     pub invoke: Option<Callback<Arg>>,
+}
+
+impl<Arg: 'static> Clone for ControlAction<Arg> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            modifier: self.modifier.clone(),
+            invoke: self.invoke,
+        }
+    }
 }
 
 /// Press action bound to `Pressable` / `NativeButton` / `Button` / `IconButton`.
@@ -41,36 +54,40 @@ pub type PressAction = ControlAction<()>;
 pub type ToggleAction = ControlAction<bool>;
 
 impl<Arg: 'static> ControlAction<Arg> {
-    /// Creates a table-only / host-dispatched action with no in-process callback.
+    /// Creates a table-only / host-dispatched action with no in-process callback from a node
+    /// modifier factory.
     #[inline]
-    pub fn from_modifier(modifier: impl Modifier + 'static) -> Self {
+    pub fn from_modifier<M: Modifier + 'static>(modifier: impl Fn() -> M + 'static) -> Self {
         Self {
-            modifier: AnyModifier::new(modifier),
+            modifier: ModifierFn::new(modifier),
             invoke: None,
         }
     }
 
-    /// Creates a dual-mode action pairing a node modifier with an in-process callback.
+    /// Creates a dual-mode action pairing a node modifier factory with an in-process callback.
     #[inline]
-    pub fn new(modifier: impl Modifier + 'static, invoke: impl Into<Callback<Arg>>) -> Self {
+    pub fn new<M: Modifier + 'static>(
+        modifier: impl Fn() -> M + 'static,
+        invoke: impl Into<Callback<Arg>>,
+    ) -> Self {
         Self {
-            modifier: AnyModifier::new(modifier),
+            modifier: ModifierFn::new(modifier),
             invoke: Some(invoke.into()),
         }
     }
 
-    /// Creates an in-process callback action with a no-op modifier.
+    /// Creates an in-process callback action with no node modifier.
     #[inline]
     pub fn on_invoke(invoke: impl Into<Callback<Arg>>) -> Self {
         Self {
-            modifier: AnyModifier::new(()),
+            modifier: ModifierFn::default(),
             invoke: Some(invoke.into()),
         }
     }
 
     /// Splits this action into its `(modifier, invoke)` components on mount.
     #[inline]
-    pub fn into_parts(self) -> (AnyModifier, Option<Callback<Arg>>) {
+    pub fn into_parts(self) -> (ModifierFn, Option<Callback<Arg>>) {
         (self.modifier, self.invoke)
     }
 

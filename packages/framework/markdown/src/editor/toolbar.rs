@@ -123,7 +123,7 @@ where
                 .size(ButtonSize::Sm)
                 .test_id(format!("{prefix}-fmt-{slug}"))
                 .accessibility_label(a11y)
-                .with(keep_focus())
+                .with(keep_focus)
                 .on_press(move |()| state.format(action));
             if toggle {
                 button = button.aria_pressed(move || pressed(active.get().is_active(action)));
@@ -143,7 +143,7 @@ where
                 .size(ButtonSize::Sm)
                 .test_id(format!("{prefix}-{slug}"))
                 .accessibility_label(a11y)
-                .with(keep_focus())
+                .with(keep_focus)
                 .disabled(move || !state.history.with(can))
                 .on_press(move |()| state.undo_redo(redo))
                 .children(Text(label)),

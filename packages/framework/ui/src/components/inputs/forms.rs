@@ -17,7 +17,7 @@ use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::table_value;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_view::{
-    component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    component, AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
 };
 
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
@@ -66,153 +66,175 @@ pub fn Checkbox(
     #[prop(default)] slots: CheckboxSlots,
     #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
+    #[prop(default, into)] with: ModifierFn,
 ) -> impl View {
-    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_checkbox::Checkbox>(presentation.get()))
-        == crate::presentation::PresentationMode::Native
-    {
-        let mut native = NativeCheckbox::builder()
-            .checked(checked)
-            .disabled(disabled)
-            .label(label)
-            .value(value)
-            .id(id)
-            .aria_describedby(aria_describedby)
-            .accessibility_label(accessibility_label)
-            .test_id(test_id)
-            .nv_style(nv_style)
-            .with(with);
-        if let Some(n) = name {
-            native = native.name(n);
-        }
-        if let Some(cb) = on_change {
-            native = native.on_change(cb);
-        }
-        if let Some(act) = action {
-            native = native.action(act);
-        }
-        return AnyView::new(native.build());
-    }
-
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
+    let value = value.into_copy();
+    let id = id.into_copy();
+    let aria_describedby = aria_describedby.into_copy();
     let a11y_copy = accessibility_label.into_copy();
+    let test_id = test_id.into_copy();
     let class = class.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    let CheckboxSlots {
-        root: slot_root,
-        box_el: slot_box,
-        indicator: slot_indicator,
-        label: slot_label,
-    } = slots;
+    let presentation = presentation.into_copy();
+    let nv_style = nv_style.into_copy();
 
-    let resolve_cb_slots = move || {
-        let state = checked.get();
-        let props = CheckboxRecipeProps {
-            checked: matches!(state, CheckboxState::Checked),
-            indeterminate: matches!(state, CheckboxState::Indeterminate),
-            disabled: disabled.get(),
-        };
-        match recipe_theme {
-            Some(sig) => sig.with(|rt| rt.resolve_checkbox(&props)),
-            None => CheckboxRecipe.resolve_slots(&props),
+    let native = {
+        let name = name.clone();
+        let action = action.clone();
+        let with = with.clone();
+        move || {
+            let mut native = NativeCheckbox::builder()
+                .checked(checked)
+                .disabled(disabled)
+                .label(label_copy)
+                .value(value)
+                .id(id)
+                .aria_describedby(aria_describedby)
+                .accessibility_label(a11y_copy)
+                .test_id(test_id)
+                .nv_style(nv_style)
+                .with(with.call());
+            if let Some(n) = name.clone() {
+                native = native.name(n);
+            }
+            if let Some(cb) = on_change {
+                native = native.on_change(cb);
+            }
+            if let Some(act) = action.clone() {
+                native = native.action(act);
+            }
+            native.build()
         }
     };
 
-    let mut mods = ModifierList::new();
-    let action_invoke = if let Some(act) = action {
-        let (act_mod, invoke) = act.into_parts();
-        mods.push(act_mod);
-        invoke
-    } else {
-        None
-    };
-    mods.extend_list(with);
+    let drawn = move || {
+        let slots = slots.clone();
+        let name = name.clone();
+        let action = action.clone();
+        let with = with.call();
+        let recipe_theme = try_use_recipe_theme();
+        let CheckboxSlots {
+            root: slot_root,
+            box_el: slot_box,
+            indicator: slot_indicator,
+            label: slot_label,
+        } = slots;
 
-    let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
+        let resolve_cb_slots = move || {
+            let state = checked.get();
+            let props = CheckboxRecipeProps {
+                checked: matches!(state, CheckboxState::Checked),
+                indeterminate: matches!(state, CheckboxState::Indeterminate),
+                disabled: disabled.get(),
+            };
+            match recipe_theme {
+                Some(sig) => sig.with(|rt| rt.resolve_checkbox(&props)),
+                None => CheckboxRecipe.resolve_slots(&props),
+            }
+        };
 
-    let a11y_label =
-        OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
+        let mut mods = ModifierList::new();
+        let action_invoke = if let Some(act) = action {
+            let (act_mod, invoke) = act.into_parts();
+            mods.push(act_mod);
+            invoke
+        } else {
+            None
+        };
+        mods.extend_list(with);
 
-    let checkbox_box = Node::new()
-        .data_slot("checkbox-box")
-        .class(move || resolve_cb_slots().box_el.merge(slot_box.clone()))
-        .child(
-            Text(move || match checked.get() {
-                CheckboxState::Indeterminate => "\u{2212}",
-                CheckboxState::Checked => "\u{2713}",
-                CheckboxState::Unchecked => "",
-            })
-            .data_slot("checkbox-indicator")
-            .class(move || resolve_cb_slots().indicator.merge(slot_indicator.clone())),
+        let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
+
+        let a11y_label =
+            OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
+
+        let checkbox_box = Node::new()
+            .data_slot("checkbox-box")
+            .class(move || resolve_cb_slots().box_el.merge(slot_box.clone()))
+            .child(
+                Text(move || match checked.get() {
+                    CheckboxState::Indeterminate => "\u{2212}",
+                    CheckboxState::Checked => "\u{2713}",
+                    CheckboxState::Unchecked => "",
+                })
+                .data_slot("checkbox-indicator")
+                .class(move || resolve_cb_slots().indicator.merge(slot_indicator.clone())),
+            );
+
+        let label_view = Show::new(
+            move || label_copy.get().is_some(),
+            move || {
+                let sl = slot_label.clone();
+                Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                    .data_slot("checkbox-label")
+                    .class(move || resolve_cb_slots().label.merge(sl.clone()))
+            },
         );
 
-    let label_view = Show::new(
-        move || label_copy.get().is_some(),
-        move || {
-            let sl = slot_label.clone();
-            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                .data_slot("checkbox-label")
-                .class(move || resolve_cb_slots().label.merge(sl.clone()))
-        },
-    );
-
-    let hidden_field = name.map(|field_name| {
-        let mut cf = CheckedFormField::builder()
-            .name(field_name)
-            .checked(move || checked.get().is_checked())
-            .value(value);
-        if let Some(cb) = on_change {
-            cf = cf.on_change(cb);
-        }
-        if let Some(cb) = action_invoke {
-            cf = cf.action_invoke(cb);
-        }
-        cf.build()
-    });
-
-    let root_class = Prop::Derived(Box::new(move || {
-        merge_slot_and_class(resolve_cb_slots().root, slot_root.clone(), class.get())
-    }));
-
-    let mut pressable = Pressable::builder()
-        .id(id)
-        .test_id(test_id)
-        .data_slot("checkbox-root")
-        .class(root_class)
-        .aria_role(AriaRole::Checkbox)
-        .aria_checked(OptProp::Derived(Box::new(move || {
-            Some(match checked.get() {
-                CheckboxState::Unchecked => AriaTriState::False,
-                CheckboxState::Checked => AriaTriState::True,
-                CheckboxState::Indeterminate => AriaTriState::Mixed,
-            })
-        })))
-        .activation_keys(PressActivationKeys::SpaceOnly)
-        .disabled(disabled)
-        .accessibility_label(a11y_label)
-        .aria_describedby(aria_describedby)
-        .nv_style(nv_style)
-        .with(mods)
-        .children((checkbox_box, label_view, hidden_field));
-
-    if has_toggle_handler {
-        pressable = pressable.on_press(move |()| {
-            if untrack(|| disabled.get()) {
-                return;
+        let hidden_field = name.map(|field_name| {
+            let mut cf = CheckedFormField::builder()
+                .name(field_name)
+                .checked(move || checked.get().is_checked())
+                .value(value);
+            if let Some(cb) = on_change {
+                cf = cf.on_change(cb);
             }
-            let next = untrack(|| checked.get()).toggled_bool();
-            if let Some(handler) = on_change {
-                let _ = handler.try_call(next);
+            if let Some(cb) = action_invoke {
+                cf = cf.action_invoke(cb);
             }
-            if let Some(act) = action_invoke {
-                let _ = act.try_call(next);
-            }
+            cf.build()
         });
-    }
 
-    AnyView::new(pressable.build())
+        let root_class = Prop::Derived(Box::new(move || {
+            merge_slot_and_class(resolve_cb_slots().root, slot_root.clone(), class.get())
+        }));
+
+        let mut pressable = Pressable::builder()
+            .id(id)
+            .test_id(test_id)
+            .data_slot("checkbox-root")
+            .class(root_class)
+            .aria_role(AriaRole::Checkbox)
+            .aria_checked(OptProp::Derived(Box::new(move || {
+                Some(match checked.get() {
+                    CheckboxState::Unchecked => AriaTriState::False,
+                    CheckboxState::Checked => AriaTriState::True,
+                    CheckboxState::Indeterminate => AriaTriState::Mixed,
+                })
+            })))
+            .activation_keys(PressActivationKeys::SpaceOnly)
+            .disabled(disabled)
+            .accessibility_label(a11y_label)
+            .aria_describedby(aria_describedby)
+            .nv_style(nv_style)
+            .with(mods)
+            .children((checkbox_box, label_view, hidden_field));
+
+        if has_toggle_handler {
+            pressable = pressable.on_press(move |()| {
+                if untrack(|| disabled.get()) {
+                    return;
+                }
+                let next = untrack(|| checked.get()).toggled_bool();
+                if let Some(handler) = on_change {
+                    let _ = handler.try_call(next);
+                }
+                if let Some(act) = action_invoke {
+                    let _ = act.try_call(next);
+                }
+            });
+        }
+
+        AnyView::new(pressable.build())
+    };
+
+    AnyView::new(crate::presentation::leaf_presentation::<nativeview_checkbox::Checkbox, _, _>(
+        presentation,
+        native,
+        drawn,
+    ))
 }
 
 /// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle)
@@ -238,34 +260,8 @@ pub fn Switch(
     #[prop(default)] slots: SwitchSlots,
     #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
+    #[prop(default, into)] with: ModifierFn,
 ) -> impl View {
-    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_toggle::Toggle>(presentation.get()))
-        == crate::presentation::PresentationMode::Native
-    {
-        let mut native = NativeSwitch::builder()
-            .checked(checked)
-            .disabled(disabled)
-            .label(label)
-            .tint(tint)
-            .id(id)
-            .aria_describedby(aria_describedby)
-            .accessibility_label(accessibility_label)
-            .test_id(test_id)
-            .nv_style(nv_style)
-            .with(with);
-        if let Some(n) = name {
-            native = native.name(n);
-        }
-        if let Some(cb) = on_change {
-            native = native.on_change(cb);
-        }
-        if let Some(act) = action {
-            native = native.action(act);
-        }
-        return AnyView::new(native.build());
-    }
-
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
@@ -274,150 +270,197 @@ pub fn Switch(
     #[cfg(not(feature = "haptics"))]
     let _ = haptic;
     let tint = tint.into_copy();
+    let id = id.into_copy();
+    let aria_describedby = aria_describedby.into_copy();
     let a11y_copy = accessibility_label.into_copy();
+    let test_id = test_id.into_copy();
     let class = class.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    let SwitchSlots {
-        root: slot_root,
-        track: slot_track,
-        thumb: slot_thumb,
-        label: slot_label,
-    } = slots;
+    let presentation = presentation.into_copy();
+    let nv_style = nv_style.into_copy();
 
-    let resolve_sw_slots = move || {
-        let props = SwitchRecipeProps {
+    let native = {
+        let name = name.clone();
+        let action = action.clone();
+        let with = with.clone();
+        move || {
+            let mut native = NativeSwitch::builder()
+                .checked(checked)
+                .disabled(disabled)
+                .label(label_copy)
+                .tint(tint)
+                .id(id)
+                .aria_describedby(aria_describedby)
+                .accessibility_label(a11y_copy)
+                .test_id(test_id)
+                .nv_style(nv_style)
+                .with(with.call());
+            if let Some(n) = name.clone() {
+                native = native.name(n);
+            }
+            if let Some(cb) = on_change {
+                native = native.on_change(cb);
+            }
+            if let Some(act) = action.clone() {
+                native = native.action(act);
+            }
+            native.build()
+        }
+    };
+
+    let drawn = move || {
+        let slots = slots.clone();
+        let name = name.clone();
+        let action = action.clone();
+        let with = with.call();
+        let recipe_theme = try_use_recipe_theme();
+        let SwitchSlots {
+            root: slot_root,
+            track: slot_track,
+            thumb: slot_thumb,
+            label: slot_label,
+        } = slots;
+
+        let resolve_sw_slots = move || {
+            let props = SwitchRecipeProps {
+                checked: checked.get(),
+                disabled: disabled.get(),
+            };
+            match recipe_theme {
+                Some(sig) => sig.with(|rt| rt.resolve_switch(&props)),
+                None => SwitchRecipe.resolve_slots(&props),
+            }
+        };
+
+        let mut mods = ModifierList::new();
+        let toggle_row = Prop::Derived(Box::new(move || nativeview_toggle::ToggleValue {
             checked: checked.get(),
             disabled: disabled.get(),
+            label: label_copy.get().map(Cow::into_owned).unwrap_or_default(),
+            tint: tint.get().map(nativeview_store::Rgba::from),
+        }));
+        mods.push(table_value::<nativeview_toggle::ToggleValue, _>(toggle_row));
+
+        let action_invoke = if let Some(act) = action {
+            let (act_mod, invoke) = act.into_parts();
+            mods.push(act_mod);
+            invoke
+        } else {
+            None
         };
-        match recipe_theme {
-            Some(sig) => sig.with(|rt| rt.resolve_switch(&props)),
-            None => SwitchRecipe.resolve_slots(&props),
-        }
-    };
 
-    let mut mods = ModifierList::new();
-    let toggle_row = Prop::Derived(Box::new(move || nativeview_toggle::ToggleValue {
-        checked: checked.get(),
-        disabled: disabled.get(),
-        label: label_copy.get().map(Cow::into_owned).unwrap_or_default(),
-        tint: tint.get().map(nativeview_store::Rgba::from),
-    }));
-    mods.push(table_value::<nativeview_toggle::ToggleValue, _>(toggle_row));
+        let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
+        mods.extend_list(with);
 
-    let action_invoke = if let Some(act) = action {
-        let (act_mod, invoke) = act.into_parts();
-        mods.push(act_mod);
-        invoke
-    } else {
-        None
-    };
+        let a11y_label =
+            OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
 
-    let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
-    mods.extend_list(with);
+        let track_view = Node::new()
+            .data_slot("switch-track")
+            .class(move || resolve_sw_slots().track.merge(slot_track.clone()))
+            .style(move || {
+                if checked.get()
+                    && let Some(tint_val) = tint.get()
+                {
+                    TypedStyle::new().bg(tint_val).border_color(tint_val)
+                } else {
+                    TypedStyle::new()
+                }
+            })
+            .child(
+                Node::new()
+                    .data_slot("switch-thumb")
+                    .class(move || resolve_sw_slots().thumb.merge(slot_thumb.clone())),
+            );
 
-    let a11y_label =
-        OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
-
-    let track_view = Node::new()
-        .data_slot("switch-track")
-        .class(move || resolve_sw_slots().track.merge(slot_track.clone()))
-        .style(move || {
-            if checked.get()
-                && let Some(tint_val) = tint.get()
-            {
-                TypedStyle::new().bg(tint_val).border_color(tint_val)
-            } else {
-                TypedStyle::new()
-            }
-        })
-        .child(
-            Node::new()
-                .data_slot("switch-thumb")
-                .class(move || resolve_sw_slots().thumb.merge(slot_thumb.clone())),
+        let label_view = Show::new(
+            move || label_copy.get().is_some(),
+            move || {
+                let sl = slot_label.clone();
+                Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                    .data_slot("switch-label")
+                    .class(move || resolve_sw_slots().label.merge(sl.clone()))
+            },
         );
 
-    let label_view = Show::new(
-        move || label_copy.get().is_some(),
-        move || {
-            let sl = slot_label.clone();
-            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
-                .data_slot("switch-label")
-                .class(move || resolve_sw_slots().label.merge(sl.clone()))
-        },
-    );
-
-    let hidden_field = name.map(|field_name| {
-        let mut cf = CheckedFormField::builder()
-            .name(field_name)
-            .checked(checked);
-        if let Some(cb) = on_change {
-            cf = cf.on_change(cb);
-        }
-        if let Some(cb) = action_invoke {
-            cf = cf.action_invoke(cb);
-        }
-        cf.build()
-    });
-
-    let root_class = Prop::Derived(Box::new(move || {
-        merge_slot_and_class(resolve_sw_slots().root, slot_root.clone(), class.get())
-    }));
-
-    // Keep track first child, label second, hidden field last.
-    let mut pressable = Pressable::builder()
-        .id(id)
-        .test_id(test_id)
-        .data_slot("switch-root")
-        .class(root_class)
-        .aria_role(AriaRole::Switch)
-        .aria_checked(OptProp::Derived(Box::new(move || {
-            Some(if checked.get() {
-                AriaTriState::True
-            } else {
-                AriaTriState::False
-            })
-        })))
-        .activation_keys(PressActivationKeys::EnterAndSpace)
-        .disabled(disabled)
-        .accessibility_label(a11y_label)
-        .aria_describedby(aria_describedby)
-        .nv_style(nv_style)
-        .with(mods)
-        .children((track_view, label_view, hidden_field));
-
-    if has_toggle_handler {
-        #[cfg(feature = "haptics")]
-        {
-            // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state) unless the caller
-            // passes an explicit `haptic` prop (which stays sticky across toggles).
-            pressable = pressable.haptic(OptProp::Derived(Box::new(move || {
-                haptic_copy.get().or_else(|| {
-                    Some(if checked.get() {
-                        PressHaptic::ToggleOff
-                    } else {
-                        PressHaptic::ToggleOn
-                    })
-                })
-            })));
-        }
-        pressable = pressable.on_press(move |()| {
-            if untrack(|| disabled.get()) {
-                return;
+        let hidden_field = name.map(|field_name| {
+            let mut cf = CheckedFormField::builder()
+                .name(field_name)
+                .checked(checked);
+            if let Some(cb) = on_change {
+                cf = cf.on_change(cb);
             }
-            let next = !untrack(|| checked.get());
-            if let Some(handler) = on_change {
-                let _ = handler.try_call(next);
+            if let Some(cb) = action_invoke {
+                cf = cf.action_invoke(cb);
             }
-            if let Some(act) = action_invoke {
-                let _ = act.try_call(next);
-            }
+            cf.build()
         });
-    } else {
-        #[cfg(feature = "haptics")]
-        if haptic_copy.is_reactive() || haptic_copy.get().is_some() {
-            pressable = pressable.haptic(OptProp::Derived(Box::new(move || haptic_copy.get())));
-        }
-    }
 
-    AnyView::new(pressable.build())
+        let root_class = Prop::Derived(Box::new(move || {
+            merge_slot_and_class(resolve_sw_slots().root, slot_root.clone(), class.get())
+        }));
+
+        // Keep track first child, label second, hidden field last.
+        let mut pressable = Pressable::builder()
+            .id(id)
+            .test_id(test_id)
+            .data_slot("switch-root")
+            .class(root_class)
+            .aria_role(AriaRole::Switch)
+            .aria_checked(OptProp::Derived(Box::new(move || {
+                Some(if checked.get() {
+                    AriaTriState::True
+                } else {
+                    AriaTriState::False
+                })
+            })))
+            .activation_keys(PressActivationKeys::EnterAndSpace)
+            .disabled(disabled)
+            .accessibility_label(a11y_label)
+            .aria_describedby(aria_describedby)
+            .nv_style(nv_style)
+            .with(mods)
+            .children((track_view, label_view, hidden_field));
+
+        if has_toggle_handler {
+            #[cfg(feature = "haptics")]
+            {
+                // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state) unless the caller
+                // passes an explicit `haptic` prop (which stays sticky across toggles).
+                pressable = pressable.haptic(OptProp::Derived(Box::new(move || {
+                    haptic_copy.get().or_else(|| {
+                        Some(if checked.get() {
+                            PressHaptic::ToggleOff
+                        } else {
+                            PressHaptic::ToggleOn
+                        })
+                    })
+                })));
+            }
+            pressable = pressable.on_press(move |()| {
+                if untrack(|| disabled.get()) {
+                    return;
+                }
+                let next = !untrack(|| checked.get());
+                if let Some(handler) = on_change {
+                    let _ = handler.try_call(next);
+                }
+                if let Some(act) = action_invoke {
+                    let _ = act.try_call(next);
+                }
+            });
+        } else {
+            #[cfg(feature = "haptics")]
+            if haptic_copy.is_reactive() || haptic_copy.get().is_some() {
+                pressable = pressable.haptic(OptProp::Derived(Box::new(move || haptic_copy.get())));
+            }
+        }
+
+        AnyView::new(pressable.build())
+    };
+
+    AnyView::new(crate::presentation::leaf_presentation::<nativeview_toggle::Toggle, _, _>(
+        presentation,
+        native,
+        drawn,
+    ))
 }

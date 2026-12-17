@@ -91,7 +91,11 @@ impl IntoStyleSpecProp<FieldSignalMarker> for FieldSignal<StyleSpec> {
 impl IntoStyleSpecProp<CopyPropMarker> for CopyProp<StyleSpec> {
     #[inline]
     fn into_style_spec_prop(self) -> Prop<StyleSpec> {
-        Prop::Derived(Box::new(move || self.get()))
+        if self.is_reactive() {
+            Prop::Derived(Box::new(move || self.get()))
+        } else {
+            Prop::Static(self.get())
+        }
     }
 }
 

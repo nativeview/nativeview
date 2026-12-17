@@ -185,19 +185,19 @@ pub fn AccessibilityShowcaseApp() -> impl View {
     let data_rows: Vec<AnyView> = (0..3).map(|i| data_row_view(i, state)).collect();
 
     #[cfg(target_arch = "wasm32")]
-    let col_sort_btn_with = wasm_button_keydown(move || toggle_sort_state(state));
+    let col_sort_btn_with = move || wasm_button_keydown(move || toggle_sort_state(state));
     #[cfg(not(target_arch = "wasm32"))]
-    let col_sort_btn_with = ModifierList::new();
+    let col_sort_btn_with = ModifierList::new;
 
     #[cfg(target_arch = "wasm32")]
-    let sort_btn_with = wasm_button_keydown(move || toggle_sort_state(state));
+    let sort_btn_with = move || wasm_button_keydown(move || toggle_sort_state(state));
     #[cfg(not(target_arch = "wasm32"))]
-    let sort_btn_with = ModifierList::new();
+    let sort_btn_with = ModifierList::new;
 
     #[cfg(target_arch = "wasm32")]
-    let details_btn_with = wasm_button_keydown(move || toggle_details_state(state));
+    let details_btn_with = move || wasm_button_keydown(move || toggle_details_state(state));
     #[cfg(not(target_arch = "wasm32"))]
-    let details_btn_with = ModifierList::new();
+    let details_btn_with = ModifierList::new;
 
     view! {
         ThemeProvider(theme: theme) {

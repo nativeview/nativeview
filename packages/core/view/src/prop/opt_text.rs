@@ -385,72 +385,120 @@ impl IntoOptTextProp<FieldOptCowMarker> for FieldSignal<Option<Cow<'static, str>
 impl IntoOptTextProp<CopyPropMarker> for CopyProp<String> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
-        OptTextProp::Derived(Box::new(move || Some(Cow::Owned(self.get()))))
+        if self.is_reactive() {
+            OptTextProp::Derived(Box::new(move || Some(Cow::Owned(self.get()))))
+        } else {
+            OptTextProp::Static(Some(Cow::Owned(self.get())))
+        }
     }
 
     #[inline]
     fn into_opt_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, Option<&str>)) -> FastOp {
-        FastOp::fn_some_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_some_text(move || self.get(), write)
+        } else {
+            FastOp::from_opt_text_prop(self.into_opt_text_prop(), write)
+        }
     }
 }
 
 impl IntoOptTextProp<CopyPropOptMarker> for CopyProp<Option<String>> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
-        OptTextProp::Derived(Box::new(move || self.get().map(Cow::Owned)))
+        if self.is_reactive() {
+            OptTextProp::Derived(Box::new(move || self.get().map(Cow::Owned)))
+        } else {
+            OptTextProp::Static(self.get().map(Cow::Owned))
+        }
     }
 
     #[inline]
     fn into_opt_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, Option<&str>)) -> FastOp {
-        FastOp::fn_opt_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_opt_text(move || self.get(), write)
+        } else {
+            FastOp::from_opt_text_prop(self.into_opt_text_prop(), write)
+        }
     }
 }
 
 impl IntoOptTextProp<CopyCowMarker> for CopyProp<Cow<'static, str>> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
-        OptTextProp::Derived(Box::new(move || Some(self.get())))
+        if self.is_reactive() {
+            OptTextProp::Derived(Box::new(move || Some(self.get())))
+        } else {
+            OptTextProp::Static(Some(self.get()))
+        }
     }
 
     #[inline]
     fn into_opt_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, Option<&str>)) -> FastOp {
-        FastOp::fn_some_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_some_text(move || self.get(), write)
+        } else {
+            FastOp::from_opt_text_prop(self.into_opt_text_prop(), write)
+        }
     }
 }
 
 impl IntoOptTextProp<CopyOptCowMarker> for CopyProp<Option<Cow<'static, str>>> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
-        OptTextProp::Derived(Box::new(move || self.get()))
+        if self.is_reactive() {
+            OptTextProp::Derived(Box::new(move || self.get()))
+        } else {
+            OptTextProp::Static(self.get())
+        }
     }
 
     #[inline]
     fn into_opt_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, Option<&str>)) -> FastOp {
-        FastOp::fn_opt_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_opt_text(move || self.get(), write)
+        } else {
+            FastOp::from_opt_text_prop(self.into_opt_text_prop(), write)
+        }
     }
 }
 
 impl IntoOptTextProp<CopyStaticStrMarker> for CopyProp<&'static str> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
-        OptTextProp::Derived(Box::new(move || Some(Cow::Borrowed(self.get()))))
+        if self.is_reactive() {
+            OptTextProp::Derived(Box::new(move || Some(Cow::Borrowed(self.get()))))
+        } else {
+            OptTextProp::Static(Some(Cow::Borrowed(self.get())))
+        }
     }
 
     #[inline]
     fn into_opt_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, Option<&str>)) -> FastOp {
-        FastOp::fn_some_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_some_text(move || self.get(), write)
+        } else {
+            FastOp::from_opt_text_prop(self.into_opt_text_prop(), write)
+        }
     }
 }
 
 impl IntoOptTextProp<CopyOptStaticStrMarker> for CopyProp<Option<&'static str>> {
     #[inline]
     fn into_opt_text_prop(self) -> OptTextProp {
-        OptTextProp::Derived(Box::new(move || self.get().map(Cow::Borrowed)))
+        if self.is_reactive() {
+            OptTextProp::Derived(Box::new(move || self.get().map(Cow::Borrowed)))
+        } else {
+            OptTextProp::Static(self.get().map(Cow::Borrowed))
+        }
     }
 
     #[inline]
     fn into_opt_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, Option<&str>)) -> FastOp {
-        FastOp::fn_opt_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_opt_text(move || self.get(), write)
+        } else {
+            FastOp::from_opt_text_prop(self.into_opt_text_prop(), write)
+        }
     }
 }
 

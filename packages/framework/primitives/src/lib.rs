@@ -42,7 +42,8 @@ pub use positioning::{
     ComputedPosition, Placement, Point, PositionOptions, Rect, Side, Size, Viewport,
 };
 pub use presentation::{
-    use_leaf_presentation_mode, use_overlay_presentation, use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
+    leaf_presentation, native_leaf_when, use_leaf_presentation_mode, use_overlay_presentation,
+    use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
     PresentationMode, PresentationPolicy, PresentationPolicyProvider, PresentationRule,
     MAX_PRESENTATION_RULES,
 };

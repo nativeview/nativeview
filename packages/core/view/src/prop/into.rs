@@ -264,10 +264,17 @@ impl<T: 'static> IntoProp<T, FieldSignalMarker> for FieldSignal<T> {
     }
 }
 
+/// A static [`CopyProp`] converts back into a static prop (no effect, no closure), so
+/// components that store props as `Copy` handles to mount them more than once write exactly what
+/// the original prop would have.
 impl<T: Clone + 'static> IntoProp<T, CopyPropMarker> for CopyProp<T> {
     #[inline]
     fn into_prop(self) -> Prop<T> {
-        Prop::Derived(Box::new(move || self.get()))
+        if self.is_reactive() {
+            Prop::Derived(Box::new(move || self.get()))
+        } else {
+            Prop::Static(self.get())
+        }
     }
 
     #[inline]
@@ -275,7 +282,11 @@ impl<T: Clone + 'static> IntoProp<T, CopyPropMarker> for CopyProp<T> {
     where
         T: Copy,
     {
-        FastOp::fn_copy(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_copy(move || self.get(), write)
+        } else {
+            FastOp::static_copy(self.get(), write)
+        }
     }
 }
 

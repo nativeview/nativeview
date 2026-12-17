@@ -151,10 +151,10 @@ fn toggle_button_view(mode: Memo<CelestialMode>, size_px: f32, icon_px: f32) -> 
                 CelestialMode::Daytime => "Switch to Moon view",
                 CelestialMode::Moon => "Switch to Daytime view",
             },
-            action: PressAction::from_modifier(
+            action: PressAction::from_modifier(move ||
                 widget_press_action_for_domain::<DemoDomain>(toggle_celestial()),
             ),
-            with: ModifierList::new().with(
+            with: move || (
                 widget_style()
                     .key_str("celestial-toggle-btn")
                     .anim_curve(WidgetAnimCurve::SpringSnappy)

@@ -26,6 +26,8 @@ use nativeview_view::{
 
 #[cfg(feature = "button")]
 use crate::components::actions::{Button, ButtonSize, ButtonVariant};
+#[cfg(feature = "button")]
+use nativeview_view::ModifierFn;
 #[cfg(feature = "text-input")]
 use crate::components::forms::Input;
 #[cfg(feature = "text-input")]
@@ -430,7 +432,7 @@ pub fn FormSubmitButton(
     #[prop(default)] value: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
+    #[prop(default, into)] with: ModifierFn,
     children: AnyView,
 ) -> impl View {
     let ctx = (!nativeview_style::PlatformKind::runtime().is_web())

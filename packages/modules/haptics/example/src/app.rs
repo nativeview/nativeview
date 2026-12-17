@@ -15,7 +15,7 @@ use nativeview_ui::{
     Switch, ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{
-    component, table_effect, view, AnyView, AriaProps, ModifierList, TypedEventModifier, View,
+    component, table_effect, view, AnyView, AriaProps, TypedEventModifier, View,
 };
 
 use crate::state::{preset_label, trigger_label, HAPTICS_PRESETS, TRIGGER_OPTIONS};
@@ -101,8 +101,7 @@ pub fn HapticsShowcaseApp() -> impl View {
         },
     );
 
-    let mut switch_mods = ModifierList::new();
-    switch_mods.push(table_effect(
+    let switch_mods = move || table_effect(
         move || (enabled.get(), switch_checked.get()),
         move |tx, node, &(is_enabled, is_checked)| {
             let next_haptic = if is_checked {
@@ -112,7 +111,7 @@ pub fn HapticsShowcaseApp() -> impl View {
             };
             sync_haptic_row(tx, node, is_enabled, HapticTrigger::PressActivate, next_haptic);
         },
-    ));
+    );
 
     let trigger_buttons: Vec<AnyView> = TRIGGER_OPTIONS
         .into_iter()

@@ -60,7 +60,7 @@ pub fn TodosWidget() -> impl View {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    action: PressAction::from_modifier(
+                    action: PressAction::from_modifier(move ||
                         widget_press_action_for_domain::<DemoDomain>(reset_todos()),
                     ),
                 ) {
@@ -88,7 +88,7 @@ pub fn TodosWidget() -> impl View {
                     Switch(
                         checked: move || item.with(|t| t.done),
                         label: move || Some(item.with(|t| t.title.clone())),
-                        action: ToggleAction::from_modifier(
+                        action: ToggleAction::from_modifier(move ||
                             widget_toggle_action_for_domain::<DemoDomain>(toggle_todo(id)),
                         ),
                     )
@@ -223,7 +223,7 @@ pub fn FocusWidget() -> impl View {
             Button(
                 variant: ButtonVariant::Primary,
                 size: ButtonSize::Sm,
-                action: PressAction::from_modifier(
+                action: PressAction::from_modifier(move ||
                     widget_press_action_for_domain::<DemoDomain>(extend_focus(5 * 60)),
                 ),
             ) {
@@ -256,7 +256,7 @@ pub fn StatusWidget() -> impl View {
                 Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    action: PressAction::from_modifier(
+                    action: PressAction::from_modifier(move ||
                         widget_press_action_for_domain::<DemoDomain>(refresh_metrics()),
                     ),
                 ) {

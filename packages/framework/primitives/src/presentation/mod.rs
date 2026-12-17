@@ -11,9 +11,11 @@ use nativeview_interop::traits::{
     TraitEnvironment,
 };
 use nativeview_abi::{Key64, NV_HOST_CAP_NATIVE_OVERLAY};
-use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
+use nativeview_reactive::{
+    create_effect, provide_context, try_use_context, untrack, CopyProp, LocalSignal,
+};
 use nativeview_tables::tables::OverlayPresentation;
-use nativeview_view::{component, AnyView, Prop, View};
+use nativeview_view::{component, AnyView, Prop, Show, View};
 
 /// How a control renders its trigger and popup/picker chrome.
 #[repr(u8)]
@@ -532,110 +534,38 @@ pub fn use_overlay_presentation(override_policy: Option<PresentationPolicy>) -> 
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn adaptive_policy_resolves_per_platform_and_toolkit() {
-        let base = TraitEnvironment::default();
-
-        let env = base
-            .with::<PlatformOs>(PlatformOs::Ios)
-            .with::<HostToolkit>(HostToolkit::UiKit);
-        assert_eq!(
-            PresentationPolicy::ADAPTIVE.resolve_in(&env),
-            PresentationMode::Native
-        );
-
-        let env = base
-            .with::<PlatformOs>(PlatformOs::MacOs)
-            .with::<HostToolkit>(HostToolkit::AppKit);
-        assert_eq!(
-            PresentationPolicy::ADAPTIVE.resolve_in(&env),
-            PresentationMode::Native
-        );
-
-        for (os, tk) in [
-            (PlatformOs::Android, HostToolkit::AndroidCompose),
-            (PlatformOs::Windows, HostToolkit::WinUiFabric),
-            (PlatformOs::Linux, HostToolkit::Gtk),
-        ] {
-            let env = base.with::<PlatformOs>(os).with::<HostToolkit>(tk);
-            assert_eq!(
-                PresentationPolicy::ADAPTIVE.resolve_in(&env),
-                PresentationMode::Native,
-                "expected Native for {os:?}/{tk:?}"
-            );
-        }
-
-        // Skia desktop on macOS matches the later `.on_skia(Custom)` rule.
-        let env = env.with::<HostToolkit>(HostToolkit::Skia);
-        assert_eq!(
-            PresentationPolicy::ADAPTIVE.resolve_in(&env),
-            PresentationMode::Custom
-        );
-
-        let env = base
-            .with::<PlatformOs>(PlatformOs::Web)
-            .with::<HostToolkit>(HostToolkit::WebDom);
-        assert_eq!(
-            PresentationPolicy::ADAPTIVE.resolve_in(&env),
-            PresentationMode::Custom
-        );
-        // The DOM decides, not the OS: a web backend in a native process (SSR, tests) stays drawn.
-        let env = env.with::<PlatformOs>(PlatformOs::MacOs);
-        assert_eq!(
-            PresentationPolicy::ADAPTIVE.resolve_in(&env),
-            PresentationMode::Custom
-        );
-
-        // Default headless environment (PlatformOs::Unknown + HostToolkit::Headless) stays Custom.
-        assert_eq!(
-            PresentationPolicy::default(),
-            PresentationPolicy::ADAPTIVE
-        );
-        assert_eq!(
-            PresentationPolicy::ADAPTIVE.resolve_in(&base),
-            PresentationMode::Custom
-        );
-    }
-
-    #[test]
-    fn media_query_rules_use_last_match_wins() {
-        let policy = PresentationPolicy::custom()
-            .on_ios(PresentationMode::Native)
-            .on_compact(PresentationMode::NativePopup);
-
-        let env = TraitEnvironment::default()
-            .with::<PlatformOs>(PlatformOs::Ios)
-            .with::<SizeClass>(SizeClass::Expanded);
-        assert_eq!(policy.resolve_in(&env), PresentationMode::Native);
-
-        let env = env.with::<SizeClass>(SizeClass::Compact);
-        assert_eq!(policy.resolve_in(&env), PresentationMode::NativePopup);
-    }
-
-    #[test]
-    fn capabilities_fallback_degrades_cleanly() {
-        assert_eq!(
-            PresentationMode::Native.with_capabilities(PresentationCaps::ALL),
-            PresentationMode::Native
-        );
-        assert_eq!(
-            PresentationMode::Native.with_capabilities(PresentationCaps {
-                native_leaf: false,
-                native_popup: true,
-            }),
-            PresentationMode::NativePopup
-        );
-        assert_eq!(
-            PresentationMode::Native.with_capabilities(PresentationCaps::CUSTOM_ONLY),
-            PresentationMode::Custom
-        );
-        assert_eq!(
-            PresentationMode::NativePopup.with_capabilities(PresentationCaps::CUSTOM_ONLY),
-            PresentationMode::Custom
-        );
-    }
+/// Reactive predicate: whether [`use_leaf_presentation_mode`] resolves the control whose
+/// OS-native leaf is the node table `T` to [`PresentationMode::Native`]. An effect evaluating it
+/// re-runs when the host environment, the ambient policy or `policy` changes.
+#[inline]
+pub fn native_leaf_when<T: nativeview_store::NvTable>(
+    policy: CopyProp<Option<PresentationPolicy>>,
+) -> impl Fn() -> bool + Copy + 'static {
+    move || use_leaf_presentation_mode::<T>(policy.get()) == PresentationMode::Native
 }
+
+/// Mounts `native()` while the control's OS-native leaf `T` resolves to
+/// [`PresentationMode::Native`] and `drawn()` otherwise, disposing and remounting the active
+/// branch whenever the resolved mode flips: the host environment arriving after the first frame
+/// (an `nv://pair` session, a host that reports late), a reactive [`PresentationPolicyProvider`]
+/// policy, or a reactive per-control `policy`.
+///
+/// No wrapper node: the first frame is the one a one-shot decision would produce. Each factory
+/// runs once per mount, so build it from `Copy` props ([`Prop::into_copy`]) and
+/// [`nativeview_view::ModifierFn`]. Re-evaluating an unchanged mode allocates nothing.
+#[inline]
+pub fn leaf_presentation<T, N, D>(
+    policy: CopyProp<Option<PresentationPolicy>>,
+    native: impl Fn() -> N + 'static,
+    drawn: impl Fn() -> D + 'static,
+) -> impl View
+where
+    T: nativeview_store::NvTable,
+    N: View + 'static,
+    D: View + 'static,
+{
+    Show::new(native_leaf_when::<T>(policy), native).fallback(drawn)
+}
+
+#[cfg(test)]
+mod tests;

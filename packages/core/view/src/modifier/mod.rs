@@ -109,6 +109,60 @@ impl Modifier for ModifierList {
     }
 }
 
+/// Cloneable factory producing a fresh [`ModifierList`] for every mount: the modifier analog of
+/// [`crate::ChildrenFn`].
+///
+/// A [`ModifierList`] applies once (its modifiers own their props). A component that may mount
+/// its root more than once (a control switching between its OS-native leaf and its own drawing)
+/// takes a `ModifierFn` and applies a fresh list to each root it mounts. The empty default holds
+/// no allocation.
+#[derive(Clone, Default)]
+pub struct ModifierFn {
+    build: Option<std::rc::Rc<dyn Fn() -> ModifierList>>,
+}
+
+impl ModifierFn {
+    /// Wraps a repeatable `Fn() -> impl Modifier` factory.
+    pub fn new<M: Modifier + 'static>(build: impl Fn() -> M + 'static) -> Self {
+        Self {
+            build: Some(std::rc::Rc::new(move || ModifierList::new().with(build()))),
+        }
+    }
+
+    /// Builds a fresh [`ModifierList`] (empty for the default factory).
+    #[inline]
+    pub fn call(&self) -> ModifierList {
+        self.build.as_ref().map_or_else(ModifierList::new, |build| build())
+    }
+
+    /// Returns `true` for the default factory, which never builds a modifier.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.build.is_none()
+    }
+}
+
+impl<M: Modifier + 'static, F: Fn() -> M + 'static> From<F> for ModifierFn {
+    #[inline]
+    fn from(build: F) -> Self {
+        Self::new(build)
+    }
+}
+
+impl Modifier for ModifierFn {
+    #[inline]
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        self.call().apply(cx, node);
+    }
+}
+
+impl Modifier for &ModifierFn {
+    #[inline]
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        self.call().apply(cx, node);
+    }
+}
+
 impl Modifier for () {
     #[inline]
     fn apply(self, _cx: &mut MountCx<'_>, _node: NodeId) {}

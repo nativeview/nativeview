@@ -10,13 +10,13 @@ mod types;
 #[cfg(feature = "button")]
 use nativeview_abi::{FlexAlign, FlexJustify};
 #[cfg(feature = "button")]
-use nativeview_reactive::{untrack, Callback, CopyProp};
+use nativeview_reactive::{Callback, CopyProp};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 #[cfg(feature = "button")]
 use nativeview_tables::tables::{AriaTriState, TextAlign};
 use nativeview_tables::tables::AriaRole;
 #[cfg(feature = "button")]
-use nativeview_view::{AnyView, Show};
+use nativeview_view::{AnyView, ModifierFn, Show};
 use nativeview_view::{component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View};
 
 #[cfg(feature = "button")]
@@ -93,30 +93,136 @@ pub fn Button(
     #[prop(default)] slots: ButtonSlots,
     #[prop(default)] presentation: OptProp<PresentationPolicy>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
+    #[prop(default, into)] with: ModifierFn,
     #[prop(default = AnyView::empty())] children: AnyView,
 ) -> impl View {
     let label_copy = label.into_copy();
-    let has_label = untrack(|| label_copy.get().is_some());
-    if has_label
-        && untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_button::Button>(presentation.get()))
-            == crate::presentation::PresentationMode::Native
-    {
-        let native_label = TextProp::Derived(Box::new(move || {
-            label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))
+    let variant = variant.into_copy();
+    let size = size.into_copy();
+    let loading = loading.into_copy();
+    let disabled = disabled.into_copy();
+    let accessibility_label = accessibility_label.into_copy();
+    let accessibility_hint = accessibility_hint.into_copy();
+    let aria_expanded = aria_expanded.into_copy();
+    let aria_pressed = aria_pressed.into_copy();
+    let aria_controls = aria_controls.into_copy();
+    let aria_describedby = aria_describedby.into_copy();
+    let id = id.into_copy();
+    let button_type = button_type.into_copy();
+    let name = name.into_copy();
+    let value = value.into_copy();
+    let command = command.into_copy();
+    let commandfor = commandfor.into_copy();
+    let popovertarget = popovertarget.into_copy();
+    let popovertargetaction = popovertargetaction.into_copy();
+    let test_id = test_id.into_copy();
+    let class = class.into_copy();
+    let presentation = presentation.into_copy();
+    let nv_style = nv_style.into_copy();
+    let has_children = !children.is_empty();
+    let children = std::cell::Cell::new(Some(children));
+
+    let native = {
+        let action = action.clone();
+        let with = with.clone();
+        move || {
+            let native_label = TextProp::Derived(Box::new(move || {
+                label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))
+            }));
+            let mut native = NativeButton::builder()
+                .label(native_label)
+                .variant(variant)
+                .size(size)
+                .disabled(disabled)
+                .loading(loading)
+                .accessibility_label(accessibility_label)
+                .accessibility_hint(accessibility_hint)
+                .aria_expanded(aria_expanded)
+                .aria_controls(aria_controls)
+                .aria_describedby(aria_describedby)
+                .id(id)
+                .button_type(button_type)
+                .name(name)
+                .value(value)
+                .command(command)
+                .commandfor(commandfor)
+                .popovertarget(popovertarget)
+                .popovertargetaction(popovertargetaction)
+                .test_id(test_id)
+                .nv_style(nv_style)
+                .with(with.call());
+            if let Some(cb) = on_press {
+                native = native.on_press(cb);
+            }
+            if let Some(act) = action.clone() {
+                native = native.action(act);
+            }
+            native.build()
+        }
+    };
+
+    let drawn = move || {
+        let slots = slots.clone();
+        let action = action.clone();
+        let with = with.call();
+        // Only a childless button can switch modes, so rich children mount exactly once.
+        let children = children.take().unwrap_or_else(AnyView::empty);
+        let recipe_theme = try_use_recipe_theme();
+        let ButtonSlots {
+            root: slot_root,
+            label: slot_label,
+            spinner: slot_spinner,
+            ..
+        } = slots;
+
+        let resolve_slots = move || {
+            let props = ButtonRecipeProps {
+                variant: variant.get(),
+                size: size.get(),
+                loading: loading.get(),
+                disabled: disabled.get(),
+            };
+            match recipe_theme {
+                Some(sig) => sig.with(|rt| rt.resolve_button(&props)),
+                None => ButtonRecipe.resolve_slots(&props),
+            }
+        };
+
+        let root_class = Prop::Derived(Box::new(move || {
+            let resolved = resolve_slots();
+            merge_slot_and_class(resolved.root, slot_root.clone(), class.get())
         }));
-        let mut native = NativeButton::builder()
-            .label(native_label)
-            .variant(variant)
-            .size(size)
+        let label_class = Prop::Derived(Box::new(move || {
+            let resolved = resolve_slots();
+            resolved.label.merge(slot_label.clone())
+        }));
+        let spinner_class = move || {
+            let resolved = resolve_slots();
+            resolved.spinner.merge(slot_spinner.clone())
+        };
+
+        let loading_view = Show::new(loading, move || {
+            let sc = spinner_class.clone();
+            Text("...").data_slot("button-spinner").class(sc)
+        });
+        let label_text = Show::new(
+            move || label_copy.get().is_some(),
+            move || Text(move || label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))),
+        );
+        let label_node = Node::new()
+            .data_slot("button-label")
+            .class(label_class)
+            .child(label_text)
+            .child(children);
+
+        let mut pressable = Pressable::builder()
+            .id(id)
+            .test_id(test_id)
+            .data_slot("button-root")
+            .class(root_class)
+            .with(with)
             .disabled(disabled)
             .loading(loading)
-            .accessibility_label(accessibility_label)
-            .accessibility_hint(accessibility_hint)
-            .aria_expanded(aria_expanded)
-            .aria_controls(aria_controls)
-            .aria_describedby(aria_describedby)
-            .id(id)
             .button_type(button_type)
             .name(name)
             .value(value)
@@ -124,101 +230,31 @@ pub fn Button(
             .commandfor(commandfor)
             .popovertarget(popovertarget)
             .popovertargetaction(popovertargetaction)
-            .test_id(test_id)
+            .accessibility_label(accessibility_label)
+            .accessibility_hint(accessibility_hint)
+            .aria_expanded(aria_expanded)
+            .aria_pressed(aria_pressed)
+            .aria_controls(aria_controls)
+            .aria_describedby(aria_describedby)
             .nv_style(nv_style)
-            .with(with);
+            .children((loading_view, label_node));
         if let Some(cb) = on_press {
-            native = native.on_press(cb);
+            pressable = pressable.on_press(cb);
         }
         if let Some(act) = action {
-            native = native.action(act);
+            pressable = pressable.action(act);
         }
-        return AnyView::new(native.build());
-    }
-
-    let variant = variant.into_copy();
-    let size = size.into_copy();
-    let loading = loading.into_copy();
-    let disabled = disabled.into_copy();
-    let class = class.into_copy();
-    let recipe_theme = try_use_recipe_theme();
-    let ButtonSlots {
-        root: slot_root,
-        label: slot_label,
-        spinner: slot_spinner,
-        ..
-    } = slots;
-
-    let resolve_slots = move || {
-        let props = ButtonRecipeProps {
-            variant: variant.get(),
-            size: size.get(),
-            loading: loading.get(),
-            disabled: disabled.get(),
-        };
-        match recipe_theme {
-            Some(sig) => sig.with(|rt| rt.resolve_button(&props)),
-            None => ButtonRecipe.resolve_slots(&props),
-        }
+        AnyView::new(pressable.build())
     };
 
-    let root_class = Prop::Derived(Box::new(move || {
-        let resolved = resolve_slots();
-        merge_slot_and_class(resolved.root, slot_root.clone(), class.get())
-    }));
-    let label_class = Prop::Derived(Box::new(move || {
-        let resolved = resolve_slots();
-        resolved.label.merge(slot_label.clone())
-    }));
-    let spinner_class = move || {
-        let resolved = resolve_slots();
-        resolved.spinner.merge(slot_spinner.clone())
-    };
-
-    let loading_view = Show::new(loading, move || {
-        let sc = spinner_class.clone();
-        Text("...").data_slot("button-spinner").class(sc)
-    });
-    let label_text = Show::new(
-        move || label_copy.get().is_some(),
-        move || Text(move || label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))),
-    );
-    let label_node = Node::new()
-        .data_slot("button-label")
-        .class(label_class)
-        .child(label_text)
-        .child(children);
-
-    let mut pressable = Pressable::builder()
-        .id(id)
-        .test_id(test_id)
-        .data_slot("button-root")
-        .class(root_class)
-        .with(with)
-        .disabled(disabled)
-        .loading(loading)
-        .button_type(button_type)
-        .name(name)
-        .value(value)
-        .command(command)
-        .commandfor(commandfor)
-        .popovertarget(popovertarget)
-        .popovertargetaction(popovertargetaction)
-        .accessibility_label(accessibility_label)
-        .accessibility_hint(accessibility_hint)
-        .aria_expanded(aria_expanded)
-        .aria_pressed(aria_pressed)
-        .aria_controls(aria_controls)
-        .aria_describedby(aria_describedby)
-        .nv_style(nv_style)
-        .children((loading_view, label_node));
-    if let Some(cb) = on_press {
-        pressable = pressable.on_press(cb);
+    if has_children {
+        return drawn();
     }
-    if let Some(act) = action {
-        pressable = pressable.action(act);
-    }
-    AnyView::new(pressable.build())
+    let native_leaf = crate::presentation::native_leaf_when::<nativeview_button::Button>(presentation);
+    // The OS button shows a text label: a button without one always draws itself.
+    AnyView::new(
+        Show::new(move || label_copy.with(Option::is_some) && native_leaf(), native).fallback(drawn),
+    )
 }
 
 /// Square icon-only button built on [`Pressable`] that **requires** `accessibility_label` for

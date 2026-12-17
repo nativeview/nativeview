@@ -132,7 +132,7 @@ pub use nativeview_reactive::with_component_mount;
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
 pub use modifier::{
     merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
-    Modifier, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
+    Modifier, ModifierFn, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
     TableFnModifier, WhenModifier, WhenTableModifier,
 };
 pub use node::{LeafNode, ListItem, ListMarker, Node, OrderedList, Text, TextView, UnorderedList};
@@ -191,7 +191,7 @@ pub mod prelude {
     pub use nativeview_tables::tables::{AriaRole, MaintainVisibleContentPosition};
     pub use crate::modifier::{
         merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
-        Modifier, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,
+        Modifier, ModifierFn, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,
     };
     pub use crate::node::{
         LeafNode, ListItem, ListMarker, Node, OrderedList, Text, TextView, UnorderedList,

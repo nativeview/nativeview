@@ -30,8 +30,16 @@ pub struct AnyView {
 }
 
 impl AnyView {
-    /// Wraps any `'static` [`View`] into an [`AnyView`].
+    /// Wraps any `'static` [`View`] into an [`AnyView`] (an [`AnyView`] passes through unboxed,
+    /// so an empty one stays [`Self::is_empty`]).
     pub fn new<V: View + 'static>(view: V) -> Self {
+        let mut slot = Some(view);
+        if let Some(any) = (&mut slot as &mut dyn std::any::Any).downcast_mut::<Option<AnyView>>() {
+            return any.take().unwrap_or_else(Self::empty);
+        }
+        let Some(view) = slot else {
+            return Self::empty();
+        };
         Self {
             inner: AnyViewInner::Boxed(Box::new(move |cx, target| view.mount(cx, target))),
         }
@@ -43,6 +51,12 @@ impl AnyView {
         Self {
             inner: AnyViewInner::Empty,
         }
+    }
+
+    /// Returns `true` for a view that mounts nothing ([`Self::empty`] or an empty list).
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        matches!(self.inner, AnyViewInner::Empty)
     }
 
     /// Wraps a flat list of [`AnyView`] children without boxing a per-tuple closure or vtable.

@@ -152,14 +152,14 @@ view! {
     Switch(
         checked: move || is_on.get(),
         label: move || Some("Desk Lamp".to_owned()),
-        action: ToggleAction::from_modifier(
-            widget_toggle_action_for_domain::<LampDomain>(set_power()),
-        ),
+        action: ToggleAction::from_modifier(|| {
+            widget_toggle_action_for_domain::<LampDomain>(set_power())
+        }),
     )
     Button(
-        action: PressAction::from_modifier(
-            widget_press_action_for_domain::<LampDomain>(open_dimmer(80)),
-        ),
+        action: PressAction::from_modifier(|| {
+            widget_press_action_for_domain::<LampDomain>(open_dimmer(80))
+        }),
     ) {
         Text("Dimmer")
     }

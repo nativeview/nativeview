@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native controls switch when the host reports late (reactive presentation)
+
+- `Select`, `SegmentedControl`, `Switch`, `Checkbox`, `Slider`, `Stepper`, `Button`, `DatePicker` and `TimePicker` decided native vs drawn once at mount. A host environment arriving after the first frame (an `nv://pair` session whose host connects later, a host that reports late), a reactive `PresentationPolicyProvider` policy or a reactive `presentation` prop left mounted controls as they were.
+- `nativeview_primitives::leaf_presentation::<Table, _, _>(policy, native, drawn)` (built on `Show`, no wrapper node) remounts the active rendering when the resolved mode flips; `native_leaf_when::<Table>(policy)` is the reactive predicate. Every switching control builds both renderings from `Copy` props. `ContextMenu` already followed its mode reactively.
+- `ModifierFn` (`nativeview-view`): a cloneable factory of `ModifierList`, the modifier analog of `ChildrenFn`. The switching controls take `with:` as a closure, and `ControlAction` (`PressAction`, `ToggleAction`) holds a `ModifierFn`: `from_modifier(|| m)`, `new(|| m, cb)`. `FormSubmitButton` forwards a `ModifierFn`.
+- A static `CopyProp` converts back into a static `Prop` / `OptProp` / `TextProp` / `OptTextProp` / style prop, so copying props does not add effects; `AnyView::new(any_view)` passes the view through (an empty one stays `AnyView::is_empty`).
+- `Button` with children (rich content) always draws itself; before, a `label` plus children on a native host dropped the children.
+- First frame unchanged when the report is there at mount. Re-evaluating an unchanged mode allocates nothing (allocation-counted test); only a flip remounts.
+- Tests (`nativeview-ui` `presentation::switching`): environment after the first frame (all native, one leaf dropped, Skia back to drawn), reactive policy both ways, unchanged-mode zero allocations with stable nodes, reactive per-control prop keeping the Select value across both switches, engine focus recovery moving focus from the drawn trigger to the native leaf and back.
+
 ## Popovers present natively only on hosts with a popover presenter
 
 - Regression from the host environment (also hit on Flutter and fixed there first through `nv.overlay` in the report; that interim check is replaced here): the docs popover and the `Popover` primitive resolved with `PresentationCaps::CUSTOM_AND_POPUP`, which claimed that every host can present an OS popover. Once hosts reported a native toolkit, `ADAPTIVE` resolved to `Native`, so the panel requested `OverlayPresentation::Native` and dropped its background and border. Only AppKit and UIKit present native popovers, so on SwiftUI (and on Compose, GTK, Qt, Win32 and Flutter) the docs settings panel was transparent and the page text showed through it.

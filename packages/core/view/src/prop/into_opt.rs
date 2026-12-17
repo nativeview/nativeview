@@ -248,7 +248,11 @@ impl<T: 'static> IntoOptProp<T, FieldSignalOptMarker> for FieldSignal<Option<T>>
 impl<T: Clone + 'static> IntoOptProp<T, CopyPropMarker> for CopyProp<T> {
     #[inline]
     fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || Some(self.get())))
+        if self.is_reactive() {
+            OptProp::Derived(Box::new(move || Some(self.get())))
+        } else {
+            OptProp::Static(Some(self.get()))
+        }
     }
 
     #[inline]
@@ -256,14 +260,22 @@ impl<T: Clone + 'static> IntoOptProp<T, CopyPropMarker> for CopyProp<T> {
     where
         T: Copy,
     {
-        FastOp::fn_copy(move || Some(self.get()), write)
+        if self.is_reactive() {
+            FastOp::fn_copy(move || Some(self.get()), write)
+        } else {
+            FastOp::from_opt_prop(self.into_opt_prop(), write)
+        }
     }
 }
 
 impl<T: Clone + 'static> IntoOptProp<T, CopyPropOptMarker> for CopyProp<Option<T>> {
     #[inline]
     fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Derived(Box::new(move || self.get()))
+        if self.is_reactive() {
+            OptProp::Derived(Box::new(move || self.get()))
+        } else {
+            OptProp::Static(self.get())
+        }
     }
 
     #[inline]
@@ -271,7 +283,11 @@ impl<T: Clone + 'static> IntoOptProp<T, CopyPropOptMarker> for CopyProp<Option<T
     where
         T: Copy,
     {
-        FastOp::fn_copy(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_copy(move || self.get(), write)
+        } else {
+            FastOp::from_opt_prop(self.into_opt_prop(), write)
+        }
     }
 }
 

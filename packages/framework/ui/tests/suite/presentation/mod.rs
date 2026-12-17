@@ -23,15 +23,15 @@ use nativeview_ui::{
     ButtonValue, CheckboxValue, DatePickerValue, ListOption, SegmentedControlValue, SelectValue,
     SliderValue, StepperValue, TimePickerValue, ToggleValue,
 };
-use nativeview_view::{AnyView, Node, ReactiveSurface, Text, TraitScope};
+use nativeview_view::{AnyView, Node, Prop, ReactiveSurface, Text, TraitScope};
 
 /// Whether `node` carries the native leaf table `V` writes.
 fn has_leaf<V: TableValue>(store: &NodeStore, node: NodeId) -> bool {
     store.try_row::<V::Table>(node).is_some()
 }
 
-/// Every control under test, inside an optional policy provider.
-fn controls_view(policy: Option<PresentationPolicy>) -> AnyView {
+/// Every control under test, inside an optional (possibly reactive) policy provider.
+fn controls_view(policy: Option<Prop<PresentationPolicy>>) -> AnyView {
     let opts = vec![
         ListOption::new("a", "Alpha"),
         ListOption::new("b", "Beta"),
@@ -102,7 +102,7 @@ fn all_leaf_keys() -> Vec<u64> {
 fn mount_controls(
     platform: PlatformOs,
     toolkit: HostToolkit,
-    policy: Option<PresentationPolicy>,
+    policy: Option<Prop<PresentationPolicy>>,
 ) -> ReactiveSurface {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         TraitScope::new(
@@ -188,7 +188,7 @@ fn custom_policy_and_web_skia_emit_styled_controls() {
     ];
 
     for (platform, toolkit, policy) in custom_cases {
-        let surface = mount_controls(platform, toolkit, policy);
+        let surface = mount_controls(platform, toolkit, policy.map(Prop::Static));
         let store = surface.store();
 
         let sw = store.find_by_test_id("ctrl-switch").expect("switch");
@@ -272,13 +272,20 @@ fn mount_with_host_environment(env: Option<(u32, Vec<u64>)>) -> ReactiveRuntimeA
 /// Mounts the controls under `policy` after an in-process host delivered `report` (an
 /// `NV_EVENT_WINDOW_HOST_ENVIRONMENT` batch), committed to a headless backend.
 fn mount_with_report(policy: Option<PresentationPolicy>, report: Option<&[u8]>) -> ReactiveRuntimeApp {
-    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || controls_view(policy));
+    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || controls_view(policy.map(Prop::Static)));
     if let Some(batch) = report {
         assert!(app.dispatch_host_events(batch), "the environment changes traits");
     }
     let mut headless = HeadlessBackend::new();
     app.commit_to(FrameId(1), &mut headless).unwrap();
     app
+}
+
+/// Delivers `NV_EVENT_WINDOW_HOST_ENVIRONMENT` (the host's toolkit and realized leaf tables) the
+/// way a host does, at any point of the app's life.
+fn deliver_host_environment(app: &mut ReactiveRuntimeApp, toolkit: u32, keys: &[u64]) {
+    let batch = host_environment_batch(toolkit, keys);
+    assert!(app.dispatch_host_events(&batch), "the environment changes traits");
 }
 
 /// `(test id, native?)` for every leaf control: a native leaf carries its table and no children
@@ -461,3 +468,5 @@ fn overlays_present_natively_only_through_a_declared_host_presenter() {
     assert_eq!(overlay_states(Some((NV_HOST_TOOLKIT_SKIA, skia))), (OverlayPresentation::Inline, false));
     assert_eq!(overlay_states(None), (OverlayPresentation::Inline, false));
 }
+
+mod switching;

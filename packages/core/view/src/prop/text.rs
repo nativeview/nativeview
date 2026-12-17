@@ -223,36 +223,60 @@ impl IntoTextProp<FieldCowMarker> for FieldSignal<Cow<'static, str>> {
 impl IntoTextProp<CopyPropMarker> for CopyProp<String> {
     #[inline]
     fn into_text_prop(self) -> TextProp {
-        TextProp::Derived(Box::new(move || Cow::Owned(self.get())))
+        if self.is_reactive() {
+            TextProp::Derived(Box::new(move || Cow::Owned(self.get())))
+        } else {
+            TextProp::Static(Cow::Owned(self.get()))
+        }
     }
 
     #[inline]
     fn into_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, &str)) -> FastOp {
-        FastOp::fn_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_text(move || self.get(), write)
+        } else {
+            FastOp::from_text_prop(self.into_text_prop(), write)
+        }
     }
 }
 
 impl IntoTextProp<CopyCowMarker> for CopyProp<Cow<'static, str>> {
     #[inline]
     fn into_text_prop(self) -> TextProp {
-        TextProp::Derived(Box::new(move || self.get()))
+        if self.is_reactive() {
+            TextProp::Derived(Box::new(move || self.get()))
+        } else {
+            TextProp::Static(self.get())
+        }
     }
 
     #[inline]
     fn into_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, &str)) -> FastOp {
-        FastOp::fn_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_text(move || self.get(), write)
+        } else {
+            FastOp::from_text_prop(self.into_text_prop(), write)
+        }
     }
 }
 
 impl IntoTextProp<CopyStaticStrMarker> for CopyProp<&'static str> {
     #[inline]
     fn into_text_prop(self) -> TextProp {
-        TextProp::Derived(Box::new(move || Cow::Borrowed(self.get())))
+        if self.is_reactive() {
+            TextProp::Derived(Box::new(move || Cow::Borrowed(self.get())))
+        } else {
+            TextProp::Static(Cow::Borrowed(self.get()))
+        }
     }
 
     #[inline]
     fn into_text_fast_op(self, write: fn(&mut Transaction<'_>, NodeId, &str)) -> FastOp {
-        FastOp::fn_text(move || self.get(), write)
+        if self.is_reactive() {
+            FastOp::fn_text(move || self.get(), write)
+        } else {
+            FastOp::from_text_prop(self.into_text_prop(), write)
+        }
     }
 }
 
