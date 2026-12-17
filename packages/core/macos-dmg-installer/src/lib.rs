@@ -186,6 +186,9 @@ mod macos {
         let Ok(c_orig) = CString::new(orig_path.to_string_lossy().as_bytes()) else {
             return false;
         };
+        // SAFETY: `StatFs` is a `#[repr(C)]` mirror of Darwin's `struct statfs` made only of
+        // integers and integer arrays, with no references, pointers, enums or niches, so the
+        // all-zero bit pattern is a valid value of every field.
         let mut sfs: StatFs = unsafe { std::mem::zeroed() };
         // SAFETY: `c_orig` is NUL-terminated and `sfs` is valid writable memory for `statfs`.
         if unsafe { macos_statfs(c_orig.as_ptr(), &mut sfs) } != 0
@@ -205,6 +208,8 @@ mod macos {
         let sys_dest = sys_apps.join(app_name);
         let can_write = |p: &Path| {
             CString::new(p.to_string_lossy().as_bytes())
+                // SAFETY: `c` is a NUL-terminated `CString` that outlives the synchronous
+                // `access(2)` call, which only reads the path.
                 .is_ok_and(|c| unsafe { access(c.as_ptr(), W_OK) == 0 })
         };
         let dest_dir = if can_write(&sys_apps) && (!sys_dest.exists() || can_write(&sys_dest)) {
