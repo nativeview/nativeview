@@ -11,6 +11,7 @@ use nativeview_layout::{
     CommitHooks, HitOverrideSourceId, LaidOutScene, StackingOverrides, StoreLayoutEngine,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId};
+use nativeview_tables::filter::FilterList;
 use nativeview_tables::shape::RectShape;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
@@ -179,6 +180,12 @@ pub trait CompositorFrameHook: Send + 'static {
     /// In-flight border shape of `node` (a corner-shape transition) replacing its authored
     /// corners for paint; report changed nodes as paint-dirty.
     fn resolve_border_shape(&self, _node: NodeId) -> Option<RectShape> {
+        None
+    }
+
+    /// In-flight `filter` / `backdrop-filter` list of `node` (a filter transition) replacing its
+    /// authored list for paint; report changed nodes as paint-dirty.
+    fn resolve_filter(&self, _node: NodeId, _backdrop: bool) -> Option<FilterList> {
         None
     }
 
@@ -460,6 +467,11 @@ impl CompositorFrameHookList {
             .find_map(|(_, h)| h.resolve_border_shape(node))
     }
 
+    /// The last hook's in-flight filter list of `node` (`backdrop` selects `backdrop-filter`).
+    pub fn resolve_filter(&self, node: NodeId, backdrop: bool) -> Option<FilterList> {
+        self.hooks.iter().rev().find_map(|(_, h)| h.resolve_filter(node, backdrop))
+    }
+
     /// Appends nodes whose animated layout rect changed across all hooks.
     pub fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
         for (_, h) in &mut self.hooks {
@@ -564,6 +576,10 @@ impl CompositorFrameHooks for CompositorFrameHookList {
     #[inline]
     fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> {
         CompositorFrameHookList::resolve_border_shape(self, node)
+    }
+    #[inline]
+    fn resolve_filter(&self, node: NodeId, backdrop: bool) -> Option<FilterList> {
+        CompositorFrameHookList::resolve_filter(self, node, backdrop)
     }
     #[inline]
     fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {

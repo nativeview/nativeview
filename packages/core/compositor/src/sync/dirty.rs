@@ -498,8 +498,11 @@ impl CompositorScene {
                     && (!prev_size_eq
                         || prev_clip.radius.to_bits() != new_radius.to_bits()
                         || prev_clip.corner_curve != new_curve));
+            let next_filters = env.resolve_filters(id, is_contents);
+            let filters_changed = self_filters_differ(&self.props, &prev_eff, &next_filters);
             let subtree_affected = tf_changed
                 || clip_geom_changed
+                || filters_changed
                 || prev_eff.effective_hidden != effective_hidden
                 || prev_eff.opacity.to_bits() != style.opacity.to_bits()
                 || pos_disp_changed
@@ -535,8 +538,13 @@ impl CompositorScene {
             }
             let eff = &mut self.props.effects[ci];
             eff.opacity = style.opacity;
-            eff.outline_outset_px = outline_outset_px_of(&style);
+            eff.paint_outset_px = outline_outset_px_of(&style).saturating_add(next_filters.outset_px());
             eff.effective_hidden = effective_hidden;
+            PropertyTrees::set_filter_slot(&mut self.props.filter_slots, &mut self.props.free_filter_slots, eff, next_filters);
+            if filters_changed {
+                // The filter's spill may have grown: damage the new bounds too.
+                self.record_subtree_damage(env.store, id, damage);
+            }
             if let Some(sc_z) = sc_z_update
                 && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
             {
@@ -615,4 +623,10 @@ impl CompositorScene {
         }
         self.arenas.maybe_compact(&mut self.chunks);
     }
+}
+
+/// Whether `next` differs from the filter chains `eff` currently holds.
+#[inline]
+fn self_filters_differ(props: &PropertyTrees, eff: &crate::property_tree::EffectNode, next: &crate::property_tree::FilterSlot) -> bool {
+    props.filters(eff).map_or(!next.is_empty(), |cur| cur != next)
 }

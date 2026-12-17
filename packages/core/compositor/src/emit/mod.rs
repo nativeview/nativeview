@@ -16,7 +16,7 @@ use nativeview_tables::transform::Transform2D;
 pub(crate) mod helpers;
 mod promote;
 
-pub use promote::{resolve_border_shape, resolve_clip_shape};
+pub use promote::{resolve_border_shape, resolve_clip_shape, resolve_filters};
 
 use self::helpers::{push_outline_op, push_shadow_op, NodeShape};
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
@@ -26,7 +26,7 @@ use crate::hooks::{
 };
 use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use crate::property_tree::{
-    outline_outset_px_of, ClipNode, ClipSlot, EffectNode, PropertyTrees, ScrollPropIdx,
+    outline_outset_px_of, ClipNode, ClipSlot, EffectNode, FilterSlot, PropertyTrees, ScrollPropIdx,
     ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER,
     TF_SHOW_SCROLLBARS,
 };
@@ -240,6 +240,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         scrolls: &mut Vec<ScrollPropertyNode>,
         clip_slots: &mut Vec<ClipSlot>,
         free_clip_slots: &mut Vec<u16>,
+        filter_slots: &mut Vec<FilterSlot>,
+        free_filter_slots: &mut Vec<u16>,
     ) {
         let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
         let top_layer_box = self.top_layer_box(id);
@@ -305,8 +307,10 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
 
         let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);
         effect_node.opacity = style.opacity;
-        effect_node.outline_outset_px = outline_outset_px_of(style);
+        let filters = self.resolve_filters(id, is_contents);
+        effect_node.paint_outset_px = outline_outset_px_of(style).saturating_add(filters.outset_px());
         effect_node.effective_hidden = effective_hidden;
+        PropertyTrees::set_filter_slot(filter_slots, free_filter_slots, effect_node, filters);
     }
 
     /// Re-emits all node-local shadow and body paint ops for `meta` into `arenas`.

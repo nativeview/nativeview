@@ -3,6 +3,7 @@ mod border_shape;
 mod border_shape_edges;
 mod clip_squircle_fading;
 mod damage_parity;
+mod filters;
 mod golden_files;
 mod golden_gpu_parity;
 mod outline;

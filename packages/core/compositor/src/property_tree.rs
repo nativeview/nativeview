@@ -9,6 +9,7 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
+use nativeview_tables::filter::FilterStages;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 use nativeview_tables::transform::Transform2D;
@@ -248,29 +249,60 @@ impl ClipNode {
     }
 }
 
+/// Sentinel [`EffectNode::filter_idx`] value: the node has no filter or backdrop filter.
+pub const FILTER_SLOT_NONE: u16 = u16::MAX;
+
+/// Lowered `filter` and `backdrop-filter` chains of one node, stored sparsely in
+/// [`PropertyTrees::filter_slots`] (most nodes have none).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FilterSlot {
+    /// `filter`: applied to the node and its subtree.
+    pub content: FilterStages,
+    /// `backdrop-filter`: applied to what is painted behind the node, inside its border box.
+    pub backdrop: FilterStages,
+}
+
+impl FilterSlot {
+    /// Whether both chains are no-ops.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.content.is_empty() && self.backdrop.is_empty()
+    }
+
+    /// Whole pixels the content filter can move paint outside the node's bounds.
+    #[inline]
+    pub fn outset_px(&self) -> u16 {
+        self.content.paint_outset().ceil().clamp(0.0, f32::from(u16::MAX)) as u16
+    }
+}
+
 /// Opacity, outline visual-bounds expansion & CSS visibility property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
 #[derive(Debug, Clone, Copy)]
 pub struct EffectNode {
     /// Group opacity multiplier in `[0.0, 1.0]`.
     pub opacity: f32,
     /// Outward visual/damage bounds inflation in logical pixels caused by `Visual::outline_*`
-    /// (`ceil(max(0, outline_offset + outline_width))`, 0 when outline is absent or inset).
-    pub outline_outset_px: u16,
+    /// (`ceil(max(0, outline_offset + outline_width))`) plus the content filter's spill
+    /// ([`FilterSlot::outset_px`]); 0 without either.
+    pub paint_outset_px: u16,
     /// Effective resolved `visibility: hidden` state after inheritance.
     pub effective_hidden: bool,
+    /// Sparse index into [`PropertyTrees::filter_slots`] ([`FILTER_SLOT_NONE`] when unset).
+    pub filter_idx: u16,
 }
 
 impl Default for EffectNode {
     fn default() -> Self {
         Self {
             opacity: 1.0,
-            outline_outset_px: 0,
+            paint_outset_px: 0,
             effective_hidden: false,
+            filter_idx: FILTER_SLOT_NONE,
         }
     }
 }
 
-/// Computes `EffectNode::outline_outset_px` from a resolved [`nativeview_tables::snapshots::VisualSnapshot`].
+/// Computes the outline part of `EffectNode::paint_outset_px` from a resolved [`nativeview_tables::snapshots::VisualSnapshot`].
 #[inline]
 pub fn outline_outset_px_of(style: &nativeview_tables::snapshots::VisualSnapshot) -> u16 {
     if style.outline_color.a == 0 {
@@ -287,7 +319,7 @@ pub fn outline_outset_px_of(style: &nativeview_tables::snapshots::VisualSnapshot
 const _: () = assert!(std::mem::size_of::<TransformNode>() <= 64);
 const _: () = assert!(std::mem::size_of::<ScrollPropertyNode>() <= 40);
 const _: () = assert!(std::mem::size_of::<ClipNode>() <= 8);
-const _: () = assert!(std::mem::size_of::<EffectNode>() <= 8);
+const _: () = assert!(std::mem::size_of::<EffectNode>() <= 12);
 
 /// SoA property-tree storage owned by [`super::CompositorScene`].
 #[derive(Debug, Clone, Default)]
@@ -304,6 +336,10 @@ pub struct PropertyTrees {
     pub clip_slots: Vec<ClipSlot>,
     /// Recycled `clip_slots` indices freed when both shapes clear or a chunk resets.
     pub free_clip_slots: Vec<u16>,
+    /// Sparse lowered filter chains referenced by `EffectNode::filter_idx`.
+    pub filter_slots: Vec<FilterSlot>,
+    /// Recycled `filter_slots` indices.
+    pub free_filter_slots: Vec<u16>,
     /// Live nodes with `Position::Sticky`, refreshed in O(#sticky) when any scroll offset changes.
     pub sticky_chunks: Vec<(NodeId, ChunkIdx)>,
     /// Live open top-layer `Overlay` chunk roots in document paint order (replayed after root).
@@ -319,6 +355,8 @@ impl PropertyTrees {
         self.scrolls.clear();
         self.clip_slots.clear();
         self.free_clip_slots.clear();
+        self.filter_slots.clear();
+        self.free_filter_slots.clear();
         self.sticky_chunks.clear();
         self.top_layer_chunks.clear();
     }
@@ -459,9 +497,42 @@ impl PropertyTrees {
             *slot = ClipSlot::default();
             self.free_clip_slots.push(old_clip);
         }
+        Self::set_filter_slot(&mut self.filter_slots, &mut self.free_filter_slots, &mut self.effects[i], FilterSlot::default());
         self.transforms[i] = TransformNode::default();
         self.clips[i] = ClipNode::default();
         self.effects[i] = EffectNode::default();
+    }
+
+    /// The filter chains of `eff` (`None` when it has none).
+    #[inline]
+    pub fn filters(&self, eff: &EffectNode) -> Option<&FilterSlot> {
+        (eff.filter_idx != FILTER_SLOT_NONE).then(|| self.filter_slots.get(usize::from(eff.filter_idx))).flatten()
+    }
+
+    /// Stores `next` as `eff`'s filter chains (releasing the slot when empty); returns whether
+    /// they changed.
+    pub fn set_filter_slot(slots: &mut Vec<FilterSlot>, free: &mut Vec<u16>, eff: &mut EffectNode, next: FilterSlot) -> bool {
+        let idx = eff.filter_idx;
+        let prev = (idx != FILTER_SLOT_NONE).then(|| slots.get(usize::from(idx)).copied()).flatten().unwrap_or_default();
+        if prev == next {
+            return false;
+        }
+        if next.is_empty() {
+            if idx != FILTER_SLOT_NONE {
+                slots[usize::from(idx)] = FilterSlot::default();
+                free.push(idx);
+                eff.filter_idx = FILTER_SLOT_NONE;
+            }
+        } else if idx != FILTER_SLOT_NONE {
+            slots[usize::from(idx)] = next;
+        } else if let Some(reused) = free.pop() {
+            slots[usize::from(reused)] = next;
+            eff.filter_idx = reused;
+        } else if slots.len() < usize::from(FILTER_SLOT_NONE) {
+            eff.filter_idx = slots.len() as u16;
+            slots.push(next);
+        }
+        true
     }
 
     /// Appends a [`ScrollPropertyNode`] and returns its sparse [`ScrollPropIdx`].

@@ -41,6 +41,7 @@ struct ReplayFrame {
     pushed_opacity: bool,
     pushed_tf: bool,
     pushed_clip_path: bool,
+    pushed_filter: bool,
 }
 
 impl Default for ReplayFrame {
@@ -59,6 +60,7 @@ impl Default for ReplayFrame {
             pushed_opacity: false,
             pushed_tf: false,
             pushed_clip_path: false,
+            pushed_filter: false,
         }
     }
 }
@@ -248,7 +250,7 @@ fn replay_scope_tree<S: ReplaySink>(
                         && intersects_clip(
                             clip_rect,
                             world_rect,
-                            1.0 + f32::from(eff.outline_outset_px),
+                            1.0 + f32::from(eff.paint_outset_px),
                         ));
                 paint_chunk_ops(
                     scene,
@@ -297,6 +299,10 @@ fn replay_scope_tree<S: ReplaySink>(
                         |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
                     );
                 }
+            }
+            if done.pushed_filter {
+                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
+                sink.pop_filter();
             }
             if done.pushed_tf {
                 if done.pushed_clip_path {
@@ -416,6 +422,23 @@ fn enter_scope<S: ReplaySink>(
         }
     }
 
+    // `backdrop-filter` samples what is behind the node before its own paint; `filter` then
+    // groups the node's paint and subtree (innermost, in its transformed local space).
+    let filters = scene.props.filters(&eff).filter(|_| !eff.effective_hidden);
+    if let Some(f) = filters
+        && !f.backdrop.is_empty()
+    {
+        let border_shape = clip_node
+            .has_clip_slot()
+            .then(|| &scene.props.clip_slots[clip_node.clip_path_idx as usize].border_shape)
+            .filter(|s| !s.is_none());
+        sink.paint_backdrop_filter(world_rect, clip_node.radius, clip_node.corner_curve, border_shape, &f.backdrop);
+    }
+    let pushed_filter = filters.is_some_and(|f| !f.content.is_empty());
+    if let Some(f) = filters.filter(|_| pushed_filter) {
+        sink.push_filter(&f.content);
+    }
+
     let clip_rect = active_clips.current_clip();
     let clipped_empty = active_clips.is_empty_clip();
     let in_clip = any_tf
@@ -423,7 +446,7 @@ fn enter_scope<S: ReplaySink>(
             && intersects_clip(
                 clip_rect,
                 world_rect,
-                1.0 + f32::from(eff.outline_outset_px),
+                1.0 + f32::from(eff.paint_outset_px),
             ));
 
     let meta = &scene.chunks[ci];
@@ -470,6 +493,10 @@ fn enter_scope<S: ReplaySink>(
                 (sc.overscroll_x, sc.overscroll_y),
                 |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
             );
+        }
+        if pushed_filter {
+            active_clips.transition_to(scene, scope.clip_scroll, any_tf, sink);
+            sink.pop_filter();
         }
         if pushed_tf {
             if pushed_clip_path {
@@ -550,5 +577,6 @@ fn enter_scope<S: ReplaySink>(
         pushed_opacity,
         pushed_tf,
         pushed_clip_path,
+        pushed_filter,
     });
 }

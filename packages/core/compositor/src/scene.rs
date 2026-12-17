@@ -220,7 +220,7 @@ impl CompositorScene {
     pub fn chunk_visual_bounds(&self, id: NodeId) -> Option<nativeview_engine::LayoutRect> {
         let cidx = self.live_chunk_idx(id)?;
         let tf = self.props.transforms[cidx.index()];
-        let pad = f32::from(self.props.effects[cidx.index()].outline_outset_px);
+        let pad = f32::from(self.props.effects[cidx.index()].paint_outset_px);
         Some(nativeview_engine::LayoutRect {
             x: tf.base_x - pad,
             y: tf.base_y - pad,

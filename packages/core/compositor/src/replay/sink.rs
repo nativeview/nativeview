@@ -4,6 +4,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::shape::BoxShape;
+use nativeview_tables::filter::FilterStages;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 
 use crate::chunks::LocalPaintOp;
@@ -160,6 +161,25 @@ pub trait ReplaySink {
     /// Pops the most recently pushed `border_shape` overflow clip.
     #[inline]
     fn pop_border_shape_clip(&mut self) {}
+    /// Begins a `filter` group: everything painted until [`Self::pop_filter`] is filtered by
+    /// `stages` as one layer, in the current (node-local, transformed) space.
+    #[inline]
+    fn push_filter(&mut self, _stages: &FilterStages) {}
+    /// Completes and composites the most recently pushed `filter` group.
+    #[inline]
+    fn pop_filter(&mut self) {}
+    /// Replaces what is painted behind `rect` (inside its border shape: `shape`, else `radius`
+    /// with `curve`) with that backdrop filtered by `stages`, before the node's own background.
+    #[inline]
+    fn paint_backdrop_filter(
+        &mut self,
+        _rect: LayoutRect,
+        _radius: f32,
+        _curve: CornerCurve,
+        _shape: Option<&BoxShape>,
+        _stages: &FilterStages,
+    ) {
+    }
     /// Begins a scroll fading-edge alpha-mask layer over `rect`.
     #[inline]
     fn push_fading_edge(&mut self, _rect: LayoutRect, _edges: FadingEdgeExtents) {}

@@ -406,6 +406,7 @@ impl CompositorScene {
             let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
 
+            let prev_filters = self.props.filters(&prev_eff).copied();
             let mut tf_node = prev_tf;
             let mut clip_node = prev_clip;
             let mut effect_node = prev_eff;
@@ -420,7 +421,13 @@ impl CompositorScene {
                 &mut self.props.scrolls,
                 &mut self.props.clip_slots,
                 &mut self.props.free_clip_slots,
+                &mut self.props.filter_slots,
+                &mut self.props.free_filter_slots,
             );
+            let filters_changed = was_live
+                && !damage.is_full()
+                && (prev_filters != self.props.filters(&effect_node).copied()
+                    || prev_eff.paint_outset_px != effect_node.paint_outset_px);
             let prev_size_eq = was_live
                 && prev_tf.width.to_bits() == tf_node.width.to_bits()
                 && prev_tf.height.to_bits() == tf_node.height.to_bits();
@@ -445,6 +452,7 @@ impl CompositorScene {
                     || prev_eff.opacity.to_bits() != effect_node.opacity.to_bits()
                     || prev_clip.clips_children != clip_node.clips_children
                     || clip_slot_changed
+                    || filters_changed
                     || ((prev_clip.clips_children || clip_node.clips_children)
                         && (!prev_size_eq
                             || prev_clip.radius.to_bits() != clip_node.radius.to_bits()
@@ -530,7 +538,7 @@ impl CompositorScene {
                     || prev_tf.base_x.to_bits() != tf_node.base_x.to_bits()
                     || prev_tf.base_y.to_bits() != tf_node.base_y.to_bits()
                     || prev_tf.flags != tf_node.flags
-                    || prev_eff.outline_outset_px != effect_node.outline_outset_px;
+                    || prev_eff.paint_outset_px != effect_node.paint_outset_px;
                 if geom_or_style_changed {
                     if was_live && !ancestor_changed && !self_subtree_changed {
                         match prev_bounds {

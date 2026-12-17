@@ -21,6 +21,8 @@ pub(crate) enum DeferredScope {
     /// `clip-path` / `border-shape` clip: `(rect, shape stack index, inset_px)`.
     ShapeClip(LayoutRect, u32, f32),
     FadingEdge(LayoutRect, FadingEdgeExtents),
+    /// `filter` group: index into the filter layer paints.
+    Filter(u32),
 }
 
 pub(crate) struct ScopeStack {
@@ -31,6 +33,8 @@ pub(crate) struct ScopeStack {
     shapes_inline: [BoxShape; INLINE_SHAPE_DEPTH],
     shapes_len: usize,
     shapes_overflow: Vec<BoxShape>,
+    /// Layer paints of pushed [`DeferredScope::Filter`] scopes (stack order).
+    filters: Vec<Paint>,
 }
 
 impl ScopeStack {
@@ -44,7 +48,17 @@ impl ScopeStack {
             shapes_inline: [const { BoxShape::None }; INLINE_SHAPE_DEPTH],
             shapes_len: 0,
             shapes_overflow: Vec::new(),
+            filters: Vec::new(),
         }
+    }
+
+    /// Pushes a [`DeferredScope::Filter`] grouping everything until its pop under `paint`'s
+    /// image filter.
+    #[inline]
+    pub(crate) fn push_filter(&mut self, paint: Paint) {
+        let idx = self.filters.len() as u32;
+        self.filters.push(paint);
+        self.push(DeferredScope::Filter(idx));
     }
 
     #[inline]
@@ -141,6 +155,9 @@ impl ScopeStack {
                     );
                     canvas.save_layer(&SaveLayerRec::default().bounds(&b));
                 }
+                DeferredScope::Filter(idx) => {
+                    canvas.save_layer(&SaveLayerRec::default().paint(&self.filters[idx as usize]));
+                }
             }
             self.flushed += 1;
         }
@@ -172,7 +189,7 @@ impl ScopeStack {
             return None;
         };
         for i in first..self.len {
-            if matches!(self.get(i), DeferredScope::FadingEdge(_, _)) {
+            if matches!(self.get(i), DeferredScope::FadingEdge(_, _) | DeferredScope::Filter(_)) {
                 self.flush_to_canvas(canvas);
                 return None;
             }
@@ -198,7 +215,7 @@ impl ScopeStack {
                 DeferredScope::ShapeClip(rect, shape_idx, inset_px) => {
                     apply_box_shape_clip(canvas, rect, self.shape(shape_idx), inset_px);
                 }
-                DeferredScope::FadingEdge(_, _) => {}
+                DeferredScope::FadingEdge(_, _) | DeferredScope::Filter(_) => {}
             }
         }
         Some((alpha.clamp(0.0, 1.0), saved))
@@ -216,6 +233,9 @@ impl ScopeStack {
         }
         if matches!(popped, DeferredScope::ShapeClip(..)) {
             self.pop_shape();
+        }
+        if matches!(popped, DeferredScope::Filter(_)) {
+            self.filters.pop();
         }
         if self.flushed > self.len {
             if let DeferredScope::FadingEdge(rect, edges) = popped {

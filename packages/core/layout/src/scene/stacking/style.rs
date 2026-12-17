@@ -77,6 +77,13 @@ pub trait StackingOverrides {
     fn has_clip_override(&self, _id: NodeId) -> bool {
         false
     }
+
+    /// Returns `true` when an in-flight filter transition paints a non-empty `filter` or
+    /// `backdrop-filter` list on `id` (a stacking context while it animates, like CSS).
+    #[inline]
+    fn has_filter_override(&self, _id: NodeId) -> bool {
+        false
+    }
 }
 
 impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingOverrides for F {
@@ -202,7 +209,7 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
 
     #[inline]
     fn has_filter(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.style(store, id).has_filter
+        self.style(store, id).has_filter || self.overrides.has_filter_override(id)
     }
 }
 

@@ -355,6 +355,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.style_cascade().visual_res(store, id, Visual::CLIP_PATH, |v| v.clip_path())
     }
 
+    /// Resolves the effective `filter` list resource id (`Visual::filter`) for `id`, respecting
+    /// responsive and state-rule patches.
+    #[inline]
+    pub fn effective_filter_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        self.style_cascade().visual_res(store, id, Visual::FILTER, |v| v.filter())
+    }
+
+    /// Resolves the effective `backdrop-filter` list resource id (`Visual::backdrop_filter`).
+    #[inline]
+    pub fn effective_backdrop_filter_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        self.style_cascade().visual_res(store, id, Visual::BACKDROP_FILTER, |v| v.backdrop_filter())
+    }
+
     /// Resolves the effective `BoxShapeRes` resource id for `id` (`Visual::border_shape`),
     /// respecting responsive and state-rule patches.
     #[inline]

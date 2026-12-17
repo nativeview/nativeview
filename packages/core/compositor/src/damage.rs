@@ -395,7 +395,7 @@ impl CompositorScene {
     }
 
     /// Computes `cidx`'s conservative world-space visual bounds (accounting for ancestor scroll
-    /// offsets, sticky/top-layer deltas, `outline_outset_px`, outer box shadows with `3*sigma`
+    /// offsets, sticky/top-layer deltas, `paint_outset_px`, outer box shadows with `3*sigma`
     /// blur inflation, local paint ops, and 2D affine transforms).
     ///
     /// Returns `None` when the ancestor chain exceeds [`MAX_ANCESTOR_DEPTH`] or contains
@@ -461,7 +461,7 @@ impl CompositorScene {
         let wx = tf.base_x + off.0 + self_delta.0;
         let wy = tf.base_y + off.1 + self_delta.1;
 
-        let outset = f32::from(eff.outline_outset_px);
+        let outset = f32::from(eff.paint_outset_px);
         let mut bounds = LayoutRect {
             x: wx - outset,
             y: wy - outset,

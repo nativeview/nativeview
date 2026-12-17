@@ -5,7 +5,10 @@ use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
 use nativeview_store::NodeStore;
+use nativeview_tables::filter::{FilterListRes, FilterStages};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
+
+use crate::property_tree::FilterSlot;
 
 use super::SceneSyncEnv;
 use crate::hooks::{CompositorFrameHooks, CompositorPlugins};
@@ -61,6 +64,10 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
     pub(crate) fn resolve_border_shape(&self, id: NodeId, is_contents: bool) -> Option<BoxShape> {
         resolve_border_shape(self.store, self.layout_scene, self.frame_hooks, id, is_contents)
     }
+
+    pub(crate) fn resolve_filters(&self, id: NodeId, is_contents: bool) -> FilterSlot {
+        resolve_filters(self.store, self.layout_scene, self.frame_hooks, id, is_contents)
+    }
 }
 
 /// Effective clip-path of `id` at border-box size `(width, height)`: a live, finite clip
@@ -111,4 +118,34 @@ pub fn resolve_border_shape<L: StoreLayoutEngine, H: CompositorFrameHooks>(
         .and_then(|rid| store.resource::<BoxShapeRes>(rid))
         .filter(|v| !v.is_none())
         .map(|v| v.to_owned())
+}
+
+/// Lowered `filter` / `backdrop-filter` chains of `id`: a frame hook's in-flight list, else the
+/// cascaded `Visual` resource's stages (empty for `display: contents`). Shared by the retained
+/// scene and the display-list oracle.
+pub fn resolve_filters<L: StoreLayoutEngine, H: CompositorFrameHooks>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    frame_hooks: &H,
+    id: NodeId,
+    is_contents: bool,
+) -> FilterSlot {
+    if is_contents {
+        return FilterSlot::default();
+    }
+    let chain = |backdrop: bool| -> FilterStages {
+        if let Some(list) = frame_hooks.resolve_filter(id, backdrop) {
+            return list.lower();
+        }
+        let res = if backdrop {
+            layout_scene.effective_backdrop_filter_res(store, id)
+        } else {
+            layout_scene.effective_filter_res(store, id)
+        };
+        res.filter(|r| !r.is_none())
+            .and_then(|r| store.resource::<FilterListRes>(r))
+            .map(|v| v.stages())
+            .unwrap_or_default()
+    };
+    FilterSlot { content: chain(false), backdrop: chain(true) }
 }

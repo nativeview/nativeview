@@ -9,6 +9,7 @@ use nativeview_layout::{
     SCROLLBAR_THUMB_COLOR,
 };
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
+use nativeview_tables::filter::FilterList;
 use nativeview_tables::shape::RectShape;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::TextAlign;
@@ -113,6 +114,14 @@ pub trait CompositorFrameHooks: StackingOverrides {
         None
     }
 
+    /// Returns `node`'s in-flight `filter` (`backdrop == false`) or `backdrop-filter` list (a
+    /// filter transition), replacing the authored list for paint. Report a node whose list
+    /// changed as paint-dirty.
+    #[inline]
+    fn resolve_filter(&self, _node: NodeId, _backdrop: bool) -> Option<FilterList> {
+        None
+    }
+
     /// Optional `(source_id, epoch)` identifying the current stacking-relevant override state.
     #[inline]
     fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
@@ -140,6 +149,11 @@ impl<H: CompositorFrameHooks + ?Sized> StackingOverrides for HookOverrides<'_, H
         self.0
             .resolve_clip_rect(id)
             .is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
+    }
+
+    #[inline]
+    fn has_filter_override(&self, id: NodeId) -> bool {
+        [false, true].into_iter().any(|b| self.0.resolve_filter(id, b).is_some_and(|l| !l.is_empty()))
     }
 }
 

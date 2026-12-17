@@ -1,6 +1,6 @@
 //! Viewport-banded culling metadata (`ScopeBand`) maintenance for [`crate::CompositorScene`].
 //!
-//! Computes exact per-node visual outset pads (`outline_outset_px` + outer `box-shadow` blur/spread/
+//! Computes exact per-node visual outset pads (`paint_outset_px` + outer `box-shadow` blur/spread/
 //! offset extents) so [`nativeview_layout::visible_item_band`] produces bit-exact `DisplayList`
 //! parity with an unculled walk while visiting `O(log N + visible)` items per scroll frame.
 
@@ -44,7 +44,7 @@ fn chunk_rect_raw(
 }
 
 /// Computes exact `(left, top, right, bottom)` visual outset pads for `id`, matching
-/// `paint_chunk_ops` (`1.0 + outline_outset_px` plus every outer `DrawShadow` expansion).
+/// `paint_chunk_ops` (`1.0 + paint_outset_px` plus every outer `DrawShadow` expansion).
 #[inline]
 fn chunk_outset_raw(
     node_to_chunk: &[ChunkIdx],
@@ -57,7 +57,7 @@ fn chunk_outset_raw(
         return ItemOutsetPads::ZERO;
     };
     let ci = cidx.index();
-    let base = 1.0 + f32::from(props.effects[ci].outline_outset_px);
+    let base = 1.0 + f32::from(props.effects[ci].paint_outset_px);
     let mut pads = ItemOutsetPads::uniform(base);
     for &sh_op in arenas.shadow_slice(&chunks[ci]) {
         if let LocalPaintOp::DrawShadow {

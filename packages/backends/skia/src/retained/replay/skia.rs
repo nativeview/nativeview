@@ -8,6 +8,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
+use nativeview_tables::filter::FilterStages;
 use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -108,6 +109,32 @@ impl ReplaySink for SkiaReplaySink<'_> {
     #[inline]
     fn pop_border_shape_clip(&mut self) {
         self.scopes.pop(self.canvas, &mut self.paints.gradient);
+    }
+
+    #[inline]
+    fn push_filter(&mut self, stages: &FilterStages) {
+        self.scopes.push_filter(crate::gpu::skia::filters::filter_layer_paint(stages));
+    }
+
+    #[inline]
+    fn pop_filter(&mut self) {
+        self.scopes.pop(self.canvas, &mut self.paints.gradient);
+    }
+
+    fn paint_backdrop_filter(
+        &mut self,
+        rect: LayoutRect,
+        radius: f32,
+        curve: CornerCurve,
+        shape: Option<&BoxShape>,
+        stages: &FilterStages,
+    ) {
+        let pending = self.scopes.flush_for_before_background(self.canvas);
+        let opacity = pending.map_or(1.0, |(alpha, _)| alpha);
+        crate::gpu::skia::filters::draw_backdrop_filter(self.canvas, rect, radius, curve, shape, stages, opacity);
+        if let Some((_, saved)) = pending {
+            self.canvas.restore_to_count(saved);
+        }
     }
 
     #[inline]

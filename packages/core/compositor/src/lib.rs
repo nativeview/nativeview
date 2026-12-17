@@ -96,7 +96,7 @@ pub use devtools::{
     CompositorStatsSnapshot, COMPOSITOR_HISTORY_CAPACITY, COMPOSITOR_PLUGIN_ID,
 };
 pub use emit::{
-    compute_inherit_hash, resolve_border_shape, resolve_clip_shape,
+    compute_inherit_hash, resolve_border_shape, resolve_clip_shape, resolve_filters,
     resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,
 };
 pub use frame_hook::{
@@ -113,7 +113,8 @@ pub use nativeview_layout::SceneDirtyKind;
 pub use paint_op::{DisplayList, PaintOp};
 pub use paragraph_arena::SceneParagraph;
 pub use property_tree::{
-    outline_outset_px_of, ChunkIdx, ClipNode, ClipSlot, EffectNode, PropertyTrees, ScrollPropIdx,
+    outline_outset_px_of, ChunkIdx, ClipNode, ClipSlot, EffectNode, FilterSlot, PropertyTrees,
+    ScrollPropIdx, FILTER_SLOT_NONE,
     ScrollPropertyNode, TransformNode,
 };
 pub use replay::display_list::materialize_scene_display_list;
