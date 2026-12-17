@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android: the docs site renders in the Compose shell; ContextMenu native on both shells
+
+- Compose placed every node with `Modifier.size`, which clamps a child to its parent's constraints. The docs site has a 0 x 0 wrapper around its page, so the whole page shrank to nothing and the Compose shell showed a blank surface. `Modifier.nvExactSize` measures a node at exactly its runtime size and lets it overflow its parent, as CSS and Android Views do.
+- Native Compose controls (`Select`, `Slider`, `SegmentedControl`, `Switch`, `Checkbox`, `Stepper`, `Progress`, `DatePicker`, `TimePicker`, `ColorPicker`) had no leaf measurer and laid out at 0 x 0 unless the app sized them. `NvComposeNativeViewComponent.sizedLike` names the Views leaf of the same table, and its measurer sizes the Compose control too.
+- The Compose slider hides its stop ticks when there are more than 10 steps.
+- Both Android shells register the `context-menu` leaf (standard pack, Views shell). The synthesized Compose app reads the pack's composite builds from the pack's own `settings.gradle.kts` instead of a copied list in the CLI.
+- The Compose host uses the Views backend's interactive IME drag and a shared `WindowEvents.InsetsPublisher` instead of its own copies. `SurfaceBackend` moved out of `NvAndroidViewSurface.java`. The Android LOC ceilings are reset to measured values.
+- A failed `NativeRuntime.create` throws with the reason: no runtime API, a mismatched API, or the runtime's last error.
+
 ## Rolling balance on Windows: reduced motion, screen-reader name, text-input recreation
 
 - The OS reduced-motion preference reaches the app's `ReducedMotion` trait on every native host. Before, the trait followed the OS only on the web, and declarative motion reads the trait: with Windows animation effects off, the leaving glyph of a `TransitionText` jumped a full line instead of cross-fading. `SERVICE_WINDOW` gains `NV_EVENT_WINDOW_REDUCED_MOTION` (a `u32`, latched by `WindowStateLatch` and replayed when an app attaches). The runtime pushes it from `set_reduced_motion` / `set_media_env`, and the Skia desktop session pushes it when the system-env theme event reports the preference.
