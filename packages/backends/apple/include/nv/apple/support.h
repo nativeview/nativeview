@@ -21,6 +21,12 @@ typedef UIFont NvPlatformFont;
 - (void)setNvContentBox:(CGRect)contentBox;
 @end
 
+/// The rect a `NvContentBoxView` lays its content out in: the CSS content box the reconciler last
+/// handed it (`has_box`), offset into `bounds`, else `bounds` (not placed yet).
+static inline CGRect nv_content_rect(CGRect bounds, CGRect content_box, bool has_box) {
+  return has_box ? CGRectOffset(content_box, CGRectGetMinX(bounds), CGRectGetMinY(bounds)) : bounds;
+}
+
 #import <nv/apple/value_bridge.h>
 
 #include <optional>

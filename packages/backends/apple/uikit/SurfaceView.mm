@@ -18,7 +18,7 @@ using nv::apple::NodeView;
 /// TextKit layout `native_paragraph_measure` sized it with, CSS baselines included) at its top-left
 /// instead of `UILabel`'s own vertically centered layout; also paints `NV_TEXT_DECORATION_OVERLINE`
 /// on its top edge.
-@interface NvIosLabelView : UILabel <NvRecyclableTextView>
+@interface NvIosLabelView : UILabel <NvRecyclableTextView, NvContentBoxView>
 /// The node's `max_lines` (`0` = unlimited), as `native_paragraph_measure` sees it.
 @property (nonatomic, assign) uint32_t nvMaxLines;
 @property (nonatomic, assign) BOOL nvOverline;
@@ -26,15 +26,25 @@ using nv::apple::NodeView;
 @end
 
 @implementation NvIosLabelView {
+  CGRect _nvContentBox;
+  BOOL _nvHasContentBox;
   NvAppleTextLayout *_layout;  // the last drawn layout, reused while text, draw width, line cap, and cache epoch hold
   CGFloat _layoutDrawWidth;
   uint64_t _layoutGen;
 }
 
+- (void)setNvContentBox:(CGRect)contentBox {
+  if (_nvHasContentBox && CGRectEqualToRect(_nvContentBox, contentBox)) return;
+  _nvContentBox = contentBox;
+  _nvHasContentBox = YES;
+  [self setNeedsDisplay];
+}
+
 - (void)drawTextInRect:(CGRect)rect {
   (void)rect;
   NSAttributedString *text = self.attributedText;
-  const CGFloat width = self.bounds.size.width;
+  const CGRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
+  const CGFloat width = box.size.width;
   if (text.length == 0u || width <= 0.0) return;
   const uint64_t gen = [NvAppleTextLayout cacheGeneration];
   if (_layout == nil || _layoutGen != gen || _layoutDrawWidth != width ||
@@ -43,20 +53,21 @@ using nv::apple::NodeView;
     _layoutDrawWidth = width;
     _layoutGen = gen;
   }
-  [_layout drawAtPoint:CGPointZero];
+  [_layout drawAtPoint:box.origin];
   if (self.nvOverline) {
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (ctx != nullptr) {
       UIColor *col = self.nvOverlineColor ?: UIColor.labelColor;
       CGContextSaveGState(ctx);
       CGContextSetFillColorWithColor(ctx, col.CGColor);
-      CGContextFillRect(ctx, CGRectMake(0.0, 0.0, width, 1.0));
+      CGContextFillRect(ctx, CGRectMake(box.origin.x, box.origin.y, width, 1.0));
       CGContextRestoreGState(ctx);
     }
   }
 }
 
 - (void)nvResetForRecycle {
+  _nvHasContentBox = NO;
   self.attributedText = nil;
   self.text = nil;
   self.numberOfLines = 0;
@@ -72,7 +83,7 @@ using nv::apple::NodeView;
 /// Read-only, non-scrolling `UITextView` mounted strictly for `NodeKind::Text` nodes with
 /// `user-select: text | all` so iOS provides native touch selection handles, loupe, and Copy/Look Up
 /// without inflating every non-selectable label (`NvIosLabelView`).
-@interface NvIosSelectableTextView : UITextView
+@interface NvIosSelectableTextView : UITextView <NvContentBoxView>
 @end
 
 @implementation NvIosSelectableTextView
@@ -94,6 +105,15 @@ using nv::apple::NodeView;
 #endif
   }
   return self;
+}
+
+/// The node's padding (and border) inset the text, as `NvIosLabelView` draws it.
+- (void)setNvContentBox:(CGRect)contentBox {
+  const CGRect b = self.bounds;
+  const UIEdgeInsets inset = UIEdgeInsetsMake(CGRectGetMinY(contentBox), CGRectGetMinX(contentBox),
+                                              b.size.height - CGRectGetMaxY(contentBox),
+                                              b.size.width - CGRectGetMaxX(contentBox));
+  if (!UIEdgeInsetsEqualToEdgeInsets(self.textContainerInset, inset)) self.textContainerInset = inset;
 }
 @end
 

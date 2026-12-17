@@ -35,7 +35,7 @@
 }
 
 - (NSRect)titleRectForBounds:(NSRect)rect {
-  return rect;
+  return nv_content_rect(rect, self.nvContentBox, self.nvHasContentBox);
 }
 
 - (NSSize)cellSizeForBounds:(NSRect)rect {
@@ -46,8 +46,9 @@
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
   // While selected, the field editor draws the text over this cell.
   if ([controlView isKindOfClass:[NSControl class]] && ((NSControl *)controlView).currentEditor != nil) return;
-  if (self.attributedStringValue.length == 0u || cellFrame.size.width <= 0.0) return;
-  [[self nvLayoutForWidth:cellFrame.size.width] drawAtPoint:cellFrame.origin];
+  const NSRect box = [self titleRectForBounds:cellFrame];
+  if (self.attributedStringValue.length == 0u || box.size.width <= 0.0) return;
+  [[self nvLayoutForWidth:box.size.width] drawAtPoint:box.origin];
 }
 
 /// The window's shared field editor lays text out as plain TextKit (line fragment padding, bottom-
@@ -78,6 +79,7 @@
 }
 
 - (void)nvResetForRecycle {
+  self.nvHasContentBox = NO;
   [self nvResetLayoutCache];
   if (_editor != nil) {
     [_editor removeFromSuperview];
@@ -119,6 +121,14 @@
   if (_nvMaxLines == maxLines) return;
   _nvMaxLines = maxLines;
   [self invalidateIntrinsicContentSize];
+  [self setNeedsDisplay:YES];
+}
+
+- (void)setNvContentBox:(CGRect)contentBox {
+  NvLabelCell *cell = (NvLabelCell *)self.cell;
+  if (cell.nvHasContentBox && CGRectEqualToRect(cell.nvContentBox, contentBox)) return;
+  cell.nvContentBox = contentBox;
+  cell.nvHasContentBox = YES;
   [self setNeedsDisplay:YES];
 }
 
@@ -168,6 +178,8 @@
 @end
 
 @implementation NvAppleStaticTextView {
+  CGRect _nvContentBox;
+  BOOL _nvHasContentBox;
   NSAttributedString *_attributedStringValue;
   NvAppleTextLayout *_layout;
   CGFloat _layoutDrawWidth;
@@ -212,10 +224,18 @@
   return nv::apple::takes_node_presses(self) ? [super hitTest:point] : nil;
 }
 
+- (void)setNvContentBox:(CGRect)contentBox {
+  if (_nvHasContentBox && CGRectEqualToRect(_nvContentBox, contentBox)) return;
+  _nvContentBox = contentBox;
+  _nvHasContentBox = YES;
+  [self setNeedsDisplay:YES];
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
   (void)dirtyRect;
   NSAttributedString *text = _attributedStringValue;
-  const CGFloat width = self.bounds.size.width;
+  const CGRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
+  const CGFloat width = box.size.width;
   if (text.length == 0u || width <= 0.0) return;
   const uint64_t gen = [NvAppleTextLayout cacheGeneration];
   if (_layout == nil || _layoutGen != gen || _layoutDrawWidth != width ||
@@ -224,11 +244,11 @@
     _layoutDrawWidth = width;
     _layoutGen = gen;
   }
-  [_layout drawAtPoint:CGPointZero];
+  [_layout drawAtPoint:box.origin];
   if (self.nvOverline) {
     NSColor *col = self.nvOverlineColor ?: NSColor.labelColor;
     [col setFill];
-    NSRectFill(NSMakeRect(0.0, 0.0, width, 1.0));
+    NSRectFill(NSMakeRect(box.origin.x, box.origin.y, width, 1.0));
   }
 }
 
@@ -245,6 +265,7 @@
 }
 
 - (void)nvResetForRecycle {
+  _nvHasContentBox = NO;
   _attributedStringValue = nil;
   _layout = nil;
   _layoutDrawWidth = 0.0;
