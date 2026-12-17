@@ -41,7 +41,7 @@ Policies are `Copy`, zero-allocation rule lists evaluated in declaration order w
 A control only shows its OS-native leaf when the host it runs in can render that leaf. Each host reports, once it has registered its native controls, which toolkit it renders with (`HostToolkit`: AppKit, UIKit, SwiftUI, Compose, GTK, Qt, WinUI, Flutter, Skia, Web DOM) and which native-control tables it realizes (`RealizedTables`). The runtime keeps that report and hands it to every app it attaches, including Companion guests, before their first frame.
 
 - On macOS AppKit, `Select` becomes an `NSPopUpButton`, `SegmentedControl` an `NSSegmentedControl`, and `Switch` an `NSSwitch`, because the host declares those tables.
-- On the Skia renderer the same controls draw themselves, because `ADAPTIVE` maps Skia to `Custom`.
+- On the Skia renderer and in the browser the same controls draw themselves, because `ADAPTIVE` maps the Skia and Web DOM toolkits to `Custom`. Under `PresentationPolicy::NATIVE` they use the leaves those hosts register: in the browser `Select` is a `<select>` element.
 - A host that does not declare a control's table gets that control's own drawing, even under `PresentationPolicy::NATIVE`.
 - With no host report at all (unit tests, server rendering), every control draws itself.
 

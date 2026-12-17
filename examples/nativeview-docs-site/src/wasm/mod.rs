@@ -54,9 +54,11 @@ use toc_scroll::{initial_url_hash, measure_dom_scroll_spy_metrics, sync_url_hash
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 const MAX_ASYNC_POLL_STEPS: usize = 16;
 
-/// Mounts the docs app at `route` with a fresh Direct-FFI host bound to it.
+/// Mounts the docs app at `route` with a fresh Direct-FFI host bound to it and `backend`'s host
+/// environment reported before its first frame (controls choose native or drawn at mount).
 fn mount_app(
     host: &DocsHost,
+    backend: &WebBackend,
     route: &str,
     base_path: &str,
     viewport: DocsViewport,
@@ -64,6 +66,7 @@ fn mount_app(
     let direct = DocsDirectHost::new(Arc::new(wake_live_session));
     let surface = host.mount(DOCS_SURFACE_ID, embedded_compiled_site(), route, base_path, viewport);
     let mut app = ReactiveRuntimeApp::new(surface);
+    let _ = app.dispatch_host_events(&backend.host_environment_batch());
     app.set_wake_sink(Arc::new(wake_live_session));
     let _ = app.bind_direct_host_sync(Some(direct.env()));
     (app, direct)
@@ -517,7 +520,7 @@ pub fn hydrate_docs_app(
         host = host.with_demo_manifest(manifest);
     }
     let host = Rc::new(host);
-    let (app, direct) = mount_app(&host, initial_route.as_str(), base_path, actual_vp);
+    let (app, direct) = mount_app(&host, &backend, initial_route.as_str(), base_path, actual_vp);
 
     let search_fetch_in_flight = Rc::new(Cell::new(false));
     let search_fetch_unavailable = Rc::new(Cell::new(false));

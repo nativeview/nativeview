@@ -103,12 +103,13 @@ impl WebAppSession {
         owner: Box<dyn OwnedHostBridge>,
     ) -> bool {
         owner.register_web_systems(&mut self.backend);
+        let dirty_env = self.app.dispatch_host_events(&self.backend.host_environment_batch());
         let dirty_host = self.app.bind_host(Some(callbacks));
         let dirty_direct = self.app.bind_direct_host(Some(direct_env));
         if let Some(mut old) = self.host_bridge.replace(owner) {
             old.cancel_before_drop();
         }
-        dirty_host || dirty_direct
+        dirty_env || dirty_host || dirty_direct
     }
 
     /// Unbinds `NV_IFACE_DIRECT_HOST = 6` and `NV_IFACE_HOST = 5` from the app, runs any

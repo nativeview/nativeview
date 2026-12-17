@@ -105,6 +105,8 @@ impl WebAppSession {
         #[cfg(target_arch = "wasm32")]
         crate::wasm::view_host::install();
         app.register_web_systems(&mut backend);
+        // Controls pick native leaves or their own drawing when they mount: report first.
+        let _ = app.dispatch_host_events(&backend.host_environment_batch());
         backend.set_viewport(surface_id, viewport);
         app.apply_initial_viewport(surface_id, viewport);
         let tick_wake_bridge = Arc::new(WakeBridge::new());
@@ -173,6 +175,7 @@ impl WebAppSession {
         if let Some(bridge) = &self.host_bridge {
             bridge.register_web_systems(&mut backend);
         }
+        let _ = self.app.dispatch_host_events(&backend.host_environment_batch());
         backend.set_viewport(self.surface_id, viewport);
         self.backend = backend;
         self.app.apply_initial_viewport(self.surface_id, viewport);
@@ -566,3 +569,5 @@ impl WebAppSession {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tick_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod host_env_tests;

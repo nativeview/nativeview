@@ -3,9 +3,9 @@
 //! `Stepper`, `Button`, `DatePicker`, `TimePicker`).
 
 use nativeview_abi::{
-    encode_host_environment, FrameId, NvHostEventBatchBuilder, SurfaceId,
-    NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SKIA, SERVICE_WINDOW,
+    host_environment_batch, FrameId, SurfaceId, NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SKIA,
 };
+use nativeview_backend_web::WebBackend;
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::RuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
@@ -259,15 +259,16 @@ fn per_component_presentation_override_takes_precedence() {
 /// Mounts the controls in a [`ReactiveRuntimeApp`] (the root store a real host runtime uses, no
 /// trait overrides) after delivering `env` the way `SurfaceRuntime` does before the first frame.
 fn mount_with_host_environment(env: Option<(u32, Vec<u64>)>) -> ReactiveRuntimeApp {
-    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || controls_view(None));
-    if let Some((toolkit, keys)) = env {
-        let mut payload = Vec::new();
-        encode_host_environment(toolkit, &keys, &mut payload);
-        let mut batch = NvHostEventBatchBuilder::new();
-        batch
-            .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_HOST_ENVIRONMENT, &payload)
-            .unwrap();
-        assert!(app.dispatch_host_events(batch.as_bytes()), "the environment changes traits");
+    let batch = env.map(|(toolkit, keys)| host_environment_batch(toolkit, &keys));
+    mount_with_report(None, batch.as_deref())
+}
+
+/// Mounts the controls under `policy` after an in-process host delivered `report` (an
+/// `NV_EVENT_WINDOW_HOST_ENVIRONMENT` batch), committed to a headless backend.
+fn mount_with_report(policy: Option<PresentationPolicy>, report: Option<&[u8]>) -> ReactiveRuntimeApp {
+    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || controls_view(policy));
+    if let Some(batch) = report {
+        assert!(app.dispatch_host_events(batch), "the environment changes traits");
     }
     let mut headless = HeadlessBackend::new();
     app.commit_to(FrameId(1), &mut headless).unwrap();
@@ -346,3 +347,29 @@ fn rebuilt_apps_inherit_the_host_environment() {
     }
 }
 
+
+/// A web DOM backend reports the toolkit and exactly the leaves it registered: `ADAPTIVE` keeps
+/// every control drawn, `NATIVE` gets native leaves where (and only where) the DOM realizes
+/// them, and the `nv.select` leaf renders as a real `<select>`.
+#[test]
+fn web_backend_report_keeps_adaptive_drawn_and_gives_native_its_registered_leaves() {
+    let mut web = WebBackend::new();
+    nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
+    nativeview_select_web::register(web.table_registry_mut());
+    nativeview_toggle_web::register(web.table_registry_mut());
+    nativeview_segmented_control_web::register(web.table_registry_mut());
+    let report = web.host_environment_batch();
+
+    let app = mount_with_report(None, Some(&report));
+    for (id, native) in leaf_states(&app) {
+        assert!(!native, "Web DOM under ADAPTIVE: {id} must be drawn");
+    }
+
+    let app = mount_with_report(Some(PresentationPolicy::NATIVE), Some(&report));
+    let registered = ["ctrl-select", "ctrl-switch", "ctrl-segmented"];
+    for (id, native) in leaf_states(&app) {
+        assert_eq!(native, registered.contains(&id), "Web DOM under NATIVE: {id}");
+    }
+    let html = web.render_ssr(app.surface().store()).html;
+    assert!(html.contains("<select"), "NATIVE Select renders a DOM <select>: {html}");
+}

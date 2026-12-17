@@ -497,6 +497,12 @@ impl WebBackend {
         self.renderer.registry()
     }
 
+    /// This host's `NV_EVENT_WINDOW_HOST_ENVIRONMENT` batch: the browser DOM toolkit and the
+    /// tables of every registered [`WebTableSystem`] (send it again after registering more).
+    pub fn host_environment_batch(&self) -> Vec<u8> {
+        nativeview_engine::ext::slot_registry::host_environment_batch(nativeview_abi::NV_HOST_TOOLKIT_WEB_DOM, self.table_registry().order_slots())
+    }
+
     /// Returns a mutable reference to the installed [`WebTableRegistry`].
     #[inline]
     pub fn table_registry_mut(&mut self) -> &mut WebTableRegistry {

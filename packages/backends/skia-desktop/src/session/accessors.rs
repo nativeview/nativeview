@@ -157,6 +157,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Replaces the [`StoreWireReplica`] backing this session.
     pub fn set_replica(&mut self, replica: StoreWireReplica<ShellSkiaBackend>) {
         self.replica = replica;
+        let _ = self.report_host_environment();
     }
 
     /// Marks the cached offscreen [`PixelBuffer`] dirty so the next raster pass repaints it.

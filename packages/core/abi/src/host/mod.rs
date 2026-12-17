@@ -145,6 +145,20 @@ pub fn encode_host_environment(host_toolkit: u32, table_keys: &[u64], out: &mut 
     }
 }
 
+/// The `NvHostEventBatch` carrying one `SERVICE_WINDOW` `NV_EVENT_WINDOW_HOST_ENVIRONMENT` push:
+/// what an in-process host hands to an app's `dispatch_host_events` (a host driving a
+/// `SurfaceRuntime` pushes the bare [`encode_host_environment`] payload instead).
+pub fn host_environment_batch(host_toolkit: u32, table_keys: &[u64]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    encode_host_environment(host_toolkit, table_keys, &mut payload);
+    let mut batch = NvHostEventBatchBuilder::with_capacity(payload.len() + 64);
+    // At most `NV_HOST_ENVIRONMENT_MAX_TABLES` keys: far below `NV_HOST_BATCH_MAX_PAYLOAD`.
+    batch
+        .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_HOST_ENVIRONMENT, &payload)
+        .expect("host environment payload fits one host-event record");
+    batch.into_bytes()
+}
+
 /// A validated `NV_EVENT_WINDOW_HOST_ENVIRONMENT` payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostEnvironmentRef<'a> {

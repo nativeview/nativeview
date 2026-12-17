@@ -231,6 +231,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         self.a11y_dirty_nodes.clear();
         self.a11y_needs_full_sync = false;
         self.last_frame_bytes.clear();
+        let _ = self.report_host_environment();
     }
 }
 

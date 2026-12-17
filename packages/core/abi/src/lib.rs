@@ -182,7 +182,7 @@ pub use host::{
     NvHostEventBatchIter, NvHostEventBatchRef, NvHostEventKind, NvHostEventRecord,
     NvHostEventRecordHeader, NvHostInvokeFn, NvHostStatus, METHOD_WINDOW_REQUEST_FRAME,
     METHOD_WINDOW_SET_INSPECTOR,
-    encode_host_environment, HostEnvironmentRef, NV_CHANNEL_FLAG_RETAIN,
+    encode_host_environment, host_environment_batch, HostEnvironmentRef, NV_CHANNEL_FLAG_RETAIN,
     NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
     NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_HOST_ENVIRONMENT_HEADER_BYTES,
     NV_HOST_ENVIRONMENT_MAX_TABLES, NV_HOST_TOOLKIT_ANDROID_COMPOSE, NV_HOST_TOOLKIT_ANDROID_VIEWS,

@@ -137,6 +137,7 @@ impl<A: DesktopApp> DesktopSessionTestExt for DesktopSession<A> {
 
     fn attach_shell_capabilities_with_motion(&mut self, values: nativeview_motion::MotionValues) {
         crate::services::register_shell_skia_capabilities_with_motion(self.backend_mut(), values);
+        let _ = self.report_host_environment();
         self.set_debug_overlay(Box::new(SkiaInspectorOverlay::new()));
     }
 
@@ -347,6 +348,7 @@ mod camera_preview_tests;
 mod conformance_tests;
 mod headless_multi_window_tests;
 mod hidpi_isolation_tests;
+mod host_env_tests;
 mod reload_tests;
 mod services_tests;
 mod inspector_e2e_tests;

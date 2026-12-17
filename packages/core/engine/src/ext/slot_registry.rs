@@ -10,6 +10,15 @@ use nativeview_store::{TableSet, TableSlot};
 
 const _: () = assert!(MAX_TABLE_SLOTS == 128, "SlotRegistry bitmasks assume 128 table slots");
 
+/// The `NV_EVENT_WINDOW_HOST_ENVIRONMENT` host-event batch of a host rendering with `toolkit`
+/// (`NV_HOST_TOOLKIT_*`) whose backend registry realizes the tables in `realized` (its
+/// [`SlotRegistry::order_slots`]): each slot reports its `TableDesc::key`, so the list always
+/// matches what is registered.
+pub fn host_environment_batch(toolkit: u32, realized: &[TableSlot]) -> Vec<u8> {
+    let keys: Vec<u64> = realized.iter().map(|&slot| nativeview_store::desc(slot).key.0).collect();
+    nativeview_abi::host_environment_batch(toolkit, &keys)
+}
+
 struct SlotStorage<T> {
     slots: [Option<T>; MAX_TABLE_SLOTS],
     order: [TableSlot; MAX_TABLE_SLOTS],

@@ -232,7 +232,7 @@ impl PresentationPolicy {
 
     /// Platform-adaptive preset (native-by-default on OS hosts):
     /// - Apple (iOS / iPadOS / macOS), Android, Windows, Linux -> `Native`
-    /// - Web / Skia / Headless -> `Custom`
+    /// - Web DOM / Skia toolkits, Headless -> `Custom`
     pub const ADAPTIVE: Self = Self::custom()
         .on_ios(PresentationMode::Native)
         .on_macos(PresentationMode::Native)
@@ -327,10 +327,11 @@ impl PresentationPolicy {
         self.when(PresentationMatch::ANY.platform(PlatformOs::Linux), mode)
     }
 
-    /// Applies `mode` on Web (`PlatformOs::Web`).
+    /// Applies `mode` where the browser DOM renders (`HostToolkit::WebDom`), whatever OS the
+    /// process runs on (a browser, or a server rendering HTML).
     #[inline]
     pub const fn on_web(self, mode: PresentationMode) -> Self {
-        self.when(PresentationMatch::ANY.platform(PlatformOs::Web), mode)
+        self.when(PresentationMatch::ANY.toolkit(HostToolkit::WebDom), mode)
     }
 
     /// Applies `mode` on Skia (`HostToolkit::Skia`).
@@ -559,6 +560,12 @@ mod tests {
         let env = base
             .with::<PlatformOs>(PlatformOs::Web)
             .with::<HostToolkit>(HostToolkit::WebDom);
+        assert_eq!(
+            PresentationPolicy::ADAPTIVE.resolve_in(&env),
+            PresentationMode::Custom
+        );
+        // The DOM decides, not the OS: a web backend in a native process (SSR, tests) stays drawn.
+        let env = env.with::<PlatformOs>(PlatformOs::MacOs);
         assert_eq!(
             PresentationPolicy::ADAPTIVE.resolve_in(&env),
             PresentationMode::Custom

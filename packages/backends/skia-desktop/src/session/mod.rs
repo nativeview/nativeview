@@ -216,6 +216,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub fn attach_host_bridge(&mut self, bridge: Arc<dyn DesktopHostBridge>) {
         bridge.configure_backend(self.replica.backend_mut());
         self.attach_configured_host_bridge(bridge);
+        let _ = self.report_host_environment();
         if self.replica.store().frame() > 0 {
             let (store, backend) = self.replica.store_and_backend_mut();
             let _ = nativeview_engine::StoreBackend::commit(backend, store, &nativeview_store::ChangeSet::default());
@@ -250,7 +251,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let w = Arc::clone(&b);
             (b, nativeview_engine::FrameTickRegistry::with_on_wake(Arc::new(move || w.trigger())))
         };
-        Self {
+        let mut session = Self {
             app,
             replica,
             layout_choice: LayoutEngineChoice::Taffy,
@@ -295,7 +296,9 @@ impl<A: DesktopApp> DesktopSession<A> {
             key_route: Ok(true),
             gpu_surface: None,
             last_font_scale_x1000: None,
-        }
+        };
+        let _ = session.report_host_environment();
+        session
     }
 
     /// Returns the current physical surface `(width, height)` in pixels.
@@ -416,6 +419,14 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) drained from `CompletionSink`.
     pub fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool {
         self.app.dispatch_host_batch(batch)
+    }
+
+    /// Reports the backend's host environment (Skia toolkit, registered table systems) to the
+    /// app. Runs whenever the backend's systems or the app instance change, before the next
+    /// frame: controls choose native leaves or their own drawing when they mount.
+    pub fn report_host_environment(&mut self) -> bool {
+        let batch = self.replica.backend().host_environment_batch();
+        self.app.dispatch_host_batch(&batch)
     }
 
     /// Drains queued Direct-First (`NV_IFACE_DIRECT_HOST = 6`) completions and push events.

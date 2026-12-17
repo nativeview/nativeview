@@ -329,6 +329,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     /// Returns the registered [`SkiaTableRegistry`].
     #[inline] pub fn table_registry(&self) -> &SkiaTableRegistry { &self.table_registry }
+    /// This host's `NV_EVENT_WINDOW_HOST_ENVIRONMENT` batch: the Skia toolkit and the tables of
+    /// every registered [`SkiaTableSystem`] (send it again after registering more).
+    pub fn host_environment_batch(&self) -> Vec<u8> {
+        nativeview_engine::ext::slot_registry::host_environment_batch(nativeview_abi::NV_HOST_TOOLKIT_SKIA, self.table_registry.order_slots())
+    }
     /// Returns mutable access to [`SkiaTableRegistry`] and invalidates cached plugin epochs.
     #[inline] pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry { self.base_plugin_epoch = next_plugin_epoch(); self.plugin_base_epoch_dirty = true; &mut self.table_registry }
     /// Installs or clears the async wake callback forwarded to registered plugins.
