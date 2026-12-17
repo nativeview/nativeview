@@ -10,8 +10,9 @@ use nativeview_backend_skia::SkiaBackend;
 use nativeview_docs::DocsViewport;
 use nativeview_docs_site::{DocsHost, DocsSiteModule};
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
-use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::tables::DebugId;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 struct SkiaDocsHarness {
@@ -92,19 +93,7 @@ impl SkiaDocsHarness {
     }
 
     fn collect_text(&self, id: NodeId) -> String {
-        let mut out = String::new();
-        self.collect_text_rec(id, &mut out);
-        out
-    }
-
-    fn collect_text_rec(&self, id: NodeId, out: &mut String) {
-        let store = self.module.surface().store();
-        if let Some(tc) = store.try_row::<TextContent>(id) {
-            out.push_str(tc.text());
-        }
-        for &child in store.children(id) {
-            self.collect_text_rec(child, out);
-        }
+        subtree_text(self.module.surface().store(), id, TextScope::All)
     }
 
     fn press(&mut self, node_id: NodeId) {

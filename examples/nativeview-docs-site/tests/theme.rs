@@ -372,22 +372,12 @@ fn hero_code_panel_theme_reactive_puck_sync_custom_stiffness_and_plain_copy() {
     use nativeview_abi::{ColorRgba, EventFlags, Key64, TableEventInput};
     use nativeview_motion::MotionValues;
     use nativeview_engine::NodePublishOverride;
-    use nativeview_tables::tables::{Accessibility, AriaTriState, TextContent, Visual};
+    use nativeview_tables::tables::{Accessibility, AriaTriState, Visual};
+    use nativeview_test_support::text::{subtree_text, TextScope};
     use nativeview_ui::SliderEvent;
 
-    fn collect_text(surface: &ReactiveSurface, id: NodeId, out: &mut String) {
-        let store = surface.store();
-        if let Some(tc) = store.try_row::<TextContent>(id) {
-            out.push_str(tc.text());
-        }
-        for &child in store.children(id) {
-            collect_text(surface, child, out);
-        }
-    }
     let text_of = |site: &Site, tid: &str| {
-        let mut s = String::new();
-        collect_text(&site.surface, find(&site.surface, tid), &mut s);
-        s
+        subtree_text(site.surface.store(), find(&site.surface, tid), TextScope::All)
     };
     let bg_of = |site: &Site, tid: &str| -> ColorRgba {
         let id = find(&site.surface, tid);

@@ -15,24 +15,12 @@ use nativeview_abi::{
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{HotPatchMsg, NvApp, StoreBackend, Viewport};
-use nativeview_store::{FlatResource, NodeStore, Rgba, RowPatch};
+use nativeview_store::{FlatResource, Rgba, RowPatch};
 use nativeview_svg::{Svg, SvgPicture};
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{TextContent, Typography, Visual};
+use nativeview_test_support::text::live_texts;
 use nativeview_view_syntax::{AnchorKey, ViewBlock, ViewNode, scan_file_views};
-
-fn collect_all_text(store: &NodeStore) -> String {
-    let mut out = Vec::new();
-    for node in store.live_nodes() {
-        if let Some(tc) = store.try_row::<TextContent>(node) {
-            let t = tc.text();
-            if !t.is_empty() {
-                out.push(t.to_owned());
-            }
-        }
-    }
-    out.join(" | ")
-}
 
 fn encode_card_props(
     title: &str,
@@ -210,7 +198,7 @@ fn binary_props_svg_events_command_and_intrinsic_measure_roundtrip() {
     );
     assert!(app.surface().store().get_by_test_id("embed-card-badge").is_ok());
 
-    let rendered_text = collect_all_text(app.surface().store());
+    let rendered_text = live_texts(app.surface().store()).join(" | ");
     assert!(rendered_text.contains("Revenue Pulse"), "text: {rendered_text}");
     assert!(rendered_text.contains("Count: 7"), "text: {rendered_text}");
     assert!(rendered_text.contains("LIVE"), "text: {rendered_text}");
@@ -269,7 +257,7 @@ fn binary_props_svg_events_command_and_intrinsic_measure_roundtrip() {
         app.surface().store().row::<Svg>(icon_node).tint(),
         Some(Rgba::from(ColorRgba::rgb(16, 185, 129)))
     );
-    let forest_text = collect_all_text(app.surface().store());
+    let forest_text = live_texts(app.surface().store()).join(" | ");
     assert!(forest_text.contains("#gpu"), "text: {forest_text}");
     assert!(forest_text.contains("#native"), "text: {forest_text}");
     assert!(!forest_text.contains("#rust"), "stale tag removed: {forest_text}");
@@ -287,7 +275,7 @@ fn binary_props_svg_events_command_and_intrinsic_measure_roundtrip() {
     assert_eq!(app.surface().store().get_by_test_id("embed-card-root"), Ok(root_node));
     assert_eq!(app.surface().store().row::<TextContent>(count_node).text(), "Count: 15");
     assert!(app.surface().store().get_by_test_id("embed-card-badge").is_ok());
-    assert!(collect_all_text(app.surface().store()).contains("BETA"));
+    assert!(live_texts(app.surface().store()).join(" | ").contains("BETA"));
 
     // 6. Tap second tag chip (`#rust`) -> verify status text update + binary `on_tag_select`.
     let tag_node = app

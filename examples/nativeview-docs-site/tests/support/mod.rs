@@ -14,7 +14,7 @@ use nativeview_charts::{Chart, ChartEventBufExt, ChartSelection, ChartSpec, char
 use nativeview_docs::DocsViewport;
 use nativeview_docs_site::{create_nv_docs_surface, register_web_systems};
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::{TextScope, subtree_text};
 
 pub struct InteractiveHarness {
     pub surface: nativeview_view::ReactiveSurface,
@@ -48,19 +48,7 @@ impl InteractiveHarness {
     }
 
     pub fn collect_text(&self, root: NodeId) -> String {
-        let mut out = String::new();
-        self.collect_text_rec(root, &mut out);
-        out
-    }
-
-    pub fn collect_text_rec(&self, id: NodeId, out: &mut String) {
-        let store = self.surface.store();
-        if let Some(tc) = store.try_row::<TextContent>(id) {
-            out.push_str(tc.text());
-        }
-        for &child in store.children(id) {
-            self.collect_text_rec(child, out);
-        }
+        subtree_text(self.surface.store(), root, TextScope::All)
     }
 
     pub fn text_of(&self, test_id: &str) -> String {

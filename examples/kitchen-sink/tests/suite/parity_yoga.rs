@@ -12,6 +12,7 @@ use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, RowPatch, RowPatchView};
 use nativeview_tables::tables::{Display, Layout, Responsive, ResponsiveRules, TextContent};
 use nativeview_tables::MediaEnv;
+use nativeview_test_support::text::{subtree_texts, TextScope};
 
 const PARITY_TOLERANCE_PX: f32 = 1.0;
 
@@ -46,20 +47,6 @@ fn collect_subtree(store: &NodeStore, root: NodeId) -> HashSet<NodeId> {
         }
     }
     out
-}
-
-fn subtree_contains_text(store: &NodeStore, root: NodeId, needle: &str) -> bool {
-    let mut stack = vec![root];
-    while let Some(id) = stack.pop() {
-        if store
-            .try_row::<TextContent>(id)
-            .is_some_and(|t| t.text().contains(needle))
-        {
-            return true;
-        }
-        stack.extend_from_slice(store.children(id));
-    }
-    false
 }
 
 fn live_node_ids(store: &NodeStore) -> Vec<NodeId> {
@@ -177,7 +164,7 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
     let mut sidebar_row_root = motion_text_id;
     while let Some(parent) = store.parent(sidebar_row_root) {
         sidebar_row_root = parent;
-        if subtree_contains_text(store, sidebar_row_root, "4") {
+        if subtree_texts(store, sidebar_row_root, TextScope::All).iter().any(|t| t.contains("4")) {
             break;
         }
     }

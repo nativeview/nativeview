@@ -7,8 +7,8 @@ use nativeview_stepper::{Stepper as StepperTable, StepperEventBufExt};
 use nativeview_tables::TestIdExt;
 use nativeview_time_picker::{pack_time, TimePicker as TimePickerTable, TimePickerEventBufExt, TIME_NONE};
 
-use crate::common::press_test_id;
-use crate::native_controls::{open_forms_headless, status_text, subtree_text};
+use crate::common::{press_test_id, text_of};
+use crate::native_controls::{open_forms_headless, status_text};
 
 #[test]
 fn native_controls_headless_reactive_sync_time_picker_and_stepper() {
@@ -32,8 +32,8 @@ fn native_controls_headless_reactive_sync_time_picker_and_stepper() {
         assert_eq!(row.min(), pack_time(8, 0, 0).unwrap());
         assert_eq!(row.max(), pack_time(18, 0, 0).unwrap());
         assert!(!row.use_24h());
-        assert_eq!(subtree_text(&app, "ks-native-time-readout"), "09:30");
-        assert_eq!(subtree_text(&app, "ks-styled-time-readout"), "9:30 AM");
+        assert_eq!(text_of(&app, "ks-native-time-readout"), "09:30");
+        assert_eq!(text_of(&app, "ks-styled-time-readout"), "9:30 AM");
     }
 
     // Valid change, out-of-range low/high clamp, and clear (TIME_NONE).
@@ -52,7 +52,7 @@ fn native_controls_headless_reactive_sync_time_picker_and_stepper() {
             store.try_row::<TimePickerTable>(tp_id).unwrap().value(),
             expected_secs
         );
-        assert_eq!(subtree_text(&app, "ks-native-time-readout"), expected_hm);
+        assert_eq!(text_of(&app, "ks-native-time-readout"), expected_hm);
         assert!(status_text(&app).contains(&format!("time={expected_hm} ")));
     }
 
@@ -64,14 +64,14 @@ fn native_controls_headless_reactive_sync_time_picker_and_stepper() {
             store.try_row::<TimePickerTable>(tp_id).unwrap().value(),
             pack_time(14, 45, 0).unwrap()
         );
-        assert_eq!(subtree_text(&app, "ks-styled-time-readout"), "2:45 PM");
+        assert_eq!(text_of(&app, "ks-styled-time-readout"), "2:45 PM");
         assert!(status_text(&app).contains("time=14:45 time_24h=0"));
     }
     press_test_id(&mut app, &mut headless, "ks-styled-time-24h-toggle", 8);
     {
         let store = app.surface().store();
         assert!(store.try_row::<TimePickerTable>(tp_id).unwrap().use_24h());
-        assert_eq!(subtree_text(&app, "ks-styled-time-readout"), "14:45");
+        assert_eq!(text_of(&app, "ks-styled-time-readout"), "14:45");
         assert!(status_text(&app).contains("time=14:45 time_24h=1"));
     }
 
@@ -90,7 +90,7 @@ fn native_controls_headless_reactive_sync_time_picker_and_stepper() {
         assert_eq!(row.max(), 10.0);
         assert_eq!(row.step(), 1.0);
         assert!(!row.wraps());
-        assert_eq!(subtree_text(&app, "ks-native-stepper-readout"), "3");
+        assert_eq!(text_of(&app, "ks-native-stepper-readout"), "3");
     }
 
     // Change + Commit + out-of-range clamp.
@@ -102,8 +102,8 @@ fn native_controls_headless_reactive_sync_time_picker_and_stepper() {
         app.commit_to(FrameId(9), &mut headless).unwrap();
         let store = app.surface().store();
         assert_eq!(store.try_row::<StepperTable>(st_id).unwrap().value(), 6.0);
-        assert_eq!(subtree_text(&app, "ks-native-stepper-readout"), "6");
-        assert_eq!(subtree_text(&app, "ks-styled-stepper-readout"), "6 / 10");
+        assert_eq!(text_of(&app, "ks-native-stepper-readout"), "6");
+        assert_eq!(text_of(&app, "ks-styled-stepper-readout"), "6 / 10");
         assert!(status_text(&app).contains("stepper=6 stepper_commits=1"));
     }
     {

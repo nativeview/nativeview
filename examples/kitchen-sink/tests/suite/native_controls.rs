@@ -28,41 +28,18 @@ use nativeview_segmented_control::{
 use nativeview_select::{Select as SelectTable, SelectEventBufExt};
 use nativeview_slider::{Slider as SliderTable, SliderEventBufExt};
 use nativeview_store::{Length, Rgba};
-use nativeview_tables::tables::{Accessibility, AriaRole, AriaTriState, Interaction, Layout, TextContent};
+use nativeview_tables::tables::{Accessibility, AriaRole, AriaTriState, Interaction, Layout};
 use nativeview_tables::TestIdExt;
 use nativeview_toggle::Toggle as ToggleTable;
 
-use crate::common::press_test_id;
+use crate::common::{press_test_id, text_of};
 
 pub(crate) fn status_text(app: &nativeview_app::ReactiveRuntimeApp) -> String {
-    let store = app.surface().store();
-    let id = store
-        .get_by_test_id("ks-native-controls-status")
-        .expect("ks-native-controls-status mounted");
-    store
-        .try_row::<TextContent>(id)
-        .expect("status text row")
-        .text()
+    app.surface()
+        .store()
+        .text_by_test_id("ks-native-controls-status")
+        .expect("ks-native-controls-status mounted")
         .to_owned()
-}
-
-pub(crate) fn subtree_text(app: &nativeview_app::ReactiveRuntimeApp, test_id: &str) -> String {
-    let store = app.surface().store();
-    let root = store.get_by_test_id(test_id).expect("missing test_id");
-    let mut out = String::new();
-    let mut stack = vec![root];
-    while let Some(id) = stack.pop() {
-        if let Some(t) = store.try_row::<TextContent>(id) {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(t.text());
-        }
-        for &child in store.children(id).iter().rev() {
-            stack.push(child);
-        }
-    }
-    out
 }
 
 pub(crate) fn open_forms_headless(
@@ -126,7 +103,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
             store.try_row::<ButtonTable>(nb).unwrap().label(),
             "Native Action (1)"
         );
-        assert!(subtree_text(&app, "ks-styled-button").contains("Styled Action (1)"));
+        assert!(text_of(&app, "ks-styled-button").contains("Styled Action (1)"));
     }
     press_test_id(&mut app, &mut headless, "ks-styled-button", 4);
     {
@@ -337,9 +314,9 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
         );
         assert!(status_text(&app).contains("select=linux"));
         assert!(
-            subtree_text(&app, "ks-styled-select").contains("Linux (GTK4 / Qt 6)"),
+            text_of(&app, "ks-styled-select").contains("Linux (GTK4 / Qt 6)"),
             "styled Select must reflect Linux selection: {}",
-            subtree_text(&app, "ks-styled-select")
+            text_of(&app, "ks-styled-select")
         );
     }
     // Styled Select -> NativeSelect: open trigger and select "windows" (index 3).
@@ -407,7 +384,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
         batch.push_date_picker_change(SurfaceId::ROOT, dp_id, TimestampUs(220_000), 20260704);
         assert!(app.dispatch_events(batch.as_validated()));
         app.commit_to(FrameId(22), &mut headless).unwrap();
-        let styled_dp_text = subtree_text(&app, "ks-styled-date-picker-value");
+        let styled_dp_text = text_of(&app, "ks-styled-date-picker-value");
         assert!(
             styled_dp_text.contains("Jul 4, 2026"),
             "styled DatePicker must format 2026-07-04 as 'Jul 4, 2026', got '{styled_dp_text}'"
@@ -536,7 +513,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
         let row = store.try_row::<SegmentedControlTable>(seg_id).unwrap();
         let opts = read_segmented_options(store, row.options()).expect("pseudo options");
         assert_ne!(opts.get(0).unwrap().label, "Day", "PseudoLocalizer must localize NativeSegmentedControl options");
-        assert_eq!(opts.get(0).unwrap().label, subtree_text(&app, "ks-styled-segmented-day"));
+        assert_eq!(opts.get(0).unwrap().label, text_of(&app, "ks-styled-segmented-day"));
     }
     press_test_id(&mut app, &mut headless, "ks-pseudo-toggle", 277);
     press_test_id(&mut app, &mut headless, "ks-workbench-toggle", 278);
@@ -573,7 +550,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
                 .value(),
             Rgba::rgb(0x7C, 0x3A, 0xED)
         );
-        assert_eq!(subtree_text(&app, "ks-styled-color-hex"), "#7c3aed");
+        assert_eq!(text_of(&app, "ks-styled-color-hex"), "#7c3aed");
         assert!(status_text(&app).contains("color=#7c3aed color_commits=0"));
     }
     {
@@ -594,7 +571,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
                 .value(),
             Rgba::rgb(0xE1, 0x1D, 0x48)
         );
-        assert_eq!(subtree_text(&app, "ks-styled-color-hex"), "#e11d48");
+        assert_eq!(text_of(&app, "ks-styled-color-hex"), "#e11d48");
         assert!(status_text(&app).contains("color=#e11d48 color_commits=1"));
     }
     // Styled preset swatch (Emerald -> Theme::LIGHT.status.success.text) -> NativeColorPicker.
@@ -606,8 +583,8 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
             Rgba::new(emerald_color.r, emerald_color.g, emerald_color.b, emerald_color.a),
             "clicking styled Emerald swatch must update NativeColorPicker to {emerald_hex}"
         );
-        assert_eq!(subtree_text(&app, "ks-native-color-hex"), emerald_hex.to_string());
-        assert_eq!(subtree_text(&app, "ks-styled-color-hex"), emerald_hex.to_string());
+        assert_eq!(text_of(&app, "ks-native-color-hex"), emerald_hex.to_string());
+        assert_eq!(text_of(&app, "ks-styled-color-hex"), emerald_hex.to_string());
         assert!(status_text(&app).contains(&format!("color={emerald_hex} ")));
     }
 }

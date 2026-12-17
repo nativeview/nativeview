@@ -13,30 +13,12 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::create_surface;
-use nativeview_tables::tables::{DragDrop, TextContent};
+use nativeview_tables::tables::DragDrop;
 use nativeview_tables::TestIdExt;
 use nativeview_ui::primitives::context_menu::{read_context_menu_spec, ContextMenuTable};
 use nativeview_ui::ThemePresetCode;
 
-use super::common::{press_test_id, register_all_web_systems};
-
-fn collect_text(app: &nativeview_app::ReactiveRuntimeApp, tid: &str) -> String {
-    let store = app.surface().store();
-    let root = store
-        .get_by_test_id(tid)
-        .unwrap_or_else(|e| panic!("missing test_id {tid:?}: {e:?}"));
-    fn walk(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId, out: &mut String) {
-        if let Some(tc) = store.try_row::<TextContent>(id) {
-            out.push_str(tc.text());
-        }
-        for &cid in store.children(id) {
-            walk(store, cid, out);
-        }
-    }
-    let mut out = String::new();
-    walk(store, root, &mut out);
-    out
-}
+use super::common::{press_test_id, register_all_web_systems, text_of};
 
 #[test]
 fn theme_studio_card_updates_nv1_preset_code_and_exports_cleanly() {
@@ -59,7 +41,7 @@ fn theme_studio_card_updates_nv1_preset_code_and_exports_cleanly() {
     web.commit(app.surface().store(), app.surface().last_changes())
         .unwrap();
 
-    let initial_code = collect_text(&app, "ks-theme-studio-code");
+    let initial_code = text_of(&app, "ks-theme-studio-code");
     assert!(
         initial_code.starts_with("nv1:shadcn:"),
         "expected initial nv1:shadcn:... code, got {initial_code}"
@@ -68,7 +50,7 @@ fn theme_studio_card_updates_nv1_preset_code_and_exports_cleanly() {
         ThemePresetCode::decode(&initial_code).is_ok(),
         "initial preset code must round-trip decode"
     );
-    assert!(collect_text(&app, "ks-theme-studio-roundtrip").contains("nv1 valid"));
+    assert!(text_of(&app, "ks-theme-studio-roundtrip").contains("nv1 valid"));
 
     let html = web.render_html(app.surface().store());
     assert!(html.contains("ks-theme-studio-card"));
@@ -76,7 +58,7 @@ fn theme_studio_card_updates_nv1_preset_code_and_exports_cleanly() {
 
     // Select Rose accent inside ThemeStudio -> updates ks-theme-studio-code live.
     press_test_id(&mut app, &mut headless, "theme-studio-accent-rose", 2);
-    let rose_code = collect_text(&app, "ks-theme-studio-code");
+    let rose_code = text_of(&app, "ks-theme-studio-code");
     assert_ne!(rose_code, initial_code);
     assert!(
         rose_code.contains(":a"),
@@ -86,10 +68,10 @@ fn theme_studio_card_updates_nv1_preset_code_and_exports_cleanly() {
 
     // Switch export tab to Rust UiProvider and trigger Copy callback.
     press_test_id(&mut app, &mut headless, "theme-studio-export-tab-rust", 3);
-    let rust_panel = collect_text(&app, "theme-studio-export-panel-rust");
+    let rust_panel = text_of(&app, "theme-studio-export-panel-rust");
     assert!(rust_panel.contains("UiProvider("));
     press_test_id(&mut app, &mut headless, "theme-studio-export-copy", 4);
-    assert!(collect_text(&app, "ks-theme-studio-copy-status").contains("Last exported snippet"));
+    assert!(text_of(&app, "ks-theme-studio-copy-status").contains("Last exported snippet"));
 }
 
 #[test]
@@ -112,7 +94,7 @@ fn context_menu_showcase_exercises_policies_submenus_checkboxes_deferred_preview
 
     // Switch to Native policy -> trigger must carry nv.context_menu table + encoded spec.
     press_test_id(&mut app, &mut headless, "ks-cm-policy-native", 3);
-    assert!(collect_text(&app, "ks-cm-resolved-mode").contains("Native"));
+    assert!(text_of(&app, "ks-cm-resolved-mode").contains("Native"));
     let trigger_id = app.surface().store().get_by_test_id("ks-cm-trigger").unwrap();
     let cm_row = app
         .surface()
@@ -126,34 +108,34 @@ fn context_menu_showcase_exercises_policies_submenus_checkboxes_deferred_preview
 
     // Open Custom mode menu -> exercises CheckboxItem, Submenu, Deferred, Preview, AuxiliaryPreview, Destructive.
     press_test_id(&mut app, &mut headless, "ks-cm-open-custom", 4);
-    assert!(collect_text(&app, "ks-cm-resolved-mode").contains("Custom"));
+    assert!(text_of(&app, "ks-cm-resolved-mode").contains("Custom"));
     assert!(app.surface().store().get_by_test_id("ks-cm-content").is_ok());
     assert!(app.surface().store().get_by_test_id("ks-cm-preview").is_ok());
     assert!(app.surface().store().get_by_test_id("ks-cm-aux-preview").is_ok());
     // Deferred auto-resolved on Custom menu open.
-    assert!(collect_text(&app, "ks-cm-deferred-badge").contains("Ready"));
+    assert!(text_of(&app, "ks-cm-deferred-badge").contains("Ready"));
     assert!(app.surface().store().get_by_test_id("ks-cm-deferred-tokens").is_ok());
 
     // Toggle CheckboxItems (keeps menu presented).
     press_test_id(&mut app, &mut headless, "ks-cm-item-pin", 5);
-    assert!(collect_text(&app, "ks-cm-pin-badge").contains("Off"));
+    assert!(text_of(&app, "ks-cm-pin-badge").contains("Off"));
     press_test_id(&mut app, &mut headless, "ks-cm-item-compact", 6);
-    assert!(collect_text(&app, "ks-cm-compact-badge").contains("On"));
+    assert!(text_of(&app, "ks-cm-compact-badge").contains("On"));
 
     // AuxiliaryPreview reaction button updates reaction count.
     press_test_id(&mut app, &mut headless, "ks-cm-react-like", 7);
-    assert!(collect_text(&app, "ks-cm-reactions-badge").contains("Reactions: 1"));
+    assert!(text_of(&app, "ks-cm-reactions-badge").contains("Reactions: 1"));
 
     // Open submenu and trigger Copy Link.
     press_test_id(&mut app, &mut headless, "ks-cm-sub-trigger", 8);
     assert!(app.surface().store().get_by_test_id("ks-cm-sub-content").is_ok());
     press_test_id(&mut app, &mut headless, "ks-cm-item-copy-link", 9);
-    assert!(collect_text(&app, "ks-cm-feedback").contains("Copy Link"));
+    assert!(text_of(&app, "ks-cm-feedback").contains("Copy Link"));
 
     // Reopen and click Destructive item.
     press_test_id(&mut app, &mut headless, "ks-cm-open-custom", 10);
     press_test_id(&mut app, &mut headless, "ks-cm-item-delete", 11);
-    assert!(collect_text(&app, "ks-cm-feedback").contains("Destructive action"));
+    assert!(text_of(&app, "ks-cm-feedback").contains("Destructive action"));
 
     // Render Overlays cleanly into Web HTML.
     web.commit(app.surface().store(), app.surface().last_changes())
@@ -194,11 +176,11 @@ fn headless_form_primitives_and_selection_area_render_and_interact_cleanly() {
 
     // NumberField increment & decrement update readout; ScrubArea is mounted.
     assert!(app.surface().store().get_by_test_id("ks-prim-number-scrub").is_ok());
-    assert!(collect_text(&app, "ks-prim-number-readout").contains("24"));
+    assert!(text_of(&app, "ks-prim-number-readout").contains("24"));
     press_test_id(&mut app, &mut headless, "ks-prim-number-inc", 5);
-    assert!(collect_text(&app, "ks-prim-number-readout").contains("25"));
+    assert!(text_of(&app, "ks-prim-number-readout").contains("25"));
     press_test_id(&mut app, &mut headless, "ks-prim-number-dec", 6);
-    assert!(collect_text(&app, "ks-prim-number-readout").contains("24"));
+    assert!(text_of(&app, "ks-prim-number-readout").contains("24"));
 
     // PinInput 6 slots mounted.
     for idx in 0..6 {
@@ -210,11 +192,11 @@ fn headless_form_primitives_and_selection_area_render_and_interact_cleanly() {
     }
 
     // TagInput add & pop.
-    assert!(collect_text(&app, "ks-prim-tags-count").contains("3 tags"));
+    assert!(text_of(&app, "ks-prim-tags-count").contains("3 tags"));
     press_test_id(&mut app, &mut headless, "ks-prim-tags-add-sample", 7);
-    assert!(collect_text(&app, "ks-prim-tags-count").contains("4 tags"));
+    assert!(text_of(&app, "ks-prim-tags-count").contains("4 tags"));
     press_test_id(&mut app, &mut headless, "ks-prim-tags-pop", 8);
-    assert!(collect_text(&app, "ks-prim-tags-count").contains("3 tags"));
+    assert!(text_of(&app, "ks-prim-tags-count").contains("3 tags"));
 
     // Headless Combobox trigger opens listbox and selects item.
     press_test_id(&mut app, &mut headless, "ks-prim-combobox-trigger", 9);
@@ -224,13 +206,13 @@ fn headless_form_primitives_and_selection_area_render_and_interact_cleanly() {
         .get_by_test_id("ks-prim-combobox-content")
         .is_ok());
     press_test_id(&mut app, &mut headless, "ks-prim-combobox-item-tokens", 10);
-    assert_eq!(collect_text(&app, "ks-prim-combobox-value"), "tokens");
+    assert_eq!(text_of(&app, "ks-prim-combobox-value"), "tokens");
 
     // Dropzone wires nv.drag_drop and validates sample files.
     let dz_id = app.surface().store().get_by_test_id("ks-prim-dropzone").unwrap();
     assert!(app.surface().store().try_row::<DragDrop>(dz_id).is_some());
     press_test_id(&mut app, &mut headless, "ks-prim-dropzone-sim", 11);
-    let dz_status = collect_text(&app, "ks-prim-dropzone-status");
+    let dz_status = text_of(&app, "ks-prim-dropzone-status");
     assert!(dz_status.contains("tokens.png") && dz_status.contains("archive.zip"));
 
     web.commit(app.surface().store(), app.surface().last_changes())
@@ -244,12 +226,12 @@ fn headless_form_primitives_and_selection_area_render_and_interact_cleanly() {
     assert!(app.surface().store().get_by_test_id("ks-selection-area").is_ok());
 
     press_test_id(&mut app, &mut headless, "ks-sel-cross", 13);
-    let range_txt = collect_text(&app, "ks-selection-range");
+    let range_txt = text_of(&app, "ks-selection-range");
     assert!(
         range_txt.contains("p0:11 .. p2:33"),
         "expected cross-paragraph range, got {range_txt}"
     );
-    let readout_txt = collect_text(&app, "ks-selection-readout");
+    let readout_txt = text_of(&app, "ks-selection-readout");
     assert!(readout_txt.contains("SelectionArea enables cross-paragraph"));
 
     // Cmd+C inside SelectionArea triggers on_copy callback.
@@ -266,11 +248,11 @@ fn headless_form_primitives_and_selection_area_render_and_interact_cleanly() {
     });
     app.dispatch_events(batch.as_validated());
     app.commit_to(FrameId(14), &mut headless).unwrap();
-    assert!(collect_text(&app, "ks-selection-copied").contains("Copied ("));
+    assert!(text_of(&app, "ks-selection-copied").contains("Copied ("));
 
     // Clear resets selection.
     press_test_id(&mut app, &mut headless, "ks-sel-clear", 15);
-    assert!(collect_text(&app, "ks-selection-range").contains("none"));
+    assert!(text_of(&app, "ks-selection-range").contains("none"));
 
     web.commit(app.surface().store(), app.surface().last_changes())
         .unwrap();

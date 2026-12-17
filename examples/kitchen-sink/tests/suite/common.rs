@@ -9,6 +9,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_engine::RuntimeApp;
 use nativeview_store::NvTable;
 use nativeview_tables::TestIdExt;
+use nativeview_test_support::text::{TextScope, test_id_text};
 
 /// Registers all Kitchen Sink Web table systems (HTML, accessibility, linking, media, text input,
 /// and all 11 native OS controls) on `web`.
@@ -157,4 +158,9 @@ pub fn dispatch_press(
     );
     let handled = surface.dispatch_events(batch.as_validated());
     assert!(handled, "expected press on '{test_id}' to be handled");
+}
+
+/// Text under the node with `test_id` in `app`'s surface, as `nativeview_test_support` reads it.
+pub fn text_of(app: &nativeview_app::ReactiveRuntimeApp, test_id: &str) -> String {
+    test_id_text(app.surface().store(), test_id, TextScope::All)
 }

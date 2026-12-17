@@ -15,7 +15,7 @@ use nativeview_docs_site::playgrounds::camera_stage::CameraStage;
 use nativeview_docs_site::register_web_systems;
 use nativeview_reactive::SharedSignal;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::TextContent;
+use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_view::Show;
 use nv_runtime::direct::DirectHostPump;
 
@@ -82,17 +82,11 @@ impl Stage {
     }
 
     fn text(&self, id: &str) -> String {
-        fn walk(store: &nativeview_store::NodeStore, id: NodeId, out: &mut String) {
-            if let Some(tc) = store.try_row::<TextContent>(id) {
-                out.push_str(tc.text());
-            }
-            for &child in store.children(id) {
-                walk(store, child, out);
-            }
-        }
-        let mut out = String::new();
-        walk(self.app.surface().store(), self.find(id).unwrap_or_else(|| panic!("no {id}")), &mut out);
-        out
+        subtree_text(
+            self.app.surface().store(),
+            self.find(id).unwrap_or_else(|| panic!("no {id}")),
+            TextScope::All,
+        )
     }
 
     /// A press as the reader makes it; reactive writes land on the next `settle()`.

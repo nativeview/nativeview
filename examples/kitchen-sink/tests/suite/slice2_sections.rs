@@ -12,11 +12,11 @@ use nativeview_checkbox::Checkbox as CheckboxTable;
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::create_surface;
 use nativeview_motion::{Animations, Motion};
-use nativeview_tables::tables::{Accessibility, DebugId, Interaction, TextContent};
+use nativeview_tables::tables::{Accessibility, DebugId, Interaction};
 use nativeview_tables::TestIdExt;
 use nativeview_toggle::Toggle as ToggleTable;
 
-use crate::common::press_test_id;
+use crate::common::{press_test_id, text_of};
 
 fn boot_desktop() -> (nativeview_app::ReactiveRuntimeApp, HeadlessBackend) {
     let mut app = create_surface(SurfaceId::ROOT);
@@ -32,15 +32,6 @@ fn boot_desktop() -> (nativeview_app::ReactiveRuntimeApp, HeadlessBackend) {
     app.commit_to(FrameId(1), &mut headless)
         .expect("commit initial desktop frame");
     (app, headless)
-}
-
-fn text_of(app: &nativeview_app::ReactiveRuntimeApp, test_id: &str) -> String {
-    let store = app.surface().store();
-    let id = store.get_by_test_id(test_id).expect("missing test_id");
-    store
-        .try_row::<TextContent>(id)
-        .map(|t| t.text().to_owned())
-        .unwrap_or_default()
 }
 
 fn animation_count(app: &nativeview_app::ReactiveRuntimeApp, test_id: &str) -> usize {

@@ -24,22 +24,12 @@ use nativeview_sync::{
 };
 use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared, SyncClock};
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{Interaction, PointerEvents, TextContent, Transform};
+use nativeview_tables::tables::{Interaction, PointerEvents, Transform};
+use nativeview_test_support::text::live_texts;
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
 use nv_runtime::RuntimeApp;
 
 use crate::common::register_studio_tables;
-
-fn collect_all_text(store: &NodeStore) -> String {
-    let mut out = String::new();
-    for id in store.live_nodes() {
-        if let Some(t) = store.try_row::<TextContent>(id) {
-            out.push_str(t.text());
-            out.push('|');
-        }
-    }
-    out
-}
 
 fn subtree_ids(store: &NodeStore, root: NodeId) -> HashSet<NodeId> {
     let mut ids = HashSet::new();
@@ -365,7 +355,7 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     pump_surface(&mut s1, &mut h1, &mut f1);
     pump_surface(&mut s2, &mut h2, &mut f2);
     assert!(
-        !collect_all_text(s2.surface().store()).contains("Alice Offline Note"),
+        !live_texts(s2.surface().store()).join("|").contains("Alice Offline Note"),
         "while partitioned, Bob must not see Alice's offline note"
     );
 
@@ -382,8 +372,8 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
         pump_surface(&mut s1, &mut h1, &mut f1);
         pump_surface(&mut s2, &mut h2, &mut f2);
     }
-    let text1 = collect_all_text(s1.surface().store());
-    let text2 = collect_all_text(s2.surface().store());
+    let text1 = live_texts(s1.surface().store()).join("|");
+    let text2 = live_texts(s2.surface().store()).join("|");
     for expected in [
         "Converged After Partition",
         "Alice Offline Note",
