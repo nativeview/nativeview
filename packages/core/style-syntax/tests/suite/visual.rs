@@ -423,3 +423,32 @@ fn line_clamp_and_text_overflow_parse_and_reject_bad_counts() {
         assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
     }
 }
+
+#[test]
+fn filter_utilities_parse_and_reject_out_of_range_values() {
+    use nativeview_style_syntax::Filter;
+    let ok = |raw: &str| match parse_class_token(raw, 0).expect(raw).utility {
+        UtilityDecl::Filter { backdrop, func } => (backdrop, func),
+        other => panic!("{raw}: {other:?}"),
+    };
+    assert_eq!(ok("blur-sm"), (false, Some(Filter::Blur(8.0))));
+    assert_eq!(ok("backdrop-blur-sm"), (true, Some(Filter::Blur(8.0))));
+    assert_eq!(ok("filter-none"), (false, None));
+    assert_eq!(ok("backdrop-filter-none"), (true, None));
+    assert_eq!(ok("hue-rotate-[1.5rad]").1, Some(Filter::HueRotate(1.5f32.to_degrees())));
+    for bad in [
+        "blur-4xl",
+        "blur-[-2px]",
+        "grayscale-150",
+        "invert-[2]",
+        "sepia-[x]",
+        "brightness-[-1]",
+        "hue-rotate-[abc]",
+        "drop-shadow-3xl",
+    ] {
+        assert!(parse_class_token(bad, 0).is_err(), "{bad} must be rejected");
+    }
+    // Filter-opacity and drop-shadow only exist where Tailwind defines them.
+    assert!(!matches!(parse_class_token("backdrop-drop-shadow-md", 0).map(|t| t.utility), Ok(UtilityDecl::Filter { .. })));
+    assert!(matches!(parse_class_token("opacity-50", 0).unwrap().utility, UtilityDecl::Opacity(_)));
+}

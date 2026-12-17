@@ -48,6 +48,10 @@ pub enum TransitionProperty {
     /// Corner geometry: the per-corner radii and corner shapes of a rect-like
     /// `Visual::border_shape`, and `Visual::corner_curve` (`corner-shape` on Web).
     CornerShape = 12,
+    /// The `filter` list (`Visual::filter`), interpolated per Filter Effects §14.1.
+    Filter = 13,
+    /// The `backdrop-filter` list (`Visual::backdrop_filter`).
+    BackdropFilter = 14,
 }
 
 impl TransitionProperty {

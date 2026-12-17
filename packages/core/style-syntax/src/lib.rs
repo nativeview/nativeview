@@ -75,6 +75,8 @@ pub mod error;
 pub mod eval;
 pub mod span;
 
+/// Filter function values carried by [`UtilityDecl::Filter`].
+pub use nativeview_tables::filter::Filter;
 pub use classes::color::{
     classify_static_color, ColorAlpha, ColorSpec, ColorValue, PaletteFamily, PaletteShade,
     SemanticColor,

@@ -14,6 +14,7 @@ pub(crate) fn lower_transition_preset(target: TokenStream, preset: TransitionPre
         TransitionPreset::Opacity => quote! { #target.transition_opacity() },
         TransitionPreset::Transform => quote! { #target.transition_transform() },
         TransitionPreset::Shape => quote! { #target.transition_shape() },
+        TransitionPreset::Filter => quote! { #target.transition_filter() },
         TransitionPreset::All | TransitionPreset::Default | TransitionPreset::Shadow => {
             quote! { #target.transition_all() }
         }

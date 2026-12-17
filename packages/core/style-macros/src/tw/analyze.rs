@@ -425,6 +425,7 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::TextOverflow(_)
         | UtilityDecl::UserSelect(_)
         | UtilityDecl::Opacity(_)
+        | UtilityDecl::Filter { .. }
         | UtilityDecl::Overflow { .. }
         | UtilityDecl::Overscroll { .. }
         | UtilityDecl::Cursor(_)

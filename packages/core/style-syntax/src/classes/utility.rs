@@ -197,6 +197,14 @@ pub enum UtilityDecl {
     Opacity(f32),
     /// Box shadow (`shadow`, `shadow-none`, `shadow-xs`..`shadow-2xl`).
     Shadow(ShadowKind),
+    /// One `filter` / `backdrop-filter` function (`blur-sm`, `backdrop-saturate-150`, …), or the
+    /// whole list cleared (`filter-none`, `backdrop-filter-none`: `func` is `None`).
+    Filter {
+        /// `backdrop-` utility.
+        backdrop: bool,
+        /// The function, upserted into the list in Tailwind slot order.
+        func: Option<nativeview_tables::filter::Filter>,
+    },
     /// Overflow clipping/scrolling (`overflow-*`, `overflow-x-*`, `overflow-y-*`).
     Overflow {
         /// Target axis (`Both`, `X`, or `Y`).
@@ -258,6 +266,9 @@ pub enum UtilityDecl {
 pub(crate) fn parse_utility(raw: &str, span: ByteSpan) -> Result<UtilityDecl, StyleSyntaxError> {
     if raw.is_empty() {
         return Err(StyleSyntaxError::new(span, "missing utility class name"));
+    }
+    if let Some(decl) = crate::classes::filter::try_parse_filter(raw, span)? {
+        return Ok(decl);
     }
     if let Some(decl) = try_parse_layout(raw, span)? {
         return Ok(decl);

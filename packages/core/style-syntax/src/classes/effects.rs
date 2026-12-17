@@ -373,6 +373,8 @@ pub enum TransitionPreset {
     Shadow,
     /// `transition-shape` (corner radii and corner shapes)
     Shape,
+    /// `transition-filter` (`filter` and `backdrop-filter`)
+    Filter,
     /// `transition-all`
     All,
     /// `transition-none`

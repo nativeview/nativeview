@@ -3,6 +3,7 @@
 mod css_theme;
 mod recipe;
 mod tokens_and_theme;
+mod tw_filters;
 mod tw_lists;
 mod tw_static_and_themed;
 mod tw_text_overflow;

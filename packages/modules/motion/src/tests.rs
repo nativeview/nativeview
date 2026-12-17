@@ -309,7 +309,7 @@ fn transitions_resource_roundtrips_and_rejects_hostile_words() {
         assert!(!Transitions::validate(&words[..cut]), "cut {cut}");
     }
     let hostile: [(usize, u32); 10] = [
-        (1, 13),                         // unknown property
+        (1, 15),                         // unknown property
         (1, 8 << 8),                     // unknown easing tag
         (1, 2 << 16),                    // reduced-motion flag out of range
         (12, f32::NAN.to_bits()),        // cubic-bezier y1 = NaN

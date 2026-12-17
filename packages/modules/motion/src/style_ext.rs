@@ -111,6 +111,10 @@ pub fn write_motion_specs(
             push_unique(TransitionProperty::BorderRadius);
             push_unique(TransitionProperty::CornerShape);
         }
+        Some(TransitionTarget::Filter) => {
+            push_unique(TransitionProperty::Filter);
+            push_unique(TransitionProperty::BackdropFilter);
+        }
         Some(TransitionTarget::All) => {
             push_unique(TransitionProperty::All);
         }

@@ -149,6 +149,8 @@ pub const fn properties_css(prop: TransitionProperty) -> &'static [&'static str]
         TransitionProperty::Padding => &["padding"],
         TransitionProperty::Gap => &["gap"],
         TransitionProperty::Inset => &["inset"],
+        TransitionProperty::Filter => &["filter"],
+        TransitionProperty::BackdropFilter => &["backdrop-filter", "-webkit-backdrop-filter"],
     }
 }
 

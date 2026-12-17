@@ -22,6 +22,8 @@ fn prop_label(prop: TransitionProperty) -> &'static str {
         TransitionProperty::Gap => "gap",
         TransitionProperty::Inset => "inset",
         TransitionProperty::CornerShape => "corner-shape",
+        TransitionProperty::Filter => "filter",
+        TransitionProperty::BackdropFilter => "backdrop-filter",
     }
 }
 

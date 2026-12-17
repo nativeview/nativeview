@@ -3,6 +3,7 @@
 
 pub mod color;
 mod effects;
+mod filter;
 mod layout;
 pub(crate) mod parse_util;
 pub mod suggest;

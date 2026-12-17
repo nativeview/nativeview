@@ -711,3 +711,17 @@ fn motion_web_system_compiles_transition_all_transform_colors_and_cubic_bezier()
         ssr.style_css
     );
 }
+
+#[test]
+fn filter_transitions_list_both_backdrop_spellings() {
+    use crate::write_transition_entry;
+    let mut out = String::new();
+    write_transition_entry(
+        &TransitionSpec::new(TransitionProperty::BackdropFilter, 300).easing(EasingCurve::Linear),
+        &mut out,
+    );
+    assert_eq!(out, "backdrop-filter 300ms linear,-webkit-backdrop-filter 300ms linear");
+    out.clear();
+    write_transition_entry(&TransitionSpec::new(TransitionProperty::Filter, 250).easing(EasingCurve::EaseOut), &mut out);
+    assert_eq!(out, "filter 250ms ease-out");
+}

@@ -39,6 +39,8 @@ pub enum TransitionTarget {
     /// Corner geometry: corner radii and corner shapes (`border_radius`, `corner_curve`, and the
     /// corners of a rect-like `border_shape`) (`transition-shape`).
     Shape = 6,
+    /// `filter` and `backdrop-filter` lists (`transition-filter`).
+    Filter = 7,
 }
 
 /// Built-in looping keyframe animation preset (Tailwind `animate-*`); keyframes are evaluated by
@@ -319,6 +321,13 @@ impl TypedStyle {
     #[inline]
     pub fn transition_shape(mut self) -> Self {
         self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Shape);
+        self
+    }
+
+    /// Transitions the `filter` and `backdrop-filter` lists (`transition-filter`).
+    #[inline]
+    pub fn transition_filter(mut self) -> Self {
+        self.extension_mut::<MotionStyleSpec>().target = Some(TransitionTarget::Filter);
         self
     }
 

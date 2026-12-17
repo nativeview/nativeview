@@ -554,6 +554,7 @@ pub mod __macro_support {
         ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify,
     };
     pub use nativeview_store::{GridLine, Length, Rgba};
+    pub use nativeview_tables::filter::FilterList;
     pub use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
     pub use nativeview_tables::interaction::{CursorKind, InteractionState};
     pub use nativeview_tables::layout_ext::{

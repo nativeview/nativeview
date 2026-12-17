@@ -186,7 +186,9 @@ impl FrameTickHook for MotionRuntimeTickHook {
                     | TransitionProperty::BorderColor
                     | TransitionProperty::Transform
                     | TransitionProperty::Inset
-                    | TransitionProperty::CornerShape => {}
+                    | TransitionProperty::CornerShape
+                    | TransitionProperty::Filter
+                    | TransitionProperty::BackdropFilter => {}
                 }
             },
         );
