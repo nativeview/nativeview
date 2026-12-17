@@ -73,13 +73,13 @@ class TvBackForwardingTest {
         }
     }
 
-    private class RecordingBackend : NvAndroidViewSurface.SurfaceBackend {
-        var activeFrameListener: NvAndroidViewSurface.SurfaceBackend.FrameListener? = null
+    private class RecordingBackend : SurfaceBackend {
+        var activeFrameListener: SurfaceBackend.FrameListener? = null
         var nextScene: TestScene? = null
         var dispositionForEvent: ((EventRingReader) -> Int)? = null
         val sent = ArrayList<EventRingReader>()
 
-        override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
+        override fun setFrameListener(listener: SurfaceBackend.FrameListener?) {
             activeFrameListener = listener
         }
         override fun setEmittedEventConsumer(consumer: RuntimeSurface.EmittedEventConsumer?) {}

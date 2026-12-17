@@ -50,13 +50,13 @@ import kotlin.math.ceil
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HostConformanceTest {
-    private class ConformanceSurfaceBackend(val host: FakeFrameHost) : NvAndroidViewSurface.SurfaceBackend {
-        var activeFrameListener: NvAndroidViewSurface.SurfaceBackend.FrameListener? = null
+    private class ConformanceSurfaceBackend(val host: FakeFrameHost) : SurfaceBackend {
+        var activeFrameListener: SurfaceBackend.FrameListener? = null
         var pressHitOverride: ((Float, Float) -> Long)? = null
         var focusTraverseOverride: ((Int, Int, Int, IntArray, IntArray) -> Int)? = null
         var inFrame: Boolean = false
 
-        override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
+        override fun setFrameListener(listener: SurfaceBackend.FrameListener?) {
             activeFrameListener = listener
         }
         override fun setEmittedEventConsumer(consumer: RuntimeSurface.EmittedEventConsumer?) {}

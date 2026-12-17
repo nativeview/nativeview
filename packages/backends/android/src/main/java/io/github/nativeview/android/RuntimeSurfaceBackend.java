@@ -11,8 +11,8 @@ import io.github.nativeview.host.SurfaceMeasure;
 import java.nio.ByteBuffer;
 import java.util.concurrent.Executor;
 
-/** Production {@link NvAndroidViewSurface.SurfaceBackend} backed directly by {@link RuntimeSurface}. */
-final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend {
+/** Production {@link SurfaceBackend} backed directly by {@link RuntimeSurface}. */
+final class RuntimeSurfaceBackend implements SurfaceBackend {
     private static final float DEFAULT_WIDTH_DP = 412f;
     private static final float DEFAULT_HEIGHT_DP = 915f;
     private static volatile boolean nativeLoaded;
@@ -27,7 +27,7 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
         this.scheduler = scheduler;
     }
 
-    static NvAndroidViewSurface.SurfaceBackend createNative(Context context, int surfaceId, Handler mainHandler) {
+    static SurfaceBackend createNative(Context context, int surfaceId, Handler mainHandler) {
         ensureNativeLoaded();
         final float d = readDensity(context);
         final DisplayMetrics metrics = context != null && context.getResources() != null

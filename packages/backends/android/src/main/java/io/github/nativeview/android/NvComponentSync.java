@@ -138,7 +138,7 @@ final class NvComponentSync {
     /** Binds {@code component}'s intrinsic leaf measurer onto {@code backend} if supported. */
     static void bindLeafMeasurer(
             NvAndroidComponent component,
-            NvAndroidViewSurface.SurfaceBackend backend,
+            SurfaceBackend backend,
             Context context,
             NvSceneRenderer renderer,
             NativeRuntime.TextMeasurer textMeasurer,
@@ -161,7 +161,7 @@ final class NvComponentSync {
      */
     static SlotRegistry.Subscription bindHost(
             NvAndroidComponentRegistry registry,
-            NvAndroidViewSurface.SurfaceBackend backend,
+            SurfaceBackend backend,
             WindowEvents.Sink hostEvents,
             Context context,
             NvSceneRenderer renderer,

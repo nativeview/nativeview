@@ -59,8 +59,8 @@ class NvAndroidFrameSchedulerTest {
     @Test
     fun detachCancelsPendingTicks() {
         var cancelCalls = 0
-        val backend = object : NvAndroidViewSurface.SurfaceBackend {
-            override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {}
+        val backend = object : SurfaceBackend {
+            override fun setFrameListener(listener: SurfaceBackend.FrameListener?) {}
             override fun setEmittedEventConsumer(consumer: RuntimeSurface.EmittedEventConsumer?) {}
             override fun attachApp(libraryPath: String?, carryState: Boolean): Int = NvRuntimeAbi.STATUS_OK
             override fun attachAppSymbol(libraryPath: String?, symbolName: String?, carryState: Boolean): Int = NvRuntimeAbi.STATUS_OK

@@ -57,6 +57,52 @@ public final class WindowEvents {
         return registry.onKeysChanged(push);
     }
 
+    /**
+     * Keyboard and safe-area inset pushes to one {@link Sink}, each sent only when its encoded
+     * payload changed. Reuses its buffers: no allocation per IME animation frame.
+     */
+    public static final class InsetsPublisher {
+        private final Sink sink;
+        private final byte[] keyboard = new byte[NvAbi.WINDOW_KEYBOARD_INSETS_BYTES];
+        private final byte[] lastKeyboard = new byte[NvAbi.WINDOW_KEYBOARD_INSETS_BYTES];
+        private final byte[] safeArea = new byte[NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
+        private final byte[] lastSafeArea = new byte[NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
+        private boolean hasKeyboard;
+        private boolean hasSafeArea;
+
+        public InsetsPublisher(Sink sink) {
+            this.sink = sink;
+        }
+
+        /**
+         * Pushes the keyboard occluding {@code heightDp} of the surface (hidden when
+         * {@code visible} is false), with the window's {@code SOFT_INPUT_ADJUST_RESIZE} mode.
+         */
+        public void keyboard(float heightDp, boolean visible, int durationMs, boolean osAdjustsResize) {
+            final int flags = (visible ? NvAbi.KEYBOARD_INSET_FLAG_VISIBLE : 0)
+                    | (osAdjustsResize ? NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE : 0);
+            encodeKeyboardInsets(visible ? heightDp : 0f, durationMs, flags, keyboard);
+            if (hasKeyboard && java.util.Arrays.equals(lastKeyboard, keyboard)) return;
+            System.arraycopy(keyboard, 0, lastKeyboard, 0, keyboard.length);
+            hasKeyboard = true;
+            sink.push(NvAbi.SERVICE_WINDOW, NvAbi.EVENT_WINDOW_KEYBOARD_INSETS, keyboard);
+        }
+
+        public void safeArea(float topDp, float rightDp, float bottomDp, float leftDp) {
+            encodeSafeAreaInsets(topDp, rightDp, bottomDp, leftDp, safeArea);
+            if (hasSafeArea && java.util.Arrays.equals(lastSafeArea, safeArea)) return;
+            System.arraycopy(safeArea, 0, lastSafeArea, 0, safeArea.length);
+            hasSafeArea = true;
+            sink.push(NvAbi.SERVICE_WINDOW, NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS, safeArea);
+        }
+
+        /** Forgets the last payloads, so the next of each is pushed (e.g. after a density change). */
+        public void reset() {
+            hasKeyboard = false;
+            hasSafeArea = false;
+        }
+    }
+
     private static float nonNegative(float v) {
         return Float.isFinite(v) && v > 0f ? v : 0f;
     }

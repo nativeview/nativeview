@@ -12,8 +12,8 @@ import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import java.nio.ByteBuffer
 
-internal class FakeSurfaceBackend : NvAndroidViewSurface.SurfaceBackend {
-    var activeFrameListener: NvAndroidViewSurface.SurfaceBackend.FrameListener? = null
+internal class FakeSurfaceBackend : SurfaceBackend {
+    var activeFrameListener: SurfaceBackend.FrameListener? = null
     var emittedConsumer: RuntimeSurface.EmittedEventConsumer? = null
     var intrinsicListener: Runnable? = null
     var activeTextMeasurer: NativeRuntime.TextMeasurer? = null
@@ -53,7 +53,7 @@ internal class FakeSurfaceBackend : NvAndroidViewSurface.SurfaceBackend {
         return NvRuntimeAbi.STATUS_OK
     }
 
-    override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
+    override fun setFrameListener(listener: SurfaceBackend.FrameListener?) {
         activeFrameListener = listener
     }
 

@@ -41,9 +41,9 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class NvViewPreallocTest : RendererTestBase() {
-    private open class MinimalSurfaceBackend : NvAndroidViewSurface.SurfaceBackend {
-        var listener: NvAndroidViewSurface.SurfaceBackend.FrameListener? = null
-        override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) { this.listener = listener }
+    private open class MinimalSurfaceBackend : SurfaceBackend {
+        var listener: SurfaceBackend.FrameListener? = null
+        override fun setFrameListener(listener: SurfaceBackend.FrameListener?) { this.listener = listener }
         override fun setEmittedEventConsumer(consumer: RuntimeSurface.EmittedEventConsumer?) {}
         override fun attachApp(libraryPath: String?, carryState: Boolean): Int = NvRuntimeAbi.STATUS_OK
         override fun attachAppSymbol(libraryPath: String?, symbolName: String?, carryState: Boolean): Int = NvRuntimeAbi.STATUS_OK

@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.android.internal.NvWindowInsetsBridge
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvTables
 import kotlinx.coroutines.Job
@@ -91,7 +92,7 @@ internal fun NvScrollContainer(
     val latestContainX by rememberUpdatedState(containX)
     val latestContainY by rememberUpdatedState(containY)
     val hostView = LocalView.current
-    val interactiveIme = remember(hostView) { NvInteractiveImeController(hostView) }
+    val interactiveIme = remember(hostView) { NvWindowInsetsBridge.InteractiveImeDrag(hostView) }
     DisposableEffect(interactiveIme) {
         onDispose { interactiveIme.cancel() }
     }
@@ -110,7 +111,7 @@ internal fun NvScrollContainer(
                             }
                             NvTables.Values.KeyboardDismissMode.INTERACTIVE -> {
                                 if (available.y != 0f) {
-                                    interactiveIme.onDownwardDrag(available.y)
+                                    interactiveIme.onDragMove(available.y)
                                 }
                             }
                         }
@@ -140,7 +141,7 @@ internal fun NvScrollContainer(
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
                     if (latestNode.keyboardDismissMode == NvTables.Values.KeyboardDismissMode.INTERACTIVE) {
-                        interactiveIme.finish()
+                        interactiveIme.end()
                     }
                     return Velocity.Zero
                 }

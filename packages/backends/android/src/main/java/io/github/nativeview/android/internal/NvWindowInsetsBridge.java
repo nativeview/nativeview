@@ -19,9 +19,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 
 import io.github.nativeview.host.WindowEvents;
-import io.github.nativeview.host.generated.NvAbi;
 
-import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -34,15 +32,9 @@ public final class NvWindowInsetsBridge {
     private static final float LEGACY_IME_THRESHOLD_DP = 100f;
 
     private final View target;
-    private final WindowEvents.Sink sink;
+    private final WindowEvents.InsetsPublisher publisher;
     private float density;
     private final boolean osAdjustsResize;
-    private final byte[] kbBuf = new byte[NvAbi.WINDOW_KEYBOARD_INSETS_BYTES];
-    private final byte[] lastKb = new byte[NvAbi.WINDOW_KEYBOARD_INSETS_BYTES];
-    private boolean hasLastKb;
-    private final byte[] safeBuf = new byte[NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
-    private final byte[] lastSafe = new byte[NvAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
-    private boolean hasLastSafe;
     private final int[] locInWindow = new int[2];
     private final Rect visibleFrame = new Rect();
     private boolean imeAnimating;
@@ -58,15 +50,14 @@ public final class NvWindowInsetsBridge {
         this.target = target;
         this.density = density > 0f && Float.isFinite(density) ? density : 1f;
         this.osAdjustsResize = osAdjustsResize;
-        this.sink = sink;
+        this.publisher = new WindowEvents.InsetsPublisher(sink);
     }
 
     /** Updates live display density, clearing inset dedup caches and re-requesting insets. */
     public void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
-        hasLastKb = false;
-        hasLastSafe = false;
+        publisher.reset();
         if (attached) {
             target.requestApplyInsets();
         }
@@ -185,7 +176,7 @@ public final class NvWindowInsetsBridge {
     public void applyInsetsApi30(View v, WindowInsets insets, int durationMs) {
         if (Build.VERSION.SDK_INT < 30 || insets == null) return;
         final Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-        pushSafeArea(safe.top / density, safe.right / density, safe.bottom / density, safe.left / density);
+        publisher.safeArea(safe.top / density, safe.right / density, safe.bottom / density, safe.left / density);
         if (!imeAnimating) {
             applyImeApi30(v, insets, durationMs);
         }
@@ -197,10 +188,7 @@ public final class NvWindowInsetsBridge {
         final boolean visible = insets.isVisible(WindowInsets.Type.ime()) && ime.bottom > 0;
         final float localBottomPx = visible ? localBottomOverlapPx(v, ime.bottom) : 0f;
         final float heightDp = localBottomPx / density;
-        final boolean effectiveVisible = visible && heightDp > 0.5f;
-        final int flags = (effectiveVisible ? NvAbi.KEYBOARD_INSET_FLAG_VISIBLE : 0)
-                | (osAdjustsResize ? NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE : 0);
-        pushKeyboard(effectiveVisible ? heightDp : 0f, durationMs, flags);
+        publisher.keyboard(heightDp, visible && heightDp > 0.5f, durationMs, osAdjustsResize);
     }
 
     /** Legacy API 24-29 safe-area extraction, merging {@link DisplayCutout} on API 28+. */
@@ -220,7 +208,7 @@ public final class NvWindowInsetsBridge {
                 left = Math.max(left, cutout.getSafeInsetLeft());
             }
         }
-        pushSafeArea(top / density, right / density, bottom / density, left / density);
+        publisher.safeArea(top / density, right / density, bottom / density, left / density);
     }
 
     @SuppressWarnings("deprecation")
@@ -237,10 +225,7 @@ public final class NvWindowInsetsBridge {
             final int windowBottomGapPx = Math.max(0, rootHeight - visibleFrame.bottom);
             final float localPx = localBottomOverlapPx(target, windowBottomGapPx);
             final float heightDp = localPx / density;
-            final boolean visible = heightDp >= LEGACY_IME_THRESHOLD_DP;
-            final int flags = (visible ? NvAbi.KEYBOARD_INSET_FLAG_VISIBLE : 0)
-                    | (osAdjustsResize ? NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE : 0);
-            pushKeyboard(visible ? heightDp : 0f, 0, flags);
+            publisher.keyboard(heightDp, heightDp >= LEGACY_IME_THRESHOLD_DP, 0, osAdjustsResize);
         };
         target.getViewTreeObserver().addOnGlobalLayoutListener(legacyListener);
     }
@@ -255,22 +240,6 @@ public final class NvWindowInsetsBridge {
         v.getLocationInWindow(locInWindow);
         final int viewBottom = locInWindow[1] + v.getHeight();
         return clampLocalBottomOcclusionPx(viewBottom, rootHeight, imeBottomPx);
-    }
-
-    private void pushKeyboard(float heightDp, int durationMs, int flags) {
-        WindowEvents.encodeKeyboardInsets(heightDp, durationMs, flags, kbBuf);
-        if (hasLastKb && Arrays.equals(lastKb, kbBuf)) return;
-        System.arraycopy(kbBuf, 0, lastKb, 0, kbBuf.length);
-        hasLastKb = true;
-        sink.push(NvAbi.SERVICE_WINDOW, NvAbi.EVENT_WINDOW_KEYBOARD_INSETS, kbBuf);
-    }
-
-    private void pushSafeArea(float topDp, float rightDp, float bottomDp, float leftDp) {
-        WindowEvents.encodeSafeAreaInsets(topDp, rightDp, bottomDp, leftDp, safeBuf);
-        if (hasLastSafe && Arrays.equals(lastSafe, safeBuf)) return;
-        System.arraycopy(safeBuf, 0, lastSafe, 0, safeBuf.length);
-        hasLastSafe = true;
-        sink.push(NvAbi.SERVICE_WINDOW, NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS, safeBuf);
     }
 
     /** Dismisses the soft keyboard for {@code view}'s window via {@link InputMethodManager}. */
@@ -352,11 +321,19 @@ public final class NvWindowInsetsBridge {
                     });
         }
 
+        /**
+         * A drag step ({@code dyPx > 0}: downward). The first downward step starts the drag when
+         * {@link #begin} was not called and counts toward it; below API 30 it hides the keyboard.
+         */
         public void onDragMove(float dyPx) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
-            if (!requested) {
-                if (dyPx > 0f) begin();
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                if (dyPx > 0f) hideSoftInput(view);
                 return;
+            }
+            if (!requested) {
+                if (dyPx <= 0f) return;
+                begin();
+                if (!requested) return;
             }
             lastDeltaY = dyPx;
             if (controller == null) {
@@ -424,7 +401,8 @@ public final class NvWindowInsetsBridge {
         }
     }
 
-    private static int windowSoftInputMode(Context context) {
+    /** The {@code softInputMode} of the Activity window hosting {@code context}, else {@code 0}. */
+    public static int windowSoftInputMode(Context context) {
         final Activity activity = NvViewStyle.findActivity(context);
         if (activity == null) return 0;
         final Window w = activity.getWindow();
