@@ -50,7 +50,7 @@ fn balance(pref: MotionPreference, initial: u32, transition: ContentTransition, 
 
 /// One-second linear rolls, long enough to outlast a loaded test machine's frame times.
 fn slow() -> ContentTransition {
-    ContentTransition::numeric().duration_ms(1000).easing(nativeview_motion::EasingCurve::Linear).stagger_ms(0)
+    ContentTransition::numeric().duration_ms(1000).easing(nativeview_motion::EasingCurve::Linear).stagger_ms(35)
 }
 
 fn linear() -> ContentTransition {
@@ -331,7 +331,7 @@ fn c_abi_leaving_glyphs(caps: u32) {
     // The host stops ticking the idle surface, longer than a roll, then the amount
     // changes again: the hook must not count the idle time into the new roll.
     std::thread::sleep(std::time::Duration::from_millis(1200));
-    surface.in_root_scope(|| pence.set(4250));
+    surface.in_root_scope(|| pence.set(4150));
     commit(&mut surface, true);
     let slot = slots(surface.store())[1];
     let leaving = rollers(surface.store(), slot)[0];
@@ -348,7 +348,7 @@ fn c_abi_leaving_glyphs(caps: u32) {
         })
     };
     // An unrelated commit published without a tick (a host commits on input, ticks on vsync).
-    surface.in_root_scope(|| pence.set(4251));
+    surface.in_root_scope(|| pence.set(4151));
     commit(&mut surface, false);
     commit(&mut surface, true);
     if caps != 0 {
@@ -362,4 +362,17 @@ fn c_abi_leaving_glyphs(caps: u32) {
         commit(&mut surface, true);
     }
     assert!(!surface.store().is_live(leaving), "the 3 is gone once its exit settled");
+}
+
+#[test]
+fn default_spring_rolls_with_a_stagger_settle_every_exit() {
+    let mut b = balance(MotionPreference::Full, 3250, ContentTransition::numeric(), false);
+    let before = slots(b.h.store());
+    b.h.set(b.pence, 3500);
+    b.h.frames(120);
+    let s = b.h.store();
+    for slot in &before {
+        assert_eq!(rollers(s, *slot).len(), 1, "every leaving glyph is gone");
+    }
+    assert_eq!(shown(s), "£35.00");
 }
