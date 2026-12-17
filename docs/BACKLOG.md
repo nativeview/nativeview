@@ -210,6 +210,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
+- [ ] **Filters follow-ups** ([docs/design/filters.md](./design/filters.md)): Windows Direct2D leaf (`GaussianBlur` / `ColorMatrix` / `Shadow` / `Morphology` / `DirectionalBlur` effects; not buildable on the macOS dev box); GTK morphology and directional blur (no GSK node: a `GskGLShader` or CPU path) and GTK / Qt / Android `backdrop-filter`; UIKit morphology / directional blur (no `CAFilter` type: `alphaThreshold` over a blur, or a Metal layer); Flutter drop shadows (paint the silhouette twice); Qt Quick filters; macOS `--screenshot` capture renders layers with `renderInContext:`, which ignores layer filters; SVG `feMorphology` lowering in `svg/macros` (needs a morphology field on the SVG module's `LayerEffect`, rendered by its nine leaves); `nativeview-blur` non-material leaves as a preset over `Visual::backdrop_filter`; Skia display-list oracle `PaintOp`s for filters; cache Skia / `RenderEffect` filter objects by stage hash instead of rebuilding them per frame.
+
 ## Postponed / Long-Horizon
 
 - [ ] **Cross-Platform Camera — Live Hardware QA & Post-Slice-5 Follow-Ups (Slices 0–5 Implementation Landed)**

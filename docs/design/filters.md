@@ -1,6 +1,6 @@
 # Filters: `filter` and `backdrop-filter` on every host
 
-Status: in progress (core, style, web, Skia, motion first; native hosts follow in slices).
+Status: shipped on Web, Skia, UIKit, AppKit, SwiftUI, Android Views, Compose, Flutter, GTK 4 and Qt Widgets; open items in BACKLOG ("Filters follow-ups").
 
 ## Goal
 
@@ -38,7 +38,17 @@ compose by multiplication. A filter list therefore lowers to a chain of three pr
 | `Matrix` | 20 floats, row-major 4 rows × 5 columns, bias column in `0..=1` units | `feColorMatrix` on unpremultiplied sRGB; output clamped to `0..=1`. |
 | `DropShadow` | `dx`, `dy`, `sigma`, straight RGBA color | alpha silhouette, blurred, offset, tinted, drawn under the input. |
 
-Hosts implement only these three stages and their chaining. Spec matrices live once, in Rust.
+Hosts implement only these stages and their chaining. Spec matrices live once, in Rust.
+
+Two more stages were added for die-cut sticker outlines and motion blur (not CSS functions):
+
+| Stage | Parameters | Meaning |
+| :--- | :--- | :--- |
+| `Morphology` | `erode`, `rx`, `ry` | rectangular max (dilate) / min (erode), like `feMorphology` |
+| `DirectionalBlur` | `sigma`, `angle_deg` | 1-D Gaussian along an angle |
+
+and `DropShadow` carries a `spread` (silhouette dilate / erode before the blur). A sticker is a
+white zero-offset, zero-blur shadow with a spread followed by a soft shadow.
 
 ### Folding and clamping
 
@@ -68,8 +78,8 @@ pub struct FilterList { len: u8, items: [Filter; FilterList::CAPACITY] } // CAPA
 pub struct FilterStages { len: u8, items: [FilterStage; 8] }            // lowered chain, Copy
 ```
 
-`FilterList` is a bounded inline list (8 functions; CSS lists in practice have 1–4). Pushing past
-the capacity is rejected by the builders (debug assertion, release drops the extra function).
+`FilterList` is a bounded inline list (8 functions; CSS lists in practice have 1–4). `push` /
+`upsert` past the capacity return `false` and drop the extra function.
 
 Sanitizing (on construction and again on lowering, since springs extrapolate): non-finite values
 become the function's identity; `blur`, `brightness`, `contrast`, `saturate` floor at `0`;

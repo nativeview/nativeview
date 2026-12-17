@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Filters and backdrop filters on every host
+
+- `Visual::filter` / `Visual::backdrop_filter` hold `FilterList`s (`nativeview_tables::filter`): CSS `blur`, `brightness`, `contrast`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate`, `sepia`, `drop-shadow` (with an optional `spread`), plus `Matrix`, `Dilate` / `Erode` and `DirectionalBlur`. Core lowers a list to five primitive stages (blur, 4×5 color matrix, drop shadow, morphology, directional blur) with the Filter Effects §13.1 matrices, folding adjacent matrices only when the earlier one keeps colors in range (so the per-step clamp of the spec is kept). Hosts read the stages from the resource; no host computes a color matrix.
+- `TypedStyle` builders (`.blur(..)` … `.drop_shadow(..)`, `.backdrop_*`, `.filter(list)`), state / media / container rules that edit the base list, and Tailwind v4 utilities (`blur-*`, `brightness-*`, `contrast-*`, `grayscale`, `hue-rotate-*`, `invert`, `saturate-*`, `sepia`, `drop-shadow-*`, `filter-none`, `backdrop-*`), plus `transition-filter`.
+- Motion: `TransitionProperty::Filter` / `BackdropFilter` interpolate lists per Filter Effects §14.1 (pairwise, padding with neutral values, otherwise no transition) with timed, eased and spring transitions that retarget from the presented list; the web uses native CSS transitions.
+- Publish overrides: resource-valued channels (corner shapes, filter lists) travel as generic resource overrides (`NvEmitResourceOverrideFn`, guest codec section) that the runtime publishes as its own resources; `NvPublishOverride` shrank from 196 to 92 bytes.
+- Hosts: Web (CSS, SVG `data:` filters for non-CSS functions), Skia (image filters, backdrop save layers), UIKit (runtime-gated private `CAFilter` and `CABackdropLayer`), AppKit (Core Image), SwiftUI, Android Views and Compose (`RenderEffect`, AGSL for morphology and directional blur), Flutter, GTK 4 and Qt Widgets. Per-host gaps are listed in the styling guide.
+- Removed: the web-only `nv.drop_shadow` and `nv.backdrop_filter` tables of `nativeview-paint-effects` and their builders.
+- Kitchen sink: a Filters card (animated toggles, a frosted glass panel, a sticker outline, a scrub slider).
+
 ## Web platform adoption (steps 1–7)
 
 Seven steps moved NV's web output onto current browser features, each with a fallback for browsers without them, and brought the same capabilities to the native hosts where they were missing:
