@@ -3,7 +3,7 @@
 //! `nv.res.filter_list` resources behind the node's published `Visual` words (typed functions and
 //! lowered stages), and settles back to the authored resources.
 
-use super::common::{make_runtime, read_table_row, submit_delta};
+use crate::common::{make_runtime, read_table_row, submit_delta};
 use nativeview_abi::NvSceneView;
 use nativeview_motion::{
     DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions,
@@ -214,7 +214,7 @@ fn steady_filter_frames_do_not_allocate() {
 /// override the runtime publishes.
 #[test]
 fn c_abi_hook_publishes_filter_lists_through_resource_payload() {
-    use super::c_abi_declarative_runtime::CAbiRuntime;
+    use crate::c_abi_declarative_runtime::CAbiRuntime;
     let rt = CAbiRuntime::new();
     rt.install_motion();
     let mut src = NodeStore::new();

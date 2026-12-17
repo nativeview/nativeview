@@ -8,7 +8,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use super::common::{assert_rect_near, make_runtime, scene_moved_indices, scene_rect, submit_delta};
+use crate::common::{assert_rect_near, make_runtime, scene_moved_indices, scene_rect, submit_delta};
 use nativeview_abi::{
     EventBatchBuf, EventFlags, EventSet, FlexDirection, FrameId, InteractionEvent, NvBufferSlice,
     NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvPublishOverride,

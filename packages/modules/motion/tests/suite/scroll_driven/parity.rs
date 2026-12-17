@@ -61,7 +61,7 @@ impl CAbiRuntime {
     }
 
     fn install_motion(&self) -> u64 {
-        super::common::add_app_tick_hook(self.api, self.handle, DeclarativeMotionTickHook::new())
+        crate::common::add_app_tick_hook(self.api, self.handle, DeclarativeMotionTickHook::new())
     }
 
     fn submit_delta(&self, store: &NodeStore, changes: &ChangeSet, enc: &mut WireEncoder, buf: &mut Vec<u8>) {

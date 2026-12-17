@@ -2,7 +2,7 @@
 
 use nativeview_style_syntax::{
     AspectValue, Axis2D, ContainerKind, Corner, CornerCurveKind, FlexDir, FlexShorthand,
-    FontFamilyKind, InsetEdge, ShadowKind, SizeProperty, SpacingEdge, SpacingValue, TextOverflowValue,
+    FontFamilyKind, InsetEdge, ShadowKind, SizeProperty, TextOverflowValue,
     UtilityDecl,
     ZIndexValue,
 };
@@ -10,6 +10,8 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use super::color_lower::{lower_color, semantic_color_tokens};
+use super::filter_lower::lower_filter;
+use super::spacing_lower::{lower_margin, lower_padding};
 use super::transition_lower::{
     lower_animation_preset, lower_duration_or_delay_ms, lower_easing, lower_transition_preset,
     motion_variant_error,
@@ -506,136 +508,6 @@ pub(crate) fn lower_utility(
     Ok(out)
 }
 
-fn lower_padding(
-    target: TokenStream,
-    edge: SpacingEdge,
-    value: &SpacingValue,
-    themed: bool,
-) -> TokenStream {
-    if matches!(value, SpacingValue::SafeArea) {
-        let sa = quote! { ::nativeview_style::SafeAreaEdge };
-        let ms = quote! { ::nativeview_style::__macro_support };
-        return match edge {
-            SpacingEdge::All => quote! {
-                #target.padding_insets(#ms::EdgeInsets {
-                    top: __nv_env.safe_inset(#sa::Top),
-                    right: __nv_env.safe_inset(#sa::Right),
-                    bottom: __nv_env.safe_inset(#sa::Bottom),
-                    left: __nv_env.safe_inset(#sa::Left),
-                })
-            },
-            SpacingEdge::X => quote! {
-                #target
-                    .padding_left(__nv_env.safe_inset(#sa::Left))
-                    .padding_right(__nv_env.safe_inset(#sa::Right))
-            },
-            SpacingEdge::Y => quote! {
-                #target
-                    .padding_top(__nv_env.safe_inset(#sa::Top))
-                    .padding_bottom(__nv_env.safe_inset(#sa::Bottom))
-            },
-            SpacingEdge::Top => quote! { #target.padding_top(__nv_env.safe_inset(#sa::Top)) },
-            SpacingEdge::Right => quote! { #target.padding_right(__nv_env.safe_inset(#sa::Right)) },
-            SpacingEdge::Bottom => {
-                quote! { #target.padding_bottom(__nv_env.safe_inset(#sa::Bottom)) }
-            }
-            SpacingEdge::Left => quote! { #target.padding_left(__nv_env.safe_inset(#sa::Left)) },
-            SpacingEdge::Start => quote! {
-                #target.padding_inline_start(if __nv_env.is_rtl {
-                    __nv_env.safe_inset(#sa::Right)
-                } else {
-                    __nv_env.safe_inset(#sa::Left)
-                })
-            },
-            SpacingEdge::End => quote! {
-                #target.padding_inline_end(if __nv_env.is_rtl {
-                    __nv_env.safe_inset(#sa::Left)
-                } else {
-                    __nv_env.safe_inset(#sa::Right)
-                })
-            },
-        };
-    }
-
-    let px = lower_spacing_px(value, themed);
-    match edge {
-        SpacingEdge::All => quote! { #target.padding(#px) },
-        SpacingEdge::X => quote! { #target.padding_x(#px) },
-        SpacingEdge::Y => quote! { #target.padding_y(#px) },
-        SpacingEdge::Top => quote! { #target.padding_top(#px) },
-        SpacingEdge::Right => quote! { #target.padding_right(#px) },
-        SpacingEdge::Bottom => quote! { #target.padding_bottom(#px) },
-        SpacingEdge::Left => quote! { #target.padding_left(#px) },
-        SpacingEdge::Start => quote! { #target.padding_inline_start(#px) },
-        SpacingEdge::End => quote! { #target.padding_inline_end(#px) },
-    }
-}
-
-fn lower_margin(
-    target: TokenStream,
-    edge: SpacingEdge,
-    value: &SpacingValue,
-    themed: bool,
-) -> TokenStream {
-    if matches!(value, SpacingValue::SafeArea) {
-        let sa = quote! { ::nativeview_style::SafeAreaEdge };
-        let ms = quote! { ::nativeview_style::__macro_support };
-        return match edge {
-            SpacingEdge::All => quote! {
-                #target.margin_insets(#ms::EdgeInsets {
-                    top: __nv_env.safe_inset(#sa::Top),
-                    right: __nv_env.safe_inset(#sa::Right),
-                    bottom: __nv_env.safe_inset(#sa::Bottom),
-                    left: __nv_env.safe_inset(#sa::Left),
-                })
-            },
-            SpacingEdge::X => quote! {
-                #target
-                    .margin_left(__nv_env.safe_inset(#sa::Left))
-                    .margin_right(__nv_env.safe_inset(#sa::Right))
-            },
-            SpacingEdge::Y => quote! {
-                #target
-                    .margin_top(__nv_env.safe_inset(#sa::Top))
-                    .margin_bottom(__nv_env.safe_inset(#sa::Bottom))
-            },
-            SpacingEdge::Top => quote! { #target.margin_top(__nv_env.safe_inset(#sa::Top)) },
-            SpacingEdge::Right => quote! { #target.margin_right(__nv_env.safe_inset(#sa::Right)) },
-            SpacingEdge::Bottom => {
-                quote! { #target.margin_bottom(__nv_env.safe_inset(#sa::Bottom)) }
-            }
-            SpacingEdge::Left => quote! { #target.margin_left(__nv_env.safe_inset(#sa::Left)) },
-            SpacingEdge::Start => quote! {
-                #target.margin_inline_start(if __nv_env.is_rtl {
-                    __nv_env.safe_inset(#sa::Right)
-                } else {
-                    __nv_env.safe_inset(#sa::Left)
-                })
-            },
-            SpacingEdge::End => quote! {
-                #target.margin_inline_end(if __nv_env.is_rtl {
-                    __nv_env.safe_inset(#sa::Left)
-                } else {
-                    __nv_env.safe_inset(#sa::Right)
-                })
-            },
-        };
-    }
-
-    let px = lower_spacing_px(value, themed);
-    match edge {
-        SpacingEdge::All => quote! { #target.margin(#px) },
-        SpacingEdge::X => quote! { #target.margin_x(#px) },
-        SpacingEdge::Y => quote! { #target.margin_y(#px) },
-        SpacingEdge::Top => quote! { #target.margin_top(#px) },
-        SpacingEdge::Right => quote! { #target.margin_right(#px) },
-        SpacingEdge::Bottom => quote! { #target.margin_bottom(#px) },
-        SpacingEdge::Left => quote! { #target.margin_left(#px) },
-        SpacingEdge::Start => quote! { #target.margin_inline_start(#px) },
-        SpacingEdge::End => quote! { #target.margin_inline_end(#px) },
-    }
-}
-
 fn lower_semantic_color_setter(
     target: TokenStream,
     c: &nativeview_style_syntax::ColorSpec,
@@ -679,44 +551,4 @@ fn corner_kind_tokens(kind: CornerCurveKind) -> TokenStream {
         CornerCurveKind::Scoop => quote! { #ms::Scoop },
         CornerCurveKind::Notch => quote! { #ms::Notch },
     }
-}
-
-/// `filter-none` -> `.filter(FilterList::NONE)`; a function -> its builder (`.blur(8.0)`,
-/// `.backdrop_saturate(1.5)`, …), which upserts into the list in slot order on both `TypedStyle`
-/// and rule patches (where it edits the base list, like Tailwind's `--tw-*` composition).
-fn lower_filter(
-    target: TokenStream,
-    backdrop: bool,
-    func: Option<&nativeview_style_syntax::Filter>,
-) -> TokenStream {
-    use nativeview_style_syntax::Filter;
-    let ms = quote! { ::nativeview_style::__macro_support };
-    let Some(func) = func else {
-        return if backdrop {
-            quote! { #target.backdrop_filter(#ms::FilterList::NONE) }
-        } else {
-            quote! { #target.filter(#ms::FilterList::NONE) }
-        };
-    };
-    let (name, v) = match *func {
-        Filter::Blur(v) => ("blur", v),
-        Filter::Brightness(v) => ("brightness", v),
-        Filter::Contrast(v) => ("contrast", v),
-        Filter::Grayscale(v) => ("grayscale", v),
-        Filter::HueRotate(v) => ("hue_rotate", v),
-        Filter::Invert(v) => ("invert", v),
-        Filter::Opacity(v) => (if backdrop { "opacity" } else { "filter_opacity" }, v),
-        Filter::Saturate(v) => ("saturate", v),
-        Filter::Sepia(v) => ("sepia", v),
-        Filter::DropShadow { x, y, blur, color, .. } => {
-            let (r, g, b, a) = (color.r(), color.g(), color.b(), color.a());
-            return quote! { #target.drop_shadow(#x, #y, #blur, #ms::ColorRgba::rgba(#r, #g, #b, #a)) };
-        }
-        Filter::Matrix(_) | Filter::Dilate { .. } | Filter::Erode { .. } | Filter::DirectionalBlur { .. } => {
-            unreachable!("no utility for non-CSS functions")
-        }
-    };
-    let method = if backdrop { format!("backdrop_{name}") } else { name.to_owned() };
-    let method = proc_macro2::Ident::new(&method, proc_macro2::Span::call_site());
-    quote! { #target.#method(#v) }
 }

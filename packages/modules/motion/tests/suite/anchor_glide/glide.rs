@@ -5,7 +5,7 @@
 
 use std::sync::atomic::Ordering;
 
-use super::common::{
+use crate::common::{
     assert_rect_near, make_counting_runtime, make_runtime, scene_moved_indices, scene_rect,
     submit_delta,
 };

@@ -6,12 +6,10 @@ mod common;
 
 mod anchor_glide;
 mod app_hooks;
-mod anchor_glide_edge_cases;
 mod c_abi_declarative_runtime;
 mod choreography;
 mod compositor_offload;
-mod corner_shape_runtime;
-mod filter_runtime;
+mod resource_channels;
 mod declarative_edge_cases;
 mod declarative_runtime;
 #[cfg(all(feature = "view", feature = "gestures"))]
@@ -23,7 +21,6 @@ mod presence;
 mod projection;
 mod runtime_waker;
 mod scroll_driven;
-mod scroll_driven_parity;
 #[cfg(feature = "style")]
 mod style_ext;
 #[cfg(feature = "view")]

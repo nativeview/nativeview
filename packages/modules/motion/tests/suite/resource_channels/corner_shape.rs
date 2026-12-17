@@ -3,7 +3,7 @@
 //! resource behind the node's published `Visual::border_shape`, readable through
 //! `resource_payload` like an authored shape.
 
-use super::common::{make_runtime, read_table_row, submit_delta};
+use crate::common::{make_runtime, read_table_row, submit_delta};
 use nativeview_abi::NvSceneView;
 use nativeview_motion::{
     DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, TransitionProperty,
@@ -262,7 +262,7 @@ fn shape_words_round_trip_as_a_resource_override() {
 /// runtime publishes as its own resource.
 #[test]
 fn c_abi_hook_publishes_corner_shapes_through_resource_payload() {
-    use super::c_abi_declarative_runtime::CAbiRuntime;
+    use crate::c_abi_declarative_runtime::CAbiRuntime;
     let rt = CAbiRuntime::new();
     rt.install_motion();
     let mut src = NodeStore::new();

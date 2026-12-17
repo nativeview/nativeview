@@ -91,6 +91,8 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | :--- | :--- |
 | Opacity | `opacity-0` `opacity-50` `opacity-100` `opacity-[0.45]` `opacity-[80%]` |
 | Box shadow | `shadow` `shadow-none` `shadow-2xs` `shadow-xs` `shadow-sm` `shadow-md` `shadow-lg` `shadow-xl` `shadow-2xl` |
+| Filter | `blur-sm` `blur-[6px]` `blur-none` `brightness-125` `contrast-150` `grayscale` `grayscale-50` `hue-rotate-90` `-hue-rotate-15` `invert` `saturate-150` `sepia` `drop-shadow-md` `drop-shadow-none` `filter-none` |
+| Backdrop filter | `backdrop-blur-md` `backdrop-brightness-110` `backdrop-saturate-150` `backdrop-grayscale` `backdrop-opacity-50` `backdrop-filter-none` |
 | Overflow & overscroll | `overflow-auto` `overflow-hidden` `overflow-clip` `overflow-visible` `overflow-scroll` `overflow-x-auto` `overflow-y-hidden` `overscroll-auto` `overscroll-contain` `overscroll-none` `overscroll-x-contain` `overscroll-y-none` |
 | Cursor | `cursor-auto` `cursor-default` `cursor-pointer` `cursor-text` `cursor-grab` `cursor-grabbing` `cursor-not-allowed` `cursor-col-resize` `cursor-row-resize` `cursor-wait` `cursor-move` `cursor-crosshair` |
 | Pointer & touch policy | `pointer-events-none` `pointer-events-auto` `touch-auto` `touch-none` `touch-pan-x` `touch-pan-y` `touch-manipulation` `touch-pinch-zoom` |
@@ -102,7 +104,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 
 | Feature | Examples |
 | :--- | :--- |
-| Transition target | `transition` `transition-colors` `transition-opacity` `transition-transform` `transition-shadow` `transition-shape` `transition-all` `transition-none` |
+| Transition target | `transition` `transition-colors` `transition-opacity` `transition-transform` `transition-shadow` `transition-shape` `transition-filter` `transition-all` `transition-none` |
 | Duration | `duration-75` `duration-150` `duration-300` `duration-[250ms]` `duration-[0.25s]` |
 | Delay | `delay-0` `delay-75` `delay-150` `delay-300` `delay-[250ms]` `delay-[0.25s]` |
 | Easing | `ease-linear` `ease-in` `ease-out` `ease-in-out` `ease-[cubic-bezier(0.4,0,0.2,1)]` |
@@ -252,7 +254,6 @@ These CSS features are intentionally outside the compile-time styling subset:
 - **Runtime string class merging (`tailwind-merge`)**: Compose conditional styles using typed tuples or `TypedStyle::merge` bitmask last-writer-wins.
 - **Legacy document flow layouts**: CSS floats (`float-*`, `clear-*`), HTML table layout (`table-auto`, `table-fixed`), and multi-column flow (`columns-*`).
 - **3D perspective transforms**: Only 2D affine transforms (`translate`, `scale`, `rotate`, `origin`) are in the core transform table.
-- **Filter and backdrop-filter utility shorthands**: `blur-*`, `brightness-*`, `backdrop-blur-*` are not part of the core utility grammar.
 - **Arbitrary DOM selector combinators**: `peer-*`, `has-[...]`, `not-[...]`, and child combinators (`*:...`) are not supported; use explicit `group-*` / `group-*/<name>` and semantic state flags.
 
 ```unsupported
@@ -261,8 +262,6 @@ clear-both
 table-auto
 columns-2
 perspective-500
-blur-md
-backdrop-blur-sm
 peer-checked:bg-primary
 has-[input]:border-primary
 ```
