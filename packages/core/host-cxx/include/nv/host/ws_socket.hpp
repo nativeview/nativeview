@@ -109,6 +109,31 @@ inline ptrdiff_t send_raw(SocketHandle sock, const uint8_t* data, size_t len) no
 #endif
 }
 
+/// Keeps writes to a peer-closed `sock` from raising `SIGPIPE` (which kills the process by
+/// default): Apple has no `MSG_NOSIGNAL`, so it needs the per-socket `SO_NOSIGPIPE`; elsewhere
+/// `send_raw` passes `MSG_NOSIGNAL`, and Windows has no `SIGPIPE`. Call on every connected or
+/// accepted socket.
+inline void suppress_sigpipe(SocketHandle sock) noexcept {
+#if defined(SO_NOSIGPIPE)
+  const int one = 1;
+  (void)::setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, reinterpret_cast<const char*>(&one), sizeof(one));
+#else
+  (void)sock;
+#endif
+}
+
+/// Sends all of `data` on a blocking socket; false once the peer is gone (never `SIGPIPE`s
+/// after `suppress_sigpipe`).
+inline bool send_all(SocketHandle sock, const uint8_t* data, size_t len) noexcept {
+  size_t off = 0u;
+  while (off < len) {
+    const ptrdiff_t n = send_raw(sock, data + off, len - off);
+    if (n <= 0) return false;
+    off += static_cast<size_t>(n);
+  }
+  return true;
+}
+
 inline ptrdiff_t recv_raw(SocketHandle sock, uint8_t* data, size_t len) noexcept {
 #if defined(_WIN32)
   return static_cast<ptrdiff_t>(

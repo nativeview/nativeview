@@ -102,9 +102,7 @@ class BinaryWsClient {
       }
       const int one = 1;
       (void)::setsockopt(cand.fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof(one));
-#if defined(SO_NOSIGPIPE)
-      (void)::setsockopt(cand.fd, SOL_SOCKET, SO_NOSIGPIPE, reinterpret_cast<const char*>(&one), sizeof(one));
-#endif
+      ws_detail::suppress_sigpipe(cand.fd);
       if (!ws_detail::bind_socket_events(cand)) {
         ws_detail::close_active_socket(cand);
         continue;

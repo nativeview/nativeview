@@ -248,10 +248,43 @@ void test_live_runtime_session() {
   session.reset();
 }
 
+#if !defined(_WIN32)
+/// A client that hangs up right after pairing: the server's later frame writes hit a closed
+/// socket. They must fail quietly (`SO_NOSIGPIPE` / `MSG_NOSIGNAL`), not kill the process with
+/// SIGPIPE, which is how a failed pairing used to abort whole host suites on macOS.
+void test_pair_server_survives_client_hangup() {
+  nv::host::testing::LoopbackPairServer server;
+  CHECK(server.listening());
+  const int fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  CHECK(fd >= 0);
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(server.port());
+  CHECK(::connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0);
+  const std::string_view hello =
+      "GET /nativeview-wire HTTP/1.1\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\nhello";
+  CHECK(::send(fd, hello.data(), hello.size(), 0) == static_cast<ssize_t>(hello.size()));
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (!server.paired() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  CHECK(server.paired());
+  ::close(fd);
+  for (uint32_t i = 0; i < 20u; ++i) {  // the first write may still land; later ones see EPIPE
+    server.send_keyframe(build_demo_nv02(i, "after hang-up"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+}
+#endif
+
 }  // namespace
 
 int main() {
   test_live_runtime_session();
+#if !defined(_WIN32)
+  test_pair_server_survives_client_hangup();
+#endif
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_runtime_session_test: %d failure(s)\n", g_failures);
     return 1;

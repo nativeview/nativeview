@@ -21,32 +21,22 @@
 #include <thread>
 #include <vector>
 
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
+#include <nv/host/ws_framing.hpp>
+#include <nv/host/ws_socket.hpp>
+
+#if !defined(_WIN32)
 #include <sys/time.h>
-#include <unistd.h>
 #endif
 
 namespace nv::host::testing {
 
 namespace pair_detail {
 
-#if defined(_WIN32)
-using Socket = SOCKET;
-inline constexpr Socket kNoSocket = INVALID_SOCKET;
-inline void close_socket(Socket s) { ::closesocket(s); }
-#else
-using Socket = int;
-inline constexpr Socket kNoSocket = -1;
-inline void close_socket(Socket s) { ::close(s); }
-#endif
+using ws_detail::SocketHandle;
+using ws_detail::close_socket;
+using ws_detail::kInvalidSocket;
 
-inline void recv_timeout(Socket s, int ms) {
+inline void recv_timeout(SocketHandle s, int ms) {
 #if defined(_WIN32)
   const DWORD v = static_cast<DWORD>(ms);
   (void)::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&v), sizeof(v));
@@ -56,58 +46,6 @@ inline void recv_timeout(Socket s, int ms) {
   tv.tv_usec = (ms % 1000) * 1000;
   (void)::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 #endif
-}
-
-inline uint32_t rotl32(uint32_t x, unsigned n) { return (x << n) | (x >> (32u - n)); }
-
-inline std::array<uint8_t, 20> sha1(std::string_view msg) {
-  std::vector<uint8_t> data(msg.begin(), msg.end());
-  const uint64_t bit_len = static_cast<uint64_t>(data.size()) * 8u;
-  data.push_back(0x80u);
-  while ((data.size() % 64u) != 56u) data.push_back(0u);
-  for (int i = 7; i >= 0; --i) data.push_back(static_cast<uint8_t>(bit_len >> (static_cast<unsigned>(i) * 8u)));
-  uint32_t h[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
-  for (size_t chunk = 0; chunk < data.size(); chunk += 64u) {
-    uint32_t w[80]{};
-    for (size_t i = 0; i < 16u; ++i) {
-      w[i] = (uint32_t{data[chunk + i * 4u]} << 24u) | (uint32_t{data[chunk + i * 4u + 1u]} << 16u) |
-             (uint32_t{data[chunk + i * 4u + 2u]} << 8u) | uint32_t{data[chunk + i * 4u + 3u]};
-    }
-    for (size_t i = 16u; i < 80u; ++i) w[i] = rotl32(w[i - 3u] ^ w[i - 8u] ^ w[i - 14u] ^ w[i - 16u], 1u);
-    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
-    for (size_t i = 0; i < 80u; ++i) {
-      const uint32_t f = i < 20u ? (b & c) | ((~b) & d) : i < 40u ? b ^ c ^ d : i < 60u ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
-      const uint32_t k = i < 20u ? 0x5A827999u : i < 40u ? 0x6ED9EBA1u : i < 60u ? 0x8F1BBCDCu : 0xCA62C1D6u;
-      const uint32_t t = rotl32(a, 5u) + f + e + k + w[i];
-      e = d;
-      d = c;
-      c = rotl32(b, 30u);
-      b = a;
-      a = t;
-    }
-    h[0] += a;
-    h[1] += b;
-    h[2] += c;
-    h[3] += d;
-    h[4] += e;
-  }
-  std::array<uint8_t, 20> out{};
-  for (size_t i = 0; i < 20u; ++i) out[i] = static_cast<uint8_t>(h[i / 4u] >> (24u - 8u * (i % 4u)));
-  return out;
-}
-
-inline std::string base64(std::span<const uint8_t> in) {
-  static constexpr char kTab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  std::string out;
-  for (size_t i = 0; i < in.size(); i += 3u) {
-    const uint32_t v = (uint32_t{in[i]} << 16u) | (i + 1u < in.size() ? uint32_t{in[i + 1u]} << 8u : 0u) |
-                       (i + 2u < in.size() ? uint32_t{in[i + 2u]} : 0u);
-    out.push_back(kTab[(v >> 18u) & 63u]);
-    out.push_back(kTab[(v >> 12u) & 63u]);
-    out.push_back(i + 1u < in.size() ? kTab[(v >> 6u) & 63u] : '=');
-    out.push_back(i + 2u < in.size() ? kTab[v & 63u] : '=');
-  }
-  return out;
 }
 
 /// Value of the first `name` header line in an HTTP request (`name` includes the colon; header
@@ -142,21 +80,8 @@ inline std::vector<uint8_t> wire_frame(uint8_t channel, uint8_t kind, uint32_t s
   return out;
 }
 
-inline void send_all(Socket s, std::span<const uint8_t> bytes) {
-  size_t off = 0u;
-  while (off < bytes.size()) {
-#if defined(_WIN32)
-    const int n = ::send(s, reinterpret_cast<const char*>(bytes.data() + off), static_cast<int>(bytes.size() - off), 0);
-#else
-    const ssize_t n = ::send(s, bytes.data() + off, bytes.size() - off, 0);
-#endif
-    if (n <= 0) return;
-    off += static_cast<size_t>(n);
-  }
-}
-
 /// Unmasked server -> client binary message.
-inline void send_ws_binary(Socket s, std::span<const uint8_t> payload) {
+inline void send_ws_binary(SocketHandle s, std::span<const uint8_t> payload) {
   std::vector<uint8_t> msg{0x82u};  // FIN | binary
   if (payload.size() < 126u) {
     msg.push_back(static_cast<uint8_t>(payload.size()));
@@ -169,7 +94,7 @@ inline void send_ws_binary(Socket s, std::span<const uint8_t> payload) {
     for (int i = 7; i >= 0; --i) msg.push_back(static_cast<uint8_t>(uint64_t{payload.size()} >> (8u * static_cast<unsigned>(i))));
   }
   msg.insert(msg.end(), payload.begin(), payload.end());
-  send_all(s, msg);
+  (void)ws_detail::send_all(s, msg.data(), msg.size());
 }
 
 }  // namespace pair_detail
@@ -182,7 +107,7 @@ class LoopbackPairServer {
     wsa_ = ::WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
 #endif
     listen_ = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (listen_ == pair_detail::kNoSocket) return;
+    if (listen_ == pair_detail::kInvalidSocket) return;
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -198,7 +123,7 @@ class LoopbackPairServer {
 
   ~LoopbackPairServer() {
     stop_.store(true, std::memory_order_release);
-    if (listen_ != pair_detail::kNoSocket) {
+    if (listen_ != pair_detail::kInvalidSocket) {
 #if defined(_WIN32)
       (void)::shutdown(listen_, SD_BOTH);
 #else
@@ -215,6 +140,7 @@ class LoopbackPairServer {
   LoopbackPairServer& operator=(const LoopbackPairServer&) = delete;
 
   [[nodiscard]] bool listening() const noexcept { return port_ != 0u; }
+  [[nodiscard]] uint16_t port() const noexcept { return port_; }
   [[nodiscard]] std::string uri() const { return "ws://127.0.0.1:" + std::to_string(port_) + "/nativeview-wire"; }
   /// True once the client completed the handshake and Hello / HelloAck.
   [[nodiscard]] bool paired() const noexcept { return paired_.load(std::memory_order_acquire); }
@@ -228,8 +154,11 @@ class LoopbackPairServer {
  private:
   void serve() {
     using namespace pair_detail;
-    const Socket c = ::accept(listen_, nullptr, nullptr);
-    if (c == kNoSocket) return;
+    const SocketHandle c = ::accept(listen_, nullptr, nullptr);
+    if (c == kInvalidSocket) return;
+    // The client may hang up while frames are still queued (e.g. after a failed handshake):
+    // a write to it must fail, not kill the test process with SIGPIPE.
+    ws_detail::suppress_sigpipe(c);
     recv_timeout(c, 2000);
     std::string req;
     char buf[2048];
@@ -243,12 +172,11 @@ class LoopbackPairServer {
     // rejects a 101 without one after offering any.
     const std::string offered = header_value(req, "Sec-WebSocket-Protocol:");
     const std::string protocol = offered.substr(0u, offered.find_first_of(", "));
-    const auto digest = sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
     std::string resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                       "Sec-WebSocket-Accept: " + base64(digest) + "\r\n";
+                       "Sec-WebSocket-Accept: " + ws_detail::compute_ws_accept(key) + "\r\n";
     if (!protocol.empty()) resp += "Sec-WebSocket-Protocol: " + protocol + "\r\n";
     resp += "\r\n";
-    send_all(c, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(resp.data()), resp.size()));
+    (void)ws_detail::send_all(c, reinterpret_cast<const uint8_t*>(resp.data()), resp.size());
     (void)::recv(c, buf, sizeof(buf), 0);  // the client's Hello (best effort)
     std::vector<uint8_t> ack;  // HelloAck: surface id 1, schema 2, caps 0
     push_u32(ack, 1u);
@@ -269,7 +197,7 @@ class LoopbackPairServer {
     close_socket(c);
   }
 
-  pair_detail::Socket listen_ = pair_detail::kNoSocket;
+  pair_detail::SocketHandle listen_ = pair_detail::kInvalidSocket;
   uint16_t port_ = 0u;
 #if defined(_WIN32)
   bool wsa_ = false;

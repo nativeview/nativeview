@@ -201,10 +201,7 @@ class LoopbackWsServer {
     close_peer();
     peer_fd_ = ::accept(listen_fd_, nullptr, nullptr);
     if (peer_fd_ == ws_detail::kInvalidSocket) return false;
-#if defined(SO_NOSIGPIPE)
-    const int one = 1;
-    (void)::setsockopt(peer_fd_, SOL_SOCKET, SO_NOSIGPIPE, reinterpret_cast<const char*>(&one), sizeof(one));
-#endif
+    ws_detail::suppress_sigpipe(peer_fd_);
     std::string req;
     char buf[1024];
     while (req.find("\r\n\r\n") == std::string::npos) {
@@ -280,21 +277,7 @@ class LoopbackWsServer {
   }
 
  private:
-  bool send_all(const uint8_t* p, size_t n) {
-    size_t off = 0u;
-    while (off < n) {
-#if defined(_WIN32)
-      const auto r = ::send(peer_fd_, reinterpret_cast<const char*>(p + off), static_cast<int>(n - off), 0);
-#elif defined(MSG_NOSIGNAL)
-      const auto r = ::send(peer_fd_, p + off, n - off, MSG_NOSIGNAL);
-#else
-      const auto r = ::send(peer_fd_, p + off, n - off, 0);
-#endif
-      if (r <= 0) return false;
-      off += static_cast<size_t>(r);
-    }
-    return true;
-  }
+  bool send_all(const uint8_t* p, size_t n) { return ws_detail::send_all(peer_fd_, p, n); }
 
   bool recv_exact(uint8_t* p, size_t n) {
     size_t off = 0u;
