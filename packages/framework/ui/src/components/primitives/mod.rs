@@ -27,7 +27,7 @@ pub use nativeview_charts::{
 #[cfg(feature = "image")]
 use nativeview_image::ImageValue;
 #[cfg(feature = "image")]
-pub use nativeview_image::{ImageFit, ImageSampling, ImageSrc};
+pub use nativeview_image::{Framing, ImageFit, ImageSampling, ImageSrc, ObjectPosition, ViewBox};
 #[cfg(feature = "linking")]
 use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 #[cfg(feature = "linking")]
@@ -308,6 +308,8 @@ pub fn Image(
     src: Prop<ImageSrc>,
     #[prop(default)] alt: OptTextProp,
     #[prop(default = ImageFit::Cover)] fit: Prop<ImageFit>,
+    #[prop(default = ObjectPosition::CENTER)] position: Prop<ObjectPosition>,
+    #[prop(default = ViewBox::FULL)] view_box: Prop<ViewBox>,
     #[prop(default = ImageSampling::Auto)] sampling: Prop<ImageSampling>,
     #[prop(default)] tint: OptProp<ColorRgba>,
     #[prop(default)] intrinsic_width: OptProp<u16>,
@@ -320,6 +322,8 @@ pub fn Image(
     let src_copy = src.into_copy();
     let alt_copy = alt.into_copy();
     let fit_copy = fit.into_copy();
+    let position_copy = position.into_copy();
+    let view_box_copy = view_box.into_copy();
     let sampling_copy = sampling.into_copy();
     let tint_copy = tint.into_copy();
     let iw_copy = intrinsic_width.into_copy();
@@ -348,12 +352,17 @@ pub fn Image(
         ImageValue {
             src: src_opt,
             alt: alt_copy.get().map(Cow::into_owned).unwrap_or_default(),
-            fit: fit_copy.get(),
             sampling: sampling_copy.get(),
             tint: tint_copy.get().map(Rgba::from),
             intrinsic_width: iw_copy.get(),
             intrinsic_height: ih_copy.get(),
+            ..ImageValue::default()
         }
+        .with_framing(
+            Framing::new(fit_copy.get())
+                .with_position(position_copy.get())
+                .with_view_box(view_box_copy.get()),
+        )
     }));
 
     LeafNode::new()

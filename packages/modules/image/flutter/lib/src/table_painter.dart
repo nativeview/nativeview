@@ -115,12 +115,11 @@ final class NvImageTablePainter extends NvTablePainter {
     }
     final w = img.width.toDouble();
     final h = img.height.toDouble();
-    final fit = table.enumValue(row, ImageTable.fit);
     final placement = NvImagePlacement.compute(
       NvMediaRect.fromLTWH(rect.left, rect.top, rect.width, rect.height),
       w,
       h,
-      fit,
+      readImageFraming(table, row),
     );
     if (placement == null) {
       return;

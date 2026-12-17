@@ -201,8 +201,8 @@ bool QtGpuSurfacePaintComponent::paint(nv::qt::QtPaintContext& ctx,
   if (img.isNull()) return false;
 
   const auto placed = nv::media_fit::compute_placement(
-      content_rect.x, content_rect.y, content_rect.width, content_rect.height, view.width(),
-      view.height(), NV_IMAGE_FIT_CONTAIN);
+      content_rect.x, content_rect.y, content_rect.width, content_rect.height,
+      static_cast<float>(view.width()), static_cast<float>(view.height()), NV_IMAGE_FIT_CONTAIN);
   if (!placed) return false;
 
   const QRectF dst(placed->dst_x, placed->dst_y, placed->dst_w, placed->dst_h);

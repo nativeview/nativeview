@@ -65,7 +65,7 @@ final class NvImageCacheAsyncTests: XCTestCase {
         let placement = try XCTUnwrap(NvImageDrawRect.compute(
             destination: CGRect(x: 0, y: 0, width: 500, height: 400),
             imageSize: decoded.naturalSize,
-            fit: .scaleDown
+            framing: NvFraming(fit: .scaleDown)
         ))
         XCTAssertEqual(placement.drawRect.width, 500, accuracy: 0.5)
         XCTAssertEqual(placement.drawRect.height, 375, accuracy: 0.5)

@@ -47,7 +47,8 @@ public struct NvDecodedImage: Sendable {
     }
 }
 
-/// CoreGraphics bridge over `NativeViewMediaFit.NvImagePlacement` computing clipped + unclipped draw rects.
+/// CoreGraphics bridge over `NativeViewMediaFit.NvImagePlacement`: `sourceRect` -> `destRect`
+/// for sub-rect samplers, or the whole image in `drawRect` clipped to `destRect`.
 public struct NvImageDrawRect: Equatable, Sendable {
     public let sourceRect: CGRect
     public let destRect: CGRect
@@ -56,43 +57,18 @@ public struct NvImageDrawRect: Equatable, Sendable {
     public static func compute(
         destination: CGRect,
         imageSize: CGSize,
-        fit: NativeViewMediaFit.NvImageFit
+        framing: NativeViewMediaFit.NvFraming
     ) -> NvImageDrawRect? {
-        guard destination.width > 0, destination.height > 0,
-              imageSize.width > 0, imageSize.height > 0,
-              let unclipped = NativeViewMediaFit.NvImagePlacement.unclippedDestRect(
-                  dstW: Float(destination.width),
-                  dstH: Float(destination.height),
-                  natW: Float(imageSize.width),
-                  natH: Float(imageSize.height),
-                  fit: fit
-              ),
-              let placed = NativeViewMediaFit.NvImagePlacement.compute(
-                  dstX: Float(destination.minX),
-                  dstY: Float(destination.minY),
-                  dstW: Float(destination.width),
-                  dstH: Float(destination.height),
-                  imgW: UInt32(clamping: Int(imageSize.width.rounded())),
-                  imgH: UInt32(clamping: Int(imageSize.height.rounded())),
-                  fit: fit
-              )
-        else { return nil }
-        let drawRect = CGRect(
-            x: destination.minX + CGFloat(unclipped.x),
-            y: destination.minY + CGFloat(unclipped.y),
-            width: CGFloat(unclipped.w),
-            height: CGFloat(unclipped.h)
-        )
+        guard let p = NativeViewMediaFit.NvImagePlacement.compute(
+            dstX: Float(destination.minX), dstY: Float(destination.minY),
+            dstW: Float(destination.width), dstH: Float(destination.height),
+            imgW: Float(imageSize.width), imgH: Float(imageSize.height),
+            framing: framing
+        ) else { return nil }
         return NvImageDrawRect(
-            sourceRect: CGRect(
-                x: CGFloat(placed.srcX), y: CGFloat(placed.srcY),
-                width: CGFloat(placed.srcW), height: CGFloat(placed.srcH)
-            ),
-            destRect: CGRect(
-                x: CGFloat(placed.dstX), y: CGFloat(placed.dstY),
-                width: CGFloat(placed.dstW), height: CGFloat(placed.dstH)
-            ),
-            drawRect: drawRect
+            sourceRect: CGRect(x: CGFloat(p.srcX), y: CGFloat(p.srcY), width: CGFloat(p.srcW), height: CGFloat(p.srcH)),
+            destRect: CGRect(x: CGFloat(p.dstX), y: CGFloat(p.dstY), width: CGFloat(p.dstW), height: CGFloat(p.dstH)),
+            drawRect: CGRect(x: CGFloat(p.imageX), y: CGFloat(p.imageY), width: CGFloat(p.imageW), height: CGFloat(p.imageH))
         )
     }
 }

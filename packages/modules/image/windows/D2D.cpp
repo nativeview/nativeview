@@ -329,8 +329,8 @@ bool WinImagePaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
   const D2D1_SIZE_U px = bmp->GetPixelSize();
   const D2D1_SIZE_F dip = bmp->GetSize();
   const auto placed = nv::media_fit::compute_placement(
-      content_rect.x, content_rect.y, content_rect.width, content_rect.height, px.width, px.height,
-      entry->fit);
+      content_rect.x, content_rect.y, content_rect.width, content_rect.height,
+      static_cast<float>(px.width), static_cast<float>(px.height), entry->framing);
   if (!placed) return false;
   const float sx = px.width > 0u ? dip.width / static_cast<float>(px.width) : 1.0f;
   const float sy = px.height > 0u ? dip.height / static_cast<float>(px.height) : 1.0f;

@@ -203,31 +203,42 @@ void main() {
     test('computes exact cover/contain/fill/none/scaleDown placement geometry via nativeview_media_fit', () {
       const dst = NvMediaRect.fromLTWH(10, 20, 100, 50);
 
-      final fill = NvImagePlacement.compute(dst, 200, 200, NvImageFit.fill)!;
+      final fill = NvImagePlacement.compute(dst, 200, 200, const NvFraming(NvImageFit.fill))!;
       expect(fill.srcRect, const NvMediaRect.fromLTWH(0, 0, 200, 200));
       expect(fill.dstRect, dst);
 
-      final contain = NvImagePlacement.compute(dst, 200, 200, NvImageFit.contain)!;
+      final contain = NvImagePlacement.compute(dst, 200, 200, const NvFraming(NvImageFit.contain))!;
       expect(contain.srcRect, const NvMediaRect.fromLTWH(0, 0, 200, 200));
       expect(contain.dstRect.left, closeTo(35, 0.01));
       expect(contain.dstRect.top, closeTo(20, 0.01));
       expect(contain.dstRect.width, closeTo(50, 0.01));
       expect(contain.dstRect.height, closeTo(50, 0.01));
 
-      final cover = NvImagePlacement.compute(dst, 200, 200, NvImageFit.cover)!;
+      final cover = NvImagePlacement.compute(dst, 200, 200, const NvFraming(NvImageFit.cover))!;
       expect(cover.dstRect, dst);
       expect(cover.srcRect.left, closeTo(0, 0.01));
       expect(cover.srcRect.top, closeTo(50, 0.01));
       expect(cover.srcRect.width, closeTo(200, 0.01));
       expect(cover.srcRect.height, closeTo(100, 0.01));
 
-      final noneSmall = NvImagePlacement.compute(dst, 40, 20, NvImageFit.none)!;
+      final noneSmall = NvImagePlacement.compute(dst, 40, 20, const NvFraming(NvImageFit.none))!;
       expect(noneSmall.srcRect, const NvMediaRect.fromLTWH(0, 0, 40, 20));
       expect(noneSmall.dstRect, const NvMediaRect.fromLTWH(40, 35, 40, 20));
 
-      final noneLarge = NvImagePlacement.compute(dst, 200, 100, NvImageFit.none)!;
+      final noneLarge = NvImagePlacement.compute(dst, 200, 100, const NvFraming(NvImageFit.none))!;
       expect(noneLarge.srcRect, const NvMediaRect.fromLTWH(50, 25, 100, 50));
       expect(noneLarge.dstRect, dst);
+
+      // Bottom-right quarter as the view box, aligned top-left.
+      final crop = NvImagePlacement.compute(
+        dst,
+        200,
+        200,
+        const NvFraming(NvImageFit.cover, position: NvObjectPosition(0, 0), viewBox: NvViewBox(0.5, 0.5, 0.5, 0.5)),
+      )!;
+      expect(crop.dstRect, dst);
+      expect(crop.srcRect, const NvMediaRect.fromLTWH(100, 100, 100, 50));
+      expect(crop.imageRect, const NvMediaRect.fromLTWH(-90, -80, 200, 200));
     });
   });
 

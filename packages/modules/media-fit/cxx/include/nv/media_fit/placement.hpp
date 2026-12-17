@@ -12,6 +12,8 @@
 
 namespace nv::media_fit {
 
+/// Where framed content lands in its box (mirror of Rust `ImagePlacement`): draw `src_*` into
+/// `dst_*`, or the whole image into `image_*` clipped to `dst_*`.
 struct ImagePlacement {
   float src_x = 0.0f;
   float src_y = 0.0f;
@@ -21,6 +23,92 @@ struct ImagePlacement {
   float dst_y = 0.0f;
   float dst_w = 0.0f;
   float dst_h = 0.0f;
+  float image_x = 0.0f;
+  float image_y = 0.0f;
+  float image_w = 0.0f;
+  float image_h = 0.0f;
+};
+
+/// Alignment fractions of fitted content in its box (CSS `object-position`).
+struct ObjectPosition {
+  float x = 0.5f;
+  float y = 0.5f;
+
+  friend bool operator==(const ObjectPosition&, const ObjectPosition&) = default;
+};
+
+/// Framed part of the content as fractions of its natural size (CSS `object-view-box`).
+struct ViewBox {
+  float x = 0.0f;
+  float y = 0.0f;
+  float w = 1.0f;
+  float h = 1.0f;
+
+  friend bool operator==(const ViewBox&, const ViewBox&) = default;
+
+  [[nodiscard]] bool is_finite() const noexcept {
+    return std::isfinite(x) && std::isfinite(y) && std::isfinite(w) && std::isfinite(h);
+  }
+  [[nodiscard]] bool is_full() const noexcept {
+    return (x == 0.0f && y == 0.0f && w == 1.0f && h == 1.0f) || !is_finite();
+  }
+  /// Framed pixel rect `{x, y, w, h}` of `(nat_w, nat_h)` content; empty when it frames nothing.
+  [[nodiscard]] std::optional<std::array<float, 4>> resolve(float nat_w, float nat_h) const noexcept {
+    const ViewBox vb = is_finite() ? *this : ViewBox{};
+    const std::array<float, 4> r{vb.x * nat_w, vb.y * nat_h, vb.w * nat_w, vb.h * nat_h};
+    for (float v : r) {
+      if (!std::isfinite(v)) return std::nullopt;
+    }
+    if (!(r[2] > 0.0f && r[3] > 0.0f)) return std::nullopt;
+    return r;
+  }
+  /// Decoder target so the framed part fills `(dst_w, dst_h)` at full resolution.
+  [[nodiscard]] std::pair<float, float> decode_target(float dst_w, float dst_h) const noexcept {
+    if (is_full() || !(w > 0.0f && h > 0.0f)) return {dst_w, dst_h};
+    return {dst_w / std::min(w, 1.0f), dst_h / std::min(h, 1.0f)};
+  }
+};
+
+/// Fit + position + view box (mirror of Rust `Framing`); converts from a bare `NV_IMAGE_FIT_*`.
+struct Framing {
+  uint32_t fit = NV_IMAGE_FIT_COVER;
+  ObjectPosition position{};
+  ViewBox view_box{};
+
+  constexpr Framing() noexcept = default;
+  // NOLINTNEXTLINE(google-explicit-constructor): a bare fit is a plain framing.
+  constexpr Framing(uint32_t f) noexcept : fit(f) {}
+  constexpr Framing(uint32_t f, ObjectPosition p, ViewBox v) noexcept : fit(f), position(p), view_box(v) {}
+
+  friend bool operator==(const Framing&, const Framing&) = default;
+
+  [[nodiscard]] ObjectPosition sanitized_position() const noexcept {
+    return {std::isfinite(position.x) ? position.x : 0.5f, std::isfinite(position.y) ? position.y : 0.5f};
+  }
+  /// Whole content, centered: expressible by a platform's built-in scale mode alone.
+  [[nodiscard]] bool is_plain() const noexcept {
+    const ObjectPosition p = sanitized_position();
+    return view_box.is_full() && p.x == 0.5f && p.y == 0.5f;
+  }
+  [[nodiscard]] std::pair<float, float> fitted_size(float bw, float bh, float cw, float ch) const noexcept {
+    switch (fit) {
+      case NV_IMAGE_FIT_FILL: return {bw, bh};
+      case NV_IMAGE_FIT_CONTAIN: {
+        const float s = std::min(bw / cw, bh / ch);
+        return {cw * s, ch * s};
+      }
+      case NV_IMAGE_FIT_NONE: return {cw, ch};
+      case NV_IMAGE_FIT_SCALE_DOWN: {
+        const float s = std::min(std::min(bw / cw, bh / ch), 1.0f);
+        return {cw * s, ch * s};
+      }
+      case NV_IMAGE_FIT_COVER:
+      default: {
+        const float s = std::max(bw / cw, bh / ch);
+        return {cw * s, ch * s};
+      }
+    }
+  }
 };
 
 [[nodiscard]] inline constexpr std::pair<uint32_t, uint32_t> compute_scaled_dimensions(
@@ -36,156 +124,76 @@ struct ImagePlacement {
   return {scaled_w == 0u ? 1u : static_cast<uint32_t>(scaled_w), max_edge};
 }
 
-[[nodiscard]] inline std::optional<std::array<float, 4>> unclipped_image_dest_rect(
-    float dw, float dh, float nw, float nh, uint32_t fit) noexcept {
-  if (!std::isfinite(dw) || !std::isfinite(dh) || !std::isfinite(nw) || !std::isfinite(nh) ||
-      dw <= 0.0f || dh <= 0.0f || nw <= 0.0f || nh <= 0.0f) {
-    return std::nullopt;
-  }
-  float w = dw;
-  float h = dh;
-  switch (fit) {
-    case NV_IMAGE_FIT_FILL:
-      break;
-    case NV_IMAGE_FIT_CONTAIN: {
-      const float s = std::min(dw / nw, dh / nh);
-      w = nw * s;
-      h = nh * s;
-      break;
-    }
-    case NV_IMAGE_FIT_COVER: {
-      const float s = std::max(dw / nw, dh / nh);
-      w = nw * s;
-      h = nh * s;
-      break;
-    }
-    case NV_IMAGE_FIT_NONE:
-      w = nw;
-      h = nh;
-      break;
-    case NV_IMAGE_FIT_SCALE_DOWN: {
-      const float s = std::min(std::min(dw / nw, dh / nh), 1.0f);
-      w = nw * s;
-      h = nh * s;
-      break;
-    }
-    default: {
-      const float s = std::max(dw / nw, dh / nh);
-      w = nw * s;
-      h = nh * s;
-      break;
-    }
-  }
-  const std::array<float, 4> rect{(dw - w) * 0.5f, (dh - h) * 0.5f, w, h};
-  for (float v : rect) {
+/// Smallest visible extent `compute_placement` draws (mirror of Rust `MIN_VISIBLE`).
+inline constexpr float kMinVisible = 1e-4f;
+
+/// Frames an `(img_w, img_h)` image into `(dst_x, dst_y, dst_w, dst_h)` (mirror of Rust
+/// `compute_placement`).
+[[nodiscard]] inline std::optional<ImagePlacement> compute_placement(
+    float dst_x, float dst_y, float dst_w, float dst_h, float img_w, float img_h,
+    const Framing& framing) noexcept {
+  for (float v : {dst_x, dst_y, dst_w, dst_h, img_w, img_h}) {
     if (!std::isfinite(v)) return std::nullopt;
   }
-  return rect;
-}
-
-[[nodiscard]] inline bool is_finite_placement(const ImagePlacement& p) noexcept {
-  return std::isfinite(p.src_x) && std::isfinite(p.src_y) && std::isfinite(p.src_w) &&
-         std::isfinite(p.src_h) && std::isfinite(p.dst_x) && std::isfinite(p.dst_y) &&
-         std::isfinite(p.dst_w) && std::isfinite(p.dst_h);
-}
-
-[[nodiscard]] inline std::optional<ImagePlacement> compute_placement_f(
-    float dst_x, float dst_y, float dst_w, float dst_h, float iw, float ih,
-    uint32_t fit) noexcept {
-  if (!std::isfinite(dst_x) || !std::isfinite(dst_y) || !std::isfinite(dst_w) ||
-      !std::isfinite(dst_h) || !std::isfinite(iw) || !std::isfinite(ih) || dst_w <= 0.0f ||
-      dst_h <= 0.0f || iw <= 0.0f || ih <= 0.0f) {
-    return std::nullopt;
-  }
-  uint32_t effective_fit = fit;
-  if (fit == NV_IMAGE_FIT_SCALE_DOWN) {
-    effective_fit = (iw > dst_w || ih > dst_h) ? NV_IMAGE_FIT_CONTAIN : NV_IMAGE_FIT_NONE;
-  }
+  if (dst_w <= 0.0f || dst_h <= 0.0f || img_w <= 0.0f || img_h <= 0.0f) return std::nullopt;
+  const auto content = framing.view_box.resolve(img_w, img_h);
+  if (!content) return std::nullopt;
+  const auto [cx, cy, cw, ch] = *content;
+  const auto [fw, fh] = framing.fitted_size(dst_w, dst_h, cw, ch);
+  const ObjectPosition pos = framing.sanitized_position();
+  const float ux = dst_x + (dst_w - fw) * pos.x;
+  const float uy = dst_y + (dst_h - fh) * pos.y;
+  const float sx = fw / cw;
+  const float sy = fh / ch;
   ImagePlacement p{};
-  switch (effective_fit) {
-    case NV_IMAGE_FIT_FILL:
-      p = ImagePlacement{0.0f, 0.0f, iw, ih, dst_x, dst_y, dst_w, dst_h};
-      break;
-    case NV_IMAGE_FIT_CONTAIN: {
-      const float scale = std::min(dst_w / iw, dst_h / ih);
-      const float out_w = std::max(0.0f, iw * scale);
-      const float out_h = std::max(0.0f, ih * scale);
-      p = ImagePlacement{0.0f,
-                         0.0f,
-                         iw,
-                         ih,
-                         dst_x + (dst_w - out_w) * 0.5f,
-                         dst_y + (dst_h - out_h) * 0.5f,
-                         out_w,
-                         out_h};
-      break;
-    }
-    case NV_IMAGE_FIT_NONE: {
-      const float unclipped_x = dst_x + (dst_w - iw) * 0.5f;
-      const float unclipped_y = dst_y + (dst_h - ih) * 0.5f;
-      const float clip_x0 = std::max(unclipped_x, dst_x);
-      const float clip_y0 = std::max(unclipped_y, dst_y);
-      const float clip_x1 = std::min(unclipped_x + iw, dst_x + dst_w);
-      const float clip_y1 = std::min(unclipped_y + ih, dst_y + dst_h);
-      const float vis_w = clip_x1 - clip_x0;
-      const float vis_h = clip_y1 - clip_y0;
-      if (!(vis_w > 0.0f && vis_h > 0.0f) || !std::isfinite(vis_w) || !std::isfinite(vis_h)) {
-        return std::nullopt;
-      }
-      p = ImagePlacement{std::clamp(clip_x0 - unclipped_x, 0.0f, iw),
-                         std::clamp(clip_y0 - unclipped_y, 0.0f, ih),
-                         std::min(vis_w, iw),
-                         std::min(vis_h, ih),
-                         clip_x0,
-                         clip_y0,
-                         vis_w,
-                         vis_h};
-      break;
-    }
-    case NV_IMAGE_FIT_COVER:
-    default: {
-      const float scale = std::max(dst_w / iw, dst_h / ih);
-      const float src_w = std::clamp(dst_w / scale, 0.0f, iw);
-      const float src_h = std::clamp(dst_h / scale, 0.0f, ih);
-      p = ImagePlacement{(iw - src_w) * 0.5f,
-                         (ih - src_h) * 0.5f,
-                         src_w,
-                         src_h,
-                         dst_x,
-                         dst_y,
-                         dst_w,
-                         dst_h};
-      break;
-    }
+  p.image_x = ux - cx * sx;
+  p.image_y = uy - cy * sy;
+  p.image_w = img_w * sx;
+  p.image_h = img_h * sy;
+  const float x0 = std::max(std::max(dst_x, ux), p.image_x);
+  const float y0 = std::max(std::max(dst_y, uy), p.image_y);
+  const float x1 = std::min(std::min(dst_x + dst_w, ux + fw), p.image_x + p.image_w);
+  const float y1 = std::min(std::min(dst_y + dst_h, uy + fh), p.image_y + p.image_h);
+  const float vis_w = x1 - x0;
+  const float vis_h = y1 - y0;
+  if (!(vis_w > kMinVisible && vis_h > kMinVisible)) return std::nullopt;
+  // fmax/fmin rather than clamp: NaN from overflowed inputs must not trip clamp's precondition.
+  p.src_x = std::fmin(std::fmax((x0 - p.image_x) / sx, 0.0f), img_w);
+  p.src_y = std::fmin(std::fmax((y0 - p.image_y) / sy, 0.0f), img_h);
+  p.src_w = std::fmin(std::fmax(vis_w / sx, 0.0f), img_w - p.src_x);
+  p.src_h = std::fmin(std::fmax(vis_h / sy, 0.0f), img_h - p.src_y);
+  p.dst_x = x0;
+  p.dst_y = y0;
+  p.dst_w = vis_w;
+  p.dst_h = vis_h;
+  for (float v : {p.src_x, p.src_y, p.src_w, p.src_h, p.dst_x, p.dst_y, p.dst_w, p.dst_h,
+                  p.image_x, p.image_y, p.image_w, p.image_h}) {
+    if (!std::isfinite(v)) return std::nullopt;
   }
-  return is_finite_placement(p) ? std::optional<ImagePlacement>{p} : std::nullopt;
+  if (!(p.src_w > 0.0f && p.src_h > 0.0f)) return std::nullopt;
+  return p;
 }
 
-[[nodiscard]] inline std::optional<ImagePlacement> compute_placement(
-    float dst_x, float dst_y, float dst_w, float dst_h, uint32_t img_w, uint32_t img_h,
-    uint32_t fit) noexcept {
-  if (img_w == 0u || img_h == 0u) return std::nullopt;
-  return compute_placement_f(dst_x, dst_y, dst_w, dst_h, static_cast<float>(img_w),
-                             static_cast<float>(img_h), fit);
-}
-
+/// `compute_placement` for a downscaled `(dec_w, dec_h)` texture of a `(nat_w, nat_h)` image:
+/// layout uses the natural size, `src_*` decoded texture pixels.
 [[nodiscard]] inline std::optional<ImagePlacement> compute_placement_scaled(
     float dst_x, float dst_y, float dst_w, float dst_h, uint32_t nat_w, uint32_t nat_h,
-    uint32_t dec_w, uint32_t dec_h, uint32_t fit) noexcept {
+    uint32_t dec_w, uint32_t dec_h, const Framing& framing) noexcept {
   if (dec_w == 0u || dec_h == 0u) return std::nullopt;
-  auto placement = compute_placement(dst_x, dst_y, dst_w, dst_h, nat_w, nat_h, fit);
+  auto placement = compute_placement(dst_x, dst_y, dst_w, dst_h, static_cast<float>(nat_w),
+                                     static_cast<float>(nat_h), framing);
   if (!placement.has_value()) return std::nullopt;
   if (dec_w != nat_w || dec_h != nat_h) {
     const float dw = static_cast<float>(dec_w);
     const float dh = static_cast<float>(dec_h);
     const float sx = dw / static_cast<float>(nat_w);
     const float sy = dh / static_cast<float>(nat_h);
-    placement->src_x = std::clamp(placement->src_x * sx, 0.0f, dw);
-    placement->src_y = std::clamp(placement->src_y * sy, 0.0f, dh);
-    placement->src_w = std::clamp(placement->src_w * sx, 0.0f, dw - placement->src_x);
-    placement->src_h = std::clamp(placement->src_h * sy, 0.0f, dh - placement->src_y);
+    placement->src_x = std::fmin(placement->src_x * sx, dw);
+    placement->src_y = std::fmin(placement->src_y * sy, dh);
+    placement->src_w = std::fmin(placement->src_w * sx, dw - placement->src_x);
+    placement->src_h = std::fmin(placement->src_h * sy, dh - placement->src_y);
   }
-  return is_finite_placement(*placement) ? placement : std::nullopt;
+  return placement;
 }
 
 enum class ResolvedSampling : uint8_t {

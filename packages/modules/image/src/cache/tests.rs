@@ -211,7 +211,7 @@ fn rejects_corrupt_and_truncated_pngs_without_panicking() {
 
 #[test]
 fn computes_exact_placement_for_all_four_resize_modes() {
-    let stretch = compute_placement(10.0, 20.0, 100.0, 50.0, 40, 40, ImageFit::Fill).unwrap();
+    let stretch = compute_placement(10.0, 20.0, 100.0, 50.0, 40.0, 40.0, ImageFit::Fill).unwrap();
     assert_eq!(
         (stretch.dst_x, stretch.dst_y, stretch.dst_w, stretch.dst_h),
         (10.0, 20.0, 100.0, 50.0)
@@ -221,26 +221,26 @@ fn computes_exact_placement_for_all_four_resize_modes() {
         (0.0, 0.0, 40.0, 40.0)
     );
 
-    let contain = compute_placement(10.0, 20.0, 100.0, 50.0, 40, 40, ImageFit::Contain).unwrap();
+    let contain = compute_placement(10.0, 20.0, 100.0, 50.0, 40.0, 40.0, ImageFit::Contain).unwrap();
     assert_eq!(
         (contain.dst_x, contain.dst_y, contain.dst_w, contain.dst_h),
         (35.0, 20.0, 50.0, 50.0)
     );
 
-    let cover = compute_placement(10.0, 20.0, 100.0, 50.0, 40, 40, ImageFit::Cover).unwrap();
+    let cover = compute_placement(10.0, 20.0, 100.0, 50.0, 40.0, 40.0, ImageFit::Cover).unwrap();
     assert_eq!(
         (cover.dst_x, cover.dst_y, cover.dst_w, cover.dst_h),
         (10.0, 20.0, 100.0, 50.0)
     );
     assert!((cover.src_y - 10.0).abs() < 1e-4 && (cover.src_h - 20.0).abs() < 1e-4);
 
-    let center = compute_placement(10.0, 20.0, 100.0, 50.0, 40, 40, ImageFit::None).unwrap();
+    let center = compute_placement(10.0, 20.0, 100.0, 50.0, 40.0, 40.0, ImageFit::None).unwrap();
     assert_eq!(
         (center.dst_x, center.dst_y, center.dst_w, center.dst_h),
         (40.0, 25.0, 40.0, 40.0)
     );
 
-    let center_crop = compute_placement(10.0, 20.0, 100.0, 50.0, 200, 100, ImageFit::None).unwrap();
+    let center_crop = compute_placement(10.0, 20.0, 100.0, 50.0, 200.0, 100.0, ImageFit::None).unwrap();
     assert_eq!(
         (
             center_crop.dst_x,

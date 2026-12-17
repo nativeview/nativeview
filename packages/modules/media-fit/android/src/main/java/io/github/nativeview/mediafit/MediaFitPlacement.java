@@ -72,49 +72,90 @@ public final class MediaFitPlacement {
         }
     }
 
-    public static final class Rect {
-        public final float x;
-        public final float y;
-        public final float w;
-        public final float h;
+    /**
+     * Fit + position + view box (mirror of Rust {@code Framing}): the {@code NV_IMAGE_FIT_*}
+     * {@code fit}, alignment fractions {@code (positionX, positionY)} (CSS {@code object-position}),
+     * and the framed part {@code (viewX, viewY, viewW, viewH)} as fractions of the natural size
+     * (CSS {@code object-view-box}).
+     */
+    public static final class Framing {
+        public final int fit;
+        public final float positionX;
+        public final float positionY;
+        public final float viewX;
+        public final float viewY;
+        public final float viewW;
+        public final float viewH;
 
-        public Rect(float x, float y, float w, float h) {
-            this.x = x;
-            this.y = y;
-            this.w = w;
-            this.h = h;
+        public Framing(int fit, float positionX, float positionY, float viewX, float viewY, float viewW, float viewH) {
+            this.fit = fit;
+            this.positionX = positionX;
+            this.positionY = positionY;
+            this.viewX = viewX;
+            this.viewY = viewY;
+            this.viewW = viewW;
+            this.viewH = viewH;
         }
 
-        boolean allFinite() {
-            return Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(w) && Float.isFinite(h);
+        /** The whole content under {@code fit}, centered. */
+        public static Framing of(int fit) {
+            return new Framing(fit, 0.5f, 0.5f, 0f, 0f, 1f, 1f);
+        }
+
+        private boolean viewFinite() {
+            return Float.isFinite(viewX) && Float.isFinite(viewY) && Float.isFinite(viewW) && Float.isFinite(viewH);
+        }
+
+        /** Whether the view box frames the whole content (exactly full, or any non-finite component). */
+        public boolean isFullView() {
+            return (viewX == 0f && viewY == 0f && viewW == 1f && viewH == 1f) || !viewFinite();
+        }
+
+        /** Whole content, centered: expressible by a platform's built-in scale mode alone. */
+        public boolean isPlain() {
+            final float px = Float.isFinite(positionX) ? positionX : 0.5f;
+            final float py = Float.isFinite(positionY) ? positionY : 0.5f;
+            return isFullView() && px == 0.5f && py == 0.5f;
+        }
+
+        /** Decoder target {@code [w, h]} so the framed part fills {@code (dstW, dstH)} at full resolution. */
+        public float[] decodeTarget(float dstW, float dstH) {
+            if (isFullView() || !(viewW > 0f && viewH > 0f)) return new float[] {dstW, dstH};
+            return new float[] {dstW / Math.min(viewW, 1f), dstH / Math.min(viewH, 1f)};
         }
 
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof Rect)) return false;
-            final Rect that = (Rect) o;
-            return Float.compare(that.x, x) == 0
-                    && Float.compare(that.y, y) == 0
-                    && Float.compare(that.w, w) == 0
-                    && Float.compare(that.h, h) == 0;
+            if (!(o instanceof Framing)) return false;
+            final Framing t = (Framing) o;
+            return fit == t.fit
+                    && Float.compare(t.positionX, positionX) == 0
+                    && Float.compare(t.positionY, positionY) == 0
+                    && Float.compare(t.viewX, viewX) == 0
+                    && Float.compare(t.viewY, viewY) == 0
+                    && Float.compare(t.viewW, viewW) == 0
+                    && Float.compare(t.viewH, viewH) == 0;
         }
 
         @Override
         public int hashCode() {
-            int result = Float.hashCode(x);
-            result = 31 * result + Float.hashCode(y);
-            result = 31 * result + Float.hashCode(w);
-            result = 31 * result + Float.hashCode(h);
-            return result;
+            int r = fit;
+            for (float v : new float[] {positionX, positionY, viewX, viewY, viewW, viewH}) r = 31 * r + Float.hashCode(v);
+            return r;
         }
 
         @Override
         public String toString() {
-            return "Rect{x=" + x + ", y=" + y + ", w=" + w + ", h=" + h + '}';
+            return "Framing{fit=" + fit + ", position=(" + positionX + ", " + positionY + "), view=(" + viewX + ", "
+                    + viewY + ", " + viewW + ", " + viewH + ")}";
         }
     }
 
+    /**
+     * Where framed content lands in its box (mirror of Rust {@code ImagePlacement}): draw
+     * {@code src*} into {@code dst*}, or the whole image into {@code image*} clipped to {@code dst*}.
+     */
     public static final class Placement {
         public final float srcX;
         public final float srcY;
@@ -124,10 +165,15 @@ public final class MediaFitPlacement {
         public final float dstY;
         public final float dstW;
         public final float dstH;
+        public final float imageX;
+        public final float imageY;
+        public final float imageW;
+        public final float imageH;
 
         public Placement(
                 float srcX, float srcY, float srcW, float srcH,
-                float dstX, float dstY, float dstW, float dstH) {
+                float dstX, float dstY, float dstW, float dstH,
+                float imageX, float imageY, float imageW, float imageH) {
             this.srcX = srcX;
             this.srcY = srcY;
             this.srcW = srcW;
@@ -136,57 +182,42 @@ public final class MediaFitPlacement {
             this.dstY = dstY;
             this.dstW = dstW;
             this.dstH = dstH;
+            this.imageX = imageX;
+            this.imageY = imageY;
+            this.imageW = imageW;
+            this.imageH = imageH;
+        }
+
+        /** All twelve values in {@code src, dst, image} order. */
+        public float[] values() {
+            return new float[] {srcX, srcY, srcW, srcH, dstX, dstY, dstW, dstH, imageX, imageY, imageW, imageH};
         }
 
         boolean allFinite() {
-            return Float.isFinite(srcX)
-                    && Float.isFinite(srcY)
-                    && Float.isFinite(srcW)
-                    && Float.isFinite(srcH)
-                    && Float.isFinite(dstX)
-                    && Float.isFinite(dstY)
-                    && Float.isFinite(dstW)
-                    && Float.isFinite(dstH);
+            for (float v : values()) {
+                if (!Float.isFinite(v)) return false;
+            }
+            return true;
         }
 
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
             if (!(o instanceof Placement)) return false;
-            final Placement that = (Placement) o;
-            return Float.compare(that.srcX, srcX) == 0
-                    && Float.compare(that.srcY, srcY) == 0
-                    && Float.compare(that.srcW, srcW) == 0
-                    && Float.compare(that.srcH, srcH) == 0
-                    && Float.compare(that.dstX, dstX) == 0
-                    && Float.compare(that.dstY, dstY) == 0
-                    && Float.compare(that.dstW, dstW) == 0
-                    && Float.compare(that.dstH, dstH) == 0;
+            return java.util.Arrays.equals(values(), ((Placement) o).values());
         }
 
         @Override
         public int hashCode() {
-            int result = Float.hashCode(srcX);
-            result = 31 * result + Float.hashCode(srcY);
-            result = 31 * result + Float.hashCode(srcW);
-            result = 31 * result + Float.hashCode(srcH);
-            result = 31 * result + Float.hashCode(dstX);
-            result = 31 * result + Float.hashCode(dstY);
-            result = 31 * result + Float.hashCode(dstW);
-            result = 31 * result + Float.hashCode(dstH);
-            return result;
+            return java.util.Arrays.hashCode(values());
         }
 
         @Override
         public String toString() {
-            return "Placement{srcX=" + srcX + ", srcY=" + srcY + ", srcW=" + srcW + ", srcH=" + srcH
-                    + ", dstX=" + dstX + ", dstY=" + dstY + ", dstW=" + dstW + ", dstH=" + dstH + '}';
+            return "Placement" + java.util.Arrays.toString(values());
         }
     }
 
-    private static float clamp(float v, float lo, float hi) {
-        return Math.min(Math.max(v, lo), hi);
-    }
 
     /**
      * Computes {@code (isExact, isMinifying)} flags for an axis-aligned positive-scale draw,
@@ -248,142 +279,96 @@ public final class MediaFitPlacement {
         }
     }
 
-    public static Placement compute(
-            float dstX, float dstY, float dstW, float dstH, int imgW, int imgH, int fit) {
-        if (!Float.isFinite(dstX)
-                || !Float.isFinite(dstY)
-                || !Float.isFinite(dstW)
-                || !Float.isFinite(dstH)
-                || dstW <= 0f
-                || dstH <= 0f
-                || imgW <= 0
-                || imgH <= 0) {
-            return null;
-        }
-        final float iw = (float) imgW;
-        final float ih = (float) imgH;
-        final int effectiveFit =
-                (fit == NvMediaFitValues.ImageFit.SCALE_DOWN)
-                        ? ((iw > dstW || ih > dstH)
-                                ? NvMediaFitValues.ImageFit.CONTAIN
-                                : NvMediaFitValues.ImageFit.NONE)
-                        : fit;
+    /** Smallest visible extent {@link #compute} draws (mirror of Rust {@code MIN_VISIBLE}). */
+    public static final float MIN_VISIBLE = 1e-4f;
 
-        final Placement p;
-        switch (effectiveFit) {
-            case NvMediaFitValues.ImageFit.FILL:
-                p = new Placement(0f, 0f, iw, ih, dstX, dstY, dstW, dstH);
-                break;
-            case NvMediaFitValues.ImageFit.CONTAIN: {
-                final float scale = Math.min(dstW / iw, dstH / ih);
-                final float outW = Math.max(0f, iw * scale);
-                final float outH = Math.max(0f, ih * scale);
-                p = new Placement(
-                        0f, 0f, iw, ih,
-                        dstX + (dstW - outW) * 0.5f,
-                        dstY + (dstH - outH) * 0.5f,
-                        outW, outH);
-                break;
-            }
-            case NvMediaFitValues.ImageFit.NONE:
-            case NvMediaFitValues.ImageFit.SCALE_DOWN: {
-                final float unclippedX = dstX + (dstW - iw) * 0.5f;
-                final float unclippedY = dstY + (dstH - ih) * 0.5f;
-                final float clipX0 = Math.max(unclippedX, dstX);
-                final float clipY0 = Math.max(unclippedY, dstY);
-                final float clipX1 = Math.min(unclippedX + iw, dstX + dstW);
-                final float clipY1 = Math.min(unclippedY + ih, dstY + dstH);
-                final float visW = clipX1 - clipX0;
-                final float visH = clipY1 - clipY0;
-                if (!Float.isFinite(visW) || !Float.isFinite(visH) || visW <= 0f || visH <= 0f) {
-                    return null;
-                }
-                p = new Placement(
-                        clamp(clipX0 - unclippedX, 0f, iw),
-                        clamp(clipY0 - unclippedY, 0f, ih),
-                        Math.min(visW, iw),
-                        Math.min(visH, ih),
-                        clipX0, clipY0, visW, visH);
-                break;
-            }
-            case NvMediaFitValues.ImageFit.COVER:
-            default: {
-                final float scale = Math.max(dstW / iw, dstH / ih);
-                final float srcW = clamp(dstW / scale, 0f, iw);
-                final float srcH = clamp(dstH / scale, 0f, ih);
-                p = new Placement(
-                        (iw - srcW) * 0.5f,
-                        (ih - srcH) * 0.5f,
-                        srcW, srcH,
-                        dstX, dstY, dstW, dstH);
-                break;
-            }
-        }
-        return p.allFinite() ? p : null;
-    }
-
-    public static Placement computeScaled(
-            float dstX, float dstY, float dstW, float dstH,
-            int natW, int natH, int decW, int decH, int fit) {
-        if (decW <= 0 || decH <= 0) return null;
-        final Placement base = compute(dstX, dstY, dstW, dstH, natW, natH, fit);
-        if (base == null) return null;
-        if (decW == natW && decH == natH) return base;
-        final float sx = (float) decW / (float) natW;
-        final float sy = (float) decH / (float) natH;
-        final float dw = (float) decW;
-        final float dh = (float) decH;
-        final float srcX = clamp(base.srcX * sx, 0f, dw);
-        final float srcY = clamp(base.srcY * sy, 0f, dh);
-        final float srcW = clamp(base.srcW * sx, 0f, dw - srcX);
-        final float srcH = clamp(base.srcH * sy, 0f, dh - srcY);
-        final Placement scaled = new Placement(srcX, srcY, srcW, srcH, base.dstX, base.dstY, base.dstW, base.dstH);
-        return scaled.allFinite() ? scaled : null;
-    }
-
-    public static Rect unclippedDestRect(float dstW, float dstH, float natW, float natH, int fit) {
-        if (!Float.isFinite(dstW)
-                || !Float.isFinite(dstH)
-                || !Float.isFinite(natW)
-                || !Float.isFinite(natH)
-                || dstW <= 0f
-                || dstH <= 0f
-                || natW <= 0f
-                || natH <= 0f) {
-            return null;
-        }
-        final float w;
-        final float h;
+    private static float[] fittedSize(int fit, float bw, float bh, float cw, float ch) {
         switch (fit) {
             case NvMediaFitValues.ImageFit.FILL:
-                w = dstW;
-                h = dstH;
-                break;
+                return new float[] {bw, bh};
             case NvMediaFitValues.ImageFit.CONTAIN: {
-                final float s = Math.min(dstW / natW, dstH / natH);
-                w = natW * s;
-                h = natH * s;
-                break;
+                final float s = Math.min(bw / cw, bh / ch);
+                return new float[] {cw * s, ch * s};
             }
             case NvMediaFitValues.ImageFit.NONE:
-                w = natW;
-                h = natH;
-                break;
+                return new float[] {cw, ch};
             case NvMediaFitValues.ImageFit.SCALE_DOWN: {
-                final float s = Math.min(Math.min(dstW / natW, dstH / natH), 1.0f);
-                w = natW * s;
-                h = natH * s;
-                break;
+                final float s = Math.min(Math.min(bw / cw, bh / ch), 1f);
+                return new float[] {cw * s, ch * s};
             }
             case NvMediaFitValues.ImageFit.COVER:
             default: {
-                final float s = Math.max(dstW / natW, dstH / natH);
-                w = natW * s;
-                h = natH * s;
-                break;
+                final float s = Math.max(bw / cw, bh / ch);
+                return new float[] {cw * s, ch * s};
             }
         }
-        final Rect r = new Rect((dstW - w) * 0.5f, (dstH - h) * 0.5f, w, h);
-        return r.allFinite() ? r : null;
+    }
+
+    /**
+     * Frames an {@code (imgW, imgH)} image into {@code (dstX, dstY, dstW, dstH)} (mirror of Rust
+     * {@code compute_placement}); {@code null} when nothing is visible or an input is invalid.
+     */
+    public static Placement compute(
+            float dstX, float dstY, float dstW, float dstH, float imgW, float imgH, Framing framing) {
+        for (float v : new float[] {dstX, dstY, dstW, dstH, imgW, imgH}) {
+            if (!Float.isFinite(v)) return null;
+        }
+        if (dstW <= 0f || dstH <= 0f || imgW <= 0f || imgH <= 0f) return null;
+        final boolean full = !(Float.isFinite(framing.viewX) && Float.isFinite(framing.viewY)
+                && Float.isFinite(framing.viewW) && Float.isFinite(framing.viewH));
+        final float cx = (full ? 0f : framing.viewX) * imgW;
+        final float cy = (full ? 0f : framing.viewY) * imgH;
+        final float cw = (full ? 1f : framing.viewW) * imgW;
+        final float ch = (full ? 1f : framing.viewH) * imgH;
+        if (!(Float.isFinite(cx) && Float.isFinite(cy) && Float.isFinite(cw) && Float.isFinite(ch)) || !(cw > 0f && ch > 0f)) {
+            return null;
+        }
+        final float[] f = fittedSize(framing.fit, dstW, dstH, cw, ch);
+        final float px = Float.isFinite(framing.positionX) ? framing.positionX : 0.5f;
+        final float py = Float.isFinite(framing.positionY) ? framing.positionY : 0.5f;
+        final float ux = dstX + (dstW - f[0]) * px;
+        final float uy = dstY + (dstH - f[1]) * py;
+        final float sx = f[0] / cw;
+        final float sy = f[1] / ch;
+        final float imageX = ux - cx * sx;
+        final float imageY = uy - cy * sy;
+        final float imageW = imgW * sx;
+        final float imageH = imgH * sy;
+        final float x0 = Math.max(Math.max(dstX, ux), imageX);
+        final float y0 = Math.max(Math.max(dstY, uy), imageY);
+        final float x1 = Math.min(Math.min(dstX + dstW, ux + f[0]), imageX + imageW);
+        final float y1 = Math.min(Math.min(dstY + dstH, uy + f[1]), imageY + imageH);
+        final float visW = x1 - x0;
+        final float visH = y1 - y0;
+        if (!(visW > MIN_VISIBLE && visH > MIN_VISIBLE)) return null;
+        final float srcX = Math.min(Math.max((x0 - imageX) / sx, 0f), imgW);
+        final float srcY = Math.min(Math.max((y0 - imageY) / sy, 0f), imgH);
+        final Placement p = new Placement(
+                srcX, srcY, Math.min(Math.max(visW / sx, 0f), imgW - srcX), Math.min(Math.max(visH / sy, 0f), imgH - srcY),
+                x0, y0, visW, visH,
+                imageX, imageY, imageW, imageH);
+        return p.allFinite() && p.srcW > 0f && p.srcH > 0f ? p : null;
+    }
+
+    /**
+     * {@link #compute} for a downscaled {@code (decW, decH)} texture of a {@code (natW, natH)}
+     * image: layout uses the natural size, {@code src*} decoded texture pixels.
+     */
+    public static Placement computeScaled(
+            float dstX, float dstY, float dstW, float dstH, int natW, int natH, int decW, int decH, Framing framing) {
+        if (decW <= 0 || decH <= 0) return null;
+        final Placement base = compute(dstX, dstY, dstW, dstH, (float) natW, (float) natH, framing);
+        if (base == null) return null;
+        if (decW == natW && decH == natH) return base;
+        final float dw = (float) decW;
+        final float dh = (float) decH;
+        final float sx = dw / (float) natW;
+        final float sy = dh / (float) natH;
+        final float srcX = Math.min(base.srcX * sx, dw);
+        final float srcY = Math.min(base.srcY * sy, dh);
+        return new Placement(
+                srcX, srcY, Math.min(base.srcW * sx, dw - srcX), Math.min(base.srcH * sy, dh - srcY),
+                base.dstX, base.dstY, base.dstW, base.dstH,
+                base.imageX, base.imageY, base.imageW, base.imageH);
     }
 }

@@ -1,7 +1,10 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <limits>
+#include <sstream>
+#include <string>
 
 #include <nv/media_fit/placement.hpp>
 
@@ -20,28 +23,65 @@ void test_generated_value_sets() {
   static_assert(NV_IMAGE_SAMPLING_HIGH == 3u);
 }
 
+bool near(float a, float b) { return std::fabs(a - b) <= 2e-3f * std::fmax(1.0f, std::fabs(b)); }
+
+/// Replays the Rust-blessed `tests/golden/framing.txt` cases (cross-language parity).
+void test_framing_fixture() {
+  using namespace nv::media_fit;
+  std::ifstream in(NV_MEDIA_FIT_FRAMING_FIXTURE);
+  assert(in.good());
+  std::string line;
+  int cases = 0;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::istringstream row(line);
+    float box[4], img[2], pos[2], vb[4];
+    uint32_t fit = 0;
+    for (float& v : box) row >> v;
+    for (float& v : img) row >> v;
+    row >> fit;
+    for (float& v : pos) row >> v;
+    for (float& v : vb) row >> v;
+    std::string bar, first;
+    row >> bar >> first;
+    const Framing framing{fit, ObjectPosition{pos[0], pos[1]}, ViewBox{vb[0], vb[1], vb[2], vb[3]}};
+    const auto p = compute_placement(box[0], box[1], box[2], box[3], img[0], img[1], framing);
+    if (first == "none") {
+      assert(!p.has_value());
+    } else {
+      assert(p.has_value());
+      float want[12];
+      want[0] = std::stof(first);
+      for (int i = 1; i < 12; ++i) row >> want[i];
+      const float got[12] = {p->src_x, p->src_y, p->src_w, p->src_h, p->dst_x, p->dst_y,
+                             p->dst_w, p->dst_h, p->image_x, p->image_y, p->image_w, p->image_h};
+      for (int i = 0; i < 12; ++i) {
+        if (!near(got[i], want[i])) {
+          std::fprintf(stderr, "framing mismatch [%d] %f != %f: %s\n", i, got[i], want[i], line.c_str());
+          assert(false);
+        }
+      }
+    }
+    ++cases;
+  }
+  assert(cases >= 90);
+}
+
 void test_placement_and_overflow_guards() {
   using namespace nv::media_fit;
 
-  const auto cover = compute_placement(10.0f, 20.0f, 100.0f, 100.0f, 200u, 100u, NV_IMAGE_FIT_COVER);
+  const auto cover = compute_placement(10.0f, 20.0f, 100.0f, 100.0f, 200.0f, 100.0f, NV_IMAGE_FIT_COVER);
   assert(cover.has_value());
   assert(cover->src_x == 50.0f && cover->src_y == 0.0f && cover->src_w == 100.0f && cover->src_h == 100.0f);
   assert(cover->dst_x == 10.0f && cover->dst_y == 20.0f && cover->dst_w == 100.0f && cover->dst_h == 100.0f);
+  assert(cover->image_x == -40.0f && cover->image_w == 200.0f);
 
-  const auto contain = compute_placement(10.0f, 20.0f, 100.0f, 100.0f, 200u, 100u, NV_IMAGE_FIT_CONTAIN);
-  assert(contain.has_value());
-  assert(contain->dst_x == 10.0f && contain->dst_y == 45.0f && contain->dst_w == 100.0f && contain->dst_h == 50.0f);
-
-  const auto fill = compute_placement(10.0f, 20.0f, 100.0f, 60.0f, 200u, 100u, NV_IMAGE_FIT_FILL);
-  assert(fill.has_value() && fill->src_w == 200.0f && fill->dst_h == 60.0f);
-
-  const auto none_clip = compute_placement(0.0f, 0.0f, 100.0f, 100.0f, 300u, 200u, NV_IMAGE_FIT_NONE);
-  assert(none_clip.has_value());
-  assert(none_clip->src_x == 100.0f && none_clip->src_y == 50.0f && none_clip->src_w == 100.0f && none_clip->src_h == 100.0f);
-
-  const auto scale_down_small = compute_placement(0.0f, 0.0f, 100.0f, 100.0f, 40u, 20u, NV_IMAGE_FIT_SCALE_DOWN);
-  assert(scale_down_small.has_value());
-  assert(scale_down_small->dst_x == 30.0f && scale_down_small->dst_y == 40.0f && scale_down_small->dst_w == 40.0f && scale_down_small->dst_h == 20.0f);
+  // A crop of the right half, aligned left: the whole image starts one crop-width left of the box.
+  const Framing half{NV_IMAGE_FIT_COVER, ObjectPosition{0.0f, 0.5f}, ViewBox{0.5f, 0.0f, 0.5f, 1.0f}};
+  const auto right = compute_placement(0.0f, 0.0f, 100.0f, 50.0f, 200.0f, 100.0f, half);
+  assert(right.has_value() && right->src_x == 100.0f && right->src_w == 100.0f && right->image_x == -100.0f);
+  assert(!half.is_plain() && Framing{NV_IMAGE_FIT_FILL}.is_plain());
+  assert((ViewBox{0.0f, 0.0f, 0.25f, 0.5f}.decode_target(100.0f, 100.0f) == std::pair<float, float>{400.0f, 200.0f}));
 
   const auto scaled = compute_placement_scaled(0.0f, 0.0f, 100.0f, 100.0f, 400u, 200u, 200u, 100u, NV_IMAGE_FIT_COVER);
   assert(scaled.has_value());
@@ -52,32 +92,25 @@ void test_placement_and_overflow_guards() {
   constexpr float kMax = std::numeric_limits<float>::max();
   constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
   constexpr float kInf = std::numeric_limits<float>::infinity();
-  assert(!compute_placement(kNan, 0.0f, 100.0f, 100.0f, 10u, 10u, NV_IMAGE_FIT_FILL).has_value());
-  assert(!compute_placement(0.0f, kInf, 100.0f, 100.0f, 10u, 10u, NV_IMAGE_FIT_COVER).has_value());
-  assert(!compute_placement(kMax, 0.0f, kMax, 100.0f, 100u, 100u, NV_IMAGE_FIT_NONE).has_value());
-  assert(!compute_placement(kMax, 0.0f, kMax, 100.0f, 100u, 100u, NV_IMAGE_FIT_CONTAIN).has_value());
-  assert(!unclipped_image_dest_rect(kMax, 100.0f, 1e-30f, 50.0f, NV_IMAGE_FIT_COVER).has_value());
+  assert(!compute_placement(kNan, 0.0f, 100.0f, 100.0f, 10.0f, 10.0f, NV_IMAGE_FIT_FILL).has_value());
+  assert(!compute_placement(0.0f, kInf, 100.0f, 100.0f, 10.0f, 10.0f, NV_IMAGE_FIT_COVER).has_value());
+  assert(!compute_placement(kMax, 0.0f, kMax, 100.0f, 100.0f, 100.0f, NV_IMAGE_FIT_NONE).has_value());
+  assert(!compute_placement(kMax, 0.0f, kMax, 100.0f, 100.0f, 100.0f, NV_IMAGE_FIT_CONTAIN).has_value());
+  assert(!compute_placement(0.0f, 0.0f, 10.0f, 10.0f, 0.0f, 1.5f, NV_IMAGE_FIT_FILL).has_value());
+  assert(!compute_placement(0.0f, 0.0f, 10.0f, 10.0f, kInf, 1.5f, NV_IMAGE_FIT_FILL).has_value());
+  const Framing nan_vb{NV_IMAGE_FIT_CONTAIN, ObjectPosition{kNan, 0.5f}, ViewBox{kNan, 0.0f, 0.5f, 0.5f}};
+  const auto nan_p = compute_placement(0.0f, 0.0f, 100.0f, 100.0f, 200.0f, 100.0f, nan_vb);
+  assert(nan_p.has_value() && nan_p->dst_y == 25.0f && nan_p->src_w == 200.0f);
+  const Framing empty{NV_IMAGE_FIT_COVER, ObjectPosition{}, ViewBox{0.0f, 0.0f, 0.0f, 1.0f}};
+  assert(!compute_placement(0.0f, 0.0f, 100.0f, 100.0f, 200.0f, 100.0f, empty).has_value());
 
-  // Float natural dimensions (e.g. odd pixel sizes at dpr > 1: 3x3 @ 2x -> 1.5x1.5, 1x1 @ 2x -> 0.5x0.5).
-  const auto f_none = compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, 1.5f, 1.5f, NV_IMAGE_FIT_NONE);
+  // Float natural dimensions (e.g. odd pixel sizes at dpr > 1: 3x3 @ 2x -> 1.5x1.5).
+  const auto f_none = compute_placement(0.0f, 0.0f, 10.0f, 10.0f, 1.5f, 1.5f, NV_IMAGE_FIT_NONE);
   assert(f_none.has_value());
-  assert(std::fabs(f_none->src_w - 1.5f) < 1e-5f && std::fabs(f_none->src_h - 1.5f) < 1e-5f);
-  assert(std::fabs(f_none->dst_x - 4.25f) < 1e-5f && std::fabs(f_none->dst_w - 1.5f) < 1e-5f);
-
-  const auto f_clip = compute_placement_f(0.0f, 0.0f, 1.0f, 1.0f, 1.5f, 1.5f, NV_IMAGE_FIT_NONE);
+  assert(std::fabs(f_none->src_w - 1.5f) < 1e-5f && std::fabs(f_none->dst_x - 4.25f) < 1e-5f);
+  const auto f_clip = compute_placement(0.0f, 0.0f, 1.0f, 1.0f, 1.5f, 1.5f, NV_IMAGE_FIT_NONE);
   assert(f_clip.has_value());
   assert(std::fabs(f_clip->src_x - 0.25f) < 1e-5f && std::fabs(f_clip->src_w - 1.0f) < 1e-5f);
-  assert(f_clip->src_x + f_clip->src_w <= 1.5f + 1e-5f);
-
-  const auto f_cover = compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, 1.5f, 1.0f, NV_IMAGE_FIT_COVER);
-  assert(f_cover.has_value());
-  assert(std::fabs(f_cover->src_x - 0.25f) < 1e-5f && std::fabs(f_cover->src_w - 1.0f) < 1e-5f);
-  assert(std::fabs(f_cover->src_h - 1.0f) < 1e-5f);
-
-  assert(!compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, 0.0f, 1.5f, NV_IMAGE_FIT_FILL).has_value());
-  assert(!compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, -1.0f, 1.5f, NV_IMAGE_FIT_FILL).has_value());
-  assert(!compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, kNan, 1.5f, NV_IMAGE_FIT_FILL).has_value());
-  assert(!compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, kInf, 1.5f, NV_IMAGE_FIT_FILL).has_value());
 }
 
 void test_scaled_dimensions_and_sampling() {
@@ -109,6 +142,7 @@ void test_scaled_dimensions_and_sampling() {
 
 int main() {
   test_generated_value_sets();
+  test_framing_fixture();
   test_placement_and_overflow_guards();
   test_scaled_dimensions_and_sampling();
   std::puts("nv_media_fit_cxx_test: ok");

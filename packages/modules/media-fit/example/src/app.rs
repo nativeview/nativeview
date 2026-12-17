@@ -170,7 +170,7 @@ pub fn ShowcaseApp() -> impl View {
                             },
                         )
                         Text(
-                            "nativeview-media-fit · compute_placement, unclipped_image_dest_rect, scaling & sampling",
+                            "nativeview-media-fit · compute_placement, framing, scaling & sampling",
                             style: move || {
                                 TypedStyle::new()
                                     .font_size(11.0)

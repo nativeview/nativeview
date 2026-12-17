@@ -132,8 +132,8 @@ pub use loader::{
 pub use nativeview_abi::MemoryPressureLevel;
 pub use nativeview_media_fit::{
     compute_matrix_sampling_flags, compute_placement, compute_placement_scaled,
-    compute_scaled_dimensions, resolve_sampling_mode, unclipped_image_dest_rect, ImageFit,
-    ImagePlacement, ImageSampling, ResolvedSampling,
+    compute_scaled_dimensions, resolve_sampling_mode, Framing, ImageFit, ImagePlacement,
+    ImageSampling, ObjectPosition, ResolvedSampling, ViewBox,
 };
 pub use policy::{
     bucket_bit_index, bucket_from_bit_index, clamp_decode_bucket_to_budget,

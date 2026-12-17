@@ -177,33 +177,6 @@ NvPlatformImage * _Nullable decode_image_data_scaled(
   return take_decoded(res);
 }
 
-void apply_image_fit(NvPlatformImageView * _Nullable v, uint32_t fit, float border_radius, CGSize box_size) {
-  if (!v) return;
-  const BOOL hasR = border_radius > 0.0f;
-#if TARGET_OS_OSX
-  (void)box_size;
-  v.wantsLayer = YES;
-  v.layer.masksToBounds = (fit == NV_IMAGE_FIT_COVER || fit == NV_IMAGE_FIT_NONE ||
-                           fit == NV_IMAGE_FIT_SCALE_DOWN || hasR) ? YES : NO;
-#else
-  if (fit == NV_IMAGE_FIT_COVER) { v.contentMode = UIViewContentModeScaleAspectFill; v.clipsToBounds = YES; }
-  else if (fit == NV_IMAGE_FIT_CONTAIN) { v.contentMode = UIViewContentModeScaleAspectFit; v.clipsToBounds = hasR; }
-  else if (fit == NV_IMAGE_FIT_FILL) { v.contentMode = UIViewContentModeScaleToFill; v.clipsToBounds = hasR; }
-  else if (fit == NV_IMAGE_FIT_NONE) { v.contentMode = UIViewContentModeCenter; v.clipsToBounds = YES; }
-  else {
-    const CGSize img = v.image.size;
-    const CGSize box = (box_size.width > 0.0 && box_size.height > 0.0) ? box_size : v.bounds.size;
-    const auto placement = nv::media_fit::unclipped_image_dest_rect(
-        static_cast<float>(box.width), static_cast<float>(box.height),
-        static_cast<float>(img.width), static_cast<float>(img.height), NV_IMAGE_FIT_SCALE_DOWN);
-    const bool shrunk = placement && ((*placement)[2] < static_cast<float>(img.width) - 0.5f ||
-                                      (*placement)[3] < static_cast<float>(img.height) - 0.5f);
-    v.contentMode = shrunk ? UIViewContentModeScaleAspectFit : UIViewContentModeCenter;
-    v.clipsToBounds = YES;
-  }
-#endif
-}
-
 NvPlatformImage * _Nullable issue_image_request(std::shared_ptr<const ImageRequest> req, ImageSink _Nonnull sink) {
   ImageSink retained = [sink copy];
   void (^on_ready)(NvPlatformImage * _Nullable) = ^(NvPlatformImage * _Nullable image) {

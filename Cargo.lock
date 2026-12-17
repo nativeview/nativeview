@@ -6599,6 +6599,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-store",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
  "serde",
 ]

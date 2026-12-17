@@ -106,20 +106,20 @@ final class NvImagePaintComponentTests: XCTestCase {
 
         let dst = CGRect(x: 10, y: 20, width: 100, height: 50)
         let stretch = try XCTUnwrap(
-            NvImageDrawRect.compute(destination: dst, imageSize: CGSize(width: 200, height: 200), fit: .fill)
+            NvImageDrawRect.compute(destination: dst, imageSize: CGSize(width: 200, height: 200), framing: NvFraming(fit: .fill))
         )
         XCTAssertEqual(stretch.destRect, dst)
         XCTAssertEqual(stretch.drawRect, dst)
 
         let contain = try XCTUnwrap(
-            NvImageDrawRect.compute(destination: dst, imageSize: CGSize(width: 200, height: 200), fit: .contain)
+            NvImageDrawRect.compute(destination: dst, imageSize: CGSize(width: 200, height: 200), framing: NvFraming(fit: .contain))
         )
         XCTAssertEqual(contain.destRect.minX, 35, accuracy: 0.01)
         XCTAssertEqual(contain.destRect.width, 50, accuracy: 0.01)
         XCTAssertEqual(contain.destRect.height, 50, accuracy: 0.01)
 
         let cover = try XCTUnwrap(
-            NvImageDrawRect.compute(destination: dst, imageSize: CGSize(width: 200, height: 200), fit: .cover)
+            NvImageDrawRect.compute(destination: dst, imageSize: CGSize(width: 200, height: 200), framing: NvFraming(fit: .cover))
         )
         XCTAssertEqual(cover.destRect, dst)
         XCTAssertEqual(cover.sourceRect.minY, 50, accuracy: 0.01)
@@ -128,9 +128,19 @@ final class NvImagePaintComponentTests: XCTestCase {
         XCTAssertEqual(cover.drawRect.height, 100, accuracy: 0.01)
 
         let center = try XCTUnwrap(
-            NvImageDrawRect.compute(destination: dst, imageSize: CGSize(width: 40, height: 20), fit: .none_)
+            NvImageDrawRect.compute(destination: dst, imageSize: CGSize(width: 40, height: 20), framing: NvFraming(fit: .none_))
         )
         XCTAssertEqual(center.destRect, CGRect(x: 40, y: 35, width: 40, height: 20))
+
+        // View box (bottom-right quarter) aligned top-left: the whole image is drawn up-left of the box.
+        let crop = try XCTUnwrap(NvImageDrawRect.compute(
+            destination: dst, imageSize: CGSize(width: 200, height: 200),
+            framing: NvFraming(fit: .cover, position: NvObjectPosition(x: 0, y: 0),
+                               viewBox: NvViewBox(x: 0.5, y: 0.5, w: 0.5, h: 0.5))
+        ))
+        XCTAssertEqual(crop.destRect, dst)
+        XCTAssertEqual(crop.sourceRect, CGRect(x: 100, y: 100, width: 100, height: 50))
+        XCTAssertEqual(crop.drawRect, CGRect(x: -90, y: -80, width: 200, height: 200))
     }
 
     @MainActor

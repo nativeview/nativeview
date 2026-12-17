@@ -51,7 +51,8 @@ void test_pure_helpers() {
   // Image placement for every `NV_IMAGE_FIT_*` via shared `nv::media_fit::compute_placement`
   // (100x50 box, 20x20 image).
   const auto place_box = [](uint32_t fit, const Rect& r, uint32_t iw, uint32_t ih) {
-    return nv::media_fit::compute_placement(r.x, r.y, r.width, r.height, iw, ih, fit);
+    return nv::media_fit::compute_placement(r.x, r.y, r.width, r.height, static_cast<float>(iw),
+                                            static_cast<float>(ih), fit);
   };
   const auto dst_of = [](const nv::media_fit::ImagePlacement& p) { return Rect{p.dst_x, p.dst_y, p.dst_w, p.dst_h}; };
   const auto src_of = [](const nv::media_fit::ImagePlacement& p) { return Rect{p.src_x, p.src_y, p.src_w, p.src_h}; };
@@ -72,7 +73,7 @@ void test_pure_helpers() {
   NV_CHECK(none_big && dst_of(*none_big) == box && (src_of(*none_big) == Rect{150.0f, 175.0f, 100.0f, 50.0f}));
   NV_CHECK(!place_box(NV_IMAGE_FIT_COVER, Rect{}, 20u, 20u));
   NV_CHECK(!place_box(NV_IMAGE_FIT_COVER, box, 0u, 20u) &&
-            !nv::media_fit::compute_placement(10.0f, 10.0f, NAN, 50.0f, 20u, 20u, NV_IMAGE_FIT_COVER));
+            !nv::media_fit::compute_placement(10.0f, 10.0f, NAN, 50.0f, 20.0f, 20.0f, NV_IMAGE_FIT_COVER));
 
   // Shadow damage reach: offset + spread + 3 sigma of blur (sigma = blur / 2), outer and painting
   // shadows only (inset and clear ones never reach beyond the box).

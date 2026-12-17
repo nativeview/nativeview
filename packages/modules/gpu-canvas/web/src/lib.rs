@@ -32,7 +32,7 @@ pub fn compute_surface_contain_placement(
     src_w: u32,
     src_h: u32,
 ) -> Option<ImagePlacement> {
-    compute_placement(0.0, 0.0, dst_w, dst_h, src_w, src_h, ImageFit::Contain)
+    compute_placement(0.0, 0.0, dst_w, dst_h, src_w as f32, src_h as f32, ImageFit::Contain)
 }
 
 /// Validates frame dimensions/stride/length against overflow and produces tightly packed RGBA8888

@@ -339,7 +339,7 @@ pub use components::{
     IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
 };
 #[cfg(feature = "image")]
-pub use components::{Image, ImageFit, ImageSampling, ImageSrc};
+pub use components::{Framing, Image, ImageFit, ImageSampling, ImageSrc, ObjectPosition, ViewBox};
 #[cfg(feature = "linking")]
 pub use components::{
     external_link_modifier, link_href_modifier, link_modifier, open_external_url,

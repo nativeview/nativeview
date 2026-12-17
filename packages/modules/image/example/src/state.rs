@@ -459,15 +459,15 @@ mod tests {
     fn scale_down_vs_none_diverge_on_compact_stage() {
         let (cw, ch) = StageShape::Compact.size();
         let (nw, nh) = ImagePreset::LandscapeBands.natural_size();
-        let none_p = compute_placement(0.0, 0.0, cw, ch, u32::from(nw), u32::from(nh), ImageFit::None)
+        let none_p = compute_placement(0.0, 0.0, cw, ch, f32::from(nw), f32::from(nh), ImageFit::None)
             .expect("None placement");
         let sd_p = compute_placement(
             0.0,
             0.0,
             cw,
             ch,
-            u32::from(nw),
-            u32::from(nh),
+            f32::from(nw),
+            f32::from(nh),
             ImageFit::ScaleDown,
         )
         .expect("ScaleDown placement");

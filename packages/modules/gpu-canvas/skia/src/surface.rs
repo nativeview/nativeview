@@ -78,8 +78,8 @@ impl SkiaTableSystem for GpuSurfaceSkiaSystem {
             rect.y,
             rect.width,
             rect.height,
-            eff_w,
-            eff_h,
+            eff_w as f32,
+            eff_h as f32,
             ImageFit::Contain,
         )?;
         Some(ExternalTextureBinding {

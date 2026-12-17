@@ -8,10 +8,12 @@
 #import <AppKit/AppKit.h>
 typedef NSImage NvPlatformImage;
 typedef NSView NvPlatformImageView;
+typedef NSColor NvPlatformColor;
 #else
 #import <UIKit/UIKit.h>
 typedef UIImage NvPlatformImage;
-typedef UIImageView NvPlatformImageView;
+typedef UIView NvPlatformImageView;
+typedef UIColor NvPlatformColor;
 #endif
 
 #include <nv/generated/nv_abi.generated.h>
@@ -30,8 +32,6 @@ struct NvAppleImageCacheCore;
 namespace nv::image::apple {
 
 uint32_t parse_image_fit(std::string_view raw) noexcept;
-void apply_image_fit(NvPlatformImageView * _Nullable image_view, uint32_t fit, float border_radius,
-                     CGSize box_size = CGSizeZero);
 uint16_t quantize_image_bucket(uint32_t px) noexcept;
 uint16_t compute_image_target_bucket(CGSize natural_size, CGSize target_size_px, uint32_t fit) noexcept;
 

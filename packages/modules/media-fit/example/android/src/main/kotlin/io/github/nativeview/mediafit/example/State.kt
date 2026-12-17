@@ -61,15 +61,9 @@ data class ShowcaseState(
             source.height,
             decoded.width,
             decoded.height,
-            fit.value,
+            MediaFitPlacement.Framing.of(fit.value),
         )
-        val unclipped = MediaFitPlacement.unclippedDestRect(
-            containerW,
-            containerH,
-            source.width.toFloat(),
-            source.height.toFloat(),
-            fit.value,
-        )
+        val unclipped = placement?.let { UnclippedRect(it.imageX, it.imageY, it.imageW, it.imageH) }
         val samplingFlags = if (placement != null) {
             MediaFitPlacement.computeMatrixSamplingFlags(
                 placement.srcW,
@@ -98,12 +92,15 @@ data class ShowcaseState(
     }
 }
 
+/** The whole image's rectangle, unclipped (`MediaFitPlacement.Placement.image*`). */
+data class UnclippedRect(val x: Float, val y: Float, val w: Float, val h: Float)
+
 data class FitEvaluation(
     val state: ShowcaseState,
     val decodedWidth: Int,
     val decodedHeight: Int,
     val placement: MediaFitPlacement.Placement?,
-    val unclipped: MediaFitPlacement.Rect?,
+    val unclipped: UnclippedRect?,
     val resolvedSampling: MediaFitPlacement.ResolvedSampling,
     val isExact: Boolean,
     val isMinifying: Boolean,

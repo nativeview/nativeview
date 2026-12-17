@@ -52,6 +52,97 @@ public func computeScaledDimensions(
     }
 }
 
+/// Alignment fractions of fitted content in its box (CSS `object-position`; mirror of Rust `ObjectPosition`).
+public struct NvObjectPosition: Sendable, Equatable {
+    public var x: Float
+    public var y: Float
+
+    public static let center = NvObjectPosition(x: 0.5, y: 0.5)
+
+    public init(x: Float, y: Float) {
+        self.x = x
+        self.y = y
+    }
+
+    /// `self` with non-finite components centered.
+    public var sanitized: NvObjectPosition {
+        NvObjectPosition(x: x.isFinite ? x : 0.5, y: y.isFinite ? y : 0.5)
+    }
+}
+
+/// Framed part of the content as fractions of its natural size (CSS `object-view-box`; mirror of Rust `ViewBox`).
+public struct NvViewBox: Sendable, Equatable {
+    public var x: Float
+    public var y: Float
+    public var w: Float
+    public var h: Float
+
+    public static let full = NvViewBox(x: 0, y: 0, w: 1, h: 1)
+
+    public init(x: Float, y: Float, w: Float, h: Float) {
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+    }
+
+    private var isFinite: Bool { x.isFinite && y.isFinite && w.isFinite && h.isFinite }
+
+    /// Whether `self` frames the whole content (exactly `full`, or any non-finite component).
+    public var isFull: Bool { self == .full || !isFinite }
+
+    /// Framed pixel rect of `(natW, natH)` content; `nil` when it frames nothing.
+    public func resolve(natW: Float, natH: Float) -> (x: Float, y: Float, w: Float, h: Float)? {
+        let vb = isFinite ? self : .full
+        let r = (x: vb.x * natW, y: vb.y * natH, w: vb.w * natW, h: vb.h * natH)
+        guard r.x.isFinite, r.y.isFinite, r.w.isFinite, r.h.isFinite, r.w > 0, r.h > 0 else { return nil }
+        return r
+    }
+
+    /// Decoder target so the framed part fills `(dstW, dstH)` at full resolution.
+    public func decodeTarget(dstW: Float, dstH: Float) -> (w: Float, h: Float) {
+        if isFull || !(w > 0 && h > 0) { return (dstW, dstH) }
+        return (dstW / min(w, 1), dstH / min(h, 1))
+    }
+}
+
+/// Fit + position + view box (mirror of Rust `Framing`).
+public struct NvFraming: Sendable, Equatable {
+    public var fit: NvImageFit
+    public var position: NvObjectPosition
+    public var viewBox: NvViewBox
+
+    public init(fit: NvImageFit, position: NvObjectPosition = .center, viewBox: NvViewBox = .full) {
+        self.fit = fit
+        self.position = position
+        self.viewBox = viewBox
+    }
+
+    /// Whole content, centered: expressible by a platform's built-in scale mode alone.
+    public var isPlain: Bool { viewBox.isFull && position.sanitized == .center }
+
+    func fittedSize(boxW: Float, boxH: Float, contentW cw: Float, contentH ch: Float) -> (w: Float, h: Float) {
+        switch fit {
+        case .fill: return (boxW, boxH)
+        case .contain:
+            let s = min(boxW / cw, boxH / ch)
+            return (cw * s, ch * s)
+        case .cover:
+            let s = max(boxW / cw, boxH / ch)
+            return (cw * s, ch * s)
+        case .none_: return (cw, ch)
+        case .scaleDown:
+            let s = min(min(boxW / cw, boxH / ch), 1)
+            return (cw * s, ch * s)
+        }
+    }
+}
+
+/// Smallest visible extent `NvImagePlacement.compute` draws (mirror of Rust `MIN_VISIBLE`).
+public let minVisible: Float = 1e-4
+
+/// Where framed content lands in its box (mirror of Rust `ImagePlacement`): draw `src*` into
+/// `dst*`, or the whole image into `image*` clipped to `dst*`.
 public struct NvImagePlacement: Sendable, Equatable {
     public let srcX: Float
     public let srcY: Float
@@ -61,10 +152,15 @@ public struct NvImagePlacement: Sendable, Equatable {
     public let dstY: Float
     public let dstW: Float
     public let dstH: Float
+    public let imageX: Float
+    public let imageY: Float
+    public let imageW: Float
+    public let imageH: Float
 
     public init(
         srcX: Float, srcY: Float, srcW: Float, srcH: Float,
-        dstX: Float, dstY: Float, dstW: Float, dstH: Float
+        dstX: Float, dstY: Float, dstW: Float, dstH: Float,
+        imageX: Float, imageY: Float, imageW: Float, imageH: Float
     ) {
         self.srcX = srcX
         self.srcY = srcY
@@ -74,166 +170,78 @@ public struct NvImagePlacement: Sendable, Equatable {
         self.dstY = dstY
         self.dstW = dstW
         self.dstH = dstH
+        self.imageX = imageX
+        self.imageY = imageY
+        self.imageW = imageW
+        self.imageH = imageH
     }
 
     private var allFinite: Bool {
-        srcX.isFinite && srcY.isFinite && srcW.isFinite && srcH.isFinite &&
-        dstX.isFinite && dstY.isFinite && dstW.isFinite && dstH.isFinite
+        [srcX, srcY, srcW, srcH, dstX, dstY, dstW, dstH, imageX, imageY, imageW, imageH].allSatisfy(\.isFinite)
     }
 
-    private static func clamp(_ v: Float, _ lo: Float, _ hi: Float) -> Float {
-        min(max(v, lo), hi)
-    }
-
-    /// Computes exact source crop and destination rect for rendering an `(imgW, imgH)` image into
-    /// `(dstX, dstY, dstW, dstH)` under `fit`. Returns `nil` for invalid or overflowing inputs.
+    /// Frames an `(imgW, imgH)` image into `(dstX, dstY, dstW, dstH)` (mirror of Rust `compute_placement`).
     public static func compute(
-        dstX: Float,
-        dstY: Float,
-        dstW: Float,
-        dstH: Float,
-        imgW: UInt32,
-        imgH: UInt32,
-        fit: NvImageFit
+        dstX: Float, dstY: Float, dstW: Float, dstH: Float,
+        imgW: Float, imgH: Float,
+        framing: NvFraming
     ) -> NvImagePlacement? {
-        guard dstX.isFinite, dstY.isFinite, dstW.isFinite, dstH.isFinite,
-              dstW > 0, dstH > 0, imgW > 0, imgH > 0 else {
+        guard [dstX, dstY, dstW, dstH, imgW, imgH].allSatisfy(\.isFinite),
+              dstW > 0, dstH > 0, imgW > 0, imgH > 0,
+              let c = framing.viewBox.resolve(natW: imgW, natH: imgH) else {
             return nil
         }
-        let iw = Float(imgW)
-        let ih = Float(imgH)
-        let effectiveFit: NvImageFit
-        if fit == .scaleDown {
-            effectiveFit = (iw > dstW || ih > dstH) ? .contain : .none_
-        } else {
-            effectiveFit = fit
-        }
-
-        let placement: NvImagePlacement
-        switch effectiveFit {
-        case .fill:
-            placement = NvImagePlacement(
-                srcX: 0, srcY: 0, srcW: iw, srcH: ih,
-                dstX: dstX, dstY: dstY, dstW: dstW, dstH: dstH
-            )
-        case .contain:
-            let scale = min(dstW / iw, dstH / ih)
-            let outW = max(Float(0), iw * scale)
-            let outH = max(Float(0), ih * scale)
-            placement = NvImagePlacement(
-                srcX: 0, srcY: 0, srcW: iw, srcH: ih,
-                dstX: dstX + (dstW - outW) * 0.5,
-                dstY: dstY + (dstH - outH) * 0.5,
-                dstW: outW,
-                dstH: outH
-            )
-        case .cover:
-            let scale = max(dstW / iw, dstH / ih)
-            let srcW = clamp(dstW / scale, 0, iw)
-            let srcH = clamp(dstH / scale, 0, ih)
-            placement = NvImagePlacement(
-                srcX: (iw - srcW) * 0.5,
-                srcY: (ih - srcH) * 0.5,
-                srcW: srcW,
-                srcH: srcH,
-                dstX: dstX,
-                dstY: dstY,
-                dstW: dstW,
-                dstH: dstH
-            )
-        case .none_, .scaleDown:
-            let unclippedX = dstX + (dstW - iw) * 0.5
-            let unclippedY = dstY + (dstH - ih) * 0.5
-            let clipX0 = max(unclippedX, dstX)
-            let clipY0 = max(unclippedY, dstY)
-            let clipX1 = min(unclippedX + iw, dstX + dstW)
-            let clipY1 = min(unclippedY + ih, dstY + dstH)
-            let visW = clipX1 - clipX0
-            let visH = clipY1 - clipY0
-            guard visW > 0, visH > 0, visW.isFinite, visH.isFinite else {
-                return nil
-            }
-            placement = NvImagePlacement(
-                srcX: clamp(clipX0 - unclippedX, 0, iw),
-                srcY: clamp(clipY0 - unclippedY, 0, ih),
-                srcW: min(visW, iw),
-                srcH: min(visH, ih),
-                dstX: clipX0,
-                dstY: clipY0,
-                dstW: visW,
-                dstH: visH
-            )
-        }
-        return placement.allFinite ? placement : nil
+        let (fw, fh) = framing.fittedSize(boxW: dstW, boxH: dstH, contentW: c.w, contentH: c.h)
+        let pos = framing.position.sanitized
+        let ux = dstX + (dstW - fw) * pos.x
+        let uy = dstY + (dstH - fh) * pos.y
+        let sx = fw / c.w
+        let sy = fh / c.h
+        let imageX = ux - c.x * sx
+        let imageY = uy - c.y * sy
+        let imageW = imgW * sx
+        let imageH = imgH * sy
+        let x0 = max(max(dstX, ux), imageX)
+        let y0 = max(max(dstY, uy), imageY)
+        let x1 = min(min(dstX + dstW, ux + fw), imageX + imageW)
+        let y1 = min(min(dstY + dstH, uy + fh), imageY + imageH)
+        let visW = x1 - x0
+        let visH = y1 - y0
+        guard visW > minVisible, visH > minVisible else { return nil }
+        let srcX = min(max((x0 - imageX) / sx, 0), imgW)
+        let srcY = min(max((y0 - imageY) / sy, 0), imgH)
+        let p = NvImagePlacement(
+            srcX: srcX, srcY: srcY,
+            srcW: min(max(visW / sx, 0), imgW - srcX), srcH: min(max(visH / sy, 0), imgH - srcY),
+            dstX: x0, dstY: y0, dstW: visW, dstH: visH,
+            imageX: imageX, imageY: imageY, imageW: imageW, imageH: imageH
+        )
+        return p.allFinite && p.srcW > 0 && p.srcH > 0 ? p : nil
     }
 
-    /// Computes source crop and destination rect for a downscaled `(decW, decH)` texture whose
-    /// original natural size is `(natW, natH)`.
+    /// `compute` for a downscaled `(decW, decH)` texture of a `(natW, natH)` image: layout uses the
+    /// natural size, `src*` decoded texture pixels.
     public static func computeScaled(
-        dstX: Float,
-        dstY: Float,
-        dstW: Float,
-        dstH: Float,
-        natW: UInt32,
-        natH: UInt32,
-        decW: UInt32,
-        decH: UInt32,
-        fit: NvImageFit
+        dstX: Float, dstY: Float, dstW: Float, dstH: Float,
+        natW: UInt32, natH: UInt32, decW: UInt32, decH: UInt32,
+        framing: NvFraming
     ) -> NvImagePlacement? {
         guard decW > 0, decH > 0,
-              let base = compute(dstX: dstX, dstY: dstY, dstW: dstW, dstH: dstH, imgW: natW, imgH: natH, fit: fit) else {
+              let base = compute(dstX: dstX, dstY: dstY, dstW: dstW, dstH: dstH,
+                                 imgW: Float(natW), imgH: Float(natH), framing: framing) else {
             return nil
         }
-        if decW == natW && decH == natH {
-            return base
-        }
-        let sx = Float(decW) / Float(natW)
-        let sy = Float(decH) / Float(natH)
+        if decW == natW && decH == natH { return base }
         let dw = Float(decW)
         let dh = Float(decH)
-        let srcX = clamp(base.srcX * sx, 0, dw)
-        let srcY = clamp(base.srcY * sy, 0, dh)
-        let srcW = clamp(base.srcW * sx, 0, dw - srcX)
-        let srcH = clamp(base.srcH * sy, 0, dh - srcY)
-        let scaled = NvImagePlacement(
-            srcX: srcX, srcY: srcY, srcW: srcW, srcH: srcH,
-            dstX: base.dstX, dstY: base.dstY, dstW: base.dstW, dstH: base.dstH
+        let sx = dw / Float(natW)
+        let sy = dh / Float(natH)
+        let srcX = min(base.srcX * sx, dw)
+        let srcY = min(base.srcY * sy, dh)
+        return NvImagePlacement(
+            srcX: srcX, srcY: srcY, srcW: min(base.srcW * sx, dw - srcX), srcH: min(base.srcH * sy, dh - srcY),
+            dstX: base.dstX, dstY: base.dstY, dstW: base.dstW, dstH: base.dstH,
+            imageX: base.imageX, imageY: base.imageY, imageW: base.imageW, imageH: base.imageH
         )
-        return scaled.allFinite ? scaled : nil
-    }
-
-    public static func unclippedDestRect(
-        dstW: Float, dstH: Float, natW: Float, natH: Float, fit: NvImageFit
-    ) -> (x: Float, y: Float, w: Float, h: Float)? {
-        guard dstW.isFinite, dstH.isFinite, natW.isFinite, natH.isFinite,
-              dstW > 0, dstH > 0, natW > 0, natH > 0 else {
-            return nil
-        }
-        let w: Float
-        let h: Float
-        switch fit {
-        case .fill:
-            w = dstW
-            h = dstH
-        case .contain:
-            let s = min(dstW / natW, dstH / natH)
-            w = natW * s
-            h = natH * s
-        case .cover:
-            let s = max(dstW / natW, dstH / natH)
-            w = natW * s
-            h = natH * s
-        case .none_:
-            w = natW
-            h = natH
-        case .scaleDown:
-            let s = min(min(dstW / natW, dstH / natH), 1.0)
-            w = natW * s
-            h = natH * s
-        }
-        let x = (dstW - w) * 0.5
-        let y = (dstH - h) * 0.5
-        guard x.isFinite, y.isFinite, w.isFinite, h.isFinite else { return nil }
-        return (x, y, w, h)
     }
 }

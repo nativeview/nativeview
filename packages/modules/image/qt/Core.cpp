@@ -63,7 +63,7 @@ QImage decode_image(const nv::image::ImageSource& src) {
   return img.isNull() ? QImage() : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
 }
 
-bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image, QRectF& out_dst,
+bool image_fit_rects(const nv::media_fit::Framing& framing, const QRectF& box, const QSizeF& image, QRectF& out_dst,
                      QRectF& out_src) noexcept {
   constexpr double kMaxDim = static_cast<double>(std::numeric_limits<uint32_t>::max());
   constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
@@ -76,10 +76,10 @@ bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image, QRectF
       image.width() > kMaxDim || image.height() > kMaxDim) {
     return false;
   }
-  const auto placed = nv::media_fit::compute_placement_f(
+  const auto placed = nv::media_fit::compute_placement(
       static_cast<float>(box.x()), static_cast<float>(box.y()), static_cast<float>(box.width()),
       static_cast<float>(box.height()), static_cast<float>(image.width()),
-      static_cast<float>(image.height()), fit);
+      static_cast<float>(image.height()), framing);
   if (!placed) return false;
   out_dst = QRectF(placed->dst_x, placed->dst_y, placed->dst_w, placed->dst_h);
   out_src = QRectF(placed->src_x, placed->src_y, placed->src_w, placed->src_h);
@@ -96,8 +96,8 @@ QImage tinted_image(const QImage& image, const QColor& tint) {
   return out;
 }
 
-bool paint_image(QPainter& p, const QRectF& box, const QImage& image, uint8_t fit,
-                 uint8_t sampling) {
+bool paint_image(QPainter& p, const QRectF& box, const QImage& image,
+                 const nv::media_fit::Framing& framing, uint8_t sampling) {
   if (!p.isActive() || image.isNull() || image.width() <= 0 || image.height() <= 0) return false;
   if (!std::isfinite(box.x()) || !std::isfinite(box.y()) || !std::isfinite(box.width()) ||
       !std::isfinite(box.height()) || box.width() <= 0.0 || box.height() <= 0.0) {
@@ -119,8 +119,8 @@ bool paint_image(QPainter& p, const QRectF& box, const QImage& image, uint8_t fi
   // logical dimensions or overshoot `[0, image.width()] x [0, image.height()]`.
   const auto placed = nv::media_fit::compute_placement(
       static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bw),
-      static_cast<float>(bh), static_cast<uint32_t>(image.width()),
-      static_cast<uint32_t>(image.height()), fit);
+      static_cast<float>(bh), static_cast<float>(image.width()),
+      static_cast<float>(image.height()), framing);
   if (!placed) return false;
   const QRectF dst(static_cast<qreal>(placed->dst_x) / dpr,
                    static_cast<qreal>(placed->dst_y) / dpr,
@@ -295,7 +295,7 @@ bool QtImagePaintComponent::paint(nv::qt::QtPaintContext& ctx, uint32_t node_id,
   }
   return paint_image(*ctx.painter,
                      QRectF(content_rect.x, content_rect.y, content_rect.width, content_rect.height),
-                     it->second.image, entry->fit, entry->sampling);
+                     it->second.image, entry->framing, entry->sampling);
 }
 
 QImage QtImagePaintComponent::resolved_image_for(uint32_t node_id) const {

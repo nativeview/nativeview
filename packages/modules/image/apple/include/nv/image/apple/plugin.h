@@ -8,13 +8,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Native view for `nv.image` nodes: CoreGraphics-drawn `NSView` on macOS (honoring
-/// `nv::media_fit`, tint, sampling interpolation, and rounded clip) and `UIImageView` on UIKit.
+/// Native view for `nv.image` nodes: draws `image` framed by `nv::media_fit` (fit, position,
+/// view box), tinted by `contentTintColor`, with the row's sampling and rounded clip — through
+/// CoreGraphics on macOS and `CALayer` contents on UIKit.
 @interface NvAppleImageView : NvPlatformImageView
-#if TARGET_OS_OSX
 @property (nonatomic, strong, nullable) NvPlatformImage *image;
-@property (nonatomic, strong, nullable) NSColor *contentTintColor;
-#endif
+@property (nonatomic, strong, nullable) NvPlatformColor *contentTintColor;
 @end
 
 NS_ASSUME_NONNULL_END

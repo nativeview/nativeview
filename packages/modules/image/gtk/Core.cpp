@@ -1,4 +1,5 @@
-// `nv.image` GTK4 `NativeViewComponent` plugin (`GtkPicture` + `GtkTextureLruCache`).
+// `nv.image` GTK4 `NativeViewComponent` plugin (`GtkPicture` showing a framed paintable +
+// `GtkTextureLruCache`).
 #include <nv/image/gtk/component.hpp>
 
 #include <nv/gtk/host.hpp>
@@ -10,6 +11,7 @@
 #include <nv/host/urls.hpp>
 #include <nv/image/cache_guard.hpp>
 #include <nv/image/cache_abi.h>
+#include <nv/image/gtk/paintable.hpp>
 
 #include <algorithm>
 #include <string>
@@ -68,18 +70,6 @@ GdkTexture* decode_url(std::string_view uri) {
   if (err != nullptr) g_clear_error(&err);
   return tex;
 }
-
-#if GTK_CHECK_VERSION(4, 8, 0)
-GtkContentFit content_fit(uint8_t fit) noexcept {
-  switch (fit) {
-    case NV_IMAGE_FIT_CONTAIN: return GTK_CONTENT_FIT_CONTAIN;
-    case NV_IMAGE_FIT_FILL: return GTK_CONTENT_FIT_FILL;
-    case NV_IMAGE_FIT_NONE:
-    case NV_IMAGE_FIT_SCALE_DOWN: return GTK_CONTENT_FIT_SCALE_DOWN;
-    default: return GTK_CONTENT_FIT_COVER;
-  }
-}
-#endif
 
 }  // namespace
 
@@ -244,6 +234,12 @@ void GtkImageComponent::mount_batch(nv::gtk::GtkNativeSyncContext&, const host::
     const auto role = static_cast<GtkAccessibleRole>(host::tag_subtag(item.tag));
     GtkWidget* w = GTK_WIDGET(g_object_new(GTK_TYPE_PICTURE, "accessible-role", role, nullptr));
     gtk_picture_set_can_shrink(GTK_PICTURE(w), TRUE);
+    // The framed paintable places the texture itself; the picture hands it the whole widget box.
+#if GTK_CHECK_VERSION(4, 8, 0)
+    gtk_picture_set_content_fit(GTK_PICTURE(w), GTK_CONTENT_FIT_FILL);
+#else
+    gtk_picture_set_keep_aspect_ratio(GTK_PICTURE(w), FALSE);
+#endif
     *item.handle = w;
     mounted_needs_texture_.insert(item.id);
   }
@@ -262,9 +258,8 @@ void GtkImageComponent::sync_batch(nv::gtk::GtkNativeSyncContext& ctx, const hos
     GtkWidget* w = *item.handle;
     const auto* entry = state_.find(item.id);
     if (entry == nullptr) continue;
-#if GTK_CHECK_VERSION(4, 8, 0)
-    gtk_picture_set_content_fit(GTK_PICTURE(w), content_fit(entry->fit));
-#endif
+    const bool nearest = entry->sampling == NV_IMAGE_SAMPLING_NEAREST;
+    framed_paintable_set(gtk_picture_get_paintable(GTK_PICTURE(w)), entry->framing, nearest);
     if (ctx.host != nullptr) {
       const auto role = static_cast<GtkAccessibleRole>(subtag(scene, tables, item.index));
       const bool has_explicit_label =
@@ -283,13 +278,14 @@ void GtkImageComponent::sync_batch(nv::gtk::GtkNativeSyncContext& ctx, const hos
         entry->empty() ? nullptr : cache_.get(entry->source_view(), entry->cache_key_view());
     if (tex != nullptr && entry->tint.has_value()) {
       GdkTexture* tinted = tint_texture(tex, *entry->tint);
-      gtk_picture_set_paintable(GTK_PICTURE(w), tinted != nullptr ? GDK_PAINTABLE(tinted) : nullptr);
+      GdkPaintable* framed = tinted != nullptr ? framed_paintable_new(tinted, entry->framing, nearest) : nullptr;
+      gtk_picture_set_paintable(GTK_PICTURE(w), framed);
+      if (framed != nullptr) g_object_unref(framed);
       if (tinted != nullptr) g_object_unref(tinted);
-    } else {
-      GdkPaintable* paintable = tex != nullptr ? GDK_PAINTABLE(tex) : nullptr;
-      if (gtk_picture_get_paintable(GTK_PICTURE(w)) != paintable) {
-        gtk_picture_set_paintable(GTK_PICTURE(w), paintable);
-      }
+    } else if (framed_paintable_texture(gtk_picture_get_paintable(GTK_PICTURE(w))) != tex) {
+      GdkPaintable* framed = tex != nullptr ? framed_paintable_new(tex, entry->framing, nearest) : nullptr;
+      gtk_picture_set_paintable(GTK_PICTURE(w), framed);
+      if (framed != nullptr) g_object_unref(framed);
     }
   }
 }

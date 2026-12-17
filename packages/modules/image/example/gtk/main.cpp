@@ -78,7 +78,7 @@ bool paint_texture_to_cairo(cairo_t* cr, double bx, double by, double bw, double
 
   const auto placed = nv::media_fit::compute_placement(
       static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bw),
-      static_cast<float>(bh), static_cast<uint32_t>(tw), static_cast<uint32_t>(th), fit);
+      static_cast<float>(bh), static_cast<float>(tw), static_cast<float>(th), fit);
   if (!placed || placed->src_w <= 0.0f || placed->src_h <= 0.0f || placed->dst_w <= 0.0f ||
       placed->dst_h <= 0.0f) {
     return false;

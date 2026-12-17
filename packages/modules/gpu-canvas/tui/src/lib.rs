@@ -286,8 +286,8 @@ fn fit_cell_rect(
         0.0,
         dst_w_px,
         dst_h_px,
-        src_w,
-        src_h,
+        src_w as f32,
+        src_h as f32,
         ImageFit::Contain,
     ) else {
         return inner;

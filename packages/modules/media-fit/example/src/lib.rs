@@ -1,7 +1,7 @@
 //! Standalone interactive `nativeview-media-fit` showcase exercising [`nativeview_media_fit::ImageFit`],
 //! [`nativeview_media_fit::ImageSampling`], [`nativeview_media_fit::compute_placement`],
 //! [`nativeview_media_fit::compute_placement_scaled`],
-//! [`nativeview_media_fit::unclipped_image_dest_rect`],
+//! [`nativeview_media_fit::Framing`],
 //! [`nativeview_media_fit::compute_scaled_dimensions`],
 //! [`nativeview_media_fit::compute_matrix_sampling_flags`], and
 //! [`nativeview_media_fit::resolve_sampling_mode`] across Skia desktop and Web/WASM.

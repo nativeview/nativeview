@@ -122,9 +122,8 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
               )
         else { return }
 
-        let fit = NativeViewMediaFit.NvImageFit(
-            rawValue: table.enumValue(row, NvImageTables.Image.fit) ?? 0
-        ) ?? .cover
+        let framing = Self.framing(table, row)
+        let fit = framing.fit
         let sampling = NativeViewMediaFit.NvImageSampling(
             rawValue: table.enumValue(row, NvImageTables.Image.sampling) ?? 0
         ) ?? .auto
@@ -132,7 +131,8 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
 
         let rect = paintContext.rect
         let scale = paintContext.displayScale
-        let targetPx = CGSize(width: rect.width * scale, height: rect.height * scale)
+        let target = framing.viewBox.decodeTarget(dstW: Float(rect.width * scale), dstH: Float(rect.height * scale))
+        let targetPx = CGSize(width: CGFloat(target.w), height: CGFloat(target.h))
         let onDecoded: (@Sendable () -> Void)? = paintContext.asyncAllowed
             ? paintContext.store.makeComponentRepaintTrigger()
             : nil
@@ -152,21 +152,10 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
         }
 
         guard let decoded,
-              let unclipped = NativeViewMediaFit.NvImagePlacement.unclippedDestRect(
-                  dstW: Float(rect.width),
-                  dstH: Float(rect.height),
-                  natW: Float(decoded.naturalSize.width),
-                  natH: Float(decoded.naturalSize.height),
-                  fit: fit
-              )
+              let placed = NvImageDrawRect.compute(destination: rect, imageSize: decoded.naturalSize, framing: framing)
         else { return }
 
-        let drawRect = CGRect(
-            x: rect.minX + CGFloat(unclipped.x),
-            y: rect.minY + CGFloat(unclipped.y),
-            width: CGFloat(unclipped.w),
-            height: CGFloat(unclipped.h)
-        )
+        let drawRect = placed.drawRect
         let physW = drawRect.width * scale
         let physH = drawRect.height * scale
         let decW = CGFloat(decoded.image.width)
@@ -186,6 +175,7 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
         let clipShape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         var imageCtx = context
         imageCtx.clip(to: clipShape)
+        imageCtx.clip(to: Path(placed.destRect))
         var swiftImage = Image(decorative: decoded.image, scale: 1).interpolation(interpolation)
         if let tintColor = NvSceneRenderer.color(tint) {
             swiftImage = swiftImage.renderingMode(.template)
@@ -195,5 +185,20 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
         } else {
             imageCtx.draw(swiftImage, in: drawRect)
         }
+    }
+
+    /// The row's framing (`fit`, `position_*`, `view_*`).
+    static func framing(_ table: TableReader, _ row: Int) -> NativeViewMediaFit.NvFraming {
+        let f = { (spec: FieldSpec, fallback: Float) in table.f32(row, spec) ?? fallback }
+        return NativeViewMediaFit.NvFraming(
+            fit: NativeViewMediaFit.NvImageFit(rawValue: table.enumValue(row, NvImageTables.Image.fit) ?? 0) ?? .cover,
+            position: NativeViewMediaFit.NvObjectPosition(
+                x: f(NvImageTables.Image.positionX, 0.5), y: f(NvImageTables.Image.positionY, 0.5)
+            ),
+            viewBox: NativeViewMediaFit.NvViewBox(
+                x: f(NvImageTables.Image.viewX, 0), y: f(NvImageTables.Image.viewY, 0),
+                w: f(NvImageTables.Image.viewW, 1), h: f(NvImageTables.Image.viewH, 1)
+            )
+        )
     }
 }

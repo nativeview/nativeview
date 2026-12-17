@@ -249,7 +249,7 @@ impl TuiTableSystem for CameraTuiSystem {
                 };
                 let dst_w_px = f32::from(stage.width) * cell_aspect;
                 let dst_h_px = f32::from(stage.height);
-                let p = compute_placement(0.0, 0.0, dst_w_px, dst_h_px, ori_w, ori_h, fit)?;
+                let p = compute_placement(0.0, 0.0, dst_w_px, dst_h_px, ori_w as f32, ori_h as f32, fit)?;
                 let wx = (p.src_x.floor().max(0.0) as u32).min(ori_w.saturating_sub(1));
                 let wy = (p.src_y.floor().max(0.0) as u32).min(ori_h.saturating_sub(1));
                 let ww = (p.src_w.round().max(1.0) as u32).min(ori_w.saturating_sub(wx).max(1));

@@ -46,11 +46,21 @@ constexpr ChangeFlags& operator|=(ChangeFlags& a, ChangeFlags b) noexcept {
   return (flags & mask) != ChangeFlags::None;
 }
 
+/// The `nv.image` row's framing (`fit`, `position_*`, `view_*`).
+[[nodiscard]] inline media_fit::Framing read_framing(const host::TableReader& table, uint32_t row) noexcept {
+  const auto f = [&](host::FieldSpec spec, float fallback) { return table.f32(row, spec).value_or(fallback); };
+  return media_fit::Framing{
+      table.bits(row, NV_TABLE_IMAGE_FIT).value_or(NV_IMAGE_FIT_COVER),
+      media_fit::ObjectPosition{f(NV_TABLE_IMAGE_POSITION_X, 0.5f), f(NV_TABLE_IMAGE_POSITION_Y, 0.5f)},
+      media_fit::ViewBox{f(NV_TABLE_IMAGE_VIEW_X, 0.0f), f(NV_TABLE_IMAGE_VIEW_Y, 0.0f),
+                         f(NV_TABLE_IMAGE_VIEW_W, 1.0f), f(NV_TABLE_IMAGE_VIEW_H, 1.0f)}};
+}
+
 class ImagePaintState {
  public:
   struct Entry {
     uint32_t resource_id = 0u;
-    uint8_t fit = NV_IMAGE_FIT_COVER;
+    media_fit::Framing framing{};
     uint8_t sampling = NV_IMAGE_SAMPLING_AUTO;
     std::optional<uint32_t> tint;
     bool has_source = false;
@@ -111,7 +121,7 @@ class ImagePaintState {
         return;
       }
       const uint32_t src_id = table.resource(*row, NV_TABLE_IMAGE_SRC).value_or(0u);
-      const uint8_t fit = static_cast<uint8_t>(table.bits(*row, NV_TABLE_IMAGE_FIT).value_or(0u));
+      const media_fit::Framing framing = read_framing(table, *row);
       const uint8_t sampling =
           static_cast<uint8_t>(table.bits(*row, NV_TABLE_IMAGE_SAMPLING).value_or(0u));
       const auto raw_tint = table.color(*row, NV_TABLE_IMAGE_TINT);
@@ -127,11 +137,11 @@ class ImagePaintState {
       Entry& e = it->second;
 
       ChangeFlags changes = ChangeFlags::None;
-      if (inserted || e.fit != fit || e.sampling != sampling || e.alt != alt) changes |= ChangeFlags::Props;
+      if (inserted || e.framing != framing || e.sampling != sampling || e.alt != alt) changes |= ChangeFlags::Props;
       if (e.tint != tint) changes |= ChangeFlags::Tint;
       const bool id_changed = inserted || e.resource_id != src_id;
       e.resource_id = src_id;
-      e.fit = fit;
+      e.framing = framing;
       e.sampling = sampling;
       e.tint = tint;
       if (e.alt != alt) e.alt.assign(alt);

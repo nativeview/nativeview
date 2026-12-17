@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::Key64;
-use nativeview_media_fit::{ImageFit, ImageSampling};
+use nativeview_media_fit::{Framing, ImageFit, ImageSampling, ObjectPosition, ViewBox};
 use nativeview_store::{
     read_bytes_words, read_str_words_unchecked, validate_bytes_words, validate_str_words,
     write_bytes_words, write_str_words, FlatResource, NodeStore, NvTable, Res, ResourceId,
@@ -110,7 +110,11 @@ impl FlatResource for ImageSrc {
     }
 }
 
-/// Image node table (`nv.image`, 7 words).
+/// Image node table (`nv.image`, 13 words).
+///
+/// `fit`, `position_*` and `view_*` together are the image's [`Framing`] (CSS `object-fit`,
+/// `object-position`, `object-view-box`); read and write them as one value with
+/// [`ImageRef::framing`] / [`ImageMut::framing`].
 #[derive(NvTable)]
 #[nv_table(
     name = "nv.image",
@@ -142,9 +146,70 @@ pub struct Image {
     /// Optional intrinsic height hint in px (`None` = unknown).
     #[effect(measure)]
     pub intrinsic_height: Option<u16>,
+    /// Horizontal alignment fraction of the fitted image ([`ObjectPosition::x`]).
+    #[effect(paint)]
+    #[default(0.5)]
+    pub position_x: f32,
+    /// Vertical alignment fraction of the fitted image ([`ObjectPosition::y`]).
+    #[effect(paint)]
+    #[default(0.5)]
+    pub position_y: f32,
+    /// Left edge of the framed part, as a fraction of the natural width ([`ViewBox::x`]).
+    #[effect(paint)]
+    pub view_x: f32,
+    /// Top edge of the framed part, as a fraction of the natural height ([`ViewBox::y`]).
+    #[effect(paint)]
+    pub view_y: f32,
+    /// Width of the framed part, as a fraction of the natural width ([`ViewBox::w`]).
+    #[effect(paint)]
+    #[default(1.0)]
+    pub view_w: f32,
+    /// Height of the framed part, as a fraction of the natural height ([`ViewBox::h`]).
+    #[effect(paint)]
+    #[default(1.0)]
+    pub view_h: f32,
 }
 
-const _: () = assert!(Image::DESC.words() == 7);
+const _: () = assert!(Image::DESC.words() == 13);
+
+impl ImageRef<'_> {
+    /// The row's [`Framing`]: `fit`, `position_*` and `view_*`.
+    #[inline]
+    pub fn framing(&self) -> Framing {
+        Framing::new(self.fit())
+            .with_position(ObjectPosition::new(self.position_x(), self.position_y()))
+            .with_view_box(ViewBox::new(self.view_x(), self.view_y(), self.view_w(), self.view_h()))
+    }
+}
+
+impl ImageMut<'_> {
+    /// Writes `framing` into `fit`, `position_*` and `view_*`.
+    #[inline]
+    #[must_use]
+    pub fn framing(self, framing: Framing) -> Self {
+        let (p, v) = (framing.position, framing.view_box);
+        self.fit(framing.fit)
+            .position_x(p.x)
+            .position_y(p.y)
+            .view_x(v.x)
+            .view_y(v.y)
+            .view_w(v.w)
+            .view_h(v.h)
+    }
+}
+
+impl ImageValue {
+    /// `self` with `framing` written into `fit`, `position_*` and `view_*`.
+    #[inline]
+    #[must_use]
+    pub fn with_framing(mut self, framing: Framing) -> Self {
+        let (p, v) = (framing.position, framing.view_box);
+        self.fit = framing.fit;
+        (self.position_x, self.position_y) = (p.x, p.y);
+        (self.view_x, self.view_y, self.view_w, self.view_h) = (v.x, v.y, v.w, v.h);
+        self
+    }
+}
 
 /// Reads an `nv.res.image_src` flat resource from `store` (`0`-alloc).
 #[inline]
@@ -164,7 +229,7 @@ mod tests {
     fn image_table_wire_layout_and_roundtrip() {
         assert_eq!(Image::DESC.name, "nv.image");
         assert_eq!(Image::DESC.key, Key64::of("nv.image"));
-        assert_eq!(Image::DESC.words(), 7, "Image must stay 7 words (28 bytes)");
+        assert_eq!(Image::DESC.words(), 13, "Image must stay 13 words (52 bytes)");
         assert_eq!(ImageSrc::KIND, Key64::of("nv.res.image_src"));
 
         let mut store = NodeStore::new();
@@ -185,6 +250,7 @@ mod tests {
         };
         let row = store.try_row::<Image>(n).expect("image row");
         assert_eq!(row.fit(), ImageFit::Contain);
+        assert_eq!(row.framing(), Framing::new(ImageFit::Contain));
         assert_eq!(row.sampling(), ImageSampling::Auto);
         assert_eq!(row.intrinsic_width(), Some(320));
         assert_eq!(row.intrinsic_height(), Some(180));
@@ -207,6 +273,16 @@ mod tests {
             assert_eq!(updated.sampling(), mode);
             assert_eq!(updated.fit(), ImageFit::Contain);
         }
+
+        let cropped = Framing::new(ImageFit::Cover)
+            .with_position(ObjectPosition::new(0.2, 0.8))
+            .with_view_box(ViewBox::from_px(10.0, 20.0, 30.0, 40.0, 320.0, 180.0));
+        let mut tx = store.tx();
+        tx.edit::<Image>(n).framing(cropped);
+        tx.commit_into(&mut changes);
+        let row = store.try_row::<Image>(n).expect("cropped row");
+        assert_eq!(row.framing(), cropped);
+        assert_eq!(row.sampling(), ImageSampling::Auto, "framing leaves other fields alone");
     }
 
     #[test]
@@ -252,7 +328,13 @@ mod tests {
                 tint: Some(Rgba::new(0x11, 0x22, 0x33, 0xCC)),
                 intrinsic_width: Some(48),
                 intrinsic_height: Some(32),
-            };
+                ..ImageValue::default()
+            }
+            .with_framing(
+                Framing::new(ImageFit::ScaleDown)
+                    .with_position(ObjectPosition::BOTTOM_RIGHT)
+                    .with_view_box(ViewBox::grid_cell(4, 2, 1, 1)),
+            );
             encoded_row.write(&mut tx, n_encoded);
 
             let empty_row = ImageValue {
@@ -263,6 +345,7 @@ mod tests {
                 tint: None,
                 intrinsic_width: None,
                 intrinsic_height: None,
+                ..ImageValue::default()
             };
             empty_row.write(&mut tx, n_empty);
 
@@ -272,6 +355,14 @@ mod tests {
 
         let enc = store.try_row::<Image>(n_encoded).expect("encoded image row");
         assert_eq!(enc.alt(), "badge");
+        assert_eq!(
+            enc.framing(),
+            Framing::new(ImageFit::ScaleDown)
+                .with_position(ObjectPosition::BOTTOM_RIGHT)
+                .with_view_box(ViewBox::new(0.25, 0.5, 0.25, 0.5))
+        );
+        let plain = store.try_row::<Image>(n_empty).expect("empty image row");
+        assert_eq!(plain.framing(), Framing::new(ImageFit::None), "defaults frame the whole image, centered");
         assert_eq!(enc.fit(), ImageFit::ScaleDown);
         assert_eq!(enc.sampling(), ImageSampling::Nearest);
         assert_eq!(enc.tint(), Some(Rgba::new(0x11, 0x22, 0x33, 0xCC)));

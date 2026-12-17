@@ -12,107 +12,80 @@ import io.github.nativeview.mediafit.generated.NvMediaFitValues.ImageSampling;
 import org.junit.jupiter.api.Test;
 
 final class MediaFitPlacementTest {
+    private static boolean near(float a, float b) {
+        return Math.abs(a - b) <= 2e-3f * Math.max(1f, Math.abs(b));
+    }
+
+    /** Replays the Rust-blessed {@code tests/golden/framing.txt} cases (cross-language parity). */
     @Test
-    void computeCoversAllFiveFitModes() {
-        // FILL: stretches full source to exact destination rect.
-        final MediaFitPlacement.Placement fill =
-                MediaFitPlacement.compute(10f, 20f, 340f, 192f, 360, 640, ImageFit.FILL);
-        assertEquals(new MediaFitPlacement.Placement(0f, 0f, 360f, 640f, 10f, 20f, 340f, 192f), fill);
-
-        // CONTAIN: letterboxes portrait image inside landscape box.
-        final MediaFitPlacement.Placement contain =
-                MediaFitPlacement.compute(0f, 0f, 340f, 192f, 360, 640, ImageFit.CONTAIN);
-        assertNotNull(contain);
-        assertEquals(0f, contain.srcX, 0.001f);
-        assertEquals(0f, contain.srcY, 0.001f);
-        assertEquals(360f, contain.srcW, 0.001f);
-        assertEquals(640f, contain.srcH, 0.001f);
-        assertEquals(116f, contain.dstX, 0.01f);
-        assertEquals(0f, contain.dstY, 0.01f);
-        assertEquals(108f, contain.dstW, 0.01f);
-        assertEquals(192f, contain.dstH, 0.01f);
-
-        // Direct COVER: fills destination box and center-crops excess source pixels.
-        final MediaFitPlacement.Placement cover =
-                MediaFitPlacement.compute(10f, 20f, 100f, 100f, 200, 100, ImageFit.COVER);
-        assertEquals(new MediaFitPlacement.Placement(50f, 0f, 100f, 100f, 10f, 20f, 100f, 100f), cover);
-
-        // SCALE_DOWN when image fits inside box: acts as NONE (centered, unscaled).
-        final MediaFitPlacement.Placement scaleDownSmall =
-                MediaFitPlacement.compute(0f, 0f, 340f, 192f, 96, 96, ImageFit.SCALE_DOWN);
-        assertEquals(new MediaFitPlacement.Placement(0f, 0f, 96f, 96f, 122f, 48f, 96f, 96f), scaleDownSmall);
-
-        // SCALE_DOWN when image is oversized: acts identically to CONTAIN.
-        final MediaFitPlacement.Placement scaleDownLarge =
-                MediaFitPlacement.compute(0f, 0f, 340f, 192f, 360, 640, ImageFit.SCALE_DOWN);
-        assertEquals(contain, scaleDownLarge);
-
-        // NONE with oversized image: clips to destination bounds and crops centered source window.
-        final MediaFitPlacement.Placement noneClip =
-                MediaFitPlacement.compute(0f, 0f, 180f, 260f, 640, 360, ImageFit.NONE);
-        assertEquals(new MediaFitPlacement.Placement(230f, 50f, 180f, 260f, 0f, 0f, 180f, 260f), noneClip);
+    void framingFixtureMatchesRust() throws java.io.IOException {
+        final java.nio.file.Path fixture = java.nio.file.Paths.get("..", "tests", "golden", "framing.txt");
+        int cases = 0;
+        for (String line : java.nio.file.Files.readAllLines(fixture)) {
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            final String[] halves = line.split("\\|");
+            final String[] in = halves[0].trim().split(" ");
+            final String[] out = halves[1].trim().split(" ");
+            final float[] v = new float[in.length];
+            for (int i = 0; i < in.length; i++) v[i] = Float.parseFloat(in[i]);
+            final MediaFitPlacement.Framing framing =
+                    new MediaFitPlacement.Framing((int) v[6], v[7], v[8], v[9], v[10], v[11], v[12]);
+            final MediaFitPlacement.Placement p = MediaFitPlacement.compute(v[0], v[1], v[2], v[3], v[4], v[5], framing);
+            if (out[0].equals("none")) {
+                assertNull(p, line);
+            } else {
+                assertNotNull(p, line);
+                final float[] got = p.values();
+                for (int i = 0; i < 12; i++) {
+                    final float want = Float.parseFloat(out[i]);
+                    assertTrue(near(got[i], want), "[" + i + "] " + got[i] + " != " + want + ": " + line);
+                }
+            }
+            cases++;
+        }
+        assertTrue(cases >= 90, "fixture cases: " + cases);
     }
 
     @Test
-    void computeAndComputeScaledRejectInvalidAndOverflowInputs() {
-        // Zero / negative / NaN / Inf destination and image dimensions.
-        assertNull(MediaFitPlacement.compute(0f, 0f, 0f, 100f, 100, 100, ImageFit.COVER));
-        assertNull(MediaFitPlacement.compute(0f, 0f, 100f, 0f, 100, 100, ImageFit.COVER));
-        assertNull(MediaFitPlacement.compute(0f, 0f, -10f, 100f, 100, 100, ImageFit.FILL));
-        assertNull(MediaFitPlacement.compute(0f, 0f, 100f, -10f, 100, 100, ImageFit.CONTAIN));
-        assertNull(MediaFitPlacement.compute(0f, 0f, 100f, 100f, 0, 100, ImageFit.COVER));
-        assertNull(MediaFitPlacement.compute(0f, 0f, 100f, 100f, 100, -5, ImageFit.COVER));
-        assertNull(MediaFitPlacement.compute(Float.NaN, 0f, 100f, 100f, 100, 100, ImageFit.FILL));
-        assertNull(MediaFitPlacement.compute(0f, Float.POSITIVE_INFINITY, 100f, 100f, 100, 100, ImageFit.FILL));
-        assertNull(MediaFitPlacement.compute(0f, 0f, Float.NaN, 100f, 100, 100, ImageFit.CONTAIN));
-        assertNull(MediaFitPlacement.compute(0f, 0f, 100f, Float.NEGATIVE_INFINITY, 100, 100, ImageFit.NONE));
+    void computeFramesViewBoxesPositionsAndRejectsInvalidInputs() {
+        final MediaFitPlacement.Placement cover = MediaFitPlacement.compute(
+                10f, 20f, 100f, 100f, 200f, 100f, MediaFitPlacement.Framing.of(ImageFit.COVER));
+        assertEquals(new MediaFitPlacement.Placement(50f, 0f, 100f, 100f, 10f, 20f, 100f, 100f, -40f, 20f, 200f, 100f), cover);
+        final MediaFitPlacement.Framing half =
+                new MediaFitPlacement.Framing(ImageFit.COVER, 0f, 0.5f, 0.5f, 0f, 0.5f, 1f);
+        final MediaFitPlacement.Placement right = MediaFitPlacement.compute(0f, 0f, 100f, 50f, 200f, 100f, half);
+        assertNotNull(right);
+        assertEquals(100f, right.srcX);
+        assertEquals(-100f, right.imageX);
+        assertFalse(half.isPlain());
+        assertTrue(MediaFitPlacement.Framing.of(ImageFit.FILL).isPlain());
+        assertTrue(new MediaFitPlacement.Framing(ImageFit.FILL, Float.NaN, 0.5f, Float.NaN, 0f, 1f, 1f).isPlain());
+        assertEquals(400f, half.decodeTarget(200f, 100f)[0]);
+        assertEquals(100f, half.decodeTarget(200f, 100f)[1]);
 
-        // Finite-input overflow guards must return null rather than NaN/+Inf.
-        for (int fit : new int[] {ImageFit.NONE, ImageFit.CONTAIN, ImageFit.SCALE_DOWN}) {
-            assertNull(MediaFitPlacement.compute(Float.MAX_VALUE, 0f, Float.MAX_VALUE, 100f, 100, 100, fit));
-        }
-        assertNull(MediaFitPlacement.compute(Float.MAX_VALUE, Float.MAX_VALUE, 1e-30f, 1e-30f, 10, 10, ImageFit.NONE));
-
-        final MediaFitPlacement.Placement extremeCover =
-                MediaFitPlacement.compute(0f, 0f, Float.MAX_VALUE, 1e-30f, 1, 1, ImageFit.COVER);
-        assertNotNull(extremeCover);
-        assertTrue(Float.isFinite(extremeCover.srcW) && Float.isFinite(extremeCover.srcH));
-
-        // computeScaled decoded-dimension guards.
-        assertNull(MediaFitPlacement.computeScaled(0f, 0f, 100f, 100f, 400, 200, 0, 100, ImageFit.COVER));
-        assertNull(MediaFitPlacement.computeScaled(0f, 0f, 100f, 100f, 400, 200, 100, -1, ImageFit.COVER));
+        final MediaFitPlacement.Framing fill = MediaFitPlacement.Framing.of(ImageFit.FILL);
+        assertNull(MediaFitPlacement.compute(Float.NaN, 0f, 100f, 100f, 10f, 10f, fill));
+        assertNull(MediaFitPlacement.compute(0f, Float.POSITIVE_INFINITY, 100f, 100f, 10f, 10f, fill));
+        assertNull(MediaFitPlacement.compute(0f, 0f, 0f, 100f, 10f, 10f, fill));
+        assertNull(MediaFitPlacement.compute(0f, 0f, 100f, 100f, 0f, 10f, fill));
+        assertNull(MediaFitPlacement.compute(Float.MAX_VALUE, 0f, Float.MAX_VALUE, 100f, 100f, 100f,
+                MediaFitPlacement.Framing.of(ImageFit.CONTAIN)));
+        assertNull(MediaFitPlacement.compute(0f, 0f, 100f, 100f, 10f, 10f,
+                new MediaFitPlacement.Framing(ImageFit.COVER, 0.5f, 0.5f, 0f, 0f, 0f, 1f)));
     }
 
     @Test
     void computeScaledMapsSourceCoordinatesIntoDecodedTexture() {
-        // 360x640 natural -> 144x256 decoded (0.4x) rendered COVER into 340x192.
-        final MediaFitPlacement.Dimensions d = MediaFitPlacement.computeScaledDimensions(360, 640, 256);
-        assertEquals(new MediaFitPlacement.Dimensions(144, 256), d);
-
+        final MediaFitPlacement.Framing cover = MediaFitPlacement.Framing.of(ImageFit.COVER);
         final MediaFitPlacement.Placement scaled =
-                MediaFitPlacement.computeScaled(0f, 0f, 340f, 192f, 360, 640, d.width, d.height, ImageFit.COVER);
+                MediaFitPlacement.computeScaled(0f, 0f, 100f, 100f, 400, 200, 200, 100, cover);
         assertNotNull(scaled);
-        final float expectedBaseSrcH = 192f / (340f / 360f);
-        final float expectedBaseSrcY = (640f - expectedBaseSrcH) * 0.5f;
-        final float sy = 256f / 640f;
-        assertEquals(0f, scaled.srcX, 0.001f);
-        assertEquals(expectedBaseSrcY * sy, scaled.srcY, 0.001f);
-        assertEquals(144f, scaled.srcW, 0.001f);
-        assertEquals(expectedBaseSrcH * sy, scaled.srcH, 0.001f);
-        assertEquals(0f, scaled.dstX, 0.001f);
-        assertEquals(0f, scaled.dstY, 0.001f);
-        assertEquals(340f, scaled.dstW, 0.001f);
-        assertEquals(192f, scaled.dstH, 0.001f);
-
-        // Exact-ratio sanity check: 400x200 -> 200x100 into 100x100 COVER.
-        final MediaFitPlacement.Placement half =
-                MediaFitPlacement.computeScaled(5f, 10f, 100f, 100f, 400, 200, 200, 100, ImageFit.COVER);
-        assertEquals(new MediaFitPlacement.Placement(50f, 0f, 100f, 100f, 5f, 10f, 100f, 100f), half);
-
-        // Identity decoded == natural returns exact base placement.
-        final MediaFitPlacement.Placement same =
-                MediaFitPlacement.computeScaled(5f, 10f, 100f, 100f, 200, 100, 200, 100, ImageFit.COVER);
-        assertEquals(MediaFitPlacement.compute(5f, 10f, 100f, 100f, 200, 100, ImageFit.COVER), same);
+        assertEquals(50f, scaled.srcX);
+        assertEquals(100f, scaled.srcW);
+        assertEquals(100f, scaled.srcH);
+        assertEquals(-50f, scaled.imageX);
+        assertNull(MediaFitPlacement.computeScaled(0f, 0f, 100f, 100f, 400, 200, 0, 100, cover));
+        assertNull(MediaFitPlacement.computeScaled(0f, 0f, 100f, 100f, 0, 200, 10, 100, cover));
     }
 
     @Test
@@ -135,46 +108,6 @@ final class MediaFitPlacementTest {
         // Extreme aspect ratio preserves 1-px floor on minor axis in both orientations.
         assertEquals(new MediaFitPlacement.Dimensions(64, 1), MediaFitPlacement.computeScaledDimensions(10000, 1, 64));
         assertEquals(new MediaFitPlacement.Dimensions(1, 64), MediaFitPlacement.computeScaledDimensions(1, 10000, 64));
-    }
-
-    @Test
-    void unclippedDestRectCoversAllFiveModesAndInvalidInputs() {
-        assertEquals(
-                new MediaFitPlacement.Rect(0f, 0f, 100f, 60f),
-                MediaFitPlacement.unclippedDestRect(100f, 60f, 200f, 100f, ImageFit.FILL));
-        assertEquals(
-                new MediaFitPlacement.Rect(0f, 25f, 100f, 50f),
-                MediaFitPlacement.unclippedDestRect(100f, 100f, 200f, 100f, ImageFit.CONTAIN));
-        assertEquals(
-                new MediaFitPlacement.Rect(-50f, 0f, 200f, 100f),
-                MediaFitPlacement.unclippedDestRect(100f, 100f, 200f, 100f, ImageFit.COVER));
-        assertEquals(
-                new MediaFitPlacement.Rect(-100f, -50f, 300f, 200f),
-                MediaFitPlacement.unclippedDestRect(100f, 100f, 300f, 200f, ImageFit.NONE));
-        assertEquals(
-                new MediaFitPlacement.Rect(30f, 40f, 40f, 20f),
-                MediaFitPlacement.unclippedDestRect(100f, 100f, 40f, 20f, ImageFit.NONE));
-        assertEquals(
-                new MediaFitPlacement.Rect(0f, 25f, 100f, 50f),
-                MediaFitPlacement.unclippedDestRect(100f, 100f, 200f, 100f, ImageFit.SCALE_DOWN));
-        assertEquals(
-                new MediaFitPlacement.Rect(30f, 40f, 40f, 20f),
-                MediaFitPlacement.unclippedDestRect(100f, 100f, 40f, 20f, ImageFit.SCALE_DOWN));
-
-        // Zero, negative, non-finite, and overflowing inputs return null.
-        assertNull(MediaFitPlacement.unclippedDestRect(0f, 100f, 50f, 50f, ImageFit.COVER));
-        assertNull(MediaFitPlacement.unclippedDestRect(100f, 0f, 50f, 50f, ImageFit.COVER));
-        assertNull(MediaFitPlacement.unclippedDestRect(100f, 100f, 0f, 50f, ImageFit.COVER));
-        assertNull(MediaFitPlacement.unclippedDestRect(-10f, 100f, 50f, 50f, ImageFit.COVER));
-        assertNull(MediaFitPlacement.unclippedDestRect(100f, -10f, 50f, 50f, ImageFit.CONTAIN));
-        assertNull(MediaFitPlacement.unclippedDestRect(100f, 100f, -50f, 50f, ImageFit.FILL));
-        assertNull(MediaFitPlacement.unclippedDestRect(100f, 100f, 50f, -50f, ImageFit.NONE));
-        assertNull(MediaFitPlacement.unclippedDestRect(Float.NaN, 100f, 50f, 50f, ImageFit.COVER));
-        assertNull(MediaFitPlacement.unclippedDestRect(100f, 100f, Float.POSITIVE_INFINITY, 50f, ImageFit.NONE));
-        assertNull(MediaFitPlacement.unclippedDestRect(Float.NEGATIVE_INFINITY, 100f, 50f, 50f, ImageFit.COVER));
-        assertNull(MediaFitPlacement.unclippedDestRect(100f, 100f, 50f, Float.NEGATIVE_INFINITY, ImageFit.CONTAIN));
-        assertNull(MediaFitPlacement.unclippedDestRect(Float.MAX_VALUE, 100f, 1e-30f, 50f, ImageFit.COVER));
-        assertNull(MediaFitPlacement.unclippedDestRect(Float.MAX_VALUE, Float.MAX_VALUE, 1e-30f, 1e-30f, ImageFit.CONTAIN));
     }
 
     @Test
@@ -284,29 +217,25 @@ final class MediaFitPlacementTest {
         assertNotEquals(d1, "Dimensions");
         assertTrue(d1.toString().contains("144") && d1.toString().contains("256"));
 
-        final MediaFitPlacement.Rect r1 = new MediaFitPlacement.Rect(1f, 2f, 3f, 4f);
-        final MediaFitPlacement.Rect r2 = new MediaFitPlacement.Rect(1f, 2f, 3f, 4f);
-        final MediaFitPlacement.Rect r3 = new MediaFitPlacement.Rect(1f, 2f, 3f, 5f);
-        assertEquals(r1, r1);
-        assertEquals(r1, r2);
-        assertEquals(r1.hashCode(), r2.hashCode());
-        assertNotEquals(r1, r3);
-        assertNotEquals(r1, null);
-        assertNotEquals(r1, d1);
-        assertTrue(r1.toString().contains("x=1.0") && r1.toString().contains("h=4.0"));
-
         final MediaFitPlacement.Placement p1 =
-                new MediaFitPlacement.Placement(1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f);
+                new MediaFitPlacement.Placement(1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f, 10f, 11f, 12f);
         final MediaFitPlacement.Placement p2 =
-                new MediaFitPlacement.Placement(1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f);
+                new MediaFitPlacement.Placement(1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f, 10f, 11f, 12f);
         final MediaFitPlacement.Placement p3 =
-                new MediaFitPlacement.Placement(1f, 2f, 3f, 4f, 5f, 6f, 7f, 9f);
+                new MediaFitPlacement.Placement(1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f, 10f, 11f, 13f);
         assertEquals(p1, p1);
         assertEquals(p1, p2);
         assertEquals(p1.hashCode(), p2.hashCode());
         assertNotEquals(p1, p3);
         assertNotEquals(p1, null);
-        assertNotEquals(p1, r1);
-        assertTrue(p1.toString().contains("srcX=1.0") && p1.toString().contains("dstH=8.0"));
+        assertNotEquals(p1, d1);
+        assertTrue(p1.toString().contains("1.0") && p1.toString().contains("12.0"));
+
+        final MediaFitPlacement.Framing f1 = new MediaFitPlacement.Framing(ImageFit.COVER, 0f, 1f, 0.25f, 0f, 0.5f, 1f);
+        final MediaFitPlacement.Framing f2 = new MediaFitPlacement.Framing(ImageFit.COVER, 0f, 1f, 0.25f, 0f, 0.5f, 1f);
+        assertEquals(f1, f2);
+        assertEquals(f1.hashCode(), f2.hashCode());
+        assertNotEquals(f1, MediaFitPlacement.Framing.of(ImageFit.COVER));
+        assertTrue(f1.toString().contains("fit=0"));
     }
 }

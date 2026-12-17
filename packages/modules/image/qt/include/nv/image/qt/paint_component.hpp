@@ -27,17 +27,17 @@ namespace nv::image_qt {
 [[nodiscard]] QImage decode_image(const nv::image::ImageSource& src);
 
 /// Destination and source rects of an image of `image` logical size drawn into `box` with
-/// `NV_IMAGE_FIT_*` `fit` (delegating to `nv::media_fit::compute_placement`); `false` when
-/// nothing is visible.
-[[nodiscard]] bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image,
+/// `framing` (a bare `NV_IMAGE_FIT_*` converts; delegates to `nv::media_fit::compute_placement`);
+/// `false` when nothing is visible.
+[[nodiscard]] bool image_fit_rects(const nv::media_fit::Framing& framing, const QRectF& box, const QSizeF& image,
                                    QRectF& out_dst, QRectF& out_src) noexcept;
 
 /// `image` recolored with `tint` (alpha kept), as for `nv.image.tint`.
 [[nodiscard]] QImage tinted_image(const QImage& image, const QColor& tint);
 
-/// Paints `image` into `box` with `fit` and `sampling`.
-bool paint_image(QPainter& p, const QRectF& box, const QImage& image, uint8_t fit,
-                 uint8_t sampling = NV_IMAGE_SAMPLING_AUTO);
+/// Paints `image` into `box` with `framing` and `sampling`.
+bool paint_image(QPainter& p, const QRectF& box, const QImage& image,
+                 const nv::media_fit::Framing& framing, uint8_t sampling = NV_IMAGE_SAMPLING_AUTO);
 
 class NvQtImageCache {
  public:

@@ -2,6 +2,7 @@
 library;
 
 export 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart';
+export 'src/framing.dart';
 export 'src/nv_image_cache_policy.generated.dart';
 export 'src/policy.dart';
 export 'src/source.dart';

@@ -75,7 +75,7 @@ impl SkiaTableSystem for CameraSkiaSystem {
         let quarter_turns = row.orientation_lock().quarter_turns();
         let (eff_w, eff_h) = query.acquire_oriented_size(texture_id, quarter_turns)?;
         let fit = row.fit().to_image_fit();
-        let p = compute_placement(rect.x, rect.y, rect.width, rect.height, eff_w, eff_h, fit)?;
+        let p = compute_placement(rect.x, rect.y, rect.width, rect.height, eff_w as f32, eff_h as f32, fit)?;
         Some(ExternalTextureBinding {
             texture_id,
             rects: TextureRects {

@@ -93,15 +93,9 @@ public final class ShowcaseModel: ObservableObject {
             natH: nat.height,
             decW: decoded.width,
             decH: decoded.height,
-            fit: fit
+            framing: NvFraming(fit: fit)
         )
-        let unclipped = NvImagePlacement.unclippedDestRect(
-            dstW: box.width,
-            dstH: box.height,
-            natW: Float(nat.width),
-            natH: Float(nat.height),
-            fit: fit
-        )
+        let unclipped = placement.map { (x: $0.imageX, y: $0.imageY, w: $0.imageW, h: $0.imageH) }
         let isExact: Bool
         let isMinifying: Bool
         if let p = placement {

@@ -17,5 +17,7 @@ if(PROJECT_IS_TOP_LEVEL)
     target_compile_options(nv_media_fit_cxx_test PRIVATE -Wall -Wextra -Werror)
   endif()
   target_link_libraries(nv_media_fit_cxx_test PRIVATE nv::media_fit_cxx)
+  target_compile_definitions(nv_media_fit_cxx_test PRIVATE
+    NV_MEDIA_FIT_FRAMING_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../tests/golden/framing.txt")
   add_test(NAME media_fit_cxx_test COMMAND nv_media_fit_cxx_test)
 endif()

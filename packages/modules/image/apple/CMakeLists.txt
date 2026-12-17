@@ -11,6 +11,7 @@ nv_define_apple_view_module(
     Sources/NativeViewAppleImageCore/remote_asset.m
     Cache.mm
     Plugin.mm
+    View.mm
   PUBLIC_INCLUDES
     Sources/NativeViewAppleImageCore/include
     ../cxx/include

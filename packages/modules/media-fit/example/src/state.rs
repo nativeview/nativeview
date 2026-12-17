@@ -4,7 +4,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_media_fit::{
     ImageFit, ImagePlacement, ImageSampling, ResolvedSampling, compute_matrix_sampling_flags,
     compute_placement, compute_placement_scaled, compute_scaled_dimensions, resolve_sampling_mode,
-    unclipped_image_dest_rect,
+    Framing, ObjectPosition,
 };
 
 /// Dark slate stage backdrop so letterbox/pillarbox margins stay visually unmistakable.
@@ -369,49 +369,25 @@ impl FitEvaluation {
             dst_y: 0.0,
             dst_w: container_w,
             dst_h: container_h,
+            image_x: 0.0,
+            image_y: 0.0,
+            image_w: container_w,
+            image_h: container_h,
         };
-        let base_placement = compute_placement(
-            0.0, 0.0, container_w, container_h, nat_w, nat_h, params.fit,
-        )
-        .unwrap_or(fallback);
-
-        let placement = ImagePlacement {
-            src_x: (nat_w as f32 - base_placement.src_w) * ax,
-            src_y: (nat_h as f32 - base_placement.src_h) * ay,
-            src_w: base_placement.src_w,
-            src_h: base_placement.src_h,
-            dst_x: (container_w - base_placement.dst_w) * ax,
-            dst_y: (container_h - base_placement.dst_h) * ay,
-            dst_w: base_placement.dst_w,
-            dst_h: base_placement.dst_h,
-        };
+        let (nw, nh) = (nat_w as f32, nat_h as f32);
+        let base_placement = compute_placement(0.0, 0.0, container_w, container_h, nw, nh, params.fit)
+            .unwrap_or(fallback);
+        // The anchor is the framing's position (CSS `object-position`).
+        let framing = Framing::new(params.fit).with_position(ObjectPosition::new(ax, ay));
+        let placement = compute_placement(0.0, 0.0, container_w, container_h, nw, nh, framing)
+            .unwrap_or(fallback);
 
         let (dec_w, dec_h) = compute_scaled_dimensions(nat_w, nat_h, params.decode_cap.max_edge());
-        let base_scaled = compute_placement_scaled(
-            0.0, 0.0, container_w, container_h, nat_w, nat_h, dec_w, dec_h, params.fit,
+        let scaled_placement = compute_placement_scaled(
+            0.0, 0.0, container_w, container_h, nat_w, nat_h, dec_w, dec_h, framing,
         )
         .unwrap_or(placement);
-        let scaled_placement = ImagePlacement {
-            src_x: (dec_w as f32 - base_scaled.src_w) * ax,
-            src_y: (dec_h as f32 - base_scaled.src_h) * ay,
-            src_w: base_scaled.src_w,
-            src_h: base_scaled.src_h,
-            dst_x: placement.dst_x,
-            dst_y: placement.dst_y,
-            dst_w: base_scaled.dst_w,
-            dst_h: base_scaled.dst_h,
-        };
-
-        let base_unclipped = unclipped_image_dest_rect(
-            container_w, container_h, nat_w as f32, nat_h as f32, params.fit,
-        )
-        .unwrap_or([0.0, 0.0, container_w, container_h]);
-        let unclipped_rect = [
-            (container_w - base_unclipped[2]) * ax,
-            (container_h - base_unclipped[3]) * ay,
-            base_unclipped[2],
-            base_unclipped[3],
-        ];
+        let unclipped_rect = [placement.image_x, placement.image_y, placement.image_w, placement.image_h];
 
         let scale_x = if placement.src_w > 0.0 { placement.dst_w / placement.src_w } else { 1.0 };
         let scale_y = if placement.src_h > 0.0 { placement.dst_h / placement.src_h } else { 1.0 };
@@ -452,7 +428,7 @@ impl FitEvaluation {
             all_finite && dst_in_bounds && src_in_bounds && aspect_ok && center_matches && parse_ok;
 
         let map_fit = compute_placement(
-            0.0, 0.0, SOURCE_MAP_MAX_W, SOURCE_MAP_MAX_H, nat_w, nat_h, ImageFit::Contain,
+            0.0, 0.0, SOURCE_MAP_MAX_W, SOURCE_MAP_MAX_H, nw, nh, ImageFit::Contain,
         )
         .unwrap_or(fallback);
         let map_w = map_fit.dst_w.round().max(1.0);

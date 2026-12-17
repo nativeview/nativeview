@@ -161,7 +161,7 @@ pub use crate::components::{
     IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
 };
 #[cfg(feature = "image")]
-pub use crate::components::{Image, ImageFit, ImageSampling, ImageSrc};
+pub use crate::components::{Framing, Image, ImageFit, ImageSampling, ImageSrc, ObjectPosition, ViewBox};
 #[cfg(feature = "linking")]
 pub use crate::components::{
     external_link_modifier, link_href_modifier, link_modifier, open_external_url,

@@ -1,37 +1,49 @@
-//! Pure aspect-preserving [`ImageFit`] placement, dimension scaling, and [`ImageSampling`]
+//! Pure [`Framing`] placement, dimension scaling, and [`ImageSampling`]
 //! resolution math. Zero platform or layout-engine dependencies.
 
-use crate::{ImageFit, ImageSampling};
+use crate::{Framing, ImageSampling};
 
-/// Source-to-destination mapping produced by [`compute_placement`] / [`compute_placement_scaled`]
-/// for a given [`ImageFit`].
+/// Where framed content lands in its box, from [`compute_placement`] /
+/// [`compute_placement_scaled`].
+///
+/// Hosts that can sample a source sub-rectangle draw `src_*` into `dst_*`. Hosts that can only
+/// draw a whole image (a layer's contents, an image matrix) draw it into `image_*` and clip to
+/// `dst_*`; both produce the same pixels.
 ///
 /// # Examples
 ///
 /// ```rust
 /// use nativeview_media_fit::{compute_placement, ImageFit};
 ///
-/// let p = compute_placement(10.0, 20.0, 100.0, 100.0, 200, 100, ImageFit::Contain).unwrap();
+/// let p = compute_placement(10.0, 20.0, 100.0, 100.0, 200.0, 100.0, ImageFit::Contain).unwrap();
 /// assert_eq!((p.dst_x, p.dst_y, p.dst_w, p.dst_h), (10.0, 45.0, 100.0, 50.0));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImagePlacement {
-    /// Left offset in source image pixels.
+    /// Left offset of the sampled source region, in source image pixels.
     pub src_x: f32,
-    /// Top offset in source image pixels.
+    /// Top offset of the sampled source region, in source image pixels.
     pub src_y: f32,
-    /// Width of the sampled source region in pixels.
+    /// Width of the sampled source region, in source image pixels.
     pub src_w: f32,
-    /// Height of the sampled source region in pixels.
+    /// Height of the sampled source region, in source image pixels.
     pub src_h: f32,
-    /// Left coordinate of the destination rectangle in layout space.
+    /// Left coordinate of the visible destination rectangle (inside the box) in layout space.
     pub dst_x: f32,
-    /// Top coordinate of the destination rectangle in layout space.
+    /// Top coordinate of the visible destination rectangle in layout space.
     pub dst_y: f32,
-    /// Width of the destination rectangle in layout space.
+    /// Width of the visible destination rectangle in layout space.
     pub dst_w: f32,
-    /// Height of the destination rectangle in layout space.
+    /// Height of the visible destination rectangle in layout space.
     pub dst_h: f32,
+    /// Left coordinate of the whole image, unclipped, in layout space.
+    pub image_x: f32,
+    /// Top coordinate of the whole image, unclipped, in layout space.
+    pub image_y: f32,
+    /// Width of the whole image, unclipped, in layout space.
+    pub image_w: f32,
+    /// Height of the whole image, unclipped, in layout space.
+    pub image_h: f32,
 }
 
 /// Computes aspect-preserving target dimensions for scaling `(nat_w, nat_h)` down to `max_edge`
@@ -67,185 +79,95 @@ pub const fn compute_scaled_dimensions(nat_w: u32, nat_h: u32, max_edge: u32) ->
     }
 }
 
-/// Computes the unclipped destination rect `[dst_x, dst_y, dst_w, dst_h]` relative to a `(dw, dh)`
-/// box for an image with natural size `(nw, nh)` under `fit`.
-///
-/// Unlike [`compute_placement`], `ImageFit::Cover` and oversized `ImageFit::None` extend outside
-/// `(0, 0, dw, dh)` so hosts drawing the full source image inside a clipped box never stretch or
-/// require a separate source-crop rect.
-///
-/// # Examples
-///
-/// ```rust
-/// use nativeview_media_fit::{unclipped_image_dest_rect, ImageFit};
-///
-/// assert_eq!(
-///     unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::Cover),
-///     Some([-50.0, 0.0, 200.0, 100.0]),
-/// );
-/// ```
-#[inline]
-pub fn unclipped_image_dest_rect(
-    dw: f32,
-    dh: f32,
-    nw: f32,
-    nh: f32,
-    fit: ImageFit,
-) -> Option<[f32; 4]> {
-    if !dw.is_finite()
-        || !dh.is_finite()
-        || !nw.is_finite()
-        || !nh.is_finite()
-        || dw <= 0.0
-        || dh <= 0.0
-        || nw <= 0.0
-        || nh <= 0.0
-    {
-        return None;
-    }
-    let (w, h) = match fit {
-        ImageFit::Fill => (dw, dh),
-        ImageFit::Contain => {
-            let s = (dw / nw).min(dh / nh);
-            (nw * s, nh * s)
-        }
-        ImageFit::Cover => {
-            let s = (dw / nw).max(dh / nh);
-            (nw * s, nh * s)
-        }
-        ImageFit::None => (nw, nh),
-        ImageFit::ScaleDown => {
-            let s = (dw / nw).min(dh / nh).min(1.0);
-            (nw * s, nh * s)
-        }
-    };
-    let rect = [(dw - w) * 0.5, (dh - h) * 0.5, w, h];
-    rect.iter().all(|v| v.is_finite()).then_some(rect)
-}
+/// Smallest visible extent (layout units) [`compute_placement`] draws; thinner slivers are
+/// rounding noise from content that only touches the box.
+pub const MIN_VISIBLE: f32 = 1e-4;
 
-/// Computes exact source crop and destination rect for rendering an `(img_w, img_h)` image into
-/// `(dst_x, dst_y, dst_w, dst_h)` under `fit`. The resulting destination rectangle is guaranteed
-/// to lie inside `(dst_x, dst_y, dst_w, dst_h)`.
+/// Frames an `(img_w, img_h)` image into the box `(dst_x, dst_y, dst_w, dst_h)` under `framing`
+/// (an [`ImageFit`](crate::ImageFit) alone, or a full [`Framing`]).
+///
+/// The view box is scaled by the fit, aligned by the position, and clipped to the box. `None` when
+/// any input is non-finite or not positive, when the view box frames nothing, or when no pixel of
+/// the image lands inside the box.
 ///
 /// # Examples
 ///
 /// ```rust
-/// use nativeview_media_fit::{compute_placement, ImageFit};
+/// use nativeview_media_fit::{compute_placement, Framing, ImageFit, ObjectPosition, ViewBox};
 ///
-/// let p = compute_placement(0.0, 0.0, 100.0, 100.0, 200, 100, ImageFit::Cover).unwrap();
+/// let p = compute_placement(0.0, 0.0, 100.0, 100.0, 200.0, 100.0, ImageFit::Cover).unwrap();
 /// assert_eq!((p.src_x, p.src_w, p.dst_w), (50.0, 100.0, 100.0));
+///
+/// // The right half of the image, aligned left.
+/// let framing = Framing::new(ImageFit::Cover)
+///     .with_view_box(ViewBox::new(0.5, 0.0, 0.5, 1.0))
+///     .with_position(ObjectPosition::LEFT);
+/// let p = compute_placement(0.0, 0.0, 100.0, 50.0, 200.0, 100.0, framing).unwrap();
+/// assert_eq!((p.src_x, p.src_w, p.src_h), (100.0, 100.0, 50.0));
+/// assert_eq!((p.image_x, p.image_w), (-100.0, 200.0));
 /// ```
 pub fn compute_placement(
     dst_x: f32,
     dst_y: f32,
     dst_w: f32,
     dst_h: f32,
-    img_w: u32,
-    img_h: u32,
-    fit: ImageFit,
+    img_w: f32,
+    img_h: f32,
+    framing: impl Into<Framing>,
 ) -> Option<ImagePlacement> {
-    if !dst_x.is_finite()
-        || !dst_y.is_finite()
-        || !dst_w.is_finite()
-        || !dst_h.is_finite()
+    let framing = framing.into();
+    if ![dst_x, dst_y, dst_w, dst_h, img_w, img_h].iter().all(|v| v.is_finite())
         || dst_w <= 0.0
         || dst_h <= 0.0
-        || img_w == 0
-        || img_h == 0
+        || img_w <= 0.0
+        || img_h <= 0.0
     {
         return None;
     }
-    let iw = img_w as f32;
-    let ih = img_h as f32;
-
-    let effective_fit = match fit {
-        ImageFit::ScaleDown => {
-            if iw > dst_w || ih > dst_h {
-                ImageFit::Contain
-            } else {
-                ImageFit::None
-            }
-        }
-        other => other,
+    let [cx, cy, cw, ch] = framing.view_box.resolve(img_w, img_h)?;
+    let (fw, fh) = framing.fitted_size(dst_w, dst_h, cw, ch);
+    let pos = framing.position.sanitized();
+    // The framed part's rectangle and the whole image's, both unclipped.
+    let (ux, uy) = (dst_x + (dst_w - fw) * pos.x, dst_y + (dst_h - fh) * pos.y);
+    let (sx, sy) = (fw / cw, fh / ch);
+    let (image_x, image_y, image_w, image_h) = (ux - cx * sx, uy - cy * sy, img_w * sx, img_h * sy);
+    // Visible = box ∩ framed part ∩ image.
+    let x0 = dst_x.max(ux).max(image_x);
+    let y0 = dst_y.max(uy).max(image_y);
+    let x1 = (dst_x + dst_w).min(ux + fw).min(image_x + image_w);
+    let y1 = (dst_y + dst_h).min(uy + fh).min(image_y + image_h);
+    let (vis_w, vis_h) = (x1 - x0, y1 - y0);
+    // Edges that merely touch leave a rounding-noise sliver; count it as nothing visible.
+    if !(vis_w > MIN_VISIBLE && vis_h > MIN_VISIBLE) {
+        return None;
+    }
+    // `max(0).min(hi)` rather than `clamp`: NaN from overflowed inputs must not panic.
+    let src_x = ((x0 - image_x) / sx).max(0.0).min(img_w);
+    let src_y = ((y0 - image_y) / sy).max(0.0).min(img_h);
+    let p = ImagePlacement {
+        src_x,
+        src_y,
+        src_w: (vis_w / sx).max(0.0).min(img_w - src_x),
+        src_h: (vis_h / sy).max(0.0).min(img_h - src_y),
+        dst_x: x0,
+        dst_y: y0,
+        dst_w: vis_w,
+        dst_h: vis_h,
+        image_x,
+        image_y,
+        image_w,
+        image_h,
     };
-
-    let p = match effective_fit {
-        ImageFit::Fill => ImagePlacement {
-            src_x: 0.0,
-            src_y: 0.0,
-            src_w: iw,
-            src_h: ih,
-            dst_x,
-            dst_y,
-            dst_w,
-            dst_h,
-        },
-        ImageFit::Contain => {
-            let scale = (dst_w / iw).min(dst_h / ih);
-            let out_w = (iw * scale).max(0.0);
-            let out_h = (ih * scale).max(0.0);
-            ImagePlacement {
-                src_x: 0.0,
-                src_y: 0.0,
-                src_w: iw,
-                src_h: ih,
-                dst_x: dst_x + (dst_w - out_w) * 0.5,
-                dst_y: dst_y + (dst_h - out_h) * 0.5,
-                dst_w: out_w,
-                dst_h: out_h,
-            }
-        }
-        ImageFit::Cover => {
-            let scale = (dst_w / iw).max(dst_h / ih);
-            let src_w = (dst_w / scale).clamp(0.0, iw);
-            let src_h = (dst_h / scale).clamp(0.0, ih);
-            ImagePlacement {
-                src_x: (iw - src_w) * 0.5,
-                src_y: (ih - src_h) * 0.5,
-                src_w,
-                src_h,
-                dst_x,
-                dst_y,
-                dst_w,
-                dst_h,
-            }
-        }
-        ImageFit::None | ImageFit::ScaleDown => {
-            let unclipped_x = dst_x + (dst_w - iw) * 0.5;
-            let unclipped_y = dst_y + (dst_h - ih) * 0.5;
-            let clip_x0 = unclipped_x.max(dst_x);
-            let clip_y0 = unclipped_y.max(dst_y);
-            let clip_x1 = (unclipped_x + iw).min(dst_x + dst_w);
-            let clip_y1 = (unclipped_y + ih).min(dst_y + dst_h);
-            let vis_w = clip_x1 - clip_x0;
-            let vis_h = clip_y1 - clip_y0;
-            if !(vis_w > 0.0 && vis_h > 0.0) || !vis_w.is_finite() || !vis_h.is_finite() {
-                return None;
-            }
-            ImagePlacement {
-                src_x: (clip_x0 - unclipped_x).clamp(0.0, iw),
-                src_y: (clip_y0 - unclipped_y).clamp(0.0, ih),
-                src_w: vis_w.min(iw),
-                src_h: vis_h.min(ih),
-                dst_x: clip_x0,
-                dst_y: clip_y0,
-                dst_w: vis_w,
-                dst_h: vis_h,
-            }
-        }
-    };
-    let all_finite = [p.src_x, p.src_y, p.src_w, p.src_h, p.dst_x, p.dst_y, p.dst_w, p.dst_h]
-        .iter()
-        .all(|v| v.is_finite());
-    all_finite.then_some(p)
+    let all = [
+        p.src_x, p.src_y, p.src_w, p.src_h, p.dst_x, p.dst_y, p.dst_w, p.dst_h, p.image_x,
+        p.image_y, p.image_w, p.image_h,
+    ];
+    (all.iter().all(|v| v.is_finite()) && p.src_w > 0.0 && p.src_h > 0.0).then_some(p)
 }
 
-/// Computes exact source crop and destination rect for rendering a downscaled `(dec_w, dec_h)`
-/// texture whose original natural dimensions are `(nat_w, nat_h)` into `(dst_x, dst_y, dst_w, dst_h)`
-/// under `fit`.
-///
-/// `ImageFit::ScaleDown` and `ImageFit::None` evaluate against natural dimensions while `src_x/y/w/h`
-/// are scaled into decoded texture coordinates so downscaling never shrinks layout placement.
+/// [`compute_placement`] for a downscaled `(dec_w, dec_h)` texture of an image whose natural size
+/// is `(nat_w, nat_h)`: layout uses the natural size (so `ImageFit::None` / `ScaleDown` never
+/// shrink) while `src_*` is in decoded texture pixels.
 ///
 /// # Examples
 ///
@@ -266,19 +188,20 @@ pub fn compute_placement_scaled(
     nat_h: u32,
     dec_w: u32,
     dec_h: u32,
-    fit: ImageFit,
+    framing: impl Into<Framing>,
 ) -> Option<ImagePlacement> {
     if dec_w == 0 || dec_h == 0 {
         return None;
     }
-    let mut placement = compute_placement(dst_x, dst_y, dst_w, dst_h, nat_w, nat_h, fit)?;
+    let mut placement =
+        compute_placement(dst_x, dst_y, dst_w, dst_h, nat_w as f32, nat_h as f32, framing)?;
     if dec_w != nat_w || dec_h != nat_h {
-        let sx = dec_w as f32 / nat_w as f32;
-        let sy = dec_h as f32 / nat_h as f32;
-        placement.src_x = (placement.src_x * sx).clamp(0.0, dec_w as f32);
-        placement.src_y = (placement.src_y * sy).clamp(0.0, dec_h as f32);
-        placement.src_w = (placement.src_w * sx).clamp(0.0, dec_w as f32 - placement.src_x);
-        placement.src_h = (placement.src_h * sy).clamp(0.0, dec_h as f32 - placement.src_y);
+        let (dw, dh) = (dec_w as f32, dec_h as f32);
+        let (sx, sy) = (dw / nat_w as f32, dh / nat_h as f32);
+        placement.src_x = (placement.src_x * sx).min(dw);
+        placement.src_y = (placement.src_y * sy).min(dh);
+        placement.src_w = (placement.src_w * sx).min(dw - placement.src_x);
+        placement.src_h = (placement.src_h * sy).min(dh - placement.src_y);
     }
     Some(placement)
 }
@@ -380,165 +303,4 @@ pub fn compute_matrix_sampling_flags(
         }
     }
     (is_exact, is_minifying)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unclipped_image_dest_rect_preserves_cover_and_oversized_none() {
-        assert_eq!(
-            unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::Cover),
-            Some([-50.0, 0.0, 200.0, 100.0])
-        );
-        assert_eq!(
-            unclipped_image_dest_rect(100.0, 100.0, 300.0, 200.0, ImageFit::None),
-            Some([-100.0, -50.0, 300.0, 200.0])
-        );
-        assert_eq!(
-            unclipped_image_dest_rect(100.0, 100.0, 40.0, 20.0, ImageFit::None),
-            Some([30.0, 40.0, 40.0, 20.0])
-        );
-        assert_eq!(
-            unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::Contain),
-            Some([0.0, 25.0, 100.0, 50.0])
-        );
-        assert_eq!(
-            unclipped_image_dest_rect(100.0, 60.0, 200.0, 100.0, ImageFit::Fill),
-            Some([0.0, 0.0, 100.0, 60.0])
-        );
-        assert_eq!(
-            unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::ScaleDown),
-            Some([0.0, 25.0, 100.0, 50.0])
-        );
-        assert_eq!(
-            unclipped_image_dest_rect(100.0, 100.0, 40.0, 20.0, ImageFit::ScaleDown),
-            Some([30.0, 40.0, 40.0, 20.0])
-        );
-        for args in [
-            (0.0, 100.0, 50.0, 50.0, ImageFit::Cover),
-            (100.0, 100.0, 0.0, 50.0, ImageFit::Cover),
-            (-10.0, 100.0, 50.0, 50.0, ImageFit::Cover),
-            (100.0, -10.0, 50.0, 50.0, ImageFit::Contain),
-            (100.0, 100.0, -50.0, 50.0, ImageFit::Fill),
-            (100.0, 100.0, 50.0, -50.0, ImageFit::None),
-            (f32::NAN, 100.0, 50.0, 50.0, ImageFit::Cover),
-            (100.0, 100.0, f32::INFINITY, 50.0, ImageFit::None),
-            (f32::NEG_INFINITY, 100.0, 50.0, 50.0, ImageFit::Cover),
-            (100.0, 100.0, 50.0, f32::NEG_INFINITY, ImageFit::Contain),
-            (f32::MAX, 100.0, 1e-30, 50.0, ImageFit::Cover),
-            (f32::MAX, f32::MAX, 1e-30, 1e-30, ImageFit::Contain),
-        ] {
-            assert_eq!(unclipped_image_dest_rect(args.0, args.1, args.2, args.3, args.4), None);
-        }
-    }
-
-    #[test]
-    fn compute_placement_all_modes_and_scaled() {
-        let cover = compute_placement(10.0, 20.0, 100.0, 100.0, 200, 100, ImageFit::Cover).unwrap();
-        assert_eq!(
-            cover,
-            ImagePlacement {
-                src_x: 50.0,
-                src_y: 0.0,
-                src_w: 100.0,
-                src_h: 100.0,
-                dst_x: 10.0,
-                dst_y: 20.0,
-                dst_w: 100.0,
-                dst_h: 100.0,
-            }
-        );
-
-        let contain =
-            compute_placement(10.0, 20.0, 100.0, 100.0, 200, 100, ImageFit::Contain).unwrap();
-        assert_eq!(
-            contain,
-            ImagePlacement {
-                src_x: 0.0,
-                src_y: 0.0,
-                src_w: 200.0,
-                src_h: 100.0,
-                dst_x: 10.0,
-                dst_y: 45.0,
-                dst_w: 100.0,
-                dst_h: 50.0,
-            }
-        );
-
-        let none_clip =
-            compute_placement(0.0, 0.0, 100.0, 100.0, 300, 200, ImageFit::None).unwrap();
-        assert_eq!(
-            none_clip,
-            ImagePlacement {
-                src_x: 100.0,
-                src_y: 50.0,
-                src_w: 100.0,
-                src_h: 100.0,
-                dst_x: 0.0,
-                dst_y: 0.0,
-                dst_w: 100.0,
-                dst_h: 100.0,
-            }
-        );
-
-        let scale_down_small =
-            compute_placement(0.0, 0.0, 100.0, 100.0, 40, 20, ImageFit::ScaleDown).unwrap();
-        assert_eq!(scale_down_small.dst_x, 30.0);
-        assert_eq!(scale_down_small.dst_y, 40.0);
-        assert_eq!(scale_down_small.dst_w, 40.0);
-        assert_eq!(scale_down_small.dst_h, 20.0);
-
-        let scaled =
-            compute_placement_scaled(0.0, 0.0, 100.0, 100.0, 400, 200, 200, 100, ImageFit::Cover)
-                .unwrap();
-        assert_eq!(scaled.src_x, 50.0);
-        assert_eq!(scaled.src_w, 100.0);
-        assert_eq!(scaled.src_h, 100.0);
-        assert_eq!(compute_placement_scaled(0.0, 0.0, 100.0, 100.0, 400, 200, 0, 100, ImageFit::Cover), None);
-        assert_eq!(compute_placement(f32::NAN, 0.0, 100.0, 100.0, 10, 10, ImageFit::Fill), None);
-        // Overflow / Inf / extreme-range guards never emit NaN or +Inf.
-        for fit in [ImageFit::None, ImageFit::Contain, ImageFit::ScaleDown] {
-            assert_eq!(compute_placement(f32::MAX, 0.0, f32::MAX, 100.0, 100, 100, fit), None);
-        }
-        assert_eq!(compute_placement(0.0, 0.0, f32::MAX, 1e-30, 1, 1, ImageFit::Cover).map(|p| p.src_w.is_finite() && p.src_h.is_finite()), Some(true));
-        assert_eq!(compute_placement(f32::MAX, f32::MAX, 1e-30, 1e-30, 10, 10, ImageFit::None), None);
-    }
-
-    #[test]
-    fn scaled_dimensions_and_sampling_resolution() {
-        assert_eq!(compute_scaled_dimensions(4000, 2000, 512), (512, 256));
-        assert_eq!(compute_scaled_dimensions(2000, 4000, 512), (256, 512));
-        assert_eq!(compute_scaled_dimensions(100, 50, 512), (100, 50));
-        assert_eq!(compute_scaled_dimensions(100, 50, 0), (100, 50));
-        assert_eq!(compute_scaled_dimensions(10000, 1, 64), (64, 1));
-
-        assert_eq!(resolve_sampling_mode(ImageSampling::Nearest, false, true), ResolvedSampling::Nearest);
-        assert_eq!(resolve_sampling_mode(ImageSampling::Auto, true, false), ResolvedSampling::Nearest);
-        assert_eq!(resolve_sampling_mode(ImageSampling::Auto, false, true), ResolvedSampling::Trilinear);
-        assert_eq!(resolve_sampling_mode(ImageSampling::Auto, false, false), ResolvedSampling::Linear);
-        assert_eq!(resolve_sampling_mode(ImageSampling::Linear, true, true), ResolvedSampling::Linear);
-        assert_eq!(resolve_sampling_mode(ImageSampling::High, true, false), ResolvedSampling::Nearest);
-        assert_eq!(resolve_sampling_mode(ImageSampling::High, false, true), ResolvedSampling::Trilinear);
-        assert_eq!(resolve_sampling_mode(ImageSampling::High, false, false), ResolvedSampling::Cubic);
-
-        assert_eq!(
-            compute_matrix_sampling_flags(1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 64.0, 64.0, 64.0, 64.0, true),
-            (true, false)
-        );
-        assert_eq!(
-            compute_matrix_sampling_flags(0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 64.0, 64.0, 64.0, 64.0, true),
-            (false, true)
-        );
-        assert_eq!(
-            compute_matrix_sampling_flags(2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 64.0, 64.0, 64.0, 64.0, true),
-            (false, false)
-        );
-        // Perspective disables exact 1:1.
-        assert_eq!(
-            compute_matrix_sampling_flags(1.0, 0.0, 0.0, 1.0, 0.01, 0.0, 1.0, 64.0, 64.0, 64.0, 64.0, true),
-            (false, false)
-        );
-    }
 }

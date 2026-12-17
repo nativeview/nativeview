@@ -74,139 +74,169 @@ NvResolvedSampling resolveSamplingMode(
       : NvResolvedSampling.linear;
 }
 
-/// Exact source-crop and destination placement for painting an image into a box.
+/// Alignment fractions of fitted content in its box (CSS `object-position`; mirror of Rust `ObjectPosition`).
+final class NvObjectPosition {
+  const NvObjectPosition(this.x, this.y);
+
+  static const center = NvObjectPosition(0.5, 0.5);
+
+  final double x;
+  final double y;
+
+  /// `this` with non-finite components centered.
+  NvObjectPosition get sanitized => NvObjectPosition(x.isFinite ? x : 0.5, y.isFinite ? y : 0.5);
+
+  @override
+  bool operator ==(Object other) => other is NvObjectPosition && other.x == x && other.y == y;
+
+  @override
+  int get hashCode => Object.hash(x, y);
+
+  @override
+  String toString() => 'NvObjectPosition($x, $y)';
+}
+
+/// Framed part of the content as fractions of its natural size (CSS `object-view-box`; mirror of Rust `ViewBox`).
+final class NvViewBox {
+  const NvViewBox(this.x, this.y, this.w, this.h);
+
+  static const full = NvViewBox(0, 0, 1, 1);
+
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+
+  bool get _isFinite => x.isFinite && y.isFinite && w.isFinite && h.isFinite;
+
+  /// Whether `this` frames the whole content (exactly [full], or any non-finite component).
+  bool get isFull => this == full || !_isFinite;
+
+  /// Framed pixel rect of `(natW, natH)` content; `null` when it frames nothing.
+  NvMediaRect? resolve(double natW, double natH) {
+    final vb = _isFinite ? this : full;
+    final r = NvMediaRect.fromLTWH(vb.x * natW, vb.y * natH, vb.w * natW, vb.h * natH);
+    if (!r.left.isFinite || !r.top.isFinite || !r.width.isFinite || !r.height.isFinite) return null;
+    return r.width > 0 && r.height > 0 ? r : null;
+  }
+
+  /// Decoder target so the framed part fills `(dstW, dstH)` at full resolution.
+  (double, double) decodeTarget(double dstW, double dstH) {
+    if (isFull || !(w > 0 && h > 0)) return (dstW, dstH);
+    return (dstW / math.min(w, 1.0), dstH / math.min(h, 1.0));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is NvViewBox && other.x == x && other.y == y && other.w == w && other.h == h;
+
+  @override
+  int get hashCode => Object.hash(x, y, w, h);
+
+  @override
+  String toString() => 'NvViewBox($x, $y, $w, $h)';
+}
+
+/// Fit + position + view box (mirror of Rust `Framing`); [fit] is a generated [NvImageFit] constant.
+final class NvFraming {
+  const NvFraming(this.fit, {this.position = NvObjectPosition.center, this.viewBox = NvViewBox.full});
+
+  final int fit;
+  final NvObjectPosition position;
+  final NvViewBox viewBox;
+
+  /// Whole content, centered: expressible by a platform's built-in scale mode alone.
+  bool get isPlain => viewBox.isFull && position.sanitized == NvObjectPosition.center;
+
+  (double, double) _fittedSize(double bw, double bh, double cw, double ch) {
+    switch (fit) {
+      case NvImageFit.fill:
+        return (bw, bh);
+      case NvImageFit.contain:
+        final s = math.min(bw / cw, bh / ch);
+        return (cw * s, ch * s);
+      case NvImageFit.none:
+        return (cw, ch);
+      case NvImageFit.scaleDown:
+        final s = math.min(math.min(bw / cw, bh / ch), 1.0);
+        return (cw * s, ch * s);
+      case NvImageFit.cover:
+      default:
+        final s = math.max(bw / cw, bh / ch);
+        return (cw * s, ch * s);
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is NvFraming && other.fit == fit && other.position == position && other.viewBox == viewBox;
+
+  @override
+  int get hashCode => Object.hash(fit, position, viewBox);
+
+  @override
+  String toString() => 'NvFraming($fit, $position, $viewBox)';
+}
+
+/// Smallest visible extent [NvImagePlacement.compute] draws (mirror of Rust `MIN_VISIBLE`).
+const double nvMinVisible = 1e-4;
+
+/// Where framed content lands in its box (mirror of Rust `ImagePlacement`): draw [srcRect] into
+/// [dstRect], or the whole image into [imageRect] clipped to [dstRect].
 final class NvImagePlacement {
-  const NvImagePlacement({required this.srcRect, required this.dstRect});
+  const NvImagePlacement({required this.srcRect, required this.dstRect, required this.imageRect});
 
   final NvMediaRect srcRect;
   final NvMediaRect dstRect;
+  final NvMediaRect imageRect;
 
-  /// Computes source and destination rectangles for `(imgW, imgH)` inside `dstBounds`
-  /// under a generated [NvImageFit] constant (`cover`, `contain`, `fill`, `none`, `scaleDown`).
-  static NvImagePlacement? compute(
-    NvMediaRect dstBounds,
-    double imgW,
-    double imgH,
-    int fit,
-  ) {
-    if (!dstBounds.left.isFinite ||
-        !dstBounds.top.isFinite ||
-        !dstBounds.width.isFinite ||
-        !dstBounds.height.isFinite ||
-        !imgW.isFinite ||
-        !imgH.isFinite ||
-        dstBounds.width <= 0.0 ||
-        dstBounds.height <= 0.0 ||
-        imgW <= 0.0 ||
-        imgH <= 0.0) {
+  /// Frames an `(imgW, imgH)` image into [dstBounds] (mirror of Rust `compute_placement`).
+  static NvImagePlacement? compute(NvMediaRect dstBounds, double imgW, double imgH, NvFraming framing) {
+    final b = dstBounds;
+    if (![b.left, b.top, b.width, b.height, imgW, imgH].every((v) => v.isFinite) ||
+        b.width <= 0 ||
+        b.height <= 0 ||
+        imgW <= 0 ||
+        imgH <= 0) {
       return null;
     }
-    final dw = dstBounds.width;
-    final dh = dstBounds.height;
-    final effectiveFit = fit == NvImageFit.scaleDown
-        ? (imgW > dw || imgH > dh ? NvImageFit.contain : NvImageFit.none)
-        : fit;
-
-    final NvImagePlacement candidate;
-    switch (effectiveFit) {
-      case NvImageFit.fill:
-        candidate = NvImagePlacement(
-          srcRect: NvMediaRect.fromLTWH(0.0, 0.0, imgW, imgH),
-          dstRect: dstBounds,
-        );
-      case NvImageFit.contain:
-        final scale = math.min(dw / imgW, dh / imgH);
-        final outW = math.max(0.0, imgW * scale);
-        final outH = math.max(0.0, imgH * scale);
-        candidate = NvImagePlacement(
-          srcRect: NvMediaRect.fromLTWH(0.0, 0.0, imgW, imgH),
-          dstRect: NvMediaRect.fromLTWH(
-            dstBounds.left + (dw - outW) * 0.5,
-            dstBounds.top + (dh - outH) * 0.5,
-            outW,
-            outH,
-          ),
-        );
-      case NvImageFit.none:
-        final unclippedLeft = dstBounds.left + (dw - imgW) * 0.5;
-        final unclippedTop = dstBounds.top + (dh - imgH) * 0.5;
-        final clipLeft = math.max(unclippedLeft, dstBounds.left);
-        final clipTop = math.max(unclippedTop, dstBounds.top);
-        final visW = math.min(unclippedLeft + imgW, dstBounds.right) - clipLeft;
-        final visH = math.min(unclippedTop + imgH, dstBounds.bottom) - clipTop;
-        if (!(visW > 0.0 && visH > 0.0) || !visW.isFinite || !visH.isFinite) return null;
-        candidate = NvImagePlacement(
-          srcRect: NvMediaRect.fromLTWH(
-            (clipLeft - unclippedLeft).clamp(0.0, imgW).toDouble(),
-            (clipTop - unclippedTop).clamp(0.0, imgH).toDouble(),
-            math.min(visW, imgW),
-            math.min(visH, imgH),
-          ),
-          dstRect: NvMediaRect.fromLTWH(clipLeft, clipTop, visW, visH),
-        );
-      case NvImageFit.cover:
-      default:
-        final scale = math.max(dw / imgW, dh / imgH);
-        if (!scale.isFinite || scale <= 0.0) return null;
-        final srcW = (dw / scale).clamp(0.0, imgW).toDouble();
-        final srcH = (dh / scale).clamp(0.0, imgH).toDouble();
-        candidate = NvImagePlacement(
-          srcRect: NvMediaRect.fromLTWH((imgW - srcW) * 0.5, (imgH - srcH) * 0.5, srcW, srcH),
-          dstRect: dstBounds,
-        );
-    }
-    final s = candidate.srcRect;
-    final d = candidate.dstRect;
-    if (!s.left.isFinite ||
-        !s.top.isFinite ||
-        !s.width.isFinite ||
-        !s.height.isFinite ||
-        !d.left.isFinite ||
-        !d.top.isFinite ||
-        !d.width.isFinite ||
-        !d.height.isFinite) {
-      return null;
-    }
-    return candidate;
+    final c = framing.viewBox.resolve(imgW, imgH);
+    if (c == null) return null;
+    final (fw, fh) = framing._fittedSize(b.width, b.height, c.width, c.height);
+    final pos = framing.position.sanitized;
+    final ux = b.left + (b.width - fw) * pos.x;
+    final uy = b.top + (b.height - fh) * pos.y;
+    final sx = fw / c.width;
+    final sy = fh / c.height;
+    final image = NvMediaRect.fromLTWH(ux - c.left * sx, uy - c.top * sy, imgW * sx, imgH * sy);
+    final x0 = math.max(math.max(b.left, ux), image.left);
+    final y0 = math.max(math.max(b.top, uy), image.top);
+    final x1 = math.min(math.min(b.right, ux + fw), image.right);
+    final y1 = math.min(math.min(b.bottom, uy + fh), image.bottom);
+    final visW = x1 - x0;
+    final visH = y1 - y0;
+    if (!(visW > nvMinVisible && visH > nvMinVisible)) return null;
+    final srcX = math.min(math.max((x0 - image.left) / sx, 0.0), imgW);
+    final srcY = math.min(math.max((y0 - image.top) / sy, 0.0), imgH);
+    final src = NvMediaRect.fromLTWH(
+      srcX,
+      srcY,
+      math.min(math.max(visW / sx, 0.0), imgW - srcX),
+      math.min(math.max(visH / sy, 0.0), imgH - srcY),
+    );
+    final dst = NvMediaRect.fromLTWH(x0, y0, visW, visH);
+    final all = [src, dst, image].expand((r) => [r.left, r.top, r.width, r.height]);
+    if (!all.every((v) => v.isFinite) || !(src.width > 0 && src.height > 0)) return null;
+    return NvImagePlacement(srcRect: src, dstRect: dst, imageRect: image);
   }
 
-  /// Computes unclipped destination rect relative to `(0, 0, dw, dh)` for natural `(nw, nh)`.
-  static NvMediaRect? unclippedDestRect(
-    double dw,
-    double dh,
-    double nw,
-    double nh,
-    int fit,
-  ) {
-    if (!dw.isFinite ||
-        !dh.isFinite ||
-        !nw.isFinite ||
-        !nh.isFinite ||
-        dw <= 0.0 ||
-        dh <= 0.0 ||
-        nw <= 0.0 ||
-        nh <= 0.0) {
-      return null;
-    }
-    final (double w, double h) = switch (fit) {
-      NvImageFit.fill => (dw, dh),
-      NvImageFit.contain => () {
-          final s = math.min(dw / nw, dh / nh);
-          return (nw * s, nh * s);
-        }(),
-      NvImageFit.none => (nw, nh),
-      NvImageFit.scaleDown => () {
-          final s = math.min(math.min(dw / nw, dh / nh), 1.0);
-          return (nw * s, nh * s);
-        }(),
-      _ => () {
-          final s = math.max(dw / nw, dh / nh);
-          return (nw * s, nh * s);
-        }(),
-    };
-    final x = (dw - w) * 0.5;
-    final y = (dh - h) * 0.5;
-    if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite) return null;
-    return NvMediaRect.fromLTWH(x, y, w, h);
-  }
+  @override
+  bool operator ==(Object other) =>
+      other is NvImagePlacement && other.srcRect == srcRect && other.dstRect == dstRect && other.imageRect == imageRect;
+
+  @override
+  int get hashCode => Object.hash(srcRect, dstRect, imageRect);
+
+  @override
+  String toString() => 'NvImagePlacement(src: $srcRect, dst: $dstRect, image: $imageRect)';
 }
