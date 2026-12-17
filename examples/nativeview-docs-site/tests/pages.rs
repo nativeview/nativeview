@@ -851,7 +851,7 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     use nativeview_docs_site::playgrounds::modules::MODULE_PLAYGROUND_IDS;
 
     let registry = playground_registry();
-    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 19);
+    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 20);
 
     for id in MODULE_PLAYGROUND_IDS {
         assert!(
@@ -891,6 +891,23 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     assert!(txt.text_of("pg-mod-text-input-words").contains("3 words"));
     txt.press("pg-mod-text-input-clear");
     assert!(txt.text_of("pg-mod-text-input-chars").contains("0 chars"));
+
+    let mut ai = InteractiveHarness::mount("/docs/modules/ai");
+    assert!(ai.text_of("pg-mod-ai-count").contains("3 suggestions"));
+    assert_eq!(ai.text_of("pg-mod-ai-reply-0"), "Coffee");
+    assert_eq!(ai.text_of("pg-mod-ai-reply-2"), "Either works for me!");
+    ai.press("pg-mod-ai-reply-1");
+    assert!(ai.text_of("pg-mod-ai-sent").contains("You replied: Tea"));
+    ai.press("pg-mod-ai-preset-2");
+    assert!(ai.text_of("pg-mod-ai-count").contains("3 suggestions"));
+    assert_eq!(ai.text_of("pg-mod-ai-reply-0"), "You're welcome!");
+    assert!(ai.text_of("pg-mod-ai-sent").contains("Tap a suggestion"));
+    ai.type_text("pg-mod-ai-message", "");
+    assert!(ai.text_of("pg-mod-ai-count").contains("0 suggestions"));
+    assert!(ai.maybe_find("pg-mod-ai-reply-0").is_none());
+    assert!(ai.text_of("pg-mod-ai-sent").contains("No suggestion"));
+    ai.type_text("pg-mod-ai-message", "Sorry about that");
+    assert_eq!(ai.text_of("pg-mod-ai-reply-0"), "No worries!");
 
     let mut charts = InteractiveHarness::mount("/docs/modules/charts");
     assert!(charts.text_of("pg-mod-charts-mode").contains("Bar"));

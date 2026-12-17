@@ -1,6 +1,7 @@
-//! Interactive `<LiveDemo>` playgrounds for the 18 UI, visual, and media modules, embedded in each
+//! Interactive `<LiveDemo>` playgrounds for the UI, visual, media, and AI modules, embedded in each
 //! module's `packages/modules/<slug>/docs/index.mdx`.
 
+pub mod ai;
 pub mod controls_basic;
 pub mod controls_pickers;
 pub mod controls_select;
@@ -14,6 +15,7 @@ use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, Node};
 
+use ai::{MODULE_AI_SOURCE, ModuleAiDemo};
 use controls_basic::{
     MODULE_BUTTON_SOURCE, MODULE_CHECKBOX_SOURCE, MODULE_SLIDER_SOURCE, MODULE_STEPPER_SOURCE,
     MODULE_TOGGLE_SOURCE, ModuleButtonDemo, ModuleCheckboxDemo, ModuleSliderDemo,
@@ -37,8 +39,8 @@ use visuals::{
 use crate::playgrounds::context_menu::{MODULE_CONTEXT_MENU_SOURCE, ModuleContextMenuDemo};
 use crate::playgrounds::motion_stage::{MODULE_MOTION_SOURCE, MotionStageDemo};
 
-/// All 19 interactive module playground IDs registered in [`PlaygroundRegistry`].
-pub const MODULE_PLAYGROUND_IDS: [&str; 19] = [
+/// All interactive module playground IDs registered in [`PlaygroundRegistry`].
+pub const MODULE_PLAYGROUND_IDS: [&str; 20] = [
     "module-button",
     "module-checkbox",
     "module-toggle",
@@ -58,9 +60,10 @@ pub const MODULE_PLAYGROUND_IDS: [&str; 19] = [
     "module-canvas",
     "module-motion",
     "module-camera",
+    "module-ai",
 ];
 
-/// Registers all 19 interactive module playgrounds into `reg`.
+/// Registers every interactive module playground in [`MODULE_PLAYGROUND_IDS`] into `reg`.
 pub fn register_all(reg: &mut PlaygroundRegistry) {
     super::camera_stage::register(reg);
 
@@ -266,6 +269,15 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
         .with_default_height(400)
         .with_demo_id("stage-motion"),
         MotionStageDemo::new,
+    );
+
+    reg.register(
+        PlaygroundMeta::new("module-ai", "Offline Smart Replies", MODULE_AI_SOURCE)
+            .with_description(
+                "Pick or type an incoming message and tap one of the LocalOnly smart replies computed by HeuristicSmartReplyProvider.",
+            )
+            .with_default_height(280),
+        ModuleAiDemo::new,
     );
 }
 

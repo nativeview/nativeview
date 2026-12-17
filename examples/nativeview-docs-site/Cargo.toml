@@ -96,6 +96,7 @@ nativeview-tables = { workspace = true }
 nativeview-docs = { version = "=0.1.0", path = "../../packages/framework/docs", default-features = false }
 nativeview-engine = { version = "=0.1.0", path = "../../packages/core/engine", default-features = false }
 nativeview-layout = { version = "=0.1.0", path = "../../packages/core/layout" }
+nativeview-ai = { workspace = true, default-features = false, features = ["spec"] }
 nativeview-camera = { workspace = true }
 nativeview-camera-web = { workspace = true, optional = true }
 nativeview-inspector = { workspace = true }
