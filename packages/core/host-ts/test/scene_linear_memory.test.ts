@@ -64,7 +64,7 @@ test('wasm32 scene layout offsets are locked', () => {
   assert.equal(NV_OVERLAY_ITEM_LAYOUT.size, 32);
   assert.equal(NV_OVERLAY_ITEM_LAYOUT.backdropColor, 24);
   assert.equal(NV_OVERLAY_ITEM_LAYOUT.anchorNodeId, 28);
-  assert.equal(NV_SCENE_VIEW_LAYOUT.size, 160);
+  assert.equal(NV_SCENE_VIEW_LAYOUT.size, 176);
 });
 
 test('scene from wasm32 linear memory', () => {

@@ -136,27 +136,28 @@ final class MockRuntime: @unchecked Sendable {
         for (slot, kind) in active.boxKinds { facts.boxKinds[slot] = kind }
         (facts.topmostModal, facts.closeTarget) = active.topLayerFacts()
         for id in active.focusable { facts.focusable[NodeId(raw: id).index] = 1 }
-        view = NvSceneView(
-            schema_hash: schema, frame_id: frameId, node_capacity: UInt32(active.rows.count),
-            dirty_count: UInt32(dirty.count), removed_count: UInt32(removed.count),
-            text_slab_len: UInt32(active.text.count), children_slab_len: UInt32(active.children.count),
-            table_count: UInt32(tableViews.count), scroll_count: UInt32(scrollOffsets.count),
-            scene_epoch: sceneEpoch, dirty_resource_count: UInt32(dirtyResources.count), moved_count: 0,
-            paragraph_count: UInt32(active.paragraphs.count),
-            paragraph_run_count: UInt32(active.paragraphRuns.count),
-            paragraph_text_len: UInt32(active.paragraphText.count),
-            overlay_count: UInt32(active.overlays.count),
-            text_slab_epoch: 0,
-            paragraph_epoch: 0,
-            rows: pin(active.rows), rects: pin(active.rects),
-            text_slab: pin(active.text), children_slab: pin(active.children), dirty_indices: pin(dirty),
-            removed_ids: pin(removed), tables: pin(tableViews), scroll_offsets: pin(scrollOffsets),
-            dirty_resources: pin(dirtyResources), moved_indices: nil,
-            node_to_paragraph: active.paragraphs.isEmpty ? nil : pin(active.nodeToParagraph),
-            paragraphs: pin(active.paragraphs),
-            paragraph_runs: pin(active.paragraphRuns),
-            paragraph_text: pin(active.paragraphText),
-            overlays: pin(active.overlays), facts: UnsafePointer(facts.entries.baseAddress), fact_count: facts.count)
+        // Field by field (unset fields stay zero / nil): the memberwise initializer of the whole
+        // view is too large for the type checker.
+        var v = NvSceneView()
+        v.schema_hash = schema; v.frame_id = frameId; v.node_capacity = UInt32(active.rows.count)
+        v.dirty_count = UInt32(dirty.count); v.removed_count = UInt32(removed.count)
+        v.text_slab_len = UInt32(active.text.count); v.children_slab_len = UInt32(active.children.count)
+        v.table_count = UInt32(tableViews.count); v.scroll_count = UInt32(scrollOffsets.count)
+        v.scene_epoch = sceneEpoch; v.dirty_resource_count = UInt32(dirtyResources.count)
+        v.paragraph_count = UInt32(active.paragraphs.count)
+        v.paragraph_run_count = UInt32(active.paragraphRuns.count)
+        v.paragraph_text_len = UInt32(active.paragraphText.count)
+        v.overlay_count = UInt32(active.overlays.count)
+        v.rows = pin(active.rows); v.rects = pin(active.rects)
+        v.text_slab = pin(active.text); v.children_slab = pin(active.children); v.dirty_indices = pin(dirty)
+        v.removed_ids = pin(removed); v.tables = pin(tableViews); v.scroll_offsets = pin(scrollOffsets)
+        v.dirty_resources = pin(dirtyResources)
+        v.node_to_paragraph = active.paragraphs.isEmpty ? nil : pin(active.nodeToParagraph)
+        v.paragraphs = pin(active.paragraphs)
+        v.paragraph_runs = pin(active.paragraphRuns)
+        v.paragraph_text = pin(active.paragraphText)
+        v.overlays = pin(active.overlays); v.facts = UnsafePointer(facts.entries.baseAddress); v.fact_count = facts.count
+        view = v
         return view
     }
 
@@ -319,6 +320,7 @@ final class MockRuntime: @unchecked Sendable {
         a.save_state_file = { _, _, _ in Int32(NV_RUNTIME_NOT_FOUND.rawValue) }
         a.restore_state_file = { _, _, _ in Int32(NV_RUNTIME_NOT_FOUND.rawValue) }
         a.clear_state_file = { _, _ in 0 }
+        a.set_compositor_anim_caps = { _, _ in 0 }
         a.last_error = { out, cap in
             let msg = Array(MockRuntime.shared.lastError.utf8)
             if let out, cap > 0 {
