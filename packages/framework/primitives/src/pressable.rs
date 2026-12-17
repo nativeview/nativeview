@@ -150,9 +150,10 @@ pub fn Pressable(
         },
     )));
 
+    // Built-in haptic before the caller's `with:` so a caller effect on `nv.haptic` overrides it.
     #[cfg(feature = "haptics")]
-    if let Some(h) = untrack(|| haptic.get()) {
-        mods.push(nativeview_haptics::press_haptic_modifier(h));
+    if let Some(m) = nativeview_haptics::opt_press_haptic_modifier(haptic) {
+        mods.push(m);
     }
 
     mods.extend_list(with);

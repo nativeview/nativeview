@@ -24,7 +24,7 @@ nativeview-haptics = { version = "0.1", features = ["view"] }
 | Feature | Default | What It Enables |
 | :--- | :---: | :--- |
 | `spec` | Yes | `HapticsBackend`, `DirectHapticsClient`, `HapticsBatch`, `HapticsService`, `MemoryHaptics`, `Haptic` table, `dispatch_haptic_event`, `policy::HAPTICS_WEB_POLICY` |
-| `view` | No | `NodeHapticExt` (`.haptic`, `.haptic_on`, `.haptic_down`, `.haptic_long_press`, `.haptic_snap`, `.haptic_for`), `haptic_modifier`, `press_haptic_modifier`, and automatic `ReactiveSurface` pre-dispatch |
+| `view` | No | `NodeHapticExt` (`.haptic`, `.haptic_on`, `.haptic_down`, `.haptic_long_press`, `.haptic_snap`, `.haptic_for`), `haptic_modifier`, `press_haptic_modifier`, `opt_press_haptic_modifier` (a component's optional `haptic` prop; `None` clears the lane), and automatic `ReactiveSurface` pre-dispatch |
 | `runtime` | No | `HapticPressInterceptor` and `install_haptics_runtime` for `SurfaceRuntime` |
 | `native` | No | `NativeHaptics` OS backend (Apple `AppKit`/`UIKit` and Windows `SimpleHapticsController`; `Unsupported` elsewhere) |
 

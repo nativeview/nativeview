@@ -128,10 +128,19 @@ fn write_trigger_lane(
 }
 
 /// Modifier attaching a declarative haptic style to `node` (optionally fixing the [`HapticTrigger`]
-/// or deriving it from `PressHaptic::default_trigger`).
+/// or deriving it from `PressHaptic::default_trigger`). A `None` style clears the lane it wrote.
 pub struct HapticModifier {
     trigger: Option<HapticTrigger>,
-    style: Prop<PressHaptic>,
+    style: Prop<Option<PressHaptic>>,
+}
+
+/// Lifts a required style prop into the optional one [`HapticModifier`] stores (a static style
+/// stays static: no effect, no closure).
+fn some_style(style: Prop<PressHaptic>) -> Prop<Option<PressHaptic>> {
+    match style {
+        Prop::Static(s) => Prop::Static(Some(s)),
+        reactive => Prop::Derived(Box::new(move || Some(reactive.get()))),
+    }
 }
 
 impl Modifier for HapticModifier {
@@ -161,15 +170,17 @@ impl Modifier for HapticModifier {
 
         let active_trig = Rc::new(Cell::new(None::<HapticTrigger>));
         let active_for_cleanup = Rc::clone(&active_trig);
-        table_effect(self.style, move |tx, n, style: &PressHaptic| {
-            let trig = fixed_trigger.unwrap_or_else(|| style.default_trigger());
+        table_effect(self.style, move |tx, n, style: &Option<PressHaptic>| {
+            let trig = style.map(|s| fixed_trigger.unwrap_or_else(|| s.default_trigger()));
             if let Some(old) = active_trig.get()
-                && old != trig
+                && Some(old) != trig
             {
                 write_trigger_lane(tx, n, old, None);
             }
-            write_trigger_lane(tx, n, trig, Some(*style));
-            active_trig.set(Some(trig));
+            if let Some(t) = trig {
+                write_trigger_lane(tx, n, t, *style);
+            }
+            active_trig.set(trig);
         })
         .apply(cx, node);
 
@@ -190,7 +201,7 @@ pub fn haptic_modifier<M>(
 ) -> HapticModifier {
     HapticModifier {
         trigger: Some(trigger),
-        style: style.into_prop(),
+        style: some_style(style.into_prop()),
     }
 }
 
@@ -200,8 +211,28 @@ pub fn haptic_modifier<M>(
 pub fn press_haptic_modifier<M>(style: impl IntoProp<PressHaptic, M>) -> HapticModifier {
     HapticModifier {
         trigger: None,
-        style: style.into_prop(),
+        style: some_style(style.into_prop()),
     }
+}
+
+/// The haptic of a control's optional `haptic` prop: nothing for a static `None`, otherwise a
+/// [`press_haptic_modifier`] whose lane follows the prop and is cleared while it reads `None`.
+///
+/// Controls push it with their built-in modifiers, before the caller's `with:` modifiers. All of
+/// them then run at the same scope depth in creation order, so a caller effect that writes or
+/// detaches `nv.haptic` always runs after this one and wins.
+#[must_use]
+pub fn opt_press_haptic_modifier<M>(
+    style: impl IntoProp<Option<PressHaptic>, M>,
+) -> Option<HapticModifier> {
+    let style = style.into_prop();
+    if matches!(style, Prop::Static(None)) {
+        return None;
+    }
+    Some(HapticModifier {
+        trigger: None,
+        style,
+    })
 }
 
 /// Extension trait adding `.haptic(...)`, `.haptic_on(...)`, `.haptic_down(...)`,

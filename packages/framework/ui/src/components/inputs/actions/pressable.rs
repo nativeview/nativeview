@@ -6,8 +6,6 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_button::{ButtonRole, PressableValue};
-#[cfg(feature = "haptics")]
-use nativeview_haptics::PressHaptic;
 use nativeview_reactive::{untrack, Callback, CopyProp};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
@@ -154,15 +152,10 @@ pub fn Pressable(
         None
     };
 
+    // Built-in haptic before the caller's `with:` so a caller effect on `nv.haptic` overrides it.
     #[cfg(feature = "haptics")]
-    let haptic_copy = haptic.into_copy();
-    #[cfg(feature = "haptics")]
-    let reactive_haptic = haptic_copy.is_reactive();
-    #[cfg(feature = "haptics")]
-    if !reactive_haptic
-        && let Some(h) = haptic_copy.get()
-    {
-        mods.push(nativeview_haptics::press_haptic_modifier(h));
+    if let Some(m) = nativeview_haptics::opt_press_haptic_modifier(haptic.into_copy()) {
+        mods.push(m);
     }
     #[cfg(not(feature = "haptics"))]
     let _ = haptic;
@@ -213,18 +206,6 @@ pub fn Pressable(
     }
 
     node = node.with(mods);
-
-    #[cfg(feature = "haptics")]
-    if reactive_haptic {
-        node = node.when(
-            move || haptic_copy.get().is_some(),
-            move || {
-                nativeview_haptics::press_haptic_modifier(Prop::Derived(Box::new(move || {
-                    haptic_copy.get().unwrap_or(PressHaptic::Selection)
-                })))
-            },
-        );
-    }
 
     // Apply caller `with` modifiers after built-in tables and haptics so callers can override
     // haptics or attach unified `KeyDown` handlers (when `activation_keys` is `None`).

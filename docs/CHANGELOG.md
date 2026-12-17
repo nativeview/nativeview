@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## A control's `with:` modifiers override its built-in haptic
+
+- A reactive `haptic` prop (and the C1 toggle haptic `Switch` derives from `checked`) was mounted through `Node::when` in `Pressable` and `NativeButton`, one scope deeper than the caller's `with:` modifiers. Effects flush by `(scope_depth, creation_order)`, so on every toggle the built-in haptic effect ran last and rewrote `nv.haptic` over a caller effect that had detached it. The haptics showcase's global mute stopped holding for the `Switch` after one toggle while muted.
+- `nativeview_haptics::opt_press_haptic_modifier(prop)` is the one modifier for a control's optional, possibly reactive `haptic` prop: nothing for a static `None`, otherwise a `HapticModifier` whose lane follows the prop and is cleared while it reads `None`. `HapticModifier` now holds an optional style. `Pressable` and `NativeButton` (`nativeview-ui`) and `Pressable` (`nativeview-primitives`) push it with their built-in modifiers before `with:`, so caller effects run after it at the same depth. The primitives `Pressable` read its `haptic` prop once and ignored later changes; it now follows it.
+- Tests: `nativeview-haptics` `control_haptic` (static `None` mounts nothing; a reactive style moves lanes and detaches the row while `None`; a caller effect after it stays in control across toggles); the haptics showcase `headless` suite passes again (its Snap-lane assertion was stale since the Snap trigger started firing on scroll-snap settle).
+
 ## `rustc_codegen_js` vendored: Rust compiled to JavaScript (step 1 of web without WebAssembly)
 
 - `packages/tools/rustc-codegen-js/`: the Topcoat `rustc_codegen_js` codegen backend (tokio-rs/topcoat#275, MIT, by GoldStrikeArch), which lowers monomorphized MIR to JavaScript, now builds, tests and evolves in this repository. Crates: `nativeview-rustc-codegen-js` (the dylib `rustc_codegen_js`), `nativeview-structurizer` (control-flow graph to loops, `if`s and `switch`es) and `nativeview-js-host` (the JS `Map` as `HashMap`/`HashSet`), all root workspace members on the pinned `nightly-2026-12-17` with the workspace lints. The runtime shim, the `core`/`alloc` sysroot patches, the `#![no_core]` and `#![no_std]` example suites and the design contract (`docs/CONTRACT.md`) came along; demos, benchmarks and the Topcoat DOM runtime did not.

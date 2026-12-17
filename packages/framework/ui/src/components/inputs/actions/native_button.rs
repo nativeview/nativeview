@@ -5,8 +5,6 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_button::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant};
-#[cfg(feature = "haptics")]
-use nativeview_haptics::PressHaptic;
 use nativeview_reactive::{untrack, Callback, CopyProp};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
@@ -120,15 +118,10 @@ pub fn NativeButton(
         None
     };
 
+    // Built-in haptic before the caller's `with:` so a caller effect on `nv.haptic` overrides it.
     #[cfg(feature = "haptics")]
-    let haptic_copy = haptic.into_copy();
-    #[cfg(feature = "haptics")]
-    let reactive_haptic = haptic_copy.is_reactive();
-    #[cfg(feature = "haptics")]
-    if !reactive_haptic
-        && let Some(h) = haptic_copy.get()
-    {
-        mods.push(nativeview_haptics::press_haptic_modifier(h));
+    if let Some(m) = nativeview_haptics::opt_press_haptic_modifier(haptic.into_copy()) {
+        mods.push(m);
     }
     #[cfg(not(feature = "haptics"))]
     let _ = haptic;
@@ -174,18 +167,6 @@ pub fn NativeButton(
     }
 
     node = node.with(mods);
-
-    #[cfg(feature = "haptics")]
-    if reactive_haptic {
-        node = node.when(
-            move || haptic_copy.get().is_some(),
-            move || {
-                nativeview_haptics::press_haptic_modifier(Prop::Derived(Box::new(move || {
-                    haptic_copy.get().unwrap_or(PressHaptic::Selection)
-                })))
-            },
-        );
-    }
 
     if let Some(tip) = tip_ctx {
         node = node

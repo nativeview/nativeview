@@ -197,8 +197,8 @@ fn declarative_haptics_table_encoding_all_9_presets_triggers_and_global_mute() {
         );
     }
 
-    // Snap trigger labels itself as schema-reserved and does not increment Fires on press.
-    assert!(harness.text_of("haptic-pad-title").contains("schema-reserved"));
+    // The Snap lane fires on scroll-snap settle (not on press), so a press does not count a fire.
+    assert!(harness.text_of("haptic-pad-title").contains("fires on scroll-snap settle"));
     let fires_before_snap = harness.text_of("badge-fires");
     harness.dispatch_press("haptic-trigger-pad");
     assert_eq!(harness.text_of("badge-fires"), fires_before_snap);
@@ -219,9 +219,15 @@ fn declarative_haptics_table_encoding_all_9_presets_triggers_and_global_mute() {
     // Interacting with presets and Switch WHILE muted must keep every surface muted.
     harness.dispatch_press("preset-impact-soft");
     harness.dispatch_press("haptic-demo-switch");
-    for id in [pad, decl_press, decl_down, decl_long, switch_node] {
-        assert_eq!(node_haptic_packed(harness.store(), id), 0);
-        assert!(!harness.web.renderer().has_plugin_decorations(id));
+    for (name, id) in [
+        ("pad", pad),
+        ("decl_press", decl_press),
+        ("decl_down", decl_down),
+        ("decl_long", decl_long),
+        ("switch", switch_node),
+    ] {
+        assert_eq!(node_haptic_packed(harness.store(), id), 0, "{name} stays muted");
+        assert!(!harness.web.renderer().has_plugin_decorations(id), "{name} stays muted");
     }
 
     // Re-enabling restores all 5 surfaces cleanly (with Switch now at ToggleOff).
