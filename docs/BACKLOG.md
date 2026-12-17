@@ -190,7 +190,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Private sheet / keyboard / grabber / haptics hooks**: runtime-probed UIKit SPIs (e.g. sheet grabber/corner/detent internals, keyboard geometry/tracking, fine-grained haptics via `theos/headers` / `iOS-Runtime-Headers` signatures) with graceful degradation to public `UISheetPresentationController` / `UIKeyboardLayoutGuide` / `CoreHaptics`.
 
 - [ ] **Hardware-Counter Paired Release Benchmarking (from [one & nitro-ui audit](./research/one-and-nitro-ui-audit.md))**
-  - Add an alternating A/B/B/A Release benchmark runner collecting `perf_event_open` retired-instruction counters (0.00% A/A variance) and frame-deadline jank with Bonferroni-corrected median confidence intervals on Linux/Android CI (`nitro-ui` `scripts/performance/` + `one` A/B/B/A discipline).
+  - Add an alternating A/B/B/A Release benchmark runner collecting `perf_event_open` retired-instruction counters (0.00% A/A variance) and frame-deadline jank with Bonferroni-corrected median confidence intervals on Linux/Android CI (`nitro-ui` scripts/performance/ + `one` A/B/B/A discipline).
 
 - [ ] **Developer Experience — IDE/LSP, Standalone DevTools, Public UI Testing SDK, CLI Audits/MCP & Starter Templates**
   - **IDE / LSP extension (`view!`, `class:`, `tw!`, `recipe!`)**: language server and VS Code / Zed / Neovim integration reusing `nativeview-style-syntax` for class and semantic-token autocomplete, hover resolved-value previews, inline color swatches, and instant typo diagnostics.
@@ -210,7 +210,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Real adapters are landed in `packages/modules/{webview,video}/{gtk,qt,windows}` (`WebKitGTK 6.0` / `GStreamer 1.0`, `Qt6WebEngineWidgets` / `Qt6MultimediaWidgets`, dynamic `WebView2Loader.dll` / `mfplay.dll` COM) with ASan/UBSan C++20/GTK4/Qt 6/portable-Windows tests and MinGW-w64 GCC 16 `-Wall -Wextra -Werror` cross-compilation (`6bf4f7e2a`, `e1fc32a5b`). Remaining work is live runtime execution on a Linux desktop with `webkitgtk-6.0`/`gstreamer-1.0`/`Qt6WebEngineWidgets`/`Qt6MultimediaWidgets` installed and on Windows (`samuel-pc`) with live Edge WebView2 / Media Foundation runtimes.
 
 - [ ] **Foreign Framework `<Island>` Compositor Runtime**
-  - Spec-only `packages/core/interop/src/handoff.rs` was deleted in Step 1 Part B because zero runtime mounting existed. Design and build real native view-hierarchy and GPU texture handoff (`IOSurface`/`AHardwareBuffer`/`DXGI`/`DMA-BUF`) only when an end-to-end host compositor requires it.
+  - Spec-only packages/core/interop/src/handoff.rs was deleted in Step 1 Part B because zero runtime mounting existed. Design and build real native view-hierarchy and GPU texture handoff (`IOSurface`/`AHardwareBuffer`/`DXGI`/`DMA-BUF`) only when an end-to-end host compositor requires it.
 
 ---
 

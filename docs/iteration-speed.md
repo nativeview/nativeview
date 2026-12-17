@@ -32,7 +32,7 @@ cargo nv dev wait examples/studio-workspace/src/lib.rs --require-host --json
 
 **When hot reload covers an edit vs when to rebuild:**
 - **Tier 1 (`< 50 ms`, zero recompile):** static text literals, `TypedStyle::...` literal chains, standalone numeric layout props.
-- **Tier 2 (`150–400 ms`, automatic `cdylib` swap + state preserved):** Rust logic, signals, event handlers, new structs/fields/enums, edits in transitive workspace crates (`packages/ui/src`, etc.).
+- **Tier 2 (`150–400 ms`, automatic `cdylib` swap + state preserved):** Rust logic, signals, event handlers, new structs/fields/enums, edits in transitive workspace crates (packages/ui/src, etc.).
 - **Tier 3 (host rebuild required — `nv dev wait` fails fast with `outside_watch_roots`):** `hosts/*`, `packages/core/host-*`, `packages/core/runtime`, `packages/core/abi`, native module leaves (`.m`/`.mm`/`.swift`/`.cpp`/`.kt`), `Cargo.toml` feature changes, and final PR verification.
 
 **Shared simulators run the last installed build.** Every worktree installs an example under the same bundle id, so a failed or timed-out `agent-device install` leaves another checkout's (often older) build in place, and `open --relaunch` runs that one. Before judging live behavior on a Simulator, check that the installed bundle is yours:
@@ -178,7 +178,7 @@ There is no pre-land gate. Commit, then land and test only what you changed:
 | `docs/content/**` | `cargo xtask docs-site check`; other docs: nothing |
 | `.cargo/**`, `rust-toolchain.toml`, `clippy.toml` (`everything`) | workspace Clippy (the Rust rule tests every package); `Cargo.lock` / `deny.toml`: `cargo deny check` |
 
-A suite gaining an input outside its globs needs a rule update; `packages/tools/repo-tools/tests/check_scripts.rs` checks that every `--only` id of a rule exists and every script it names is present.
+A suite gaining an input outside its globs needs a rule update; `packages/tools/repo-tools/tests/suite/check_scripts.rs` checks that every `--only` id of a rule exists and every script it names is present.
 
 ### The full suite (`scripts/check-all.sh`)
 

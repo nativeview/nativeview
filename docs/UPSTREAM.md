@@ -52,7 +52,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **`TextDecoder.decode` rejects `SharedArrayBuffer` views**
   - **Observed**: The Encoding Standard takes `AllowSharedBufferSource`, but Chrome still throws `TypeError: The provided ArrayBufferView value must not be shared` ([whatwg/encoding#172](https://github.com/whatwg/encoding/issues/172)), and Firefox's `AllowSharedBufferSource` WebIDL support is [bug 1696216](https://bugzilla.mozilla.org/show_bug.cgi?id=1696216). Node accepts shared views.
-  - **Mitigation**: `DirectWasmHost` (`packages/core/host-ts/src/direct_wasm.ts`) detects shared memory at `attach` and copies with `slice()` before decoding. Non-shared memory decodes in place.
+  - **Mitigation**: `DirectWasmHost` (`packages/core/host-ts/src/runtime/direct_wasm.ts`) detects shared memory at `attach` and copies with `slice()` before decoding. Non-shared memory decodes in place.
 - **Non-ASCII `encodeInto` / `decode` are slow in V8**
   - **Observed** (Node 26.1): roughly 2–9 ns per UTF-16 unit for non-ASCII text, against ~0.1 ns for ASCII; `String.prototype.isWellFormed` costs ~1 ns per non-ASCII unit. A hand-written JS encoder loop is not faster beyond ~64 units.
   - **Mitigation**: none needed; large non-ASCII strings are bound by this, not by the binding (`hybrid_ts_wasm_bench`).
@@ -112,7 +112,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: Pressable views carry `NvAppleNodePressRecognizer`; pass-through views check for that class (`nv::apple::takes_node_presses`).
 - **`NSTextFieldCell` pads its text by a private, alignment-dependent inset**
   - **Observed**: A borderless wrapping label lays out its text 2 pt in from each side, but 4 pt per side when the paragraph is centered (`cellSize` = text width + 4 pt left / right / natural / justified, + 8 pt centered; independent of font and size). A measurer adding a fixed 4 pt made every centered label (buttons, badges) wrap its last word or glyph onto a hidden second line: "Compac", "Dange", "en-".
-  - **Mitigation**: `NvLabelCell` (`hosts/macos-shell/MacLabelField.mm`) sizes and draws on `NvAppleTextLayout`, and selects through its own field editor on the same container and baselines, (`hosts/apple-common`), the zero-inset TextKit layout `native_paragraph_measure` and the hit test use; `macos_text_fit_test` asserts no ink outside the measured box.
+  - **Mitigation**: `NvLabelCell` (`packages/backends/apple/appkit/LabelField.mm`) sizes and draws on `NvAppleTextLayout`, and selects through its own field editor on the same container and baselines, (`packages/backends/apple`), the zero-inset TextKit layout `native_paragraph_measure` and the hit test use; `macos_text_fit_test` asserts no ink outside the measured box.
 - **An unbezeled `NSTextField` lays text out 2 pt inside its cell's drawing rect, and the field editor ignores `drawingRectForBounds:`**
   - **Observed**: `drawingRectForBounds:` reports no horizontal inset for a borderless, unbezeled cell, yet glyphs (drawn and edited) start 2 pt further in (the text field line fragment padding); a cell overriding `drawingRectForBounds:` draws there, but `editWithFrame:` / `selectWithFrame:` place the field editor from the frame they are given.
   - **Mitigation**: `NvInputCell` (`packages/modules/text-input/apple/MacInputField.mm`) widens the CSS content box by that padding (`kTextFieldLinePadding`) and shifts the editor's frame by its drawing rect's offset from the stock one; `macos_text_fit_test` pins drawn and edited glyphs to the CSS content box.
@@ -133,10 +133,10 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **Software scene graph: nodes added under a plain `QSGNode` render with identity state**
   - **Observed**: `QSGSoftwareRenderableNodeUpdater::updateNodes` seeds a node added after the first frame from `m_stateMap[parent]`, which only transform / opacity / clip / root nodes record (`BasicNodeType` just recurses). A child appended later to a plain `QSGNode` therefore draws at the origin with opacity 1 and no clip (RHI renderers are unaffected).
-  - **Mitigation**: Every container whose children change after attachment is an identity `QSGTransformNode` or another state node; renderables are retained and updated in place (`hosts/qt-shell/SGBuilder.cpp`).
+  - **Mitigation**: Every container whose children change after attachment is an identity `QSGTransformNode` or another state node; renderables are retained and updated in place (`packages/backends/qt/SGBuilder.cpp`).
 - **Software scene graph: `QSGClipNode` honours `clipRect()` only**
   - **Observed**: Non-rectangular clip geometry (rounded `overflow` clips) is ignored by the software adaptation; RHI backends stencil it.
-  - **Mitigation**: None needed at runtime; `QT_QUICK_BACKEND=software` tests assert the clip node's geometry and check corner pixels on RHI backends only (`hosts/qt-shell/tests/quick.cpp`).
+  - **Mitigation**: None needed at runtime; `QT_QUICK_BACKEND=software` tests assert the clip node's geometry and check corner pixels on RHI backends only (`hosts/qt-shell/tests/quick/core.cpp`).
 - **`QAccessible::deleteAccessibleInterface` posts `ObjectDestroyed` itself**
   - **Observed**: Posting it manually before deleting reports every removed node twice; handlers receiving it may query the interface (and its owner) synchronously, including during the owner's destructor.
   - **Mitigation**: Only delete the interface; `NvQtQuickItem::impl()` is null during teardown so node interfaces turn invalid instead of dereferencing it.
@@ -155,7 +155,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **GC stack-slot assertion (`ScavengerRootScanner.hpp:105`) during `d8` dexing**
   - **Observed**: When Eclipse OpenJ9 0.59.0 is the default `java` on `PATH` on macOS arm64, Android `build-tools/36.0.0/d8` crashes inside `ForkJoinPool` (`com/android/tools/r8/internal/n30.<init>(I)V`) with `Misaligned object` / `j9mm.479 ** ASSERTION FAILED ** at .../openj9/runtime/gc_glue_java/ScavengerRootScanner.hpp:105` and hangs for ~70s writing multi-GB core/javacore/snap dumps.
   - **Cause**: `j9localmap_LocalBitsForPC` (`runtime/stackmap/localmap.c`) always marks slot 0 of every `<init>` as an object, even after R8's `n30.<init>(I)V` legally `istore_0`s an int there; any GC in that frame scans the int. Every GC policy and `-Xint` fail; 0.59.0–0.63.0 and master affected. Reported: eclipse-openj9/openj9#25271 (repro: `docs/research/upstream-repros/openj9-d8-scavenger-assert`).
-  - **Mitigation**: `cargo nv build/run -t android` (`packages/tools/cli/src/build/android_tools.rs`) detects OpenJ9 and switches `JAVA_HOME`/`PATH` to an installed HotSpot/JBR JDK (e.g., Android Studio JBR or Adoptium Temurin) before invoking `javac`/`d8`/`apksigner`/`gradlew`, and fails with a clear error when none is installed (no OpenJ9 option avoids the crash).
+  - **Mitigation**: `cargo nv build/run -t android` (`packages/tools/cli/src/build/android/tools.rs`) detects OpenJ9 and switches `JAVA_HOME`/`PATH` to an installed HotSpot/JBR JDK (e.g., Android Studio JBR or Adoptium Temurin) before invoking `javac`/`d8`/`apksigner`/`gradlew`, and fails with a clear error when none is installed (no OpenJ9 option avoids the crash).
 
 ### iOS 27 Simulator SDK (`iPhoneSimulator27.0.sdk`, iOS 27.0 `24A434`)
 
@@ -189,14 +189,11 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: GCC identifies a `#pragma once` file by its contents plus mtime. When `nativeview-cli codegen abi` (run by a concurrent CMake configure) rewrote `DesktopMenuHybridSpec.generated.hpp` with identical bytes between two includes of one translation unit, the second include was processed again: `multiple definition of 'enum class nv::hybrid::MenuItemKind'`.
   - **Mitigation**: `nativeview-cli codegen abi` writes a generated file only when its content changed (also avoids recompiling every dependent TU per configure).
 
-### Windows 11 (`afd.sys`) + MSVC `19.51` + Cargo `1.100.0`
+### Windows 11 + MSVC `19.51` + Cargo `1.100.0`
 
-- **`afd.sys` `SO_RCVTIMEO` UDP datagram drops & `WSAECONNRESET` bounces**
-  - **Observed**: On Windows 11 (`10.0.26200`), calling blocking `recv_from` on a `UdpSocket` with a short `SO_RCVTIMEO` (e.g., 5 ms) cancels pending `IOCTL_AFD_RECV_DATAGRAM` IRPs on each 15.625 ms timer tick, silently dropping incoming loopback datagrams (~75% test flake). Unreachable UDP replies also surface `WSAECONNRESET` (`ErrorKind::ConnectionReset`) on subsequent `recv_from` calls.
-  - **Mitigation**: `packages/core/interop/src/sync_transport/udp.rs` uses `set_nonblocking(true)` with a short sleep on `WouldBlock` and ignores `ErrorKind::ConnectionReset` on `recv_from`.
 - **Cargo `1.100.0` per-unit `build-dir` layout + Windows 32 KiB `CreateProcessW` limit (`OS error 206`)**
   - **Observed**: Cargo `1.100.0` places `.rlib`s under `target/<profile>/build/<pkg>/<hash>/out/` instead of flat `target/<profile>/deps/`. Passing every `-L dependency=...` directory on the `rustc` command line exceeds Windows' 32,767-char `CreateProcessW` limit (`ERROR_FILENAME_EXCED_RANGE`).
-  - **Mitigation**: `packages/core/codegen/tests/hybrid.rs` scans both layouts and passes dependency flags via a `rustc @response_file`.
+  - **Mitigation**: `packages/core/codegen/tests/common/rustc.rs` scans both layouts and passes dependency flags via a `rustc @response_file`.
 - **MSVC `mspdbsrv.exe` `C1090` RPC failure on concurrent Ninja `/Zi /FS` builds**
   - **Observed**: Running two independent Ninja MSVC builds concurrently in the same session can fail with `C1090` (`0x0000071A` / `0x000006BA`) when one build exits while another writes PDBs.
   - **Mitigation**: Serialize MSVC Ninja builds or use `/Z7` / `Release` without shared PDBs.
@@ -262,13 +259,13 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: `taffy_store/contents.rs` `BoxChildren` exposes Taffy a flattened child list for parents with contents children (rebuilt with inheritance on structural/`display` changes); contents nodes get a zero rect at the parent box origin, never clip (`snapshot.rs::node_clips_overflow`) or paint a box (`snapshot.rs::box_visual`), are never out of flow, are transparent to hit testing (`hit_test.rs`, hits bubble to them), never stop `mark_dirty`, and keep no hoisted or flattened list.
 - **`compute_root_layout` re-runs the root positioning pass for unclaimed `position: fixed` boxes on a full cache hit**
   - **Observed**: `compute/mod.rs` clones the cached root output's `OofCandidates` (`Box<Vec>`) and re-lays out every unclaimed fixed box into fresh `hoisted`/`unclaimed` `Vec`s on every call, even when nothing changed (16 heap allocations/frame for 100 fixed toasts; scales with fixed-box count).
-  - **Mitigation**: `packages/core/layout/src/taffy_store/mod.rs` tracks `layout_dirty` (set by every cache invalidation, viewport/root change, measurer swap, `invalidate_all`, reset; cleared only after a completed pass) and skips `compute_root_layout` + the rounding walk on clean frames, returning `false` per the `StoreLayoutEngine::compute_layout` self-gating contract (the single clean-frame gate; `HeadlessBackend::commit` relies on it instead of its own effect scan, which previously already spared it this cost); guarded by `packages/core/layout/tests/taffy_hoisted_zero_alloc.rs` and `taffy_store/clean_frame_tests.rs`. Dirty passes still pay Taffy's per-pass scratch (~241 allocations/frame on the 1k-node `taffy_relayout_1k_hoisted` fixture).
+  - **Mitigation**: `packages/core/layout/src/taffy_store/mod.rs` tracks `layout_dirty` (set by every cache invalidation, viewport/root change, measurer swap, `invalidate_all`, reset; cleared only after a completed pass) and skips `compute_root_layout` + the rounding walk on clean frames, returning `false` per the `StoreLayoutEngine::compute_layout` self-gating contract (the single clean-frame gate; `HeadlessBackend::commit` relies on it instead of its own effect scan, which previously already spared it this cost); guarded by `packages/core/layout/tests/suite/taffy_hoisted_zero_alloc.rs` and `taffy_store/clean_frame_tests.rs`. Dirty passes still pay Taffy's per-pass scratch (~241 allocations/frame on the 1k-node `taffy_relayout_1k_hoisted` fixture).
 
 ### AccessKit (`accesskit_winit 0.34.2` / `accesskit_unix 0.24.1`)
 
 - **`Adapter::with_event_loop_proxy` panics if the `winit::Window` is already visible**
   - **Observed**: Constructing `accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy)` on a visible window triggers an immediate `assert!(!window.is_visible())` panic.
-  - **Mitigation**: `hosts/skia-shell/src/window/multi_window.rs` (`build_window_attributes`) creates every OS window with `.with_visible(false)`, attaches `Adapter::with_event_loop_proxy` in `spawn_os_window`, and only then calls `window.set_visible(true)`.
+  - **Mitigation**: `packages/backends/skia-desktop/src/host/multi_window.rs` (`build_window_attributes`) creates every OS window with `.with_visible(false)`, attaches `Adapter::with_event_loop_proxy` in `spawn_os_window`, and only then calls `window.set_visible(true)`.
 - **`accesskit_unix 0.24.1` pulls `zbus 5.19` with unmaintained standalone `zvariant`/`zvariant_derive`/`zbus_names` advisories**
   - **Observed**: `cargo deny check` reports `RUSTSEC-2026-0370`, `RUSTSEC-2026-0371`, and `RUSTSEC-2026-0372` (`zvariant*`/`zbus_names` merged into `zbus 6.0.0`) with no upstream `accesskit_unix` release on `zbus 6` yet.
   - **Mitigation**: Tracked in `deny.toml` `[advisories].ignore` until `accesskit_unix` upgrades to `zbus 6`.
@@ -290,4 +287,4 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **Lower range bounds match up to 1/64px early**
   - **Observed**: Blink compares size-feature bounds with `LayoutUnit::Epsilon()` slack ([Chromium 41299917](https://issues.chromium.org/issues/41299917), [stylex#1970](https://github.com/meta/stylex/pull/1970)): `@container (320px <= width)` matches a 319.984375px (`LayoutUnit`) content box, while `(width < 300px)` still stacks at 299.984375px (live CDP E2E, Chrome DPR 2).
-  - **Mitigation**: NV emits half-open range syntax (`(Npx <= width < Mpx)`, no `.98px` dead zone) and evaluates natively with exact `min <= w < max + 1`, so Web and native agree everywhere except the sub-1/64px band below a lower bound. `hosts/web-shell/e2e/container_query.mjs` probes edges outside that band.
+  - **Mitigation**: NV emits half-open range syntax (`(Npx <= width < Mpx)`, no `.98px` dead zone) and evaluates natively with exact `min <= w < max + 1`, so Web and native agree everywhere except the sub-1/64px band below a lower bound. `hosts/web-shell/e2e/kitchen_sink/container_query.mjs` probes edges outside that band.

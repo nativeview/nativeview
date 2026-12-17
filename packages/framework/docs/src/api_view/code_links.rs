@@ -356,25 +356,25 @@ mod tests {
         }
     }
 
-    /// Every inline-code repository path in the docs autolinks, so each must exist.
+    /// Every inline-code repository path in the docs autolinks, so each must exist; the
+    /// repository docs (`docs/*.md`) must also keep their relative Markdown links resolvable.
     #[test]
     fn docs_repo_path_links_resolve_to_existing_files() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let mut docs = Vec::new();
+        let read_dir = |dir: &std::path::Path| {
+            std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path())
+        };
+        let is_doc = |path: &std::path::Path| path.extension().is_some_and(|e| e == "mdx" || e == "md");
+        let repo_docs: Vec<_> = read_dir(&root.join("docs")).filter(|p| p.is_file() && is_doc(p)).collect();
+        assert!(repo_docs.len() >= 5, "docs/*.md not found under {}", root.display());
+        let mut docs = repo_docs.clone();
         let mut dirs = vec![root.join("docs/content")];
-        for module in std::fs::read_dir(root.join("packages/modules"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            dirs.push(module.path().join("docs"));
-        }
+        dirs.extend(read_dir(&root.join("packages/modules")).map(|module| module.join("docs")));
         while let Some(dir) = dirs.pop() {
-            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                let path = entry.path();
+            for path in read_dir(&dir) {
                 if path.is_dir() {
                     dirs.push(path);
-                } else if path.extension().is_some_and(|e| e == "mdx" || e == "md") {
+                } else if is_doc(&path) {
                     docs.push(path);
                 }
             }
@@ -383,21 +383,31 @@ mod tests {
         let mut missing = Vec::new();
         for doc in &docs {
             let text = std::fs::read_to_string(doc).unwrap_or_default();
+            let check_markdown_links = repo_docs.contains(doc);
             let mut in_fence = false;
-            for line in text.lines() {
+            for (line_no, line) in text.lines().enumerate() {
                 if line.trim_start().starts_with("```") {
                     in_fence = !in_fence;
                 }
                 if in_fence {
                     continue;
                 }
-                for (n, code) in line.split('`').enumerate() {
-                    if n % 2 == 1
-                        && let Some(url) = repo_file_url(REPO, code)
-                    {
-                        let rel = url.splitn(2, "/main/").nth(1).unwrap_or_default();
-                        if !root.join(rel).exists() {
-                            missing.push(format!("{}: {code}", doc.display()));
+                let at = |what: &str| format!("{}:{}: {what}", doc.display(), line_no + 1);
+                for (is_code, segment) in inline_spans(line) {
+                    if is_code {
+                        if let Some(url) = repo_file_url(REPO, segment) {
+                            let rel = url.splitn(2, "/main/").nth(1).unwrap_or_default();
+                            if !root.join(rel).exists() {
+                                missing.push(at(segment));
+                            }
+                        }
+                    } else if check_markdown_links {
+                        for target in markdown_link_targets(segment) {
+                            let path = target.split('#').next().unwrap_or_default();
+                            let external = target.contains("://") || target.starts_with("mailto:");
+                            if !external && !path.is_empty() && !doc.with_file_name(path).exists() {
+                                missing.push(at(target));
+                            }
                         }
                     }
                 }
@@ -408,5 +418,60 @@ mod tests {
             "repository paths in docs that do not exist:\n{}",
             missing.join("\n")
         );
+    }
+
+    /// Splits one Markdown line into `(is_code, text)` runs: a code span opens with a run of N
+    /// backticks and closes at the next run of exactly N (CommonMark), so ``` ``a`b`` ``` is one
+    /// span; an unmatched run stays prose.
+    fn inline_spans(line: &str) -> Vec<(bool, &str)> {
+        let run_at = |i: usize| line[i..].bytes().take_while(|&b| b == b'`').count();
+        let mut spans = Vec::new();
+        let (mut prose_start, mut i) = (0, 0);
+        while let Some(offset) = line[i..].find('`') {
+            let open = i + offset;
+            let n = run_at(open);
+            let mut j = open + n;
+            let close = loop {
+                match line[j..].find('`') {
+                    Some(o) if run_at(j + o) == n => break Some(j + o),
+                    Some(o) => j += o + run_at(j + o),
+                    None => break None,
+                }
+            };
+            match close {
+                Some(close) => {
+                    spans.push((false, &line[prose_start..open]));
+                    spans.push((true, line[open + n..close].trim()));
+                    prose_start = close + n;
+                    i = prose_start;
+                }
+                None => i = open + n,
+            }
+        }
+        spans.push((false, &line[prose_start..]));
+        spans
+    }
+
+    #[test]
+    fn inline_spans_match_backtick_runs() {
+        assert_eq!(
+            inline_spans("a `x` b ``[`y`](u)`` c ` d"),
+            [(false, "a "), (true, "x"), (false, " b "), (true, "[`y`](u)"), (false, " c ` d")]
+        );
+    }
+
+    /// Destinations of inline Markdown links (`[label](target)`) in prose outside code spans.
+    fn markdown_link_targets(prose: &str) -> impl Iterator<Item = &str> {
+        prose.split("](").skip(1).filter_map(|rest| match rest.strip_prefix('<') {
+            Some(bracketed) => bracketed.split_once('>').map(|(target, _)| target),
+            None => rest[..rest.find(')')?].split_whitespace().next(),
+        })
+    }
+
+    #[test]
+    fn markdown_link_targets_skip_titles_and_angle_brackets() {
+        let targets: Vec<_> =
+            markdown_link_targets("see [a](./A.md), [b](<b c.md> \"T\"), [c](x.md#h) and (not) [d]").collect();
+        assert_eq!(targets, ["./A.md", "b c.md", "x.md#h"]);
     }
 }
