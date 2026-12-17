@@ -12,48 +12,16 @@ use nativeview_backend_web::WebBackend;
 use nativeview_codec::{ByteWriter, CodecError};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    Accessibility, AriaRelations, DebugId, Display, Interaction, Layout, TextContent,
+    Accessibility, AriaRelations, DebugId, Interaction,
 };
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::count_allocs;
 use nativeview_ui::prelude::*;
 use nativeview_view::{AnyView, Node, ReactiveSurface, Text};
 
+use crate::common::{subtree_text, TextScope};
+
 static DOCK_ALLOC_LOCK: Mutex<()> = Mutex::new(());
-
-fn has_hidden_ancestor(store: &NodeStore, mut node: NodeId) -> bool {
-    loop {
-        if store
-            .try_row::<Layout>(node)
-            .is_some_and(|l| l.display() == Display::None)
-        {
-            return true;
-        }
-        match store.parent(node) {
-            Some(parent) if parent != node => node = parent,
-            _ => return false,
-        }
-    }
-}
-
-fn collect_visible_texts(store: &NodeStore) -> Vec<String> {
-    let mut out = Vec::new();
-    for (idx, row) in store.node_rows().iter().enumerate().skip(1) {
-        if !row.is_live() {
-            continue;
-        }
-        let id = NodeId::new(idx as u32, row.generation);
-        if has_hidden_ancestor(store, id) {
-            continue;
-        }
-        if let Some(t) = store.try_row::<TextContent>(id)
-            && !t.text().is_empty()
-        {
-            out.push(t.text().to_owned());
-        }
-    }
-    out
-}
 
 fn find_by_debug_id(store: &NodeStore, target: &str) -> Option<NodeId> {
     for (idx, row) in store.node_rows().iter().enumerate().skip(1) {
@@ -484,10 +452,10 @@ fn dock_layout_aria_keyboard_pan_drag_maximize_restore_and_close() {
     surface.dispatch_events(max_ev.as_validated());
     let _ = surface.reconcile(FrameId(9));
 
-    let vis_max = collect_visible_texts(surface.store());
-    assert!(vis_max.contains(&"BODY:editor".to_owned()));
-    assert!(!vis_max.contains(&"BODY:explorer".to_owned()), "Explorer hidden while maximized: {vis_max:?}");
-    assert!(vis_max.contains(&"Restore".to_owned()));
+    let vis_max = subtree_text(surface.store(), NodeId::ROOT, TextScope::Visible);
+    assert!(vis_max.contains("BODY:editor"));
+    assert!(!vis_max.contains("BODY:explorer"), "Explorer hidden while maximized: {vis_max:?}");
+    assert!(vis_max.contains("Restore"));
     assert!(WebBackend::new().render_html(surface.store()).contains("aria-pressed=\"true\""));
     assert_eq!(explorer_mounts.get(), 1, "Maximize must NOT remount Explorer!");
 
@@ -496,9 +464,9 @@ fn dock_layout_aria_keyboard_pan_drag_maximize_restore_and_close() {
     surface.dispatch_events(restore_ev.as_validated());
     let _ = surface.reconcile(FrameId(10));
 
-    let vis_restored = collect_visible_texts(surface.store());
-    assert!(vis_restored.contains(&"BODY:explorer".to_owned()));
-    assert!(vis_restored.contains(&"Maximize".to_owned()));
+    let vis_restored = subtree_text(surface.store(), NodeId::ROOT, TextScope::Visible);
+    assert!(vis_restored.contains("BODY:explorer"));
+    assert!(vis_restored.contains("Maximize"));
     assert_eq!(explorer_mounts.get(), 1, "Restore must NOT remount Explorer!");
 
     // P1 #3: bump_structure does NOT bump tab_rev or ratio_rev.

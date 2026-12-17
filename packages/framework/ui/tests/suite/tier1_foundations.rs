@@ -11,119 +11,28 @@ use crate::common;
 
 use std::cell::{Cell, RefCell};
 
-use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
-use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web::WebBackend;
-use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_engine::Viewport;
 use nativeview_interop::traits::reactive::ReactiveTraitStore;
 use nativeview_interop::traits::{SafeAreaInsets, TraitStore};
 use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_tables::keyboard::{keyboard_insets_from_layout_resize, keyboard_insets_from_visual_viewport};
-use nativeview_tables::tables::TextContent;
-use nativeview_tables::TestIdExt;
-use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
+use nativeview_text_input::TextInput as TextInputTable;
 use nativeview_text_input_web::{InputSyncTracker, TextInputWebSystem};
 use nativeview_ui::prelude::*;
 use nativeview_view::{
-    component, view, AnyView, ChildrenFn, Node, ReactiveSurface, Text, TraitProvider, View,
+    component, view, AnyView, ChildrenFn, Node, Text, TraitProvider, View,
 };
 
 use common::UiHarness;
 
-/// Dual-backend harness feeding every frame's `ChangeSet` into BOTH `HeadlessBackend` and
-/// `WebBackend` simultaneously to prove cross-backend parity.
-struct DualHarness {
-    surface: ReactiveSurface,
-    headless: HeadlessBackend,
-    web: WebBackend,
-    frame_id: FrameId,
-    timestamp_us: u64,
-}
-
-impl DualHarness {
-    fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Self {
-        let vp = Viewport {
-            width: 390.0,
-            height: 844.0,
-            scale_factor: 3.0,
-        };
-        let mut headless = HeadlessBackend::new();
-        headless.set_viewport(SurfaceId::ROOT, vp);
-        let mut web = WebBackend::new();
-        web.register_table_system(TextInputWebSystem::new());
-        web.set_viewport(SurfaceId::ROOT, vp);
-        let mut h = Self {
-            surface: ReactiveSurface::new(SurfaceId::ROOT, root),
-            headless,
-            web,
-            frame_id: FrameId::ZERO,
-            timestamp_us: 0,
-        };
-        h.render();
-        h
-    }
-
-    fn render(&mut self) {
-        self.frame_id = self.frame_id.next();
-        self.surface.reconcile(self.frame_id);
-        let store = self.surface.store();
-        let changes = self.surface.last_changes();
-        self.headless
-            .commit(store, changes)
-            .expect("headless commit succeeded");
-        self.web
-            .commit(store, changes)
-            .expect("web commit succeeded");
-    }
-
-    fn maybe_find(&self, tid: &str) -> Option<NodeId> {
-        self.surface.store().find_by_test_id(tid)
-    }
-
-    fn find(&self, tid: &str) -> NodeId {
-        let found = self.maybe_find(tid);
-        assert!(found.is_some(), "expected node with testID='{tid}'");
-        found.expect("checked above")
-    }
-
-    fn collect_text(&self, id: NodeId) -> String {
-        let store = self.surface.store();
-        let mut out = String::new();
-        if let Some(tc) = store.try_row::<TextContent>(id) {
-            out.push_str(tc.text());
-        }
-        for &cid in store.children(id) {
-            out.push_str(&self.collect_text(cid));
-        }
-        out
-    }
-
-    fn text_of(&self, tid: &str) -> String {
-        self.collect_text(self.find(tid))
-    }
-
-    fn next_ts(&mut self) -> u64 {
-        self.timestamp_us += 16_000;
-        self.timestamp_us
-    }
-
-    fn press(&mut self, tid: &str) {
-        let id = self.find(tid);
-        let ts = TimestampUs(self.next_ts());
-        let mut batch = EventBatchBuf::new();
-        batch.push_press(SurfaceId::ROOT, id, ts, 8.0, 8.0);
-        assert!(self.surface.dispatch_events(batch.as_validated()));
-        self.render();
-    }
-
-    fn text_change(&mut self, tid: &str, value: &str) {
-        let id = self.find(tid);
-        let ts = TimestampUs(self.next_ts());
-        let mut batch = EventBatchBuf::new();
-        batch.push_text_change(SurfaceId::ROOT, id, ts, value);
-        assert!(self.surface.dispatch_events(batch.as_validated()));
-        self.render();
-    }
+/// Harness feeding every frame's `ChangeSet` into BOTH `HeadlessBackend` and `WebBackend`
+/// (with the text-input web system) to prove cross-backend parity.
+fn dual_harness<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> UiHarness {
+    let mut web = WebBackend::new();
+    web.register_table_system(TextInputWebSystem::new());
+    let viewport = Viewport { width: 390.0, height: 844.0, scale_factor: 3.0 };
+    UiHarness::mirrored_to_web(viewport, web, root)
 }
 
 thread_local! {
@@ -215,7 +124,7 @@ fn ErrorBoundaryResultApp() -> impl View {
 #[test]
 fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_on_both_backends() {
     clear_logs();
-    let mut h = DualHarness::new(|| ErrorBoundaryResultApp::builder().build());
+    let mut h = dual_harness(|| ErrorBoundaryResultApp::builder().build());
 
     // Frame 1 immediately renders fallback on BOTH HeadlessBackend and WebBackend.
     assert!(h.maybe_find("healthy-child").is_none());
@@ -223,10 +132,10 @@ fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_
     assert!(h.text_of("fb-loc").contains("tier1_foundations.rs:"));
     assert_eq!(h.text_of("fb-resets"), "0");
 
-    let ssr_err = h.web.render_ssr(h.surface.store()).html;
+    let ssr_err = h.web().render_ssr(h.surface.store()).html;
     assert!(ssr_err.contains("checkout cart parse failed"));
     assert!(h
-        .web
+        .web()
         .render_html(h.surface.store())
         .contains("checkout cart parse failed"));
 
@@ -258,7 +167,7 @@ fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_
     );
     assert_eq!(h.text_of("sibling-count"), "1");
     RESET_LOG.with(|l| assert_eq!(*l.borrow(), vec![1]));
-    let ssr_recovered = h.web.render_ssr(h.surface.store()).html;
+    let ssr_recovered = h.web().render_ssr(h.surface.store()).html;
     assert!(ssr_recovered.contains("Healthy child mounted"));
     assert!(!ssr_recovered.contains("checkout cart parse failed"));
 
@@ -325,14 +234,14 @@ fn ErrorBoundaryPanicApp() -> impl View {
 #[test]
 fn error_boundary_catches_real_subtree_panic_and_recovers_via_default_themed_retry() {
     clear_logs();
-    let mut h = DualHarness::new(|| ErrorBoundaryPanicApp::builder().build());
+    let mut h = dual_harness(|| ErrorBoundaryPanicApp::builder().build());
 
     // Default themed nativeview_ui::ErrorBoundary fallback is mounted; panicking child is isolated.
     assert!(h.maybe_find("panic-child-ok").is_none());
     assert!(h.maybe_find("eb-panic").is_some());
     assert!(h.text_of("eb-panic-message").contains("Encountered panic"));
     assert!(h
-        .web
+        .web()
         .render_ssr(h.surface.store())
         .html
         .contains("role=\"alert\""));
@@ -420,7 +329,7 @@ fn AutofillFormApp() -> impl View {
 
 #[test]
 fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keydown() {
-    let mut h = DualHarness::new(|| AutofillFormApp::builder().build());
+    let mut h = dual_harness(|| AutofillFormApp::builder().build());
 
     // 1. Verify canonical typed TextInput autofill/input_mode across nativeview_ui::Input and TextInput.
     let check_raw = |tid: &str, expected_ac: &str, expected_im: Option<&str>| {
@@ -447,8 +356,8 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
     check_raw("raw-cc", "cc-number", Some("numeric"));
 
     // 2. Verify WebBackend emits canonical HTML attributes in BOTH render_ssr() and render_html().
-    let ssr = h.web.render_ssr(h.surface.store()).html;
-    let html = h.web.render_html(h.surface.store());
+    let ssr = h.web().render_ssr(h.surface.store()).html;
+    let html = h.web().render_html(h.surface.store());
     for markup in [&ssr, &html] {
         assert!(
             markup.contains("autocomplete=\"email\""),

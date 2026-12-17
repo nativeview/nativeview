@@ -15,7 +15,6 @@ use nativeview_reactive::{
     create_child_scope, dispose_scope, on_cleanup, slot_key, FlushMode, ReactiveRuntime,
     ScopeGuard, ScopeId, Signal, SlotChangeKind,
 };
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_ui::{
     use_theme, use_time_travel, use_workbench_state, ComponentWorkbench, ThemeProvider,
@@ -24,15 +23,11 @@ use nativeview_ui::{
 };
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text};
 
+use crate::common::{subtree_text, TextScope};
+
 fn story_text(store: &nativeview_store::NodeStore) -> String {
     let body = store.find_by_test_id("story-body").expect("story-body");
-    let mut out = String::new();
-    for &cid in store.children(body) {
-        if let Some(t) = store.try_row::<TextContent>(cid) {
-            out.push_str(t.text());
-        }
-    }
-    out
+    subtree_text(store, body, TextScope::All)
 }
 
 #[test]
