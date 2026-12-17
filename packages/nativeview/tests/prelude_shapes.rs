@@ -83,6 +83,6 @@ fn typed_style_border_shape_and_clip_path_are_independent() {
         CornerSpec::round(12.0),
         CornerSpec::SQUARE,
     );
-    assert_eq!(style.border_shape, Some(expected));
-    assert_eq!(style.clip_path, Some(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0))));
+    assert_eq!(style.border_shape_value(), Some(&expected));
+    assert_eq!(style.clip_path_value(), Some(&BoxShape::circle(pct(50.0), pct(50.0), pct(50.0))));
 }
