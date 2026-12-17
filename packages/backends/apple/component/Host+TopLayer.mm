@@ -205,11 +205,11 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   _settlingFocus = NO;
 }
 
-- (void)_handleNativePopoverOsDismissForNodeId:(uint32_t)nodeId {
+- (void)_handleNativePopoverOsLightDismissForNodeId:(uint32_t)nodeId {
   if (_tornDown || nodeId == 0u) return;
   if (_reconciling) {
     [self _deferToNextTurn:^(NvAppleComponentHost *host) {
-      [host _handleNativePopoverOsDismissForNodeId:nodeId];
+      [host _handleNativePopoverOsLightDismissForNodeId:nodeId];
     }];
     return;
   }

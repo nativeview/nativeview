@@ -158,7 +158,7 @@ struct NativePopoverHit {
 /// Host callbacks used by `TopLayerHost`'s native OS popover portals.
 struct NativePopoverCallbacks {
   std::function<NvPlatformView *_Nullable(uint32_t anchor_node_id)> resolve_anchor;
-  std::function<void(uint32_t overlay_node_id, uint32_t anchor_node_id)> on_os_dismiss;
+  std::function<void(uint32_t overlay_node_id, uint32_t anchor_node_id)> on_os_light_dismiss;
 #if !TARGET_OS_OSX
   std::function<UIGestureRecognizer *_Nullable(float origin_x, float origin_y)> make_press_recognizer;
   std::function<void(UIGestureRecognizer *_Nonnull recognizer, float origin_x, float origin_y)>

@@ -190,7 +190,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
 - (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
 /// Emits a non-bubbling `"close"` custom event to `nodeId` when an OS popover dismisses.
-- (void)_handleNativePopoverOsDismissForNodeId:(uint32_t)nodeId;
+- (void)_handleNativePopoverOsLightDismissForNodeId:(uint32_t)nodeId;
 @end
 
 /// Raw pointer hooks, implemented by `NvAppleComponentHost (Pointer)`.

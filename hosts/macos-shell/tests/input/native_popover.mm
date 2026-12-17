@@ -70,7 +70,7 @@ void test_top_layer_native_popover_portal() {
     cb.resolve_anchor = [anchorView](uint32_t anchorId) -> NSView * {
       return anchorId == 2u ? anchorView : nil;
     };
-    cb.on_os_dismiss = [&osDismisses](uint32_t ovId, uint32_t anchorId) {
+    cb.on_os_light_dismiss = [&osDismisses](uint32_t ovId, uint32_t anchorId) {
       osDismisses.emplace_back(ovId, anchorId);
     };
     host.set_native_popover_callbacks(std::move(cb));
@@ -110,7 +110,7 @@ void test_top_layer_native_popover_portal() {
     CHECK(inlineView.superview == nil);
     CHECK(osDismisses.empty());
 
-    // 3. Rust-side close detaches view (keep-alive) and suppresses on_os_dismiss.
+    // 3. Rust-side close detaches view (keep-alive) and suppresses on_os_light_dismiss.
     host.set(nv::host::TopLayerPolicy{}, {});
     CHECK(!host.has_native_popovers());
     CHECK(popoverView.superview == nil);
@@ -143,7 +143,7 @@ void test_popover_open_before_window_presents_on_attach() {
     std::vector<uint32_t> osDismisses;
     nv::apple::NativePopoverCallbacks cb;
     cb.resolve_anchor = [anchorView](uint32_t anchorId) -> NSView * { return anchorId == 2u ? anchorView : nil; };
-    cb.on_os_dismiss = [&osDismisses](uint32_t ovId, uint32_t) { osDismisses.push_back(ovId); };
+    cb.on_os_light_dismiss = [&osDismisses](uint32_t ovId, uint32_t) { osDismisses.push_back(ovId); };
     host.set_native_popover_callbacks(std::move(cb));
 
     const NvOverlayItem item{

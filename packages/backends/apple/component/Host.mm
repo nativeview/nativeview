@@ -56,10 +56,10 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
         NvAppleComponentHost *h = weakSelf;
         return h != nil ? [h->_reconciler nativeViewForNodeId:anchorNodeId] : nil;
       };
-      cb.on_os_dismiss = [weakSelf](uint32_t overlayNodeId, uint32_t anchorNodeId) {
+      cb.on_os_light_dismiss = [weakSelf](uint32_t overlayNodeId, uint32_t anchorNodeId) {
         (void)anchorNodeId;
         NvAppleComponentHost *h = weakSelf;
-        if (h != nil) [h _handleNativePopoverOsDismissForNodeId:overlayNodeId];
+        if (h != nil) [h _handleNativePopoverOsLightDismissForNodeId:overlayNodeId];
       };
 #if !TARGET_OS_OSX
       cb.make_press_recognizer = [weakSelf](float ox, float oy) -> UIGestureRecognizer * {

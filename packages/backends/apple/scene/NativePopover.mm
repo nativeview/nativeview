@@ -197,9 +197,20 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 #endif
 }
 
+/// The OS closed the popover. Only a light-dismiss popover closes on its own (transient
+/// `NSPopover`, `presentationControllerShouldDismiss`): that is the OS's light dismiss, reported
+/// once. Any other OS close leaves it open in Rust, so the next sync presents it again.
+- (void)_osDidClose {
+  _presented = NO;
+  if (_closingFromRust || !_lightDismiss) return;
+  _dismissedByOs = YES;
+  void (^cb)(uint32_t, uint32_t) = _onOsLightDismiss;
+  if (cb != nil) cb(_nodeId, _anchorNodeId);
+}
+
 - (void)closeFromRust {
   _closingFromRust = YES;
-  _onOsDismiss = nil;
+  _onOsLightDismiss = nil;
 #if TARGET_OS_OSX
   _popover.delegate = nil;
   if (_popover.shown) {
@@ -226,12 +237,7 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 #if TARGET_OS_OSX
 - (void)popoverDidClose:(NSNotification *)notification {
   (void)notification;
-  _presented = NO;
-  if (_closingFromRust) return;
-  _dismissedByOs = YES;
-  NvAppleNativePopoverPortal *strongSelf = self;
-  void (^cb)(uint32_t, uint32_t) = strongSelf->_onOsDismiss;
-  if (cb != nil) cb(strongSelf->_nodeId, strongSelf->_anchorNodeId);
+  [self _osDidClose];
 }
 #else
 - (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller {
@@ -246,12 +252,7 @@ void mount_overlay_view_in_content(NvPlatformView *contentView, NvPlatformView *
 
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
   (void)presentationController;
-  _presented = NO;
-  if (_closingFromRust) return;
-  _dismissedByOs = YES;
-  NvAppleNativePopoverPortal *strongSelf = self;
-  void (^cb)(uint32_t, uint32_t) = strongSelf->_onOsDismiss;
-  if (cb != nil) cb(strongSelf->_nodeId, strongSelf->_anchorNodeId);
+  [self _osDidClose];
 }
 #endif
 
@@ -271,12 +272,12 @@ void NativePopoverManager::open_or_update(const NvOverlayItem &ov,
   }
   if (portal == nil) {
     portal = [[NvAppleNativePopoverPortal alloc] initWithNodeId:ov.node_id];
-    portal.onOsDismiss = ^(uint32_t nodeId, uint32_t anchorNodeId) {
+    portal.onOsLightDismiss = ^(uint32_t nodeId, uint32_t anchorNodeId) {
       if (anchorNodeId != 0u) {
         record_os_dismiss(anchorNodeId, nv::host::steady_now_us());
       }
-      if (callbacks_.on_os_dismiss) {
-        callbacks_.on_os_dismiss(nodeId, anchorNodeId);
+      if (callbacks_.on_os_light_dismiss) {
+        callbacks_.on_os_light_dismiss(nodeId, anchorNodeId);
       }
     };
 #if !TARGET_OS_OSX

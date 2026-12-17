@@ -164,8 +164,11 @@ class NvNativePopoverPortalBase: NSObject {
         present(item)
     }
 
-    func didDismissByOs() {
-        guard !closingFromRust else { return }
+    /// The OS closed the popover. Only a light-dismiss popover closes on its own (transient
+    /// `NSPopover`, `presentationControllerShouldDismiss`): the OS's light dismiss, reported once as
+    /// `close`. Any other OS close leaves it open in Rust, so the next update presents it again.
+    func osDidClose() {
+        guard !closingFromRust, item?.lightDismiss == true else { return }
         dismissedByOs = true
         controller?.dispatchClose([id])
     }
@@ -227,7 +230,7 @@ final class NvNativePopoverPortal: NvNativePopoverPortalBase, NSPopoverDelegate 
     }
 
     nonisolated func popoverDidClose(_ notification: Notification) {
-        MainActor.assumeIsolated { didDismissByOs() }
+        MainActor.assumeIsolated { osDidClose() }
     }
 
     /// `OverlayPlacement` side to the flipped anchor's `NSRectEdge` (the C++ portal's
@@ -319,7 +322,7 @@ final class NvNativePopoverPortal: NvNativePopoverPortalBase, UIPopoverPresentat
     nonisolated func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         MainActor.assumeIsolated {
             presented = false
-            didDismissByOs()
+            osDidClose()
         }
     }
 

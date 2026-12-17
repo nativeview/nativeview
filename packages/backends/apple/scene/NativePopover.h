@@ -33,7 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) CGPoint viewportOrigin;
 @property (nonatomic, assign) BOOL closingFromRust;
 @property (nonatomic, readonly) NvApplePopoverContentView *contentView;
-@property (nonatomic, copy, nullable) void (^onOsDismiss)(uint32_t nodeId, uint32_t anchorNodeId);
+@property (nonatomic, copy, nullable) void (^onOsLightDismiss)(uint32_t nodeId, uint32_t anchorNodeId);
 
 #if TARGET_OS_OSX
 @property (nonatomic, readonly) NSPopover *popover;
