@@ -559,7 +559,7 @@ void nv_test_win_direct2d_svg();
 void nv_test_win_direct2d_transform();
 void nv_test_win_direct2d_filters();
 void nv_test_win_direct2d_corners();
-void nv_test_win_direct2d_text_shift();
+void nv_test_win_direct2d_text_runs();
 void nv_test_win_runtime_os_live();
 void nv_test_win_window_hooks();
 #endif
@@ -603,7 +603,7 @@ int main() {
   nv_test_win_direct2d_transform();
   nv_test_win_direct2d_filters();
   nv_test_win_direct2d_corners();
-  nv_test_win_direct2d_text_shift();
+  nv_test_win_direct2d_text_runs();
   nv_test_win_runtime_os_live();
   nv_test_win_window_hooks();
 #endif

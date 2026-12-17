@@ -535,9 +535,10 @@ class Painter {
     if (shown.empty() || (runs.empty() && (style.color >> 24u) == 0u)) return;
     IDWriteTextLayout* layout = cache_.layout(text_, n.id, shown, style, r.width, r.height, runs);
     if (layout == nullptr) return;
-    const D2D1_DRAW_TEXT_OPTIONS options =
+    D2D1_DRAW_TEXT_OPTIONS options =
         style.max_lines > 0u || n.clips() ? D2D1_DRAW_TEXT_OPTIONS_CLIP : D2D1_DRAW_TEXT_OPTIONS_NONE;
     shifted_.clear();
+    bool masked = false;  // a hidden run paints in a transparent brush, which color glyphs ignore
     if (!runs.empty()) {
       std::vector<DWRITE_HIT_TEST_METRICS> bg_metrics;
       bool bg_clipped = false, bg_axis = false;
@@ -548,6 +549,7 @@ class Painter {
         const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(std::string_view(shown).substr(run.text_off, run.text_len)).size());
         if (len > 0u) {
           const bool hidden = (run.flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
+          masked = masked || hidden;
           if (!hidden && (run.background >> 24u) != 0u) {
             UINT32 metric_count = 0u;
             const HRESULT probe = layout->HitTestTextRange(u16_pos, len, r.x, r.y, nullptr, 0u, &metric_count);
@@ -581,6 +583,8 @@ class Painter {
     brush_->SetColor(to_d2d(style.color, alpha));
     // A line clamp or a clipping box ends at the layout box: lines DirectWrite laid out past
     // its max height must not paint (`CLIP` clips to the layout box).
+    // Color glyphs (emoji) unless ranges are masked with a transparent brush (hidden runs, shift passes).
+    if (!masked && shifted_.empty()) options = options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
     draw_text_layout(rt_, layout, D2D1::Point2F(r.x, r.y), brush_, options, shifted_,
                      shifted_.empty() ? nullptr : cache_.solid_brush(root_rt_, 0u, 1.0f));
   }

@@ -263,12 +263,27 @@ class DirectWriteTextMeasurer {
   }
 
  private:
-  /// OpenType features of `range` (`IDWriteTypography`; an empty list resets the range to the
-  /// font's defaults). Tags are `DWRITE_MAKE_OPENTYPE_TAG` (first character in the low byte).
+  /// OpenType features of `range`, on top of the defaults like CSS `font-feature-settings`. Any
+  /// `IDWriteTypography` replaces DirectWrite's default discretionary features (an empty one
+  /// turns kerning and ligatures off), so a list re-adds `kern`, `liga`, `clig` and `calt` unless
+  /// it sets them itself, and an empty list sets none. Tags are `DWRITE_MAKE_OPENTYPE_TAG` (first
+  /// character in the low byte).
   void apply_features(IDWriteTextLayout* layout, std::span<const host::FontSetting> features,
                       DWRITE_TEXT_RANGE range) const {
+    if (features.empty()) {
+      (void)layout->SetTypography(nullptr, range);
+      return;
+    }
     IDWriteTypography* typography = nullptr;
     if (factory_ == nullptr || FAILED(factory_->CreateTypography(&typography)) || typography == nullptr) return;
+    constexpr DWRITE_FONT_FEATURE_TAG kDefaults[] = {
+        DWRITE_FONT_FEATURE_TAG_KERNING, DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES,
+        DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES};
+    for (const DWRITE_FONT_FEATURE_TAG tag : kDefaults) {
+      const bool set = std::ranges::any_of(
+          features, [tag](const host::FontSetting& f) { return static_cast<DWRITE_FONT_FEATURE_TAG>(f.tag_le_u32()) == tag; });
+      if (!set) (void)typography->AddFontFeature(DWRITE_FONT_FEATURE{tag, 1u});
+    }
     for (const host::FontSetting& f : features) {
       (void)typography->AddFontFeature(DWRITE_FONT_FEATURE{static_cast<DWRITE_FONT_FEATURE_TAG>(f.tag_le_u32()),
                                                            static_cast<UINT32>(f.value)});
