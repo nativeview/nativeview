@@ -9,6 +9,7 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
+#include <nv/host/filter_stages.hpp>
 #include <nv/host/retained_tree.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
@@ -134,13 +135,18 @@ struct WinNodeVisual {
   std::vector<host::BoxShadow> shadows;
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   std::vector<uint8_t> border_shape_bytes;
-  float shadow_reach = 0.0f;  // how far outer shadows paint beyond the rect
+  std::vector<host::FilterStage> filter;           // `Visual::filter` lowered stages (empty: none)
+  std::vector<host::FilterStage> backdrop_filter;  // `Visual::backdrop_filter` lowered stages
+  float filter_outset = 0.0f;  // how far `filter` moves the node's and its subtree's paint
+  float shadow_reach = 0.0f;   // how far outer shadows, outline and `filter` paint beyond the rect
   TextPaint text_style;
   std::string text;
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
   uint32_t clip_path_res = 0u;
   uint32_t border_shape_res = 0u;
+  uint32_t filter_res = 0u;
+  uint32_t backdrop_filter_res = 0u;
   uint32_t background_fill_res = 0u;
   uint32_t font_variations_res = 0u;
   uint32_t font_features_res = 0u;
@@ -445,6 +451,7 @@ class NvWinVisualTree {
   uint64_t touch_pass_ = 1u;        // current damage pass (`settle_damage` ends it)
   std::vector<uint32_t> subtree_;   // `touch_descendants` scratch
   std::vector<uint32_t> resort_;    // parents whose children's z-index changed (0: root)
+  std::vector<uint32_t> backdrops_;  // nodes with a `backdrop_filter` (damage spreads over them)
   Rect damage_;
   bool full_damage_ = false;
   uint64_t revision_ = 0u;

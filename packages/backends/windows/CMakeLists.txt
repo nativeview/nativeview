@@ -8,6 +8,7 @@ if(NOT TARGET nv_backend_windows)
   # Portable core (retained visual tree + runtime controller + window manager): builds on every OS.
   add_library(nv_backend_windows STATIC
     VisualTree.cpp
+    VisualTreeDamage.cpp
     PaintFrame.cpp
     Host.cpp
     Overlay.cpp
@@ -30,6 +31,7 @@ if(NOT TARGET nv_backend_windows)
       HostWindowPointer.cpp
       D2DRenderer.cpp
       D2DShadow.cpp
+      D2DPaintCache.cpp
       OffscreenCapture.cpp
     )
     target_compile_definitions(nv_backend_windows PUBLIC

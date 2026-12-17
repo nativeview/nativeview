@@ -1,7 +1,13 @@
 // Direct2D painting of the retained `NvWinVisualTree` (shadows, backgrounds, DirectWrite text,
-// rounded clips, borders, opacity groups, registered `WinPaintComponent` plugins, and per-target
-// `D2DPaintCache`). Values arrive sealed (`read_node`, `decode_box_shadows`): nothing here
-// re-validates them.
+// rounded clips, borders, opacity groups, filters, registered `WinPaintComponent` plugins, and
+// per-target `D2DPaintCache`). Values arrive sealed (`read_node`, `decode_box_shadows`): nothing
+// here re-validates them.
+//
+// Filters: a `filter` node records itself and its subtree into a command list in its untransformed
+// space (a blur scales with its transform, as in CSS) that its cached effect graph draws back. A
+// `backdrop_filter` replays the scene painted before the node (the walk halted at it; unlike a
+// target read-back this sees content inside ancestors' layers and recordings), crops it to the
+// box, filters it and draws it clipped to the node's shape before the node's own paint.
 #include <nv/windows/d2d_clip_guard.hpp>
 #include <nv/windows/d2d_internal.hpp>
 
@@ -42,9 +48,27 @@ struct Pushed {
   bool clip_path_empty = false;  // degenerate active clip-path (fail closed)
   bool axis_clip = false;
   bool transformed = false;  // `enter` set the frame's `nv.transform`; `leave` restores `prev`
+  bool skip = false;         // the walk halted (backdrop replay): nothing pushed, no descent
+  bool filtering = false;    // the subtree records for the node's `filter`
   D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
-  explicit operator bool() const noexcept { return true; }  // always descend
+  // While `filtering`: what the painter drew to before.
+  ID2D1RenderTarget* outer_rt = nullptr;
+  ID2D1DeviceContext* outer_dc = nullptr;
+  const Rect* outer_dirty = nullptr;
+  D2D1::Matrix3x2F outer_base = D2D1::Matrix3x2F::Identity();
+  explicit operator bool() const noexcept { return !skip; }
 };
+
+/// The colour behind the root: its background, else the system window colour.
+D2D1_COLOR_F root_fill(const NvWinVisualTree& tree, bool scrgb_linear) {
+  const uint32_t bg = tree.root_background();
+  if (tree.root_background_wide_color().has_value() && tree.root_background_wide_color()->is_visible()) {
+    return d2d_internal::to_d2d_wide(*tree.root_background_wide_color(), scrgb_linear);
+  }
+  if (!tree.root_background_wide_color().has_value() && (bg >> 24u) != 0u) return to_d2d(bg);
+  const COLORREF c = ::GetSysColor(COLOR_WINDOW);
+  return D2D1::ColorF(GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f, 1.0f);
+}
 
 /// Paints the visual tree in `NvWinVisualTree::walk` order; with a dirty rect, only nodes whose
 /// painted area meets it draw (all are still traversed: children may overflow their parents).
@@ -53,17 +77,36 @@ class Painter {
   Painter(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
           const NvWinVisualTree& tree, const DirectWriteTextMeasurer& text, D2DPaintCache& cache,
           const Rect* dirty, bool offscreen, bool scrgb_linear) noexcept
-      : rt_(rt), dc_(dc), factory_(factory), brush_(brush), tree_(tree), text_(text), cache_(cache),
+      : rt_(rt), root_rt_(rt), dc_(dc), factory_(factory), brush_(brush), tree_(tree), text_(text), cache_(cache),
         dirty_(dirty), offscreen_(offscreen), scrgb_linear_(scrgb_linear) {}
   ~Painter() noexcept { if (round_stroke_ != nullptr) round_stroke_->Release(); }
 
+  /// The whole scene: the tree, then the open overlays over their scrims (stops once halted).
+  void paint_scene(ID2D1SolidColorBrush* brush) {
+    tree_.walk(*this);
+    for (const NvOverlayItem& ov : tree_.top_layer().overlays()) {
+      if (halted_) return;
+      if (const host::ScrimColor scrim = host::ScrimColor::of(ov); scrim.painted()) {
+        brush->SetColor(to_d2d(scrim.rgba()));
+        rt_->FillRectangle(to_d2d(tree_.root_rect()), brush);
+      }
+      tree_.walk_overlay(ov, *this);
+    }
+  }
+
   Pushed enter(const WinNodeVisual& n, const PaintFrame& f) {
     Pushed p;
+    if (halted_ || n.id == halt_at_) {  // a backdrop replay ends where its node starts
+      halted_ = true;
+      p.skip = true;
+      return p;
+    }
     const Rect& r = f.rect;
     rt_->GetTransform(&p.prev);
     const host::Affine2D& m = f.transform;
-    const D2D1::Matrix3x2F next(m.a, m.b, m.c, m.d, m.tx, m.ty);
-    if (!(m.is_identity() && p.prev.IsIdentity())) {  // the node and its subtree paint through it
+    const D2D1::Matrix3x2F world(m.a, m.b, m.c, m.d, m.tx, m.ty);
+    const D2D1::Matrix3x2F next = world * base_inv_;  // relative to an enclosing recording
+    if (!(next.IsIdentity() && p.prev.IsIdentity())) {  // the node and its subtree paint through it
       rt_->SetTransform(next);
       p.transformed = true;
     }
@@ -79,10 +122,14 @@ class Painter {
     const float radius = corner_radius(n, r);
     const bool has_shape = n.has_border_shape();
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
+    if (!n.backdrop_filter.empty() && f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
+      paint_backdrop(n, f, world, radius, continuous);
+    }
+    if (!n.filter.empty()) begin_filter(p, world);
     if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
-      cache_.paint_shadows(rt_, dc_, n, r, radius, false);
+      cache_.paint_shadows(root_rt_, dc_, n, r, radius, false);
       paint_background(n, r, radius, continuous);
-      cache_.paint_shadows(rt_, dc_, n, r, radius, true);
+      cache_.paint_shadows(root_rt_, dc_, n, r, radius, true);
       // Content draws in the content box (inside border and padding), clipped to the box.
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       const bool has_realizing = tree_.components().has_realizing_paint(n.primary_slot);
@@ -124,11 +171,23 @@ class Painter {
   }
 
   void leave(const WinNodeVisual& n, const PaintFrame& f, Pushed& p) {
+    if (p.skip) return;
     pop_layer(p.fade_x);
     pop_layer(p.fade_y);
     if (p.axis_clip) rt_->PopAxisAlignedClip();
     p.shape_clip.reset();
     pop_layer(p.clip);
+    if (!halted_) paint_after_children(n, f);
+    if (p.filtering) end_filter(n, p);
+    if (p.clip_path_empty) rt_->PopAxisAlignedClip();
+    pop_layer(p.clip_path);
+    pop_layer(p.group);
+    if (p.transformed) rt_->SetTransform(p.prev);
+  }
+
+ private:
+  /// Scrollbar thumbs, border, outline and foreground components, over the children.
+  void paint_after_children(const WinNodeVisual& n, const PaintFrame& f) {
     const Rect& r = f.rect;
     if (f.visible && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) paint_scrollbar_thumbs(n, r);
     const float bw = n.visual.border_width;
@@ -196,13 +255,82 @@ class Painter {
         }
       }
     }
-    if (p.clip_path_empty) rt_->PopAxisAlignedClip();
-    pop_layer(p.clip_path);
-    pop_layer(p.group);
-    if (p.transformed) rt_->SetTransform(p.prev);
   }
 
- private:
+  /// Redirects the node's paint and its subtree's into a recording in its untransformed space.
+  /// The whole subtree records (no dirty culling): a blur near the dirty edge samples it.
+  void begin_filter(Pushed& p, const D2D1::Matrix3x2F& world) {
+    D2D1::Matrix3x2F inv = world;
+    ID2D1DeviceContext* rec = inv.Invert() ? cache_.begin_recording(dc_, depth_) : nullptr;
+    if (rec == nullptr) return;  // no Direct2D 1.1 context or a singular transform: unfiltered
+    p.filtering = true;
+    p.outer_rt = rt_;
+    p.outer_dc = dc_;
+    p.outer_dirty = dirty_;
+    p.outer_base = base_inv_;
+    rt_ = rec;
+    dc_ = rec;
+    dirty_ = nullptr;
+    base_inv_ = inv;
+    ++depth_;
+  }
+
+  /// Ends `begin_filter`: the recording drawn through the node's filter graph.
+  void end_filter(const WinNodeVisual& n, Pushed& p) {
+    --depth_;
+    rt_ = p.outer_rt;
+    dc_ = p.outer_dc;
+    dirty_ = p.outer_dirty;
+    base_inv_ = p.outer_base;
+    const Microsoft::WRL::ComPtr<ID2D1CommandList> list = cache_.end_recording(depth_);
+    if (!list) return;
+    if (ID2D1Image* out = cache_.filter_output(dc_, n.id, false, n.filter, list.Get(), nullptr)) {
+      dc_->DrawImage(out, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+      cache_.release_filter_input(n.id, false);
+    }
+  }
+
+  /// The scene painted before `n` (replayed into a recording in `n`'s untransformed space, culled
+  /// to its box), cropped to its box, filtered, and drawn clipped to its border shape.
+  void paint_backdrop(const WinNodeVisual& n, const PaintFrame& f, const D2D1::Matrix3x2F& world, float radius,
+                      bool continuous) {
+    D2D1::Matrix3x2F inv = world;
+    if (backdrop_nesting_ >= kMaxBackdropNesting || !inv.Invert()) return;
+    ID2D1DeviceContext* rec = cache_.begin_recording(dc_, depth_);
+    if (rec == nullptr) return;
+    const Rect area = f.painted(f.rect);
+    {
+      Painter below(rec, rec, factory_, brush_, tree_, text_, cache_, &area, offscreen_, scrgb_linear_);
+      below.root_rt_ = root_rt_;
+      below.base_inv_ = inv;
+      below.depth_ = depth_ + 1u;
+      below.halt_at_ = n.id;
+      below.backdrop_nesting_ = backdrop_nesting_ + 1u;
+      rec->SetTransform(inv);
+      brush_->SetColor(root_fill(tree_, scrgb_linear_));
+      rec->FillRectangle(to_d2d(tree_.root_rect()), brush_);
+      below.paint_scene(brush_);
+    }
+    const Microsoft::WRL::ComPtr<ID2D1CommandList> list = cache_.end_recording(depth_);
+    ID2D1Image* out = list ? cache_.filter_output(dc_, n.id, true, n.backdrop_filter, list.Get(), &f.rect) : nullptr;
+    if (out == nullptr) return;
+    const Rect& r = f.rect;
+    if (n.has_border_shape()) {
+      if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, n.border_shape_bytes, 0.0f)) {
+        D2DGeometryClipGuard guard(rt_, g, to_d2d(r), /*take_mask=*/true);
+        if (guard.active()) dc_->DrawImage(out, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+      }
+    } else {
+      Layer clip;
+      bool axis = false;
+      if (push_clip(r, radius, continuous, clip, axis)) {
+        dc_->DrawImage(out, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        pop_clip(clip, axis);
+      }
+    }
+    cache_.release_filter_input(n.id, true);
+  }
+
   ID2D1Geometry* rounded(const Rect& r, float radius) const {
     ID2D1RoundedRectangleGeometry* g = nullptr;
     if (factory_ == nullptr || FAILED(factory_->CreateRoundedRectangleGeometry(D2D1::RoundedRect(to_d2d(r), radius, radius), &g))) {
@@ -456,7 +584,7 @@ class Painter {
               }
             }
           }
-          if (ID2D1SolidColorBrush* rb = cache_.solid_brush(rt_, hidden ? 0u : run.color, alpha)) {
+          if (ID2D1SolidColorBrush* rb = cache_.solid_brush(root_rt_, hidden ? 0u : run.color, alpha)) {
             (void)layout->SetDrawingEffect(rb, DWRITE_TEXT_RANGE{u16_pos, len});
           }
         }
@@ -470,7 +598,11 @@ class Painter {
     rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), layout, brush_, options);
   }
 
-  ID2D1RenderTarget* rt_;
+  /// A backdrop replay inside a backdrop replay is painted; one level deeper is not.
+  static constexpr uint32_t kMaxBackdropNesting = 2u;
+
+  ID2D1RenderTarget* rt_;       // where paint goes now (the target, or a filter recording)
+  ID2D1RenderTarget* root_rt_;  // the frame's target: owns the cache's brushes and shadows
   ID2D1DeviceContext* dc_;  // `rt_`'s Direct2D 1.1 face (effects); null before Windows 8
   ID2D1Factory* factory_;
   ID2D1SolidColorBrush* brush_;
@@ -481,6 +613,11 @@ class Painter {
   const Rect* dirty_;
   bool offscreen_;
   bool scrgb_linear_;
+  D2D1::Matrix3x2F base_inv_ = D2D1::Matrix3x2F::Identity();  // inverse of the recording node's transform
+  uint32_t depth_ = 0u;               // recordings open around the current node
+  uint32_t halt_at_ = 0u;             // backdrop replay: the node whose backdrop is recorded
+  uint32_t backdrop_nesting_ = 0u;
+  bool halted_ = false;
 };
 
 }  // namespace
@@ -496,120 +633,16 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   rt->SetTransform(D2D1::Matrix3x2F::Identity());
   if (dirty != nullptr) rt->PushAxisAlignedClip(to_d2d(*dirty), D2D1_ANTIALIAS_MODE_ALIASED);
   const bool scrgb_linear = rt->GetPixelFormat().format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-  const uint32_t bg = tree.root_background();
-  const auto clear_sys_window = [rt]() {
-    const COLORREF c = ::GetSysColor(COLOR_WINDOW);
-    rt->Clear(D2D1::ColorF(GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f, 1.0f));
-  };
-  if (tree.root_background_wide_color().has_value()) {
-    if (tree.root_background_wide_color()->is_visible()) {
-      rt->Clear(d2d_internal::to_d2d_wide(*tree.root_background_wide_color(), scrgb_linear));
-    } else {
-      clear_sys_window();
-    }
-  } else if ((bg >> 24u) != 0u) {
-    rt->Clear(to_d2d(bg));  // (Clear honours the axis-aligned clip)
-  } else {  // a transparent root shows the system window colour
-    clear_sys_window();
-  }
+  rt->Clear(root_fill(tree, scrgb_linear));  // (Clear honours the axis-aligned clip)
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;  // every render target is one since Windows 8
   (void)rt->QueryInterface(IID_PPV_ARGS(&dc));
   Painter painter(rt, dc.Get(), factory, brush, tree, text, cache, dirty, offscreen, scrgb_linear);
-  tree.walk(painter);
-  for (const NvOverlayItem& ov : tree.top_layer().overlays()) {
-    if (const host::ScrimColor scrim = host::ScrimColor::of(ov); scrim.painted()) {
-      brush->SetColor(to_d2d(scrim.rgba()));
-      rt->FillRectangle(to_d2d(tree.root_rect()), brush);
-    }
-    tree.walk_overlay(ov, painter);
-  }
+  painter.paint_scene(brush);
   if (dirty != nullptr) rt->PopAxisAlignedClip();
   hr = rt->EndDraw();
   brush->Release();
   cache.prune(tree);
   return hr;
-}
-
-// --- D2DPaintCache ---------------------------------------------------------------------------
-
-void D2DPaintCache::release() noexcept {
-  for (auto& [key, br] : run_brushes_) {
-    if (br != nullptr) br->Release();
-  }
-  run_brushes_.clear();
-  for (auto& [id, l] : layouts_) l.layout->Release();
-  layouts_.clear();
-  shadows_.clear();
-  recorder_brush_.Reset();
-  recorder_.Reset();
-  target_ = nullptr;
-}
-
-void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
-  if (rt == target_) return;  // target-owned resources belong to one render target
-  for (auto& [key, br] : run_brushes_) {
-    if (br != nullptr) br->Release();
-  }
-  run_brushes_.clear();
-  shadows_.clear();  // effects and command lists belong to the target's device
-  recorder_brush_.Reset();
-  recorder_.Reset();
-  target_ = rt;
-}
-
-IDWriteTextLayout* D2DPaintCache::layout(const DirectWriteTextMeasurer& m, uint32_t node, std::string_view text,
-                                         const TextPaint& style, float width, float height,
-                                         std::span<const WinTextRun> runs) {
-  auto it = layouts_.find(node);
-  if (it != layouts_.end() && it->second.width == width && it->second.height == height && it->second.text == text &&
-      it->second.style == style && std::ranges::equal(it->second.runs, runs)) {
-    return it->second.layout;
-  }
-  IDWriteTextLayout* fresh = m.create_layout(text, style, width, height);
-  if (fresh != nullptr && !runs.empty()) m.apply_owned_runs(fresh, text, runs);
-  if (it != layouts_.end()) {
-    it->second.layout->Release();
-    layouts_.erase(it);
-  }
-  if (fresh == nullptr) return nullptr;
-  layouts_.emplace(node, Layout{fresh, std::string(text), style, std::vector<WinTextRun>(runs.begin(), runs.end()),
-                                width, height});
-  return fresh;
-}
-
-ID2D1SolidColorBrush* D2DPaintCache::solid_brush(ID2D1RenderTarget* rt, uint32_t rgba, float alpha) {
-  if (rt == nullptr) return nullptr;
-  bind_target(rt);
-  const float clamped_alpha = std::clamp(alpha, 0.0f, 1.0f);
-  const uint32_t scaled_a =
-      static_cast<uint32_t>(std::lround(static_cast<float>((rgba >> 24u) & 0xFFu) * clamped_alpha)) & 0xFFu;
-  const uint32_t key = (rgba & 0x00FFFFFFu) | (scaled_a << 24u);
-  if (const auto it = run_brushes_.find(key); it != run_brushes_.end()) return it->second;
-  if (run_brushes_.size() >= 256u) {
-    for (auto& [k, br] : run_brushes_) {
-      if (br != nullptr) br->Release();
-    }
-    run_brushes_.clear();
-  }
-  ID2D1SolidColorBrush* br = nullptr;
-  if (FAILED(rt->CreateSolidColorBrush(d2d_internal::to_d2d(rgba, clamped_alpha), &br)) || br == nullptr) {
-    return nullptr;
-  }
-  run_brushes_.emplace(key, br);
-  return br;
-}
-
-void D2DPaintCache::prune(const NvWinVisualTree& tree) {
-  for (auto it = layouts_.begin(); it != layouts_.end();) {
-    if (tree.find(it->first) == nullptr) {
-      it->second.layout->Release();
-      it = layouts_.erase(it);
-    } else {
-      ++it;
-    }
-  }
-  const auto gone = [&tree](const auto& entry) { return tree.find(entry.first) == nullptr; };
-  std::erase_if(shadows_, gone);
 }
 
 }  // namespace nv::win

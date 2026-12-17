@@ -152,6 +152,7 @@ void NvWinVisualTree::clear() {
   touched_.clear();
   ++touch_pass_;
   resort_.clear();
+  backdrops_.clear();
   root_id_ = 0u;
   root_background_ = 0u;
   root_background_wide_color_.reset();
@@ -182,86 +183,6 @@ void NvWinVisualTree::resort(std::vector<uint32_t>& paint_order, std::span<const
   if (!std::is_sorted(paint_order.begin(), paint_order.end(), by_z)) {
     std::stable_sort(paint_order.begin(), paint_order.end(), by_z);
   }
-}
-
-void NvWinVisualTree::apply_scroll_offsets(const host::SceneReader& scene,
-                                           const host::PendingScrollQueue* pending_scrolls) {
-  bool changed = false;
-  const auto apply = [&](WinNodeVisual& v, const NvScrollOffset& s) {
-    if (pending_scrolls != nullptr && pending_scrolls->contains(v.id)) return;
-    const float x = std::isfinite(s.x) ? s.x : 0.0f, y = std::isfinite(s.y) ? s.y : 0.0f;
-    if (v.scroll_x == x && v.scroll_y == y) return;
-    v.scroll_x = x;
-    v.scroll_y = y;
-    damage_ = damage_.unite(v.bounds);  // the scrolled content is clipped to the container
-    touch_descendants(v);               // ... and their bounds moved with it
-    changed = true;
-  };
-  for (const uint32_t id : scrolled_) {  // dropped offsets read {0, 0}
-    if (WinNodeVisual* v = find_mut(id)) apply(*v, scene.scroll_offset(id));
-  }
-  scrolled_.clear();
-  for (const NvScrollOffset& s : scene.scroll_offsets()) {
-    if (WinNodeVisual* v = find_mut(s.node_id)) {
-      apply(*v, s);
-      scrolled_.push_back(s.node_id);
-    }
-  }
-  if (changed) ++revision_;
-}
-
-void NvWinVisualTree::set_scroll_offset(uint32_t id, float x, float y) {
-  WinNodeVisual* v = find_mut(id);
-  if (v == nullptr || (v->scroll_x == x && v->scroll_y == y)) return;
-  v->scroll_x = x;
-  v->scroll_y = y;
-  if (std::find(scrolled_.begin(), scrolled_.end(), id) == scrolled_.end()) scrolled_.push_back(id);
-  damage_ = damage_.unite(v->bounds);
-  touch_descendants(*v);
-  settle_damage();  // outside a sync: the bounds are refreshed now
-  ++revision_;
-}
-
-void NvWinVisualTree::touch(WinNodeVisual& v) {
-  if (v.touched_pass == touch_pass_) return;
-  v.touched_pass = touch_pass_;
-  touched_.push_back(v.id);
-}
-
-void NvWinVisualTree::touch_descendants(WinNodeVisual& v) {
-  if (v.subtree_pass == touch_pass_) return;
-  v.subtree_pass = touch_pass_;
-  subtree_.assign(v.children.begin(), v.children.end());
-  while (!subtree_.empty()) {
-    const uint32_t id = subtree_.back();
-    subtree_.pop_back();
-    WinNodeVisual* c = find_mut(id);
-    if (c == nullptr) continue;
-    touch(*c);
-    if (c->subtree_pass == touch_pass_) continue;  // an ancestor moved too: already queued
-    c->subtree_pass = touch_pass_;
-    subtree_.insert(subtree_.end(), c->children.begin(), c->children.end());
-  }
-}
-
-void NvWinVisualTree::settle_damage() {
-  for (const uint32_t id : touched_) {
-    WinNodeVisual* v = find_mut(id);
-    const auto f = v != nullptr ? frame_of(id) : std::nullopt;
-    if (!f) continue;
-    const Rect now = f->painted(f->rect.inflate(v->shadow_reach));
-    damage_ = damage_.unite(v->bounds).unite(now);
-    v->bounds = now;
-  }
-  touched_.clear();
-  ++touch_pass_;
-}
-
-Rect NvWinVisualTree::take_damage() noexcept {
-  const Rect out = full_damage_ ? root_rect_.unite(damage_) : damage_;
-  damage_ = Rect{};
-  full_damage_ = false;
-  return out;
 }
 
 std::optional<PaintFrame> NvWinVisualTree::frame_of(uint32_t id) const {
@@ -480,6 +401,27 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     auto decoded = host::decode_box_shadows(tree->resource(node.visual.box_shadows, host::kBoxShadowsKind));
     v.shadows = decoded ? std::move(*decoded) : std::vector<host::BoxShadow>{};
   }
+  // `filter` / `backdrop_filter`: the stage chains lowered in core (`nv.res.filter_list`).
+  const auto reread_filter = [&](uint32_t& applied, uint32_t res_id, std::vector<host::FilterStage>& out) {
+    if (!tree->reread(v, applied, res_id)) return false;
+    applied = res_id;
+    out.clear();
+    if (const auto st = res_id != 0u ? host::decode_filter_stages(tree->resource(res_id, host::kFilterListKind))
+                                     : std::nullopt) {
+      out.assign(st->begin(), st->end());
+    }
+    return true;
+  };
+  if (reread_filter(v.filter_res, node.visual.filter, v.filter)) {
+    v.filter_outset = host::filter_paint_outset(v.filter);
+    if (v.synced) tree->touch_descendants(v);  // their paint spreads by the new outset
+  }
+  const bool had_backdrop = !v.backdrop_filter.empty();
+  if (reread_filter(v.backdrop_filter_res, node.visual.backdrop_filter, v.backdrop_filter) &&
+      had_backdrop != !v.backdrop_filter.empty()) {
+    if (had_backdrop) std::erase(tree->backdrops_, v.id);
+    else tree->backdrops_.push_back(v.id);
+  }
   // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
   const auto reread_box_shape = [&](uint32_t& applied, uint32_t res_id, std::vector<uint8_t>& bytes) {
     if (!tree->reread(v, applied, res_id)) return;
@@ -510,7 +452,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
       (node.visual.outline_width > 0.0f && (node.visual.outline_color >> 24u) != 0u)
           ? std::max(0.0f, node.visual.outline_offset + node.visual.outline_width)
           : 0.0f;
-  v.shadow_reach = std::max(shadow_reach(v.shadows), outline_reach);
+  v.shadow_reach = std::max(shadow_reach(v.shadows), outline_reach) + v.filter_outset;
   v.visual = node.visual;
   if (v.background_solid_override.has_value()) v.visual.background = *v.background_solid_override;
   std::vector<host::FontVariationAxis> prev_fv = std::move(v.text_style.font_variations);
@@ -603,6 +545,7 @@ void NvWinVisualTree::Adapter::update_root(const host::NodeData& node) {
 void NvWinVisualTree::Adapter::destroy(uint32_t, Handle& handle) {
   if (handle != nullptr) {
     tree->damage_ = tree->damage_.unite(handle->bounds);
+    if (!handle->backdrop_filter.empty()) std::erase(tree->backdrops_, handle->id);
   }
   handle.reset();
   ++tree->destroyed_;

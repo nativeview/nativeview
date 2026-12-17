@@ -1,0 +1,287 @@
+// `D2DPaintCache`: one render target's device resources (DirectWrite layouts, brushes) and the
+// Direct2D effect graphs of CSS `filter` / `backdrop-filter` stage chains. Box shadows live in
+// `D2DShadow.cpp`.
+//
+// Filter stages (lowered in core, `nv/host/filter_stages.hpp`) map to built-in effects, chained
+// input to output and cached per node until the stages change:
+//   Blur             GaussianBlur (SOFT borders for content, HARD for backdrops)
+//   Matrix           ColorMatrix (premultiplied mode un-premultiplies first; output clamped)
+//   DropShadow       [Morphology spread] -> Shadow -> 2D affine offset, Composite under the input
+//   Morphology       Morphology (kernel 2r + 1)
+//   DirectionalBlur  DirectionalBlur
+// A backdrop chain starts with a Crop to the node's box, so edge pixels clamp like Skia's.
+#include <nv/windows/d2d_internal.hpp>
+
+#include <d2d1effects.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace nv::win {
+
+using d2d_internal::to_d2d;
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+/// Direct2D's Gaussian deviation ends at 250 DIPs; the morphology kernel at 100.
+constexpr float kMaxSigma = 250.0f;
+constexpr float kMaxKernel = 100.0f;
+
+/// `2r + 1` (a radius `r` window on each side), within Direct2D's kernel range.
+UINT32 kernel(float radius) noexcept {
+  return static_cast<UINT32>(std::clamp(2.0f * std::round(std::fabs(radius)) + 1.0f, 1.0f, kMaxKernel - 1.0f));
+}
+
+/// The 4x5 row-major stage matrix (`out = M * [r g b a 1]`) as Direct2D's 5x4 (`out = in * M`).
+D2D1_MATRIX_5X4_F matrix_5x4(const host::FilterStage& s) noexcept {
+  D2D1_MATRIX_5X4_F m{};
+  for (int out = 0; out < 4; ++out) {
+    for (int in = 0; in < 5; ++in) m.m[in][out] = s.f[static_cast<size_t>(out * 5 + in)];
+  }
+  return m;
+}
+
+}  // namespace
+
+ID2D1DeviceContext* D2DPaintCache::begin_recording(ID2D1DeviceContext* dc, uint32_t depth) {
+  if (dc == nullptr || depth >= 16u) return nullptr;
+  if (recorders_.size() <= depth) {
+    recorders_.resize(depth + 1u);
+    recording_.resize(depth + 1u);
+  }
+  ComPtr<ID2D1DeviceContext>& rec = recorders_[depth];
+  if (!rec) {
+    ComPtr<ID2D1Device> device;
+    dc->GetDevice(&device);
+    if (!device || FAILED(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &rec))) return nullptr;
+  }
+  ComPtr<ID2D1CommandList> list;
+  if (FAILED(rec->CreateCommandList(&list))) return nullptr;
+  FLOAT dpi_x = 96.0f, dpi_y = 96.0f;
+  dc->GetDpi(&dpi_x, &dpi_y);
+  rec->SetDpi(dpi_x, dpi_y);  // effects resolve DIPs to pixels like the target they land on
+  rec->SetTarget(list.Get());
+  rec->BeginDraw();
+  rec->SetTransform(D2D1::Matrix3x2F::Identity());
+  rec->SetAntialiasMode(dc->GetAntialiasMode());
+  rec->SetTextAntialiasMode(dc->GetTextAntialiasMode());
+  recording_[depth] = std::move(list);
+  return rec.Get();
+}
+
+ComPtr<ID2D1CommandList> D2DPaintCache::end_recording(uint32_t depth) {
+  if (depth >= recorders_.size() || !recorders_[depth] || !recording_[depth]) return nullptr;
+  ID2D1DeviceContext* rec = recorders_[depth].Get();
+  ComPtr<ID2D1CommandList> list = std::move(recording_[depth]);
+  const HRESULT drawn = rec->EndDraw();
+  rec->SetTarget(nullptr);
+  if (FAILED(drawn) || FAILED(list->Close())) return nullptr;
+  return list;
+}
+
+ID2D1Image* D2DPaintCache::filter_output(ID2D1DeviceContext* dc, uint32_t node, bool backdrop,
+                                         std::span<const host::FilterStage> stages, ID2D1Image* input,
+                                         const Rect* crop) {
+  if (dc == nullptr || input == nullptr || stages.empty()) return nullptr;
+  NodeFilters& nf = filters_[node];
+  FilterGraph& g = backdrop ? nf.backdrop : nf.content;
+  if (g.owner != dc || !std::ranges::equal(g.stages, stages) || !g.output) {
+    g = FilterGraph{};
+    const D2D1_BORDER_MODE border = backdrop ? D2D1_BORDER_MODE_HARD : D2D1_BORDER_MODE_SOFT;
+    ComPtr<ID2D1Effect> last;  // null: the chain's source
+    bool ok = true;
+    const auto make = [&](REFCLSID id) {
+      ComPtr<ID2D1Effect> e;
+      if (FAILED(dc->CreateEffect(id, &e))) ok = false;
+      else g.effects.push_back(e);
+      return e;
+    };
+    const auto feed = [&](ID2D1Effect* e, UINT32 slot, ID2D1Effect* from) {
+      if (from != nullptr) e->SetInputEffect(slot, from);
+      else g.inputs.emplace_back(e, slot);
+    };
+    if (backdrop) {
+      if (const ComPtr<ID2D1Effect> c = make(CLSID_D2D1Crop)) {
+        ok = ok && SUCCEEDED(c->SetValue(D2D1_CROP_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD));
+        g.inputs.emplace_back(c.Get(), 0u);
+        g.crop = c.Get();
+        last = c;
+      }
+    }
+    for (const host::FilterStage& s : stages) {
+      if (!ok) break;
+      ComPtr<ID2D1Effect> next;
+      switch (s.kind) {
+        case NV_FILTER_STAGE_BLUR:
+          if ((next = make(CLSID_D2D1GaussianBlur))) {
+            ok = SUCCEEDED(next->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::min(s.f[0], kMaxSigma))) &&
+                 SUCCEEDED(next->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, border));
+            feed(next.Get(), 0u, last.Get());
+          }
+          break;
+        case NV_FILTER_STAGE_MATRIX:
+          if ((next = make(CLSID_D2D1ColorMatrix))) {
+            ok = SUCCEEDED(next->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, matrix_5x4(s))) &&
+                 SUCCEEDED(next->SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE, D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)) &&
+                 SUCCEEDED(next->SetValue(D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT, TRUE));
+            feed(next.Get(), 0u, last.Get());
+          }
+          break;
+        case NV_FILTER_STAGE_MORPHOLOGY:
+          if ((next = make(CLSID_D2D1Morphology))) {
+            ok = SUCCEEDED(next->SetValue(D2D1_MORPHOLOGY_PROP_MODE, s.f[0] != 0.0f ? D2D1_MORPHOLOGY_MODE_ERODE
+                                                                                     : D2D1_MORPHOLOGY_MODE_DILATE)) &&
+                 SUCCEEDED(next->SetValue(D2D1_MORPHOLOGY_PROP_WIDTH, kernel(s.f[1]))) &&
+                 SUCCEEDED(next->SetValue(D2D1_MORPHOLOGY_PROP_HEIGHT, kernel(s.f[2])));
+            feed(next.Get(), 0u, last.Get());
+          }
+          break;
+        case NV_FILTER_STAGE_DIRECTIONAL_BLUR:
+          if ((next = make(CLSID_D2D1DirectionalBlur))) {
+            // Direct2D measures the angle counterclockwise on screen; stages clockwise (y down).
+            ok = SUCCEEDED(next->SetValue(D2D1_DIRECTIONALBLUR_PROP_STANDARD_DEVIATION, std::min(s.f[0], kMaxSigma))) &&
+                 SUCCEEDED(next->SetValue(D2D1_DIRECTIONALBLUR_PROP_ANGLE, -s.f[1])) &&
+                 SUCCEEDED(next->SetValue(D2D1_DIRECTIONALBLUR_PROP_BORDER_MODE, border));
+            feed(next.Get(), 0u, last.Get());
+          }
+          break;
+        case NV_FILTER_STAGE_DROP_SHADOW: {
+          // The (spread) silhouette, blurred and tinted, offset, then the input over it.
+          ComPtr<ID2D1Effect> silhouette;
+          if (s.f[3] != 0.0f && (silhouette = make(CLSID_D2D1Morphology))) {
+            ok = SUCCEEDED(silhouette->SetValue(D2D1_MORPHOLOGY_PROP_MODE, s.f[3] > 0.0f ? D2D1_MORPHOLOGY_MODE_DILATE
+                                                                                          : D2D1_MORPHOLOGY_MODE_ERODE)) &&
+                 SUCCEEDED(silhouette->SetValue(D2D1_MORPHOLOGY_PROP_WIDTH, kernel(s.f[3]))) &&
+                 SUCCEEDED(silhouette->SetValue(D2D1_MORPHOLOGY_PROP_HEIGHT, kernel(s.f[3])));
+            feed(silhouette.Get(), 0u, last.Get());
+          }
+          const ComPtr<ID2D1Effect> shadow = make(CLSID_D2D1Shadow);
+          const ComPtr<ID2D1Effect> offset = make(CLSID_D2D12DAffineTransform);
+          next = make(CLSID_D2D1Composite);
+          if (!ok || !shadow || !offset || !next) break;
+          ok = SUCCEEDED(shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, std::min(s.f[2], kMaxSigma))) &&
+               SUCCEEDED(shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(s.r(), s.g(), s.b(), s.a()))) &&
+               SUCCEEDED(offset->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
+                                          D2D1::Matrix3x2F::Translation(s.f[0], s.f[1])));
+          feed(shadow.Get(), 0u, silhouette ? silhouette.Get() : last.Get());
+          offset->SetInputEffect(0, shadow.Get());
+          next->SetInputEffect(0, offset.Get());  // Composite: input 0 is the destination (under)
+          feed(next.Get(), 1u, last.Get());
+          break;
+        }
+        default: break;
+      }
+      if (next) last = next;
+    }
+    if (!ok || !last || (g.inputs.empty() && !backdrop)) {
+      g = FilterGraph{};
+      return nullptr;
+    }
+    g.stages.assign(stages.begin(), stages.end());
+    g.owner = dc;
+    last->GetOutput(&g.output);
+  }
+  if (g.crop != nullptr && crop != nullptr) {
+    (void)g.crop->SetValue(D2D1_CROP_PROP_RECT, D2D1::Vector4F(crop->x, crop->y, crop->right(), crop->bottom()));
+  }
+  for (const auto& [effect, slot] : g.inputs) effect->SetInput(slot, input);
+  return g.output.Get();
+}
+
+void D2DPaintCache::release_filter_input(uint32_t node, bool backdrop) noexcept {
+  const auto it = filters_.find(node);
+  if (it == filters_.end()) return;
+  for (const auto& [effect, slot] : (backdrop ? it->second.backdrop : it->second.content).inputs) {
+    effect->SetInput(slot, nullptr);
+  }
+}
+
+void D2DPaintCache::release() noexcept {
+  for (auto& [key, br] : run_brushes_) {
+    if (br != nullptr) br->Release();
+  }
+  run_brushes_.clear();
+  for (auto& [id, l] : layouts_) l.layout->Release();
+  layouts_.clear();
+  shadows_.clear();
+  filters_.clear();
+  recording_.clear();
+  recorders_.clear();
+  recorder_brush_.Reset();
+  recorder_.Reset();
+  target_ = nullptr;
+}
+
+void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
+  if (rt == target_) return;  // target-owned resources belong to one render target
+  for (auto& [key, br] : run_brushes_) {
+    if (br != nullptr) br->Release();
+  }
+  run_brushes_.clear();
+  shadows_.clear();  // effects and command lists belong to the target's device
+  filters_.clear();
+  recording_.clear();
+  recorders_.clear();
+  recorder_brush_.Reset();
+  recorder_.Reset();
+  target_ = rt;
+}
+
+IDWriteTextLayout* D2DPaintCache::layout(const DirectWriteTextMeasurer& m, uint32_t node, std::string_view text,
+                                         const TextPaint& style, float width, float height,
+                                         std::span<const WinTextRun> runs) {
+  auto it = layouts_.find(node);
+  if (it != layouts_.end() && it->second.width == width && it->second.height == height && it->second.text == text &&
+      it->second.style == style && std::ranges::equal(it->second.runs, runs)) {
+    return it->second.layout;
+  }
+  IDWriteTextLayout* fresh = m.create_layout(text, style, width, height);
+  if (fresh != nullptr && !runs.empty()) m.apply_owned_runs(fresh, text, runs);
+  if (it != layouts_.end()) {
+    it->second.layout->Release();
+    layouts_.erase(it);
+  }
+  if (fresh == nullptr) return nullptr;
+  layouts_.emplace(node, Layout{fresh, std::string(text), style, std::vector<WinTextRun>(runs.begin(), runs.end()),
+                                width, height});
+  return fresh;
+}
+
+ID2D1SolidColorBrush* D2DPaintCache::solid_brush(ID2D1RenderTarget* rt, uint32_t rgba, float alpha) {
+  if (rt == nullptr) return nullptr;
+  bind_target(rt);
+  const float clamped_alpha = std::clamp(alpha, 0.0f, 1.0f);
+  const uint32_t scaled_a =
+      static_cast<uint32_t>(std::lround(static_cast<float>((rgba >> 24u) & 0xFFu) * clamped_alpha)) & 0xFFu;
+  const uint32_t key = (rgba & 0x00FFFFFFu) | (scaled_a << 24u);
+  if (const auto it = run_brushes_.find(key); it != run_brushes_.end()) return it->second;
+  if (run_brushes_.size() >= 256u) {
+    for (auto& [k, br] : run_brushes_) {
+      if (br != nullptr) br->Release();
+    }
+    run_brushes_.clear();
+  }
+  ID2D1SolidColorBrush* br = nullptr;
+  if (FAILED(rt->CreateSolidColorBrush(d2d_internal::to_d2d(rgba, clamped_alpha), &br)) || br == nullptr) {
+    return nullptr;
+  }
+  run_brushes_.emplace(key, br);
+  return br;
+}
+
+void D2DPaintCache::prune(const NvWinVisualTree& tree) {
+  for (auto it = layouts_.begin(); it != layouts_.end();) {
+    if (tree.find(it->first) == nullptr) {
+      it->second.layout->Release();
+      it = layouts_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  const auto gone = [&tree](const auto& entry) { return tree.find(entry.first) == nullptr; };
+  std::erase_if(shadows_, gone);
+  std::erase_if(filters_, gone);
+}
+
+}  // namespace nv::win

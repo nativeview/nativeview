@@ -557,11 +557,17 @@ void nv_test_win_direct2d();
 void nv_test_win_d2d_parity();
 void nv_test_win_direct2d_svg();
 void nv_test_win_direct2d_transform();
+void nv_test_win_direct2d_filters();
 void nv_test_win_runtime_os_live();
 void nv_test_win_window_hooks();
 #endif
 
 int main() {
+#if defined(_WIN32)
+  // A failed `NV_CHECK` aborts: without this the debug CRT shows a modal "abort() has been called"
+  // dialog and ctest waits on it forever.
+  _set_abort_behavior(0u, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
   test_counter_model_and_events();
   test_modules_hot_reload_and_state();
   test_live_kitchen_sink_if_configured();
@@ -593,6 +599,7 @@ int main() {
   nv_test_win_d2d_parity();
   nv_test_win_direct2d_svg();
   nv_test_win_direct2d_transform();
+  nv_test_win_direct2d_filters();
   nv_test_win_runtime_os_live();
   nv_test_win_window_hooks();
 #endif

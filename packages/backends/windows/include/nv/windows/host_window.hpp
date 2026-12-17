@@ -109,7 +109,20 @@ class D2DPaintCache {
   /// context, through Direct2D effects (`D2DShadow.cpp`).
   void paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, const WinNodeVisual& n, const Rect& border_box,
                      float radius, bool inset);
-  /// Drops layouts and shadows of nodes `tree` no longer has.
+  /// A context on `dc`'s device recording into a fresh command list (`BeginDraw` called, identity
+  /// transform), one per nesting `depth`: a content filter's subtree, a backdrop filter's scene
+  /// below the node. Null when unavailable. End it with `end_recording(depth)`.
+  ID2D1DeviceContext* begin_recording(ID2D1DeviceContext* dc, uint32_t depth);
+  /// Ends `begin_recording(depth)`: the closed command list (null on failure).
+  Microsoft::WRL::ComPtr<ID2D1CommandList> end_recording(uint32_t depth);
+  /// Node `node`'s cached `filter` (or `backdrop` filter) effect graph for `stages`, fed `input`
+  /// (cropped to `crop` first when given: a backdrop samples only the node's box) and drawable on
+  /// `dc` (`D2DFilter.cpp`). Borrowed; null when the graph cannot be built. Call
+  /// `release_filter_input` once drawn so the cache does not keep the recording alive.
+  ID2D1Image* filter_output(ID2D1DeviceContext* dc, uint32_t node, bool backdrop,
+                            std::span<const host::FilterStage> stages, ID2D1Image* input, const Rect* crop);
+  void release_filter_input(uint32_t node, bool backdrop) noexcept;
+  /// Drops layouts, shadows and filter graphs of nodes `tree` no longer has.
   void prune(const NvWinVisualTree& tree);
   /// Drops everything (the target was lost or is being destroyed).
   void release() noexcept;
@@ -138,6 +151,19 @@ class D2DPaintCache {
     ShadowGraphs outer;  // around the border box
     ShadowGraphs inset;  // into the padding box
   };
+  /// One node's `filter` or `backdrop_filter` effect chain, built for `stages` on `owner`.
+  struct FilterGraph {
+    std::vector<host::FilterStage> stages;
+    ID2D1DeviceContext* owner = nullptr;  // context the effects were created on (draws them)
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> effects;
+    std::vector<std::pair<ID2D1Effect*, UINT32>> inputs;  // effect inputs fed the chain's source
+    ID2D1Effect* crop = nullptr;                          // backdrops: the first effect
+    Microsoft::WRL::ComPtr<ID2D1Image> output;
+  };
+  struct NodeFilters {
+    FilterGraph content;
+    FilterGraph backdrop;
+  };
   void bind_target(ID2D1RenderTarget* rt) noexcept;
   /// A second context on `dc`'s device that records shadow shapes into command lists.
   ID2D1DeviceContext* recorder(ID2D1DeviceContext* dc);
@@ -148,6 +174,9 @@ class D2DPaintCache {
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> recorder_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> recorder_brush_;
   std::unordered_map<uint32_t, NodeShadows> shadows_;
+  std::unordered_map<uint32_t, NodeFilters> filters_;
+  std::vector<Microsoft::WRL::ComPtr<ID2D1DeviceContext>> recorders_;  // per recording depth
+  std::vector<Microsoft::WRL::ComPtr<ID2D1CommandList>> recording_;    // open list per depth
 };
 
 /// Paints `tree` (one `BeginDraw` / `EndDraw`) onto any render target: the window's

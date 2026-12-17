@@ -1,6 +1,6 @@
 // Reader of the lowered stage chain in `nv.res.filter_list` resources (`Visual::filter` /
 // `Visual::backdrop_filter`). The typed CSS functions in front of the stages are for the Web;
-// native hosts render only the three primitive stages, whose layout comes from the generated
+// native hosts render only the primitive stages below, whose layout comes from the generated
 // `NV_FILTER_*` constants:
 //
 //   [function count, stage count, stage word offset] ... functions ...
@@ -53,20 +53,8 @@ struct FilterStages {
   [[nodiscard]] bool empty() const noexcept { return count == 0; }
   [[nodiscard]] const FilterStage *begin() const noexcept { return items.data(); }
   [[nodiscard]] const FilterStage *end() const noexcept { return items.data() + count; }
-  /// Whole pixels blur and shadows can move paint outside the input (3 sigma per blur, offset +
-  /// 3 sigma per shadow), summed over the chain.
-  [[nodiscard]] float paint_outset() const noexcept {
-    float acc = 0.0f;
-    for (const auto &s : *this) {
-      if (s.kind == NV_FILTER_STAGE_BLUR) acc += 3.0f * s.f[0];
-      if (s.kind == NV_FILTER_STAGE_DROP_SHADOW) {
-        acc += std::fmax(std::fabs(s.f[0]), std::fabs(s.f[1])) + 3.0f * s.f[2] + std::fmax(0.0f, s.f[3]);
-      }
-      if (s.kind == NV_FILTER_STAGE_MORPHOLOGY && s.f[0] == 0.0f) acc += std::fmax(s.f[1], s.f[2]);
-      if (s.kind == NV_FILTER_STAGE_DIRECTIONAL_BLUR) acc += 3.0f * s.f[0];
-    }
-    return acc;
-  }
+  /// How far the chain can move paint outside its input (`filter_paint_outset`).
+  [[nodiscard]] float paint_outset() const noexcept;
   bool operator==(const FilterStages &other) const noexcept {
     if (count != other.count) return false;
     for (uint32_t i = 0; i < count; ++i) {
@@ -75,6 +63,23 @@ struct FilterStages {
     return true;
   }
 };
+
+/// How far `stages` can move paint outside the input: 3 sigma per blur, offset + 3 sigma + spread
+/// per shadow, the radius of a dilate, summed over the chain.
+[[nodiscard]] inline float filter_paint_outset(std::span<const FilterStage> stages) noexcept {
+  float acc = 0.0f;
+  for (const auto &s : stages) {
+    if (s.kind == NV_FILTER_STAGE_BLUR) acc += 3.0f * s.f[0];
+    if (s.kind == NV_FILTER_STAGE_DROP_SHADOW) {
+      acc += std::fmax(std::fabs(s.f[0]), std::fabs(s.f[1])) + 3.0f * s.f[2] + std::fmax(0.0f, s.f[3]);
+    }
+    if (s.kind == NV_FILTER_STAGE_MORPHOLOGY && s.f[0] == 0.0f) acc += std::fmax(s.f[1], s.f[2]);
+    if (s.kind == NV_FILTER_STAGE_DIRECTIONAL_BLUR) acc += 3.0f * s.f[0];
+  }
+  return acc;
+}
+
+inline float FilterStages::paint_outset() const noexcept { return filter_paint_outset({begin(), end()}); }
 
 /// Decodes the stage chain of an `nv.res.filter_list` payload. `std::nullopt` for a malformed
 /// payload (bad alignment, counts, offsets, kinds or non-finite parameters); an empty chain for a
