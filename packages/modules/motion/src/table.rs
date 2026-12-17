@@ -45,6 +45,9 @@ pub enum TransitionProperty {
     Gap = 10,
     /// Positioned/anchored box inset (`inset` on Web; published `(x, y)` on native hosts).
     Inset = 11,
+    /// Corner geometry: the per-corner radii and corner shapes of a rect-like
+    /// `Visual::border_shape`, and `Visual::corner_curve` (`corner-shape` on Web).
+    CornerShape = 12,
 }
 
 impl TransitionProperty {

@@ -9,6 +9,7 @@ use crate::ffi::NvPointerCaptureRequest;
 use crate::id::NodeId;
 use crate::runtime::{
     NvPublishOverride, MAX_ACTIVE_POINTERS, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
+    NV_OVERRIDE_BORDER_SHAPE, NV_OVERRIDE_BORDER_SHAPE_WORDS,
     NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
     NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X,
     NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X,
@@ -207,9 +208,6 @@ pub fn encode_publish_overrides(
             if unknown_bits != 0 {
                 return Err(CodecError::NonZeroReserved(u64::from(unknown_bits)));
             }
-            if ov._reserved != 0 {
-                return Err(CodecError::NonZeroReserved(u64::from(ov._reserved)));
-            }
             w.write_u32(ov.node_id.raw());
             w.write_u32(ov.mask);
             let m = ov.mask;
@@ -265,6 +263,16 @@ pub fn encode_publish_overrides(
                 w.write_f32(ov.clip_width);
                 w.write_f32(ov.clip_height);
                 w.write_f32(ov.clip_radius);
+            }
+            if (m & NV_OVERRIDE_BORDER_SHAPE) != 0 {
+                let len = ov.border_shape_len as usize;
+                if len == 0 || len > NV_OVERRIDE_BORDER_SHAPE_WORDS {
+                    return Err(CodecError::LenOverflow { len, max: NV_OVERRIDE_BORDER_SHAPE_WORDS });
+                }
+                w.write_u32(ov.border_shape_len);
+                for &word in &ov.border_shape[..len] {
+                    w.write_u32(word);
+                }
             }
         }
         for &(node_id, mask) in settled {
@@ -372,6 +380,16 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         ov.clip_width = read_finite_f32(r)?;
         ov.clip_height = read_finite_f32(r)?;
         ov.clip_radius = read_finite_f32(r)?;
+    }
+    if (mask & NV_OVERRIDE_BORDER_SHAPE) != 0 {
+        let len = r.read_u32()?;
+        if len == 0 || len as usize > NV_OVERRIDE_BORDER_SHAPE_WORDS {
+            return Err(CodecError::LenOverflow { len: len as usize, max: NV_OVERRIDE_BORDER_SHAPE_WORDS });
+        }
+        ov.border_shape_len = len;
+        for word in &mut ov.border_shape[..len as usize] {
+            *word = r.read_u32()?;
+        }
     }
     Ok(ov)
 }

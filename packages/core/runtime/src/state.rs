@@ -106,6 +106,8 @@ pub(crate) struct SurfaceState {
     pub(crate) publish_overrides: ScenePublishOverrides,
     /// Reusable shadow slabs patching [`Self::publish_overrides`] into `NvSceneView`.
     pub(crate) override_buffers: crate::publish::PublishOverrideBuffers,
+    /// Owned resources publishing the border shapes of [`Self::publish_overrides`].
+    pub(crate) override_shapes: crate::publish::OverrideShapes,
     /// Shadow `top_layer_states` fact for `OVERRIDE_TOP_LAYER_PROMOTE` nodes.
     pub(crate) top_layer_shadow: crate::publish::TopLayerShadow,
     /// Process-unique source id for [`crate::publish::PublishHitOverrides::overrides_epoch`].

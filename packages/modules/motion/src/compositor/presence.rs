@@ -71,7 +71,7 @@ impl MotionDriver {
                 let mask = pose.map_or(ChannelMask::NONE, MotionPose::channels);
                 self.exits.nodes.insert(id, Exit { token, pose, mask, reported: false });
                 if let Some((pose, spec)) = presence.exit {
-                    let authored = targets_values(&targets(id));
+                    let authored = targets_values(store, &targets(id));
                     let prev = self.last_target.get(&id).copied().unwrap_or(authored);
                     let channels = self.active.entry(id).or_default();
                     let current = channels.overlay(prev);
@@ -89,7 +89,7 @@ impl MotionDriver {
             }
             None if current.is_some() => {
                 self.exits.untrack(id);
-                let authored = targets_values(&targets(id));
+                let authored = targets_values(store, &targets(id));
                 let prev = self.last_target.insert(id, authored).unwrap_or(authored);
                 let specs = store
                     .try_row::<Motion>(id)

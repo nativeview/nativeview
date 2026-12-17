@@ -59,7 +59,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
     /// See [`resolve_border_shape`].
     #[inline]
     pub(crate) fn resolve_border_shape(&self, id: NodeId, is_contents: bool) -> Option<BoxShape> {
-        resolve_border_shape(self.store, self.layout_scene, id, is_contents)
+        resolve_border_shape(self.store, self.layout_scene, self.frame_hooks, id, is_contents)
     }
 }
 
@@ -91,15 +91,20 @@ pub fn resolve_clip_shape<L: StoreLayoutEngine, H: CompositorFrameHooks>(
         .map(|v| v.to_owned())
 }
 
-/// Effective `border-shape` of `id` (`None` for `display: contents` or `BoxShape::None`).
-pub fn resolve_border_shape<L: StoreLayoutEngine>(
+/// Effective `border-shape` of `id`: a frame hook's in-flight corner-shape transition, else the
+/// authored (cascaded) shape (`None` for `display: contents` or `BoxShape::None`).
+pub fn resolve_border_shape<L: StoreLayoutEngine, H: CompositorFrameHooks>(
     store: &NodeStore,
     layout_scene: &LaidOutScene<L>,
+    frame_hooks: &H,
     id: NodeId,
     is_contents: bool,
 ) -> Option<BoxShape> {
     if is_contents {
         return None;
+    }
+    if let Some(shape) = frame_hooks.resolve_border_shape(id) {
+        return Some(shape.to_box_shape());
     }
     layout_scene
         .effective_border_shape_res(store, id)

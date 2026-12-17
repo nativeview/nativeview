@@ -12,6 +12,7 @@
 //! un-smooths to `Round`, then moves along the axis, splitting the time by path length (the
 //! smoothing branch counts as long as the `round` → `squircle` stretch of the axis).
 
+use crate::shape::rect_shape::RectShape;
 use crate::shape::types::{BoxShape, CornerKind, CornerSpec, DimCoord};
 
 /// Normalized half corner of CSS `superellipse(k)` (CSS Borders 4 "superellipse interpolation"):
@@ -148,36 +149,17 @@ impl CornerSpec {
     }
 }
 
-/// Edge insets `[top, right, bottom, left]` and corners of a rect-like shape: `Rect`, `Inset`,
-/// and `Capsule` (round corners of half the shorter side).
-fn rect_parts(shape: &BoxShape) -> Option<([DimCoord; 4], [CornerSpec; 4])> {
-    match *shape {
-        BoxShape::Rect { corners } => Some(([DimCoord::ZERO; 4], corners)),
-        BoxShape::Inset { top, right, bottom, left, corners } => Some(([top, right, bottom, left], corners)),
-        BoxShape::Capsule => Some(([DimCoord::ZERO; 4], [CornerSpec::round(DimCoord::frac(0.5)); 4])),
-        _ => None,
-    }
-}
-
 impl BoxShape {
     /// The shape `t` of the way from `self` to `to`, `None` when the two cannot interpolate
     /// (a transition then switches at its end).
     ///
-    /// Rect-like shapes (`Rect`, `Inset`, `Capsule`) interpolate edge insets and every corner
-    /// ([`CornerSpec::lerp`]); the result is a `Rect` when both ends have no insets, else an
-    /// `Inset`. Circles and ellipses interpolate center and radii. `t = 0` and `t = 1` reproduce
-    /// the geometry of the ends exactly. Never allocates.
+    /// Rect-like shapes (`Rect`, `Inset`, `Capsule`) interpolate as [`RectShape::lerp`]. Circles
+    /// and ellipses interpolate center and radii. `t = 0` and `t = 1` reproduce the geometry of
+    /// the ends exactly. Never allocates.
     pub fn lerp(&self, to: &Self, t: f32) -> Option<Self> {
         let t = if t.is_nan() { 0.0 } else { t };
-        if let (Some((ia, ca)), Some((ib, cb))) = (rect_parts(self), rect_parts(to)) {
-            let corners = core::array::from_fn(|i| ca[i].lerp(cb[i], t));
-            let no_insets = |s: &Self| !matches!(s, Self::Inset { .. });
-            return Some(if no_insets(self) && no_insets(to) {
-                Self::Rect { corners }
-            } else {
-                let [top, right, bottom, left] = core::array::from_fn(|i| ia[i].lerp(ib[i], t));
-                Self::Inset { top, right, bottom, left, corners }
-            });
+        if let (Some(a), Some(b)) = (RectShape::of(self), RectShape::of(to)) {
+            return Some(a.lerp(b, t).to_box_shape());
         }
         match (self, to) {
             (&Self::Circle { cx, cy, radius }, &Self::Circle { cx: cx2, cy: cy2, radius: r2 }) => Some(Self::Circle {

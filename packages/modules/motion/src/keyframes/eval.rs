@@ -150,6 +150,8 @@ pub fn evaluate_animation(
                 base.transform =
                     sample_group(spec, p, bits, under, |i| step_transform(spec, i, under, box_size));
             }
+            // No keyframe channel feeds corner shapes.
+            Channel::Corners => {}
         }
     }
     (base, mask)

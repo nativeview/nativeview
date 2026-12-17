@@ -102,6 +102,7 @@ fn match_static_effect_keyword(raw: &str) -> Option<UtilityDecl> {
         "transition-opacity" => UtilityDecl::Transition(TransitionPreset::Opacity),
         "transition-transform" => UtilityDecl::Transition(TransitionPreset::Transform),
         "transition-shadow" => UtilityDecl::Transition(TransitionPreset::Shadow),
+        "transition-shape" => UtilityDecl::Transition(TransitionPreset::Shape),
         "transition-all" => UtilityDecl::Transition(TransitionPreset::All),
         "transition-none" => UtilityDecl::Transition(TransitionPreset::None),
         "ease-linear" => UtilityDecl::Ease(EasingKind::Linear),

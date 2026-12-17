@@ -139,7 +139,7 @@ impl ResourceStore {
     ) -> Result<bool, WireError> {
         let i = id.index();
         let g = id.generation();
-        if i == 0 || !bytes.len().is_multiple_of(4) {
+        if i == 0 || g == ResourceId::PUBLISHED_GENERATION || !bytes.len().is_multiple_of(4) {
             return Ok(false);
         }
         let word_len = bytes.len() / 4;
@@ -311,7 +311,7 @@ impl ResourceStore {
                     self.dedup.remove(&(e.kind.0, e.hash));
                 }
                 if (e.flags & RES_OCCUPIED) != 0 {
-                    e.generation = e.generation.wrapping_add(1);
+                    e.generation = ResourceId::next_generation(e.generation);
                 }
                 let span = e.span;
                 let children = e.children;

@@ -210,6 +210,7 @@ mod tests {
         let targets = |_: NodeId| NodeTargets {
             visual: VisualSnapshot::default(),
             transform: Transform2D::IDENTITY,
+            border_shape: nativeview_store::ResourceId::NONE,
         };
         driver.after_commit(&store, &changes, &targets);
 

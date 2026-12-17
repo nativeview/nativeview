@@ -61,22 +61,9 @@ pub(crate) const REDUCED_MOTION_COND: &str = "(prefers-reduced-motion:reduce)";
 const REDUCED_MOTION_ALL_INSTANT_DECLS: &str =
     "transition-duration:0ms!important;transition-delay:0ms!important;";
 
-/// Canonical CSS property identifier of `prop`.
+/// Canonical CSS property identifier of `prop` (the first of [`properties_css`]).
 pub const fn property_css(prop: TransitionProperty) -> &'static str {
-    match prop {
-        TransitionProperty::All => "all",
-        TransitionProperty::BackgroundColor => "background-color",
-        TransitionProperty::Color => "color",
-        TransitionProperty::BorderColor => "border-color",
-        TransitionProperty::Opacity => "opacity",
-        TransitionProperty::BorderRadius => "border-radius",
-        TransitionProperty::Transform => "transform",
-        TransitionProperty::Width => "width",
-        TransitionProperty::Height => "height",
-        TransitionProperty::Padding => "padding",
-        TransitionProperty::Gap => "gap",
-        TransitionProperty::Inset => "inset",
-    }
+    properties_css(prop)[0]
 }
 
 /// Writes the CSS timing function of `curve`: keywords, `cubic-bezier(...)`, or for springs a
@@ -143,17 +130,45 @@ pub(crate) fn legacy_fallback(curve: EasingCurve) -> Option<EasingCurve> {
     Some(if spec.damping_ratio() < 1.0 { OVERSHOOT_FALLBACK } else { SETTLE_FALLBACK })
 }
 
-/// Writes one `transition` list item (e.g. `background-color 150ms ease-out 25ms`).
+/// Every CSS property `prop` transitions: [`property_css`], plus `clip-path` for
+/// [`TransitionProperty::CornerShape`], whose `shape()` clip stands in for `corner-shape` in
+/// browsers without it (the clip of every rect has the same command structure, so it
+/// interpolates).
+pub const fn properties_css(prop: TransitionProperty) -> &'static [&'static str] {
+    match prop {
+        TransitionProperty::CornerShape => &["corner-shape", "clip-path"],
+        TransitionProperty::All => &["all"],
+        TransitionProperty::BackgroundColor => &["background-color"],
+        TransitionProperty::Color => &["color"],
+        TransitionProperty::BorderColor => &["border-color"],
+        TransitionProperty::Opacity => &["opacity"],
+        TransitionProperty::BorderRadius => &["border-radius"],
+        TransitionProperty::Transform => &["transform"],
+        TransitionProperty::Width => &["width"],
+        TransitionProperty::Height => &["height"],
+        TransitionProperty::Padding => &["padding"],
+        TransitionProperty::Gap => &["gap"],
+        TransitionProperty::Inset => &["inset"],
+    }
+}
+
+/// Writes the `transition` list items of `spec`, one per [`properties_css`] entry (e.g.
+/// `background-color 150ms ease-out 25ms`).
 pub fn write_transition_entry(spec: &TransitionSpec, out: &mut String) {
-    out.push_str(property_css(spec.property));
-    out.push(' ');
-    write_u64(out, u64::from(spec.duration_ms.0));
-    out.push_str("ms ");
-    write_easing_css(spec.easing, out);
-    if spec.delay_ms.0 > 0 {
+    for (idx, property) in properties_css(spec.property).iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(property);
         out.push(' ');
-        write_u64(out, u64::from(spec.delay_ms.0));
-        out.push_str("ms");
+        write_u64(out, u64::from(spec.duration_ms.0));
+        out.push_str("ms ");
+        write_easing_css(spec.easing, out);
+        if spec.delay_ms.0 > 0 {
+            out.push(' ');
+            write_u64(out, u64::from(spec.delay_ms.0));
+            out.push_str("ms");
+        }
     }
 }
 
@@ -191,7 +206,8 @@ fn write_ms_list(
 ) {
     out.push_str(name);
     out.push(':');
-    for (idx, spec) in specs.enumerate() {
+    // One value per transitioned CSS property, aligned with `write_transition_entry`.
+    for (idx, spec) in specs.flat_map(|s| properties_css(s.property).iter().map(move |_| s)).enumerate() {
         if idx > 0 {
             out.push(',');
         }

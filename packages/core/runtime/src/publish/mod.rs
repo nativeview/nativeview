@@ -4,12 +4,14 @@
 mod cascade;
 mod commit;
 mod hit;
+mod override_shapes;
 mod overrides;
 mod rect_shadow;
 mod scroll_containers;
 mod shadow;
 mod top_layer;
 pub(crate) use hit::PublishHitOverrides;
+pub(crate) use override_shapes::OverrideShapes;
 pub(crate) use overrides::PublishOverrideBuffers;
 pub(crate) use scroll_containers::ScrollContainerIndex;
 pub(crate) use top_layer::TopLayerShadow;
@@ -394,6 +396,7 @@ impl SurfaceState {
 
         self.tick_hooks
             .collect_publish_overrides(&mut self.publish_overrides);
+        self.override_shapes.materialize(&mut self.publish_overrides.entries);
 
         store.publish_table_views(
             changes,
@@ -420,6 +423,7 @@ impl SurfaceState {
                 .filter(|&&id| store_resources.is_live(id))
                 .map(|id| id.0),
         );
+        self.dirty_resources.extend_from_slice(self.override_shapes.rewritten());
         self.dirty_resources.sort_unstable();
         self.dirty_resources.dedup();
 

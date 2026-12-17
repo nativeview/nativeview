@@ -107,6 +107,10 @@ pub fn write_motion_specs(
             push_unique(TransitionProperty::Padding);
             push_unique(TransitionProperty::Gap);
         }
+        Some(TransitionTarget::Shape) => {
+            push_unique(TransitionProperty::BorderRadius);
+            push_unique(TransitionProperty::CornerShape);
+        }
         Some(TransitionTarget::All) => {
             push_unique(TransitionProperty::All);
         }

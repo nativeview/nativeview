@@ -102,7 +102,8 @@ pub fn lerp_style_property(
         | TransitionProperty::Height
         | TransitionProperty::Padding
         | TransitionProperty::Gap
-        | TransitionProperty::Inset => {}
+        | TransitionProperty::Inset
+        | TransitionProperty::CornerShape => {}
     }
 }
 

@@ -10,7 +10,7 @@ use nativeview_abi::{
     pack_wasm_slice, unpack_wasm_slice, GuestTickDemand, GuestTickResult, NodeId, NvGuestAbiInfo,
     NvPointerCaptureRequest, NvPublishOverride, NV_GUEST_ABI_INFO_BYTES, NV_GUEST_ABI_VERSION,
     NV_GUEST_POINTER_CAPTURE_RECORD_BYTES, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
-    NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
+    NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_BORDER_SHAPE, NV_OVERRIDE_CLIP_RECT,
     NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X,
     NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TOP_LAYER_PROMOTE,
     NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X, NV_OVERRIDE_TRANSLATE_Y,
@@ -288,7 +288,8 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
             | NV_OVERRIDE_TRANSFORM
             | NV_OVERRIDE_RECT
             | NV_OVERRIDE_CLIP_RECT
-            | NV_OVERRIDE_TOP_LAYER_PROMOTE,
+            | NV_OVERRIDE_TOP_LAYER_PROMOTE
+            | NV_OVERRIDE_BORDER_SHAPE,
         background: 0xFF11_2233,
         border_color: 0xAABB_CCDD,
         border_radius: 12.0,
@@ -310,7 +311,8 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         clip_width: 100.0,
         clip_height: 150.0,
         clip_radius: 8.0,
-        _reserved: 0,
+        border_shape_len: 17,
+        border_shape: core::array::from_fn(|i| if i < 17 { 0x1000 + i as u32 } else { 0 }),
     };
     let settled = vec![
         (NodeId::new(20, 1), NV_SETTLED_VISUAL | NV_SETTLED_TRANSFORM),
@@ -342,7 +344,7 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
     bad_wire.extend_from_slice(&1u32.to_le_bytes());
     bad_wire.extend_from_slice(&0u32.to_le_bytes());
     bad_wire.extend_from_slice(&NodeId::new(1, 1).raw().to_le_bytes());
-    bad_wire.extend_from_slice(&(1u32 << 14).to_le_bytes());
+    bad_wire.extend_from_slice(&(1u32 << 15).to_le_bytes());
     assert!(matches!(
         decode_publish_overrides(&bad_wire),
         Err(CodecError::NonZeroReserved(_))
@@ -369,16 +371,26 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         Err(CodecError::LenOverflow { .. } | CodecError::Truncated { .. })
     ));
 
-    // Non-zero `_reserved` rejected on encode.
-    let bad_reserved = NvPublishOverride {
-        _reserved: 7,
-        ..opacity_only
-    };
-    assert_eq!(
-        encode_publish_overrides(&[bad_reserved], &[], &mut buf),
-        Err(CodecError::NonZeroReserved(7))
-    );
-    assert!(buf.is_empty());
+    // A border-shape override carries 1..=25 words.
+    for len in [0u32, 26] {
+        let bad_shape = NvPublishOverride {
+            mask: NV_OVERRIDE_BORDER_SHAPE,
+            border_shape_len: len,
+            ..opacity_only
+        };
+        assert!(matches!(
+            encode_publish_overrides(&[bad_shape], &[], &mut buf),
+            Err(CodecError::LenOverflow { .. })
+        ));
+        assert!(buf.is_empty());
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&1u32.to_le_bytes());
+        wire.extend_from_slice(&0u32.to_le_bytes());
+        wire.extend_from_slice(&NodeId::new(1, 1).raw().to_le_bytes());
+        wire.extend_from_slice(&NV_OVERRIDE_BORDER_SHAPE.to_le_bytes());
+        wire.extend_from_slice(&len.to_le_bytes());
+        assert!(matches!(decode_publish_overrides(&wire), Err(CodecError::LenOverflow { .. })));
+    }
 
     // Pre-check rejects slices whose minimum encoded size exceeds MAX_HOST_RPC_PAYLOAD_BYTES
     // without attempting a huge allocation.

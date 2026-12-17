@@ -157,10 +157,19 @@ fn path_and_non_round_inset_shapes_use_shape_function_gating() {
         assert!(write_css_clip_shape(v, &mut clip));
         assert_eq!(
             clip,
-            "shape(from 14px 4px, line to calc(100% - 14px) 4px, line to calc(100% - 4px) 14px, \
-             line to calc(100% - 4px) calc(100% - 14px), line to calc(100% - 14px) calc(100% - 4px), \
-             line to 14px calc(100% - 4px), line to 4px calc(100% - 14px), line to 4px 14px, \
-             line to 14px 4px, close)"
+            "shape(from 14px 4px, line to calc(100% - 14px) 4px, \
+             curve to calc(100% - 9px) 9px with calc(100% - 14px) 4px / calc(100% - 11.761px) 6.239px, \
+             curve to calc(100% - 4px) 14px with calc(100% - 6.239px) 11.761px / calc(100% - 4px) 14px, \
+             line to calc(100% - 4px) calc(100% - 14px), \
+             curve to calc(100% - 9px) calc(100% - 9px) with calc(100% - 4px) calc(100% - 14px) / calc(100% - 6.239px) calc(100% - 11.761px), \
+             curve to calc(100% - 14px) calc(100% - 4px) with calc(100% - 11.761px) calc(100% - 6.239px) / calc(100% - 14px) calc(100% - 4px), \
+             line to 14px calc(100% - 4px), \
+             curve to 9px calc(100% - 9px) with 14px calc(100% - 4px) / 11.761px calc(100% - 6.239px), \
+             curve to 4px calc(100% - 14px) with 6.239px calc(100% - 11.761px) / 4px calc(100% - 14px), \
+             line to 4px 14px, \
+             curve to 9px 9px with 4px 14px / 6.239px 11.761px, \
+             curve to 14px 4px with 11.761px 6.239px / 14px 4px, close)",
+            "a bevel is two straight cubics per corner, the structure every rect clip shares"
         );
     });
     assert!(border_shape_css(bevel_inset).starts_with("border-shape:shape(from 14px 4px,"));

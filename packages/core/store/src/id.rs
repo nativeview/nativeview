@@ -252,6 +252,10 @@ impl ResourceId {
     pub const INDEX_MASK: u32 = 0x00FF_FFFF;
     /// Maximum valid slot index (`16,777,215` concurrent live resources per surface).
     pub const MAX_INDEX: u32 = Self::INDEX_MASK;
+    /// Generation no [`crate::ResourceStore`] ever assigns: it marks the resources a surface
+    /// runtime publishes on its own (the animated border shapes of publish-time overrides), so
+    /// their ids never collide with store resources, local or wire-defined.
+    pub const PUBLISHED_GENERATION: u8 = u8::MAX;
 
     /// Packs a 24-bit dense slot `index` and 8-bit `generation` into a [`ResourceId`].
     #[inline(always)]
@@ -275,6 +279,14 @@ impl ResourceId {
     #[inline(always)]
     pub const fn generation(self) -> u8 {
         (self.0 >> 24) as u8
+    }
+
+    /// The generation after `generation` for a recycled store slot, skipping
+    /// [`Self::PUBLISHED_GENERATION`].
+    #[inline(always)]
+    pub const fn next_generation(generation: u8) -> u8 {
+        let next = generation.wrapping_add(1);
+        if next == Self::PUBLISHED_GENERATION { 0 } else { next }
     }
 
     /// Returns `true` if this handle is [`Self::NONE`] (`0`).

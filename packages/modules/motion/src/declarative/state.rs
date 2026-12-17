@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{Key64, NodeId, NvLayoutRect};
 use nativeview_engine::{
     NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
-    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
+    OVERRIDE_BORDER_RADIUS, OVERRIDE_BORDER_SHAPE, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
     OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM, OVERRIDE_TRANSLATE_X,
     OVERRIDE_TRANSLATE_Y,
 };
@@ -17,7 +17,7 @@ use crate::waker::DriverWaker;
 use crate::spring::MotionPreference;
 use crate::table::TransitionSpec;
 use crate::engine::{
-    Channel, ChannelMask, ChannelValues, KeyframePlayer, NodeChannels, RectChannels, SettledGroups,
+    Channel, ChannelMask, ChannelValues, CornerValue, KeyframePlayer, NodeChannels, RectChannels, SettledGroups,
 };
 use crate::pose::MotionPose;
 use crate::presence::ExitToken;
@@ -173,6 +173,7 @@ const fn override_flag(ch: Channel) -> u32 {
         Channel::Opacity => OVERRIDE_OPACITY,
         Channel::TextColor => OVERRIDE_TEXT_COLOR,
         Channel::Transform => OVERRIDE_TRANSFORM,
+        Channel::Corners => OVERRIDE_BORDER_SHAPE,
     }
 }
 
@@ -189,6 +190,10 @@ fn write_channels(ov: &mut NodePublishOverride, mask: ChannelMask, v: &ChannelVa
             Channel::Opacity => ov.opacity = v.opacity.clamp(0.0, 1.0),
             Channel::TextColor => ov.text_color = v.text_color,
             Channel::Transform => ov.transform = v.transform,
+            Channel::Corners => match v.corners.shape {
+                Some(shape) => ov.border_shape = shape,
+                None => continue,
+            },
         }
         ov.mask |= override_flag(ch);
     }
@@ -214,6 +219,9 @@ fn read_channels(ov: &NodePublishOverride, mut base: ChannelValues) -> ChannelVa
     }
     if has(Channel::Transform) {
         base.transform = ov.transform;
+    }
+    if has(Channel::Corners) {
+        base.corners = CornerValue { shape: Some(ov.border_shape), authored: true };
     }
     base
 }

@@ -8,7 +8,8 @@ use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_abi::NvScrollContainer;
 use nativeview_compositor::{CompositorFrameHook, NodeTargets, TargetsOf};
 use nativeview_engine::LayoutRect;
-use crate::engine::{Channel, ChannelMask, ChannelValues, NodeChannels};
+use crate::engine::{Channel, ChannelMask, ChannelValues, CornerValue, NodeChannels};
+use nativeview_tables::shape::{BoxShapeRes, RectShape};
 use crate::{
     read_presence_motion, resolve_transition_for, Motion, MotionPose, MotionPreference,
     StartingPose, Transitions,
@@ -45,7 +46,7 @@ pub use value::MotionValueHook;
 
 /// The animatable channels of a resolved Skia paint target.
 #[inline]
-fn channel_values(visual: &VisualSnapshot, transform: Transform2D) -> ChannelValues {
+fn channel_values(visual: &VisualSnapshot, transform: Transform2D, corners: CornerValue) -> ChannelValues {
     ChannelValues {
         background: visual.background,
         border_color: visual.border_color,
@@ -53,12 +54,16 @@ fn channel_values(visual: &VisualSnapshot, transform: Transform2D) -> ChannelVal
         opacity: visual.opacity,
         text_color: visual.text_color,
         transform,
+        corners,
     }
 }
 
+/// The animatable channels of `t`, its corners read from `store` (`t.border_shape`).
 #[inline]
-fn targets_values(t: &NodeTargets) -> ChannelValues {
-    channel_values(&t.visual, t.transform)
+fn targets_values(store: &NodeStore, t: &NodeTargets) -> ChannelValues {
+    let shape = (!t.border_shape.is_none()).then(|| store.resource::<BoxShapeRes>(t.border_shape)).flatten();
+    let corners = CornerValue::of(shape, t.visual.border_radius, t.visual.corner_curve);
+    channel_values(&t.visual, t.transform, corners)
 }
 
 /// Per-node declarative transition driver for `nativeview_backend_skia::SkiaBackend`.
@@ -184,7 +189,7 @@ impl MotionDriver {
     /// Retargets every channel whose resolved target changed, starting from the painted value.
     /// In-flight springs keep their velocity (shared `crate::engine` state machine).
     fn sync(&mut self, store: &NodeStore, id: NodeId, targets: TargetsOf<'_>) {
-        let next = self.exits.apply(id, targets_values(&targets(id)));
+        let next = self.exits.apply(id, targets_values(store, &targets(id)));
         let Some(prev) = self.last_target.insert(id, next) else {
             return;
         };
@@ -218,7 +223,7 @@ impl MotionDriver {
     /// Frame-0 `@starting-style` entry for a node created with a starting pose: its first painted
     /// frame shows the pose and every set channel transitions to the authored target.
     fn start_mount_entry(&mut self, store: &NodeStore, id: NodeId, pose: MotionPose, targets: TargetsOf<'_>) {
-        let target = targets_values(&targets(id));
+        let target = targets_values(store, &targets(id));
         self.last_target.insert(id, target);
         let specs = store
             .try_row::<Motion>(id)
@@ -269,7 +274,7 @@ impl CompositorFrameHook for MotionDriver {
         for &id in changes.created.iter().chain(changes.touched.iter()) {
             if store.has::<Motion>(id) {
                 if self.tracked.insert(id) {
-                    self.last_target.entry(id).or_insert_with(|| targets_values(&targets(id)));
+                    self.last_target.entry(id).or_insert_with(|| targets_values(store, &targets(id)));
                 }
                 self.scroll_anims.sync_commit(store, id, self.preference);
                 self.keyframes.sync(store, id, self.preference);
@@ -441,7 +446,7 @@ impl CompositorFrameHook for MotionDriver {
     }
 
     fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
-        let authored = channel_values(style, Transform2D::IDENTITY);
+        let authored = channel_values(style, Transform2D::IDENTITY, CornerValue::default());
         let held = self.exits.pose(node).map(|p| p.split(authored).1);
         let base = held.unwrap_or(authored);
         let transitioned = self.active.get(&node).map(|c| c.overlay_visual(base)).or(held);
@@ -565,6 +570,10 @@ impl CompositorFrameHook for MotionDriver {
 
     fn is_top_layer_promoted(&self, node: NodeId) -> bool {
         self.projection.is_promoted(node)
+    }
+
+    fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> {
+        self.active.get(&node).and_then(|c| c.corners).map(|a| a.current())
     }
 
     fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {

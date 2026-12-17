@@ -9,6 +9,7 @@ use nativeview_layout::{
     SCROLLBAR_THUMB_COLOR,
 };
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
+use nativeview_tables::shape::RectShape;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::TextAlign;
 use nativeview_tables::transform::Transform2D;
@@ -101,6 +102,14 @@ pub trait CompositorFrameHooks: StackingOverrides {
     /// Report a node whose clip changed as paint-dirty.
     #[inline]
     fn resolve_clip_rect(&self, _node: NodeId) -> Option<(LayoutRect, f32)> {
+        None
+    }
+
+    /// Returns `node`'s in-flight border shape (a corner-shape transition), replacing its
+    /// authored `border_shape` and scalar corners for paint. Report a node whose shape changed as
+    /// paint-dirty.
+    #[inline]
+    fn resolve_border_shape(&self, _node: NodeId) -> Option<RectShape> {
         None
     }
 

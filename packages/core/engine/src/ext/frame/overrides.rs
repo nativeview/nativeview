@@ -4,12 +4,14 @@
 use nativeview_abi::{
     NvAnimKeyframe, NvCompositorAnimation, NvPublishOverride,
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
-    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_BORDER_SHAPE, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
     NV_OVERRIDE_TOP_LAYER_PROMOTE,
     NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
     NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK, NV_OVERRIDE_TRANSLATE_X,
-    NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_VISUAL_MASK,
+    NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_VISUAL_MASK, NV_OVERRIDE_ALL_MASK,
 };
+use nativeview_store::ResourceId;
+use nativeview_tables::shape::{CornerSpec, RECT_SHAPE_WORDS, RectShape, RectShapeWords};
 use nativeview_tables::transform::Transform2D;
 
 /// Override `Visual::background`.
@@ -42,6 +44,9 @@ pub const OVERRIDE_TOP_LAYER_PROMOTE: u32 = NV_OVERRIDE_TOP_LAYER_PROMOTE;
 /// Clip the node and its subtree to [`NodePublishOverride::clip_rect`] rounded by
 /// [`NodePublishOverride::clip_radius`] (`NV_OVERRIDE_CLIP_RECT`).
 pub const OVERRIDE_CLIP_RECT: u32 = NV_OVERRIDE_CLIP_RECT;
+/// Replace `Visual::border_shape` with [`NodePublishOverride::border_shape`] (an in-flight
+/// corner-shape transition).
+pub const OVERRIDE_BORDER_SHAPE: u32 = NV_OVERRIDE_BORDER_SHAPE;
 /// Bitmask of every `Visual` table override channel.
 pub const OVERRIDE_VISUAL_MASK: u32 = NV_OVERRIDE_VISUAL_MASK;
 /// Bitmask of fine-grained per-channel `Transform` overrides.
@@ -79,11 +84,22 @@ pub struct NodePublishOverride {
     pub clip_rect: NvLayoutRect,
     /// Corner radius of [`Self::clip_rect`] in logical pixels when [`OVERRIDE_CLIP_RECT`] is set.
     pub clip_radius: f32,
+    /// Rect-like border shape replacing `Visual::border_shape` when [`OVERRIDE_BORDER_SHAPE`] is
+    /// set.
+    pub border_shape: RectShape,
+    /// The published `nv.res.box_shape` resource holding [`Self::border_shape`]: assigned by the
+    /// runtime when it publishes the override (hooks leave it [`ResourceId::NONE`]).
+    pub border_shape_res: ResourceId,
 }
 
 impl NodePublishOverride {
     /// The C-ABI record of this override.
-    pub const fn to_abi(&self) -> NvPublishOverride {
+    pub fn to_abi(&self) -> NvPublishOverride {
+        let shape = if (self.mask & OVERRIDE_BORDER_SHAPE) != 0 {
+            self.border_shape.to_words()
+        } else {
+            RectShapeWords { words: [0; RECT_SHAPE_WORDS], len: 0 }
+        };
         NvPublishOverride {
             node_id: self.node,
             mask: self.mask,
@@ -108,8 +124,77 @@ impl NodePublishOverride {
             clip_width: self.clip_rect.width,
             clip_height: self.clip_rect.height,
             clip_radius: self.clip_radius,
-            _reserved: 0,
+            border_shape_len: shape.len,
+            border_shape: shape.words,
         }
+    }
+
+    /// The sanitized override of a C-ABI record: unknown mask bits, non-finite rects and clips,
+    /// and border-shape words that are not a valid rect-like `nv.res.box_shape` drop their
+    /// channel. `None` for a null node or when no channel remains.
+    pub fn from_abi(raw: &NvPublishOverride) -> Option<Self> {
+        let mut mask = raw.mask & NV_OVERRIDE_ALL_MASK;
+        let border_shape = raw
+            .border_shape
+            .get(..raw.border_shape_len as usize)
+            .and_then(RectShape::from_words)
+            .filter(|_| (mask & NV_OVERRIDE_BORDER_SHAPE) != 0);
+        if border_shape.is_none() {
+            mask &= !NV_OVERRIDE_BORDER_SHAPE;
+        }
+        let rect_valid = (mask & NV_OVERRIDE_RECT) != 0
+            && raw.rect_x.is_finite()
+            && raw.rect_y.is_finite()
+            && raw.rect_width.is_finite()
+            && raw.rect_height.is_finite();
+        if (mask & NV_OVERRIDE_RECT) != 0 && !rect_valid {
+            mask &= !NV_OVERRIDE_RECT;
+        }
+        let clip_valid = raw.clip_x.is_finite()
+            && raw.clip_y.is_finite()
+            && raw.clip_width.is_finite()
+            && raw.clip_height.is_finite()
+            && raw.clip_radius.is_finite();
+        if !clip_valid {
+            mask &= !NV_OVERRIDE_CLIP_RECT;
+        }
+        let clip_on = (mask & NV_OVERRIDE_CLIP_RECT) != 0;
+        if raw.node_id.is_null() || mask == 0 {
+            return None;
+        }
+        Some(Self {
+            node: raw.node_id,
+            mask,
+            background: ColorRgba::from_u32(raw.background),
+            border_color: ColorRgba::from_u32(raw.border_color),
+            border_radius: raw.border_radius,
+            opacity: raw.opacity,
+            text_color: ColorRgba::from_u32(raw.text_color),
+            transform: Transform2D {
+                translate_x: raw.translate_x,
+                translate_y: raw.translate_y,
+                scale_x: raw.scale_x,
+                scale_y: raw.scale_y,
+                rotate_deg: raw.rotate_deg,
+                origin_x: raw.origin_x,
+                origin_y: raw.origin_y,
+            },
+            rect: NvLayoutRect {
+                x: if rect_valid { raw.rect_x } else { 0.0 },
+                y: if rect_valid { raw.rect_y } else { 0.0 },
+                width: if rect_valid { raw.rect_width.max(0.0) } else { 0.0 },
+                height: if rect_valid { raw.rect_height.max(0.0) } else { 0.0 },
+            },
+            clip_rect: NvLayoutRect {
+                x: if clip_on { raw.clip_x } else { 0.0 },
+                y: if clip_on { raw.clip_y } else { 0.0 },
+                width: if clip_on { raw.clip_width.max(0.0) } else { 0.0 },
+                height: if clip_on { raw.clip_height.max(0.0) } else { 0.0 },
+            },
+            clip_radius: if clip_on { raw.clip_radius.max(0.0) } else { 0.0 },
+            border_shape: border_shape.unwrap_or_default(),
+            border_shape_res: ResourceId::NONE,
+        })
     }
 
     /// Creates an empty override targeting `node`.
@@ -137,6 +222,8 @@ impl NodePublishOverride {
                 height: 0.0,
             },
             clip_radius: 0.0,
+            border_shape: RectShape { insets: None, corners: [CornerSpec::SQUARE; 4] },
+            border_shape_res: ResourceId::NONE,
         }
     }
 

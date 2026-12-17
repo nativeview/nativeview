@@ -75,11 +75,17 @@ fn fallback_clip_draws_the_superellipse_the_browser_would_paint() {
     assert_eq!(corners[0].kind, CornerKind::Superellipse(2.0));
     assert!(matches!(corners[1].kind, CornerKind::Superellipse(k) if (k - 1.436).abs() < 1e-3));
     assert_eq!((corners[2].kind, corners[3].kind), (CornerKind::Bevel, CornerKind::Round));
-    // Notch and bevel stay straight lines.
+    // Every kind and radius emits the same commands (4 edges, 2 cubics per corner), so CSS can
+    // interpolate `clip-path` between any two corner shapes; a notch runs through the inner corner.
     let notch = words(BoxShape::Rect { corners: [CornerSpec::notch(6.0); 4] });
-    let mut n = String::new();
+    let sharp = words(BoxShape::Rect { corners: [CornerSpec::round(0.0), CornerSpec::bevel(3.0), CornerSpec::scoop(9.0), CornerSpec::superellipse(4.0, 7.0)] });
+    let (mut n, mut m) = (String::new(), String::new());
     write_css_clip_shape(view(&notch), &mut n);
-    assert!(!n.contains("curve to") && n.matches("line to").count() == 12, "{n}");
+    write_css_clip_shape(view(&sharp), &mut m);
+    let commands = |s: &str| s.split(", ").filter_map(|c| c.split(' ').next().map(str::to_owned)).collect::<Vec<_>>();
+    assert_eq!(commands(&n), commands(&m), "{n}\n{m}");
+    assert_eq!(n.matches("curve to").count(), 8);
+    assert!(n.contains("curve to calc(100% - 6px) 6px with"), "{n}");
 }
 
 fn ssr_css(build: impl FnOnce(&mut nativeview_store::Transaction<'_>) -> Vec<NodeId>) -> String {

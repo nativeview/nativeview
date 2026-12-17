@@ -5,11 +5,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 
-use nativeview_abi::{ColorRgba, GuestTickDemand, NodeId, NvLayoutRect, NvPublishOverride};
+use nativeview_abi::{GuestTickDemand, NodeId, NvPublishOverride};
 use nativeview_engine::{
     AppTickHook, NodePublishOverride, PublishOverrideSink, TickDemand, TickHookWaker, TickPriority,
 };
-use nativeview_tables::Transform2D;
 
 /// Cached O(1) side-effect-free scheduling demand updated after every guest boundary call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -94,7 +93,7 @@ impl OverrideSyncState {
         guard.overrides.clear();
         guard
             .overrides
-            .extend(raw_overrides.iter().copied().map(node_override_from_abi));
+            .extend(raw_overrides.iter().filter_map(NodePublishOverride::from_abi));
         guard.settled.extend_from_slice(settled);
         drop(guard);
         self.has_overrides.store(true, Ordering::Release);
@@ -130,41 +129,6 @@ impl OverrideSyncState {
         out_settled.clear();
         out_settled.append(&mut guard.settled);
         true
-    }
-}
-
-#[inline]
-fn node_override_from_abi(raw: NvPublishOverride) -> NodePublishOverride {
-    NodePublishOverride {
-        node: raw.node_id,
-        mask: raw.mask,
-        background: ColorRgba::from_u32(raw.background),
-        border_color: ColorRgba::from_u32(raw.border_color),
-        border_radius: raw.border_radius,
-        opacity: raw.opacity,
-        text_color: ColorRgba::from_u32(raw.text_color),
-        transform: Transform2D {
-            translate_x: raw.translate_x,
-            translate_y: raw.translate_y,
-            scale_x: raw.scale_x,
-            scale_y: raw.scale_y,
-            rotate_deg: raw.rotate_deg,
-            origin_x: raw.origin_x,
-            origin_y: raw.origin_y,
-        },
-        rect: NvLayoutRect {
-            x: raw.rect_x,
-            y: raw.rect_y,
-            width: raw.rect_width,
-            height: raw.rect_height,
-        },
-        clip_rect: NvLayoutRect {
-            x: raw.clip_x,
-            y: raw.clip_y,
-            width: raw.clip_width,
-            height: raw.clip_height,
-        },
-        clip_radius: raw.clip_radius,
     }
 }
 

@@ -135,6 +135,10 @@ fn engine_node_and_rect_channels_step_and_retarget_allocate_nothing() {
         opacity: 0.25,
         text_color: ColorRgba::rgb(9, 9, 200),
         transform: Transform2D { translate_x: 80.0, rotate_deg: 30.0, ..Transform2D::IDENTITY },
+        corners: nativeview_motion::engine::CornerValue {
+            shape: Some(nativeview_tables::shape::RectShape::uniform(16.0, nativeview_tables::shape::CornerKind::Scoop)),
+            authored: true,
+        },
     };
     let mask = ChannelMask::differing(&a, &b);
     let specs = rect_axis_specs(|_| Some(spec));

@@ -6,7 +6,7 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::{
-    NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS,
+    NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_BORDER_SHAPE,
     OVERRIDE_OPACITY, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TRANSFORM,
     OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y,
 };
@@ -225,6 +225,9 @@ pub(super) fn patch_visual_motion(row: &mut [u32], entry: &NodePublishOverride) 
     }
     if (entry.mask & OVERRIDE_OPACITY) != 0 {
         patch_row_prop(row, Visual::OPACITY, entry.opacity.clamp(0.0, 1.0));
+    }
+    if (entry.mask & OVERRIDE_BORDER_SHAPE) != 0 {
+        row[Visual::BORDER_SHAPE.word() as usize] = entry.border_shape_res.0;
     }
 }
 

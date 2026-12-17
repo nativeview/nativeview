@@ -64,14 +64,19 @@ abi_consts! {
     /// own untransformed border-box space (origin at its top-left corner). Replaces any authored
     /// `clip-path` while active.
     pub const NV_OVERRIDE_CLIP_RECT: u32 = 1 << 13;
+    /// `NvPublishOverride::mask`: replace `Visual::border_shape` with the rect-like
+    /// `nv.res.box_shape` words `NvPublishOverride::border_shape[..border_shape_len]` (an
+    /// in-flight corner-shape transition). The runtime publishes them as a resource, so hosts read
+    /// the shape like any authored border shape.
+    pub const NV_OVERRIDE_BORDER_SHAPE: u32 = 1 << 14;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
-    pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x0F;
+    pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x400F;
     /// `NvPublishOverride::mask`: bitmask of fine-grained per-channel `Transform` overrides.
     pub const NV_OVERRIDE_TRANSFORM_CHANNELS_MASK: u32 = 0x0F80;
     /// `NvPublishOverride::mask`: bitmask matching either full `NV_OVERRIDE_TRANSFORM` or any per-channel transform bit.
     pub const NV_OVERRIDE_TRANSFORM_ANY_MASK: u32 = 0x0FA0;
     /// `NvPublishOverride::mask`: bitmask of every defined override channel.
-    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x3FFF;
+    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x7FFF;
 
     /// `NvScrollContainer::flags`: scroll container permits horizontal scrolling (post-cascade).
     pub const NV_SCROLL_CONTAINER_ALLOW_X: u32 = 1 << 0;
@@ -115,10 +120,14 @@ pub struct NvTickOutcome {
     pub flags: u32,
 }
 
-/// 96-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
+/// Maximum `NvPublishOverride::border_shape` words: an `nv.res.box_shape` `Inset` (tag, 4 insets,
+/// 4 corners).
+pub const NV_OVERRIDE_BORDER_SHAPE_WORDS: usize = 25;
+
+/// 196-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 96)]
+#[nativeview_abi(size = 196)]
 pub struct NvPublishOverride {
     /// Target node whose published visual/transform fields are overridden.
     #[nativeview_abi(offset = 0)]
@@ -189,9 +198,14 @@ pub struct NvPublishOverride {
     /// Clip corner radius in logical pixels when [`NV_OVERRIDE_CLIP_RECT`] is set.
     #[nativeview_abi(offset = 88)]
     pub clip_radius: f32,
-    /// Reserved for future expansion (`0`).
+    /// Valid words in [`Self::border_shape`] when [`NV_OVERRIDE_BORDER_SHAPE`] is set (`0`
+    /// otherwise).
     #[nativeview_abi(offset = 92)]
-    pub _reserved: u32,
+    pub border_shape_len: u32,
+    /// Rect-like `nv.res.box_shape` words (`Rect` or `Inset`) replacing `Visual::border_shape`
+    /// when [`NV_OVERRIDE_BORDER_SHAPE`] is set.
+    #[nativeview_abi(offset = 96)]
+    pub border_shape: [u32; 25],
 }
 
 abi_callbacks! {
@@ -507,7 +521,7 @@ const _: () = {
     assert!(offset_of!(NvTickOutcome, next_tick_ms) == 8);
     assert!(offset_of!(NvTickOutcome, flags) == 12);
 
-    assert!(size_of::<NvPublishOverride>() == 96);
+    assert!(size_of::<NvPublishOverride>() == 196);
     assert!(align_of::<NvPublishOverride>() == 4);
     assert!(offset_of!(NvPublishOverride, node_id) == 0);
     assert!(offset_of!(NvPublishOverride, mask) == 4);
@@ -518,6 +532,9 @@ const _: () = {
     assert!(offset_of!(NvPublishOverride, rect_height) == 68);
     assert!(offset_of!(NvPublishOverride, clip_x) == 72);
     assert!(offset_of!(NvPublishOverride, clip_radius) == 88);
+    assert!(offset_of!(NvPublishOverride, border_shape_len) == 92);
+    assert!(offset_of!(NvPublishOverride, border_shape) == 96);
+    assert!(size_of::<[u32; NV_OVERRIDE_BORDER_SHAPE_WORDS]>() == 100);
 
     assert!(size_of::<NvScrollContainer>() == 24);
     assert!(align_of::<NvScrollContainer>() == 4);

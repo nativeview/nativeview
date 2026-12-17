@@ -509,7 +509,6 @@ fn write_css_corners_radii(corners: [CornerSpec; 4], out: &mut String) {
 
 /// Emits `shape(...)` for a per-corner rect inset by `[top, right, bottom, left]`.
 fn write_css_rect_as_shape(corners: [CornerSpec; 4], [top, right, bottom, left]: [DimCoord; 4], out: &mut String) {
-    const KAPPA: f32 = 0.552_284_8;
     let r = [corners[0].radius, corners[1].radius, corners[2].radius, corners[3].radius];
     let (x0, y0, x1, y1) = (left, top, DimCoord::FULL - right, DimCoord::FULL - bottom);
 
@@ -517,54 +516,31 @@ fn write_css_rect_as_shape(corners: [CornerSpec; 4], [top, right, bottom, left]:
     write_css_xy(x0 + r[0], y0, out);
     out.push_str(", line to ");
     write_css_xy(x1 - r[1], y0, out);
-    write_css_rect_corner_cmd(corners[1], |u, v| (x1 - u, y0 + v), KAPPA, out);
+    write_css_rect_corner_cmd(corners[1], |u, v| (x1 - u, y0 + v), out);
     out.push_str(", line to ");
     write_css_xy(x1, y1 - r[2], out);
-    write_css_rect_corner_cmd(corners[2], |u, v| (x1 - v, y1 - u), KAPPA, out);
+    write_css_rect_corner_cmd(corners[2], |u, v| (x1 - v, y1 - u), out);
     out.push_str(", line to ");
     write_css_xy(x0 + r[3], y1, out);
-    write_css_rect_corner_cmd(corners[3], |u, v| (x0 + u, y1 - v), KAPPA, out);
+    write_css_rect_corner_cmd(corners[3], |u, v| (x0 + u, y1 - v), out);
     out.push_str(", line to ");
     write_css_xy(x0, y0 + r[0], out);
-    write_css_rect_corner_cmd(corners[0], |u, v| (x0 + v, y0 + u), KAPPA, out);
+    write_css_rect_corner_cmd(corners[0], |u, v| (x0 + v, y0 + u), out);
     out.push_str(", close)");
 }
 
-/// One corner of a `shape()` rect, drawing the curve `corner-shape` paints (see
-/// [`write_css_corner_kind`]) so browsers without `corner-shape` show the same corner.
-fn write_css_rect_corner_cmd(spec: CornerSpec, map: impl Fn(DimCoord, DimCoord) -> (DimCoord, DimCoord), kappa: f32, out: &mut String) {
+/// One corner of a `shape()` rect: the curve `corner-shape` paints (see
+/// [`write_css_corner_kind`]) as two cubics for every corner kind and radius, so browsers without
+/// `corner-shape` show the same corner and every rect clip has the same command structure, which
+/// lets CSS interpolate `clip-path` between any two corner shapes.
+fn write_css_rect_corner_cmd(spec: CornerSpec, map: impl Fn(DimCoord, DimCoord) -> (DimCoord, DimCoord), out: &mut String) {
     let r = spec.radius;
-    if r.is_zero() { return; }
-    match spec.kind.canonical() {
-        CornerKind::Bevel => {
-            let (ex, ey) = map(DimCoord::ZERO, r);
-            out.push_str(", line to ");
-            write_css_xy(ex, ey, out);
-        }
-        CornerKind::Notch => {
-            let ((mx, my), (ex, ey)) = (map(r, r), map(DimCoord::ZERO, r));
-            out.push_str(", line to ");
-            write_css_xy(mx, my, out);
-            out.push_str(", line to ");
-            write_css_xy(ex, ey, out);
-        }
-        CornerKind::Scoop => {
-            let ((c1x, c1y), (c2x, c2y), (ex, ey)) = (map(r, r * kappa), map(r * kappa, r), map(DimCoord::ZERO, r));
-            write_css_curve_to(c1x, c1y, c2x, c2y, ex, ey, out);
-        }
-        CornerKind::Round => {
-            let ((c1x, c1y), (c2x, c2y), (ex, ey)) = (map(r * (1.0 - kappa), DimCoord::ZERO), map(DimCoord::ZERO, r * (1.0 - kappa)), map(DimCoord::ZERO, r));
-            write_css_curve_to(c1x, c1y, c2x, c2y, ex, ey, out);
-        }
-        kind @ (CornerKind::Squircle | CornerKind::Smooth(_) | CornerKind::Superellipse(_)) => {
-            let [c1, c2, mid, c3, c4] = superellipse_corner_cubics(kind.superellipse_param());
-            let at = |(u, v): (f32, f32)| map(r * u, r * v);
-            let ((c1x, c1y), (c2x, c2y), (mx, my)) = (at(c1), at(c2), at(mid));
-            write_css_curve_to(c1x, c1y, c2x, c2y, mx, my, out);
-            let ((c3x, c3y), (c4x, c4y), (ex, ey)) = (at(c3), at(c4), map(DimCoord::ZERO, r));
-            write_css_curve_to(c3x, c3y, c4x, c4y, ex, ey, out);
-        }
-    }
+    let [c1, c2, mid, c3, c4] = superellipse_corner_cubics(spec.kind.canonical().superellipse_param());
+    let at = |(u, v): (f32, f32)| map(r * u, r * v);
+    let ((c1x, c1y), (c2x, c2y), (mx, my)) = (at(c1), at(c2), at(mid));
+    write_css_curve_to(c1x, c1y, c2x, c2y, mx, my, out);
+    let ((c3x, c3y), (c4x, c4y), (ex, ey)) = (at(c3), at(c4), map(DimCoord::ZERO, r));
+    write_css_curve_to(c3x, c3y, c4x, c4y, ex, ey, out);
 }
 
 fn write_css_curve_to(c1x: DimCoord, c1y: DimCoord, c2x: DimCoord, c2y: DimCoord, ex: DimCoord, ey: DimCoord, out: &mut String) {

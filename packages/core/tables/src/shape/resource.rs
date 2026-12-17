@@ -6,16 +6,17 @@ use std::sync::Arc;
 use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, ValidatedWords};
 
+use crate::shape::rect_shape::{WordSink, write_rect_like};
 use crate::shape::types::{BoxShape, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd};
 use crate::tables::resources::MAX_ITEMS;
 
 const TAG_NONE: u32 = 0;
-const TAG_RECT: u32 = 1;
+pub(crate) const TAG_RECT: u32 = 1;
 const TAG_ROUNDED_POLYGON: u32 = 2;
 const TAG_CAPSULE: u32 = 3;
 const TAG_CIRCLE: u32 = 4;
 const TAG_ELLIPSE: u32 = 5;
-const TAG_INSET: u32 = 6;
+pub(crate) const TAG_INSET: u32 = 6;
 const TAG_PATH: u32 = 7;
 
 const CMD_MOVE_TO: u32 = 0;
@@ -220,7 +221,7 @@ impl BoxShapeView<'_> {
 }
 
 #[inline]
-fn push_coord(out: &mut Vec<u32>, c: DimCoord) {
+pub(crate) fn push_coord(out: &mut impl WordSink, c: DimCoord) {
     out.push(c.pct.to_bits());
     out.push(c.px.to_bits());
 }
@@ -294,7 +295,7 @@ impl CornerTag {
     }
 }
 
-fn push_corner(out: &mut Vec<u32>, c: CornerSpec) -> bool {
+pub(crate) fn push_corner(out: &mut impl WordSink, c: CornerSpec) -> bool {
     if !c.radius.is_finite() || c.radius.pct < 0.0 || c.radius.px < 0.0 {
         return false;
     }
@@ -340,12 +341,9 @@ impl FlatResource for BoxShapeRes {
             BoxShape::None => out.push(TAG_NONE),
             BoxShape::Rect { corners } => {
                 out.reserve(17);
-                out.push(TAG_RECT);
-                for &c in corners {
-                    if !push_corner(out, c) {
-                        out.truncate(start);
-                        return false;
-                    }
+                if !write_rect_like(out, None, corners) {
+                    out.truncate(start);
+                    return false;
                 }
             }
             BoxShape::RoundedPolygon(verts) => {
@@ -408,21 +406,10 @@ impl FlatResource for BoxShapeRes {
                 push_coord(out, *ry);
             }
             BoxShape::Inset { top, right, bottom, left, corners } => {
-                if !top.is_finite() || !right.is_finite() || !bottom.is_finite() || !left.is_finite()
-                {
+                out.reserve(crate::shape::RECT_SHAPE_WORDS);
+                if !write_rect_like(out, Some([*top, *right, *bottom, *left]), corners) {
+                    out.truncate(start);
                     return false;
-                }
-                out.reserve(25);
-                out.push(TAG_INSET);
-                push_coord(out, *top);
-                push_coord(out, *right);
-                push_coord(out, *bottom);
-                push_coord(out, *left);
-                for &c in corners {
-                    if !push_corner(out, c) {
-                        out.truncate(start);
-                        return false;
-                    }
                 }
             }
             BoxShape::Path(cmds) => {

@@ -299,6 +299,7 @@ pub const KNOWN_UTILITIES: &[&str] = &[
     "transition-colors",
     "transition-opacity",
     "transition-transform",
+    "transition-shape",
     "transition-all",
     "transition-none",
     "ease-linear",

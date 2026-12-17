@@ -7,10 +7,10 @@ use nativeview_abi::ColorRgba;
 use nativeview_compositor::{CompositorFrameHook, NodeTargets};
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, ScenePublishOverrides, OVERRIDE_BACKGROUND,
-    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR,
+    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_BORDER_SHAPE, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR,
     OVERRIDE_TRANSFORM,
 };
-use crate::engine::ChannelValues;
+use crate::engine::{ChannelValues, CornerValue};
 use crate::{
     DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, SpringState, TransitionProperty,
     TransitionSpec, Transitions,
@@ -20,7 +20,7 @@ use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{register_core_tables, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
-use super::{channel_values, MotionDriver};
+use super::{channel_values, targets_values, MotionDriver};
 
 const DT: f32 = 1.0 / 120.0;
 
@@ -107,6 +107,7 @@ pub(crate) fn targets(store: &NodeStore) -> impl Fn(NodeId) -> NodeTargets + '_ 
                 background: v.as_ref().map_or(ColorRgba::TRANSPARENT, |v| v.background().into()),
                 border_color: v.as_ref().map_or(ColorRgba::TRANSPARENT, |v| v.border_color().into()),
                 border_radius: v.as_ref().map_or(0.0, |v| v.border_radius()),
+                corner_curve: v.as_ref().map_or(Default::default(), |v| v.corner_curve()),
                 opacity: v.as_ref().map_or(1.0, |v| v.opacity()),
                 text_color: store
                     .try_row::<Typography>(id)
@@ -122,6 +123,7 @@ pub(crate) fn targets(store: &NodeStore) -> impl Fn(NodeId) -> NodeTargets + '_ 
                 origin_x: t.origin_x(),
                 origin_y: t.origin_y(),
             }),
+            border_shape: v.as_ref().map_or(nativeview_store::ResourceId::NONE, |v| v.border_shape()),
         }
     }
 }
@@ -130,7 +132,11 @@ pub(crate) fn driver_values(driver: &MotionDriver, store: &NodeStore, node: Node
     let t = targets(store)(node);
     let mut style = t.visual;
     driver.apply_visual(node, &mut style);
-    channel_values(&style, driver.resolve_transform(node, Some(t.transform)).expect("transform"))
+    let corners = match driver.resolve_border_shape(node) {
+        Some(shape) => CornerValue { shape: Some(shape), authored: true },
+        None => targets_values(store, &t).corners.with_scalar_radius(style.border_radius),
+    };
+    channel_values(&style, driver.resolve_transform(node, Some(t.transform)).expect("transform"), corners)
 }
 
 fn hook_values(ov: Option<&NodePublishOverride>, base: ChannelValues) -> ChannelValues {
@@ -145,6 +151,13 @@ fn hook_values(ov: Option<&NodePublishOverride>, base: ChannelValues) -> Channel
         opacity: if has(OVERRIDE_OPACITY) { ov.opacity } else { base.opacity },
         text_color: if has(OVERRIDE_TEXT_COLOR) { ov.text_color } else { base.text_color },
         transform: if has(OVERRIDE_TRANSFORM) { ov.transform } else { base.transform },
+        corners: if has(OVERRIDE_BORDER_SHAPE) {
+            CornerValue { shape: Some(ov.border_shape), authored: true }
+        } else if has(OVERRIDE_BORDER_RADIUS) {
+            base.corners.with_scalar_radius(ov.border_radius)
+        } else {
+            base.corners
+        },
     }
 }
 
@@ -157,7 +170,7 @@ fn hook_frame(hook: &mut DeclarativeMotionTickHook, store: &mut NodeStore, node:
     let mut out = ScenePublishOverrides::default();
     hook.collect_publish_overrides(&mut out);
     let t = targets(store)(node);
-    hook_values(out.entries.iter().find(|o| o.node == node), channel_values(&t.visual, t.transform))
+    hook_values(out.entries.iter().find(|o| o.node == node), targets_values(store, &t))
 }
 
 /// Paint-relevant presented value of every channel, as `f32` axes for direction checks.
@@ -233,7 +246,7 @@ fn skia_spring_interruption_keeps_velocity_on_every_channel() {
     }
     assert!(!driver.needs_next_frame());
     let t = targets(&store)(node);
-    assert_eq!(driver_values(&driver, &store, node), channel_values(&t.visual, t.transform));
+    assert_eq!(driver_values(&driver, &store, node), targets_values(&store, &t));
 }
 
 #[test]
@@ -312,7 +325,7 @@ fn skia_reduced_motion_snaps_in_flight_springs_and_keeps_opt_outs() {
     assert_eq!(paint, [node]);
     let at_b = driver_values(&driver, &store, node);
     let t = targets(&store)(node);
-    assert_eq!(at_b, channel_values(&t.visual, t.transform));
+    assert_eq!(at_b, targets_values(&store, &t));
     // New retargets under reduced motion jump.
     let changes = write_pose(&mut store, node, A);
     driver.after_commit(&store, &changes, &targets(&store));
@@ -330,4 +343,53 @@ fn skia_reduced_motion_snaps_in_flight_springs_and_keeps_opt_outs() {
     assert!(driver.advance(DT));
     let mid = driver_values(&driver, &store, node);
     assert!(mid.opacity > 0.0 && mid.opacity < 1.0 && mid.transform.translate_x < B.tx);
+}
+
+#[test]
+fn skia_driver_and_declarative_hook_corner_shape_trajectories_match_frame_for_frame() {
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, CornerKind, CornerSpec};
+    let shape_of = |kind, r| BoxShapeRes(BoxShape::Rect { corners: [CornerSpec::new(r, kind); 4] });
+    let specs = [TransitionSpec::spring(TransitionProperty::CornerShape, SpringSpec::bouncy())];
+    let (mut store, node, changes) = setup(&specs);
+    let mut driver = MotionDriver::new();
+    let mut hook = DeclarativeMotionTickHook::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    hook.on_commit(&store, &changes);
+
+    let mut frames = 0usize;
+    for (kind, r, curve) in [
+        (CornerKind::Bevel, 20.0, None),
+        (CornerKind::Squircle, 8.0, None),
+        // Back to scalar corners with a curve change: the shape animates back to them.
+        (CornerKind::Round, 12.0, Some(nativeview_tables::tables::CornerCurve::Continuous)),
+    ] {
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        match curve {
+            None => {
+                tx.edit::<Visual>(node).border_shape(Some(&shape_of(kind, r)));
+            }
+            Some(c) => {
+                tx.edit::<Visual>(node).border_shape(None).border_radius(r).corner_curve(c);
+            }
+        }
+        tx.commit_into(&mut changes);
+        driver.after_commit(&store, &changes, &targets(&store));
+        hook.on_commit(&store, &changes);
+        assert_eq!(hook_frame(&mut hook, &mut store, node), driver_values(&driver, &store, node));
+        assert!(driver.resolve_border_shape(node).is_some(), "the driver paints an in-flight shape");
+        loop {
+            driver.advance(DT);
+            let h = hook_frame(&mut hook, &mut store, node);
+            assert_eq!(h, driver_values(&driver, &store, node), "frame {frames}");
+            frames += 1;
+            let hook_idle = hook.active_node_count() == 0;
+            assert_eq!(hook_idle, !driver.needs_next_frame(), "both settle on frame {frames}");
+            if hook_idle {
+                break;
+            }
+            assert!(frames < 4000, "settles");
+        }
+        assert_eq!(driver.resolve_border_shape(node), None, "settled on the authored corners");
+    }
 }

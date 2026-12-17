@@ -23,6 +23,7 @@ mod native {
         move |_| NodeTargets {
             visual: VisualSnapshot { background: ColorRgba::rgb(bg, 0, 0), ..VisualSnapshot::default() },
             transform: Transform2D::IDENTITY,
+            border_shape: nativeview_store::ResourceId::NONE,
         }
     }
 

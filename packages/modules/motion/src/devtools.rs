@@ -21,6 +21,7 @@ fn prop_label(prop: TransitionProperty) -> &'static str {
         TransitionProperty::Padding => "padding",
         TransitionProperty::Gap => "gap",
         TransitionProperty::Inset => "inset",
+        TransitionProperty::CornerShape => "corner-shape",
     }
 }
 

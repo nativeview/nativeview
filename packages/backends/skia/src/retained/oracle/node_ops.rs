@@ -97,7 +97,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
     pub(super) fn resolve_border_shape(&self, id: NodeId) -> Option<BoxShape> {
         let scene = self.layout_tree.scene();
         let is_contents = is_node_display_contents_effective(self.store, scene, id);
-        resolve_border_shape(self.store, scene, id, is_contents)
+        resolve_border_shape(self.store, scene, self.frame_hooks, id, is_contents)
     }
 
     /// Effective `clip-path` of `id` at `(width, height)`, `None` for `display: contents`.

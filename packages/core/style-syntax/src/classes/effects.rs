@@ -360,6 +360,8 @@ pub enum TransitionPreset {
     Transform,
     /// `transition-shadow`
     Shadow,
+    /// `transition-shape` (corner radii and corner shapes)
+    Shape,
     /// `transition-all`
     All,
     /// `transition-none`

@@ -10,6 +10,7 @@ use crate::spring::MotionPreference;
 use crate::table::{TransitionProperty, TransitionSpec};
 
 use super::channel::{ChannelAnim, ChannelValue, ColorAnim, ScalarAnim, TransformAnim};
+use super::corners::{CornerAnim, CornerValue};
 
 /// Presented values of every node channel [`NodeChannels`] animates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,6 +27,8 @@ pub struct ChannelValues {
     pub text_color: ColorRgba,
     /// 2D transform.
     pub transform: Transform2D,
+    /// Corner geometry (`border_shape`, else `border_radius` + corner curve).
+    pub corners: CornerValue,
 }
 
 impl Default for ChannelValues {
@@ -37,6 +40,7 @@ impl Default for ChannelValues {
             opacity: 1.0,
             text_color: ColorRgba::BLACK,
             transform: Transform2D::IDENTITY,
+            corners: CornerValue::default(),
         }
     }
 }
@@ -51,6 +55,7 @@ impl ChannelValues {
             out.border_color = ColorRgba::from(v.border_color());
             out.border_radius = v.border_radius();
             out.opacity = v.opacity();
+            out.corners = CornerValue::of_visual(store, v);
         }
         if let Some(t) = store.try_row::<Typography>(id) {
             out.text_color = ColorRgba::from(t.color());
@@ -86,17 +91,21 @@ pub enum Channel {
     TextColor = 4,
     /// `transform`.
     Transform = 5,
+    /// Corner geometry: per-corner radius and corner shape of a rect-like `border_shape`, or a
+    /// corner-curve change of a scalar radius.
+    Corners = 6,
 }
 
 impl Channel {
     /// Every channel, in mask-bit order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Background,
         Self::BorderColor,
         Self::BorderRadius,
         Self::Opacity,
         Self::TextColor,
         Self::Transform,
+        Self::Corners,
     ];
 
     /// The [`TransitionProperty`] whose spec governs this channel.
@@ -109,6 +118,7 @@ impl Channel {
             Self::Opacity => TransitionProperty::Opacity,
             Self::TextColor => TransitionProperty::Color,
             Self::Transform => TransitionProperty::Transform,
+            Self::Corners => TransitionProperty::CornerShape,
         }
     }
 
@@ -206,7 +216,11 @@ impl ChannelMask {
             let differs = match ch {
                 Channel::Background => a.background != b.background,
                 Channel::BorderColor => a.border_color != b.border_color,
-                Channel::BorderRadius => f32::differs(a.border_radius, b.border_radius),
+                // A radius change of a shaped node or with a curve change is a corners change.
+                Channel::BorderRadius => {
+                    f32::differs(a.border_radius, b.border_radius) && a.corners.radius_only(b.corners)
+                }
+                Channel::Corners => a.corners.animates_to(b.corners),
                 Channel::Opacity => f32::differs(a.opacity, b.opacity),
                 Channel::TextColor => a.text_color != b.text_color,
                 Channel::Transform => Transform2D::differs(a.transform, b.transform),
@@ -284,6 +298,8 @@ pub struct NodeChannels {
     pub text_color: Option<ColorAnim>,
     /// Transform animation.
     pub transform: Option<TransformAnim>,
+    /// Corner-shape animation.
+    pub corners: Option<CornerAnim>,
 }
 
 /// Retargets one channel slot; returns `(animating, cancelled)`.
@@ -302,6 +318,26 @@ fn retarget_slot<V: ChannelValue>(
         spec().and_then(|s| ChannelAnim::start_or_retarget(existing, from, to, &s, pref))
     } else {
         None
+    };
+    (slot.is_some(), had && slot.is_none())
+}
+
+/// Retargets the corners slot from the presented corners toward `to`; returns
+/// `(animating, cancelled)`. A running transition restarts from its presented shape.
+#[inline]
+fn retarget_corners(
+    slot: &mut Option<CornerAnim>,
+    preserve: bool,
+    from: CornerValue,
+    to: CornerValue,
+    spec: impl FnOnce() -> Option<TransitionSpec>,
+    pref: MotionPreference,
+) -> (bool, bool) {
+    let had = slot.is_some();
+    let current = slot.filter(|_| preserve).map(|a| a.current()).or(from.shape);
+    *slot = match (current, to.shape) {
+        (Some(a), Some(b)) => spec().and_then(|s| CornerAnim::start(a, b, &s, pref)),
+        _ => None,
     };
     (slot.is_some(), had && slot.is_none())
 }
@@ -334,6 +370,7 @@ impl NodeChannels {
             (Channel::Opacity, self.opacity.is_some()),
             (Channel::TextColor, self.text_color.is_some()),
             (Channel::Transform, self.transform.is_some()),
+            (Channel::Corners, self.corners.is_some()),
         ] {
             if on {
                 m = m.with(ch);
@@ -355,6 +392,7 @@ impl NodeChannels {
             || self.border_color.is_some()
             || self.border_radius.is_some()
             || self.opacity.is_some()
+            || self.corners.is_some()
     }
 
     /// `base` with every animating channel replaced by its presented value (radius clamped to
@@ -379,6 +417,7 @@ impl NodeChannels {
         }
         if let Some(a) = &self.border_radius {
             base.border_radius = a.current().max(0.0);
+            base.corners = base.corners.with_scalar_radius(base.border_radius);
         }
         if let Some(a) = &self.opacity {
             base.opacity = a.current().clamp(0.0, 1.0);
@@ -388,6 +427,9 @@ impl NodeChannels {
         }
         if transform && let Some(a) = &self.transform {
             base.transform = a.current();
+        }
+        if let Some(a) = &self.corners {
+            base.corners.shape = Some(a.current());
         }
         base
     }
@@ -440,6 +482,11 @@ impl NodeChannels {
                 Channel::Transform => {
                     retarget_slot(&mut self.transform, preserve, from.transform, to.transform, spec, pref)
                 }
+                Channel::Corners => {
+                    // A radius-only transition spec also animates the radii of shaped corners.
+                    let spec = || resolve(TransitionProperty::CornerShape).or_else(|| resolve(TransitionProperty::BorderRadius));
+                    retarget_corners(&mut self.corners, preserve, from.corners, to.corners, spec, pref)
+                }
             };
             out.started |= on;
             if cancelled {
@@ -460,6 +507,16 @@ impl NodeChannels {
                 Channel::Opacity => step_slot(&mut self.opacity, dt_s, pref),
                 Channel::TextColor => step_slot(&mut self.text_color, dt_s, pref),
                 Channel::Transform => step_slot(&mut self.transform, dt_s, pref),
+                Channel::Corners => match &mut self.corners {
+                    Some(anim) => {
+                        let (done, moved) = anim.step(dt_s, pref);
+                        if done {
+                            self.corners = None;
+                        }
+                        (moved, done)
+                    }
+                    None => (false, false),
+                },
             };
             if moved {
                 if ch.is_composite() {
@@ -485,6 +542,6 @@ impl NodeChannels {
                 }
             )*};
         }
-        clear!(background, border_color, border_radius, opacity, text_color, transform);
+        clear!(background, border_color, border_radius, opacity, text_color, transform, corners);
     }
 }

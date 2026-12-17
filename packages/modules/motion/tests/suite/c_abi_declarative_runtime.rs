@@ -84,6 +84,22 @@ impl CAbiRuntime {
         out
     }
 
+    /// The `nv.res.box_shape` behind published resource `id` (call inside [`Self::with_scene`]).
+    pub(crate) fn resource_shape(&self, id: nativeview_store::ResourceId) -> Option<nativeview_tables::shape::BoxShape> {
+        use nativeview_store::FlatResource;
+        use nativeview_tables::shape::BoxShapeRes;
+        let mut kind = 0u64;
+        let mut payload = NvBufferSlice::EMPTY;
+        // SAFETY: `self.handle` is live, a scene is acquired by the caller, out pointers are valid.
+        let rc = unsafe { (self.api.resource_payload)(self.handle, id.0, &raw mut kind, &raw mut payload) };
+        if rc != NvRuntimeStatus::Ok.as_i32() || kind != BoxShapeRes::KIND.0 {
+            return None;
+        }
+        // SAFETY: the runtime keeps the payload readable until `scene_release`.
+        let bytes = unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) };
+        nativeview_store::ValidatedWords::<BoxShapeRes>::with_le_bytes(bytes, 64, |vw| BoxShapeRes::view(vw).to_owned())
+    }
+
     pub(crate) fn with_scene<R>(&self, f: impl FnOnce(&NvSceneView) -> R) -> R {
         let mut view = NvSceneView::default();
         // SAFETY: `self.handle` is live and `view` is a writable stack out-parameter.

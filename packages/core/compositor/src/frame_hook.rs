@@ -10,7 +10,8 @@ use nativeview_engine::LayoutRect;
 use nativeview_layout::{
     CommitHooks, HitOverrideSourceId, LaidOutScene, StackingOverrides, StoreLayoutEngine,
 };
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId};
+use nativeview_tables::shape::RectShape;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::transform::Transform2D;
 
@@ -23,6 +24,8 @@ pub struct NodeTargets {
     pub visual: VisualSnapshot,
     /// Target 2D transform after resolving state rules.
     pub transform: Transform2D,
+    /// Target `nv.res.box_shape` border shape after resolving state rules (`NONE` when unset).
+    pub border_shape: ResourceId,
 }
 
 /// Resolves [`NodeTargets`] for a live node on demand.
@@ -170,6 +173,12 @@ pub trait CompositorFrameHook: Send + 'static {
     /// Live clip override of `node` as `(rect in its own border-box space, corner radius)`,
     /// replacing any authored `clip-path`; report changed nodes as paint-dirty.
     fn resolve_clip_rect(&self, _node: NodeId) -> Option<(LayoutRect, f32)> {
+        None
+    }
+
+    /// In-flight border shape of `node` (a corner-shape transition) replacing its authored
+    /// corners for paint; report changed nodes as paint-dirty.
+    fn resolve_border_shape(&self, _node: NodeId) -> Option<RectShape> {
         None
     }
 
@@ -443,6 +452,14 @@ impl CompositorFrameHookList {
             .find_map(|(_, h)| h.resolve_clip_rect(node))
     }
 
+    /// The last registered hook's border-shape override of `node`.
+    pub fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> {
+        self.hooks
+            .iter()
+            .rev()
+            .find_map(|(_, h)| h.resolve_border_shape(node))
+    }
+
     /// Appends nodes whose animated layout rect changed across all hooks.
     pub fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
         for (_, h) in &mut self.hooks {
@@ -545,6 +562,10 @@ impl CompositorFrameHooks for CompositorFrameHookList {
         CompositorFrameHookList::resolve_clip_rect(self, node)
     }
     #[inline]
+    fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> {
+        CompositorFrameHookList::resolve_border_shape(self, node)
+    }
+    #[inline]
     fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
         CompositorFrameHookList::overrides_epoch(self)
     }
@@ -585,5 +606,6 @@ pub fn node_targets<L: StoreLayoutEngine>(
         transform: scene
             .effective_transform(store, id)
             .unwrap_or(Transform2D::IDENTITY),
+        border_shape: scene.effective_border_shape_res(store, id).unwrap_or(ResourceId::NONE),
     }
 }

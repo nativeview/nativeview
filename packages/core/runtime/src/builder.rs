@@ -484,6 +484,7 @@ impl RuntimeBuilder {
                     tick_hooks,
                     publish_overrides: nativeview_engine::ScenePublishOverrides::default(),
                     override_buffers: crate::publish::PublishOverrideBuffers::default(),
+                    override_shapes: crate::publish::OverrideShapes::default(),
                     top_layer_shadow: crate::publish::TopLayerShadow::default(),
                     hit_overrides_source_id: nativeview_layout::HitOverrideSourceId::next(),
                     hit_overrides_epoch: 1,

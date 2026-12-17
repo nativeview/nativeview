@@ -5,7 +5,8 @@ use nativeview_abi::table::{
     NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
 use nativeview_abi::{ColorRgba, Key64, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvRuntimeStatus};
-use nativeview_store::{FlatResource, NodeStore, NvTable};
+use nativeview_store::{FlatResource, NodeStore, NvTable, ValidatedWords};
+use nativeview_tables::shape::{BoxShapeRes, RECT_SHAPE_WORDS, RectShape};
 use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
@@ -19,7 +20,7 @@ use crate::table::{
     TransitionSpec, Transitions,
 };
 
-use crate::engine::ChannelValues;
+use crate::engine::{ChannelValues, CornerValue};
 
 pub(super) trait MotionSource {
     fn is_live(&self, id: NodeId) -> bool;
@@ -261,7 +262,12 @@ impl<'a> CommitViewSource<'a> {
     fn motion_resource_bytes(&self, id: NodeId, word: u8, kind: Key64) -> Option<&'a [u8]> {
         let view = self.motion?;
         let w = self.table_row_words(view, id, Motion::DESC.words())?;
-        let res_id = w[word as usize];
+        self.resource_bytes(w[word as usize], kind)
+    }
+
+    /// Payload bytes of resource `res_id` when it is a live `kind` resource, valid for the
+    /// duration of `on_commit`.
+    fn resource_bytes(&self, res_id: u32, kind: Key64) -> Option<&'a [u8]> {
         if res_id == 0 {
             return None;
         }
@@ -415,6 +421,17 @@ impl MotionSource for CommitViewSource<'_> {
             out.border_color = ColorRgba::from(Visual::BORDER_COLOR.get(w));
             out.border_radius = Visual::BORDER_RADIUS.get(w);
             out.opacity = Visual::OPACITY.get(w);
+            let shape_res = w[Visual::BORDER_SHAPE.word() as usize];
+            out.corners = match self.resource_bytes(shape_res, BoxShapeRes::KIND) {
+                Some(bytes) => CornerValue {
+                    shape: ValidatedWords::<BoxShapeRes>::with_le_bytes(bytes, RECT_SHAPE_WORDS, |vw| {
+                        RectShape::of_view(BoxShapeRes::view(vw))
+                    })
+                    .flatten(),
+                    authored: true,
+                },
+                None => CornerValue::scalar(out.border_radius, Visual::CORNER_CURVE.get(w)),
+            };
         }
         if let Some(view) = self.typography
             && let Some(w) = self.table_row_words(view, id, Typography::DESC.words())

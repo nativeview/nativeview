@@ -6,10 +6,10 @@ use core::ffi::c_void;
 
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
-    slab_ptr, ColorRgba, NodeId, NvAnimKeyframe, NvBufferSlice, NvCommitView,
+    slab_ptr, NodeId, NvAnimKeyframe, NvBufferSlice, NvCommitView,
     NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvPublishOverride, NvRuntimeHandle,
     NvRuntimeStatus, NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable,
-    NvTickOutcome, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RECT,
+    NvTickOutcome,
     NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
@@ -17,7 +17,6 @@ use nativeview_engine::{
     TickPriority,
 };
 use nativeview_store::{ChangeSet, NodeStore, ResourceId, ResourceStore, Transaction};
-use nativeview_tables::transform::Transform2D;
 
 use super::{with_runtime, write_opt, SendPtr};
 use crate::builder::RuntimeError;
@@ -66,58 +65,9 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
     let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
     // SAFETY: Non-null `ov` points to a readable `NvPublishOverride`.
     let raw = unsafe { *ov };
-    let mut mask = raw.mask & NV_OVERRIDE_ALL_MASK;
-    let rect_valid = (mask & NV_OVERRIDE_RECT) != 0
-        && raw.rect_x.is_finite()
-        && raw.rect_y.is_finite()
-        && raw.rect_width.is_finite()
-        && raw.rect_height.is_finite();
-    if (mask & NV_OVERRIDE_RECT) != 0 && !rect_valid {
-        mask &= !NV_OVERRIDE_RECT;
+    if let Some(entry) = NodePublishOverride::from_abi(&raw) {
+        out.entries.push(entry);
     }
-    let clip_valid = raw.clip_x.is_finite()
-        && raw.clip_y.is_finite()
-        && raw.clip_width.is_finite()
-        && raw.clip_height.is_finite()
-        && raw.clip_radius.is_finite();
-    if !clip_valid {
-        mask &= !NV_OVERRIDE_CLIP_RECT;
-    }
-    let clip_on = (mask & NV_OVERRIDE_CLIP_RECT) != 0;
-    if raw.node_id.is_null() || mask == 0 {
-        return;
-    }
-    out.entries.push(NodePublishOverride {
-        node: raw.node_id,
-        mask,
-        background: ColorRgba::from_u32(raw.background),
-        border_color: ColorRgba::from_u32(raw.border_color),
-        border_radius: raw.border_radius,
-        opacity: raw.opacity,
-        text_color: ColorRgba::from_u32(raw.text_color),
-        transform: Transform2D {
-            translate_x: raw.translate_x,
-            translate_y: raw.translate_y,
-            scale_x: raw.scale_x,
-            scale_y: raw.scale_y,
-            rotate_deg: raw.rotate_deg,
-            origin_x: raw.origin_x,
-            origin_y: raw.origin_y,
-        },
-        rect: NvLayoutRect {
-            x: if rect_valid { raw.rect_x } else { 0.0 },
-            y: if rect_valid { raw.rect_y } else { 0.0 },
-            width: if rect_valid { raw.rect_width.max(0.0) } else { 0.0 },
-            height: if rect_valid { raw.rect_height.max(0.0) } else { 0.0 },
-        },
-        clip_rect: NvLayoutRect {
-            x: if clip_on { raw.clip_x } else { 0.0 },
-            y: if clip_on { raw.clip_y } else { 0.0 },
-            width: if clip_on { raw.clip_width.max(0.0) } else { 0.0 },
-            height: if clip_on { raw.clip_height.max(0.0) } else { 0.0 },
-        },
-        clip_radius: if clip_on { raw.clip_radius.max(0.0) } else { 0.0 },
-    });
 }
 
 unsafe extern "C" fn emit_settled_override(
