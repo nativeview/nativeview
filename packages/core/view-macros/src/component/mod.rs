@@ -241,7 +241,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
     let view = crate::crate_root::view_crate();
     let vis = &func.vis;
     let struct_name = &func.sig.ident;
-    let builder_name = format_ident!("{struct_name}Builder");
+    let builder_name = format_ident!("{}Builder", struct_name);
     let partitioned = partition_fn_attrs(&func.attrs);
     let shared_attrs = &partitioned.shared_item_attrs;
     let render_lint_attrs = &partitioned.render_lint_attrs;
@@ -359,7 +359,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             let init = prop.default_init_expr(&view);
             new_field_inits.push(quote! { #ident: #init });
         } else {
-            let marker = format_ident!("__NvM{idx}");
+            let marker = format_ident!("__NvM{}", idx);
             let (m_gen, arg_ty, conv) = prop.input_spec(&marker, ident, &view);
             if let Some(m) = m_gen {
                 new_generics.push(m);
@@ -499,7 +499,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
 fn extract_field_ident(pat: &Pat, idx: usize) -> syn::Result<Ident> {
     match pat {
         Pat::Ident(pi) => Ok(pi.ident.clone()),
-        Pat::Wild(w) => Ok(format_ident!("__nv_arg{idx}", span = w.underscore_token.span)),
+        Pat::Wild(w) => Ok(format_ident!("__nv_arg{}", idx, span = w.underscore_token.span)),
         other => Err(syn::Error::new_spanned(
             other,
             "`#[component]` parameters must be simple identifiers",

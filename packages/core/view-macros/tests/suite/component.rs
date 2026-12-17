@@ -267,3 +267,40 @@ fn component_generics_early_return_and_children_fn() {
         vec!["v=11", "o=22", "early", "normal", "dialog-body"]
     );
 }
+
+/// Raw-identifier props (`r#type`, `r#move`): generated setter/helper names (`__nv_set_type`) must
+/// strip the `r#` prefix while the public builder method keeps the raw name.
+#[component]
+pub fn RawIdentProps(
+    r#match: TextProp,
+    #[prop(default)] r#type: OptTextProp,
+    #[prop(optional, strip_option, into)] r#move: Option<String>,
+) -> impl View {
+    let kind = r#type.get().unwrap_or_else(|| "no-type".into());
+    let step = r#move.unwrap_or_else(|| "no-move".to_owned());
+    view! {
+        Text(r#match)
+        Text(kind)
+        Text(step)
+    }
+}
+
+#[test]
+fn component_raw_identifier_props() {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let built = RawIdentProps::builder()
+            .r#match("m")
+            .r#type("gauge")
+            .r#move("left")
+            .build();
+        let defaults = RawIdentProps::builder().r#match("d");
+        let sugar = view! { RawIdentProps("s", r#type: "t") };
+        Node::new().child(built).child(defaults).child(sugar)
+    });
+
+    surface.reconcile(FrameId(1));
+    assert_eq!(
+        root_texts(surface.store()),
+        vec!["m", "gauge", "left", "d", "no-type", "no-move", "s", "t", "no-move"]
+    );
+}

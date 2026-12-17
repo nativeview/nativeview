@@ -34,7 +34,7 @@ pub(super) fn generate_enum(
     let const_mixes = const_generic_tag_mixes(&input.generics, reactive);
 
     let all_unit = data.variants.iter().all(|v| v.fields.is_empty());
-    let view_name = format_ident!("{name}View");
+    let view_name = format_ident!("{}View", name);
 
     let mut sig = format!("nv.flat.enum:{name}:");
     let mut all_field_tys: Vec<&Type> = Vec::new();
@@ -77,7 +77,7 @@ pub(super) fn generate_enum(
                         quote! { <#ty as #reactive::FlatState>::View<'__nv_a> }
                     });
                     let vars: Vec<Ident> = (0..u.unnamed.len())
-                        .map(|i| format_ident!("__nv_c{i}"))
+                        .map(|i| format_ident!("__nv_c{}", i))
                         .collect();
                     variants_def.push(quote! { #v_ident(#(#tys),*) });
                     clone_arms.push(quote! {
@@ -176,7 +176,7 @@ pub(super) fn generate_enum(
             }
             Fields::Unnamed(u) => {
                 let vars: Vec<Ident> = (0..u.unnamed.len())
-                    .map(|i| format_ident!("__nv_f{i}"))
+                    .map(|i| format_ident!("__nv_f{}", i))
                     .collect();
                 let tys: Vec<&Type> = u.unnamed.iter().map(|f| &f.ty).collect();
                 encode_arms.push(quote! {
@@ -232,7 +232,7 @@ pub(super) fn generate_enum(
                 let f_idents: Vec<&Ident> =
                     n.named.iter().filter_map(|f| f.ident.as_ref()).collect();
                 let vars: Vec<Ident> = (0..f_idents.len())
-                    .map(|i| format_ident!("__nv_f{i}"))
+                    .map(|i| format_ident!("__nv_f{}", i))
                     .collect();
                 let tys: Vec<&Type> = n.named.iter().map(|f| &f.ty).collect();
                 encode_arms.push(quote! {

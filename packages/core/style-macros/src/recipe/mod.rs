@@ -32,9 +32,9 @@ fn emit_recipe(def: &RecipeDef) -> syn::Result<TokenStream> {
     let vis = &def.vis;
     let name = &def.name;
     let attrs = &def.attrs;
-    let props_name = format_ident!("{name}Props");
-    let slots_name = format_ident!("{name}Slots");
-    let resolved_name = format_ident!("{name}Resolved");
+    let props_name = format_ident!("{}Props", name);
+    let slots_name = format_ident!("{}Slots", name);
+    let resolved_name = format_ident!("{}Resolved", name);
 
     if !def.extra_slots.is_empty() && def.slots.is_none() {
         return Err(syn::Error::new(

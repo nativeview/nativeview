@@ -1,0 +1,28 @@
+id: rust-format-ident-explicit-args
+language: rust
+severity: error
+message: "`format_ident!` must pass every argument explicitly (`format_ident!(\"set_{}\", ident)`), never as an inline format-string capture (`\"set_{ident}\"`)."
+note: |
+  `quote::format_ident!` routes explicit arguments through `IdentFragment`, which strips the `r#`
+  prefix of raw identifiers and carries their span. Inline captures go straight to `format!`
+  (`Display`), so a raw identifier such as `r#type` becomes `set_r#type` and the proc macro panics
+  ("`\"set_r#type\"` is not a valid identifier").
+files:
+  - "packages/**/*.rs"
+rule:
+  kind: string_literal
+  regex: '(?:^|[^{])(?:\{\{)*\{[A-Za-z_][A-Za-z0-9_]*(:[^}]*)?\}'
+  inside:
+    kind: token_tree
+    inside:
+      kind: macro_invocation
+      has:
+        field: macro
+        any:
+          - kind: identifier
+            regex: '^format_ident$'
+          - kind: scoped_identifier
+            has:
+              field: name
+              kind: identifier
+              regex: '^format_ident$'

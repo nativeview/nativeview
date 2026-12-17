@@ -118,9 +118,9 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
 
     let name = &input.ident;
     let vis = &input.vis;
-    let store_name = format_ident!("{name}Store");
-    let handle_alias = format_ident!("{name}Handle");
-    let flat_view_name = format_ident!("{name}FlatView");
+    let store_name = format_ident!("{}Store", name);
+    let handle_alias = format_ident!("{}Handle", name);
+    let flat_view_name = format_ident!("{}FlatView", name);
 
     let mut fields = Vec::with_capacity(named.named.len());
     for f in &named.named {
@@ -185,12 +185,12 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
         let ty = &f.ty;
         match &f.kind {
             FieldKind::Flat => {
-                let sig_id = format_ident!("__nv_sig_{id}");
-                let trig_id = format_ident!("__nv_trig_{id}");
-                let field_id = format_ident!("__nv_field_{id}");
-                let sig_getter = format_ident!("{id}_signal");
-                let setter = format_ident!("set_{id}");
-                let updater = format_ident!("update_{id}");
+                let sig_id = format_ident!("__nv_sig_{}", id);
+                let trig_id = format_ident!("__nv_trig_{}", id);
+                let field_id = format_ident!("__nv_field_{}", id);
+                let sig_getter = format_ident!("{}_signal", id);
+                let setter = format_ident!("set_{}", id);
+                let updater = format_ident!("update_{}", id);
                 let field_name_str = id.to_string();
 
                 store_fields.push(quote! {
@@ -261,9 +261,9 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                 });
             }
             FieldKind::Ephemeral(spec) => {
-                let eph_id = format_ident!("__nv_eph_{id}");
-                let setter = format_ident!("set_{id}");
-                let updater = format_ident!("update_{id}");
+                let eph_id = format_ident!("__nv_eph_{}", id);
+                let setter = format_ident!("set_{}", id);
+                let updater = format_ident!("update_{}", id);
 
                 let val_expr = if let Some(ref init_expr) = spec.init {
                     let apply_call = if flat_fields.is_empty() {
@@ -506,10 +506,10 @@ fn wrap_detached_flat_view(
     for (i, f) in flat_fields.iter().enumerate() {
         let id = &f.ident;
         let ty = &f.ty;
-        let sig_id = format_ident!("__nv_sig_{id}");
-        let words_var = format_ident!("__nv_words{i}");
-        let bytes_var = format_ident!("__nv_bytes{i}");
-        let view_var = format_ident!("__nv_fv{i}");
+        let sig_id = format_ident!("__nv_sig_{}", id);
+        let words_var = format_ident!("__nv_words{}", i);
+        let bytes_var = format_ident!("__nv_bytes{}", i);
+        let view_var = format_ident!("__nv_fv{}", i);
 
         prep_stmts.push(quote! {
             let mut #words_var = ::std::vec::Vec::<u32>::new();
@@ -556,7 +556,7 @@ fn wrap_peek_flat_view(
 
     let view_inits = flat_fields.iter().enumerate().map(|(i, f)| {
         let id = &f.ident;
-        let var = format_ident!("__nv_fv{i}");
+        let var = format_ident!("__nv_fv{}", i);
         quote! { #id: #var }
     });
     let mut expr = quote! {
@@ -566,8 +566,8 @@ fn wrap_peek_flat_view(
 
     for (i, f) in flat_fields.iter().enumerate().rev() {
         let id = &f.ident;
-        let sig_id = format_ident!("__nv_sig_{id}");
-        let var = format_ident!("__nv_fv{i}");
+        let sig_id = format_ident!("__nv_sig_{}", id);
+        let var = format_ident!("__nv_fv{}", i);
         expr = quote! {
             self.#sig_id.peek_view(|#var| {
                 #expr

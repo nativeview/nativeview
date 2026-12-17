@@ -37,7 +37,7 @@ fn split_attrs(
 }
 
 fn synthetic_arg_ident(index: usize, param: &ParsedParam) -> Ident {
-    format_ident!("__nv_arg_{index}", span = param.pat_ident.ident.span())
+    format_ident!("__nv_arg_{}", index, span = param.pat_ident.ident.span())
 }
 
 fn build_shared_bodies(

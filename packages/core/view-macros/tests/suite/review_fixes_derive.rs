@@ -217,3 +217,24 @@ fn finding13_flat_state_const_generics_enum_view_clone_copy_and_trailing_where_c
     let tw_v2 = tw_v;
     assert_eq!(tw_v2.val, 55);
 }
+
+// ===========================================================================
+// Raw-identifier fields: generated accessors strip `r#` (`set_type`, `type_signal`).
+// ===========================================================================
+
+#[derive(ReactiveStore)]
+struct RawIdentStore {
+    r#type: i32,
+}
+
+#[test]
+fn reactive_store_raw_identifier_field() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt.run(|| {
+        let store = RawIdentStore { r#type: 1 }.into_store();
+        assert_eq!(store.r#type().get(), 1);
+        assert!(store.set_type(2));
+        store.type_signal().update(|v| *v += 1);
+        assert_eq!(store.r#type().get(), 3);
+    });
+}

@@ -113,8 +113,8 @@ fn lower_interpolated(
                     let (r_ident, s_ident) = if let Some(ctx) = hoist.as_deref_mut() {
                         let idx = ctx.next_slot;
                         ctx.next_slot += 1;
-                        let r = format_ident!("__nv_hr{idx}", span = span);
-                        let s = format_ident!("__nv_hs{idx}", span = span);
+                        let r = format_ident!("__nv_hr{}", idx, span = span);
+                        let s = format_ident!("__nv_hs{}", idx, span = span);
                         ctx.captures.push(quote! {
                             let (#r, #s) =
                                 #view::__macro_support::InterpWrap(&(#expr_ts))
@@ -127,8 +127,8 @@ fn lower_interpolated(
                     } else {
                         let idx = local_slot_idx;
                         local_slot_idx += 1;
-                        let r = format_ident!("__nv_r{idx}", span = span);
-                        let s = format_ident!("__nv_s{idx}", span = span);
+                        let r = format_ident!("__nv_r{}", idx, span = span);
+                        let s = format_ident!("__nv_s{}", idx, span = span);
                         inline_captures.push(quote! {
                             let (#r, #s) =
                                 #view::__macro_support::InterpWrap(&(#expr_ts))

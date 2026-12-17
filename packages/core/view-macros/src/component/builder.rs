@@ -56,7 +56,7 @@ pub(super) fn generate_typestate_builder(
     }
 
     let req_params: Vec<Ident> = (0..required_props.len())
-        .map(|i| format_ident!("__NvReq{i}"))
+        .map(|i| format_ident!("__NvReq{}", i))
         .collect();
     let unset_ty = quote! { #view::__macro_support::Unset };
     let unset_args: Vec<TokenStream> = (0..required_props.len()).map(|_| unset_ty.clone()).collect();
@@ -69,7 +69,7 @@ pub(super) fn generate_typestate_builder(
         .collect();
 
     let has_opts = !optional_props.is_empty();
-    let opts_name = format_ident!("{builder_name}Opts");
+    let opts_name = format_ident!("{}Opts", builder_name);
 
     let mut opt_fields: Vec<TokenStream> = Vec::new();
     let mut opt_init_fields: Vec<TokenStream> = Vec::new();
@@ -84,7 +84,7 @@ pub(super) fn generate_typestate_builder(
         if prop.is_optional {
             let ty = &prop.ty;
             let init = prop.default_init_expr(view);
-            let set_fn = format_ident!("__nv_set_{ident}");
+            let set_fn = format_ident!("__nv_set_{}", ident);
             opt_fields.push(quote! { #(#doc_attrs)* #ident: #ty });
             opt_init_fields.push(quote! { #ident: #init });
             opt_helper_methods.push(quote! {
@@ -228,7 +228,7 @@ pub(super) fn generate_typestate_builder(
         .map(|(_, prop)| {
             let doc_attrs = &prop.doc_attrs;
             let ident = &prop.field_ident;
-            let set_fn = format_ident!("__nv_set_{ident}");
+            let set_fn = format_ident!("__nv_set_{}", ident);
             let marker = format_ident!("__NvM");
             let val_ident = format_ident!("__nv_val");
             let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident, view);

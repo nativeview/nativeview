@@ -94,7 +94,7 @@ pub(super) fn generate_struct(
         });
     }
 
-    let view_name = format_ident!("{name}View");
+    let view_name = format_ident!("{}View", name);
     let is_named = matches!(data.fields, Fields::Named(_));
 
     let mut sig = format!("nv.flat.struct:{name}:");
@@ -108,7 +108,7 @@ pub(super) fn generate_struct(
         field_tys.push(&f.ty);
         field_vis.push(&f.vis);
         field_idents.push(f.ident.as_ref());
-        field_vars.push(format_ident!("__nv_f{idx}"));
+        field_vars.push(format_ident!("__nv_f{}", idx));
         if let Some(ref id) = f.ident {
             sig.push_str(&id.to_string());
             sig.push(',');

@@ -1,0 +1,21 @@
+id: rust-format-ident-explicit-args
+valid:
+  - |
+    fn f(ident: &Ident) -> Ident { format_ident!("__nv_set_{}", ident) }
+  - |
+    fn f(name: &Ident) -> Ident { quote::format_ident!("{}Builder", name, span = name.span()) }
+  - |
+    fn f(i: usize) -> Ident { format_ident!("__nv_f{}", i) }
+  - |
+    fn f() -> Ident { format_ident!("__NvM") }
+  - |
+    fn f(id: &Ident) -> String { format!("set_{id}") }
+  - |
+    fn f(id: &Ident) -> Ident { format_ident!("{{literal}}_{}", id) }
+invalid:
+  - |
+    fn f(ident: &Ident) -> Ident { format_ident!("__nv_set_{ident}") }
+  - |
+    fn f(name: &Ident) -> Ident { quote::format_ident!("{name}Store") }
+  - |
+    fn f(i: usize, span: Span) -> Ident { format_ident!("__nv_hr{i}", span = span) }
