@@ -10,6 +10,8 @@ mod fallback;
 pub mod font_source;
 pub mod paragraph;
 #[cfg(test)]
+mod min_content_tests;
+#[cfg(test)]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

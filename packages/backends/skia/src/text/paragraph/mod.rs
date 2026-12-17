@@ -25,8 +25,9 @@ use nativeview_tables::tables::{FontStyle, OverflowWrap, TextAlign, WordBreak};
 use crate::retained::paragraph_arena::is_same_or_inline_descendant;
 use crate::text::{CosmicTextEngine, FontSystemSlot};
 use crate::text_cache::{
-    canonical_f32, line_align_offset_logical, line_height_for, normalize_text_align,
-    sanitize_font_size, sanitize_font_weight, sanitize_wrap_width, wrap_width_from_rect,
+    canonical_f32, is_min_content_probe, line_align_offset_logical, line_height_for,
+    min_content_wrap, normalize_text_align, sanitize_font_size, sanitize_font_weight,
+    sanitize_wrap_width, wrap_width_from_rect, MIN_CONTENT_PROBE_WIDTH,
 };
 
 /// Compact cached visual hitboxes for one laid-out paragraph (keyed by geometry-only layout hash
@@ -297,17 +298,24 @@ pub(super) fn build_paragraph_buffer(
     let mut buffer = Buffer::new_empty(Metrics::new(first_fs, first_lh));
 
     let wraps = paragraph_wraps(view.white_space);
+    let word_break = WordBreak::from_word(u32::from(view.word_break));
+    let overflow_wrap = OverflowWrap::from_word(u32::from(view.overflow_wrap));
+    let min_content = wraps && is_min_content_probe(wrap_width);
     let wrap_mode = if !wraps {
         Wrap::None
-    } else if WordBreak::from_word(u32::from(view.word_break)) == WordBreak::BreakAll {
+    } else if min_content {
+        min_content_wrap(word_break, overflow_wrap)
+    } else if word_break == WordBreak::BreakAll {
         Wrap::Glyph
-    } else if OverflowWrap::from_word(u32::from(view.overflow_wrap)) == OverflowWrap::Normal {
+    } else if overflow_wrap == OverflowWrap::Normal {
         Wrap::Word
     } else {
         Wrap::WordOrGlyph
     };
     buffer.set_wrap(wrap_mode);
-    let effective_w = if wraps {
+    let effective_w = if min_content {
+        Some(MIN_CONTENT_PROBE_WIDTH)
+    } else if wraps {
         sanitize_wrap_width(wrap_width)
     } else {
         None
@@ -386,6 +394,7 @@ fn is_fast_single_run_measure(view: &NvTextParagraphView) -> bool {
         && run.letter_spacing == 0.0
         && run.line_height_unit == NV_LINE_HEIGHT_AUTO
         && WordBreak::from_word(u32::from(view.word_break)) == WordBreak::Normal
+        && OverflowWrap::from_word(u32::from(view.overflow_wrap)) != OverflowWrap::Anywhere
 }
 
 impl CosmicTextEngine {
@@ -413,21 +422,9 @@ impl CosmicTextEngine {
         if !self.has_system_fonts() {
             return heuristic_measure_paragraph(view, max_width);
         }
-        if let Some(mw) = effective_mw
-            && (!mw.is_finite() || mw <= 0.0)
-        {
-            let fs = sanitize_font_size(runs[0].font_size);
-            let lh = run_line_height_points(&runs[0]).unwrap_or_else(|| line_height_for(fs));
-            let explicit_lines = text.split('\n').count().max(1);
-            let capped = if view.max_lines > 0 {
-                explicit_lines.min(view.max_lines as usize)
-            } else {
-                explicit_lines
-            };
-            return (0.0, (capped as f32 * lh).ceil());
-        }
-
+        // A min-content probe shapes at the probe width and is never clamped to it.
         let norm_mw = effective_mw.map(canonical_f32);
+        let clamp_mw = norm_mw.filter(|_| !is_min_content_probe(effective_mw));
         let has_variations = paragraph_runs(view).iter().any(|r| r.font_var_len > 0);
         let buffer = {
             let mut font_system = self.lock_font_system();
@@ -439,7 +436,7 @@ impl CosmicTextEngine {
             return (0.0, 0.0);
         };
         if has_variations {
-            return self.measure_varied_paragraph_buffer(view, &buffer, norm_mw);
+            return self.measure_varied_paragraph_buffer(view, &buffer, clamp_mw);
         }
 
         let mut max_line_w = 0.0f32;
@@ -465,10 +462,7 @@ impl CosmicTextEngine {
             return (1.0, (explicit_lines * fallback_lh).ceil());
         }
         let ceiled_w = (max_line_w + 1.0).ceil().max(1.0);
-        let final_w = match norm_mw {
-            Some(mw) => ceiled_w.min(mw),
-            None => ceiled_w,
-        };
+        let final_w = clamp_mw.map_or(ceiled_w, |mw| ceiled_w.min(mw));
         (final_w, total_h.max(fallback_lh).ceil())
     }
 

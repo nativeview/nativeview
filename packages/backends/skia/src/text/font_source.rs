@@ -17,8 +17,9 @@ use nativeview_tables::tables::FontStyle;
 
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{
-    canonical_f32, hash_measure_key, line_height_for, sanitize_font_size, sanitize_font_weight,
-    sanitize_wrap_width, MeasureCacheEntry, MeasureKeyMeta,
+    canonical_f32, hash_measure_key, is_min_content_probe, line_height_for, min_content_wrap,
+    sanitize_font_size, sanitize_font_weight, sanitize_wrap_width, wrap_key, MeasureCacheEntry,
+    MeasureKeyMeta, MIN_CONTENT_PROBE_WIDTH,
 };
 
 /// [`FontSource`] adapter exposing faces already loaded in a [`CosmicTextEngine`]'s `fontdb`.
@@ -143,11 +144,7 @@ impl CosmicTextEngine {
         if !self.has_system_fonts() { return HeuristicTextMeasurer.measure_metrics(text, style, max_width); }
         let fs = sanitize_font_size(style.font_size);
         let lh = canonical_f32(style.line_height_points().unwrap_or_else(|| line_height_for(fs)));
-        let raw_wrap = max_width.filter(|_| style.wraps());
-        if raw_wrap.is_some_and(|mw| !mw.is_finite() || mw <= 0.0) {
-            return fallback_line_metrics(text, style.max_lines, fs, lh, 0.0);
-        }
-        let wrap_w = sanitize_wrap_width(raw_wrap);
+        let (wrap_w, wrap, min_content) = styled_wrap(style, max_width);
         let family_key = style.font_family.trim();
         let letter_spacing = if style.letter_spacing.is_finite() {
             canonical_f32(style.letter_spacing)
@@ -163,6 +160,7 @@ impl CosmicTextEngine {
             text_transform: style.text_transform as u8,
             max_lines: style.max_lines,
             max_width_bits: wrap_w.map_or(u32::MAX, |w| canonical_f32(w).to_bits()),
+            wrap: wrap_key(wrap),
         };
         let cache_key = if allow_cache {
             let h = hash_measure_key(text, family_key, meta);
@@ -188,7 +186,7 @@ impl CosmicTextEngine {
                 self.sync_loaded_font_count(&font_system);
             }
             let epoch = self.font_epoch();
-            let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
+            let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w, wrap);
             let (mut max_w, mut total_h, mut first_b, mut last_b, mut lines) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0u32);
             for run in buffer.layout_runs() {
                 if style.max_lines > 0 && lines >= style.max_lines { break; }
@@ -204,7 +202,10 @@ impl CosmicTextEngine {
                 fallback_line_metrics(text, style.max_lines, fs, lh, 1.0)
             } else {
                 let ceiled_w = (max_w + 1.0).ceil().max(1.0);
-                let width = wrap_w.map_or(ceiled_w, |mw| ceiled_w.min(mw));
+                let width = match wrap_w {
+                    Some(mw) if !min_content => ceiled_w.min(mw),
+                    _ => ceiled_w,
+                };
                 let height = total_h.max(lh).ceil();
                 TextMetrics { width, height, first_baseline: first_b.clamp(0.0, height), last_baseline: last_b.clamp(first_b.min(height), height), line_count: lines }
             };
@@ -228,12 +229,12 @@ impl CosmicTextEngine {
         let lh = style.line_height_points().unwrap_or_else(|| line_height_for(fs));
         if text.is_empty() { return CaretRect { x: 0.0, y: 0.0, width: 1.0, height: lh }; }
         let target = clamp_grapheme_boundary(text, byte_offset);
-        let wrap_w = sanitize_wrap_width(max_width.filter(|_| style.wraps()));
+        let (wrap_w, wrap, _) = styled_wrap(style, max_width);
         let mut font_system = self.lock_font_system();
         if font_system.ensure_fonts_for_text(text, style.font_family) {
             self.sync_loaded_font_count(&font_system);
         }
-        let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
+        let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w, wrap);
 
         let (mut first_rect, mut pending_end, mut visual_line) = (None, None, 0u32);
         for run in buffer.layout_runs() {
@@ -325,12 +326,12 @@ impl CosmicTextEngine {
         if !self.has_system_fonts() { return HeuristicTextMeasurer.hit_test_offset(text, style, max_width, local_x, local_y); }
         let fs = sanitize_font_size(style.font_size);
         let lh = style.line_height_points().unwrap_or_else(|| line_height_for(fs));
-        let wrap_w = sanitize_wrap_width(max_width.filter(|_| style.wraps()));
+        let (wrap_w, wrap, _) = styled_wrap(style, max_width);
         let mut font_system = self.lock_font_system();
         if font_system.ensure_fonts_for_text(text, style.font_family) {
             self.sync_loaded_font_count(&font_system);
         }
-        let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w);
+        let buffer = shape_styled_buffer(&mut font_system, text, style, fs, lh, wrap_w, wrap);
 
         let (mut chosen, mut visual_line) = (None, 0u32);
         for run in buffer.layout_runs() {
@@ -412,9 +413,21 @@ pub(crate) fn max_lines_shape_height(max_lines: u32, max_line_height: f32) -> Op
     (h.is_finite() && h > 0.0).then_some(h)
 }
 
-fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextStyle<&str>, fs: f32, lh: f32, wrap_w: Option<f32>) -> Buffer {
+/// Wrap width and mode of single-run `style` under `max_width`, and whether it is a min-content
+/// probe (shaped at [`MIN_CONTENT_PROBE_WIDTH`] so the widest line is the longest unbreakable
+/// segment, never clamped to the probe width).
+fn styled_wrap(style: &TextStyle<&str>, max_width: Option<f32>) -> (Option<f32>, Wrap, bool) {
+    let raw = max_width.filter(|_| style.wraps());
+    if is_min_content_probe(raw) {
+        return (Some(MIN_CONTENT_PROBE_WIDTH), min_content_wrap(style.word_break, style.overflow_wrap), true);
+    }
+    let wrap_w = sanitize_wrap_width(raw);
+    (wrap_w, if wrap_w.is_some() { Wrap::WordOrGlyph } else { Wrap::None }, false)
+}
+
+fn shape_styled_buffer(font_system: &mut FontSystem, text: &str, style: &TextStyle<&str>, fs: f32, lh: f32, wrap_w: Option<f32>, wrap: Wrap) -> Buffer {
     let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
-    buffer.set_wrap(if wrap_w.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
+    buffer.set_wrap(wrap);
     buffer.set_size(wrap_w, max_lines_shape_height(style.max_lines, lh));
     let transformed = style.text_transform.apply_cow(text);
     let visible_text = prefix_at_max_explicit_lines(transformed.as_ref(), style.max_lines);

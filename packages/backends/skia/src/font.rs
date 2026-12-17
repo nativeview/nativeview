@@ -140,10 +140,17 @@ impl BitmapFontTextMeasurer {
         let mut total_lines = 0.0f32;
 
         match max_width {
-            Some(mw) if !mw.is_finite() || mw <= 0.0 => {
-                let explicit_lines = text.split('\n').count().max(1) as f32;
-                (0.0, explicit_lines * metrics.line_height)
+            // Min-content probe: the longest word, one line per word (monospace advances).
+            Some(mw) if !(mw > 0.0) => {
+                let (longest, words) = text
+                    .split_whitespace()
+                    .fold((0usize, 0usize), |(l, n), w| (l.max(w.chars().count()), n + 1));
+                (
+                    (longest as f32 * metrics.advance_x).max(1.0),
+                    words.max(1) as f32 * metrics.line_height,
+                )
             }
+            Some(mw) if !mw.is_finite() => self.measure_text(text, font_size, None),
             Some(mw) => {
                 for line in text.split('\n') {
                     let raw_w = line.chars().count() as f32 * metrics.advance_x;

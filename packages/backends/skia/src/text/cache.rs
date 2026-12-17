@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use cosmic_text::{Buffer, FontSystem, Metrics, Shaping, Wrap};
 use nativeview_abi::xxh64;
+use nativeview_tables::tables::{OverflowWrap, WordBreak};
 
 /// Default logical font size used when an invalid (non-positive / non-finite) size is passed.
 pub const DEFAULT_FONT_SIZE: f32 = 16.0;
@@ -52,6 +53,32 @@ pub(crate) fn line_height_for(font_size: f32) -> f32 { (font_size * LINE_HEIGHT_
 #[inline]
 pub(crate) fn sanitize_wrap_width(wrap_width: Option<f32>) -> Option<f32> {
     wrap_width.filter(|w| w.is_finite() && *w > 0.0).map(|w| canonical_f32(w.min(MAX_LAYOUT_WIDTH)))
+}
+
+/// Wrap width of a min-content probe: narrower than any glyph, so `cosmic-text` breaks at every
+/// soft wrap opportunity the wrap mode allows and the widest line is the min-content width.
+pub(crate) const MIN_CONTENT_PROBE_WIDTH: f32 = f32::MIN_POSITIVE;
+
+/// True when a wrapping measurement's `max_width` asks for the min-content size (`Some(w)` with
+/// `w <= 0` or NaN; layout engines send `Some(0.0)` for a min-content probe).
+#[inline]
+pub(crate) fn is_min_content_probe(max_width: Option<f32>) -> bool {
+    max_width.is_some_and(|w| !(w > 0.0))
+}
+
+/// `cosmic-text` wrap mode of a min-content probe (CSS Text 3 §5.5, the same policy as the C++,
+/// Apple and Compose hosts): `overflow-wrap: break-word` does not shrink min-content, so only
+/// `word-break: break-all | break-word` and `overflow-wrap: anywhere` break inside words; every
+/// other style's min-content width is its longest word.
+#[inline]
+pub(crate) fn min_content_wrap(word_break: WordBreak, overflow_wrap: OverflowWrap) -> Wrap {
+    if matches!(word_break, WordBreak::BreakAll | WordBreak::BreakWord)
+        || overflow_wrap == OverflowWrap::Anywhere
+    {
+        Wrap::Glyph
+    } else {
+        Wrap::Word
+    }
 }
 
 /// Computes the padded wrap width from a layout box width, shared by software & Skia text paint.
@@ -156,11 +183,25 @@ pub(crate) struct MeasureKeyMeta {
     pub(crate) text_transform: u8,
     pub(crate) max_lines: u32,
     pub(crate) max_width_bits: u32,
+    /// `cosmic-text` wrap mode ([`wrap_key`]): a min-content probe's mode depends on
+    /// `word-break` / `overflow-wrap`.
+    pub(crate) wrap: u8,
+}
+
+/// Stable cache-key byte of a `cosmic-text` [`Wrap`] mode.
+#[inline]
+pub(crate) const fn wrap_key(wrap: Wrap) -> u8 {
+    match wrap {
+        Wrap::None => 0,
+        Wrap::Glyph => 1,
+        Wrap::Word => 2,
+        Wrap::WordOrGlyph => 3,
+    }
 }
 
 #[inline]
 pub(crate) fn hash_measure_key(text: &str, family: &str, meta: MeasureKeyMeta) -> u64 {
-    let mut buf = [0u8; 24];
+    let mut buf = [0u8; 25];
     buf[0..4].copy_from_slice(&meta.font_size_bits.to_le_bytes());
     buf[4..8].copy_from_slice(&meta.line_height_bits.to_le_bytes());
     buf[8..12].copy_from_slice(&meta.letter_spacing_bits.to_le_bytes());
@@ -169,6 +210,7 @@ pub(crate) fn hash_measure_key(text: &str, family: &str, meta: MeasureKeyMeta) -
     buf[20..22].copy_from_slice(&meta.font_weight.to_le_bytes());
     buf[22] = meta.font_style;
     buf[23] = meta.text_transform;
+    buf[24] = meta.wrap;
     let fam_seed = if family.is_empty() { 0 } else { xxh64(family.as_bytes(), 0x9E37_79B9_7F4A_7C15) };
     let seed = xxh64(&buf, fam_seed);
     xxh64(text.as_bytes(), seed)

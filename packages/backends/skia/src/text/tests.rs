@@ -48,8 +48,9 @@ fn cosmic_engine_wraps_under_max_width_handles_newlines_and_unicode() {
     let (_, h3) = engine.measure_text("Line 1\nLine 2\nLine 3", 16.0, None);
     assert!(h3 >= h1 * 2.5);
 
+    // `Some(0.0)` is a min-content probe: the longest word, never 0 (see `min_content_tests`).
     let (mw0_w, mw0_h) = engine.measure_text("Probe\nLine", 16.0, Some(0.0));
-    assert_eq!(mw0_w, 0.0);
+    assert_eq!(mw0_w, engine.measure_text("Probe", 16.0, None).0);
     assert!(mw0_h.is_finite() && mw0_h > 0.0);
     let (nan_w, nan_h) = engine.measure_text("Fallback", f32::NAN, Some(f32::INFINITY));
     assert!(nan_w.is_finite() && nan_h.is_finite() && nan_h > 0.0);
