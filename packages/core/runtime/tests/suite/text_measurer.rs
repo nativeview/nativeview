@@ -205,12 +205,16 @@ fn c_abi_paragraph_measurer_receives_the_resolved_inherited_typography() {
         max_lines: 2,
         max_width: f32::INFINITY,
     };
-    for m in of("inherits") {
-        assert_eq!(*m, expected_inherits);
+    // The `text-overflow` fit check also measures a clamped paragraph unclamped (`max_lines: 0`).
+    let unclamped_probe = |m: &Measured, lines: u32| Measured { max_lines: if m.max_lines == 0 { lines } else { m.max_lines }, ..m.clone() };
+    let inherits = of("inherits");
+    assert!(inherits.iter().any(|m| m.max_lines == 2), "layout measures with the inherited clamp");
+    for m in inherits {
+        assert_eq!(unclamped_probe(m, 2), expected_inherits);
     }
     for m in of("overrides") {
         assert_eq!(
-            Measured { max_width: 0.0, ..m.clone() },
+            Measured { max_width: 0.0, ..unclamped_probe(m, 2) },
             Measured {
                 text: "overrides".into(),
                 weight: 700,
@@ -273,7 +277,7 @@ fn ancestor_typography_edits_remeasure_descendants_and_color_does_not() {
         }, |m| m.white_space == WhiteSpace::PreWrap as u8),
         ("max_lines", |tx, c| {
             tx.edit::<Typography>(c).max_lines(NonZeroU16::new(4));
-        }, |m| m.max_lines == 4),
+        }, |m| m.max_lines == 4 || m.max_lines == 0),
         ("font_style", |tx, c| {
             tx.edit::<Typography>(c).font_style(FontStyle::Italic);
         }, |m| m.font_style == FontStyle::Italic as u8),
