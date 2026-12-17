@@ -6,7 +6,7 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_mdx::NavNode;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState, TextTransform};
+use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState};
 use nativeview_ui::{link_href_modifier, use_theme, Link as UiLink, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
@@ -61,13 +61,17 @@ fn chevron(collapsed: impl Fn() -> bool + 'static) -> impl View {
         .child(icon(icons::CHEVRON_RIGHT, 14.0, |t| t.text.tertiary))
 }
 
-/// Row label: primary + medium when active, secondary otherwise.
-fn row_label(title: String, active: impl Fn() -> bool + 'static, strong: bool) -> impl View {
+/// Row label: primary + medium when active or a section `heading`, secondary otherwise.
+///
+/// Only top-level folders of an untitled group are headings (they title their section). Inside a
+/// titled category the category is the heading, so its folders read exactly like its pages
+/// (their chevron marks them) and one level of the tree keeps one weight.
+fn row_label(title: String, active: impl Fn() -> bool + 'static, heading: bool) -> impl View {
     Text(title).style(move || {
         let theme = use_theme();
-        let on = active();
-        let color = if on || strong { theme.text.primary } else { theme.text.secondary };
-        let weight = if on || strong { 500 } else { 400 };
+        let on = active() || heading;
+        let color = if on { theme.text.primary } else { theme.text.secondary };
+        let weight = if on { 500 } else { 400 };
         above_indicator(text(theme.typography.ui.size, weight, color))
             .flex_grow(1.0)
             .min_width_px(0.0)
@@ -100,9 +104,10 @@ fn page_link(
     title: String,
     content_route: &str,
     badge: Option<String>,
-    strong: bool,
+    folder: bool,
+    heading: bool,
 ) -> Node {
-    // `strong` rows are folder headers sharing their line with the chevron toggle.
+    // `folder` rows are folder headers sharing their line with the chevron toggle.
     let config = state.config();
     let target = config.docs_route_for_content(content_route);
     let href = config.resolve_href(target.as_str());
@@ -121,11 +126,11 @@ fn page_link(
                 .justify_content(FlexJustify::SpaceBetween)
                 .padding_xy(10.0, 6.0)
                 .gap(8.0);
-            if strong { row.flex_grow(1.0) } else { row.width_pct(100.0) }
+            if folder { row.flex_grow(1.0) } else { row.width_pct(100.0) }
         })
         .on_press(move |_| navigate_to(state, target.clone()))
         .child(active_highlight(is_active))
-        .child(row_label(title, move || is_active.get(), strong))
+        .child(row_label(title, move || is_active.get(), heading))
         .child(row_badge(badge))
 }
 
@@ -147,7 +152,7 @@ pub(crate) fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
             ..
         } => {
             let tid = format!("docs-nav-{}", route_test_id_slug(&route));
-            AnyView::new(page_link(state, tid, title, &route, badge, false))
+            AnyView::new(page_link(state, tid, title, &route, badge, false, false))
         }
         NavNode::ExternalLink {
             title, href, badge, ..
@@ -220,6 +225,7 @@ fn folder_view(
                     &route,
                     badge,
                     true,
+                    depth == 0,
                 ))
                 .child(folder_toggle(state, &slug, &title).style(move || {
                     let theme = use_theme();
@@ -240,7 +246,7 @@ fn folder_view(
                         .padding_xy(10.0, 6.0)
                         .gap(8.0)
                 })
-                .child(row_label(title, || false, true))
+                .child(row_label(title, || false, depth == 0))
                 .child(row_badge(badge))
                 .child(chev),
         ),
@@ -279,11 +285,14 @@ fn folder_view(
 #[component]
 pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
     let state = use_docs_state();
-    let list = |items: &[NavNode]| {
+    // A titled category heads its rows itself, so they start one level down (no folder
+    // headings); an untitled group's top-level folders are its section headings.
+    let depth = usize::from(group.title.is_some());
+    let list = move |items: &[NavNode]| {
         let rows: Vec<AnyView> = items
             .iter()
             .cloned()
-            .map(|node| AnyView::new(SidebarNodeView::new(node, 0)))
+            .map(|node| AnyView::new(SidebarNodeView::new(node, depth)))
             .collect();
         Node::new()
             .style(TypedStyle::new().width_pct(100.0).flex_col().gap(1.0))
@@ -323,14 +332,10 @@ pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
                     .on_press(move |_| state.toggle_category(&k_press))
                     .child(Text(title).style(move || {
                         let theme = use_theme();
-                        eyebrow(&theme)
-                            .font_size(theme.typography.caption.size)
-                            .letter_spacing(0.5)
-                            .text_transform(TextTransform::Uppercase)
+                        text(theme.typography.caption.size, 600, theme.text.tertiary)
                             .flex_grow(1.0)
                             .min_width_px(0.0)
                     }))
-                    .child(count_badge(count.to_string()))
                     .child(chevron(move || state.is_category_collapsed(&k_chev))),
             )
             .child(Show::new(move || !state.is_category_collapsed(&k_vis), move || list(&items))),

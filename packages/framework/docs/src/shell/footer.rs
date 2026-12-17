@@ -37,15 +37,16 @@ pub fn Breadcrumbs() -> impl View {
                 .enumerate()
                 .map(|(idx, (label, route))| {
                     let sep = (idx > 0).then(|| icon(icons::CHEVRON_RIGHT, 12.0, |t| t.text.tertiary));
-                    let label_view = move |interactive: bool| {
+                    // Linked and plain crumbs share one box (same padding and line height), so
+                    // every label sits on the same baseline.
+                    let label_view = move || {
                         Text(label.clone()).style(move || {
                             let theme = use_theme();
-                            let style = text(theme.typography.label.size, 500, theme.text.secondary);
-                            if interactive { style.padding_xy(4.0, 2.0) } else { style }
+                            text(theme.typography.label.size, 500, theme.text.secondary).padding_xy(4.0, 2.0)
                         })
                     };
                     let item: AnyView = if route.is_empty() {
-                        AnyView::new(label_view(false))
+                        AnyView::new(label_view())
                     } else {
                         let target = DocsRoute::new(&route);
                         AnyView::new(
@@ -56,7 +57,7 @@ pub fn Breadcrumbs() -> impl View {
                                 .with(link_href_modifier(target.href(&base_path)))
                                 .style(move || quiet_row(&use_theme()).radius(4.0))
                                 .on_press(move |_| navigate_to(state, target.clone()))
-                                .child(label_view(true)),
+                                .child(label_view()),
                         )
                     };
                     AnyView::new((sep, item))
