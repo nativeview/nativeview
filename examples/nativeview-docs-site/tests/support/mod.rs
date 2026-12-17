@@ -25,6 +25,13 @@ pub struct InteractiveHarness {
 impl InteractiveHarness {
     pub fn mount(route: &str) -> Self {
         let mut surface = create_nv_docs_surface(route, "", DocsViewport::desktop_default());
+        {
+            let _enter = surface.runtime().enter();
+            nativeview_reactive::provide_context_in_scope(
+                nativeview_reactive::ScopeId::ROOT,
+                nativeview_view::MountBudget::EAGER,
+            );
+        }
         let mut backend = WebBackend::new();
         register_web_systems(backend.table_registry_mut());
         surface

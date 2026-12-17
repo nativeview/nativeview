@@ -379,11 +379,16 @@ fn playground_1_and_2_ui_and_virtual_list_100k_are_interactive() {
 
     h.press("pg-vlist-jump-75000");
     assert!(h.text_of("pg-vlist-selected").contains("#75000"));
+    // The mounted window holds row 75000, preceded by at most the list's leading overscan.
+    let window = h.text_of("pg-vlist-window");
+    let (start, end) = window
+        .split_once('(')
+        .and_then(|(_, r)| r.trim_end_matches(')').split_once(".."))
+        .and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?)))
+        .unwrap_or_else(|| panic!("window readout `{window}`"));
     assert!(
-        h.text_of("pg-vlist-window").contains("74998..")
-            || h.text_of("pg-vlist-window").contains("75000.."),
-        "expected window around 75000, got: {}",
-        h.text_of("pg-vlist-window")
+        (75_000 - 16..=75_000).contains(&start) && end > 75_000,
+        "expected window around 75000, got: {window}"
     );
 
     h.press("pg-vlist-filter-critical");
