@@ -8499,6 +8499,8 @@ name = "nativeview-test-support"
 version = "0.1.0"
 dependencies = [
  "nativeview-cargo",
+ "nativeview-store",
+ "nativeview-tables",
  "nativeview-workspace-hack",
 ]
 

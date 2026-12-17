@@ -8,6 +8,10 @@ Shared, dev-only test tooling for the workspace.
   allocations, bytes, net live bytes, peak live bytes and the largest request. Measuring without the
   allocator installed panics instead of reporting a false zero. To find the sites behind a nonzero
   count, `trace_allocs` returns one `std::backtrace::Backtrace` per allocation of the closure.
+- `text` (feature `text`): the `NodeStore` text reader. `subtree_text(store, id, scope)` concatenates
+  the `TextContent` of a subtree in tree order, `subtree_texts` returns each run, and `live_texts`
+  lists every live node's text in slot order. `TextScope::All` reads every node, `Accessible` skips
+  `aria-hidden` subtrees and `Visible` skips `display: none` subtrees.
 - `web_fixtures`: `<select>` base-value parity cases shared by the Web backend's hydration unit
   test and the `issues-probes` live Chrome probe.
 

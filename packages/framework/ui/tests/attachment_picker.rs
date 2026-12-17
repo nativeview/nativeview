@@ -7,21 +7,12 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use common::UiHarness;
+use common::{live_texts, UiHarness};
 use nativeview_backend_web::WebBackend;
 use nativeview_reactive::LocalSignal;
-use nativeview_tables::tables::TextContent;
 use nativeview_ui::audit::text_contrast_violations;
 use nativeview_ui::{AttachmentItem, AttachmentPicker, AttachmentStatus, Theme, ThemeProvider};
 use nativeview_view::view;
-
-fn collect_texts(h: &UiHarness) -> Vec<String> {
-    let store = h.surface.store();
-    store
-        .live_nodes()
-        .filter_map(|id| store.try_row::<TextContent>(id).map(|t| t.text().to_owned()))
-        .collect()
-}
 
 #[test]
 fn renders_empty_state_and_invokes_pick_remove_select_callbacks() {
@@ -57,7 +48,7 @@ fn renders_empty_state_and_invokes_pick_remove_select_callbacks() {
         }
     });
 
-    let empty_texts = collect_texts(&h);
+    let empty_texts = live_texts(h.surface.store());
     assert!(empty_texts.iter().any(|t| t == "Legal Documents"));
     assert!(empty_texts.iter().any(|t| t == "Attach file"));
     assert!(empty_texts.iter().any(|t| t == "No attachments yet"));
@@ -90,7 +81,7 @@ fn renders_empty_state_and_invokes_pick_remove_select_callbacks() {
     });
     h.render();
 
-    let texts = collect_texts(&h);
+    let texts = live_texts(h.surface.store());
     assert!(texts.iter().any(|t| t == "Kaufvertrag.pdf"));
     assert!(texts.iter().any(|t| t == "2 pages · OCR"));
     assert!(texts.iter().any(|t| t == "Extracting..."));

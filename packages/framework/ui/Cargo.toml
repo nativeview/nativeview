@@ -142,7 +142,7 @@ web-sys = { workspace = true, optional = true, features = ["Navigator", "Perform
 
 [dev-dependencies]
 nativeview-accessibility-web = { workspace = true }
-nativeview-test-support = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-button-web = { workspace = true }

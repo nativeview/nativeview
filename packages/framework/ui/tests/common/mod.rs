@@ -37,10 +37,9 @@ pub struct UiHarness {
 }
 
 mod input;
-mod text;
 
 #[allow(unused_imports)]
-pub use text::{subtree_text, TextScope};
+pub use nativeview_test_support::text::{live_texts, subtree_text, TextScope};
 
 #[allow(dead_code)]
 impl UiHarness {
