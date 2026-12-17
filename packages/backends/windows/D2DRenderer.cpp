@@ -510,11 +510,13 @@ class Painter {
     rt_->SetTransform(prev);
   }
 
-  /// BeforeBorders `PaintComponent` content placed in `content`, clipped to `r`.
+  /// BeforeBorders `PaintComponent` content placed in `content`, trimmed to the content edge curve
+  /// (CSS Backgrounds 3 §5.3: the box's corners inset by its border and padding).
   void paint_before_components(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius,
                                bool continuous) {
+    const float inset = std::max(0.0f, std::min(content.x - r.x, content.y - r.y));
     if (n.has_border_shape()) {
-      if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, n.border_shape_bytes, 0.0f)) {
+      if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, n.border_shape_bytes, inset)) {
         D2DGeometryClipGuard guard(rt_, g, to_d2d(r), /*take_mask=*/true);
         if (guard.active()) paint_components_local(n, content, host::PaintLayer::BeforeBorders);
       }
@@ -522,7 +524,7 @@ class Painter {
     }
     Layer clip;
     bool axis = false;
-    if (!push_clip(r, radius, continuous, clip, axis)) return;
+    if (!push_clip(content, std::max(0.0f, radius - inset), continuous, clip, axis)) return;
     paint_components_local(n, content, host::PaintLayer::BeforeBorders);
     pop_clip(clip, axis);
   }

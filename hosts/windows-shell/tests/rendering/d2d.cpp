@@ -401,34 +401,6 @@ void test_paint_cache_images() {
   std::filesystem::remove(icons.parent_path(), ec);
 }
 
-std::vector<uint8_t> encode_bgra_png(IWICImagingFactory* wic, UINT w, UINT h,
-                                     const uint32_t* bgra) {
-  using Microsoft::WRL::ComPtr;
-  ComPtr<IStream> stream;
-  NV_CHECK(SUCCEEDED(::CreateStreamOnHGlobal(nullptr, TRUE, &stream)));
-  ComPtr<IWICBitmapEncoder> encoder;
-  NV_CHECK(SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)));
-  NV_CHECK(SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)));
-  ComPtr<IWICBitmapFrameEncode> frame;
-  NV_CHECK(SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)));
-  NV_CHECK(SUCCEEDED(frame->Initialize(nullptr)));
-  NV_CHECK(SUCCEEDED(frame->SetSize(w, h)));
-  WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
-  NV_CHECK(SUCCEEDED(frame->SetPixelFormat(&fmt)));
-  NV_CHECK(SUCCEEDED(frame->WritePixels(h, w * 4u, w * h * 4u,
-                                         const_cast<BYTE*>(reinterpret_cast<const BYTE*>(bgra)))));
-  NV_CHECK(SUCCEEDED(frame->Commit()));
-  NV_CHECK(SUCCEEDED(encoder->Commit()));
-  HGLOBAL hmem = nullptr;
-  NV_CHECK(SUCCEEDED(::GetHGlobalFromStream(stream.Get(), &hmem)));
-  const SIZE_T sz = ::GlobalSize(hmem);
-  const void* ptr = ::GlobalLock(hmem);
-  NV_CHECK(ptr != nullptr && sz > 0u);
-  std::vector<uint8_t> out(static_cast<const uint8_t*>(ptr), static_cast<const uint8_t*>(ptr) + sz);
-  ::GlobalUnlock(hmem);
-  return out;
-}
-
 /// End-to-end `WinImagePaintComponent` D2D pixel test: fit modes, NEAREST vs LINEAR sampling,
 /// premultiplied CPU tinting, rounded clip, opacity, and `render_visual_tree_to_bmp` + resume.
 void test_image_scene_component_pixels() {

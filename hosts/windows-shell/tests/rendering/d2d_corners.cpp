@@ -1,6 +1,11 @@
 // Windows-only Direct2D corner curves through the real painter: a box shadow of a continuous
-// (squircle) corner box follows the same curve as the box's own fill, not a circular rounded rect.
+// (squircle) corner box follows the same curve as the box's own fill, not a circular rounded rect,
+// and replaced content (images) is trimmed to the content edge curve inside the border.
 #include "../d2d_offscreen.hpp"
+
+#include "nv_host_modules.generated.h"
+
+#include <nv/image/source.hpp>
 
 #include <cstdlib>
 
@@ -63,6 +68,42 @@ void test_continuous_corner_shadow() {
   NV_CHECK(green(s.pixel(140u, 120u)) == 0);  // shadow body
 }
 
+/// CSS Backgrounds 3 §5.3: a 40pt circle (radius 20) with a 2pt border shows its image inside the
+/// inner circle (radius 18 around the content box), never in the strip between the content box's
+/// square edge and the outer circle (the flat-sided "circle" the border-box clip used to leave).
+void test_image_trimmed_to_content_curve() {
+#if NV_MOD_IMAGE
+  Offscreen s(60u, 60u);
+  const uint32_t green[4] = {0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u};
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.define_resource(80u, nv::image::kImageSrcKind, nv::image::encode_image_bytes(encode_bgra_png(s.wic, 2u, 2u, green)));
+  place(w, 2u, 10.0f, 10.0f, 40.0f, 40.0f);
+  w.set(2u, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_SRC, 80u);
+  w.set(2u, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_FIT, NV_IMAGE_FIT_FILL);
+  w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 20.0f);
+  w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_WIDTH, 2.0f);
+  w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_COLOR, h::rgba(0, 0, 0, 0));  // invisible border
+  const uint32_t kids[] = {2u};
+  w.set_children(1u, kids);
+  const auto host_owner = make_host(WinHostConfig{.width = 60.0f, .height = 60.0f});
+  nv::host_modules::register_component_plugins(*host_owner);
+  NV_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+  NV_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host_owner->visual_tree(), host_owner->text_measurer(),
+                                            s.cache)));
+  NV_CHECK(s.pixel(30, 30) == 0xFF00FF00u);  // center
+  NV_CHECK(s.pixel(13, 30) == 0xFF00FF00u);  // left edge of the inner circle, mid height
+  // (12.5, 37.5): inside the content box and the outer circle (18.4 from the center), outside the
+  // inner one (radius 18): white.
+  NV_CHECK(s.pixel(12, 37) == 0xFFFFFFFFu && s.pixel(47, 22) == 0xFFFFFFFFu);
+#endif
+}
+
 }  // namespace
 
-void nv_test_win_direct2d_corners() { test_continuous_corner_shadow(); }
+void nv_test_win_direct2d_corners() {
+  test_continuous_corner_shadow();
+  test_image_trimmed_to_content_curve();
+}

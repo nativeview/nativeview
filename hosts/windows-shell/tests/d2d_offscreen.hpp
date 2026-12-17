@@ -7,6 +7,9 @@
 #include <nv/windows/d2d_internal.hpp>
 
 #include <wincodec.h>
+#include <wrl/client.h>
+
+#include <vector>
 
 namespace nv::win::test {
 
@@ -45,5 +48,34 @@ struct Offscreen {
     return out;
   }
 };
+
+/// `w` x `h` BGRA pixels encoded as a PNG through WIC (image fixtures).
+inline std::vector<uint8_t> encode_bgra_png(IWICImagingFactory* wic, UINT w, UINT h,
+                                     const uint32_t* bgra) {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IStream> stream;
+  NV_CHECK(SUCCEEDED(::CreateStreamOnHGlobal(nullptr, TRUE, &stream)));
+  ComPtr<IWICBitmapEncoder> encoder;
+  NV_CHECK(SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)));
+  NV_CHECK(SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)));
+  ComPtr<IWICBitmapFrameEncode> frame;
+  NV_CHECK(SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)));
+  NV_CHECK(SUCCEEDED(frame->Initialize(nullptr)));
+  NV_CHECK(SUCCEEDED(frame->SetSize(w, h)));
+  WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+  NV_CHECK(SUCCEEDED(frame->SetPixelFormat(&fmt)));
+  NV_CHECK(SUCCEEDED(frame->WritePixels(h, w * 4u, w * h * 4u,
+                                         const_cast<BYTE*>(reinterpret_cast<const BYTE*>(bgra)))));
+  NV_CHECK(SUCCEEDED(frame->Commit()));
+  NV_CHECK(SUCCEEDED(encoder->Commit()));
+  HGLOBAL hmem = nullptr;
+  NV_CHECK(SUCCEEDED(::GetHGlobalFromStream(stream.Get(), &hmem)));
+  const SIZE_T sz = ::GlobalSize(hmem);
+  const void* ptr = ::GlobalLock(hmem);
+  NV_CHECK(ptr != nullptr && sz > 0u);
+  std::vector<uint8_t> out(static_cast<const uint8_t*>(ptr), static_cast<const uint8_t*>(ptr) + sz);
+  ::GlobalUnlock(hmem);
+  return out;
+}
 
 }  // namespace nv::win::test
