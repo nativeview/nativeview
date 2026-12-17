@@ -102,8 +102,8 @@ pub use registry::{
     PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
 };
 pub use primitives::{
-    module_zoom_key, page_module, try_use_zoom_handoff, zoom_part_id, CrateDoc, CrateDocSource,
-    CrateItemDoc, CrateItemGroup, DeviceHandoffQr, DocsLinkExt, FilterBar, InteractiveStage,
+    demo_action, demo_choice, demo_toggle, module_zoom_key, page_module, try_use_zoom_handoff, zoom_part_id, CrateDoc, CrateDocSource,
+    CrateItemDoc, CrateItemGroup, DemoPanel, DemoStat, DeviceHandoffQr, DocsLinkExt, FilterBar, InteractiveStage,
     LangTabs, LanguageMenu, PageModule, PlatformShowcase, Popover, PopoverPlacement, QrCodeView,
     QrMatrix, ShowcaseTab, SpanGrid, SpanItem, SplitStageLayout, SurfaceCard, TabIndicator,
     TabItem, TabView, ZoomHandoff, ZoomNodeExt, LANG_TABS_TAG, PLATFORM_SHOWCASE_TAG,

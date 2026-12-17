@@ -16,7 +16,7 @@ use nativeview_reactive::{LocalSignal, create_effect, try_use_context};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::PositionMode;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow};
+use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow, TextOverflow};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
@@ -264,6 +264,9 @@ pub fn InteractiveStage(
                 .child(Text(title.clone()).style(|| {
                     let theme = use_theme();
                     text(theme.typography.ui.size, 600, theme.text.primary)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .min_width_px(0.0)
                 })),
         )
         .child(stage_status_pill(&id, stage_ctx));
@@ -274,7 +277,7 @@ pub fn InteractiveStage(
                 .min_width_px(0.0)
                 .flex_col()
                 .gap(8.0)
-                .padding_xy(14.0, 9.0),
+                .padding_xy(14.0, 10.0),
         )
         .child(title_row)
         .child(switcher_tabs);
@@ -327,22 +330,21 @@ pub fn InteractiveStage(
     }
 }
 
+/// The stage's reported status (`Paused`, `Recording`, ...) as quiet caption text beside the
+/// title. A plain live stage shows only the title's green dot: "Live" twice is noise.
 fn stage_status_pill(id: &str, stage_ctx: Option<crate::state::StageContext>) -> impl View + use<> {
-    Text(move || {
-        stage_ctx
-            .and_then(|c| c.status())
-            .map_or_else(|| "Live".to_owned(), |s| s.label)
-    })
-    .test_id(format!("docs-stage-status-{id}"))
-    .style(|| {
-        let theme = use_theme();
-        text(theme.typography.caption.size, 500, theme.text.secondary)
-            .flex_shrink(0.0)
-            .padding_xy(7.0, 1.5)
-            .radius(999.0)
-            .bg(surface::sidebar(&theme))
-            .border(1.0, theme.border.subtle)
-    })
+    let id = id.to_owned();
+    Show::new(
+        move || stage_ctx.and_then(|c| c.status()).is_some(),
+        move || {
+            Text(move || stage_ctx.and_then(|c| c.status()).map(|s| s.label).unwrap_or_default())
+                .test_id(format!("docs-stage-status-{id}"))
+                .style(|| {
+                    let theme = use_theme();
+                    text(theme.typography.caption.size, 500, theme.text.tertiary).flex_shrink(0.0)
+                })
+        },
+    )
 }
 
 /// Quiet feedback chip inside [`InteractiveStage`]'s footer showing the latest command outcome

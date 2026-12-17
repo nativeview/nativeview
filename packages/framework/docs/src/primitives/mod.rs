@@ -1,11 +1,12 @@
 //! Composable, domain-neutral docs primitives: zoom navigation ([`ZoomNodeExt`]), layered
 //! surfaces and span grids ([`SurfaceCard`], [`SpanGrid`]), tab switching ([`TabView`],
 //! [`FilterBar`]), anchored overlays ([`Popover`]), live stages ([`InteractiveStage`],
-//! [`SplitStageLayout`]), device handoff ([`DeviceHandoffQr`]), SDK-language switching
+//! [`SplitStageLayout`]), playground panels ([`DemoPanel`]), device handoff ([`DeviceHandoffQr`]), SDK-language switching
 //! ([`LangTabs`], [`LanguageMenu`]), module pages ([`PageModule`]), and crate API docs
 //! ([`CrateDocSource`]).
 
 pub mod crate_doc;
+pub mod demo;
 pub mod lang;
 pub mod module;
 pub mod platform_showcase;
@@ -17,6 +18,7 @@ pub mod tabs;
 pub mod zoom;
 
 pub use crate_doc::{CrateDoc, CrateDocSource, CrateItemDoc, CrateItemGroup};
+pub use demo::{demo_action, demo_choice, demo_toggle, DemoPanel, DemoStat};
 pub use lang::{select_language, LangTabs, LanguageMenu, LANG_TABS_TAG};
 pub use module::{module_zoom_key, page_module, PageModule};
 pub use platform_showcase::{PlatformShowcase, ShowcaseTab, PLATFORM_SHOWCASE_TAG};
