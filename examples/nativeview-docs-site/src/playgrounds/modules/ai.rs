@@ -1,7 +1,7 @@
 //! Interactive playground for `ai`: offline contextual smart replies.
 
 use nativeview_ai::{AiLocality, HeuristicSmartReplyProvider, SmartReplyEntry, SmartReplyRequest};
-use nativeview_reactive::{LocalSignal, untrack};
+use nativeview_reactive::{LocalSignal, Memo, untrack};
 use nativeview_docs::{DemoPanel, DemoStat, demo_action};
 use nativeview_style::TypedStyle;
 use nativeview_ui::{Button, ButtonSize, ButtonVariant, Input};
@@ -67,7 +67,9 @@ fn suggest(message: &str) -> Vec<String> {
 pub fn ModuleAiDemo() -> impl View {
     let message = LocalSignal::new(PRESETS[0].to_owned());
     let sent = LocalSignal::new(None::<String>);
-    let replies = move || suggest(&message.get());
+    // One heuristic pass per message edit, shared by the count, the list, and the status line.
+    let replies_memo = Memo::new(move || suggest(&message.get()));
+    let replies = move || replies_memo.get();
 
     let body = view! {
         Node(style: TypedStyle::col().width_pct(100.0).gap(12.0)) {
@@ -105,7 +107,7 @@ pub fn ModuleAiDemo() -> impl View {
             Text(
                 move || match sent.get() {
                     Some(reply) => format!("You replied: {reply}"),
-                    None if replies().is_empty() => "No suggestion for this message.".to_owned(),
+                    None if replies_memo.with(Vec::is_empty) => "No suggestion for this message.".to_owned(),
                     None => "Tap a suggestion to reply.".to_owned(),
                 },
                 test_id: "pg-mod-ai-sent",
@@ -124,7 +126,7 @@ pub fn ModuleAiDemo() -> impl View {
     panel
         .demo(body)
         .fill()
-        .stat(DemoStat::new("pg-mod-ai-count", "Suggestions", move || replies().len().to_string()))
+        .stat(DemoStat::new("pg-mod-ai-count", "Suggestions", move || replies_memo.with(Vec::len).to_string()))
         .stat(DemoStat::new("pg-mod-ai-locality", "Runs", || "On device".to_owned()))
         .build()
 }
