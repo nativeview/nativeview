@@ -560,6 +560,7 @@ void nv_test_win_direct2d_transform();
 void nv_test_win_direct2d_filters();
 void nv_test_win_direct2d_corners();
 void nv_test_win_direct2d_text_runs();
+void nv_test_win_content_transition();
 void nv_test_win_runtime_os_live();
 void nv_test_win_window_hooks();
 #endif
@@ -573,6 +574,9 @@ int main() {
   test_counter_model_and_events();
   test_modules_hot_reload_and_state();
   test_live_kitchen_sink_if_configured();
+#if defined(_WIN32)
+  nv_test_win_content_transition();
+#endif
   test_damage_follows_moved_and_removed_children();
   test_damage_follows_reparented_subtree();
   test_damage_follows_transformed_resize();
