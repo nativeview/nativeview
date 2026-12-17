@@ -19,6 +19,7 @@ import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink/behav
 import { runLinkingWebSuite } from "./platform/linking.mjs";
 import { runNativeComponentWebSuite } from "./platform/native_component.mjs";
 import { runNativeControlsSuite } from "./controls/native.mjs";
+import { runSoftKeyboardSuite } from "./kitchen_sink/soft_keyboard.mjs";
 import { runStudioStoragePersistenceSuite } from "./studio/views.mjs";
 import { runTvGamepadE2eSuite } from "./platform/tv_gamepad.mjs";
 import { runTvLiveProbesSuite } from "./platform/tv_probes.mjs";
@@ -55,6 +56,7 @@ const ONLY_SUITES = {
       }
     },
   },
+  "soft-keyboard": { ...KITCHEN_SINK, run: (ctx) => runSoftKeyboardSuite(ctx) },
   "forced-colors": { ...KITCHEN_SINK, run: (ctx) => runForcedColorsBehavioralSuite(ctx) },
   vector: {
     ...KITCHEN_SINK,

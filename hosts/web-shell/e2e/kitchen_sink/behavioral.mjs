@@ -15,6 +15,7 @@ import { runFormsAndSelectionSection } from "./forms_selection.mjs";
 import { runOverlaysSection } from "./overlays.mjs";
 import { runLayoutAndDndSection } from "./layout_dnd.mjs";
 import { runMotionAndMobileSection } from "./mobile.mjs";
+import { runSoftKeyboardSuite } from "./soft_keyboard.mjs";
 
 export { capturePng, setViewport };
 
@@ -56,6 +57,9 @@ export async function runKitchenSinkBehavioralSuite({
     capturePng,
     qaDir,
   });
+
+  // Reloads with touch emulation; the Inspector step below navigates afresh.
+  await runSoftKeyboardSuite(ctx);
 
   // Inspector is opt-in (`inspector` feature, included in `dev`, omitted from production bundles).
   if (baseUrl) {
