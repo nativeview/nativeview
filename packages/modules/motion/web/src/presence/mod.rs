@@ -148,8 +148,8 @@ fn lerp_values(from: &ChannelValues, to: &ChannelValues, mask: ChannelMask, p: f
             Channel::Opacity => v.opacity = lerp_f32(from.opacity, to.opacity, p).clamp(0.0, 1.0),
             Channel::TextColor => v.text_color = lerp_color_rgba(from.text_color, to.text_color, p),
             Channel::Transform => v.transform = lerp_transform_2d(&from.transform, &to.transform, p),
-            // Presence poses never set corners.
-            Channel::Corners => {}
+            // Presence poses never set corners or filter lists.
+            Channel::Corners | Channel::Filter | Channel::BackdropFilter => {}
         }
     }
     v
@@ -193,8 +193,8 @@ fn write_props(mask: ChannelMask, v: &ChannelValues) -> Vec<(&'static str, Strin
                 s.push_str("deg)");
                 ("transform", s)
             }
-            // Presence poses never set corners.
-            Channel::Corners => return None,
+            // Presence poses never set corners or filter lists.
+            Channel::Corners | Channel::Filter | Channel::BackdropFilter => return None,
         }))
         .collect()
 }
