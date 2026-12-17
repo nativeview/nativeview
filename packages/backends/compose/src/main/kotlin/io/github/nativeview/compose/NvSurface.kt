@@ -14,7 +14,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -402,7 +401,7 @@ internal fun NvNodeContent(
         val h = overlayBounds?.height ?: node.height
         var base = Modifier
             .offset(x.dp, y.dp)
-            .size(w.dp, h.dp)
+            .nvExactSize(w, h)
             .nvTransform(node.transform, density.density)
         if (node.box.zIndex != 0) base = base.zIndex(node.box.zIndex.toFloat())
         val comp = if (node.componentSlot >= 0) controller.components.componentAtSlot(node.componentSlot) else null

@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -183,7 +182,7 @@ internal fun NvScrollContainer(
     }
     val clipped = node.scrollAxes == NvTables.Values.ScrollAxes.NONE
     if (clipped) scroller = scroller.clipToBounds()
-    val box = Modifier.size(contentW.dp, contentH.dp)
+    val box = Modifier.nvExactSize(contentW, contentH)
     Box(scroller) {
         Box(if (clipped) box.offset((-target.x).dp, (-target.y).dp) else box) {
             NvOwnText(node, visible, densityObj, controller.fontScale)
