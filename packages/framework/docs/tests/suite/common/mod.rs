@@ -443,6 +443,15 @@ impl DocsHarness {
                 .try_row::<Link>(nid)
                 .map(|l| l.href().to_owned())
                 .filter(|s| !s.is_empty()),
+            "aria-checked" | "aria-pressed" | "aria-selected" => {
+                let a = store.try_row::<Accessibility>(nid)?;
+                let state = match key {
+                    "aria-checked" => a.checked(),
+                    "aria-pressed" => a.pressed(),
+                    _ => a.selected(),
+                };
+                state.map(|s| s.as_aria_str().to_owned())
+            }
             "aria-level" => store
                 .try_row::<Accessibility>(nid)?
                 .level()
