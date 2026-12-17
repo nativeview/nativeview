@@ -70,7 +70,10 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny
 
-      - name: Run L2 hybrid lints (arch-invariants + ast-grep + cargo-deny)
+      - name: Install cargo-hakari
+        uses: taiki-e/install-action@cargo-hakari
+
+      - name: Run L2 hybrid lints (arch-invariants + ast-grep + cargo-deny + workspace-hack drift)
         env:
           # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
           NV_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
@@ -79,6 +82,7 @@ jobs:
           npm install -g @ast-grep/cli@0.51.3
           ast-grep test && ast-grep scan
           cargo deny check
+          cargo hakari generate --diff
 
       - name: Install native dependencies
         run: |

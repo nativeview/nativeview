@@ -248,6 +248,12 @@ elif command -v cargo-deny >/dev/null 2>&1; then
 else
   skip_suite "cargo-deny audit" "cargo-deny not found"
 fi
+if unselected hakari; then :
+elif command -v cargo-hakari >/dev/null 2>&1; then
+  run_suite_bg "workspace-hack drift" suite_hakari "cargo hakari generate --diff"
+else
+  skip_suite "workspace-hack drift" "cargo-hakari not found"
+fi
 
 # 0a. Mechanical architectural invariants
 if unselected arch; then :

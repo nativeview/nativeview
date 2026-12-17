@@ -41,6 +41,7 @@
       "run": ["ast-grep scan {files}"]
     },
     { "match": ["Cargo.lock", "deny.toml"], "run": ["cargo deny check"] },
+    { "match": ["Cargo.lock", "**/Cargo.toml", ".config/hakari.toml"], "run": ["cargo hakari generate --diff"] },
     { "match": ["packages/core/host-{rt}/**"], "exclude": ["packages/core/host-services/**"], "run": ["scripts/check-all.sh --only host-{rt}"] },
     { "match": ["packages/core/codegen/templates/{rt}/**"], "exclude": ["packages/core/codegen/templates/{c,java,kotlin,js,export_pkg}/**"], "run": ["scripts/check-all.sh --only host-{rt}"] },
     { "match": ["packages/core/codegen/templates/c/**"], "run": ["scripts/check-all.sh --only host-cxx"] },

@@ -42,6 +42,14 @@ suite_cargo_deny() {
   cargo deny check
 }
 
+# `packages/tools/workspace-hack` matches what `cargo hakari generate` derives from the current
+# dependency graph (`.config/hakari.toml`): exit 1 and a diff when a dependency or feature change
+# was landed without regenerating it.
+suite_hakari() {
+  cd "$REPO_ROOT"
+  cargo hakari generate --diff
+}
+
 suite_rust_clippy() {
   cd "$REPO_ROOT"
   local yoga_dir
