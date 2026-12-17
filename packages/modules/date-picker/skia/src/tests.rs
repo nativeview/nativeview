@@ -5,7 +5,7 @@ use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, Sk
 use nativeview_date_picker::{DATE_NONE, DatePickerValue};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length};
-use nativeview_tables::tables::{Display, Layout, TextContent};
+use nativeview_tables::tables::{Direction, Display, Layout, TextContent};
 
 use super::*;
 
@@ -124,7 +124,9 @@ fn date_picker_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_chil
     assert!(!drew_child);
     assert_eq!(allocs, 0);
 
-    // Display::None child still paints (0 alloc).
+    // Display::None child still paints (0 alloc in steady state: the first paint initializes the
+    // process-wide shared text engine `PluginCanvas` measures with when it has no text driver).
+    let _ = DatePickerSkiaSystem.paint(&store, with_hidden, &target);
     let (drew_hid, allocs) = nativeview_test_support::count_allocs(|| {
         DatePickerSkiaSystem.paint(&store, with_hidden, &target)
     });
