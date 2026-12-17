@@ -18,6 +18,11 @@ use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
 
 mod diagnostics;
 pub use diagnostics::set_surface_warning_sink;
+mod memory_pressure;
+pub use memory_pressure::{
+    on_memory_pressure, on_memory_pressure_in_scope, MemoryPressureBridge,
+};
+use memory_pressure::MemoryPressureBus;
 #[cfg(feature = "hot-reload")]
 mod hot_reload;
 #[cfg(feature = "devtools")]
@@ -91,6 +96,8 @@ pub struct ReactiveSurface {
     store: Box<NodeStore>,
     runtime: ReactiveRuntime,
     shared_bridge: SharedAtomBridge,
+    memory_pressure_bridge: Arc<MemoryPressureBridge>,
+    memory_pressure_bus: MemoryPressureBus,
     regions: ChildGroupTree,
     events: EventRegistry,
     style_overrides: NodeSlotTable<StyleOverrideMask>,
@@ -126,11 +133,17 @@ impl ReactiveSurface {
     ) -> Self {
         let runtime = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
         let shared_bridge = SharedAtomBridge::new(surface_id);
+        let memory_pressure_bridge = Arc::new(MemoryPressureBridge::new(runtime.surface_waker()));
+        let memory_pressure_bus = MemoryPressureBus::new();
         let active_cx_ptr: ActiveCxCell = Rc::new(Cell::new(None));
 
         {
             let _enter = runtime.enter();
             shared_bridge.install_in_scope(ScopeId::ROOT);
+            nativeview_reactive::provide_context_in_scope(
+                ScopeId::ROOT,
+                memory_pressure_bus.clone(),
+            );
         }
         // Frame 1 root mount is pending immediately upon construction so `wait_for_work()` resolves
         // without requiring a prior `poll_work()` call.
@@ -152,6 +165,8 @@ impl ReactiveSurface {
             store: Box::new(NodeStore::new()),
             runtime,
             shared_bridge,
+            memory_pressure_bridge,
+            memory_pressure_bus,
             regions: ChildGroupTree::new(),
             events: EventRegistry::new(),
             style_overrides: NodeSlotTable::new(),
@@ -252,6 +267,29 @@ impl ReactiveSurface {
         &self.shared_bridge
     }
 
+    /// Borrows this surface's lock-free [`MemoryPressureBridge`].
+    #[inline]
+    pub fn memory_pressure_bridge(&self) -> &Arc<MemoryPressureBridge> {
+        &self.memory_pressure_bridge
+    }
+
+    /// Queues an OS [`nativeview_abi::MemoryPressureLevel`] notification for delivery to
+    /// [`on_memory_pressure`] listeners on the next [`Self::poll_work`] or [`Self::reconcile`].
+    #[inline]
+    pub fn notify_memory_pressure(&self, level: nativeview_abi::MemoryPressureLevel) {
+        self.memory_pressure_bridge.notify(level);
+    }
+
+    fn drain_memory_pressure(&self) -> bool {
+        if let Some(level) = self.memory_pressure_bridge.take_pending() {
+            let _enter = self.runtime.enter();
+            self.memory_pressure_bus.dispatch(level);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Returns `true` after the root view factory has been mounted at least once.
     #[inline]
     pub fn is_mounted(&self) -> bool {
@@ -266,6 +304,7 @@ impl ReactiveSurface {
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
             || self.has_pending_hot_patches()
+            || self.memory_pressure_bridge.has_pending()
             || self.runtime.has_dirty_work()
     }
 
@@ -343,10 +382,12 @@ impl ReactiveSurface {
     /// opening a `NodeStore` `Transaction`. Returns `true` iff [`Self::reconcile`] has work.
     pub fn poll_work(&mut self, waker: &Waker) -> bool {
         self.ever_polled_work = true;
+        let drained_pressure = self.drain_memory_pressure();
         let external = self.root_factory.is_some()
             || self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
-            || self.has_pending_hot_patches();
+            || self.has_pending_hot_patches()
+            || drained_pressure;
         self.runtime.set_external_dirty(external);
         self.runtime.poll_work(waker)
     }
@@ -376,6 +417,9 @@ impl ReactiveSurface {
         let _enter = self.runtime.enter();
         self.runtime.flush_drain_hooks();
         let _ = self.shared_bridge.sync_dirty();
+        if let Some(level) = self.memory_pressure_bridge.take_pending() {
+            self.memory_pressure_bus.dispatch(level);
+        }
 
         let tx = self.store.tx();
         let mut mount_cx = MountCx {

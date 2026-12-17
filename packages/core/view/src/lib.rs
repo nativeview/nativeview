@@ -145,8 +145,10 @@ pub use safe_area::{
     use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
 pub use nativeview_tables::tables::AriaRole;
-pub use surface::set_surface_warning_sink;
-pub use surface::ReactiveSurface;
+pub use surface::{
+    on_memory_pressure, on_memory_pressure_in_scope, set_surface_warning_sink,
+    MemoryPressureBridge, ReactiveSurface,
+};
 pub use theme::{
     use_length_token, use_style_env, use_theme_scope, use_theme_style_cache, use_theme_values,
     use_token, ScopedTheme, ThemeScope,
@@ -201,7 +203,9 @@ pub mod prelude {
     pub use crate::safe_area::{
         use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
     };
-    pub use crate::surface::ReactiveSurface;
+    pub use crate::surface::{
+        on_memory_pressure, on_memory_pressure_in_scope, MemoryPressureBridge, ReactiveSurface,
+    };
     pub use crate::theme::{
         use_length_token, use_style_env, use_theme_scope, use_theme_style_cache, use_theme_values,
         use_token, ScopedTheme, ThemeScope,

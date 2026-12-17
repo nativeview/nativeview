@@ -429,6 +429,15 @@ impl RuntimeBuilder {
         let tick_hooks = FrameTickRegistry::from_entries_with_on_wake(self.tick_hooks, wake_cb);
         let frame_waker = tick_hooks.waker();
 
+        let memory_pressure = self
+            .memory_pressure_hub
+            .unwrap_or_else(|| Arc::clone(MemoryPressureHub::global()));
+        let memory_pressure_sink = Arc::new(
+            crate::control_block::SurfaceMemoryPressureSink::new(Arc::clone(&wake)),
+        );
+        let memory_pressure_reg = memory_pressure.register_scoped(Arc::clone(&memory_pressure_sink)
+            as Arc<dyn nativeview_resources::MemoryTrimParticipant>);
+
         let runtime = SurfaceRuntime {
             core: Arc::new(crate::control_block::SurfaceRuntimeCore {
                 surface_id: self.surface_id,
@@ -437,9 +446,9 @@ impl RuntimeBuilder {
                 frame_waker,
                 intrinsic_size: IntrinsicSizeNotifier::new(),
                 host_router,
-                memory_pressure: self
-                    .memory_pressure_hub
-                    .unwrap_or_else(|| Arc::clone(MemoryPressureHub::global())),
+                memory_pressure,
+                memory_pressure_sink,
+                _memory_pressure_reg: memory_pressure_reg,
                 pair_connected: Arc::new(AtomicBool::new(false)),
                 #[cfg(not(target_arch = "wasm32"))]
                 owner_thread: std::thread::current().id(),

@@ -102,6 +102,10 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
         self.app.poll_work(self.wake.waker())
     }
 
+    fn notify_memory_pressure(&mut self, level: nativeview_abi::MemoryPressureLevel) {
+        self.app.notify_memory_pressure(level);
+    }
+
     /// Installs `wake` via `NvSurfaceApi::set_wake_callback` (clearing and draining any prior
     /// callback first).
     ///

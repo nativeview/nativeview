@@ -65,6 +65,10 @@ pub trait NvApp: Sized + 'static {
         false
     }
 
+    /// Delivers an OS memory-pressure level onto the UI owner thread so in-surface caches (such
+    /// as keep-alive route slots) can dehydrate or trim cleanly.
+    fn notify_memory_pressure(&mut self, _level: nativeview_abi::MemoryPressureLevel) {}
+
     /// Intrinsic size measurement for embedded hosts (RN Yoga, Flutter RenderBox, SwiftUI, Compose).
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         super::default_measure_constraints(constraints)

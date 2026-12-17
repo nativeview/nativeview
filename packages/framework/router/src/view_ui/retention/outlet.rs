@@ -1,125 +1,42 @@
-//! Unified 3-state route scope lifecycle (`Active`, `Suspended`, `Dehydrated`) and bounded
-//! `StateSlab` snapshot LRU powering [`super::Outlet`], [`super::RouterProvider`], [`super::Tabs`],
-//! and interactive edge-swipe back previews.
+//! [`RetainedOutlet`]: unified 3-state route outlet supporting `Unmount`, `KeepStack`, `KeepTabs`,
+//! `KeepAlive(KeepAlivePolicy)`, `ScopeActivity` suspension, `Display::None` default hiding,
+//! `Routable::keep_alive()`, OS `on_memory_pressure` eviction, and interactive edge-swipe underlays.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, MemoryPressureLevel};
 use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, dump_scope_subtree,
-    in_scope, untrack, with_scope_snapshot, LocalSignal, ScopeId,
+    in_scope, set_scope_activity, untrack, with_scope_snapshot, LocalSignal, ScopeActivity,
+    ScopeId, Trigger,
 };
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Visibility;
+use nativeview_tables::tables::{Display, Visibility};
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
-    with_mount_cx, AnyView, AriaProps, ChildTarget, MountCx, Node, RegionChild, RegionId, View,
+    on_memory_pressure_in_scope, with_mount_cx, AnyView, AriaProps, ChildTarget, MountCx, Node,
+    RegionChild, RegionId, View,
 };
 
-use crate::route::Routable;
+use crate::route::{Routable, RouteKeepAlive};
 use crate::stack::RouteEntry;
 
-use super::back::BackGestureState;
-use super::{Navigator, RouteRenderer};
-
-/// Default maximum number of dehydrated `StateSlab` route snapshots retained in memory.
-pub const DEFAULT_SNAPSHOT_LRU_CAPACITY: usize = 256;
-
-/// Default maximum number of simultaneously mounted `Active` + `Suspended` route scopes for
-/// [`RetentionPolicy::KeepStack`] on native platforms.
-pub const DEFAULT_KEEP_STACK_MAX_ALIVE: usize = 8;
-
-/// Controls how inactive route entries transition between `Active`, `Suspended` (mounted but
-/// hidden & inert), and `Dehydrated` (disposed with `StateSlab` subtree snapshot saved in LRU).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetentionPolicy {
-    /// Dispose inactive route scopes immediately, saving their `StateSlab` subtree snapshot into
-    /// the bounded LRU so Back/Forward rehydrates state and scroll position cleanly.
-    Unmount,
-    /// Keep up to `max_alive` most recently active route entries mounted as `Suspended`
-    /// (`visibility: hidden`, `pointer-events: none`, `aria-hidden`), dehydrating older entries
-    /// into the snapshot LRU.
-    KeepStack {
-        /// Maximum simultaneously mounted route entries (including the active one; `< 1` clamps to `1`).
-        max_alive: usize,
-    },
-    /// Keep every visited tab's active route entry mounted as `Suspended` when switching tabs,
-    /// dehydrating non-top entries into the snapshot LRU.
-    KeepTabs,
-}
-
-impl RetentionPolicy {
-    /// Default retention policy for [`super::RouterProvider`]:
-    /// `KeepStack { max_alive: 8 }` on native platforms, `Unmount` on `wasm32`.
-    #[inline]
-    pub const fn default_for_router() -> Self {
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self::Unmount
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::KeepStack {
-                max_alive: DEFAULT_KEEP_STACK_MAX_ALIVE,
-            }
-        }
-    }
-
-    /// Default retention policy for [`super::Tabs`]: [`Self::KeepTabs`] on all platforms.
-    #[inline]
-    pub const fn default_for_tabs() -> Self {
-        Self::KeepTabs
-    }
-}
-
-/// Bounded LRU cache of dehydrated `StateSlab` subtree snapshots keyed by `entry_id`.
-#[derive(Debug, Clone)]
-pub(crate) struct SnapshotLru {
-    capacity: usize,
-    entries: VecDeque<(u64, Vec<u8>)>,
-}
-
-impl SnapshotLru {
-    pub(crate) fn new(capacity: usize) -> Self {
-        Self {
-            capacity: capacity.max(1),
-            entries: VecDeque::new(),
-        }
-    }
-
-    pub(crate) fn insert(&mut self, entry_id: u64, bytes: Vec<u8>) {
-        if let Some(pos) = self.entries.iter().position(|(id, _)| *id == entry_id) {
-            self.entries.remove(pos);
-        }
-        if self.entries.len() >= self.capacity {
-            self.entries.pop_front();
-        }
-        self.entries.push_back((entry_id, bytes));
-    }
-
-    pub(crate) fn take(&mut self, entry_id: u64) -> Option<Vec<u8>> {
-        let pos = self.entries.iter().position(|(id, _)| *id == entry_id)?;
-        self.entries.remove(pos).map(|(_, bytes)| bytes)
-    }
-
-    pub(crate) fn peek(&self, entry_id: u64) -> Option<&[u8]> {
-        self.entries
-            .iter()
-            .find(|(id, _)| *id == entry_id)
-            .map(|(_, bytes)| bytes.as_slice())
-    }
-}
+use super::{
+    KeepAlivePolicy, MemoryPressurePolicy, RetentionPolicy, SnapshotLru, SuspendedHideMode,
+    DEFAULT_SNAPSHOT_LRU_CAPACITY,
+};
+use crate::view_ui::back::BackGestureState;
+use crate::view_ui::{Navigator, RouteRenderer};
 
 /// Live presentation state of a mounted route slot inside [`RetainedOutlet`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlotDisplayMode {
     /// Active foreground route: visible, interactive, normal flow.
     Active,
-    /// Keep-alive background route: mounted, `visibility: hidden`, `pointer-events: none`,
-    /// `aria-hidden: true` (never `display: none` so browser scroll offsets survive).
+    /// Keep-alive background route: mounted, suspended scope, hidden (`display: none` by default
+    /// or `visibility: hidden` per [`SuspendedHideMode`]), `pointer-events: none`, `aria-hidden`.
     Suspended,
     /// Previous stack route revealed underneath during an interactive edge-swipe-back gesture.
     SwipeUnderlay,
@@ -134,10 +51,11 @@ struct MountedSlot<R: Routable> {
     mode: LocalSignal<SlotDisplayMode>,
     last_used_tick: u64,
     ephemeral_underlay: bool,
+    keep_hint: RouteKeepAlive,
 }
 
-/// Unified 3-state outlet view supporting `Unmount`, `KeepStack`, `KeepTabs`, and optional
-/// interactive edge-swipe-back underlay presentation without double-mounting suspended screens.
+/// Unified 3-state outlet view supporting `Unmount`, `KeepStack`, `KeepTabs`, `KeepAlive`, and
+/// optional interactive edge-swipe-back underlay presentation without double-mounting screens.
 pub(crate) struct RetainedOutlet<R: Routable> {
     pub(crate) nav: Navigator<R>,
     pub(crate) renderer: RouteRenderer<R>,
@@ -190,7 +108,7 @@ impl<R: Routable> RetainedOutlet<R> {
                         return;
                     };
                     let mut sub = ChildTarget::region(parent, group);
-                    if let Some(bytes) = snapshots.take(next.entry_id) {
+                    if let Some(bytes) = snapshots.take(&next.entry_id) {
                         let _ = with_scope_snapshot(child_scope, &bytes, || {
                             let view = wrap_devtools(&next.route, renderer.render(&next.route));
                             view.mount(cx, &mut sub);
@@ -227,7 +145,7 @@ impl<R: Routable> RetainedOutlet<R> {
         };
 
         if edge_swipe_enabled {
-            super::back::wrap_edge_swipe_container(nav, gesture, AnyView::new(slots_view))
+            crate::view_ui::back::wrap_edge_swipe_container(nav, gesture, AnyView::new(slots_view))
                 .mount(cx, target);
         } else {
             Node::new()
@@ -261,18 +179,34 @@ impl<R: Routable> View for RetainedStackSlots<R> {
         let nav = self.nav;
         let renderer = self.renderer;
         let policy = self.policy;
+        let keep_policy = policy.effective_keep_alive();
         let edge_swipe_enabled = self.edge_swipe_enabled;
         let gesture = self.gesture;
         let wrap_devtools = self.wrap_devtools;
 
         let state = Rc::new(RefCell::new(StackSlotsState::<R> {
             mounted: Vec::new(),
-            snapshots: SnapshotLru::new(DEFAULT_SNAPSHOT_LRU_CAPACITY),
+            snapshots: SnapshotLru::new(keep_policy.max_snapshots),
             tick: 0,
         }));
 
+        let pending_pressure = Rc::new(Cell::new(None::<MemoryPressureLevel>));
+        let pressure_trigger = Trigger::new_in_scope(outlet_scope);
+        if keep_policy.memory_pressure != MemoryPressurePolicy::Ignore {
+            let pending_cb = Rc::clone(&pending_pressure);
+            on_memory_pressure_in_scope(outlet_scope, move |level| {
+                let next = match pending_cb.get() {
+                    Some(prev) if (prev as u8) >= (level as u8) => prev,
+                    _ => level,
+                };
+                pending_cb.set(Some(next));
+                pressure_trigger.notify();
+            });
+        }
+
         create_effect_with_payload_in_scope(outlet_scope, move |payload| {
             let _ = nav.rev.get();
+            pressure_trigger.track();
             let swipe_active = edge_swipe_enabled && gesture.active_signal().get();
             let active = nav.current_entry();
             let swipe_prev = if swipe_active {
@@ -280,24 +214,35 @@ impl<R: Routable> View for RetainedStackSlots<R> {
             } else {
                 None
             };
+            let pressure_level = pending_pressure.take();
 
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
-                    let mut st = state.borrow_mut();
-                    st.reconcile(
-                        cx,
-                        parent,
-                        container_group,
-                        outlet_scope,
-                        &nav,
-                        &renderer,
-                        policy,
-                        edge_swipe_enabled,
-                        gesture,
-                        wrap_devtools,
-                        active,
-                        swipe_prev,
-                    );
+                    let (to_suspend, to_activate) = {
+                        let mut st = state.borrow_mut();
+                        st.reconcile(
+                            cx,
+                            parent,
+                            container_group,
+                            outlet_scope,
+                            &nav,
+                            &renderer,
+                            policy,
+                            keep_policy,
+                            edge_swipe_enabled,
+                            gesture,
+                            wrap_devtools,
+                            active,
+                            swipe_prev,
+                            pressure_level,
+                        )
+                    };
+                    for sid in to_suspend {
+                        set_scope_activity(sid, ScopeActivity::Suspended);
+                    }
+                    for sid in to_activate {
+                        set_scope_activity(sid, ScopeActivity::Active);
+                    }
                 });
             });
         });
@@ -306,7 +251,7 @@ impl<R: Routable> View for RetainedStackSlots<R> {
 
 struct StackSlotsState<R: Routable> {
     mounted: Vec<MountedSlot<R>>,
-    snapshots: SnapshotLru,
+    snapshots: SnapshotLru<u64>,
     tick: u64,
 }
 
@@ -321,14 +266,18 @@ impl<R: Routable> StackSlotsState<R> {
         nav: &Navigator<R>,
         renderer: &RouteRenderer<R>,
         policy: RetentionPolicy,
+        keep_policy: KeepAlivePolicy,
         edge_swipe_enabled: bool,
         gesture: BackGestureState,
         wrap_devtools: fn(&R, AnyView) -> AnyView,
         active: RouteEntry<R>,
         swipe_prev: Option<RouteEntry<R>>,
-    ) {
+        pressure_level: Option<MemoryPressureLevel>,
+    ) -> (Vec<ScopeId>, Vec<ScopeId>) {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
+        let mut to_activate = Vec::new();
+        let mut to_suspend = Vec::new();
 
         // 1. Activate or mount the active entry.
         if let Some(pos) = self
@@ -340,13 +289,13 @@ impl<R: Routable> StackSlotsState<R> {
             slot.mode.set(SlotDisplayMode::Active);
             slot.last_used_tick = tick;
             slot.ephemeral_underlay = false;
+            to_activate.push(slot.route_scope);
         } else {
-            // If an entry with the same id somehow changed route, evict it first.
             if let Some(pos) = self.mounted.iter().position(|s| s.entry_id == active.entry_id) {
                 let old = self.mounted.remove(pos);
                 self.dehydrate_and_dispose(cx, old, false);
             }
-            let restored = self.snapshots.take(active.entry_id);
+            let restored = self.snapshots.take(&active.entry_id);
             if let Some(slot) = mount_slot(
                 cx,
                 parent,
@@ -359,6 +308,7 @@ impl<R: Routable> StackSlotsState<R> {
                 false,
                 restored.as_deref(),
                 renderer,
+                keep_policy.hide_mode,
                 edge_swipe_enabled,
                 gesture,
                 wrap_devtools,
@@ -378,7 +328,7 @@ impl<R: Routable> StackSlotsState<R> {
                 let slot = &mut self.mounted[pos];
                 slot.mode.set(SlotDisplayMode::SwipeUnderlay);
             } else {
-                let snap_bytes = self.snapshots.peek(prev.entry_id).map(|b| b.to_vec());
+                let snap_bytes = self.snapshots.peek(&prev.entry_id).map(|b| b.to_vec());
                 if let Some(slot) = mount_slot(
                     cx,
                     parent,
@@ -391,6 +341,7 @@ impl<R: Routable> StackSlotsState<R> {
                     true,
                     snap_bytes.as_deref(),
                     renderer,
+                    keep_policy.hide_mode,
                     edge_swipe_enabled,
                     gesture,
                     wrap_devtools,
@@ -404,10 +355,12 @@ impl<R: Routable> StackSlotsState<R> {
         for slot in &mut self.mounted {
             if slot.entry_id != active.entry_id && Some(slot.entry_id) != swipe_prev_id {
                 slot.mode.set(SlotDisplayMode::Suspended);
+                to_suspend.push(slot.route_scope);
             }
         }
 
-        // 4. Evict / dehydrate according to `RetentionPolicy`.
+        // 4. Evict / dehydrate according to `RetentionPolicy` + `Routable::keep_alive()`.
+        let save_snaps = keep_policy.max_snapshots > 0;
         match policy {
             RetentionPolicy::Unmount => {
                 let mut i = 0;
@@ -415,26 +368,34 @@ impl<R: Routable> StackSlotsState<R> {
                     let id = self.mounted[i].entry_id;
                     if id != active.entry_id && Some(id) != swipe_prev_id {
                         let old = self.mounted.remove(i);
-                        let save = !old.ephemeral_underlay;
+                        let save = save_snaps && !old.ephemeral_underlay;
                         self.dehydrate_and_dispose(cx, old, save);
                     } else {
                         i += 1;
                     }
                 }
             }
-            RetentionPolicy::KeepStack { max_alive } => {
-                let limit = max_alive.max(1);
-                // First drop any ephemeral underlay that is no longer being swiped.
+            RetentionPolicy::KeepStack { .. } | RetentionPolicy::KeepAlive(_) => {
+                let limit = keep_policy.max_entries.max(1);
+                // First drop ephemeral underlays and routes with `RouteKeepAlive::Unmount`
+                // (or `Inherit` when `default_keep == false`).
                 let mut i = 0;
                 while i < self.mounted.len() {
-                    if self.mounted[i].ephemeral_underlay
-                        && Some(self.mounted[i].entry_id) != swipe_prev_id
-                    {
-                        let old = self.mounted.remove(i);
-                        self.dehydrate_and_dispose(cx, old, false);
-                    } else {
-                        i += 1;
+                    let id = self.mounted[i].entry_id;
+                    if id != active.entry_id && Some(id) != swipe_prev_id {
+                        let ephemeral = self.mounted[i].ephemeral_underlay;
+                        let should_keep = match self.mounted[i].keep_hint {
+                            RouteKeepAlive::Keep | RouteKeepAlive::Pin => true,
+                            RouteKeepAlive::Unmount => false,
+                            RouteKeepAlive::Inherit => keep_policy.default_keep,
+                        };
+                        if ephemeral || !should_keep {
+                            let old = self.mounted.remove(i);
+                            self.dehydrate_and_dispose(cx, old, save_snaps && !ephemeral);
+                            continue;
+                        }
                     }
+                    i += 1;
                 }
                 while self.mounted.len() > limit {
                     let victim = self
@@ -442,13 +403,15 @@ impl<R: Routable> StackSlotsState<R> {
                         .iter()
                         .enumerate()
                         .filter(|(_, s)| {
-                            s.entry_id != active.entry_id && Some(s.entry_id) != swipe_prev_id
+                            s.entry_id != active.entry_id
+                                && Some(s.entry_id) != swipe_prev_id
+                                && s.keep_hint != RouteKeepAlive::Pin
                         })
                         .min_by_key(|(_, s)| s.last_used_tick)
                         .map(|(idx, _)| idx);
                     let Some(idx) = victim else { break };
                     let old = self.mounted.remove(idx);
-                    self.dehydrate_and_dispose(cx, old, true);
+                    self.dehydrate_and_dispose(cx, old, save_snaps);
                 }
             }
             RetentionPolicy::KeepTabs => {
@@ -458,10 +421,12 @@ impl<R: Routable> StackSlotsState<R> {
                     let id = self.mounted[i].entry_id;
                     let keep = id == active.entry_id
                         || Some(id) == swipe_prev_id
-                        || tab_tops.contains(&id);
+                        || self.mounted[i].keep_hint == RouteKeepAlive::Pin
+                        || (tab_tops.contains(&id)
+                            && self.mounted[i].keep_hint != RouteKeepAlive::Unmount);
                     if !keep {
                         let old = self.mounted.remove(i);
-                        let save = !old.ephemeral_underlay;
+                        let save = save_snaps && !old.ephemeral_underlay;
                         self.dehydrate_and_dispose(cx, old, save);
                     } else {
                         i += 1;
@@ -470,7 +435,37 @@ impl<R: Routable> StackSlotsState<R> {
             }
         }
 
-        // 5. Order child regions: suspended first, swipe underlay second, active on top.
+        // 5. Apply OS memory-pressure eviction to suspended non-pinned slots.
+        if let Some(level) = pressure_level {
+            let evictable = self
+                .mounted
+                .iter()
+                .filter(|s| {
+                    s.entry_id != active.entry_id
+                        && Some(s.entry_id) != swipe_prev_id
+                        && s.keep_hint != RouteKeepAlive::Pin
+                })
+                .count();
+            let to_evict = keep_policy.memory_pressure.evict_count(level, evictable);
+            for _ in 0..to_evict {
+                let victim = self
+                    .mounted
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| {
+                        s.entry_id != active.entry_id
+                            && Some(s.entry_id) != swipe_prev_id
+                            && s.keep_hint != RouteKeepAlive::Pin
+                    })
+                    .min_by_key(|(_, s)| s.last_used_tick)
+                    .map(|(idx, _)| idx);
+                let Some(idx) = victim else { break };
+                let old = self.mounted.remove(idx);
+                self.dehydrate_and_dispose(cx, old, save_snaps);
+            }
+        }
+
+        // 6. Order child regions: suspended first, swipe underlay second, active on top.
         let mut ordered: Vec<RegionChild> = Vec::with_capacity(self.mounted.len());
         let mut underlay_child = None;
         let mut active_child = None;
@@ -491,6 +486,8 @@ impl<R: Routable> StackSlotsState<R> {
         }
         cx.regions_mut()
             .replace_group_children(container_group, &ordered);
+
+        (to_suspend, to_activate)
     }
 
     fn dehydrate_and_dispose(&mut self, cx: &mut MountCx<'_>, slot: MountedSlot<R>, save: bool) {
@@ -516,6 +513,7 @@ fn mount_slot<R: Routable>(
     ephemeral_underlay: bool,
     snapshot_bytes: Option<&[u8]>,
     renderer: &RouteRenderer<R>,
+    hide_mode: SuspendedHideMode,
     edge_swipe_enabled: bool,
     gesture: BackGestureState,
     wrap_devtools: fn(&R, AnyView) -> AnyView,
@@ -527,6 +525,7 @@ fn mount_slot<R: Routable>(
         .create_detached_group(parent, container_group);
 
     let mode = LocalSignal::new_in_scope(wrapper_scope, initial_mode);
+    let keep_hint = route.keep_alive();
     let route_for_mount = route.clone();
 
     in_scope(wrapper_scope, || {
@@ -534,6 +533,7 @@ fn mount_slot<R: Routable>(
             .style(move || match mode.get() {
                 SlotDisplayMode::Active => {
                     let mut s = TypedStyle::new()
+                        .display(Display::Flex)
                         .position_relative()
                         .width_pct(100.0)
                         .height_pct(100.0)
@@ -546,16 +546,22 @@ fn mount_slot<R: Routable>(
                     }
                     s
                 }
-                SlotDisplayMode::Suspended => TypedStyle::new()
-                    .position_absolute()
-                    .inset_top_px(0.0)
-                    .inset_right_px(0.0)
-                    .inset_bottom_px(0.0)
-                    .inset_left_px(0.0)
-                    .visibility(Visibility::Hidden)
-                    .pointer_events_none(),
+                SlotDisplayMode::Suspended => match hide_mode {
+                    SuspendedHideMode::DisplayNone => TypedStyle::new()
+                        .display(Display::None)
+                        .pointer_events_none(),
+                    SuspendedHideMode::VisibilityHidden => TypedStyle::new()
+                        .position_absolute()
+                        .inset_top_px(0.0)
+                        .inset_right_px(0.0)
+                        .inset_bottom_px(0.0)
+                        .inset_left_px(0.0)
+                        .visibility(Visibility::Hidden)
+                        .pointer_events_none(),
+                },
                 SlotDisplayMode::SwipeUnderlay => {
                     let mut s = TypedStyle::new()
+                        .display(Display::Flex)
                         .position_absolute()
                         .inset_top_px(0.0)
                         .inset_right_px(0.0)
@@ -583,16 +589,12 @@ fn mount_slot<R: Routable>(
             wrapper = wrapper.child(Node::new().style(move || {
                 if mode.get() != SlotDisplayMode::SwipeUnderlay {
                     return TypedStyle::new()
-                        .position_absolute()
-                        .inset_top_px(0.0)
-                        .inset_right_px(0.0)
-                        .inset_bottom_px(0.0)
-                        .inset_left_px(0.0)
-                        .visibility(Visibility::Hidden)
+                        .display(Display::None)
                         .pointer_events_none();
                 }
                 let alpha = (gesture.visual().scrim_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
                 TypedStyle::new()
+                    .display(Display::Flex)
                     .position_absolute()
                     .inset_top_px(0.0)
                     .inset_right_px(0.0)
@@ -617,6 +619,7 @@ fn mount_slot<R: Routable>(
         mode,
         last_used_tick,
         ephemeral_underlay,
+        keep_hint,
     })
 }
 

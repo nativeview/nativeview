@@ -4,7 +4,10 @@
 use std::rc::Rc;
 
 use nativeview_abi::ScrollEvent;
-use nativeview_reactive::Signal;
+use nativeview_reactive::{
+    create_effect_with_payload_in_scope, current_scope_id, on_activate_in_scope, untrack, Signal,
+    Trigger,
+};
 use nativeview_store::{NodeId, NvTable};
 use nativeview_style::{
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
@@ -15,7 +18,7 @@ use nativeview_tables::tables::{
     OverscrollBehavior, Scroll, ScrollAxes, Scrollbars,
 };
 
-use crate::context::MountCx;
+use crate::context::{with_mount_cx, MountCx};
 use crate::events::TypedEventModifier;
 use crate::modifier::Modifier;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
@@ -287,6 +290,40 @@ impl Modifier for ScrollProps {
                     }
                 });
             }
+            let scope = current_scope_id();
+            let restore_trigger = Trigger::new_in_scope(scope);
+            on_activate_in_scope(scope, move || {
+                restore_trigger.notify();
+            });
+            let mut initialized = false;
+            create_effect_with_payload_in_scope(scope, move |payload| {
+                restore_trigger.track();
+                if !initialized {
+                    initialized = true;
+                    return;
+                }
+                let (rx, ry) = saved_offset.peek();
+                if !rx.is_finite() || !ry.is_finite() || (rx <= 0.0 && ry <= 0.0) {
+                    return;
+                }
+                untrack(|| {
+                    let _ = with_mount_cx(payload, |cx| {
+                        if !cx.tx.store().is_live(node) {
+                            return;
+                        }
+                        let next_seq = cx
+                            .tx
+                            .store()
+                            .try_row::<Scroll>(node)
+                            .map_or(1, |sc| sc.requested_scroll_seq().wrapping_add(1).max(1));
+                        cx.tx
+                            .edit::<Scroll>(node)
+                            .requested_scroll_x(Some(rx.max(0.0)))
+                            .requested_scroll_y(Some(ry.max(0.0)))
+                            .requested_scroll_seq(next_seq);
+                    });
+                });
+            });
             TypedEventModifier::<Scroll> {
                 event: ScrollEvent::Scroll,
                 listener: Rc::new(move |ev_cx| {

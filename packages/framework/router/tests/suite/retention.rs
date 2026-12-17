@@ -158,13 +158,11 @@ fn keep_stack_suspends_without_display_none_evicts_lru_and_rehydrates() {
     });
     let _ = surface.reconcile(FrameId(2));
 
-    // Page(1) stays mounted (Suspended), never disposed, never display: none.
+    // Page(1) stays mounted (Suspended), never disposed, hidden via `Display::None` by default.
     assert_eq!(disposes.get(), 0);
     let p1_node = surface.store().find_by_test_id("page-1").expect("page-1 suspended");
     let p1_wrapper = surface.store().parent(p1_node).expect("wrapper");
-    let vis = surface.store().try_row::<Visual>(p1_wrapper).unwrap();
-    assert_eq!(vis.visibility(), Visibility::Hidden);
-    assert_ne!(
+    assert_eq!(
         surface
             .store()
             .try_row::<nativeview_tables::tables::Layout>(p1_wrapper)

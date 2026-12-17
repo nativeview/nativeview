@@ -223,6 +223,10 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
         self.inner.poll_work(waker)
     }
 
+    fn notify_memory_pressure(&mut self, level: nativeview_abi::MemoryPressureLevel) {
+        self.inner.surface_mut().notify_memory_pressure(level);
+    }
+
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let _enter = self.inner.surface().runtime().enter();
         S::measure(self.inner.surface_mut(), constraints)

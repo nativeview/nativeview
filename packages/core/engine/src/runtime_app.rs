@@ -99,6 +99,10 @@ pub trait RuntimeApp {
         false
     }
 
+    /// Delivers an OS memory-pressure level onto the UI owner thread so in-surface caches can
+    /// dehydrate or evict entries cleanly.
+    fn notify_memory_pressure(&mut self, _level: nativeview_abi::MemoryPressureLevel) {}
+
     /// Installs the runtime's single coalesced [`WakeBridge`] so async tasks wake the host loop
     /// directly without double-layered wake latches.
     ///

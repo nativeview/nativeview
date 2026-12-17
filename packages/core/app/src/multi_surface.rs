@@ -520,6 +520,10 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
         self.inner.tick_demand(now_ms)
     }
 
+    fn notify_memory_pressure(&mut self, level: nativeview_abi::MemoryPressureLevel) {
+        self.inner.surface_mut().notify_memory_pressure(level);
+    }
+
     fn install_tick_hooks(&mut self, hooks: &mut nativeview_engine::TickHookRegistrar<'_>) {
         let _enter = self.inner.surface().runtime().enter();
         A::install_tick_hooks(self.inner.surface_mut(), hooks);
