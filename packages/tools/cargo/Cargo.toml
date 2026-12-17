@@ -10,6 +10,10 @@ description = "Cargo workspace-root discovery and `--message-format=json` compil
 keywords = ["nativeview", "cargo", "build", "artifact"]
 categories = ["development-tools::build-utils"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 serde_json = { workspace = true }
 
