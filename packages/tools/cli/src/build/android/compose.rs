@@ -62,80 +62,47 @@ pub(crate) fn compose_project_dir(target_dir: &Path, lib_name: &str) -> PathBuf 
     target_dir.join("nv-apps").join(lib_name).join("android-compose")
 }
 
+/// The standard Android pack, relative to the SDK root.
+const STANDARD_ANDROID_PACK: &str = "packages/packs/standard-android";
+
+/// The pack's composite builds `(SDK-relative dir, build name)`, read from its own
+/// `settings.gradle.kts` (the single list of the leaves it bundles), then the pack itself. Gradle
+/// does not include builds transitively, so an application including the pack lists them all.
+pub(crate) fn standard_android_pack_builds(sdk_root: &Path) -> Result<Vec<(String, String)>, String> {
+    let path = sdk_root.join(STANDARD_ANDROID_PACK).join("settings.gradle.kts");
+    let text = fs::read_to_string(&path).map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+    let mut builds = parse_pack_include_builds(&text);
+    if builds.is_empty() {
+        return Err(format!("no `includeBuild(\"../../…\") {{ name = \"…\" }}` lines in '{}'", path.display()));
+    }
+    builds.push((STANDARD_ANDROID_PACK.to_owned(), "nativeview-standard-android".to_owned()));
+    Ok(builds)
+}
+
+/// `includeBuild("../../<rel>") { name = "<name>" }` lines of a pack's settings, as
+/// `("packages/<rel>", "<name>")`.
+pub(crate) fn parse_pack_include_builds(settings: &str) -> Vec<(String, String)> {
+    settings
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim().strip_prefix("includeBuild(\"../../")?;
+            let (rel, rest) = rest.split_once('"')?;
+            let name = rest.split_once("name = \"")?.1.split_once('"')?.0;
+            Some((format!("packages/{rel}"), name.to_owned()))
+        })
+        .collect()
+}
+
 /// Renders `settings.gradle.kts` `includeBuild`ing `packages/packs/standard-android` plus its
-/// transitive core/backend/module builds and (when `"camera"` is in `host_modules`)
+/// composite builds ([`standard_android_pack_builds`]) and (when `"camera"` is in `host_modules`)
 /// `packages/modules/camera/android`.
 pub(crate) fn render_compose_settings_gradle(
     sdk_root: &Path,
     lib_name: &str,
     has_camera: bool,
-) -> String {
+) -> Result<String, String> {
     let project_name = escape_kotlin_str(&format!("{}-android", lib_name.replace('_', "-")));
-    let included = [
-        ("packages/core/host-java", "nativeview-host-java"),
-        ("packages/backends/android", "nativeview-backend-android"),
-        ("packages/backends/compose", "nativeview-backend-compose"),
-        ("packages/modules/app-scene/android", "nativeview-app-scene-android"),
-        ("packages/modules/blur/android", "nativeview-blur-android"),
-        ("packages/modules/blur/compose", "nativeview-blur-compose"),
-        ("packages/modules/button/android", "nativeview-button-android"),
-        ("packages/modules/button/compose", "nativeview-button-compose"),
-        ("packages/modules/canvas/android", "nativeview-canvas-android"),
-        ("packages/modules/canvas/compose", "nativeview-canvas-compose"),
-        ("packages/modules/charts/android", "nativeview-charts-android"),
-        ("packages/modules/charts/compose", "nativeview-charts-compose"),
-        ("packages/modules/checkbox/android", "nativeview-checkbox-android"),
-        ("packages/modules/checkbox/compose", "nativeview-checkbox-compose"),
-        ("packages/modules/clipboard/android", "nativeview-clipboard-android"),
-        ("packages/modules/color-picker/android", "nativeview-color-picker-android"),
-        ("packages/modules/color-picker/compose", "nativeview-color-picker-compose"),
-        ("packages/modules/date-picker/android", "nativeview-date-picker-android"),
-        ("packages/modules/date-picker/compose", "nativeview-date-picker-compose"),
-        ("packages/modules/date-text/android", "nativeview-date-text-android"),
-        ("packages/modules/date-text/compose", "nativeview-date-text-compose"),
-        ("packages/modules/filesystem/android", "nativeview-filesystem-android"),
-        ("packages/modules/gauge/android", "nativeview-gauge-android"),
-        ("packages/modules/gauge/compose", "nativeview-gauge-compose"),
-        ("packages/modules/gpu-canvas/android", "nativeview-gpu-canvas-android"),
-        ("packages/modules/gpu-canvas/compose", "nativeview-gpu-canvas-compose"),
-        ("packages/modules/haptics/android", "nativeview-haptics-android"),
-        ("packages/modules/haptics/compose", "nativeview-haptics-compose"),
-        ("packages/modules/image/android", "nativeview-image-android"),
-        ("packages/modules/image/compose", "nativeview-image-compose"),
-        ("packages/modules/linking/android", "nativeview-linking-android"),
-        ("packages/modules/media-fit/android", "nativeview-media-fit-android"),
-        ("packages/modules/native-component/android", "nativeview-native-component-android"),
-        ("packages/modules/native-component/compose", "nativeview-native-component-compose"),
-        ("packages/modules/progress/android", "nativeview-progress-android"),
-        ("packages/modules/progress/compose", "nativeview-progress-compose"),
-        ("packages/modules/secure-store/android", "nativeview-secure-store-android"),
-        ("packages/modules/segmented-control/android", "nativeview-segmented-control-android"),
-        ("packages/modules/segmented-control/compose", "nativeview-segmented-control-compose"),
-        ("packages/modules/select/android", "nativeview-select-android"),
-        ("packages/modules/select/compose", "nativeview-select-compose"),
-        ("packages/modules/shader/android", "nativeview-shader-android"),
-        ("packages/modules/shader/compose", "nativeview-shader-compose"),
-        ("packages/modules/share/android", "nativeview-share-android"),
-        ("packages/modules/slider/android", "nativeview-slider-android"),
-        ("packages/modules/slider/compose", "nativeview-slider-compose"),
-        ("packages/modules/splash/android", "nativeview-splash-android"),
-        ("packages/modules/stepper/android", "nativeview-stepper-android"),
-        ("packages/modules/stepper/compose", "nativeview-stepper-compose"),
-        ("packages/modules/svg/android", "nativeview-svg-android"),
-        ("packages/modules/svg/compose", "nativeview-svg-compose"),
-        ("packages/modules/system-env/android", "nativeview-system-env-android"),
-        ("packages/modules/text-input/android", "nativeview-text-input-android"),
-        ("packages/modules/text-input/compose", "nativeview-text-input-compose"),
-        ("packages/modules/time-picker/android", "nativeview-time-picker-android"),
-        ("packages/modules/time-picker/compose", "nativeview-time-picker-compose"),
-        ("packages/modules/toggle/android", "nativeview-toggle-android"),
-        ("packages/modules/toggle/compose", "nativeview-toggle-compose"),
-        ("packages/modules/video/android", "nativeview-video-android"),
-        ("packages/modules/video/compose", "nativeview-video-compose"),
-        ("packages/modules/web-auth/android", "nativeview-web-auth-android"),
-        ("packages/modules/webview/android", "nativeview-webview-android"),
-        ("packages/packs/standard-android", "nativeview-standard-android"),
-    ];
+    let included = standard_android_pack_builds(sdk_root)?;
     let mut out = format!(
         "pluginManagement {{\n\
          \x20   repositories {{\n\
@@ -155,7 +122,7 @@ pub(crate) fn render_compose_settings_gradle(
          \n\
          rootProject.name = \"{project_name}\"\n\n",
     );
-    for (rel, build_name) in included {
+    for (rel, build_name) in &included {
         let dir = escape_kotlin_str(&sdk_root.join(rel).display().to_string());
         out.push_str(&format!("includeBuild(\"{dir}\") {{ name = \"{build_name}\" }}\n"));
     }
@@ -172,7 +139,7 @@ pub(crate) fn render_compose_settings_gradle(
              }}\n",
         ));
     }
-    out
+    Ok(out)
 }
 
 /// Renders `build.gradle.kts` for the synthesized `com.android.application` project.
@@ -483,7 +450,7 @@ pub(crate) fn synthesize_compose_project(
 
     write_if_changed(
         &settings_gradle,
-        &render_compose_settings_gradle(sdk_root, &info.lib_name, has_camera),
+        &render_compose_settings_gradle(sdk_root, &info.lib_name, has_camera)?,
     )?;
     write_if_changed(
         &build_gradle,

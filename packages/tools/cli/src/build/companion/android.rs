@@ -84,8 +84,8 @@ pub(crate) fn render_companion_android_manifest(
 
 /// Renders `settings.gradle.kts` for the Android Companion Compose application, including
 /// `packages/framework/companion/android` and its Android capability module builds.
-pub(crate) fn render_companion_compose_settings_gradle(sdk_root: &Path, lib_name: &str) -> String {
-    let mut out = render_compose_settings_gradle(sdk_root, lib_name, false);
+pub(crate) fn render_companion_compose_settings_gradle(sdk_root: &Path, lib_name: &str) -> Result<String, String> {
+    let mut out = render_compose_settings_gradle(sdk_root, lib_name, false)?;
     let extra_builds = [
         ("packages/modules/camera/android", "nativeview-camera-android"),
         ("packages/modules/media-picker/android", "nativeview-media-picker-android"),
@@ -97,7 +97,7 @@ pub(crate) fn render_companion_compose_settings_gradle(sdk_root: &Path, lib_name
         let dir = escape_kotlin_str(&sdk_root.join(rel).display().to_string());
         out.push_str(&format!("includeBuild(\"{dir}\") {{ name = \"{build_name}\" }}\n"));
     }
-    out
+    Ok(out)
 }
 
 /// Renders `build.gradle.kts` for the Android Companion Compose application depending on
@@ -155,7 +155,7 @@ pub(crate) fn synthesize_companion_compose_project(
 
     write_if_changed(
         &settings_gradle,
-        &render_companion_compose_settings_gradle(sdk_root, &info.lib_name),
+        &render_companion_compose_settings_gradle(sdk_root, &info.lib_name)?,
     )?;
     write_if_changed(
         &build_gradle,

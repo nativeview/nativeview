@@ -29,6 +29,7 @@ object NvStandardAndroidComponents {
         .register(io.github.nativeview.modules.time_picker.compose.NvTimePickerComposeComponent()).register(io.github.nativeview.modules.stepper.compose.NvStepperComposeComponent())
         .register(io.github.nativeview.modules.gpu_canvas.compose.NvGpuSurfaceComposeComponent())
         .register(io.github.nativeview.modules.nativecomponent.compose.NvNativeComponentComposeComponent())
+        .register(io.github.nativeview.modules.context_menu.compose.NvContextMenuComposeComponent())
         .apply { if (videoHost != null) register(NvVideoComposeComponent(videoHost)) }
 
     @JvmOverloads
@@ -54,6 +55,7 @@ object NvStandardAndroidComponents {
         .register(io.github.nativeview.modules.time_picker.NvTimePickerAndroidComponent()).register(io.github.nativeview.modules.stepper.NvStepperAndroidComponent())
         .register(io.github.nativeview.modules.gpu_canvas.NvGpuSurfaceAndroidComponent())
         .register(io.github.nativeview.modules.nativecomponent.NvNativeComponentAndroidComponent())
+        .register(io.github.nativeview.modules.context_menu.NvContextMenuAndroidComponent())
         .apply {
             if (webViewHost != null) register(NvWebViewAndroidComponent(webViewHost))
             if (videoHost != null) register(NvVideoAndroidComponent(videoHost))

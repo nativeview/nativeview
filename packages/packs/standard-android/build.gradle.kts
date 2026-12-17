@@ -63,6 +63,8 @@ dependencies {
     api("io.github.nativeview:nativeview-clipboard-android")
     api("io.github.nativeview:nativeview-color-picker-android")
     api("io.github.nativeview:nativeview-color-picker-compose")
+    api("io.github.nativeview:nativeview-context-menu-android")
+    api("io.github.nativeview:nativeview-context-menu-compose")
     api("io.github.nativeview:nativeview-date-picker-android")
     api("io.github.nativeview:nativeview-date-picker-compose")
     api("io.github.nativeview:nativeview-date-text-android")

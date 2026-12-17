@@ -39,6 +39,8 @@ if (gradle.parent == null) {
     includeBuild("../../modules/clipboard/android") { name = "nativeview-clipboard-android" }
     includeBuild("../../modules/color-picker/android") { name = "nativeview-color-picker-android" }
     includeBuild("../../modules/color-picker/compose") { name = "nativeview-color-picker-compose" }
+    includeBuild("../../modules/context-menu/android") { name = "nativeview-context-menu-android" }
+    includeBuild("../../modules/context-menu/compose") { name = "nativeview-context-menu-compose" }
     includeBuild("../../modules/date-picker/android") { name = "nativeview-date-picker-android" }
     includeBuild("../../modules/date-picker/compose") { name = "nativeview-date-picker-compose" }
     includeBuild("../../modules/date-text/android") { name = "nativeview-date-text-android" }

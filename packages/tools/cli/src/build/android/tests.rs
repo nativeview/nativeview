@@ -13,7 +13,7 @@ use super::bundle::{
 };
 use super::compose::{
     escape_properties_path, render_compose_build_gradle, render_compose_main_activity,
-    render_compose_settings_gradle, synthesize_compose_project,
+    parse_pack_include_builds, render_compose_settings_gradle, standard_android_pack_builds, synthesize_compose_project,
 };
 use super::run::{
     android_am_start_args, android_launch_component, extract_pair_token, extract_pair_ws_port,
@@ -322,8 +322,24 @@ fn adb_device_selection_and_am_start_validation() {
 }
 
 #[test]
+fn pack_include_builds_parse_from_pack_settings() {
+    let settings = "if (gradle.parent == null) {\n    includeBuild(\"../../core/host-java\") { name = \"nativeview-host-java\" }\n    // includeBuild(\"x\")\n    includeBuild(\"../../modules/context-menu/compose\") { name = \"nativeview-context-menu-compose\" }\n}\n";
+    assert_eq!(
+        parse_pack_include_builds(settings),
+        vec![
+            ("packages/core/host-java".to_owned(), "nativeview-host-java".to_owned()),
+            ("packages/modules/context-menu/compose".to_owned(), "nativeview-context-menu-compose".to_owned()),
+        ]
+    );
+    let missing = standard_android_pack_builds(Path::new("/nonexistent-nv-sdk")).unwrap_err();
+    assert!(missing.contains("settings.gradle.kts"), "got: {missing}");
+}
+
+#[test]
 fn synthesizes_compose_gradle_projects_for_base_and_camera_apps() {
-    let sdk = Path::new("/opt/nv-sdk");
+    // The SDK is this checkout: the includes come from the pack's own `settings.gradle.kts`.
+    let sdk_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
+    let sdk = sdk_root.as_path();
     let android_sdk = Path::new("/opt/android-sdk");
 
     let base_manifest = NvManifest::parse_toml(
@@ -341,7 +357,9 @@ android = "compose"
     .unwrap();
     let base_info = ManifestAppInfo::new("nativeview-example-app-scene-demo", "0.1.0", "nativeview_app_scene_demo");
 
-    let base_settings = render_compose_settings_gradle(sdk, &base_info.lib_name, false);
+    let base_settings = render_compose_settings_gradle(sdk, &base_info.lib_name, false)
+        .unwrap()
+        .replace(&sdk.display().to_string(), "/opt/nv-sdk");
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/backends/compose\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/image/android\") { name = \"nativeview-image-android\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/image/compose\") { name = \"nativeview-image-compose\" }"));
@@ -366,6 +384,8 @@ android = "compose"
         "packages/modules/video/android",
         "packages/modules/video/compose",
         "packages/modules/webview/android",
+        "packages/modules/context-menu/android",
+        "packages/modules/context-menu/compose",
     ] {
         assert!(base_settings.contains(rel), "missing transitive includeBuild: {rel}");
     }
