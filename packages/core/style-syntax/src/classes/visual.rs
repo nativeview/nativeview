@@ -7,6 +7,8 @@ use crate::classes::utility::{
     StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TrackingValue,
     UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
 };
+use nativeview_tables::tables::{ListStylePosition, ListStyleType};
+
 use crate::css::value::parse_css_length;
 use crate::css::{CssLength, LengthUnit};
 use crate::error::StyleSyntaxError;
@@ -19,6 +21,14 @@ pub(crate) fn try_parse_visual(
 ) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
     if let Some(decl) = match_static_visual_keyword(raw) {
         return Ok(Some(decl));
+    }
+
+    // Arbitrary list marker style (`list-[upper-roman]`).
+    if let Some(inner) = raw.strip_prefix("list-[").and_then(|r| r.strip_suffix(']')) {
+        return match ListStyleType::parse(inner) {
+            Some(kind) => Ok(Some(UtilityDecl::ListStyleType(kind))),
+            None => Err(StyleSyntaxError::new(span, format!("unknown list style `{inner}` in `{raw}` (expected a list-style-type keyword such as `upper-roman`)"))),
+        };
     }
 
     // Background color (`bg-*`)
@@ -154,6 +164,12 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "lowercase" => UtilityDecl::TextTransform(TextTransformKind::Lowercase),
         "capitalize" => UtilityDecl::TextTransform(TextTransformKind::Capitalize),
         "normal-case" => UtilityDecl::TextTransform(TextTransformKind::None),
+        // List markers
+        "list-none" => UtilityDecl::ListStyleType(ListStyleType::None),
+        "list-disc" => UtilityDecl::ListStyleType(ListStyleType::Disc),
+        "list-decimal" => UtilityDecl::ListStyleType(ListStyleType::Decimal),
+        "list-inside" => UtilityDecl::ListStylePosition(ListStylePosition::Inside),
+        "list-outside" => UtilityDecl::ListStylePosition(ListStylePosition::Outside),
         // Whitespace
         "whitespace-normal" => UtilityDecl::WhiteSpace(WhiteSpaceKind::Normal),
         "whitespace-nowrap" => UtilityDecl::WhiteSpace(WhiteSpaceKind::NoWrap),

@@ -384,6 +384,16 @@ pub struct Accessibility {
     /// Optional `aria-level` (`1..=6`; `None` = unset).
     #[effect(semantics, realize)]
     pub level: Option<u8>,
+    /// Whether a [`AriaRole::List`] is ordered (`<ol>` instead of `<ul>`).
+    #[effect(semantics, realize)]
+    pub ordered: bool,
+    /// Whether a [`AriaRole::List`] counts down (`<ol reversed>`).
+    #[effect(semantics)]
+    pub reversed: bool,
+    /// Counter value of a [`AriaRole::List`]'s first item (`<ol start>`; `None` = `1`, or the
+    /// item count when reversed).
+    #[effect(semantics)]
+    pub list_start: Option<i32>,
     /// Whether this dialog/container is modal (`aria-modal`).
     #[effect(semantics, realize)]
     pub modal: bool,
@@ -459,10 +469,9 @@ pub struct Accessibility {
 }
 
 const _: () = {
-    // `has_popup` (3 bits), `current` (3 bits), `multiline` (1 bit), `read_only` (1 bit), and
-    // `required` (1 bit) pack into the existing `semantics` bitfield word alongside the other ARIA
-    // flags/enums and `Option<f32>` presence bits (30 <= 32 bits) — 0 extra words (12 words total).
-    assert!(Accessibility::DESC.defaults.len() == 12);
+    // ARIA flags/enums, list `ordered` / `reversed` and the `Option` presence bits pack into
+    // bitfield words; `list_start` adds one `i32` word (13 words total).
+    assert!(Accessibility::DESC.defaults.len() == 13);
 };
 
 /// Element identity & test automation handles (`testID`, DOM `id`, `slot`).

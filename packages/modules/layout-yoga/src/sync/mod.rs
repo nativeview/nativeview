@@ -6,7 +6,8 @@ mod delta;
 use nativeview_engine::InteractionTracker;
 use nativeview_layout::{MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Direction, Display, Layout, Scroll, Visual};
+use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
+use nativeview_tables::tables::{Direction, Display, Layout, ListStylePosition, Scroll, Visual};
 
 use crate::ffi::{
     encode_display, NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_apply_layout,
@@ -88,6 +89,19 @@ impl YogaLayoutEngine {
         ext.display = encode_display(eff_display);
         if !hidden_node && !is_contents && hoisted_overlay {
             ext.position_mode = 1;
+        }
+        if !hidden_node
+            && is_list_marker(store, id)
+            && resolve_inherited_list_style(store, id).position == ListStylePosition::Outside
+        {
+            // An outside `::marker` hangs before its item's inline-start edge, on the first line
+            // (the same box `StyleCascade::effective_box` and the Taffy engine give it).
+            ext.position_mode = 1;
+            (ext.top_tag, ext.top_val, ext.bottom_tag) = (1, 0.0, 0);
+            let rtl = self.resolved_rtl.get(id.index()).copied().unwrap_or(false);
+            let (hang, free) = ((2, 100.0), (0, 0.0));
+            ((ext.left_tag, ext.left_val), (ext.right_tag, ext.right_val)) =
+                if rtl { (hang, free) } else { (free, hang) };
         }
         // SAFETY: `entry.yg_node` is a valid Yoga node owned by `self.nodes`.
         unsafe {

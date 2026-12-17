@@ -33,6 +33,31 @@ pub(crate) enum LowerTarget {
     Patch,
 }
 
+/// Lowers one class: `marker:` classes style list markers (only text colors apply), every other
+/// class lowers through [`lower_utility`].
+pub(crate) fn lower_class(
+    target: TokenStream,
+    decl: &UtilityDecl,
+    kind: LowerTarget,
+    themed: bool,
+    span: Span,
+    marker: bool,
+) -> syn::Result<TokenStream> {
+    if !marker {
+        return lower_utility(target, decl, kind, themed, span);
+    }
+    match decl {
+        UtilityDecl::TextColor(c) => {
+            let col = lower_color(c, themed, span)?;
+            Ok(quote! { #target.marker_color(#col) })
+        }
+        _ => Err(syn::Error::new(
+            span,
+            "`marker:` only supports text colors (e.g. `marker:text-sky-500`)",
+        )),
+    }
+}
+
 /// Appends builder calls lowering `decl` onto `target` (`TypedStyle` or `PendingStylePatch`).
 pub(crate) fn lower_utility(
     target: TokenStream,
@@ -338,6 +363,16 @@ pub(crate) fn lower_utility(
         UtilityDecl::TextDecoration(td) => {
             let d = text_decoration_tokens(*td);
             quote! { #target.text_decoration(#d) }
+        }
+        UtilityDecl::ListStyleType(kind) => {
+            let ms = quote! { ::nativeview_style::__macro_support::ListStyleType };
+            let ident = syn::Ident::new(&format!("{kind:?}"), span);
+            quote! { #target.list_style_type(#ms::#ident) }
+        }
+        UtilityDecl::ListStylePosition(position) => {
+            let ms = quote! { ::nativeview_style::__macro_support::ListStylePosition };
+            let ident = syn::Ident::new(&format!("{position:?}"), span);
+            quote! { #target.list_style_position(#ms::#ident) }
         }
         UtilityDecl::TextTransform(tt) => {
             let t = text_transform_tokens(*tt);

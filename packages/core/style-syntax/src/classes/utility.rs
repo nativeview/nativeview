@@ -176,6 +176,10 @@ pub enum UtilityDecl {
     TextDecoration(TextDecorationKind),
     /// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
     TextTransform(TextTransformKind),
+    /// List marker counter style (`list-none`, `list-disc`, `list-decimal`, `list-[upper-roman]`).
+    ListStyleType(nativeview_tables::tables::ListStyleType),
+    /// List marker placement (`list-inside`, `list-outside`).
+    ListStylePosition(nativeview_tables::tables::ListStylePosition),
     /// Whitespace handling (`whitespace-*`).
     WhiteSpace(WhiteSpaceKind),
     /// Word break (`break-normal`, `break-words`, `break-all`).

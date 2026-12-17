@@ -38,6 +38,8 @@ pub enum Variant {
     Environment(EnvironmentVariant),
     /// Entry-transition `@starting-style` variant (`starting:opacity-0`, `starting:scale-95`).
     Starting,
+    /// List item markers (`marker:text-sky-500`, CSS `::marker`); only marker colors apply.
+    Marker,
 }
 
 /// Live interactive pseudo-state variant.
@@ -408,6 +410,7 @@ pub fn classify_static_variant(raw: &str) -> Option<Variant> {
         "pointer-fine" => Variant::Environment(EnvironmentVariant::PointerFine),
         // Entry transition (@starting-style)
         "starting" => Variant::Starting,
+        "marker" => Variant::Marker,
         _ => return None,
     };
     Some(v)

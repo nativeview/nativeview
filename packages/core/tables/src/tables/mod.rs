@@ -10,10 +10,12 @@ pub mod box_shadow;
 pub mod drag_drop;
 pub mod interaction;
 pub mod layout;
+pub mod list_marker;
 pub mod overlay;
 pub mod resources;
 pub mod responsive;
 pub mod scroll;
+pub mod text;
 pub mod text_transform;
 pub mod visual;
 
@@ -53,18 +55,17 @@ pub use scroll::{
     OverscrollBehavior, Scroll, ScrollAxes, ScrollChildIndex, ScrollMut, ScrollRef, Scrollbars,
     compute_fading_edge_extents, fading_edge_mask_stops,
 };
+pub use list_marker::{GeneratedText, ListStylePosition, ListStyleType, MarkerPart};
+pub use text::{
+    FontStyle, OverflowWrap, TextAlign, TextContent, TextContentMut, TextContentRef,
+    TextDecoration, TextTransform, Typography, TypographyMut, TypographyRef, UserSelect,
+    VerticalAlign, WhiteSpace, WordBreak, resolve_inherited_font, resolve_inherited_font_explicit,
+    resolve_inherited_font_or_override, resolve_inherited_font_variations,
+};
 pub use visual::{
-    CornerCurve, FontStyle,
-    Isolation,
-    OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow,
-    OverflowWrap, TextAlign, TextContent, TextContentMut, TextContentRef,
-    TextDecoration, TextTransform, Transform, TransformMut, TransformRef, TransformValue,
-    Typography,
-    TypographyMut, TypographyRef, UserSelect,
-    VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace, WordBreak,
-    is_translucent_opacity, outline_outset_extent, resolve_inherited_font,
-    resolve_inherited_font_explicit, resolve_inherited_font_or_override,
-    resolve_inherited_font_variations,
+    CornerCurve, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, Transform,
+    TransformMut, TransformRef, TransformValue, Visibility, Visual, VisualMut, VisualRef,
+    is_translucent_opacity, outline_outset_extent,
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};

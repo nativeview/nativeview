@@ -5,6 +5,7 @@ use nativeview_abi::{NodeId, NV_PARAGRAPH_NONE};
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeStore, NvTable, ResourceId};
 use nativeview_tables::tables::Typography;
+use nativeview_tables::tables::list_marker::is_counted_list_item;
 
 use crate::measure::ResolvedTextStyle;
 use crate::responsive::text::ResponsiveTextEnv;
@@ -290,6 +291,22 @@ impl ParagraphStore {
                 self.remove_paragraph_span(store, id, push_list);
             }
             self.lift_to_paragraph(store, id, push_list);
+        }
+
+        // List numbering: items added, removed, moved, hidden or re-roled, or a list's start /
+        // direction changed, shift every marker of that list.
+        self.marker_lists.clear();
+        for &parent in &changes.children {
+            if store.is_live(parent)
+                && store.children(parent).iter().any(|&c| is_counted_list_item(store, c))
+            {
+                self.dirty_list_markers(store, parent, push_list);
+            }
+        }
+        for &id in &changes.touched {
+            if store.is_live(id) {
+                self.dirty_markers_around(store, id, push_list);
+            }
         }
 
         if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {

@@ -11,6 +11,7 @@ use nativeview_tables::tables::{
     WhiteSpace, WordBreak,
 };
 
+use crate::paragraph::marker::ResolvedListStyle;
 use crate::paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
     heuristic_paragraph_run_bounds,
@@ -57,6 +58,8 @@ pub struct TextStyle<F> {
     pub max_lines: u32,
     /// Inherited OpenType variable-font axis resource id (`nv.res.font_variations`, `NONE` = normal).
     pub font_variations: ResourceId,
+    /// Inherited list marker style (only list marker nodes read it).
+    pub list: ResolvedListStyle,
 }
 
 /// A node's resolved font family: where it lives in the store plus the `xxh64` of its text.
@@ -108,6 +111,7 @@ impl<F: Default> Default for TextStyle<F> {
             vertical_align: VerticalAlign::Baseline,
             max_lines: 0,
             font_variations: ResourceId::NONE,
+            list: ResolvedListStyle::default(),
         }
     }
 }
@@ -133,6 +137,7 @@ impl<F> TextStyle<F> {
             vertical_align: self.vertical_align,
             max_lines: self.max_lines,
             font_variations: self.font_variations,
+            list: self.list,
         }
     }
 
@@ -172,6 +177,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.vertical_align == other.vertical_align
             && self.max_lines == other.max_lines
             && self.font_variations == other.font_variations
+            && self.list.measure_eq(&other.list)
     }
 
     /// `true` when all typography fields (including paint-only `color`, `text_align`,
@@ -182,6 +188,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.color == other.color
             && self.text_align == other.text_align
             && self.text_decoration == other.text_decoration
+            && self.list.color == other.list.color
     }
 }
 
@@ -279,6 +286,7 @@ pub fn resolve_inherited_text(
     if t.is_font_variations_explicit() {
         parent.font_variations = t.font_variations();
     }
+    parent.list.inherit(store, &t);
     parent
 }
 

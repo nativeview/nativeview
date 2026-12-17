@@ -18,7 +18,7 @@ use crate::style_layers::dim_to_length;
 use crate::tables::{
     AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction,
     Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation,
-    JustifyContent, Layout, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    JustifyContent, Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     PointerCaptureMode, PointerEvents, Scroll, TextAlign, TextDecoration, TextTransform,
     TouchAction, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
 };
@@ -187,6 +187,12 @@ pub trait StylePatchExt: Sized {
         text_decoration(decoration: TextDecoration) => Typography::TEXT_DECORATION, decoration;
         /// Sets `Typography::text_transform`.
         text_transform(transform: TextTransform) => Typography::TEXT_TRANSFORM, transform;
+        /// Sets `Typography::list_style_type`.
+        list_style_type(kind: ListStyleType) => Typography::LIST_STYLE_TYPE, kind;
+        /// Sets `Typography::list_style_position`.
+        list_style_position(position: ListStylePosition) => Typography::LIST_STYLE_POSITION, position;
+        /// Sets `Typography::marker_color`.
+        marker_color(color: ColorRgba) => Typography::MARKER_COLOR, Some(Rgba::from(color));
         /// Sets `Typography::user_select`.
         user_select(mode: UserSelect) => Typography::USER_SELECT, mode;
         /// Sets `Interaction::cursor`.

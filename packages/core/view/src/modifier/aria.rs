@@ -43,6 +43,12 @@ pub struct AriaProps {
     pub role: Option<OptProp<AriaRole>>,
     /// Heading or tree-item hierarchical level (`aria-level`).
     pub level: Option<OptProp<u8>>,
+    /// Whether a list is ordered (`<ol>` instead of `<ul>`).
+    pub ordered: Option<Prop<bool>>,
+    /// Whether an ordered list counts down (`<ol reversed>`).
+    pub reversed: Option<Prop<bool>>,
+    /// Counter value of a list's first item (`<ol start>`).
+    pub list_start: Option<OptProp<i32>>,
     /// Whether an overlay/dialog is modal (`aria-modal`).
     pub modal: Option<Prop<bool>>,
     /// Live-region politeness setting (`aria-live`).
@@ -117,6 +123,28 @@ impl AriaProps {
     #[inline]
     pub fn level<M>(mut self, v: impl IntoOptProp<u8, M>) -> Self {
         self.level = Some(v.into_opt_prop());
+        self
+    }
+
+    /// Marks a list as ordered (`<ol>`).
+    #[inline]
+    pub fn ordered<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.ordered = Some(v.into_prop());
+        self
+    }
+
+    /// Makes a list count down (`<ol reversed>`).
+    #[inline]
+    pub fn reversed<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.reversed = Some(v.into_prop());
+        self
+    }
+
+    /// Sets the counter value of a list's first item (`<ol start>`; `None` = `1`, or the item
+    /// count when reversed).
+    #[inline]
+    pub fn list_start<M>(mut self, v: impl IntoOptProp<i32, M>) -> Self {
+        self.list_start = Some(v.into_opt_prop());
         self
     }
 
@@ -447,6 +475,15 @@ impl Modifier for AriaProps {
         bind_opt_prop(cx, node, self.level, |tx, n, v| {
             let lvl = v.filter(|&x| x > 0);
             tx.edit::<Accessibility>(n).level(lvl);
+        });
+        bind_prop(cx, node, self.ordered, |tx, n, v| {
+            tx.edit::<Accessibility>(n).ordered(v);
+        });
+        bind_prop(cx, node, self.reversed, |tx, n, v| {
+            tx.edit::<Accessibility>(n).reversed(v);
+        });
+        bind_opt_prop(cx, node, self.list_start, |tx, n, v| {
+            tx.edit::<Accessibility>(n).list_start(v);
         });
         bind_prop(cx, node, self.modal, |tx, n, v| {
             tx.edit::<Accessibility>(n).modal(v);

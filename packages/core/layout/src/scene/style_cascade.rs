@@ -16,6 +16,8 @@ use nativeview_tables::interaction::{InteractionState, visit_state_rules_in_casc
 pub(crate) use nativeview_tables::interaction::state_rules_of;
 use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
+use nativeview_tables::tables::ListStylePosition;
 use nativeview_tables::tables::{
     Accessibility, AriaTriState, ContainerType, Direction, Display, Interaction, Isolation, Layout,
     LayoutRef, Overflow, Position, Scroll, Transform as TransformTable,
@@ -496,10 +498,19 @@ impl EffectiveBox {
         if show_on_hidden || is_closed_overlay(store, id) {
             return Self::FORCED_HIDDEN;
         }
-        let (display, position, container_type) = layout.map_or(
+        let (mut display, mut position, container_type) = layout.map_or(
             (Display::default(), Position::Static, ContainerType::Normal),
             |l| (l.display(), l.position(), l.container_type()),
         );
+        if is_list_marker(store, id) {
+            // `::marker`: no box without a marker; outside markers leave the item's flow.
+            let list = resolve_inherited_list_style(store, id);
+            if !list.has_marker() {
+                display = Display::None;
+            } else if list.position == ListStylePosition::Outside {
+                position = Position::Absolute;
+            }
+        }
         Self { display, position, container_type, forced_hidden: false }
     }
 

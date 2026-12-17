@@ -12,7 +12,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use analyze::{is_pure_semantic_classes, is_static_classes, ClassifiedVariants};
-use lower::{lower_utility, LowerTarget};
+use lower::{lower_class, LowerTarget};
 use transition_lower::lower_starting_utility;
 
 /// Entrypoint for the `tw!("...")` proc-macro.
@@ -234,7 +234,7 @@ fn emit_group_stmt(
         let mask = cv.state_mask_tokens();
         let mut patch_expr = quote! { __nv_patch };
         for cls in items {
-            patch_expr = lower_utility(patch_expr, &cls.utility, LowerTarget::Patch, themed, span)?;
+            patch_expr = lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
         }
         return Ok(quote! {
             __nv_style = __nv_style.on_state_with(#mask, |__nv_patch| #patch_expr);
@@ -245,7 +245,7 @@ fn emit_group_stmt(
         let cq = cv.container_query_tokens();
         let mut patch_expr = quote! { __nv_patch };
         for cls in items {
-            patch_expr = lower_utility(patch_expr, &cls.utility, LowerTarget::Patch, themed, span)?;
+            patch_expr = lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
         }
         return if let Some(ref name) = cv.container_name {
             Ok(quote! {
@@ -262,7 +262,7 @@ fn emit_group_stmt(
         let mq = cv.media_query_tokens();
         let mut patch_expr = quote! { __nv_patch };
         for cls in items {
-            patch_expr = lower_utility(patch_expr, &cls.utility, LowerTarget::Patch, themed, span)?;
+            patch_expr = lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
         }
         return Ok(quote! {
             __nv_style = __nv_style.at_with(#mq, |__nv_patch| #patch_expr);
@@ -272,7 +272,7 @@ fn emit_group_stmt(
     // Unconditional base declarations.
     let mut style_expr = quote! { __nv_style };
     for cls in items {
-        style_expr = lower_utility(style_expr, &cls.utility, LowerTarget::Style, themed, span)?;
+        style_expr = lower_class(style_expr, &cls.utility, LowerTarget::Style, themed, span, cv.is_marker)?;
     }
     Ok(quote! {
         __nv_style = #style_expr;

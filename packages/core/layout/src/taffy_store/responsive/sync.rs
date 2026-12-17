@@ -8,7 +8,8 @@ use nativeview_abi::define_bitflags;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
-use nativeview_tables::tables::{Layout as NvLayout, Responsive};
+use nativeview_tables::tables::list_marker::is_list_marker;
+use nativeview_tables::tables::{Accessibility, AriaRole, Layout as NvLayout, Responsive};
 
 use crate::scene::{state_rules_patch_box, state_rules_patch_transform};
 
@@ -31,7 +32,7 @@ define_bitflags! {
     /// What a node's rows and rules (in force or not) may make it, kept per slot in sync with the
     /// store so hot layout reads are O(1).
     #[derive(Default)]
-    pub(crate) struct NodeStyleFlags(u8) {
+    pub(crate) struct NodeStyleFlags(u16) {
         /// Has a `Responsive` row.
         const RESPONSIVE = 1 << 0;
         /// Is, or through a rule may become, a query container.
@@ -50,6 +51,10 @@ define_bitflags! {
         const HAS_STATE_TRANSFORM = 1 << 6;
         /// Has a non-empty `Responsive::anchor_target` (in-tree positioned element anchoring).
         const ANCHORED = 1 << 7;
+        /// A list item (`AriaRole::ListItem` box): the containing block of its marker.
+        const LIST_ITEM = 1 << 8;
+        /// A list marker box (`GeneratedText::ListMarker`), absolutely positioned when outside.
+        const LIST_MARKER = 1 << 9;
     }
 }
 
@@ -63,8 +68,17 @@ impl NodeStyleFlags {
             flags.set(Self::ANCHORED, resp.has_anchor_target());
         }
         flags.set(Self::CONTAINER, node_may_be_container(store, id));
-        flags.set(Self::OUT_OF_FLOW, node_may_be_out_of_flow(store, id));
         let box_node = store.is_live(id) && !store.is_inline(id);
+        let marker = box_node && is_list_marker(store, id);
+        flags.set(Self::LIST_MARKER, marker);
+        flags.set(
+            Self::LIST_ITEM,
+            box_node
+                && store
+                    .try_row::<Accessibility>(id)
+                    .is_some_and(|a| a.role() == Some(AriaRole::ListItem)),
+        );
+        flags.set(Self::OUT_OF_FLOW, marker || node_may_be_out_of_flow(store, id));
         flags.set(Self::HAS_STATE_BOX_PATCH, box_node && state_rules_patch_box(store, id));
         flags.set(Self::RELAYOUT_BOUNDARY, node_may_be_relayout_boundary(store, id));
         flags.set(Self::HAS_CQ_UNIT, node_has_cq_unit(store, id));
@@ -516,7 +530,7 @@ impl TaffyStoreLayout {
         changes: &nativeview_store::ChangeSet,
     ) {
         use nativeview_store::NvTable as _;
-        use nativeview_tables::tables::{DebugId, Interaction, Scroll, Visual};
+        use nativeview_tables::tables::{DebugId, Interaction, Scroll, TextContent, Visual};
         for &id in &changes.removed {
             let idx = id.index();
             if idx < self.style_flags.len() {
@@ -558,6 +572,24 @@ impl TaffyStoreLayout {
             for &id in &layout_td.detached {
                 if store.is_live(id) {
                     self.sync_node_responsive_counters(store, id);
+                }
+            }
+        }
+        // A role flip to / from `ListItem` or a node becoming a list marker changes containing
+        // blocks and marker boxes.
+        for slot in [Accessibility::slot(), TextContent::slot()] {
+            let Some(td) = changes.table(slot) else { continue };
+            for &id in td.nodes.iter().chain(&td.detached) {
+                let idx = id.index();
+                if !store.is_live(id) || idx >= self.style_flags.len() {
+                    continue;
+                }
+                let list_bits = NodeStyleFlags::LIST_ITEM | NodeStyleFlags::LIST_MARKER;
+                let was = self.style_flags[idx] & list_bits;
+                self.sync_node_responsive_counters(store, id);
+                if self.style_flags[idx] & list_bits != was {
+                    self.layout_dirty = true;
+                    self.full_layout_needed = true;
                 }
             }
         }

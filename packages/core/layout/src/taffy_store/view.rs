@@ -162,6 +162,8 @@ impl<'s> LayoutView<'s> {
         flags.set(StyleViewFlags::ROOT_FILLS_VIEWPORT, self.root_fills_viewport);
         flags.set(StyleViewFlags::RTL, self.resolved_rtl[i]);
         flags.set(StyleViewFlags::HAS_TRANSFORM, has_tf);
+        flags.set(StyleViewFlags::LIST_ITEM, node_flags.contains(NodeStyleFlags::LIST_ITEM));
+        flags.set(StyleViewFlags::LIST_MARKER, node_flags.contains(NodeStyleFlags::LIST_MARKER));
         StyleView {
             store: self.store,
             source,

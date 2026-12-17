@@ -39,6 +39,8 @@ pub(crate) struct ClassifiedVariants {
     pub(crate) states: Vec<StateFlag>,
     /// Entry-transition `@starting-style` prefix (`starting:*`).
     pub(crate) is_starting: bool,
+    /// `marker:` (CSS `::marker`): the class styles list item markers.
+    pub(crate) is_marker: bool,
     /// Set when contradictory mutually-exclusive variants appear on the same class
     /// (for example `rtl:ltr:` or `motion-reduce:motion-safe:`).
     pub(crate) impossible: bool,
@@ -130,6 +132,7 @@ impl ClassifiedVariants {
                     }
                 },
                 Variant::Starting => out.is_starting = true,
+                Variant::Marker => out.is_marker = true,
             }
         }
 
@@ -413,6 +416,8 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::TextAlign(_)
         | UtilityDecl::TextDecoration(_)
         | UtilityDecl::TextTransform(_)
+        | UtilityDecl::ListStyleType(_)
+        | UtilityDecl::ListStylePosition(_)
         | UtilityDecl::WhiteSpace(_)
         | UtilityDecl::WordBreak(_)
         | UtilityDecl::Truncate
@@ -577,6 +582,9 @@ pub(crate) fn is_pure_semantic_classes(
             continue;
         }
         if cv.needs_theme_or_env() {
+            return false;
+        }
+        if cv.is_marker {
             return false;
         }
         if utility_is_static(&cls.utility) {

@@ -152,6 +152,7 @@ pub fn single_run_text_style<'a>(
         vertical_align: VerticalAlign::from_word(u32::from(run.vertical_align)),
         max_lines: view.max_lines,
         font_variations: nativeview_store::ResourceId(run.font_variations),
+        list: Default::default(),
     }
 }
 

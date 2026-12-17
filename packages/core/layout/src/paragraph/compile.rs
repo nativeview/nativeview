@@ -18,6 +18,8 @@ use nativeview_tables::tables::{
     TextTransform, Visual, WhiteSpace,
 };
 
+use nativeview_tables::tables::list_marker::is_list_marker;
+
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
 use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
 use crate::responsive::PassPatches;
@@ -74,12 +76,26 @@ impl ParagraphStore {
         };
         let root_hidden_inline = resolve_effective_visibility_hidden(store, &root_cascade, pid);
 
+        // A list marker (`::marker`) shows its item's counter on one line in the marker color,
+        // never text-transformed (CSS markers ignore `text-transform`).
+        let marker = is_list_marker(store, pid);
+        if marker {
+            root_style.white_space = WhiteSpace::NoWrap;
+            root_style.text_transform = TextTransform::None;
+            if let Some(color) = root_style.list.color {
+                root_style.color = color;
+            }
+        }
         let children = store.children(pid);
         let single_run_fast =
-            children.is_empty() && root_style.text_transform == TextTransform::None;
+            !marker && children.is_empty() && root_style.text_transform == TextTransform::None;
         self.scratch_variations.clear();
         let mut var_hasher = Xxh64Hasher::new(0x5041_5241_4656_4152);
         var_hasher.update(&root_style.font_variations.raw().to_le_bytes());
+        if marker {
+            // Outside vs inside moves the marker box: relayout even when the text is unchanged.
+            var_hasher.update(&[1 + root_style.list.position as u8]);
+        }
 
         let (span_text_off, span_text_len, use_store_slab, para_flags) = if single_run_fast {
             self.scratch_runs.clear();
@@ -118,30 +134,36 @@ impl ParagraphStore {
 
             if let Some(tc) = store.try_row::<TextContent>(pid) {
                 let own_text = tc.text();
-                if !own_text.is_empty() {
+                if marker || !own_text.is_empty() {
                     let off = self.scratch_text.len() as u32;
-                    root_style
-                        .text_transform
-                        .write_transformed(own_text, &mut self.scratch_text);
+                    if marker {
+                        self.write_marker_text(store, pid, &root_style.list);
+                    } else {
+                        root_style
+                            .text_transform
+                            .write_transformed(own_text, &mut self.scratch_text);
+                    }
                     let len = (self.scratch_text.len() as u32).saturating_sub(off);
-                    let (fv_off, fv_len) = push_run_variations(
-                        store,
-                        root_style.font_variations,
-                        &mut self.scratch_variations,
-                        &mut var_hasher,
-                    );
-                    let run = build_text_run(
-                        off,
-                        len,
-                        pid,
-                        &root_style,
-                        Rgba::TRANSPARENT,
-                        false,
-                        root_hidden_inline,
-                        fv_off,
-                        fv_len,
-                    );
-                    self.scratch_runs.push(run);
+                    if len > 0 {
+                        let (fv_off, fv_len) = push_run_variations(
+                            store,
+                            root_style.font_variations,
+                            &mut self.scratch_variations,
+                            &mut var_hasher,
+                        );
+                        let run = build_text_run(
+                            off,
+                            len,
+                            pid,
+                            &root_style,
+                            Rgba::TRANSPARENT,
+                            false,
+                            root_hidden_inline,
+                            fv_off,
+                            fv_len,
+                        );
+                        self.scratch_runs.push(run);
+                    }
                 }
             }
 

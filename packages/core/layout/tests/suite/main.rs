@@ -24,6 +24,7 @@ mod inline_overlay_mount;
 mod inspector_zero_alloc;
 mod layering;
 mod leaf_measure_hook;
+mod list_markers;
 mod paragraph_invariants;
 mod pointer_resolve;
 mod scroll;

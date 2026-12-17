@@ -4,6 +4,7 @@ mod anchor;
 mod class;
 mod fast_lanes;
 mod fast_ops;
+mod list;
 
 use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
@@ -24,6 +25,7 @@ use crate::view::{AnyView, View};
 
 #[doc(hidden)]
 pub use self::fast_ops::FastOp;
+pub use self::list::{ListItem, ListMarker, OrderedList, UnorderedList};
 use self::fast_ops::{flush_reactive_fast_batch, ElementOp, ReactiveFastBatch};
 
 /// Static, required-reactive, or optional-reactive style slot on [`ElementCore`].

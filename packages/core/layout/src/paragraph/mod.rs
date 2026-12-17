@@ -3,6 +3,7 @@
 //! UTF-8 text slabs with O(1) `owner_paragraph` lift and split `layout_hash` / `paint_hash`.
 
 mod compile;
+pub mod marker;
 pub mod measure;
 pub mod measure_cache;
 mod sync;
@@ -96,6 +97,9 @@ pub struct ParagraphStore {
     pub(super) scratch_variations: Vec<NvFontVariationAxis>,
     pub(super) dfs_stack: Vec<InlineDfsFrame>,
     pub(super) subtree_stack: Vec<NodeId>,
+    /// Lists whose markers were queued this sync (deduplicates renumbering).
+    pub(super) marker_lists: Vec<NodeId>,
+    pub(super) marker_memo: marker::MarkerMemo,
 }
 
 impl Default for ParagraphStore {
@@ -128,6 +132,8 @@ impl Default for ParagraphStore {
             scratch_variations: Vec::new(),
             dfs_stack: Vec::new(),
             subtree_stack: Vec::new(),
+            marker_lists: Vec::new(),
+            marker_memo: marker::MarkerMemo::default(),
         }
     }
 }

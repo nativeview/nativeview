@@ -134,7 +134,7 @@ pub use modifier::{
     Modifier, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
     TableFnModifier, WhenModifier, WhenTableModifier,
 };
-pub use node::{LeafNode, Node, Text, TextView};
+pub use node::{LeafNode, ListItem, ListMarker, Node, OrderedList, Text, TextView, UnorderedList};
 pub use prop::{
     markers, style_markers, IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp,
     IntoTextProp, OptProp, OptTextProp, Prop, TextProp,
@@ -189,7 +189,9 @@ pub mod prelude {
         merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
         Modifier, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,
     };
-    pub use crate::node::{LeafNode, Node, Text, TextView};
+    pub use crate::node::{
+        LeafNode, ListItem, ListMarker, Node, OrderedList, Text, TextView, UnorderedList,
+    };
     pub use crate::prop::{
         IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp, IntoTextProp, OptProp,
         OptTextProp, Prop, TextProp,

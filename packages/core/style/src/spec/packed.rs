@@ -362,6 +362,9 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
     if let Some(td) = style.text_decoration { patch.set(Typography::TEXT_DECORATION, td); }
     if let Some(tt) = style.text_transform { patch.set(Typography::TEXT_TRANSFORM, tt); }
     if let Some(us) = style.user_select { patch.set(Typography::USER_SELECT, us); }
+    if !style.pack_list(&mut patch) {
+        pure = false;
+    }
 
     if let Some(tf) = style.transform {
         patch.set(Transform::TRANSLATE_X, tf.translate_x);

@@ -37,6 +37,10 @@ define_bitflags! {
         const RTL = 1 << 3;
         /// Non-identity resolved `Transform` (base -> `@media` -> `@container` -> `StateRules`).
         const HAS_TRANSFORM = 1 << 4;
+        /// A list item: the containing block of its absolutely positioned (outside) marker.
+        const LIST_ITEM = 1 << 5;
+        /// A list marker box (`GeneratedText::ListMarker`).
+        const LIST_MARKER = 1 << 6;
     }
 }
 
@@ -285,13 +289,27 @@ impl CoreStyle for StyleView<'_> {
         let has_tf =
             !self.is_hidden() && !is_contents && self.flags.contains(StyleViewFlags::HAS_TRANSFORM);
         ContainingBlockClaims {
-            absolute: has_tf || is_open_ov || self.position().is_positioned(),
+            absolute: has_tf
+                || is_open_ov
+                || self.position().is_positioned()
+                || self.flags.contains(StyleViewFlags::LIST_ITEM),
             fixed: has_tf || is_open_ov,
         }
     }
 
     #[inline]
     fn inset(&self) -> Rect<LengthPercentageAuto> {
+        if self.flags.contains(StyleViewFlags::LIST_MARKER)
+            && self.effective.position == NvPosition::Absolute
+        {
+            // An outside marker hangs before its item's inline-start edge, on the first line.
+            let (left, right) = if self.rtl() {
+                (LengthPercentageAuto::percent(1.0), LengthPercentageAuto::auto())
+            } else {
+                (LengthPercentageAuto::auto(), LengthPercentageAuto::percent(1.0))
+            };
+            return Rect { top: LengthPercentageAuto::length(0.0), right, bottom: LengthPercentageAuto::auto(), left };
+        }
         let l = self.layout();
         if !self.is_hoisted_open_overlay()
             && matches!(self.effective.position, NvPosition::Static | NvPosition::Sticky)

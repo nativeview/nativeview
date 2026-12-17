@@ -159,6 +159,7 @@ pub(crate) fn apply_patch_to_resolved_text_style(
     if !pv.has_table::<Typography>() {
         return;
     }
+    style.list.apply_patch(pv);
     if let Some(c) = pv.get_prop(Typography::COLOR) {
         style.color = c;
     }
