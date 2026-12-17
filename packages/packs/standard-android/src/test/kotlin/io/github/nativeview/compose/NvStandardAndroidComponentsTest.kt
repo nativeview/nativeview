@@ -196,8 +196,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(23, compose.size)
-        assertEquals(23, android.size())
+        assertEquals(24, compose.size)
+        assertEquals(24, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
@@ -573,7 +573,7 @@ class NvStandardAndroidComponentsTest {
         val vidHost = AndroidVideoHost(context)
         try {
             val fullAndroid = NvStandardAndroidComponents.androidRegistry(webViewHost = wvHost, videoHost = vidHost)
-            assertEquals(25, fullAndroid.size())
+            assertEquals(26, fullAndroid.size())
         } finally {
             wvHost.close()
             vidHost.close()
