@@ -122,6 +122,9 @@ fn scalar_continuous_radius_takes_the_squircle_fallback() {
     assert!(css.contains("border:2px solid transparent;--nv-bs-bc:#0a141e;position:relative;clip-path:shape(from 24px 0px"), "{css}");
     assert!(css.contains("border-radius:24px;corner-shape:squircle;}"), "{css}");
     assert!(css.contains("@supports (corner-shape:squircle){") && css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"), "{css}");
+    // Without `corner-shape` the clip is the shape: the background must not be rounded inside the
+    // squircle's squarer corners.
+    assert!(css.contains("@supports not (corner-shape:squircle){") && css.contains("{border-radius:0px;}"), "{css}");
     // Circular corners keep the plain CSS border radius.
     assert!(css.contains("{border-radius:24px;}"), "{css}");
 }

@@ -187,7 +187,8 @@ pub(crate) fn write_border_color(store: &NodeStore, id: NodeId, v: VisualRef<'_>
     }
 }
 
-/// Pushes the `@supports` native upgrade rule in `@layer nv-s` for a
+/// Pushes the `@supports` native upgrade rule (and its `@supports not` fallback rule) in
+/// `@layer nv-s` for a
 /// [`BoxShapeWebTier::CustomHybrid`] node, bordered or not: browsers painting the shape natively
 /// show the border in [`BORDER_COLOR_VAR`] (also when a state rule adds the width) and drop the
 /// fallback `clip-path` the shape emitted (kept when it is an explicit `Visual::clip_path`).
@@ -213,7 +214,17 @@ pub(crate) fn push_border_shape_supports_rule(
     };
     let cls = format_plugin_class(naming, "nv-bs-", &[cond.as_bytes(), b"\0", decls.as_bytes()]);
     if allow_new || has_rule(&cls) { out.push_supports_class_rule(cls, cond, decls.to_owned()); }
+    if vis.clip_path().is_none() {
+        // Without native support the fallback clip is the shape: a CSS `border-radius` would round
+        // the background inside corners the clip keeps (any corner squarer than `round`).
+        let fallback = format!("not {cond}");
+        let cls = format_plugin_class(naming, "nv-bsf-", &[fallback.as_bytes(), b"\0", FALLBACK_DECLS.as_bytes()]);
+        if allow_new || has_rule(&cls) { out.push_supports_class_rule(cls, &fallback, FALLBACK_DECLS.to_owned()); }
+    }
 }
+
+/// Declarations of a custom-shaped node in browsers without the native shape support.
+const FALLBACK_DECLS: &str = "border-radius:0px;";
 
 /// Writes `--nv-bs-bc:<color>;` and, for a bordered `position: static` node, the
 /// `position:relative;` the vector border overlay anchors to, for a

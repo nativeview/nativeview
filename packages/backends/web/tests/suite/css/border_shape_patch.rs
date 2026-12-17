@@ -88,9 +88,11 @@ fn supports_upgrade_doubles_its_class_on_every_shaped_node() {
         assert_eq!(classes[0], classes[1]);
         upgrades += 1;
     }
-    // Scoop and bevel share one `(corner-shape:scoop)` upgrade class; the heterogeneous cutout has
-    // no native equivalent and relies on the WASM overlay.
-    assert_eq!(upgrades, 1, "one upgrade per distinct condition/decls pair:\n{css}");
+    // Scoop and bevel share one `(corner-shape:scoop)` upgrade class and one `not` fallback class
+    // (square background under the clip); the heterogeneous cutout has no native equivalent and
+    // relies on the WASM overlay.
+    assert_eq!(upgrades, 2, "one upgrade and one fallback per distinct condition/decls pair:\n{css}");
+    assert!(css.contains("@supports not (corner-shape:scoop){") && css.contains("{border-radius:0px;}"), "{css}");
     // The structural `.n*` rules (single class) appear before and after; specificity decides.
     assert!(css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"), "{css}");
 }
