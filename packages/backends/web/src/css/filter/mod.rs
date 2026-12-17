@@ -1,7 +1,8 @@
 //! CSS `filter` / `backdrop-filter` values from `Visual::filter` / `Visual::backdrop_filter`
 //! lists. CSS functions are emitted as is, so the browser renders and transitions them natively;
-//! a raw 4×5 [`Filter::Matrix`] becomes an SVG `feColorMatrix` filter referenced through an inline
-//! `data:` URL (sRGB, like the CSS shorthand functions).
+//! functions CSS has no shorthand for (a raw 4×5 [`Filter::Matrix`], dilate / erode, directional
+//! blur, drop shadows with a spread) become SVG filter primitives in an inline `data:` URL
+//! (`svg.rs`, sRGB like the CSS shorthand functions).
 
 use nativeview_abi::num::write_f32;
 use nativeview_abi::ColorRgba;
@@ -59,7 +60,8 @@ pub fn write_filter_value(list: &FilterList, out: &mut String) {
                 out.push_str("deg)");
                 continue;
             }
-            Filter::DropShadow { x, y, blur, color } => {
+            Filter::DropShadow { .. } if svg::write_svg_function(f, out) => continue,
+            Filter::DropShadow { x, y, blur, color, .. } => {
                 out.push_str("drop-shadow(");
                 write_px(x, out);
                 out.push(' ');
@@ -71,15 +73,8 @@ pub fn write_filter_value(list: &FilterList, out: &mut String) {
                 out.push(')');
                 continue;
             }
-            Filter::Matrix(m) => {
-                out.push_str("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='m' color-interpolation-filters='sRGB'%3E%3CfeColorMatrix values='");
-                for (k, c) in m.0.iter().enumerate() {
-                    if k > 0 {
-                        out.push(' ');
-                    }
-                    write_f32(out, *c);
-                }
-                out.push_str("'/%3E%3C/filter%3E%3C/svg%3E#m\")");
+            Filter::Matrix(_) | Filter::Dilate { .. } | Filter::Erode { .. } | Filter::DirectionalBlur { .. } => {
+                svg::write_svg_function(f, out);
                 continue;
             }
         };
@@ -114,6 +109,8 @@ pub fn write_filter_res_decl(store: &NodeStore, prop: FilterProperty, id: Resour
     };
     write_filter_decl(prop, &list, reset, out);
 }
+
+mod svg;
 
 #[cfg(test)]
 mod tests;

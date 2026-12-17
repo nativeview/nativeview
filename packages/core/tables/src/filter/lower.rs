@@ -14,8 +14,8 @@ pub enum FilterStage {
     },
     /// Color matrix on unpremultiplied sRGB; its output is clamped to `0..=1`.
     Matrix(ColorMatrix),
-    /// The input's alpha silhouette, blurred by `sigma`, offset by `(dx, dy)`, tinted `color`,
-    /// drawn under the input.
+    /// The input's alpha silhouette, grown by `spread` (dilate `> 0`, erode `< 0`), blurred by
+    /// `sigma`, offset by `(dx, dy)`, tinted `color`, drawn under the input.
     DropShadow {
         /// Horizontal offset.
         dx: f32,
@@ -23,8 +23,26 @@ pub enum FilterStage {
         dy: f32,
         /// Standard deviation (`>= 0`).
         sigma: f32,
+        /// Silhouette growth in logical pixels.
+        spread: f32,
         /// Straight shadow color (`a > 0`).
         color: Rgba,
+    },
+    /// Morphology: the maximum (`erode == false`) or minimum of each `rx` by `ry` neighborhood.
+    Morphology {
+        /// Erode instead of dilate.
+        erode: bool,
+        /// Horizontal radius (`>= 0`).
+        rx: f32,
+        /// Vertical radius (`>= 0`).
+        ry: f32,
+    },
+    /// One-dimensional Gaussian blur along `angle_deg` with deviation `sigma` (`> 0`).
+    DirectionalBlur {
+        /// Standard deviation along the direction.
+        sigma: f32,
+        /// Direction in degrees (`0` = horizontal).
+        angle_deg: f32,
     },
 }
 
@@ -87,14 +105,18 @@ impl FilterStages {
     }
 
     /// The largest distance, in logical pixels, a stage can move paint outside the input's
-    /// bounds (`3σ` per blur, `|offset| + 3σ` per shadow), summed over the chain: the paint
-    /// outset a renderer adds to a filtered node's bounds.
+    /// bounds (`3σ` per blur, `|offset| + 3σ + spread` per shadow, the radius per dilate),
+    /// summed over the chain: the paint outset a renderer adds to a filtered node's bounds.
     #[must_use]
     pub fn paint_outset(&self) -> f32 {
         self.as_slice().iter().fold(0.0, |acc, s| match *s {
             FilterStage::Blur { sigma } => acc + 3.0 * sigma,
-            FilterStage::DropShadow { dx, dy, sigma, .. } => acc + dx.abs().max(dy.abs()) + 3.0 * sigma,
-            FilterStage::Matrix(_) => acc,
+            FilterStage::DropShadow { dx, dy, sigma, spread, .. } => {
+                acc + dx.abs().max(dy.abs()) + 3.0 * sigma + spread.max(0.0)
+            }
+            FilterStage::Morphology { erode: false, rx, ry } => acc + rx.max(ry),
+            FilterStage::DirectionalBlur { sigma, .. } => acc + 3.0 * sigma,
+            FilterStage::Matrix(_) | FilterStage::Morphology { erode: true, .. } => acc,
         })
     }
 }
@@ -114,7 +136,14 @@ impl FilterList {
                 Filter::Blur(sigma) if sigma > 0.0 => FilterStage::Blur { sigma },
                 Filter::Blur(_) => continue,
                 Filter::DropShadow { color, .. } if color.a() == 0 => continue,
-                Filter::DropShadow { x, y, blur, color } => FilterStage::DropShadow { dx: x, dy: y, sigma: blur, color },
+                Filter::DropShadow { x, y, blur, spread, color } => {
+                    FilterStage::DropShadow { dx: x, dy: y, sigma: blur, spread, color }
+                }
+                Filter::Dilate { x, y } | Filter::Erode { x, y } if x == 0.0 && y == 0.0 => continue,
+                Filter::Dilate { x, y } => FilterStage::Morphology { erode: false, rx: x, ry: y },
+                Filter::Erode { x, y } => FilterStage::Morphology { erode: true, rx: x, ry: y },
+                Filter::DirectionalBlur { blur, .. } if blur == 0.0 => continue,
+                Filter::DirectionalBlur { angle, blur } => FilterStage::DirectionalBlur { sigma: blur, angle_deg: angle },
                 _ => {
                     let Some(m) = f.color_matrix().filter(|m| !m.is_identity()) else { continue };
                     if let Some(FilterStage::Matrix(prev)) = out.last_mut()

@@ -8,8 +8,12 @@
 //! - [`NV_FILTER_STAGE_BLUR`]: `f0` = Gaussian standard deviation in logical pixels.
 //! - [`NV_FILTER_STAGE_MATRIX`]: `f0..f19` = row-major 4×5 color matrix on unpremultiplied sRGB
 //!   with the bias column in `0..=1` units; the output is clamped to `0..=1`.
-//! - [`NV_FILTER_STAGE_DROP_SHADOW`]: `f0`, `f1` = offset, `f2` = standard deviation, `rgba` =
-//!   straight `r | g << 8 | b << 16 | a << 24` shadow color.
+//! - [`NV_FILTER_STAGE_DROP_SHADOW`]: `f0`, `f1` = offset, `f2` = standard deviation, `f3` =
+//!   spread (silhouette dilate `> 0` / erode `< 0` before the blur), `rgba` = straight
+//!   `r | g << 8 | b << 16 | a << 24` shadow color.
+//! - [`NV_FILTER_STAGE_MORPHOLOGY`]: `f0` = `0` dilate / `1` erode, `f1`, `f2` = x / y radius.
+//! - [`NV_FILTER_STAGE_DIRECTIONAL_BLUR`]: `f0` = standard deviation along the direction, `f1` =
+//!   angle in degrees (`0` = horizontal, `90` = vertical).
 
 use nativeview_abi_macros::abi_consts;
 
@@ -26,6 +30,10 @@ abi_consts! {
     pub const NV_FILTER_STAGE_BLUR: u32 = 1;
     /// Stage kind: 4×5 color matrix (`f0..f19`, row-major, bias in `0..=1`).
     pub const NV_FILTER_STAGE_MATRIX: u32 = 2;
-    /// Stage kind: drop shadow (`f0` dx, `f1` dy, `f2` standard deviation, `rgba` color).
+    /// Stage kind: drop shadow (`f0` dx, `f1` dy, `f2` standard deviation, `f3` spread, `rgba` color).
     pub const NV_FILTER_STAGE_DROP_SHADOW: u32 = 3;
+    /// Stage kind: morphology (`f0` 0 dilate / 1 erode, `f1` x radius, `f2` y radius).
+    pub const NV_FILTER_STAGE_MORPHOLOGY: u32 = 4;
+    /// Stage kind: directional blur (`f0` standard deviation, `f1` angle in degrees).
+    pub const NV_FILTER_STAGE_DIRECTIONAL_BLUR: u32 = 5;
 }

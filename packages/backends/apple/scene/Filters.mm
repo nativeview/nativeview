@@ -10,7 +10,10 @@
 // `layer.backgroundFilters` with `layerUsesCoreImageFilters`; the chain is bracketed by
 // `CILinearToSRGBToneCurve` / `CISRGBToneCurveToLinear` so the matrices run on sRGB values
 // like CSS (Core Image works in linear light).
-// Drop shadows map to the layer shadow (the composited silhouette), the chain's last shadow wins.
+// Drop shadows map to the layer shadow (the composited silhouette), the chain's last shadow wins;
+// a shadow spread is not available there. Morphology and directional blur use Core Image on AppKit
+// (`CIMorphologyRectangleMaximum` / `Minimum`, `CIMotionBlur`); UIKit's `CAFilter` has no such
+// types (`+filterTypes` on iOS 27), so those stages are skipped on UIKit.
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -104,6 +107,16 @@ static NSArray *layer_filters(const FilterStages &stages) {
       [f setValue:[CIVector vectorWithX:m[4] Y:m[9] Z:m[14] W:m[19]] forKey:@"inputBiasVector"];
       [out addObject:f];
       [out addObject:[CIFilter filterWithName:@"CIColorClamp"]];
+    } else if (s.kind == NV_FILTER_STAGE_MORPHOLOGY) {
+      CIFilter *f = [CIFilter filterWithName:s.f[0] == 0.0f ? @"CIMorphologyRectangleMaximum" : @"CIMorphologyRectangleMinimum"];
+      [f setValue:@(2.0f * s.f[1] + 1.0f) forKey:@"inputWidth"];
+      [f setValue:@(2.0f * s.f[2] + 1.0f) forKey:@"inputHeight"];
+      [out addObject:f];
+    } else if (s.kind == NV_FILTER_STAGE_DIRECTIONAL_BLUR) {
+      CIFilter *f = [CIFilter filterWithName:@"CIMotionBlur"];
+      [f setValue:@(s.f[0]) forKey:kCIInputRadiusKey];
+      [f setValue:@(s.f[1] * M_PI / 180.0) forKey:kCIInputAngleKey];
+      [out addObject:f];
     }
   }
   [out addObject:[CIFilter filterWithName:@"CISRGBToneCurveToLinear"]];

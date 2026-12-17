@@ -115,8 +115,8 @@ fn parse_degrees(rest: &str) -> Option<f32> {
 
 fn parse_drop_shadow(rest: &str) -> Option<Filter> {
     if rest == "none" {
-        return Some(Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, color: ColorRgba::TRANSPARENT.into() });
+        return Some(Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: ColorRgba::TRANSPARENT.into() });
     }
     let &(_, y, blur, alpha) = DROP_SHADOW_SCALE.iter().find(|(k, ..)| *k == rest)?;
-    Some(Filter::DropShadow { x: 0.0, y, blur, color: ColorRgba::rgba(0, 0, 0, (alpha * 255.0).round() as u8).into() })
+    Some(Filter::DropShadow { x: 0.0, y, blur, spread: 0.0, color: ColorRgba::rgba(0, 0, 0, (alpha * 255.0).round() as u8).into() })
 }

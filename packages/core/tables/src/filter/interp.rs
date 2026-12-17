@@ -28,15 +28,22 @@ impl Filter {
             (Opacity(a), Opacity(b)) => Opacity(mix(a, b, t)),
             (Saturate(a), Saturate(b)) => Saturate(mix(a, b, t)),
             (Sepia(a), Sepia(b)) => Sepia(mix(a, b, t)),
-            (DropShadow { x: x0, y: y0, blur: b0, color: c0 }, DropShadow { x: x1, y: y1, blur: b1, color: c1 }) => {
-                DropShadow {
-                    x: mix(x0, x1, t),
-                    y: mix(y0, y1, t),
-                    blur: mix(b0, b1, t),
-                    color: lerp_color_premul(ColorRgba::from(c0), ColorRgba::from(c1), t).into(),
-                }
-            }
+            (
+                DropShadow { x: x0, y: y0, blur: b0, spread: s0, color: c0 },
+                DropShadow { x: x1, y: y1, blur: b1, spread: s1, color: c1 },
+            ) => DropShadow {
+                x: mix(x0, x1, t),
+                y: mix(y0, y1, t),
+                blur: mix(b0, b1, t),
+                spread: mix(s0, s1, t),
+                color: lerp_color_premul(ColorRgba::from(c0), ColorRgba::from(c1), t).into(),
+            },
             (Matrix(a), Matrix(b)) => Matrix(a.lerp(&b, t)),
+            (Dilate { x: x0, y: y0 }, Dilate { x: x1, y: y1 }) => Dilate { x: mix(x0, x1, t), y: mix(y0, y1, t) },
+            (Erode { x: x0, y: y0 }, Erode { x: x1, y: y1 }) => Erode { x: mix(x0, x1, t), y: mix(y0, y1, t) },
+            (DirectionalBlur { angle: a0, blur: b0 }, DirectionalBlur { angle: a1, blur: b1 }) => {
+                DirectionalBlur { angle: mix(a0, a1, t), blur: mix(b0, b1, t) }
+            }
             _ => return None,
         })
     }
@@ -66,8 +73,8 @@ impl FilterList {
         for i in 0..n {
             let (from, end) = match (a.get(i), b.get(i)) {
                 (Some(x), Some(y)) => (*x, *y),
-                (Some(x), None) => (*x, x.kind().identity()),
-                (None, Some(y)) => (y.kind().identity(), *y),
+                (Some(x), None) => (*x, x.identity_like()),
+                (None, Some(y)) => (y.identity_like(), *y),
                 (None, None) => unreachable!("i < max(len)"),
             };
             out.push(from.interpolate(&end, t)?);

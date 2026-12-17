@@ -2,12 +2,13 @@
 //! lowered stages, so the Web emits CSS from the functions and every other host reads the stages.
 //!
 //! Words: `[function count, stage count, stage offset]`, functions (tag + params: `1` value for
-//! `blur`..`sepia`, `x, y, blur, rgba` for `drop-shadow`, `20` values for a matrix), then stage
-//! records of `NV_FILTER_STAGE_WORDS` words (`[kind, f0..f19, rgba]`).
+//! `blur`..`sepia`, `x, y, blur, spread, rgba` for `drop-shadow`, `20` values for a matrix, `x, y`
+//! for dilate / erode, `angle, blur` for a directional blur), then stage records of
+//! `NV_FILTER_STAGE_WORDS` words (`[kind, f0..f19, rgba]`).
 
 use nativeview_abi::{
-    Key64, NV_FILTER_HEADER_WORDS, NV_FILTER_STAGE_BLUR, NV_FILTER_STAGE_DROP_SHADOW, NV_FILTER_STAGE_MATRIX,
-    NV_FILTER_STAGE_WORDS,
+    Key64, NV_FILTER_HEADER_WORDS, NV_FILTER_STAGE_BLUR, NV_FILTER_STAGE_DIRECTIONAL_BLUR, NV_FILTER_STAGE_DROP_SHADOW,
+    NV_FILTER_STAGE_MATRIX, NV_FILTER_STAGE_MORPHOLOGY, NV_FILTER_STAGE_WORDS,
 };
 use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 
@@ -23,8 +24,9 @@ pub struct FilterListRes(pub FilterList);
 /// Parameter words following a function's tag.
 const fn param_words(kind: FilterKind) -> usize {
     match kind {
-        FilterKind::DropShadow => 4,
+        FilterKind::DropShadow => 5,
         FilterKind::Matrix => 20,
+        FilterKind::Dilate | FilterKind::Erode | FilterKind::DirectionalBlur => 2,
         _ => 1,
     }
 }
@@ -52,10 +54,12 @@ impl FilterListRes {
                 | Filter::Opacity(v)
                 | Filter::Saturate(v)
                 | Filter::Sepia(v) => out.push(v.to_bits()),
-                Filter::DropShadow { x, y, blur, color } => {
-                    out.extend_from_slice(&[x.to_bits(), y.to_bits(), blur.to_bits(), color.0]);
+                Filter::DropShadow { x, y, blur, spread, color } => {
+                    out.extend_from_slice(&[x.to_bits(), y.to_bits(), blur.to_bits(), spread.to_bits(), color.0]);
                 }
                 Filter::Matrix(m) => out.extend(m.0.iter().map(|v| v.to_bits())),
+                Filter::Dilate { x, y } | Filter::Erode { x, y } => out.extend_from_slice(&[x.to_bits(), y.to_bits()]),
+                Filter::DirectionalBlur { angle, blur } => out.extend_from_slice(&[angle.to_bits(), blur.to_bits()]),
             }
         }
         out[start + 2] = (out.len() - start) as u32;
@@ -72,12 +76,24 @@ impl FilterListRes {
                         *w = v.to_bits();
                     }
                 }
-                FilterStage::DropShadow { dx, dy, sigma, color } => {
+                FilterStage::DropShadow { dx, dy, sigma, spread, color } => {
                     rec[0] = NV_FILTER_STAGE_DROP_SHADOW;
                     rec[1] = dx.to_bits();
                     rec[2] = dy.to_bits();
                     rec[3] = sigma.to_bits();
+                    rec[4] = spread.to_bits();
                     rec[21] = color.0;
+                }
+                FilterStage::Morphology { erode, rx, ry } => {
+                    rec[0] = NV_FILTER_STAGE_MORPHOLOGY;
+                    rec[1] = f32::from(u8::from(erode)).to_bits();
+                    rec[2] = rx.to_bits();
+                    rec[3] = ry.to_bits();
+                }
+                FilterStage::DirectionalBlur { sigma, angle_deg } => {
+                    rec[0] = NV_FILTER_STAGE_DIRECTIONAL_BLUR;
+                    rec[1] = sigma.to_bits();
+                    rec[2] = angle_deg.to_bits();
                 }
             }
             out.extend_from_slice(&rec);
@@ -92,7 +108,7 @@ fn functions_end(words: &[u32], count: usize) -> Option<usize> {
         let kind = FilterKind::from_tag(*words.get(at)?)?;
         let n = param_words(kind);
         let params = words.get(at + 1..at + 1 + n)?;
-        let floats = if kind == FilterKind::DropShadow { &params[..3] } else { params };
+        let floats = if kind == FilterKind::DropShadow { &params[..4] } else { params };
         if !floats.iter().all(|w| f32::from_bits(*w).is_finite()) {
             return None;
         }
@@ -124,7 +140,8 @@ impl FlatResource for FilterListRes {
             match rec[0] {
                 NV_FILTER_STAGE_BLUR => finite(1..2),
                 NV_FILTER_STAGE_MATRIX => finite(1..21),
-                NV_FILTER_STAGE_DROP_SHADOW => finite(1..4),
+                NV_FILTER_STAGE_DROP_SHADOW => finite(1..5),
+                NV_FILTER_STAGE_MORPHOLOGY | NV_FILTER_STAGE_DIRECTIONAL_BLUR => finite(1..4),
                 _ => false,
             }
         })
@@ -173,7 +190,12 @@ impl<'a> FilterListView<'a> {
                 FilterKind::Opacity => Filter::Opacity(v),
                 FilterKind::Saturate => Filter::Saturate(v),
                 FilterKind::Sepia => Filter::Sepia(v),
-                FilterKind::DropShadow => Filter::DropShadow { x: v, y: f(at + 2), blur: f(at + 3), color: Rgba(w[at + 4]) },
+                FilterKind::DropShadow => {
+                    Filter::DropShadow { x: v, y: f(at + 2), blur: f(at + 3), spread: f(at + 4), color: Rgba(w[at + 5]) }
+                }
+                FilterKind::Dilate => Filter::Dilate { x: v, y: f(at + 2) },
+                FilterKind::Erode => Filter::Erode { x: v, y: f(at + 2) },
+                FilterKind::DirectionalBlur => Filter::DirectionalBlur { angle: v, blur: f(at + 2) },
                 FilterKind::Matrix => {
                     let mut m = [0.0; 20];
                     for (k, o) in m.iter_mut().enumerate() {
@@ -203,7 +225,9 @@ impl<'a> FilterListView<'a> {
                     }
                     FilterStage::Matrix(ColorMatrix(m))
                 }
-                _ => FilterStage::DropShadow { dx: f(1), dy: f(2), sigma: f(3), color: Rgba(rec[21]) },
+                NV_FILTER_STAGE_MORPHOLOGY => FilterStage::Morphology { erode: f(1) != 0.0, rx: f(2), ry: f(3) },
+                NV_FILTER_STAGE_DIRECTIONAL_BLUR => FilterStage::DirectionalBlur { sigma: f(1), angle_deg: f(2) },
+                _ => FilterStage::DropShadow { dx: f(1), dy: f(2), sigma: f(3), spread: f(4), color: Rgba(rec[21]) },
             });
         }
         out

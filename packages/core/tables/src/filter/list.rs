@@ -26,7 +26,9 @@ pub enum Filter {
     Saturate(f32),
     /// `sepia(<number>)` (`0..=1`).
     Sepia(f32),
-    /// `drop-shadow(x y blur color)`.
+    /// `drop-shadow(x y blur color)`, plus a `spread` that grows (`> 0`) or shrinks (`< 0`) the
+    /// silhouette before it is blurred (not in CSS `drop-shadow()`; a spread with a zero offset and
+    /// blur in a solid color is a die-cut "sticker" outline).
     DropShadow {
         /// Horizontal offset.
         x: f32,
@@ -34,15 +36,41 @@ pub enum Filter {
         y: f32,
         /// Gaussian standard deviation (`>= 0`).
         blur: f32,
+        /// Silhouette growth in logical pixels (morphological dilate `> 0`, erode `< 0`).
+        spread: f32,
         /// Straight shadow color.
         color: Rgba,
     },
     /// An arbitrary 4×5 color matrix (`feColorMatrix`), not a CSS function.
     Matrix(ColorMatrix),
+    /// Morphological dilate (`feMorphology operator="dilate"`): every pixel takes the maximum of
+    /// its `x` by `y` radius neighborhood, growing shapes.
+    Dilate {
+        /// Horizontal radius (`>= 0`).
+        x: f32,
+        /// Vertical radius (`>= 0`).
+        y: f32,
+    },
+    /// Morphological erode (`feMorphology operator="erode"`): the neighborhood minimum, shrinking
+    /// shapes.
+    Erode {
+        /// Horizontal radius (`>= 0`).
+        x: f32,
+        /// Vertical radius (`>= 0`).
+        y: f32,
+    },
+    /// A one-dimensional Gaussian blur along `angle` (motion blur).
+    DirectionalBlur {
+        /// Direction in degrees (`0` = horizontal, `90` = vertical).
+        angle: f32,
+        /// Standard deviation along the direction (`>= 0`).
+        blur: f32,
+    },
 }
 
 /// The type of a [`Filter`], in Tailwind's composition order (`blur, brightness, contrast,
-/// grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow`, then matrices).
+/// grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow`), then the non-CSS
+/// functions (matrix, dilate, erode, directional blur).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FilterKind {
@@ -68,6 +96,12 @@ pub enum FilterKind {
     DropShadow = 10,
     /// [`Filter::Matrix`].
     Matrix = 11,
+    /// [`Filter::Dilate`].
+    Dilate = 12,
+    /// [`Filter::Erode`].
+    Erode = 13,
+    /// [`Filter::DirectionalBlur`].
+    DirectionalBlur = 14,
 }
 
 impl FilterKind {
@@ -86,6 +120,9 @@ impl FilterKind {
             9 => Self::Sepia,
             10 => Self::DropShadow,
             11 => Self::Matrix,
+            12 => Self::Dilate,
+            13 => Self::Erode,
+            14 => Self::DirectionalBlur,
             _ => return None,
         })
     }
@@ -103,8 +140,11 @@ impl FilterKind {
             Self::Opacity => Filter::Opacity(1.0),
             Self::Saturate => Filter::Saturate(1.0),
             Self::Sepia => Filter::Sepia(0.0),
-            Self::DropShadow => Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, color: Rgba::TRANSPARENT },
+            Self::DropShadow => Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: Rgba::TRANSPARENT },
             Self::Matrix => Filter::Matrix(ColorMatrix::IDENTITY),
+            Self::Dilate => Filter::Dilate { x: 0.0, y: 0.0 },
+            Self::Erode => Filter::Erode { x: 0.0, y: 0.0 },
+            Self::DirectionalBlur => Filter::DirectionalBlur { angle: 0.0, blur: 0.0 },
         }
     }
 }
@@ -130,6 +170,20 @@ impl Filter {
             Self::Sepia(_) => FilterKind::Sepia,
             Self::DropShadow { .. } => FilterKind::DropShadow,
             Self::Matrix(_) => FilterKind::Matrix,
+            Self::Dilate { .. } => FilterKind::Dilate,
+            Self::Erode { .. } => FilterKind::Erode,
+            Self::DirectionalBlur { .. } => FilterKind::DirectionalBlur,
+        }
+    }
+
+    /// The initial value for interpolation against `self`: its kind's identity, keeping a
+    /// directional blur's angle so padding only fades the blur in or out.
+    #[inline]
+    #[must_use]
+    pub fn identity_like(&self) -> Self {
+        match *self {
+            Self::DirectionalBlur { angle, .. } => Self::DirectionalBlur { angle, blur: 0.0 },
+            _ => self.kind().identity(),
         }
     }
 
@@ -151,10 +205,17 @@ impl Filter {
             Self::Opacity(v) => Self::Opacity(unit(v, 1.0)),
             Self::Sepia(v) => Self::Sepia(unit(v, 0.0)),
             Self::HueRotate(v) => Self::HueRotate(finite_or(v, 0.0)),
-            Self::DropShadow { x, y, blur, color } => {
-                Self::DropShadow { x: finite_or(x, 0.0), y: finite_or(y, 0.0), blur: pos(blur, 0.0), color }
-            }
+            Self::DropShadow { x, y, blur, spread, color } => Self::DropShadow {
+                x: finite_or(x, 0.0),
+                y: finite_or(y, 0.0),
+                blur: pos(blur, 0.0),
+                spread: finite_or(spread, 0.0),
+                color,
+            },
             Self::Matrix(m) => Self::Matrix(if m.is_finite() { m } else { ColorMatrix::IDENTITY }),
+            Self::Dilate { x, y } => Self::Dilate { x: pos(x, 0.0), y: pos(y, 0.0) },
+            Self::Erode { x, y } => Self::Erode { x: pos(x, 0.0), y: pos(y, 0.0) },
+            Self::DirectionalBlur { angle, blur } => Self::DirectionalBlur { angle: finite_or(angle, 0.0), blur: pos(blur, 0.0) },
         }
     }
 
@@ -172,7 +233,11 @@ impl Filter {
             Self::Saturate(v) => ColorMatrix::saturate(v),
             Self::Sepia(v) => ColorMatrix::sepia(v),
             Self::Matrix(m) => m,
-            Self::Blur(_) | Self::DropShadow { .. } => return None,
+            Self::Blur(_)
+            | Self::DropShadow { .. }
+            | Self::Dilate { .. }
+            | Self::Erode { .. }
+            | Self::DirectionalBlur { .. } => return None,
         })
     }
 }

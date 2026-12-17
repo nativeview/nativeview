@@ -56,7 +56,7 @@ fn hover_none_resets_the_base() {
     let css = ssr_css(|tx| {
         let n = tx.create();
         tx.edit::<Visual>(n).filter(Some(&FilterListRes(FilterList::from([
-            Filter::DropShadow { x: 0.0, y: 4.0, blur: 6.0, color: Rgba::new(0, 0, 0, 128) },
+            Filter::DropShadow { x: 0.0, y: 4.0, blur: 6.0, spread: 0.0, color: Rgba::new(0, 0, 0, 128) },
         ]))));
         hover_filter(tx, n, None);
         n

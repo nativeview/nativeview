@@ -228,7 +228,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 176);
+    assert_eq!(rt.consts.len(), 178);
     assert!(rt
         .consts
         .iter()

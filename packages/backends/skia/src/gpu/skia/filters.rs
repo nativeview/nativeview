@@ -1,5 +1,7 @@
-//! Skia rendering of lowered `filter` / `backdrop-filter` chains: each stage maps to one
-//! `SkImageFilter` (`blur`, `color_filter(matrix)`, `drop_shadow`), chained input to output.
+//! Skia rendering of lowered `filter` / `backdrop-filter` chains: each stage maps to
+//! `SkImageFilter`s (`blur`, `color_filter(matrix)`, `drop_shadow` (with `dilate` / `erode` +
+//! `merge` for a spread), `dilate` / `erode`, and a directional blur as rotate, x-only blur,
+//! rotate back), chained input to output.
 
 use nativeview_engine::LayoutRect;
 use nativeview_tables::filter::{FilterStage, FilterStages};
@@ -7,7 +9,7 @@ use nativeview_tables::tables::CornerCurve;
 use nativeview_tables::BoxShape;
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::color_filters::{self, Clamp};
-use skia_safe::{image_filters, Canvas, Color4f, ImageFilter, Paint, Rect, TileMode};
+use skia_safe::{image_filters, Canvas, Color4f, ImageFilter, Matrix, Paint, Rect, SamplingOptions, TileMode};
 
 use super::shapes::{apply_box_shape_clip, apply_clip_curved};
 
@@ -22,14 +24,39 @@ pub(crate) fn image_filter_chain(stages: &FilterStages, tile: TileMode) -> Optio
                 let cf = color_filters::matrix_row_major(&m.0, Clamp::Yes);
                 image_filters::color_filter(cf, input.clone(), None)
             }
-            FilterStage::DropShadow { dx, dy, sigma, color } => {
+            FilterStage::DropShadow { dx, dy, sigma, spread, color } => {
                 let c = Color4f::new(
                     f32::from(color.r()) / 255.0,
                     f32::from(color.g()) / 255.0,
                     f32::from(color.b()) / 255.0,
                     f32::from(color.a()) / 255.0,
                 );
-                image_filters::drop_shadow((dx, dy), (sigma, sigma), c, None, input.clone(), None)
+                if spread == 0.0 {
+                    image_filters::drop_shadow((dx, dy), (sigma, sigma), c, None, input.clone(), None)
+                } else {
+                    // The silhouette grows (or shrinks) before the blur; the input stays on top.
+                    let r = spread.abs();
+                    let grown = if spread > 0.0 {
+                        image_filters::dilate((r, r), input.clone(), None)
+                    } else {
+                        image_filters::erode((r, r), input.clone(), None)
+                    };
+                    let shadow = image_filters::drop_shadow_only((dx, dy), (sigma, sigma), c, None, grown, None);
+                    image_filters::merge([shadow, input.clone()], None)
+                }
+            }
+            FilterStage::Morphology { erode, rx, ry } => {
+                if erode {
+                    image_filters::erode((rx, ry), input.clone(), None)
+                } else {
+                    image_filters::dilate((rx, ry), input.clone(), None)
+                }
+            }
+            FilterStage::DirectionalBlur { sigma, angle_deg } => {
+                // Rotate the direction onto the x axis, blur along x only, rotate back.
+                let to_x = image_filters::matrix_transform(&Matrix::rotate_deg(-angle_deg), SamplingOptions::default(), input.clone());
+                let blurred = image_filters::blur((sigma, 0.0), tile, to_x, None);
+                image_filters::matrix_transform(&Matrix::rotate_deg(angle_deg), SamplingOptions::default(), blurred)
             }
         };
         next.or(input)

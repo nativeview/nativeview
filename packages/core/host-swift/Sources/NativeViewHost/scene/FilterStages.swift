@@ -7,7 +7,9 @@ public struct NvFilterStage: Equatable, Sendable {
     /// `nvFilterStageBlur`, `nvFilterStageMatrix` or `nvFilterStageDropShadow`.
     public let kind: UInt32
     /// Parameters: blur `f[0]` = standard deviation; matrix `f[0..<20]` = row-major 4x5 on
-    /// unpremultiplied sRGB (bias in 0...1); shadow `f[0]` dx, `f[1]` dy, `f[2]` deviation.
+    /// unpremultiplied sRGB (bias in 0...1); shadow `f[0]` dx, `f[1]` dy, `f[2]` deviation,
+    /// `f[3]` spread; morphology `f[0]` 0 dilate / 1 erode, `f[1]`, `f[2]` radii; directional blur
+    /// `f[0]` deviation, `f[1]` angle in degrees.
     public let f: [Float]
     /// Straight drop-shadow color.
     public let color: Rgba
@@ -37,7 +39,7 @@ public enum NvFilterStagesView {
         for i in 0..<count {
             let at = (offset + i * stride) * 4
             let kind = loadU32(bytes, at: at)
-            guard kind == nvFilterStageBlur || kind == nvFilterStageMatrix || kind == nvFilterStageDropShadow else { return nil }
+            guard kind >= nvFilterStageBlur, kind <= nvFilterStageDirectionalBlur else { return nil }
             var f = [Float](repeating: 0, count: 20)
             for k in 0..<20 {
                 let v = Float(bitPattern: loadU32(bytes, at: at + 4 + k * 4))

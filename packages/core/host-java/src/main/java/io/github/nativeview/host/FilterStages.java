@@ -20,8 +20,12 @@ public final class FilterStages {
     public static final int BLUR = NvRuntimeAbi.FILTER_STAGE_BLUR;
     /** Stage kind: row-major 4x5 color matrix on unpremultiplied sRGB, bias column in 0..1. */
     public static final int MATRIX = NvRuntimeAbi.FILTER_STAGE_MATRIX;
-    /** Stage kind: drop shadow, {@code f(0)} dx, {@code f(1)} dy, {@code f(2)} deviation, {@link #rgba}. */
+    /** Stage kind: drop shadow, {@code f(0)} dx, {@code f(1)} dy, {@code f(2)} deviation, {@code f(3)} spread, {@link #rgba}. */
     public static final int DROP_SHADOW = NvRuntimeAbi.FILTER_STAGE_DROP_SHADOW;
+    /** Stage kind: morphology, {@code f(0)} 0 dilate / 1 erode, {@code f(1)} x radius, {@code f(2)} y radius. */
+    public static final int MORPHOLOGY = NvRuntimeAbi.FILTER_STAGE_MORPHOLOGY;
+    /** Stage kind: directional blur, {@code f(0)} deviation, {@code f(1)} angle in degrees. */
+    public static final int DIRECTIONAL_BLUR = NvRuntimeAbi.FILTER_STAGE_DIRECTIONAL_BLUR;
     /** The empty chain. */
     public static final FilterStages NONE = new FilterStages(new int[0], new float[0], new int[0]);
 
@@ -56,7 +60,7 @@ public final class FilterStages {
         for (int i = 0; i < count; i++) {
             final int at = base + (offset + i * STRIDE) * 4;
             final int kind = b.getInt(at);
-            if (kind != BLUR && kind != MATRIX && kind != DROP_SHADOW) return null;
+            if (kind < BLUR || kind > DIRECTIONAL_BLUR) return null;
             kinds[i] = kind;
             for (int k = 0; k < 20; k++) {
                 final float v = b.getFloat(at + 4 + k * 4);

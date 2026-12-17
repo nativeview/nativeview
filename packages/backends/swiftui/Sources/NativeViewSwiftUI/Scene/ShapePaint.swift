@@ -49,10 +49,13 @@ internal enum NvShapePaint {
                 (m.b1, m.b2, m.b3, m.b4, m.b5) = (s.f[10], s.f[11], s.f[12], s.f[13], s.f[14])
                 (m.a1, m.a2, m.a3, m.a4, m.a5) = (s.f[15], s.f[16], s.f[17], s.f[18], s.f[19])
                 ctx.addFilter(.colorMatrix(m))
-            default:
+            case nvFilterStageDropShadow:
                 let c = s.color
                 let color = Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: Double(c.a) / 255)
                 ctx.addFilter(.shadow(color: color, radius: CGFloat(s.f[2]), x: CGFloat(s.f[0]), y: CGFloat(s.f[1])))
+            default:
+                // GraphicsContext has no morphology or directional blur filter.
+                continue
             }
         }
     }

@@ -2,7 +2,8 @@
 //! contrast, brightness and invert with `transition_filter` (every chip keeps its slot at an
 //! identity value when off, so any toggle interpolates), a frosted `backdrop_filter` panel over a
 //! moving stripe pattern, and a slider that scrubs the same interpolation the transition runs
-//! (`FilterList::interpolate`).
+//! (`FilterList::interpolate`), plus a die-cut "sticker" outline: a white drop shadow with a
+//! spread (a dilated silhouette) under the artwork, then a soft shadow under both.
 
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{Filter, FilterList, TypedStyle};
@@ -17,13 +18,14 @@ use crate::sections::DemoStage;
 use crate::shell::AppHandle;
 
 /// One chip: its label and the function it turns on (its identity value when off).
-const CHIPS: [(&str, Filter, Filter); 6] = [
+const CHIPS: [(&str, Filter, Filter); 7] = [
     ("Blur", Filter::Blur(0.0), Filter::Blur(8.0)),
     ("Saturation", Filter::Saturate(1.0), Filter::Saturate(3.0)),
     ("Hue", Filter::HueRotate(0.0), Filter::HueRotate(180.0)),
     ("Contrast", Filter::Contrast(1.0), Filter::Contrast(1.8)),
     ("Brightness", Filter::Brightness(1.0), Filter::Brightness(1.6)),
     ("Invert", Filter::Invert(0.0), Filter::Invert(1.0)),
+    ("Motion", Filter::DirectionalBlur { angle: 90.0, blur: 0.0 }, Filter::DirectionalBlur { angle: 90.0, blur: 6.0 }),
 ];
 const TILE: f32 = 132.0;
 const MORPH_MS: u32 = 600;
@@ -93,6 +95,35 @@ fn artwork(test_id: &'static str, filter: impl Fn() -> TypedStyle + 'static) -> 
     }
 }
 
+/// Three discs on a transparent box with a sticker outline: `spread` grows the white silhouette.
+fn sticker(on: LocalSignal<u8>) -> impl View {
+    let disc = |c: ColorRgba| TypedStyle::new().width_px(34.0).height_px(34.0).radius(17.0).bg(c);
+    view! {
+        Node(
+            test_id: "ks-filter-sticker",
+            style: move || {
+                let spread = if on.get() != 0 { 6.0 } else { 0.0 };
+                TypedStyle::new()
+                    .filter([
+                        Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread, color: ColorRgba::WHITE.into() },
+                        Filter::DropShadow { x: 0.0, y: 4.0, blur: 6.0, spread: 0.0, color: ColorRgba::rgba(0, 0, 0, 90).into() },
+                    ])
+                    .transition_filter()
+                    .duration_ms(MORPH_MS)
+                    .height_px(TILE)
+                    .padding(16.0)
+                    .flex_row()
+                    .gap(10.0)
+                    .align_items(nativeview_abi::FlexAlign::Center)
+            },
+        ) {
+            Node(style: disc(ColorRgba::rgb(255, 94, 58))) {}
+            Node(style: disc(ColorRgba::rgb(0, 160, 255))) {}
+            Node(style: disc(ColorRgba::rgb(130, 60, 220))) {}
+        }
+    }
+}
+
 /// Hard-edged vertical stripes, so a backdrop blur over them is easy to see.
 fn stripes() -> Vec<GradientStop> {
     const COLORS: [ColorRgba; 6] = [
@@ -121,7 +152,7 @@ pub fn FiltersCard(handle: AppHandle) -> impl View {
     let scrub = LocalSignal::new(0.0_f64);
     let t = move |s: &'static str| move || copy(s, pseudo());
     let chips = chip_buttons(on, pseudo);
-    let all_on = list_of(0b11_1111);
+    let all_on = list_of(0b111_1111);
 
     view! {
         DemoStage(test_id: "ks-filters-card", title: t("Filters")) {
@@ -167,6 +198,7 @@ pub fn FiltersCard(handle: AppHandle) -> impl View {
                         Text(t("Glass"), style: TypedStyle::new().font_size(18.0).font_weight(600).padding(12.0))
                     }
                 }
+                {sticker(on)}
                 {artwork("ks-filter-scrub-tile", move || {
                     let f = scrub.get() as f32;
                     TypedStyle::new().filter(list_of(0).interpolate(&all_on, f).unwrap_or(all_on))

@@ -27,7 +27,7 @@ fn css_functions() {
         "brightness(1.5) contrast(0.8) grayscale(1) hue-rotate(-90deg) invert(0.25) opacity(0.5) saturate(2) sepia(0.75)"
     );
     assert_eq!(
-        value(&[Filter::DropShadow { x: -2.0, y: 4.0, blur: 6.0, color: Rgba::new(1, 2, 3, 255) }]),
+        value(&[Filter::DropShadow { x: -2.0, y: 4.0, blur: 6.0, spread: 0.0, color: Rgba::new(1, 2, 3, 255) }]),
         "drop-shadow(-2px 4px 6px #010203)"
     );
 }
@@ -45,7 +45,7 @@ fn matrices_use_an_svg_color_matrix_data_url() {
     assert!(v.starts_with("url(\"data:image/svg+xml,"), "{v}");
     assert!(v.contains("color-interpolation-filters='sRGB'"), "{v}");
     assert!(v.contains("values='1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'"), "{v}");
-    assert!(v.ends_with("#m\") blur(2px)"), "{v}");
+    assert!(v.ends_with("#f\") blur(2px)"), "{v}");
 }
 
 #[test]
@@ -58,4 +58,27 @@ fn declarations_and_prefixes() {
     assert_eq!(out, "");
     write_filter_decl(FilterProperty::Filter, &FilterList::NONE, true, &mut out);
     assert_eq!(out, "filter:none;");
+}
+
+#[test]
+fn morphology_directional_blur_and_spread_shadows_use_svg_primitives() {
+    let d = value(&[Filter::Dilate { x: 3.0, y: 1.0 }]);
+    assert!(d.contains("feMorphology in='SourceGraphic' operator='dilate' radius='3 1'"), "{d}");
+    let e = value(&[Filter::Erode { x: 2.0, y: 2.0 }]);
+    assert!(e.contains("operator='erode' radius='2 2'"), "{e}");
+    // Axis-aligned directional blurs are one-axis Gaussians.
+    let v = value(&[Filter::DirectionalBlur { angle: 90.0, blur: 4.0 }]);
+    assert!(v.contains("feGaussianBlur stdDeviation='0 4'"), "{v}");
+    let h = value(&[Filter::DirectionalBlur { angle: 180.0, blur: 2.0 }]);
+    assert!(h.contains("stdDeviation='2 0'"), "{h}");
+    // Other angles use a line kernel with a bounded order.
+    let k = value(&[Filter::DirectionalBlur { angle: 45.0, blur: 10.0 }]);
+    assert!(k.contains("feConvolveMatrix order='25'"), "{k}");
+    // A spread shadow (sticker outline) dilates the alpha, floods, and merges under the source.
+    let s = value(&[Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread: 6.0, color: Rgba::WHITE }]);
+    assert!(s.contains("feMorphology in='SourceAlpha' operator='dilate' radius='6 6'"), "{s}");
+    assert!(s.contains("flood-color='rgb(255,255,255)'"), "{s}");
+    assert!(s.contains("feMergeNode in='SourceGraphic'"), "{s}");
+    // Without a spread a shadow stays the CSS shorthand.
+    assert!(value(&[Filter::DropShadow { x: 1.0, y: 1.0, blur: 1.0, spread: 0.0, color: Rgba::BLACK }]).starts_with("drop-shadow("));
 }

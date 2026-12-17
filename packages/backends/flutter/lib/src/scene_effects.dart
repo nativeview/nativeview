@@ -543,10 +543,24 @@ final class NvSceneEffectsPainter {
   }
 }
 
+/// A Gaussian of deviation [sigma] along [angleDeg]: rotate the direction onto x, blur x only,
+/// rotate back.
+ui.ImageFilter _directionalBlur(double sigma, double angleDeg, ui.TileMode tile) {
+  final a = angleDeg * math.pi / 180.0;
+  Float64List rotation(double r) => (Matrix4.identity()..rotateZ(r)).storage;
+  return ui.ImageFilter.compose(
+    outer: ui.ImageFilter.matrix(rotation(a)),
+    inner: ui.ImageFilter.compose(
+      outer: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: 0, tileMode: tile),
+      inner: ui.ImageFilter.matrix(rotation(-a)),
+    ),
+  );
+}
+
 /// The `ui.ImageFilter` of the `Visual` filter list in resource column [col] (`VisualTable.filter`
 /// or `VisualTable.backdropFilter`) of [row]: blur (`TileMode.decal` for content,
-/// `TileMode.clamp` for backdrops) and `ColorFilter.matrix` stages composed in order. Drop-shadow
-/// stages have no Flutter image filter and are skipped. `null` without an effect.
+/// `TileMode.clamp` for backdrops), `ColorFilter.matrix`, dilate / erode and directional blur
+/// stages composed in order. Drop-shadow stages have no Flutter image filter and are skipped. `null` without an effect.
 ui.ImageFilter? nvVisualImageFilter(NvSceneResources? res, TableReader v, int row, FieldSpec col) {
   if (res == null) return null;
   final id = v.resource(row, col);
@@ -561,6 +575,10 @@ ui.ImageFilter? nvVisualImageFilter(NvSceneResources? res, TableReader v, int ro
       nvFilterStageBlur when stages.f(i, 0) > 0 =>
         ui.ImageFilter.blur(sigmaX: stages.f(i, 0), sigmaY: stages.f(i, 0), tileMode: tile),
       nvFilterStageMatrix => ui.ColorFilter.matrix(stages.colorMatrix255(i)),
+      nvFilterStageMorphology => stages.f(i, 0) == 0
+          ? ui.ImageFilter.dilate(radiusX: stages.f(i, 1), radiusY: stages.f(i, 2))
+          : ui.ImageFilter.erode(radiusX: stages.f(i, 1), radiusY: stages.f(i, 2)),
+      nvFilterStageDirectionalBlur => _directionalBlur(stages.f(i, 0), stages.f(i, 1), tile),
       _ => null,
     };
     if (stage == null) continue;

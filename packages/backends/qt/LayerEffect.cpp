@@ -70,6 +70,56 @@ void color_matrix(QImage& img, const host::FilterStage& s) {
   }
 }
 
+/// Rectangular morphology (`erode` takes the minimum) with radii `rx`, `ry` in device px, separable.
+void morphology(QImage& img, bool erode, int rx, int ry) {
+  const int w = img.width(), h = img.height();
+  const auto pick = [erode](int a, int b) { return erode ? std::min(a, b) : std::max(a, b); };
+  const auto pass = [&](bool horizontal, int r) {
+    if (r <= 0) return;
+    const QImage src = img.copy();
+    for (int y = 0; y < h; ++y) {
+      auto* out = reinterpret_cast<QRgb*>(img.scanLine(y));
+      for (int x = 0; x < w; ++x) {
+        int c[4] = {erode ? 255 : 0, erode ? 255 : 0, erode ? 255 : 0, erode ? 255 : 0};
+        for (int k = -r; k <= r; ++k) {
+          const int sx = horizontal ? x + k : x, sy = horizontal ? y : y + k;
+          const QRgb p = (sx < 0 || sy < 0 || sx >= w || sy >= h) ? 0u : reinterpret_cast<const QRgb*>(src.constScanLine(sy))[sx];
+          c[0] = pick(c[0], qRed(p)); c[1] = pick(c[1], qGreen(p)); c[2] = pick(c[2], qBlue(p)); c[3] = pick(c[3], qAlpha(p));
+        }
+        out[x] = qRgba(c[0], c[1], c[2], c[3]);
+      }
+    }
+  };
+  pass(true, rx);
+  pass(false, ry);
+}
+
+/// A Gaussian of deviation `sigma` (device px) along `angle_deg`, sampled along the line.
+void directional_blur(QImage& img, float sigma, float angle_deg) {
+  if (!(sigma > 0.0f)) return;
+  const int r = std::max(1, static_cast<int>(std::ceil(3.0f * sigma)));
+  const float rad = angle_deg * static_cast<float>(M_PI) / 180.0f, dx = std::cos(rad), dy = std::sin(rad);
+  std::vector<float> wts(static_cast<size_t>(2 * r + 1));
+  float sum = 0.0f;
+  for (int t = -r; t <= r; ++t) sum += wts[static_cast<size_t>(t + r)] = std::exp(-float(t * t) / (2.0f * sigma * sigma));
+  const QImage src = img.copy();
+  const int w = img.width(), h = img.height();
+  for (int y = 0; y < h; ++y) {
+    auto* out = reinterpret_cast<QRgb*>(img.scanLine(y));
+    for (int x = 0; x < w; ++x) {
+      float c[4] = {0, 0, 0, 0};
+      for (int t = -r; t <= r; ++t) {
+        const int sx = x + static_cast<int>(std::lround(t * dx)), sy = y + static_cast<int>(std::lround(t * dy));
+        if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+        const QRgb p = reinterpret_cast<const QRgb*>(src.constScanLine(sy))[sx];
+        const float k = wts[static_cast<size_t>(t + r)];
+        c[0] += k * qRed(p); c[1] += k * qGreen(p); c[2] += k * qBlue(p); c[3] += k * qAlpha(p);
+      }
+      out[x] = qRgba(qRound(c[0] / sum), qRound(c[1] / sum), qRound(c[2] / sum), qRound(c[3] / sum));
+    }
+  }
+}
+
 /// Applies `stages` in order to `img` (premultiplied ARGB, device pixels at `dpr` per logical px).
 void apply_stages(QImage& img, const host::FilterStages& stages, float dpr) {
   for (const host::FilterStage& s : stages) {
@@ -77,11 +127,18 @@ void apply_stages(QImage& img, const host::FilterStages& stages, float dpr) {
       box_blur(img, s.f[0] * dpr);
     } else if (s.kind == NV_FILTER_STAGE_MATRIX) {
       color_matrix(img, s);
+    } else if (s.kind == NV_FILTER_STAGE_MORPHOLOGY) {
+      morphology(img, s.f[0] != 0.0f, qRound(s.f[1] * dpr), qRound(s.f[2] * dpr));
+    } else if (s.kind == NV_FILTER_STAGE_DIRECTIONAL_BLUR) {
+      directional_blur(img, s.f[0] * dpr, s.f[1]);
     } else {
+      QImage silhouette = img;
+      const int spread = qRound(std::fabs(s.f[3]) * dpr);
+      if (spread > 0) morphology(silhouette, s.f[3] < 0.0f, spread, spread);
       QImage shadow(img.size(), QImage::Format_ARGB32_Premultiplied);
       shadow.fill(Qt::transparent);
       QPainter sp(&shadow);
-      sp.drawImage(QPointF(s.f[0] * dpr, s.f[1] * dpr), img);
+      sp.drawImage(QPointF(s.f[0] * dpr, s.f[1] * dpr), silhouette);
       sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
       sp.fillRect(shadow.rect(), QColor::fromRgbF(s.r(), s.g(), s.b(), s.a()));
       sp.end();

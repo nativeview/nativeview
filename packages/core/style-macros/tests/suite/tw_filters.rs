@@ -47,11 +47,11 @@ fn tailwind_v4_scales() {
     assert_eq!(filter(tw!("sepia-[0.3]")), [Filter::Sepia(0.3)]);
     assert_eq!(
         filter(tw!("drop-shadow-lg")),
-        [Filter::DropShadow { x: 0.0, y: 4.0, blur: 4.0, color: Rgba::new(0, 0, 0, 38) }]
+        [Filter::DropShadow { x: 0.0, y: 4.0, blur: 4.0, spread: 0.0, color: Rgba::new(0, 0, 0, 38) }]
     );
     assert_eq!(
         filter(tw!("drop-shadow-none")),
-        [Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, color: Rgba::TRANSPARENT }]
+        [Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: Rgba::TRANSPARENT }]
     );
     assert_eq!(resolve(tw!("filter-none")).filter.as_deref(), Some(&FilterList::NONE));
 }

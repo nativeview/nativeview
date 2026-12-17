@@ -118,7 +118,7 @@ fn blur_spills_beyond_the_box_and_inflates_its_bounds() {
 
 #[test]
 fn drop_shadow_paints_under_the_box() {
-    let shadow = Filter::DropShadow { x: 10.0, y: 0.0, blur: 0.0, color: Rgba::rgb(0, 255, 0) };
+    let shadow = Filter::DropShadow { x: 10.0, y: 0.0, blur: 0.0, spread: 0.0, color: Rgba::rgb(0, 255, 0) };
     let buf = render(&[shadow], Rgba::rgb(255, 0, 0));
     assert_eq!(buf.get_rgb(60, 60), Some((255, 0, 0)), "the box stays on top");
     assert_eq!(buf.get_rgb(85, 60), Some((0, 255, 0)), "the shadow shows 10px to the right");
@@ -159,4 +159,38 @@ fn removing_the_filter_restores_plain_paint() {
     b.commit(&store, &changes).unwrap();
     b.rasterize(&mut buf, ColorRgba::BLACK);
     assert_eq!(buf.get_rgb(60, 60), Some((220, 40, 30)));
+}
+
+#[test]
+fn dilate_grows_and_erode_shrinks_the_box() {
+    let dilated = render(&[Filter::Dilate { x: 5.0, y: 5.0 }], Rgba::WHITE);
+    assert_eq!(dilated.get_rgb(37, 60), Some((255, 255, 255)), "dilate covers 3px outside");
+    assert_eq!(dilated.get_rgb(33, 60), Some((0, 0, 0)), "but not 7px outside");
+    let eroded = render(&[Filter::Erode { x: 5.0, y: 5.0 }], Rgba::WHITE);
+    assert_eq!(eroded.get_rgb(42, 60), Some((0, 0, 0)), "erode removes 2px inside the edge");
+    assert_eq!(eroded.get_rgb(60, 60), Some((255, 255, 255)));
+}
+
+#[test]
+fn directional_blur_spreads_along_its_angle_only() {
+    // Vertical: spill above/below the box, hard edges left/right.
+    let v = render(&[Filter::DirectionalBlur { angle: 90.0, blur: 4.0 }], Rgba::WHITE);
+    let (above, ..) = v.get_rgb(60, 36).unwrap();
+    assert!(above > 5, "vertical spill above the box: {above}");
+    assert_eq!(v.get_rgb(36, 60), Some((0, 0, 0)), "no horizontal spill");
+    assert_eq!(v.get_rgb(44, 60), Some((255, 255, 255)), "left edge stays hard");
+    // Horizontal: the reverse.
+    let h = render(&[Filter::DirectionalBlur { angle: 0.0, blur: 4.0 }], Rgba::WHITE);
+    let (left, ..) = h.get_rgb(36, 60).unwrap();
+    assert!(left > 5, "horizontal spill: {left}");
+    assert_eq!(h.get_rgb(60, 36), Some((0, 0, 0)), "no vertical spill");
+}
+
+#[test]
+fn spread_shadow_draws_a_sticker_outline_under_the_box() {
+    let sticker = Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread: 6.0, color: Rgba::rgb(0, 255, 0) };
+    let buf = render(&[sticker], Rgba::rgb(255, 0, 0));
+    assert_eq!(buf.get_rgb(60, 60), Some((255, 0, 0)), "the box stays on top");
+    assert_eq!(buf.get_rgb(36, 60), Some((0, 255, 0)), "a 6px outline around it");
+    assert_eq!(buf.get_rgb(32, 60), Some((0, 0, 0)), "nothing beyond the spread");
 }

@@ -33,7 +33,7 @@ final class NvFilterStagesView {
     for (var i = 0; i < count; i++) {
       final at = (offset + i * nvFilterStageWords) * 4;
       final kind = data.getUint32(at, Endian.little);
-      if (kind != nvFilterStageBlur && kind != nvFilterStageMatrix && kind != nvFilterStageDropShadow) return null;
+      if (kind < nvFilterStageBlur || kind > nvFilterStageDirectionalBlur) return null;
       for (var k = 0; k < 20; k++) {
         if (!data.getFloat32(at + 4 + k * 4, Endian.little).isFinite) return null;
       }

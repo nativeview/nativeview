@@ -8,7 +8,10 @@
 //     NV_FILTER_STAGE_BLUR         f0 = Gaussian standard deviation (logical px)
 //     NV_FILTER_STAGE_MATRIX       f0..f19 = row-major 4x5 color matrix on unpremultiplied sRGB,
 //                                  bias column in 0..1; output clamped to 0..1
-//     NV_FILTER_STAGE_DROP_SHADOW  f0 = dx, f1 = dy, f2 = standard deviation, rgba = straight color
+//     NV_FILTER_STAGE_DROP_SHADOW  f0 = dx, f1 = dy, f2 = standard deviation, f3 = spread
+//                                  (silhouette dilate > 0 / erode < 0), rgba = straight color
+//     NV_FILTER_STAGE_MORPHOLOGY   f0 = 0 dilate / 1 erode, f1 = x radius, f2 = y radius
+//     NV_FILTER_STAGE_DIRECTIONAL_BLUR  f0 = standard deviation, f1 = angle in degrees
 //
 // Every matrix is computed in Rust (`nativeview_tables::filter`); hosts never re-derive one.
 #pragma once
@@ -56,7 +59,11 @@ struct FilterStages {
     float acc = 0.0f;
     for (const auto &s : *this) {
       if (s.kind == NV_FILTER_STAGE_BLUR) acc += 3.0f * s.f[0];
-      if (s.kind == NV_FILTER_STAGE_DROP_SHADOW) acc += std::fmax(std::fabs(s.f[0]), std::fabs(s.f[1])) + 3.0f * s.f[2];
+      if (s.kind == NV_FILTER_STAGE_DROP_SHADOW) {
+        acc += std::fmax(std::fabs(s.f[0]), std::fabs(s.f[1])) + 3.0f * s.f[2] + std::fmax(0.0f, s.f[3]);
+      }
+      if (s.kind == NV_FILTER_STAGE_MORPHOLOGY && s.f[0] == 0.0f) acc += std::fmax(s.f[1], s.f[2]);
+      if (s.kind == NV_FILTER_STAGE_DIRECTIONAL_BLUR) acc += 3.0f * s.f[0];
     }
     return acc;
   }
@@ -87,7 +94,7 @@ struct FilterStages {
     const size_t at = offset + size_t(i) * NV_FILTER_STAGE_WORDS;
     FilterStage s;
     s.kind = word(at);
-    if (s.kind != NV_FILTER_STAGE_BLUR && s.kind != NV_FILTER_STAGE_MATRIX && s.kind != NV_FILTER_STAGE_DROP_SHADOW) {
+    if (s.kind < NV_FILTER_STAGE_BLUR || s.kind > NV_FILTER_STAGE_DIRECTIONAL_BLUR) {
       return std::nullopt;
     }
     for (size_t k = 0; k < 20; ++k) {

@@ -708,11 +708,13 @@ fn lower_filter(
         Filter::Opacity(v) => (if backdrop { "opacity" } else { "filter_opacity" }, v),
         Filter::Saturate(v) => ("saturate", v),
         Filter::Sepia(v) => ("sepia", v),
-        Filter::DropShadow { x, y, blur, color } => {
+        Filter::DropShadow { x, y, blur, color, .. } => {
             let (r, g, b, a) = (color.r(), color.g(), color.b(), color.a());
             return quote! { #target.drop_shadow(#x, #y, #blur, #ms::ColorRgba::rgba(#r, #g, #b, #a)) };
         }
-        Filter::Matrix(_) => unreachable!("no matrix utility"),
+        Filter::Matrix(_) | Filter::Dilate { .. } | Filter::Erode { .. } | Filter::DirectionalBlur { .. } => {
+            unreachable!("no utility for non-CSS functions")
+        }
     };
     let method = if backdrop { format!("backdrop_{name}") } else { name.to_owned() };
     let method = proc_macro2::Ident::new(&method, proc_macro2::Span::call_site());

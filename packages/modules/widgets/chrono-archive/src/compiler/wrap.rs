@@ -463,7 +463,7 @@ fn dl_filters(list: &FilterList) -> Vec<DlFilter> {
             Filter::Grayscale(g) if g > 0.0 => Some(DlFilter::Grayscale(f64::from(g))),
             Filter::Contrast(c) if (c - 1.0).abs() > 1e-4 => Some(DlFilter::Contrast(f64::from(c))),
             Filter::Brightness(b) if b < 1.0 => Some(DlFilter::ColorMultiply(ColorHdr::from_srgb_f32(b, b, b, 1.0))),
-            Filter::DropShadow { x, y, blur, color } if color.a() > 0 => Some(DlFilter::Shadow(ShadowStyle {
+            Filter::DropShadow { x, y, blur, color, .. } if color.a() > 0 => Some(DlFilter::Shadow(ShadowStyle {
                 color: ColorHdr::from_rgba(color),
                 radius: blur,
                 offset: Vec2::new(x, y),

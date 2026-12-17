@@ -484,9 +484,11 @@ static int push_filter_stages(GtkSnapshot* snapshot, const host::FilterStages& s
       graphene_vec4_t offset;
       graphene_vec4_init(&offset, s.f[4], s.f[9], s.f[14], s.f[19]);
       gtk_snapshot_push_color_matrix(snapshot, &m, &offset);
-    } else {
+    } else if (s.kind == NV_FILTER_STAGE_DROP_SHADOW) {
       const GskShadow shadow{GdkRGBA{s.r(), s.g(), s.b(), s.a()}, s.f[0], s.f[1], 2.0f * s.f[2]};
       gtk_snapshot_push_shadow(snapshot, &shadow, 1);
+    } else {
+      continue;  // GSK has no morphology or directional blur node
     }
     ++pushed;
   }
