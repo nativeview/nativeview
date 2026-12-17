@@ -1,7 +1,7 @@
 use super::*;
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
 use nativeview_store::{ChangeSet, Length};
-use nativeview_tables::tables::{Display, Layout};
+use nativeview_tables::tables::{Direction, Display, Layout};
 
 nativeview_test_support::install_counting_allocator!();
 
