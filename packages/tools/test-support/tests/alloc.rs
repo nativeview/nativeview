@@ -5,6 +5,7 @@ use std::hint::black_box;
 
 use nativeview_test_support::{
     assert_counts_only_this_thread, count_allocs, measure_allocs, measure_process_allocs,
+    trace_allocs,
 };
 
 nativeview_test_support::install_counting_allocator!();
@@ -86,4 +87,23 @@ fn other_threads_are_isolated_unless_a_process_window_is_open() {
     assert!(message.contains("windows overlap"), "{message}");
     let ((), after) = measure_process_allocs(|| ());
     assert_eq!(after.allocs, 0, "{after:?}");
+}
+
+#[inline(never)]
+fn traced_alloc_site() -> Vec<u8> {
+    black_box(Vec::with_capacity(32))
+}
+
+#[test]
+fn trace_allocs_captures_one_backtrace_per_allocation_and_closes_on_unwind() {
+    let ((a, b), traces) = trace_allocs(|| (traced_alloc_site(), black_box(Box::new(1u32))));
+    drop((a, b));
+    assert_eq!(traces.len(), 2, "the capture's own allocations must not be traced");
+    assert!(traces[0].to_string().contains("traced_alloc_site"), "{}", traces[0]);
+    let (_, none) = trace_allocs(|| black_box(1 + 1));
+    assert!(none.is_empty());
+    // Outside a window nothing is traced, and a window that unwound does not stay open.
+    assert!(std::panic::catch_unwind(|| trace_allocs(|| panic!("unwind"))).is_err());
+    let (_, after) = trace_allocs(|| black_box(Box::new(2u8)));
+    assert_eq!(after.len(), 1);
 }

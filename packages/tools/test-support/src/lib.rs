@@ -11,6 +11,6 @@ pub mod web_fixtures;
 
 pub use alloc::{
     AllocStats, CountingAlloc, assert_counts_only_this_thread, count_allocs, measure_allocs,
-    measure_process_allocs, thread_allocs,
+    measure_process_allocs, thread_allocs, trace_allocs,
 };
 pub use golden::rgb_l1;

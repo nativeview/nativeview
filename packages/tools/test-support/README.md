@@ -6,7 +6,8 @@ Shared, dev-only test tooling for the workspace.
   `nativeview_test_support::install_counting_allocator!();` and measures with `count_allocs`,
   `measure_allocs` (this thread) or `measure_process_allocs` (every thread); `AllocStats` reports
   allocations, bytes, net live bytes, peak live bytes and the largest request. Measuring without the
-  allocator installed panics instead of reporting a false zero.
+  allocator installed panics instead of reporting a false zero. To find the sites behind a nonzero
+  count, `trace_allocs` returns one `std::backtrace::Backtrace` per allocation of the closure.
 - `web_fixtures`: `<select>` base-value parity cases shared by the Web backend's hydration unit
   test and the `issues-probes` live Chrome probe.
 

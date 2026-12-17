@@ -13,7 +13,8 @@
 //! Measuring in a binary without it panics rather than reporting a false zero.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use std::backtrace::Backtrace;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 
 /// Installs [`CountingAlloc`] as the binary's global allocator.
@@ -56,6 +57,13 @@ thread_local! {
     };
 }
 
+thread_local! {
+    /// Backtraces of this thread's granted requests while a [`trace_allocs`] window is open.
+    static TRACE: RefCell<Option<Vec<Backtrace>>> = const { RefCell::new(None) };
+    /// Set while the hook captures a backtrace, so the capture's own allocations are not traced.
+    static TRACING: Cell<bool> = const { Cell::new(false) };
+}
+
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static PROCESS_WINDOW: AtomicBool = AtomicBool::new(false);
 static PROCESS_ALLOCS: AtomicUsize = AtomicUsize::new(0);
@@ -88,6 +96,7 @@ fn granted(ptr: *mut u8, size: usize, freed: usize) -> *mut u8 {
         n.largest = n.largest.max(size);
         c.set(n);
     });
+    record_backtrace();
     if PROCESS_WINDOW.load(Ordering::Relaxed) {
         PROCESS_ALLOCS.fetch_add(1, Ordering::Relaxed);
         PROCESS_BYTES.fetch_add(size, Ordering::Relaxed);
@@ -97,6 +106,25 @@ fn granted(ptr: *mut u8, size: usize, freed: usize) -> *mut u8 {
         PROCESS_LARGEST.fetch_max(size, Ordering::Relaxed);
     }
     ptr
+}
+
+/// Captures a backtrace of the current request when this thread has a [`trace_allocs`] window open.
+#[inline(always)]
+fn record_backtrace() {
+    let _ = TRACING.try_with(|tracing| {
+        if tracing.get() {
+            return;
+        }
+        tracing.set(true);
+        let _ = TRACE.try_with(|trace| {
+            if let Ok(mut trace) = trace.try_borrow_mut()
+                && let Some(trace) = trace.as_mut()
+            {
+                trace.push(Backtrace::force_capture());
+            }
+        });
+        tracing.set(false);
+    });
 }
 
 #[inline(always)]
@@ -196,6 +224,29 @@ pub fn thread_allocs() -> usize {
 pub fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
     let (out, stats) = measure_allocs(f);
     (out, stats.allocs)
+}
+
+/// Runs `f` and returns its result with one backtrace per allocation this thread made in it, to
+/// find the sites behind a nonzero [`count_allocs`]. Debugging aid: capturing is slow.
+#[track_caller]
+pub fn trace_allocs<R>(f: impl FnOnce() -> R) -> (R, Vec<Backtrace>) {
+    assert_installed();
+    TRACE.with(|trace| {
+        let previous = trace.borrow_mut().replace(Vec::new());
+        assert!(previous.is_none(), "trace_allocs windows must not nest");
+    });
+    /// Closes the trace window, also when `f` unwinds.
+    struct TraceWindow;
+    impl Drop for TraceWindow {
+        fn drop(&mut self) {
+            let _ = TRACE.try_with(|trace| trace.borrow_mut().take());
+        }
+    }
+    let window = TraceWindow;
+    let out = f();
+    let traces = TRACE.with(|trace| trace.borrow_mut().take()).unwrap_or_default();
+    drop(window);
+    (out, traces)
 }
 
 /// Closes the process window, also when the measured closure unwinds.
