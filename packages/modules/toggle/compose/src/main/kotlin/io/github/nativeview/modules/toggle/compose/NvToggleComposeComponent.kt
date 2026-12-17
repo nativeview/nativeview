@@ -82,6 +82,8 @@ private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
 class NvToggleComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvToggleTables.Toggle.KEY
 
+    override val sizedLike = io.github.nativeview.modules.toggle.NvToggleAndroidComponent()
+
     override val watchesChildren: Boolean = true
 
     override val ownsBoxAndClick: Boolean = true

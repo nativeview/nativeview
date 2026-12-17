@@ -156,6 +156,8 @@ private fun CalendarGlyph(color: Color, modifier: Modifier = Modifier) {
 class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvDatePickerTables.DatePicker.KEY
 
+    override val sizedLike = io.github.nativeview.modules.date_picker.NvDatePickerAndroidComponent()
+
     override val watchesChildren: Boolean = true
 
     override val watchesTypography: Boolean = true

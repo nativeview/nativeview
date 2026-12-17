@@ -81,6 +81,8 @@ private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
 class NvCheckboxComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvCheckboxTables.Checkbox.KEY
 
+    override val sizedLike = io.github.nativeview.modules.checkbox.NvCheckboxAndroidComponent()
+
     override val watchesChildren: Boolean = true
 
     override val ownsBoxAndClick: Boolean = true

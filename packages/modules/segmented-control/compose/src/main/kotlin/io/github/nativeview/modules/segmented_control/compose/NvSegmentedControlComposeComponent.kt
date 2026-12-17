@@ -90,6 +90,8 @@ private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
 class NvSegmentedControlComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvSegmentedControlTables.SegmentedControl.KEY
 
+    override val sizedLike = io.github.nativeview.modules.segmented_control.NvSegmentedControlAndroidComponent()
+
     override val watchesChildren: Boolean = true
 
     override val watchesTypography: Boolean = true

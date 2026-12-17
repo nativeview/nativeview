@@ -143,6 +143,8 @@ private fun ClockGlyph(color: Color, modifier: Modifier = Modifier) {
 @Stable
 class NvTimePickerComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvTimePickerTables.TimePicker.KEY
+
+    override val sizedLike = io.github.nativeview.modules.time_picker.NvTimePickerAndroidComponent()
     override val watchesChildren: Boolean = true
     override val watchesTypography: Boolean = true
     override val ownsBoxAndClick: Boolean = true

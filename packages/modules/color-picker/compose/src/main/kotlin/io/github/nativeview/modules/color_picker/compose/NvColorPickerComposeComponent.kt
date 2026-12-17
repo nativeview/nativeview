@@ -169,6 +169,8 @@ private fun ColorSwatchCanvas(
 class NvColorPickerComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvColorPickerTables.ColorPicker.KEY
 
+    override val sizedLike = io.github.nativeview.modules.color_picker.NvColorPickerAndroidComponent()
+
     override val watchesChildren: Boolean = true
 
     override val watchesTypography: Boolean = true

@@ -90,6 +90,8 @@ private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
 @Stable
 class NvStepperComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvStepperTables.Stepper.KEY
+
+    override val sizedLike = io.github.nativeview.modules.stepper.NvStepperAndroidComponent()
     override val watchesChildren: Boolean = true
     override val watchesTypography: Boolean = true
     override val ownsBoxAndClick: Boolean = true

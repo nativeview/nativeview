@@ -100,6 +100,8 @@ class NvProgressComposeComponent internal constructor(
 
     override val tableKey: Key64 = NvProgressTables.Progress.KEY
 
+    override val sizedLike = io.github.nativeview.modules.progress.NvProgressAndroidComponent()
+
     override val watchesTypography: Boolean = true
 
     override val watchesChildren: Boolean = true

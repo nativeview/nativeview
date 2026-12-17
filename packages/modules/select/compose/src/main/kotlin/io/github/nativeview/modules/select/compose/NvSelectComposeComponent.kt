@@ -102,6 +102,8 @@ private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
 class NvSelectComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvSelectTables.Select.KEY
 
+    override val sizedLike = io.github.nativeview.modules.select.NvSelectAndroidComponent()
+
     override val watchesChildren: Boolean = true
 
     override val watchesTypography: Boolean = true

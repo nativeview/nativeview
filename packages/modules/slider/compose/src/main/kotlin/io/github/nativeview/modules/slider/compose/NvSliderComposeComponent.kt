@@ -116,6 +116,8 @@ private fun computeComposeSteps(lo: Float, hi: Float, step: Float): Int {
 class NvSliderComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvSliderTables.Slider.KEY
 
+    override val sizedLike = io.github.nativeview.modules.slider.NvSliderAndroidComponent()
+
     override val watchesChildren: Boolean = true
 
     override val ownsBoxAndClick: Boolean = true

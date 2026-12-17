@@ -9,7 +9,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import io.github.nativeview.android.NvAndroidComponent
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.LeafMeasure
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SlotRegistry
@@ -102,8 +104,28 @@ interface NvComposePaintComponent : NvComposeComponent {
 
 /** Native-view Compose component (e.g. interactive text inputs, `AndroidView`-backed video, webview, camera leaves). */
 interface NvComposeNativeViewComponent : NvComposeComponent {
-    /** Optional intrinsic size callback for child-free controls, created once per surface. */
-    fun createLeafMeasurer(textMeasurer: () -> NativeRuntime.TextMeasurer?): NativeRuntime.LeafMeasurer? = null
+    /**
+     * The Android Views leaf of the same table, whose intrinsic sizing
+     * ([NvAndroidComponent.measureLeaf]) this leaf shares, so a control measures the same on both
+     * Android toolkits. `null`: no shared sizing.
+     */
+    val sizedLike: NvAndroidComponent? get() = null
+
+    /**
+     * Optional intrinsic size callback for child-free controls, created once per surface. Defaults
+     * to [sizedLike]'s measurer; without one a native leaf the app does not size measures 0 x 0.
+     */
+    fun createLeafMeasurer(textMeasurer: () -> NativeRuntime.TextMeasurer?): NativeRuntime.LeafMeasurer? {
+        val views = sizedLike?.takeIf { it.hasLeafMeasurer() } ?: return null
+        val input = LeafMeasure.Input()
+        return NativeRuntime.LeafMeasurer { nodeId, flags, knownW, knownH, availW, availH,
+            availWKind, availHKind, padX, padY, borderW, aspectRatio, fontSize, fontWeight, rowWords, textSlab, outWh ->
+            input.set(nodeId, flags, knownW, knownH, availW, availH, availWKind, availHKind,
+                padX, padY, borderW, aspectRatio, fontSize, fontWeight, rowWords, textSlab)
+            // No Context: a Views leaf that measures a real widget falls back to its policy size.
+            views.measureLeaf(null, 1f, 1f, textMeasurer(), input, outWh)
+        }
+    }
 
     /**
      * When `true`, the component mounts its own Material/native chrome and click handler (e.g. a
