@@ -303,7 +303,7 @@ pub(super) fn determine_container_main_size(
     c.node_inner_size.set_main_val(dir, Some(inner_main_size));
 }
 
-/// Step 6: Resolve flexible lengths (exact CSS Flexbox §9.7 / Taffy 0.16.0 freeze loop).
+/// Step 6: Resolve flexible lengths (exact CSS Flexbox §9.7 / Taffy 0.16.1 freeze loop).
 #[inline]
 pub(super) fn resolve_flexible_lengths(items: &mut [FlexItem1D], c: &Algo1D) {
     let dir = c.dir;

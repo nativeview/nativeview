@@ -1,4 +1,4 @@
-//! Zero-allocation monomorphic `SIMPLE_FLEX_1D` layout kernel with exact Taffy 0.16.0 parity.
+//! Zero-allocation monomorphic `SIMPLE_FLEX_1D` layout kernel with exact Taffy 0.16.1 parity.
 //!
 //! Eliminates Taffy's per-container `Vec<FlexItem>` + `Vec<FlexLine>` heap allocations (~2 allocs
 //! per visited container per dirty pass) by running non-wrapping 1D flex containers (`Row` /
@@ -64,6 +64,9 @@ pub(super) struct FlexItem1D {
     pub(super) size: Size<Option<f32>>,
     pub(super) min_size: Size<Option<f32>>,
     pub(super) max_size: Size<Option<f32>>,
+    /// Cross max size clamping a stretched item, resolved against the container's inner size even
+    /// when that size is indefinite (Taffy 0.16.1 `determine_used_cross_size`).
+    pub(super) stretch_max_cross: Option<f32>,
     pub(super) align_self: AlignSelf,
     pub(super) overflow: Point<Overflow>,
     pub(super) contain: Contain,
@@ -127,8 +130,8 @@ pub(super) struct Algo1D {
     pub(super) node_outer_size: Size<Option<f32>>,
     pub(super) node_inner_size: Size<Option<f32>>,
     pub(super) known_main_size_is_definite: bool,
+    pub(super) known_cross_size_is_definite: bool,
     pub(super) has_definite_main_size: bool,
-    pub(super) cross_axis_available_space_is_definite: bool,
     pub(super) container_size: Size<f32>,
     pub(super) inner_container_size: Size<f32>,
 }
@@ -170,7 +173,6 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
     let LayoutInput {
         known_dimensions,
         parent_size,
-        available_space,
         run_mode,
         ..
     } = inputs;
@@ -261,9 +263,7 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
     let node_inner_size = node_outer_size.maybe_sub(content_box_inset.sum_axes());
     let known_main_size_is_definite = known_def.main_val(dir);
     let has_definite_main_size = known_main_size_is_definite && styled_known.main_val(dir).is_some();
-    let has_definite_cross_size = known_def.cross_val(dir) && styled_known.cross_val(dir).is_some();
-    let cross_axis_available_space_is_definite = has_definite_cross_size
-        || matches!(available_space.cross_val(dir), AvailableSpace::Definite(_));
+    let known_cross_size_is_definite = known_def.cross_val(dir);
     let gap_style = style.gap();
     let gap = gap_style.resolve_or_zero(node_inner_size.or(Size::zero()), no_calc);
 
@@ -287,8 +287,8 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
             node_outer_size,
             node_inner_size,
             known_main_size_is_definite,
+            known_cross_size_is_definite,
             has_definite_main_size,
-            cross_axis_available_space_is_definite,
             container_size: Size::ZERO,
             inner_container_size: Size::ZERO,
         },
@@ -346,16 +346,19 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
     // Step 1: Scan children into `flex_scratch.items[base..]`, bailing out on any unsupported child.
     let base = tree.flex_scratch.items.len();
     let child_count = tree.child_count(node);
-    let percent_resolution_size = if c.known_main_size_is_definite {
-        c.node_inner_size
-    } else {
-        c.node_inner_size.with_main_val(dir, None)
-    };
-    let percent_resolution_main = if c.known_main_size_is_definite {
-        c.node_inner_size.main_val(dir)
-    } else {
-        None
-    };
+    // Percentages resolve against the container's inner size only where that size is definite: a
+    // known size derived from the container's own content is indefinite (Taffy 0.16.1).
+    let percent_resolution_main = c
+        .node_inner_size
+        .main_val(dir)
+        .filter(|_| c.known_main_size_is_definite);
+    let percent_resolution_cross = c
+        .node_inner_size
+        .cross_val(dir)
+        .filter(|_| c.known_cross_size_is_definite);
+    let percent_resolution_size = Size::NONE
+        .with_main_val(dir, percent_resolution_main)
+        .with_cross_val(dir, percent_resolution_cross);
 
     let mut has_hidden_children = false;
     for order in 0..child_count {
@@ -419,6 +422,7 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
             .maybe_resolve(percent_resolution_main, no_calc)
             .maybe_add(child_bsa.main_val(dir));
 
+        let max_size_style = child_style.max_size();
         let item = FlexItem1D {
             node: child,
             order: order as u32,
@@ -429,10 +433,13 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
                 .min_size()
                 .maybe_resolve(percent_resolution_size, no_calc)
                 .maybe_add(child_bsa),
-            max_size: child_style
-                .max_size()
+            max_size: max_size_style
                 .maybe_resolve(percent_resolution_size, no_calc)
                 .maybe_add(child_bsa),
+            stretch_max_cross: max_size_style
+                .cross_val(dir)
+                .maybe_resolve(c.node_inner_size.cross_val(dir), no_calc)
+                .maybe_add(child_bsa.cross_val(dir)),
             align_self,
             overflow: child_style.overflow(),
             contain: child_style.contain(),

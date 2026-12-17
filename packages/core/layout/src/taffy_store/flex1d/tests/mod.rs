@@ -1,6 +1,7 @@
-//! Shared differential parity harness comparing `SIMPLE_FLEX_1D` against pure Taffy 0.16.0.
+//! Shared differential parity harness comparing `SIMPLE_FLEX_1D` against pure Taffy 0.16.1.
 
 mod adversarial;
+mod definiteness;
 mod randomized;
 
 use std::sync::Arc;
@@ -152,7 +153,7 @@ pub(super) fn assert_engines_match(
     }
 }
 
-/// Runs `fast` (`SIMPLE_FLEX_1D` enabled) and `reference` (pure Taffy 0.16.0) on `store`,
+/// Runs `fast` (`SIMPLE_FLEX_1D` enabled) and `reference` (pure Taffy 0.16.1) on `store`,
 /// asserting exact parity with zero panics. Returns `fast.flex1d_hits`.
 pub(super) fn assert_parity(
     store: &NodeStore,

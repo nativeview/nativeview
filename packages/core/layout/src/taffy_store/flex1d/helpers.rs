@@ -1,4 +1,4 @@
-//! Alignment, baseline, relative-inset, and scrollable-overflow helpers mirroring Taffy 0.16.0.
+//! Alignment, baseline, relative-inset, and scrollable-overflow helpers mirroring Taffy 0.16.1.
 
 use taffy::geometry::{AbsoluteAxis, Line, Point, Rect, Size};
 use taffy::style::{
@@ -177,7 +177,7 @@ impl FlexRectSumExt for Rect<f32> {
 }
 
 /// Single-axis `ComputeSize` probe helper (`taffy::tree::LayoutPartialTreeExt::measure_child_size`
-/// is `pub(crate)` in Taffy 0.16.0 and cannot be imported externally).
+/// is `pub(crate)` in Taffy 0.16.1 and cannot be imported externally).
 #[inline]
 pub(super) fn measure_child_axis(
     tree: &mut LayoutView<'_>,
@@ -284,7 +284,7 @@ pub(super) fn child_first_baseline(
     }
 }
 
-/// Resolve spec-defined fallbacks for [`AlignContent`] (mirroring Taffy 0.16.0).
+/// Resolve spec-defined fallbacks for [`AlignContent`] (mirroring Taffy 0.16.1).
 #[inline]
 pub(super) fn apply_alignment_fallback(
     free_space: f32,
@@ -512,7 +512,7 @@ pub(super) fn compute_scrollable_overflow_contribution(
     }
 }
 
-/// Pack physical scrollable overflow accumulator (mirroring Taffy 0.16.0).
+/// Pack physical scrollable overflow accumulator (mirroring Taffy 0.16.1).
 #[inline]
 pub(super) fn finalize_scrollable_overflow(
     mut rect: Rect<f32>,

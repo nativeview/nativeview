@@ -562,7 +562,7 @@ http-body-util = "0.1.5"
 tower-service = "0.3.3"
 axum = { version = "0.8.9", default-features = false }
 
-taffy = { version = "0.16.0", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
+taffy = { version = "=0.16.1", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
 cc = "1.11"
 libloading = "0.8.9"
 libc = "0.2.191"

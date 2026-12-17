@@ -1,4 +1,4 @@
-//! Targeted adversarial parity tests for `SIMPLE_FLEX_1D` vs pure Taffy 0.16.0:
+//! Targeted adversarial parity tests for `SIMPLE_FLEX_1D` vs pure Taffy 0.16.1:
 //! freeze/unfreeze loops, fractional `sum_flex_grow`/`sum_flex_shrink < 1.0` with `gap > 0`,
 //! wide 80×4 trees, percentage padding/margin/gap, `Display::Contents`, container-with-OOF toggle
 //! to `Display::None`, `ContainerType::{Size, InlineSize}` + `@container` + boundary relayout,

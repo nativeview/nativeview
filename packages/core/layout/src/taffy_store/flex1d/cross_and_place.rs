@@ -17,19 +17,22 @@ use super::helpers::{
 use super::{Algo1D, FlexItem1D};
 
 /// Compute whether each of an item's known dimensions should be treated as definite.
+///
+/// A width is always definite (it is resolved before the item's contents are laid out). A height
+/// is definite as the main size when the container's main size or the item's flex basis is
+/// definite, and as the cross size only when the item is stretched or its cross size style resolved
+/// (a content-based cross height is indefinite), mirroring Taffy 0.16.1.
 #[inline]
 fn item_known_dimension_definiteness(c: &Algo1D, item: &FlexItem1D) -> Size<bool> {
-    let dir = c.dir;
-    let main_is_definite = c.has_definite_main_size || item.flex_basis_is_definite;
-    let cross_is_definite = item.is_stretched(dir)
-        || item.size.cross_val(dir).is_some()
-        || (!c.is_row && c.cross_axis_available_space_is_definite);
+    let height = if c.is_row {
+        item.is_stretched(c.dir) || item.size.cross_val(c.dir).is_some()
+    } else {
+        c.has_definite_main_size || item.flex_basis_is_definite
+    };
     Size {
         width: true,
-        height: true,
+        height,
     }
-    .with_main_val(dir, main_is_definite)
-    .with_cross_val(dir, cross_is_definite)
 }
 
 /// Step 7: Determine the hypothetical cross size of each item.
@@ -167,7 +170,7 @@ pub(super) fn resolve_cross_and_alignment(
         let used_cross = if child.is_stretched(dir) {
             (line_cross_size - child.margin.cross_sum(dir))
                 .max(0.0)
-                .maybe_clamp(child.min_size.cross_val(dir), child.max_size.cross_val(dir))
+                .maybe_clamp(child.min_size.cross_val(dir), child.stretch_max_cross)
         } else {
             child.hypothetical_inner_size.cross_val(dir)
         };

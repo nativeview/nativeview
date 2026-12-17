@@ -213,7 +213,7 @@ pub struct TaffyStoreLayout {
     flex_scratch: flex1d::FlexScratch,
     /// Inside the one re-run a pass may take after `@container` flipped the hoisted set.
     top_layer_rerun: bool,
-    /// Test-only switch to bypass `SIMPLE_FLEX_1D` and run pure Taffy 0.16.0 for differential parity.
+    /// Test-only switch to bypass `SIMPLE_FLEX_1D` and run pure Taffy 0.16.1 for differential parity.
     #[cfg(test)]
     pub(super) force_taffy_flexbox: bool,
     /// Test-only counter of completed `SIMPLE_FLEX_1D` invocations (proves fast path ran).
