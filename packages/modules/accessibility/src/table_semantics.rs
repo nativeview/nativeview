@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn table_semantics_is_sparse_module_table_outside_core_and_keeps_accessibility_compact() {
-        assert_eq!(Accessibility::DESC.defaults.len(), 12);
+        assert_eq!(Accessibility::DESC.defaults.len(), 13);
         assert!(
             !CORE_TABLE_DESCS.iter().any(|d| d.key == TableSemantics::KEY),
             "TableSemantics must live in nativeview-accessibility, not CORE_TABLE_DESCS"

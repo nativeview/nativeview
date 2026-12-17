@@ -6,6 +6,7 @@ use std::hash::Hasher;
 use accesskit::Node;
 use nativeview_hash::Xxh64Hasher;
 use nativeview_store::{NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::list_marker::list_item_position;
 
 use crate::node_build::hash_u32;
 
@@ -52,7 +53,9 @@ impl SetSemanticsRef<'_> {
     }
 }
 
-/// Projects `id`'s [`SetSemantics`] row (if attached) onto `node` and updates `h`.
+/// Projects `id`'s set position onto `node` and updates `h`: its [`SetSemantics`] row when
+/// attached, else, for a list item, its position among its list's counted items (what browsers
+/// derive for `<li>`, so native screen readers announce "2 of 5" too).
 ///
 /// `pos_in_set` is stored 1-based (WAI-ARIA convention, `0` = unset) and mapped to AccessKit's
 /// 0-based `pos_in_set - 1`.
@@ -62,16 +65,18 @@ pub(crate) fn apply_set_semantics(
     node: &mut Node,
     h: &mut Xxh64Hasher,
 ) {
-    let Some(ss) = store.try_row::<SetSemantics>(id) else {
-        return;
+    let (pos, size) = match store.try_row::<SetSemantics>(id) {
+        Some(ss) => (ss.pos_in_set(), ss.set_size()),
+        None => match list_item_position(store, id) {
+            Some((ordinal, count)) => (ordinal.saturating_add(1), count),
+            None => return,
+        },
     };
-    let pos = ss.pos_in_set();
     if pos > 0 {
         node.set_position_in_set((pos - 1) as usize);
         h.write(&[49]);
         hash_u32(h, pos);
     }
-    let size = ss.set_size();
     if size > 0 {
         node.set_size_of_set(size as usize);
         h.write(&[50]);
@@ -98,7 +103,7 @@ mod tests {
 
     #[test]
     fn set_semantics_projects_tree_item_posinset_setsize_and_targeted_dirty_updates() {
-        assert_eq!(Accessibility::DESC.defaults.len(), 12);
+        assert_eq!(Accessibility::DESC.defaults.len(), 13);
         assert!(
             !CORE_TABLE_DESCS.iter().any(|d| d.key == SetSemantics::KEY),
             "SetSemantics must live in nativeview-accessibility, not CORE_TABLE_DESCS"

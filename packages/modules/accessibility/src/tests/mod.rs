@@ -85,5 +85,6 @@ impl A11yGeometryProvider for MapGeo {
 
 
 mod dirty_and_display;
+mod lists;
 mod incremental_and_actions;
 mod roles_and_tree;

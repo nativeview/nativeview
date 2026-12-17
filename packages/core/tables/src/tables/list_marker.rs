@@ -374,9 +374,9 @@ pub fn is_counted_list_item(store: &NodeStore, id: NodeId) -> bool {
         && store.try_row::<Layout>(id).is_none_or(|l| l.display() != Display::None)
 }
 
-/// The counter value of list item `item` within its parent list (`<ol start reversed>` on the
-/// parent's `Accessibility` row), or `None` when `item` is not a counted list item.
-pub fn list_item_counter(store: &NodeStore, item: NodeId) -> Option<i32> {
+/// 0-based position of list item `item` among its list's counted items, and their count
+/// (`aria-posinset` - 1 / `aria-setsize`); `None` when `item` is not a counted list item.
+pub fn list_item_position(store: &NodeStore, item: NodeId) -> Option<(u32, u32)> {
     if !is_counted_list_item(store, item) {
         return None;
     }
@@ -390,8 +390,16 @@ pub fn list_item_counter(store: &NodeStore, item: NodeId) -> Option<i32> {
             count = count.saturating_add(1);
         }
     }
+    Some((ordinal, count))
+}
+
+/// The counter value of list item `item` within its parent list (`<ol start reversed>` on the
+/// parent's `Accessibility` row), or `None` when `item` is not a counted list item.
+pub fn list_item_counter(store: &NodeStore, item: NodeId) -> Option<i32> {
+    let (ordinal, count) = list_item_position(store, item)?;
     let (start, reversed) = store
-        .try_row::<Accessibility>(list)
+        .parent(item)
+        .and_then(|list| store.try_row::<Accessibility>(list))
         .map_or((None, false), |a| (a.list_start(), a.reversed()));
     Some(list_item_value(start, reversed, ordinal, count))
 }

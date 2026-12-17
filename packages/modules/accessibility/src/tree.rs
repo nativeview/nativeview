@@ -7,7 +7,8 @@ use accesskit::{ActionRequest, Node, NodeId as AccessKitNodeId, TreeId, TreeInfo
 use nativeview_abi::table::effect;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{DebugId, Layout, Position, Scroll};
+use nativeview_tables::tables::list_marker::is_counted_list_item;
+use nativeview_tables::tables::{Accessibility, DebugId, Layout, Position, Scroll};
 
 use crate::action::{
     translate_action_request, ResolvedA11yAction, DEFAULT_SCROLL_STEP_ITEM,
@@ -520,6 +521,14 @@ impl AccessKitTreeBridge {
         };
 
         for_each_a11y_dirty_node(changes, |id| queue_dirty(self, id));
+        // A role flip to or from `ListItem` renumbers its siblings' "n of m".
+        if let Some(a11y) = changes.table(Accessibility::slot()) {
+            let role_bit = 1u32 << Accessibility::ROLE.word();
+            for (&id, _) in a11y.nodes.iter().zip(&a11y.masks).filter(|&(_, &m)| m & role_bit != 0) {
+                let siblings = store.parent(id).map_or(&[][..], |p| store.children(p));
+                siblings.iter().filter(|&&c| is_counted_list_item(store, c)).for_each(|&c| self.push_dirty_unique(c, mark));
+            }
+        }
         for &id in extra_dirty {
             queue_dirty(self, id);
         }
