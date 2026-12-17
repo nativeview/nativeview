@@ -44,7 +44,8 @@ fn section(label: &'static str, control: impl View + 'static) -> AnyView {
     )
 }
 
-/// A labelled row hosting a `nativeview_ui::Switch` (native OS toggle under `ADAPTIVE`).
+/// A settings row: a `nativeview_ui::Switch` (native OS toggle under `ADAPTIVE`) whose own label
+/// leads and whose switch trails.
 fn switch_row(
     test_id: &'static str,
     label: &'static str,
@@ -52,25 +53,21 @@ fn switch_row(
     set: impl Fn(bool) + 'static,
 ) -> AnyView {
     AnyView::new(
-        Node::new()
-            .style(move || {
-                quiet_row(&use_theme())
-                    .width_pct(100.0)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .padding_xy(8.0, 6.0)
+        Switch::builder()
+            .test_id(test_id)
+            .checked(on)
+            .label(label)
+            .on_change(Callback::new(set))
+            .nv_style(move || {
+                Some(
+                    quiet_row(&use_theme())
+                        .width_pct(100.0)
+                        .flex_row_reverse()
+                        .justify_content(FlexJustify::SpaceBetween)
+                        .padding_xy(8.0, 6.0),
+                )
             })
-            .child(Text(label).style(move || {
-                let theme = use_theme();
-                text(theme.typography.ui.size, 500, theme.text.primary)
-            }))
-            .child(
-                Switch::builder()
-                    .test_id(test_id)
-                    .checked(on)
-                    .accessibility_label(label)
-                    .on_change(Callback::new(set))
-                    .build(),
-            ),
+            .build(),
     )
 }
 
