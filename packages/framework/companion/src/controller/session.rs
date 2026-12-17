@@ -214,7 +214,14 @@ pub(super) fn prepare_guest(
         permissions,
     );
     guest_cfg.execution_mode = GuestExecutionMode::DedicatedThread;
-    guest_cfg.cache_dir = cache_dir.map(Path::to_path_buf);
+    // Skip persistent `.cwasm` AOT disk caching for `LocalDev` bundles: every dev save changes
+    // the SHA-256, so Tier-1 `OptLevel::None` without background `.cwasm` compilation/writes
+    // keeps hot-reload fast and avoids SSD write thrash.
+    guest_cfg.cache_dir = if bundle.trust_tier == TrustTier::LocalDev {
+        None
+    } else {
+        cache_dir.map(Path::to_path_buf)
+    };
     guest_cfg.limits = limits;
     // Verified first-party signed bundles and explicit local-dev bundles opt out of JSC bytecode
     // fuel instrumentation to avoid linear disassembly and loop-header overhead while keeping

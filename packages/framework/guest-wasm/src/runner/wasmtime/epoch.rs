@@ -2,7 +2,7 @@
 //!
 //! The background thread parks completely on a [`Condvar`] whenever zero Wasmtime calls are in
 //! flight, guaranteeing zero idle CPU usage and zero wakeups while idle. When at least one call
-//! is active, it increments the shared [`wasmtime::Engine`] epoch every [`EPOCH_TICK_MS`] ms.
+//! is active, it increments every registered [`wasmtime::Engine`] epoch every [`EPOCH_TICK_MS`] ms.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -29,7 +29,9 @@ pub(crate) struct EpochWatchdog {
 }
 
 impl EpochWatchdog {
-    pub(crate) fn ensure_started(engine: &'static Engine) -> Result<&'static Self, GuestLoadError> {
+    pub(crate) fn ensure_started(
+        engines: &'static [&'static Engine],
+    ) -> Result<&'static Self, GuestLoadError> {
         static WATCHDOG: OnceLock<Result<EpochWatchdog, String>> = OnceLock::new();
         let res = WATCHDOG.get_or_init(|| {
             let watchdog = Self {
@@ -41,7 +43,7 @@ impl EpochWatchdog {
             };
             std::thread::Builder::new()
                 .name("nv-wasmtime-epoch".into())
-                .spawn(move || watchdog_loop(engine))
+                .spawn(move || watchdog_loop(engines))
                 .map_err(|e| format!("failed to spawn nv-wasmtime-epoch watchdog thread: {e}"))?;
             Ok(watchdog)
         });
@@ -57,8 +59,8 @@ impl EpochWatchdog {
     }
 }
 
-fn watchdog_loop(engine: &'static Engine) {
-    let Ok(watchdog) = EpochWatchdog::ensure_started(engine) else {
+fn watchdog_loop(engines: &'static [&'static Engine]) {
+    let Ok(watchdog) = EpochWatchdog::ensure_started(engines) else {
         return;
     };
     let tick = Duration::from_millis(EPOCH_TICK_MS);
@@ -84,7 +86,9 @@ fn watchdog_loop(engine: &'static Engine) {
         }
         std::thread::sleep(tick);
         if watchdog.active_calls.load(Ordering::Acquire) > 0 {
-            engine.increment_epoch();
+            for engine in engines {
+                engine.increment_epoch();
+            }
             watchdog.epoch_counter.fetch_add(1, Ordering::Relaxed);
         }
     }

@@ -2,14 +2,17 @@
 //! `feature = "engine-wasmtime"`.
 //!
 //! Security & performance properties:
-//! - Full Cranelift `OptLevel::Speed` native codegen (ARM64 / x86_64) with default Spectre v1
-//!   bounds-check mitigations and 64-bit virtual guard pages.
+//! - Two-tier Cranelift native codegen (ARM64 / x86_64) with default Spectre v1 bounds-check
+//!   mitigations and 64-bit virtual guard pages:
+//!   - Tier-1 (`fast_cold_engine`, `OptLevel::None`) for immediate cold-start compilation without
+//!     blocking on `OptLevel::Speed` or `.cwasm` disk I/O.
+//!   - Tier-2 (`optimized_engine`, `OptLevel::Speed`) for warm `.cwasm` disk deserialization and
+//!     deduplicated background AOT compilation + `.cwasm` persistence.
 //! - Deterministic DoS protection via epoch interruption (`epoch_interruption(true)`) backed by
-//!   the zero-idle-CPU [`epoch::EpochCallGuard`] watchdog instead of instruction-level fuel
-//!   rewriting.
+//!   one zero-idle-CPU [`epoch::EpochCallGuard`] watchdog ticking both engines together.
 //! - Hard `StoreLimits` (`memory_size`, `table_elements`, `memories(1)`, `tables(4)`,
 //!   `instances(1)`) + pre-compilation import allowlist (`nv_host::*` only, zero WASI).
-//! - Process-wide 8-entry compiled-module LRU + optional private-directory `.cwasm` AOT disk
+//! - Process-wide 8-entry compiled-module LRUs + optional private-directory `.cwasm` AOT disk
 //!   cache keyed by `(wasm_sha256, engine_compat_hash)`.
 
 mod cache;
@@ -40,21 +43,35 @@ use imports::{register_nv_host_imports, WasmtimeHostState};
 
 type DirectMsgFn = TypedFunc<(u32, u32, u64, i32, u32, u32, u32), u32>;
 
-pub(crate) fn shared_engine() -> &'static Engine {
+fn build_engine(opt_level: OptLevel) -> Engine {
+    let mut cfg = Config::new();
+    cfg.cranelift_opt_level(opt_level);
+    cfg.epoch_interruption(true);
+    cfg.parallel_compilation(true);
+    // Explicitly keep Spectre v1 heap/table bounds-check mitigations enabled (Wasmtime default).
+    // SAFETY: Both are standard documented Cranelift boolean settings.
+    unsafe {
+        cfg.cranelift_flag_set("enable_heap_access_spectre_mitigation", "true");
+        cfg.cranelift_flag_set("enable_table_access_spectre_mitigation", "true");
+    }
+    Engine::new(&cfg).expect("Wasmtime Engine initialization with standard Cranelift config")
+}
+
+/// Tier-1 Wasmtime engine (`OptLevel::None`) for low-latency cold starts. Never persists `.cwasm`.
+pub(crate) fn fast_cold_engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
-    ENGINE.get_or_init(|| {
-        let mut cfg = Config::new();
-        cfg.cranelift_opt_level(OptLevel::Speed);
-        cfg.epoch_interruption(true);
-        cfg.parallel_compilation(true);
-        // Explicitly keep Spectre v1 heap/table bounds-check mitigations enabled (Wasmtime default).
-        // SAFETY: Both are standard documented Cranelift boolean settings.
-        unsafe {
-            cfg.cranelift_flag_set("enable_heap_access_spectre_mitigation", "true");
-            cfg.cranelift_flag_set("enable_table_access_spectre_mitigation", "true");
-        }
-        Engine::new(&cfg).expect("Wasmtime Engine initialization with standard Cranelift config")
-    })
+    ENGINE.get_or_init(|| build_engine(OptLevel::None))
+}
+
+/// Tier-2 Wasmtime engine (`OptLevel::Speed`) for warm `.cwasm` disk loads and background AOT.
+pub(crate) fn optimized_engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| build_engine(OptLevel::Speed))
+}
+
+fn all_engines() -> &'static [&'static Engine] {
+    static ENGINES: OnceLock<[&'static Engine; 2]> = OnceLock::new();
+    ENGINES.get_or_init(|| [fast_cold_engine(), optimized_engine()])
 }
 
 /// Resolved `nv_guest` v1 exports from an instantiated Wasmtime module.
@@ -99,9 +116,9 @@ impl WasmtimeBackend {
     ) -> Result<Self, GuestLoadError> {
         validate_guest_artifact_with_limits(wasm_bytes, limits)?;
 
-        let engine = shared_engine();
-        let watchdog = EpochWatchdog::ensure_started(engine)?;
-        let module = compile_or_cached_module(engine, wasm_bytes, cache_dir)?;
+        let watchdog = EpochWatchdog::ensure_started(all_engines())?;
+        let module = compile_or_cached_module(wasm_bytes, cache_dir)?;
+        let engine = module.engine();
 
         let store_limits = StoreLimitsBuilder::new()
             .memory_size(limits.max_memory_bytes)

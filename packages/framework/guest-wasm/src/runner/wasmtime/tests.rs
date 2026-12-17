@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nativeview_abi::{FrameId, SurfaceId, NV_GUEST_ABI_VERSION};
@@ -15,8 +15,13 @@ use crate::error::{GuestLoadError, GuestTrapKind};
 use crate::policy::PermissionStore;
 use crate::runner::{GuestEngineKind, WasmGuestApp, WasmGuestConfig};
 
-use super::cache::cwasm_artifact_path;
-use super::shared_engine;
+use wasmtime::Engine;
+
+use super::cache::{
+    clear_module_cache_for_test, compile_or_cached_module, cwasm_artifact_path,
+    flush_background_aot_for_test,
+};
+use super::{fast_cold_engine, optimized_engine};
 
 fn leb_u32(mut v: u32, out: &mut Vec<u8>) {
     loop {
@@ -320,34 +325,109 @@ fn wasmtime_enforces_memory_and_table_caps_and_rejects_wasi_imports() {
     ));
 }
 
+fn cache_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn wasmtime_cwasm_disk_cache_roundtrips_and_recovers_from_corruption() {
+    let _guard = cache_test_guard();
     let wasm = SyntheticWasm::default().build();
     let tmp = tempfile::tempdir().expect("tempdir");
     let cache_dir = tmp.path().to_path_buf();
     let sha: [u8; 32] = Sha256::digest(&wasm).into();
-    let cwasm_path = cwasm_artifact_path(&cache_dir, shared_engine(), &sha);
+    let cwasm_path = cwasm_artifact_path(&cache_dir, optimized_engine(), &sha);
+
+    clear_module_cache_for_test();
+    // Cold miss compiles immediately on Tier-1 (`OptLevel::None`) and enqueues background Tier-2.
+    let m1 = compile_or_cached_module(&wasm, Some(&cache_dir)).expect("cold Tier-1 compile");
+    assert!(Engine::same(m1.engine(), fast_cold_engine()));
 
     let cfg1 = wasmtime_config(Some(cache_dir.clone()));
-    let app1 = WasmGuestApp::load(&wasm, cfg1).expect("cold compile writes .cwasm");
+    let app1 = WasmGuestApp::load(&wasm, cfg1).expect("cold load succeeds");
     assert!(!app1.is_trapped());
-    assert!(cwasm_path.is_file(), "expected .cwasm at {}", cwasm_path.display());
 
-    // Clear the in-memory module LRU so the next load exercises disk `.cwasm` deserialization.
-    super::cache::clear_module_cache_for_test();
+    // Wait deterministically for background Tier-2 AOT compile + `.cwasm` write + LRU promotion.
+    flush_background_aot_for_test();
+    assert!(
+        cwasm_path.is_file(),
+        "expected .cwasm at {}",
+        cwasm_path.display()
+    );
+
+    // Tier-2 in-memory LRU now serves the promoted `OptLevel::Speed` module immediately.
+    let m_promoted =
+        compile_or_cached_module(&wasm, Some(&cache_dir)).expect("promoted Tier-2 LRU hit");
+    assert!(Engine::same(m_promoted.engine(), optimized_engine()));
+
+    // Clear in-memory LRUs so the next load exercises disk `.cwasm` deserialization on Tier-2.
+    clear_module_cache_for_test();
+    let m_disk = compile_or_cached_module(&wasm, Some(&cache_dir)).expect("warm .cwasm disk hit");
+    assert!(Engine::same(m_disk.engine(), optimized_engine()));
     let cfg_hit = wasmtime_config(Some(cache_dir.clone()));
     let app_hit = WasmGuestApp::load(&wasm, cfg_hit).expect("warm .cwasm disk cache hit");
     assert!(!app_hit.is_trapped());
 
-    // Corrupt the cached .cwasm and verify automatic deletion + clean recompilation.
-    super::cache::clear_module_cache_for_test();
+    // Corrupt the cached .cwasm and verify automatic deletion + clean Tier-1 recovery + async repair.
+    clear_module_cache_for_test();
     fs::write(&cwasm_path, b"corrupt-cwasm-payload").expect("write corrupt cwasm");
     let cfg2 = wasmtime_config(Some(cache_dir));
     let app2 = WasmGuestApp::load(&wasm, cfg2)
         .expect("corrupt .cwasm must be evicted and recompiled");
     assert!(!app2.is_trapped());
+    flush_background_aot_for_test();
     let repaired = fs::read(&cwasm_path).expect("read repaired cwasm");
     assert_ne!(repaired.as_slice(), b"corrupt-cwasm-payload");
+}
+
+#[test]
+fn wasmtime_epoch_watchdog_preempts_both_tier1_and_tier2_engines() {
+    let _guard = cache_test_guard();
+    let loop_wasm = SyntheticWasm {
+        render_body: vec![0x00, 0x03, 0x40, 0x0C, 0x00, 0x0B, 0x42, 0x00, 0x0B],
+        ..SyntheticWasm::default()
+    }
+    .build();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cache_dir = tmp.path().to_path_buf();
+
+    clear_module_cache_for_test();
+    // Cold Tier-1 load + background Tier-2 AOT.
+    let mut cfg1 = wasmtime_config(Some(cache_dir.clone()));
+    cfg1.limits.epoch_create_ms = 30;
+    cfg1.limits.epoch_call_ms = 30;
+    let mut app_t1 = WasmGuestApp::load(&loop_wasm, cfg1).expect("load Tier-1 loop");
+    assert!(matches!(app_t1.render_frame(FrameId(1)), AppFrame::Clean));
+    assert_eq!(app_t1.trap_state().unwrap().kind, GuestTrapKind::FuelExhausted);
+
+    // Flush background Tier-2 AOT and verify warm Tier-2 engine is also preempted by the same watchdog.
+    flush_background_aot_for_test();
+    clear_module_cache_for_test();
+    let mut cfg2 = wasmtime_config(Some(cache_dir));
+    cfg2.limits.epoch_create_ms = 30;
+    cfg2.limits.epoch_call_ms = 30;
+    let mut app_t2 = WasmGuestApp::load(&loop_wasm, cfg2).expect("load Tier-2 loop");
+    let start = Instant::now();
+    assert!(matches!(app_t2.render_frame(FrameId(1)), AppFrame::Clean));
+    assert!(start.elapsed() < Duration::from_millis(500));
+    assert_eq!(app_t2.trap_state().unwrap().kind, GuestTrapKind::FuelExhausted);
+}
+
+#[test]
+fn wasmtime_none_cache_dir_skips_cwasm_and_stays_on_tier1() {
+    let _guard = cache_test_guard();
+    let wasm = SyntheticWasm {
+        memory_initial: 2,
+        ..SyntheticWasm::default()
+    }
+    .build();
+    clear_module_cache_for_test();
+    let m1 = compile_or_cached_module(&wasm, None).expect("Tier-1 compile without cache_dir");
+    assert!(Engine::same(m1.engine(), fast_cold_engine()));
+    flush_background_aot_for_test();
+    let m2 = compile_or_cached_module(&wasm, None).expect("Tier-1 LRU hit without cache_dir");
+    assert!(Engine::same(m2.engine(), fast_cold_engine()));
 }
 
 #[test]
@@ -426,21 +506,27 @@ fn bench_docs_site_jsc_vs_wasmtime() {
         run_case("JSC (fuel OFF / LocalDev)", GuestEngineKind::Jsc, false, None, false);
     }
     run_case(
-        "Wasmtime (cold JIT)",
+        "Wasmtime (cold Tier-1 None)",
+        GuestEngineKind::Wasmtime,
+        false,
+        Some(cache_dir.clone()),
+        true,
+    );
+    let t_bg = Instant::now();
+    flush_background_aot_for_test();
+    eprintln!(
+        "Wasmtime (bg Tier-2 AOT)     | completed in {:.2}ms (non-blocking)",
+        t_bg.elapsed().as_secs_f64() * 1000.0
+    );
+    run_case(
+        "Wasmtime (warm .cwasm Speed)",
         GuestEngineKind::Wasmtime,
         false,
         Some(cache_dir.clone()),
         true,
     );
     run_case(
-        "Wasmtime (warm .cwasm disk)",
-        GuestEngineKind::Wasmtime,
-        false,
-        Some(cache_dir.clone()),
-        true,
-    );
-    run_case(
-        "Wasmtime (in-mem LRU)",
+        "Wasmtime (in-mem LRU Speed)",
         GuestEngineKind::Wasmtime,
         false,
         Some(cache_dir),
