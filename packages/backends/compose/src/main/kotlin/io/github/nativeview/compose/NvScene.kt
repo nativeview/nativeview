@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShadows
+import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OverlaySlab
@@ -45,6 +46,8 @@ data class NvBox(
     val borderShapeResId: Int = 0,
     val boxShadows: BoxShadows? = null,
     val boxShadowsResId: Int = 0,
+    val filter: FilterStages? = null,
+    val filterResId: Int = 0,
     val outlineColor: Int = 0,
     val outlineWidth: Float = 0f,
     val outlineOffset: Float = 0f,

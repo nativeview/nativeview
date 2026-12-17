@@ -3,6 +3,7 @@ package io.github.nativeview.compose
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShadows
+import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.SceneReader
@@ -455,6 +456,14 @@ object NvSceneCapture {
                 ?.takeIf { it.kind == BoxShadows.KIND }
                 ?.let { BoxShadows.decode(it.bytes) }
         }
+        val filterResId = v.u32(r, NvTables.Visual.FILTER)
+        val filter = when {
+            filterResId == 0 -> null
+            prevBox != null && prevBox.filterResId == filterResId && reusable(filterResId) -> prevBox.filter
+            else -> resources.resource(filterResId)
+                ?.takeIf { it.kind == FilterStages.KIND }
+                ?.let { FilterStages.decode(it.bytes) }
+        }
         val clipsOverflow = v.u32(r, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
             || v.u32(r, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE
         return NvBox(
@@ -472,6 +481,8 @@ object NvSceneCapture {
             borderShapeResId = borderShapeResId,
             boxShadows = boxShadows,
             boxShadowsResId = boxShadowsResId,
+            filter = filter,
+            filterResId = filterResId,
             outlineColor = v.color(r, NvTables.Visual.OUTLINE_COLOR),
             outlineWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_WIDTH), 0f)),
             outlineOffset = SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_OFFSET), 0f),

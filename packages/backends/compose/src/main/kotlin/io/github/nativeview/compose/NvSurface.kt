@@ -44,7 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import io.github.nativeview.android.NvFilterEffects
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -447,10 +449,15 @@ internal fun NvNodeContent(
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))
 
-/** Opacity / `visibility: hidden` as one layer, only when the box needs it. */
+/** Opacity / `visibility: hidden` and `filter` (a `RenderEffect`, API 31+) as one layer, only when needed. */
 private fun Modifier.nvLayer(box: NvBox): Modifier {
     val alpha = if (box.visible) box.opacity else 0f
-    return if (alpha >= 1f) this else graphicsLayer { this.alpha = alpha }
+    val filter = box.filter?.takeIf { !it.isEmpty && android.os.Build.VERSION.SDK_INT >= 31 }
+    if (alpha >= 1f && filter == null) return this
+    return graphicsLayer {
+        this.alpha = alpha
+        if (filter != null) renderEffect = NvFilterEffects.renderEffect(filter, density)?.asComposeRenderEffect()
+    }
 }
 
 /** Layout-neutral CSS outline drawn above content and outside any corner clip. */
