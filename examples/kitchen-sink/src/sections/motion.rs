@@ -22,7 +22,7 @@ use nativeview_view::{
 
 use crate::i18n_copy::copy;
 use crate::sections::animation_card::AnimationCard;
-use crate::sections::corner_shape_card::CornerShapeCard;
+use crate::sections::effects::{CornerShapeCard, FiltersCard};
 use crate::sections::camera::CameraShowcaseCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
@@ -141,6 +141,9 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                 ),
                 tag: "4 Engine Systems",
             )
+
+            // filter / backdrop-filter lists: toggles, glass, scrubbing
+            FiltersCard(handle: handle)
 
             Node(style: move || responsive_two_col(use_theme().text_scale)) {
                 // SpringSpec & TransitionSpec Stage

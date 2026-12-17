@@ -2,7 +2,7 @@
 //! `DemoStage`, responsive two-column grid helpers).
 
 pub mod animation_card;
-pub mod corner_shape_card;
+mod effects;
 pub mod camera;
 pub mod desktop_menu_card;
 pub mod drag_drop;
