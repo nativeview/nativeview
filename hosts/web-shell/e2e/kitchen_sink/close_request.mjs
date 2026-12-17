@@ -13,14 +13,161 @@
  *    its flags (`OverlaySpec::html_closed_by`): a real `Escape` keeps it open, a real backdrop
  *    press closes it through the emulated light dismiss (as on every native host), and the app
  *    state followed (its trigger reopens it).
+ * 5. Headless `nativeview-primitives` dialogs (`ks-headless*`, plain elements the browser has no
+ *    close watcher for) close on `Escape` topmost first, through a `CloseWatcher` per dialog (no
+ *    extra `keydown` listener): nested headless dialogs, a native `popover="auto"` opened above
+ *    one, and a non-escapable one that swallows the request.
+ * 6. `popover="hint"`: a hovered tooltip opens without closing an open `popover="auto"`, and
+ *    `Escape` closes the hint first, then the popover.
+ *
+ * `runCloseRequestFallbackSuite` reloads with `window.CloseWatcher` deleted and
+ * `popover-hint` missing from the published caps: the same headless sequence runs through the
+ * `keydown` close-request listener, which exists only while a headless dialog is open, and the
+ * tooltip is written `popover="manual"`.
  */
 
 const ESCAPE = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
+const q = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
+const settle = () => new Promise((r) => setTimeout(r, 250));
 
-export async function runCloseRequestSuite({ cdp, evalJs, waitForCondition, clickElement, pressKey }) {
-  const q = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
+/** `keydown` listeners on `window` (the document key dispatcher, plus ours while needed). */
+async function windowKeydownListeners(cdp) {
+  const { result } = await cdp.send("Runtime.evaluate", { expression: "window" });
+  const { listeners } = await cdp.send("DOMDebugger.getEventListeners", { objectId: result.objectId });
+  await cdp.send("Runtime.releaseObject", { objectId: result.objectId });
+  return listeners.filter((l) => l.type === "keydown").length;
+}
+
+/**
+ * Phase 5: headless dialogs. `viaWatcher` asserts the route: `CloseWatcher` (no listener added)
+ * or the `keydown` fallback (one listener, only while a headless dialog is open).
+ */
+async function runHeadlessPhase({ cdp, evalJs, waitForCondition, clickElement, pressKey }, viaWatcher) {
+  const escape = async () => {
+    await pressKey(cdp, ESCAPE);
+    await settle();
+  };
+  const present = (tid) => evalJs(cdp, `Boolean(${q(tid)})`);
+  const state = async () => ({
+    headless: await present("ks-headless"),
+    nested: await present("ks-headless-nested"),
+    sticky: await present("ks-headless-sticky"),
+    popover: await evalJs(cdp, `Boolean(${q("ks-headless-popover-content")}?.matches(':popover-open'))`),
+  });
+  const expect = async (label, want) => {
+    const got = await state();
+    for (const [k, v] of Object.entries(want)) {
+      if (got[k] !== v) throw new Error(`${label}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+  };
+  const open = async (tid, content) => {
+    await clickElement(cdp, q(tid), `open ${content}`);
+    await waitForCondition(cdp, `${content} open`, `() => Boolean(${q(content)})`);
+  };
+
+  await waitForCondition(cdp, "headless card mounted", `() => Boolean(${q("ks-headless-trigger")})`);
+  const baseline = await windowKeydownListeners(cdp);
+  await open("ks-headless-trigger", "ks-headless");
+  const tag = await evalJs(cdp, `${q("ks-headless")}.tagName + '|' + ${q("ks-headless")}.hasAttribute('popover')`);
+  if (tag !== "DIV|false") throw new Error(`headless dialog renders ${tag}, expected a plain DIV`);
+  const listening = await windowKeydownListeners(cdp);
+  if (listening !== baseline + (viaWatcher ? 0 : 1)) {
+    throw new Error(`window keydown listeners ${baseline} -> ${listening} with a headless dialog open (viaWatcher=${viaWatcher})`);
+  }
+  await escape();
+  await expect("Escape closes the headless dialog", { headless: false });
+  if ((await windowKeydownListeners(cdp)) !== baseline) throw new Error("keydown listener outlived the headless dialog");
+
+  // Nested: topmost first.
+  await open("ks-headless-trigger", "ks-headless");
+  await open("ks-headless-nested-trigger", "ks-headless-nested");
+  await escape();
+  await expect("Escape closes the nested dialog only", { headless: true, nested: false });
+  await escape();
+  await expect("second Escape closes the outer dialog", { headless: false });
+
+  // A native popover="auto" opened above a headless dialog closes first.
+  await open("ks-headless-trigger", "ks-headless");
+  await clickElement(cdp, q("ks-headless-popover-trigger"), "open native popover");
+  await waitForCondition(cdp, "native popover open", `() => ${q("ks-headless-popover-content")}?.matches(':popover-open')`);
+  await escape();
+  await expect("Escape closes the native popover above", { headless: true, popover: false });
+  await escape();
+  await expect("then the headless dialog", { headless: false });
+
+  // A non-escapable headless dialog swallows the request; the one beneath stays open.
+  await open("ks-headless-trigger", "ks-headless");
+  await open("ks-headless-sticky-trigger", "ks-headless-sticky");
+  await escape();
+  await escape();
+  await expect("non-escapable dialog swallows Escape", { headless: true, sticky: true });
+  await clickElement(cdp, q("ks-headless-sticky-close"), "close non-escapable dialog");
+  await waitForCondition(cdp, "non-escapable dialog closed", `() => !${q("ks-headless-sticky")}`);
+  await escape();
+  await expect("the dialog beneath closes once the blocker is gone", { headless: false });
+
+  // The app consumed the key (a focused text field's own Escape is not involved): an Escape
+  // preventDefault()ed by the page is no close request.
+  await open("ks-headless-trigger", "ks-headless");
+  await evalJs(cdp, `window.addEventListener('keydown', (e) => e.key === 'Escape' && e.preventDefault(), { capture: true, once: true }); 1`);
+  await escape();
+  await expect("a preventDefault()ed Escape is no close request", { headless: true });
+  await escape();
+  await expect("the next Escape closes it", { headless: false });
+  console.log(`    PASS headless dialogs close topmost first via ${viaWatcher ? "CloseWatcher" : "the keydown fallback"}`);
+}
+
+/** Phase 6: a hint tooltip opens over an open popover="auto" without closing it. */
+async function runHintPhase({ cdp, evalJs, waitForCondition, clickElement, pressKey }, hintSupported) {
+  const tipOpen = `Boolean(${q("ks-tooltip-bubble")}?.matches(':popover-open'))`;
+  const popOpen = `Boolean(${q("ks-popover-content")}?.matches(':popover-open'))`;
+  await clickElement(cdp, q("ks-popover-trigger"), "open ks-popover");
+  await waitForCondition(cdp, "ks-popover open", `() => ${popOpen}`);
+  const r = await evalJs(cdp, `(() => { const b = ${q("ks-tooltip-trigger")}.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y, button: "none" });
+  await waitForCondition(cdp, "tooltip open on hover", `() => ${tipOpen}`);
+  const mode = await evalJs(cdp, `${q("ks-tooltip-bubble")}.getAttribute('popover')`);
+  const want = hintSupported ? "hint" : "manual";
+  if (mode !== want) throw new Error(`tooltip popover="${mode}", expected "${want}"`);
+  await settle();
+  if (!(await evalJs(cdp, popOpen))) throw new Error(`opening the ${mode} tooltip closed popover="auto"`);
+  await pressKey(cdp, ESCAPE);
+  await waitForCondition(cdp, "Escape closes the tooltip", `() => !${tipOpen}`);
+  await settle();
+  if (!(await evalJs(cdp, popOpen))) throw new Error("Escape closed the popover together with the tooltip");
+  await pressKey(cdp, ESCAPE);
+  await waitForCondition(cdp, "second Escape closes the popover", `() => !${popOpen}`);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5, button: "none" });
+  console.log(`    PASS ${mode} tooltip coexists with popover="auto"; Escape closes the tooltip first`);
+}
+
+/**
+ * Reloads Kitchen Sink without `CloseWatcher` and without `popover-hint` in the published caps
+ * (the first module to probe adopts `document.__nvHost.caps`), then reruns phases 5 and 6.
+ */
+export async function runCloseRequestFallbackSuite(ctx) {
+  const { cdp, evalJs, waitForCondition, clickElement, baseUrl, url } = ctx;
+  const caps = await evalJs(cdp, "JSON.stringify(document.__nvHost?.caps ?? [])");
+  const seeded = JSON.parse(caps).filter((c) => c !== "popover-hint" && c !== "close-watcher");
+  const { identifier } = await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `delete window.CloseWatcher; document.__nvHost = { caps: ${JSON.stringify(seeded)} };`,
+  });
+  try {
+    await cdp.send("Page.navigate", { url: `${baseUrl}/${url}` });
+    await waitForCondition(cdp, "Kitchen Sink remounted", () => window.__nvController?.app_name === "KitchenSinkApp");
+    const live = await evalJs(cdp, "JSON.stringify([typeof CloseWatcher, document.__nvHost.caps.includes('popover-hint')])");
+    if (live !== '["undefined",false]') throw new Error(`fallback setup failed: ${live}`);
+    await clickElement(cdp, q("ks-nav-overlays"), "Navigate to Overlays");
+    await runHeadlessPhase(ctx, false);
+    await runHintPhase(ctx, false);
+  } finally {
+    await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+}
+
+export async function runCloseRequestSuite(ctx) {
+  const { cdp, evalJs, waitForCondition, clickElement, pressKey } = ctx;
   const isOpen = (tid) => `Boolean(${q(tid)}?.matches(':popover-open'))`;
-  const settle = () => new Promise((r) => setTimeout(r, 250));
   const escape = () => pressKey(cdp, ESCAPE);
   const open = async (base) => {
     await clickElement(cdp, q(`${base}-trigger`), `open ${base}`);
@@ -129,4 +276,9 @@ export async function runCloseRequestSuite({ cdp, evalJs, waitForCondition, clic
   await clickElement(cdp, q("ks-sticky-dialog-close"), "close sticky dialog");
   await waitForCondition(cdp, "sticky dialog closed", `() => !${dlgOpen}`);
   console.log("    PASS backdrop-only Dialog (closedby=none + emulated light dismiss) ignores Escape, closes on the backdrop");
+
+  const caps = await evalJs(cdp, "JSON.stringify(document.__nvHost.caps)");
+  if (!caps.includes("close-watcher")) throw new Error(`this Chrome lacks CloseWatcher: ${caps}`);
+  await runHeadlessPhase(ctx, true);
+  await runHintPhase(ctx, caps.includes("popover-hint"));
 }

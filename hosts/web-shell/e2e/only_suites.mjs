@@ -8,7 +8,7 @@ import { runCanvasLiveDprSuite } from "./graphics/canvas_dpr.mjs";
 import { runCanvasParitySuite } from "./graphics/canvas_parity.mjs";
 import { runChartsParitySuite } from "./graphics/charts_parity.mjs";
 import { runClipboardWebSuite } from "./platform/clipboard.mjs";
-import { runCloseRequestSuite } from "./kitchen_sink/close_request.mjs";
+import { runCloseRequestFallbackSuite, runCloseRequestSuite } from "./kitchen_sink/close_request.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./conformance.mjs";
 import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
 import { runLayoutAndDndSection, runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
@@ -72,6 +72,7 @@ const ONLY_SUITES = {
     async run(ctx) {
       await navigate(ctx, "ks-nav-overlays", "Navigate to Overlays");
       await runCloseRequestSuite(ctx);
+      await runCloseRequestFallbackSuite({ ...ctx, url: KITCHEN_SINK.url });
     },
   },
   "container-queries": {
