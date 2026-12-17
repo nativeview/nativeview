@@ -159,8 +159,8 @@ fn every_docs_content_file_is_embedded() {
     assert!(count > 0, "docs/content has no embeddable files");
     assert!(
         nativeview_docs_site::EMBEDDED_DOCS_BLOB_DEFLATE.len()
-            < nativeview_docs_site::EMBEDDED_DOCS_RAW_LEN / 3,
-        "expected >3x compression on embedded docs blob (compressed={}, raw={})",
+            < nativeview_docs_site::EMBEDDED_DOCS_RAW_LEN / 2,
+        "expected >2x compression on per-file embedded docs blob (compressed={}, raw={})",
         nativeview_docs_site::EMBEDDED_DOCS_BLOB_DEFLATE.len(),
         nativeview_docs_site::EMBEDDED_DOCS_RAW_LEN,
     );

@@ -118,40 +118,51 @@ pub fn custom_route_meta(route: &str) -> Option<&'static CustomRouteMeta> {
     CUSTOM_ROUTES.iter().find(|r| r.route == norm)
 }
 
-fn embedded_docs_raw() -> &'static str {
-    static RAW: OnceLock<String> = OnceLock::new();
-    RAW.get_or_init(|| {
-        let mut out = Vec::with_capacity(EMBEDDED_DOCS_RAW_LEN);
-        let mut decoder = flate2::read::DeflateDecoder::new(EMBEDDED_DOCS_BLOB_DEFLATE);
-        decoder
-            .read_to_end(&mut out)
-            .expect("decompress embedded docs blob");
-        String::from_utf8(out).expect("embedded docs blob is valid UTF-8")
-    })
-    .as_str()
+fn inflate_doc_entry(offset: u32, comp_len: u32, raw_len: u32) -> String {
+    let start = offset as usize;
+    let end = start + comp_len as usize;
+    let mut out = Vec::with_capacity(raw_len as usize);
+    let mut decoder = flate2::read::DeflateDecoder::new(&EMBEDDED_DOCS_BLOB_DEFLATE[start..end]);
+    decoder
+        .read_to_end(&mut out)
+        .expect("decompress embedded doc entry");
+    String::from_utf8(out).expect("embedded doc entry is valid UTF-8")
 }
 
-/// Returns the decompressed content of a single embedded docs file by virtual path, cached on
-/// first access.
+fn embedded_doc_cache() -> &'static [OnceLock<String>] {
+    static CACHE: OnceLock<Box<[OnceLock<String>]>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        (0..EMBEDDED_DOCS_INDEX.len())
+            .map(|_| OnceLock::new())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    })
+}
+
+/// Returns the decompressed content of a single embedded docs file by virtual path, inflating and
+/// caching only that file on first access.
 pub fn embedded_doc(virtual_path: &str) -> Option<&'static str> {
     let idx = EMBEDDED_DOCS_INDEX
-        .binary_search_by_key(&virtual_path, |&(p, _, _)| p)
+        .binary_search_by_key(&virtual_path, |&(p, _, _, _)| p)
         .ok()?;
-    let &(_, offset, len) = &EMBEDDED_DOCS_INDEX[idx];
-    let start = offset as usize;
-    let end = start + len as usize;
-    embedded_docs_raw().get(start..end)
+    let &(_, offset, comp_len, raw_len) = &EMBEDDED_DOCS_INDEX[idx];
+    let slot = &embedded_doc_cache()[idx];
+    Some(slot.get_or_init(|| inflate_doc_entry(offset, comp_len, raw_len)).as_str())
 }
 
-/// Iterates over every embedded `(virtual_path, content)` pair, decompressing the compact
-/// build-time blob once on first access.
+/// Iterates over every embedded `(virtual_path, content)` pair, decompressing and caching each
+/// file on demand.
 pub fn embedded_docs_files() -> impl Iterator<Item = (&'static str, &'static str)> {
-    let raw = embedded_docs_raw();
-    EMBEDDED_DOCS_INDEX.iter().map(move |&(path, offset, len)| {
-        let start = offset as usize;
-        let end = start + len as usize;
-        (path, &raw[start..end])
-    })
+    let cache = embedded_doc_cache();
+    EMBEDDED_DOCS_INDEX
+        .iter()
+        .enumerate()
+        .map(move |(idx, &(path, offset, comp_len, raw_len))| {
+            let content = cache[idx]
+                .get_or_init(|| inflate_doc_entry(offset, comp_len, raw_len))
+                .as_str();
+            (path, content)
+        })
 }
 
 /// Build an in-memory [`SiteSource`] from all build-time embedded `docs/content/` files.
@@ -167,18 +178,26 @@ pub fn embedded_site_source() -> SiteSource {
 
 /// Returns the cached, pre-compiled [`CompiledSite`] for the official `docs/content/` tree.
 ///
-/// Decodes the build-time encoded [`EMBEDDED_SEARCH_INDEX_BYTES`] directly so WASM never runs
-/// `SearchIndex::build` on the client main thread.
+/// On `wasm32`, builds navigation from lightweight build-time frontmatter headers with zero
+/// startup decompression and inflates each individual page on demand when visited.
 pub fn embedded_compiled_site() -> Arc<CompiledSite> {
     static SITE: OnceLock<Arc<CompiledSite>> = OnceLock::new();
     Arc::clone(SITE.get_or_init(|| {
-        let source = embedded_site_source();
         #[cfg(target_arch = "wasm32")]
         {
-            Arc::new(CompiledSite::compile_lazy(&source, SearchIndex::default()))
+            let mut meta_source = SiteSource::new();
+            for &(rel_path, header) in EMBEDDED_DOCS_HEADERS {
+                meta_source.insert(rel_path, header);
+            }
+            Arc::new(CompiledSite::compile_lazy_with_loader(
+                &meta_source,
+                SearchIndex::default(),
+                |rel_path| embedded_doc(rel_path).unwrap_or_default().to_owned(),
+            ))
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let source = embedded_site_source();
             let mut pages = Vec::new();
             for (rel_path, content) in source.doc_files() {
                 let route = route_from_source_path(rel_path);

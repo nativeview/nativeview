@@ -267,17 +267,37 @@ pub fn compile_site(source: &SiteSource, options: &CompileOptions) -> CompiledSi
     CompiledSite::new(pages, nav, prev_next, search_index)
 }
 
+#[derive(Clone)]
+enum LazyPageSource {
+    Owned(String),
+    Loader(std::sync::Arc<dyn Fn(&str) -> String + Send + Sync>),
+}
+
+impl std::fmt::Debug for LazyPageSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Owned(s) => f.debug_tuple("Owned").field(&s.len()).finish(),
+            Self::Loader(_) => f.write_str("Loader(..)"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct LazyCompiledPage {
     source_path: String,
-    source: String,
+    source: LazyPageSource,
     compiled: std::sync::Arc<std::sync::OnceLock<CompiledPage>>,
 }
 
 impl LazyCompiledPage {
     pub(crate) fn get_or_compile(&self, route: &str) -> &CompiledPage {
-        self.compiled
-            .get_or_init(|| compile_document(route, &self.source_path, &self.source))
+        self.compiled.get_or_init(|| match &self.source {
+            LazyPageSource::Owned(src) => compile_document(route, &self.source_path, src),
+            LazyPageSource::Loader(load) => {
+                let src = load(&self.source_path);
+                compile_document(route, &self.source_path, &src)
+            }
+        })
     }
 }
 
@@ -385,13 +405,52 @@ impl CompiledSite {
                 meta.route.clone(),
                 LazyCompiledPage {
                     source_path: rel_path.to_owned(),
-                    source: content.to_owned(),
+                    source: LazyPageSource::Owned(content.to_owned()),
                     compiled: std::sync::Arc::new(std::sync::OnceLock::new()),
                 },
             );
             pages.push(meta);
         }
         let (nav, prev_next) = build_navigation(source, &pages);
+        Self {
+            pages,
+            nav,
+            prev_next,
+            search_index,
+            lazy_pages,
+        }
+    }
+
+    /// Builds navigation and route metadata from lightweight `meta_source` (e.g. `_meta.toml` +
+    /// frontmatter headers) while loading each full document on demand via `loader` when
+    /// [`Self::page`] is first requested for that route.
+    #[must_use]
+    pub fn compile_lazy_with_loader(
+        meta_source: &SiteSource,
+        search_index: SearchIndex,
+        loader: impl Fn(&str) -> String + Send + Sync + 'static,
+    ) -> Self {
+        let loader: std::sync::Arc<dyn Fn(&str) -> String + Send + Sync> =
+            std::sync::Arc::new(loader);
+        let mut pages = Vec::new();
+        let mut lazy_pages = std::collections::BTreeMap::new();
+        for (rel_path, header) in meta_source.doc_files() {
+            let route = route_from_source_path(rel_path);
+            let meta = compile_document_metadata(&route, rel_path, header);
+            if meta.frontmatter.draft {
+                continue;
+            }
+            lazy_pages.insert(
+                meta.route.clone(),
+                LazyCompiledPage {
+                    source_path: rel_path.to_owned(),
+                    source: LazyPageSource::Loader(std::sync::Arc::clone(&loader)),
+                    compiled: std::sync::Arc::new(std::sync::OnceLock::new()),
+                },
+            );
+            pages.push(meta);
+        }
+        let (nav, prev_next) = build_navigation(meta_source, &pages);
         Self {
             pages,
             nav,
