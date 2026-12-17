@@ -8,6 +8,7 @@ export 'src/codec/bin.dart';
 export 'src/scene/box_shape.dart';
 export 'src/scene/close_key_press.dart';
 export 'src/scene/font_family.dart';
+export 'src/scene/filter_stages.dart';
 export 'src/scene/font_variations.dart';
 export 'src/scene/resources.dart';
 export 'src/runtime/direct_hybrid.dart';

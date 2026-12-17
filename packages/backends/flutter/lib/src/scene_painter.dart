@@ -290,6 +290,7 @@ final class NvScenePainter {
               shapePath: borderShapePath, shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
         }
         final skipBoxChrome = _nodeOwnsBoxChrome(s, index);
+        if (vr >= 0) nvPaintBackdropFilter(_paintingContext, _resources, v!, vr, rrect);
         if (vr >= 0 && !skipBoxChrome) _paintBackground(v!, vr, rect, rrect, shapePath);
         if (shadows != null && !innerCollapsed) {
           _effects.paintInsetShadows(_canvas, rect, radius, v!.f32(vr, VisualTable.borderWidth), shadows,
@@ -401,7 +402,10 @@ final class NvScenePainter {
       void runTransform(PaintingContext c, Offset _) => tr >= 0
           ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(_matrix(_transform!, tr, rect)), runClip)
           : runClip(c, Offset.zero);
-      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), runTransform) : runTransform(pc, Offset.zero);
+      final filter = vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter);
+      void runFilter(PaintingContext c, Offset o) =>
+          filter == null ? runTransform(c, o) : c.pushLayer(ImageFilterLayer(imageFilter: filter), runTransform, Offset.zero);
+      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), runFilter) : runFilter(pc, Offset.zero);
       return;
     }
 
@@ -416,6 +420,10 @@ final class NvScenePainter {
     }
     if (clipShapePath != null) {
       _canvas..save()..clipPath(clipShapePath);
+      saves++;
+    }
+    if ((vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter)) case final f?) {
+      _canvas.saveLayer(null, Paint()..imageFilter = f);
       saves++;
     }
     paintContent();

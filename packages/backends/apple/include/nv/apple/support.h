@@ -29,6 +29,7 @@ typedef UIFont NvPlatformFont;
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/core_resources.hpp>
+#include <nv/host/filter_stages.hpp>
 #include <nv/host/transform.hpp>
 
 #include <cstdint>
@@ -116,6 +117,10 @@ struct NodeStyle {
   std::vector<nv::host::BoxShadow> box_shadows;
   uint32_t border_shape_res{0u};
   std::vector<uint8_t> border_shape_bytes;
+  uint32_t filter_res{0u};
+  uint32_t backdrop_filter_res{0u};
+  nv::host::FilterStages filter;           // `Visual::filter` lowered stages
+  nv::host::FilterStages backdrop_filter;  // `Visual::backdrop_filter` lowered stages
   uint32_t outline_rgba{0u};
   float outline_width{0.0f};
   float outline_offset{0.0f};
@@ -274,6 +279,8 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
 /// z-order, clipping, and layout-neutral `nv.outline` layer from `style`. Views drawing into their own
 /// layer pass `paints_content` to keep background layers below that content.
 void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box, bool paints_content = false);
+/// Applies `style.filter` / `style.backdrop_filter` to `layer` (`scene/Filters.mm`).
+void apply_layer_filters(CALayer *_Nullable layer, const NodeStyle &style, CGSize box);
 
 /// `view`'s untransformed layout frame in its superview. `UIView.frame` is the transformed
 /// bounding box once a layer transform is set, so UIKit reads `center` + `bounds`;

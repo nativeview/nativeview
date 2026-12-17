@@ -29,6 +29,34 @@ internal enum NvShapePaint {
         return shadows
     }
 
+    /// `Visual.filter` as `GraphicsContext` filters: `.blur(radius:)` (the deviation),
+    /// `.colorMatrix` (the Rust-computed 4x5 matrix) and `.shadow`. The context applies them to
+    /// each later drawing operation of the node and its subtree.
+    static func addFilters(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore, into ctx: inout GraphicsContext) {
+        let resId = t.filterResourceId(i)
+        guard resId != 0,
+              let bytes = store.flatResource(resId, kind: NvFilterStagesView.resourceKind, in: t.scene),
+              let stages = NvFilterStagesView.decode(bytes)
+        else { return }
+        for s in stages {
+            switch s.kind {
+            case nvFilterStageBlur:
+                ctx.addFilter(.blur(radius: CGFloat(s.f[0])))
+            case nvFilterStageMatrix:
+                var m = ColorMatrix()
+                (m.r1, m.r2, m.r3, m.r4, m.r5) = (s.f[0], s.f[1], s.f[2], s.f[3], s.f[4])
+                (m.g1, m.g2, m.g3, m.g4, m.g5) = (s.f[5], s.f[6], s.f[7], s.f[8], s.f[9])
+                (m.b1, m.b2, m.b3, m.b4, m.b5) = (s.f[10], s.f[11], s.f[12], s.f[13], s.f[14])
+                (m.a1, m.a2, m.a3, m.a4, m.a5) = (s.f[15], s.f[16], s.f[17], s.f[18], s.f[19])
+                ctx.addFilter(.colorMatrix(m))
+            default:
+                let c = s.color
+                let color = Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: Double(c.a) / 255)
+                ctx.addFilter(.shadow(color: color, radius: CGFloat(s.f[2]), x: CGFloat(s.f[0]), y: CGFloat(s.f[1])))
+            }
+        }
+    }
+
     /// Builds a SwiftUI `Path` for `nv.res.box_shape` bytes anchored at `rect` with signed `inset`.
     static func boxShapePath(_ bytes: [UInt8], in rect: CGRect, inset: CGFloat = 0) -> Path? {
         guard rect.width > 0, rect.height > 0, rect.origin.x.isFinite, rect.origin.y.isFinite,

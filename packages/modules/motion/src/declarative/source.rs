@@ -6,6 +6,7 @@ use nativeview_abi::table::{
 };
 use nativeview_abi::{ColorRgba, Key64, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvRuntimeStatus};
 use nativeview_store::{FlatResource, NodeStore, NvTable, ValidatedWords};
+use nativeview_tables::filter::FilterListRes;
 use nativeview_tables::shape::{BoxShapeRes, RECT_SHAPE_WORDS, RectShape};
 use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
@@ -432,6 +433,17 @@ impl MotionSource for CommitViewSource<'_> {
                 },
                 None => CornerValue::scalar(out.border_radius, Visual::CORNER_CURVE.get(w)),
             };
+            let list = |res: u32| {
+                self.resource_bytes(res, FilterListRes::KIND)
+                    .and_then(|bytes| {
+                        ValidatedWords::<FilterListRes>::with_le_bytes(bytes, FilterListRes::MAX_WORDS, |vw| {
+                            FilterListRes::view(vw).functions()
+                        })
+                    })
+                    .unwrap_or_default()
+            };
+            out.filter = list(w[Visual::FILTER.word() as usize]);
+            out.backdrop_filter = list(w[Visual::BACKDROP_FILTER.word() as usize]);
         }
         if let Some(view) = self.typography
             && let Some(w) = self.table_row_words(view, id, Typography::DESC.words())

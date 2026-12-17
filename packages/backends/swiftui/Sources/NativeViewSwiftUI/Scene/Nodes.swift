@@ -255,6 +255,9 @@ public struct NvRuntimeTables {
     public func borderShapeResourceId(_ i: Int) -> UInt32 {
         visualField(i) { $0.u32($1, NvTables.Visual.borderShape) } ?? 0
     }
+    public func filterResourceId(_ i: Int) -> UInt32 {
+        visualField(i) { $0.u32($1, NvTables.Visual.filter) } ?? 0
+    }
     public func boxShadowsResourceId(_ i: Int) -> UInt32 {
         visualField(i) { $0.u32($1, NvTables.Visual.boxShadows) } ?? 0
     }

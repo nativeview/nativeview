@@ -433,6 +433,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const float nextOpacity = style.visible ? style.opacity : 0.0f;
   const bool opacityChanged = layer.opacity != nextOpacity;
   if (opacityChanged) layer.opacity = nextOpacity;
+  apply_layer_filters(layer, style, box);
   const CGFloat nextZ = static_cast<CGFloat>(style.z_index);
   const bool zChanged = layer.zPosition != nextZ;
   if (zChanged) layer.zPosition = nextZ;

@@ -66,6 +66,8 @@ NodeView node_view(const NodeData &n) {
   s.clip_path_res = n.visual.clip_path;
   s.border_shape_res = n.visual.border_shape;
   s.box_shadows_res = n.visual.box_shadows;
+  s.filter_res = n.visual.filter;
+  s.backdrop_filter_res = n.visual.backdrop_filter;
   s.outline_rgba = n.visual.outline_color;
   s.outline_width = std::max(0.0f, n.visual.outline_width);
   s.outline_offset = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
@@ -254,6 +256,17 @@ void resolve_node_style_resources(NodeView &v,
       }
     }
   }
+  const auto read_filter = [&](uint32_t res_id, nv::host::FilterStages &out) {
+    if (res_id == 0u) return;
+    NSData *data = resources(res_id, nv::host::kFilterListKind.value);
+    if (data == nil) return;
+    if (auto stages = nv::host::decode_filter_stages(
+            std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
+      out = *stages;
+    }
+  };
+  read_filter(v.style.filter_res, v.style.filter);
+  read_filter(v.style.backdrop_filter_res, v.style.backdrop_filter);
   if (v.style.background_fill_res != 0u) {
     NSData *data = resources(v.style.background_fill_res, nv::host::kBackgroundFillKind.value);
     if (data != nil && data.length > 0u) {

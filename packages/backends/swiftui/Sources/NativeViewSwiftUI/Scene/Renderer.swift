@@ -165,6 +165,7 @@ public enum NvSceneRenderer {
             guard m.isInvertible else { return }
             ctx.concatenate(CGAffineTransform(a: CGFloat(m.a), b: CGFloat(m.b), c: CGFloat(m.c), d: CGFloat(m.d), tx: CGFloat(m.tx), ty: CGFloat(m.ty)))
         }
+        NvShapePaint.addFilters(t, i, store: store, into: &ctx)
         let hasArea = rect.width > 0 && rect.height > 0
         let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
         let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular

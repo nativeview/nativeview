@@ -93,6 +93,26 @@ fn artwork(test_id: &'static str, filter: impl Fn() -> TypedStyle + 'static) -> 
     }
 }
 
+/// Hard-edged vertical stripes, so a backdrop blur over them is easy to see.
+fn stripes() -> Vec<GradientStop> {
+    const COLORS: [ColorRgba; 6] = [
+        ColorRgba::rgb(255, 94, 58),
+        ColorRgba::rgb(255, 205, 0),
+        ColorRgba::rgb(20, 180, 90),
+        ColorRgba::rgb(0, 160, 255),
+        ColorRgba::rgb(130, 60, 220),
+        ColorRgba::rgb(255, 255, 255),
+    ];
+    let n = 12;
+    (0..n)
+        .flat_map(|i| {
+            let c = COLORS[i % COLORS.len()];
+            let (a, b) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+            [GradientStop::new(a, c), GradientStop::new(b, c)]
+        })
+        .collect()
+}
+
 /// Filter lists card of the Motion section.
 #[component]
 pub fn FiltersCard(handle: AppHandle) -> impl View {
@@ -124,12 +144,7 @@ pub fn FiltersCard(handle: AppHandle) -> impl View {
                             .height_px(TILE)
                             .radius(20.0)
                             .overflow(nativeview_tables::tables::Overflow::Hidden)
-                            .linear_gradient(90.0, [
-                                GradientStop::new(0.0, ColorRgba::rgb(255, 94, 58)),
-                                GradientStop::new(0.33, ColorRgba::rgb(255, 205, 0)),
-                                GradientStop::new(0.66, ColorRgba::rgb(20, 180, 90)),
-                                GradientStop::new(1.0, ColorRgba::rgb(0, 160, 255)),
-                            ])
+                            .linear_gradient(90.0, stripes())
                             .padding(24.0)
                     },
                 ) {

@@ -208,3 +208,41 @@ fn steady_filter_frames_do_not_allocate() {
     assert_eq!(published, 30);
     assert_eq!(allocs, 0, "steady filter frames (step, encode, publish, payload) must not allocate");
 }
+
+/// The native-app path: the hook runs over the C ABI (`AppTickHook`), reads the authored lists
+/// through `resource_payload` during `on_commit`, and emits the in-flight list as a resource
+/// override the runtime publishes.
+#[test]
+fn c_abi_hook_publishes_filter_lists_through_resource_payload() {
+    use super::c_abi_declarative_runtime::CAbiRuntime;
+    let rt = CAbiRuntime::new();
+    rt.install_motion();
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (mut enc, mut buf) = (WireEncoder::default(), Vec::new());
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(100.0)).height(Length::points(100.0));
+        tx.edit::<Visual>(n).filter(res(&[Filter::Invert(0.0)]).as_ref());
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([
+            TransitionSpec::new(TransitionProperty::Filter, 100).easing(EasingCurve::Linear),
+        ])));
+        tx.commit_into(&mut changes);
+        n
+    };
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    let _ = rt.tick_ex(1.0 / 60.0, 0);
+    {
+        let mut tx = src.tx();
+        tx.edit::<Visual>(node).filter(res(&[Filter::Invert(1.0)]).as_ref());
+        tx.commit_into(&mut changes);
+    }
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    let _ = rt.tick_ex(0.05, 50);
+    let id = rt.with_scene(|v| ResourceId(read_table_row::<Visual>(v, node).expect("row")[usize::from(FILTER)]));
+    assert_eq!(id.generation(), ResourceId::PUBLISHED_GENERATION);
+    let list = rt.with_scene(|_| rt.resource_filter(id)).expect("override payload");
+    assert_eq!(list.as_slice(), &[Filter::Invert(0.5)]);
+}

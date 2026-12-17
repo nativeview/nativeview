@@ -542,3 +542,39 @@ final class NvSceneEffectsPainter {
     else { canvas.drawRRect(RRect.fromRectAndRadius(oRect, Radius.circular(oRad)), outlinePaint); }
   }
 }
+
+/// The `ui.ImageFilter` of the `Visual` filter list in resource column [col] (`VisualTable.filter`
+/// or `VisualTable.backdropFilter`) of [row]: blur (`TileMode.decal` for content,
+/// `TileMode.clamp` for backdrops) and `ColorFilter.matrix` stages composed in order. Drop-shadow
+/// stages have no Flutter image filter and are skipped. `null` without an effect.
+ui.ImageFilter? nvVisualImageFilter(NvSceneResources? res, TableReader v, int row, FieldSpec col) {
+  if (res == null) return null;
+  final id = v.resource(row, col);
+  if (id == 0) return null;
+  final bytes = res.payload(id, expectedKind: VisualTable.filterResourceKind);
+  final stages = bytes == null ? null : NvFilterStagesView.tryDecode(bytes);
+  if (stages == null || stages.isEmpty) return null;
+  final tile = col == VisualTable.backdropFilter ? ui.TileMode.clamp : ui.TileMode.decal;
+  ui.ImageFilter? chain;
+  for (var i = 0; i < stages.length; i++) {
+    final ui.ImageFilter? stage = switch (stages.kind(i)) {
+      nvFilterStageBlur when stages.f(i, 0) > 0 =>
+        ui.ImageFilter.blur(sigmaX: stages.f(i, 0), sigmaY: stages.f(i, 0), tileMode: tile),
+      nvFilterStageMatrix => ui.ColorFilter.matrix(stages.colorMatrix255(i)),
+      _ => null,
+    };
+    if (stage == null) continue;
+    chain = chain == null ? stage : ui.ImageFilter.compose(outer: stage, inner: chain);
+  }
+  return chain;
+}
+
+/// Paints the `Visual.backdropFilter` of [row] behind [rrect]: a `BackdropFilterLayer` clipped to
+/// the rounded box. Needs the layer tree ([pc]); a plain `Canvas` cannot sample the backdrop.
+void nvPaintBackdropFilter(PaintingContext? pc, NvSceneResources? res, TableReader v, int row, RRect rrect) {
+  if (pc == null) return;
+  final filter = nvVisualImageFilter(res, v, row, VisualTable.backdropFilter);
+  if (filter == null) return;
+  pc.pushClipRRect(true, Offset.zero, rrect.outerRect, rrect,
+      (c, o) => c.pushLayer(BackdropFilterLayer(filter: filter), (_, __) {}, o));
+}
