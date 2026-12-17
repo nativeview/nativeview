@@ -6,6 +6,7 @@ mod box_shape;
 mod client_hints;
 mod clip_and_squircle;
 mod corner_morph;
+mod filter;
 mod interaction;
 mod layout_ext_transform;
 mod media;

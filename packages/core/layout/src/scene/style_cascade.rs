@@ -73,7 +73,10 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             overflow_y: visual.map(|v| v.overflow_y()),
             has_clip_path: visual.is_some_and(|v| !v.clip_path().is_none()),
             has_border_shape: visual.is_some_and(|v| !v.border_shape().is_none()),
+            has_filter: false,
         };
+        let mut filter = visual.is_some_and(|v| !v.filter().is_none());
+        let mut backdrop = visual.is_some_and(|v| !v.backdrop_filter().is_none());
         let mut tf_words = [0u32; 7];
         let mut tf_patched = false;
         let effective = self.fold_box(store, id, |_, pv| {
@@ -85,6 +88,8 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) { style.overflow_y = Some(y); }
             if let Some(rid) = pv.get_res_id(Visual::CLIP_PATH) { style.has_clip_path = !rid.is_none(); }
             if let Some(rid) = pv.get_res_id(Visual::BORDER_SHAPE) { style.has_border_shape = !rid.is_none(); }
+            if let Some(rid) = pv.get_res_id(Visual::FILTER) { filter = !rid.is_none(); }
+            if let Some(rid) = pv.get_res_id(Visual::BACKDROP_FILTER) { backdrop = !rid.is_none(); }
             if pv.has_table::<TransformTable>() {
                 if !tf_patched {
                     store.copy_row_words::<TransformTable>(id, &mut tf_words);
@@ -93,6 +98,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
                 pv.apply_table::<TransformTable>(&mut tf_words);
             }
         });
+        style.has_filter = filter || backdrop;
         if tf_patched {
             style.transform = transform_from_words(store, &tf_words);
         }

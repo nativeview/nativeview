@@ -4,6 +4,7 @@ use nativeview_store::{NvTable, Res, Rgba, WordEnum};
 
 use super::resources::{BackgroundFillRes, BoxShadows};
 use super::ColorSchemeHint;
+use crate::filter::FilterListRes;
 use crate::shape::BoxShapeRes;
 
 /// Content clipping and scrolling behavior along a single axis (CSS `overflow-x` / `overflow-y`).
@@ -167,6 +168,14 @@ pub struct Visual {
     /// Distance between border box edge and outline inner edge (positive = outward, negative = inward).
     #[effect(paint)]
     pub outline_offset: f32,
+    /// Filter functions applied to the node and its subtree (`filter`, `nv.res.filter_list`); a
+    /// present list creates a stacking context.
+    #[effect(paint)]
+    pub filter: Res<FilterListRes>,
+    /// Filter functions applied to what is painted behind the node, inside its border shape
+    /// (`backdrop-filter`, `nv.res.filter_list`); a present list creates a stacking context.
+    #[effect(paint)]
+    pub backdrop_filter: Res<FilterListRes>,
 }
 
 /// Outward paint/damage expansion beyond a node's border box caused by an outline.

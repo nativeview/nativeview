@@ -90,6 +90,8 @@ pub(crate) struct StackingStyle {
     pub(crate) overflow_y: Option<Overflow>,
     pub(crate) has_clip_path: bool,
     pub(crate) has_border_shape: bool,
+    /// A `filter` or `backdrop-filter` list is present.
+    pub(crate) has_filter: bool,
 }
 
 /// Cascaded box-sizing and viewport-inset fields for unanchored top-layer overlays.

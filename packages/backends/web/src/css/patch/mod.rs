@@ -360,7 +360,7 @@ fn emit_row_patch_decls(
 
 const _: () = {
     assert!(Layout::DESC.words() <= 32);
-    assert!(Visual::DESC.words() <= 16);
+    assert!(Visual::DESC.words() <= nativeview_tables::snapshots::VISUAL_WORDS_MAX);
     assert!(Typography::DESC.words() <= 16);
     assert!(Transform::DESC.words() <= 8);
     assert!(GridItem::DESC.words() <= 8);
@@ -408,7 +408,7 @@ pub(crate) fn write_patch_decls_opts(
         lm[Layout::DISPLAY.word() as usize] &= !Layout::DISPLAY.mask();
     }
 
-    let (mut vw, mut vm) = ([0u32; 16], [0u32; 16]);
+    let (mut vw, mut vm) = ([0u32; nativeview_tables::snapshots::VISUAL_WORDS_MAX], [0u32; nativeview_tables::snapshots::VISUAL_WORDS_MAX]);
     vw[..vn].copy_from_slice(Visual::DESC.defaults);
     let has_v = patch.apply_table_with_mask::<Visual>(&mut vw[..vn], &mut vm[..vn]);
 

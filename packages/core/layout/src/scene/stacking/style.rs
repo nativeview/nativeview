@@ -50,6 +50,12 @@ pub trait StackingStyleSource {
     fn has_border_shape(&self, _store: &NodeStore, _id: NodeId) -> bool {
         false
     }
+    /// Returns `true` if `id` carries a `filter` or `backdrop-filter` list (`Visual::filter`,
+    /// `Visual::backdrop_filter`), which creates a stacking context.
+    #[inline]
+    fn has_filter(&self, _store: &NodeStore, _id: NodeId) -> bool {
+        false
+    }
 }
 
 /// Live animation overrides (transform & opacity) layered onto [`SceneStackingStyleSource`].
@@ -193,6 +199,11 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
     fn has_border_shape(&self, store: &NodeStore, id: NodeId) -> bool {
         self.style(store, id).has_border_shape
     }
+
+    #[inline]
+    fn has_filter(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.style(store, id).has_filter
+    }
 }
 
 /// Maps a real stacking context's effective `z_index` to its CSS 2.1 Appendix E bucket.
@@ -240,6 +251,7 @@ pub fn classify_node_sc_with_parent_display<S: StackingStyleSource>(
         || has_transform
         || style.isolation_of(store, id) == Isolation::Isolate
         || style.has_clip_path(store, id)
+        || style.has_filter(store, id)
         || store
             .node_tables(id)
             .intersects(store.stacking_context_tables());

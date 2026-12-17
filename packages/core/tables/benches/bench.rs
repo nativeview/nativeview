@@ -1,6 +1,7 @@
 //! Criterion micro-benchmarks for `nativeview-tables` hot paths: zero-copy `RowPatchView` snapshot
 //! application, direct `NodeStore` patch commits, 2D affine transforms, gradient sampling, and
-//! per-frame corner-shape interpolation + outline emission.
+//! per-frame corner-shape interpolation + outline emission, and per-frame filter list
+//! interpolation + lowering.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -161,6 +162,31 @@ mod native {
         });
     }
 
+    /// One animation frame of a filter transition: interpolate two 4-function lists, lower the
+    /// result, and encode the published `nv.res.filter_list` payload.
+    fn bench_filter_frame(c: &mut Criterion) {
+        use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
+        let from = FilterList::from([Filter::Blur(0.0), Filter::Contrast(1.0), Filter::HueRotate(0.0), Filter::Saturate(1.0)]);
+        let to = FilterList::from([Filter::Blur(12.0), Filter::Contrast(1.6), Filter::HueRotate(180.0), Filter::Saturate(2.4)]);
+        let mut words = Vec::with_capacity(FilterListRes::MAX_WORDS);
+        c.bench_function("tables_filter_interpolate_lower_encode", |b| {
+            let mut i = 0u32;
+            b.iter(|| {
+                i = (i + 1) % 61;
+                let list = black_box(&from).interpolate(black_box(&to), i as f32 / 60.0).expect("same kinds");
+                words.clear();
+                FilterListRes::encode(&list, &mut words);
+                black_box(words.len())
+            });
+        });
+        let eight: FilterList = [
+            Filter::Blur(3.0), Filter::Brightness(1.2), Filter::Contrast(0.9), Filter::Grayscale(0.3),
+            Filter::HueRotate(40.0), Filter::Invert(0.1), Filter::Saturate(1.5), Filter::Sepia(0.2),
+        ]
+        .into();
+        c.bench_function("tables_filter_lower_8", |b| b.iter(|| black_box(black_box(&eight).lower())));
+    }
+
     fn build_semantic_bench_tree(node_count: usize) -> (NodeStore, String) {
         use nativeview_tables::tables::{
             Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout, TextContent,
@@ -300,6 +326,7 @@ mod native {
         bench_row_patch_apply,
         bench_transform_and_paint,
         bench_corner_morph,
+        bench_filter_frame,
         bench_semantics_queries
     );
 }

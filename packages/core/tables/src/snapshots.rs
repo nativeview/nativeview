@@ -353,8 +353,11 @@ fn apply_layout_ext_words(
     }
 }
 
+/// Stack buffer size for one `Visual` row (and its write mask) in patch snapshots.
+pub const VISUAL_WORDS_MAX: usize = 24;
+
 const _: () = {
-    assert!(Visual::DESC.words() <= 16);
+    assert!(Visual::DESC.words() <= VISUAL_WORDS_MAX);
     assert!(Typography::DESC.words() <= 16);
     assert!(Layout::DESC.words() <= 32);
     assert!(GridItem::DESC.words() <= 8);
@@ -395,8 +398,8 @@ impl PatchSource for RowPatchView<'_> {
 fn apply_to_visual<P: PatchSource>(patch: &P, style: &mut VisualSnapshot) {
     let vn = Visual::DESC.words();
     let tn = Typography::DESC.words();
-    let mut vw = [0u32; 16];
-    let mut vm = [0u32; 16];
+    let mut vw = [0u32; VISUAL_WORDS_MAX];
+    let mut vm = [0u32; VISUAL_WORDS_MAX];
     vw[..vn].copy_from_slice(Visual::DESC.defaults);
     let has_v = patch.apply_table_with_mask::<Visual>(&mut vw[..vn], &mut vm[..vn]);
     let mut tw = [0u32; 16];

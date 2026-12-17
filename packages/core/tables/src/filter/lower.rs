@@ -1,0 +1,136 @@
+//! Lowering a [`FilterList`] to the three primitive [`FilterStage`]s hosts implement.
+
+use nativeview_store::Rgba;
+
+use super::{ColorMatrix, Filter, FilterList};
+
+/// One primitive of a lowered filter chain.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FilterStage {
+    /// Gaussian blur with standard deviation `sigma` (logical pixels, `> 0`).
+    Blur {
+        /// Standard deviation.
+        sigma: f32,
+    },
+    /// Color matrix on unpremultiplied sRGB; its output is clamped to `0..=1`.
+    Matrix(ColorMatrix),
+    /// The input's alpha silhouette, blurred by `sigma`, offset by `(dx, dy)`, tinted `color`,
+    /// drawn under the input.
+    DropShadow {
+        /// Horizontal offset.
+        dx: f32,
+        /// Vertical offset.
+        dy: f32,
+        /// Standard deviation (`>= 0`).
+        sigma: f32,
+        /// Straight shadow color (`a > 0`).
+        color: Rgba,
+    },
+}
+
+/// A lowered chain of at most [`FilterList::CAPACITY`] stages, applied in order (`Copy`, no heap).
+#[derive(Clone, Copy, PartialEq)]
+pub struct FilterStages {
+    len: u8,
+    items: [FilterStage; FilterList::CAPACITY],
+}
+
+impl core::fmt::Debug for FilterStages {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list().entries(self.as_slice()).finish()
+    }
+}
+
+impl Default for FilterStages {
+    #[inline]
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl FilterStages {
+    /// No stages: the input is unchanged.
+    pub const EMPTY: Self = Self { len: 0, items: [FilterStage::Blur { sigma: 0.0 }; FilterList::CAPACITY] };
+
+    /// The stages in application order.
+    #[inline]
+    pub fn as_slice(&self) -> &[FilterStage] {
+        &self.items[..self.len as usize]
+    }
+
+    /// Number of stages.
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    /// Whether the chain is a no-op.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    fn last_mut(&mut self) -> Option<&mut FilterStage> {
+        let len = self.len();
+        self.items[..len].last_mut()
+    }
+
+    /// Appends `stage` (`false` when full).
+    pub(super) fn push(&mut self, stage: FilterStage) -> bool {
+        if self.len() == FilterList::CAPACITY {
+            return false;
+        }
+        self.items[self.len()] = stage;
+        self.len += 1;
+        true
+    }
+
+    /// The largest distance, in logical pixels, a stage can move paint outside the input's
+    /// bounds (`3σ` per blur, `|offset| + 3σ` per shadow), summed over the chain: the paint
+    /// outset a renderer adds to a filtered node's bounds.
+    #[must_use]
+    pub fn paint_outset(&self) -> f32 {
+        self.as_slice().iter().fold(0.0, |acc, s| match *s {
+            FilterStage::Blur { sigma } => acc + 3.0 * sigma,
+            FilterStage::DropShadow { dx, dy, sigma, .. } => acc + dx.abs().max(dy.abs()) + 3.0 * sigma,
+            FilterStage::Matrix(_) => acc,
+        })
+    }
+}
+
+impl FilterList {
+    /// Lowers the list to its primitive chain: sanitizes every function, drops identities (zero
+    /// blurs, transparent shadows, identity matrices), and folds a color matrix into the previous
+    /// matrix stage when that stage maps the unit cube into itself, so the clamp the spec applies
+    /// after every primitive never cuts a value the fold would carry ([`ColorMatrix::then`]).
+    /// Zero allocations.
+    #[must_use]
+    pub fn lower(&self) -> FilterStages {
+        let mut out = FilterStages::EMPTY;
+        for f in self.as_slice() {
+            let f = f.sanitized();
+            let stage = match f {
+                Filter::Blur(sigma) if sigma > 0.0 => FilterStage::Blur { sigma },
+                Filter::Blur(_) => continue,
+                Filter::DropShadow { color, .. } if color.a() == 0 => continue,
+                Filter::DropShadow { x, y, blur, color } => FilterStage::DropShadow { dx: x, dy: y, sigma: blur, color },
+                _ => {
+                    let Some(m) = f.color_matrix().filter(|m| !m.is_identity()) else { continue };
+                    if let Some(FilterStage::Matrix(prev)) = out.last_mut()
+                        && prev.preserves_unit_cube()
+                    {
+                        *prev = prev.then(&m);
+                        if prev.is_identity() {
+                            out.len -= 1;
+                        }
+                        continue;
+                    }
+                    FilterStage::Matrix(m)
+                }
+            };
+            out.push(stage);
+        }
+        out
+    }
+}

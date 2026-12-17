@@ -62,6 +62,8 @@
 //!   predicates and flat rule tables.
 //! - [`interaction`] — Pseudo-state [`InteractionState`] bitflags, [`CursorKind`],
 //!   `:focus-visible` modality rules, and zero-alloc cascade traversal.
+//! - [`filter`] — CSS `filter` / `backdrop-filter` lists, their spec color matrices, lowering to
+//!   blur / color-matrix / drop-shadow stages, and list interpolation.
 //! - [`paint`] & [`transform`] — Linear/radial gradients, premultiplied color interpolation, and
 //!   2D affine transforms.
 //! - [`semantics`] & [`a11y_action`] — WAI-ARIA role/accname resolution, semantic queries, and
@@ -80,6 +82,7 @@
 pub mod a11y_action;
 pub mod client_hints;
 pub mod document_head;
+pub mod filter;
 pub mod container;
 pub mod font_variation;
 pub mod interaction;

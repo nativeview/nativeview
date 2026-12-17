@@ -1,0 +1,300 @@
+//! [`Filter`] functions and the bounded inline [`FilterList`].
+
+use nativeview_store::Rgba;
+
+use super::ColorMatrix;
+
+/// One filter function. Lengths are logical pixels; `blur` and the drop-shadow `blur` are a
+/// Gaussian standard deviation (CSS `blur(<length>)`, `drop-shadow(x y <deviation> color)`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Filter {
+    /// `blur(<length>)`.
+    Blur(f32),
+    /// `brightness(<number>)` (`1` = unchanged).
+    Brightness(f32),
+    /// `contrast(<number>)` (`1` = unchanged).
+    Contrast(f32),
+    /// `grayscale(<number>)` (`0..=1`).
+    Grayscale(f32),
+    /// `hue-rotate(<angle>)` in degrees, not normalized.
+    HueRotate(f32),
+    /// `invert(<number>)` (`0..=1`).
+    Invert(f32),
+    /// `opacity(<number>)` (`0..=1`).
+    Opacity(f32),
+    /// `saturate(<number>)` (`1` = unchanged).
+    Saturate(f32),
+    /// `sepia(<number>)` (`0..=1`).
+    Sepia(f32),
+    /// `drop-shadow(x y blur color)`.
+    DropShadow {
+        /// Horizontal offset.
+        x: f32,
+        /// Vertical offset.
+        y: f32,
+        /// Gaussian standard deviation (`>= 0`).
+        blur: f32,
+        /// Straight shadow color.
+        color: Rgba,
+    },
+    /// An arbitrary 4×5 color matrix (`feColorMatrix`), not a CSS function.
+    Matrix(ColorMatrix),
+}
+
+/// The type of a [`Filter`], in Tailwind's composition order (`blur, brightness, contrast,
+/// grayscale, hue-rotate, invert, opacity, saturate, sepia, drop-shadow`, then matrices).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FilterKind {
+    /// [`Filter::Blur`].
+    Blur = 1,
+    /// [`Filter::Brightness`].
+    Brightness = 2,
+    /// [`Filter::Contrast`].
+    Contrast = 3,
+    /// [`Filter::Grayscale`].
+    Grayscale = 4,
+    /// [`Filter::HueRotate`].
+    HueRotate = 5,
+    /// [`Filter::Invert`].
+    Invert = 6,
+    /// [`Filter::Opacity`].
+    Opacity = 7,
+    /// [`Filter::Saturate`].
+    Saturate = 8,
+    /// [`Filter::Sepia`].
+    Sepia = 9,
+    /// [`Filter::DropShadow`].
+    DropShadow = 10,
+    /// [`Filter::Matrix`].
+    Matrix = 11,
+}
+
+impl FilterKind {
+    /// The kind of resource tag `tag`.
+    #[inline]
+    pub const fn from_tag(tag: u32) -> Option<Self> {
+        Some(match tag {
+            1 => Self::Blur,
+            2 => Self::Brightness,
+            3 => Self::Contrast,
+            4 => Self::Grayscale,
+            5 => Self::HueRotate,
+            6 => Self::Invert,
+            7 => Self::Opacity,
+            8 => Self::Saturate,
+            9 => Self::Sepia,
+            10 => Self::DropShadow,
+            11 => Self::Matrix,
+            _ => return None,
+        })
+    }
+
+    /// The function's initial value for interpolation (Filter Effects §6): its identity.
+    #[inline]
+    pub const fn identity(self) -> Filter {
+        match self {
+            Self::Blur => Filter::Blur(0.0),
+            Self::Brightness => Filter::Brightness(1.0),
+            Self::Contrast => Filter::Contrast(1.0),
+            Self::Grayscale => Filter::Grayscale(0.0),
+            Self::HueRotate => Filter::HueRotate(0.0),
+            Self::Invert => Filter::Invert(0.0),
+            Self::Opacity => Filter::Opacity(1.0),
+            Self::Saturate => Filter::Saturate(1.0),
+            Self::Sepia => Filter::Sepia(0.0),
+            Self::DropShadow => Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, color: Rgba::TRANSPARENT },
+            Self::Matrix => Filter::Matrix(ColorMatrix::IDENTITY),
+        }
+    }
+}
+
+#[inline]
+fn finite_or(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v } else { fallback }
+}
+
+impl Filter {
+    /// This function's [`FilterKind`].
+    #[inline]
+    pub const fn kind(&self) -> FilterKind {
+        match self {
+            Self::Blur(_) => FilterKind::Blur,
+            Self::Brightness(_) => FilterKind::Brightness,
+            Self::Contrast(_) => FilterKind::Contrast,
+            Self::Grayscale(_) => FilterKind::Grayscale,
+            Self::HueRotate(_) => FilterKind::HueRotate,
+            Self::Invert(_) => FilterKind::Invert,
+            Self::Opacity(_) => FilterKind::Opacity,
+            Self::Saturate(_) => FilterKind::Saturate,
+            Self::Sepia(_) => FilterKind::Sepia,
+            Self::DropShadow { .. } => FilterKind::DropShadow,
+            Self::Matrix(_) => FilterKind::Matrix,
+        }
+    }
+
+    /// The value a renderer uses: non-finite values become the identity, `blur`, `brightness`,
+    /// `contrast`, `saturate` and the shadow deviation floor at `0`, and `grayscale`, `invert`,
+    /// `opacity`, `sepia` clamp to `0..=1` (the spec's "UAs must clamp the values to 1"; the
+    /// clamp also absorbs spring overshoot). `hue-rotate` is kept as is.
+    #[must_use]
+    pub fn sanitized(self) -> Self {
+        let unit = |v: f32, id: f32| finite_or(v, id).clamp(0.0, 1.0);
+        let pos = |v: f32, id: f32| finite_or(v, id).max(0.0);
+        match self {
+            Self::Blur(v) => Self::Blur(pos(v, 0.0)),
+            Self::Brightness(v) => Self::Brightness(pos(v, 1.0)),
+            Self::Contrast(v) => Self::Contrast(pos(v, 1.0)),
+            Self::Saturate(v) => Self::Saturate(pos(v, 1.0)),
+            Self::Grayscale(v) => Self::Grayscale(unit(v, 0.0)),
+            Self::Invert(v) => Self::Invert(unit(v, 0.0)),
+            Self::Opacity(v) => Self::Opacity(unit(v, 1.0)),
+            Self::Sepia(v) => Self::Sepia(unit(v, 0.0)),
+            Self::HueRotate(v) => Self::HueRotate(finite_or(v, 0.0)),
+            Self::DropShadow { x, y, blur, color } => {
+                Self::DropShadow { x: finite_or(x, 0.0), y: finite_or(y, 0.0), blur: pos(blur, 0.0), color }
+            }
+            Self::Matrix(m) => Self::Matrix(if m.is_finite() { m } else { ColorMatrix::IDENTITY }),
+        }
+    }
+
+    /// The color matrix of a color function (`None` for `blur` and `drop-shadow`). Call on a
+    /// [`Self::sanitized`] value.
+    #[must_use]
+    pub fn color_matrix(&self) -> Option<ColorMatrix> {
+        Some(match *self {
+            Self::Brightness(v) => ColorMatrix::brightness(v),
+            Self::Contrast(v) => ColorMatrix::contrast(v),
+            Self::Grayscale(v) => ColorMatrix::grayscale(v),
+            Self::HueRotate(v) => ColorMatrix::hue_rotate(v),
+            Self::Invert(v) => ColorMatrix::invert(v),
+            Self::Opacity(v) => ColorMatrix::opacity(v),
+            Self::Saturate(v) => ColorMatrix::saturate(v),
+            Self::Sepia(v) => ColorMatrix::sepia(v),
+            Self::Matrix(m) => m,
+            Self::Blur(_) | Self::DropShadow { .. } => return None,
+        })
+    }
+}
+
+/// An ordered list of up to [`FilterList::CAPACITY`] [`Filter`]s stored inline (`Copy`, no
+/// heap). The empty list is `filter: none`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct FilterList {
+    len: u8,
+    items: [Filter; Self::CAPACITY],
+}
+
+impl Default for FilterList {
+    #[inline]
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl core::fmt::Debug for FilterList {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list().entries(self.as_slice()).finish()
+    }
+}
+
+impl FilterList {
+    /// Maximum functions in one list (`NV_FILTER_MAX_STAGES`).
+    pub const CAPACITY: usize = nativeview_abi::NV_FILTER_MAX_STAGES as usize;
+
+    /// The empty list (`none`).
+    pub const NONE: Self = Self { len: 0, items: [Filter::Blur(0.0); Self::CAPACITY] };
+
+    /// A list of the first [`Self::CAPACITY`] functions of `filters`.
+    #[must_use]
+    pub fn from_slice(filters: &[Filter]) -> Self {
+        let mut list = Self::NONE;
+        for &f in filters {
+            list.push(f);
+        }
+        list
+    }
+
+    /// The functions.
+    #[inline]
+    pub fn as_slice(&self) -> &[Filter] {
+        &self.items[..self.len as usize]
+    }
+
+    /// The number of functions.
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    /// Whether the list is `none`.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Appends `filter`; returns `false` (and keeps the list) when it is full.
+    pub fn push(&mut self, filter: Filter) -> bool {
+        if self.len() == Self::CAPACITY {
+            return false;
+        }
+        self.items[self.len()] = filter;
+        self.len += 1;
+        true
+    }
+
+    /// Sets the function of `filter`'s kind: replaces the first function of that kind, else
+    /// inserts it before the first function of a later [`FilterKind`]. Lists built only through
+    /// `upsert` are in Tailwind's slot order whatever order the calls come in, so two states built
+    /// from the same helpers interpolate pairwise. Returns `false` when the list is full.
+    pub fn upsert(&mut self, filter: Filter) -> bool {
+        let kind = filter.kind();
+        let len = self.len();
+        if let Some(slot) = self.items[..len].iter_mut().find(|f| f.kind() == kind) {
+            *slot = filter;
+            return true;
+        }
+        if len == Self::CAPACITY {
+            return false;
+        }
+        let at = self.as_slice().iter().position(|f| f.kind() > kind).unwrap_or(self.len());
+        self.items.copy_within(at..len, at + 1);
+        self.items[at] = filter;
+        self.len += 1;
+        true
+    }
+
+    /// `self` with `filter` [upserted](Self::upsert).
+    #[inline]
+    #[must_use]
+    pub fn with(mut self, filter: Filter) -> Self {
+        self.upsert(filter);
+        self
+    }
+
+    /// Every function [`Filter::sanitized`].
+    #[must_use]
+    pub fn sanitized(mut self) -> Self {
+        for f in &mut self.items[..self.len as usize] {
+            *f = f.sanitized();
+        }
+        self
+    }
+}
+
+impl<const N: usize> From<[Filter; N]> for FilterList {
+    #[inline]
+    fn from(filters: [Filter; N]) -> Self {
+        Self::from_slice(&filters)
+    }
+}
+
+impl FromIterator<Filter> for FilterList {
+    fn from_iter<I: IntoIterator<Item = Filter>>(iter: I) -> Self {
+        let mut list = Self::NONE;
+        for f in iter {
+            list.push(f);
+        }
+        list
+    }
+}

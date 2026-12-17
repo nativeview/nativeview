@@ -3,6 +3,7 @@
 //! `NvRuntimeMetrics`, `NvRuntimeStatus`): the one scene ABI every host reads.
 
 mod compositor_anim;
+mod filter;
 mod focus;
 mod gesture;
 mod input;
@@ -73,6 +74,10 @@ pub use input::{
     NV_INPUT_DISPOSITION_PASS_THROUGH, NV_POINTER_OUTCOME_CAPTURED, NV_POINTER_OUTCOME_CLAIMED,
     NV_POINTER_OUTCOME_CONSUMED, NV_POINTER_OUTCOME_MODAL_BARRIER, NV_POINTER_OUTCOME_PRESSED,
     NV_POINTER_OUTCOME_REFUSED, NV_POINTER_OUTCOME_TARGETED,
+};
+pub use filter::{
+    NV_FILTER_HEADER_WORDS, NV_FILTER_MAX_STAGES, NV_FILTER_STAGE_BLUR,
+    NV_FILTER_STAGE_DROP_SHADOW, NV_FILTER_STAGE_MATRIX, NV_FILTER_STAGE_WORDS,
 };
 pub use leaf_measure::{
     NvLeafMeasureInput, NvRuntimeMeasureLeafFn, NvRuntimeMeasureLeafTextFn,
@@ -569,6 +574,7 @@ const _: () = {
 concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     RUNTIME_BASE_CONSTS,
     compositor_anim::COMPOSITOR_ANIM_CONSTS,
+    filter::FILTER_CONSTS,
     focus::FOCUS_CONSTS,
     input::INPUT_CONSTS,
     leaf_measure::LEAF_MEASURE_CONSTS,
