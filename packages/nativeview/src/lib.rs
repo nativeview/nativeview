@@ -438,7 +438,8 @@ pub mod modules {
     /// Web DOM & SSR leaf adapter for `nv.motion` (`MotionWebSystem`).
     #[cfg(feature = "web-motion")]
     pub use nativeview_motion_web as motion_web;
-    /// Style tables and builders for drop shadows, background patterns, and backdrop filters.
+    /// Background pattern style table and builders (filters and backdrop filters are core
+    /// `TypedStyle` properties).
     #[cfg(feature = "web-paint-effects")]
     pub use nativeview_paint_effects as paint_effects;
     /// Web stylesheet adapters for the paint effects module.
