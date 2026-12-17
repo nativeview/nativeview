@@ -2,14 +2,17 @@
 // (`nv/host/filter_stages.hpp`): every color matrix comes from Rust, so this file only maps the
 // three primitive stages onto the platform's layer filters.
 //
-// UIKit: private `CAFilter` (`gaussianBlur`, `colorMatrix`) on `layer.filters`, and a private
-// `CABackdropLayer` carrying the backdrop chain as the node's bottom sublayer. Both are looked up
-// at runtime (`NSClassFromString`, `respondsToSelector:`, `+filterTypes`), never linked; when
-// missing, filters are skipped (logged once).
-// AppKit: public Core Image (`CIGaussianBlur`, `CIColorMatrix`) on `layer.filters` and
-// `layer.backgroundFilters` with `layerUsesCoreImageFilters`; the chain is bracketed by
-// `CILinearToSRGBToneCurve` / `CISRGBToneCurveToLinear` so the matrices run on sRGB values
-// like CSS (Core Image works in linear light).
+// Backdrop (both platforms): a private `CABackdropLayer` carrying private `CAFilter`s
+// (`gaussianBlur`, `colorMatrix`) as the node's bottom sublayer, clipped to its corners. On AppKit
+// this is what `NSVisualEffectView` uses; public `backgroundFilters` with Core Image filters blur
+// the whole window instead of the region behind the layer, and Core Image filters on a
+// `CABackdropLayer` do nothing. Both are looked up at runtime (`NSClassFromString`,
+// `respondsToSelector:`, `+filterTypes`), never linked; when missing, filters are skipped
+// (logged once).
+// Content `filter`: UIKit uses the same `CAFilter`s on `layer.filters`. AppKit uses public Core
+// Image (`CIGaussianBlur`, `CIColorMatrix`, ...) with `layerUsesCoreImageFilters`; the chain is
+// bracketed by `CILinearToSRGBToneCurve` / `CISRGBToneCurveToLinear` so the matrices run on sRGB
+// values like CSS (Core Image works in linear light).
 // Drop shadows map to the layer shadow (the composited silhouette), the chain's last shadow wins;
 // a shadow spread is not available there. Morphology and directional blur use Core Image on AppKit
 // (`CIMorphologyRectangleMaximum` / `Minimum`, `CIMotionBlur`); UIKit's `CAFilter` has no such
@@ -55,7 +58,6 @@ struct AppliedFilters {
 
 static char kNvFiltersKey;
 
-#if !TARGET_OS_OSX
 /// Private `CAFilter` availability: class, factory selector and the two filter types.
 static bool ca_filters_available() {
   static const bool ok = [] {
@@ -82,12 +84,29 @@ static NSValue *ca_color_matrix(const FilterStage &s) {
   for (int i = 0; i < 20; ++i) m[i] = s.f[i];
   return [NSValue valueWithBytes:m objCType:"{CAColorMatrix=ffffffffffffffffffff}"];
 }
-#endif
+
+/// `CAFilter`s for the blur and matrix stages of `stages` (other kinds have no `CAFilter` type).
+static NSArray *ca_layer_filters(const FilterStages &stages) {
+  NSMutableArray *out = [NSMutableArray array];
+  if (!ca_filters_available()) return out;
+  for (const FilterStage &s : stages) {
+    if (s.kind == NV_FILTER_STAGE_BLUR) {
+      id f = ca_filter(@"gaussianBlur");
+      [f setValue:@(s.f[0]) forKey:@"inputRadius"];
+      [out addObject:f];
+    } else if (s.kind == NV_FILTER_STAGE_MATRIX) {
+      id f = ca_filter(@"colorMatrix");
+      [f setValue:ca_color_matrix(s) forKey:@"inputColorMatrix"];
+      [out addObject:f];
+    }
+  }
+  return out;
+}
 
 /// The platform filter objects of `stages` (drop shadows excluded).
 static NSArray *layer_filters(const FilterStages &stages) {
-  NSMutableArray *out = [NSMutableArray array];
 #if TARGET_OS_OSX
+  NSMutableArray *out = [NSMutableArray array];
   bool any = false;
   for (const FilterStage &s : stages) any |= s.kind != NV_FILTER_STAGE_DROP_SHADOW;
   if (!any) return out;
@@ -120,21 +139,10 @@ static NSArray *layer_filters(const FilterStages &stages) {
     }
   }
   [out addObject:[CIFilter filterWithName:@"CISRGBToneCurveToLinear"]];
-#else
-  if (!ca_filters_available()) return out;
-  for (const FilterStage &s : stages) {
-    if (s.kind == NV_FILTER_STAGE_BLUR) {
-      id f = ca_filter(@"gaussianBlur");
-      [f setValue:@(s.f[0]) forKey:@"inputRadius"];
-      [out addObject:f];
-    } else if (s.kind == NV_FILTER_STAGE_MATRIX) {
-      id f = ca_filter(@"colorMatrix");
-      [f setValue:ca_color_matrix(s) forKey:@"inputColorMatrix"];
-      [out addObject:f];
-    }
-  }
-#endif
   return out;
+#else
+  return ca_layer_filters(stages);
+#endif
 }
 
 static void apply_shadow(CALayer *layer, const FilterStages &stages) {
@@ -159,17 +167,13 @@ static void apply_shadow(CALayer *layer, const FilterStages &stages) {
 
 static CALayer *backdrop_layer(NvAppliedFilters *applied) {
   if (applied->backdropLayer != nil) return applied->backdropLayer;
-#if TARGET_OS_OSX
-  CALayer *layer = [CALayer layer];
-#else
   if (!ca_filters_available()) return nil;
   Class cls = NSClassFromString(@"CABackdropLayer");
   if (cls == nil || ![cls isSubclassOfClass:[CALayer class]]) return nil;
   CALayer *layer = [cls layer];
-#endif
   layer.name = @"nv.backdrop_filter";
   layer.actions = @{@"bounds": [NSNull null], @"position": [NSNull null], @"filters": [NSNull null],
-                    @"backgroundFilters": [NSNull null], @"cornerRadius": [NSNull null]};
+                    @"cornerRadius": [NSNull null]};
   applied->backdropLayer = layer;
   return layer;
 }
@@ -186,7 +190,7 @@ void apply_layer_filters(CALayer *layer, const NodeStyle &style, CGSize box) {
   }
   AppliedFilters &st = applied->state;
 #if TARGET_OS_OSX
-  if ((!style.filter.empty() || !style.backdrop_filter.empty()) && [layer.delegate isKindOfClass:[NSView class]]) {
+  if (!style.filter.empty() && [layer.delegate isKindOfClass:[NSView class]]) {
     ((NSView *)layer.delegate).layerUsesCoreImageFilters = YES;
   }
 #endif
@@ -204,11 +208,7 @@ void apply_layer_filters(CALayer *layer, const NodeStyle &style, CGSize box) {
       bd.frame = CGRectMake(0, 0, box.width, box.height);
       bd.cornerRadius = std::min<CGFloat>(style.border_radius, std::min(box.width, box.height) / 2);
       bd.masksToBounds = YES;
-#if TARGET_OS_OSX
-      bd.backgroundFilters = layer_filters(style.backdrop_filter);
-#else
-      bd.filters = layer_filters(style.backdrop_filter);
-#endif
+      bd.filters = ca_layer_filters(style.backdrop_filter);
     }
     st.backdrop = style.backdrop_filter;
     st.box = box;

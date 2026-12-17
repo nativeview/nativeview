@@ -2,7 +2,7 @@
 
 #if TARGET_OS_OSX
 #import <CoreGraphics/CoreGraphics.h>
-#import <IOSurface/IOSurfaceRef.h>
+#import <Metal/Metal.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -42,117 +42,78 @@ void prepare_view_tree(NSView *view, CGFloat scale) {
   }
 }
 
-CGRect to_cg_rect(CGRect layerRect, bool rootFlipped, CGFloat scale, uint32_t pxH) {
-  const CGFloat x = layerRect.origin.x * scale;
-  const CGFloat w = layerRect.size.width * scale;
-  const CGFloat h = layerRect.size.height * scale;
-  const CGFloat y = rootFlipped ? (static_cast<CGFloat>(pxH) - (layerRect.origin.y + layerRect.size.height) * scale)
-                                : (layerRect.origin.y * scale);
-  return CGRectMake(x, y, w, h);
-}
+/// Renders `layer` (scaled by `scale`, origin at its top-left) with `CARenderer` into BGRA8
+/// premultiplied rows, top row first. `CARenderer` runs the Core Animation render path, so layer
+/// `filters`, `backgroundFilters` / `CABackdropLayer`, `compositingFilter`, IOSurface and Metal
+/// contents appear as on screen, unlike `-renderInContext:`.
+bool render_layer_bgra(CALayer *layer, CGFloat scale, uint32_t px_w, uint32_t px_h,
+                       std::vector<uint8_t> &out, std::string *out_error) {
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  if (device == nil) return fail_capture(out_error, "no Metal device");
+  MTLTextureDescriptor *desc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                         width:px_w
+                                                        height:px_h
+                                                     mipmapped:NO];
+  desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  desc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> tex = [device newTextureWithDescriptor:desc];
+  if (tex == nil) return fail_capture(out_error, "Metal texture creation failed");
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CARenderer *renderer =
+      [CARenderer rendererWithMTLTexture:tex options:@{kCARendererColorSpace : (__bridge id)cs}];
+  CGColorSpaceRelease(cs);
+  if (renderer == nil) return fail_capture(out_error, "CARenderer creation failed");
 
-CGRect apply_gravity(CGRect dst, CGFloat srcW, CGFloat srcH, CALayerContentsGravity gravity) {
-  if (srcW <= 0.0 || srcH <= 0.0 || dst.size.width <= 0.0 || dst.size.height <= 0.0) return dst;
-  if ([gravity isEqualToString:kCAGravityResizeAspect] || [gravity isEqualToString:kCAGravityResizeAspectFill]) {
-    const CGFloat sx = dst.size.width / srcW;
-    const CGFloat sy = dst.size.height / srcH;
-    const CGFloat s = [gravity isEqualToString:kCAGravityResizeAspect] ? std::min(sx, sy) : std::max(sx, sy);
-    const CGFloat rw = srcW * s;
-    const CGFloat rh = srcH * s;
-    return CGRectMake(dst.origin.x + (dst.size.width - rw) * 0.5,
-                      dst.origin.y + (dst.size.height - rh) * 0.5, rw, rh);
+  // Scale about the top-left corner for the capture, then restore the window's geometry.
+  const CATransform3D prevTransform = layer.transform;
+  const CGPoint prevAnchor = layer.anchorPoint;
+  const CGPoint prevPosition = layer.position;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  layer.anchorPoint = CGPointZero;
+  layer.position = CGPointZero;
+  layer.transform = CATransform3DMakeScale(scale, scale, 1.0);
+  [CATransaction commit];
+  [CATransaction flush];
+
+  renderer.layer = layer;
+  renderer.bounds = CGRectMake(0.0, 0.0, px_w, px_h);
+  // The renderer reads the committed render tree: let a run-loop turn commit pending layer
+  // changes (and decode layer contents) between frames, then render once more.
+  for (int frame = 0; frame < 3; ++frame) {
+    [renderer beginFrameAtTime:CACurrentMediaTime() timeStamp:nullptr];
+    [renderer addUpdateRect:renderer.bounds];
+    [renderer render];
+    [renderer endFrame];
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
   }
-  return dst;
-}
+  renderer.layer = nil;
 
-CGImageRef create_cgimage_from_iosurface(IOSurfaceRef surf) {
-  if (surf == nullptr) return nullptr;
-  if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, nullptr) != kIOReturnSuccess) return nullptr;
-  const size_t w = IOSurfaceGetWidth(surf);
-  const size_t h = IOSurfaceGetHeight(surf);
-  const size_t bpr = IOSurfaceGetBytesPerRow(surf);
-  const void *base = IOSurfaceGetBaseAddress(surf);
-  const OSType fmt = IOSurfaceGetPixelFormat(surf);
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  layer.transform = prevTransform;
+  layer.anchorPoint = prevAnchor;
+  layer.position = prevPosition;
+  [CATransaction commit];
+  [CATransaction flush];
 
-  CGImageRef img = nullptr;
-  if (w > 0u && h > 0u && bpr >= w * 4u && base != nullptr) {
-    const size_t total = bpr * h;
-    CFDataRef data = CFDataCreate(kCFAllocatorDefault, static_cast<const UInt8 *>(base),
-                                  static_cast<CFIndex>(total));
-    if (data != nullptr) {
-      CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
-      CFRelease(data);
-      if (provider != nullptr) {
-        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        if (cs == nullptr) cs = CGColorSpaceCreateDeviceRGB();
-        if (cs != nullptr) {
-          // `'RGBA'` (0x52474241) vs `'BGRA'` (0x42475241, default Apple IOSurface format).
-          const bool isRgba = (fmt == static_cast<OSType>('RGBA'));
-          const CGBitmapInfo info =
-              isRgba ? static_cast<CGBitmapInfo>(static_cast<uint32_t>(kCGBitmapByteOrder32Big) |
-                                                 static_cast<uint32_t>(kCGImageAlphaPremultipliedLast))
-                     : static_cast<CGBitmapInfo>(static_cast<uint32_t>(kCGBitmapByteOrder32Little) |
-                                                 static_cast<uint32_t>(kCGImageAlphaPremultipliedFirst));
-          img = CGImageCreate(w, h, 8u, 32u, bpr, cs, info, provider, nullptr, true,
-                              kCGRenderingIntentDefault);
-          CGColorSpaceRelease(cs);
-        }
-        CGDataProviderRelease(provider);
-      }
+  const size_t bpr = static_cast<size_t>(px_w) * 4u;
+  out.assign(bpr * px_h, 0u);
+  [tex getBytes:out.data() bytesPerRow:bpr fromRegion:MTLRegionMake2D(0, 0, px_w, px_h) mipmapLevel:0];
+  if (layer.geometryFlipped) {
+    // A flipped root lays sublayers out top-down, so the texture comes out bottom row first.
+    std::vector<uint8_t> row(bpr);
+    for (uint32_t y = 0; y < px_h / 2u; ++y) {
+      uint8_t *a = out.data() + static_cast<size_t>(y) * bpr;
+      uint8_t *b = out.data() + static_cast<size_t>(px_h - 1u - y) * bpr;
+      std::memcpy(row.data(), a, bpr);
+      std::memcpy(a, b, bpr);
+      std::memcpy(b, row.data(), bpr);
     }
   }
-  IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, nullptr);
-  return img;
-}
-
-void composite_calayer_tree(CGContextRef ctx, CALayer *layer, CALayer *rootLayer, bool rootFlipped,
-                            CGFloat scale, uint32_t pxH, CGFloat parentAlpha) {
-  if (layer == nil || layer.hidden) return;
-  const CGFloat effAlpha = parentAlpha * static_cast<CGFloat>(layer.opacity);
-  if (effAlpha <= 0.001) return;
-
-  const CGRect rectInRoot = [layer convertRect:layer.bounds toLayer:rootLayer];
-  const CGRect cgBox = to_cg_rect(rectInRoot, rootFlipped, scale, pxH);
-
-  const id contents = layer.contents;
-  const bool isIoSurface =
-      contents != nil && CFGetTypeID((__bridge CFTypeRef)contents) == IOSurfaceGetTypeID();
-  if (isIoSurface) {
-    CGContextSaveGState(ctx);
-    CGContextSetAlpha(ctx, effAlpha);
-    if (layer.masksToBounds && cgBox.size.width > 0.0 && cgBox.size.height > 0.0) {
-      const CGFloat rad = std::min(layer.cornerRadius * scale,
-                                   0.5 * std::min(cgBox.size.width, cgBox.size.height));
-      if (rad > 0.0) {
-        CGPathRef path = CGPathCreateWithRoundedRect(cgBox, rad, rad, nullptr);
-        CGContextAddPath(ctx, path);
-        CGContextClip(ctx);
-        CGPathRelease(path);
-      } else {
-        CGContextClipToRect(ctx, cgBox);
-      }
-    }
-    CGImageRef surfImg = create_cgimage_from_iosurface((__bridge IOSurfaceRef)contents);
-    if (surfImg != nullptr) {
-      const CGRect drawRect =
-          apply_gravity(cgBox, static_cast<CGFloat>(CGImageGetWidth(surfImg)),
-                        static_cast<CGFloat>(CGImageGetHeight(surfImg)), layer.contentsGravity);
-      CGContextDrawImage(ctx, drawRect, surfImg);
-      CGImageRelease(surfImg);
-    }
-    CGContextRestoreGState(ctx);
-  }
-
-  NSArray<CALayer *> *subs = layer.sublayers;
-  if (subs.count == 0u) return;
-  std::vector<CALayer *> ordered;
-  ordered.reserve(subs.count);
-  for (CALayer *s in subs) ordered.push_back(s);
-  std::stable_sort(ordered.begin(), ordered.end(),
-                   [](CALayer *a, CALayer *b) { return a.zPosition < b.zPosition; });
-  for (CALayer *sub : ordered) {
-    composite_calayer_tree(ctx, sub, rootLayer, rootFlipped, scale, pxH, effAlpha);
-  }
+  return true;
 }
 
 }  // namespace
@@ -206,46 +167,14 @@ bool capture_view_to_bgra(NSView *rootView, int width_dips, int height_dips, flo
     [rootView displayIfNeeded];
     [CATransaction flush];
 
-    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    if (cs == nullptr) cs = CGColorSpaceCreateDeviceRGB();
-    if (cs == nullptr) {
+    CALayer *rootLayer = rootView.layer;
+    if (rootLayer == nil) {
       restoreTempWin();
-      return fail_capture(out_error, "CGColorSpace creation failed");
+      return fail_capture(out_error, "rootView has no layer");
     }
-
-    const size_t bpr = static_cast<size_t>(px_w) * 4u;
-    const size_t total = bpr * static_cast<size_t>(px_h);
-    out_bgra.assign(total, 0u);
-    const CGBitmapInfo bitmapInfo = static_cast<CGBitmapInfo>(
-        static_cast<uint32_t>(kCGBitmapByteOrder32Little) |
-        static_cast<uint32_t>(kCGImageAlphaPremultipliedFirst));
-    CGContextRef ctx = CGBitmapContextCreate(out_bgra.data(), px_w, px_h, 8u, bpr, cs, bitmapInfo);
-    CGColorSpaceRelease(cs);
-    if (ctx == nullptr) {
-      out_bgra.clear();
-      restoreTempWin();
-      return fail_capture(out_error, "CGBitmapContextCreate failed");
-    }
-
-    if (CALayer *rootLayer = rootView.layer; rootLayer != nil) {
-      CGContextSaveGState(ctx);
-      if (rootLayer.geometryFlipped) {
-        CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(px_h));
-        CGContextScaleCTM(ctx, cgScale, -cgScale);
-      } else {
-        CGContextScaleCTM(ctx, cgScale, cgScale);
-      }
-      [rootLayer renderInContext:ctx];
-      CGContextRestoreGState(ctx);
-    }
-
-    if (CALayer *rootLayer = rootView.layer; rootLayer != nil) {
-      const bool rootFlipped = rootLayer.geometryFlipped || rootView.isFlipped;
-      composite_calayer_tree(ctx, rootLayer, rootLayer, rootFlipped, cgScale, px_h, 1.0);
-    }
-
-    CGContextRelease(ctx);
+    const bool ok = render_layer_bgra(rootLayer, cgScale, px_w, px_h, out_bgra, out_error);
     restoreTempWin();
+    if (!ok) return false;
     out_px_w = px_w;
     out_px_h = px_h;
     return true;

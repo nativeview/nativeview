@@ -168,6 +168,7 @@ target_link_libraries(nv_macos_screenshot_hot_reload_test PRIVATE
   nv_test_macos_shell
   nv::host_test_support
   ${NV_APPLE_OS_MODULE_TARGETS}
+  "-framework IOSurface"
 )
 nv_configure_host_modules(TARGET nv_macos_screenshot_hot_reload_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")
 add_dependencies(nv_macos_screenshot_hot_reload_test nv_test_dylib_no_surface nv_test_dylib_stateful)

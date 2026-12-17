@@ -81,7 +81,7 @@ if(NOT TARGET nv_backend_apple)
     target_link_libraries(nv_backend_apple PUBLIC
       "-framework Cocoa"
       "-framework ImageIO"
-      "-framework IOSurface"
+      "-framework Metal"
     )
   endif()
 

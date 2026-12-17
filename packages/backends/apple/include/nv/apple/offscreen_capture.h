@@ -13,7 +13,8 @@
 namespace nv::apple {
 
 /// Captures `rootView` into premultiplied little-endian BGRA8 pixels (`out_px_w * 4` bytes/row,
-/// top-to-bottom row order) using the hybrid layer + IOSurface two-pass rasterizer.
+/// top-to-bottom row order) by rendering its layer tree with `CARenderer`, so layer filters,
+/// `CABackdropLayer` backdrops, IOSurface and Metal contents appear as on screen.
 bool capture_view_to_bgra(NSView *_Nonnull rootView, int width_dips, int height_dips, float scale,
                           std::vector<uint8_t> &out_bgra, uint32_t &out_px_w, uint32_t &out_px_h,
                           std::string *_Nullable out_error = nullptr);
@@ -26,9 +27,9 @@ bool save_view_frame0_snapshot(NSString *_Nonnull frame0_path, NSView *_Nonnull 
 /// Captures `rootView` inside an offscreen un-ordered `NSWindow` (never `orderFront:` or focus
 /// steal) into a `px_w x px_h` sRGB PNG at `scale`.
 ///
-/// Uses a hybrid two-pass rasterizer into a `CGBitmapContext` so BOTH native AppKit controls /
-/// `drawRect:` (`NvApplePaintHostView`) AND `CALayer` / `IOSurfaceRef`-backed `GpuSurface`
-/// sublayers appear upright at exact `scale` resolution.
+/// Renders like `capture_view_to_bgra`: native AppKit controls, `drawRect:` content
+/// (`NvApplePaintHostView`), `IOSurfaceRef`-backed `GpuSurface` sublayers and layer filters appear
+/// upright at exact `scale` resolution.
 bool capture_view_to_png(NSView *_Nonnull rootView, int width_dips, int height_dips, float scale,
                          std::string_view out_png_path, std::string *_Nullable out_error = nullptr);
 
