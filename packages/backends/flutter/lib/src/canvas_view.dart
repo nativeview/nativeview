@@ -363,8 +363,12 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     }
   }
 
+  /// Composited while layer painters are installed or the scene has a `backdrop-filter`: those
+  /// paint through layers (`TextureLayer`, `BackdropFilterLayer`), which a raw canvas cannot carry.
   @override
-  bool get alwaysNeedsCompositing => _painter.hasLayerPainters;
+  bool get alwaysNeedsCompositing => _painter.hasLayerPainters || _sceneHasBackdrop;
+
+  bool _sceneHasBackdrop = false;
 
   NvScenePainter get painter => _painter;
 
@@ -472,6 +476,11 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   }
 
   void _onFrame() {
+    final backdrop = !_controller.isDisposed && _controller.withTree((t) => NvScenePainter.hasBackdropFilter(t.s));
+    if (backdrop != _sceneHasBackdrop) {
+      _sceneHasBackdrop = backdrop;
+      markNeedsCompositingBitsUpdate();
+    }
     markNeedsPaint();
     markNeedsSemanticsUpdate();
   }
@@ -607,15 +616,14 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    final useLayers = _painter.hasLayerPainters;
-    context.pushClipRect(useLayers && needsCompositing, offset, Offset.zero & size, (ctx, off) {
+    context.pushClipRect(alwaysNeedsCompositing && needsCompositing, offset, Offset.zero & size, (ctx, off) {
       if (_background case final bg?) {
         ctx.canvas.drawRect(off & size, _backgroundPaint..color = bg);
       }
       if (_controller.isDisposed) {
         return;
       }
-      _controller.withTree((tree) => useLayers
+      _controller.withTree((tree) => alwaysNeedsCompositing
           ? _painter.paintWithContext(ctx, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes, devicePixelRatio: _dpr)
           : _painter.paint(ctx.canvas, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes, devicePixelRatio: _dpr));
     });

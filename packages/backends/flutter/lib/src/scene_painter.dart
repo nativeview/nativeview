@@ -167,15 +167,26 @@ final class NvScenePainter {
       _runPaint(canvas, null, tree, origin, resources, boxShapes, defaultFontFamily, suppressedNodes, chromeOwnedNodes, devicePixelRatio);
 
   /// Paints [tree] with a composited [PaintingContext] so [layerPainters] can emit `Layer`s
-  /// (e.g. `TextureLayer`) in exact scene Z-order; falls back to the zero-layer [paint] path when
-  /// the frame carries no active layer-painter tables.
+  /// (e.g. `TextureLayer`) and `backdrop-filter`s become `BackdropFilterLayer`s, in exact scene
+  /// Z-order; falls back to the zero-layer [paint] path when the frame carries neither active
+  /// layer-painter tables nor a backdrop filter.
   void paintWithContext(PaintingContext context, NvSceneTree tree, Offset origin,
       {NvSceneResources? resources, NvBoxShapeResolver? boxShapes, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio = 1.0}) {
     final s = tree.s;
     _ensureSlots(s);
-    final active = _layerDispatch.hasAnyLiveRows(s);
+    final active = _layerDispatch.hasAnyLiveRows(s) || hasBackdropFilter(s);
     _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, boxShapes, defaultFontFamily,
         suppressedNodes, chromeOwnedNodes, devicePixelRatio);
+  }
+
+  /// Whether a `Visual` row carries a `backdrop-filter` (which only a layer can paint).
+  static bool hasBackdropFilter(SceneReader s) {
+    final v = s.findTable(VisualTable.key);
+    if (v == null) return false;
+    for (var r = 0; r < v.rowCount; r++) {
+      if (v.resource(r, VisualTable.backdropFilter) != 0) return true;
+    }
+    return false;
   }
 
   static void _pruneCache<K>(Map<K, TextPainter> cache, Set<K> used) => cache.removeWhere((k, p) {
