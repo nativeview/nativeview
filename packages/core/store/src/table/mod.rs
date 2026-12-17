@@ -482,7 +482,7 @@ pub(crate) fn lookup_static(key: TableKey) -> Option<(TableSlot, &'static TableD
 }
 
 /// Descriptor of a static slot, if registered.
-pub(crate) fn try_desc(slot: TableSlot) -> Option<&'static TableDesc> {
+pub fn try_desc(slot: TableSlot) -> Option<&'static TableDesc> {
     REGISTRY
         .read()
         .unwrap_or_else(|e| e.into_inner())

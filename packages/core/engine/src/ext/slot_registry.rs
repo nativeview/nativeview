@@ -13,9 +13,9 @@ const _: () = assert!(MAX_TABLE_SLOTS == 128, "SlotRegistry bitmasks assume 128 
 /// The `NV_EVENT_WINDOW_HOST_ENVIRONMENT` host-event batch of a host rendering with `toolkit`
 /// (`NV_HOST_TOOLKIT_*`) whose backend registry realizes the tables in `realized` (its
 /// [`SlotRegistry::order_slots`]): each slot reports its `TableDesc::key`, so the list always
-/// matches what is registered.
+/// matches what is registered (a slot no table was registered for has no key to report).
 pub fn host_environment_batch(toolkit: u32, realized: &[TableSlot]) -> Vec<u8> {
-    let keys: Vec<u64> = realized.iter().map(|&slot| nativeview_store::desc(slot).key.0).collect();
+    let keys: Vec<u64> = realized.iter().filter_map(|&slot| nativeview_store::try_desc(slot)).map(|d| d.key.0).collect();
     nativeview_abi::host_environment_batch(toolkit, &keys)
 }
 
