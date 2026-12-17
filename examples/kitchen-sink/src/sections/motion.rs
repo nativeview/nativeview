@@ -22,6 +22,7 @@ use nativeview_view::{
 
 use crate::i18n_copy::copy;
 use crate::sections::animation_card::AnimationCard;
+use crate::sections::corner_shape_card::CornerShapeCard;
 use crate::sections::camera::CameraShowcaseCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
@@ -396,6 +397,9 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
 
             // Presence, shared elements, keyframes, MotionValues & Timeline
             AnimationCard(handle: handle)
+
+            // Corner radius / corner shape / corner curve transitions
+            CornerShapeCard(handle: handle)
 
             // Live Camera Preview, Photo Capture & Video Recording Showcase
             CameraShowcaseCard()
