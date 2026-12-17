@@ -324,6 +324,7 @@ fn build_shared_android_native_libs(
     features: AppFeatureSelection<'_>,
     pair_only: bool,
     toolchain: &AndroidToolchain,
+    jni_modules: &[String],
 ) -> Result<AndroidNativeLibs, String> {
     if !pair_only {
         crate::web_shell::ensure_rustup_target(&app.manifest_dir, ANDROID_RUST_TARGET)?;
@@ -436,7 +437,7 @@ fn build_shared_android_native_libs(
         profile,
         wire_enabled,
         static_app_key.as_deref(),
-        &app.host_modules,
+        jni_modules,
     );
     reset_stale_android_cmake_cache(
         &cache_dir,
@@ -452,7 +453,7 @@ fn build_shared_android_native_libs(
         &toolchain.ndk.toolchain_cmake,
         min_sdk,
         profile,
-        &app.host_modules,
+        jni_modules,
         &runtime_lib,
         static_app_key.is_some(),
         &image_so,
@@ -623,9 +624,17 @@ pub(crate) fn build_android_apk(
         println!("==> Selected HotSpot JDK for Android ({} build): {}", shell.as_str(), home.display());
     }
 
+    // The View shell registers only the app's module leaves, so its JNI is pruned to them. The
+    // Compose shell is the standard pack (`NvHostActivity`), which registers every pack Direct
+    // host (app-scene, clipboard, filesystem, share, ...) whatever the app uses, so it needs the
+    // full JNI set: a pruned one crashes at launch on the first unlinked bridge.
+    let jni_modules: &[String] = match shell {
+        AndroidShell::View => &app.host_modules,
+        AndroidShell::Compose => &[],
+    };
     let libs = build_shared_android_native_libs(
         app, sdk_root, manifest.android.min_sdk, profile, wire_enabled, static_link, features,
-        pair_only, &toolchain,
+        pair_only, &toolchain, jni_modules,
     )?;
     let apk_path = match shell {
         AndroidShell::View => {
