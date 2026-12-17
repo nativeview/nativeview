@@ -11,7 +11,7 @@ use nativeview_tables::tables::{
     OverlayPresentation,
 };
 use nativeview_ui::{
-    use_presentation_mode, use_safe_area_insets, use_theme, PresentationCaps, PresentationMode,
+    use_popup_presentation_mode, use_safe_area_insets, use_theme, PresentationMode,
     PresentationPolicy,
 };
 use nativeview_view::{table_effect, AnyModifier, AnyView, AriaProps, ModifierList, Node, Prop, Show, View};
@@ -160,10 +160,7 @@ impl Popover {
                     let width = Rc::clone(&width);
                     let anchor_for_ov = anchor.clone();
                     let overlay_pres = Prop::Derived(Box::new(move || {
-                        let mode = use_presentation_mode(
-                            presentation,
-                            PresentationCaps::CUSTOM_AND_POPUP,
-                        );
+                        let mode = use_popup_presentation_mode(presentation);
                         let is_native =
                             matches!(mode, PresentationMode::NativePopup | PresentationMode::Native);
                         let pres = if is_native {
@@ -204,10 +201,7 @@ impl Popover {
                             }
                         })
                         .style(move || {
-                            let mode = use_presentation_mode(
-                                presentation,
-                                PresentationCaps::CUSTOM_AND_POPUP,
-                            );
+                            let mode = use_popup_presentation_mode(presentation);
                             let is_native = matches!(
                                 mode,
                                 PresentationMode::NativePopup | PresentationMode::Native

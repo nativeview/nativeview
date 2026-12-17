@@ -30,6 +30,9 @@ extension on _NvCanvasViewState {
       },
       child: built,
     );
+    if (entry.occluders.isNotEmpty && snap.transform == null) {
+      built = ClipPath(clipper: _OccludedClipper(snap.rect, entry.occluders), child: built);
+    }
     if (snap.transform case final m?) {
       final rx = snap.rect.left, ry = snap.rect.top;
       final localM = (a: m.a, b: m.b, c: m.c, d: m.d, tx: m.a * rx + m.c * ry + m.tx - rx, ty: m.b * rx + m.d * ry + m.ty - ry);
@@ -49,4 +52,25 @@ extension on _NvCanvasViewState {
       ),
     );
   }
+}
+
+/// Clips a mounted overlay widget (laid out at surface rect [rect]) out of the [occluders] the
+/// canvas paints above it; hit testing follows the clip, so presses there reach the canvas.
+final class _OccludedClipper extends CustomClipper<Path> {
+  _OccludedClipper(this.rect, this.occluders);
+
+  final Rect rect;
+  final List<Rect> occluders;
+
+  @override
+  Path getClip(Size size) {
+    final cut = Path();
+    for (final o in occluders) {
+      cut.addRect(o.shift(-rect.topLeft));
+    }
+    return Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), cut);
+  }
+
+  @override
+  bool shouldReclip(_OccludedClipper old) => old.rect != rect || !listEquals(old.occluders, occluders);
 }

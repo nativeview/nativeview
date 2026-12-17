@@ -4,6 +4,7 @@
 /// close-request keys (`Escape`, system Back as `GoBack`), and exposes live semantics.
 library;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';

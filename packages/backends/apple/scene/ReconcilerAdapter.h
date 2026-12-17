@@ -143,7 +143,10 @@ struct NvAppleAdapter {
   void register_lazy_plugin(apple::LazyPluginDescriptor desc) {
     if (plugins.add_lazy(desc) && tree != nullptr) tree->force_resync();
   }
-  [[nodiscard]] std::vector<uint64_t> registered_table_keys() const { return plugins.table_keys(); }
+  /// Plugin tables plus `nv.overlay` (the top layer presents native overlays as `NSPopover` / UIKit popovers).
+  [[nodiscard]] std::vector<uint64_t> registered_table_keys() const {
+    std::vector<uint64_t> keys = plugins.table_keys(); keys.push_back(NV_TABLE_OVERLAY_KEY); return keys;
+  }
 
   void begin_sync(const SceneReader &s, bool incremental) {
     ensure_containers();

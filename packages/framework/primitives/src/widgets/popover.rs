@@ -17,9 +17,7 @@ use nativeview_view::{
 
 use crate::id::use_instance_id;
 use crate::overlay::{use_close_latch, with_overlay_close, CloseLatch};
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
-};
+use crate::presentation::{use_popup_presentation_mode, PresentationMode, PresentationPolicy};
 use crate::pressable::Pressable;
 
 #[derive(Clone)]
@@ -38,7 +36,7 @@ struct PopoverContext {
 
 #[inline]
 fn resolve_overlay_presentation(policy: Option<PresentationPolicy>) -> OverlayPresentation {
-    match use_presentation_mode(policy, PresentationCaps::CUSTOM_AND_POPUP) {
+    match use_popup_presentation_mode(policy) {
         PresentationMode::Native | PresentationMode::NativePopup => OverlayPresentation::Native,
         PresentationMode::Custom => OverlayPresentation::Inline,
     }

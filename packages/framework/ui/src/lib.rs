@@ -169,7 +169,7 @@ pub mod typeahead;
 pub mod undo_redo;
 
 pub use presentation::{
-    use_leaf_presentation_mode, use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
+    use_leaf_presentation_mode, use_popup_presentation_mode, use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
     PresentationMode, PresentationPolicy, PresentationPolicyProvider, PresentationRule,
     MAX_PRESENTATION_RULES,
 };

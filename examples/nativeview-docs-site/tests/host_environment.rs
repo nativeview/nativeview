@@ -4,7 +4,7 @@
 
 use nativeview_abi::{
     encode_host_environment, HostServiceId, Key64, SurfaceId, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
-    NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SKIA, SERVICE_WINDOW,
+    NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_FLUTTER, NV_HOST_TOOLKIT_SKIA, SERVICE_WINDOW,
 };
 use nativeview_docs_site::DocsSiteModule;
 use nativeview_engine::Viewport;
@@ -85,4 +85,12 @@ fn language_menu_stays_drawn_on_skia_without_the_leaf_or_without_a_report() {
     let mut rt = runtime();
     attach_docs(&mut rt);
     assert_eq!(published_rows(&mut rt, "nv.select"), 0, "no report: fail closed");
+}
+
+#[test]
+fn language_menu_is_the_flutter_leaf_when_flutter_reports_nv_select() {
+    let mut rt = runtime();
+    push_environment(&rt, NV_HOST_TOOLKIT_FLUTTER, NATIVE_LEAVES);
+    attach_docs(&mut rt);
+    assert!(published_rows(&mut rt, "nv.select") >= 1, "Flutter with nv.select: the Flutter select leaf");
 }

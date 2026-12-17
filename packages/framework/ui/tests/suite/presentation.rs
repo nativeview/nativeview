@@ -14,7 +14,7 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableValue};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::prelude::*;
 use nativeview_ui::{
-    ButtonValue, CheckboxValue, DatePickerValue, ListOption, SegmentedControlValue, SelectValue,
+    use_popup_presentation_mode, ButtonValue, CheckboxValue, DatePickerValue, ListOption, SegmentedControlValue, SelectValue,
     SliderValue, StepperValue, TimePickerValue, ToggleValue,
 };
 use nativeview_view::{AnyView, Node, ReactiveSurface, Text, TraitScope};
@@ -372,4 +372,41 @@ fn web_backend_report_keeps_adaptive_drawn_and_gives_native_its_registered_leave
     }
     let html = web.render_ssr(app.surface().store()).html;
     assert!(html.contains("<select"), "NATIVE Select renders a DOM <select>: {html}");
+}
+
+/// The popup mode a popover resolves under `platform` / `toolkit` when the host realizes `tables`.
+fn popup_mode(platform: PlatformOs, toolkit: HostToolkit, tables: Vec<u64>) -> PresentationMode {
+    let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+    let probe = std::rc::Rc::clone(&seen);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let probe = std::rc::Rc::clone(&probe);
+        TraitScope::new(
+            TraitOverrides::new()
+                .with::<PlatformOs>(platform)
+                .with::<HostToolkit>(toolkit)
+                .with::<RealizedTables>(RealizedTables::from_keys(tables.clone())),
+            AnyView::new(Node::new().style(move || {
+                probe.set(Some(use_popup_presentation_mode(None)));
+                nativeview_style::TypedStyle::new()
+            })),
+        )
+    });
+    surface.commit_to(FrameId(1), &mut HeadlessBackend::new()).unwrap();
+    seen.get().expect("popup mode resolved")
+}
+
+#[test]
+fn popups_are_os_presented_only_when_the_host_presents_nv_overlay() {
+    let overlay = <nativeview_tables::tables::Overlay as NvTable>::DESC.key.0;
+    assert_eq!(
+        popup_mode(PlatformOs::MacOs, HostToolkit::AppKit, vec![overlay]),
+        PresentationMode::NativePopup,
+        "AppKit presents nv.overlay as NSPopover"
+    );
+    // Flutter on macOS realizes its leaves but draws popovers itself.
+    assert_eq!(
+        popup_mode(PlatformOs::MacOs, HostToolkit::Flutter, all_leaf_keys()),
+        PresentationMode::Custom
+    );
+    assert_eq!(popup_mode(PlatformOs::MacOs, HostToolkit::Skia, vec![overlay]), PresentationMode::Custom);
 }

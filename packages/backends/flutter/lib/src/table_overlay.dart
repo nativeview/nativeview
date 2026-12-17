@@ -4,7 +4,7 @@
 /// Flutter overlay widgets aligned to each matching node's live visual rect.
 library;
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/services.dart' show StandardMessageCodec;
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
@@ -117,10 +117,14 @@ abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> implements NvTabl
 
 /// One captured overlay entry ready for mounting inside [NvCanvasView]'s overlay stack.
 final class NvCapturedOverlay {
-  const NvCapturedOverlay(this.overlay, this.snapshot);
+  const NvCapturedOverlay(this.overlay, this.snapshot, [this.occluders = const <Rect>[]]);
 
   final NvTableOverlay<NvOverlayNodeSnapshot> overlay;
   final NvOverlayNodeSnapshot snapshot;
+
+  /// Surface rects of top-layer content (popovers, menus, dialogs) the canvas paints above this
+  /// node: the mounted widget is clipped out of them so drawn top layers stay on top of it.
+  final List<Rect> occluders;
 }
 
 /// Frame snapshot of all active [NvTableOverlay] instances for one [NvCanvasView].
@@ -162,7 +166,8 @@ final class NvOverlayCapture {
       return false;
     }
     for (var i = 0; i < entries.length; i++) {
-      if (!identical(entries[i].overlay, other.entries[i].overlay) || entries[i].snapshot != other.entries[i].snapshot) return false;
+      final a = entries[i], b = other.entries[i];
+      if (!identical(a.overlay, b.overlay) || a.snapshot != b.snapshot || !listEquals(a.occluders, b.occluders)) return false;
     }
     return true;
   }
@@ -209,6 +214,8 @@ NvOverlayCapture captureTableOverlays(
   final chromeOwned = <int>{};
   final nativePointer = <int>{};
   var zOrder = 0;
+  final layerRects = <Rect>[];
+  var layer = -1;
 
   void visit(int index, Offset shift, bool parentHidden, bool parentDisabled, NvTextStyle inherited, Rect? clip, NvAffine2D? parentTf) {
     if (!w.enter(index) || tree.isDisplayNone(index)) return;
@@ -248,7 +255,10 @@ NvOverlayCapture captureTableOverlays(
         final snap = overlay.capture(tree, table, row, index, rect, style,
             visible: !hidden, disabled: disabled, zOrder: zOrder++, clipRect: clip, transform: overlayTf, resources: resources);
         if (snap != null) {
-          entries.add(NvCapturedOverlay(overlay, snap));
+          entries.add(NvCapturedOverlay(overlay, snap, [
+            for (var j = layer + 1; j < layerRects.length; j++)
+              if (layerRects[j].overlaps(bounds)) layerRects[j],
+          ]));
           if (overlay.suppressesTablePainter) suppressed.add(snap.nodeId);
           if (overlay.ownsBoxChrome) chromeOwned.add(snap.nodeId);
           if (overlay.ownsNativePointerErased(snap)) nativePointer.add(snap.nodeId);
@@ -266,8 +276,16 @@ NvOverlayCapture captureTableOverlays(
   final baseStyle = NvTextStyle(fontFamily: defaultFontFamily);
   final ov = s.overlays;
   final modal = ov.find(s.facts.topmostModal);
+  final first = modal < 0 ? 0 : modal;
+  // Top layers paint in order above the root and above each other.
+  for (var k = first; k < ov.count; k++) {
+    final ovIdx = s.indexOf(ov.nodeId(k));
+    layerRects.add(ovIdx < 0 ? Rect.zero : Offset(ov.x(k), ov.y(k)) & tree.rectOf(ovIdx).size);
+  }
+  layer = -1;
   if (modal < 0) visit(root, Offset.zero, false, false, baseStyle, null, null);
-  for (var k = modal < 0 ? 0 : modal; k < ov.count; k++) {
+  for (var k = first; k < ov.count; k++) {
+    layer = k - first;
     final ovIdx = s.indexOf(ov.nodeId(k));
     if (ovIdx < 0) continue;
     visit(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, false, baseStyle, null, null);

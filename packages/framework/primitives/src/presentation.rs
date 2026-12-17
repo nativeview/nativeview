@@ -11,6 +11,7 @@ use nativeview_interop::traits::{
     TraitEnvironment,
 };
 use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
+use nativeview_tables::tables::Overlay;
 use nativeview_view::{component, AnyView, Prop, View};
 
 /// How a control renders its trigger and popup/picker chrome.
@@ -42,12 +43,6 @@ impl PresentationCaps {
     pub const CUSTOM_ONLY: Self = Self {
         native_leaf: false,
         native_popup: false,
-    };
-
-    /// Control supporting custom rendering and native popup/picker presentation.
-    pub const CUSTOM_AND_POPUP: Self = Self {
-        native_leaf: false,
-        native_popup: true,
     };
 
     /// Control supporting all three modes (`Custom`, `NativePopup`, `Native`).
@@ -501,16 +496,37 @@ pub fn use_presentation_mode(
 pub fn use_leaf_presentation_mode<T: nativeview_store::NvTable>(
     override_policy: Option<PresentationPolicy>,
 ) -> PresentationMode {
-    let native_leaf = use_trait::<RealizedTables>()
-        .realizes(T::DESC.key.0)
-        .unwrap_or(false);
     use_presentation_mode(
         override_policy,
         PresentationCaps {
-            native_leaf,
-            native_popup: true,
+            native_leaf: host_realizes::<T>(),
+            native_popup: host_realizes::<Overlay>(),
         },
     )
+}
+
+/// [`use_presentation_mode`] for a popup with a custom trigger (popover, menu, sheet): the popup
+/// is presented by the OS (`OverlayPresentation::Native`) only when the host declared `nv.overlay`
+/// in its `NV_EVENT_WINDOW_HOST_ENVIRONMENT`, i.e. it presents overlay content natively (Apple:
+/// `NSPopover` / `UIPopoverPresentationController`). Every other host draws it.
+#[inline]
+pub fn use_popup_presentation_mode(override_policy: Option<PresentationPolicy>) -> PresentationMode {
+    use_presentation_mode(
+        override_policy,
+        PresentationCaps {
+            native_leaf: false,
+            native_popup: host_realizes::<Overlay>(),
+        },
+    )
+}
+
+/// Whether the host reported that it realizes table `T` ([`RealizedTables`]); a host that
+/// reported nothing (headless, SSR, not yet attached) fails closed.
+#[inline]
+fn host_realizes<T: nativeview_store::NvTable>() -> bool {
+    use_trait::<RealizedTables>()
+        .realizes(T::DESC.key.0)
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -604,7 +620,7 @@ mod tests {
             PresentationMode::Native
         );
         assert_eq!(
-            PresentationMode::Native.with_capabilities(PresentationCaps::CUSTOM_AND_POPUP),
+            PresentationMode::Native.with_capabilities(PresentationCaps { native_leaf: false, native_popup: true }),
             PresentationMode::NativePopup
         );
         assert_eq!(

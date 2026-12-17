@@ -38,7 +38,7 @@ class NvCanvasController extends ChangeNotifier {
     session.setParagraphMeasurer(_paragraphs.measure, hitTest: _paragraphs.hitTest);
     NvScrollPagingCoordinator.attach(this, _scrollPaging);
     if (overlays != null) syncOverlayLeafMeasurers(overlays);
-    reportHostLeaves(overlays ?? const <NvTableLeaf>[]);
+    _startHostEnvironment(overlays ?? const <NvTableLeaf>[]);
   }
 
   /// Creates a surface on `libnv_runtime` ([runtimeLibrary] path, else the platform default; iOS
@@ -140,7 +140,7 @@ class NvCanvasController extends ChangeNotifier {
   void attachApp(ffi.DynamicLibrary app, {String symbol = 'nv_get_interface'}) {
     session.attachAppLibrary(app, symbol: symbol);
     _resetOverlayFocus();
-    scheduleTick();
+    _scheduleAttachedTick();
   }
 
   void detachApp() {
@@ -564,7 +564,7 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Requests one coalesced tick on the next frame (safe from the wake callback).
   void scheduleTick() {
-    if (_tickScheduled || isDisposed) return;
+    if (_tickScheduled || isDisposed || _awaitingHostLeaves) return;
     _cancelDeferredTick();
     _tickScheduled = true;
     _frameCallbackId = SchedulerBinding.instance.scheduleFrameCallback(_onFrame);
