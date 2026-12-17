@@ -1,0 +1,61 @@
+use nativeview_store::Rgba;
+use nativeview_tables::filter::{ColorMatrix, Filter, FilterList};
+
+use super::*;
+
+fn value(list: &[Filter]) -> String {
+    let mut out = String::new();
+    write_filter_value(&FilterList::from_slice(list), &mut out);
+    out
+}
+
+#[test]
+fn css_functions() {
+    assert_eq!(value(&[]), "none");
+    assert_eq!(value(&[Filter::Blur(4.0), Filter::Blur(0.0)]), "blur(4px) blur(0)");
+    assert_eq!(
+        value(&[
+            Filter::Brightness(1.5),
+            Filter::Contrast(0.8),
+            Filter::Grayscale(1.0),
+            Filter::HueRotate(-90.0),
+            Filter::Invert(0.25),
+            Filter::Opacity(0.5),
+            Filter::Saturate(2.0),
+            Filter::Sepia(0.75),
+        ]),
+        "brightness(1.5) contrast(0.8) grayscale(1) hue-rotate(-90deg) invert(0.25) opacity(0.5) saturate(2) sepia(0.75)"
+    );
+    assert_eq!(
+        value(&[Filter::DropShadow { x: -2.0, y: 4.0, blur: 6.0, color: Rgba::new(1, 2, 3, 255) }]),
+        "drop-shadow(-2px 4px 6px #010203)"
+    );
+}
+
+#[test]
+fn values_are_sanitized_so_the_declaration_stays_valid() {
+    // A negative blur or amount would invalidate the whole CSS declaration.
+    assert_eq!(value(&[Filter::Blur(-3.0), Filter::Brightness(f32::NAN), Filter::Grayscale(2.0)]), "blur(0) brightness(1) grayscale(1)");
+    assert_eq!(value(&[Filter::HueRotate(720.0)]), "hue-rotate(720deg)");
+}
+
+#[test]
+fn matrices_use_an_svg_color_matrix_data_url() {
+    let v = value(&[Filter::Matrix(ColorMatrix::IDENTITY), Filter::Blur(2.0)]);
+    assert!(v.starts_with("url(\"data:image/svg+xml,"), "{v}");
+    assert!(v.contains("color-interpolation-filters='sRGB'"), "{v}");
+    assert!(v.contains("values='1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'"), "{v}");
+    assert!(v.ends_with("#m\") blur(2px)"), "{v}");
+}
+
+#[test]
+fn declarations_and_prefixes() {
+    let mut out = String::new();
+    write_filter_decl(FilterProperty::Backdrop, &FilterList::from([Filter::Blur(14.0), Filter::Saturate(1.8)]), false, &mut out);
+    assert_eq!(out, "backdrop-filter:blur(14px) saturate(1.8);-webkit-backdrop-filter:blur(14px) saturate(1.8);");
+    out.clear();
+    write_filter_decl(FilterProperty::Filter, &FilterList::NONE, false, &mut out);
+    assert_eq!(out, "");
+    write_filter_decl(FilterProperty::Filter, &FilterList::NONE, true, &mut out);
+    assert_eq!(out, "filter:none;");
+}

@@ -318,6 +318,15 @@ pub(super) fn write_visual_and_typography_css(
             crate::css::write_box_shadows(shadows.iter(), out);
             out.push(';');
         }
+        {
+            use crate::css::filter::{write_filter_res_decl, FilterProperty};
+            if !v.filter().is_none() {
+                write_filter_res_decl(store, FilterProperty::Filter, v.filter(), false, out);
+            }
+            if !v.backdrop_filter().is_none() {
+                write_filter_res_decl(store, FilterProperty::Backdrop, v.backdrop_filter(), false, out);
+            }
+        }
         if include_compositor {
             write_visual_compositor_decls(v, out);
         }

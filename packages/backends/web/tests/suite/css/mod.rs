@@ -13,6 +13,7 @@ mod corner_shape_fallback;
 mod container;
 #[cfg(feature = "ssr")]
 mod decoration;
+mod filters;
 #[cfg(feature = "ssr")]
 mod flex_basis_layout_ext;
 #[cfg(feature = "ssr")]

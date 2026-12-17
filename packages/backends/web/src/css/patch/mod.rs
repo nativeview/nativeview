@@ -83,6 +83,8 @@ struct PatchedTables<'a> {
     has_sc: bool,
     bg_fill_id: Option<ResourceId>,
     box_shadows_id: Option<ResourceId>,
+    filter_id: Option<ResourceId>,
+    backdrop_filter_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
     border_shape_id: Option<ResourceId>,
     font_variations_id: Option<ResourceId>,
@@ -351,6 +353,16 @@ fn emit_row_patch_decls(
         }
     }
 
+    if let Some(store) = store {
+        use crate::css::filter::{write_filter_res_decl, FilterProperty};
+        if let Some(id) = t.filter_id {
+            write_filter_res_decl(store, FilterProperty::Filter, id, true, out);
+        }
+        if let Some(id) = t.backdrop_filter_id {
+            write_filter_res_decl(store, FilterProperty::Backdrop, id, true, out);
+        }
+    }
+
     if t.has_i && prop_written(t.im, Interaction::CURSOR) {
         out.push_str("cursor:");
         out.push_str(Interaction::CURSOR.get(t.iw).keyword());
@@ -456,6 +468,8 @@ pub(crate) fn write_patch_decls_opts(
             has_sc,
             bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
             box_shadows_id: patch.get_res_id(Visual::BOX_SHADOWS),
+            filter_id: patch.get_res_id(Visual::FILTER),
+            backdrop_filter_id: patch.get_res_id(Visual::BACKDROP_FILTER),
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
             border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),
             font_variations_id: patch.get_res_id(Typography::FONT_VARIATIONS),
