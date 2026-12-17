@@ -474,8 +474,11 @@ pub(crate) fn build_a11y_node(
         explicit_label = Some(window_title);
     }
 
+    // Platform adapters name a `Role::Label` by its value (`label_comes_from_value`): an explicit
+    // label of a text node (`aria-label`, e.g. a rolling number whose glyphs are hidden) is that value.
+    let label_is_value = role == Role::Label && explicit_label.is_some() && id != NodeId::ROOT;
     if let Some(lbl) = explicit_label {
-        node.set_label(lbl);
+        if label_is_value { node.set_value(lbl) } else { node.set_label(lbl) }
         hash_str(&mut h, 30, lbl);
     }
 
@@ -588,7 +591,7 @@ pub(crate) fn build_a11y_node(
         // Skip recursive descendant text concatenation on non-accessible / decorative containers
         // (`Role::GenericContainer`, including non-focusable `AriaRole::Presentation` resolved by
         // `resolve_node_role`) and nodes that already carry an explicit label (RN #51988, #59748).
-        let needs_text_value = role == Role::Label || role == Role::Paragraph;
+        let needs_text_value = (role == Role::Label && !label_is_value) || role == Role::Paragraph;
         let needs_text_label = !needs_text_value
             && explicit_label.is_none()
             && !has_hidden_labelled_by
