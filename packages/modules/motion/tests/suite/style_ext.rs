@@ -566,3 +566,15 @@ fn style_lowering_keeps_animations_written_by_other_sources() {
     assert!(collect_node_animations(&store, node).is_empty(), "animate-none clears");
     assert_eq!(collect_node_transitions(&store, node).len(), 3, "transitions kept");
 }
+
+#[test]
+fn transition_shape_lowers_to_radius_and_corner_shape_specs() {
+    let style = TypedStyle::new().transition_shape().duration_ms(300).ease_in_out();
+    let spec = style.motion_style().expect("motion spec");
+    assert_eq!(spec.target, Some(TransitionTarget::Shape));
+    let mut buf = [TransitionSpec::all(0); MAX_STYLE_TRANSITIONS];
+    let n = write_motion_specs(spec, &mut buf);
+    let props: Vec<_> = buf[..n].iter().map(|s| s.property).collect();
+    assert_eq!(props, [TransitionProperty::BorderRadius, TransitionProperty::CornerShape]);
+    assert!(buf[..n].iter().all(|s| s.duration_ms.0 == 300 && s.easing == EasingCurve::EaseInOut));
+}

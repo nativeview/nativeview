@@ -442,6 +442,12 @@ fn transition_and_starting_utilities_lower_and_compose_via_cn() {
     let om = overridden.motion_style().expect("overridden motion spec");
     assert_eq!(om.target, Some(TransitionTarget::None));
     assert_eq!(om.duration_ms, Some(300));
+
+    // `transition-shape` animates corner radii, corner shapes, and the corner curve.
+    let shape = tw!("rounded-xl corner-bevel transition-shape duration-500").resolve(&theme, &env);
+    let sm = shape.motion_style().expect("shape motion spec");
+    assert_eq!(sm.target, Some(TransitionTarget::Shape));
+    assert_eq!(sm.duration_ms, Some(500));
 }
 
 #[test]

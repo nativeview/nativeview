@@ -102,7 +102,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 
 | Feature | Examples |
 | :--- | :--- |
-| Transition target | `transition` `transition-colors` `transition-opacity` `transition-transform` `transition-shadow` `transition-all` `transition-none` |
+| Transition target | `transition` `transition-colors` `transition-opacity` `transition-transform` `transition-shadow` `transition-shape` `transition-all` `transition-none` |
 | Duration | `duration-75` `duration-150` `duration-300` `duration-[250ms]` `duration-[0.25s]` |
 | Delay | `delay-0` `delay-75` `delay-150` `delay-300` `delay-[250ms]` `delay-[0.25s]` |
 | Easing | `ease-linear` `ease-in` `ease-out` `ease-in-out` `ease-[cubic-bezier(0.4,0,0.2,1)]` |

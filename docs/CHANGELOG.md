@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animated corner shapes and the `corner-shape` fallback
+
+- Corner radii, corner styles, and the corner curve animate: `TypedStyle::transition_shape()` / `tw!("transition-shape")` (`TransitionProperty::CornerShape`); `transition-all` includes them. Corner styles interpolate like CSS `corner-shape`, along the `superellipse()` scale (`notch`, `scoop`, `bevel`, `round`, `squircle`, square) in normalized half-corner units, so `scoop` to `round` passes through `bevel`. `round` to `squircle` and circular to continuous curves blend the continuous-corner smoothing (`CornerKind::Smooth(s)`, new). `Rect`, `Inset`, and `Capsule` shapes animate into each other.
+- A radius change on a node with a corner style now animates; before, the radius channel moved `border_radius` while every backend painted the `border_shape`, which switched at the end.
+- Native hosts get the in-flight shape through the published scene: the runtime publishes it as its own `nv.res.box_shape` resource behind `Visual::border_shape` (ids of `ResourceId::PUBLISHED_GENERATION`, which stores never assign). Host renderers are unchanged. Skia reads it from `CompositorFrameHooks::resolve_border_shape`.
+- `superellipse(k)` corners draw two cubics fitted to the exact curve (within 1.5 % of the radius for k in -4..5) and converge to the square and notch corners, instead of one cubic that stopped changing past |k| of about 2.4 and then jumped. `superellipse(1)`, `(0)`, `(-1)`, `(-inf)` draw exactly `round`, `bevel`, `scoop`, `notch`.
+- Web: every non-round corner (including a uniform `squircle` and a continuous `corner_curve`) paints with native `corner-shape` under `@supports`, and elsewhere through a `clip-path: shape(...)` and the vector border overlay drawing the same `superellipse()` curve; before, browsers without `corner-shape` showed round corners. On the web `squircle` is the browser's `superellipse(2)`. Measured in headless Chrome 159: `corner-shape` interpolates natively during a `transition-shape` (`superellipse(1)` to `superellipse(0)` reads `superellipse(0.33)` at 330 of 700 ms).
+
 ## Web close requests: `CloseWatcher` and `popover="hint"`
 
 - `Escape` and the Android back gesture now close every Web overlay that closes on `Escape`, not only `<dialog>` and `popover="auto"`: headless `nativeview-primitives` dialogs (plain elements), `manual` popovers, and non-modal dialogs in browsers without `closedBy`. They close topmost first, interleaved with native dialogs and popovers in the order they opened. A non-escapable modal blocks the request for everything beneath it.

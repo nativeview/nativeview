@@ -50,6 +50,8 @@ let chip = tw!("rounded-[10px] corner-bevel px-3 py-1 bg-muted");
 | `scoop` | Concave quarter circle |
 | `notch` | Square step cut into the corner |
 
+On the web, `squircle` is the browser's CSS `corner-shape: squircle` (`superellipse(2)`). It is close to, but not the same curve as, the continuous corner native platforms draw.
+
 ### Radius tokens with `calc()`, `min()`, `max()`, `clamp()`, and `sqrt()`
 
 Theme stylesheets loaded with `css_theme!` or `include_css_theme!` evaluate math functions in variable values at compile time. Derive the radius scale from one base value and every `rounded-*` utility follows it:
@@ -106,6 +108,38 @@ let tab = TypedStyle::new()
 ```
 
 `BoxShape::scoop(r)` and `BoxShape::notch(r)` set the other corner styles on all four corners; `.corner_shape(kind)` restyles every corner of an existing rectangle.
+
+Two corner kinds have a parameter:
+
+- `CornerSpec::superellipse(r, k)` is CSS `superellipse(k)`: `k = 1` is `round`, `2` is the CSS `squircle`, `0` is `bevel`, `-1` is `scoop`, very negative values approach `notch`, and very large values approach a square corner.
+- `CornerSpec::smooth(r, s)` is a continuous corner with smoothing `s` from `0.0` (`round`) to `1.0` (`squircle`).
+
+## Animating Corners
+
+`transition_shape()` (`transition-shape` in `tw!`) animates corner radii, corner styles, and the corner curve. `transition_all()` includes them.
+
+```rust title="A tile that morphs between corner styles"
+use nativeview::prelude::*;
+
+let expanded = LocalSignal::new(false);
+let style = move || {
+    TypedStyle::new()
+        .radius(if expanded.get() { 40.0 } else { 16.0 })
+        .corner_shape(if expanded.get() { CornerKind::Scoop } else { CornerKind::Round })
+        .transition_shape()
+        .duration_ms(600)
+};
+let pill = tw!("rounded-xl corner-bevel transition-shape duration-500");
+```
+
+What moves during the transition:
+
+- Each corner's radius interpolates linearly. Springs can overshoot the radius; it never goes below zero.
+- Corner styles interpolate the way CSS interpolates `corner-shape`: every style is a point on the `superellipse()` scale (`notch`, `scoop`, `bevel`, `round`, `squircle`, square), and the shape moves along that scale, so `scoop` to `round` passes through `bevel`.
+- `round` to `squircle` (and `corner_curve` circular to continuous) blends the continuous-corner smoothing, so the corner never jumps. A `squircle` animating to another style first eases back to `round`.
+- `Rect`, `Inset`, and `Capsule` shapes animate into each other, insets included. Other shapes (polygons, paths, circles) switch at the end of the transition.
+
+`.transition_shape()` also animates a radius change on a node that has a corner style, which a `border-radius`-only transition did not do before. On the web the browser runs the CSS transition on `border-radius` and `corner-shape`. Browsers without `corner-shape` animate the `clip-path` fallback instead; a border drawn by the fallback overlay switches at the end.
 
 ### Corner cutouts
 
@@ -262,7 +296,7 @@ Shapes resolve to path geometry in one shared Rust implementation, so each platf
 | Platform | Rendering |
 | :--- | :--- |
 | Skia (desktop, embedded) | Skia paths for fill, border, shadows, and clips |
-| Web | Rectangles with round or uniform squircle corners use CSS `border-radius` and `corner-shape`. Other shapes use CSS `clip-path` with `shape()`/`path()`, plus `border-shape` where the browser supports it (`@supports`). In browsers without it, the WASM runtime fits a `clip-path: path(...)` to the element size and draws the border in an inline `<svg>` overlay. |
+| Web | Rectangles with round corners use CSS `border-radius`. Other corner styles (including `squircle` and a continuous `corner_curve`) use `corner-shape` where the browser supports it (`@supports`), and a `clip-path: shape(...)` that draws the same curve elsewhere. Other shapes use CSS `clip-path` with `shape()`/`path()`, plus `border-shape` where supported. In browsers without native support, the WASM runtime fits a `clip-path: path(...)` to the element size and draws the border in an inline `<svg>` overlay. |
 | Apple (UIKit/AppKit) | Core Animation `CAShapeLayer` paths and layer masks |
 | SwiftUI | SwiftUI `Path` |
 | Android Views | `Canvas` paths; shadows are blurred shape paths, not elevation |

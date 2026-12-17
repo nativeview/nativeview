@@ -51,6 +51,8 @@ let _store = ReactiveSurface::render_to_store(|| {
 # fn main() {}
 ```
 
+`TransitionProperty::CornerShape` animates corner geometry: the per-corner radius and corner style of a rectangular `border_shape` and changes of the corner curve. Corner styles move along the CSS `superellipse()` scale (see [Shapes](/guides/shapes#animating-corners)); a `BorderRadius` spec also animates the radius of a node with a corner style. `TypedStyle::transition_shape()` transitions both properties.
+
 If you author transitions through `nativeview-style` (`TypedStyle`), call `register_motion_style_hook()` once during app startup (both `MotionDriver::new()` and `DeclarativeMotionTickHook::new()` call it automatically when `feature = "style"` is enabled).
 
 ## Keyframes & Mount Starting Poses
