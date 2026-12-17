@@ -446,6 +446,10 @@ impl RuntimeCore {
             return;
         }
         slot.dirty = true;
+        let owner = slot.owner_scope;
+        if !self.scopes.is_active(owner) {
+            return;
+        }
         if slot.queued {
             return;
         }

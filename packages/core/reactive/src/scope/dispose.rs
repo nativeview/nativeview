@@ -1,6 +1,7 @@
 //! Stack-local 3-phase panic-isolated `dispose_scope` implementation (0 heap allocs in steady state).
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::boundary::catch_boundary_panic;
@@ -19,6 +20,7 @@ use super::{NodeCleanupEntry, ScopeState};
 pub(crate) enum DeferredDrop {
     Any(Rc<dyn Any>),
     Fn0(Rc<dyn Fn()>),
+    FnMut0(Rc<RefCell<dyn FnMut()>>),
     Effect(EffectFn),
 }
 
@@ -28,6 +30,7 @@ impl DeferredDrop {
         match self {
             Self::Any(rc) => drop(rc),
             Self::Fn0(rc) => drop(rc),
+            Self::FnMut0(rc) => drop(rc),
             Self::Effect(eff) => drop(eff),
         }
     }
@@ -62,6 +65,7 @@ pub(crate) fn dispose_scope_inner(
     let mut stolen_derived_props: InlineVec<DerivedPropId, 8> = InlineVec::new();
     let mut stolen_fields: InlineVec<FieldId, 8> = InlineVec::new();
     let mut stolen_contexts: InlineVec<Rc<dyn Any>, 8> = InlineVec::new();
+    let mut stolen_activity_hooks: InlineVec<Rc<RefCell<dyn FnMut()>>, 8> = InlineVec::new();
 
     // -----------------------------------------------------------------------
     // Phase 1: Mark & Steal (brief mutable borrow of RuntimeCore)
@@ -160,6 +164,13 @@ pub(crate) fn dispose_scope_inner(
             for (_, ctx) in node.contexts.drain(..) {
                 stolen_contexts.push(ctx);
             }
+            for hook in node.activate_hooks.drain(..) {
+                stolen_activity_hooks.push(hook);
+            }
+            for hook in node.deactivate_hooks.drain(..) {
+                stolen_activity_hooks.push(hook);
+            }
+            node.activity_signal = None;
         });
         scopes_postorder = post_copy;
     }
@@ -256,6 +267,8 @@ pub(crate) fn dispose_scope_inner(
             if node.generation == sid.generation {
                 node.generation = next_gen(node.generation);
                 node.state = ScopeState::Dead;
+                node.self_suspended = false;
+                node.suspended_depth = 0;
                 node.parent = None;
                 node.faulted = false;
                 node.has_error_boundary = false;
@@ -292,6 +305,9 @@ pub(crate) fn dispose_scope_inner(
     }
 
     // Drop extracted user payloads strictly outside all runtime borrows (panic-isolated!).
+    stolen_activity_hooks.drain_fifo(|hook| {
+        let _ = catch_boundary_panic(move || drop(DeferredDrop::FnMut0(hook)));
+    });
     deferred_drops.drain_fifo(|dd| {
         let _ = catch_boundary_panic(move || dd.run());
     });

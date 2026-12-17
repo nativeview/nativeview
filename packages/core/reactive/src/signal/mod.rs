@@ -136,6 +136,14 @@ impl<T: FlatState> Signal<T> {
         Self::new_owned_impl(Some(scope), None, 0, Location::caller(), initial)
     }
 
+    #[track_caller]
+    pub(crate) fn new_volatile_in_scope(scope: ScopeId, initial: T) -> Self
+    where
+        T: FlatStateOwned,
+    {
+        Self::new_owned_impl(Some(scope), None, SLOT_VOLATILE, Location::caller(), initial)
+    }
+
     fn new_flat_impl(
         explicit_scope: Option<ScopeId>,
         explicit_key: Option<u64>,

@@ -361,6 +361,9 @@ fn flush_waves(
                     e.dirty = false;
                     continue;
                 }
+                if !core.scopes.is_active(owner) {
+                    continue;
+                }
                 Some((owner, e.has_run))
             };
             let Some((owner_scope, has_run)) = maybe_run else {
@@ -414,6 +417,9 @@ fn flush_waves(
                     || core.scopes.is_faulted(owner_scope)
                 {
                     e.dirty = false;
+                    continue;
+                }
+                if !core.scopes.is_active(owner_scope) {
                     continue;
                 }
                 e.dirty = false;

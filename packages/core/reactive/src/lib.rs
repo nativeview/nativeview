@@ -113,10 +113,11 @@ pub use runtime::{
 };
 pub use scope::{
     create_child_scope, current_scope_id, current_scope_is_faulted, dispose_scope,
-    dispose_scope_with_payload, dump_scope_subtree, is_scope_alive, is_scope_faulted, on_cleanup,
-    on_cleanup_in_scope, on_node_cleanup, on_node_cleanup_in_scope, provide_context,
-    provide_context_in_scope, try_use_context, with_context, with_scope_snapshot, NodeCleanupFn,
-    ScopeState,
+    dispose_scope_with_payload, dump_scope_subtree, is_scope_active, is_scope_alive,
+    is_scope_faulted, on_activate, on_activate_in_scope, on_cleanup, on_cleanup_in_scope,
+    on_deactivate, on_deactivate_in_scope, on_node_cleanup, on_node_cleanup_in_scope,
+    provide_context, provide_context_in_scope, set_scope_activity, try_use_context, use_is_active,
+    with_context, with_scope_snapshot, NodeCleanupFn, ScopeActivity, ScopeState,
 };
 pub use shared::{
     use_shared_atom, use_shared_signal, SharedAtom, SharedAtomBridge, SharedAtomHandle,

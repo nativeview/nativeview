@@ -1,9 +1,11 @@
 //! Scope ownership tree, typed context lookup, `on_cleanup` / `on_node_cleanup`, and
 //! stack-local 3-phase panic-isolated `dispose_scope`.
 
+mod activity;
 mod dispose;
 
 use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -15,7 +17,12 @@ use crate::ids::{
     RuntimeId, ScopeId, SlotId, StoredId, TaskSlotId, TriggerId,
 };
 use crate::runtime::{with_pinned_runtime, with_runtime, RuntimeCore};
+use crate::signal::Signal;
 
+pub use activity::{
+    is_scope_active, on_activate, on_activate_in_scope, on_deactivate, on_deactivate_in_scope,
+    set_scope_activity, use_is_active, ScopeActivity,
+};
 pub(crate) use dispose::dispose_scope_inner;
 
 /// Lifecycle state of a scope.
@@ -51,11 +58,16 @@ pub(crate) struct ScopeRecord {
     pub(crate) next_child_ordinal: u32,
     pub(crate) children: Vec<ScopeId>,
     pub(crate) state: ScopeState,
+    pub(crate) self_suspended: bool,
+    pub(crate) suspended_depth: u32,
     pub(crate) faulted: bool,
     pub(crate) has_error_boundary: bool,
     pub(crate) contexts: Vec<(TypeId, Rc<dyn Any>)>,
     pub(crate) cleanups: Vec<Box<dyn FnOnce()>>,
     pub(crate) node_cleanups: Vec<NodeCleanupEntry>,
+    pub(crate) activate_hooks: Vec<Rc<RefCell<dyn FnMut()>>>,
+    pub(crate) deactivate_hooks: Vec<Rc<RefCell<dyn FnMut()>>>,
+    pub(crate) activity_signal: Option<Signal<bool>>,
     pub(crate) owned_flat: Vec<SlotId>,
     pub(crate) owned_local: Vec<LocalId>,
     pub(crate) owned_stored: Vec<StoredId>,
@@ -80,11 +92,16 @@ impl ScopeRecord {
             next_child_ordinal: 0,
             children: Vec::new(),
             state: ScopeState::Alive,
+            self_suspended: false,
+            suspended_depth: 0,
             faulted: false,
             has_error_boundary: false,
             contexts: Vec::new(),
             cleanups: Vec::new(),
             node_cleanups: Vec::new(),
+            activate_hooks: Vec::new(),
+            deactivate_hooks: Vec::new(),
+            activity_signal: None,
             owned_flat: Vec::new(),
             owned_local: Vec::new(),
             owned_stored: Vec::new(),
@@ -99,7 +116,13 @@ impl ScopeRecord {
         }
     }
 
-    fn reset_as_child(&mut self, parent: ScopeId, depth: u32, path_hash: u64) {
+    fn reset_as_child(
+        &mut self,
+        parent: ScopeId,
+        depth: u32,
+        path_hash: u64,
+        suspended_depth: u32,
+    ) {
         self.parent = Some(parent);
         self.depth = depth;
         self.path_hash = path_hash;
@@ -107,11 +130,16 @@ impl ScopeRecord {
         self.next_child_ordinal = 0;
         self.children.clear();
         self.state = ScopeState::Alive;
+        self.self_suspended = false;
+        self.suspended_depth = suspended_depth;
         self.faulted = false;
         self.has_error_boundary = false;
         self.contexts.clear();
         self.cleanups.clear();
         self.node_cleanups.clear();
+        self.activate_hooks.clear();
+        self.deactivate_hooks.clear();
+        self.activity_signal = None;
         self.owned_flat.clear();
         self.owned_local.clear();
         self.owned_stored.clear();
@@ -148,6 +176,16 @@ impl ScopeTree {
                 .records
                 .get(id.index as usize)
                 .is_some_and(|n| n.generation == id.generation && n.state == ScopeState::Alive)
+    }
+
+    #[inline]
+    pub(crate) fn is_active(&self, id: ScopeId) -> bool {
+        id.belongs_to(self.runtime_id)
+            && self.records.get(id.index as usize).is_some_and(|n| {
+                n.generation == id.generation
+                    && n.state == ScopeState::Alive
+                    && n.suspended_depth == 0
+            })
     }
 
     #[inline]
@@ -219,6 +257,7 @@ impl ScopeTree {
         }
         let p = &mut self.records[parent.index as usize];
         let depth = p.depth.saturating_add(1);
+        let parent_suspended_depth = p.suspended_depth;
         let child_ord = p.next_child_ordinal;
         p.next_child_ordinal = child_ord.wrapping_add(1);
         let mut hbuf = [0u8; 12];
@@ -229,12 +268,12 @@ impl ScopeTree {
         let id = if let Some(idx) = self.free_list.pop_front() {
             let node = &mut self.records[idx as usize];
             let generation = node.generation;
-            node.reset_as_child(parent, depth, path_hash);
+            node.reset_as_child(parent, depth, path_hash, parent_suspended_depth);
             ScopeId::new_owned(idx, generation, self.runtime_id)
         } else {
             let idx = u32::try_from(self.records.len()).expect("ScopeTree limit exceeded");
             let mut node = ScopeRecord::new_root();
-            node.reset_as_child(parent, depth, path_hash);
+            node.reset_as_child(parent, depth, path_hash, parent_suspended_depth);
             self.records.push(node);
             ScopeId::new_owned(idx, 1, self.runtime_id)
         };
