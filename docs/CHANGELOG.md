@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Feature-matrix suite covers the UI haptics gates
+
+- `scripts/check-all.sh --only features` (was `rpc`; `suite_rust_feature_matrix`) now also checks `nativeview-ui` with default features, with `haptics`, with `nativeview-primitives/haptics` alone, and without default features (with and without `haptics`), plus `nativeview-primitives` `button` with and without `haptics`. Cargo unifies features per invocation, so `cargo test --workspace` never builds these combinations on their own. `.pi/land.json` runs the suite for `packages/framework/**` and `packages/modules/haptics/**` changes.
+
 ## A control's `with:` modifiers override its built-in haptic
 
 - A reactive `haptic` prop (and the C1 toggle haptic `Switch` derives from `checked`) was mounted through `Node::when` in `Pressable` and `NativeButton`, one scope deeper than the caller's `with:` modifiers. Effects flush by `(scope_depth, creation_order)`, so on every toggle the built-in haptic effect ran last and rewrote `nv.haptic` over a caller effect that had detached it. The haptics showcase's global mute stopped holding for the `Switch` after one toggle while muted.

@@ -146,8 +146,20 @@ suite_rust_abi_32bit() {
   cargo check --locked -p nativeview-abi --target armv7-linux-androideabi
 }
 
-suite_rust_rpc_hyper_matrix() {
+# Feature combinations that `cargo test --workspace` never builds on their own: Cargo unifies a
+# crate's features across every package of one invocation, so a gate that only compiles with a
+# sibling's features passes the workspace build and breaks `cargo check -p <crate>`.
+suite_rust_feature_matrix() {
   cd "$REPO_ROOT"
+  # `nativeview-ui` `haptics` forwards to `nativeview-primitives/haptics`; the primitive's feature
+  # alone (unified in from another package) must not change the UI crate's `haptic` prop types.
+  cargo check --locked -p nativeview-ui
+  cargo check --locked -p nativeview-ui --features haptics
+  cargo check --locked -p nativeview-ui --features nativeview-primitives/haptics
+  cargo check --locked -p nativeview-ui --no-default-features
+  cargo check --locked -p nativeview-ui --no-default-features --features haptics
+  cargo check --locked -p nativeview-primitives --no-default-features --features button
+  cargo check --locked -p nativeview-primitives --no-default-features --features button,haptics
   cargo check --locked -p nativeview-http-hyper --no-default-features --all-targets
   cargo check --locked -p nativeview-http-hyper --no-default-features --features server --all-targets
   cargo check --locked -p nativeview-http-hyper --no-default-features --features client --all-targets

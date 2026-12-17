@@ -362,12 +362,12 @@ else
   skip_suite "TUI backend, leaves & Host::Tui conformance" "cargo not found"
 fi
 
-# 1b2. Rust RPC/Hyper feature matrix & rustdoc check (native, independent of WASM target)
-if unselected rpc; then :
+# 1b2. Rust feature matrices (UI/haptics gates, RPC/Hyper, web backend) & rustdoc check (native)
+if unselected features; then :
 elif command -v cargo >/dev/null 2>&1; then
-  run_suite "Rust RPC/Hyper feature matrix & docs" suite_rust_rpc_hyper_matrix "nativeview-http-hyper + nativeview-backend-web feature matrices + rustdoc -D warnings"
+  run_suite "Rust feature matrices & docs" suite_rust_feature_matrix "nativeview-ui haptics + nativeview-http-hyper + nativeview-backend-web feature matrices + rustdoc -D warnings"
 else
-  skip_suite "Rust RPC/Hyper feature matrix & docs" "cargo not found"
+  skip_suite "Rust feature matrices & docs" "cargo not found"
 fi
 
 # 1b2. rustc_codegen_js: Rust compiled to JavaScript, run under node
