@@ -216,12 +216,7 @@ impl WebBackend {
         if !resolved.compositor_in_stylesheet {
             write_compositor_css(store, id, &mut inline);
         }
-        let inline_mask = active & self.renderer.registry().inline_css_mask();
-        if inline_mask != 0 {
-            self.renderer.registry().for_each_in_mask(inline_mask, |sys| {
-                sys.write_inline_css(store, id, &mut inline);
-            });
-        }
+        self.renderer.registry().write_inline_css(store, id, active, &mut inline);
         // Exiting the JS anchor fallback clears its positioning properties BEFORE the style write
         // and invalidates `style` so author values come back. Staying active across a retarget must
         // NOT wipe inline `style` (which would strip `left`/`top`/`width`/`height` before Phase 1

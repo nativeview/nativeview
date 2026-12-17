@@ -28,6 +28,7 @@ mod decoration;
 mod entry;
 mod overlay;
 mod registry;
+mod role_tag;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod shadow;
 mod slot_store;

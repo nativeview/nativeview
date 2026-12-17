@@ -7,10 +7,10 @@ use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes,
-    BoxShadows, ColorSchemeHint, CornerCurve, FontStyle,
+    BoxShadows, ColorSchemeHint, CornerCurve,
     Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
     OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
-    TextContent, TextDecoration, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
+    TextContent, Transform, Typography, Visibility, Visual, WhiteSpace,
     WordBreak,
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
@@ -22,6 +22,10 @@ use crate::css::box_shape::{
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
+use super::text::{
+    is_safe_font_family, write_font_style_css, write_text_decoration_css, write_text_transform_css,
+    write_user_select_css,
+};
 
 pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &mut String) {
     if !len_dp.is_finite() || len_dp <= 0.0 || axes == ScrollAxes::None {
@@ -132,6 +136,7 @@ pub(super) fn write_patch_typography_css(
     if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
         write_user_select_css(Typography::USER_SELECT.get(tw), out);
     }
+    crate::css::list::write_patch_list_css(tw, tm, out);
     if let Some(id) = fv_id {
         out.push_str("font-variation-settings:");
         if let Some(v) = store.and_then(|s| (!id.is_none()).then(|| s.resource::<FontVariations>(id)).flatten()) {
@@ -463,6 +468,7 @@ pub(super) fn write_visual_and_typography_css(
         if t.is_user_select_explicit() {
             write_user_select_css(t.user_select(), out);
         }
+        crate::css::list::write_list_style_css(store, id, &t, out);
         if t.is_font_variations_explicit() {
             out.push_str("font-variation-settings:");
             if let Some(v) = store.resource::<FontVariations>(t.font_variations()) {
@@ -481,54 +487,6 @@ pub(super) fn write_visual_and_typography_css(
     }
 
     let _ = TextContent::KEY;
-}
-
-/// Emits CSS `font-style` declaration for `style`.
-#[inline]
-pub fn write_font_style_css(style: FontStyle, out: &mut String) {
-    out.push_str(match style {
-        FontStyle::Normal => "font-style:normal;",
-        FontStyle::Italic => "font-style:italic;",
-        FontStyle::Oblique => "font-style:oblique;",
-    });
-}
-
-/// Emits CSS `text-transform` declaration for `transform`.
-#[inline]
-pub fn write_text_transform_css(transform: nativeview_tables::tables::TextTransform, out: &mut String) {
-    use nativeview_tables::tables::TextTransform;
-    out.push_str(match transform {
-        TextTransform::None => "text-transform:none;",
-        TextTransform::Uppercase => "text-transform:uppercase;",
-        TextTransform::Lowercase => "text-transform:lowercase;",
-        TextTransform::Capitalize => "text-transform:capitalize;",
-    });
-}
-
-/// Emits CSS `text-decoration-line` declaration for `deco` (`none` when empty so `:hover` /
-/// responsive patches can clear a base underline or strikethrough).
-#[inline]
-pub fn write_text_decoration_css(deco: TextDecoration, out: &mut String) {
-    if deco.is_empty() {
-        out.push_str("text-decoration-line:none;");
-        return;
-    }
-    out.push_str("text-decoration-line:");
-    let mut first = true;
-    for (flag, kw) in [
-        (TextDecoration::UNDERLINE, "underline"),
-        (TextDecoration::OVERLINE, "overline"),
-        (TextDecoration::LINE_THROUGH, "line-through"),
-    ] {
-        if deco.contains(flag) {
-            if !first {
-                out.push(' ');
-            }
-            out.push_str(kw);
-            first = false;
-        }
-    }
-    out.push(';');
 }
 
 #[inline]
@@ -575,16 +533,6 @@ pub fn write_interaction_css(inter: InteractionRef<'_>, out: &mut String) {
     }
 }
 
-/// Appends standard and `-webkit-` `user-select` CSS declarations for `mode` into `out`.
-pub fn write_user_select_css(mode: UserSelect, out: &mut String) {
-    let kw = mode.keyword();
-    out.push_str("user-select:");
-    out.push_str(kw);
-    out.push_str(";-webkit-user-select:");
-    out.push_str(kw);
-    out.push(';');
-}
-
 /// Appends CSS `transform` and `transform-origin` declarations for `tf` into `out`.
 pub fn write_transform_css(tf: nativeview_tables::tables::TransformRef<'_>, out: &mut String) {
     let tf = nativeview_tables::transform::Transform2D {
@@ -597,54 +545,4 @@ pub fn write_transform_css(tf: nativeview_tables::tables::TransformRef<'_>, out:
         origin_y: tf.origin_y(),
     };
     crate::css::write_transform_decls(&tf, false, out);
-}
-
-/// Validates a CSS `font-family` list against CSS injection, comments, unbalanced quotes, and
-/// `<style>` breakout characters.
-#[inline]
-pub(crate) fn is_safe_font_family(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 256 {
-        return false;
-    }
-    if trimmed.bytes().any(|b| {
-        b < 0x20
-            || b == 0x7F
-            || matches!(
-                b,
-                b';' | b'{' | b'}' | b'<' | b'>' | b'\\' | b'@' | b'(' | b')' | b'/' | b'*'
-            )
-    }) {
-        return false;
-    }
-    for part in trimmed.split(',') {
-        let p = part.trim();
-        if p.is_empty() {
-            return false;
-        }
-        let bytes = p.as_bytes();
-        if bytes[0] == b'"' || bytes[0] == b'\'' {
-            let q = bytes[0];
-            if bytes.len() < 3 || bytes[bytes.len() - 1] != q {
-                return false;
-            }
-            let inner = &p[1..p.len() - 1];
-            if inner.trim().is_empty() || inner.contains('"') || inner.contains('\'') {
-                return false;
-            }
-        } else {
-            if p.contains('"') || p.contains('\'') {
-                return false;
-            }
-            for tok in p.split_ascii_whitespace() {
-                if !tok
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
-                {
-                    return false;
-                }
-            }
-        }
-    }
-    true
 }

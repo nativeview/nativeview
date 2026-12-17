@@ -11,6 +11,8 @@ use nativeview_tables::tables::{
     Interaction, Responsive, ResponsiveRules, ResponsiveRulesView, Scroll, ScrollAxes, StateRules,
 };
 
+use nativeview_tables::tables::list_marker::is_list_marker;
+
 use crate::css::layout_ext::{node_needs_composed_hpad, node_uses_stylesheet_compositor};
 use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped_opts};
 pub use super::resolved_style::ResolvedNodeStyle;
@@ -489,6 +491,9 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             out.classes.push_str(" nv-i");
         } else if store.is_inline_context_root(id) && !store.children(id).is_empty() {
             out.classes.push_str(" nv-p");
+        }
+        if is_list_marker(store, id) {
+            out.classes.push_str(" nv-mk");
         }
     }
     // Scroll-container marker: snapshot restore, hydration DSD promotion, and `wasm_snapshot`

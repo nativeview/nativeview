@@ -439,12 +439,7 @@ impl WebBackend {
         if !resolved.compositor_in_stylesheet {
             write_compositor_css(store, id, &mut inline);
         }
-        let inline_mask = active & registry.inline_css_mask();
-        if inline_mask != 0 {
-            registry.for_each_in_mask(inline_mask, |sys| {
-                sys.write_inline_css(store, id, &mut inline);
-            });
-        }
+        registry.write_inline_css(store, id, active, &mut inline);
         if !inline.is_empty() {
             write_attr("style", &inline, out);
         }

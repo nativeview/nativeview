@@ -290,6 +290,16 @@ impl WebBackend {
 
         self.text_lane = text_lane;
 
+        // A reversed list without `start` counts down from its item count (inline counter reset).
+        for &parent in &changes.children {
+            if crate::css::list::counts_items(store, parent)
+                && let Some(el) = self.live_elements.get(&parent).cloned()
+            {
+                let (tag, _) = self.renderer.registry().resolve_tag(store, parent);
+                if self.sync_full_element(store, parent, &el, tag, true) { deferred_anchors.push(parent); }
+            }
+        }
+
         // 4. Sync plugin live elements (`WebTableRegistry`), commands, and retagged nodes ONCE.
         let plugin_muts = self.renderer.commit_plugins_active(
             store,

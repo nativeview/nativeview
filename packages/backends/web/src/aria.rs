@@ -1,4 +1,4 @@
-//! Single canonical 26-field (29-attribute) WAI-ARIA emitter shared identically by SSR
+//! Single canonical WAI-ARIA (+ `<ol start reversed>`) emitter shared identically by SSR
 //! (`write_core_ssr_attrs`) and the live `wasm32` DOM (`wasm/element.rs`) so
 //! server-rendered markup and hydrated/live DOM attributes can never drift.
 
@@ -13,13 +13,14 @@ pub const fn aria_haspopup_str(v: AriaHasPopup) -> &'static str {
 }
 
 /// Exhaustive ordered list of every HTML attribute governed by the fields of [`Accessibility`].
-pub const ALL_ACCESSIBILITY_ATTRS: [&str; 29] = [
+pub const ALL_ACCESSIBILITY_ATTRS: [&str; 31] = [
     "role", "aria-level", "aria-modal", "aria-live", "aria-orientation",
     "aria-autocomplete", "aria-haspopup", "aria-current", "aria-checked", "aria-selected",
     "aria-expanded", "aria-pressed", "aria-hidden", "aria-invalid", "aria-multiselectable",
     "aria-busy", "aria-multiline", "aria-readonly", "aria-required", "aria-label",
     "aria-description", "aria-valuetext", "aria-valuenow", "aria-valuemin", "aria-valuemax",
-    "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant",
+    "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant", "start",
+    "reversed",
 ];
 
 /// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 26 fields /
@@ -46,6 +47,7 @@ pub fn visit_aria_attrs_scoped(
         if let Some(role) = a11y.role() {
             emit("role", role.as_aria_str());
         }
+        crate::css::list::visit_list_attrs(&a11y, &mut num_buf, &mut emit);
         if let Some(level) = a11y.level() {
             emit("aria-level", format_u64(&mut num_buf, u64::from(level)));
         }

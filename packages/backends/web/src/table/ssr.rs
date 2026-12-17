@@ -317,12 +317,7 @@ impl WebStoreRenderer {
         {
             style.push_str("display:none;");
         }
-        let inline_mask = active & self.registry.inline_css_mask();
-        if inline_mask != 0 {
-            self.registry.for_each_in_mask(inline_mask, |sys| {
-                sys.write_inline_css(store, node, &mut style);
-            });
-        }
+        self.registry.write_inline_css(store, node, active, &mut style);
         if !style.is_empty() {
             write_attr("style", &style, out);
         }

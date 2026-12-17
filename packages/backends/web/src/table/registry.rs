@@ -8,7 +8,7 @@ use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 #[cfg(target_arch = "wasm32")]
 use nativeview_engine::ext::slot_registry::SlotRegistryIter;
 use nativeview_engine::ext::slot_registry::SlotRegistry;
-use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_tables::tables::TextContent;
 use nativeview_store::{NodeId, NodeStore, RowPatchView, TableSet, TableSlot};
 
 use super::{WebSystemCommitCtx, WebTableEntry};
@@ -395,6 +395,15 @@ impl WebTableRegistry {
     #[inline] pub fn tag_providers_mask(&self) -> u128 { self.tag_providers }
     /// Bitmask of registered plugins implementing [`WebTableCaps::INLINE_CSS`].
     #[inline] pub fn inline_css_mask(&self) -> u128 { self.inline_css }
+    /// Writes `node`'s inline declarations that classes cannot carry: the core ones (a list's
+    /// counter reset) and every active [`WebTableCaps::INLINE_CSS`] plugin's.
+    pub(crate) fn write_inline_css(&self, store: &NodeStore, node: NodeId, active: u128, out: &mut String) {
+        crate::css::list::write_list_inline_css(store, node, out);
+        let mask = active & self.inline_css;
+        if mask != 0 {
+            self.for_each_in_mask(mask, |sys| WebTableEntry::write_inline_css(&**sys, store, node, out));
+        }
+    }
     /// Bitmask of registered plugins implementing [`WebTableCaps::SSR_ATTRS`].
     #[inline] pub fn ssr_attrs_mask(&self) -> u128 { self.ssr_attrs }
     /// Bitmask of registered plugins implementing [`WebTableCaps::SSR_INNER`].
@@ -594,38 +603,8 @@ impl WebTableRegistry {
         }) {
             return found;
         }
-        if let Some(a11y) = store.try_row::<Accessibility>(node)
-            && let Some(role) = a11y.role()
-        {
-            match role {
-                AriaRole::Button => return ("button", None),
-                AriaRole::Heading => {
-                    return (
-                        match a11y.level() {
-                            Some(1) => "h1",
-                            Some(3) => "h3",
-                            Some(4) => "h4",
-                            Some(5) => "h5",
-                            Some(6) => "h6",
-                            _ => "h2",
-                        },
-                        None,
-                    );
-                }
-                AriaRole::Navigation => return ("nav", None),
-                AriaRole::Main => return ("main", None),
-                AriaRole::Article => return ("article", None),
-                AriaRole::Complementary => return ("aside", None),
-                AriaRole::Banner => return ("header", None),
-                AriaRole::ContentInfo => return ("footer", None),
-                AriaRole::Form => return ("form", None),
-                // No `<dialog>` for a role alone: only an `HtmlSemantics` overlay (a plugin tag)
-                // gets `show()` / `showModal()`, so a role-only `<dialog>` would stay closed and
-                // hidden forever. `role="dialog"` on the `div` keeps the semantics.
-                AriaRole::Code => return ("code", None),
-                AriaRole::CodeBlock => return ("pre", None),
-                _ => {}
-            }
+        if let Some(tag) = super::role_tag::core_role_tag(store, node) {
+            return (tag, None);
         }
         if store.is_inline(node)
             && store.children(node).is_empty()

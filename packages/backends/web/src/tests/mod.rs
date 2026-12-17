@@ -20,5 +20,6 @@ use nativeview_tables::{
 };
 
 mod css_and_security;
+mod lists;
 mod plugins_and_retag;
 mod ssr_and_a11y;
