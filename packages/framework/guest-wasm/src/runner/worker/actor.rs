@@ -54,6 +54,7 @@ pub(super) fn run_worker_thread(
         Arc::clone(&override_sync),
         params.telemetry,
         Some(deferred_inspector),
+        params.cache_dir.as_deref(),
     );
     drop(params.wasm_bytes);
 

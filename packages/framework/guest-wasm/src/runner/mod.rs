@@ -18,6 +18,8 @@ mod worker;
 pub(crate) mod jsc;
 #[cfg(feature = "engine-wasmi")]
 mod wasmi;
+#[cfg(feature = "engine-wasmtime")]
+mod wasmtime;
 
 pub use backend::GuestEngineKind;
 pub use config::{GuestExecutionMode, WasmGuestConfig};
@@ -111,6 +113,7 @@ impl WasmGuestApp {
                     Arc::clone(&override_sync),
                     Arc::clone(&telemetry),
                     None,
+                    config.cache_dir.as_deref(),
                 )?;
                 let has_drain_emitted = vm.backend.has_drain_emitted();
                 (
@@ -137,6 +140,7 @@ impl WasmGuestApp {
                     logs: Arc::clone(&logs),
                     override_sync: Arc::clone(&override_sync),
                     telemetry: Arc::clone(&telemetry),
+                    cache_dir: config.cache_dir,
                 })?;
                 (GuestRunnerInner::Dedicated(worker), has_drain_emitted)
             }

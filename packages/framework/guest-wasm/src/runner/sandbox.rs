@@ -17,6 +17,12 @@ pub const DEFAULT_CALL_FUEL: u64 = 250_000_000;
 /// Default linear memory cap (64 MiB).
 pub const DEFAULT_MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 
+/// Default Wasmtime epoch watchdog budget for `nv_guest_create` and instantiation (2,000 ms).
+pub const DEFAULT_EPOCH_CREATE_MS: u64 = 2_000;
+
+/// Default Wasmtime epoch watchdog budget per guest export call (500 ms).
+pub const DEFAULT_EPOCH_CALL_MS: u64 = 500;
+
 /// Absolute upper bound for linear memory cap configurable in developer settings (128 MiB).
 pub const MAX_CONFIGURABLE_MEMORY_BYTES: usize = 128 * 1024 * 1024;
 
@@ -38,6 +44,10 @@ pub struct WasmGuestLimits {
     /// (default `true`). Verified first-party signed bundles may opt out when zero loop
     /// overhead is desired while retaining Memory/Table cap enforcement.
     pub jsc_fuel_instrumentation: bool,
+    /// Wasmtime epoch watchdog timeout for instantiation and `nv_guest_create` in milliseconds.
+    pub epoch_create_ms: u64,
+    /// Wasmtime epoch watchdog timeout per guest export call in milliseconds.
+    pub epoch_call_ms: u64,
 }
 
 impl Default for WasmGuestLimits {
@@ -48,6 +58,8 @@ impl Default for WasmGuestLimits {
             max_memory_bytes: DEFAULT_MAX_MEMORY_BYTES,
             max_table_elements: DEFAULT_MAX_TABLE_ELEMENTS,
             jsc_fuel_instrumentation: true,
+            epoch_create_ms: DEFAULT_EPOCH_CREATE_MS,
+            epoch_call_ms: DEFAULT_EPOCH_CALL_MS,
         }
     }
 }
@@ -58,6 +70,11 @@ impl WasmGuestLimits {
         if self.create_fuel == 0 || self.call_fuel == 0 {
             return Err(GuestLoadError::InvalidConfig(
                 "fuel budgets must be non-zero".into(),
+            ));
+        }
+        if self.epoch_create_ms == 0 || self.epoch_call_ms == 0 {
+            return Err(GuestLoadError::InvalidConfig(
+                "epoch watchdog budgets must be non-zero".into(),
             ));
         }
         if self.max_memory_bytes == 0 || self.max_memory_bytes > MAX_CONFIGURABLE_MEMORY_BYTES {
@@ -78,7 +95,15 @@ impl WasmGuestLimits {
 /// Checks a staged WebAssembly module against the default Companion startup resource limits
 /// and host import namespace. Engines separately validate and instantiate the module.
 pub fn validate_guest_artifact(bytes: &[u8]) -> Result<(), GuestLoadError> {
-    let limits = WasmGuestLimits::default();
+    validate_guest_artifact_with_limits(bytes, WasmGuestLimits::default())
+}
+
+/// Checks a WebAssembly module against explicit [`WasmGuestLimits`] and the `nv_host` import
+/// allowlist.
+pub(crate) fn validate_guest_artifact_with_limits(
+    bytes: &[u8],
+    limits: WasmGuestLimits,
+) -> Result<(), GuestLoadError> {
     for payload in Parser::new(0).parse_all(bytes) {
         match payload.map_err(compile_error)? {
             Payload::Version {
@@ -140,13 +165,13 @@ pub(super) fn validate_and_clamp_memory(
             mem.initial, max_pages
         )));
     }
-    if let Some(m) = mem.maximum {
-        if m < mem.initial {
-            return Err(GuestLoadError::Compile(format!(
-                "memory maximum ({m}) is smaller than initial ({})",
-                mem.initial
-            )));
-        }
+    if let Some(m) = mem.maximum
+        && m < mem.initial
+    {
+        return Err(GuestLoadError::Compile(format!(
+            "memory maximum ({m}) is smaller than initial ({})",
+            mem.initial
+        )));
     }
     mem.maximum = Some(mem.maximum.map_or(max_pages, |m| m.min(max_pages)));
     Ok(mem)
@@ -162,13 +187,13 @@ pub(super) fn validate_and_clamp_table(
             tab.initial, max_elements
         )));
     }
-    if let Some(m) = tab.maximum {
-        if m < tab.initial {
-            return Err(GuestLoadError::Compile(format!(
-                "table maximum ({m}) is smaller than initial ({})",
-                tab.initial
-            )));
-        }
+    if let Some(m) = tab.maximum
+        && m < tab.initial
+    {
+        return Err(GuestLoadError::Compile(format!(
+            "table maximum ({m}) is smaller than initial ({})",
+            tab.initial
+        )));
     }
     tab.maximum = Some(tab.maximum.map_or(max_elements, |m| m.min(max_elements)));
     Ok(tab)

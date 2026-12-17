@@ -1,6 +1,8 @@
 //! Engine-agnostic [`GuestBackend`] trait, [`BackendInstance`] dispatcher, [`BackendTrap`], and
 //! public [`GuestEngineKind`] selector.
 
+use std::path::Path;
+
 use crate::error::{GuestLoadError, GuestTrapKind};
 
 use super::host_core::GuestHostCore;
@@ -16,6 +18,8 @@ pub enum GuestEngineKind {
     Wasmi,
     /// Apple JavaScriptCore WebAssembly JIT backend (`feature = "engine-jsc"`).
     Jsc,
+    /// Wasmtime Cranelift JIT/AOT backend with epoch preemption (`feature = "engine-wasmtime"`).
+    Wasmtime,
 }
 
 /// Engine-agnostic trap information returned by a [`GuestBackend`] export call.
@@ -95,8 +99,11 @@ pub(crate) enum BackendInstance {
         not(target_os = "watchos")
     ))]
     Jsc(super::jsc::JscBackend),
+    #[cfg(feature = "engine-wasmtime")]
+    Wasmtime(Box<super::wasmtime::WasmtimeBackend>),
     #[cfg(not(any(
         feature = "engine-wasmi",
+        feature = "engine-wasmtime",
         all(
             feature = "engine-jsc",
             target_vendor = "apple",
@@ -113,20 +120,48 @@ impl BackendInstance {
         wasm_bytes: &[u8],
         limits: WasmGuestLimits,
         host_core: GuestHostCore,
+        cache_dir: Option<&Path>,
     ) -> Result<Self, GuestLoadError> {
         match engine_kind {
             GuestEngineKind::Auto => {
                 #[cfg(all(
                     feature = "engine-jsc",
-                    target_vendor = "apple",
-                    not(target_os = "watchos")
+                    any(target_os = "ios", target_os = "tvos", target_os = "visionos")
                 ))]
                 {
+                    let _ = cache_dir;
+                    super::jsc::JscBackend::instantiate(wasm_bytes, limits, host_core)
+                        .map(Self::Jsc)
+                }
+                #[cfg(all(
+                    feature = "engine-wasmtime",
+                    not(all(
+                        feature = "engine-jsc",
+                        any(target_os = "ios", target_os = "tvos", target_os = "visionos")
+                    ))
+                ))]
+                {
+                    super::wasmtime::WasmtimeBackend::instantiate(
+                        wasm_bytes, limits, host_core, cache_dir,
+                    )
+                    .map(Box::new)
+                    .map(Self::Wasmtime)
+                }
+                #[cfg(all(
+                    feature = "engine-jsc",
+                    target_vendor = "apple",
+                    not(target_os = "watchos"),
+                    not(any(target_os = "ios", target_os = "tvos", target_os = "visionos")),
+                    not(feature = "engine-wasmtime")
+                ))]
+                {
+                    let _ = cache_dir;
                     super::jsc::JscBackend::instantiate(wasm_bytes, limits, host_core)
                         .map(Self::Jsc)
                 }
                 #[cfg(all(
                     feature = "engine-wasmi",
+                    not(feature = "engine-wasmtime"),
                     not(all(
                         feature = "engine-jsc",
                         target_vendor = "apple",
@@ -134,11 +169,13 @@ impl BackendInstance {
                     ))
                 ))]
                 {
+                    let _ = cache_dir;
                     super::wasmi::WasmiBackend::instantiate(wasm_bytes, limits, host_core)
                         .map(Self::Wasmi)
                 }
                 #[cfg(not(any(
                     feature = "engine-wasmi",
+                    feature = "engine-wasmtime",
                     all(
                         feature = "engine-jsc",
                         target_vendor = "apple",
@@ -146,14 +183,15 @@ impl BackendInstance {
                     )
                 )))]
                 {
-                    let _ = (wasm_bytes, limits, host_core);
+                    let _ = (wasm_bytes, limits, host_core, cache_dir);
                     Err(GuestLoadError::InvalidConfig(
-                        "no guest WASM engine enabled; enable feature `engine-wasmi` or `engine-jsc`"
+                        "no guest WASM engine enabled; enable `engine-wasmtime`, `engine-wasmi`, or `engine-jsc`"
                             .into(),
                     ))
                 }
             }
             GuestEngineKind::Wasmi => {
+                let _ = cache_dir;
                 #[cfg(feature = "engine-wasmi")]
                 {
                     super::wasmi::WasmiBackend::instantiate(wasm_bytes, limits, host_core)
@@ -169,6 +207,7 @@ impl BackendInstance {
                 }
             }
             GuestEngineKind::Jsc => {
+                let _ = cache_dir;
                 #[cfg(all(
                     feature = "engine-jsc",
                     target_vendor = "apple",
@@ -191,6 +230,24 @@ impl BackendInstance {
                     ))
                 }
             }
+            GuestEngineKind::Wasmtime => {
+                #[cfg(feature = "engine-wasmtime")]
+                {
+                    super::wasmtime::WasmtimeBackend::instantiate(
+                        wasm_bytes, limits, host_core, cache_dir,
+                    )
+                    .map(Box::new)
+                    .map(Self::Wasmtime)
+                }
+                #[cfg(not(feature = "engine-wasmtime"))]
+                {
+                    let _ = (wasm_bytes, limits, host_core, cache_dir);
+                    Err(GuestLoadError::InvalidConfig(
+                        "guest WASM engine `wasmtime` is not enabled; enable feature `engine-wasmtime`"
+                            .into(),
+                    ))
+                }
+            }
         }
     }
 }
@@ -206,8 +263,11 @@ macro_rules! dispatch_backend {
                 not(target_os = "watchos")
             ))]
             Self::Jsc($inner) => $body,
+            #[cfg(feature = "engine-wasmtime")]
+            Self::Wasmtime($inner) => $body,
             #[cfg(not(any(
                 feature = "engine-wasmi",
+                feature = "engine-wasmtime",
                 all(
                     feature = "engine-jsc",
                     target_vendor = "apple",

@@ -571,42 +571,55 @@ fn run_fifo_multi_frame_delta_ordering_test(engine: GuestEngineKind) {
     }));
     rt.attach_app(Box::new(app)).unwrap();
 
+    // Drain the primed keyframe F1 and any attach-time follow-up wake so `WakeBridge` starts
+    // with `pending = false`.
+    let out0 = rt.tick_ex(1.0 / 60.0, 0).unwrap();
+    assert!(out0.changed, "{engine:?} primed keyframe must publish on first tick");
+    let _ = rt.tick_ex(1.0 / 60.0, 1).unwrap();
+    *wake_signal.0.lock().unwrap() = 0;
+
     // Rapidly fire 3 dispatch bursts BEFORE draining frames so worker produces F2, F3, F4 in FIFO!
     let press = make_press_batch();
     for _ in 0..3 {
         let _ = rt.dispatch_events(press.as_validated()).unwrap();
     }
 
-    // Wait until worker has fired wakes for all 3 follow-up frames.
-    let (lock, cvar) = &*wake_signal;
-    let guard = lock.lock().unwrap();
-    let (guard, timeout) = cvar
-        .wait_timeout_while(guard, Duration::from_secs(3), |c| *c < 3)
-        .unwrap();
-    assert!(
-        !timeout.timed_out(),
-        "{engine:?} worker must emit wakes for all 3 delta frames"
-    );
-    drop(guard);
-
-    // Drain every frame in strict FIFO order on the UI thread.
+    // Drain every follow-up frame in strict FIFO order on the UI thread, respecting `WakeBridge`
+    // coalescing and `pump_app_renders` multi-frame batching per `tick_ex`.
+    let deadline = Instant::now() + Duration::from_secs(3);
     let mut now_ms = 16u64;
-    let mut published = 0usize;
-    for _ in 0..16 {
-        let out = rt.tick_ex(1.0 / 60.0, now_ms).unwrap();
-        now_ms += 16;
-        if out.changed {
-            published += 1;
+    let mut seen_wakes = 0usize;
+    let mut slab;
+    loop {
+        {
+            let (lock, cvar) = &*wake_signal;
+            let guard = lock.lock().unwrap();
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let (guard, timeout) = cvar
+                .wait_timeout_while(guard, remaining, |c| *c == seen_wakes)
+                .unwrap();
+            assert!(
+                !timeout.timed_out(),
+                "{engine:?} worker timed out waiting for delta wakes"
+            );
+            seen_wakes = *guard;
         }
-        if !out.changed && out.demand.is_idle() {
+        loop {
+            let out = rt.tick_ex(1.0 / 60.0, now_ms).unwrap();
+            now_ms += 16;
+            if !out.changed && out.demand.is_idle() {
+                break;
+            }
+        }
+        slab = read_scene_text_slab(&rt);
+        if slab.contains("frame-1") && slab.contains("child-2") && slab.contains("child-3") {
             break;
         }
+        assert!(
+            Instant::now() < deadline,
+            "{engine:?} timed out waiting for all 3 FIFO deltas, slab={slab:?}"
+        );
     }
-    assert!(
-        published >= 3,
-        "{engine:?} expected at least 3 delta publishes after primed keyframe, got {published}"
-    );
-    let slab = read_scene_text_slab(&rt);
     assert!(
         slab.contains("frame-1"),
         "{engine:?} Frame 2 delta (N0 -> frame-1) must not be dropped, slab={slab:?}"
@@ -669,6 +682,12 @@ fn dedicated_worker_does_not_block_ui_on_150ms_stall_jsc() {
     run_nonblocking_150ms_stall_test(GuestEngineKind::Jsc);
 }
 
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn dedicated_worker_does_not_block_ui_on_150ms_stall_wasmtime() {
+    run_nonblocking_150ms_stall_test(GuestEngineKind::Wasmtime);
+}
+
 #[cfg(feature = "engine-wasmi")]
 #[test]
 fn dedicated_worker_preserves_strict_fifo_delta_ordering_wasmi() {
@@ -685,6 +704,12 @@ fn dedicated_worker_preserves_strict_fifo_delta_ordering_jsc() {
     run_fifo_multi_frame_delta_ordering_test(GuestEngineKind::Jsc);
 }
 
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn dedicated_worker_preserves_strict_fifo_delta_ordering_wasmtime() {
+    run_fifo_multi_frame_delta_ordering_test(GuestEngineKind::Wasmtime);
+}
+
 #[cfg(feature = "engine-wasmi")]
 #[test]
 fn dedicated_worker_clean_shutdown_and_drop_wasmi() {
@@ -699,4 +724,10 @@ fn dedicated_worker_clean_shutdown_and_drop_wasmi() {
 #[test]
 fn dedicated_worker_clean_shutdown_and_drop_jsc() {
     run_clean_shutdown_and_drop_test(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn dedicated_worker_clean_shutdown_and_drop_wasmtime() {
+    run_clean_shutdown_and_drop_test(GuestEngineKind::Wasmtime);
 }

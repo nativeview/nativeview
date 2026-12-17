@@ -494,11 +494,24 @@ impl WasmCache {
                 }
 
                 let wasm_dir = root.join("wasm");
+                let cwasm_dir = root.join("cwasm");
                 for sha in &removed_idx.wasm_sha256s {
-                    if !still_referenced.contains(sha)
-                        && fs::remove_file(wasm_dir.join(format!("{sha}.wasm"))).is_ok()
-                    {
-                        evicted.wasm_entries_removed += 1;
+                    if !still_referenced.contains(sha) {
+                        if fs::remove_file(wasm_dir.join(format!("{sha}.wasm"))).is_ok() {
+                            evicted.wasm_entries_removed += 1;
+                        }
+                        if let Ok(cwasm_entries) = fs::read_dir(&cwasm_dir) {
+                            let prefix = format!("{sha}-");
+                            for entry in cwasm_entries.flatten() {
+                                let p = entry.path();
+                                if let Some(name) = p.file_name().and_then(|n| n.to_str())
+                                    && name.starts_with(&prefix)
+                                    && name.ends_with(".cwasm")
+                                {
+                                    let _ = fs::remove_file(p);
+                                }
+                            }
+                        }
                     }
                 }
             }

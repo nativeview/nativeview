@@ -1,6 +1,7 @@
 //! Session attachment helpers (`connect_pair`, `attach_guest_bundle`, `enter_error_recovery`)
 //! extracted from `controller/mod.rs` to keep every source module compact.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -85,12 +86,14 @@ impl CompanionController {
         reload_source: ReloadSource,
     ) -> Result<(), CompanionError> {
         let primary = self.primary_ref()?;
+        let cache_dir = self.config.data_root.as_ref().map(|r| r.join("cache"));
         let guest = prepare_guest(
             &bundle,
             primary.surface_id(),
             self.config.guest_limits,
             self.config.allow_local_dev,
             Arc::clone(&self.permissions),
+            cache_dir.as_deref(),
         )?;
         self.attach_prepared_guest(url, bundle, reload_source, guest)
     }
@@ -203,6 +206,7 @@ pub(super) fn prepare_guest(
     limits: WasmGuestLimits,
     allow_local_dev: bool,
     permissions: Arc<PermissionStore>,
+    cache_dir: Option<&Path>,
 ) -> Result<WasmGuestApp, CompanionError> {
     let mut guest_cfg = WasmGuestConfig::new(
         surface_id,
@@ -210,6 +214,7 @@ pub(super) fn prepare_guest(
         permissions,
     );
     guest_cfg.execution_mode = GuestExecutionMode::DedicatedThread;
+    guest_cfg.cache_dir = cache_dir.map(Path::to_path_buf);
     guest_cfg.limits = limits;
     // Verified first-party signed bundles and explicit local-dev bundles opt out of JSC bytecode
     // fuel instrumentation to avoid linear disassembly and loop-header overhead while keeping

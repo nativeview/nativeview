@@ -65,11 +65,14 @@ fn companion_manifest_loads_and_emits_all_5_os_deep_links_and_permissions() {
     assert!(ios_plist.contains("<key>NSCameraUsageDescription</key>"));
     assert!(ios_plist.contains("<key>NSMicrophoneUsageDescription</key>"));
 
-    // 2. iOS Universal Links use the device provisioning profile. macOS uses the URL scheme.
-    let mac_ent = manifest.emit_apple_entitlements_plist().unwrap_or_default();
+    // 2. macOS grants `com.apple.security.cs.allow-jit` for Wasmtime JIT under Hardened Runtime;
+    //    iOS strips `com.apple.security.*` and keeps `associated-domains` for Universal Links.
+    let mac_ent = manifest.emit_apple_entitlements_plist().expect("macos entitlements");
+    assert!(mac_ent.contains("<key>com.apple.security.cs.allow-jit</key>"));
     assert!(!mac_ent.contains("com.apple.developer.associated-domains"));
 
     let ios_ent = manifest.emit_ios_entitlements_plist().expect("ios entitlements");
+    assert!(!ios_ent.contains("com.apple.security.cs.allow-jit"));
     assert!(ios_ent.contains("<key>com.apple.developer.associated-domains</key>"));
     assert!(ios_ent.contains("<string>applinks:nativeview.org</string>"));
 

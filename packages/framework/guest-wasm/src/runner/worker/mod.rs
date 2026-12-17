@@ -5,6 +5,7 @@
 mod actor;
 mod mailbox;
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -49,6 +50,7 @@ pub(crate) struct WorkerInitParams {
     pub(crate) logs: Arc<Mutex<GuestLogBuffer>>,
     pub(crate) override_sync: Arc<OverrideSyncState>,
     pub(crate) telemetry: Arc<GuestTelemetryState>,
+    pub(crate) cache_dir: Option<PathBuf>,
 }
 
 /// UI-thread handle to the dedicated `nv-guest-worker` OS thread.

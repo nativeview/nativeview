@@ -1,5 +1,6 @@
 //! Construction configuration ([`WasmGuestConfig`]) for [`super::WasmGuestApp::load`].
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use nativeview_abi::{ColorScheme, SurfaceId};
@@ -47,6 +48,8 @@ pub struct WasmGuestConfig {
     pub policy: OriginPolicyConfig,
     /// Shared per-origin [`PermissionStore`].
     pub permissions: Arc<PermissionStore>,
+    /// Optional host-owned private cache directory for AOT `.cwasm` artifacts (`<cache_dir>/cwasm/`).
+    pub cache_dir: Option<PathBuf>,
 }
 
 impl WasmGuestConfig {
@@ -77,6 +80,7 @@ impl WasmGuestConfig {
             sanitizer,
             policy,
             permissions,
+            cache_dir: None,
         }
     }
 }

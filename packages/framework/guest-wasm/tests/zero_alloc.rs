@@ -230,6 +230,12 @@ fn idle_guest_tick_demand_and_surface_tick_are_zero_alloc_jsc() {
     run_idle_guest_tick_demand_and_surface_tick_zero_alloc(GuestEngineKind::Jsc);
 }
 
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn idle_guest_tick_demand_and_surface_tick_are_zero_alloc_wasmtime() {
+    run_idle_guest_tick_demand_and_surface_tick_zero_alloc(GuestEngineKind::Wasmtime);
+}
+
 fn run_unhandled_pointer_move_and_dispatch_scratch_zero_alloc(engine: GuestEngineKind) {
     // 1. Minimal guest where `nv_guest_drain_captures` traps if called while unhandled, proving
     // unhandled 120Hz raw PointerMove makes 0 WASM crossings (`dispatch`, `drain_captures`,
@@ -354,6 +360,12 @@ fn unhandled_pointer_move_and_dispatch_scratch_are_zero_alloc() {
 #[test]
 fn unhandled_pointer_move_and_dispatch_scratch_are_zero_alloc_jsc() {
     run_unhandled_pointer_move_and_dispatch_scratch_zero_alloc(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn unhandled_pointer_move_and_dispatch_scratch_are_zero_alloc_wasmtime() {
+    run_unhandled_pointer_move_and_dispatch_scratch_zero_alloc(GuestEngineKind::Wasmtime);
 }
 
 #[test]

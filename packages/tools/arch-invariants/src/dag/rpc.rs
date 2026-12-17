@@ -439,7 +439,10 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
 /// - `packages/modules/shader/compiler`, `packages/modules/shader/macros`, `packages/tools/cli`,
 ///   and `packages/tools/xtask` (`wesl 0.6 -> wgsl-parse -> logos -> logos-derive -> logos-codegen -> fnv`,
 ///   compile-time proc-macro only, zero runtime or wasm linkage; tracked in `docs/UPSTREAM.md`).
-fn allowed_upstream_fnv_wrapper(dir: &str) -> Option<&'static str> {
+/// - `packages/framework/guest-wasm`, `packages/framework/companion`, and Companion host wrappers
+///   (`wasmtime 51.0.1 -> cranelift-codegen / wasmtime-environ -> gimli 0.33 (write) -> fnv`,
+///   tracked in `docs/UPSTREAM.md`).
+fn allowed_upstream_fnv_wrappers(dir: &str) -> &'static [&'static str] {
     if matches!(
         dir,
         "packages/nativeview"
@@ -448,7 +451,7 @@ fn allowed_upstream_fnv_wrapper(dir: &str) -> Option<&'static str> {
             | "packages/framework/ssr"
     ) || (dir.starts_with("examples/") && dir.ends_with("/server"))
     {
-        return Some("h2");
+        return &["h2"];
     }
     if matches!(
         dir,
@@ -457,20 +460,32 @@ fn allowed_upstream_fnv_wrapper(dir: &str) -> Option<&'static str> {
             | "packages/tools/cli"
             | "packages/tools/xtask"
     ) {
-        return Some("logos-codegen");
+        return &["logos-codegen"];
     }
-    None
+    if matches!(
+        dir,
+        "packages/framework/guest-wasm"
+            | "packages/framework/companion"
+            | "packages/framework/companion/android"
+            | "packages/framework/companion/runtime"
+    ) {
+        return &["gimli"];
+    }
+    &[]
 }
 
 /// Returns `true` iff every active non-dev incoming edge into `fnv` inside `root_id`'s resolved
-/// graph comes exclusively from `allowed_wrapper` (never a direct workspace dependency on `fnv`,
+/// graph comes exclusively from `allowed_wrappers` (never a direct workspace dependency on `fnv`,
 /// never any other transitive crate).
 fn fnv_reached_exclusively_via<'g>(
     graph: &'g PackageGraph,
     root_id: &'g PackageId,
     specs: &[(PlatformSpec, PlatformSpec)],
-    allowed_wrapper: &str,
+    allowed_wrappers: &[&str],
 ) -> bool {
+    if allowed_wrappers.is_empty() {
+        return false;
+    }
     let Ok(root_set) = graph.resolve_ids([root_id]) else {
         return false;
     };
@@ -492,7 +507,7 @@ fn fnv_reached_exclusively_via<'g>(
             if !enabled {
                 continue;
             }
-            if pkg.name() == allowed_wrapper && !pkg.in_workspace() {
+            if allowed_wrappers.contains(&pkg.name()) && !pkg.in_workspace() {
                 saw_allowed_edge = true;
             } else {
                 return false;
@@ -503,9 +518,8 @@ fn fnv_reached_exclusively_via<'g>(
 }
 
 /// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`,
-/// permitting ONLY the narrow unavoidable upstream `h2 -> fnv` edge on optional HTTP/2 server
-/// transport crates and `logos-codegen -> fnv` (compile-time proc-macro only) on the WESL shader
-/// compiler/macro/CLI/xtask crates.
+/// permitting ONLY the narrow unavoidable upstream `h2 -> fnv`, `logos-codegen -> fnv`
+/// (compile-time proc-macro only), and `gimli -> fnv` (Wasmtime Cranelift unwind writer) allowlists.
 pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
     let specs = rpc_platform_specs();
     let ws = graph.resolve_workspace();
@@ -520,10 +534,11 @@ pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
     for pkg in graph.workspace().iter() {
         let dir = workspace_rel_dir(&pkg);
-        let exempt = dir
+        let allowed = dir
             .as_deref()
-            .and_then(allowed_upstream_fnv_wrapper)
-            .is_some_and(|wrapper| fnv_reached_exclusively_via(graph, pkg.id(), &specs, wrapper));
+            .map(allowed_upstream_fnv_wrappers)
+            .unwrap_or(&[]);
+        let exempt = fnv_reached_exclusively_via(graph, pkg.id(), &specs, allowed);
         for (dep_id, chain) in resolved_non_dev_chains(graph, pkg.id(), &specs) {
             if let Ok(dep) = graph.metadata(dep_id)
                 && dep.name() == "fnv"
@@ -533,7 +548,7 @@ pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
                     rel_manifest(&pkg),
                     1,
                     chain.join(" -> "),
-                    "The `fnv` crate is banned workspace-wide (except narrow upstream `h2 -> fnv` and `logos-codegen -> fnv` proc-macro allowlist); standardize on `xxh64`",
+                    "The `fnv` crate is banned workspace-wide (except narrow upstream `h2 -> fnv`, `logos-codegen -> fnv`, and `gimli -> fnv` allowlist); standardize on `xxh64`",
                 ));
             }
         }

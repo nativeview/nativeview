@@ -29,6 +29,7 @@ use e2e_fixture::{
 
 #[cfg(any(
     feature = "engine-wasmi",
+    feature = "engine-wasmtime",
     all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))
 ))]
 #[test]
@@ -40,6 +41,8 @@ fn guest_table_limit_matches_publication_and_runtime() {
     let engines = [
         #[cfg(feature = "engine-wasmi")]
         GuestEngineKind::Wasmi,
+        #[cfg(feature = "engine-wasmtime")]
+        GuestEngineKind::Wasmtime,
         #[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]
         GuestEngineKind::Jsc,
     ];
@@ -139,6 +142,12 @@ fn incompatible_abi_is_rejected_before_guest_create() {
 #[test]
 fn incompatible_abi_is_rejected_before_guest_create_jsc() {
     run_incompatible_abi_is_rejected_before_guest_create(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn incompatible_abi_is_rejected_before_guest_create_wasmtime() {
+    run_incompatible_abi_is_rejected_before_guest_create(GuestEngineKind::Wasmtime);
 }
 
 fn run_real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
@@ -297,6 +306,14 @@ fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
 fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery_jsc() {
     run_real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
         GuestEngineKind::Jsc,
+    );
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery_wasmtime() {
+    run_real_export_nv_wasm_app_end_to_end_on_surface_runtime_and_fuel_trap_recovery(
+        GuestEngineKind::Wasmtime,
     );
 }
 
@@ -459,6 +476,14 @@ fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher() {
 #[test]
 fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher_jsc() {
     run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher_wasmtime() {
+    run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(
+        GuestEngineKind::Wasmtime,
+    );
 }
 
 #[cfg(all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos")))]

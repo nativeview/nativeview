@@ -2,6 +2,7 @@
 //! `nv_guest_create` setup ([`GuestVm::instantiate`]).
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -44,6 +45,7 @@ impl GuestVm {
         override_sync: Arc<OverrideSyncState>,
         telemetry: Arc<GuestTelemetryState>,
         deferred_inspector_calls: Option<Arc<Mutex<VecDeque<(u64, Vec<u8>)>>>>,
+        cache_dir: Option<&Path>,
     ) -> Result<Self, GuestLoadError> {
         limits.validate()?;
 
@@ -83,7 +85,8 @@ impl GuestVm {
             abi_validated: false,
         };
 
-        let backend = BackendInstance::instantiate(engine_kind, wasm_bytes, limits, host_core)?;
+        let backend =
+            BackendInstance::instantiate(engine_kind, wasm_bytes, limits, host_core, cache_dir)?;
 
         let mut vm = Self {
             backend,

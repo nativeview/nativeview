@@ -43,10 +43,11 @@ wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "simplest-path"
 deny = [
-    # `h2` (hyper `http2`, needed by `nativeview-http-hyper` `server-auto`) and `logos-codegen`
-    # (proc-macro build dep of `wesl 0.6` -> `wgsl-parse` -> `logos` in `nativeview-shader-compiler`)
-    # hard-depend on `fnv`; any other path to `fnv` still fails. See docs/UPSTREAM.md.
-    { crate = "fnv", wrappers = ["h2", "logos-codegen"], reason = "Standardize on const fn xxh64 via nativeview-hash" },
+    # `h2` (hyper `http2`, needed by `nativeview-http-hyper` `server-auto`), `logos-codegen`
+    # (proc-macro build dep of `wesl 0.6` -> `wgsl-parse` -> `logos` in `nativeview-shader-compiler`),
+    # and `gimli` (`cranelift-codegen` / `wasmtime-environ` unwind writer in `wasmtime 51.0.1`
+    # for `nativeview-guest-wasm`) hard-depend on `fnv`; any other path to `fnv` still fails. See docs/UPSTREAM.md.
+    { crate = "fnv", wrappers = ["h2", "logos-codegen", "gimli"], reason = "Standardize on const fn xxh64 via nativeview-hash" },
 ]
 
 [bans.workspace-dependencies]

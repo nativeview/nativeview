@@ -12,9 +12,10 @@ keywords = ["nativeview", "wasm", "wasmi", "sandbox", "companion"]
 categories = ["wasm", "gui"]
 
 [features]
-default = ["engine-wasmi", "engine-jsc"]
+default = ["engine-wasmi", "engine-jsc", "engine-wasmtime"]
 engine-wasmi = ["dep:wasmi"]
 engine-jsc = []
+engine-wasmtime = ["dep:wasmtime"]
 
 [dependencies]
 base64 = { workspace = true }
@@ -36,6 +37,7 @@ nativeview-storage = { workspace = true }
 ring = { workspace = true }
 sha2 = { workspace = true }
 wasmi = { workspace = true, optional = true }
+wasmtime = { workspace = true, optional = true }
 wasmparser = { workspace = true }
 
 [dev-dependencies]

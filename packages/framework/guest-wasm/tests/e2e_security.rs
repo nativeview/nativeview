@@ -137,6 +137,14 @@ fn p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap_jsc()
     );
 }
 
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap_wasmtime() {
+    run_p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap(
+        GuestEngineKind::Wasmtime,
+    );
+}
+
 fn run_p1_1_user_gesture_granted_only_on_explicit_activation_events(engine: GuestEngineKind) {
     let wasm = compile_real_guest_wasm();
     let perms = Arc::new(PermissionStore::in_memory());
@@ -192,6 +200,12 @@ fn p1_1_user_gesture_granted_only_on_explicit_activation_events() {
 #[test]
 fn p1_1_user_gesture_granted_only_on_explicit_activation_events_jsc() {
     run_p1_1_user_gesture_granted_only_on_explicit_activation_events(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn p1_1_user_gesture_granted_only_on_explicit_activation_events_wasmtime() {
+    run_p1_1_user_gesture_granted_only_on_explicit_activation_events(GuestEngineKind::Wasmtime);
 }
 
 fn run_p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected(
@@ -308,6 +322,14 @@ fn p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected_jsc() {
     run_p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected(GuestEngineKind::Jsc);
 }
 
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected_wasmtime() {
+    run_p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected(
+        GuestEngineKind::Wasmtime,
+    );
+}
+
 fn run_p1_5_wasm_start_section_host_call_blocked_before_abi_handshake(engine: GuestEngineKind) {
     // WASM `start` section attempts `nv_host_call(0x0016, ...)` (auto-granted haptics!) BEFORE
     // `nv_guest_abi_info` runs. If `rc != PermissionDenied (-2)`, it executes `unreachable`!
@@ -340,6 +362,12 @@ fn p1_5_wasm_start_section_host_call_blocked_before_abi_handshake() {
 #[test]
 fn p1_5_wasm_start_section_host_call_blocked_before_abi_handshake_jsc() {
     run_p1_5_wasm_start_section_host_call_blocked_before_abi_handshake(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn p1_5_wasm_start_section_host_call_blocked_before_abi_handshake_wasmtime() {
+    run_p1_5_wasm_start_section_host_call_blocked_before_abi_handshake(GuestEngineKind::Wasmtime);
 }
 
 fn run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(engine: GuestEngineKind) {
@@ -422,6 +450,12 @@ fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap() {
 #[test]
 fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap_jsc() {
     run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn p2_after_ms_before_first_tick_and_corrupt_overrides_trap_wasmtime() {
+    run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(GuestEngineKind::Wasmtime);
 }
 
 #[repr(C)]
@@ -550,4 +584,10 @@ fn p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id() {
 #[test]
 fn p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id_jsc() {
     run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(GuestEngineKind::Jsc);
+}
+
+#[cfg(feature = "engine-wasmtime")]
+#[test]
+fn p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id_wasmtime() {
+    run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(GuestEngineKind::Wasmtime);
 }

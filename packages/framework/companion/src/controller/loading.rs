@@ -1,6 +1,7 @@
 //! Bounded off-thread guest preparation. Surface attachment stays on the owner thread.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -42,6 +43,7 @@ struct LoadJob {
     allow_local_dev: bool,
     revalidate: bool,
     permissions: Arc<PermissionStore>,
+    cache_dir: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -81,6 +83,7 @@ impl NetworkLoads {
                         job.limits,
                         job.allow_local_dev,
                         job.permissions,
+                        job.cache_dir.as_deref(),
                     )?;
                     Ok((bundle, guest))
                 }))
@@ -171,6 +174,7 @@ impl CompanionController {
             allow_local_dev: self.config.allow_local_dev,
             revalidate,
             permissions: Arc::clone(&self.permissions),
+            cache_dir: self.config.data_root.as_ref().map(|r| r.join("cache")),
         });
         self.bump_revision();
         Ok(())
