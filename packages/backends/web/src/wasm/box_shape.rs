@@ -19,7 +19,8 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use crate::css::box_shape::{
     BORDER_COLOR_VAR, SHAPE_CHROME_ATTR, active_box_shape, needs_wasm_box_shape_overlay,
-    needs_wasm_clip_path_overlay, write_clip_path_path, write_path_data,
+    needs_wasm_clip_path_overlay, node_border_shape, scalar_squircle, web_corner_curves,
+    write_clip_path_path, write_path_data,
 };
 use crate::table_system::shadow::DomShadow;
 use crate::wasm::layout_observer::extract_entry_size;
@@ -48,21 +49,18 @@ struct TrackedShape {
     shape: BoxShape,
 }
 
-/// The `nv.res.box_shape` resource `res` when the overlay must render it: as the `clip_path`
-/// (`clip`) or as the `border_shape`, given the browser's [`crate::WebCaps`].
-fn overlay_shape<'s>(
-    store: &'s NodeStore,
-    res: ResourceId,
-    clip: bool,
-) -> Option<BoxShapeView<'s>> {
-    let view = active_box_shape(store, res)?;
+/// `view` when the overlay must render it: as the `clip_path` (`clip`) or as the border shape,
+/// given the browser's [`crate::WebCaps`].
+fn overlay_shape(view: Option<BoxShapeView<'_>>, clip: bool) -> Option<BoxShapeView<'_>> {
+    let view = view?;
     let sup = |cap| crate::web_caps().has(cap);
     let needed = if clip { needs_wasm_clip_path_overlay(view, sup) } else { needs_wasm_box_shape_overlay(view, sup) };
     needed.then_some(view)
 }
 
-/// `view` of `res` as a [`TrackedShape`], reusing `prev` while the resource is unchanged.
-/// `changed` is set when the result differs from `prev`.
+/// `view` of `res` as a [`TrackedShape`] in the corner curves CSS `corner-shape` paints
+/// ([`web_corner_curves`]), reusing `prev` while the resource is unchanged (a scalar squircle has
+/// no resource and compares by shape). `changed` is set when the result differs from `prev`.
 fn track_shape(
     res: ResourceId,
     view: Option<BoxShapeView<'_>>,
@@ -70,8 +68,14 @@ fn track_shape(
     changed: &mut bool,
 ) -> Option<TrackedShape> {
     let next = match (view, prev) {
-        (Some(_), Some(p)) if p.res == res => return Some(p),
-        (Some(v), _) => Some(TrackedShape { res, shape: v.to_owned() }),
+        (Some(_), Some(p)) if p.res == res && !res.is_none() => return Some(p),
+        (Some(v), prev) => {
+            let shape = web_corner_curves(v.to_owned());
+            if prev.is_some_and(|p| p.res == res && p.shape == shape) {
+                return Some(TrackedShape { res, shape });
+            }
+            Some(TrackedShape { res, shape })
+        }
         (None, None) => return None,
         (None, Some(_)) => None,
     };
@@ -226,8 +230,8 @@ impl BoxShapeOverlayManager {
             return;
         };
         let (border_res, clip_res) = (vis.border_shape(), vis.clip_path());
-        let border_view = overlay_shape(store, border_res, false);
-        let clip_view = overlay_shape(store, clip_res, true);
+        let border_view = overlay_shape(node_border_shape(store, vis), false);
+        let clip_view = overlay_shape(active_box_shape(store, clip_res), true);
         if border_view.is_none() && clip_view.is_none() {
             if self.remove(id) { dom_shadow.invalidate_attr(id, "style"); }
             return;
@@ -306,7 +310,9 @@ impl BoxShapeOverlayManager {
 #[inline]
 fn has_shape_row(store: &NodeStore, id: NodeId) -> bool {
     store.is_live(id)
-        && store.try_row::<Visual>(id).is_some_and(|v| !v.border_shape().is_none() || !v.clip_path().is_none())
+        && store.try_row::<Visual>(id).is_some_and(|v| {
+            !v.border_shape().is_none() || !v.clip_path().is_none() || scalar_squircle(v).is_some()
+        })
 }
 
 impl ShapeEntry {

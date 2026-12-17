@@ -101,7 +101,6 @@ fn css_and_svg_emitters_cover_all_box_shapes_and_tiers() {
             ),
             "border-radius:4px 8px 12px 16px;",
         ),
-        (BoxShape::squircle(16.0), "border-radius:16px;corner-shape:squircle;"),
     ] {
         let w = as_view_words(shape);
         let v = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&w).unwrap());
@@ -179,7 +178,7 @@ fn ssr_emits_progressive_hybrid_border_shape_and_fast_paths() {
         .border_color(Rgba::rgb(30, 64, 175))
         .border_shape(Some(&BoxShapeRes(BoxShape::capsule())));
 
-    // 3. Fast-path uniform Squircle with border -> standard solid border + corner-shape:squircle.
+    // 3. Uniform Squircle with border -> hybrid: corner-shape:squircle upgrade over a clip fallback.
     let squircle = tx.create();
     tx.edit::<Layout>(squircle)
         .width(Length::points(80.0))
@@ -237,15 +236,19 @@ fn ssr_emits_progressive_hybrid_border_shape_and_fast_paths() {
         ssr.style_css
     );
 
-    // Fast-path Capsule & uniform Squircle keep direct native CSS borders.
+    // Fast-path Capsule keeps a direct native CSS border.
     assert!(
         ssr.style_css.contains("border:1px solid #1e40af;border-radius:9999px;"),
         "expected fast-path capsule CSS:\n{}",
         ssr.style_css
     );
+    // A uniform squircle paints natively under `@supports (corner-shape:squircle)` and falls back
+    // to the `superellipse(2)` `shape()` clip (two cubics per corner) everywhere else.
     assert!(
-        ssr.style_css.contains("border:2px solid #10b981;border-radius:18px;corner-shape:squircle;"),
-        "expected fast-path uniform squircle CSS:\n{}",
+        ssr.style_css.contains("border:2px solid transparent;--nv-bs-bc:#10b981;position:relative;clip-path:shape(from 18px 0px, line to calc(100% - 18px) 0px, curve to calc(100% - 2.864px) 2.864px with")
+            && ssr.style_css.contains("border-radius:18px;corner-shape:squircle;}@supports (corner-shape:squircle){")
+            && ssr.style_css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"),
+        "expected uniform squircle hybrid CSS with clip-path fallback:\n{}",
         ssr.style_css
     );
 

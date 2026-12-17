@@ -16,7 +16,7 @@ use nativeview_tables::tables::{
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
 use crate::css::box_shape::{
-    BoxShapeWebTier, ShapePatchCtx, active_box_shape, classify_box_shape_web, write_border_color,
+    BoxShapeWebTier, ShapePatchCtx, active_box_shape, classify_box_shape_web, node_border_shape, write_border_color,
     write_border_shape_node_decls, write_border_shape_patch_decls, write_clip_path_decl,
     write_custom_border_decls,
 };
@@ -208,7 +208,7 @@ pub(super) fn write_visual_and_typography_css(
             ColorRgba::from(v.background()).write_css(out);
             out.push(';');
         }
-        let bs = active_box_shape(store, v.border_shape());
+        let bs = node_border_shape(store, v);
         let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
         let has_clip = active_box_shape(store, v.clip_path()).is_some();
         if v.border_width() > 0.0 {
@@ -231,6 +231,8 @@ pub(super) fn write_visual_and_typography_css(
                 crate::css::write_px(v.border_radius(), out);
                 out.push(';');
             }
+            // A zero-radius continuous corner keeps `corner-shape` so state and conditional
+            // rules adding a radius get squircle corners.
             if v.corner_curve() == CornerCurve::Continuous {
                 out.push_str("corner-shape:squircle;");
             }

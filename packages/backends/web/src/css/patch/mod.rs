@@ -14,7 +14,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::transform::Transform2D;
 
-use crate::css::box_shape::{BORDER_COLOR_VAR, BoxShapeWebTier, classify_box_shape_web};
+use crate::css::box_shape::{BORDER_COLOR_VAR, BoxShapeWebTier, classify_box_shape_web, node_border_shape, scalar_squircle};
 use crate::css::{canonical_f32, write_compact_num};
 use nativeview_tables::BoxShapeRes;
 
@@ -40,6 +40,9 @@ pub(crate) struct PatchNodeCtx<'a> {
     pub(crate) custom_border_shape: bool,
     /// The base has an explicit `Visual::clip_path`, which a patched shape never clears.
     pub(crate) clip_path: bool,
+    /// The base's custom shape is the squircle of a scalar `CornerCurve::Continuous` radius, so
+    /// a patched `border_radius` still writes `border-radius`.
+    pub(crate) scalar_squircle: bool,
 }
 
 impl<'a> PatchNodeCtx<'a> {
@@ -49,10 +52,10 @@ impl<'a> PatchNodeCtx<'a> {
             systems: Some(systems),
             composed_hpad,
             custom_border_shape: vis
-                .filter(|v| !v.border_shape().is_none())
-                .and_then(|v| store.resource::<BoxShapeRes>(v.border_shape()))
+                .and_then(|v| node_border_shape(store, v))
                 .is_some_and(|s| classify_box_shape_web(s) == BoxShapeWebTier::CustomHybrid),
             clip_path: vis.is_some_and(|v| !v.clip_path().is_none()),
+            scalar_squircle: vis.and_then(scalar_squircle).is_some(),
         }
     }
 }
@@ -240,16 +243,21 @@ fn emit_row_patch_decls(
         layout::emit_layout_decls(t.lw, t.lm, node.composed_hpad, out);
     }
     // The shape in effect while the patch applies: the patched one, else the base's.
-    let custom_border_shape = match t.border_shape_id {
-        Some(rid) => store
-            .filter(|_| !rid.is_none())
-            .and_then(|s| s.resource::<BoxShapeRes>(rid))
-            .is_some_and(|shape| classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid),
-        None => node.custom_border_shape,
+    // The shape in effect while the patch applies: the patched one, else the base's. A scalar
+    // squircle follows the patched radius, an authored shape owns its corner radii.
+    let (custom_border_shape, shape_owns_radius) = match t.border_shape_id {
+        Some(rid) => {
+            let custom = store
+                .filter(|_| !rid.is_none())
+                .and_then(|s| s.resource::<BoxShapeRes>(rid))
+                .is_some_and(|shape| classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid);
+            (custom, custom)
+        }
+        None => (node.custom_border_shape, node.custom_border_shape && !node.scalar_squircle),
     };
     if t.has_v {
         emit_border_decls(t.vw, t.vm, custom_border_shape && node.custom_border_shape, out);
-        emit_visual_decls(t.vw, t.vm, custom_border_shape, out);
+        emit_visual_decls(t.vw, t.vm, shape_owns_radius, out);
     }
 
     if let (Some(store), Some(bg_id)) = (store, t.bg_fill_id)

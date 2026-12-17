@@ -4,11 +4,12 @@
 use nativeview_abi::ColorRgba;
 use nativeview_abi::num::write_f32;
 use nativeview_store::{NodeId, NodeStore, ResourceId};
-use nativeview_tables::tables::{Visual, VisualRef};
+use nativeview_tables::tables::{CornerCurve, Visual, VisualRef};
 use nativeview_tables::{
     BoxShape, BoxShapeRes, BoxShapeView, CornerKind, CornerSpec, DimCoord, PathVerb, PolyVertex,
     PolyVerticesView, ShapeCmd, ShapeCmdsView, emit_box_shape, emit_box_shape_view,
 };
+use nativeview_tables::shape::superellipse_corner_cubics;
 
 use crate::caps::WebCap;
 
@@ -29,7 +30,7 @@ pub const BORDER_COLOR_VAR: &str = "--nv-bs-bc";
 pub enum BoxShapeWebTier {
     /// No active shape (`BoxShapeView::None` or degenerate empty path / `< 3`-vertex polygon).
     None,
-    /// Pure CSS fast path (`Capsule`, per-corner/uniform `Round`, or uniform `Squircle`).
+    /// Pure CSS fast path (`Capsule` or per-corner `Round`).
     NativeCssOnly,
     /// Custom shape using Baseline 2026 CSS `clip-path`, progressive `border-shape`/`corner-shape`,
     /// and sparse `wasm32` `ResizeObserver` + vector border fallback when native CSS lacks support.
@@ -43,13 +44,7 @@ pub fn classify_box_shape_web(shape: BoxShapeView<'_>) -> BoxShapeWebTier {
         BoxShapeView::None => BoxShapeWebTier::None,
         BoxShapeView::Capsule => BoxShapeWebTier::NativeCssOnly,
         BoxShapeView::Rect { corners } => {
-            if all_round(corners)
-                || corners.iter().all(|c| matches!(c.kind, CornerKind::Squircle) && c.radius == corners[0].radius)
-            {
-                BoxShapeWebTier::NativeCssOnly
-            } else {
-                BoxShapeWebTier::CustomHybrid
-            }
+            if all_round(corners) { BoxShapeWebTier::NativeCssOnly } else { BoxShapeWebTier::CustomHybrid }
         }
         BoxShapeView::RoundedPolygon(verts) => if verts.len() >= 3 { BoxShapeWebTier::CustomHybrid } else { BoxShapeWebTier::None },
         BoxShapeView::Path(cmds) => if cmds.is_empty() { BoxShapeWebTier::None } else { BoxShapeWebTier::CustomHybrid },
@@ -59,11 +54,18 @@ pub fn classify_box_shape_web(shape: BoxShapeView<'_>) -> BoxShapeWebTier {
 
 /// Returns the [`WebCap`] (its `@supports` condition) under which a browser natively paints borders
 /// along a [`BoxShapeWebTier::CustomHybrid`] shape without needing the WASM overlay.
+///
+/// A rect whose corners use the `squircle` keyword needs [`WebCap::CornerShapeSquircle`]; every
+/// other corner shape is a `superellipse()` or keyword covered by [`WebCap::CornerShape`].
 #[inline]
 pub fn native_border_supports_condition(shape: BoxShapeView<'_>) -> Option<WebCap> {
     if classify_box_shape_web(shape) != BoxShapeWebTier::CustomHybrid { return None; }
     match shape {
-        BoxShapeView::Rect { .. } => Some(WebCap::CornerShape),
+        BoxShapeView::Rect { corners } => Some(if corners.iter().any(|c| c.kind.canonical() == CornerKind::Squircle) {
+            WebCap::CornerShapeSquircle
+        } else {
+            WebCap::CornerShape
+        }),
         BoxShapeView::RoundedPolygon(verts) => {
             uniform_sharp_radius(verts).map(|r| if r <= 1e-3 { WebCap::BorderShape } else { WebCap::BorderShapeRound })
         }
@@ -72,6 +74,42 @@ pub fn native_border_supports_condition(shape: BoxShapeView<'_>) -> Option<WebCa
         BoxShapeView::Path(_) => Some(WebCap::BorderShapePath),
         BoxShapeView::None | BoxShapeView::Capsule => None,
     }
+}
+
+/// The border shape node `v` paints with on the web: its `Visual::border_shape`, else the uniform
+/// squircle rect of a [`CornerCurve::Continuous`] `border_radius`, so browsers without
+/// `corner-shape: squircle` clip and stroke it through the same fallback as authored shapes.
+pub fn node_border_shape<'s>(store: &'s NodeStore, v: VisualRef<'_>) -> Option<BoxShapeView<'s>> {
+    active_box_shape(store, v.border_shape()).or_else(|| scalar_squircle(v))
+}
+
+/// `shape` with the corner curves CSS `corner-shape` paints: the G2 [`CornerKind::Squircle`]
+/// and [`CornerKind::Smooth`] become their `superellipse()` (`squircle` is `superellipse(2)`),
+/// so the pixel-fitted fallback paths match browsers that paint `corner-shape` natively.
+pub fn web_corner_curves(shape: BoxShape) -> BoxShape {
+    let web = |corners: [CornerSpec; 4]| {
+        corners.map(|c| match c.kind {
+            k @ (CornerKind::Squircle | CornerKind::Smooth(_)) => {
+                CornerSpec { kind: CornerKind::Superellipse(k.superellipse_param()), ..c }
+            }
+            _ => c,
+        })
+    };
+    match shape {
+        BoxShape::Rect { corners } => BoxShape::Rect { corners: web(corners) },
+        BoxShape::Inset { top, right, bottom, left, corners } => {
+            BoxShape::Inset { top, right, bottom, left, corners: web(corners) }
+        }
+        other => other,
+    }
+}
+
+/// The squircle rect standing in for a scalar [`CornerCurve::Continuous`] corner (no
+/// `border_shape`), `None` for circular or zero radii.
+pub(crate) fn scalar_squircle<'s>(v: VisualRef<'_>) -> Option<BoxShapeView<'s>> {
+    let r = v.border_radius();
+    (v.border_shape().is_none() && v.corner_curve() == CornerCurve::Continuous && r.is_finite() && r > 0.0)
+        .then(|| BoxShapeView::Rect { corners: [CornerSpec::squircle(r); 4] })
 }
 
 /// The shared vertex radius of a polygon CSS `border-shape: polygon(round r, ...)` paints exactly:
@@ -161,9 +199,8 @@ pub(crate) fn push_border_shape_supports_rule(
     has_rule: &impl Fn(&str) -> bool,
     out: &mut ResolvedNodeStyle,
 ) {
-    let Some(vis) = store.try_row::<Visual>(id).filter(|v| !v.border_shape().is_none()) else { return };
-    let Some(cond) = store
-        .resource::<BoxShapeRes>(vis.border_shape())
+    let Some(vis) = store.try_row::<Visual>(id) else { return };
+    let Some(cond) = node_border_shape(store, vis)
         .and_then(native_border_supports_condition)
         .and_then(WebCap::css_condition)
     else {
@@ -256,14 +293,29 @@ fn write_path_verb(verb: PathVerb, out: &mut String) {
     }
 }
 
+/// Superellipse parameters at or above this are written as the `square` keyword.
+const SQUARE_PARAM: f32 = 1e4;
+
+/// The CSS `corner-shape` keyword or `superellipse()` of `kind`. The browser's
+/// `squircle` (`superellipse(2)`) stands in for the G2 [`CornerKind::Squircle`], and
+/// [`CornerKind::Smooth`] for the superellipse between `round` and `squircle`.
 fn write_css_corner_kind(kind: CornerKind, out: &mut String) {
-    match kind {
+    match kind.canonical() {
         CornerKind::Round => out.push_str("round"),
         CornerKind::Squircle => out.push_str("squircle"),
         CornerKind::Bevel => out.push_str("bevel"),
         CornerKind::Scoop => out.push_str("scoop"),
         CornerKind::Notch => out.push_str("notch"),
-        CornerKind::Superellipse(k) => { out.push_str("superellipse("); push_num(out, k); out.push(')'); }
+        k @ (CornerKind::Superellipse(_) | CornerKind::Smooth(_)) => {
+            let k = k.superellipse_param();
+            if k >= SQUARE_PARAM {
+                out.push_str("square");
+            } else {
+                out.push_str("superellipse(");
+                push_num(out, k);
+                out.push(')');
+            }
+        }
     }
 }
 
@@ -433,10 +485,7 @@ pub(crate) fn write_border_shape_patch_decls(shape: Option<BoxShapeView<'_>>, ct
         }
         (Some(s), BoxShapeWebTier::NativeCssOnly) => {
             write_css_border_shape(s, out);
-            out.push_str("border-shape:none;");
-            if !matches!(s, BoxShapeView::Rect { corners } if matches!(corners[0].kind, CornerKind::Squircle)) {
-                out.push_str("corner-shape:round;");
-            }
+            out.push_str("border-shape:none;corner-shape:round;");
         }
         _ => {
             out.push_str("border-shape:none;corner-shape:round;");
@@ -481,10 +530,12 @@ fn write_css_rect_as_shape(corners: [CornerSpec; 4], [top, right, bottom, left]:
     out.push_str(", close)");
 }
 
+/// One corner of a `shape()` rect, drawing the curve `corner-shape` paints (see
+/// [`write_css_corner_kind`]) so browsers without `corner-shape` show the same corner.
 fn write_css_rect_corner_cmd(spec: CornerSpec, map: impl Fn(DimCoord, DimCoord) -> (DimCoord, DimCoord), kappa: f32, out: &mut String) {
     let r = spec.radius;
     if r.is_zero() { return; }
-    match spec.kind {
+    match spec.kind.canonical() {
         CornerKind::Bevel => {
             let (ex, ey) = map(DimCoord::ZERO, r);
             out.push_str(", line to ");
@@ -501,9 +552,17 @@ fn write_css_rect_corner_cmd(spec: CornerSpec, map: impl Fn(DimCoord, DimCoord) 
             let ((c1x, c1y), (c2x, c2y), (ex, ey)) = (map(r, r * kappa), map(r * kappa, r), map(DimCoord::ZERO, r));
             write_css_curve_to(c1x, c1y, c2x, c2y, ex, ey, out);
         }
-        CornerKind::Round | CornerKind::Squircle | CornerKind::Superellipse(_) => {
+        CornerKind::Round => {
             let ((c1x, c1y), (c2x, c2y), (ex, ey)) = (map(r * (1.0 - kappa), DimCoord::ZERO), map(DimCoord::ZERO, r * (1.0 - kappa)), map(DimCoord::ZERO, r));
             write_css_curve_to(c1x, c1y, c2x, c2y, ex, ey, out);
+        }
+        kind @ (CornerKind::Squircle | CornerKind::Smooth(_) | CornerKind::Superellipse(_)) => {
+            let [c1, c2, mid, c3, c4] = superellipse_corner_cubics(kind.superellipse_param());
+            let at = |(u, v): (f32, f32)| map(r * u, r * v);
+            let ((c1x, c1y), (c2x, c2y), (mx, my)) = (at(c1), at(c2), at(mid));
+            write_css_curve_to(c1x, c1y, c2x, c2y, mx, my, out);
+            let ((c3x, c3y), (c4x, c4y), (ex, ey)) = (at(c3), at(c4), map(DimCoord::ZERO, r));
+            write_css_curve_to(c3x, c3y, c4x, c4y, ex, ey, out);
         }
     }
 }

@@ -8,6 +8,8 @@ mod class_tokens;
 #[cfg(feature = "ssr")]
 mod clip_squircle_fading;
 #[cfg(feature = "ssr")]
+mod corner_shape_fallback;
+#[cfg(feature = "ssr")]
 mod container;
 #[cfg(feature = "ssr")]
 mod decoration;
