@@ -124,6 +124,11 @@ impl AppTickHook for DeclarativeMotionTickHook {
         FrameTickHook::on_scene_reset(self);
     }
 
+    #[inline]
+    fn on_clock(&mut self, now_ms: u64) {
+        FrameTickHook::on_clock(self, now_ms);
+    }
+
     fn bind_waker(&mut self, waker: TickHookWaker) {
         self.handle().bind_waker(waker);
     }

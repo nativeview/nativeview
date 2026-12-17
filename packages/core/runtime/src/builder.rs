@@ -529,6 +529,7 @@ impl RuntimeBuilder {
                     needs_render: true,
                     needs_publish: true,
                     app_clock: crate::input::AppClock::default(),
+                    host_clock: crate::input::HostClock::default(),
                     reduced_motion: false,
                     compositor_anim_caps: 0,
                 },

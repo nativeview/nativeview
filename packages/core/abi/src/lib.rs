@@ -233,7 +233,7 @@ pub use runtime::{
     NvCompositorAnimation, NvEmitCompositorAnimationFn, NvEmitPublishOverrideFn, NvEmitResourceOverrideFn, ResourceOverrideRecord,
     NvEmitSettledOverrideFn, NvPublishOverride, NvScrollContainer,
     NvTickHookCollectCompositorAnimsFn, NvTickHookCollectFn, NvTickHookCommitFn,
-    NvTickHookCompositorAnimCapsFn, NvTickHookDemandFn, NvTickHookLayoutFn, NvTickHookQueryFn,
+    NvTickHookClockFn, NvTickHookCompositorAnimCapsFn, NvTickHookDemandFn, NvTickHookLayoutFn, NvTickHookQueryFn,
     NvTickHookReducedMotionFn, NvTickHookAddFn, NvTickHookBindWakerFn, NvTickHookRegistrar,
     NvTickHookScrollFn, NvTickHookTickFn, NvTickHookVoidFn, NvTickHookVtable, NvTickHookWakeFn,
     NvTickHooksApi, NV_ANIM_KEYFRAME_SIZE, NV_COMPOSITOR_ANIMATION_SIZE, NV_COMP_ANIM_CAP_ALL,

@@ -321,6 +321,13 @@ impl FrameTickHook for CAbiTickHook {
         }
     }
 
+    fn on_clock(&mut self, now_ms: u64) {
+        if let Some(f) = self.vtable.on_clock {
+            // SAFETY: `ctx` is live until `Drop`.
+            unsafe { f(self.ctx.as_ptr(), now_ms) };
+        }
+    }
+
     fn on_scene_reset(&mut self) {
         if let Some(f) = self.vtable.on_scene_reset {
             // SAFETY: `ctx` is live until `Drop`.

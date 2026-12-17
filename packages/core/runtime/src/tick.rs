@@ -238,7 +238,7 @@ impl SurfaceRuntime {
             let masked = caps & nativeview_abi::NV_COMP_ANIM_CAP_ALL;
             let mut changed = inner.state.compositor_anim_caps != masked;
             inner.state.compositor_anim_caps = masked;
-            let now_ms = inner.state.tick_hooks.last_now_ms().unwrap_or(0);
+            let now_ms = inner.state.host_now_ms();
             inner.state.tick_hooks.set_compositor_anim_caps(masked, now_ms);
             changed |= inner.state.tick_hooks.take_publish_dirty();
             if changed {
@@ -264,7 +264,7 @@ impl SurfaceRuntime {
         let (changed, should_wake) = self.with_write(|inner| {
             let reduced_changed = inner.state.reduced_motion != env.reduced_motion;
             inner.state.reduced_motion = env.reduced_motion;
-            let now_ms = inner.state.tick_hooks.last_now_ms().unwrap_or(0);
+            let now_ms = inner.state.host_now_ms();
             let mut changed = reduced_changed;
             if let Some(scene) = inner.state.scene.as_mut() {
                 let vp = scene.viewport();
@@ -309,7 +309,7 @@ impl SurfaceRuntime {
     pub(crate) fn set_reduced_motion_shared(&self, reduced: bool) -> Result<(), RuntimeError> {
         let should_wake = self.with_write(|inner| {
             inner.state.reduced_motion = reduced;
-            let now_ms = inner.state.tick_hooks.last_now_ms().unwrap_or(0);
+            let now_ms = inner.state.host_now_ms();
             let mut changed = false;
             if let Some(scene) = inner.state.scene.as_mut() {
                 let mut env = scene.media_env();
@@ -405,6 +405,7 @@ impl RuntimeInner {
         surface_id: SurfaceId,
         host_router: &RuntimeHostRouter,
     ) -> Result<(TickOutcome, bool), RuntimeError> {
+        self.state.host_clock.tick(now_ms);
         let mut has_changes = false;
 
         if self

@@ -296,6 +296,11 @@ abi_callbacks! {
         out_next_ms: *mut u32,
     ) -> u32;
 
+    /// Reports the runtime's monotonic clock `now_ms` to a C-ABI tick hook before a commit,
+    /// layout, scroll, or caps notification, so a hook sleeping on compositor-offloaded tracks
+    /// can catch up the elapsed time before anything retargets or starts.
+    pub type NvTickHookClockFn = unsafe extern "C" fn(ctx: *mut c_void, now_ms: u64);
+
     /// Forwards the host's [`super::NvCompositorAnimCaps`] bitmask into a C-ABI tick hook.
     pub type NvTickHookCompositorAnimCapsFn = unsafe extern "C" fn(
         ctx: *mut c_void,
@@ -463,7 +468,7 @@ pub struct NvCommitView {
 /// Module-free C-ABI `FrameTickHook` vtable registered via [`super::NvRuntimeApi::add_tick_hook`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 120)]
+#[nativeview_abi(size_64 = 128)]
 pub struct NvTickHookVtable {
     /// Must equal `sizeof(NvTickHookVtable)`.
     #[nativeview_abi(offset64 = 0)]
@@ -513,6 +518,10 @@ pub struct NvTickHookVtable {
     /// Optional collector emitting active compositor-offloaded [`NvCompositorAnimation`] tracks.
     #[nativeview_abi(offset64 = 112)]
     pub collect_compositor_animations: Option<NvTickHookCollectCompositorAnimsFn>,
+    /// Optional receiver of the runtime clock before each commit / layout / scroll / caps
+    /// notification ([`NvTickHookClockFn`]).
+    #[nativeview_abi(offset64 = 120)]
+    pub on_clock: Option<NvTickHookClockFn>,
 }
 
 /// Registrar the runtime passes to an app's [`NvTickHooksApi::install`]: the app registers its
@@ -571,6 +580,6 @@ const _: () = {
     assert!(offset_of!(NvScrollContainer, virtual_top_spacer) == 20);
 
     assert!(size_of::<NvCommitView>() == 24 + 7 * size_of::<*const u8>());
-    assert!(size_of::<NvTickHookVtable>() == 8 + 14 * size_of::<*const u8>());
+    assert!(size_of::<NvTickHookVtable>() == 8 + 15 * size_of::<*const u8>());
     assert!(size_of::<NvTickHookRegistrar>() == 2 * size_of::<*const u8>());
 };

@@ -23,7 +23,7 @@ mod app_clock;
 mod dispatch;
 mod pointer;
 
-pub(crate) use app_clock::AppClock;
+pub(crate) use app_clock::{AppClock, HostClock};
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, InteractionEvent, KeyOutcome, NodeId, SurfaceId, TimestampUs,

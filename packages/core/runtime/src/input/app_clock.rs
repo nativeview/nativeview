@@ -13,6 +13,44 @@ use nativeview_engine::ext::frame::FrameDeadline;
 
 use crate::state::RuntimeInner;
 
+/// The host's `tick_ex` clock between ticks: the latest `now_ms` and when it arrived, so a
+/// commit, a reduced-motion or caps change that lands between ticks tells the tick hooks the
+/// host's current time rather than the time of the last tick (which can be seconds old after the
+/// host stopped ticking an idle surface).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HostClock {
+    #[cfg(not(target_arch = "wasm32"))]
+    anchor: Option<(u64, std::time::Instant)>,
+    #[cfg(target_arch = "wasm32")]
+    anchor: Option<u64>,
+}
+
+impl HostClock {
+    /// Records the host time of a tick.
+    pub(crate) fn tick(&mut self, now_ms: u64) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.anchor = Some((now_ms, std::time::Instant::now()));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.anchor = Some(now_ms);
+        }
+    }
+
+    /// The host time now, extrapolated from the latest tick (`None` before the first tick).
+    pub(crate) fn now_ms(&self) -> Option<u64> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.anchor.map(|(ms, at)| ms.saturating_add(u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX)))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.anchor
+        }
+    }
+}
+
 /// See the module docs.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AppClock {

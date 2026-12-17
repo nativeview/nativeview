@@ -158,6 +158,8 @@ pub(crate) struct SurfaceState {
     pub(crate) needs_publish: bool,
     /// The app's root `Layout` event and scheduled work (`crate::input::AppClock`).
     pub(crate) app_clock: crate::input::AppClock,
+    /// The host's `tick_ex` clock between ticks (`crate::input::HostClock`).
+    pub(crate) host_clock: crate::input::HostClock,
     /// Live OS `prefers-reduced-motion` flag (`set_reduced_motion`), forwarded to scroll physics,
     /// `@media` `MediaEnv`, and every registered (or subsequently added) `FrameTickHook`.
     pub(crate) reduced_motion: bool,
@@ -564,7 +566,7 @@ impl RuntimeInner {
         }
         let mut has_changes = false;
         self.apply_wire_bytes(bytes, false, true, &mut has_changes)?;
-        let now_ms = self.state.tick_hooks.last_now_ms().unwrap_or(0);
+        let now_ms = self.state.host_now_ms();
         if has_changes {
             self.state.tick_hooks.refresh_active_with_store(
                 &self.replica_store,
@@ -623,7 +625,7 @@ impl RuntimeInner {
         self.state.wire_decoder = decoder;
         self.state.has_replica_state = true;
         self.state.merged_changes.copy_from(&changes);
-        let now_ms = self.state.tick_hooks.last_now_ms().unwrap_or(0);
+        let now_ms = self.state.host_now_ms();
         self.state.tick_hooks.refresh_active_with_store(
             &self.replica_store,
             &self.state.merged_changes,

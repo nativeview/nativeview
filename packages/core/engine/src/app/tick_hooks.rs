@@ -80,6 +80,10 @@ pub trait AppTickHook: Send + 'static {
     /// Drops per-node state when the surface resets its scene.
     fn on_scene_reset(&mut self) {}
 
+    /// Receives the runtime's monotonic clock before each commit / layout / scroll / caps
+    /// notification (see `FrameTickHook::on_clock`).
+    fn on_clock(&mut self, _now_ms: u64) {}
+
     /// Receives the wake callback of the hook's runtime slot right after registration.
     fn bind_waker(&mut self, _waker: TickHookWaker) {}
 }
@@ -236,6 +240,7 @@ pub const fn tick_hook_vtable<H: AppTickHook>() -> NvTickHookVtable {
         bind_waker: Some(hook_bind_waker::<H>),
         set_compositor_anim_caps: Some(hook_set_compositor_anim_caps::<H>),
         collect_compositor_animations: Some(hook_collect_compositor_anims::<H>),
+        on_clock: Some(hook_on_clock::<H>),
     }
 }
 
@@ -382,6 +387,10 @@ unsafe extern "C" fn hook_collect<H: AppTickHook>(
         let mut sink = PublishOverrideSink { ctx: sink_ctx, emit_override, emit_resource, emit_settled, _borrow: PhantomData };
         h.collect_publish_overrides(&mut sink);
     });
+}
+
+unsafe extern "C" fn hook_on_clock<H: AppTickHook>(ctx: *mut c_void, now_ms: u64) {
+    with_hook_raw::<H, _>("NvTickHookVtable::on_clock", ctx, (), |h| h.on_clock(now_ms));
 }
 
 unsafe extern "C" fn hook_on_scene_reset<H: AppTickHook>(ctx: *mut c_void) {

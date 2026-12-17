@@ -62,6 +62,13 @@ impl CAbiRuntime {
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "set_reduced_motion failed: {rc}");
     }
 
+    /// Hands finite tracks to the host compositor (`NV_COMP_ANIM_CAP_*`), as the Apple hosts do.
+    pub(crate) fn set_compositor_anim_caps(&self, caps: u32) {
+        // SAFETY: `self.handle` is a live runtime handle.
+        let rc = unsafe { (self.api.set_compositor_anim_caps)(self.handle, caps) };
+        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "set_compositor_anim_caps failed: {rc}");
+    }
+
     pub(crate) fn submit_delta(
         &self,
         store: &NodeStore,
@@ -407,6 +414,7 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
         bind_waker: None,
         set_compositor_anim_caps: None,
         collect_compositor_animations: None,
+        on_clock: None,
     };
     let mut out_id = 0u64;
     // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
@@ -548,6 +556,7 @@ fn c_abi_late_install_extra_demand_schedules_tick_without_demand_callback() {
         bind_waker: None,
         set_compositor_anim_caps: None,
         collect_compositor_animations: None,
+        on_clock: None,
     };
     let mut hook_id = 0u64;
     // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.

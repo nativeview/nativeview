@@ -533,3 +533,28 @@ fn pausing_infinite_keyframe_after_sleep_preserves_elapsed_ms() {
         anims[0].elapsed_ms
     );
 }
+
+#[test]
+fn transition_started_after_the_host_stopped_ticking_runs_its_full_duration() {
+    let mut h = Harness::new(NV_COMP_ANIM_CAP_TRANSITION_TIMED);
+    let node = h.commit(|tx| {
+        let n = boxed(tx);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_transitions(tx, n, &[TransitionSpec::new(TransitionProperty::Opacity, 300).easing(EasingCurve::Linear)]);
+        n
+    });
+    let _ = h.tick(16);
+    // The host stops ticking the idle surface; 400 ms later a commit starts a 300 ms fade, which
+    // the host compositor plays from then on. The commit must tell the hook the host's time now,
+    // not the time of the last tick, or the first tick counts the idle time into the fade.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    h.commit(|tx| {
+        tx.edit::<Visual>(node).opacity(0.0);
+        node
+    });
+    let o = h.tick(400);
+    assert!(matches!(o.demand, TickDemand::AfterMs(ms) if ms > 150), "still fading: {:?}", o.demand);
+    assert_eq!(h.compositor_anims().0.len(), 1, "the host keeps animating the fade");
+    let o = h.tick(350);
+    assert_eq!(o.demand, TickDemand::Idle, "settles after the fade");
+}

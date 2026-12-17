@@ -21,6 +21,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - `Presence`: `.exiting_with(|| Option<EnterExitPreset>)` builds an exit when it begins (the roll direction is only known then); `None` leaves the node as it is.
 - Kitchen sink: the OpenType typography balance rolls (`+1p`, `+£2.50`, `−£2.50`, `Next amount`, tabular and proportional figures, superscript cents); Motion showcase: a content card with a Skia pixel test; web probe `hosts/web-shell/e2e/kitchen_sink/content_transition_probe.mjs`.
 - Docs: Motion guide "Content Transitions", styling guide pointer.
+- Fix (found live on iOS): an animation the motion hook hands to Core Animation finished at once when it started after the host had stopped ticking an idle surface. Commits and setting changes between ticks reported the time of the last tick, and hooks registered over the C ABI never received `on_clock`, so the first tick counted the whole idle time into the new track and the host removed it. The runtime now extrapolates the host clock between ticks (`HostClock`) and `NvTickHookVtable::on_clock` forwards it to app-image hooks.
 
 ## Windows live verification fixes (Direct2D, 2026-12-17)
 

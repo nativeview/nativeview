@@ -242,12 +242,12 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         alias_names,
         ["NvRuntimeHandle", "NvModuleHandle", "NvOverlayFlags", "NvOverlayLayer"]
     );
-    assert_eq!(rt.callbacks.len(), 26);
+    assert_eq!(rt.callbacks.len(), 27);
     assert_eq!(rt.enums.len(), 2);
     assert_eq!(rt.records.len(), 27);
     assert!(rt.records.iter().any(|r| matches!(
         r,
-        AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookVtable" && s.size == 120
+        AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookVtable" && s.size == 128
     )));
     assert!(rt.records.iter().any(|r| matches!(
         r,

@@ -48,6 +48,11 @@ fn balance(pref: MotionPreference, initial: u32, transition: ContentTransition, 
     Balance { h, pence: out.get().expect("signal") }
 }
 
+/// One-second linear rolls, long enough to outlast a loaded test machine's frame times.
+fn slow() -> ContentTransition {
+    ContentTransition::numeric().duration_ms(1000).easing(nativeview_motion::EasingCurve::Linear).stagger_ms(0)
+}
+
 fn linear() -> ContentTransition {
     ContentTransition::numeric().duration_ms(100).easing(nativeview_motion::EasingCurve::Linear).stagger_ms(20)
 }
@@ -266,4 +271,95 @@ fn rolling_frames_allocate_nothing() {
     });
     assert!(b.h.published_entries().iter().any(|o| o.mask & OVERRIDE_TRANSFORM != 0), "digits are rolling");
     assert_eq!(allocs, 0, "a rolling frame (tick + publish) allocates");
+}
+
+#[test]
+fn c_abi_runtime_keeps_leaving_glyphs_until_their_exit_settles() {
+    c_abi_leaving_glyphs(0);
+}
+
+#[test]
+fn c_abi_runtime_with_compositor_offload_keeps_leaving_glyphs() {
+    c_abi_leaving_glyphs(nativeview_abi::NV_COMP_ANIM_CAP_ALL);
+}
+
+fn c_abi_leaving_glyphs(caps: u32) {
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_store::wire::WireEncoder;
+    use nativeview_view::ReactiveSurface;
+
+    let rt = crate::c_abi_declarative_runtime::CAbiRuntime::new();
+    let _hook = rt.install_motion();
+    if caps != 0 {
+        rt.set_compositor_anim_caps(caps);
+    }
+    let out: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
+    let cap = Rc::clone(&out);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let pence = Signal::new(3250u32);
+        cap.set(Some(pence));
+        Node::new()
+            .child(TransitionText::new(move || format!("£{}", pence.get() / 100), slow()))
+            .child(Node::new().style(move || TypedStyle::new().opacity(if pence.get() % 2 == 0 { 0.5 } else { 1.0 })))
+    });
+    let (mut enc, mut buf) = (WireEncoder::default(), Vec::new());
+    let mut frame = 0u64;
+    // Host time follows the wall clock, as a display link does.
+    let start = std::time::Instant::now();
+    let mut commit = |surface: &mut ReactiveSurface, tick: bool| {
+        frame += 1;
+        let _ = surface.reconcile(FrameId(frame));
+        rt.submit_delta(surface.store(), surface.last_changes(), &mut enc, &mut buf);
+        // The host draws the committed scene before its next display-link tick.
+        rt.with_scene(|_| ());
+        if tick {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let _ = rt.tick_ex(0.016, now);
+        }
+    };
+    commit(&mut surface, true);
+    let pence = out.get().expect("signal");
+    // A first change runs and settles, so the motion hook has ticked before.
+    surface.in_root_scope(|| pence.set(3350));
+    for _ in 0..200 {
+        commit(&mut surface, true);
+        if rollers(surface.store(), slots(surface.store())[2]).len() == 1 {
+            break;
+        }
+    }
+    // The host stops ticking the idle surface, longer than a roll, then the amount
+    // changes again: the hook must not count the idle time into the new roll.
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    surface.in_root_scope(|| pence.set(4250));
+    commit(&mut surface, true);
+    let slot = slots(surface.store())[1];
+    let leaving = rollers(surface.store(), slot)[0];
+    // Its fade (the roll has no distance here: this harness reports no layout).
+    let fading = surface.store().children(leaving)[0];
+    let host_runs = |rt: &crate::c_abi_declarative_runtime::CAbiRuntime| {
+        rt.with_scene(|v| {
+            if v.compositor_animations.is_null() {
+                return false;
+            }
+            // SAFETY: the runtime keeps `compositor_animation_count` tracks readable until release.
+            let anims = unsafe { core::slice::from_raw_parts(v.compositor_animations, v.compositor_animation_count as usize) };
+            anims.iter().any(|a| a.node_id == fading)
+        })
+    };
+    // An unrelated commit published without a tick (a host commits on input, ticks on vsync).
+    surface.in_root_scope(|| pence.set(4251));
+    commit(&mut surface, false);
+    commit(&mut surface, true);
+    if caps != 0 {
+        assert!(host_runs(&rt), "the host still runs the leaving glyph's fade after the first tick");
+    }
+    assert!(surface.store().is_live(leaving), "the 3 is still leaving early in its 1 s exit");
+    for _ in 0..400 {
+        if !surface.store().is_live(leaving) {
+            break;
+        }
+        commit(&mut surface, true);
+    }
+    assert!(!surface.store().is_live(leaving), "the 3 is gone once its exit settled");
 }

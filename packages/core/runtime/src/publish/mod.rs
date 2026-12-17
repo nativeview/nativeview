@@ -52,6 +52,13 @@ fn ptr_range_in_slice<T>(ptr: *const T, count: u32, slice: &[T]) -> bool {
 }
 
 impl SurfaceState {
+    /// The host's current `tick_ex` time (extrapolated between ticks, see
+    /// [`crate::input::HostClock`]), never behind the tick hooks' clock.
+    pub(crate) fn host_now_ms(&self) -> u64 {
+        let hooks = self.tick_hooks.last_now_ms().unwrap_or(0);
+        self.host_clock.now_ms().map_or(hooks, |host| host.max(hooks))
+    }
+
     /// Discards the committed scene, layout caches and published delta into a new
     /// `scene_epoch` (the next commit starts from a different or reset store).
     pub(crate) fn reset_scene_epoch(&mut self) {
@@ -343,9 +350,7 @@ impl SurfaceState {
             return;
         }
         let t_pub = Timer::start();
-        let eff_now_ms = now_ms
-            .or_else(|| self.tick_hooks.last_now_ms())
-            .unwrap_or(0);
+        let eff_now_ms = now_ms.unwrap_or_else(|| self.host_now_ms());
         {
             let scene = self.scene.as_mut().expect("checked scene.is_some()");
             self.delta.record_with_carry(
