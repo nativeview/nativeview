@@ -12,7 +12,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::list_marker::{
-    is_counted_list_item, marker_parts, resolve_inherited_list_style, InheritedListStyle,
+    marker_parts, resolve_inherited_list_style, InheritedListStyle,
 };
 use crate::css::text::write_css_string;
 use crate::css::values::WriteCss;
@@ -57,6 +57,7 @@ pub(crate) fn visit_list_attrs(
 
 /// Inline declarations of `id` that depend on more than its own classes: a list's counter
 /// reset (its first value, and the item count when it counts down from it).
+#[cfg(any(target_arch = "wasm32", feature = "ssr"))]
 pub(crate) fn write_list_inline_css(store: &NodeStore, id: NodeId, out: &mut String) {
     let Some(a11y) = store.try_row::<Accessibility>(id) else { return };
     if a11y.role() != Some(AriaRole::List) || (a11y.list_start().is_none() && !a11y.reversed()) {
@@ -65,7 +66,7 @@ pub(crate) fn write_list_inline_css(store: &NodeStore, id: NodeId, out: &mut Str
     // The counter starts one step before the first item's value.
     let first = match (a11y.list_start(), a11y.reversed()) {
         (Some(start), _) => i64::from(start),
-        (None, _) => store.children(id).iter().filter(|&&c| is_counted_list_item(store, c)).count() as i64,
+        (None, _) => store.children(id).iter().filter(|&&c| nativeview_tables::tables::list_marker::is_counted_list_item(store, c)).count() as i64,
     };
     let reset = if a11y.reversed() { first + 1 } else { first - 1 };
     out.push_str("counter-reset:nv-li ");

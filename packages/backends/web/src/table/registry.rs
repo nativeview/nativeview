@@ -397,6 +397,7 @@ impl WebTableRegistry {
     #[inline] pub fn inline_css_mask(&self) -> u128 { self.inline_css }
     /// Writes `node`'s inline declarations that classes cannot carry: the core ones (a list's
     /// counter reset) and every active [`WebTableCaps::INLINE_CSS`] plugin's.
+    #[cfg(any(target_arch = "wasm32", feature = "ssr"))]
     pub(crate) fn write_inline_css(&self, store: &NodeStore, node: NodeId, active: u128, out: &mut String) {
         crate::css::list::write_list_inline_css(store, node, out);
         let mask = active & self.inline_css;
