@@ -1,6 +1,6 @@
 # Filters: `filter` and `backdrop-filter` on every host
 
-Status: shipped on Web, Skia, UIKit, AppKit, SwiftUI, Android Views, Compose, Flutter, GTK 4 and Qt Widgets; open items in BACKLOG ("Filters follow-ups").
+Status: shipped on Web, Skia, UIKit, AppKit, SwiftUI, Android Views, Compose, Flutter, GTK 4, Qt Widgets and Windows Direct2D; open items in BACKLOG ("Filters follow-ups").
 
 ## Goal
 
@@ -212,7 +212,22 @@ A frame hook cannot create store resources, and the corner-shape step solved tha
 | Flutter | `ImageFiltered(ImageFilter.compose(…))` with `ColorFilter.matrix` (bias × 255) | `BackdropFilter` with the same chain |
 | GTK 4 | `gtk_snapshot_push_blur` / `push_color_matrix` / `push_shadow` | not available in GSK (documented) |
 | Qt | layer image + software stages | not available (documented) |
-| Windows D2D | `GaussianBlur` / `ColorMatrix` (`ClampOutput`) / `Shadow` + `Composite` effects | `GaussianBlur` over the captured backdrop |
+| Windows D2D | the subtree recorded into an `ID2D1CommandList` in the node's own space, drawn through a per-node effect chain: `GaussianBlur`, `ColorMatrix` (premultiplied in, `ClampOutput`), `Morphology`, `DirectionalBlur`, and drop shadow = optional spread `Morphology` → `Shadow` → `2DAffineTransform` under the input (`Composite`) | the scene below the node replayed into a command list (the walk stops at the node; reading the target back would miss content inside ancestor layers), `Crop` (hard edges) + the same chain, drawn clipped to the border shape before the background; damage under a backdrop repaints the whole backdrop |
+
+### Direct2D notes (Windows)
+
+- Effects need the target's `ID2D1DeviceContext` (Windows 8+). Recordings use extra contexts on
+  the same `ID2D1Device`, one per nesting depth, so no target is swapped while layers are pushed.
+  Cached brushes, shadow graphs and paint-component bitmaps stay keyed on the frame's target
+  (`WinPaintContext::resource_target()`), which shares the device.
+- Direct2D evaluates a drawn effect graph only when the frame or the command list holding it plays
+  back. A graph's input therefore stays connected until after `EndDraw`, and each use within a
+  frame has its own graph: a filtered node under a backdrop is drawn twice (main pass and the
+  backdrop's replay). Sharing one graph returned `D2DERR_INVALID_GRAPH_CONFIGURATION` and lost the
+  rest of the frame.
+- `DirectionalBlur` measures its angle counterclockwise; stages are clockwise in y-down space, so
+  the leaf negates it. Morphology kernels are `2 * round(r) + 1` DIPs wide (Direct2D caps them at
+  99).
 
 ### Private API gating (Apple)
 

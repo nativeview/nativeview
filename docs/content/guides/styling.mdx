@@ -560,7 +560,7 @@ Every platform renders the same color math: the engine computes each color funct
 | Flutter | everything except drop shadows | yes |
 | GTK 4 | blur, color functions, drop shadow | not rendered |
 | Qt Widgets | yes (on the CPU) | not rendered |
-| Windows | not rendered | not rendered |
+| Windows (Direct2D) | yes | yes (the content painted below, clipped to the node's shape) |
 
 ## Custom Shapes
 
