@@ -210,6 +210,9 @@ pub(crate) fn apply_patch_to_resolved_text_style(
     if let Some(va) = pv.get_prop(Typography::VERTICAL_ALIGN) {
         style.vertical_align = va;
     }
+    if let Some(to) = pv.get_prop(Typography::TEXT_OVERFLOW) {
+        style.text_overflow.mode = to;
+    }
     if let Some(fv) = pv.get_res_id(Typography::FONT_VARIATIONS) {
         style.font_variations = fv;
     }

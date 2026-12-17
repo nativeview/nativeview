@@ -52,7 +52,7 @@ impl TypedStyle {
             || self.text_transform.is_some()
             || self.user_select.is_some()
             || self.font_variations.is_some()
-            || self.list.is_some()
+            || self.text_ext.is_some()
     }
 
     #[inline]
@@ -211,7 +211,7 @@ impl TypedStyle {
             if let Some(v) = oa.anchor_flip { dst.anchor_flip = Some(v); }
             if let Some(v) = oa.anchor_shift { dst.anchor_shift = Some(v); }
         }
-        self.merge_list(other);
+        self.merge_text_ext(other);
         merge_arc_rules(&mut self.responsive, &other.responsive);
         merge_arc_rules(&mut self.container_rules, &other.container_rules);
         if let Some(v) = other.cursor { self.cursor = Some(v); }

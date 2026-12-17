@@ -7,7 +7,7 @@ use std::sync::Arc;
 use nativeview_abi::{NvTextParagraphView, xxh64};
 use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba, StrSpan};
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextTransform, VerticalAlign,
+    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextOverflow, TextTransform, VerticalAlign,
     WhiteSpace, WordBreak,
 };
 
@@ -22,7 +22,7 @@ use crate::text_metrics::{
 };
 
 /// Fully resolved, inherited typography of one node: everything a host needs to measure text
-/// exactly as it paints it. `F` is the family: a [`ResolvedFamily`] into the store while layout
+/// exactly as it paints it. `F` is the family: a [`ResolvedStr`] into the store while layout
 /// keeps it per node ([`ResolvedTextStyle`]), a borrowed `&str` when handed to a [`TextMeasurer`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle<F> {
@@ -60,21 +60,33 @@ pub struct TextStyle<F> {
     pub font_variations: ResourceId,
     /// Inherited list marker style (only list marker nodes read it).
     pub list: ResolvedListStyle,
+    /// Inherited mark at the `max_lines` cut (only paragraph roots read it).
+    pub text_overflow: ResolvedTextOverflow,
 }
 
-/// A node's resolved font family: where it lives in the store plus the `xxh64` of its text.
-/// Equality is by content hash alone, so an in-place `StrArena` replace that keeps the span
-/// (`"Arial"` → `"Inter"`) still compares unequal, while the same family at another span does not.
+/// A node's resolved inherited `text-overflow`: the mode plus its token string.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ResolvedTextOverflow {
+    /// What marks the cut.
+    pub mode: TextOverflow,
+    /// The string [`TextOverflow::Token`] draws (unused by the other modes).
+    pub token: ResolvedStr,
+}
+
+/// A resolved inherited string (font family, marker template, overflow token): where it lives in
+/// the store plus the `xxh64` of its text. Equality is by content hash alone, so an in-place
+/// `StrArena` replace that keeps the span (`"Arial"` → `"Inter"`) still compares unequal, while
+/// the same string at another span does not.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct ResolvedFamily {
-    /// Span pointing to the font-family string inside `NodeStore::text_slab()`.
+pub struct ResolvedStr {
+    /// Span pointing to the string inside `NodeStore::text_slab()`.
     pub span: StrSpan,
-    /// `xxh64` content hash of the font-family string (`0` for the empty default family).
+    /// `xxh64` content hash of the string (`0` for the empty string).
     pub hash: u64,
 }
 
-impl ResolvedFamily {
-    /// The family `span` of `store`, hashed now (`0` for the empty default family).
+impl ResolvedStr {
+    /// The string at `span` of `store`, hashed now (`0` for the empty string).
     #[inline]
     pub fn new(store: &NodeStore, span: StrSpan) -> Self {
         let text = store.text(span);
@@ -82,7 +94,7 @@ impl ResolvedFamily {
     }
 }
 
-impl PartialEq for ResolvedFamily {
+impl PartialEq for ResolvedStr {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.hash == other.hash
@@ -90,7 +102,7 @@ impl PartialEq for ResolvedFamily {
 }
 
 /// Inherited typography kept per node during a layout pass.
-pub type ResolvedTextStyle = TextStyle<ResolvedFamily>;
+pub type ResolvedTextStyle = TextStyle<ResolvedStr>;
 
 impl<F: Default> Default for TextStyle<F> {
     fn default() -> Self {
@@ -112,6 +124,7 @@ impl<F: Default> Default for TextStyle<F> {
             max_lines: 0,
             font_variations: ResourceId::NONE,
             list: ResolvedListStyle::default(),
+            text_overflow: ResolvedTextOverflow::default(),
         }
     }
 }
@@ -138,6 +151,7 @@ impl<F> TextStyle<F> {
             max_lines: self.max_lines,
             font_variations: self.font_variations,
             list: self.list,
+            text_overflow: self.text_overflow,
         }
     }
 
@@ -189,6 +203,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.text_align == other.text_align
             && self.text_decoration == other.text_decoration
             && self.list.color == other.list.color
+            && self.text_overflow == other.text_overflow
     }
 }
 
@@ -542,6 +557,8 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
 
 #[cfg(test)]
 mod tests {
+    use nativeview_tables::tables::Typography;
+
     use crate::text_inherit::resolve_inherited_text;
     use super::*;
 

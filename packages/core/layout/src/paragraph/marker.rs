@@ -11,11 +11,11 @@ use nativeview_tables::tables::{
     Accessibility, AriaRole, ListStylePosition, ListStyleType, Typography, TypographyRef,
 };
 
-use crate::measure::ResolvedFamily;
+use crate::measure::ResolvedStr;
 
 use super::ParagraphStore;
 
-/// A node's resolved inherited list marker style. The template is a [`ResolvedFamily`] (store
+/// A node's resolved inherited list marker style. The template is a [`ResolvedStr`] (store
 /// span + content hash), so an in-place template rewrite still compares unequal.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ResolvedListStyle {
@@ -24,7 +24,7 @@ pub struct ResolvedListStyle {
     /// Marker placement (`list-style-position`).
     pub position: ListStylePosition,
     /// Marker template (`::marker { content }`; empty = default marker).
-    pub template: ResolvedFamily,
+    pub template: ResolvedStr,
     /// Marker color (`None` = the text color).
     pub color: Option<Rgba>,
 }
@@ -40,7 +40,7 @@ impl ResolvedListStyle {
             self.position = row.list_style_position();
         }
         if row.is_list_marker_explicit() {
-            self.template = ResolvedFamily::new(store, row.list_marker_span());
+            self.template = ResolvedStr::new(store, row.list_marker_span());
         }
         if row.is_marker_color_explicit() {
             self.color = row.marker_color();

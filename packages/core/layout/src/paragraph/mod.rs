@@ -7,6 +7,7 @@ mod hash;
 pub mod marker;
 pub mod measure;
 pub mod measure_cache;
+mod overflow;
 mod sync;
 
 use nativeview_abi::{
@@ -15,7 +16,7 @@ use nativeview_abi::{
 };
 use nativeview_store::{NodeStore, Rgba, Span, SpanPool};
 
-use crate::measure::ResolvedTextStyle;
+use crate::measure::{ResolvedTextOverflow, ResolvedTextStyle};
 use crate::responsive::text::ResponsiveTextEnv;
 
 /// Resolved inheritance paragraphs compile against: every box's resolved text style and
@@ -53,6 +54,12 @@ pub(super) struct ParagraphMeta {
     pub(super) paint_hash: u64,
     pub(super) base_style: ResolvedTextStyle,
     pub(super) base_rtl: bool,
+    /// The paragraph root's resolved `text-overflow`.
+    pub(super) overflow: ResolvedTextOverflow,
+    /// Last computed `text-overflow` cut (kept across recompiles; keyed by its inputs).
+    pub(super) cut: overflow::CutMemo,
+    /// Truncated display text/runs published in `spans[slot]` while a cut is applied.
+    pub(super) display: Option<overflow::Display>,
 }
 
 /// Compact flat store of all compiled paragraphs for a surface.
@@ -96,6 +103,8 @@ pub struct ParagraphStore {
     pub(super) scratch_text: Vec<u8>,
     pub(super) scratch_runs: Vec<NvTextRun>,
     pub(super) scratch_variations: Vec<NvFontVariationAxis>,
+    /// Grapheme boundaries of the paragraph a `text-overflow` cut is searched in.
+    pub(super) scratch_bounds: Vec<usize>,
     pub(super) dfs_stack: Vec<InlineDfsFrame>,
     pub(super) subtree_stack: Vec<NodeId>,
     /// Lists whose markers were queued this sync (deduplicates renumbering).
@@ -131,6 +140,7 @@ impl Default for ParagraphStore {
             scratch_text: Vec::new(),
             scratch_runs: Vec::new(),
             scratch_variations: Vec::new(),
+            scratch_bounds: Vec::new(),
             dfs_stack: Vec::new(),
             subtree_stack: Vec::new(),
             marker_lists: Vec::new(),
@@ -275,7 +285,7 @@ impl ParagraphStore {
         let Some(slot) = self.paragraph_slot(id) else {
             return &[];
         };
-        self.runs.get(self.meta[slot as usize].run_span)
+        self.runs.get(self.meta[slot as usize].display_runs())
     }
 
     /// Resolves the contiguous UTF-8 text of paragraph root `id` (zero-copy from either
@@ -305,7 +315,8 @@ impl ParagraphStore {
         slab.get(off..end).unwrap_or(&[])
     }
 
-    /// Builds a zero-copy [`NvTextParagraphView`] for paragraph root `id`.
+    /// Builds a zero-copy [`NvTextParagraphView`] of what paragraph root `id` paints: its
+    /// `text-overflow` truncated text while a cut is applied, else its full text.
     #[inline]
     pub fn paragraph_view<'a>(
         &'a self,
@@ -316,7 +327,22 @@ impl ParagraphStore {
         self.paragraph_view_by_slot(store, slot)
     }
 
-    /// Builds a zero-copy [`NvTextParagraphView`] directly from compact `slot`.
+    /// Builds a zero-copy [`NvTextParagraphView`] of paragraph root `id`'s full text, which layout
+    /// measures (never the `text-overflow` truncated text [`Self::paragraph_view`] paints).
+    #[inline]
+    pub fn layout_paragraph_view<'a>(
+        &'a self,
+        store: &'a NodeStore,
+        id: NodeId,
+    ) -> Option<NvTextParagraphView> {
+        let slot = self.paragraph_slot(id)? as usize;
+        let meta = &self.meta[slot];
+        let span = meta.display.as_ref().map_or(&self.spans[slot], |d| &d.source);
+        Some(self.build_view(store, span, meta.run_span, meta.var_span))
+    }
+
+    /// Builds a zero-copy painted [`NvTextParagraphView`] (see [`Self::paragraph_view`]) directly
+    /// from compact `slot`.
     #[inline]
     pub fn paragraph_view_by_slot<'a>(
         &'a self,
@@ -324,11 +350,23 @@ impl ParagraphStore {
         slot: u32,
     ) -> Option<NvTextParagraphView> {
         let span = self.spans.get(slot as usize)?;
+        let meta = &self.meta[slot as usize];
+        Some(self.build_view(store, span, meta.display_runs(), meta.var_span))
+    }
+
+    #[inline]
+    fn build_view(
+        &self,
+        store: &NodeStore,
+        span: &NvParagraphSpan,
+        runs: Span<NvTextRun>,
+        vars: Span<NvFontVariationAxis>,
+    ) -> NvTextParagraphView {
         let text_bytes = self.span_text_bytes(store, span);
         let families = store.text_slab();
-        let runs = self.runs.get(self.meta[slot as usize].run_span);
-        let vars = self.variations.get(self.meta[slot as usize].var_span);
-        Some(NvTextParagraphView {
+        let runs = self.runs.get(runs);
+        let vars = self.variations.get(vars);
+        NvTextParagraphView {
             max_lines: span.max_lines,
             run_count: runs.len() as u32,
             text_align: span.text_align,
@@ -350,7 +388,7 @@ impl ParagraphStore {
             variations: nativeview_abi::slab_ptr(vars),
             variation_count: vars.len() as u32,
             _var_pad: 0,
-        })
+        }
     }
 
     /// Paragraph roots whose layout hash changed during the most recent sync.

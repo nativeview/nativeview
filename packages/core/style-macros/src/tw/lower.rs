@@ -2,7 +2,8 @@
 
 use nativeview_style_syntax::{
     AspectValue, Axis2D, ContainerKind, Corner, CornerCurveKind, FlexDir, FlexShorthand,
-    FontFamilyKind, InsetEdge, ShadowKind, SizeProperty, SpacingEdge, SpacingValue, UtilityDecl,
+    FontFamilyKind, InsetEdge, ShadowKind, SizeProperty, SpacingEdge, SpacingValue, TextOverflowValue,
+    UtilityDecl,
     ZIndexValue,
 };
 use proc_macro2::{Span, TokenStream};
@@ -386,8 +387,24 @@ pub(crate) fn lower_utility(
             let w = word_break_tokens(*wb);
             quote! { #target.overflow_wrap(#w) }
         }
-        UtilityDecl::Truncate => {
-            quote! { #target.white_space(#ms::WhiteSpace::NoWrap).overflow(#ms::Overflow::Hidden) }
+        UtilityDecl::Truncate => quote! {
+            #target
+                .white_space(#ms::WhiteSpace::NoWrap)
+                .overflow(#ms::Overflow::Hidden)
+                .max_lines(1)
+                .text_overflow(#ms::TextOverflow::Ellipsis)
+        },
+        UtilityDecl::LineClamp(lines) => quote! { #target.max_lines(#lines) },
+        UtilityDecl::TextOverflow(TextOverflowValue::Ellipsis) => {
+            quote! { #target.text_overflow(#ms::TextOverflow::Ellipsis) }
+        }
+        UtilityDecl::TextOverflow(TextOverflowValue::Clip) => {
+            quote! { #target.text_overflow(#ms::TextOverflow::Clip) }
+        }
+        // Strings never travel in state / responsive patches.
+        UtilityDecl::TextOverflow(TextOverflowValue::Token(_)) if is_patch => target,
+        UtilityDecl::TextOverflow(TextOverflowValue::Token(token)) => {
+            quote! { #target.text_overflow_token(#token) }
         }
         UtilityDecl::UserSelect(us) => {
             let u = user_select_tokens(*us);

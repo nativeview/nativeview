@@ -46,7 +46,7 @@ impl TypedStyle {
         self.clear_layout_diff(next, tx, node, overrides);
         self.clear_visual_diff(next, tx, node, overrides);
         self.clear_typography_diff(next, tx, node, overrides);
-        self.clear_list_diff(next, tx, node);
+        self.clear_text_ext_diff(next, tx, node);
         if !self.semantic_colors.is_empty() {
             self.clear_semantic_colors_diff(next, tx, node, overrides);
         }

@@ -5,7 +5,7 @@ use crate::classes::parse_util::parse_strict_non_neg_f32;
 use crate::classes::utility::{
     Corner, CornerCurveKind, FontFamilyKind, FontSizeValue, LineHeightValue, RadiusValue,
     StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TrackingValue,
-    UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
+    TextOverflowValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
 };
 use nativeview_tables::tables::{ListStylePosition, ListStyleType};
 
@@ -28,6 +28,20 @@ pub(crate) fn try_parse_visual(
         return match ListStyleType::parse(inner) {
             Some(kind) => Ok(Some(UtilityDecl::ListStyleType(kind))),
             None => Err(StyleSyntaxError::new(span, format!("unknown list style `{inner}` in `{raw}` (expected a list-style-type keyword such as `upper-roman`)"))),
+        };
+    }
+
+    // Custom overflow token (`text-overflow-[…_more]`).
+    if let Some(inner) = raw.strip_prefix("text-overflow-[").and_then(|r| r.strip_suffix(']')) {
+        return Ok(Some(UtilityDecl::TextOverflow(TextOverflowValue::Token(parse_token(inner)))));
+    }
+
+    // Line clamp (`line-clamp-3`, `line-clamp-[12]`).
+    if let Some(rest) = raw.strip_prefix("line-clamp-") {
+        let digits = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')).unwrap_or(rest);
+        return match digits.parse::<u16>() {
+            Ok(n) if n > 0 => Ok(Some(UtilityDecl::LineClamp(n))),
+            _ => Err(StyleSyntaxError::new(span, format!("invalid line clamp `{rest}` in `{raw}` (expected a line count from 1 to 65535, or `none`)"))),
         };
     }
 
@@ -182,8 +196,11 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "break-words" => UtilityDecl::WordBreak(WordBreakKind::Words),
         "break-all" => UtilityDecl::WordBreak(WordBreakKind::All),
         "break-keep" => UtilityDecl::WordBreak(WordBreakKind::Keep),
-        // Truncate
+        // Truncation
         "truncate" => UtilityDecl::Truncate,
+        "line-clamp-none" => UtilityDecl::LineClamp(0),
+        "text-ellipsis" => UtilityDecl::TextOverflow(TextOverflowValue::Ellipsis),
+        "text-clip" => UtilityDecl::TextOverflow(TextOverflowValue::Clip),
         // User select
         "select-none" => UtilityDecl::UserSelect(UserSelectKind::None),
         "select-text" => UtilityDecl::UserSelect(UserSelectKind::Text),
@@ -502,4 +519,26 @@ fn parse_tracking(
         span,
         format!("invalid letter spacing `{rest}` in `{full}`"),
     ))
+}
+
+/// The string of `text-overflow-[<token>]`: one pair of surrounding quotes is dropped, `_` is a
+/// space and `\_` an underscore (class names cannot hold spaces).
+fn parse_token(inner: &str) -> String {
+    let unquoted = ['"', '\'']
+        .iter()
+        .find_map(|&q| inner.strip_prefix(q).and_then(|r| r.strip_suffix(q)))
+        .unwrap_or(inner);
+    let mut out = String::with_capacity(unquoted.len());
+    let mut chars = unquoted.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.clone().next() == Some('_') => {
+                out.push('_');
+                chars.next();
+            }
+            '_' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
 }

@@ -14,7 +14,7 @@ pub use crate::classes::effects::{
     FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue, ShadowKind,
     StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TouchActionKind,
     TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, VisibilityKind,
-    WhiteSpaceKind, WordBreakKind,
+    TextOverflowValue, WhiteSpaceKind, WordBreakKind,
 };
 pub use crate::classes::types::{
     AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
@@ -184,8 +184,13 @@ pub enum UtilityDecl {
     WhiteSpace(WhiteSpaceKind),
     /// Word break (`break-normal`, `break-words`, `break-all`).
     WordBreak(WordBreakKind),
-    /// Single-line ellipsis truncation (`truncate`).
+    /// Single-line ellipsis truncation (`truncate`: `line-clamp-1` + `whitespace-nowrap` +
+    /// `overflow-hidden` + `text-ellipsis`).
     Truncate,
+    /// Line clamp (`line-clamp-3`, `line-clamp-[12]`; `line-clamp-none` = `0`).
+    LineClamp(u16),
+    /// Mark at the line clamp's cut (`text-ellipsis`, `text-clip`, `text-overflow-[…_more]`).
+    TextOverflow(TextOverflowValue),
     /// User text selection policy (`select-*`).
     UserSelect(UserSelectKind),
     /// Element opacity normalized to `0.0..=1.0` (`opacity-80` -> `0.8`, `opacity-[0.45]` -> `0.45`).

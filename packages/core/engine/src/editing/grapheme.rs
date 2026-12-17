@@ -66,9 +66,16 @@ pub fn next_grapheme_boundary(s: &str, byte_index: usize) -> usize {
 /// Returns every UAX #29 extended grapheme cluster boundary in `s`, always starting at `0`
 /// and ending at `s.len()`.
 pub fn grapheme_boundaries(s: &str) -> Vec<usize> {
-    let mut out: Vec<usize> = s.grapheme_indices(true).map(|(i, _)| i).collect();
-    out.push(s.len());
+    let mut out = Vec::new();
+    grapheme_boundaries_into(s, &mut out);
     out
+}
+
+/// [`grapheme_boundaries`] into a reused `out` (cleared first; no allocation once it has grown).
+pub fn grapheme_boundaries_into(s: &str, out: &mut Vec<usize>) {
+    out.clear();
+    out.extend(s.grapheme_indices(true).map(|(i, _)| i));
+    out.push(s.len());
 }
 
 /// Returns the number of UAX #29 extended grapheme clusters in `s`.

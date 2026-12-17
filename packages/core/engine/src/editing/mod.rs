@@ -14,7 +14,7 @@ pub use bidi::{ShapedLineLayout, VisualGraphemeCluster};
 pub use focus::TextFocusState;
 #[cfg(feature = "editing")]
 pub use grapheme::{
-    clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, grapheme_prefix, is_grapheme_boundary,
+    clamp_grapheme_boundary, grapheme_boundaries, grapheme_boundaries_into, grapheme_count, grapheme_prefix, is_grapheme_boundary,
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,
     word_bounds_at,
 };

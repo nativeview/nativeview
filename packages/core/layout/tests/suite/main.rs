@@ -32,3 +32,4 @@ mod slot_registry_seams;
 mod state_rules_zero_alloc;
 mod taffy_hoisted_zero_alloc;
 mod text_metrics;
+mod text_overflow;

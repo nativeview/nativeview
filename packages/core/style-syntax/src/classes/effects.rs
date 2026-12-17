@@ -181,6 +181,17 @@ pub enum WordBreakKind {
     Keep,
 }
 
+/// Mark at the line clamp's cut (`text-ellipsis`, `text-clip`, `text-overflow-[…_more]`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TextOverflowValue {
+    /// `text-ellipsis`
+    Ellipsis,
+    /// `text-clip`
+    Clip,
+    /// `text-overflow-[<token>]` (`_` is a space, `\_` an underscore; optional quotes).
+    Token(String),
+}
+
 /// Text selection policy (`select-*`, alias of canonical [`nativeview_tables::tables::UserSelect`]).
 pub use nativeview_tables::tables::UserSelect as UserSelectKind;
 

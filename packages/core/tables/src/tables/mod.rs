@@ -58,7 +58,7 @@ pub use scroll::{
 pub use list_marker::{GeneratedText, ListStylePosition, ListStyleType, MarkerPart};
 pub use text::{
     FontStyle, OverflowWrap, TextAlign, TextContent, TextContentMut, TextContentRef,
-    TextDecoration, TextTransform, Typography, TypographyMut, TypographyRef, UserSelect,
+    TextDecoration, TextOverflow, TextTransform, Typography, TypographyMut, TypographyRef, UserSelect,
     VerticalAlign, WhiteSpace, WordBreak, resolve_inherited_font, resolve_inherited_font_explicit,
     resolve_inherited_font_or_override, resolve_inherited_font_variations,
 };

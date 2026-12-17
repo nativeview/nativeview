@@ -82,7 +82,6 @@ mod clear;
 mod ext;
 mod layout;
 mod layout_ext;
-mod list;
 mod mask;
 mod merge;
 #[cfg(feature = "physics")]
@@ -92,6 +91,7 @@ mod paint;
 mod pending_patch;
 mod spec;
 mod state_builders;
+mod text_ext;
 mod transform;
 
 pub use builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
@@ -118,7 +118,7 @@ pub use tokens::{
 pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
 };
-pub use list::ListStyle;
+pub use text_ext::TextExt;
 pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 #[cfg(feature = "physics")]
 pub use transition::{
@@ -302,8 +302,9 @@ pub struct TypedStyle {
     pub container_name: Option<Cow<'static, str>>,
     /// Optional in-tree element anchoring (`anchor_name`, `anchor_scope`, `anchor_target`, `anchor-fill`).
     pub anchor: Option<Box<AnchorStyle>>,
-    /// Optional list marker styling (`list-style-*`, `::marker`).
-    pub list: Option<Box<ListStyle>>,
+    /// Out-of-line inherited typography: list markers (`list-style-*`, `::marker`), the line
+    /// clamp (`line-clamp`) and its `text-overflow` mark.
+    pub text_ext: Option<Box<TextExt>>,
     pub(crate) responsive: Option<Arc<Vec<PendingResponsiveRule>>>,
     pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
     /// Pointer cursor shape when hovering this node.
@@ -376,7 +377,7 @@ impl TypedStyle {
             show_on: None,
             container_name: None,
             anchor: None,
-            list: None,
+            text_ext: None,
             responsive: None,
             container_rules: None,
             cursor: None,
@@ -559,7 +560,7 @@ pub mod __macro_support {
     pub use nativeview_tables::tables::{
         AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
         ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, Side, TextAlign, TextDecoration,
-        TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
+        TextOverflow, TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::transform::Transform2D;
     pub use nativeview_tables::StylePatchExt;

@@ -421,6 +421,8 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::WhiteSpace(_)
         | UtilityDecl::WordBreak(_)
         | UtilityDecl::Truncate
+        | UtilityDecl::LineClamp(_)
+        | UtilityDecl::TextOverflow(_)
         | UtilityDecl::UserSelect(_)
         | UtilityDecl::Opacity(_)
         | UtilityDecl::Overflow { .. }

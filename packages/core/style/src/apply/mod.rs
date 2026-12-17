@@ -366,7 +366,7 @@ impl TypedStyle {
         if self.anchor.is_some() {
             self.apply_anchor_initial(tx, node, overrides);
         }
-        self.apply_list(None, tx, node);
+        self.apply_text_ext(None, tx, node);
         if let Some(hook) = self.rules_hook.0 {
             hook(self, None, None, tx, node, overrides);
         }
@@ -433,7 +433,7 @@ impl TypedStyle {
         if self.anchor.is_some() {
             self.apply_anchor_diff(prev, prev_overrides, tx, node, overrides);
         }
-        self.apply_list(prev, tx, node);
+        self.apply_text_ext(prev, tx, node);
         if let Some(hook) = self.rules_hook.0 {
             hook(self, prev, prev_overrides, tx, node, overrides);
         }

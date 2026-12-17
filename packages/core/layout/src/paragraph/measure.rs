@@ -153,6 +153,7 @@ pub fn single_run_text_style<'a>(
         max_lines: view.max_lines,
         font_variations: nativeview_store::ResourceId(run.font_variations),
         list: Default::default(),
+        text_overflow: Default::default(),
     }
 }
 

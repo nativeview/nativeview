@@ -291,7 +291,7 @@ impl<'s> LayoutView<'s> {
         parent_width: Option<f32>,
     ) -> Size<f32> {
         let id = self.id_of(n);
-        let Some(para_view) = self.paragraphs.paragraph_view(self.store, id) else {
+        let Some(para_view) = self.paragraphs.layout_paragraph_view(self.store, id) else {
             return self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width);
         };
         let is_resp = self.responsive_node_count > 0

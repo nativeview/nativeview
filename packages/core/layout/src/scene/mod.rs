@@ -25,6 +25,7 @@ pub mod stacking;
 mod style_cascade;
 #[cfg(all(test, feature = "taffy"))]
 mod style_cascade_tests;
+mod text_overflow;
 pub(crate) use style_cascade::{
     state_rules_of, state_rules_patch_direction,
 };
@@ -146,6 +147,10 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
     pub(crate) drag_contributors: DragPayloadRegistry,
     pub(crate) hit_test_hooks: SlotRegistry<Arc<dyn LeafHitTestHook>>,
+    /// `(paragraph slot, content width)` scratch of [`Self::apply_text_overflow`].
+    pub(crate) text_overflow_roots: Vec<(u32, f32)>,
+    /// Paragraph epoch the `text-overflow` cuts were last applied at.
+    pub(crate) text_overflow_epoch: u64,
 }
 
 /// [`LaidOutScene::style_cascade`] from disjoint field borrows (callers also hold `&mut`
@@ -244,6 +249,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             measure_hooks: SlotRegistry::new(),
             drag_contributors: DragPayloadRegistry::new(),
             hit_test_hooks: SlotRegistry::new(),
+            text_overflow_roots: Vec::new(),
+            text_overflow_epoch: 0,
         }
     }
 
@@ -308,6 +315,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
         self.text_measurer = Arc::clone(&measurer);
         self.layout.set_text_measurer(measurer);
+        if let Some(paras) = self.layout.paragraphs_mut() {
+            paras.invalidate_text_overflow();
+        }
+        self.text_overflow_epoch = 0;
         self.scroll_bounds_cache.get_mut().invalidate_all();
     }
 
@@ -367,6 +378,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             measure_hooks: self.measure_hooks,
             drag_contributors: self.drag_contributors,
             hit_test_hooks: self.hit_test_hooks,
+            text_overflow_roots: self.text_overflow_roots,
+            text_overflow_epoch: 0,
         }
     }
 
@@ -515,6 +528,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if ran {
             self.layout_epoch = self.layout_epoch.wrapping_add(1);
         }
+        self.apply_text_overflow(store, ran);
         let changed_rects = self.layout.changed_rects();
         let resp_epoch = self.layout.responsive_epoch();
         let cascade = cascade_of(&self.layout, &self.interaction);

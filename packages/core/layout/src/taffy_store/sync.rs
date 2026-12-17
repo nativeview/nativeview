@@ -288,7 +288,7 @@ impl TaffyStoreLayout {
                         || (!self.measure_hooks.is_empty()
                             && self
                                 .paragraphs
-                                .paragraph_view(store, id)
+                                .layout_paragraph_view(store, id)
                                 .is_none_or(|p| p.text.len == 0 || p.run_count == 0))))
             {
                 let allow_self = boundary_contained_topology

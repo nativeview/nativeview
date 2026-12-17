@@ -32,6 +32,7 @@ impl ParagraphStore {
             return false;
         }
         let slot_usize = slot as usize;
+        self.restore_display(slot_usize);
         self.node_to_para[idx] = NV_PARAGRAPH_NONE;
 
         let old_meta = self.meta[slot_usize];

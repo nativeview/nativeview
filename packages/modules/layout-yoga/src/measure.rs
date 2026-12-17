@@ -234,7 +234,7 @@ extern "C" fn rust_measure_callback(
     };
 
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if let Some(para_view) = paragraphs.paragraph_view(store, id)
+        if let Some(para_view) = paragraphs.layout_paragraph_view(store, id)
             && para_view.text.len > 0
             && para_view.run_count > 0
         {

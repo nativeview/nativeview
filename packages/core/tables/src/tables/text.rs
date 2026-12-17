@@ -143,6 +143,19 @@ impl UserSelect {
     }
 }
 
+/// What marks the cut where [`Typography::max_lines`] truncates text (CSS `text-overflow`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum TextOverflow {
+    /// The platform's ellipsis (`…`), drawn by the host's own text engine.
+    #[default]
+    Ellipsis = 0,
+    /// Nothing: the text ends at the last whole character that fits.
+    Clip = 1,
+    /// [`Typography::text_overflow_token`] (CSS `text-overflow: "<string>"`).
+    Token = 2,
+}
+
 word_flags! {
     /// `text-decoration-line` bitflags packed into 3 bits.
     pub struct TextDecoration(u8) {
@@ -230,10 +243,16 @@ pub struct Typography {
     /// Inherited marker color (`::marker { color }`; `None` = the item's text color).
     #[effect(paint)]
     pub marker_color: Option<Rgba>,
+    /// Inherited mark at the cut where [`Self::max_lines`] truncates text (CSS `text-overflow`).
+    #[effect(paint)]
+    pub text_overflow: TextOverflow,
+    /// Inherited string [`TextOverflow::Token`] draws at the cut (an empty token clips).
+    #[effect(paint)]
+    pub text_overflow_token: Str,
 }
 
 const _: () = {
-    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 14);
+    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 16);
 };
 
 /// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]

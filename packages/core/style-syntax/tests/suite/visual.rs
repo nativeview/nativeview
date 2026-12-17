@@ -4,7 +4,7 @@ use nativeview_style_syntax::{
     OverflowKind, OverscrollKind, PaletteFamily, PaletteShade, RadiusValue, Rgba8, SemanticColor,
     ShadowKind, SizeValue, StrokeWidth, TextAlignKind, TextDecorationKind, TouchActionKind,
     TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, UtilityDecl,
-    VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    TextOverflowValue, VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
 
 #[test]
@@ -403,5 +403,23 @@ fn keyframe_animation_presets_parse_with_variants_and_reject_unknown_forms() {
     ] {
         let err = parse_classes(bad).expect_err(bad);
         assert_eq!(err.span.slice(bad), bad, "`{bad}` error span");
+    }
+}
+
+#[test]
+fn line_clamp_and_text_overflow_parse_and_reject_bad_counts() {
+    let parse = |t: &str| parse_class_token(t, 0).unwrap_or_else(|e| panic!("`{t}`: {e:?}")).utility;
+    assert_eq!(parse("line-clamp-1"), UtilityDecl::LineClamp(1));
+    assert_eq!(parse("line-clamp-[65535]"), UtilityDecl::LineClamp(65535));
+    assert_eq!(parse("line-clamp-none"), UtilityDecl::LineClamp(0));
+    assert_eq!(parse("text-ellipsis"), UtilityDecl::TextOverflow(TextOverflowValue::Ellipsis));
+    assert_eq!(parse("text-clip"), UtilityDecl::TextOverflow(TextOverflowValue::Clip));
+    assert_eq!(
+        parse("text-overflow-[\"…_more\"]"),
+        UtilityDecl::TextOverflow(TextOverflowValue::Token("… more".into()))
+    );
+    assert_eq!(parse("truncate"), UtilityDecl::Truncate);
+    for bad in ["line-clamp-0", "line-clamp-", "line-clamp-[0]", "line-clamp-65536", "line-clamp-x", "line-clamp-[-1]"] {
+        assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
     }
 }

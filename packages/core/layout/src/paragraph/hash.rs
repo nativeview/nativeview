@@ -1,5 +1,5 @@
 //! Split `layout_hash` / `paint_hash` of a compiled paragraph: layout covers everything that
-//! changes measurement, paint adds colors, decorations and run flags.
+//! changes measurement, paint adds colors, decorations, run flags and the `text-overflow` mark.
 
 use nativeview_abi::{NvParagraphSpan, NvTextRun, TextRunFlags, Xxh64Hasher, xxh64};
 
@@ -9,6 +9,7 @@ pub(super) fn compute_paragraph_hashes(
     families_slab: &[u8],
     runs: &[NvTextRun],
     var_hash: u64,
+    paint_extra: u64,
 ) -> (u64, u64) {
     let mut lh = Xxh64Hasher::new(0x5041_5241_4C41_5931);
     lh.update_u64(var_hash);
@@ -49,6 +50,7 @@ pub(super) fn compute_paragraph_hashes(
 
     let mut ph = Xxh64Hasher::new(0x5041_5241_5041_494E);
     ph.update_u64(layout_hash);
+    ph.update_u64(paint_extra);
     ph.update(&[span.text_align, span.flags]);
     for r in runs {
         ph.update(&r.node_id.raw().to_le_bytes());

@@ -338,18 +338,23 @@ impl ParagraphStore {
             _reserved: 0,
         };
 
+        let overflow = root_style.text_overflow;
         let (new_layout_hash, new_paint_hash) = compute_paragraph_hashes(
             &new_span,
             text_bytes,
             store.text_slab(),
             &self.scratch_runs,
             var_hasher.digest(),
+            overflow.token.hash ^ overflow.mode as u64,
         );
 
         let pidx = pid.index();
         let existing = self.paragraph_slot(pid);
         if let Some(slot) = existing {
             let su = slot as usize;
+            // Compiling rewrites the full text; the overflow pass re-applies any cut after layout.
+            self.restore_display(su);
+            self.meta[su].overflow = overflow;
             let old_meta = self.meta[su];
             let layout_changed = old_meta.layout_hash != new_layout_hash;
             let paint_changed = old_meta.paint_hash != new_paint_hash;
@@ -440,6 +445,9 @@ impl ParagraphStore {
                 paint_hash: new_paint_hash,
                 base_style: parent_text,
                 base_rtl: parent_rtl,
+                overflow,
+                cut: old_meta.cut,
+                display: None,
             };
             self.bump_content_epoch();
             (layout_changed, paint_changed)
@@ -470,6 +478,9 @@ impl ParagraphStore {
                 paint_hash: new_paint_hash,
                 base_style: parent_text,
                 base_rtl: parent_rtl,
+                overflow,
+                cut: Default::default(),
+                display: None,
             });
             self.bump_content_epoch();
             (true, true)

@@ -87,7 +87,7 @@ pub use classes::utility::{
     FontSizeValue, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
     LineHeightValue, NamedSizeToken, OverflowKind, OverscrollKind, PositionKind, RadiusValue,
     ShadowKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, StrokeWidth, TextAlignKind,
-    TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
+    TextDecorationKind, TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
     TransitionPreset, UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind,
     ZIndexValue,
 };
