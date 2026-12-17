@@ -496,19 +496,9 @@ async fn reactive_ssr_real_tcp_disconnect_cancels_hanging_task_under_250ms() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header() {
-    use std::collections::BTreeMap;
-    use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+    use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord};
 
     let manifest = AssetManifest {
-        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-        entry: AssetRecord {
-            path: "assets/app.112233445566.js".to_owned(),
-            hash: "112233445566".to_owned(),
-            raw_bytes: 1200,
-            gz_bytes: Some(500),
-            br_bytes: Some(420),
-            integrity: None,
-        },
         chunks: vec![AssetRecord {
             path: "assets/chunk.77889900aabb.js".to_owned(),
             hash: "77889900aabb".to_owned(),
@@ -525,10 +515,14 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
             br_bytes: Some(6400),
             integrity: None,
         }),
-        wasm_chunks: BTreeMap::new(),
-        assets: BTreeMap::new(),
-        dictionaries: Vec::new(),
-        fonts: Vec::new(),
+        ..AssetManifest::new(AssetRecord {
+            path: "assets/app.112233445566.js".to_owned(),
+            hash: "112233445566".to_owned(),
+            raw_bytes: 1200,
+            gz_bytes: Some(500),
+            br_bytes: Some(420),
+            integrity: None,
+        })
     };
 
     let expected_link = format!(

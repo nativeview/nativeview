@@ -100,6 +100,24 @@ impl fmt::Display for BudgetExceeded {
 impl std::error::Error for BudgetExceeded {}
 
 impl AssetManifest {
+    /// Current-schema manifest with only `entry` set and every optional section empty.
+    ///
+    /// Callers that fill a subset of sections use struct-update syntax
+    /// (`AssetManifest { wasm: Some(w), ..AssetManifest::new(entry) }`), so adding a section
+    /// never breaks them.
+    pub fn new(entry: AssetRecord) -> Self {
+        Self {
+            schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
+            entry,
+            chunks: Vec::new(),
+            wasm: None,
+            wasm_chunks: BTreeMap::new(),
+            assets: BTreeMap::new(),
+            dictionaries: Vec::new(),
+            fonts: Vec::new(),
+        }
+    }
+
     /// Iterates over every code asset in the bundle (`entry`, `chunks`, and optional `wasm`).
     pub fn code_records(&self) -> impl Iterator<Item = (&'static str, &AssetRecord)> {
         std::iter::once(("entry", &self.entry))

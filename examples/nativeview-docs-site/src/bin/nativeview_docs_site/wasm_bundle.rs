@@ -320,25 +320,19 @@ export default async function init(p) {{
         fs::write(assets.join(&stale_dcb), b"stale-dcb").expect("write stale");
 
         let manifest = AssetManifest {
-            schema_version: 1,
-            entry: nativeview_web_delivery::manifest::AssetRecord {
+            dictionaries: vec![nativeview_web_delivery::manifest::DictionaryRecord {
+                dict_sha256: "a".repeat(64),
+                dcb_path: format!("assets/{active_dcb}"),
+                dcb_bytes: 10,
+            }],
+            ..AssetManifest::new(nativeview_web_delivery::manifest::AssetRecord {
                 path: format!("assets/{BUNDLE_STEM}.222222222222.js"),
                 hash: "222222222222".to_owned(),
                 raw_bytes: 10,
                 gz_bytes: None,
                 br_bytes: None,
                 integrity: None,
-            },
-            chunks: Vec::new(),
-            wasm: None,
-            wasm_chunks: std::collections::BTreeMap::new(),
-            assets: std::collections::BTreeMap::new(),
-            dictionaries: vec![nativeview_web_delivery::manifest::DictionaryRecord {
-                dict_sha256: "a".repeat(64),
-                dcb_path: format!("assets/{active_dcb}"),
-                dcb_bytes: 10,
-            }],
-            fonts: Vec::new(),
+            })
         };
 
         clean_stale_docs_wasm_assets(&assets, &manifest).expect("clean stale");

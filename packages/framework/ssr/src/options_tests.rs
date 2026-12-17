@@ -1,8 +1,6 @@
-use std::collections::BTreeMap;
-
 use nativeview_view::Text;
 use nativeview_web_delivery::boot_plan::{IslandAssetSpec, WebBootPlan, WebHydrationMode};
-use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord};
 
 use super::*;
 use crate::ReactiveSsr;
@@ -13,21 +11,14 @@ fn dummy_backend() -> WebBackend {
 
 fn sample_manifest() -> AssetManifest {
     AssetManifest {
-        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-        entry: AssetRecord {
+        ..AssetManifest::new(AssetRecord {
             path: "assets/app.112233445566.js".to_owned(),
             hash: "112233445566".to_owned(),
             raw_bytes: 512,
             gz_bytes: None,
             br_bytes: None,
             integrity: None,
-        },
-        chunks: Vec::new(),
-        wasm: None,
-        wasm_chunks: BTreeMap::new(),
-        assets: BTreeMap::new(),
-        dictionaries: Vec::new(),
-        fonts: Vec::new(),
+        })
     }
 }
 

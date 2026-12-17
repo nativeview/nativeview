@@ -2,16 +2,6 @@ use super::*;
 
 fn sample_manifest(entry_path: &str, wasm_path: &str, wasm_hash: &str) -> AssetManifest {
     AssetManifest {
-        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-        entry: AssetRecord {
-            path: entry_path.to_owned(),
-            hash: "112233445566".to_owned(),
-            raw_bytes: 100,
-            gz_bytes: None,
-            br_bytes: None,
-            integrity: None,
-        },
-        chunks: Vec::new(),
         wasm: Some(AssetRecord {
             path: wasm_path.to_owned(),
             hash: wasm_hash.to_owned(),
@@ -20,10 +10,14 @@ fn sample_manifest(entry_path: &str, wasm_path: &str, wasm_hash: &str) -> AssetM
             br_bytes: None,
             integrity: None,
         }),
-        wasm_chunks: BTreeMap::new(),
-        assets: BTreeMap::new(),
-        dictionaries: Vec::new(),
-        fonts: Vec::new(),
+        ..AssetManifest::new(AssetRecord {
+            path: entry_path.to_owned(),
+            hash: "112233445566".to_owned(),
+            raw_bytes: 100,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: None,
+        })
     }
 }
 

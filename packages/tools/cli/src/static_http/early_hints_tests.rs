@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -7,7 +6,7 @@ use std::sync::{Arc, RwLock};
 use std::thread;
 
 use nativeview_web_pack::manifest_json::encode_asset_manifest;
-use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord};
 
 use super::{ServeMode, serve_with_mode};
 
@@ -89,21 +88,14 @@ fn setup_release_fixture(root: &Path) {
         .expect("404.html");
     fs::write(root.join("assets/app.112233445566.js"), "export default 1;\n").expect("js");
     let manifest = AssetManifest {
-        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-        entry: AssetRecord {
+        ..AssetManifest::new(AssetRecord {
             path: "assets/app.112233445566.js".to_owned(),
             hash: "112233445566".to_owned(),
             raw_bytes: 18,
             gz_bytes: None,
             br_bytes: None,
             integrity: None,
-        },
-        chunks: Vec::new(),
-        wasm: None,
-        wasm_chunks: BTreeMap::new(),
-        assets: BTreeMap::new(),
-        dictionaries: Vec::new(),
-        fonts: Vec::new(),
+        })
     };
     fs::write(
         root.join("assets.manifest.json"),

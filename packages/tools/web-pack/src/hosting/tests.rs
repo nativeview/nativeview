@@ -1,24 +1,13 @@
-use std::collections::BTreeMap;
 use std::fs;
 
 use serde_json::Value;
 
 use super::*;
 use nativeview_web_delivery::boot_plan::PreconnectOrigin;
-use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
+use nativeview_web_delivery::manifest::AssetRecord;
 
 fn sample_manifest() -> AssetManifest {
     AssetManifest {
-        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-        entry: AssetRecord {
-            path: "assets/app.112233445566.js".to_owned(),
-            hash: "112233445566".to_owned(),
-            raw_bytes: 1024,
-            gz_bytes: Some(512),
-            br_bytes: Some(400),
-            integrity: None,
-        },
-        chunks: Vec::new(),
         wasm: Some(AssetRecord {
             path: "assets/app.aabbccddeeff.wasm".to_owned(),
             hash: "aabbccddeeff".to_owned(),
@@ -27,10 +16,14 @@ fn sample_manifest() -> AssetManifest {
             br_bytes: Some(1600),
             integrity: None,
         }),
-        wasm_chunks: BTreeMap::new(),
-        assets: BTreeMap::new(),
-        dictionaries: Vec::new(),
-        fonts: Vec::new(),
+        ..AssetManifest::new(AssetRecord {
+            path: "assets/app.112233445566.js".to_owned(),
+            hash: "112233445566".to_owned(),
+            raw_bytes: 1024,
+            gz_bytes: Some(512),
+            br_bytes: Some(400),
+            integrity: None,
+        })
     }
 }
 

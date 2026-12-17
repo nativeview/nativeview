@@ -466,22 +466,11 @@ pub(crate) fn build_minimal_favicon_ico() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
     use nativeview_docs::DemoManifest;
-    use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetRecord};
+    use nativeview_web_delivery::manifest::AssetRecord;
 
     fn sample_manifest() -> AssetManifest {
         AssetManifest {
-            schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-            entry: AssetRecord {
-                path: "assets/nativeview_docs_site.a1b2c3d4e5f6.js".into(),
-                hash: "a1b2c3d4e5f6".into(),
-                raw_bytes: 12000,
-                gz_bytes: Some(4000),
-                br_bytes: Some(3200),
-                integrity: Some("sha384-jsHash".into()),
-            },
-            chunks: Vec::new(),
             wasm: Some(AssetRecord {
                 path: "assets/nativeview_docs_site.112233445566.wasm".into(),
                 hash: "112233445566".into(),
@@ -490,10 +479,14 @@ mod tests {
                 br_bytes: Some(72000),
                 integrity: Some("sha384-wasmHash".into()),
             }),
-            wasm_chunks: BTreeMap::new(),
-            assets: BTreeMap::new(),
-            dictionaries: Vec::new(),
-            fonts: Vec::new(),
+            ..AssetManifest::new(AssetRecord {
+                path: "assets/nativeview_docs_site.a1b2c3d4e5f6.js".into(),
+                hash: "a1b2c3d4e5f6".into(),
+                raw_bytes: 12000,
+                gz_bytes: Some(4000),
+                br_bytes: Some(3200),
+                integrity: Some("sha384-jsHash".into()),
+            })
         }
     }
 

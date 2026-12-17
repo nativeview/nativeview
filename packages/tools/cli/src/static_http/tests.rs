@@ -326,16 +326,6 @@ fn make_test_manifest(
 ) -> nativeview_web_delivery::manifest::AssetManifest {
     use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord, DictionaryRecord};
     AssetManifest {
-        schema_version: 1,
-        entry: AssetRecord {
-            path: entry_path.to_owned(),
-            hash: "112233445566".to_owned(),
-            raw_bytes: 10,
-            gz_bytes: None,
-            br_bytes: None,
-            integrity: None,
-        },
-        chunks: Vec::new(),
         wasm: Some(AssetRecord {
             path: wasm_path.to_owned(),
             hash: wasm_hash.to_owned(),
@@ -344,10 +334,15 @@ fn make_test_manifest(
             br_bytes: None,
             integrity: None,
         }),
-        wasm_chunks: std::collections::BTreeMap::new(),
-        assets: std::collections::BTreeMap::new(),
         dictionaries: vec![DictionaryRecord { dict_sha256, dcb_path, dcb_bytes }],
-        fonts: Vec::new(),
+        ..AssetManifest::new(AssetRecord {
+            path: entry_path.to_owned(),
+            hash: "112233445566".to_owned(),
+            raw_bytes: 10,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: None,
+        })
     }
 }
 

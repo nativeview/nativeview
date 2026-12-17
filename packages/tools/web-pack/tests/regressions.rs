@@ -8,7 +8,6 @@
 //!   per-URL idempotent injection, and `<!doctype>` placement.
 //! - Baseline Rust WASM feature flags on stripped `.wasm` binaries in `wasm-opt`.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -18,7 +17,7 @@ use nativeview_web_pack::html::{
     rewrite_pkg_entry_specifiers, rewrite_standalone_html, rewrite_standalone_html_with_plan,
 };
 use nativeview_web_pack::js_bundle::{JsBundleOptions, WasmUrlRewrite, bundle_esm_entry};
-use nativeview_web_delivery::manifest::{ASSET_MANIFEST_SCHEMA_VERSION, AssetManifest, AssetRecord};
+use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord};
 use nativeview_web_pack::wasm_opt::{WasmOptOptions, optimize_wasm};
 
 fn run_node_json(script: &str) -> Option<serde_json::Value> {
@@ -409,15 +408,6 @@ fn bundler_guards_eval_dotted_paths_non_relative_dep_reexports_and_snippet_refs(
 
 fn sample_manifest_with_chunk() -> AssetManifest {
     AssetManifest {
-        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
-        entry: AssetRecord {
-            path: "assets/app.aaaaaaaaaaaa.js".into(),
-            hash: "aaaaaaaaaaaa".into(),
-            raw_bytes: 1000,
-            gz_bytes: None,
-            br_bytes: None,
-            integrity: Some("sha384-entry".into()),
-        },
         chunks: vec![AssetRecord {
             path: "assets/worker.bbbbbbbbbbbb.js".into(),
             hash: "bbbbbbbbbbbb".into(),
@@ -434,10 +424,14 @@ fn sample_manifest_with_chunk() -> AssetManifest {
             br_bytes: None,
             integrity: Some("sha384-wasm".into()),
         }),
-        wasm_chunks: BTreeMap::new(),
-        assets: BTreeMap::new(),
-        dictionaries: Vec::new(),
-        fonts: Vec::new(),
+        ..AssetManifest::new(AssetRecord {
+            path: "assets/app.aaaaaaaaaaaa.js".into(),
+            hash: "aaaaaaaaaaaa".into(),
+            raw_bytes: 1000,
+            gz_bytes: None,
+            br_bytes: None,
+            integrity: Some("sha384-entry".into()),
+        })
     }
 }
 
