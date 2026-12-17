@@ -41,10 +41,13 @@ fn values_are_sanitized_so_the_declaration_stays_valid() {
 
 #[test]
 fn matrices_use_an_svg_color_matrix_data_url() {
-    let v = value(&[Filter::Matrix(ColorMatrix::IDENTITY), Filter::Blur(2.0)]);
+    let mut swap = ColorMatrix::IDENTITY;
+    swap.0[0] = 0.0;
+    swap.0[2] = 1.0;
+    let v = value(&[Filter::Matrix(swap), Filter::Blur(2.0)]);
     assert!(v.starts_with("url(\"data:image/svg+xml,"), "{v}");
     assert!(v.contains("color-interpolation-filters='sRGB'"), "{v}");
-    assert!(v.contains("values='1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'"), "{v}");
+    assert!(v.contains("values='0 0 1 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'"), "{v}");
     assert!(v.ends_with("#f\") blur(2px)"), "{v}");
 }
 
@@ -81,4 +84,19 @@ fn morphology_directional_blur_and_spread_shadows_use_svg_primitives() {
     assert!(s.contains("feMergeNode in='SourceGraphic'"), "{s}");
     // Without a spread a shadow stays the CSS shorthand.
     assert!(value(&[Filter::DropShadow { x: 1.0, y: 1.0, blur: 1.0, spread: 0.0, color: Rgba::BLACK }]).starts_with("drop-shadow("));
+}
+
+#[test]
+fn svg_functions_at_their_identity_are_left_out_so_css_functions_keep_animating() {
+    // A `url()` in either end of a transition makes browsers swap the whole list discretely.
+    let off = [Filter::Blur(0.0), Filter::DirectionalBlur { angle: 90.0, blur: 0.0 }, Filter::Dilate { x: 0.0, y: 0.0 }];
+    assert_eq!(value(&off), "blur(0)");
+    assert_eq!(value(&[Filter::Matrix(ColorMatrix::IDENTITY), Filter::Erode { x: 0.0, y: 0.0 }]), "none");
+    // A spread shadow at zero spread is the CSS shorthand; a transparent one is kept (no url()).
+    let shadow = Filter::DropShadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: Rgba::TRANSPARENT };
+    assert!(value(&[shadow]).starts_with("drop-shadow("));
+    // Non-identity values still write their primitive, after the CSS functions before them.
+    let on = value(&[Filter::Blur(2.0), Filter::DirectionalBlur { angle: 90.0, blur: 6.0 }]);
+    assert!(on.starts_with("blur(2px) url(\"data:"), "{on}");
+    assert!(on.contains("stdDeviation='0 6'"), "{on}");
 }

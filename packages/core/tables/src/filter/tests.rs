@@ -455,3 +455,12 @@ fn every_stage_kind_round_trips() {
     assert_eq!(v.functions(), list);
     assert_eq!(v.stages(), list.lower());
 }
+
+#[test]
+fn identity_detection_keeps_the_directional_angle() {
+    assert!(Filter::DirectionalBlur { angle: 37.0, blur: 0.0 }.is_identity());
+    assert!(!Filter::DirectionalBlur { angle: 37.0, blur: 0.5 }.is_identity());
+    assert!(Filter::Brightness(1.0).is_identity() && !Filter::Brightness(0.99).is_identity());
+    assert!(Filter::Matrix(ColorMatrix::IDENTITY).is_identity());
+    assert!(!Filter::Dilate { x: 0.0, y: 1.0 }.is_identity());
+}

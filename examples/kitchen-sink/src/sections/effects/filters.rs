@@ -157,7 +157,7 @@ pub fn FiltersCard(handle: AppHandle) -> impl View {
     view! {
         DemoStage(test_id: "ks-filters-card", title: t("Filters")) {
             Text(
-                t("filter and backdrop-filter lists animate with transition_filter(); each chip keeps its function at an identity value when off, so every toggle interpolates."),
+                t("filter and backdrop-filter lists animate with transition_filter(); each chip keeps its function at an identity value when off, so every toggle interpolates (on the web the SVG-backed Motion blur switches without a transition)."),
                 style: move || TypedStyle::new().font_size(12.0).color(use_theme().text.tertiary),
             )
             Node(style: row()) {

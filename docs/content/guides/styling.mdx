@@ -504,6 +504,8 @@ fn tile_style(blur_on: bool, hue_on: bool) -> TypedStyle {
 }
 ```
 
+On the web, functions with no CSS equivalent (matrix, dilate / erode, directional blur, a shadow with a spread) are drawn as an SVG filter, which browsers cannot interpolate: a change that involves one of them switches without a transition. While such a function sits at its neutral value it is left out of the CSS, so the other functions keep animating. The other platforms animate them like the rest.
+
 `FilterList::interpolate(&to, t)` returns the same in-between list a transition shows, for scrubbing a filter with a gesture or slider.
 
 Every platform renders the same color math: the engine computes each color function's matrix and folds adjacent ones, so hosts only apply blurs, color matrices, shadows, morphology and directional blurs.

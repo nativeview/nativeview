@@ -30,14 +30,19 @@ impl FilterProperty {
 }
 
 /// Writes the space-separated CSS functions of `list` (sanitized), or `none` when empty.
+///
+/// SVG-backed functions at their identity are left out: browsers cannot interpolate a `url()`,
+/// so one in either end of a transition makes the whole list change discretely. Leaving the
+/// identity out keeps the CSS functions animating while such a function is off.
 pub fn write_filter_value(list: &FilterList, out: &mut String) {
     let list = list.sanitized();
-    if list.is_empty() {
-        out.push_str("none");
-        return;
-    }
-    for (i, f) in list.as_slice().iter().enumerate() {
-        if i > 0 {
+    let start = out.len();
+    for f in list.as_slice() {
+        let svg = svg::needs_svg(f);
+        if svg && f.is_identity() {
+            continue;
+        }
+        if out.len() > start {
             out.push(' ');
         }
         let (name, v) = match *f {
@@ -60,7 +65,10 @@ pub fn write_filter_value(list: &FilterList, out: &mut String) {
                 out.push_str("deg)");
                 continue;
             }
-            Filter::DropShadow { .. } if svg::write_svg_function(f, out) => continue,
+            _ if svg => {
+                svg::write_svg_function(f, out);
+                continue;
+            }
             Filter::DropShadow { x, y, blur, color, .. } => {
                 out.push_str("drop-shadow(");
                 write_px(x, out);
@@ -73,14 +81,14 @@ pub fn write_filter_value(list: &FilterList, out: &mut String) {
                 out.push(')');
                 continue;
             }
-            Filter::Matrix(_) | Filter::Dilate { .. } | Filter::Erode { .. } | Filter::DirectionalBlur { .. } => {
-                svg::write_svg_function(f, out);
-                continue;
-            }
+            Filter::Matrix(_) | Filter::Dilate { .. } | Filter::Erode { .. } | Filter::DirectionalBlur { .. } => unreachable!(),
         };
         out.push_str(name);
         write_f32(out, v);
         out.push(')');
+    }
+    if out.len() == start {
+        out.push_str("none");
     }
 }
 

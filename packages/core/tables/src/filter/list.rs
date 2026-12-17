@@ -187,6 +187,12 @@ impl Filter {
         }
     }
 
+    /// Whether this function leaves its input unchanged (equals [`Self::identity_like`]).
+    #[inline]
+    pub fn is_identity(&self) -> bool {
+        *self == self.identity_like()
+    }
+
     /// The value a renderer uses: non-finite values become the identity, `blur`, `brightness`,
     /// `contrast`, `saturate` and the shadow deviation floor at `0`, and `grayscale`, `invert`,
     /// `opacity`, `sepia` clamp to `0..=1` (the spec's "UAs must clamp the values to 1"; the

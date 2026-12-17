@@ -87,14 +87,23 @@ fn flood(out: &mut String, color: Rgba) {
     out.push_str("'/%3E");
 }
 
-/// Writes `f` as an SVG filter URL; `false` for a CSS shorthand function.
-pub(super) fn write_svg_function(f: &Filter, out: &mut String) -> bool {
+/// Whether `f` is written as an SVG `url()` (CSS has no function for it).
+pub(super) fn needs_svg(f: &Filter) -> bool {
+    match *f {
+        Filter::Matrix(_) | Filter::Dilate { .. } | Filter::Erode { .. } | Filter::DirectionalBlur { .. } => true,
+        Filter::DropShadow { spread, .. } => spread != 0.0,
+        _ => false,
+    }
+}
+
+/// Writes `f`, for which [`needs_svg`] holds, as an SVG filter URL.
+pub(super) fn write_svg_function(f: &Filter, out: &mut String) {
     match *f {
         Filter::Matrix(m) => svg_url(out, |o| color_matrix(o, &m)),
         Filter::Dilate { x, y } => svg_url(out, |o| morphology(o, "SourceGraphic", false, x, y, "m")),
         Filter::Erode { x, y } => svg_url(out, |o| morphology(o, "SourceGraphic", true, x, y, "m")),
         Filter::DirectionalBlur { angle, blur } => svg_url(out, |o| directional_blur(o, blur, angle)),
-        Filter::DropShadow { x, y, blur, spread, color } if spread != 0.0 => svg_url(out, |o| {
+        Filter::DropShadow { x, y, blur, spread, color } => svg_url(out, |o| {
             morphology(o, "SourceAlpha", spread < 0.0, spread.abs(), spread.abs(), "m");
             o.push_str("%3CfeGaussianBlur in='m' stdDeviation='");
             num(o, blur);
@@ -106,7 +115,6 @@ pub(super) fn write_svg_function(f: &Filter, out: &mut String) -> bool {
             flood(o, color);
             o.push_str("%3CfeComposite in2='o' operator='in' result='s'/%3E%3CfeMerge%3E%3CfeMergeNode in='s'/%3E%3CfeMergeNode in='SourceGraphic'/%3E%3C/feMerge%3E");
         }),
-        _ => return false,
+        _ => debug_assert!(false, "{f:?} is a CSS function"),
     }
-    true
 }

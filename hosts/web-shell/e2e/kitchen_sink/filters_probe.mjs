@@ -51,6 +51,18 @@ try {
   await new Promise((r) => setTimeout(r, 900));
   await shot("05-all-but-blur");
   log("scrub filter at 0:", await css("ks-filter-scrub-tile", "filter"));
+  log("sticker filter:", await css("ks-filter-sticker", "filter"));
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-filter-sticker"]').scrollIntoView({block: 'center'})`);
+  await new Promise((r) => setTimeout(r, 300));
+  await shot("06-sticker");
+  await clickElement(cdp, findByTestId("ks-filter-motion"), "motion");
+  await new Promise((r) => setTimeout(r, 200));
+  log("motion mid filter:", await css("ks-filter-tile", "filter"));
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-filter-tile"]').scrollIntoView({block: 'center'})`);
+  await shot("07-motion-mid");
+  await new Promise((r) => setTimeout(r, 900));
+  log("motion end filter:", await css("ks-filter-tile", "filter"));
+  await shot("08-motion-end");
 } finally {
   await stopChrome(chrome);
   server.close();
