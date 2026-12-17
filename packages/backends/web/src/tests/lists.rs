@@ -3,7 +3,8 @@
 //! escaping of marker templates.
 
 use super::*;
-use crate::css::list::{write_css_string, write_marker_content};
+use crate::css::list::write_marker_content;
+use crate::css::text::write_css_string;
 use nativeview_tables::tables::list_marker::InheritedListStyle;
 use nativeview_tables::tables::{GeneratedText, ListStylePosition, ListStyleType};
 

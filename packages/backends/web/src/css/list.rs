@@ -14,6 +14,7 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::list_marker::{
     is_counted_list_item, marker_parts, resolve_inherited_list_style, InheritedListStyle,
 };
+use crate::css::text::write_css_string;
 use crate::css::values::WriteCss;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, ListStylePosition, ListStyleType, MarkerPart, Typography,
@@ -163,25 +164,3 @@ fn write_marker_color(color: Option<ColorRgba>, out: &mut String) {
     out.push(';');
 }
 
-/// A CSS `<string>`: quotes, backslashes and control characters escaped (`\a ` = newline).
-pub(crate) fn write_css_string(text: &str, out: &mut String) {
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 || c == '\u{7f}' => {
-                const HEX: &[u8; 16] = b"0123456789abcdef";
-                let v = c as usize;
-                out.push('\\');
-                if v >= 16 {
-                    out.push(char::from(HEX[v >> 4]));
-                }
-                out.push(char::from(HEX[v & 15]));
-                out.push(' ');
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}

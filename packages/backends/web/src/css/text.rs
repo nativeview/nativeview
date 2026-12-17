@@ -1,7 +1,11 @@
 //! Text declaration writers shared by the stylesheet, patch and inline paths: `font-style`,
-//! `text-transform`, `text-decoration-line`, `user-select`, and the `font-family` guard.
+//! `text-transform`, `text-decoration-line`, `user-select`, the line clamp with its
+//! `text-overflow`, CSS strings, and the `font-family` guard.
 
-use nativeview_tables::tables::{FontStyle, TextDecoration, UserSelect};
+use core::num::NonZeroU16;
+
+use nativeview_abi::num::write_u64;
+use nativeview_tables::tables::{FontStyle, TextDecoration, TextOverflow, UserSelect};
 
 use super::Keyword;
 
@@ -61,6 +65,72 @@ pub fn write_user_select_css(mode: UserSelect, out: &mut String) {
     out.push_str(";-webkit-user-select:");
     out.push_str(kw);
     out.push(';');
+}
+
+/// A CSS `<string>`: quotes, backslashes and control characters escaped (`\a ` = newline).
+pub(crate) fn write_css_string(text: &str, out: &mut String) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let v = c as usize;
+                out.push('\\');
+                if v >= 16 {
+                    out.push(char::from(HEX[v >> 4]));
+                }
+                out.push(char::from(HEX[v & 15]));
+                out.push(' ');
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// Emits the line clamp `max_lines` and its `text-overflow` mark.
+///
+/// One `nowrap` line clips with standard `text-overflow` (`-webkit-line-clamp: 1` with `nowrap`
+/// breaks in Chromium). A custom token is written after an `ellipsis` fallback: browsers without
+/// `text-overflow: <string>` (Chromium) drop the declaration they cannot parse and keep the
+/// ellipsis. Wrapping text clamps with `-webkit-line-clamp`, which always draws an ellipsis, so
+/// there a token falls back to the ellipsis; `clip` instead caps the height at `max_lines`
+/// line heights (`lh`).
+pub(crate) fn write_line_clamp_css(
+    max_lines: NonZeroU16,
+    nowrap: bool,
+    overflow: TextOverflow,
+    token: &str,
+    out: &mut String,
+) {
+    if max_lines.get() == 1 && nowrap {
+        out.push_str("display:block;overflow:hidden;");
+        write_text_overflow_css(overflow, token, out);
+    } else if overflow == TextOverflow::Clip || (overflow == TextOverflow::Token && token.is_empty()) {
+        out.push_str("display:block;overflow:hidden;max-height:");
+        write_u64(out, u64::from(max_lines.get()));
+        out.push_str("lh;");
+    } else {
+        out.push_str("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:");
+        write_u64(out, u64::from(max_lines.get()));
+        out.push(';');
+    }
+}
+
+/// Emits `text-overflow` for `overflow` (a token after its `ellipsis` fallback; an empty token
+/// clips).
+pub(crate) fn write_text_overflow_css(overflow: TextOverflow, token: &str, out: &mut String) {
+    match overflow {
+        TextOverflow::Ellipsis => out.push_str("text-overflow:ellipsis;"),
+        TextOverflow::Token if !token.is_empty() => {
+            out.push_str("text-overflow:ellipsis;text-overflow:");
+            write_css_string(token, out);
+            out.push(';');
+        }
+        TextOverflow::Clip | TextOverflow::Token => out.push_str("text-overflow:clip;"),
+    }
 }
 
 /// Validates a CSS `font-family` list against CSS injection, comments, unbalanced quotes, and

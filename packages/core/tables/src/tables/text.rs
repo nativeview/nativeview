@@ -317,6 +317,33 @@ pub fn resolve_inherited_font_variations(
     nativeview_store::ResourceId::NONE
 }
 
+/// Resolves the inherited `(text_overflow, text_overflow_token)` of `id` by walking up the
+/// ancestor chain (0-alloc; `(Ellipsis, "")` when no ancestor sets them).
+#[inline]
+pub fn resolve_inherited_text_overflow(
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
+) -> (TextOverflow, &str) {
+    let (mut mode, mut token) = (None, None);
+    let mut cur = Some(id);
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        let Some(n) = cur else { break };
+        if let Some(row) = store.try_row::<Typography>(n) {
+            if mode.is_none() && row.is_text_overflow_explicit() {
+                mode = Some(row.text_overflow());
+            }
+            if token.is_none() && row.is_text_overflow_token_explicit() {
+                token = Some(store.text(row.text_overflow_token_span()));
+            }
+            if mode.is_some() && token.is_some() {
+                break;
+            }
+        }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    (mode.unwrap_or_default(), token.unwrap_or(""))
+}
+
 /// Resolves inherited `(font_size, font_weight)` for `id`, falling back to
 /// `(default_font_size, default_font_weight)` when neither `id` nor any ancestor sets them.
 #[inline]

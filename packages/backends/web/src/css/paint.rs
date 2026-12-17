@@ -11,7 +11,7 @@ use nativeview_tables::tables::{
     Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
     OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
     TextContent, Transform, Typography, Visibility, Visual, WhiteSpace,
-    WordBreak,
+    WordBreak, resolve_inherited_text_overflow,
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
@@ -23,8 +23,8 @@ use crate::css::box_shape::{
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
 use super::text::{
-    is_safe_font_family, write_font_style_css, write_text_decoration_css, write_text_transform_css,
-    write_user_select_css,
+    is_safe_font_family, write_font_style_css, write_line_clamp_css, write_text_decoration_css,
+    write_text_overflow_css, write_text_transform_css, write_user_select_css,
 };
 
 pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &mut String) {
@@ -455,15 +455,14 @@ pub(super) fn write_visual_and_typography_css(
         if t.is_text_transform_explicit() {
             write_text_transform_css(t.text_transform(), out);
         }
-        // Single-line `NoWrap` uses standard ellipsis (`-webkit-line-clamp:1` + `nowrap` breaks in Chromium).
-        if t.is_max_lines_explicit() && let Some(max_lines) = t.max_lines() {
-            if max_lines.get() == 1 && t.is_white_space_explicit() && t.white_space() == WhiteSpace::NoWrap {
-                out.push_str("display:block;overflow:hidden;text-overflow:ellipsis;");
-            } else {
-                out.push_str("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:");
-                write_u64(out, u64::from(max_lines.get()));
-                out.push(';');
-            }
+        let clamp = t.max_lines().filter(|_| t.is_max_lines_explicit());
+        if let Some(max_lines) = clamp {
+            let nowrap = t.is_white_space_explicit() && t.white_space() == WhiteSpace::NoWrap;
+            let (overflow, token) = resolve_inherited_text_overflow(store, id);
+            write_line_clamp_css(max_lines, nowrap, overflow, token, out);
+        } else if t.is_text_overflow_explicit() || t.is_text_overflow_token_explicit() {
+            let (overflow, token) = resolve_inherited_text_overflow(store, id);
+            write_text_overflow_css(overflow, token, out);
         }
         if t.is_user_select_explicit() {
             write_user_select_css(t.user_select(), out);

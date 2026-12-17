@@ -20,7 +20,7 @@ pub mod patch;
 mod resolved_style;
 pub mod state;
 pub mod stylesheet;
-mod text;
+pub(crate) mod text;
 #[cfg(target_arch = "wasm32")] pub(crate) mod stylesheet_wasm;
 pub(crate) mod tokens;
 mod values;
