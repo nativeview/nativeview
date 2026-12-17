@@ -365,14 +365,14 @@ impl TypedStyle {
             overrides,
         );
         self.apply_tail_scalars(tx, node, overrides);
+        if !self.extension.is_empty() {
+            self.apply_extensions_initial(tx, node, overrides);
+        }
         let Some(ref extra) = self.extra else {
             return;
         };
         if let Some(hook) = extra.layout_ext_hook.0 {
             hook(self, None, None, tx, node, overrides, EXT_PHASE_GRID);
-        }
-        if !extra.extension.is_empty() {
-            self.apply_extensions_initial(tx, node, overrides);
         }
         if let Some(ref cname) = extra.container_name {
             tx.edit::<nativeview_tables::tables::Responsive>(node)
@@ -427,6 +427,9 @@ impl TypedStyle {
             overrides,
         );
         self.apply_tail_scalars(tx, node, overrides);
+        if !self.extension.is_empty() {
+            self.apply_extensions_diff(prev, prev_overrides, tx, node, overrides);
+        }
         let Some(ref extra) = self.extra else {
             return;
         };
@@ -440,9 +443,6 @@ impl TypedStyle {
                 overrides,
                 EXT_PHASE_GRID,
             );
-        }
-        if !extra.extension.is_empty() {
-            self.apply_extensions_diff(prev, prev_overrides, tx, node, overrides);
         }
         if let Some(ref cname) = extra.container_name
             && !prev.is_some_and(|p| p.container_name_value() == Some(cname.as_ref()))

@@ -52,6 +52,9 @@ impl TypedStyle {
         }
 
         let ov_extra = overrides.map_or(0, |o| o.extra);
+        if !self.extension.is_empty() {
+            self.clear_extensions_diff(next, tx, node, overrides);
+        }
         let ex = self.extra.as_deref();
         if let Some(e) = ex {
             if e.overscroll_behavior_x.is_some()
@@ -60,9 +63,6 @@ impl TypedStyle {
                 || e.fading_edge_length.is_some()
             {
                 self.clear_scroll_diff(next, tx, node, ov_extra);
-            }
-            if !e.extension.is_empty() {
-                self.clear_extensions_diff(next, tx, node, overrides);
             }
             if e.transform.is_some()
                 && next.is_none_or(|n| n.transform_value().is_none())

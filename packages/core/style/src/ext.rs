@@ -244,13 +244,13 @@ impl TypedStyle {
     /// Returns `true` when at least one [`StyleExtension`] is currently attached.
     #[inline]
     pub fn has_extension(&self) -> bool {
-        self.extra.as_deref().is_some_and(|e| !e.extension.is_empty())
+        !self.extension.is_empty()
     }
 
     /// Number of distinct [`StyleExtension`] entries currently attached.
     #[inline]
     pub fn extension_count(&self) -> usize {
-        self.extra.as_deref().map_or(0, |e| e.extension.len())
+        self.extension.len()
     }
 
     /// Borrows the attached [`StyleExtension`] of concrete type `T`, if present.
@@ -260,9 +260,7 @@ impl TypedStyle {
         reason = "generic TypedStyle extension accessor: runs only when a style carries an opt-in module extension"
     )]
     pub fn extension<T: StyleExtension>(&self) -> Option<&T> {
-        self.extra
-            .as_deref()?
-            .extension
+        self.extension
             .find_by_type_id(TypeId::of::<T>())?
             .0
             .as_any()
@@ -273,7 +271,7 @@ impl TypedStyle {
     /// without disturbing other attached extension types.
     pub fn extension_mut<T: StyleExtension + Default>(&mut self) -> &mut T {
         let tid = TypeId::of::<T>();
-        let extension = &mut self.extra_mut().extension;
+        let extension = &mut self.extension;
         match &*extension {
             StyleExtensions::Empty => {
                 *extension = StyleExtensions::One(StyleExtensionBox(Arc::new(T::default())));
@@ -320,15 +318,12 @@ impl TypedStyle {
 
     /// Removes the attached [`StyleExtension`] of concrete type `T`, returning `true` if present.
     pub fn remove_extension<T: StyleExtension>(&mut self) -> bool {
-        let Some(ref mut extra) = self.extra else {
-            return false;
-        };
         let tid = TypeId::of::<T>();
-        match &mut extra.extension {
+        match &mut self.extension {
             StyleExtensions::Empty => false,
             StyleExtensions::One(b) => {
                 if b.ext_type_id() == tid {
-                    extra.extension = StyleExtensions::Empty;
+                    self.extension = StyleExtensions::Empty;
                     true
                 } else {
                     false
@@ -341,7 +336,7 @@ impl TypedStyle {
                 };
                 if arc_v.len() == 2 {
                     // Collapse directly to `One` without cloning the `Vec` only to drop it.
-                    let remaining = match core::mem::take(&mut extra.extension) {
+                    let remaining = match core::mem::take(&mut self.extension) {
                         StyleExtensions::Many(arc) => match Arc::try_unwrap(arc) {
                             Ok(mut v) => {
                                 v.remove(pos);
@@ -351,7 +346,7 @@ impl TypedStyle {
                         },
                         _ => unreachable!(),
                     };
-                    extra.extension = StyleExtensions::One(remaining);
+                    self.extension = StyleExtensions::One(remaining);
                     return true;
                 }
                 Arc::make_mut(arc_v).remove(pos);
@@ -361,45 +356,37 @@ impl TypedStyle {
     }
 
     pub(crate) fn clear_extension_color_channels(&mut self, channels: u8) {
-        if channels == 0 {
+        if channels == 0 || self.extension.is_empty() {
             return;
         }
-        let Some(ref mut extra) = self.extra else {
-            return;
-        };
-        if extra.extension.is_empty() {
-            return;
-        }
-        match &mut extra.extension {
+        match &mut self.extension {
             StyleExtensions::Empty => {}
             StyleExtensions::One(ext) => {
                 if !ext.make_mut().clear_color_channels(channels) {
-                    extra.extension = StyleExtensions::Empty;
+                    self.extension = StyleExtensions::Empty;
                 }
             }
             StyleExtensions::Many(arc_v) => {
                 let v = Arc::make_mut(arc_v);
                 v.retain_mut(|ext| ext.make_mut().clear_color_channels(channels));
-                extra.extension.normalize_many();
+                self.extension.normalize_many();
             }
         }
     }
 
     pub(crate) fn merge_extension(&mut self, other: &TypedStyle, other_sm: u16) {
-        let self_empty = !self.has_extension();
-        let other_ext = other.extra.as_deref().map(|e| &e.extension);
-        let other_empty = other_ext.is_none_or(StyleExtensions::is_empty);
+        let self_empty = self.extension.is_empty();
+        let other_empty = other.extension.is_empty();
         if self_empty && other_empty {
             return;
         }
         let channels = color_channels_from_style_mask(other_sm);
         if self_empty {
-            if let Some(oe) = other_ext {
-                self.extra_mut().extension = oe.clone();
-            }
+            self.extension = other.extension.clone();
             return;
         }
-        let self_ext = &mut self.extra_mut().extension;
+        let self_ext = &mut self.extension;
+        let other_ext = Some(&other.extension);
         if other_empty {
             if channels == 0 {
                 return;

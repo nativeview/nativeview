@@ -32,13 +32,13 @@ fn merge_propagates_overlay_radius_and_curve_into_rect_border_shape() {
     );
 
     // Overlay without radius/curve leaves the shape untouched; an overlay shape replaces it.
-    assert_eq!(base.clone().merged(&TypedStyle::new().opacity(0.5)).border_shape, base.border_shape);
+    assert_eq!(base.clone().merged(&TypedStyle::new().opacity(0.5)).border_shape_value(), base.border_shape_value());
     let replaced = base.clone().merged(&TypedStyle::new().border_shape(BoxShape::Capsule).radius(3.0));
-    assert_eq!(replaced.border_shape, Some(BoxShape::Capsule));
+    assert_eq!(replaced.border_shape_value(), Some(&BoxShape::Capsule));
 
     // Non-rect inherited shapes are not rewritten by a radius overlay.
     let capsule = TypedStyle::new().border_shape(BoxShape::Capsule);
-    assert_eq!(capsule.merged(&TypedStyle::new().radius(4.0)).border_shape, Some(BoxShape::Capsule));
+    assert_eq!(capsule.merged(&TypedStyle::new().radius(4.0)).border_shape_value(), Some(&BoxShape::Capsule));
 }
 
 /// The `border_shape` a node's first state rule stages after `style` is applied to a live store.

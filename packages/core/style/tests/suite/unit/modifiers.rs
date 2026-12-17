@@ -405,7 +405,7 @@ fn typed_style_element_anchoring_scope_fill_and_fallback_roundtrip() {
 
     // Merge overrides individual anchor fields cleanly.
     let merged = s1.clone().merged(&TypedStyle::new().anchor_fill_width().anchor_offset(12.0));
-    let ma = merged.anchor.as_deref().unwrap();
+    let ma = merged.anchor_value().unwrap();
     assert_eq!(ma.anchor_name.as_deref(), Some("active-tab"));
     assert_eq!(ma.anchor_size_match, Some(AnchorSizeMatch::Width));
     assert_eq!(ma.anchor_offset_px, Some(12.0));

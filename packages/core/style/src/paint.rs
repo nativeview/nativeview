@@ -92,8 +92,11 @@ impl TypedStyle {
     pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
         self.style.corner_curve = curve;
         self.style_mask |= S_CORNER_CURVE;
-        if let Some(ref mut extra) = self.extra
-            && let Some(BoxShape::Rect { ref mut corners }) = extra.border_shape
+        if self
+            .extra
+            .as_deref()
+            .is_some_and(|e| matches!(e.border_shape, Some(BoxShape::Rect { .. })))
+            && let Some(BoxShape::Rect { ref mut corners }) = self.extra_mut().border_shape
         {
             let kind = corner_kind_for_curve(curve);
             for c in corners.iter_mut() {
@@ -194,7 +197,11 @@ impl TypedStyle {
     }
 
     fn take_or_promote_border_shape(&mut self) -> BoxShape {
-        let shape = self.extra.as_deref_mut().and_then(|e| e.border_shape.take());
+        let shape = if self.extra.as_deref().is_some_and(|e| e.border_shape.is_some()) {
+            self.extra_mut().border_shape.take()
+        } else {
+            None
+        };
         RuleBase { shape: shape.as_ref(), ..self.rule_base() }.to_shape()
     }
 

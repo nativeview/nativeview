@@ -38,18 +38,18 @@ fn rule_lists(style: &TypedStyle) -> Vec<(Option<FilterList>, Option<FilterList>
 #[test]
 fn builders_upsert_in_slot_order() {
     let s = TypedStyle::new().sepia(1.0).blur(4.0).drop_shadow(0.0, 2.0, 3.0, ColorRgba::BLACK).blur(6.0);
-    let kinds: Vec<_> = s.filter.as_deref().unwrap().as_slice().iter().map(Filter::kind).collect();
+    let kinds: Vec<_> = s.filter_value().unwrap().as_slice().iter().map(Filter::kind).collect();
     use nativeview_tables::filter::FilterKind::*;
     assert_eq!(kinds, [Blur, Sepia, DropShadow]);
-    assert_eq!(s.filter.as_deref().unwrap().as_slice()[0], Filter::Blur(6.0));
+    assert_eq!(s.filter_value().unwrap().as_slice()[0], Filter::Blur(6.0));
     let b = TypedStyle::new().backdrop_saturate(1.8).backdrop_blur(16.0).backdrop_opacity(0.5);
     assert_eq!(
-        b.backdrop_filter.as_deref().unwrap().as_slice(),
+        b.backdrop_filter_value().unwrap().as_slice(),
         &[Filter::Blur(16.0), Filter::Opacity(0.5), Filter::Saturate(1.8)]
     );
     // Content opacity filter is distinct from the layer opacity.
     let o = TypedStyle::new().filter_opacity(0.3).opacity(0.9);
-    assert_eq!(o.filter.as_deref().unwrap().as_slice(), &[Filter::Opacity(0.3)]);
+    assert_eq!(o.filter_value().unwrap().as_slice(), &[Filter::Opacity(0.3)]);
     assert_eq!(o.style().opacity, 0.9);
 }
 
@@ -94,9 +94,9 @@ fn restyle_drops_and_replaces_lists() {
 fn merge_overlays_whole_lists() {
     let base = TypedStyle::new().blur(4.0).sepia(1.0);
     let merged = base.clone().merged(&TypedStyle::new().invert(1.0));
-    assert_eq!(merged.filter.as_deref().unwrap().as_slice(), &[Filter::Invert(1.0)]);
+    assert_eq!(merged.filter_value().unwrap().as_slice(), &[Filter::Invert(1.0)]);
     let kept = base.clone().merged(&TypedStyle::new().opacity(0.5));
-    assert_eq!(kept.filter, base.filter);
+    assert_eq!(kept.filter_value(), base.filter_value());
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn state_rules_edit_the_base_list() {
     assert_eq!(lists[0].0.unwrap().as_slice(), &[Filter::Blur(8.0), Filter::Grayscale(1.0)]);
     assert_eq!(lists[0].1, None, "the rule leaves the backdrop untouched");
     // The base list is a prefix of the hover list: they interpolate (padding rule).
-    let base = *style.filter.as_deref().unwrap();
+    let base = *style.filter_value().unwrap();
     assert!(base.interpolates_with(&lists[0].0.unwrap()));
 
     // Builder order does not matter: a base set after the rule still applies.

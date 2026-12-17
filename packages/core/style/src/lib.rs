@@ -239,8 +239,9 @@ pub struct TypedStyle {
     /// Inherited CSS `visibility` (`Visible`, `Hidden`, `Inherit`).
     pub visibility: Option<Visibility>,
     pub(crate) semantic_colors: SemanticColorBindings,
-    /// Boxed cold-path style properties (`None` for 0-alloc common styles).
-    pub extra: Option<Box<TypedStyleExtra>>,
+    pub(crate) extension: ext::StyleExtensions,
+    /// Shared cold-path style properties (`None` for 0-alloc common styles; `Arc` for 0-alloc clones).
+    pub extra: Option<Arc<TypedStyleExtra>>,
 }
 
 impl PartialEq for TypedStyle {
@@ -267,6 +268,7 @@ impl PartialEq for TypedStyle {
             && self.pointer_events == other.pointer_events
             && self.visibility == other.visibility
             && self.semantic_colors == other.semantic_colors
+            && self.extension == other.extension
             && match (&self.extra, &other.extra) {
                 (None, None) => true,
                 (Some(a), Some(b)) => a == b,
@@ -313,6 +315,7 @@ impl TypedStyle {
             pointer_events: None,
             visibility: None,
             semantic_colors: SemanticColorBindings::EMPTY,
+            extension: ext::StyleExtensions::Empty,
             extra: None,
         }
     }
@@ -382,7 +385,7 @@ impl TypedStyle {
 
     #[inline(never)]
     pub(crate) fn extra_mut(&mut self) -> &mut TypedStyleExtra {
-        self.extra.get_or_insert_with(Box::default)
+        Arc::make_mut(self.extra.get_or_insert_with(|| Arc::new(TypedStyleExtra::default())))
     }
 
     /// Read-only view of extended layout properties (mutate via builder methods so field masks

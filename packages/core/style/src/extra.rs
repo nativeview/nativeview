@@ -17,7 +17,6 @@ use nativeview_tables::tables::{
 use nativeview_tables::transform::Transform2D;
 
 use crate::apply::{ApplyLayoutExtFn, ApplyRulesFn};
-use crate::ext;
 use crate::pending_patch::{PendingContainerRule, PendingResponsiveRule, PendingStateRule};
 use crate::TextExt;
 
@@ -91,7 +90,6 @@ pub struct TypedStyleExtra {
     /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
     pub fading_edge_length: Option<f32>,
     pub(crate) layout_ext: Option<Arc<LayoutExt>>,
-    pub(crate) extension: ext::StyleExtensions,
     /// Explicit 2D affine transform (translate, scale, rotate, origin).
     pub transform: Option<Transform2D>,
     /// Gradient or multi-layer background fill overriding flat color.
@@ -137,7 +135,6 @@ impl TypedStyleExtra {
             && self.overflow_anchor.is_none()
             && self.fading_edge_length.is_none()
             && self.layout_ext.is_none()
-            && self.extension.is_empty()
             && self.transform.is_none()
             && self.background_fill.is_none()
             && self.clip_path.is_none()

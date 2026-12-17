@@ -24,7 +24,7 @@ struct PlaygroundCardSpec {
     badges: &'static [&'static str],
 }
 
-const PLAYGROUND_SPECS: [PlaygroundCardSpec; 10] = [
+const PLAYGROUND_SPECS: &[PlaygroundCardSpec] = &[
     PlaygroundCardSpec { id: "ui-playground", tab_label: "UI Kitchen Sink", title: "nativeview-ui Component Kitchen Sink", guide_route: "/docs/guides/ui-components", summary: "Interactive Button variants, Switch, Checkbox, Input, Tabs, Badge, and Toast notifications driven by nativeview_ui::Theme tokens.", badges: &["nativeview-ui", "WAI-ARIA", "Zero CSS"] },
     PlaygroundCardSpec { id: "theme-studio", tab_label: "ThemeStudio", title: "ThemeStudio & nv1:... Preset Codes", guide_route: "/docs/guides/styling", summary: "Live OKLCH preset, radius, accent, density, and PresentationPolicy editor with WCAG 2.1 / APCA contrast verification and Rust/TOML export.", badges: &["UiProvider", "OKLCH", "WCAG / APCA"] },
     PlaygroundCardSpec { id: "headless-forms", tab_label: "Headless Forms", title: "Headless Form Primitives (nativeview-primitives)", guide_route: "/docs/guides/primitives", summary: "Unstyled compound Field, NumberField, PinInput, TagInput, Combobox, Dropzone, and SelectionArea primitives.", badges: &["nativeview-primitives", "24 Primitives", "WAI-ARIA"] },
@@ -34,6 +34,7 @@ const PLAYGROUND_SPECS: [PlaygroundCardSpec; 10] = [
     PlaygroundCardSpec { id: "router-sandbox", tab_label: "Router Sandbox", title: "nativeview-router Stack, Tabs & Guard Sandbox", guide_route: "/docs/guides/routing", summary: "Test push/pop history stacks, declarative auth redirect guards, and modal overlays shared across Web History & native.", badges: &["nativeview-router", "Auth Guards", "Modals"] },
     PlaygroundCardSpec { id: "canvas-draw1", tab_label: "NV_DRAW1 Canvas", title: "NV_DRAW1 Vector Canvas", guide_route: "/docs/guides/canvas-draw1", summary: "Switch sparkline/bar/radial scenes, color palettes, and stroke widths compiled directly to binary NV_DRAW1 draw op buffers.", badges: &["NV_DRAW1", "Binary ABI", "Vector"] },
     PlaygroundCardSpec { id: "crdt-simulator", tab_label: "CRDT Sync", title: "Two-Peer Local-First CRDT Simulator", guide_route: "/docs/guides/local-first-crdt", summary: "Edit Peer A and Peer B offline while partitioned, then merge binary NvCrdtDelta packets across LwwRegister, PnCounter, and OrSet.", badges: &["NvCrdtDelta", "Local-First", "Binary Delta"] },
+    #[cfg(feature = "devtools")]
     PlaygroundCardSpec { id: "devtools-sandbox", tab_label: "DevTools", title: "Live NativeView DevTools & Runtime Plugins", guide_route: "/docs/guides/devtools", summary: "Inspect a live isolated app, edit styles in Elements, view Reactivity & A11y audits, and drive Theme & Env, Router, Console, and custom NV02 plugins.", badges: &["NV_DEVTOOLS", "NV02 Plugins", "MCP"] },
 ];
 

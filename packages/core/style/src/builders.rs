@@ -135,8 +135,11 @@ impl TypedStyle {
         let r = Self::sanitize(radius).max(0.0);
         self.style.border_radius = r;
         self.style_mask |= S_BORDER_RADIUS;
-        if let Some(ref mut extra) = self.extra
-            && let Some(crate::BoxShape::Rect { ref mut corners }) = extra.border_shape
+        if self
+            .extra
+            .as_deref()
+            .is_some_and(|e| matches!(e.border_shape, Some(crate::BoxShape::Rect { .. })))
+            && let Some(crate::BoxShape::Rect { ref mut corners }) = self.extra_mut().border_shape
         {
             for c in corners.iter_mut() {
                 c.radius = crate::DimCoord::px(r);

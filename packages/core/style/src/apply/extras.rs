@@ -333,9 +333,8 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        let Some(ref extra) = self.extra else { return; };
         let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
-        for ext in extra.extension.as_slice() {
+        for ext in self.extension.as_slice() {
             ext.0.apply_to_tx(None, tx, node, ov_channels);
         }
     }
@@ -349,15 +348,12 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        let Some(ref extra) = self.extra else { return; };
         let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
         let prev_ov_channels =
             prev_overrides.map_or(0, StyleOverrideMask::effective_color_channels);
         let newly_unmasked = prev_ov_channels & !ov_channels;
-        for ext in extra.extension.as_slice() {
-            let prev_match = prev
-                .and_then(|p| p.extra.as_deref())
-                .and_then(|p| p.extension.find_by_type_id(ext.ext_type_id()));
+        for ext in self.extension.as_slice() {
+            let prev_match = prev.and_then(|p| p.extension.find_by_type_id(ext.ext_type_id()));
             let same_ext_arc = prev_match.is_some_and(|pe| Arc::ptr_eq(&pe.0, &ext.0));
             if newly_unmasked != 0 || !same_ext_arc {
                 let prev_ext = if newly_unmasked != 0 {

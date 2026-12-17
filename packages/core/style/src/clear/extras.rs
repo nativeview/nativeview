@@ -113,16 +113,9 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        let Some(ref extra) = self.extra else {
-            return;
-        };
         let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
-        for ext in extra.extension.as_slice() {
-            if next.is_none_or(|n| {
-                n.extra
-                    .as_deref()
-                    .is_none_or(|ne| !ne.extension.contains_type_id(ext.ext_type_id()))
-            }) {
+        for ext in self.extension.as_slice() {
+            if next.is_none_or(|n| !n.extension.contains_type_id(ext.ext_type_id())) {
                 ext.0.clear_from(tx, node, ov_channels);
             }
         }

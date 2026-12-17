@@ -229,9 +229,9 @@ fn extract_doc_header(virtual_path: &str, text: &str) -> String {
         return text.to_owned();
     }
     let mut out = String::new();
-    let mut lines = text.lines();
-    let first = lines.next();
-    let body_start = if first.map(str::trim) == Some("---") {
+    let mut lines = text.lines().peekable();
+    if lines.peek().map(|l| l.trim()) == Some("---") {
+        let _ = lines.next();
         out.push_str("---\n");
         let mut closed = false;
         for line in lines.by_ref() {
@@ -242,16 +242,9 @@ fn extract_doc_header(virtual_path: &str, text: &str) -> String {
                 break;
             }
         }
-        closed
-    } else {
-        if let Some(line) = first {
-            out.push_str(line);
-            out.push('\n');
+        if !closed {
+            return out;
         }
-        true
-    };
-    if !body_start {
-        return out;
     }
     let mut saw_h1 = false;
     let mut saw_para = false;

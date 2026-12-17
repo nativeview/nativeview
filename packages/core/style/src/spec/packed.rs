@@ -399,7 +399,6 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
             || extra.overscroll_behavior_y.is_some()
             || extra.overflow_anchor.is_some()
             || extra.fading_edge_length.is_some()
-            || !extra.extension.is_empty()
             || extra.container_name.is_some()
             || extra.anchor.is_some()
             || extra.state_rules.as_ref().is_some_and(|r| !r.is_empty())
@@ -408,6 +407,9 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
         {
             pure = false;
         }
+    }
+    if !style.extension.is_empty() {
+        pure = false;
     }
 
     (patch, pure)

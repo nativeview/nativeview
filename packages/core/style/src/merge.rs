@@ -167,10 +167,16 @@ impl TypedStyle {
             }
         }
 
-        if let Some(ref other_ex) = other.extra {
+        if let Some(ref other_ex) = other.extra
+            && !other_ex.is_empty()
+        {
             self.merge_extra(other, other_ex, eff_dir);
-        } else if let Some(ref mut self_ex) = self.extra
-            && let Some(BoxShape::Rect { corners }) = &mut self_ex.border_shape
+        } else if self
+            .extra
+            .as_deref()
+            .is_some_and(|e| matches!(e.border_shape, Some(BoxShape::Rect { .. })))
+            && (other.style_mask.bits() & (S_BORDER_RADIUS | S_CORNER_CURVE) != 0)
+            && let Some(BoxShape::Rect { corners }) = &mut self.extra_mut().border_shape
         {
             let sm = other.style_mask.bits();
             for c in corners.iter_mut() {
