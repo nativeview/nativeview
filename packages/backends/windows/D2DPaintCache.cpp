@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 
 namespace nv::win {
 
@@ -26,6 +27,8 @@ namespace {
 
 /// Direct2D's Gaussian deviation ends at 250 DIPs; the morphology kernel at 100.
 constexpr float kMaxSigma = 250.0f;
+/// Graphs per node and filter kind drawn in one frame (main pass plus nested backdrop replays).
+constexpr size_t kMaxFilterUses = 8u;
 constexpr float kMaxKernel = 100.0f;
 
 /// `2r + 1` (a radius `r` window on each side), within Direct2D's kernel range.
@@ -85,7 +88,27 @@ ID2D1Image* D2DPaintCache::filter_output(ID2D1DeviceContext* dc, uint32_t node, 
                                          const Rect* crop) {
   if (dc == nullptr || input == nullptr || stages.empty()) return nullptr;
   NodeFilters& nf = filters_[node];
-  FilterGraph& g = backdrop ? nf.backdrop : nf.content;
+  FilterUses& uses = backdrop ? nf.backdrop : nf.content;
+  std::vector<FilterGraph>& pool = uses.graphs;
+  // An unused graph: built for `dc` and these stages, else one on `dc` to rebuild, else a new one
+  // (past the cap: the next unused one, rebuilt).
+  const auto unused = std::views::iota(uses.used, pool.size());
+  auto pick = std::ranges::find_if(unused, [&](size_t i) {
+    return pool[i].owner == dc && pool[i].output && std::ranges::equal(pool[i].stages, stages);
+  });
+  if (pick == unused.end()) pick = std::ranges::find_if(unused, [&](size_t i) { return pool[i].owner == dc; });
+  size_t at = pick != unused.end() ? *pick : pool.size();
+  if (at == pool.size()) {
+    if (pool.size() < kMaxFilterUses) {
+      pool.emplace_back();
+    } else if (uses.used < pool.size()) {
+      at = uses.used;
+    } else {
+      return nullptr;  // drawn kMaxFilterUses times this frame already
+    }
+  }
+  std::swap(pool[uses.used], pool[at]);
+  FilterGraph& g = pool[uses.used++];
   if (g.owner != dc || !std::ranges::equal(g.stages, stages) || !g.output) {
     g = FilterGraph{};
     const D2D1_BORDER_MODE border = backdrop ? D2D1_BORDER_MODE_HARD : D2D1_BORDER_MODE_SOFT;
@@ -189,11 +212,14 @@ ID2D1Image* D2DPaintCache::filter_output(ID2D1DeviceContext* dc, uint32_t node, 
   return g.output.Get();
 }
 
-void D2DPaintCache::release_filter_input(uint32_t node, bool backdrop) noexcept {
-  const auto it = filters_.find(node);
-  if (it == filters_.end()) return;
-  for (const auto& [effect, slot] : (backdrop ? it->second.backdrop : it->second.content).inputs) {
-    effect->SetInput(slot, nullptr);
+void D2DPaintCache::end_frame() noexcept {
+  for (auto& [node, nf] : filters_) {
+    for (FilterUses* uses : {&nf.content, &nf.backdrop}) {
+      for (size_t i = 0; i < uses->used; ++i) {
+        for (const auto& [effect, slot] : uses->graphs[i].inputs) effect->SetInput(slot, nullptr);
+      }
+      uses->used = 0u;
+    }
   }
 }
 

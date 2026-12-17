@@ -286,7 +286,6 @@ class Painter {
     if (!list) return;
     if (ID2D1Image* out = cache_.filter_output(dc_, n.id, false, n.filter, list.Get(), nullptr)) {
       dc_->DrawImage(out, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
-      cache_.release_filter_input(n.id, false);
     }
   }
 
@@ -328,7 +327,6 @@ class Painter {
         pop_clip(clip, axis);
       }
     }
-    cache_.release_filter_input(n.id, true);
   }
 
   ID2D1Geometry* rounded(const Rect& r, float radius) const {
@@ -624,6 +622,7 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   painter.paint_scene(brush);
   if (dirty != nullptr) rt->PopAxisAlignedClip();
   hr = rt->EndDraw();
+  cache.end_frame();
   brush->Release();
   cache.prune(tree);
   return hr;

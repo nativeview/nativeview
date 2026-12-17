@@ -1,7 +1,7 @@
 // Windows-only Direct2D `filter` / `backdrop_filter` pixels through the real painter: every stage
 // kind (blur, color matrix, drop shadow with spread, morphology, directional blur), effect graph
 // caching, a backdrop replay under an ancestor's rounded clip layer with clamped edges, and the
-// damage a backdrop filter spreads over.
+// damage a backdrop filter spreads over, and a filtered node drawn again by a backdrop's replay.
 #include "../d2d_offscreen.hpp"
 
 #include <array>
@@ -222,10 +222,44 @@ void test_backdrop_filter() {
   NV_CHECK(s.pixel(25, 60) == 0xFFFA0000u);              // outside: untouched
 }
 
+/// A content-filtered node under a backdrop filter is drawn twice per frame (the main pass and the
+/// backdrop's replay of the scene below), and Direct2D evaluates both draws only at playback: each
+/// use needs its own graph with its input still connected at `EndDraw`. Repaints across stage
+/// changes (a running `transition_filter`) keep succeeding.
+void test_filter_under_backdrop() {
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  place(w, 2u, 20.0f, 20.0f, 40.0f, 40.0f);  // red, blurred
+  w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 0, 0));
+  set_filter(w, 2u, 60u, {stage(NV_FILTER_STAGE_BLUR, {1.0f})});
+  place(w, 3u, 0.0f, 0.0f, 100.0f, 100.0f);  // glass inverting everything below it
+  set_filter(w, 3u, 61u, {stage(NV_FILTER_STAGE_MATRIX, {-1, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, -1, 0, 1, 0, 0, 0, 1, 0})},
+             /*backdrop=*/true);
+  const uint32_t kids[] = {2u, 3u};
+  w.set_children(1u, kids);
+  const auto host_owner = make_host(WinHostConfig{.width = 120.0f, .height = 120.0f});
+  NvWinHost& host = *host_owner;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  Offscreen s(120u, 120u);
+  for (int frame = 0; frame < 4; ++frame) {
+    set_filter(w, 2u, 60u, {stage(NV_FILTER_STAGE_BLUR, {1.0f + static_cast<float>(frame)})});
+    flush(host);
+    const Rect dirty{0.0f, 0.0f, 120.0f, 120.0f};
+    NV_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache,
+                                             frame % 2 == 0 ? nullptr : &dirty)));
+    NV_CHECK(close_to(s.pixel(40, 40), 0xFF00FFFFu, 3));  // red under the glass: inverted to cyan
+    NV_CHECK(close_to(s.pixel(90, 90), 0xFF000000u, 2));  // white under the glass: black
+    NV_CHECK(s.pixel(110, 110) == kWhite);                // outside the glass
+  }
+}
+
 }  // namespace
 
 void nv_test_win_direct2d_filters() {
   test_content_filter_stages();
   test_filter_follows_transform();
   test_backdrop_filter();
+  test_filter_under_backdrop();
 }

@@ -117,11 +117,14 @@ class D2DPaintCache {
   Microsoft::WRL::ComPtr<ID2D1CommandList> end_recording(uint32_t depth);
   /// Node `node`'s cached `filter` (or `backdrop` filter) effect graph for `stages`, fed `input`
   /// (cropped to `crop` first when given: a backdrop samples only the node's box) and drawable on
-  /// `dc` (`D2DFilter.cpp`). Borrowed; null when the graph cannot be built. Call
-  /// `release_filter_input` once drawn so the cache does not keep the recording alive.
+  /// `dc`. Direct2D evaluates a drawn graph only when the frame (or a recording holding it) plays
+  /// back, so each use within a frame gets its own graph, and inputs stay set until `end_frame`;
+  /// graphs are reused across frames per drawing context. Borrowed; null when unavailable.
   ID2D1Image* filter_output(ID2D1DeviceContext* dc, uint32_t node, bool backdrop,
                             std::span<const host::FilterStage> stages, ID2D1Image* input, const Rect* crop);
-  void release_filter_input(uint32_t node, bool backdrop) noexcept;
+  /// After the frame's `EndDraw`: unhooks the recordings from the filter graphs (so the cache does
+  /// not keep them alive) and starts the next frame's graph uses.
+  void end_frame() noexcept;
   /// Drops layouts, shadows and filter graphs of nodes `tree` no longer has.
   void prune(const NvWinVisualTree& tree);
   /// Drops everything (the target was lost or is being destroyed).
@@ -161,9 +164,14 @@ class D2DPaintCache {
     ID2D1Effect* crop = nullptr;                          // backdrops: the first effect
     Microsoft::WRL::ComPtr<ID2D1Image> output;
   };
+  /// A node's graphs of one kind; the first `used` were drawn this frame.
+  struct FilterUses {
+    std::vector<FilterGraph> graphs;
+    size_t used = 0u;
+  };
   struct NodeFilters {
-    FilterGraph content;
-    FilterGraph backdrop;
+    FilterUses content;
+    FilterUses backdrop;
   };
   void bind_target(ID2D1RenderTarget* rt) noexcept;
   /// A second context on `dc`'s device that records shadow shapes into command lists.
