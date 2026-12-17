@@ -30,12 +30,17 @@ enum class WinA11yActionKind : uint32_t {
 
 /// Direct2D paint context handed to `WinPaintComponent::paint(...)` in DFS z-order.
 struct WinPaintContext {
-  ID2D1RenderTarget* rt = nullptr;
+  ID2D1RenderTarget* rt = nullptr;  // where to draw (the frame's target, or a filter recording)
   ID2D1DeviceContext* dc = nullptr;
   ID2D1Factory* factory = nullptr;
   ID2D1SolidColorBrush* brush = nullptr;
   const DirectWriteTextMeasurer* text = nullptr;
   bool native_overlay_active = false;
+  /// The frame's render target. Inside a `filter` / `backdrop_filter` recording `rt` is a
+  /// recording context on the same device, which changes between frames: create and key cached
+  /// device resources (bitmaps) on `resource_target()` so they survive, and draw them on `rt`.
+  ID2D1RenderTarget* resource_rt = nullptr;
+  [[nodiscard]] ID2D1RenderTarget* resource_target() const noexcept { return resource_rt != nullptr ? resource_rt : rt; }
 };
 
 using WinPaintComponent = host::PaintComponent<WinPaintContext>;

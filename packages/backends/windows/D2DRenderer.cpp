@@ -341,24 +341,8 @@ class Painter {
 
   ID2D1Geometry* box_geometry(const Rect& r, float radius, bool continuous) const {
     if (!continuous || radius <= 0.0f) return rounded(r, radius);
-    ID2D1PathGeometry* pg = nullptr;
-    ID2D1GeometrySink* sink = nullptr;
-    if (factory_ == nullptr || FAILED(factory_->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sink))) {
-      if (pg != nullptr) pg->Release();
-      return rounded(r, radius);
-    }
-    host::emit_continuous_rrect(
-        r.x, r.y, r.width, r.height, radius,
-        [&](float x, float y) { sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED); },
-        [&](float x, float y) { sink->AddLine(D2D1::Point2F(x, y)); },
-        [&](float c1x, float c1y, float c2x, float c2y, float x, float y) {
-          sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(c1x, c1y), D2D1::Point2F(c2x, c2y), D2D1::Point2F(x, y)));
-        },
-        [&]() { sink->EndFigure(D2D1_FIGURE_END_CLOSED); });
-    const HRESULT hr = sink->Close();
-    sink->Release();
-    if (FAILED(hr)) { pg->Release(); return rounded(r, radius); }
-    return pg;
+    if (ID2D1PathGeometry* pg = d2d_internal::build_continuous_rrect_geometry(factory_, r, radius)) return pg;
+    return rounded(r, radius);
   }
 
   Layer push_fade_layer(const Rect& r, const host::FadingEdgeStops& st, bool horiz) {
@@ -520,7 +504,7 @@ class Painter {
     D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
     rt_->GetTransform(&prev);
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(content.x, content.y) * prev);
-    WinPaintContext ctx{rt_, dc_, factory_, brush_, &text_, !offscreen_ && n.native_view.hwnd != nullptr};
+    WinPaintContext ctx{rt_, dc_, factory_, brush_, &text_, !offscreen_ && n.native_view.hwnd != nullptr, root_rt_};
     (void)tree_.components().paint_node(ctx, n.id, n.primary_slot, n.active_paint, layer,
                                         NvLayoutRect{0.0f, 0.0f, content.width, content.height});
     rt_->SetTransform(prev);

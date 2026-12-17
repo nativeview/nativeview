@@ -324,7 +324,7 @@ bool WinImagePaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
     if (it == tinted_keys_.end()) return false;
     key = it->second;
   }
-  ID2D1Bitmap* bmp = cache_.bitmap(ctx.rt, entry->source_view(), key, entry->tint);
+  ID2D1Bitmap* bmp = cache_.bitmap(ctx.resource_target(), entry->source_view(), key, entry->tint);
   if (bmp == nullptr) return false;
   const D2D1_SIZE_U px = bmp->GetPixelSize();
   const D2D1_SIZE_F dip = bmp->GetSize();

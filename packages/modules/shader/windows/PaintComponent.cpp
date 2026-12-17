@@ -139,7 +139,7 @@ bool WinShaderPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node
   const shader_cxx::ShaderPaintState::Entry* entry = state_.find(node_id);
   if (entry == nullptr) return false;
 
-  bind_target(ctx.rt);
+  bind_target(ctx.resource_target());
 
   FLOAT dpi_x = 96.0f;
   FLOAT dpi_y = 96.0f;
@@ -165,7 +165,7 @@ bool WinShaderPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node
   if (ID2D1Bitmap** hit = cache_.find(key); hit != nullptr) {
     bmp = *hit;
   } else {
-    ID2D1Bitmap* created = rasterize_bitmap(ctx.rt, *entry, rw, rh, shader_cxx::dequantize_time_s(qtime), scale);
+    ID2D1Bitmap* created = rasterize_bitmap(ctx.resource_target(), *entry, rw, rh, shader_cxx::dequantize_time_s(qtime), scale);
     if (created == nullptr) return false;
     const size_t byte_cost = static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4u;
     if (byte_cost <= cache_.max_bytes()) {

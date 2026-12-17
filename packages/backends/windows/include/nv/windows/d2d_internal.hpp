@@ -70,6 +70,33 @@ namespace nv::win::d2d_internal {
   return brush;
 }
 
+/// `r` with continuous (squircle) corners of `radius` (`host::emit_continuous_rrect`, the curve of
+/// `NV_CORNER_CURVE_CONTINUOUS`). Caller owns the result; null on failure.
+[[nodiscard]] inline ID2D1PathGeometry* build_continuous_rrect_geometry(ID2D1Factory* factory, const Rect& r,
+                                                                        float radius) {
+  ID2D1PathGeometry* pg = nullptr;
+  ID2D1GeometrySink* sink = nullptr;
+  if (factory == nullptr || FAILED(factory->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sink))) {
+    if (pg != nullptr) pg->Release();
+    return nullptr;
+  }
+  host::emit_continuous_rrect(
+      r.x, r.y, r.width, r.height, radius,
+      [&](float x, float y) { sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED); },
+      [&](float x, float y) { sink->AddLine(D2D1::Point2F(x, y)); },
+      [&](float c1x, float c1y, float c2x, float c2y, float x, float y) {
+        sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(c1x, c1y), D2D1::Point2F(c2x, c2y), D2D1::Point2F(x, y)));
+      },
+      [&]() { sink->EndFigure(D2D1_FIGURE_END_CLOSED); });
+  const HRESULT hr = sink->Close();
+  sink->Release();
+  if (FAILED(hr)) {
+    pg->Release();
+    return nullptr;
+  }
+  return pg;
+}
+
 /// Builds an `ID2D1PathGeometry` from flat `nv.res.box_shape` bytes anchored at `r` with
 /// concentric `inset_px` (`> 0` shrinks inward, `< 0` expands outward). Caller owns the returned
 /// COM pointer (`Release()`). Returns `nullptr` on empty, invalid, or collapsed shapes.
