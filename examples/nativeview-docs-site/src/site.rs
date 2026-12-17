@@ -1,6 +1,7 @@
 //! Embedded build-time `docs/content/` loader, shared `CUSTOM_ROUTES` registry, and official
 //! `DocsSiteConfig` for `native-view-engine`.
 
+use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 
 use nativeview_docs::{DocsNavSection, DocsSiteConfig};
@@ -117,12 +118,48 @@ pub fn custom_route_meta(route: &str) -> Option<&'static CustomRouteMeta> {
     CUSTOM_ROUTES.iter().find(|r| r.route == norm)
 }
 
+fn embedded_docs_raw() -> &'static str {
+    static RAW: OnceLock<String> = OnceLock::new();
+    RAW.get_or_init(|| {
+        let mut out = Vec::with_capacity(EMBEDDED_DOCS_RAW_LEN);
+        let mut decoder = flate2::read::DeflateDecoder::new(EMBEDDED_DOCS_BLOB_DEFLATE);
+        decoder
+            .read_to_end(&mut out)
+            .expect("decompress embedded docs blob");
+        String::from_utf8(out).expect("embedded docs blob is valid UTF-8")
+    })
+    .as_str()
+}
+
+/// Returns the decompressed content of a single embedded docs file by virtual path, cached on
+/// first access.
+pub fn embedded_doc(virtual_path: &str) -> Option<&'static str> {
+    let idx = EMBEDDED_DOCS_INDEX
+        .binary_search_by_key(&virtual_path, |&(p, _, _)| p)
+        .ok()?;
+    let &(_, offset, len) = &EMBEDDED_DOCS_INDEX[idx];
+    let start = offset as usize;
+    let end = start + len as usize;
+    embedded_docs_raw().get(start..end)
+}
+
+/// Iterates over every embedded `(virtual_path, content)` pair, decompressing the compact
+/// build-time blob once on first access.
+pub fn embedded_docs_files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let raw = embedded_docs_raw();
+    EMBEDDED_DOCS_INDEX.iter().map(move |&(path, offset, len)| {
+        let start = offset as usize;
+        let end = start + len as usize;
+        (path, &raw[start..end])
+    })
+}
+
 /// Build an in-memory [`SiteSource`] from all build-time embedded `docs/content/` files.
 ///
 /// Performs zero runtime filesystem I/O, working identically on WASM, iOS, Android, and desktop.
 pub fn embedded_site_source() -> SiteSource {
     let mut source = SiteSource::new();
-    for &(rel_path, content) in EMBEDDED_DOCS_FILES {
+    for (rel_path, content) in embedded_docs_files() {
         source.insert(rel_path, content);
     }
     source

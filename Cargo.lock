@@ -5638,6 +5638,7 @@ dependencies = [
 name = "nativeview-docs-site"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "js-sys",
  "nativeview-abi",
  "nativeview-accessibility",

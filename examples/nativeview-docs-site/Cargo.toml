@@ -89,6 +89,7 @@ nativeview-charts = { workspace = true }
 nativeview-checkbox-web = { workspace = true, optional = true }
 nativeview-color-picker-web = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
+flate2 = { workspace = true }
 nativeview-hash = { workspace = true }
 nativeview-i18n = { version = "=0.1.0", path = "../../packages/framework/i18n", default-features = false, features = ["builtin-fallback"] }
 nativeview-tables = { workspace = true }
@@ -153,6 +154,7 @@ nativeview-web-pack = { workspace = true, features = ["bundle"] }
 serde_json = { workspace = true }
 
 [build-dependencies]
+flate2 = { workspace = true }
 nativeview-bench-schema = { workspace = true }
 nativeview-mdx = { workspace = true, features = ["highlight-full"] }
 nativeview-progress-schema = { workspace = true }

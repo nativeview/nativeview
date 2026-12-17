@@ -143,14 +143,27 @@ fn every_docs_content_file_is_embedded() {
                     .expect("under content root");
                 let rel = rel.to_string_lossy().replace('\\', "/");
                 assert!(
-                    embedded.contains(&format!("\"/../../docs/content/{rel}\"")),
+                    embedded.contains(&format!("({rel:?}, ")),
                     "docs/content/{rel} is not embedded"
+                );
+                let expected = fs::read_to_string(&path).expect("read docs content file");
+                assert_eq!(
+                    nativeview_docs_site::embedded_doc(&rel),
+                    Some(expected.as_str()),
+                    "decompressed embedded_doc({rel:?}) mismatch"
                 );
                 count += 1;
             }
         }
     }
     assert!(count > 0, "docs/content has no embeddable files");
+    assert!(
+        nativeview_docs_site::EMBEDDED_DOCS_BLOB_DEFLATE.len()
+            < nativeview_docs_site::EMBEDDED_DOCS_RAW_LEN / 3,
+        "expected >3x compression on embedded docs blob (compressed={}, raw={})",
+        nativeview_docs_site::EMBEDDED_DOCS_BLOB_DEFLATE.len(),
+        nativeview_docs_site::EMBEDDED_DOCS_RAW_LEN,
+    );
 }
 
 #[test]
