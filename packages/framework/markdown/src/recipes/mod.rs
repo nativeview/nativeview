@@ -42,7 +42,7 @@ recipe! {
             paragraph: "w-full min-w-0",
             blockquote: "flex flex-row w-full min-w-0 gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border",
             blockquote_accent: "w-[3px] shrink-0 rounded-[2px] bg-info-text",
-            list: "flex flex-col w-full gap-2 px-1",
+            list: "flex flex-col w-full gap-2 pl-6 pr-1",
             list_item: "flex flex-row w-full items-start gap-2.5",
             list_marker: "font-semibold",
             inline_code: "px-1 py-[1px] rounded-sm bg-subtle border border-border",

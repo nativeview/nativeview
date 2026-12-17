@@ -11,7 +11,7 @@ use nativeview_mdx::{Block, Inline, ListItem};
 use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{Accessibility, AriaTriState, DebugId};
+use nativeview_tables::tables::{Accessibility, AriaRole, AriaTriState, DebugId};
 use nativeview_view::AnyView;
 
 use crate::rich_text_support::{ancestor_where, mount, press, text_node};
@@ -27,7 +27,11 @@ fn checkbox_for(store: &NodeStore, text: &str) -> NodeId {
             .is_some_and(|d| d.slot() == "md-list-item")
     })
     .unwrap_or_else(|| panic!("`{text}` inside a list item"));
-    store.children(item)[0]
+    *store
+        .children(item)
+        .iter()
+        .find(|&&c| store.try_row::<Accessibility>(c).is_some_and(|a| a.role() == Some(AriaRole::Checkbox)))
+        .expect("task checkbox")
 }
 
 fn checked(store: &NodeStore, id: NodeId) -> Option<AriaTriState> {

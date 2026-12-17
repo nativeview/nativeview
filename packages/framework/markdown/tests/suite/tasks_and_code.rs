@@ -11,8 +11,8 @@ use nativeview_markdown::{
 use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, AriaTriState, DebugId, Interaction, Overflow, Scroll, ScrollAxes,
-    UserSelect, Visual,
+    Accessibility, AriaRole, AriaTriState, DebugId, Interaction, ListStyleType, Overflow, Scroll,
+    ScrollAxes, Typography, UserSelect, Visual,
 };
 
 use crate::rich_text_support::{
@@ -100,7 +100,9 @@ fn task_checkboxes_toggle_with_document_order_indices_via_press_and_keyboard() {
     let nested = checkbox(surface.store(), 2);
     key_down(&mut surface, nested, " ");
     let quoted = checkbox(surface.store(), 3);
+    // Checkboxes toggle on Space only (Enter submits forms on the web).
     key_down(&mut surface, quoted, "Enter");
+    key_down(&mut surface, quoted, " ");
     let callout = checkbox(surface.store(), 4);
     key_down(&mut surface, callout, "a");
     press(&mut surface, callout);
@@ -121,29 +123,38 @@ fn task_checkboxes_toggle_with_document_order_indices_via_press_and_keyboard() {
 }
 
 #[test]
-fn task_markers_stay_static_without_on_toggle_task() {
+fn tasks_are_read_only_checkboxes_without_on_toggle_task() {
     let (surface, _backend) = mount_markdown(TASKS);
     let store = surface.store();
     assert!(all_by_test_id(store, "md-task-checkbox-0").is_empty());
-    let checkbox_roles = dfs(store)
+    let checkboxes: Vec<NodeId> = dfs(store)
         .into_iter()
         .filter(|&id| {
             store
                 .try_row::<Accessibility>(id)
                 .is_some_and(|a| a.role() == Some(AriaRole::Checkbox))
         })
-        .count();
-    assert_eq!(checkbox_roles, 0);
-    let markers = by_slot(store, "md-list-marker");
-    assert_eq!(markers.len(), 7, "six task markers + one bullet");
-    for m in markers {
-        assert_eq!(own_user_select(store, m), UserSelect::None);
-        assert!(
-            store
-                .try_row::<Interaction>(m)
-                .is_none_or(|i| !i.focusable())
-        );
+        .collect();
+    assert_eq!(checkboxes.len(), 6, "one read-only checkbox per task");
+    for cb in checkboxes {
+        let inter = store.try_row::<Interaction>(cb);
+        assert!(inter.is_some_and(|i| i.disabled()), "static tasks cannot be toggled");
+        assert!(store.try_row::<Accessibility>(cb).unwrap().checked().is_some());
     }
+    // Every item keeps its engine marker; tasks switch it off (`list-none`), bullets keep it.
+    let items = by_slot(store, "md-list-item");
+    assert_eq!(items.len(), 7, "six tasks + one bullet");
+    let marker_styles: Vec<_> = items
+        .iter()
+        .map(|&li| {
+            let marker = store.children(li)[0];
+            assert!(store.try_row::<DebugId>(marker).is_some_and(|d| d.slot() == "md-list-marker"));
+            assert_eq!(own_user_select(store, marker), UserSelect::None);
+            store.try_row::<Typography>(li).map(|t| t.list_style_type())
+        })
+        .collect();
+    let none = Some(ListStyleType::None);
+    assert_eq!(marker_styles, [none, none, none, None, none, none, none]);
 }
 
 #[test]
@@ -353,3 +364,4 @@ impl Default for AppConfig {
         "non-web-dom build must emit 0 HtmlDataAttrs rows"
     );
 }
+

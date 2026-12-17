@@ -1,11 +1,14 @@
-//! Ordered / unordered lists and interactive GFM task checkboxes.
+//! Ordered / unordered lists and GFM task lists.
+//!
+//! Lists use the engine's list primitive: `<ol start>` / `<ul>` semantics, and markers the engine
+//! numbers (`list-decimal` / `list-disc`, accent marker color). Task items show a checkbox
+//! instead of a marker: interactive with `on_toggle_task`, read-only (disabled) otherwise.
 
-use nativeview_abi::ColorRgba;
 use nativeview_mdx::{Block, ListItem};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, UserSelect};
-use nativeview_ui::{PressActivationKeys, Pressable, use_theme, with_pressable_states};
-use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
+use nativeview_tables::tables::{AriaRole, ListStyleType, UserSelect};
+use nativeview_ui::{use_theme, Checkbox, CheckboxState};
+use nativeview_view::{AnyView, AriaProps, ListMarker, Node, View, component};
 
 use super::BlocksView;
 use super::tasks::{count_tasks, demo_fallback_rendered, task_toggle_enabled};
@@ -33,20 +36,7 @@ pub(super) fn ListView(
         .into_iter()
         .enumerate()
         .map(|(idx, item)| {
-            let marker = match item.checked {
-                Some(true) => "☑".to_string(),
-                Some(false) => "☐".to_string(),
-                None if ordered => format!("{}.", start + idx),
-                None => "•".to_string(),
-            };
             let checked = item.checked;
-            let checked_aria = checked.map(|c| {
-                if c {
-                    AriaTriState::True
-                } else {
-                    AriaTriState::False
-                }
-            });
             // Document order: the item's own checkbox precedes tasks nested in its body.
             let task_index = checked.is_some().then(|| {
                 let at = next_task;
@@ -57,64 +47,51 @@ pub(super) fn ListView(
             if interactive {
                 next_task += count_tasks(&item.blocks, demo_fallback);
             }
-            let marker_text = Text(marker)
-                .class(prose.class(|s| &s.slots.list_marker))
-                .style(move || {
-                    let theme = use_theme();
-                    let marker_color = match checked {
-                        Some(true) => theme.status.success.text,
-                        Some(false) => theme.text.secondary,
-                        None => theme.status.accent.text,
-                    };
-                    TypedStyle::new()
-                        .font_size(theme.typography.body.size)
-                        .line_height_ratio(theme.typography.docs_body.line_height)
-                        .color(marker_color)
-                        .min_width_px(theme.scaled_control_px(18.0))
-                        .user_select(UserSelect::None)
-                });
-            let marker_view = match (checked, task_index) {
-                (Some(is_checked), Some(index)) if interactive => AnyView::new(task_checkbox(
-                    format!("{prefix}-task-checkbox-{index}"),
-                    index,
-                    is_checked,
-                    task_label(&item),
-                    AnyView::new(marker_text),
-                )),
-                _ => AnyView::new(marker_text.data_slot("md-list-marker")),
-            };
-            AnyView::new(
+            let checkbox = checked.map(|is_checked| {
+                let mut cb = Checkbox::builder()
+                    .checked(CheckboxState::from(is_checked))
+                    .accessibility_label(task_label(&item))
+                    .disabled(!interactive)
+                    .nv_style(TypedStyle::new().flex_shrink(0.0).user_select(UserSelect::None));
+                if interactive && let Some(index) = task_index {
+                    cb = cb
+                        .test_id(format!("{prefix}-task-checkbox-{index}"))
+                        .on_change(move |next: bool| dispatch_toggle_task(index, next));
+                }
+                AnyView::new(cb.build())
+            });
+            let mut li = Node::new()
+                .data_slot("md-list-item")
+                .aria(AriaProps::new().role(AriaRole::ListItem))
+                .class(prose.class(|s| &s.slots.list_item))
+                .child(ListMarker().data_slot("md-list-marker").class(prose.class(|s| &s.slots.list_marker)));
+            if checkbox.is_some() {
+                // A task shows its checkbox, not a marker.
+                li = li.style(TypedStyle::new().list_style_type(ListStyleType::None));
+            }
+            AnyView::new(li.children(checkbox).child(
                 Node::new()
-                    .data_slot("md-list-item")
-                    .aria(
-                        AriaProps::new()
-                            .role(AriaRole::ListItem)
-                            .checked(checked_aria),
-                    )
-                    .class(prose.class(|s| &s.slots.list_item))
-                    .child(marker_view)
-                    .child(
-                        Node::new()
-                            .style(
-                                TypedStyle::new()
-                                    .flex_grow(1.0)
-                                    .min_width_px(0.0)
-                                    .flex_col()
-                                    .gap(6.0),
-                            )
-                            .child(
-                                BlocksView::new(item.blocks, format!("{scope_prefix}-li-{idx}"))
-                                    .task_base(body_base),
-                            ),
-                    ),
-            )
+                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(6.0))
+                    .child(BlocksView::new(item.blocks, format!("{scope_prefix}-li-{idx}")).task_base(body_base)),
+            ))
         })
         .collect();
 
+    let start = i32::try_from(start).unwrap_or(i32::MAX);
     Node::new()
         .data_slot("md-list")
-        .aria(AriaProps::new().role(AriaRole::List))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::List)
+                .ordered(ordered)
+                .list_start((ordered && start != 1).then_some(start)),
+        )
         .class(prose.class(|s| &s.slots.list))
+        .style(move || {
+            TypedStyle::new()
+                .list_style_type(if ordered { ListStyleType::Decimal } else { ListStyleType::Disc })
+                .marker_color(use_theme().status.accent.text)
+        })
         .children(item_views)
 }
 
@@ -124,41 +101,4 @@ fn task_label(item: &ListItem) -> String {
         Some(Block::Paragraph { content, .. }) => inlines_plain_text(content),
         _ => format!("Task {}", item.line),
     }
-}
-
-/// Interactive GFM task checkbox (`AriaRole::Checkbox`, `aria-checked`, focusable, pointer press
-/// and `Enter` / `Space` activation) dispatching `on_toggle_task(index, !checked)`.
-fn task_checkbox(
-    test_id: String,
-    index: usize,
-    checked: bool,
-    label: String,
-    glyph: AnyView,
-) -> impl View {
-    Pressable::builder()
-        .test_id(test_id)
-        .data_slot("md-list-marker")
-        .aria_role(AriaRole::Checkbox)
-        .aria_checked(Some(if checked {
-            AriaTriState::True
-        } else {
-            AriaTriState::False
-        }))
-        .activation_keys(PressActivationKeys::EnterAndSpace)
-        .accessibility_label(label)
-        .nv_style(move || {
-            let theme = use_theme();
-            Some(with_pressable_states(
-                TypedStyle::new()
-                    .radius(4.0)
-                    .flex_shrink(0.0)
-                    .user_select(UserSelect::None),
-                &theme,
-                ColorRgba::TRANSPARENT,
-                false,
-            ))
-        })
-        .on_press(move |()| dispatch_toggle_task(index, !checked))
-        .children(glyph)
-        .build()
 }

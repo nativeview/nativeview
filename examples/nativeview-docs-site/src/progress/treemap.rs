@@ -8,10 +8,12 @@ use nativeview_docs::use_docs_state;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap, Overflow};
+use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap, ListStyleType, Overflow};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{Badge, BadgeVariant, ChartView, accent_indicator, with_subtle_nav_states};
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
+use nativeview_view::{
+    component, AnyView, AriaProps, ListItem, Match, Node, Text, UnorderedList, View,
+};
 
 use super::data::{
     EmbeddedPackageEntry, PROGRESS_AREAS, PROGRESS_PACKAGES, area_label, build_treemap_spec,
@@ -231,14 +233,7 @@ pub fn TreemapSection() -> impl View {
                 let gap_rows: Vec<AnyView> = pkg
                     .gaps
                     .iter()
-                    .map(|gap| {
-                        AnyView::new(Text(format!("• {gap}")).style(move || {
-                            TypedStyle::new()
-                                .font_size(12.0)
-                                .color(state.theme().text.secondary)
-                                .line_height_ratio(1.45)
-                        }))
-                    })
+                    .map(|gap| AnyView::new(ListItem().child(Text(gap.to_string()))))
                     .collect();
                 Node::new()
                     .style(TypedStyle::new().flex_col().gap(4.0))
@@ -248,7 +243,16 @@ pub fn TreemapSection() -> impl View {
                             .font_weight(700)
                             .color(state.theme().status.warning.text)
                     }))
-                    .children(gap_rows)
+                    .child(UnorderedList().children(gap_rows).style(move || {
+                        TypedStyle::new()
+                            .flex_col()
+                            .gap(4.0)
+                            .padding_left(16.0)
+                            .list_style_type(ListStyleType::Disc)
+                            .font_size(12.0)
+                            .color(state.theme().text.secondary)
+                            .line_height_ratio(1.45)
+                    }))
             });
 
             AnyView::new(
