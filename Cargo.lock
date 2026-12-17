@@ -5672,6 +5672,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-host-services",
  "nativeview-i18n",
+ "nativeview-image",
  "nativeview-image-skia",
  "nativeview-image-web",
  "nativeview-interop",
@@ -6352,6 +6353,8 @@ name = "nativeview-image-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "js-sys",
+ "nativeview-abi",
  "nativeview-assets",
  "nativeview-backend-web",
  "nativeview-engine",
@@ -6360,6 +6363,8 @@ dependencies = [
  "nativeview-tables",
  "nativeview-web-html",
  "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

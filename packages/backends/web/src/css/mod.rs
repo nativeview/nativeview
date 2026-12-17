@@ -36,9 +36,9 @@ pub use paint::{
     write_compositor_css, write_font_style_css, write_interaction_css, write_text_decoration_css,
     write_transform_css, write_user_select_css,
 };
-use values::write_pct;
+
 pub use values::{
-    write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_px,
+    write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_pct, write_px,
     write_transform_decls, BackgroundValue, Keyword, WriteCss,
 };
 

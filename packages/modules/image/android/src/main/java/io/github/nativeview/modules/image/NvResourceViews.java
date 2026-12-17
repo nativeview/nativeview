@@ -12,6 +12,7 @@ import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvTables;
+import io.github.nativeview.mediafit.MediaFitPlacement;
 import io.github.nativeview.mediafit.generated.NvMediaFitValues;
 import io.github.nativeview.modules.image.generated.NvImageTables;
 
@@ -68,16 +69,6 @@ final class NvResourceViews {
         this.cache = cache != null ? cache : NvBitmapCache.shared();
     }
 
-    static ImageView.ScaleType scaleType(int fit) {
-        switch (fit) {
-            case NvMediaFitValues.ImageFit.CONTAIN: return ImageView.ScaleType.FIT_CENTER;
-            case NvMediaFitValues.ImageFit.FILL: return ImageView.ScaleType.FIT_XY;
-            case NvMediaFitValues.ImageFit.NONE: return ImageView.ScaleType.CENTER;
-            case NvMediaFitValues.ImageFit.SCALE_DOWN: return ImageView.ScaleType.CENTER_INSIDE;
-            default: return ImageView.ScaleType.CENTER_CROP;
-        }
-    }
-
     void clear() {
         for (ImageSlot slot : slotsByNode.values()) {
             slot.requestSeq++;
@@ -128,8 +119,9 @@ final class NvResourceViews {
         final int row = s.rowOf(table, i);
         if (row < 0) return;
         final ImageView view = slot.view;
-        final int fit = table.u32(row, NvImageTables.Image.FIT);
-        view.setScaleType(scaleType(fit));
+        final MediaFitPlacement.Framing framing = ImageFraming.read(table, row);
+        final int fit = framing.fit;
+        if (view instanceof FramedImageView) ((FramedImageView) view).setFraming(framing);
         final int sampling = table.u32(row, NvImageTables.Image.SAMPLING);
         final boolean filterBitmap = sampling != NvMediaFitValues.ImageSampling.NEAREST;
         slot.filterBitmap = filterBitmap;
@@ -150,8 +142,10 @@ final class NvResourceViews {
             slot.appliedAlt = null;
         }
         final float d = Float.isFinite(density) && density > 0f ? density : 1f;
-        final int reqW = Math.max(0, Math.round(s.width(i) * d));
-        final int reqH = Math.max(0, Math.round(s.height(i) * d));
+        // A zoomed-in view box is shown larger than the box, so decode for its displayed size.
+        final float[] target = framing.decodeTarget(s.width(i) * d, s.height(i) * d);
+        final int reqW = Math.max(0, Math.round(target[0]));
+        final int reqH = Math.max(0, Math.round(target[1]));
         final int bucket = NvBitmapCache.requestedBucket(reqW, reqH, fit);
         final int res = table.u32(row, NvImageTables.Image.SRC);
         if (res == slot.resourceId && !force && !s.isResourceDirty(res)

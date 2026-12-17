@@ -84,7 +84,7 @@ pub fn write_calc_px(v: f32, out: &mut String) {
 
 /// `<v>%`, never unitless: `0%` of an indefinite size resolves like `auto`/`content`, unlike the
 /// length `0` (non-finite and `-0` canonicalize to `0%`).
-pub(crate) fn write_pct(v: f32, out: &mut String) {
+pub fn write_pct(v: f32, out: &mut String) {
     write_f32(out, super::canonical_f32(v));
     out.push('%');
 }

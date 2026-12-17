@@ -14,7 +14,14 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -28,7 +35,9 @@ import io.github.nativeview.host.Key64
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.mediafit.MediaFitPlacement
 import io.github.nativeview.mediafit.generated.NvMediaFitValues
+import io.github.nativeview.modules.image.ImageFraming
 import io.github.nativeview.modules.image.ImageSource
 import io.github.nativeview.modules.image.NvBitmapCache
 import io.github.nativeview.modules.image.generated.NvImageTables
@@ -50,7 +59,7 @@ sealed interface NvImageSourceData {
 @Immutable
 data class NvImageSnapshot(
     val source: NvImageSourceData?,
-    val fit: Int = NvMediaFitValues.ImageFit.COVER,
+    val framing: MediaFitPlacement.Framing = MediaFitPlacement.Framing.of(NvMediaFitValues.ImageFit.COVER),
     val sampling: Int = NvMediaFitValues.ImageSampling.AUTO,
     val alt: String = "",
     val tint: Int? = null,
@@ -87,7 +96,7 @@ class NvImageComposeComponent(
         } else {
             decodeSource(resources.resource(resId))
         }
-        val fit = table.u32(row, NvImageTables.Image.FIT)
+        val framing = ImageFraming.read(table, row)
         val sampling = table.u32(row, NvImageTables.Image.SAMPLING)
         val alt = scene.text(table, row, NvImageTables.Image.ALT)
         val tint = if (table.isPresent(row, NvImageTables.Image.TINT)) {
@@ -97,7 +106,7 @@ class NvImageComposeComponent(
         }
         return NvImageSnapshot(
             source = source,
-            fit = fit,
+            framing = framing,
             sampling = sampling,
             alt = alt,
             tint = tint,
@@ -120,9 +129,11 @@ class NvImageComposeComponent(
         }
         val appContext = LocalContext.current.let { it.applicationContext ?: it }
         val density = LocalDensity.current.density
-        val reqW = (node.width * density).roundToInt().coerceAtLeast(0)
-        val reqH = (node.height * density).roundToInt().coerceAtLeast(0)
-        val fit = img.fit
+        // A zoomed-in view box is shown larger than the box, so decode for its displayed size.
+        val target = img.framing.decodeTarget(node.width * density, node.height * density)
+        val reqW = target[0].roundToInt().coerceAtLeast(0)
+        val reqH = target[1].roundToInt().coerceAtLeast(0)
+        val fit = img.framing.fit
         val bytes = (source as? NvImageSourceData.Encoded)?.bytes?.bytes
         val url = (source as? NvImageSourceData.Url)?.url
         val key = remember(img.resourceId, source) {
@@ -140,16 +151,18 @@ class NvImageComposeComponent(
             Box(modifier)
             return
         }
-        val imageBitmap = remember(resolved) { resolved.asImageBitmap() }
+        val quality = filterQuality(img.sampling, resolved.width, resolved.height, reqW, reqH)
+        val painter = remember(resolved, img.framing, quality) {
+            FramedBitmapPainter(resolved.asImageBitmap(), img.framing, quality)
+        }
         val colorFilter = img.tint?.let { ColorFilter.tint(Color(Rgba.toArgb(it)), BlendMode.SrcIn) }
         val desc = if (node.semantics.label.isEmpty() && img.alt.isNotEmpty()) img.alt else null
         Image(
-            bitmap = imageBitmap,
+            painter = painter,
             contentDescription = desc,
             modifier = modifier,
-            contentScale = contentScale(fit),
+            contentScale = ContentScale.FillBounds,
             colorFilter = colorFilter,
-            filterQuality = filterQuality(img.sampling, resolved.width, resolved.height, reqW, reqH),
         )
     }
 
@@ -211,12 +224,44 @@ internal suspend fun NvBitmapCache.awaitBitmap(
     }
 }
 
-internal fun contentScale(fit: Int): ContentScale = when (fit) {
-    NvMediaFitValues.ImageFit.CONTAIN -> ContentScale.Fit
-    NvMediaFitValues.ImageFit.FILL -> ContentScale.FillBounds
-    NvMediaFitValues.ImageFit.NONE -> ContentScale.None
-    NvMediaFitValues.ImageFit.SCALE_DOWN -> ContentScale.Inside
-    else -> ContentScale.Crop
+/**
+ * Draws a whole bitmap at the shared media-fit placement's `image*` rect, clipped to `dst*`, so
+ * fit, position and view box match every other host (`ContentScale` / `Alignment` cannot crop).
+ * The natural size is the bitmap's pixel size in `dp`, as on the other hosts.
+ */
+internal class FramedBitmapPainter(
+    private val image: ImageBitmap,
+    private val framing: MediaFitPlacement.Framing,
+    private val quality: FilterQuality,
+) : Painter() {
+    private var alpha = 1f
+    private var colorFilter: ColorFilter? = null
+
+    override val intrinsicSize: Size get() = Size.Unspecified
+
+    override fun applyAlpha(alpha: Float): Boolean {
+        this.alpha = alpha
+        return true
+    }
+
+    override fun applyColorFilter(colorFilter: ColorFilter?): Boolean {
+        this.colorFilter = colorFilter
+        return true
+    }
+
+    override fun DrawScope.onDraw() {
+        val p = MediaFitPlacement.compute(
+            0f, 0f, size.width, size.height, image.width * density, image.height * density, framing,
+        ) ?: return
+        clipRect(p.dstX, p.dstY, p.dstX + p.dstW, p.dstY + p.dstH) {
+            withTransform({
+                translate(p.imageX, p.imageY)
+                scale(p.imageW / image.width, p.imageH / image.height, pivot = Offset.Zero)
+            }) {
+                drawImage(image, alpha = alpha, colorFilter = colorFilter, filterQuality = quality)
+            }
+        }
+    }
 }
 
 internal fun filterQuality(sampling: Int, srcW: Int, srcH: Int, dstW: Int, dstH: Int): FilterQuality {

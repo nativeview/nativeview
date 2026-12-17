@@ -15,7 +15,7 @@ use nativeview_backend_skia::{
 use nativeview_engine::LayoutRect;
 use nativeview_image::{
     compute_decode_bucket, compute_matrix_sampling_flags, compute_placement_scaled,
-    format_encoded_bytes_key, read_image_src, resolve_sampling_mode, ImageCache, ImageFit,
+    format_encoded_bytes_key, read_image_src, resolve_sampling_mode, Framing, ImageCache,
     ImageLookup, ImageSampling, ImageSlotHandle, ImageSrcView, ResolvedSampling,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
@@ -132,12 +132,15 @@ impl SkiaTableSystem for ImageSkiaSystem {
             return;
         }
 
-        let fit = row.fit();
+        let framing = row.framing();
+        let fit = framing.fit;
         let sampling = row.sampling();
         let tint = row.tint();
         let scale = ctx.scale_factor();
-        let dst_w_px = (rect.width * scale).max(1.0);
-        let dst_h_px = (rect.height * scale).max(1.0);
+        // A zoomed-in view box is shown larger than the box: decode for its displayed size.
+        let (dst_w_px, dst_h_px) = framing
+            .view_box
+            .decode_target((rect.width * scale).max(1.0), (rect.height * scale).max(1.0));
         let plugin_epoch = ctx.plugin_epoch();
         let shared_cache = self.cache();
 
@@ -278,7 +281,7 @@ impl SkiaTableSystem for ImageSkiaSystem {
             draw_resolved_skia_image(
                 ctx,
                 rect,
-                fit,
+                framing,
                 sampling,
                 tint,
                 &img,
@@ -339,7 +342,7 @@ pub fn compute_ctm_sampling_flags(
 fn draw_resolved_skia_image(
     ctx: &DirectPaintCtx<'_>,
     rect: LayoutRect,
-    fit: ImageFit,
+    framing: Framing,
     sampling: ImageSampling,
     tint: Option<Rgba>,
     sk_img: &skia_safe::Image,
@@ -357,7 +360,7 @@ fn draw_resolved_skia_image(
         nat_h,
         dec_w,
         dec_h,
-        fit,
+        framing,
     ) else {
         return;
     };

@@ -27,6 +27,8 @@ public final class PackedTable {
     final int words;
     final boolean dense;
     final Map<Integer, int[]> rows = new LinkedHashMap<>();
+    /** Row a node starts from ({@code null} = zeroed), e.g. a generated {@code Table.defaults()}. */
+    private int[] defaults;
     int[] dirtyOwners = new int[0];
     int[] detachedOwners = new int[0];
     /** The owning builder's text slab, which {@code STR} fields point into. */
@@ -40,9 +42,16 @@ public final class PackedTable {
         this.text = text;
     }
 
-    /** Row words of node {@code index} (created zeroed; sets the node's table bit). */
+    /** Starts every row created afterwards from {@code row} (a generated {@code Table.defaults()}). */
+    public PackedTable withDefaults(int[] row) {
+        if (row.length != words) throw new IllegalArgumentException("defaults have " + row.length + " words, table has " + words);
+        this.defaults = row.clone();
+        return this;
+    }
+
+    /** Row words of node {@code index} (created from the defaults, else zeroed; sets the node's table bit). */
     public int[] row(int index) {
-        return rows.computeIfAbsent(index, i -> new int[words]);
+        return rows.computeIfAbsent(index, i -> defaults != null ? defaults.clone() : new int[words]);
     }
 
     /** Writes {@code value} into field {@code f} of node {@code index} (applies {@link OptEncoding} and explicit bit). */

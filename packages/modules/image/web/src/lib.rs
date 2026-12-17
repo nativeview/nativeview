@@ -10,14 +10,31 @@
 
 use std::borrow::Cow;
 
+use nativeview_backend_web::css::format_plugin_class;
 use nativeview_backend_web::html::write_attr;
-use nativeview_backend_web::{is_safe_web_url, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::{
+    is_safe_web_url, ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
+};
 use nativeview_image::{read_image_src, Image, ImageFit, ImageSampling, ImageSrcView};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::Layout;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
+mod framing;
+
+#[cfg(target_arch = "wasm32")]
+mod emulation;
+
 const SRC_WORD_MASK: u32 = 1u32 << Image::SRC.word();
+/// Words whose change can start, update or stop the `object-view-box` emulation.
+const FRAMING_WORD_MASK: u32 = SRC_WORD_MASK
+    | (1u32 << Image::FIT.word())
+    | (1u32 << Image::POSITION_X.word())
+    | (1u32 << Image::POSITION_Y.word())
+    | (1u32 << Image::VIEW_X.word())
+    | (1u32 << Image::VIEW_Y.word())
+    | (1u32 << Image::VIEW_W.word())
+    | (1u32 << Image::VIEW_H.word());
 const ALT_WORD_MASK: u32 = 1u32 << Image::ALT.word();
 const DIMS_WORD_MASK: u32 =
     (1u32 << Image::INTRINSIC_WIDTH.word()) | (1u32 << Image::INTRINSIC_HEIGHT.word());
@@ -97,10 +114,16 @@ const fn image_fit_css(fit: ImageFit) -> &'static str {
 ///   sanitized `src` (only safe URLs from [`ImageSrcView::Url`], `asset://` mapped to
 ///   `assets/<rel>`), non-empty `alt`, and `width`/`height` HTML attributes when both
 ///   `intrinsic_width` and `intrinsic_height` are positive.
-/// - `write_structural_css`: emits `object-fit:<fit>;`, (only for [`ImageSampling::Nearest`])
-///   `image-rendering:pixelated;`, and `height:auto;` / `width:auto;` when intrinsic `width`/`height`
-///   HTML attributes are emitted alongside a single-axis CSS size constraint so browsers transfer
-///   the intrinsic aspect ratio instead of falling back to the raw pixel attribute on the other axis.
+/// - `write_structural_css`: emits `object-fit:<fit>;`, `object-position` / `object-view-box`
+///   for a non-centered or cropped [`nativeview_image::Framing`], (only for
+///   [`ImageSampling::Nearest`]) `image-rendering:pixelated;`, and `height:auto;` / `width:auto;`
+///   when intrinsic `width`/`height` HTML attributes are emitted alongside a single-axis CSS size
+///   constraint so browsers transfer the intrinsic aspect ratio instead of falling back to the raw
+///   pixel attribute on the other axis.
+/// - `resolve_style` / `sync_connected`: where the browser lacks `object-view-box`
+///   ([`nativeview_backend_web::WebCap::ObjectViewBox`]), a cropped image hides its own content
+///   under the matching `@supports not (...)` rule and is painted from the shared placement by
+///   the live emulation (background + padding clip, `ResizeObserver` while tracked).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ImageWebSystem;
 
@@ -125,7 +148,11 @@ impl WebTableSystem for ImageWebSystem {
 
     #[inline]
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STRUCTURAL_CSS
+        WebTableCaps::TAG
+            | WebTableCaps::SSR_ATTRS
+            | WebTableCaps::STRUCTURAL_CSS
+            | WebTableCaps::STYLE
+            | WebTableCaps::FRAME_HOOKS
     }
 
     #[inline]
@@ -176,9 +203,11 @@ impl WebTableSystem for ImageWebSystem {
         let Some(img) = store.try_row::<Image>(node) else {
             return;
         };
+        let framing = img.framing();
         out.push_str("object-fit:");
-        out.push_str(image_fit_css(img.fit()));
+        out.push_str(image_fit_css(framing.fit));
         out.push(';');
+        framing::write_framing_css(framing, out);
         if img.sampling() == ImageSampling::Nearest {
             out.push_str("image-rendering:pixelated;");
         }
@@ -203,6 +232,43 @@ impl WebTableSystem for ImageWebSystem {
         }
     }
 
+    fn resolve_style(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut ResolvedNodeStyle,
+    ) {
+        if store.try_row::<Image>(node).is_none_or(|img| img.framing().view_box.is_full()) {
+            return;
+        }
+        let cond = framing::unsupported_condition();
+        let decls = framing::HIDDEN_CONTENT_DECLS;
+        let class = format_plugin_class(out.class_naming(), "nv-img-vb-", &[cond.as_bytes(), decls.as_bytes()]);
+        out.push_supports_class_rule(class, &cond, decls.to_owned());
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        if let Some(img) = store.try_row::<Image>(node) {
+            emulation::sync(el, img.framing());
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        self.sync_connected(store, node, el);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn after_live_commit(
+        &self,
+        _store: &NodeStore,
+        _live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
+    ) {
+        emulation::after_commit();
+    }
+
     fn commit_node(
         &self,
         ctx: &mut WebSystemCommitCtx<'_>,
@@ -219,6 +285,9 @@ impl WebTableSystem for ImageWebSystem {
             return;
         };
         let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
+        if sync_all || (dirty_words & FRAMING_WORD_MASK) != 0 {
+            ctx.request_connected_sync(node);
+        }
         if sync_all || (dirty_words & SRC_WORD_MASK) != 0 {
             if let Some(ImageSrcView::Url(url)) = read_image_src(store, img.src())
                 && let Some(src) = web_image_src(url)

@@ -3,7 +3,6 @@ package io.github.nativeview.modules.image.compose
 import android.graphics.Bitmap
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -26,6 +25,9 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvTables
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import io.github.nativeview.mediafit.MediaFitPlacement
 import io.github.nativeview.mediafit.generated.NvMediaFitValues
 import io.github.nativeview.modules.image.ImageSource
 import io.github.nativeview.modules.image.NvBitmapCache
@@ -110,7 +112,7 @@ class NvImageComposeComponentTest {
         }
 
         val f1 = TestScene(frameId = 1, epoch = 1).node(5, 1, 0f, 0f, 40f, 40f)
-        val t1 = f1.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        val t1 = f1.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS).withDefaults(NvImageTables.Image.defaults())
         f1.primary(5, 0)
             .set(t1, 5, NvImageTables.Image.SRC, 1)
             .set(t1, 5, NvImageTables.Image.FIT, NvMediaFitValues.ImageFit.CONTAIN)
@@ -119,12 +121,13 @@ class NvImageComposeComponentTest {
 
         val snap1 = state[f1.id(5)]!!.component as NvImageSnapshot
         assertEquals(NvImageSourceData.Url("asset://logo.png"), snap1.source)
-        assertEquals(NvMediaFitValues.ImageFit.CONTAIN, snap1.fit)
+        assertEquals(NvMediaFitValues.ImageFit.CONTAIN, snap1.framing.fit)
+        assertTrue("defaults frame the whole image, centered", snap1.framing.isPlain)
         assertEquals("Logo", snap1.alt)
 
         // Delta frame dirtying node 5 without dirtying resource 1 reuses source.
         val f2 = TestScene(frameId = 2, epoch = 1).node(5, 1, 0f, 0f, 40f, 40f).also { it.dirty = intArrayOf(5) }
-        val t2 = f2.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        val t2 = f2.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS).withDefaults(NvImageTables.Image.defaults())
         f2.primary(5, 0)
             .set(t2, 5, NvImageTables.Image.SRC, 1)
             .set(t2, 5, NvImageTables.Image.FIT, NvMediaFitValues.ImageFit.FILL)
@@ -138,7 +141,7 @@ class NvImageComposeComponentTest {
             it.dirty = intArrayOf()
             it.dirtyResources.add(1)
         }
-        val t3 = f3.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        val t3 = f3.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS).withDefaults(NvImageTables.Image.defaults())
         f3.primary(5, 0)
             .set(t3, 5, NvImageTables.Image.SRC, 1)
         assertTrue(NvSceneCapture.capture(f3.reader(), lookup, state, registry))
@@ -147,7 +150,7 @@ class NvImageComposeComponentTest {
 
         // Corrupt source degrades cleanly to null source.
         val f4 = TestScene(frameId = 4, epoch = 1).node(5, 1, 0f, 0f, 40f, 40f).also { it.dirty = intArrayOf(5) }
-        val t4 = f4.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        val t4 = f4.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS).withDefaults(NvImageTables.Image.defaults())
         f4.primary(5, 0)
             .set(t4, 5, NvImageTables.Image.SRC, 2)
         assertTrue(NvSceneCapture.capture(f4.reader(), lookup, state, registry))
@@ -155,12 +158,7 @@ class NvImageComposeComponentTest {
     }
 
     @Test
-    fun contentScaleMapsAllMediaFitVariantsAndSurfaceRendersDataUrlImage() {
-        assertEquals(ContentScale.Crop, contentScale(NvMediaFitValues.ImageFit.COVER))
-        assertEquals(ContentScale.Fit, contentScale(NvMediaFitValues.ImageFit.CONTAIN))
-        assertEquals(ContentScale.FillBounds, contentScale(NvMediaFitValues.ImageFit.FILL))
-        assertEquals(ContentScale.None, contentScale(NvMediaFitValues.ImageFit.NONE))
-        assertEquals(ContentScale.Inside, contentScale(NvMediaFitValues.ImageFit.SCALE_DOWN))
+    fun surfaceRendersDataUrlImage() {
 
         val png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII="
         val host = FakeHost()
@@ -169,7 +167,7 @@ class NvImageComposeComponentTest {
         val controller = NvSurfaceController(host, registry)
         compose.setContent { NvSurface(controller) }
         val s = TestScene(frameId = 1, epoch = 1).node(6, 1, 0f, 0f, 20f, 20f)
-        val t = s.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        val t = s.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS).withDefaults(NvImageTables.Image.defaults())
         s.primary(6, 0)
             .set(t, 6, NvImageTables.Image.SRC, 1)
             .set(t, 6, NvImageTables.Image.ALT, "Tiny dot")
@@ -198,7 +196,7 @@ class NvImageComposeComponentTest {
         val controller = NvSurfaceController(host, registry)
         compose.setContent { NvSurface(controller) }
         val s = TestScene(frameId = 1, epoch = 1).node(6, 1, 0f, 0f, 20f, 20f)
-        val t = s.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        val t = s.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS).withDefaults(NvImageTables.Image.defaults())
         val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
         s.primary(6, 0)
             .set(t, 6, NvImageTables.Image.SRC, 1)
@@ -234,7 +232,7 @@ class NvImageComposeComponentTest {
             }
         }
         val s = TestScene(frameId = 1, epoch = 1).node(6, 1, 0f, 0f, 100f, 100f)
-        val t = s.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        val t = s.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS).withDefaults(NvImageTables.Image.defaults())
         s.primary(6, 0)
             .set(t, 6, NvImageTables.Image.SRC, 1)
             .set(t, 6, NvImageTables.Image.FIT, NvMediaFitValues.ImageFit.CONTAIN)
@@ -256,4 +254,40 @@ class NvImageComposeComponentTest {
         )
         compose.onNodeWithContentDescription("HiDPI image").assertIsDisplayed()
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun framedPainterDrawsOnlyTheFramedPartAtThePlacement() {
+        val red = 0xFFFF0000.toInt()
+        val blue = 0xFF0000FF.toInt()
+        val src = Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888)
+        for (x in 0 until 4) for (y in 0 until 2) src.setPixel(x, y, if (x < 2) red else blue)
+        fun render(framing: MediaFitPlacement.Framing): Bitmap {
+            val out = androidx.compose.ui.graphics.ImageBitmap(20, 20)
+            val painter = FramedBitmapPainter(src.asImageBitmap(), framing, FilterQuality.None)
+            androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
+                Density(1f),
+                androidx.compose.ui.unit.LayoutDirection.Ltr,
+                androidx.compose.ui.graphics.Canvas(out),
+                androidx.compose.ui.geometry.Size(20f, 20f),
+            ) { with(painter) { draw(size) } }
+            return out.asAndroidBitmap()
+        }
+
+        // Right half as the view box, covering the box: only blue pixels.
+        val right = render(MediaFitPlacement.Framing(NvMediaFitValues.ImageFit.COVER, 0.5f, 0.5f, 0.5f, 0f, 0.5f, 1f))
+        assertEquals(blue, right.getPixel(1, 1))
+        assertEquals(blue, right.getPixel(18, 18))
+
+        // Whole image contained and pinned to the top: 20x10 at y = 0, empty below.
+        val top = render(MediaFitPlacement.Framing(NvMediaFitValues.ImageFit.CONTAIN, 0.5f, 0f, 0f, 0f, 1f, 1f))
+        assertEquals(red, top.getPixel(2, 5))
+        assertEquals(blue, top.getPixel(18, 5))
+        assertEquals(0, top.getPixel(10, 15))
+
+        // A view box beside the image frames nothing.
+        val none = render(MediaFitPlacement.Framing(NvMediaFitValues.ImageFit.FILL, 0.5f, 0.5f, 1f, 0f, 0.5f, 1f))
+        assertEquals(0, none.getPixel(10, 10))
+    }
+
 }

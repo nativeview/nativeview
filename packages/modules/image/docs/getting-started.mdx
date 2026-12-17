@@ -109,7 +109,7 @@ use nativeview_image::{
     compute_placement, resolve_sampling_mode, ImageFit, ImageSampling, ResolvedSampling,
 };
 
-let placement = compute_placement(0.0, 0.0, 400.0, 200.0, 100, 100, ImageFit::Contain)
+let placement = compute_placement(0.0, 0.0, 400.0, 200.0, 100.0, 100.0, ImageFit::Contain)
     .expect("valid placement");
 assert_eq!((placement.dst_w, placement.dst_h), (200.0, 200.0));
 assert_eq!(placement.dst_x, 100.0);
@@ -120,6 +120,65 @@ assert_eq!(exact, ResolvedSampling::Nearest);
 let pixel_art = resolve_sampling_mode(ImageSampling::Nearest, false, false);
 assert_eq!(pixel_art, ResolvedSampling::Nearest);
 ```
+
+## Cropping and Aligning (`view_box`, `position`)
+
+The `Image` component and the `nv.image` table take two more framing properties, the equivalents of CSS `object-view-box` and `object-position`:
+
+- **`view_box: ViewBox`** picks the part of the image that is shown, as fractions of its natural size. The fit then applies to that part. `ViewBox::from_px(x, y, w, h, natural_w, natural_h)` converts a pixel rectangle, `ViewBox::grid_cell(cols, rows, col, row)` picks a sprite-sheet cell, and `ViewBox::inset(top, right, bottom, left)` trims edges. The default `ViewBox::FULL` shows the whole image.
+- **`position: ObjectPosition`** aligns the fitted image in its box, as fractions (`ObjectPosition::TOP_LEFT` is `0, 0`, `ObjectPosition::BOTTOM_RIGHT` is `1, 1`). The default `ObjectPosition::CENTER` centers it. It matters wherever the fitted image and the box differ in size: the free space of `Contain`, `None` and `ScaleDown`, and the cropped overflow of `Cover`.
+
+```rust,ignore
+use nativeview_ui::{Image, ImageFit, ImageSrc, ObjectPosition, ViewBox};
+
+view! {
+    // A 64x64 face at (128, 32) in a 256x128 photo, as a round avatar.
+    Image(
+        src: move || ImageSrc::Url("asset://images/team.png".to_owned()),
+        alt: move || "Ada".to_owned(),
+        fit: move || ImageFit::Cover,
+        view_box: move || ViewBox::from_px(128.0, 32.0, 64.0, 64.0, 256.0, 128.0),
+        nv_style: move || TypedStyle::new().width_px(48.0).height_px(48.0).radius(24.0),
+    )
+    // Frame `frame.get()` of a 4x2 sprite sheet.
+    Image(
+        src: move || ImageSrc::Url("asset://images/walk.png".to_owned()),
+        alt: move || String::new(),
+        fit: move || ImageFit::Contain,
+        sampling: move || ImageSampling::Nearest,
+        view_box: move || ViewBox::grid_cell(4, 2, frame.get() % 4, frame.get() / 4),
+        position: move || ObjectPosition::BOTTOM,
+    )
+}
+```
+
+In a `NodeStore`, write all three with `ImageMut::framing` and read them back with `ImageRef::framing`:
+
+```rust
+use nativeview_image::{Framing, Image, ImageFit, ImageSrc, ObjectPosition, ViewBox};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+let mut store = NodeStore::new();
+let mut changes = ChangeSet::default();
+let framing = Framing::new(ImageFit::Cover)
+    .with_view_box(ViewBox::grid_cell(4, 1, 2, 0))
+    .with_position(ObjectPosition::TOP);
+let node = {
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    tx.edit::<Image>(n)
+        .src(Some(&ImageSrc::Url("asset://images/strip.png".to_owned())))
+        .framing(framing);
+    tx.commit_into(&mut changes);
+    n
+};
+assert_eq!(store.try_row::<Image>(node).unwrap().framing(), framing);
+```
+
+View boxes use fractions so a crop stays put when the same picture is served at another resolution. A view box can reach past the image (for example `ViewBox::new(-0.25, 0.0, 1.5, 1.0)` adds empty space on both sides); that area stays transparent. Decoders request the image at the size the cropped part is shown at, so a zoomed-in view box stays sharp.
+
+On the web, framing maps to `object-fit`, `object-position` and `object-view-box`; see [Testing & Platforms](./testing-and-platforms) for browsers without `object-view-box`. Native hosts compute the same placement (`nativeview_media_fit::compute_placement`) and draw it with their own image views.
 
 When using `nativeview-layout`, enable the `layout` feature and register `ImageMeasureHook` so nodes with `intrinsic_width` / `intrinsic_height` compute replaced-element sizes and preserve aspect ratios automatically.
 

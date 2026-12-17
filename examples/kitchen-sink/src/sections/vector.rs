@@ -21,6 +21,7 @@ use nativeview_view::{
 };
 
 use crate::i18n_copy::copy;
+use crate::sections::image_framing_card::ImageFramingCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
 use crate::state::GallerySection;
@@ -471,6 +472,7 @@ pub fn VectorSection(handle: AppHandle) -> impl View {
                     }
                 }
             }
+            ImageFramingCard(handle: handle)
         }
     }
 }

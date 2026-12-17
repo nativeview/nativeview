@@ -13,7 +13,8 @@ import io.github.nativeview.modules.image.generated.NvImageTables;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.image}: mounts
- * native {@link ImageView}s driven by generated {@link NvImageTables} and
+ * native {@link ImageView}s placed by the shared media-fit framing ({@link FramedImageView}),
+ * driven by generated {@link NvImageTables} and
  * {@link io.github.nativeview.mediafit.generated.NvMediaFitValues}, backed by the shared
  * {@link NvBitmapCache}.
  */
@@ -43,7 +44,7 @@ public final class NvImageAndroidComponent implements NvAndroidNativeViewCompone
             TableReader table,
             FrameHost host,
             float density) {
-        final ImageView view = new ImageView(context);
+        final ImageView view = new FramedImageView(context);
         ensureResources(context).mount(nodeId, view, scene, table, host, density);
         return view;
     }

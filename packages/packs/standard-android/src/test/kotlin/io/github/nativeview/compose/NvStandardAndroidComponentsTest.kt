@@ -238,7 +238,7 @@ class NvStandardAndroidComponentsTest {
         val progressTbl = scene.table(NvProgressTables.Progress.KEY, NvProgressTables.Progress.WORDS)
         val dateTextTbl = scene.table(NvDateTextTables.DateText.KEY, NvDateTextTables.DateText.WORDS)
         val chartsTbl = scene.table(NvChartsTables.Chart.KEY, NvChartsTables.Chart.WORDS)
-        val imageTbl = scene.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
+        val imageTbl = scene.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS).withDefaults(NvImageTables.Image.defaults())
         val inputTbl = scene.table(NvTextInputTables.TextInput.KEY, NvTextInputTables.TextInput.WORDS)
         val buttonTbl = scene.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
         val checkboxTbl = scene.table(NvCheckboxTables.Checkbox.KEY, NvCheckboxTables.Checkbox.WORDS)

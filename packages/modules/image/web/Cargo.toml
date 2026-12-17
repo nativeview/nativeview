@@ -20,6 +20,25 @@ nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-web-html = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+nativeview-abi = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "CssStyleDeclaration",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlElement",
+    "HtmlImageElement",
+    "ResizeObserver",
+    "ResizeObserverBoxOptions",
+    "ResizeObserverEntry",
+    "ResizeObserverOptions",
+    "ResizeObserverSize",
+    "Window",
+] }
+
 [dev-dependencies]
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-engine = { workspace = true }
