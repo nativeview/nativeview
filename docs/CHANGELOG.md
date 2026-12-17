@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web close requests: `CloseWatcher` and `popover="hint"`
+
+- `Escape` and the Android back gesture now close every Web overlay that closes on `Escape`, not only `<dialog>` and `popover="auto"`: headless `nativeview-primitives` dialogs (plain elements), `manual` popovers, and non-modal dialogs in browsers without `closedBy`. They close topmost first, interleaved with native dialogs and popovers in the order they opened. A non-escapable modal blocks the request for everything beneath it.
+- Where the browser has `CloseWatcher`, each such overlay gets one when it opens. Elsewhere one `keydown` listener, present only while such an overlay is open, handles an `Escape` the app did not consume. Measured on Chromium 162 on an Android 15 emulator: system back closes a nested headless dialog, then its parent, then leaves the page; with a non-escapable dialog on top, back goes to the previous page. The emulator's stock Chrome 124 has no `CloseWatcher` and navigates away with any overlay open.
+- In Safari 27 (no `closedBy`), `Escape` no longer closes a `<dialog closedby="none">`.
+- Tooltips use `popover="hint"` only where the browser supports it (`WebCap::PopoverHint`) and are written `manual` elsewhere. A hint tooltip opens without closing an open popover, and `Escape` closes the tooltip first.
+
 ## Web soft keyboard: best signal per browser
 
 - Chromium overlays the keyboard through the VirtualKeyboard API (`overlaysContent = true`) and reports its exact height from `geometrychange`; `KeyboardAvoidingView` pads above it like on iOS. Measured in Chrome 124 on an Android 15 emulator with Gboard: 312px, `os_adjusts_resize() == false`.

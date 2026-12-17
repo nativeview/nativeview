@@ -32,7 +32,7 @@ fn headless_dialog(
             dialog::Trigger::builder().test_id(tid).class(class).children(AnyView::new(Text(text))).build(),
             dialog::Content::builder()
                 .test_id(content)
-                .class(tw!("flex-col gap-2 p-3 rounded-lg border border-border-strong bg-background shadow-lg"))
+                .class(tw!("flex-col gap-2 p-3 rounded-lg border border-border-strong bg-background text-sm text-foreground shadow-lg"))
                 .children(ChildrenFn::new(body))
                 .build(),
         )))
