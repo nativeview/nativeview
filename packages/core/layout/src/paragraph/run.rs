@@ -38,13 +38,13 @@ pub fn style_text_run<F>(
     fonts: RunFontSettings,
 ) -> NvTextRun {
     let font_size = if style.font_size.is_finite() && style.font_size >= 0.0 { style.font_size } else { 16.0 };
+    // `NaN` / `inf` / negative heights are invalid CSS and measure as `normal`; this is the one
+    // gate every producer passes, so no host ever sees an invalid explicit line height.
     let lh = style.line_height;
-    let (line_height, line_height_unit) = if lh.is_auto() {
-        (0.0, NV_LINE_HEIGHT_AUTO)
-    } else if lh.is_percent() {
-        (finite_or(lh.value(), 0.0), NV_LINE_HEIGHT_PERCENT)
-    } else {
-        (finite_or(lh.value(), 0.0), NV_LINE_HEIGHT_POINTS)
+    let (line_height, line_height_unit) = match lh.value() {
+        v if lh.is_auto() || !v.is_finite() || v < 0.0 => (0.0, NV_LINE_HEIGHT_AUTO),
+        v if lh.is_percent() => (v, NV_LINE_HEIGHT_PERCENT),
+        v => (v, NV_LINE_HEIGHT_POINTS),
     };
     let run_flags = if matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
         TextRunFlags::NOWRAP
