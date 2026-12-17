@@ -225,12 +225,12 @@ final class DartLinkingHost extends HybridLinkingHost {
 
   @override
   void presentAppClipOverlay(NvSurfaceToken surface, AppClipOverlayPosition position) {
-    throw const DirectError(ModStatus.unsupported, 'App Clip overlay is only supported on iOS');
+    throw DirectException(ModStatus.unsupported.code, 'App Clip overlay is only supported on iOS');
   }
 
   @override
   void dismissAppClipOverlay(NvSurfaceToken surface) {
-    throw const DirectError(ModStatus.unsupported, 'App Clip overlay is only supported on iOS');
+    throw DirectException(ModStatus.unsupported.code, 'App Clip overlay is only supported on iOS');
   }
 
   /// Queues an incoming deep link for [target]'s surface (default: broadcast), then wakes every

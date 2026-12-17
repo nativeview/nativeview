@@ -7,6 +7,7 @@ import 'direct_batch_suite.dart';
 import 'dynamic_value_suite.dart';
 import 'event_batch_suite.dart';
 import 'generated_suite.dart';
+import 'host_environment_suite.dart';
 import 'leaf_measure_suite.dart';
 import 'overlay_focus_restore_suite.dart';
 import 'overlay_slab_suite.dart';
@@ -35,5 +36,6 @@ Check runAll() {
   runText(c);
   runCoreResources(c);
   runDirectBatch(c);
+  runHostEnvironment(c);
   return c;
 }

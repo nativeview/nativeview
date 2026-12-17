@@ -15,6 +15,7 @@ import 'canvas_controller.dart';
 import 'scene_effects.dart';
 import 'scene_style.dart';
 import 'scene_tree.dart';
+import 'table_dispatch.dart' show NvTableLeaf;
 
 /// Immutable per-node snapshot captured from one published scene frame for an [NvTableOverlay].
 abstract class NvOverlayNodeSnapshot {
@@ -55,11 +56,8 @@ abstract class NvOverlayNodeSnapshot {
 }
 
 /// Pluggable interactive Flutter widget overlay for nodes carrying a module table [tableKey].
-abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> {
+abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> implements NvTableLeaf {
   const NvTableOverlay();
-
-  /// Published word-table key this overlay owns.
-  Key64 get tableKey;
 
   /// When `true` (default), [NvScenePainter] and [NvCanvasSemanticsAssembler] skip painting and
   /// synthesizing duplicate semantics for nodes actively mounted by this overlay.

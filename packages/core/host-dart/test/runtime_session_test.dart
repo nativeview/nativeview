@@ -361,6 +361,8 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   attached.completeHostRequest(999, 0, Uint8List.fromList([1, 2, 3]));
   attached.pushHostEvent(0x1001, 5);
   attached.pushHostEvent(0x1001, 5, Uint8List.fromList([4, 5]));
+  attached.pushHostEnvironment(nvHostToolkitFlutter, const <Key64>[]);
+  attached.pushHostEnvironment(nvHostToolkitFlutter, <Key64>[TextTable.key, VisualTable.key]);
   attached.publishHostChannel(12);
   attached.publishHostChannel(12, flags: 1, payload: Uint8List.fromList([6, 7]));
   c.that(api.directEventSink.emitFn != ffi.nullptr, 'api.directEventSink exposes non-null emitFn');

@@ -76,6 +76,12 @@ extension RuntimeSessionHost on RuntimeSession {
         'push_host_event',
       );
 
+  /// Reports this host's [toolkit] (`nvHostToolkit*`) and the [tableKeys] of every module leaf it
+  /// registers ([encodeHostEnvironment]); the runtime keeps the latest report (repeats are no-ops)
+  /// and replays it to every app it attaches, before the app's first render.
+  void pushHostEnvironment(int toolkit, List<Key64> tableKeys) =>
+      pushHostEvent(nvServiceWindow, nvEventWindowHostEnvironment, encodeHostEnvironment(toolkit, tableKeys));
+
   /// Enqueues an inbound host channel message and triggers the runtime wake callback.
   void publishHostChannel(int channelId, {int flags = 0, Uint8List? payload}) => api.check(
         api.publishHostChannel(_live, channelId, flags, _borrow(payload ?? _emptyBytes)),

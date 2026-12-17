@@ -16,8 +16,10 @@ import 'canvas_focus.dart';
 import 'scene_text_measure.dart';
 import 'scene_tree.dart';
 import 'scroll_paging.dart';
+import 'table_dispatch.dart' show NvTableLeaf;
 import 'table_overlay.dart';
 
+part 'canvas_host_environment.dart';
 part 'canvas_leaf_measurer.dart';
 
 /// Owns a [RuntimeSession] on the UI isolate. Runtime work happens only on scheduled frames:
@@ -36,6 +38,7 @@ class NvCanvasController extends ChangeNotifier {
     session.setParagraphMeasurer(_paragraphs.measure, hitTest: _paragraphs.hitTest);
     NvScrollPagingCoordinator.attach(this, _scrollPaging);
     if (overlays != null) syncOverlayLeafMeasurers(overlays);
+    reportHostLeaves(overlays ?? const <NvTableLeaf>[]);
   }
 
   /// Creates a surface on `libnv_runtime` ([runtimeLibrary] path, else the platform default; iOS

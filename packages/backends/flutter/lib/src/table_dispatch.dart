@@ -38,12 +38,20 @@ final class NvRepaintNotifier extends ChangeNotifier {
   }
 }
 
-final class NvSlotDispatch<P extends Object> {
-  NvSlotDispatch(this._items, this._keyOf) {
+/// A module leaf the Flutter host registers for one node table: an `NvTablePainter`,
+/// `NvTableLayerPainter` or `NvTableOverlay`. The host reports the [tableKey] of every registered
+/// leaf to the runtime (`nvHostToolkitFlutter`), so controls choose the leaves it realizes.
+abstract interface class NvTableLeaf {
+  /// Published word-table key this leaf realizes.
+  Key64 get tableKey;
+}
+
+final class NvSlotDispatch<P extends NvTableLeaf> {
+  NvSlotDispatch(this._items) {
     if (_items.length > 1) {
       final seen = <Key64>{};
       for (final item in _items) {
-        final key = _keyOf(item);
+        final key = item.tableKey;
         if (!seen.add(key)) {
           throw ArgumentError.value(key, 'tableKey', 'Duplicate table painter registration for $key');
         }
@@ -58,7 +66,6 @@ final class NvSlotDispatch<P extends Object> {
   static const int matchMultiple = -2;
 
   final List<P> _items;
-  final Key64 Function(P) _keyOf;
 
   final List<P?> _bySlot = List<P?>.filled(maxTableSlots, null);
   final List<TableReader?> _tables = List<TableReader?>.filled(maxTableSlots, null);
@@ -88,7 +95,7 @@ final class NvSlotDispatch<P extends Object> {
     _activeCount = 0;
     _mask0 = _mask1 = _mask2 = _mask3 = 0;
     for (final item in _items) {
-      final t = s.findTable(_keyOf(item));
+      final t = s.findTable(item.tableKey);
       if (t == null) {
         continue;
       }

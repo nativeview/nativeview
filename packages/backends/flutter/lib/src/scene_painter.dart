@@ -37,8 +37,7 @@ final class NvPaintContext {
 }
 
 /// Paints the leaf content of nodes carrying a module table (keyed by its `Key64`).
-abstract class NvTablePainter {
-  Key64 get tableKey;
+abstract class NvTablePainter implements NvTableLeaf {
   Listenable? get repaint => null;
   /// Called once per painted frame even when zero rows of [tableKey] are painted, so stateful
   /// painters can advance per-frame caches and resource version trackers without false gaps.
@@ -63,8 +62,7 @@ abstract class NvTablePainter {
 
 /// Paints module-table nodes that emit composited Flutter [Layer]s (such as external GPU
 /// `TextureLayer`s) in exact scene Z-order with clips, transforms, opacity, and overlays.
-abstract interface class NvTableLayerPainter {
-  Key64 get tableKey;
+abstract interface class NvTableLayerPainter implements NvTableLeaf {
   Listenable? get repaint;
   void paintLayer(PaintingContext context, NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
 }
@@ -75,12 +73,9 @@ final class NvScenePainter {
       : _ownsTablePainters = ownsTablePainters,
         _tablePainters = List<NvTablePainter>.unmodifiable(tablePainters ?? const <NvTablePainter>[]),
         _layerPainters = List<NvTableLayerPainter>.unmodifiable(layerPainters ?? const <NvTableLayerPainter>[]) {
-    _painterDispatch = NvSlotDispatch<NvTablePainter>(_tablePainters, _tablePainterKey);
-    _layerDispatch = NvSlotDispatch<NvTableLayerPainter>(_layerPainters, _layerPainterKey);
+    _painterDispatch = NvSlotDispatch<NvTablePainter>(_tablePainters);
+    _layerDispatch = NvSlotDispatch<NvTableLayerPainter>(_layerPainters);
   }
-
-  static Key64 _tablePainterKey(NvTablePainter p) => p.tableKey;
-  static Key64 _layerPainterKey(NvTableLayerPainter p) => p.tableKey;
 
   /// Reused for every solid fill (overlay scrims from the item's `backdrop_color`, backgrounds,
   /// opacity layers): painting allocates no `Paint` per node or per frame.
@@ -111,8 +106,8 @@ final class NvScenePainter {
   void updatePainters({List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters}) {
     final nextTable = List<NvTablePainter>.unmodifiable(tablePainters ?? const <NvTablePainter>[]);
     final nextLayer = List<NvTableLayerPainter>.unmodifiable(layerPainters ?? const <NvTableLayerPainter>[]);
-    final nextPainterDispatch = NvSlotDispatch<NvTablePainter>(nextTable, _tablePainterKey);
-    final nextLayerDispatch = NvSlotDispatch<NvTableLayerPainter>(nextLayer, _layerPainterKey);
+    final nextPainterDispatch = NvSlotDispatch<NvTablePainter>(nextTable);
+    final nextLayerDispatch = NvSlotDispatch<NvTableLayerPainter>(nextLayer);
     final prevTable = _tablePainters;
     _tablePainters = nextTable;
     _layerPainters = nextLayer;
