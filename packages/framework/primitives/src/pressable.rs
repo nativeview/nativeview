@@ -24,9 +24,9 @@ use nativeview_view::{
 #[cfg(all(feature = "button", feature = "haptics"))]
 type PressHapticProp = PressHaptic;
 
-/// Uninhabited placeholder used on [`Pressable`]'s `haptic` prop when the `haptics` feature is
-/// disabled.
-#[cfg(all(feature = "button", not(feature = "haptics")))]
+/// Uninhabited placeholder for a `haptic` prop built without the `haptics` feature ([`Pressable`]
+/// here, and controls of crates that depend on this one without enabling `haptics` themselves).
+#[cfg(feature = "button")]
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisabledPressHaptic {}
