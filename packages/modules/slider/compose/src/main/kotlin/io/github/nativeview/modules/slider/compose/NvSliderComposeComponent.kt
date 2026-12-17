@@ -95,6 +95,9 @@ private fun Modifier.applyNvBorderAndRadius(box: NvBox): Modifier {
     return m
 }
 
+/** Most stop ticks a track still shows; more steps keep snapping without the dots. */
+private const val MAX_VISIBLE_TICKS = 10
+
 private fun computeComposeSteps(lo: Float, hi: Float, step: Float): Int {
     if (!step.isFinite() || step <= 0f || hi <= lo) return 0
     val span = hi.toDouble() - lo.toDouble()
@@ -179,6 +182,7 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
         val range = if (hasRange) lo..hi else 0f..1f
         val quantized = if (hasRange) SliderModel.quantize(snap.value, lo, hi, snap.step) else 0f
         val steps = if (hasRange) computeComposeSteps(lo, hi, snap.step) else 0
+        val tickColor = if (steps in 1..MAX_VISIBLE_TICKS) Color.Unspecified else Color.Transparent
         val alphaMod = if (!snap.hasExplicitOpacity && effectiveDisabled) {
             modifier.alpha(SliderModel.DISABLED_OPACITY)
         } else {
@@ -323,6 +327,12 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
                         disabledThumbColor = activeColor,
                         disabledActiveTrackColor = activeColor,
                         disabledInactiveTrackColor = inactiveColor,
+                        // Stop ticks only while they stay countable: dense steps (a 0..1000 range
+                        // in tens) would draw a dotted bar instead of a track.
+                        activeTickColor = tickColor,
+                        inactiveTickColor = tickColor,
+                        disabledActiveTickColor = tickColor,
+                        disabledInactiveTickColor = tickColor,
                     ),
                 )
             }
