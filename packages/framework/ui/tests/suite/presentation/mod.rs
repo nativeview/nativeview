@@ -499,5 +499,6 @@ fn an_open_popover_follows_a_presenter_reported_after_the_first_frame() {
     assert_eq!(read_overlay_states(&app), (OverlayPresentation::Inline, false), "fails closed again");
 }
 
+mod color_scheme;
 mod labels;
 mod switching;

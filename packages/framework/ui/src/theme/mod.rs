@@ -24,7 +24,9 @@ use nativeview_interop::traits::{
     use_trait, use_trait_with_source, TextScale, TraitScopeContext, UiDensity,
 };
 use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
-use nativeview_view::{component, AnyView, OptProp, Prop, ScopedTheme, View};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::Display;
+use nativeview_view::{component, AnyView, Node, OptProp, Prop, ScopedTheme, View};
 
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
 #[cfg(feature = "charts")]
@@ -142,6 +144,14 @@ pub fn ThemeProvider(
             }
         });
     }
+    // The theme's light or dark scheme, declared on a layout-transparent node so every host
+    // control below (OS-native leaves, browser form controls, scrollbars) follows the app's
+    // appearance rather than the OS's.
+    let children = AnyView::new(
+        Node::new()
+            .style(move || TypedStyle::new().display(Display::Contents).color_scheme(ctx.get().scheme()))
+            .child(children),
+    );
     let has_trait_scope = try_use_context::<TraitScopeContext>().is_some();
     if !needs_effect && !has_trait_scope {
         return ScopedTheme::new(initial.to_theme_values()).children(children);
