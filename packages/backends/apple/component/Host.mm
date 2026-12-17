@@ -458,15 +458,18 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   if (_reconciler.mountedViewCount > 0u) { if (measurerChanged) [self renderFrame]; else [self syncNativeViewsFromHost]; }
 }
 
-/// Reports this host's toolkit and every registered plugin's table to the runtime, which replays
-/// it to every app it attaches: controls choose their OS-native leaf only for declared tables.
+/// Reports this host's toolkit, every registered plugin's table, and the native overlay presenter
+/// (`NativePopoverManager`: `NSPopover` / `UIPopoverPresentationController`) to the runtime, which
+/// replays it to every app it attaches: controls choose their OS-native leaf or popup only for
+/// declared keys.
 - (void)_pushHostEnvironment {
 #if TARGET_OS_OSX
   constexpr uint32_t toolkit = NV_HOST_TOOLKIT_APPKIT;
 #else
   constexpr uint32_t toolkit = NV_HOST_TOOLKIT_UIKIT;
 #endif
-  const std::vector<uint64_t> keys = [_reconciler registeredTableKeys];
+  std::vector<uint64_t> keys = [_reconciler registeredTableKeys];
+  keys.push_back(NV_HOST_CAP_NATIVE_OVERLAY);
   (void)nv::host::push_host_environment(_session, toolkit, keys);
 }
 

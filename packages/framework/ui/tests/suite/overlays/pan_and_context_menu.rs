@@ -20,7 +20,9 @@ use nativeview_reactive::LocalSignal;
 use nativeview_ui::{
     ContextMenu, MenuItem, PanEvent, PanNodeExt, PanPhase, Theme, ThemeProvider, Viewport,
 };
-use nativeview_view::{AnyView, Node, Text};
+use nativeview_interop::traits::{RealizedTables, TraitOverrides};
+use nativeview_store::NvTable;
+use nativeview_view::{AnyView, Node, Text, TraitScope};
 
 #[test]
 fn on_pan_tracks_deltas_excursion_event_clock_velocity_and_pointer_isolation() {
@@ -92,25 +94,30 @@ fn context_menu_uses_nv_context_menu_table_in_native_mode_and_delivers_action_an
     let mut h = UiHarness::new(move || {
         let selected_cb = Rc::clone(&selected_cb);
         let open_cb = Rc::clone(&open_cb);
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(
-                PresentationPolicyProvider::builder()
-                    .policy(PresentationPolicy::NATIVE)
-                    .children(AnyView::new(
-                        ContextMenu::builder()
-                            .test_id("ctx")
-                            .items(items.clone())
-                            .on_select(move |id: String| selected_cb.borrow_mut().push(id))
-                            .on_open_change(move |open: bool| open_cb.borrow_mut().push(open))
-                            .children(AnyView::new(
-                                Node::new().test_id("target").child(Text("Right click me")),
-                            ))
-                            .build(),
-                    ))
-                    .build(),
-            )
-            .build()
+        // The host declares its `nv.context_menu` presenter.
+        let presenter = RealizedTables::from_keys([ContextMenuTable::DESC.key.0]);
+        TraitScope::new(
+            TraitOverrides::new().with::<RealizedTables>(presenter),
+            ThemeProvider::builder()
+                .theme(Theme::LIGHT)
+                .children(
+                    PresentationPolicyProvider::builder()
+                        .policy(PresentationPolicy::NATIVE)
+                        .children(AnyView::new(
+                            ContextMenu::builder()
+                                .test_id("ctx")
+                                .items(items.clone())
+                                .on_select(move |id: String| selected_cb.borrow_mut().push(id))
+                                .on_open_change(move |open: bool| open_cb.borrow_mut().push(open))
+                                .children(AnyView::new(
+                                    Node::new().test_id("target").child(Text("Right click me")),
+                                ))
+                                .build(),
+                        ))
+                        .build(),
+                )
+                .build(),
+        )
     });
 
     let trigger = h.find("ctx-trigger");

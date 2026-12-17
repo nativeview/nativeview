@@ -10,10 +10,7 @@ use nativeview_tables::tables::{
     AriaRole, AriaTriState, Overflow, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
     OverlayPresentation,
 };
-use nativeview_ui::{
-    use_popup_presentation_mode, use_safe_area_insets, use_theme, PresentationMode,
-    PresentationPolicy,
-};
+use nativeview_ui::{use_overlay_presentation, use_safe_area_insets, use_theme, PresentationPolicy};
 use nativeview_view::{table_effect, AnyModifier, AnyView, AriaProps, ModifierList, Node, Prop, Show, View};
 
 use crate::hooks::try_use_docs_state;
@@ -110,9 +107,10 @@ impl Popover {
     /// The popover: `trigger` (styled by the caller; this adds the button semantics and the
     /// toggle) and, while open, `panel()` hoisted in `nv.overlay` (`OverlayLayer::Popover`).
     ///
-    /// When `PresentationMode::NativePopup` is active (macOS/iOS default), the overlay requests
-    /// `OverlayPresentation::Native` (`NSPopover` / `UIPopoverPresentationController`) and omits
-    /// custom opaque card chrome so the OS vibrancy and arrow aren't double-framed.
+    /// When the policy resolves to `NativePopup` / `Native` on a host that declares native overlays
+    /// (`use_overlay_presentation`: AppKit `NSPopover`, UIKit `UIPopoverPresentationController`),
+    /// the overlay requests `OverlayPresentation::Native` and omits its own card chrome so the OS
+    /// vibrancy and arrow aren't double-framed; every other host gets the opaque card.
     pub fn build<V: View + 'static>(self, trigger: Node, panel: impl Fn() -> V + 'static) -> Node {
         let Self {
             id,
@@ -159,17 +157,8 @@ impl Popover {
                     let panel = Rc::clone(&panel);
                     let width = Rc::clone(&width);
                     let anchor_for_ov = anchor.clone();
-                    let overlay_pres = Prop::Derived(Box::new(move || {
-                        let mode = use_popup_presentation_mode(presentation);
-                        let is_native =
-                            matches!(mode, PresentationMode::NativePopup | PresentationMode::Native);
-                        let pres = if is_native {
-                            OverlayPresentation::Native
-                        } else {
-                            OverlayPresentation::Inline
-                        };
-                        (open.get(), pres)
-                    }));
+                    let overlay_pres =
+                        Prop::Derived(Box::new(move || (open.get(), use_overlay_presentation(presentation))));
                     let mut mods = ModifierList::new();
                     mods.push(AnyModifier::new(table_effect(
                         overlay_pres,
@@ -201,11 +190,7 @@ impl Popover {
                             }
                         })
                         .style(move || {
-                            let mode = use_popup_presentation_mode(presentation);
-                            let is_native = matches!(
-                                mode,
-                                PresentationMode::NativePopup | PresentationMode::Native
-                            );
+                            let is_native = use_overlay_presentation(presentation) == OverlayPresentation::Native;
                             panel_style(width(), is_native)
                         })
                         .child(AnyView::new(panel()))

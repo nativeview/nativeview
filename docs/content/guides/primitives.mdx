@@ -43,9 +43,10 @@ A control only shows its OS-native leaf when the host it runs in can render that
 - On macOS AppKit, `Select` becomes an `NSPopUpButton`, `SegmentedControl` an `NSSegmentedControl`, and `Switch` an `NSSwitch`, because the host declares those tables.
 - On the Skia renderer and in the browser the same controls draw themselves, because `ADAPTIVE` maps the Skia and Web DOM toolkits to `Custom`. Under `PresentationPolicy::NATIVE` they use the leaves those hosts register: in the browser `Select` is a `<select>` element.
 - A host that does not declare a control's table gets that control's own drawing, even under `PresentationPolicy::NATIVE`.
+- Popovers ask for an OS popover window (`OverlayPresentation::Native`) only when the host declares one (`NV_HOST_CAP_NATIVE_OVERLAY`). AppKit (`NSPopover`) and UIKit (`UIPopoverPresentationController`) declare it; on every other host the popover draws its own background and border. `ContextMenu` shows the OS menu only on hosts that declare `nv.context_menu`.
 - With no host report at all (unit tests, server rendering), every control draws itself.
 
-A custom control with its own native leaf resolves its mode the same way with `use_leaf_presentation_mode::<Table>(policy)`, where `Table` is the leaf's node table.
+A custom control with its own native leaf resolves its mode the same way with `use_leaf_presentation_mode::<Table>(policy)`, where `Table` is the leaf's node table. An anchored panel of your own resolves its `Overlay` presentation with `use_overlay_presentation(policy)`, and draws its chrome when that returns `OverlayPresentation::Inline`. Any other control passes the host keys of its native leaf and native popup to `PresentationCaps::declared_by_host(leaf, popup)` and resolves with `use_presentation_mode(policy, caps)`.
 
 ```rust title="Authoring a custom PresentationPolicy and reading the resolved mode"
 use nativeview_primitives::{

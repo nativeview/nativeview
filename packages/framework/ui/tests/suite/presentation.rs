@@ -1,11 +1,17 @@
 //! Tests for native-by-default [`PresentationPolicy::ADAPTIVE`] resolution across high-level
 //! `nativeview-ui` controls (`Switch`, `Checkbox`, `SegmentedControl`, `Select`, `Slider`,
-//! `Stepper`, `Button`, `DatePicker`, `TimePicker`).
+//! `Stepper`, `Button`, `DatePicker`, `TimePicker`), and of overlays (`Popover`, `ContextMenu`)
+//! that need a host presenter.
 
 use nativeview_abi::{
-    host_environment_batch, FrameId, SurfaceId, NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SKIA,
+    host_environment_batch, FrameId, SurfaceId, NV_HOST_CAP_NATIVE_OVERLAY,
+    NV_HOST_TOOLKIT_ANDROID_COMPOSE, NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_FLUTTER,
+    NV_HOST_TOOLKIT_GTK, NV_HOST_TOOLKIT_QT, NV_HOST_TOOLKIT_SKIA, NV_HOST_TOOLKIT_SWIFTUI,
+    NV_HOST_TOOLKIT_WIN32,
 };
 use nativeview_backend_web::WebBackend;
+use nativeview_context_menu::ContextMenu as ContextMenuTable;
+use nativeview_tables::tables::{Overlay, OverlayPresentation};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::RuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
@@ -14,7 +20,7 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableValue};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::prelude::*;
 use nativeview_ui::{
-    use_popup_presentation_mode, ButtonValue, CheckboxValue, DatePickerValue, ListOption, SegmentedControlValue, SelectValue,
+    ButtonValue, CheckboxValue, DatePickerValue, ListOption, SegmentedControlValue, SelectValue,
     SliderValue, StepperValue, TimePickerValue, ToggleValue,
 };
 use nativeview_view::{AnyView, Node, ReactiveSurface, Text, TraitScope};
@@ -374,39 +380,84 @@ fn web_backend_report_keeps_adaptive_drawn_and_gives_native_its_registered_leave
     assert!(html.contains("<select"), "NATIVE Select renders a DOM <select>: {html}");
 }
 
-/// The popup mode a popover resolves under `platform` / `toolkit` when the host realizes `tables`.
-fn popup_mode(platform: PlatformOs, toolkit: HostToolkit, tables: Vec<u64>) -> PresentationMode {
-    let seen = std::rc::Rc::new(std::cell::Cell::new(None));
-    let probe = std::rc::Rc::clone(&seen);
-    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let probe = std::rc::Rc::clone(&probe);
-        TraitScope::new(
-            TraitOverrides::new()
-                .with::<PlatformOs>(platform)
-                .with::<HostToolkit>(toolkit)
-                .with::<RealizedTables>(RealizedTables::from_keys(tables.clone())),
-            AnyView::new(Node::new().style(move || {
-                probe.set(Some(use_popup_presentation_mode(None)));
-                nativeview_style::TypedStyle::new()
-            })),
-        )
-    });
-    surface.commit_to(FrameId(1), &mut HeadlessBackend::new()).unwrap();
-    seen.get().expect("popup mode resolved")
+/// An open popover and a context menu under the ambient `ADAPTIVE` policy.
+fn overlays_view() -> AnyView {
+    use nativeview_ui::primitives::popover;
+    use nativeview_view::ChildrenFn;
+    AnyView::new(
+        Node::new()
+            .child(
+                popover::Root::builder()
+                    .default_open(true)
+                    .children(AnyView::new((
+                        popover::Trigger::builder().test_id("pop-trigger").children(AnyView::new(Text("Open"))).build(),
+                        popover::Content::builder()
+                            .test_id("pop-content")
+                            .children(ChildrenFn::new(|| AnyView::new(Text("Panel"))))
+                            .build(),
+                    )))
+                    .build(),
+            )
+            .child(
+                nativeview_ui::ContextMenu::builder()
+                    .test_id("ctx")
+                    .items(vec![MenuItem::new("copy", "Copy")])
+                    .children(AnyView::new(Node::new().child(Text("Target"))))
+                    .build(),
+            ),
+    )
+}
+
+/// `(popover presentation, context menu bound to nv.context_menu?)` after `env` arrives as a host
+/// event, the way `SurfaceRuntime` delivers it.
+fn overlay_states(env: Option<(u32, Vec<u64>)>) -> (OverlayPresentation, bool) {
+    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, overlays_view);
+    if let Some((toolkit, keys)) = env {
+        app.dispatch_host_events(&host_environment_batch(toolkit, &keys));
+    }
+    app.commit_to(FrameId(1), &mut HeadlessBackend::new()).unwrap();
+    let store = app.surface().store();
+    let content = store.find_by_test_id("pop-content").expect("open popover content");
+    let presentation = store.try_row::<Overlay>(content).expect("overlay row").presentation();
+    let trigger = store.find_by_test_id("ctx-trigger").expect("context menu trigger");
+    (presentation, store.try_row::<ContextMenuTable>(trigger).is_some())
 }
 
 #[test]
-fn popups_are_os_presented_only_when_the_host_presents_nv_overlay() {
-    let overlay = <nativeview_tables::tables::Overlay as NvTable>::DESC.key.0;
+fn overlays_present_natively_only_through_a_declared_host_presenter() {
+    let menu_key = ContextMenuTable::DESC.key.0;
+    let apple = vec![NV_HOST_CAP_NATIVE_OVERLAY.0, menu_key];
     assert_eq!(
-        popup_mode(PlatformOs::MacOs, HostToolkit::AppKit, vec![overlay]),
-        PresentationMode::NativePopup,
-        "AppKit presents nv.overlay as NSPopover"
+        overlay_states(Some((NV_HOST_TOOLKIT_APPKIT, apple))),
+        (OverlayPresentation::Native, true),
+        "AppKit declares its popover and menu presenters"
     );
-    // Flutter on macOS realizes its leaves but draws popovers itself.
+
+    // A native toolkit that realizes leaf tables but presents neither (SwiftUI, GTK, Qt, Win32,
+    // Compose, Flutter before they declare one): both draw themselves.
+    for toolkit in [
+        NV_HOST_TOOLKIT_SWIFTUI,
+        NV_HOST_TOOLKIT_GTK,
+        NV_HOST_TOOLKIT_QT,
+        NV_HOST_TOOLKIT_WIN32,
+        NV_HOST_TOOLKIT_ANDROID_COMPOSE,
+        NV_HOST_TOOLKIT_FLUTTER,
+    ] {
+        assert_eq!(
+            overlay_states(Some((toolkit, all_leaf_keys()))),
+            (OverlayPresentation::Inline, false),
+            "toolkit {toolkit}"
+        );
+    }
+
+    // Each presenter is independent.
     assert_eq!(
-        popup_mode(PlatformOs::MacOs, HostToolkit::Flutter, all_leaf_keys()),
-        PresentationMode::Custom
+        overlay_states(Some((NV_HOST_TOOLKIT_APPKIT, vec![menu_key]))),
+        (OverlayPresentation::Inline, true)
     );
-    assert_eq!(popup_mode(PlatformOs::MacOs, HostToolkit::Skia, vec![overlay]), PresentationMode::Custom);
+
+    // Skia (ADAPTIVE → Custom) and no report at all: drawn.
+    let skia = vec![NV_HOST_CAP_NATIVE_OVERLAY.0, menu_key];
+    assert_eq!(overlay_states(Some((NV_HOST_TOOLKIT_SKIA, skia))), (OverlayPresentation::Inline, false));
+    assert_eq!(overlay_states(None), (OverlayPresentation::Inline, false));
 }

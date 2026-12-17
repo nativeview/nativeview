@@ -10,8 +10,9 @@ use nativeview_interop::traits::{
     use_trait, DeviceFormFactor, HostToolkit, PlatformOs, PointerKind, RealizedTables, SizeClass,
     TraitEnvironment,
 };
+use nativeview_abi::{Key64, NV_HOST_CAP_NATIVE_OVERLAY};
 use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
-use nativeview_tables::tables::Overlay;
+use nativeview_tables::tables::OverlayPresentation;
 use nativeview_view::{component, AnyView, Prop, View};
 
 /// How a control renders its trigger and popup/picker chrome.
@@ -50,6 +51,24 @@ impl PresentationCaps {
         native_leaf: true,
         native_popup: true,
     };
+
+    /// What the active host presents natively for a control whose OS-native leaf is the host key
+    /// `leaf` and whose OS-native popup is the host key `popup` (`None`: the control has none).
+    ///
+    /// Each counts only when the host listed its key in `NV_EVENT_WINDOW_HOST_ENVIRONMENT`
+    /// ([`RealizedTables`]): a host without it, or one that reported nothing (headless, SSR, not
+    /// yet attached), gets the control's own drawing. Reactive: subscribes to [`RealizedTables`].
+    pub fn declared_by_host(leaf: Option<Key64>, popup: Option<Key64>) -> Self {
+        if leaf.is_none() && popup.is_none() {
+            return Self::CUSTOM_ONLY;
+        }
+        let realized = use_trait::<RealizedTables>();
+        let declared = |key: Option<Key64>| key.is_some_and(|k| realized.realizes(k.0) == Some(true));
+        Self {
+            native_leaf: declared(leaf),
+            native_popup: declared(popup),
+        }
+    }
 }
 
 impl PresentationMode {
@@ -486,47 +505,31 @@ pub fn use_presentation_mode(
     policy.resolve_live().with_capabilities(caps)
 }
 
-/// [`use_presentation_mode`] for a control whose OS-native leaf is the node table `T`.
-///
-/// The leaf is offered only when the host declared `T` in its `NV_EVENT_WINDOW_HOST_ENVIRONMENT`
-/// ([`RealizedTables`]): a host without the leaf, or one that reported nothing (headless, SSR,
-/// not yet attached), gets the control's own drawing (or its native popup) instead of a node
-/// nothing renders.
+/// [`use_presentation_mode`] for a control whose OS-native leaf is the node table `T` and that has
+/// no separate native popup: `Native` only when the host declared `T`
+/// ([`PresentationCaps::declared_by_host`]), otherwise the control's own drawing.
 #[inline]
 pub fn use_leaf_presentation_mode<T: nativeview_store::NvTable>(
     override_policy: Option<PresentationPolicy>,
 ) -> PresentationMode {
     use_presentation_mode(
         override_policy,
-        PresentationCaps {
-            native_leaf: host_realizes::<T>(),
-            native_popup: host_realizes::<Overlay>(),
-        },
+        PresentationCaps::declared_by_host(Some(T::DESC.key), None),
     )
 }
 
-/// [`use_presentation_mode`] for a popup with a custom trigger (popover, menu, sheet): the popup
-/// is presented by the OS (`OverlayPresentation::Native`) only when the host declared `nv.overlay`
-/// in its `NV_EVENT_WINDOW_HOST_ENVIRONMENT`, i.e. it presents overlay content natively (Apple:
-/// `NSPopover` / `UIPopoverPresentationController`). Every other host draws it.
+/// How an anchored overlay (popover, panel) with presentation policy `override_policy` is hosted:
+/// [`OverlayPresentation::Native`] (an OS popover window that draws the background and border)
+/// when the policy resolves to `NativePopup` / `Native` and the host declared
+/// [`NV_HOST_CAP_NATIVE_OVERLAY`]; otherwise [`OverlayPresentation::Inline`], where the overlay
+/// draws its own chrome.
 #[inline]
-pub fn use_popup_presentation_mode(override_policy: Option<PresentationPolicy>) -> PresentationMode {
-    use_presentation_mode(
-        override_policy,
-        PresentationCaps {
-            native_leaf: false,
-            native_popup: host_realizes::<Overlay>(),
-        },
-    )
-}
-
-/// Whether the host reported that it realizes table `T` ([`RealizedTables`]); a host that
-/// reported nothing (headless, SSR, not yet attached) fails closed.
-#[inline]
-fn host_realizes<T: nativeview_store::NvTable>() -> bool {
-    use_trait::<RealizedTables>()
-        .realizes(T::DESC.key.0)
-        .unwrap_or(false)
+pub fn use_overlay_presentation(override_policy: Option<PresentationPolicy>) -> OverlayPresentation {
+    let caps = PresentationCaps::declared_by_host(None, Some(NV_HOST_CAP_NATIVE_OVERLAY));
+    match use_presentation_mode(override_policy, caps) {
+        PresentationMode::Custom => OverlayPresentation::Inline,
+        PresentationMode::NativePopup | PresentationMode::Native => OverlayPresentation::Native,
+    }
 }
 
 #[cfg(test)]
@@ -620,7 +623,10 @@ mod tests {
             PresentationMode::Native
         );
         assert_eq!(
-            PresentationMode::Native.with_capabilities(PresentationCaps { native_leaf: false, native_popup: true }),
+            PresentationMode::Native.with_capabilities(PresentationCaps {
+                native_leaf: false,
+                native_popup: true,
+            }),
             PresentationMode::NativePopup
         );
         assert_eq!(

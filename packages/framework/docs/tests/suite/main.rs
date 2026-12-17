@@ -10,6 +10,7 @@ mod design_system_demos;
 mod external_links;
 mod persistent_stage;
 mod platform_showcase;
+mod popover;
 mod safe_area;
 #[cfg(not(target_arch = "wasm32"))]
 mod scroll_spy_and_copy_reset;

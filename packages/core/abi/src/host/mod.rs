@@ -8,7 +8,8 @@ use nativeview_abi_macros::{NvAbi, ReprEnum};
 use nativeview_codec::NvCodec;
 
 use crate::ffi::{NvAppHandle, NvBufferSlice};
-use crate::InterfaceId;
+use crate::table::TableKey;
+use crate::{InterfaceId, Key64};
 
 /// Typed host capability service identifier (`SERVICE_CHANNEL`, `SERVICE_WINDOW`, or direct spec `interface_id`).
 #[repr(transparent)]
@@ -97,13 +98,20 @@ nativeview_abi_macros::abi_consts! {
     /// `NV_SERVICE_WINDOW` push event describing what the host renders with: an
     /// `NV_HOST_ENVIRONMENT_HEADER_BYTES` little-endian header (`host_toolkit: u32` =
     /// `NV_HOST_TOOLKIT_*`, `table_count: u32`) followed by `table_count` little-endian `u64` keys
-    /// (`NV_TABLE_*_KEY`) of the node tables the host realizes. The runtime keeps the latest one and
-    /// replays it to every app that attaches.
+    /// (`NV_TABLE_*_KEY`) of the node tables the host realizes, plus the `NV_HOST_CAP_*` keys of
+    /// the presenters it implements. The runtime keeps the latest one and replays it to every app
+    /// that attaches.
     pub const NV_EVENT_WINDOW_HOST_ENVIRONMENT: u32 = 3;
     /// Byte length of the `NV_EVENT_WINDOW_HOST_ENVIRONMENT` header (`u32 + u32`).
     pub const NV_HOST_ENVIRONMENT_HEADER_BYTES: u32 = 8;
     /// Most table keys one `NV_EVENT_WINDOW_HOST_ENVIRONMENT` payload may carry.
     pub const NV_HOST_ENVIRONMENT_MAX_TABLES: u32 = 128;
+    /// Key a host lists in `NV_EVENT_WINDOW_HOST_ENVIRONMENT` when it presents overlays flagged
+    /// `NvOverlayFlags::NATIVE` (`OverlayPresentation::Native`) in an OS popover window (`NSPopover`,
+    /// `UIPopoverPresentationController`) that draws the popover's background and border. Popovers
+    /// request native presentation, and drop their own chrome, only from a host that lists it.
+    #[nativeview_abi(hex)]
+    pub const NV_HOST_CAP_NATIVE_OVERLAY: TableKey = Key64::of("nv.overlay.native");
     /// Host toolkit: NV's GPU Skia renderer.
     pub const NV_HOST_TOOLKIT_SKIA: u32 = 0;
     /// Host toolkit: macOS AppKit.

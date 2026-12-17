@@ -8,7 +8,6 @@ use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, C
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
     AriaHasPopup, AriaRole, AriaTriState, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-    OverlayPresentation,
 };
 use nativeview_view::{
     component, table_effect, use_controlled_signal, AnyModifier, AnyView, AriaProps, ChildrenFn,
@@ -17,7 +16,7 @@ use nativeview_view::{
 
 use crate::id::use_instance_id;
 use crate::overlay::{use_close_latch, with_overlay_close, CloseLatch};
-use crate::presentation::{use_popup_presentation_mode, PresentationMode, PresentationPolicy};
+use crate::presentation::{use_overlay_presentation, PresentationPolicy};
 use crate::pressable::Pressable;
 
 #[derive(Clone)]
@@ -32,14 +31,6 @@ struct PopoverContext {
     placement: CopyProp<OverlayPlacement>,
     offset_px: CopyProp<f32>,
     presentation: CopyProp<Option<PresentationPolicy>>,
-}
-
-#[inline]
-fn resolve_overlay_presentation(policy: Option<PresentationPolicy>) -> OverlayPresentation {
-    match use_popup_presentation_mode(policy) {
-        PresentationMode::Native | PresentationMode::NativePopup => OverlayPresentation::Native,
-        PresentationMode::Custom => OverlayPresentation::Inline,
-    }
 }
 
 impl PopoverContext {
@@ -225,7 +216,7 @@ pub fn Content(
                 let resolved_placement = placement_override.get().unwrap_or_else(|| c_ov.placement.get());
                 let resolved_offset = offset_override.get().unwrap_or_else(|| c_ov.offset_px.get());
                 let policy = presentation_override.get().or_else(|| c_ov.presentation.get());
-                let resolved_pres = resolve_overlay_presentation(policy);
+                let resolved_pres = use_overlay_presentation(policy);
                 (flags, anchor, resolved_placement, resolved_offset, resolved_pres)
             }));
             mods.push(AnyModifier::new(table_effect(

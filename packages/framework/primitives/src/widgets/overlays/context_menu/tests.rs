@@ -24,10 +24,19 @@ use nativeview_view::{
     AnyView, ChildrenFn, ModifierList, ReactiveSurface, Show, Text, TypedEventModifier,
 };
 
+use nativeview_interop::traits::{RealizedTables, TraitOverrides};
+use nativeview_store::NvTable;
+use nativeview_view::TraitScope;
+
 use crate::focus::FocusScope;
 use crate::presentation::PresentationPolicy;
 
 use super::*;
+
+/// A host that presents `nv.context_menu` natively.
+fn host_menu_presenter() -> RealizedTables {
+    RealizedTables::from_keys([ContextMenuTable::DESC.key.0])
+}
 
 #[test]
 fn canonical_context_menu_types_and_preview_hook_fallback() {
@@ -99,7 +108,7 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
         let def_cb = Rc::clone(&def_cb);
         let open_cb = Rc::clone(&open_cb);
 
-        Root::builder()
+        let menu = Root::builder()
             .presentation(PresentationPolicy::NATIVE)
             .spec(spec)
             .deferred(base_deferred)
@@ -139,7 +148,9 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
                     .children(ChildrenFn::new(|| AnyView::new(Text("Custom"))))
                     .build(),
             )))
-            .build()
+            .build();
+        // The host declares its `nv.context_menu` presenter (AppKit/UIKit, Compose, ...).
+        TraitScope::new(TraitOverrides::new().with::<RealizedTables>(host_menu_presenter()), menu)
     });
 
     let mut headless = HeadlessBackend::new();
