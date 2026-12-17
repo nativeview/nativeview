@@ -131,6 +131,8 @@ pub fn Select(
                 .accessibility_label(field.name())
                 .aria_describedby(field.described_by(Some(aria_desc_copy), None))
                 .test_id(test_id)
+                // The menu button spans its field, as the drawn trigger does.
+                .nv_style(TypedStyle::new().width_pct(100.0))
                 .with(mods);
             if let Some(n) = name.clone() {
                 native = native.name(n);

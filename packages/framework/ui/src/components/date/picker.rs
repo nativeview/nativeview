@@ -103,6 +103,8 @@ pub fn DatePicker(
                 .disabled(disabled_copy)
                 .accessibility_label(label_copy)
                 .test_id(test_id)
+                // The picker spans its field, as the drawn trigger does.
+                .nv_style(TypedStyle::new().width_pct(100.0))
                 .with(mods);
             if let Some(cb) = on_change {
                 n = n.on_change(cb);

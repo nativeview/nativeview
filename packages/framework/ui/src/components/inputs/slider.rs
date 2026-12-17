@@ -167,6 +167,11 @@ pub fn Slider(
                 .aria_describedby(field.described_by(Some(aria_desc_copy), None))
                 .accessibility_label(a11y_copy)
                 .test_id(tid_copy)
+                // A horizontal slider spans its field, as the drawn track does.
+                .nv_style(move || {
+                    (orientation_copy.get() == Orientation::Horizontal)
+                        .then(|| TypedStyle::new().width_pct(100.0))
+                })
                 .with(mods);
             if let Some(n) = name.clone() {
                 native = native.name(n);
