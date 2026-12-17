@@ -87,6 +87,8 @@ ignores:
   - "packages/tools/arch-invariants/**"
   # Skipped on this branch to avoid conflict with Slice 1c on `main` (which rewrote hydrate.rs).
   - "packages/framework/query/src/hydrate.rs"
+  # Programs compiled by rustc_codegen_js to test its lowering of `core`'s own byte APIs.
+  - "packages/tools/rustc-codegen-js/examples/**"
   - "**/tests/**"
   - "**/benches/**"
   - "**/*_tests.rs"

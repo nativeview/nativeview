@@ -1,0 +1,346 @@
+//! Calls: resolving the callee of a `Call` terminator and arranging its arguments.
+//!
+//! # Calling convention
+//!
+//! Every function takes its MIR arguments as positional JS parameters, in MIR order, and returns
+//! its return local. There is no return pointer and no caller location: `#[track_caller]` adds a
+//! hidden argument at the Rust ABI level, but nothing in the spike reads `Location::caller()`, so
+//! the backend passes and binds only the arguments the MIR body actually declares.
+//!
+//! The one exception is the `"rust-call"` ABI, which closures and the `Fn*` trait methods use. Its
+//! last argument is a tuple that the Rust ABI splats into one argument per element. The backend
+//! splats it too (like `rustc_codegen_cranelift`'s `src/abi/mod.rs`), because the shims rustc
+//! generates for `FnOnce::call_once` are *written against the splatted signature*: their MIR takes
+//! the elements as separate locals. A closure body instead declares the tuple as a single local
+//! and marks it `spread_arg`; `base/` rebuilds that local from the individual parameters in the
+//! function prelude, so both shapes agree with the same call sites.
+
+use rustc_abi::ExternAbi;
+use rustc_hir::def_id::DefId;
+use rustc_middle::mir;
+use rustc_middle::mir::interpret::GlobalAlloc;
+use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
+use rustc_span::Spanned;
+
+use crate::base::FnCx;
+use crate::jsast::{self, Expr, Stmt};
+use crate::value::typing_env;
+
+mod holes;
+mod markers;
+mod operands;
+mod reactive;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use holes::*;
+pub(crate) use markers::*;
+use operands::*;
+
+/// What a `Call` terminator's callee turned out to be.
+pub(crate) enum Callee {
+    /// A direct call to another function in this program.
+    Direct(String),
+    /// A call into the JavaScript runtime shim, `__rt.<name>(...)`.
+    Runtime(String),
+    /// A call through a value (a function pointer).
+    Indirect(Expr),
+    /// A call through a trait object's vtable, by absolute vtable slot. See [`VTABLE_DROP_SLOT`].
+    Virtual(usize),
+    /// Empty drop glue: the call is a no-op.
+    Nop,
+}
+
+/// The vtable slot holding the drop glue, which `vtable.rs` fills and dropping a `dyn Trait`
+/// reads. `rustc_middle::ty::vtable::COMMON_VTABLE_ENTRIES_DROPINPLACE`.
+const VTABLE_DROP_SLOT: f64 = 0.0;
+
+/// The parameter a closure thunk built inside a loop takes its environment as.
+///
+/// In the `$` namespace the backend reserves for its own names (`names.rs`), beside the `$aN` a
+/// thunk forwards and the `$tN` a lowering hoists, so it can never shadow a local. See
+/// [`FnCx::closure_thunk`].
+const CAPTURED_ENVIRONMENT: &str = "$c";
+
+impl<'tcx> FnCx<'_, 'tcx> {
+    /// Lowers a `Call` terminator's callee and arguments into the statements that perform it.
+    ///
+    /// Returns the statements to emit before the jump to `target`. The caller has already set the
+    /// current span to the callee's `fn_span`; each argument narrows it to its own span.
+    pub(crate) fn codegen_call(
+        &self,
+        func: &mir::Operand<'tcx>,
+        args: &[Spanned<mir::Operand<'tcx>>],
+        destination: mir::Place<'tcx>,
+        diverges: bool,
+    ) -> Vec<Stmt> {
+        let tcx = self.tcx;
+        let func_ty = self.monomorphize(func.ty(&self.mir.local_decls, tcx));
+        let fn_sig = func_ty.fn_sig(tcx);
+        let is_rust_call = fn_sig.abi() == ExternAbi::RustCall;
+        // Set below, once the callee resolves: a `#[track_caller]` callee takes the caller's
+        // `Location` as a hidden trailing argument, and `base/`'s `params` binds it.
+        let mut tracks_caller = false;
+
+        let callee = match func_ty.kind() {
+            // A `view-abi` marker is recognized before anything else asks what the callee is: it
+            // has a body, it resolves, and calling it would compile — it would just abort at run
+            // time instead of building any DOM. See [`marker_section`].
+            ty::FnDef(def_id, _) if marker_section(tcx, def_id).is_some() => {
+                let marker = marker_section(tcx, def_id).expect("just matched");
+                return self.codegen_marker(&marker, def_id, args, destination);
+            }
+            // A `nativeview-js-host` collection marker is recognized here for the same reason: it is an
+            // ordinary generic Rust function, which a foreign declaration cannot be. See
+            // `crate::interop::map`.
+            ty::FnDef(def_id, _) if crate::interop::map::map_section(tcx, def_id).is_some() => {
+                let marker = crate::interop::map::map_section(tcx, def_id).expect("just matched");
+                return self.codegen_map_marker(&marker, args, destination);
+            }
+            // A `#[js_extern]` declaration is recognized here for the same reason, and it has to be
+            // here rather than later: its marker is an ordinary Rust function, so without this it
+            // would resolve and emit a call to a body whose only statement is `unreachable!`.
+            // See `crate::interop::js_extern`.
+            ty::FnDef(def_id, _)
+                if crate::interop::js_extern::extern_section(tcx, def_id).is_some() =>
+            {
+                let body = crate::interop::js_extern::extern_section(tcx, def_id).expect("just matched");
+                return self.codegen_js_extern(&body, args, destination);
+            }
+            // A `js!{}` block's marker, recognized here for exactly the same reason and told apart
+            // from the two above by its section prefix alone. See `crate::interop::js_block`.
+            ty::FnDef(def_id, _) if crate::interop::js_block::block_section(tcx, def_id).is_some() => {
+                let body = crate::interop::js_block::block_section(tcx, def_id).expect("just matched");
+                return self.codegen_js_block(&body, args, destination);
+            }
+            ty::FnDef(def_id, generic_args) => {
+                if tcx.is_foreign_item(def_id) {
+                    let symbol = tcx.symbol_name(Instance::mono(tcx, def_id)).name;
+                    // A foreign declaration with the *Rust* ABI is not a foreign function at all:
+                    // it is a Rust symbol some other crate in this program defines, and the
+                    // declaration exists only because the definition cannot be named directly.
+                    // `core`'s `panic_impl` — the `#[panic_handler]` — is the one that matters
+                    // here; the allocator shims are the same shape. Those are ordinary calls to
+                    // an ordinary item, and routing them through the `__rt` shim object instead
+                    // would look for a print-shim member that nobody defines.
+                    //
+                    // Everything else — `extern "C"` and friends — is the print shim contract in
+                    // `CONTRACT.md`: a call to `__rt.<symbol>`.
+                    if fn_sig.abi() == ExternAbi::Rust && jsast::is_plain_ident(symbol) {
+                        Callee::Direct(symbol.to_owned())
+                    } else {
+                        Callee::Runtime(self.cgu.namer.rt_member(def_id, symbol))
+                    }
+                } else {
+                    let Some(bound_free_args) = generic_args.no_bound_vars() else {
+                        return vec![jsast::expr_stmt(self.zombie(format!(
+                            "cannot call `{func_ty}`, whose generic arguments are not free of \
+                             bound variables"
+                        )))];
+                    };
+                    // Not `expect_resolve`: an unresolvable callee is a diagnostic on this call,
+                    // not an ICE in the backend.
+                    let instance = match Instance::try_resolve(
+                        tcx,
+                        typing_env(),
+                        def_id,
+                        bound_free_args,
+                    ) {
+                        Ok(Some(instance)) => instance,
+                        Ok(None) | Err(_) => {
+                            return vec![jsast::expr_stmt(
+                                self.zombie(format!("cannot resolve a call to `{func_ty}`")),
+                            )];
+                        }
+                    };
+                    tracks_caller = instance.def.requires_caller_location(tcx);
+                    match instance.def {
+                        ty::InstanceKind::Intrinsic(def_id) => {
+                            // A native lowering wins; it produces the whole statement list, the
+                            // write to `destination` included.
+                            if let Some(stmts) = crate::intrinsics::codegen_intrinsic(
+                                self,
+                                instance,
+                                args,
+                                &destination,
+                            ) {
+                                return stmts;
+                            }
+                            // Otherwise fall back to the intrinsic's own MIR body. What the
+                            // collector emitted for it is an `InstanceKind::Item`, so the name has
+                            // to be built from that and not from this `Intrinsic` instance, which
+                            // no item is ever emitted under.
+                            //
+                            // The gate must mirror the mono collector's own rule: a
+                            // `must_be_overridden` intrinsic is never collected, so naming its
+                            // fallback here would emit a call to a function that does not exist
+                            // (`is_mir_available` alone can disagree with the collector on those).
+                            let must_override = tcx
+                                .intrinsic(def_id)
+                                .is_some_and(|intrinsic| intrinsic.must_be_overridden);
+                            if !must_override && tcx.is_mir_available(def_id) {
+                                let fallback = Instance::new_raw(def_id, instance.args);
+                                Callee::Direct(self.cgu.namer.fn_name(fallback).into_string())
+                            } else {
+                                return vec![jsast::expr_stmt(self.zombie(format!(
+                                    "intrinsic `{}` is not supported by rustc_codegen_js",
+                                    tcx.item_name(def_id)
+                                )))];
+                            }
+                        }
+                        // `idx` is an absolute vtable slot: `first_method_vtable_slot` counts the
+                        // three header entries before the first method, so it indexes the array
+                        // `vtable.rs` builds directly.
+                        ty::InstanceKind::Virtual(_, idx) => Callee::Virtual(idx),
+                        ty::InstanceKind::Shim(ty::ShimKind::DropGlue(_, None)) => Callee::Nop,
+                        _ => Callee::Direct(self.cgu.namer.fn_name(instance).into_string()),
+                    }
+                }
+            }
+            ty::FnPtr(..) => Callee::Indirect(self.codegen_operand(func)),
+            _ => {
+                return vec![jsast::expr_stmt(
+                    self.zombie(format!("cannot call a value of type `{func_ty}`")),
+                )];
+            }
+        };
+
+        if let Callee::Nop = callee {
+            return Vec::new();
+        }
+
+        let mut arguments = if is_rust_call {
+            self.splat_rust_call_args(args)
+        } else {
+            // Each argument reports against its own span rather than the callee's.
+            args.iter().map(|arg| self.at(arg.span, || self.codegen_operand(&arg.node))).collect()
+        };
+        if tracks_caller {
+            arguments.push(crate::intrinsics::caller_location_argument(self, self.span()));
+        }
+
+        // A virtual call reads its receiver three times (twice for the vtable, once for the
+        // pointer), so the receiver goes into a hoisted temporary first.
+        let mut out = Vec::new();
+        let call = match callee {
+            Callee::Direct(name) => jsast::call(jsast::id(name), arguments),
+            Callee::Runtime(name) => jsast::rt_call(name, arguments),
+            Callee::Indirect(target) => jsast::call(target, arguments),
+            Callee::Virtual(idx) => {
+                let Some((receiver, rest)) = arguments.split_first() else {
+                    return vec![jsast::expr_stmt(
+                        self.zombie("a virtual call takes at least a receiver".to_string()),
+                    )];
+                };
+                let (bind, receiver) = self.temp(receiver.clone());
+                out.push(bind);
+                let mut call_args = vec![jsast::member(receiver.clone(), "ptr")];
+                call_args.extend(rest.iter().cloned());
+                jsast::call(vtable_slot(receiver, idx as f64), call_args)
+            }
+            Callee::Nop => unreachable!("handled above"),
+        };
+
+        if diverges {
+            // A call that never returns: the shim's `js_abort` throws, so nothing follows it.
+            out.push(jsast::expr_stmt(call));
+            out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+        } else {
+            out.extend(self.write_place(destination, call));
+        }
+        out
+    }
+
+    /// Dropping a value behind a `&dyn Trait`: the null checked call through vtable slot 0.
+    ///
+    /// The seam `base/`'s `TerminatorKind::Drop` uses once the place being dropped turns out to
+    /// have a `dyn` type. `value` is the fat pointer; slot 0 is `null` exactly when the concrete
+    /// type needs no drop, so the check is what keeps a trivially droppable type free.
+    pub(crate) fn codegen_dyn_drop(&self, value: Expr) -> Vec<Stmt> {
+        let (bind, receiver) = self.temp(value);
+        let slot = vtable_slot(receiver.clone(), VTABLE_DROP_SLOT);
+        vec![
+            bind,
+            jsast::if_(
+                jsast::binary(jsast::BinOp::StrictNe, slot.clone(), jsast::null()),
+                vec![jsast::expr_stmt(jsast::call(
+                    slot,
+                    vec![jsast::member(receiver, "ptr")],
+                ))],
+            ),
+        ]
+    }
+
+    /// Splats the argument tuple of a `"rust-call"` callee into one argument per element.
+    fn splat_rust_call_args(&self, args: &[Spanned<mir::Operand<'tcx>>]) -> Vec<Expr> {
+        let (self_arg, pack) = match args {
+            [pack] => (None, pack),
+            [self_arg, pack] => (Some(self_arg), pack),
+            _ => {
+                return vec![
+                    self.zombie("a `\"rust-call\"` function takes one or two arguments".to_string()),
+                ];
+            }
+        };
+
+        let mut out = Vec::new();
+        out.extend(self_arg.map(|arg| self.at(arg.span, || self.codegen_operand(&arg.node))));
+
+        self.at(pack.span, || {
+            let pack = &pack.node;
+            let pack_ty = self.monomorphize(pack.ty(&self.mir.local_decls, self.tcx));
+            let ty::Tuple(element_tys) = pack_ty.kind() else {
+                out.push(self.zombie(format!(
+                    "the argument pack of a `\"rust-call\"` function is `{pack_ty}`, not a tuple"
+                )));
+                return;
+            };
+
+            // The pack is read as a place, so repeating the expression per element is free; each
+            // element is copied exactly as `Operand::Copy` of that field would be.
+            let pack_value = self.codegen_operand_aliased(pack);
+            for (i, element_ty) in element_tys.iter().enumerate() {
+                let element = jsast::index(pack_value.clone(), jsast::num(i as f64));
+                out.push(if crate::value::needs_clone(self.tcx, element_ty) {
+                    crate::value::clone_expr(self.tcx, element_ty, element)
+                } else {
+                    element
+                });
+            }
+        });
+        out
+    }
+}
+
+/// `receiver.meta[slot]`: one entry of the vtable a fat pointer carries.
+fn vtable_slot(receiver: Expr, slot: f64) -> Expr {
+    jsast::index(jsast::member(receiver, "meta"), jsast::num(slot))
+}
+
+// -------------------------------------------------------------------------------------------
+// `view-abi` markers
+// -------------------------------------------------------------------------------------------
+//
+// A `view!` compiled for the client reaches codegen as calls to the marker functions in
+// `view-abi`, each carrying a `link_section` naming what it is. The functions themselves are
+// ordinary Rust with unreachable bodies: nothing about them stops a call from compiling, so the
+// call is intercepted here, ahead of `is_foreign_item` and of resolution, and replaced with
+// dom-expressions emission. See `crate::template` for what the payload holds.
+//
+// # The payload static is consumed, not referenced
+//
+// `template(&DATA)` is the one marker whose argument the backend reads at *compile* time. The
+// emitted JavaScript therefore mentions nothing of `DATA`, and the `static` holding it should not
+// be in the program at all. Dead code elimination is what removes it, and dead code elimination
+// works on references: the MIR that feeds the call assigns the payload's address to a temporary
+// first, and lowering that assignment is what would keep the `static` alive. So the assignment is
+// dropped along with the call it fed. [`payload_locals`] is the rule, and it can only ever drop a
+// store nothing else can observe.
+//
+// # Reaching a handler's body
+//
+// The monomorphization collector walks into a closure only through a call, so a closure handed to
+// a marker is collected exactly when the marker's body calls it. `effect` and `each` do; `hole`
+// cannot, because the value it takes is generic and an event handler is only one of the things it
+// may be. So an event handler and everything it calls are emitted by [`FnCx::intern_reachable`],
+// which walks the body the way the collector would. See `CONTRACT.md`, "Templates".

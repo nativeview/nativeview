@@ -1949,6 +1949,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dissimilar"
+version = "1.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aeda16ab4059c5fd2a83f2b9c9e9c981327b18aa8e3b313f7e6563799d4f093e"
+
+[[package]]
 name = "dlib"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2162,6 +2168,16 @@ dependencies = [
  "cxx",
  "cxx-build",
  "link-cplusplus",
+]
+
+[[package]]
+name = "expect-test"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63af43ff4431e848fb47472a920f14fa71c24de13255a5692e93d4e90302acb0"
+dependencies = [
+ "dissimilar",
+ "once_cell",
 ]
 
 [[package]]
@@ -6789,6 +6805,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-js-host"
+version = "0.1.0"
+dependencies = [
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-layout"
 version = "0.1.0"
 dependencies = [
@@ -7432,6 +7455,19 @@ version = "0.1.0"
 dependencies = [
  "nativeview-runtime",
  "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-rustc-codegen-js"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "nativeview-hash",
+ "nativeview-structurizer",
+ "nativeview-workspace-hack",
+ "object",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
@@ -8134,6 +8170,14 @@ dependencies = [
  "nativeview-workspace-hack",
  "rustc-hash 2.1.4",
  "trybuild",
+]
+
+[[package]]
+name = "nativeview-structurizer"
+version = "0.1.0"
+dependencies = [
+ "expect-test",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]

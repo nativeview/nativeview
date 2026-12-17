@@ -1,0 +1,34 @@
+[package]
+name = "nativeview-rustc-codegen-js"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "rustc codegen backend that lowers monomorphized MIR to JavaScript"
+
+[lib]
+# rustc loads a codegen backend with `-Zcodegen-backend=<path>`: a Rust dylib exporting
+# `__rustc_codegen_backend`. The conventional `rustc_codegen_*` name is what the scripts load.
+name = "rustc_codegen_js"
+crate-type = ["dylib"]
+
+[dependencies]
+# The stable hash behind every emitted item name's suffix (`naming.rs`).
+nativeview-hash = { workspace = true }
+# The relooper: rebuilds structured control flow out of the MIR block graph (cfg/adapter.rs).
+nativeview-structurizer = { workspace = true }
+# The CGU "object file" footer: a base64 encoded, postcard serialized item table.
+base64 = { workspace = true }
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+serde = { workspace = true }
+# Reading the `ar` archives rustc packs rlibs into, at link time.
+object = { version = "0.40.0", default-features = false, features = ["read", "std", "archive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[package.metadata.rust-analyzer]
+rustc_private = true
+
+[lints]
+workspace = true

@@ -1,0 +1,187 @@
+//! Copies: which values are shared JavaScript objects that a Rust copy has to clone, and the clone.
+
+use super::*;
+
+/// Whether `Operand::Copy` of this type has to clone the JS object rather than alias it.
+///
+/// References are deliberately excluded: copying a `&mut T` must keep aliasing the same slot. So is
+/// a `Box`, which is an owning handle to one allocation rather than a value to duplicate. The usual
+/// box is peeled to its pointer before the match is reached ([`transparent_field_indexed`]); the
+/// arm below is what still answers for one whose allocator is too large to peel away.
+///
+/// So is an enum whose JavaScript value is a [primitive](is_primitive_enum): a number or a string
+/// has nothing to share, and rebuilding one as an object would be a wrong answer rather than a
+/// wasteful one.
+pub(crate) fn needs_clone<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+    if is_zst(tcx, ty) {
+        return false;
+    }
+    // A transparent union is its field, and copies the way the field does.
+    let ty = peel_transparent(tcx, ty);
+    match ty.kind() {
+        ty::Adt(def, _) if def.is_enum() => !is_primitive_enum(tcx, ty),
+        ty::Adt(def, _) => !def.is_box(),
+        ty::Tuple(tys) => !tys.is_empty(),
+        ty::Array(..) => true,
+        ty::Closure(..) => true,
+        _ => false,
+    }
+}
+
+/// The number of enum variants past which a copy stops being rebuilt variant by variant.
+///
+/// The per variant form repeats the source expression once per variant, so it is only worth it
+/// while the chain stays small. Above the limit the copy falls back to `Object.assign`, which is
+/// one level deep — correct unless a payload is itself an aggregate.
+pub(super) const MAX_CLONED_VARIANTS: usize = 8;
+
+/// A copy of an aggregate value that shares nothing with the original.
+///
+/// Structs, tuples, enums and closure environments are rebuilt field by field, so a nested
+/// aggregate is copied too; an array copies its spine with `slice()`, or with `map()` when its
+/// elements need copies of their own. This is what makes `Operand::Copy` of an aggregate a copy
+/// rather than an alias: JS objects have reference semantics, so a shallow copy of a struct
+/// holding a struct would still let a write through one be seen through the other.
+pub(crate) fn clone_expr<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, value: Expr) -> Expr {
+    // A transparent wrapper is its field, and is copied the way the field is — except when a union
+    // is among the wrappers, where it may hold nothing at all. `MaybeUninit::uninit()` is
+    // `undefined` (see [`transparent_field_indexed`]), and a copy of an uninitialized value is
+    // another uninitialized value rather than a walk through fields that are not there:
+    // `[MaybeUninit::uninit(); N]` is exactly that copy, N times.
+    let peeled = peel_transparent(tcx, ty);
+    if peeled != ty {
+        if !needs_clone(tcx, peeled) {
+            return value;
+        }
+        let copy = clone_expr(tcx, peeled, value.clone());
+        if !crosses_transparent_union(tcx, ty) {
+            return copy;
+        }
+        return jsast::cond(
+            jsast::binary(jsast::BinOp::StrictNe, value, jsast::undefined()),
+            copy,
+            jsast::undefined(),
+        );
+    }
+    // `x` if `x` is copied as is, `clone_expr(x)` if it needs one of its own.
+    let clone_field = |field_ty: Ty<'tcx>, read: Expr| {
+        if needs_clone(tcx, field_ty) { clone_expr(tcx, field_ty, read) } else { read }
+    };
+
+    match ty.kind() {
+        ty::Adt(def, args) if def.is_struct() || def.is_union() => {
+            let variant = def.non_enum_variant();
+            let entries = variant
+                .fields
+                .iter_enumerated()
+                .map(|(idx, field)| {
+                    let key = Namer::field_name(variant, idx);
+                    let field_ty = tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args));
+                    let read = clone_field(field_ty, jsast::member(value.clone(), key.clone()));
+                    (key, read)
+                })
+                .collect();
+            jsast::object(entries)
+        }
+        ty::Adt(def, args) if def.is_enum() => clone_enum(tcx, def, args, value),
+        ty::Tuple(tys) => jsast::array(
+            tys.iter()
+                .enumerate()
+                .map(|(i, field_ty)| {
+                    clone_field(field_ty, jsast::index(value.clone(), jsast::num(i as f64)))
+                })
+                .collect(),
+        ),
+        // `slice()` copies the spine; an element that is itself an aggregate needs its own copy,
+        // which `Array.prototype.map` provides without naming the source twice.
+        ty::Array(element_ty, _) if needs_clone(tcx, element_ty) => jsast::method_call(
+            value,
+            "map",
+            vec![jsast::arrow(
+                vec!["$e".to_string()],
+                clone_expr(tcx, element_ty, jsast::id("$e")),
+            )],
+        ),
+        ty::Array(..) => jsast::method_call(value, "slice", vec![]),
+        // A closure environment is an array of the captured values, in capture order.
+        ty::Closure(_, args) => jsast::array(
+            args.as_closure()
+                .upvar_tys()
+                .iter()
+                .enumerate()
+                .map(|(i, upvar_ty)| {
+                    clone_field(upvar_ty, jsast::index(value.clone(), jsast::num(i as f64)))
+                })
+                .collect(),
+        ),
+        _ => shallow_clone(value),
+    }
+}
+
+/// `Object.assign({}, value)`, a one level copy for a shape this module cannot take apart.
+pub(super) fn shallow_clone(value: Expr) -> Expr {
+    jsast::call(jsast::member(jsast::id("Object"), "assign"), vec![jsast::object(vec![]), value])
+}
+
+/// A copy of an enum value: `TAG === "A" ? { TAG: "A", _0: ... } : ...`.
+///
+/// An enum with a payload is `{ TAG, ...fields of the active variant }`, and which fields are live
+/// depends on the variant, so the copy is a chain over the variants. Rebuilding each variant rather
+/// than spreading the source is what copies a payload that is itself an aggregate, and it also
+/// drops the keys of whatever variant the value used to hold.
+///
+/// Only reached for an enum that has an object: a [primitive](is_primitive_enum) one needs no copy
+/// at all ([`needs_clone`]).
+pub(super) fn clone_enum<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    def: ty::AdtDef<'tcx>,
+    args: ty::GenericArgs<'tcx>,
+    value: Expr,
+) -> Expr {
+    let payload_needs_clone = def.variants().iter().any(|variant| {
+        variant.fields.iter().any(|field| {
+            needs_clone(tcx, tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args)))
+        })
+    });
+
+    // With none of the payloads holding a JS object of their own, a one level copy is already a
+    // copy that shares nothing, and it is a fraction of the size.
+    if !payload_needs_clone || def.variants().len() > MAX_CLONED_VARIANTS {
+        return shallow_clone(value);
+    }
+
+    let variant_copy = |index: VariantIdx| {
+        let variant = def.variant(index);
+        let mut entries = vec![(TAG.to_string(), tag_literal(variant))];
+        for (idx, field) in variant.fields.iter_enumerated() {
+            let key = Namer::field_name(variant, idx);
+            let field_ty = tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args));
+            let read = jsast::member(value.clone(), key.clone());
+            let read = if needs_clone(tcx, field_ty) {
+                clone_expr(tcx, field_ty, read)
+            } else {
+                read
+            };
+            entries.push((key, read));
+        }
+        (tag_literal(variant), jsast::object(entries))
+    };
+
+    // The last variant is the fallback of the chain, so it needs no test of its own.
+    let mut indices = def.variants().indices();
+    let Some(last) = indices.next_back() else { return shallow_clone(value) };
+    let mut copy = variant_copy(last).1;
+    for index in indices.rev() {
+        let (tag, variant) = variant_copy(index);
+        copy = jsast::cond(
+            jsast::binary(
+                jsast::BinOp::StrictEq,
+                jsast::member(value.clone(), TAG),
+                tag,
+            ),
+            variant,
+            copy,
+        );
+    }
+    copy
+}

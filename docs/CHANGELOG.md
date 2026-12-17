@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` vendored: Rust compiled to JavaScript (step 1 of web without WebAssembly)
+
+- `packages/tools/rustc-codegen-js/`: the Topcoat `rustc_codegen_js` codegen backend (tokio-rs/topcoat#275, MIT, by GoldStrikeArch), which lowers monomorphized MIR to JavaScript, now builds, tests and evolves in this repository. Crates: `nativeview-rustc-codegen-js` (the dylib `rustc_codegen_js`), `nativeview-structurizer` (control-flow graph to loops, `if`s and `switch`es) and `nativeview-js-host` (the JS `Map` as `HashMap`/`HashSet`), all root workspace members on the pinned `nightly-2026-12-17` with the workspace lints. The runtime shim, the `core`/`alloc` sysroot patches, the `#![no_core]` and `#![no_std]` example suites and the design contract (`docs/CONTRACT.md`) came along; demos, benchmarks and the Topcoat DOM runtime did not.
+- `scripts/check-all.sh --only codegen-js` builds the backend and a backend-compiled `core`/`alloc` sysroot, compiles every example to JavaScript and runs it under node (54 programs; the two `Vec<String>` sort defects are tracked as `PENDING` tests). `test_changed` runs it for changes under the package or to `rust-toolchain.toml`.
+- Remaining steps (hybrid memory model, `std`/`hashbrown`/`Debug`, a wasm-bindgen `cfg(js)` path, NativeView apps on it) are in [BACKLOG.md](./BACKLOG.md).
 ## Select and segmented controls fit their labels
 
 - Every `nv.select` measurer sized the trigger to a fixed `180 × 36` box (`SELECT_DEFAULT_WIDTH_PX`), whatever its labels. On AppKit the 36pt frame is also taller than the `NSPopUpButton` regular control, which drew the docs language picker as a wide, flat bar. The AppKit, SwiftUI and Flutter `nv.segmented_control` measurers used a fixed two-minimum-segment width, so a four-option control truncated every segment ("Cu… Ad… Nat…").

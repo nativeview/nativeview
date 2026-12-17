@@ -1,0 +1,78 @@
+# `rustc_codegen_js`
+
+A rustc codegen backend that compiles monomorphized MIR to JavaScript. rustc loads it with
+`-Zcodegen-backend=<dylib>`: type checking, borrow checking, monomorphization and the standard
+library's MIR stay rustc's, and where an LLVM backend would write machine code this one writes
+JavaScript, with source maps, an optional minifier and an ES module mode.
+
+NativeView uses it to run Rust where WebAssembly is unavailable, for example Safari with Lockdown
+Mode enabled. It is not wired into NativeView's web build yet; see Status below.
+
+## Status
+
+The backend compiles `#![no_core]` crates and `#![no_std]` crates against the real `core` and
+`alloc`, which it compiles itself into a test sysroot. `std` is not supported yet.
+
+Values are JavaScript values: an integer up to 32 bits is a number, a 64 or 128 bit integer is a
+`BigInt`, a struct is an object, and a pointer is a `{ buf, off }` slot into the object or array it
+points into. Code that reinterprets memory as bytes (for example `hashbrown`'s group scan) is
+refused at run time with a message naming the operation, never miscompiled. `docs/CONTRACT.md`
+describes the value model, the pointer model, the backend options and each design decision.
+
+Known defects, kept as failing tests:
+
+- `Vec<String>::sort()` and `Vec<String>::sort_unstable()` abort at run time
+  (`examples/core-tests/31_vec_string_sort.rs`, `32_vec_string_sort_unstable.rs`, listed as
+  `PENDING` in `scripts/test.sh`).
+- The emitted-JavaScript goldens in `examples/emit/` predate the move to the
+  `nightly-2026-12-17` toolchain and do not match: item hash suffixes changed, and functions
+  returning `()` now print a `let _0; … _0 = undefined;` they did not before.
+
+## Layout
+
+| path | what |
+|---|---|
+| `backend/` | the codegen backend (`nativeview-rustc-codegen-js`, a dylib named `rustc_codegen_js`) |
+| `structurizer/` | `nativeview-structurizer`: rebuilds loops, `if`s and `switch`es from a control-flow graph |
+| `js-host/` | `nativeview-js-host`: the JavaScript engine's `Map` as `HashMap`/`HashSet` for compiled programs |
+| `runtime/` | the `__rt` runtime shim compiled programs call, in fragments (`scripts/env.sh` lists the order) |
+| `patches/` | the two patches applied to the copied `library/` sources before building the sysroot |
+| `examples/no-core/` | `#![no_core]` programs against `examples/mini_core.rs`, with expected output |
+| `examples/core-tests/` | `#![no_std]` programs against the backend-built `core` and `alloc` |
+| `examples/emit/` | golden files of the emitted JavaScript |
+| `docs/CONTRACT.md` | the design contract |
+
+## Building and running the suites
+
+The backend builds with the repository's pinned toolchain (`rust-toolchain.toml`, which includes
+the `rustc-dev` component). Tests run under Node.js. From this directory:
+
+```sh
+scripts/build_sysroot.sh       # builds the backend, then core and alloc with it (a few minutes)
+SKIP_BUILD=1 scripts/test.sh
+```
+
+`test.sh` compiles every program in `examples/no-core/` and `examples/core-tests/` to JavaScript,
+runs it under `node` and compares its output with the `.expected` file next to it. Pass a test name
+to run one (`scripts/test.sh 21_vec`). `JS_EXTRA_ARGS` passes backend options, for example
+`JS_EXTRA_ARGS='js-minify=on' scripts/test.sh`; `scripts/matrix.sh` runs the suite in every option
+mode. Outputs, logs and the sysroot go to `build/`, which is not tracked.
+
+Compile one file yourself:
+
+```sh
+scripts/compile.sh examples/no-core/01_arith.rs build/01_arith.js           # #![no_core]
+scripts/compile_core.sh examples/core-tests/21_vec.rs build/21_vec.js       # #![no_std], needs the sysroot
+cat build/shim.js build/21_vec.js scripts/entry.js | node -
+```
+
+The backend's own unit tests and the structurizer's tests run with the workspace tests
+(`cargo nextest run -p nativeview-rustc-codegen-js -p nativeview-structurizer`).
+`scripts/check-all.sh --only codegen-js` runs the sysroot build and `test.sh`; `test_changed` runs
+it when anything under this directory changes.
+
+## Origin and license
+
+Vendored from the Topcoat `rustc_codegen_js` spike by GoldStrikeArch
+([tokio-rs/topcoat#275](https://github.com/tokio-rs/topcoat/pull/275), branch `spike/rust-js` of
+`GoldStrikeArch/topcoat`), ported to `nightly-2026-12-17`. MIT licensed; see `LICENSE`.

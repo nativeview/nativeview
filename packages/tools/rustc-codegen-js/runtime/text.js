@@ -1,0 +1,89 @@
+// The `str` hybrid. A `&str` is a JavaScript string, and its byte view is
+// produced on demand by the three helpers below: the encoder and the decoder
+// are built once, because constructing one per call is the expensive part.
+globalThis.__rt._encoder = new TextEncoder();
+globalThis.__rt._decoder = new TextDecoder();
+
+// str_bytes(s): the UTF-8 bytes of a JavaScript string as `{ buf, off, len }`,
+// which is `str::as_bytes` and `str::as_ptr`.
+//
+// `buf` is a plain JavaScript array, not the `Uint8Array` the encoder returns,
+// because that is what every other `[u8]` in the emitted program is: a slice
+// built from a Rust array literal is a plain array, and the two have to be the
+// same kind of thing for `__rt.copy`, `__rt.overwrite` and a bare `p.buf[p.off]`
+// write to work on both.
+//
+// A four entry memo ring keyed by the string returns the *same* record for a
+// repeated call, so `s.as_bytes().as_ptr() == s.as_bytes().as_ptr()` holds in
+// the shapes a program actually writes and a byte slice compared with itself
+// takes the fast path. Correctness never depends on it: the ring is four
+// entries, so a fifth distinct string evicts the first, and two records over
+// equal bytes are as good as one everywhere but pointer identity — which
+// CONTRACT.md documents as not guaranteed across independent calls.
+globalThis.__rt._strBytes = [];
+globalThis.__rt._strBytesNext = 0;
+globalThis.__rt.str_bytes = (s) => {
+  const memo = globalThis.__rt._strBytes;
+  for (let i = 0; i < memo.length; i++) {
+    if (memo[i].s === s) return memo[i].r;
+  }
+  const bytes = Array.prototype.slice.call(globalThis.__rt._encoder.encode(s));
+  const record = { buf: bytes, off: 0, len: bytes.length };
+  memo[globalThis.__rt._strBytesNext] = { s: s, r: record };
+  globalThis.__rt._strBytesNext = (globalThis.__rt._strBytesNext + 1) % 4;
+  return record;
+};
+
+// str_len(s): the UTF-8 byte length of a JavaScript string, which is the
+// metadata of a `&str`.
+//
+// The fast path is the common one: a string whose every code unit is below 0x80
+// is one byte per unit, so its length is the answer and nothing is encoded. A
+// scan is still O(n), but it allocates nothing, and it is exact for the
+// surrogate pairs an astral character arrives as.
+globalThis.__rt.str_len = (s) => {
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) > 0x7f) return globalThis.__rt._encoder.encode(s).length;
+  }
+  return s.length;
+};
+
+// bytes_str(buf, off, len): decodes the `len` UTF-8 bytes at `buf[off]` back
+// into a JavaScript string, which is `str::from_utf8_unchecked` and a raw
+// pointer whose pointee is `str`.
+//
+// The bytes are a plain array (see str_bytes), which the decoder does not take,
+// so they are copied into a `Uint8Array` first; a typed array that arrived from
+// somewhere else is sliced directly.
+//
+// The ASCII fast path is what a `String` built out of `alloc` actually hits:
+// every byte below 0x80 is its own code point, so the string is assembled
+// directly and neither the copy nor the decoder runs. `String.fromCharCode`
+// takes a bounded run of arguments, so the loop chunks; above the chunk size,
+// or at the first byte that is not ASCII, the decoder takes over.
+globalThis.__rt._ASCII_CHUNK = 4096;
+globalThis.__rt.bytes_str = (buf, off, len) => {
+  // A zero length `str` reads nothing, and the buffer it names may not exist at
+  // all: `let none: [u8; 0] = []` is a zero sized place, whose JavaScript value
+  // is `undefined`.
+  if (len === 0) return "";
+  if (len <= globalThis.__rt._ASCII_CHUNK) {
+    let ascii = true;
+    for (let i = 0; i < len; i++) {
+      if (buf[off + i] > 0x7f) {
+        ascii = false;
+        break;
+      }
+    }
+    if (ascii) {
+      return String.fromCharCode.apply(
+        null,
+        Array.prototype.slice.call(buf, off, off + len),
+      );
+    }
+  }
+  const bytes = buf instanceof Uint8Array
+    ? buf.subarray(off, off + len)
+    : Uint8Array.from(Array.prototype.slice.call(buf, off, off + len));
+  return globalThis.__rt._decoder.decode(bytes);
+};

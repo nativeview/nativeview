@@ -90,6 +90,9 @@ members = [
     "packages/tools/progress-schema",
     "packages/tools/test-support",
     "packages/tools/scaffold",
+    "packages/tools/rustc-codegen-js/backend",
+    "packages/tools/rustc-codegen-js/js-host",
+    "packages/tools/rustc-codegen-js/structurizer",
     "packages/modules/accessibility",
     "packages/modules/accessibility/web",
     "packages/modules/accessibility/windows",
@@ -311,6 +314,7 @@ nativeview-web-pack = { version = "=0.1.0", path = "packages/tools/web-pack", de
 nativeview-web-probes = { path = "packages/tools/web-probes" }
 nativeview-devtools = { path = "packages/tools/devtools" }
 nativeview-scaffold = { path = "packages/tools/scaffold" }
+nativeview-structurizer = { path = "packages/tools/rustc-codegen-js/structurizer" }
 nativeview-workspace-hack = { path = "packages/tools/workspace-hack" }
 nativeview-hash = { version = "=0.1.0", path = "packages/core/hash" }
 nativeview-timer = { version = "=0.1.0", path = "packages/framework/timer" }
@@ -751,6 +755,15 @@ lto = false
 codegen-units = 16
 debug = 0
 incremental = false
+
+# The rustc_codegen_js backend dylib (packages/tools/rustc-codegen-js/scripts/build.sh): optimized,
+# because it compiles all of `core` and `alloc` into the test sysroot, but without LTO so a backend
+# edit relinks in seconds.
+[profile.codegen-js]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
 
 # Optimized but fast-to-rebuild WASM profile for the browser DOM-sync benchmark
 # (`hosts/web-shell/bench/dom_sync_bench.mjs`): release codegen without LTO so a backend edit

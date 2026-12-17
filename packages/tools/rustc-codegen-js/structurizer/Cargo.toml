@@ -1,0 +1,17 @@
+[package]
+name = "nativeview-structurizer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Rebuilds structured control flow (blocks, loops, switches) from an arbitrary control-flow graph"
+
+[dev-dependencies]
+# Inline snapshot assertions for the golden CFG matrix (`UPDATE_EXPECT=1` rebaselines).
+expect-test = "1.5.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

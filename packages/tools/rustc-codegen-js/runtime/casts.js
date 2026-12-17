@@ -1,0 +1,185 @@
+// unref(p): the raw pointer a reference denotes, where the type does not say
+// which form that reference has.
+//
+// The data half of a `&dyn Trait` is the reference to a concrete value whose type
+// is gone: an object for an aggregate, a slot for everything else. A cast of the
+// trait object to a thin pointer has to produce the raw pointer either way, so
+// the record is asked. An object goes through `box`, which for one that lives in
+// a heap block hands back the place it lives in -- that is what lets a
+// `Box<dyn Trait>` be freed.
+globalThis.__rt.unref = (p) => {
+  if (p === null || typeof p !== "object") return p;
+  if ("buf" in p || "ptr" in p) return p;
+  return globalThis.__rt.box(p);
+};
+
+// unwindow_slice(p, len): the fat slice a `&[E; N] -> &[E]` coercion of a *raw*
+// pointer produces.
+//
+// Where the elements live is a property of the record, not of the type, so it is
+// asked here for the same reason `unwindow` asks it: a plain slot holds the whole
+// array as its one element, a window slot already spans them, and a `Box<[E; N]>`
+// is a heap block keyed to `E`, which is the second shape.
+globalThis.__rt.unwindow_slice = (p, len) => {
+  const q = globalThis.__rt.unwindow(p);
+  return { buf: q.buf, off: q.off, len };
+};
+
+// chunk_slice(p, len, width): `from_raw_parts` where the element of the slice
+// is itself an array -- `as_chunks::<width>()`, and the tail of `align_to`.
+//
+// Whether that is expressible is a property of the buffer, not of the type, so
+// it is asked here. A plain slot into a buffer whose elements really are those
+// arrays rebuilds into a slice over them, unchanged. A window slot spans `width`
+// consecutive elements of a flat buffer, and a plain slot over bare elements
+// holds no arrays at all: neither buffer has a place holding a chunk, so there
+// is nothing for the slice to name and throwing is the honest answer.
+globalThis.__rt.chunk_slice = (p, len, width) => {
+  if (p === null || typeof p !== "object" || p.buf === undefined) {
+    throw new Error("rustc_codegen_js: `as_chunks` through a pointer that names no buffer");
+  }
+  if (p.w === undefined && (len === 0 || Array.isArray(p.buf[p.off]))) {
+    return { buf: p.buf, off: p.off, len };
+  }
+  throw new Error(
+    "rustc_codegen_js: this buffer holds no [E; " + width +
+      "] elements, so it cannot be read at chunk granularity",
+  );
+};
+
+// erase(p, size): `p as *const ()`, where `size` is the size of the pointee
+// being erased.
+//
+// The value is the pointer itself, unchanged in everything a dereference or a
+// comparison reads -- that is what lets `core::fmt` hand the erased pointer
+// straight to a formatter expecting a `&T` (CONTRACT.md, the casts table). What
+// it gains is `es`, the element size the type no longer says: `<*const T>::addr`
+// is written `transmute(self.cast::<()>())`, so without a record of it the
+// address of `&v[1]` would come out one past the address of `&v[0]` instead of
+// four, and every alignment predicate built on it would lie.
+//
+// A record that already counts in bytes (`sc`) knows its own scale, and an
+// address is a number with no offset to scale; both come back unchanged.
+globalThis.__rt.erase = (p, size) => {
+  if (p === null || typeof p !== "object") return p;
+  if (p.sc !== undefined || p.es !== undefined || p.buf === undefined) return p;
+  return { buf: p.buf, off: p.off, es: size };
+};
+
+// scale(p, size): the byte view of a pointer to `size`-wide elements, which is
+// what `as *const u8` produces -- `{ buf, off * size, sc: size }`, a record that
+// is not dereferenceable and exists to be offset in bytes and cast back.
+//
+// An *address* comes back unchanged, and that is the whole reason this is a
+// helper rather than the record literal it used to be: `ptr::null::<i32>()` is
+// the number `0`, `is_null` is `self.cast::<u8>().addr() == 0`, and a record
+// built out of `(0).buf` names nothing at all.
+globalThis.__rt.scale = (p, size) => {
+  if (typeof p === "number") return p;
+  if (p === null || p === undefined) return 0;
+  return { buf: p.buf, off: p.off * size, sc: size };
+};
+
+// unscale(p, size, mk): turns a byte-granular pointer into a slot over
+// `size`-wide elements. Two very different pointers reach it.
+//
+// A **scaled slot** is a byte offset view an `as *const u8` cast made over a
+// buffer that already holds `sc`-byte elements, and unscaling it is re-keying
+// the offset. It answers only at the scale the view was made with, and only for
+// an offset that lands on an element -- which is what makes an aligned
+// `byte_add` honest rather than silently wrong. A pointer into a buffer that is
+// bytes all the way down has no `sc` and no element holding the `size` bytes
+// the cast asks for: that is byte punning, which this model cannot express.
+//
+// A **heap block** is the other, and it is where a `Vec` is born. The block
+// comes back from `alloc` byte granular because a `Layout` is bytes, and the
+// very next thing every allocation does is cast it to the type it was made for.
+// So the first such cast *retypes* the block: its length becomes the element
+// count the byte capacity buys, and its element size is recorded. That is sound
+// because the bytes are uninitialized -- there is nothing in them to lose --
+// and it is the only moment at which it is, so a block that has already been
+// retyped may only be asked for the size it already has.
+//
+// `mk` is how a *zeroed* block is filled once retyped: only the compiler knows
+// what a zero element of the target type looks like, so the cast hands over a
+// factory for one (`alloc_support::zero_factory`), or `null` when it cannot
+// spell one.
+globalThis.__rt.unscale = (p, size, mk) => {
+  // The way back for an address, which [`scale`] let through unchanged --
+  // except for the one address that is not an address. See `_dangling`.
+  if (typeof p === "number") {
+    return p > 0 && p < 4096 ? globalThis.__rt._dangling(p) : p;
+  }
+  if (p === null || typeof p !== "object") {
+    throw new Error(
+      "rustc_codegen_js: this pointer is not a byte view of " + size +
+        "-byte elements, so it cannot be cast back to one",
+    );
+  }
+  if (p.sc !== undefined) {
+    if (p.sc !== size) {
+      throw new Error(
+        "rustc_codegen_js: this pointer is a byte view of " + p.sc +
+          "-byte elements, not of " + size + "-byte ones",
+      );
+    }
+    if (p.off % size !== 0) {
+      throw new Error(
+        "rustc_codegen_js: byte offset " + p.off + " is not a multiple of " +
+          size + ", so it does not name an element",
+      );
+    }
+    return { buf: p.buf, off: p.off / size };
+  }
+  const block = globalThis.__rt._heap_block(p.buf);
+  if (block !== undefined) return globalThis.__rt._retype(p, block, size, mk);
+  throw new Error(
+    "rustc_codegen_js: this pointer is not a byte view of " + size +
+      "-byte elements, so it cannot be cast back to one",
+  );
+};
+
+// thin(p, size): the pointer `from_raw_parts` answers with when the metadata is
+// `()`, which is to say no rebuild at all -- a thin pointer *is* its data
+// pointer, over `size`-wide elements.
+//
+// All of the work is in the erasure that data pointer arrived through.
+// `from_raw_parts` takes a `*const impl Thin`, and `with_metadata_of` -- how
+// `byte_offset`, `byte_add` and `byte_sub` are written -- hands it
+// `self as *const ()`. So the value can be the scaled byte slot that
+// `cast::<u8>()` produced, which has to be keyed back into elements, or a plain
+// slot that is already one, or the reference form of an aggregate, or an address.
+// Only the record knows which, so it is asked rather than guessed from the type,
+// the same way `unwindow` is.
+globalThis.__rt.thin = (p, size) => {
+  if (p === null || typeof p !== "object") return p;
+  // A byte view: key it back, which throws unless the offset lands on an element.
+  // No zero factory: a byte view is never a fresh block, so no retype can happen
+  // here and there is nothing to fill.
+  if (p.sc !== undefined) return globalThis.__rt.unscale(p, size, null);
+  // Already a slot -- including the provenance-less record `_named` reports on,
+  // which stays as it is so that the operation that cannot answer says so.
+  if ("buf" in p) return p;
+  // A bare aggregate: the reference form, whose raw pointer is its box.
+  return globalThis.__rt.box(p);
+};
+
+// unwindow(p): a pointer to `[E; N]`, as a pointer to its first element.
+//
+// The two forms a pointer to an array can have are told apart here, because
+// only the record knows which one it is. A window slot -- what an
+// `as *const [E; N]` cast produces -- already spans elements of the buffer, so
+// dropping `w` is the whole of it. A plain slot holds the array as its one
+// element, so the pointer has to step into it. Both come back naming the same
+// first element, which is what the cast owes.
+globalThis.__rt.unwindow = (p) => {
+  if (p === null || typeof p !== "object") {
+    throw new Error("rustc_codegen_js: this pointer does not name an array");
+  }
+  // A bare array is the *reference* form of `&[E; N]` being reinterpreted as a thin
+  // pointer (`Arguments::new`'s `&[u8; N] -> NonNull<u8>` transmute): the pointer to
+  // its first element is the array itself with index zero.
+  if (Array.isArray(p)) return { buf: p, off: 0 };
+  if (p.w === undefined) return { buf: p.buf[p.off], off: 0 };
+  return { buf: p.buf, off: p.off };
+};

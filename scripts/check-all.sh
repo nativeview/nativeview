@@ -364,6 +364,14 @@ else
   skip_suite "Rust RPC/Hyper feature matrix & docs" "cargo not found"
 fi
 
+# 1b2. rustc_codegen_js: Rust compiled to JavaScript, run under node
+if unselected codegen-js; then :
+elif command -v cargo >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  run_suite "rustc_codegen_js suites" suite_codegen_js "backend + backend-built sysroot + no_core/core examples under node"
+else
+  skip_suite "rustc_codegen_js suites" "cargo or node not found"
+fi
+
 # 1c. Rust WASM check
 if unselected wasm; then :
 elif command -v cargo >/dev/null 2>&1 && has_wasm_target; then

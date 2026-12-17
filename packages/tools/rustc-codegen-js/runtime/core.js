@@ -1,0 +1,90 @@
+// Runtime shim for rustc-codegen-js: the members every program reaches through
+// `__rt`, in fragments (this file first; scripts/env.sh lists the order).
+//
+// The fragments are concatenated into one plain script (NOT an ES module),
+// build/shim.js, which is concatenated ahead of the compiled output, so it only
+// assigns to globalThis. The backend lowers every call to a foreign item to
+// `__rt.<symbol_name>(args...)`, so the keys here are exactly the `extern "C"`
+// symbol names declared by examples/mini_core.rs.
+//
+// That script is also the single source of the ES module form a program
+// compiled with `-Cllvm-args=js-modules=esm` imports. That form is derived from
+// it by scripts/make-esm-shim.mjs, which evaluates the script and appends an
+// export clause naming the members it installed -- so a member added here is
+// exported by the next run, and there is nothing to keep in step by hand. Keep
+// installing members on `globalThis.__rt`; do not add an `export` to a
+// fragment, which would stop every page that loads the shim with a plain
+// `<script src>`.
+
+globalThis.__rt = {
+  js_log_i32: (x) => console.log(x),
+  // i64/u64/i128 arrive as BigInt; `toString` prints them bare, without the
+  // trailing `n` that `console.log(1n)` would add.
+  js_log_i64: (x) => console.log(x.toString()),
+  js_log_f64: (x) => console.log(x),
+  js_log_bool: (x) => console.log(x),
+  js_log_str: (s) => console.log(s),
+  js_abort: (msg) => {
+    throw new Error("rust abort: " + msg);
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Numerics (S1-M2). Append below, do not reorder.
+//
+// Helpers the backend emits calls to for operations that have no short inline
+// JavaScript spelling. They are not foreign items, so they live outside the
+// object literal above; the naming rule is the same, `__rt.<name>(...)`.
+// ---------------------------------------------------------------------------
+
+// A float to integer cast, which Rust defines as saturating: an input past the
+// destination's range clamps to its end, and NaN becomes zero. `min` and `max`
+// are the destination type's bounds, passed as literals by the backend.
+//
+// The clamp comes before the truncation, so `Infinity` and huge finite values
+// both land on `max` instead of reaching the bitwise operators as NaN.
+globalThis.__rt.f2i = (x, min, max) => {
+  if (Number.isNaN(x)) return 0;
+  if (x <= min) return min;
+  if (x >= max) return max;
+  return Math.trunc(x);
+};
+
+// The same cast for a BigInt destination: `bits` wide, `signed` or not. The
+// bounds are computed here rather than passed in, because they do not fit a
+// JS number and so cannot be literals in the argument list.
+globalThis.__rt.f2i_big = (x, bits, signed) => {
+  if (Number.isNaN(x)) return 0n;
+  const width = BigInt(bits);
+  const min = signed ? -(1n << (width - 1n)) : 0n;
+  const max = signed ? (1n << (width - 1n)) - 1n : (1n << width) - 1n;
+  // Compare in floats: `BigInt(x)` throws on a non-integral or infinite `x`.
+  if (x <= Number(min)) return min;
+  if (x >= Number(max)) return max;
+  return BigInt(Math.trunc(x));
+};
+
+// ---------------------------------------------------------------------------
+// Fat pointers (S1-M4). Append below, do not reorder.
+//
+// `&[T]`/`&mut [T]` are `{ buf, off, len }` and `&dyn Trait` is `{ ptr, meta }`,
+// both built inline by the backend; nothing here is needed for them. What is
+// needed is a write through a reference to an aggregate.
+// ---------------------------------------------------------------------------
+
+// `*target = value` where the pointee is an aggregate: every alias has to see
+// the new contents, so the object is overwritten in place rather than rebound.
+//
+// `Object.assign` alone is wrong for an enum: assigning a variant with fewer
+// fields over one with more leaves the old payload keys beside the new `TAG`,
+// and a later read of the *new* variant's field would find a stale value. So
+// the old keys go first. An array (a tuple, an array, a closure environment)
+// truncates instead, since `delete` cannot remove its `length`.
+globalThis.__rt.overwrite = (target, value) => {
+  if (Array.isArray(target)) {
+    target.length = 0;
+  } else {
+    for (const key of Object.keys(target)) delete target[key];
+  }
+  return Object.assign(target, value);
+};

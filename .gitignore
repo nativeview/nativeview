@@ -80,3 +80,6 @@ Snap.*.trc
 hs_err_pid*.log
 
 .build/
+
+# rustc_codegen_js: compiled examples, the backend-built sysroot and logs.
+packages/tools/rustc-codegen-js/build/

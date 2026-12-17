@@ -1,0 +1,203 @@
+//! The pointer ABI: how a Rust pointer is represented in JavaScript, and the one place every
+//! pointer producing part of the backend goes through.
+//!
+//! `CONTRACT.md`, section "Pointers", is the specification this module implements; the doc comment
+//! on each function repeats the part of it that function owns.
+//!
+//! # The model
+//!
+//! A pointer is a **slot**: a container plus a key, `{ buf, off }`, where `buf` is a JavaScript
+//! array or object and `off` is a number index or a string property key. `off` counts *units of
+//! the pointee type*, not bytes. Reading through the pointer is `p.buf[p.off]`, which is an
+//! assignable JavaScript place, so a write through a pointer is an ordinary assignment and every
+//! alias sees it.
+//!
+//! Every pointer producing operation either names a real slot or degrades to a provenance free
+//! number, and nothing in between.
+//!
+//! # Forms
+//!
+//! | form | shape | what it is |
+//! |---|---|---|
+//! | slot | `{ buf, off }` | a pointer to one place; dereferenceable |
+//! | scaled slot | `{ buf, off, sc }` | a byte offset view of a `sc`-sized pointee, from an `as *const u8` cast; **not** dereferenceable |
+//! | window slot | `{ buf, off, w }` | a pointer to `w` consecutive elements, from an `as *const [E; N]` cast |
+//! | fat slice | `{ buf, off, len }` | `&[T]`, `*const [T]` |
+//! | fat dyn | `{ ptr, meta }` | `&dyn Trait`, where `meta` is the vtable array |
+//! | address | a JS number | `null()`, `NonNull::dangling()`, `without_provenance`, an integer that
+//!   was transmuted to a pointer; never dereferenceable |
+//! | object | the pointee's own JS value | a reference to an aggregate, which keeps its identity |
+//! | string | a JS string | `&str` |
+//!
+//! A slot record is **immutable**: [`add`] returns a new record rather than moving `off`. That is
+//! what lets `value::needs_clone` keep excluding pointers.
+//!
+//! # References and raw pointers
+//!
+//! The two differ for aggregate pointees only:
+//!
+//! * `&T` and `&mut T` of an aggregate are the pointee's own JS object. Dereferencing is the
+//!   identity, and mutation works because JS objects have reference semantics.
+//! * `*const T` and `*mut T` of an aggregate are a slot. [`ref_to_raw`] of a bare object goes
+//!   through `__rt.box`, a `WeakMap` keyed identity map, so that two raw pointers made from one
+//!   object compare equal; [`raw_to_ref`] is `p.buf[p.off]`.
+//! * For a pointee that is a JS primitive (a number, a `bool`, a `char`, a function pointer) there
+//!   is no object to point at, so *every* pointer to it is a slot and the pointed-at local is
+//!   boxed.
+//!
+//! # Status
+//!
+//! Wave 0 landed this API with the behavior the backend had before the slot model, so that the
+//! parallel pointer workstreams have a stable surface to build against. A function whose body is
+//! not the specification says so, in a `Not implemented yet` paragraph that states what it owes.
+//! No function panics: an operation the backend cannot express records a zombie instead.
+
+use rustc_middle::ty::{self, Ty, TyCtxt};
+
+use crate::base::FnCx;
+use crate::jsast::{self, BinOp as JsBinOp, Expr, Stmt};
+use crate::value::{is_indirect, is_zst, peel_pattern, peel_transparent, typing_env};
+
+mod access;
+mod arith;
+mod cast;
+mod runs;
+mod text;
+
+pub(crate) use access::*;
+pub(crate) use arith::*;
+pub(crate) use cast::*;
+pub(crate) use runs::*;
+pub(crate) use text::*;
+
+/// The buffer half of a slot.
+pub(crate) const BUF: &str = "buf";
+/// The offset half of a slot, counted in units of the pointee type.
+pub(crate) const OFF: &str = "off";
+/// The element size a scaled slot's byte offset is measured against.
+pub(crate) const SCALE: &str = "sc";
+/// The element count a window slot spans.
+pub(crate) const WINDOW: &str = "w";
+/// The length of a fat slice pointer.
+pub(crate) const LEN: &str = "len";
+/// The data half of a fat trait object pointer.
+pub(crate) const PTR: &str = "ptr";
+/// The vtable half of a fat trait object pointer.
+pub(crate) const META: &str = "meta";
+
+// ---------------------------------------------------------------------------------------------
+// Building and taking apart the records
+// ---------------------------------------------------------------------------------------------
+
+/// `{ buf, off }`: a pointer to `buf[off]`.
+pub(crate) fn slot(buf: Expr, off: Expr) -> Expr {
+    jsast::object_of(vec![(BUF, buf), (OFF, off)])
+}
+
+/// `{ buf, off, w }`: a pointer to the `width` elements starting at `buf[off]`.
+///
+/// This is what `p as *const [E; N]` produces. The window is how a pointer to an array of
+/// elements stays inside the buffer those elements live in, rather than copying them out.
+pub(crate) fn window_slot(buf: Expr, off: Expr, width: u64) -> Expr {
+    jsast::object_of(vec![(BUF, buf), (OFF, off), (WINDOW, jsast::num(width as f64))])
+}
+
+/// `{ buf, off, len }`: a fat pointer to `len` elements starting at `buf[off]`.
+pub(crate) fn fat_slice(buf: Expr, off: Expr, len: Expr) -> Expr {
+    jsast::object_of(vec![(BUF, buf), (OFF, off), (LEN, len)])
+}
+
+/// `{ ptr, meta }`: a fat pointer to a trait object.
+pub(crate) fn fat_dyn(data: Expr, meta: Expr) -> Expr {
+    jsast::object_of(vec![(PTR, data), (META, meta)])
+}
+
+/// `p.buf`.
+pub(crate) fn slot_buf(pointer: Expr) -> Expr {
+    jsast::member(pointer, BUF)
+}
+
+/// `p.off`.
+pub(crate) fn slot_off(pointer: Expr) -> Expr {
+    jsast::member(pointer, OFF)
+}
+
+/// `p.sc`, the element size a scaled slot's offset is measured against.
+pub(crate) fn slot_scale(pointer: Expr) -> Expr {
+    jsast::member(pointer, SCALE)
+}
+
+/// `p.len`, the length of a fat slice pointer.
+pub(crate) fn slot_len(pointer: Expr) -> Expr {
+    jsast::member(pointer, LEN)
+}
+
+/// `p.buf[p.off]`: the place a slot points at, as an assignable JavaScript expression.
+///
+/// `pointer` is evaluated twice, so a caller holding anything but a local or a field hoists it
+/// into a temporary first ([`FnCx::temp`]).
+pub(crate) fn slot_element(pointer: Expr) -> Expr {
+    jsast::index(slot_buf(pointer.clone()), slot_off(pointer))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading and writing through a pointer
+// ---------------------------------------------------------------------------------------------
+
+/// Whether a *raw* pointer to `pointee` is a slot record.
+///
+/// True for every sized pointee except a zero sized one (a pointer to which is an address) and
+/// `str` (which is a JavaScript string); false for an unsized pointee, whose pointer is fat.
+///
+/// A *reference* is narrower: it is a slot exactly when `!is_indirect(pointee)`, because a
+/// reference to an aggregate keeps the aggregate's own identity instead. [`is_slot`] asks the
+/// question of a whole pointer type, which is the form the place walk has in hand.
+pub(crate) fn is_slot_pointee<'tcx>(tcx: TyCtxt<'tcx>, pointee: Ty<'tcx>) -> bool {
+    let pointee = peel_pattern(pointee);
+    if matches!(pointee.kind(), ty::Str) {
+        return false;
+    }
+    match tcx.layout_of(typing_env().as_query_input(pointee)) {
+        Ok(layout) => layout.is_sized() && !layout.is_zst(),
+        Err(_) => false,
+    }
+}
+
+/// Whether `pointer_ty` is a **raw** pointer rather than a reference.
+///
+/// The two differ for an aggregate pointee only, and the difference is the whole of the ref/raw
+/// split: a reference to an aggregate is the aggregate's own object, while a raw pointer to one is
+/// a slot naming the place it lives. A wrapper that *is* the pointer inside it answers the way that
+/// pointer does, which is what makes a `NonNull<T>` and a `Box<T>` raw.
+pub(crate) fn is_raw<'tcx>(tcx: TyCtxt<'tcx>, pointer_ty: Ty<'tcx>) -> bool {
+    matches!(
+        peel_pattern(crate::value::peel_transparent(tcx, pointer_ty)).kind(),
+        ty::RawPtr(..)
+    )
+}
+
+/// Whether a value of pointer type `pointer_ty` is a slot record, so that `*p` is `p.buf[p.off]`.
+///
+/// The two halves of the ref/raw split, in one question: a raw pointer is a slot wherever
+/// [`is_slot_pointee`] says so, and a reference is a slot only where the pointee has no JS object
+/// of its own to be. Anything that is not a pointer is not a slot.
+///
+/// The type is asked in the shape its JavaScript value has, so a wrapper that *is* the pointer
+/// inside it answers the way that pointer does: a `Box<T>` is the raw pointer it owns
+/// (`value/`), and `*b` is therefore `b.buf[b.off]` like any other dereference of one.
+pub(crate) fn is_slot<'tcx>(tcx: TyCtxt<'tcx>, pointer_ty: Ty<'tcx>) -> bool {
+    match peel_pattern(crate::value::peel_transparent(tcx, pointer_ty)).kind() {
+        ty::Ref(_, pointee, _) => !is_indirect(tcx, pointee) && is_slot_pointee(tcx, pointee),
+        ty::RawPtr(pointee, _) => is_slot_pointee(tcx, pointee),
+        _ => false,
+    }
+}
+
+/// The size of `ty` in bytes, or `None` when it has no layout or no statically known size.
+///
+/// This is the scale a byte offset is measured in and the multiplier [`addr`] applies, so the
+/// operations that need it need it exactly.
+pub(crate) fn size_of<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<u64> {
+    let layout = tcx.layout_of(typing_env().as_query_input(ty)).ok()?;
+    layout.is_sized().then(|| layout.size.bytes())
+}

@@ -155,3 +155,12 @@ suite_rust_rpc_hyper_matrix() {
     -p nativeview-example-issues-api -p nativeview-example-issues-client -p nativeview-example-issues-server \
     -p nativeview-example-issues-wasip2
 }
+
+# rustc_codegen_js (packages/tools/rustc-codegen-js): builds the backend dylib and the
+# backend-compiled `core`/`alloc` sysroot, then compiles every example to JavaScript, runs it under
+# node and diffs its output. The backend's Rust unit tests run with the workspace tests.
+suite_codegen_js() {
+  local pkg="$REPO_ROOT/packages/tools/rustc-codegen-js"
+  "$pkg/scripts/build_sysroot.sh"
+  SKIP_BUILD=1 "$pkg/scripts/test.sh"
+}
