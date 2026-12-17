@@ -1,32 +1,14 @@
-//! Optional paint effects for a node's contents, background, and backdrop.
+//! Repeating geometric background patterns and linear fade masks (`nv.background_pattern`).
+//!
+//! Drop shadows and backdrop filters are core `Visual::filter` / `Visual::backdrop_filter` lists
+//! (`TypedStyle::drop_shadow`, `TypedStyle::backdrop_blur`, …) rendered on every host.
 
 use nativeview_store::{NvTable, Rgba, WordEnum};
-
-mod patch;
-pub use patch::PaintEffectPatchExt;
 
 #[cfg(feature = "style")]
 mod style;
 #[cfg(feature = "style")]
 pub use style::TypedStylePaintExt;
-
-/// Alpha-channel drop shadow (`filter: drop-shadow(...)` on the Web). Follows transparent image/SVG silhouettes instead of the rectangular border box.
-#[derive(NvTable)]
-#[nv_table(name = "nv.drop_shadow", storage = "sparse", flags = "publish")]
-pub struct DropShadow {
-    /// Horizontal shadow offset in logical pixels.
-    #[effect(paint)]
-    pub offset_x: f32,
-    /// Vertical shadow offset in logical pixels.
-    #[effect(paint)]
-    pub offset_y: f32,
-    /// Non-negative Gaussian blur radius in logical pixels.
-    #[effect(paint)]
-    pub blur_radius: f32,
-    /// Shadow fill color (`a == 0` disables the drop shadow).
-    #[effect(paint)]
-    pub color: Rgba,
-}
 
 /// Repeating geometric background pattern kind.
 #[repr(u8)]
@@ -81,17 +63,4 @@ pub struct BackgroundPattern {
     /// Normalized opaque-start stop (`0.0..=1.0`) for `mask-image` (`> mask_start` enables mask).
     #[effect(paint)]
     pub mask_end: f32,
-}
-
-/// Backdrop filter effects (`backdrop-filter: blur(...) saturate(...)` on the Web).
-#[derive(NvTable)]
-#[nv_table(name = "nv.backdrop_filter", storage = "sparse", flags = "publish")]
-pub struct BackdropFilter {
-    /// Gaussian blur radius in logical pixels (`<= 0` disables blur).
-    #[effect(paint)]
-    pub blur_radius: f32,
-    /// Color saturation multiplier (`1.0` = unchanged, `1.8` = `saturate(180%)`).
-    #[effect(paint)]
-    #[default(1.0)]
-    pub saturate: f32,
 }

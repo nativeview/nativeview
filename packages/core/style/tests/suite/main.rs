@@ -3,6 +3,7 @@
 nativeview_test_support::install_counting_allocator!();
 
 mod border_shape_merge;
+mod filters;
 mod motion_spec;
 mod multi_extension;
 mod outline;

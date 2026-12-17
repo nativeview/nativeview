@@ -8,7 +8,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "css"]
 categories = ["gui"]
-description = "Typed drop shadows, background patterns, and backdrop filters for NativeView."
+description = "Typed repeating background patterns and fade masks for NativeView."
 
 [package.metadata.docs.rs]
 all-features = true
@@ -29,4 +29,4 @@ nativeview-workspace-hack = { workspace = true }
 workspace = true
 
 [package.metadata.nativeview]
-tables = ["DropShadow", "BackgroundPattern", "BackdropFilter"]
+tables = ["BackgroundPattern"]

@@ -9056,7 +9056,6 @@ dependencies = [
  "nativeview-layout",
  "nativeview-linking",
  "nativeview-motion",
- "nativeview-paint-effects",
  "nativeview-progress",
  "nativeview-reactive",
  "nativeview-runtime",

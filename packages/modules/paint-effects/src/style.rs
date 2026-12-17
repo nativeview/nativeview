@@ -6,8 +6,7 @@ use nativeview_abi::{ColorRgba, num::finite_or_zero};
 use nativeview_store::{NodeId, TableValue, Transaction};
 use nativeview_style::{StyleExtension, TypedStyle};
 
-use crate::patch::{backdrop_value, shadow_value};
-use crate::{BackdropFilterValue, BackgroundPatternValue, DropShadowValue, PatternKind};
+use crate::{BackgroundPatternValue, PatternKind};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct PaintStyle<T>(T);
@@ -92,11 +91,8 @@ fn set_pattern(
     pattern
 }
 
-/// Module styles for CSS paint effects.
+/// `TypedStyle` builders for background patterns and fade masks.
 pub trait TypedStylePaintExt: Sized {
-    /// Sets a CSS drop shadow. Non-finite offsets and negative blur become zero.
-    fn drop_shadow(self, offset_x: f32, offset_y: f32, blur_radius: f32, color: ColorRgba) -> Self;
-
     /// Sets a repeating dot-grid background pattern (`spacing` px cell, `dot_radius` px dot).
     fn pattern_dots(self, spacing: f32, dot_radius: f32, color: ColorRgba) -> Self;
 
@@ -118,28 +114,9 @@ pub trait TypedStylePaintExt: Sized {
 
     /// Applies a linear gradient fade mask (`mask-image: linear-gradient(angle, transparent start%, #000 end%)`).
     fn mask_fade(self, angle_deg: f32, start: f32, end: f32) -> Self;
-
-    /// Sets a backdrop Gaussian blur (`backdrop-filter: blur(<px>)`) for frosted-glass surfaces.
-    fn backdrop_blur(self, blur_radius: f32) -> Self;
-
-    /// Sets a backdrop blur and saturation multiplier (`backdrop-filter: blur(<px>) saturate(<pct>%)`).
-    fn backdrop_filter(self, blur_radius: f32, saturate: f32) -> Self;
 }
 
 impl TypedStylePaintExt for TypedStyle {
-    #[inline]
-    fn drop_shadow(
-        mut self,
-        offset_x: f32,
-        offset_y: f32,
-        blur_radius: f32,
-        color: ColorRgba,
-    ) -> Self {
-        self.extension_mut::<PaintStyle<DropShadowValue>>().0 =
-            shadow_value(offset_x, offset_y, blur_radius, color.into());
-        self
-    }
-
     #[inline]
     fn pattern_dots(mut self, spacing: f32, dot_radius: f32, color: ColorRgba) -> Self {
         set_pattern(&mut self, PatternKind::Dots, spacing, dot_radius, color);
@@ -210,18 +187,6 @@ impl TypedStylePaintExt for TypedStyle {
         } else {
             1.0
         };
-        self
-    }
-
-    #[inline]
-    fn backdrop_blur(self, blur_radius: f32) -> Self {
-        self.backdrop_filter(blur_radius, 1.0)
-    }
-
-    #[inline]
-    fn backdrop_filter(mut self, blur_radius: f32, saturate: f32) -> Self {
-        self.extension_mut::<PaintStyle<BackdropFilterValue>>().0 =
-            backdrop_value(blur_radius, saturate);
         self
     }
 }

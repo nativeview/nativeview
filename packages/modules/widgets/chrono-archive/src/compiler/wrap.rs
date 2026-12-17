@@ -4,7 +4,7 @@
 
 use nativeview_blur::{BlurMaterial, BlurSurface};
 use nativeview_linking::Link;
-use nativeview_paint_effects::{BackdropFilter, DropShadow};
+use nativeview_tables::filter::{Filter, FilterList, FilterListRes, FilterListView};
 use nativeview_tables::tables::{Overflow, Transform, Visual};
 use nativeview_widgets::tables::{
     WidgetAction, WidgetStyle, WIDGET_STYLE_ACCENTABLE, WIDGET_STYLE_PRIVACY_SENSITIVE,
@@ -109,21 +109,9 @@ impl ChronoArchiveCompiler<'_> {
                 ],
             });
         }
-        if let Some(bf) = scene.words_of::<BackdropFilter>(idx) {
-            let blur_r = BackdropFilter::BLUR_RADIUS.get(bf);
-            let sat = BackdropFilter::SATURATE.get(bf);
-            if blur_r > 0.0 || (sat - 1.0).abs() > 1e-3 {
-                let mut filters = Vec::new();
-                if blur_r > 0.0 {
-                    filters.push(DlFilter::Blur {
-                        radius: blur_r,
-                        is_opaque: false,
-                        dither: false,
-                    });
-                }
-                if (sat - 1.0).abs() > 1e-3 {
-                    filters.push(DlFilter::Saturation(f64::from(sat)));
-                }
+        if let Some(list) = scene.words_of::<Visual>(idx).and_then(|v| filter_list(scene, v, Visual::BACKDROP_FILTER)) {
+            let filters = dl_filters(&list);
+            if !filters.is_empty() {
                 return Some(DlContent::Backdrop { scale: 0.5, tint: ColorHdr::CLEAR, filters });
             }
         }
@@ -174,21 +162,10 @@ impl ChronoArchiveCompiler<'_> {
             }
         }
 
-        // Drop shadow filter (`nv.drop_shadow`).
-        if let Some(ds) = scene.words_of::<DropShadow>(idx) {
-            let col = DropShadow::COLOR.get(ds);
-            if col.a() > 0 {
-                node_items = vec![DlItem::effect(
-                    self.alloc_id(),
-                    local_frame,
-                    DlEffect::Filter(DlFilter::Shadow(ShadowStyle {
-                        color: ColorHdr::from_rgba(col),
-                        radius: DropShadow::BLUR_RADIUS.get(ds).max(0.0) * 0.5,
-                        offset: Vec2::new(DropShadow::OFFSET_X.get(ds), DropShadow::OFFSET_Y.get(ds)),
-                        inset: false,
-                    })),
-                    node_items,
-                )];
+        // `filter` list (`Visual::filter`): the first function wraps innermost, like CSS.
+        if let Some(list) = visual.and_then(|v| filter_list(scene, v, Visual::FILTER)) {
+            for f in dl_filters(&list) {
+                node_items = vec![DlItem::effect(self.alloc_id(), local_frame, DlEffect::Filter(f), node_items)];
             }
         }
 
@@ -460,4 +437,39 @@ impl ChronoArchiveCompiler<'_> {
 
         Ok(node_items)
     }
+}
+
+/// The filter list a `Visual` resource field holds.
+fn filter_list(
+    scene: &SceneCursor<'_>,
+    visual: &[u32],
+    prop: nativeview_store::ResProp<Visual, FilterListRes>,
+) -> Option<FilterList> {
+    let words = scene.read_resource_words(visual, prop)?;
+    FilterListView::new(&words).map(FilterListView::functions)
+}
+
+/// SwiftUI `GraphicsFilter`s for the functions with an exact SwiftUI equivalent: blur,
+/// saturation, grayscale, contrast, a multiplicative brightness (`ColorMultiply`, for amounts up
+/// to 1) and drop shadows. Hue rotation, inversion, sepia, filter opacity and raw matrices have no
+/// `GraphicsFilter` in this encoder and are skipped.
+fn dl_filters(list: &FilterList) -> Vec<DlFilter> {
+    list.sanitized()
+        .as_slice()
+        .iter()
+        .filter_map(|f| match *f {
+            Filter::Blur(sigma) if sigma > 0.0 => Some(DlFilter::Blur { radius: sigma, is_opaque: false, dither: false }),
+            Filter::Saturate(s) if (s - 1.0).abs() > 1e-4 => Some(DlFilter::Saturation(f64::from(s))),
+            Filter::Grayscale(g) if g > 0.0 => Some(DlFilter::Grayscale(f64::from(g))),
+            Filter::Contrast(c) if (c - 1.0).abs() > 1e-4 => Some(DlFilter::Contrast(f64::from(c))),
+            Filter::Brightness(b) if b < 1.0 => Some(DlFilter::ColorMultiply(ColorHdr::from_srgb_f32(b, b, b, 1.0))),
+            Filter::DropShadow { x, y, blur, color } if color.a() > 0 => Some(DlFilter::Shadow(ShadowStyle {
+                color: ColorHdr::from_rgba(color),
+                radius: blur,
+                offset: Vec2::new(x, y),
+                inset: false,
+            })),
+            _ => None,
+        })
+        .collect()
 }

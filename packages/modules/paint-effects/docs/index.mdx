@@ -1,22 +1,22 @@
 ---
 title: "Paint effects"
-description: "Drop shadows, backdrop filters, geometric patterns, and fade masks for the Web renderer."
+description: "Geometric background patterns and fade masks for the Web renderer."
 ---
 
-Import `TypedStylePaintExt` from `nativeview::modules::paint_effects` to add these effects to a node. The standard Web preset installs their CSS renderers for both DOM rendering and server-side rendering.
+Import `TypedStylePaintExt` from `nativeview::modules::paint_effects` to give a node a repeating geometric background. The standard Web preset installs its CSS renderer for both DOM rendering and server-side rendering.
 
 ```rust
-use nativeview::modules::paint_effects::{PaintEffectPatchExt, TypedStylePaintExt};
+use nativeview::modules::paint_effects::TypedStylePaintExt;
 use nativeview::style::TypedStyle;
-use nativeview::tables::media::MediaQuery;
+use nativeview_abi::ColorRgba;
 
 let style = TypedStyle::new()
-    .backdrop_filter(14.0, 1.8)
-    .at_with(MediaQuery::max_width(720), |patch| patch.backdrop_blur(0.0));
+    .pattern_dots(12.0, 1.5, ColorRgba::rgba(15, 23, 42, 40))
+    .mask_fade(180.0, 0.0, 0.6);
 ```
 
-`PaintEffectPatchExt` adds drop shadows and backdrop filters to media, container, and interaction state patches. A shadow with a transparent color clears the filter in that rule. A backdrop filter with zero blur and saturation of one clears the backdrop filter.
+Choose `pattern_dots`, `pattern_grid`, `pattern_stripes`, or `pattern_rings`. Chain `mask_fade` to combine the pattern with a linear fade. If the node also has scroll fading, its scroll mask takes precedence.
 
-For a geometric background, choose `pattern_dots`, `pattern_grid`, `pattern_stripes`, or `pattern_rings`. Chain `mask_fade` to combine the pattern with a linear fade. If the node also has scroll fading, its scroll mask takes precedence.
+Drop shadows and backdrop filters are part of the core style: see `TypedStyle::drop_shadow`, `TypedStyle::backdrop_blur` and the filters section of the styling guide.
 
 For a standalone `WebBackend`, call `nativeview_paint_effects_web::register_paint_effects_web(backend.table_registry_mut())` before rendering.

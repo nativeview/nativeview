@@ -225,7 +225,7 @@ pub(crate) fn apply_staged_rules(
     {
         commit_staged_rules(
             tx,
-            style.shape_base(),
+            style.rule_base(),
             rules.iter().map(|r| (r.state, &r.patch)),
             StateStyleRule::new,
             |tx, lowered| {
@@ -245,7 +245,7 @@ pub(crate) fn apply_staged_rules(
     {
         commit_staged_rules(
             tx,
-            style.shape_base(),
+            style.rule_base(),
             rules.iter().map(|r| (r.query, &r.patch)),
             ResponsiveRule::new,
             |tx, lowered| {
@@ -271,7 +271,7 @@ pub(crate) fn apply_staged_rules(
     {
         commit_staged_rules(
             tx,
-            style.shape_base(),
+            style.rule_base(),
             rules.iter().map(|r| ((r.query, r.name.as_ref()), &r.patch)),
             |(query, name), patch| match name {
                 Some(n) => ContainerRule::named(Arc::clone(n), query, patch),

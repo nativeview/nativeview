@@ -391,6 +391,8 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
     if style.font_family.is_some()
         || style.font_variations.is_some()
         || style.box_shadows.is_some()
+        || style.filter.is_some()
+        || style.backdrop_filter.is_some()
         || style.background_fill.is_some()
         || style.clip_path.is_some()
         || style.border_shape.is_some()

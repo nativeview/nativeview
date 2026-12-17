@@ -6,17 +6,12 @@ use nativeview_abi::num::write_f32;
 use nativeview_abi::{ColorRgba, table::MAX_TABLE_WORDS};
 use nativeview_backend_web::css::{WriteCss, write_px};
 use nativeview_backend_web::{WebTableCaps, WebTableRegistry, WebTableSystem};
-use nativeview_paint_effects::{
-    BackdropFilter, BackgroundPattern, BackgroundPatternRef, DropShadow, PatternKind,
-};
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, RowPatchView, TableSlot};
+use nativeview_paint_effects::{BackgroundPattern, BackgroundPatternRef, PatternKind};
+use nativeview_store::{NodeId, NodeStore, NvTable, RowPatchView, TableSlot};
 
 /// Installs paint effects into the renderer's base and conditional stylesheets.
 pub fn register_paint_effects_web(registry: &mut WebTableRegistry) {
-    registry
-        .register(PaintEffectSystem::<DropShadow>(PhantomData))
-        .register(PaintEffectSystem::<BackgroundPattern>(PhantomData))
-        .register(PaintEffectSystem::<BackdropFilter>(PhantomData));
+    registry.register(PaintEffectSystem::<BackgroundPattern>(PhantomData));
 }
 
 trait PaintCss: NvTable {
@@ -61,25 +56,6 @@ impl<T: PaintCss> WebTableSystem for PaintEffectSystem<T> {
         words.copy_from_slice(T::DESC.defaults);
         patch.apply_table::<T>(words);
         T::write_css(store.row_from_words::<T>(words), true, out);
-    }
-}
-
-impl PaintCss for DropShadow {
-    fn write_css(row: Self::Ref<'_>, reset: bool, out: &mut String) {
-        write_drop_shadow_css(
-            row.offset_x(),
-            row.offset_y(),
-            row.blur_radius(),
-            row.color(),
-            reset,
-            out,
-        );
-    }
-}
-
-impl PaintCss for BackdropFilter {
-    fn write_css(row: Self::Ref<'_>, reset: bool, out: &mut String) {
-        write_backdrop_filter_css(row.blur_radius(), row.saturate(), reset, out);
     }
 }
 
@@ -209,75 +185,4 @@ fn write_background_pattern_css(pat: BackgroundPatternRef<'_>, out: &mut String)
             out.push_str("%);");
         }
     }
-}
-
-fn write_backdrop_filter_css(blur_radius: f32, saturate: f32, reset: bool, out: &mut String) {
-    let blur = if blur_radius.is_finite() {
-        blur_radius.max(0.0)
-    } else {
-        0.0
-    };
-    let sat = if saturate.is_finite() {
-        saturate.max(0.0)
-    } else {
-        1.0
-    };
-    let has_blur = blur > 0.0;
-    let has_sat = (sat - 1.0).abs() > 1e-4;
-    if !has_blur && !has_sat {
-        if reset {
-            out.push_str("backdrop-filter:none;-webkit-backdrop-filter:none;");
-        }
-        return;
-    }
-    for prop in ["backdrop-filter:", "-webkit-backdrop-filter:"] {
-        out.push_str(prop);
-        if has_blur {
-            out.push_str("blur(");
-            write_px(blur, out);
-            out.push(')');
-        }
-        if has_sat {
-            if has_blur {
-                out.push(' ');
-            }
-            out.push_str("saturate(");
-            write_f32(out, sat * 100.0);
-            out.push_str("%)");
-        }
-        out.push(';');
-    }
-}
-
-fn write_drop_shadow_css(
-    offset_x: f32,
-    offset_y: f32,
-    blur_radius: f32,
-    color: Rgba,
-    reset: bool,
-    out: &mut String,
-) {
-    let c = ColorRgba::from(color);
-    if c.a == 0 {
-        if reset {
-            out.push_str("filter:none;");
-        }
-        return;
-    }
-    let ox = if offset_x.is_finite() { offset_x } else { 0.0 };
-    let oy = if offset_y.is_finite() { offset_y } else { 0.0 };
-    let blur = if blur_radius.is_finite() {
-        blur_radius.max(0.0)
-    } else {
-        0.0
-    };
-    out.push_str("filter:drop-shadow(");
-    write_px(ox, out);
-    out.push(' ');
-    write_px(oy, out);
-    out.push(' ');
-    write_px(blur, out);
-    out.push(' ');
-    c.write_css(out);
-    out.push_str(");");
 }

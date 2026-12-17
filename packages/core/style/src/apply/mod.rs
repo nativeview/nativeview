@@ -207,6 +207,8 @@ impl TypedStyle {
             || self.background_fill.is_some()
             || self.clip_path.is_some()
             || self.border_shape.is_some()
+            || self.filter.is_some()
+            || self.backdrop_filter.is_some()
     }
 
     fn apply_visual_layer_initial(

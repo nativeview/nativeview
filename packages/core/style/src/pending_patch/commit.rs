@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use nativeview_store::{RowPatch, Transaction, TxCore};
 
-use super::{PendingStylePatch, ShapeBase};
+use super::{PendingStylePatch, RuleBase};
 use crate::TypedStyle;
 
 
@@ -29,18 +29,18 @@ pub(crate) fn staged_rules_unchanged<T: PartialEq>(
     patch: impl Fn(&T) -> &PendingStylePatch,
 ) -> bool {
     arc_rules_eq(a, b)
-        && (prev.shape_base() == next.shape_base()
-            || !b.as_ref().is_some_and(|rules| rules.iter().any(|r| patch(r).depends_on_shape_base())))
+        && (prev.rule_base() == next.rule_base()
+            || !b.as_ref().is_some_and(|rules| rules.iter().any(|r| patch(r).depends_on_base())))
 }
 
 pub(crate) fn commit_staged_rules<'p, Q: Copy + 'p, R>(
     tx: &mut Transaction<'_>,
-    base: ShapeBase<'_>,
+    base: RuleBase<'_>,
     rules: impl Iterator<Item = (Q, &'p PendingStylePatch)> + Clone,
     make: impl Fn(Q, RowPatch) -> R,
     commit: impl FnOnce(&mut TxCore<'_>, Arc<[R]>),
 ) {
-    if rules.clone().any(|(_, p)| p.has_pending_resources() || p.depends_on_shape_base()) {
+    if rules.clone().any(|(_, p)| p.has_pending_resources() || p.depends_on_base()) {
         tx.with_temp_resources(|scope| {
             let lowered = rules.map(|(q, p)| make(q, p.lower_into(base, scope))).collect();
             commit(&mut scope.tx(), lowered);

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use nativeview_store::{NodeId, Transaction};
+use nativeview_tables::filter::{FilterList, FilterListRes};
 use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
     AnchorFlags, BackgroundFillRes, BoxShadows,
@@ -18,6 +19,12 @@ use crate::override_mask::{
     OVERRIDE_POINTER_EVENTS, OVERRIDE_TOUCH_ACTION,
 };
 use crate::{pack_media_query, AnchorStyle, TypedStyle};
+
+/// The `Visual` resource of a filter list (`None` for the empty list, `filter: none`).
+#[inline]
+fn filter_res(list: &FilterList) -> Option<FilterListRes> {
+    (!list.is_empty()).then_some(FilterListRes(*list))
+}
 
 /// O(1) pointer-identity fast-path equality check for `Arc`-shared slices.
 #[inline]
@@ -116,6 +123,12 @@ impl TypedStyle {
             let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).border_shape(res.as_ref());
         }
+        if let Some(ref list) = self.filter {
+            tx.edit::<Visual>(node).filter(filter_res(list).as_ref());
+        }
+        if let Some(ref list) = self.backdrop_filter {
+            tx.edit::<Visual>(node).backdrop_filter(filter_res(list).as_ref());
+        }
     }
 
     #[inline(never)]
@@ -166,6 +179,16 @@ impl TypedStyle {
         {
             let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).border_shape(res.as_ref());
+        }
+        if let Some(ref list) = self.filter
+            && prev.is_none_or(|p| p.filter.as_deref() != Some(&**list))
+        {
+            tx.edit::<Visual>(node).filter(filter_res(list).as_ref());
+        }
+        if let Some(ref list) = self.backdrop_filter
+            && prev.is_none_or(|p| p.backdrop_filter.as_deref() != Some(&**list))
+        {
+            tx.edit::<Visual>(node).backdrop_filter(filter_res(list).as_ref());
         }
     }
 

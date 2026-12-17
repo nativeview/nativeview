@@ -2,7 +2,7 @@
 //!
 //! Compiles an arbitrary laid-out NVE scene (flexbox/grid rects, fills, gradients, borders,
 //! shadows, clips, typography, SVG/Canvas/Charts/Gauge/Progress/Toggle/Image, infinite `nv.motion`
-//! `@keyframes` tag-11 loops, `nv.blur_surface` / `nv.backdrop_filter`, `nv.chrono.effect` 3D
+//! `@keyframes` tag-11 loops, `nv.blur_surface` / `Visual::backdrop_filter`, `nv.chrono.effect` 3D
 //! `m34` perspective / live glass / variable blur / metaballs, and interactive `nv.link` +
 //! `nv.widget.action` hotspots) directly into SpringBoard `_ArchivedViewHost` `DisplayList` bytes.
 
@@ -279,7 +279,7 @@ impl<'tpl> ChronoArchiveCompiler<'tpl> {
             }
         }
 
-        // 2. Live CABackdropLayer surface (from `nv.blur_surface`, `nv.backdrop_filter`, or
+        // 2. Live CABackdropLayer surface (from `nv.blur_surface`, `Visual::backdrop_filter`, or
         // `nv.chrono.effect` when combined with `VARIABLE_BLUR`). Pure `ChronoEffect::live_glass`
         // lowers into Apple's real `SDFLayer` Liquid Glass (`Effect` tag 24) in `wrap_node_effects`.
         let is_sdf_liquid_glass = scene.words_of::<ChronoEffect>(idx).is_some_and(|ce| {

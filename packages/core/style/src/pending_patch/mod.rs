@@ -7,11 +7,12 @@ mod shape;
 use std::sync::Arc;
 
 pub(crate) use commit::{commit_staged_rules, staged_rules_unchanged};
-pub(crate) use shape::ShapeBase;
+pub(crate) use shape::RuleBase;
 use shape::ShapeEdit;
 
 use nativeview_store::RowPatch;
 use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::filter::FilterListRes;
 use nativeview_tables::font_variation::{FontAxisTag, FontVariations};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::GridTrack;
@@ -23,6 +24,8 @@ use nativeview_tables::shape::{
 use nativeview_tables::tables::{BoxShadow, BoxShadows, Side};
 use nativeview_tables::wide_color::WideColor;
 use nativeview_tables::StylePatchExt;
+
+use crate::filter::FilterRule;
 
 /// Staged style patch for [`crate::TypedStyle`] responsive, container, and interaction-state rules.
 ///
@@ -50,6 +53,10 @@ pub struct PendingStylePatch {
     pub grid_template_rows: Option<Arc<[GridTrack]>>,
     /// Optional uninterned `box-shadow` list (`Some(empty)` clears shadows on hover/media).
     pub box_shadows: Option<Arc<[BoxShadow]>>,
+    /// Staged `filter` list or function edits onto the base list.
+    pub(crate) filter: Option<Box<FilterRule>>,
+    /// Staged `backdrop-filter` list or function edits onto the base list.
+    pub(crate) backdrop_filter: Option<Box<FilterRule>>,
 }
 
 impl PendingStylePatch {
@@ -66,6 +73,8 @@ impl PendingStylePatch {
             grid_template_columns: None,
             grid_template_rows: None,
             box_shadows: None,
+            filter: None,
+            backdrop_filter: None,
         }
     }
 
@@ -80,6 +89,8 @@ impl PendingStylePatch {
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
             || self.box_shadows.is_some()
+            || self.filter.is_some()
+            || self.backdrop_filter.is_some()
     }
 
     /// Returns `true` if neither the row patch nor staged resources have any changes.
@@ -267,7 +278,7 @@ impl PendingStylePatch {
 
     pub(crate) fn lower_into(
         &self,
-        base: ShapeBase<'_>,
+        base: RuleBase<'_>,
         scope: &mut nativeview_store::TempResources<'_>,
     ) -> RowPatch {
         use nativeview_tables::tables::{
@@ -315,6 +326,20 @@ impl PendingStylePatch {
             };
             patch.set_res_id(Visual::BOX_SHADOWS, id);
         }
+        for (rule, base, field) in [
+            (&self.filter, base.filter, Visual::FILTER),
+            (&self.backdrop_filter, base.backdrop_filter, Visual::BACKDROP_FILTER),
+        ] {
+            if let Some(rule) = rule {
+                let list = rule.resolve(base);
+                let id = if list.is_empty() {
+                    nativeview_store::ResourceId::NONE
+                } else {
+                    scope.intern(&FilterListRes(list))
+                };
+                patch.set_res_id(field, id);
+            }
+        }
         patch
     }
 }
@@ -332,6 +357,8 @@ impl From<RowPatch> for PendingStylePatch {
             grid_template_columns: None,
             grid_template_rows: None,
             box_shadows: None,
+            filter: None,
+            backdrop_filter: None,
         }
     }
 }

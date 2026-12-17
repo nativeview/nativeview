@@ -262,6 +262,8 @@ impl TypedStyle {
         let drop_border_shape = (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
             && self.border_shape.is_some()
             && next.is_none_or(|n| n.border_shape.is_none());
+        let drop_filter = self.filter.is_some() && next.is_none_or(|n| n.filter.is_none());
+        let drop_backdrop = self.backdrop_filter.is_some() && next.is_none_or(|n| n.backdrop_filter.is_none());
         let drop_vis = self.visibility.is_some() && next.is_none_or(|n| n.visibility.is_none());
         let drop_iso = self.isolation.is_some() && next.is_none_or(|n| n.isolation.is_none());
         if dropped == 0
@@ -270,6 +272,8 @@ impl TypedStyle {
             && !drop_fill
             && !drop_clip
             && !drop_border_shape
+            && !drop_filter
+            && !drop_backdrop
             && !drop_vis
             && !drop_iso
         {
@@ -293,6 +297,8 @@ impl TypedStyle {
         if drop_fill { vis = vis.background_fill(None); }
         if drop_clip { vis = vis.clip_path(None); }
         if drop_border_shape { vis = vis.border_shape(None); }
+        if drop_filter { vis = vis.filter(None); }
+        if drop_backdrop { vis = vis.backdrop_filter(None); }
         if drop_vis { vis = vis.visibility(nativeview_tables::tables::Visibility::Inherit); }
         if drop_iso { vis = vis.isolation(nativeview_tables::tables::Isolation::Auto); }
         let _ = vis;

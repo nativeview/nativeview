@@ -28,7 +28,7 @@ type WebTableRegistrar = Arc<dyn Fn(&mut WebTableRegistry) + Send + Sync>;
 /// - `nativeview-image-web` (`ImageWebSystem` for `<img>`)
 /// - `nativeview-svg-web` (`SvgWebSystem` for `<svg>`)
 /// - `nativeview-motion-web` (`MotionWebSystem` for CSS transitions, springs, keyframes)
-/// - `nativeview-paint-effects-web` (drop shadows, background patterns, and backdrop filters)
+/// - `nativeview-paint-effects-web` (background patterns and fade masks)
 /// - Standard UI control leaves (`Button`, `Pressable`, `Checkbox`, `ColorPicker`, `DatePicker`,
 ///   `Progress`, `SegmentedControl`, `Select`, `Slider`, `Stepper`, `TextInput`, `TimePicker`,
 ///   `Toggle`)

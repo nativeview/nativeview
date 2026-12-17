@@ -5,6 +5,7 @@
 use nativeview_tables::shape::{
     BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
 };
+use nativeview_tables::filter::FilterList;
 use nativeview_tables::tables::{CornerCurve, Side, Visual};
 
 use super::PendingStylePatch;
@@ -34,16 +35,19 @@ impl ShapeEdit {
     }
 }
 
-/// The base shape a rule's `border_shape` edits start from: the style's explicit `border_shape`,
-/// else a rect of its `border_radius` / `corner_curve`.
+/// The base style values a rule's relative edits start from: the `border_shape` corner edits
+/// start from the style's explicit `border_shape`, else a rect of its `border_radius` /
+/// `corner_curve`; filter function edits start from its `filter` / `backdrop_filter` lists.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ShapeBase<'a> {
+pub(crate) struct RuleBase<'a> {
     pub(crate) shape: Option<&'a BoxShape>,
     pub(crate) radius: f32,
     pub(crate) curve: CornerCurve,
+    pub(crate) filter: Option<&'a FilterList>,
+    pub(crate) backdrop_filter: Option<&'a FilterList>,
 }
 
-impl ShapeBase<'_> {
+impl RuleBase<'_> {
     /// Owned base shape: the explicit shape, else a uniform rect of `radius` / `curve`.
     pub(crate) fn to_shape(self) -> BoxShape {
         match self.shape {
@@ -67,9 +71,11 @@ impl PendingStylePatch {
         self
     }
 
-    /// `true` when the lowered `border_shape` depends on the base style's shape.
-    pub(crate) fn depends_on_shape_base(&self) -> bool {
-        self.border_shape.is_none()
+    /// `true` when the lowered `border_shape` or a filter list depends on the base style.
+    pub(crate) fn depends_on_base(&self) -> bool {
+        self.filter.as_ref().is_some_and(|r| r.relative)
+            || self.backdrop_filter.as_ref().is_some_and(|r| r.relative)
+            || self.border_shape.is_none()
             && (!self.shape_edits.is_empty()
                 || self.patch.get_prop(Visual::BORDER_RADIUS).is_some()
                 || self.patch.get_prop(Visual::CORNER_CURVE).is_some())
@@ -79,10 +85,10 @@ impl PendingStylePatch {
     /// else the base shape with this patch's radius, curve and corner edits applied. `None` when
     /// the rule leaves the base shape untouched.
     pub fn resolved_border_shape(&self, base: &crate::TypedStyle) -> Option<BoxShape> {
-        self.resolve_border_shape(base.shape_base())
+        self.resolve_border_shape(base.rule_base())
     }
 
-    pub(crate) fn resolve_border_shape(&self, base: ShapeBase<'_>) -> Option<BoxShape> {
+    pub(crate) fn resolve_border_shape(&self, base: RuleBase<'_>) -> Option<BoxShape> {
         if let Some(ref s) = self.border_shape {
             return Some(s.clone());
         }

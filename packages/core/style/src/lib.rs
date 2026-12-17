@@ -80,6 +80,7 @@ mod apply;
 mod builders;
 mod clear;
 mod ext;
+mod filter;
 mod layout;
 mod layout_ext;
 mod mask;
@@ -159,6 +160,7 @@ pub use nativeview_tables::shape::{
     ShapeCmd, pct, px,
 };
 pub use nativeview_tables::tables::Side;
+pub use nativeview_tables::filter::{ColorMatrix, Filter, FilterList};
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -277,6 +279,10 @@ pub struct TypedStyle {
     pub font_variations: Option<FontVariations>,
     /// `Some(empty)` explicitly clears shadows; `None` leaves them untouched.
     pub box_shadows: Option<Arc<[BoxShadow]>>,
+    /// `filter` list (`Some(empty)` = `none`); `None` leaves it untouched.
+    pub filter: Option<Arc<FilterList>>,
+    /// `backdrop-filter` list (`Some(empty)` = `none`); `None` leaves it untouched.
+    pub backdrop_filter: Option<Arc<FilterList>>,
     pub(crate) overflow: Option<(Overflow, Overflow)>,
     /// Horizontal scroll-chaining / bounce overscroll behavior.
     pub overscroll_behavior_x: Option<OverscrollBehavior>,
@@ -363,6 +369,8 @@ impl TypedStyle {
             user_select: None,
             font_variations: None,
             box_shadows: None,
+            filter: None,
+            backdrop_filter: None,
             overflow: None,
             overscroll_behavior_x: None,
             overscroll_behavior_y: None,

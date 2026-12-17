@@ -36,6 +36,8 @@ impl TypedStyle {
             || self.background_fill.is_some()
             || self.clip_path.is_some()
             || self.border_shape.is_some()
+            || self.filter.is_some()
+            || self.backdrop_filter.is_some()
     }
 
     #[inline]
@@ -148,6 +150,8 @@ impl TypedStyle {
         if let Some(v) = other.user_select { self.user_select = Some(v); }
         if let Some(ref v) = other.font_variations { self.font_variations = Some(v.clone()); }
         if let Some(ref v) = other.box_shadows { self.box_shadows = Some(Arc::clone(v)); }
+        if let Some(ref v) = other.filter { self.filter = Some(Arc::clone(v)); }
+        if let Some(ref v) = other.backdrop_filter { self.backdrop_filter = Some(Arc::clone(v)); }
 
         if let Some((ox, oy)) = other.overflow {
             let other_axes = other.overflow_axes;

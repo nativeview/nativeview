@@ -18,7 +18,7 @@ use crate::mask::{
     S_TEXT_COLOR,
 };
 use crate::override_mask::StyleOverrideMask;
-use crate::pending_patch::ShapeBase;
+use crate::pending_patch::RuleBase;
 use crate::TypedStyle;
 
 impl TypedStyle {
@@ -211,17 +211,20 @@ impl TypedStyle {
     #[inline]
     fn take_or_promote_border_shape(&mut self) -> BoxShape {
         let shape = self.border_shape.take();
-        ShapeBase { shape: shape.as_ref(), ..self.shape_base() }.to_shape()
+        RuleBase { shape: shape.as_ref(), ..self.rule_base() }.to_shape()
     }
 
-    /// The base shape state/conditional rule `border_shape` edits start from.
+    /// The base values state/conditional rule edits (`border_shape` corners, filter functions)
+    /// start from.
     #[inline]
-    pub(crate) fn shape_base(&self) -> ShapeBase<'_> {
+    pub(crate) fn rule_base(&self) -> RuleBase<'_> {
         let mask = self.style_mask.bits();
-        ShapeBase {
+        RuleBase {
             shape: self.border_shape.as_ref(),
             radius: if mask & S_BORDER_RADIUS != 0 { self.style.border_radius.max(0.0) } else { 0.0 },
             curve: if mask & S_CORNER_CURVE != 0 { self.style.corner_curve } else { CornerCurve::Circular },
+            filter: self.filter.as_deref(),
+            backdrop_filter: self.backdrop_filter.as_deref(),
         }
     }
 

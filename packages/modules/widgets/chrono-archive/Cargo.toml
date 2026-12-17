@@ -32,7 +32,6 @@ nativeview-hash = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-motion = { workspace = true }
-nativeview-paint-effects = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-svg = { workspace = true }
