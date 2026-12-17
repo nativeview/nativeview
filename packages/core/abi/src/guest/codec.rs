@@ -9,7 +9,7 @@ use crate::ffi::NvPointerCaptureRequest;
 use crate::id::NodeId;
 use crate::runtime::{
     NvPublishOverride, MAX_ACTIVE_POINTERS, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
-    NV_OVERRIDE_BORDER_SHAPE, NV_OVERRIDE_BORDER_SHAPE_WORDS,
+    NV_OVERRIDE_RES_FIELDS, NV_OVERRIDE_RES_MAX_WORDS, ResourceOverrideRecord,
     NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
     NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X,
     NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X,
@@ -160,6 +160,83 @@ pub struct GuestPublishOverridesBatch {
     pub overrides: Vec<NvPublishOverride>,
     /// Newly settled `(NodeId, NV_SETTLED_*)` notifications restoring authored store values.
     pub settled: Vec<(NodeId, u32)>,
+    /// Resource override records indexing [`Self::resource_words`].
+    pub resources: Vec<ResourceOverrideRecord>,
+    /// Payload words of [`Self::resources`].
+    pub resource_words: Vec<u32>,
+}
+
+/// Borrowed resource override records and the word arena they index.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ResourceOverrideSlice<'a> {
+    /// Records (`start..start + len` into [`Self::words`]).
+    pub records: &'a [ResourceOverrideRecord],
+    /// Payload words.
+    pub words: &'a [u32],
+}
+
+impl<'a> ResourceOverrideSlice<'a> {
+    /// The payload words of `rec` (`None` when out of range).
+    #[inline]
+    pub fn words(&self, rec: &ResourceOverrideRecord) -> Option<&'a [u32]> {
+        let start = rec.start as usize;
+        self.words.get(start..start.checked_add(rec.len as usize)?)
+    }
+}
+
+/// One decoded resource override: `node`'s `Visual` resource field `field` replaced by a `kind`
+/// payload, borrowed as little-endian bytes from the frame.
+#[derive(Debug, Clone, Copy)]
+pub struct GuestResourceOverride<'a> {
+    /// Target node.
+    pub node: NodeId,
+    /// `NV_OVERRIDE_RES_*` field.
+    pub field: u32,
+    /// Resource kind of the payload.
+    pub kind: u64,
+    bytes: &'a [u8],
+}
+
+impl GuestResourceOverride<'_> {
+    /// Payload word count.
+    #[inline]
+    pub fn len(&self) -> u32 {
+        (self.bytes.len() / 4) as u32
+    }
+
+    /// Whether the payload is empty.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    /// The payload words, decoded from little-endian bytes.
+    #[inline]
+    pub fn words(&self) -> impl Iterator<Item = u32> + '_ {
+        self.bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    }
+}
+
+#[inline]
+fn check_resource_record(field: u32, len: usize) -> Result<(), CodecError> {
+    if field >= NV_OVERRIDE_RES_FIELDS {
+        return Err(CodecError::BadEnum { ty: "NV_OVERRIDE_RES", raw: i64::from(field) });
+    }
+    if len == 0 || len > NV_OVERRIDE_RES_MAX_WORDS as usize {
+        return Err(CodecError::LenOverflow { len, max: NV_OVERRIDE_RES_MAX_WORDS as usize });
+    }
+    Ok(())
+}
+
+#[inline]
+fn decode_one_resource<'a>(r: &mut ByteReader<'a>) -> Result<GuestResourceOverride<'a>, CodecError> {
+    let node = NodeId::from_raw_or_null(r.read_u32()?);
+    let field = r.read_u32()?;
+    let kind = r.read_u64()?;
+    let len = r.read_u32()? as usize;
+    check_resource_record(field, len)?;
+    let bytes = r.read_exact(len * 4)?;
+    Ok(GuestResourceOverride { node, field, kind, bytes })
 }
 
 /// Encodes active [`NvPublishOverride`] records and settled `(NodeId, NV_SETTLED_*)` masks into
@@ -171,12 +248,17 @@ pub struct GuestPublishOverridesBatch {
 pub fn encode_publish_overrides(
     overrides: &[NvPublishOverride],
     settled: &[(NodeId, u32)],
+    resources: ResourceOverrideSlice<'_>,
     out: &mut Vec<u8>,
 ) -> Result<(), CodecError> {
     out.clear();
-    if overrides.is_empty() && settled.is_empty() {
+    if overrides.is_empty() && settled.is_empty() && resources.records.is_empty() {
         return Ok(());
     }
+    let res_count = u32::try_from(resources.records.len()).map_err(|_| CodecError::LenOverflow {
+        len: resources.records.len(),
+        max: u32::MAX as usize,
+    })?;
     let ov_count = u32::try_from(overrides.len()).map_err(|_| CodecError::LenOverflow {
         len: overrides.len(),
         max: u32::MAX as usize,
@@ -185,7 +267,7 @@ pub fn encode_publish_overrides(
         len: settled.len(),
         max: u32::MAX as usize,
     })?;
-    let min_bytes = 8usize
+    let min_bytes = 12usize
         .saturating_add(overrides.len().saturating_mul(MIN_OVERRIDE_RECORD_BYTES))
         .saturating_add(settled.len().saturating_mul(SETTLED_RECORD_BYTES));
     if min_bytes > MAX_HOST_RPC_PAYLOAD_BYTES {
@@ -194,7 +276,7 @@ pub fn encode_publish_overrides(
             max: MAX_HOST_RPC_PAYLOAD_BYTES,
         });
     }
-    let est = 8usize
+    let est = 12usize
         .saturating_add(overrides.len().saturating_mul(24))
         .saturating_add(settled.len().saturating_mul(SETTLED_RECORD_BYTES))
         .min(MAX_HOST_RPC_PAYLOAD_BYTES);
@@ -203,6 +285,7 @@ pub fn encode_publish_overrides(
     let res = (|| {
         w.write_u32(ov_count);
         w.write_u32(st_count);
+        w.write_u32(res_count);
         for ov in overrides {
             let unknown_bits = ov.mask & !NV_OVERRIDE_ALL_MASK;
             if unknown_bits != 0 {
@@ -264,16 +347,6 @@ pub fn encode_publish_overrides(
                 w.write_f32(ov.clip_height);
                 w.write_f32(ov.clip_radius);
             }
-            if (m & NV_OVERRIDE_BORDER_SHAPE) != 0 {
-                let len = ov.border_shape_len as usize;
-                if len == 0 || len > NV_OVERRIDE_BORDER_SHAPE_WORDS {
-                    return Err(CodecError::LenOverflow { len, max: NV_OVERRIDE_BORDER_SHAPE_WORDS });
-                }
-                w.write_u32(ov.border_shape_len);
-                for &word in &ov.border_shape[..len] {
-                    w.write_u32(word);
-                }
-            }
         }
         for &(node_id, mask) in settled {
             let unknown_bits = mask & !NV_SETTLED_ALL_MASK;
@@ -282,6 +355,17 @@ pub fn encode_publish_overrides(
             }
             w.write_u32(node_id.raw());
             w.write_u32(mask);
+        }
+        for rec in resources.records {
+            let words = resources.words(rec).ok_or(CodecError::LenOverflow { len: rec.len as usize, max: resources.words.len() })?;
+            check_resource_record(rec.field, words.len())?;
+            w.write_u32(rec.node.raw());
+            w.write_u32(rec.field);
+            w.write_u64(rec.kind);
+            w.write_u32(rec.len);
+            for &word in words {
+                w.write_u32(word);
+            }
         }
         if w.len() > MAX_HOST_RPC_PAYLOAD_BYTES {
             return Err(CodecError::LenOverflow {
@@ -381,16 +465,6 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         ov.clip_height = read_finite_f32(r)?;
         ov.clip_radius = read_finite_f32(r)?;
     }
-    if (mask & NV_OVERRIDE_BORDER_SHAPE) != 0 {
-        let len = r.read_u32()?;
-        if len == 0 || len as usize > NV_OVERRIDE_BORDER_SHAPE_WORDS {
-            return Err(CodecError::LenOverflow { len: len as usize, max: NV_OVERRIDE_BORDER_SHAPE_WORDS });
-        }
-        ov.border_shape_len = len;
-        for word in &mut ov.border_shape[..len as usize] {
-            *word = r.read_u32()?;
-        }
-    }
     Ok(ov)
 }
 
@@ -402,6 +476,7 @@ pub fn decode_publish_overrides_with(
     bytes: &[u8],
     mut on_override: impl FnMut(NvPublishOverride),
     mut on_settled: impl FnMut(NodeId, u32),
+    mut on_resource: impl FnMut(GuestResourceOverride<'_>),
 ) -> Result<(), CodecError> {
     if bytes.is_empty() {
         return Ok(());
@@ -415,6 +490,7 @@ pub fn decode_publish_overrides_with(
     let mut r = ByteReader::new(bytes);
     let ov_count = r.read_u32()? as usize;
     let st_count = r.read_u32()? as usize;
+    let res_count = r.read_u32()? as usize;
     let min_ov_bytes = ov_count
         .checked_mul(MIN_OVERRIDE_RECORD_BYTES)
         .ok_or(CodecError::LenOverflow {
@@ -453,6 +529,9 @@ pub fn decode_publish_overrides_with(
             return Err(CodecError::NonZeroReserved(u64::from(unknown_bits)));
         }
     }
+    for _ in 0..res_count {
+        let _ = decode_one_resource(&mut r)?;
+    }
     r.finish()?;
 
     // Pass 2: emit validated records with zero allocation.
@@ -465,6 +544,9 @@ pub fn decode_publish_overrides_with(
         let mask = r2.read_u32()?;
         on_settled(node, mask);
     }
+    for _ in 0..res_count {
+        on_resource(decode_one_resource(&mut r2)?);
+    }
     r2.finish()
 }
 
@@ -475,6 +557,17 @@ pub fn decode_publish_overrides(bytes: &[u8]) -> Result<GuestPublishOverridesBat
         bytes,
         |ov| batch.overrides.push(ov),
         |node, mask| batch.settled.push((node, mask)),
+        |res| {
+            let start = batch.resource_words.len() as u32;
+            batch.resource_words.extend(res.words());
+            batch.resources.push(ResourceOverrideRecord {
+                node: res.node,
+                field: res.field,
+                kind: res.kind,
+                start,
+                len: res.len(),
+            });
+        },
     )?;
     Ok(batch)
 }

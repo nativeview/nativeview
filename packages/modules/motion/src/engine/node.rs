@@ -11,6 +11,8 @@ use crate::table::{TransitionProperty, TransitionSpec};
 
 use super::channel::{ChannelAnim, ChannelValue, ColorAnim, ScalarAnim, TransformAnim};
 use super::corners::{CornerAnim, CornerValue};
+use super::filters::FilterAnim;
+use nativeview_tables::filter::{FilterList, FilterListRes};
 
 /// Presented values of every node channel [`NodeChannels`] animates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,6 +31,10 @@ pub struct ChannelValues {
     pub transform: Transform2D,
     /// Corner geometry (`border_shape`, else `border_radius` + corner curve).
     pub corners: CornerValue,
+    /// `filter` list (empty = `none`).
+    pub filter: FilterList,
+    /// `backdrop-filter` list (empty = `none`).
+    pub backdrop_filter: FilterList,
 }
 
 impl Default for ChannelValues {
@@ -41,6 +47,8 @@ impl Default for ChannelValues {
             text_color: ColorRgba::BLACK,
             transform: Transform2D::IDENTITY,
             corners: CornerValue::default(),
+            filter: FilterList::NONE,
+            backdrop_filter: FilterList::NONE,
         }
     }
 }
@@ -56,6 +64,8 @@ impl ChannelValues {
             out.border_radius = v.border_radius();
             out.opacity = v.opacity();
             out.corners = CornerValue::of_visual(store, v);
+            out.filter = filter_list_of(store, v.filter());
+            out.backdrop_filter = filter_list_of(store, v.backdrop_filter());
         }
         if let Some(t) = store.try_row::<Typography>(id) {
             out.text_color = ColorRgba::from(t.color());
@@ -73,6 +83,15 @@ impl ChannelValues {
         }
         out
     }
+}
+
+/// The filter list resource `id` holds (`none` for [`nativeview_store::ResourceId::NONE`]).
+#[inline]
+pub fn filter_list_of(store: &NodeStore, id: nativeview_store::ResourceId) -> FilterList {
+    if id.is_none() {
+        return FilterList::NONE;
+    }
+    store.resource::<FilterListRes>(id).map(|v| v.functions()).unwrap_or_default()
 }
 
 /// One animatable node channel.
@@ -94,11 +113,15 @@ pub enum Channel {
     /// Corner geometry: per-corner radius and corner shape of a rect-like `border_shape`, or a
     /// corner-curve change of a scalar radius.
     Corners = 6,
+    /// The `filter` list.
+    Filter = 7,
+    /// The `backdrop-filter` list.
+    BackdropFilter = 8,
 }
 
 impl Channel {
     /// Every channel, in mask-bit order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Background,
         Self::BorderColor,
         Self::BorderRadius,
@@ -106,6 +129,8 @@ impl Channel {
         Self::TextColor,
         Self::Transform,
         Self::Corners,
+        Self::Filter,
+        Self::BackdropFilter,
     ];
 
     /// The [`TransitionProperty`] whose spec governs this channel.
@@ -119,6 +144,8 @@ impl Channel {
             Self::TextColor => TransitionProperty::Color,
             Self::Transform => TransitionProperty::Transform,
             Self::Corners => TransitionProperty::CornerShape,
+            Self::Filter => TransitionProperty::Filter,
+            Self::BackdropFilter => TransitionProperty::BackdropFilter,
         }
     }
 
@@ -141,7 +168,7 @@ impl Channel {
 
 /// Bit set of [`Channel`]s.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ChannelMask(pub u8);
+pub struct ChannelMask(pub u16);
 
 impl ChannelMask {
     /// No channel.
@@ -221,6 +248,8 @@ impl ChannelMask {
                     f32::differs(a.border_radius, b.border_radius) && a.corners.radius_only(b.corners)
                 }
                 Channel::Corners => a.corners.animates_to(b.corners),
+                Channel::Filter => a.filter != b.filter,
+                Channel::BackdropFilter => a.backdrop_filter != b.backdrop_filter,
                 Channel::Opacity => f32::differs(a.opacity, b.opacity),
                 Channel::TextColor => a.text_color != b.text_color,
                 Channel::Transform => Transform2D::differs(a.transform, b.transform),
@@ -300,6 +329,10 @@ pub struct NodeChannels {
     pub transform: Option<TransformAnim>,
     /// Corner-shape animation.
     pub corners: Option<CornerAnim>,
+    /// `filter` list animation.
+    pub filter: Option<FilterAnim>,
+    /// `backdrop-filter` list animation.
+    pub backdrop_filter: Option<FilterAnim>,
 }
 
 /// Retargets one channel slot; returns `(animating, cancelled)`.
@@ -342,6 +375,23 @@ fn retarget_corners(
     (slot.is_some(), had && slot.is_none())
 }
 
+/// Retargets a filter-list slot from the presented list toward `to`; returns
+/// `(animating, cancelled)`. A running transition restarts from its presented list.
+#[inline]
+fn retarget_filter(
+    slot: &mut Option<FilterAnim>,
+    preserve: bool,
+    from: FilterList,
+    to: FilterList,
+    spec: impl FnOnce() -> Option<TransitionSpec>,
+    pref: MotionPreference,
+) -> (bool, bool) {
+    let had = slot.is_some();
+    let current = slot.filter(|_| preserve).map_or(from, |a| a.current());
+    *slot = spec().and_then(|s| FilterAnim::start(current, to, &s, pref));
+    (slot.is_some(), had && slot.is_none())
+}
+
 /// Steps one channel slot; returns `(moved, finished)`.
 #[inline]
 fn step_slot<V: ChannelValue>(
@@ -353,6 +403,24 @@ fn step_slot<V: ChannelValue>(
         return (false, false);
     };
     let (done, moved) = anim.step(dt_s, pref);
+    if done {
+        *slot = None;
+    }
+    (moved, done)
+}
+
+/// Steps a progress-driven slot (corners, filter lists); returns `(moved, finished)`.
+#[inline]
+fn step_progress<A>(
+    slot: &mut Option<A>,
+    dt_s: f32,
+    pref: MotionPreference,
+    step: impl FnOnce(&mut A, f32, MotionPreference) -> (bool, bool),
+) -> (bool, bool) {
+    let Some(anim) = slot else {
+        return (false, false);
+    };
+    let (done, moved) = step(anim, dt_s, pref);
     if done {
         *slot = None;
     }
@@ -371,6 +439,8 @@ impl NodeChannels {
             (Channel::TextColor, self.text_color.is_some()),
             (Channel::Transform, self.transform.is_some()),
             (Channel::Corners, self.corners.is_some()),
+            (Channel::Filter, self.filter.is_some()),
+            (Channel::BackdropFilter, self.backdrop_filter.is_some()),
         ] {
             if on {
                 m = m.with(ch);
@@ -393,6 +463,8 @@ impl NodeChannels {
             || self.border_radius.is_some()
             || self.opacity.is_some()
             || self.corners.is_some()
+            || self.filter.is_some()
+            || self.backdrop_filter.is_some()
     }
 
     /// `base` with every animating channel replaced by its presented value (radius clamped to
@@ -430,6 +502,12 @@ impl NodeChannels {
         }
         if let Some(a) = &self.corners {
             base.corners.shape = Some(a.current());
+        }
+        if let Some(a) = &self.filter {
+            base.filter = a.current();
+        }
+        if let Some(a) = &self.backdrop_filter {
+            base.backdrop_filter = a.current();
         }
         base
     }
@@ -487,6 +565,15 @@ impl NodeChannels {
                     let spec = || resolve(TransitionProperty::CornerShape).or_else(|| resolve(TransitionProperty::BorderRadius));
                     retarget_corners(&mut self.corners, preserve, from.corners, to.corners, spec, pref)
                 }
+                Channel::Filter => retarget_filter(&mut self.filter, preserve, from.filter, to.filter, spec, pref),
+                Channel::BackdropFilter => retarget_filter(
+                    &mut self.backdrop_filter,
+                    preserve,
+                    from.backdrop_filter,
+                    to.backdrop_filter,
+                    spec,
+                    pref,
+                ),
             };
             out.started |= on;
             if cancelled {
@@ -507,16 +594,9 @@ impl NodeChannels {
                 Channel::Opacity => step_slot(&mut self.opacity, dt_s, pref),
                 Channel::TextColor => step_slot(&mut self.text_color, dt_s, pref),
                 Channel::Transform => step_slot(&mut self.transform, dt_s, pref),
-                Channel::Corners => match &mut self.corners {
-                    Some(anim) => {
-                        let (done, moved) = anim.step(dt_s, pref);
-                        if done {
-                            self.corners = None;
-                        }
-                        (moved, done)
-                    }
-                    None => (false, false),
-                },
+                Channel::Corners => step_progress(&mut self.corners, dt_s, pref, CornerAnim::step),
+                Channel::Filter => step_progress(&mut self.filter, dt_s, pref, FilterAnim::step),
+                Channel::BackdropFilter => step_progress(&mut self.backdrop_filter, dt_s, pref, FilterAnim::step),
             };
             if moved {
                 if ch.is_composite() {
@@ -542,6 +622,6 @@ impl NodeChannels {
                 }
             )*};
         }
-        clear!(background, border_color, border_radius, opacity, text_color, transform, corners);
+        clear!(background, border_color, border_radius, opacity, text_color, transform, corners, filter, backdrop_filter);
     }
 }

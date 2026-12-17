@@ -479,7 +479,7 @@ impl SurfaceRuntime {
         // SAFETY: The caller's reader lock excludes writers, so `inner` and the published
         // `ResourceStore` (set and cleared only under the write lock) are immutable.
         let inner = unsafe { &*self.core.inner.get() };
-        if let Some(payload) = inner.state.override_shapes.payload(id) {
+        if let Some(payload) = inner.state.override_resources.payload(id) {
             return Some(payload);
         }
         let resources = inner.published_resources()?;

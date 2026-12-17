@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{Key64, NodeId, NvLayoutRect};
 use nativeview_engine::{
     NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
-    OVERRIDE_BORDER_RADIUS, OVERRIDE_BORDER_SHAPE, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
+    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RESOURCES, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
     OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM, OVERRIDE_TRANSLATE_X,
     OVERRIDE_TRANSLATE_Y,
 };
@@ -20,6 +20,8 @@ use crate::engine::{
     Channel, ChannelMask, ChannelValues, CornerValue, KeyframePlayer, NodeChannels, RectChannels, SettledGroups,
 };
 use crate::pose::MotionPose;
+
+use super::record::MotionOverride;
 use crate::presence::ExitToken;
 use crate::projection::ProjectionCommand;
 
@@ -173,12 +175,12 @@ const fn override_flag(ch: Channel) -> u32 {
         Channel::Opacity => OVERRIDE_OPACITY,
         Channel::TextColor => OVERRIDE_TEXT_COLOR,
         Channel::Transform => OVERRIDE_TRANSFORM,
-        Channel::Corners => OVERRIDE_BORDER_SHAPE,
+        Channel::Corners | Channel::Filter | Channel::BackdropFilter => OVERRIDE_RESOURCES,
     }
 }
 
 /// Writes the `mask` channels of `v` into `ov` (radius clamped to `>= 0`, opacity to `0..=1`).
-fn write_channels(ov: &mut NodePublishOverride, mask: ChannelMask, v: &ChannelValues) {
+fn write_channels(ov: &mut MotionOverride, mask: ChannelMask, v: &ChannelValues) {
     for ch in Channel::ALL {
         if !mask.contains(ch) {
             continue;
@@ -191,16 +193,18 @@ fn write_channels(ov: &mut NodePublishOverride, mask: ChannelMask, v: &ChannelVa
             Channel::TextColor => ov.text_color = v.text_color,
             Channel::Transform => ov.transform = v.transform,
             Channel::Corners => match v.corners.shape {
-                Some(shape) => ov.border_shape = shape,
+                Some(shape) => ov.set_corners(shape),
                 None => continue,
             },
+            Channel::Filter => ov.set_filter(false, v.filter),
+            Channel::BackdropFilter => ov.set_filter(true, v.backdrop_filter),
         }
         ov.mask |= override_flag(ch);
     }
 }
 
 /// `base` with every channel `ov` overrides replaced by its override value.
-fn read_channels(ov: &NodePublishOverride, mut base: ChannelValues) -> ChannelValues {
+fn read_channels(ov: &MotionOverride, mut base: ChannelValues) -> ChannelValues {
     let has = |ch| (ov.mask & override_flag(ch)) != 0;
     if has(Channel::Background) {
         base.background = ov.background;
@@ -220,15 +224,21 @@ fn read_channels(ov: &NodePublishOverride, mut base: ChannelValues) -> ChannelVa
     if has(Channel::Transform) {
         base.transform = ov.transform;
     }
-    if has(Channel::Corners) {
-        base.corners = CornerValue { shape: Some(ov.border_shape), authored: true };
+    if let Some(shape) = ov.corners {
+        base.corners = CornerValue { shape: Some(shape), authored: true };
+    }
+    if let Some(list) = ov.filter {
+        base.filter = list;
+    }
+    if let Some(list) = ov.backdrop_filter {
+        base.backdrop_filter = list;
     }
     base
 }
 
 /// Settle groups an exit-hold override covers.
 #[inline]
-pub(super) fn hold_groups(hold: Option<NodePublishOverride>) -> SettledGroups {
+pub(super) fn hold_groups(hold: Option<MotionOverride>) -> SettledGroups {
     hold.map_or_else(SettledGroups::default, |h| SettledGroups {
         visual: h.has_visual(),
         text: h.has_text_color(),
@@ -245,7 +255,7 @@ pub(super) struct NodeMotionState {
     pub(super) rect_specs: [Option<TransitionSpec>; 4],
     pub(super) channels: NodeChannels,
     pub(super) rect: RectChannels,
-    pub(super) exit_hold: Option<NodePublishOverride>,
+    pub(super) exit_hold: Option<MotionOverride>,
     /// Exit pose to hold once its channels stop animating.
     pub(super) pending_exit_hold: Option<MotionPose>,
     pub(super) in_active_list: bool,
@@ -353,8 +363,8 @@ impl NodeMotionState {
     /// The node's full publish override: exit hold, then non-offloaded transition channels, then
     /// non-offloaded keyframe animations (`box_size` resolves percent translations), then the
     /// anchored rect and scroll-driven values. `None` when nothing is overridden on CPU.
-    pub(super) fn compose_override(&self, box_size: [f32; 2], caps: u32) -> Option<NodePublishOverride> {
-        let mut ov = self.exit_hold.unwrap_or_else(|| NodePublishOverride::new(self.id));
+    pub(super) fn compose_override(&self, box_size: [f32; 2], caps: u32) -> Option<MotionOverride> {
+        let mut ov = self.exit_hold.unwrap_or_else(|| MotionOverride::new(self.id));
         let cpu_tr_mask = self
             .channels
             .active_mask()
@@ -446,8 +456,8 @@ impl NodeMotionState {
     }
 }
 
-pub(super) fn pose_to_override(node: NodeId, pose: MotionPose) -> NodePublishOverride {
-    let mut ov = NodePublishOverride::new(node);
+pub(super) fn pose_to_override(node: NodeId, pose: MotionPose) -> MotionOverride {
+    let mut ov = MotionOverride::new(node);
     let (mask, values) = pose.split(ChannelValues::default());
     write_channels(&mut ov, mask, &values);
     ov

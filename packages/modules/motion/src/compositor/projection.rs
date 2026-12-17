@@ -211,6 +211,8 @@ mod tests {
             visual: VisualSnapshot::default(),
             transform: Transform2D::IDENTITY,
             border_shape: nativeview_store::ResourceId::NONE,
+            filter: nativeview_store::ResourceId::NONE,
+            backdrop_filter: nativeview_store::ResourceId::NONE,
         };
         driver.after_commit(&store, &changes, &targets);
 

@@ -70,6 +70,24 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
     }
 }
 
+unsafe extern "C" fn emit_resource_override(
+    sink_ctx: *mut c_void,
+    node_id: NodeId,
+    field: u32,
+    kind: u64,
+    words: *const u32,
+    len: u32,
+) {
+    if sink_ctx.is_null() || node_id.is_null() || words.is_null() || len == 0 || len > nativeview_abi::NV_OVERRIDE_RES_MAX_WORDS {
+        return;
+    }
+    // SAFETY: `sink_ctx` borrows `&mut ScenePublishOverrides` for `collect_publish_overrides`.
+    let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
+    // SAFETY: The hook guarantees `words[..len]` is readable for the call.
+    let words = unsafe { core::slice::from_raw_parts(words, len as usize) };
+    out.push_resource_words(node_id, field, kind, words);
+}
+
 unsafe extern "C" fn emit_settled_override(
     sink_ctx: *mut c_void,
     node_id: NodeId,
@@ -286,6 +304,7 @@ impl FrameTickHook for CAbiTickHook {
                     self.ctx.as_ptr(),
                     core::ptr::from_mut(out).cast(),
                     emit_publish_override,
+                    emit_resource_override,
                     emit_settled_override,
                 );
             }

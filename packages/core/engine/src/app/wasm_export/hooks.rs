@@ -56,6 +56,8 @@ impl GuestTickHook {
         &mut self,
         overrides: &mut Vec<NvPublishOverride>,
         settled: &mut Vec<(NodeId, u32)>,
+        resources: &mut Vec<nativeview_abi::ResourceOverrideRecord>,
+        resource_words: &mut Vec<u32>,
     ) {
         let Some(f) = self.vtable.collect_publish_overrides else {
             return;
@@ -63,6 +65,19 @@ impl GuestTickHook {
         struct Collector<'a> {
             overrides: &'a mut Vec<NvPublishOverride>,
             settled: &'a mut Vec<(NodeId, u32)>,
+            resources: &'a mut Vec<nativeview_abi::ResourceOverrideRecord>,
+            resource_words: &'a mut Vec<u32>,
+        }
+        unsafe extern "C" fn emit_resource(ctx: *mut c_void, node: NodeId, field: u32, kind: u64, words: *const u32, len: u32) {
+            if ctx.is_null() || words.is_null() || len == 0 || len > nativeview_abi::NV_OVERRIDE_RES_MAX_WORDS {
+                return;
+            }
+            // SAFETY: Stack `Collector` lives for the entire synchronous `collect` call.
+            let col = unsafe { &mut *ctx.cast::<Collector<'_>>() };
+            let start = col.resource_words.len() as u32;
+            // SAFETY: The hook guarantees `words[..len]` is readable for the call.
+            col.resource_words.extend_from_slice(unsafe { core::slice::from_raw_parts(words, len as usize) });
+            col.resources.push(nativeview_abi::ResourceOverrideRecord { node, field, kind, start, len });
         }
         unsafe extern "C" fn emit_override(ctx: *mut c_void, ov: *const NvPublishOverride) {
             if ctx.is_null() || ov.is_null() {
@@ -81,10 +96,10 @@ impl GuestTickHook {
             let col = unsafe { &mut *ctx.cast::<Collector<'_>>() };
             col.settled.push((node, mask));
         }
-        let mut col = Collector { overrides, settled };
+        let mut col = Collector { overrides, settled, resources, resource_words };
         let col_ptr = core::ptr::from_mut(&mut col).cast::<c_void>();
         // SAFETY: `self.ctx` is live and `col_ptr` remains valid for this synchronous call.
-        unsafe { f(self.ctx, col_ptr, emit_override, emit_settled) };
+        unsafe { f(self.ctx, col_ptr, emit_override, emit_resource, emit_settled) };
     }
 
     pub(super) fn bind_waker(&mut self, wake: NvTickHookWakeFn, wake_ctx: *mut c_void) {

@@ -3,7 +3,7 @@
 //! projection pose is emitted exactly once per publish with its full composed override.
 
 use nativeview_abi::{NodeId, NV_BOX_KIND_BOX};
-use nativeview_engine::{FrameTickHook, NodePublishOverride, TickDemand};
+use nativeview_engine::{FrameTickHook, TickDemand};
 
 use crate::spring::MotionPreference;
 
@@ -150,7 +150,7 @@ impl DeclarativeMotionTickHook {
 
     /// Emits every published override once (active slots first, then exit holds, scroll-driven
     /// values, and held keyframe poses of idle slots) and clears active slots' start deferral.
-    pub(super) fn for_each_override(&mut self, mut emit: impl FnMut(NodePublishOverride)) {
+    pub(super) fn for_each_override(&mut self, mut emit: impl FnMut(super::record::MotionOverride)) {
         self.publish_dirty = false;
         let caps = self.compositor_anim_caps;
         for i in 0..self.active_slots.len() {
@@ -190,6 +190,6 @@ impl DeclarativeMotionTickHook {
                 }
             }
         }
-        self.emit_projection(emit);
+        self.emit_projection(|ov| emit(ov.into()));
     }
 }

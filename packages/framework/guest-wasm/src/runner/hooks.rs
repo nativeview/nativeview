@@ -5,6 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 
+use nativeview_abi::ResourceOverrideRecord;
 use nativeview_abi::{GuestTickDemand, NodeId, NvPublishOverride};
 use nativeview_engine::{
     AppTickHook, NodePublishOverride, PublishOverrideSink, TickDemand, TickHookWaker, TickPriority,
@@ -56,6 +57,26 @@ impl CachedTickDemand {
 struct OverrideSnapshot {
     overrides: Vec<NodePublishOverride>,
     settled: Vec<(NodeId, u32)>,
+    resources: GuestResources,
+}
+
+/// Resource override records and their payload words, copied between the VM and the tick hook.
+#[derive(Default)]
+pub(crate) struct GuestResources {
+    pub(crate) records: Vec<ResourceOverrideRecord>,
+    pub(crate) words: Vec<u32>,
+}
+
+impl GuestResources {
+    pub(crate) fn clear(&mut self) {
+        self.records.clear();
+        self.words.clear();
+    }
+
+    fn copy_from(&mut self, other: &Self) {
+        self.records.clone_from(&other.records);
+        self.words.clone_from(&other.words);
+    }
 }
 
 /// Shared non-blocking override coordination state read by [`GuestOverridesTickHook`]
@@ -88,8 +109,9 @@ impl OverrideSyncState {
         }
     }
 
-    pub(crate) fn publish(&self, raw_overrides: &[NvPublishOverride], settled: &[(NodeId, u32)]) {
+    pub(crate) fn publish(&self, raw_overrides: &[NvPublishOverride], settled: &[(NodeId, u32)], resources: &GuestResources) {
         let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.resources.copy_from(resources);
         guard.overrides.clear();
         guard
             .overrides
@@ -109,6 +131,7 @@ impl OverrideSyncState {
         let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         guard.overrides.clear();
         guard.settled.clear();
+        guard.resources.clear();
         drop(guard);
         self.publish_dirty.store(true, Ordering::Release);
         self.wake_tick_hook();
@@ -118,6 +141,7 @@ impl OverrideSyncState {
         &self,
         out_overrides: &mut Vec<NodePublishOverride>,
         out_settled: &mut Vec<(NodeId, u32)>,
+        out_resources: &mut GuestResources,
     ) -> bool {
         let mut guard = match self.snapshot.try_lock() {
             Ok(g) => g,
@@ -128,6 +152,7 @@ impl OverrideSyncState {
         out_overrides.extend_from_slice(&guard.overrides);
         out_settled.clear();
         out_settled.append(&mut guard.settled);
+        out_resources.copy_from(&guard.resources);
         true
     }
 }
@@ -143,6 +168,7 @@ pub(crate) struct GuestOverridesTickHook {
     waker: Option<TickHookWaker>,
     cached_overrides: Vec<NodePublishOverride>,
     settled_scratch: Vec<(NodeId, u32)>,
+    cached_resources: GuestResources,
 }
 
 impl GuestOverridesTickHook {
@@ -152,6 +178,7 @@ impl GuestOverridesTickHook {
             waker: None,
             cached_overrides: Vec::new(),
             settled_scratch: Vec::new(),
+            cached_resources: GuestResources::default(),
         }
     }
 }
@@ -194,9 +221,16 @@ impl AppTickHook for GuestOverridesTickHook {
         self.settled_scratch.clear();
         let _ = self
             .sync
-            .try_read_into(&mut self.cached_overrides, &mut self.settled_scratch);
+            .try_read_into(&mut self.cached_overrides, &mut self.settled_scratch, &mut self.cached_resources);
         for ov in &self.cached_overrides {
             out.emit(ov);
+        }
+        let res = &self.cached_resources;
+        for rec in &res.records {
+            let start = rec.start as usize;
+            if let Some(words) = res.words.get(start..start + rec.len as usize) {
+                out.emit_resource(rec.node, rec.field, rec.kind, words);
+            }
         }
         for &(node, mask) in &self.settled_scratch {
             out.settled(node, mask);
@@ -207,6 +241,7 @@ impl AppTickHook for GuestOverridesTickHook {
         self.sync.clear_if_active();
         self.cached_overrides.clear();
         self.settled_scratch.clear();
+        self.cached_resources.clear();
     }
 
     fn bind_waker(&mut self, waker: TickHookWaker) {

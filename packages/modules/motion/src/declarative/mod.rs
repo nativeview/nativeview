@@ -16,6 +16,7 @@ mod layout;
 mod presence;
 mod projection;
 mod publish;
+mod record;
 mod scroll;
 mod source;
 mod state;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 use nativeview_abi::{
     NodeId, NvAnimKeyframe, NvLayoutRect, NvScrollContainer, NvScrollOffset, NV_COMP_ANIM_CAP_ALL,
 };
-use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, SlotWaker, TickDemand};
+use nativeview_engine::{FrameTickHook, ScenePublishOverrides, SlotWaker, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
 
@@ -70,6 +71,8 @@ pub struct DeclarativeMotionTickHook {
     settled_transform: Vec<NodeId>,
     settled_typography: Vec<NodeId>,
     settled_rect: Vec<NodeId>,
+    /// Payload encoding scratch for C-ABI resource overrides.
+    resource_scratch: Vec<u32>,
     command_scratch: Vec<MotionCommand>,
     /// `Enter` / `Exit` commands a storeless (C-ABI) tick deferred to the next commit.
     store_commands: Vec<MotionCommand>,
@@ -125,6 +128,7 @@ impl DeclarativeMotionTickHook {
             settled_transform: Vec::new(),
             settled_typography: Vec::new(),
             settled_rect: Vec::new(),
+            resource_scratch: Vec::new(),
             command_scratch: Vec::new(),
             store_commands: Vec::new(),
             publish_dirty: false,
@@ -185,7 +189,7 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    pub(super) fn take_exit_hold(&mut self, idx: usize) -> Option<NodePublishOverride> {
+    pub(super) fn take_exit_hold(&mut self, idx: usize) -> Option<record::MotionOverride> {
         let state = self.slots.get_mut(idx).and_then(Option::as_mut)?;
         state.pending_exit_hold = None;
         let hold = state.exit_hold.take()?;
@@ -551,7 +555,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
     }
 
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
-        self.for_each_override(|ov| out.entries.push(ov));
+        self.for_each_override(|ov| ov.push_into(out));
         self.for_each_compositor_animation(|anim, kfs| out.push_compositor_animation(*anim, kfs));
         self.drain_projection_settled(|id| {
             out.settled_visual.push(id);

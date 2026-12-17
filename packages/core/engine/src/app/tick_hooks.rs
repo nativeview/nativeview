@@ -12,7 +12,7 @@ use core::marker::PhantomData;
 
 use nativeview_abi::{
     NodeId, NvAnimKeyframe, NvCommitView, NvCompositorAnimation, NvEmitCompositorAnimationFn,
-    NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvRuntimeStatus,
+    NvEmitPublishOverrideFn, NvEmitResourceOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvRuntimeStatus,
     NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable, NvTickHookWakeFn,
     NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
@@ -111,6 +111,7 @@ impl TickHookWaker {
 pub struct PublishOverrideSink<'a> {
     ctx: *mut c_void,
     emit_override: NvEmitPublishOverrideFn,
+    emit_resource: NvEmitResourceOverrideFn,
     emit_settled: NvEmitSettledOverrideFn,
     _borrow: PhantomData<&'a mut ()>,
 }
@@ -122,6 +123,13 @@ impl PublishOverrideSink<'_> {
         let raw = ov.to_abi();
         // SAFETY: The runtime's sink is valid for the synchronous collect call.
         unsafe { (self.emit_override)(self.ctx, &raw const raw) };
+    }
+
+    /// Emits one resource override (`field` = `NV_OVERRIDE_RES_*`, `words` a `kind` payload).
+    #[inline]
+    pub fn emit_resource(&mut self, node: NodeId, field: u32, kind: u64, words: &[u32]) {
+        // SAFETY: The runtime's sink is valid for the synchronous collect call; `words` outlives it.
+        unsafe { (self.emit_resource)(self.ctx, node, field, kind, words.as_ptr(), words.len() as u32) };
     }
 
     /// Reports `node`'s `NV_SETTLED_*` channels as settled (their overrides end).
@@ -136,6 +144,12 @@ impl PublishOverrideSink<'_> {
         for ov in overrides.entries.drain(..) {
             self.emit(&ov);
         }
+        for i in 0..overrides.resources.len() {
+            let rec = overrides.resources[i];
+            self.emit_resource(rec.node, rec.field, rec.kind, overrides.resource_payload(&rec));
+        }
+        overrides.resources.clear();
+        overrides.resource_words.clear();
         let lists = [
             (&mut overrides.settled_visual, NV_SETTLED_VISUAL),
             (&mut overrides.settled_transform, NV_SETTLED_TRANSFORM),
@@ -361,10 +375,11 @@ unsafe extern "C" fn hook_collect<H: AppTickHook>(
     ctx: *mut c_void,
     sink_ctx: *mut c_void,
     emit_override: NvEmitPublishOverrideFn,
+    emit_resource: NvEmitResourceOverrideFn,
     emit_settled: NvEmitSettledOverrideFn,
 ) {
     with_hook_raw::<H, _>("NvTickHookVtable::collect_publish_overrides", ctx, (), |h| {
-        let mut sink = PublishOverrideSink { ctx: sink_ctx, emit_override, emit_settled, _borrow: PhantomData };
+        let mut sink = PublishOverrideSink { ctx: sink_ctx, emit_override, emit_resource, emit_settled, _borrow: PhantomData };
         h.collect_publish_overrides(&mut sink);
     });
 }

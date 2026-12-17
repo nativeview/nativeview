@@ -139,6 +139,8 @@ fn engine_node_and_rect_channels_step_and_retarget_allocate_nothing() {
             shape: Some(nativeview_tables::shape::RectShape::uniform(16.0, nativeview_tables::shape::CornerKind::Scoop)),
             authored: true,
         },
+        filter: [nativeview_tables::filter::Filter::Blur(12.0), nativeview_tables::filter::Filter::Saturate(2.0)].into(),
+        backdrop_filter: [nativeview_tables::filter::Filter::Blur(20.0)].into(),
     };
     let mask = ChannelMask::differing(&a, &b);
     let specs = rect_axis_specs(|_| Some(spec));

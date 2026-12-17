@@ -235,25 +235,25 @@ fn steady_corner_shape_frames_allocate_nothing() {
 }
 
 #[test]
-fn shape_words_round_trip_the_override_abi() {
+fn shape_words_round_trip_as_a_resource_override() {
+    use nativeview_store::FlatResource;
     let shape = RectShape {
         insets: Some([4.0.into(), 0.0.into(), 4.0.into(), 0.0.into()]),
         corners: [CornerSpec::smooth(10.0, 0.3), CornerSpec::scoop(4.0), CornerSpec::notch(6.0), CornerSpec::round(0.0)],
     };
+    let mut out = nativeview_engine::ScenePublishOverrides::default();
+    out.push_resource::<nativeview_tables::shape::BoxShapeRes>(NodeId::ROOT, nativeview_engine::OVERRIDE_RES_BORDER_SHAPE, |w| {
+        w.extend_from_slice(shape.to_words().as_slice());
+    });
+    let rec = out.resources[0];
+    assert_eq!(rec.kind, nativeview_tables::shape::BoxShapeRes::KIND.0);
+    let words = out.resource_payload(&rec);
+    assert!(nativeview_tables::shape::BoxShapeRes::validate(words));
+    assert_eq!(RectShape::from_words(words), Some(shape));
+    // A C hook cannot claim the runtime-owned resources bit.
     let mut ov = nativeview_engine::NodePublishOverride::new(NodeId::ROOT);
-    ov.mask = nativeview_engine::OVERRIDE_BORDER_SHAPE;
-    ov.border_shape = shape;
-    let raw = ov.to_abi();
-    assert_eq!(raw.border_shape_len, 25);
-    let back = nativeview_engine::NodePublishOverride::from_abi(&raw).expect("valid");
-    assert_eq!(back.border_shape, shape);
-    // Corrupt words drop the channel (and the whole override when nothing else remains).
-    let mut bad = raw;
-    bad.border_shape[1] = f32::NAN.to_bits();
-    assert!(nativeview_engine::NodePublishOverride::from_abi(&bad).is_none());
-    let mut long = raw;
-    long.border_shape_len = 99;
-    assert!(nativeview_engine::NodePublishOverride::from_abi(&long).is_none());
+    ov.mask = nativeview_engine::OVERRIDE_RESOURCES;
+    assert!(nativeview_engine::NodePublishOverride::from_abi(&ov.to_abi()).is_none());
     let _ = Visual::slot();
 }
 

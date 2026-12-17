@@ -164,6 +164,8 @@ pub struct WasmGuestApp<A: NvApp> {
     override_buf: Vec<u8>,
     override_scratch: Vec<NvPublishOverride>,
     settled_scratch: Vec<(NodeId, u32)>,
+    resource_scratch: Vec<nativeview_abi::ResourceOverrideRecord>,
+    resource_words: Vec<u32>,
     event_scratch: EventBatchBuf,
     emitted_buf: Vec<u8>,
     app: A,
@@ -277,6 +279,8 @@ impl<A: NvApp> WasmGuestApp<A> {
             override_buf: Vec::new(),
             override_scratch: Vec::new(),
             settled_scratch: Vec::new(),
+            resource_scratch: Vec::new(),
+            resource_words: Vec::new(),
             event_scratch: EventBatchBuf::new(),
             emitted_buf: Vec::new(),
             app,
@@ -437,11 +441,15 @@ impl<A: NvApp> WasmGuestApp<A> {
         }
         self.override_scratch.clear();
         self.settled_scratch.clear();
+        self.resource_scratch.clear();
+        self.resource_words.clear();
         for hook in &mut self.hooks {
             if hook.has_publish_overrides() {
                 hook.collect_publish_overrides(
                     &mut self.override_scratch,
                     &mut self.settled_scratch,
+                    &mut self.resource_scratch,
+                    &mut self.resource_words,
                 );
             }
             let _ = hook.take_publish_dirty();
@@ -449,13 +457,14 @@ impl<A: NvApp> WasmGuestApp<A> {
         if self.hooks_demand().is_idle() {
             self.clock.reset();
         }
-        if self.override_scratch.is_empty() && self.settled_scratch.is_empty() {
+        if self.override_scratch.is_empty() && self.settled_scratch.is_empty() && self.resource_scratch.is_empty() {
             self.override_buf.clear();
             return &[];
         }
         if encode_publish_overrides(
             &self.override_scratch,
             &self.settled_scratch,
+            nativeview_abi::ResourceOverrideSlice { records: &self.resource_scratch, words: &self.resource_words },
             &mut self.override_buf,
         )
         .is_err()

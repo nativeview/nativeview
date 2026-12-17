@@ -4,14 +4,13 @@
 use nativeview_abi::{
     NvAnimKeyframe, NvCompositorAnimation, NvPublishOverride,
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
-    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_BORDER_SHAPE, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_RESOURCES, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RES_FIELDS, ResourceOverrideRecord, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
     NV_OVERRIDE_TOP_LAYER_PROMOTE,
     NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
     NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK, NV_OVERRIDE_TRANSLATE_X,
     NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_VISUAL_MASK, NV_OVERRIDE_ALL_MASK,
 };
 use nativeview_store::ResourceId;
-use nativeview_tables::shape::{CornerSpec, RECT_SHAPE_WORDS, RectShape, RectShapeWords};
 use nativeview_tables::transform::Transform2D;
 
 /// Override `Visual::background`.
@@ -44,9 +43,18 @@ pub const OVERRIDE_TOP_LAYER_PROMOTE: u32 = NV_OVERRIDE_TOP_LAYER_PROMOTE;
 /// Clip the node and its subtree to [`NodePublishOverride::clip_rect`] rounded by
 /// [`NodePublishOverride::clip_radius`] (`NV_OVERRIDE_CLIP_RECT`).
 pub const OVERRIDE_CLIP_RECT: u32 = NV_OVERRIDE_CLIP_RECT;
-/// Replace `Visual::border_shape` with [`NodePublishOverride::border_shape`] (an in-flight
-/// corner-shape transition).
-pub const OVERRIDE_BORDER_SHAPE: u32 = NV_OVERRIDE_BORDER_SHAPE;
+/// Some `Visual` resource fields come from [`ScenePublishOverrides::resources`] records (an
+/// in-flight corner-shape or filter transition); set by the runtime, which also fills
+/// [`NodePublishOverride::resources`].
+pub const OVERRIDE_RESOURCES: u32 = NV_OVERRIDE_RESOURCES;
+/// Resource override field: `Visual::border_shape`.
+pub const OVERRIDE_RES_BORDER_SHAPE: u32 = nativeview_abi::NV_OVERRIDE_RES_BORDER_SHAPE;
+/// Resource override field: `Visual::filter`.
+pub const OVERRIDE_RES_FILTER: u32 = nativeview_abi::NV_OVERRIDE_RES_FILTER;
+/// Resource override field: `Visual::backdrop_filter`.
+pub const OVERRIDE_RES_BACKDROP_FILTER: u32 = nativeview_abi::NV_OVERRIDE_RES_BACKDROP_FILTER;
+/// Number of resource override fields.
+pub const OVERRIDE_RES_FIELDS: usize = NV_OVERRIDE_RES_FIELDS as usize;
 /// Bitmask of every `Visual` table override channel.
 pub const OVERRIDE_VISUAL_MASK: u32 = NV_OVERRIDE_VISUAL_MASK;
 /// Bitmask of fine-grained per-channel `Transform` overrides.
@@ -84,25 +92,18 @@ pub struct NodePublishOverride {
     pub clip_rect: NvLayoutRect,
     /// Corner radius of [`Self::clip_rect`] in logical pixels when [`OVERRIDE_CLIP_RECT`] is set.
     pub clip_radius: f32,
-    /// Rect-like border shape replacing `Visual::border_shape` when [`OVERRIDE_BORDER_SHAPE`] is
-    /// set.
-    pub border_shape: RectShape,
-    /// The published `nv.res.box_shape` resource holding [`Self::border_shape`]: assigned by the
-    /// runtime when it publishes the override (hooks leave it [`ResourceId::NONE`]).
-    pub border_shape_res: ResourceId,
+    /// Published resources replacing the `Visual` resource fields (`OVERRIDE_RES_*` order) when
+    /// [`OVERRIDE_RESOURCES`] is set: assigned by the runtime from the frame's resource
+    /// overrides (hooks leave them [`ResourceId::NONE`]).
+    pub resources: [ResourceId; OVERRIDE_RES_FIELDS],
 }
 
 impl NodePublishOverride {
     /// The C-ABI record of this override.
     pub fn to_abi(&self) -> NvPublishOverride {
-        let shape = if (self.mask & OVERRIDE_BORDER_SHAPE) != 0 {
-            self.border_shape.to_words()
-        } else {
-            RectShapeWords { words: [0; RECT_SHAPE_WORDS], len: 0 }
-        };
         NvPublishOverride {
             node_id: self.node,
-            mask: self.mask,
+            mask: self.mask & !OVERRIDE_RESOURCES,
             background: self.background.to_u32(),
             border_color: self.border_color.to_u32(),
             border_radius: self.border_radius,
@@ -124,24 +125,14 @@ impl NodePublishOverride {
             clip_width: self.clip_rect.width,
             clip_height: self.clip_rect.height,
             clip_radius: self.clip_radius,
-            border_shape_len: shape.len,
-            border_shape: shape.words,
         }
     }
 
-    /// The sanitized override of a C-ABI record: unknown mask bits, non-finite rects and clips,
-    /// and border-shape words that are not a valid rect-like `nv.res.box_shape` drop their
-    /// channel. `None` for a null node or when no channel remains.
+    /// The sanitized override of a C-ABI record: unknown mask bits (and the runtime-owned
+    /// [`OVERRIDE_RESOURCES`]) and non-finite rects and clips drop their channel. `None` for a
+    /// null node or when no channel remains.
     pub fn from_abi(raw: &NvPublishOverride) -> Option<Self> {
-        let mut mask = raw.mask & NV_OVERRIDE_ALL_MASK;
-        let border_shape = raw
-            .border_shape
-            .get(..raw.border_shape_len as usize)
-            .and_then(RectShape::from_words)
-            .filter(|_| (mask & NV_OVERRIDE_BORDER_SHAPE) != 0);
-        if border_shape.is_none() {
-            mask &= !NV_OVERRIDE_BORDER_SHAPE;
-        }
+        let mut mask = raw.mask & NV_OVERRIDE_ALL_MASK & !OVERRIDE_RESOURCES;
         let rect_valid = (mask & NV_OVERRIDE_RECT) != 0
             && raw.rect_x.is_finite()
             && raw.rect_y.is_finite()
@@ -192,8 +183,7 @@ impl NodePublishOverride {
                 height: if clip_on { raw.clip_height.max(0.0) } else { 0.0 },
             },
             clip_radius: if clip_on { raw.clip_radius.max(0.0) } else { 0.0 },
-            border_shape: border_shape.unwrap_or_default(),
-            border_shape_res: ResourceId::NONE,
+            resources: [ResourceId::NONE; OVERRIDE_RES_FIELDS],
         })
     }
 
@@ -222,8 +212,7 @@ impl NodePublishOverride {
                 height: 0.0,
             },
             clip_radius: 0.0,
-            border_shape: RectShape { insets: None, corners: [CornerSpec::SQUARE; 4] },
-            border_shape_res: ResourceId::NONE,
+            resources: [ResourceId::NONE; OVERRIDE_RES_FIELDS],
         }
     }
 
@@ -312,6 +301,11 @@ pub struct ScenePublishOverrides {
     pub compositor_animations: Vec<NvCompositorAnimation>,
     /// Flat keyframe stops indexed by `compositor_animations` and published on `NvSceneView::anim_keyframes`.
     pub anim_keyframes: Vec<NvAnimKeyframe>,
+    /// Resource-valued overrides (`Visual::border_shape`, `filter`, `backdrop_filter`) indexing
+    /// [`Self::resource_words`]; the runtime publishes each as a resource.
+    pub resources: Vec<ResourceOverrideRecord>,
+    /// Payload words of [`Self::resources`].
+    pub resource_words: Vec<u32>,
 }
 
 impl ScenePublishOverrides {
@@ -325,6 +319,44 @@ impl ScenePublishOverrides {
         self.settled_rect.clear();
         self.compositor_animations.clear();
         self.anim_keyframes.clear();
+        self.resources.clear();
+        self.resource_words.clear();
+    }
+
+    /// Appends a resource override replacing `node`'s `Visual` resource field `field`
+    /// (`OVERRIDE_RES_*`) with the `R` payload `write` encodes. Zero allocations once the
+    /// arena has grown.
+    pub fn push_resource<R: nativeview_store::FlatResource>(&mut self, node: NodeId, field: u32, write: impl FnOnce(&mut Vec<u32>)) {
+        let start = self.resource_words.len();
+        write(&mut self.resource_words);
+        let len = self.resource_words.len() - start;
+        if len == 0 {
+            return;
+        }
+        self.resources.push(ResourceOverrideRecord { node, field, kind: R::KIND.0, start: start as u32, len: len as u32 });
+    }
+
+    /// Appends a resource override whose payload words are already encoded.
+    pub fn push_resource_words(&mut self, node: NodeId, field: u32, kind: u64, words: &[u32]) {
+        if words.is_empty() {
+            return;
+        }
+        let start = self.resource_words.len() as u32;
+        self.resource_words.extend_from_slice(words);
+        self.resources.push(ResourceOverrideRecord { node, field, kind, start, len: words.len() as u32 });
+    }
+
+    /// Payload words of `rec` (empty when out of range).
+    #[inline]
+    pub fn resource_payload(&self, rec: &ResourceOverrideRecord) -> &[u32] {
+        let start = rec.start as usize;
+        self.resource_words.get(start..start + rec.len as usize).unwrap_or(&[])
+    }
+
+    /// The borrowed record/word view for the guest codec.
+    #[inline]
+    pub fn resource_slice(&self) -> nativeview_abi::ResourceOverrideSlice<'_> {
+        nativeview_abi::ResourceOverrideSlice { records: &self.resources, words: &self.resource_words }
     }
 
     /// Returns `true` when neither active overrides nor settled-dirty notifications nor
@@ -337,6 +369,7 @@ impl ScenePublishOverrides {
             && self.settled_typography.is_empty()
             && self.settled_rect.is_empty()
             && self.compositor_animations.is_empty()
+            && self.resources.is_empty()
     }
 
     /// Appends one compositor-offloaded animation track and its keyframe stops (adjusting

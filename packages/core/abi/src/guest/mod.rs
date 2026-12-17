@@ -18,7 +18,7 @@ use crate::runtime::{
 pub use codec::{
     decode_pointer_captures, decode_pointer_captures_with, decode_publish_overrides,
     decode_publish_overrides_with, encode_pointer_captures, encode_publish_overrides,
-    GuestPublishOverridesBatch, NV_GUEST_POINTER_CAPTURE_RECORD_BYTES,
+    GuestPublishOverridesBatch, GuestResourceOverride, ResourceOverrideSlice, NV_GUEST_POINTER_CAPTURE_RECORD_BYTES,
 };
 pub use env::{
     clear_guest_timer_driver, clear_runtime_color_scheme, clear_runtime_dpr,

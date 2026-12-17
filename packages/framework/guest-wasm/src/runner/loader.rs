@@ -103,6 +103,7 @@ impl GuestVm {
             override_buf: Vec::new(),
             override_decoded_buf: Vec::new(),
             override_settled_buf: Vec::new(),
+            override_resource_buf: super::hooks::GuestResources::default(),
             emitted_buf: Vec::new(),
             ev_wire_buf: Vec::new(),
             ev_batch_buf: EventBatchBuf::new(),

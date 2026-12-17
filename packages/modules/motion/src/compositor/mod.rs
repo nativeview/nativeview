@@ -8,7 +8,8 @@ use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_abi::NvScrollContainer;
 use nativeview_compositor::{CompositorFrameHook, NodeTargets, TargetsOf};
 use nativeview_engine::LayoutRect;
-use crate::engine::{Channel, ChannelMask, ChannelValues, CornerValue, NodeChannels};
+use crate::engine::{filter_list_of, Channel, ChannelMask, ChannelValues, CornerValue, NodeChannels};
+use nativeview_tables::filter::FilterList;
 use nativeview_tables::shape::{BoxShapeRes, RectShape};
 use crate::{
     read_presence_motion, resolve_transition_for, Motion, MotionPose, MotionPreference,
@@ -55,6 +56,7 @@ fn channel_values(visual: &VisualSnapshot, transform: Transform2D, corners: Corn
         text_color: visual.text_color,
         transform,
         corners,
+        ..ChannelValues::default()
     }
 }
 
@@ -63,7 +65,11 @@ fn channel_values(visual: &VisualSnapshot, transform: Transform2D, corners: Corn
 fn targets_values(store: &NodeStore, t: &NodeTargets) -> ChannelValues {
     let shape = (!t.border_shape.is_none()).then(|| store.resource::<BoxShapeRes>(t.border_shape)).flatten();
     let corners = CornerValue::of(shape, t.visual.border_radius, t.visual.corner_curve);
-    channel_values(&t.visual, t.transform, corners)
+    ChannelValues {
+        filter: filter_list_of(store, t.filter),
+        backdrop_filter: filter_list_of(store, t.backdrop_filter),
+        ..channel_values(&t.visual, t.transform, corners)
+    }
 }
 
 /// Per-node declarative transition driver for `nativeview_backend_skia::SkiaBackend`.
@@ -574,6 +580,11 @@ impl CompositorFrameHook for MotionDriver {
 
     fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> {
         self.active.get(&node).and_then(|c| c.corners).map(|a| a.current())
+    }
+
+    fn resolve_filter(&self, node: NodeId, backdrop: bool) -> Option<FilterList> {
+        let c = self.active.get(&node)?;
+        if backdrop { c.backdrop_filter } else { c.filter }.map(|a| a.current())
     }
 
     fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {

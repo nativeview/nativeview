@@ -27,6 +27,10 @@ pub struct NodeTargets {
     pub transform: Transform2D,
     /// Target `nv.res.box_shape` border shape after resolving state rules (`NONE` when unset).
     pub border_shape: ResourceId,
+    /// Target `filter` list resource after resolving state rules (`NONE` when unset).
+    pub filter: ResourceId,
+    /// Target `backdrop-filter` list resource after resolving state rules (`NONE` when unset).
+    pub backdrop_filter: ResourceId,
 }
 
 /// Resolves [`NodeTargets`] for a live node on demand.
@@ -623,5 +627,7 @@ pub fn node_targets<L: StoreLayoutEngine>(
             .effective_transform(store, id)
             .unwrap_or(Transform2D::IDENTITY),
         border_shape: scene.effective_border_shape_res(store, id).unwrap_or(ResourceId::NONE),
+        filter: scene.effective_filter_res(store, id).unwrap_or(ResourceId::NONE),
+        backdrop_filter: scene.effective_backdrop_filter_res(store, id).unwrap_or(ResourceId::NONE),
     }
 }

@@ -24,6 +24,8 @@ mod native {
             visual: VisualSnapshot { background: ColorRgba::rgb(bg, 0, 0), ..VisualSnapshot::default() },
             transform: Transform2D::IDENTITY,
             border_shape: nativeview_store::ResourceId::NONE,
+            filter: nativeview_store::ResourceId::NONE,
+            backdrop_filter: nativeview_store::ResourceId::NONE,
         }
     }
 

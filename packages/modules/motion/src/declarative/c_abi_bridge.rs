@@ -98,7 +98,9 @@ impl AppTickHook for DeclarativeMotionTickHook {
     }
 
     fn collect_publish_overrides(&mut self, out: &mut PublishOverrideSink<'_>) {
-        self.for_each_override(|ov| out.emit(&ov));
+        let mut scratch = core::mem::take(&mut self.resource_scratch);
+        self.for_each_override(|ov| ov.emit(out, &mut scratch));
+        self.resource_scratch = scratch;
         self.drain_projection_settled(|id| out.settled(id, NV_SETTLED_VISUAL | NV_SETTLED_TRANSFORM));
         let lists = [
             (&mut self.settled_visual, NV_SETTLED_VISUAL),

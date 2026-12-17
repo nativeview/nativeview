@@ -64,11 +64,21 @@ abi_consts! {
     /// own untransformed border-box space (origin at its top-left corner). Replaces any authored
     /// `clip-path` while active.
     pub const NV_OVERRIDE_CLIP_RECT: u32 = 1 << 13;
-    /// `NvPublishOverride::mask`: replace `Visual::border_shape` with the rect-like
-    /// `nv.res.box_shape` words `NvPublishOverride::border_shape[..border_shape_len]` (an
-    /// in-flight corner-shape transition). The runtime publishes them as a resource, so hosts read
-    /// the shape like any authored border shape.
-    pub const NV_OVERRIDE_BORDER_SHAPE: u32 = 1 << 14;
+    /// `NvPublishOverride::mask`: some of the node's `Visual` resource fields are replaced by
+    /// resource overrides (`NvEmitResourceOverrideFn`: an in-flight corner-shape or filter
+    /// transition). The runtime sets it itself for every node a resource override targets.
+    pub const NV_OVERRIDE_RESOURCES: u32 = 1 << 14;
+
+    /// `NvEmitResourceOverrideFn::field`: `Visual::border_shape` (`nv.res.box_shape`).
+    pub const NV_OVERRIDE_RES_BORDER_SHAPE: u32 = 0;
+    /// `NvEmitResourceOverrideFn::field`: `Visual::filter` (`nv.res.filter_list`).
+    pub const NV_OVERRIDE_RES_FILTER: u32 = 1;
+    /// `NvEmitResourceOverrideFn::field`: `Visual::backdrop_filter` (`nv.res.filter_list`).
+    pub const NV_OVERRIDE_RES_BACKDROP_FILTER: u32 = 2;
+    /// Number of `NV_OVERRIDE_RES_*` fields.
+    pub const NV_OVERRIDE_RES_FIELDS: u32 = 3;
+    /// Maximum payload words of one resource override (an 8-matrix filter list with 8 stages).
+    pub const NV_OVERRIDE_RES_MAX_WORDS: u32 = 347;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
     pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x400F;
     /// `NvPublishOverride::mask`: bitmask of fine-grained per-channel `Transform` overrides.
@@ -120,14 +130,27 @@ pub struct NvTickOutcome {
     pub flags: u32,
 }
 
-/// Maximum `NvPublishOverride::border_shape` words: an `nv.res.box_shape` `Inset` (tag, 4 insets,
-/// 4 corners).
-pub const NV_OVERRIDE_BORDER_SHAPE_WORDS: usize = 25;
+/// One resource override in a flat batch: `words[start..start + len]` of the batch's word arena
+/// (a `kind` payload) replace `node`'s `Visual` resource field `field` (`NV_OVERRIDE_RES_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ResourceOverrideRecord {
+    /// Target node.
+    pub node: NodeId,
+    /// `NV_OVERRIDE_RES_*` field.
+    pub field: u32,
+    /// Resource kind (`Key64`) of the payload.
+    pub kind: u64,
+    /// First payload word in the arena.
+    pub start: u32,
+    /// Payload word count.
+    pub len: u32,
+}
 
-/// 196-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
+/// 92-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
+/// Resource-valued fields travel as resource overrides (`NvEmitResourceOverrideFn`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 196)]
+#[nativeview_abi(size = 92)]
 pub struct NvPublishOverride {
     /// Target node whose published visual/transform fields are overridden.
     #[nativeview_abi(offset = 0)]
@@ -198,14 +221,6 @@ pub struct NvPublishOverride {
     /// Clip corner radius in logical pixels when [`NV_OVERRIDE_CLIP_RECT`] is set.
     #[nativeview_abi(offset = 88)]
     pub clip_radius: f32,
-    /// Valid words in [`Self::border_shape`] when [`NV_OVERRIDE_BORDER_SHAPE`] is set (`0`
-    /// otherwise).
-    #[nativeview_abi(offset = 92)]
-    pub border_shape_len: u32,
-    /// Rect-like `nv.res.box_shape` words (`Rect` or `Inset`) replacing `Visual::border_shape`
-    /// when [`NV_OVERRIDE_BORDER_SHAPE`] is set.
-    #[nativeview_abi(offset = 96)]
-    pub border_shape: [u32; 25],
 }
 
 abi_callbacks! {
@@ -223,6 +238,18 @@ abi_callbacks! {
     /// Emits one active `NvPublishOverride` into the runtime's reusable override buffer.
     pub type NvEmitPublishOverrideFn =
         unsafe extern "C" fn(sink_ctx: *mut c_void, ov: *const NvPublishOverride);
+
+    /// Emits one resource override: `words[..len]`, an encoded `kind` payload, replaces
+    /// `node_id`'s `Visual` resource field `field` (`NV_OVERRIDE_RES_*`) for this publish. The
+    /// runtime validates the payload against the field's resource kind and drops invalid ones.
+    pub type NvEmitResourceOverrideFn = unsafe extern "C" fn(
+        sink_ctx: *mut c_void,
+        node_id: NodeId,
+        field: u32,
+        kind: u64,
+        words: *const u32,
+        len: u32,
+    );
 
     /// Emits a settled/cancelled override notification (`settled_mask` = `NV_SETTLED_*`).
     pub type NvEmitSettledOverrideFn =
@@ -300,6 +327,7 @@ abi_callbacks! {
         ctx: *mut c_void,
         sink_ctx: *mut c_void,
         emit_override: NvEmitPublishOverrideFn,
+        emit_resource: NvEmitResourceOverrideFn,
         emit_settled: NvEmitSettledOverrideFn,
     );
 
@@ -521,7 +549,7 @@ const _: () = {
     assert!(offset_of!(NvTickOutcome, next_tick_ms) == 8);
     assert!(offset_of!(NvTickOutcome, flags) == 12);
 
-    assert!(size_of::<NvPublishOverride>() == 196);
+    assert!(size_of::<NvPublishOverride>() == 92);
     assert!(align_of::<NvPublishOverride>() == 4);
     assert!(offset_of!(NvPublishOverride, node_id) == 0);
     assert!(offset_of!(NvPublishOverride, mask) == 4);
@@ -532,9 +560,6 @@ const _: () = {
     assert!(offset_of!(NvPublishOverride, rect_height) == 68);
     assert!(offset_of!(NvPublishOverride, clip_x) == 72);
     assert!(offset_of!(NvPublishOverride, clip_radius) == 88);
-    assert!(offset_of!(NvPublishOverride, border_shape_len) == 92);
-    assert!(offset_of!(NvPublishOverride, border_shape) == 96);
-    assert!(size_of::<[u32; NV_OVERRIDE_BORDER_SHAPE_WORDS]>() == 100);
 
     assert!(size_of::<NvScrollContainer>() == 24);
     assert!(align_of::<NvScrollContainer>() == 4);

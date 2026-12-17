@@ -95,6 +95,8 @@ fn driver_interpolates_transform_from_previous_target() {
         visual: VisualSnapshot::default(),
         transform: Transform2D::translate(x, 0.0),
         border_shape: nativeview_store::ResourceId::NONE,
+        filter: nativeview_store::ResourceId::NONE,
+        backdrop_filter: nativeview_store::ResourceId::NONE,
     };
     driver.after_commit(&store, &changes, &at(10.0));
     assert!(!driver.needs_next_frame(), "first sighting seeds the baseline only");

@@ -253,6 +253,8 @@ fn motion_driver_spring_channels_tick_retarget_and_idle_are_zero_alloc() {
             },
             transform: Transform2D { translate_x: k * 300.0, scale_x: 1.0 + k, ..Transform2D::IDENTITY },
             border_shape: nativeview_store::ResourceId::NONE,
+            filter: nativeview_store::ResourceId::NONE,
+            backdrop_filter: nativeview_store::ResourceId::NONE,
         }
     };
     let (a, b, c) = (pose(0.0), pose(1.0), pose(0.4));
@@ -328,6 +330,8 @@ fn presence_exit_ticks_are_zero_alloc() {
         visual: VisualSnapshot { opacity: store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity()), ..VisualSnapshot::default() },
         transform: Transform2D::IDENTITY,
         border_shape: nativeview_store::ResourceId::NONE,
+        filter: nativeview_store::ResourceId::NONE,
+        backdrop_filter: nativeview_store::ResourceId::NONE,
     };
     let mut driver = MotionDriver::new();
     driver.after_commit(&store, &changes, &targets);
@@ -343,6 +347,8 @@ fn presence_exit_ticks_are_zero_alloc() {
         visual: VisualSnapshot { opacity: store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity()), ..VisualSnapshot::default() },
         transform: Transform2D::IDENTITY,
         border_shape: nativeview_store::ResourceId::NONE,
+        filter: nativeview_store::ResourceId::NONE,
+        backdrop_filter: nativeview_store::ResourceId::NONE,
     };
     driver.after_commit(&store, &changes, &targets);
     let mut composite = Vec::with_capacity(64);

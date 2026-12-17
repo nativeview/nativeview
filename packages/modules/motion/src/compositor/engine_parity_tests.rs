@@ -6,8 +6,8 @@
 use nativeview_abi::ColorRgba;
 use nativeview_compositor::{CompositorFrameHook, NodeTargets};
 use nativeview_engine::{
-    FrameTickHook, NodePublishOverride, ScenePublishOverrides, OVERRIDE_BACKGROUND,
-    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_BORDER_SHAPE, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR,
+    FrameTickHook, ScenePublishOverrides, OVERRIDE_BACKGROUND,
+    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR,
     OVERRIDE_TRANSFORM,
 };
 use crate::engine::{ChannelValues, CornerValue};
@@ -16,6 +16,7 @@ use crate::{
     TransitionSpec, Transitions,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_tables::shape::RectShape;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{register_core_tables, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
@@ -124,6 +125,8 @@ pub(crate) fn targets(store: &NodeStore) -> impl Fn(NodeId) -> NodeTargets + '_ 
                 origin_y: t.origin_y(),
             }),
             border_shape: v.as_ref().map_or(nativeview_store::ResourceId::NONE, |v| v.border_shape()),
+            filter: v.as_ref().map_or(nativeview_store::ResourceId::NONE, |v| v.filter()),
+            backdrop_filter: v.as_ref().map_or(nativeview_store::ResourceId::NONE, |v| v.backdrop_filter()),
         }
     }
 }
@@ -136,12 +139,31 @@ pub(crate) fn driver_values(driver: &MotionDriver, store: &NodeStore, node: Node
         Some(shape) => CornerValue { shape: Some(shape), authored: true },
         None => targets_values(store, &t).corners.with_scalar_radius(style.border_radius),
     };
-    channel_values(&style, driver.resolve_transform(node, Some(t.transform)).expect("transform"), corners)
+    let authored = targets_values(store, &t);
+    // Published lists are sanitized when encoded; compare the values a renderer uses.
+    let list = |backdrop, base: nativeview_tables::filter::FilterList| {
+        driver.resolve_filter(node, backdrop).unwrap_or(base).sanitized()
+    };
+    ChannelValues {
+        filter: list(false, authored.filter),
+        backdrop_filter: list(true, authored.backdrop_filter),
+        ..channel_values(&style, driver.resolve_transform(node, Some(t.transform)).expect("transform"), corners)
+    }
 }
 
-fn hook_values(ov: Option<&NodePublishOverride>, base: ChannelValues) -> ChannelValues {
-    let Some(ov) = ov else {
-        return base;
+fn hook_values(out: &ScenePublishOverrides, node: NodeId, base: ChannelValues) -> ChannelValues {
+    let resource = |field: u32| {
+        out.resources.iter().rev().find(|r| r.node == node && r.field == field).map(|r| out.resource_payload(r))
+    };
+    let shape = resource(nativeview_engine::OVERRIDE_RES_BORDER_SHAPE).and_then(RectShape::from_words);
+    let filter = |field| resource(field).and_then(nativeview_tables::filter::FilterListView::new).map(|v| v.functions());
+    let base = ChannelValues {
+        filter: filter(nativeview_engine::OVERRIDE_RES_FILTER).unwrap_or(base.filter),
+        backdrop_filter: filter(nativeview_engine::OVERRIDE_RES_BACKDROP_FILTER).unwrap_or(base.backdrop_filter),
+        ..base
+    };
+    let Some(ov) = out.entries.iter().find(|o| o.node == node) else {
+        return ChannelValues { corners: shape.map_or(base.corners, |s| CornerValue { shape: Some(s), authored: true }), ..base };
     };
     let has = |f| ov.mask & f != 0;
     ChannelValues {
@@ -151,13 +173,14 @@ fn hook_values(ov: Option<&NodePublishOverride>, base: ChannelValues) -> Channel
         opacity: if has(OVERRIDE_OPACITY) { ov.opacity } else { base.opacity },
         text_color: if has(OVERRIDE_TEXT_COLOR) { ov.text_color } else { base.text_color },
         transform: if has(OVERRIDE_TRANSFORM) { ov.transform } else { base.transform },
-        corners: if has(OVERRIDE_BORDER_SHAPE) {
-            CornerValue { shape: Some(ov.border_shape), authored: true }
+        corners: if let Some(s) = shape {
+            CornerValue { shape: Some(s), authored: true }
         } else if has(OVERRIDE_BORDER_RADIUS) {
             base.corners.with_scalar_radius(ov.border_radius)
         } else {
             base.corners
         },
+        ..base
     }
 }
 
@@ -170,7 +193,7 @@ fn hook_frame(hook: &mut DeclarativeMotionTickHook, store: &mut NodeStore, node:
     let mut out = ScenePublishOverrides::default();
     hook.collect_publish_overrides(&mut out);
     let t = targets(store)(node);
-    hook_values(out.entries.iter().find(|o| o.node == node), targets_values(store, &t))
+    hook_values(&out, node, targets_values(store, &t))
 }
 
 /// Paint-relevant presented value of every channel, as `f32` axes for direction checks.
@@ -392,4 +415,48 @@ fn skia_driver_and_declarative_hook_corner_shape_trajectories_match_frame_for_fr
         }
         assert_eq!(driver.resolve_border_shape(node), None, "settled on the authored corners");
     }
+}
+
+#[test]
+fn skia_driver_and_declarative_hook_filter_trajectories_match_frame_for_frame() {
+    use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
+    let list = |l: &[Filter]| (!l.is_empty()).then(|| FilterListRes(FilterList::from_slice(l)));
+    let specs = [
+        TransitionSpec::spring(TransitionProperty::Filter, SpringSpec::bouncy()),
+        TransitionSpec::new(TransitionProperty::BackdropFilter, 250).easing(EasingCurve::EaseInOut),
+    ];
+    let (mut store, node, changes) = setup(&specs);
+    let mut driver = MotionDriver::new();
+    let mut hook = DeclarativeMotionTickHook::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    hook.on_commit(&store, &changes);
+
+    let mut frames = 0usize;
+    for (filter, backdrop) in [
+        (vec![Filter::Blur(8.0), Filter::Saturate(2.0)], vec![Filter::Blur(16.0)]),
+        (vec![Filter::Blur(0.0), Filter::Saturate(1.0), Filter::HueRotate(180.0)], vec![]),
+        (vec![], vec![Filter::Blur(4.0), Filter::Opacity(0.5)]),
+    ] {
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.edit::<Visual>(node).filter(list(&filter).as_ref()).backdrop_filter(list(&backdrop).as_ref());
+        tx.commit_into(&mut changes);
+        driver.after_commit(&store, &changes, &targets(&store));
+        hook.on_commit(&store, &changes);
+        assert_eq!(hook_frame(&mut hook, &mut store, node), driver_values(&driver, &store, node));
+        loop {
+            driver.advance(DT);
+            let h = hook_frame(&mut hook, &mut store, node);
+            assert_eq!(h, driver_values(&driver, &store, node), "frame {frames}");
+            frames += 1;
+            let hook_idle = hook.active_node_count() == 0;
+            assert_eq!(hook_idle, !driver.needs_next_frame(), "both settle on frame {frames}");
+            if hook_idle {
+                break;
+            }
+            assert!(frames < 4000, "settles");
+        }
+        assert_eq!(driver.resolve_filter(node, false), None, "settled on the authored list");
+    }
+    assert!(frames > 30, "the lists animated");
 }

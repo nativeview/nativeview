@@ -499,6 +499,7 @@ fn c_abi_rejects_short_vtable_and_non_finite_rect_override() {
         ctx: *mut core::ffi::c_void,
         sink: *mut core::ffi::c_void,
         emit_ov: NvEmitPublishOverrideFn,
+        _: nativeview_abi::NvEmitResourceOverrideFn,
         _: NvEmitSettledOverrideFn,
     ) {
         // SAFETY: `ctx` points to live `Box<NodeId>` outliving the runtime; `emit_ov` accepts valid `NvPublishOverride`.

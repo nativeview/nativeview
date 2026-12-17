@@ -37,6 +37,7 @@ pub(crate) struct GuestVm {
     pub(crate) override_buf: Vec<u8>,
     pub(crate) override_decoded_buf: Vec<NvPublishOverride>,
     pub(crate) override_settled_buf: Vec<(NodeId, u32)>,
+    pub(crate) override_resource_buf: super::hooks::GuestResources,
     pub(crate) emitted_buf: Vec<u8>,
     pub(crate) ev_wire_buf: Vec<u8>,
     pub(crate) ev_batch_buf: EventBatchBuf,
@@ -340,6 +341,7 @@ impl GuestVm {
     pub(crate) fn refresh_overrides_snapshot(&mut self, now_ms: u64) {
         self.override_decoded_buf.clear();
         self.override_settled_buf.clear();
+        self.override_resource_buf.clear();
         let has_bytes = !self.collect_overrides(now_ms).is_empty();
         if !has_bytes {
             self.override_sync.clear_if_active();
@@ -349,10 +351,23 @@ impl GuestVm {
             &self.override_buf,
             |raw| self.override_decoded_buf.push(raw),
             |node, mask| self.override_settled_buf.push((node, mask)),
+            |res| {
+                let buf = &mut self.override_resource_buf;
+                let start = buf.words.len() as u32;
+                buf.words.extend(res.words());
+                buf.records.push(nativeview_abi::ResourceOverrideRecord {
+                    node: res.node,
+                    field: res.field,
+                    kind: res.kind,
+                    start,
+                    len: res.len(),
+                });
+            },
         );
         if let Err(err) = decode_res {
             self.override_decoded_buf.clear();
             self.override_settled_buf.clear();
+            self.override_resource_buf.clear();
             self.override_sync.clear_if_active();
             self.record_custom_trap(
                 GuestTrapKind::InvalidAbiOutput,
@@ -362,7 +377,7 @@ impl GuestVm {
             return;
         }
         self.override_sync
-            .publish(&self.override_decoded_buf, &self.override_settled_buf);
+            .publish(&self.override_decoded_buf, &self.override_settled_buf, &self.override_resource_buf);
     }
 
     pub(crate) fn collect_overrides(&mut self, now_ms: u64) -> &[u8] {

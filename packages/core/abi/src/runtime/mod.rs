@@ -96,14 +96,14 @@ pub use paragraph::{
     ParagraphRunIndex, TextRunFlags,
 };
 pub use tick::{
-    NvCommitResourcePayloadFn, NvCommitView, NvEmitCompositorAnimationFn, NvEmitPublishOverrideFn,
+    NvCommitResourcePayloadFn, NvCommitView, NvEmitCompositorAnimationFn, NvEmitPublishOverrideFn, NvEmitResourceOverrideFn, ResourceOverrideRecord,
     NvEmitSettledOverrideFn, NvPublishOverride, NvScrollContainer,
     NvTickHookCollectCompositorAnimsFn, NvTickHookCollectFn, NvTickHookCommitFn,
     NvTickHookCompositorAnimCapsFn, NvTickHookDemandFn, NvTickHookLayoutFn, NvTickHookQueryFn,
     NvTickHookReducedMotionFn, NvTickHookAddFn, NvTickHookBindWakerFn, NvTickHookRegistrar,
     NvTickHookScrollFn, NvTickHookTickFn, NvTickHookVoidFn, NvTickHookVtable, NvTickHookWakeFn,
     NvTickHooksApi, NvTickOutcome, NV_LAYOUT_FLAG_SCROLL_ONLY, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
-    NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_BORDER_SHAPE, NV_OVERRIDE_BORDER_SHAPE_WORDS,
+    NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_RESOURCES, NV_OVERRIDE_RES_BACKDROP_FILTER, NV_OVERRIDE_RES_BORDER_SHAPE, NV_OVERRIDE_RES_FIELDS, NV_OVERRIDE_RES_FILTER, NV_OVERRIDE_RES_MAX_WORDS,
     NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT,
     NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TOP_LAYER_PROMOTE,
     NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK,

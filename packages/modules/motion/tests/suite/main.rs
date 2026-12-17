@@ -11,6 +11,7 @@ mod c_abi_declarative_runtime;
 mod choreography;
 mod compositor_offload;
 mod corner_shape_runtime;
+mod filter_runtime;
 mod declarative_edge_cases;
 mod declarative_runtime;
 #[cfg(all(feature = "view", feature = "gestures"))]
