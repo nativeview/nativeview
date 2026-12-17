@@ -1,5 +1,6 @@
 //! Criterion micro-benchmarks for `nativeview-tables` hot paths: zero-copy `RowPatchView` snapshot
-//! application, direct `NodeStore` patch commits, 2D affine transforms, and gradient sampling.
+//! application, direct `NodeStore` patch commits, 2D affine transforms, gradient sampling, and
+//! per-frame corner-shape interpolation + outline emission.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -127,6 +128,34 @@ mod native {
                     let t = i as f32 / 15.0;
                     acc = acc.wrapping_add(sample_gradient_stops(black_box(&stops), t).to_u32());
                 }
+                black_box(acc)
+            });
+        });
+    }
+
+    /// One animation frame of a corner-shape transition: interpolate a four-kind `Inset` toward
+    /// a squircle rect and emit its outline (what every backend does per frame).
+    fn bench_corner_morph(c: &mut Criterion) {
+        use nativeview_tables::shape::{emit_box_shape, BoxShape, CornerSpec, DimCoord, PathVerb};
+        let from = BoxShape::Inset {
+            top: DimCoord::px(2.0),
+            right: DimCoord::ZERO,
+            bottom: DimCoord::px(2.0),
+            left: DimCoord::ZERO,
+            corners: [CornerSpec::round(12.0), CornerSpec::scoop(12.0), CornerSpec::notch(8.0), CornerSpec::bevel(10.0)],
+        };
+        let to = BoxShape::Rect { corners: [CornerSpec::squircle(28.0); 4] };
+        c.bench_function("tables_corner_morph_lerp_emit", |b| {
+            let mut i = 0u32;
+            b.iter(|| {
+                i = (i + 1) % 61;
+                let shape = black_box(&from).lerp(black_box(&to), i as f32 / 60.0).expect("rect-like");
+                let mut acc = 0.0f32;
+                emit_box_shape(&shape, 0.0, 0.0, 240.0, 96.0, 0.0, |v| {
+                    if let PathVerb::CubicTo { x, y, .. } = v {
+                        acc += x + y;
+                    }
+                });
                 black_box(acc)
             });
         });
@@ -270,6 +299,7 @@ mod native {
         benches,
         bench_row_patch_apply,
         bench_transform_and_paint,
+        bench_corner_morph,
         bench_semantics_queries
     );
 }

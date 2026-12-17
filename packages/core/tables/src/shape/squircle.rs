@@ -65,6 +65,13 @@ impl ContinuousCornerParams {
     /// Returns `None` when `r <= 0` or the box is degenerate.
     #[inline]
     pub fn compute(w: f32, h: f32, radius: f32) -> Option<Self> {
+        Self::compute_smoothed(w, h, radius, 1.0)
+    }
+
+    /// [`Self::compute`] with the smoothing capped at `max_smoothing` (`0` = circular arc, `1` =
+    /// full G2 corner): the geometry of [`crate::shape::CornerKind::Smooth`].
+    #[inline]
+    pub fn compute_smoothed(w: f32, h: f32, radius: f32, max_smoothing: f32) -> Option<Self> {
         if !w.is_finite() || !h.is_finite() || !radius.is_finite() || w <= 0.0 || h <= 0.0 {
             return None;
         }
@@ -74,7 +81,8 @@ impl ContinuousCornerParams {
             return None;
         }
         let avail = max_p / r;
-        let s = ((avail - 1.0) / (CONTINUOUS_CORNER_EXTENSION - 1.0)).clamp(0.0, 1.0);
+        let cap = if max_smoothing.is_finite() { max_smoothing.clamp(0.0, 1.0) } else { 0.0 };
+        let s = ((avail - 1.0) / (CONTINUOUS_CORNER_EXTENSION - 1.0)).clamp(0.0, 1.0).min(cap);
         if s <= 1e-4 {
             const KAPPA: f32 = 0.552_284_8;
             let k = r * KAPPA;

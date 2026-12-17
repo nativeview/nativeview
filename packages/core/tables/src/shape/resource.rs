@@ -250,7 +250,8 @@ fn validate_non_neg_coord(w: &[u32], i: usize) -> bool {
     })
 }
 
-/// Wire tag of a [`CornerKind`] (its `param` word carries the superellipse exponent).
+/// Wire tag of a [`CornerKind`] (its `param` word carries the superellipse exponent or the G2
+/// smoothing).
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 enum CornerTag {
@@ -260,6 +261,7 @@ enum CornerTag {
     Scoop = 3,
     Notch = 4,
     Superellipse = 5,
+    Smooth = 6,
 }
 
 impl CornerTag {
@@ -272,6 +274,7 @@ impl CornerTag {
             CornerKind::Scoop => (Self::Scoop, 0.0),
             CornerKind::Notch => (Self::Notch, 0.0),
             CornerKind::Superellipse(k) => (Self::Superellipse, k),
+            CornerKind::Smooth(s) => (Self::Smooth, s),
         }
     }
 
@@ -285,6 +288,8 @@ impl CornerTag {
             Self::Notch => CornerKind::Notch,
             Self::Superellipse if param.is_finite() => CornerKind::Superellipse(param),
             Self::Superellipse => return None,
+            Self::Smooth if (0.0..=1.0).contains(&param) => CornerKind::Smooth(param),
+            Self::Smooth => return None,
         })
     }
 }

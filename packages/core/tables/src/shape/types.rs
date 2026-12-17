@@ -167,8 +167,33 @@ pub enum CornerKind {
     /// Concave 90° rectangular step (`corner-shape: notch`, superellipse `k = -inf`).
     Notch,
     /// Generalized CSS `superellipse(k)` where `k = 1` is round, `k = 2` is squircle,
-    /// `k = 0` is bevel, `k = -1` is scoop.
+    /// `k = 0` is bevel, `k = -1` is scoop, `k = -inf` is notch and large `k` approach a square
+    /// corner.
     Superellipse(f32),
+    /// G2 continuous corner with smoothing `s` in `0.0..=1.0`: `0` is [`Self::Round`], `1` is
+    /// [`Self::Squircle`], values between blend the clothoid transition in (Figma-style corner
+    /// smoothing). Web lowers it to the superellipse between `round` and `squircle`.
+    Smooth(f32),
+}
+
+impl CornerKind {
+    /// The canonical spelling of `self`: superellipse parameters and smoothing values that name a
+    /// keyword become that keyword (`superellipse(1)` is `Round`, `Smooth(1)` is `Squircle`),
+    /// non-finite parameters are sanitized (`superellipse(-inf)` is `Notch`, `superellipse(inf)`
+    /// the largest finite parameter, NaN `Round`), and smoothing is clamped to `0..=1`.
+    pub fn canonical(self) -> Self {
+        match self {
+            Self::Superellipse(k) if k.is_nan() => Self::Round,
+            Self::Superellipse(k) if k == f32::NEG_INFINITY => Self::Notch,
+            Self::Superellipse(k) if k == f32::INFINITY => Self::Superellipse(f32::MAX),
+            Self::Superellipse(k) if k == 1.0 => Self::Round,
+            Self::Superellipse(k) if k == 0.0 => Self::Bevel,
+            Self::Superellipse(k) if k == -1.0 => Self::Scoop,
+            Self::Smooth(s) if !(s > 0.0) => Self::Round,
+            Self::Smooth(s) if s >= 1.0 => Self::Squircle,
+            other => other,
+        }
+    }
 }
 
 /// Per-corner radius and curve geometry (`CornerSpec`).
@@ -188,11 +213,7 @@ impl CornerSpec {
     #[inline]
     pub fn new(radius: impl Into<DimCoord>, kind: CornerKind) -> Self {
         let r = radius.into();
-        let kind = match kind {
-            CornerKind::Superellipse(k) if !k.is_finite() => CornerKind::Round,
-            other => other,
-        };
-        Self { radius: DimCoord::new(r.pct.max(0.0), r.px.max(0.0)), kind }
+        Self { radius: DimCoord::new(r.pct.max(0.0), r.px.max(0.0)), kind: kind.canonical() }
     }
 
     /// Standard circular rounded corner.
@@ -229,6 +250,12 @@ impl CornerSpec {
     #[inline]
     pub fn superellipse(radius: impl Into<DimCoord>, k: f32) -> Self {
         Self::new(radius, CornerKind::Superellipse(k))
+    }
+
+    /// G2 continuous corner with smoothing `s` (`0` round, `1` squircle).
+    #[inline]
+    pub fn smooth(radius: impl Into<DimCoord>, s: f32) -> Self {
+        Self::new(radius, CornerKind::Smooth(s))
     }
 }
 
