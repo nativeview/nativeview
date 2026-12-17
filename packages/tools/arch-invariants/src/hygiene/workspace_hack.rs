@@ -3,7 +3,8 @@
 //! 2. `.config/hakari.toml` configures `hakari-package = "nativeview-workspace-hack"`,
 //!    `resolver = "2"`, `unify-target-host = "unify-if-both"`, and lists every banned or
 //!    platform-restricted crate in `[final-excludes].third-party`.
-//! 3. `nativeview-workspace-hack` has zero direct or transitive non-dev dependency on any
+//! 3. `nativeview-workspace-hack` has zero direct or transitive non-dev dependency, on any native
+//!    target (rule 4 keeps it off wasm32), on any
 //!    excluded/banned crate (`skia-safe`, `skia-bindings`, `wgpu`, `web-sys`, `js-sys`,
 //!    `wasm-bindgen`, `wasm-bindgen-test`, `wasip2`, `hyper`, `hyper-util`, `h2`, `fnv`,
 //!    `serde_json`, `memmap2`).
@@ -16,7 +17,7 @@ use std::collections::BTreeSet;
 
 use guppy::platform::EnabledTernary;
 
-use crate::dag::{self, TARGET_TRIPLES_ALL};
+use crate::dag::{self, TARGET_TRIPLES_NATIVE};
 use crate::{RepoIndex, Violation};
 
 pub const WORKSPACE_HACK_PKG: &str = "nativeview-workspace-hack";
@@ -98,7 +99,9 @@ pub fn check_workspace_hack_clean(idx: &RepoIndex) -> Vec<Violation> {
             }
         }
     }
-    for (dep_id, chain) in dag::transitive_chains(graph, hack_pkg.id(), false, TARGET_TRIPLES_ALL) {
+    // Native triples only: rule 4 keeps the hack off every wasm32 build, so a wasm32-only edge of
+    // one of its dependencies (`uuid -> js-sys`, `oxc-browserslist -> js-sys`) is never compiled.
+    for (dep_id, chain) in dag::transitive_chains(graph, hack_pkg.id(), false, TARGET_TRIPLES_NATIVE) {
         if let Ok(dep) = graph.metadata(dep_id)
             && excluded.contains(dep.name())
         {

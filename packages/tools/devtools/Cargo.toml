@@ -45,3 +45,6 @@ nativeview-interop = { workspace = true, features = ["reactive"] }
 nativeview-layout = { version = "=0.1.0", path = "../../core/layout", features = ["devtools"] }
 nativeview-motion = { version = "=0.1.0", path = "../../modules/motion", features = ["devtools", "compositor"] }
 nativeview-view = { workspace = true, features = ["macros", "devtools"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }

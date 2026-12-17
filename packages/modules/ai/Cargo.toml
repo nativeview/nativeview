@@ -32,6 +32,9 @@ nativeview-hybrid-macros = { workspace = true }
 genai = { version = "0.7", optional = true }
 executorch = { version = "0.14", optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true
 
