@@ -21,6 +21,8 @@
 namespace nv::win {
 
 using d2d_internal::build_box_shape_geometry;
+using d2d_internal::draw_text_layout;
+using d2d_internal::ShiftedRange;
 using d2d_internal::to_d2d;
 
 namespace {
@@ -535,12 +537,12 @@ class Painter {
     if (layout == nullptr) return;
     const D2D1_DRAW_TEXT_OPTIONS options =
         style.max_lines > 0u || n.clips() ? D2D1_DRAW_TEXT_OPTIONS_CLIP : D2D1_DRAW_TEXT_OPTIONS_NONE;
+    shifted_.clear();
     if (!runs.empty()) {
       std::vector<DWRITE_HIT_TEST_METRICS> bg_metrics;
       bool bg_clipped = false, bg_axis = false;
       Layer bg_clip;
       UINT32 u16_pos = 0u;
-      shifted_.clear();
       for (const WinTextRun& run : runs) {
         if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
         const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(std::string_view(shown).substr(run.text_off, run.text_len)).size());
@@ -569,7 +571,7 @@ class Painter {
           }
           if (ID2D1SolidColorBrush* rb = cache_.solid_brush(root_rt_, hidden ? 0u : run.color, alpha)) {
             (void)layout->SetDrawingEffect(rb, DWRITE_TEXT_RANGE{u16_pos, len});
-            if (run.baseline_shift != 0.0f && !hidden) shifted_.push_back(ShiftedRange{u16_pos, len, run.baseline_shift, rb});
+            if (run.baseline_shift != 0.0f && !hidden) shifted_.push_back({u16_pos, len, run.baseline_shift, rb});
           }
         }
         u16_pos += len;
@@ -579,31 +581,9 @@ class Painter {
     brush_->SetColor(to_d2d(style.color, alpha));
     // A line clamp or a clipping box ends at the layout box: lines DirectWrite laid out past
     // its max height must not paint (`CLIP` clips to the layout box).
-    if (runs.empty() || shifted_.empty()) {
-      rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), layout, brush_, options);
-      return;
-    }
-    // Superscript / subscript runs keep their line metrics and paint moved by core's baseline
-    // shift (DirectWrite has no rise attribute): the layout paints once with them transparent,
-    // then once per shifted run with only that run visible, offset by its shift.
-    ID2D1SolidColorBrush* clear = cache_.solid_brush(root_rt_, 0u, alpha);
-    if (clear == nullptr) return;
-    for (const ShiftedRange& sr : shifted_) (void)layout->SetDrawingEffect(clear, DWRITE_TEXT_RANGE{sr.start, sr.len});
-    rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), layout, brush_, options);
-    const UINT32 total = static_cast<UINT32>(host::utf8_to_wstring_lossy(shown).size());
-    for (const ShiftedRange& sr : shifted_) {
-      (void)layout->SetDrawingEffect(clear, DWRITE_TEXT_RANGE{0u, total});
-      (void)layout->SetDrawingEffect(sr.brush, DWRITE_TEXT_RANGE{sr.start, sr.len});
-      rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y - sr.shift), layout, clear, options);
-    }
+    draw_text_layout(rt_, layout, D2D1::Point2F(r.x, r.y), brush_, options, shifted_,
+                     shifted_.empty() ? nullptr : cache_.solid_brush(root_rt_, 0u, 1.0f));
   }
-
-  struct ShiftedRange {
-    UINT32 start, len;
-    float shift;
-    ID2D1SolidColorBrush* brush;
-  };
-  std::vector<ShiftedRange> shifted_;
 
   /// A backdrop replay inside a backdrop replay is painted; one level deeper is not.
   static constexpr uint32_t kMaxBackdropNesting = 2u;
@@ -625,6 +605,7 @@ class Painter {
   uint32_t halt_at_ = 0u;             // backdrop replay: the node whose backdrop is recorded
   uint32_t backdrop_nesting_ = 0u;
   bool halted_ = false;
+  std::vector<ShiftedRange> shifted_;  // text(): runs painted off their baseline
 };
 
 }  // namespace

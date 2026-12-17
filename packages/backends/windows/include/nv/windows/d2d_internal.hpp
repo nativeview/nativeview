@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <vector>
 
 namespace nv::win::d2d_internal {
@@ -68,6 +69,35 @@ namespace nv::win::d2d_internal {
     }
   }
   return brush;
+}
+
+/// A text range (UTF-16) painted `shift` DIPs above its line (`NvTextRun::baseline_shift`,
+/// positive raises) in `brush`.
+struct ShiftedRange {
+  UINT32 pos = 0u;
+  UINT32 len = 0u;
+  float shift = 0.0f;
+  ID2D1Brush* brush = nullptr;
+};
+
+/// `DrawTextLayout` with `shifted` ranges moved vertically (paint only: DirectWrite has no
+/// per-range baseline offset, and the layout's line boxes stay put). The layout first draws with
+/// those ranges in `clear`, then once per range with everything else in `clear`, offset by its
+/// shift, so DirectWrite still draws their glyphs and decorations. Leaves the layout's drawing
+/// effects changed: callers re-set them before each paint.
+inline void draw_text_layout(ID2D1RenderTarget* rt, IDWriteTextLayout* layout, D2D1_POINT_2F at, ID2D1Brush* fill,
+                             D2D1_DRAW_TEXT_OPTIONS options, std::span<const ShiftedRange> shifted, ID2D1Brush* clear) {
+  if (shifted.empty() || clear == nullptr) {
+    rt->DrawTextLayout(at, layout, fill, options);
+    return;
+  }
+  for (const ShiftedRange& s : shifted) (void)layout->SetDrawingEffect(clear, DWRITE_TEXT_RANGE{s.pos, s.len});
+  rt->DrawTextLayout(at, layout, fill, options);
+  for (const ShiftedRange& s : shifted) {
+    (void)layout->SetDrawingEffect(clear, DWRITE_TEXT_RANGE{0u, UINT32_MAX});
+    (void)layout->SetDrawingEffect(s.brush != nullptr ? s.brush : fill, DWRITE_TEXT_RANGE{s.pos, s.len});
+    rt->DrawTextLayout(D2D1::Point2F(at.x, at.y - s.shift), layout, fill, options);
+  }
 }
 
 /// `r` with continuous (squircle) corners of `radius` (`host::emit_continuous_rrect`, the curve of
