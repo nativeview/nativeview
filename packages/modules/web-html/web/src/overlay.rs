@@ -60,7 +60,7 @@ pub use live::emulated_light_dismiss_count;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use live::{
     CLOSE_BRIDGES, CLOSE_EVENT, OpenOverlay, TOP_LAYER, TopLayer, cleanup_removed_overlay, is_open,
-    sweep_native_closes, sync_overlay_state, sync_plain_overlay, untrack_overlay,
+    sweep_native_closes, sync_overlay_state, sync_plain_overlay, untrack_plain_overlay,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -263,7 +263,7 @@ export function nv_toggle_event_closed(ev) {
                 |ov| ov.options().closes_on_escape(),
             );
             let close = close_owner(TopLayerKind::Dialog, escapable, modal, caps);
-            track(el, open.then_some(OpenMode { light_dismiss, modal, emulated, close }), "");
+            track(el, open.then_some(OpenMode { light_dismiss, modal, emulated, close, plain: false }), "");
         } else if row.popover().is_some() {
             if super::should_preserve_native_auto_popover(
                 overlay.is_some(),
@@ -292,7 +292,7 @@ export function nv_toggle_event_closed(ev) {
                 .then(|| find_scoped_in_surface(el, anchor_id))
                 .flatten();
             nv_sync_popover_state(el, want_open, anchor_el.as_ref());
-            let mode = OpenMode { light_dismiss, modal: false, emulated, close };
+            let mode = OpenMode { light_dismiss, modal: false, emulated, close, plain: false };
             track(el, want_open.then_some(mode), anchor_id);
             if want_open {
                 let _ = el.set_attribute("data-nv-opened", "true");
@@ -386,6 +386,8 @@ export function nv_toggle_event_closed(ev) {
         emulated: bool,
         /// Who answers a close request aimed at it ([`crate::close_watch`]).
         pub(crate) close: CloseOwner,
+        /// Tracked by [`sync_plain_overlay`] (no `<dialog>` / `[popover]` element).
+        plain: bool,
     }
 
     /// One open overlay, in show order (the browser's top-layer order).
@@ -508,13 +510,17 @@ export function nv_toggle_event_closed(ev) {
     pub(crate) fn sync_plain_overlay(open: bool, escapable: bool, modal: bool, el: &web_sys::Element) {
         let caps = nativeview_backend_web::web_caps();
         let close = close_owner(TopLayerKind::Plain, escapable, modal, caps);
-        let mode = OpenMode { light_dismiss: false, modal, emulated: false, close };
+        let mode = OpenMode { light_dismiss: false, modal, emulated: false, close, plain: true };
         app_sync(|| track(el, open.then_some(mode), ""));
     }
 
-    /// Forgets an overlay element that unmounts or stops being an overlay.
-    pub(crate) fn untrack_overlay(el: &web_sys::Element) {
-        app_sync(|| track(el, None, ""));
+    /// Forgets a plain overlay element that unmounts or stops being an overlay; a `<dialog>` /
+    /// `[popover]` the semantics system tracks is left to it.
+    pub(crate) fn untrack_plain_overlay(el: &web_sys::Element) {
+        let plain = TOP_LAYER.with(|cell| cell.borrow().open.iter().any(|o| &o.el == el && o.mode.plain));
+        if plain {
+            app_sync(|| track(el, None, ""));
+        }
     }
 
 

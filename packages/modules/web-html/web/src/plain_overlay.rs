@@ -7,8 +7,6 @@ use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
 use nativeview_web_html::{HtmlSemantics, SemanticElement};
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::JsCast;
 
 /// `WebTableSystem` plugin for [`Overlay`] rows on plain elements (no `<dialog>` / `[popover]`
 /// `HtmlSemantics`, which [`crate::HtmlSemanticsWebSystem`] drives). It renders nothing.
@@ -56,17 +54,14 @@ impl WebTableSystem for PlainOverlayWebSystem {
         }
         match plain_overlay_state(store, node) {
             Some((open, escapable, modal)) => crate::overlay::sync_plain_overlay(open, escapable, modal, el),
-            None => crate::overlay::untrack_overlay(el),
+            None => crate::overlay::untrack_plain_overlay(el),
         }
     }
 
     fn remove_node(&self, ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {
         #[cfg(target_arch = "wasm32")]
-        if let Some(el) = ctx.live_element
-            && !el.has_attribute("popover")
-            && el.dyn_ref::<web_sys::HtmlDialogElement>().is_none()
-        {
-            crate::overlay::untrack_overlay(el);
+        if let Some(el) = ctx.live_element {
+            crate::overlay::untrack_plain_overlay(el);
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = ctx;
