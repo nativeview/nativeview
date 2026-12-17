@@ -21,9 +21,7 @@ use nativeview_view::{
 };
 
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
-};
+use crate::presentation::PresentationPolicy;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
 #[cfg(feature = "checkbox")]
@@ -70,8 +68,8 @@ pub fn Checkbox(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-        == PresentationMode::Native
+    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_checkbox::Checkbox>(presentation.get()))
+        == crate::presentation::PresentationMode::Native
     {
         let mut native = NativeCheckbox::builder()
             .checked(checked)
@@ -242,8 +240,8 @@ pub fn Switch(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-        == PresentationMode::Native
+    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_toggle::Toggle>(presentation.get()))
+        == crate::presentation::PresentationMode::Native
     {
         let mut native = NativeSwitch::builder()
             .checked(checked)

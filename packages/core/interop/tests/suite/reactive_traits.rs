@@ -9,7 +9,7 @@ use nativeview_abi::{
     NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
 };
 use nativeview_interop::traits::{
-    dispatch_window_inset_events, provide_root_trait_store, use_environment, use_trait,
+    dispatch_window_events, provide_root_trait_store, use_environment, use_trait,
     use_trait_store, use_trait_with_source, ColorScheme, ContainerSize, KeyboardInsets,
     ReactiveTraitStore, SafeAreaInsets, SizeClass, TraitOverrides, TraitScopeContext,
     ViewportOrientation,
@@ -99,7 +99,7 @@ fn reactive_trait_store_breakpoint_reactivity_and_lexical_scopes() {
 }
 
 #[test]
-fn dispatch_window_inset_events_and_zero_alloc_trait_updates() {
+fn dispatch_window_events_and_zero_alloc_trait_updates() {
     let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
     let (store, kb_height, sa_top) = rt.run(|| {
         let store = ReactiveTraitStore::new_root(TraitStore::default());
@@ -143,7 +143,7 @@ fn dispatch_window_inset_events_and_zero_alloc_trait_updates() {
 
     // Warm up once.
     let summary = rt.run(|| {
-        let s = dispatch_window_inset_events(&batch, &store).expect("valid batch");
+        let s = dispatch_window_events(&batch, &store).expect("valid batch");
         flush();
         s
     });
@@ -165,10 +165,10 @@ fn dispatch_window_inset_events_and_zero_alloc_trait_updates() {
     let (_, stats) = measure_allocs(|| {
         rt.run(|| {
             for _ in 0..50 {
-                let s1 = dispatch_window_inset_events(&batch2, &store).expect("batch2");
+                let s1 = dispatch_window_events(&batch2, &store).expect("batch2");
                 assert!(s1.any_trait_changed);
                 flush();
-                let s2 = dispatch_window_inset_events(&batch, &store).expect("batch1");
+                let s2 = dispatch_window_events(&batch, &store).expect("batch1");
                 assert!(s2.any_trait_changed);
                 flush();
             }

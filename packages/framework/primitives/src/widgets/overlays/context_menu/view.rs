@@ -27,7 +27,7 @@ use crate::id::use_instance_id;
 use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close};
 #[cfg(feature = "overlays")]
 use crate::positioning::{compute_overlay_position, Placement, PositionOptions, Rect, Size, Viewport};
-use crate::presentation::{use_presentation_mode, PresentationCaps, PresentationPolicy};
+use crate::presentation::{use_leaf_presentation_mode, PresentationPolicy};
 
 use super::state::{
     capture_focus_scope, handle_menu_keydown, ContextMenuContext, MenuLevelContext,
@@ -115,10 +115,10 @@ pub fn Root(
     let base = use_instance_id("nv-context-menu", explicit.as_deref());
 
     let pres_copy = presentation.into_copy();
-    let initial_mode = untrack(|| use_presentation_mode(pres_copy.get(), PresentationCaps::ALL));
+    let initial_mode = untrack(|| use_leaf_presentation_mode::<nativeview_context_menu::ContextMenu>(pres_copy.get()));
     let presentation_sig = LocalSignal::new(initial_mode);
     create_effect(move || {
-        let next = use_presentation_mode(pres_copy.get(), PresentationCaps::ALL);
+        let next = use_leaf_presentation_mode::<nativeview_context_menu::ContextMenu>(pres_copy.get());
         presentation_sig.set_if_changed(next);
     });
 

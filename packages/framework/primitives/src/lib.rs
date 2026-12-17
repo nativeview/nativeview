@@ -42,7 +42,7 @@ pub use positioning::{
     ComputedPosition, Placement, Point, PositionOptions, Rect, Side, Size, Viewport,
 };
 pub use presentation::{
-    use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
+    use_leaf_presentation_mode, use_presentation_mode, use_presentation_policy, PresentationCaps, PresentationMatch,
     PresentationMode, PresentationPolicy, PresentationPolicyProvider, PresentationRule,
     MAX_PRESENTATION_RULES,
 };

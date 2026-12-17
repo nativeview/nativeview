@@ -17,9 +17,7 @@ use nativeview_view::{
 use crate::components::interactive::{use_instance_id, InteractionProps};
 #[cfg(feature = "stepper")]
 use crate::components::native_stepper::NativeStepper;
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
-};
+use crate::presentation::PresentationPolicy;
 use crate::theme::use_theme;
 
 fn step_value(cur: f64, min: f64, max: f64, step: f64, wraps: bool, delta: f64) -> f64 {
@@ -71,8 +69,8 @@ pub fn Stepper(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     #[cfg(feature = "stepper")]
-    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-        == PresentationMode::Native
+    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_stepper::Stepper>(presentation.get()))
+        == crate::presentation::PresentationMode::Native
     {
         let mut native = NativeStepper::builder()
             .value(value)

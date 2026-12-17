@@ -1,5 +1,6 @@
 #import "HostInternal.h"
 #import <nv/apple/text_layout.h>
+#include <nv/host/host_environment.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -104,6 +105,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
       (void)_session.set_gesture_settings(&gs);
     }
 #endif
+    [self _pushHostEnvironment];
     [self _syncIntrinsicSizeCallback];
     [self _installMemoryPressureObservers];
     [self _installTopLayerInput];
@@ -441,6 +443,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   }
   const BOOL measurerChanged = [self _registerPluginLeafMeasurer:plugin];
   [_reconciler registerTablePlugin:std::move(plugin)];
+  [self _pushHostEnvironment];
   if (_reconciler.mountedViewCount > 0u) { if (measurerChanged) [self renderFrame]; else [self syncNativeViewsFromHost]; }
 }
 
@@ -451,7 +454,20 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   }
   const BOOL measurerChanged = [self _registerLazyLeafMeasurer:descriptor.table_key fn:descriptor.leaf_measurer];
   [_reconciler registerLazyTablePlugin:descriptor];
+  [self _pushHostEnvironment];
   if (_reconciler.mountedViewCount > 0u) { if (measurerChanged) [self renderFrame]; else [self syncNativeViewsFromHost]; }
+}
+
+/// Reports this host's toolkit and every registered plugin's table to the runtime, which replays
+/// it to every app it attaches: controls choose their OS-native leaf only for declared tables.
+- (void)_pushHostEnvironment {
+#if TARGET_OS_OSX
+  constexpr uint32_t toolkit = NV_HOST_TOOLKIT_APPKIT;
+#else
+  constexpr uint32_t toolkit = NV_HOST_TOOLKIT_UIKIT;
+#endif
+  const std::vector<uint64_t> keys = [_reconciler registeredTableKeys];
+  (void)nv::host::push_host_environment(_session, toolkit, keys);
 }
 
 - (NSUInteger)registeredPluginCount { return _reconciler.registeredPluginCount; }

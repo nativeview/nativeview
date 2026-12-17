@@ -18,9 +18,7 @@ use nativeview_view::{
 
 #[cfg(feature = "slider")]
 use crate::components::native_slider::NativeSlider;
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
-};
+use crate::presentation::PresentationPolicy;
 
 use crate::components::control_chrome::{
     join_describedby, slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style,
@@ -73,8 +71,8 @@ pub fn Slider(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     #[cfg(feature = "slider")]
-    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-        == PresentationMode::Native
+    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_slider::Slider>(presentation.get()))
+        == crate::presentation::PresentationMode::Native
     {
         let mut native = NativeSlider::builder()
             .value(value)

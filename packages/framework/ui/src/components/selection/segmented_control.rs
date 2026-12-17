@@ -20,9 +20,7 @@ use crate::components::listbox::{
 };
 #[cfg(feature = "segmented-control")]
 use crate::components::native_segmented_control::NativeSegmentedControl;
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
-};
+use crate::presentation::PresentationPolicy;
 use crate::theme::use_theme;
 
 /// Adaptive segmented control for selecting one option from a small inline set.
@@ -48,8 +46,8 @@ pub fn SegmentedControl(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     #[cfg(feature = "segmented-control")]
-    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-        == PresentationMode::Native
+    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_segmented_control::SegmentedControl>(presentation.get()))
+        == crate::presentation::PresentationMode::Native
     {
         let mut native = NativeSegmentedControl::builder()
             .options(options)

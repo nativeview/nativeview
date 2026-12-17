@@ -18,8 +18,9 @@ use std::thread;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, HostServiceId, Key64, KeyEventInput, NodeId, NvLayoutRect,
-    NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId, TimestampUs,
+    encode_host_environment, EventBatchBuf, EventFlags, HostServiceId, Key64, KeyEventInput,
+    NodeId, NvLayoutRect, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId, TimestampUs,
+    NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_SKIA,
     NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_GUEST_ABI_VERSION,
     SERVICE_WINDOW,
 };
@@ -27,7 +28,8 @@ use nativeview_engine::Viewport;
 use nativeview_guest_wasm::manifest::{
     sha256_hex, ManifestLoader, ManifestLoaderConfig, TrustTier,
 };
-use nativeview_guest_wasm::{PermissionStore, WasmGuestApp, WasmGuestConfig};
+use nativeview_guest_wasm::{GuestExecutionMode, PermissionStore, WasmGuestApp, WasmGuestConfig};
+use nativeview_engine::RuntimeApp;
 use nativeview_tables::tables::core_tables_schema_hash;
 use nv_runtime::SurfaceRuntime;
 
@@ -586,4 +588,57 @@ fn milestone1_kitchen_sink_and_docs_site_wasm_guests_end_to_end() {
         .tick_ex(1.0 / 60.0, ks_now + 64)
         .expect("kitchen-sink insets tick");
     let _ = settle_to_idle("kitchen-sink Vector", &mut ks_rt, ks_now + 64);
+}
+
+/// Rows of table `name` in `rt`'s published scene.
+fn published_rows(rt: &SurfaceRuntime, table: &str) -> u32 {
+    let guard = rt.acquire_scene().expect("acquire_scene");
+    let view = guard.view();
+    if view.table_count == 0 || view.tables.is_null() {
+        return 0;
+    }
+    // SAFETY: `guard` holds the scene read lock for `table_count` table views.
+    let tables = unsafe { core::slice::from_raw_parts(view.tables, view.table_count as usize) };
+    let key = Key64::of(table).0;
+    tables
+        .iter()
+        .find(|t| (u64::from(t.key_lo) | (u64::from(t.key_hi) << 32)) == key)
+        .map_or(0, |t| t.row_count)
+}
+
+/// The Companion's path (`prepare_guest`): the guest is loaded and its first frame primed off the
+/// UI thread before it attaches, so the host's environment must reach it first. The docs site's
+/// language menu is then the host's native select under a native toolkit that declares
+/// `nv.select`, and stays drawn under Skia.
+#[test]
+fn primed_docs_guest_follows_the_host_environment() {
+    let guests = compiled_guests();
+    for (toolkit, native) in [(NV_HOST_TOOLKIT_APPKIT, true), (NV_HOST_TOOLKIT_SKIA, false)] {
+        let surface = SurfaceId::new(3, 0);
+        let mut rt = SurfaceRuntime::new(
+            surface,
+            Viewport { width: 1280.0, height: 800.0, scale_factor: 2.0 },
+        );
+        let keys = [Key64::of("nv.select").0, Key64::of("nv.segmented_control").0, Key64::of("nv.toggle").0];
+        let mut payload = Vec::new();
+        encode_host_environment(toolkit, &keys, &mut payload);
+        rt.push_host_event(HostServiceId(SERVICE_WINDOW), NV_EVENT_WINDOW_HOST_ENVIRONMENT, &payload)
+            .expect("push host environment");
+
+        let perms = Arc::new(PermissionStore::in_memory());
+        let mut cfg = WasmGuestConfig::new(surface, "http://127.0.0.1:8787", perms);
+        cfg.sanitizer.allow_local_dev = true;
+        cfg.execution_mode = GuestExecutionMode::DedicatedThread;
+        let mut guest = WasmGuestApp::load(&guests.docs_site, cfg).expect("load docs-site");
+        let state = rt.weak_ref().window_state_events().expect("window state");
+        assert!(!state.is_empty(), "the latched environment is offered to the unattached guest");
+        let _ = guest.dispatch_host_events(&state);
+        let route = [NvMapEntry { key: NvStrSlice::from_str("route"), value: NvValue::from_str("/docs") }];
+        // SAFETY: `route` string slices live for this synchronous call.
+        guest.prime_initial_frame(Some(unsafe { NvPropsRef::from_slice(&route) }));
+        rt.attach_app(Box::new(guest)).expect("attach docs guest");
+        let _ = settle_to_idle("docs-site /docs", &mut rt, 16);
+        let rows = published_rows(&rt, "nv.select");
+        assert_eq!(rows >= 1, native, "toolkit {toolkit}: nv.select rows {rows}");
+    }
 }

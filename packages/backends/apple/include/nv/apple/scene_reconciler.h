@@ -108,6 +108,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Registers (or replaces by `descriptor.table_key`) a lazy component plugin factory that is only
 /// materialized when a synced scene actually contains that table.
 - (void)registerLazyTablePlugin:(nv::apple::LazyPluginDescriptor)descriptor;
+/// The table key of every registered plugin (what this host realizes natively).
+- (std::vector<uint64_t>)registeredTableKeys;
 /// Number of registered vs materialized component plugins (diagnostics & tests).
 @property (nonatomic, readonly) NSUInteger registeredPluginCount;
 @property (nonatomic, readonly) NSUInteger materializedPluginCount;

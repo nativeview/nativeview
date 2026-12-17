@@ -17,9 +17,7 @@ use nativeview_view::{
 use crate::components::interactive::{use_instance_id, InteractionProps};
 #[cfg(feature = "time-picker")]
 use crate::components::native_time_picker::NativeTimePicker;
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
-};
+use crate::presentation::PresentationPolicy;
 use crate::theme::use_theme;
 
 fn format_time(t: Option<CalendarTime>, use_24h: bool) -> String {
@@ -80,8 +78,8 @@ pub fn TimePicker(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     #[cfg(feature = "time-picker")]
-    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-        == PresentationMode::Native
+    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_time_picker::TimePicker>(presentation.get()))
+        == crate::presentation::PresentationMode::Native
     {
         let mut native = NativeTimePicker::builder()
             .value(value)

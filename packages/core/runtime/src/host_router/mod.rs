@@ -289,6 +289,17 @@ impl RuntimeHostRouter {
         (dirtied, more)
     }
 
+    /// The latched `SERVICE_WINDOW` state (host environment, insets) as one host-event batch
+    /// (empty when the host pushed none), for an app prepared before it attaches.
+    pub fn window_state_events(&self) -> Vec<u8> {
+        let mut builder = NvHostEventBatchBuilder::new();
+        self.shared.window_latch.write_current_into(&mut builder);
+        if builder.is_empty() {
+            return Vec::new();
+        }
+        builder.into_bytes()
+    }
+
     /// Number of currently in-flight async `Pending` requests tracked by this router.
     #[inline]
     pub fn in_flight_count(&self) -> usize {

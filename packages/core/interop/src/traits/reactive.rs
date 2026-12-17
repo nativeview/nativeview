@@ -17,9 +17,10 @@ use nativeview_reactive::{
 pub use super::window::{
     decode_keyboard_insets_payload, decode_safe_area_insets_payload, WindowTraitDispatch,
 };
-use super::window::{dispatch_window_inset_records, WindowInsetSink};
+use super::window::{dispatch_window_records, WindowEventSink};
 use super::{
-    BuiltinTraitSlot, KeyboardInsets, SafeAreaInsets, TraitEnvironment, TraitKey, TraitOverrides,
+    BuiltinTraitSlot, HostToolkit, KeyboardInsets, RealizedTables, SafeAreaInsets,
+    TraitEnvironment, TraitKey, TraitOverrides,
     TraitStore, ViewportChangeMask, BUILTIN_TRAIT_COUNT,
 };
 
@@ -400,10 +401,10 @@ pub fn use_environment() -> TraitEnvironment {
 }
 
 // ---------------------------------------------------------------------------
-// Zero-allocation canonical SERVICE_WINDOW inset event dispatch
+// Canonical SERVICE_WINDOW event dispatch
 // ---------------------------------------------------------------------------
 
-impl WindowInsetSink for ReactiveTraitStore {
+impl WindowEventSink for ReactiveTraitStore {
     #[inline]
     fn set_keyboard_insets(&self, insets: KeyboardInsets) -> bool {
         self.set::<KeyboardInsets>(insets)
@@ -413,14 +414,26 @@ impl WindowInsetSink for ReactiveTraitStore {
     fn set_safe_area_insets(&self, insets: SafeAreaInsets) -> bool {
         self.set::<SafeAreaInsets>(insets)
     }
+
+    fn set_host_environment(&self, toolkit: HostToolkit, tables: RealizedTables) -> bool {
+        if self.peek::<HostToolkit>() == toolkit && self.peek::<RealizedTables>() == tables {
+            return false;
+        }
+        // One batch, so no control re-resolves against a new toolkit with the old tables.
+        let mut overrides = TraitOverrides::new();
+        overrides.set::<HostToolkit>(toolkit);
+        overrides.set::<RealizedTables>(tables);
+        self.apply_overrides(&overrides);
+        true
+    }
 }
 
-/// Scans `batch` with zero heap allocations, updating `traits` directly for canonical
-/// `SERVICE_WINDOW` inset push records (`KeyboardInsets`, `SafeAreaInsets`).
+/// Scans `batch`, updating `traits` directly for canonical `SERVICE_WINDOW` push records
+/// (insets and the host environment).
 #[inline]
-pub fn dispatch_window_inset_events(
+pub fn dispatch_window_events(
     batch: &[u8],
     traits: &ReactiveTraitStore,
 ) -> Option<WindowTraitDispatch> {
-    dispatch_window_inset_records(batch, traits)
+    dispatch_window_records(batch, traits)
 }

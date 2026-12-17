@@ -502,6 +502,12 @@ impl SurfaceRuntimeRef {
         self.surface_id
     }
 
+    /// The host's latched window state as a host-event batch, for a guest prepared off-thread
+    /// before it attaches (see [`RuntimeHostRouter::window_state_events`]).
+    pub fn window_state_events(&self) -> Result<Vec<u8>, RuntimeError> {
+        Ok(self.upgrade()?.host_router.window_state_events())
+    }
+
     /// Returns `true` if the underlying [`SurfaceRuntime`] is still alive and unpoisoned.
     #[inline]
     #[must_use]

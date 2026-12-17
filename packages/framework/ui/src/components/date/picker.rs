@@ -15,7 +15,7 @@ use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
     View,
 };
-use crate::presentation::{use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy};
+use crate::presentation::PresentationPolicy;
 
 use crate::components::date_picker_calendar::{
     dp_label_view, dp_pos, render_calendar_dialog, resolve_dp, CalendarCallbacks,
@@ -66,8 +66,8 @@ pub fn DatePicker(
 ) -> impl View {
     #[cfg(feature = "date-picker")]
     if disabled_dates.is_none()
-        && untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-            == PresentationMode::Native
+        && untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_date_picker::DatePicker>(presentation.get()))
+            == crate::presentation::PresentationMode::Native
     {
         let mut n = crate::components::native_date_picker::NativeDatePicker::builder()
             .value(value).min_date(min_date).max_date(max_date).disabled(disabled)

@@ -6,11 +6,13 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nativeview_abi::{NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
+use nativeview_abi::{NvMapEntry, NvPropsRef, NvStrSlice, NvValue};
 use nativeview_guest_wasm::{
     GuestExecutionMode, GuestTrapState, LoadedGuestBundle, OriginId, OriginPolicyConfig,
     PermissionStore, TrustTier, WasmGuestApp, WasmGuestConfig, WasmGuestLimits,
 };
+
+use nv_runtime::{RuntimeApp, SurfaceRuntimeRef};
 
 use crate::storage::{trust_tier_to_u8, OriginRecord, RecentAppEntry, RecentPairEntry};
 use crate::ui::create_error_recovery_app;
@@ -89,7 +91,7 @@ impl CompanionController {
         let cache_dir = self.config.data_root.as_ref().map(|r| r.join("cache"));
         let guest = prepare_guest(
             &bundle,
-            primary.surface_id(),
+            &primary,
             self.config.guest_limits,
             self.config.allow_local_dev,
             Arc::clone(&self.permissions),
@@ -202,12 +204,13 @@ impl CompanionController {
 /// Prepares a host-independent guest VM without attaching it to a UI surface.
 pub(super) fn prepare_guest(
     bundle: &LoadedGuestBundle,
-    surface_id: SurfaceId,
+    primary: &SurfaceRuntimeRef,
     limits: WasmGuestLimits,
     allow_local_dev: bool,
     permissions: Arc<PermissionStore>,
     cache_dir: Option<&Path>,
 ) -> Result<WasmGuestApp, CompanionError> {
+    let surface_id = primary.surface_id();
     let mut guest_cfg = WasmGuestConfig::new(
         surface_id,
         bundle.canonical_origin.clone(),
@@ -248,6 +251,12 @@ pub(super) fn prepare_guest(
     };
 
     let mut guest = WasmGuestApp::load(&bundle.wasm_bytes, guest_cfg).map_err(CompanionError::from)?;
+    // The host's environment (toolkit, realized tables) and insets reach the guest before its
+    // first frame: controls choose native or drawn rendering when they mount.
+    let window_state = primary.window_state_events().map_err(CompanionError::from)?;
+    if !window_state.is_empty() {
+        let _ = guest.dispatch_host_events(&window_state);
+    }
     // Deliver initial `route` prop (§5.1) and eagerly render + sanitize the first NV02 keyframe
     // off the UI thread so attaching on the UI thread is instant.
     let route_val = NvValue::str(NvStrSlice::from_str(&bundle.route_path));

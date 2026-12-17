@@ -16,9 +16,7 @@ use nativeview_view::{
 
 #[cfg(feature = "select")]
 use crate::components::native_select::NativeSelect;
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
-};
+use crate::presentation::PresentationPolicy;
 
 use crate::components::control_chrome::join_describedby;
 use crate::components::form_view::use_choice_form_value;
@@ -59,8 +57,8 @@ pub fn Select(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     #[cfg(feature = "select")]
-    if untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-        == PresentationMode::Native
+    if untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_select::Select>(presentation.get()))
+        == crate::presentation::PresentationMode::Native
     {
         let label_copy = label.into_copy();
         let a11y_copy = accessibility_label.into_copy();

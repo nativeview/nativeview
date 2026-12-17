@@ -73,7 +73,7 @@ fn typed_style_surface_and_merge_preserve_unset_base_fields() {
         Some((Overflow::Auto, Overflow::Hidden))
     );
     assert_eq!(merged.flex_wrap, Some(FlexWrap::Wrap));
-    assert_eq!(merged.font_family.as_deref(), Some("monospace"));
+    assert_eq!(merged.extra().and_then(|e| e.font_family.as_deref()), Some("monospace"));
     assert_eq!(merged.line_height, Some(Length::percent(150.0)));
     assert_eq!(merged.white_space, Some(WhiteSpace::PreWrap));
     assert_eq!(merged.overflow_wrap, Some(OverflowWrap::BreakWord));

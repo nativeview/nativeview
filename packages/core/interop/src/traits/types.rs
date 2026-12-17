@@ -2,6 +2,12 @@
 //! `ContainerSize`, `Orientation`, `PointerKind`, `ColorScheme`, `UiDensity`, `Locale`) and
 //! primitive marker keys.
 
+use nativeview_abi::{
+    NV_HOST_TOOLKIT_ANDROID_COMPOSE, NV_HOST_TOOLKIT_ANDROID_VIEWS, NV_HOST_TOOLKIT_APPKIT,
+    NV_HOST_TOOLKIT_FLUTTER, NV_HOST_TOOLKIT_GTK, NV_HOST_TOOLKIT_HEADLESS, NV_HOST_TOOLKIT_QT,
+    NV_HOST_TOOLKIT_SKIA, NV_HOST_TOOLKIT_SWIFTUI, NV_HOST_TOOLKIT_UIKIT, NV_HOST_TOOLKIT_WEB_DOM,
+    NV_HOST_TOOLKIT_WIN32, NV_HOST_TOOLKIT_WINUI_FABRIC,
+};
 use std::fmt;
 
 pub use super::platform::{
@@ -47,33 +53,59 @@ pub enum DeviceFormFactor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum HostToolkit {
     /// Native View Engine GPU Skia renderer.
-    Skia = 0,
+    Skia = NV_HOST_TOOLKIT_SKIA as u8,
     /// macOS AppKit host.
-    AppKit = 1,
+    AppKit = NV_HOST_TOOLKIT_APPKIT as u8,
     /// iOS / tvOS UIKit host.
-    UiKit = 2,
+    UiKit = NV_HOST_TOOLKIT_UIKIT as u8,
     /// Windows Win32 host.
-    Win32 = 3,
+    Win32 = NV_HOST_TOOLKIT_WIN32 as u8,
     /// Windows WinUI / Fabric host.
-    WinUiFabric = 4,
+    WinUiFabric = NV_HOST_TOOLKIT_WINUI_FABRIC as u8,
     /// Android Jetpack Compose host.
-    AndroidCompose = 5,
+    AndroidCompose = NV_HOST_TOOLKIT_ANDROID_COMPOSE as u8,
     /// Android classic View system host.
-    AndroidViews = 6,
+    AndroidViews = NV_HOST_TOOLKIT_ANDROID_VIEWS as u8,
     /// Qt Widgets / Quick host.
-    Qt = 7,
+    Qt = NV_HOST_TOOLKIT_QT as u8,
     /// GTK4 Linux host.
-    Gtk = 8,
+    Gtk = NV_HOST_TOOLKIT_GTK as u8,
     /// Apple SwiftUI host.
-    SwiftUi = 9,
+    SwiftUi = NV_HOST_TOOLKIT_SWIFTUI as u8,
     /// Flutter engine host.
-    Flutter = 10,
+    Flutter = NV_HOST_TOOLKIT_FLUTTER as u8,
     /// Browser DOM host.
-    WebDom = 11,
+    WebDom = NV_HOST_TOOLKIT_WEB_DOM as u8,
     /// Headless / offscreen test host.
     #[default]
-    Headless = 12,
+    Headless = NV_HOST_TOOLKIT_HEADLESS as u8,
 }
+
+impl HostToolkit {
+    /// Every toolkit, in `NV_HOST_TOOLKIT_*` order.
+    pub const ALL: [Self; 13] = [
+        Self::Skia,
+        Self::AppKit,
+        Self::UiKit,
+        Self::Win32,
+        Self::WinUiFabric,
+        Self::AndroidCompose,
+        Self::AndroidViews,
+        Self::Qt,
+        Self::Gtk,
+        Self::SwiftUi,
+        Self::Flutter,
+        Self::WebDom,
+        Self::Headless,
+    ];
+
+    /// The toolkit for an `NV_HOST_TOOLKIT_*` value (`None` for unknown values).
+    #[inline]
+    pub const fn from_raw(raw: u32) -> Option<Self> {
+        if raw < Self::ALL.len() as u32 { Some(Self::ALL[raw as usize]) } else { None }
+    }
+}
+
 
 /// Responsive layout breakpoint class (horizontal or vertical).
 ///

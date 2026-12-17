@@ -46,6 +46,14 @@ class TablePluginRegistry {
     return insert_entry(desc.table_key, desc.priority, nullptr, desc.factory, desc.ctx);
   }
 
+  /// The table key of every registered plugin, eager or lazy (what this host realizes).
+  [[nodiscard]] std::vector<uint64_t> table_keys() const {
+    std::vector<uint64_t> keys;
+    keys.reserve(entries_.size());
+    for (const RegisteredComponent &entry : entries_) keys.push_back(entry.key);
+    return keys;
+  }
+
   void bind(const nv::host::SceneReader &scene) noexcept {
     const bool rebuild = !bound_ || bound_epoch_ != scene.scene_epoch() ||
                          bound_table_count_ != scene.table_count() || bound_revision_ != revision_;

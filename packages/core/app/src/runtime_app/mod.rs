@@ -17,11 +17,11 @@ use nativeview_engine::{
     StateSaveOutcome, StoreBackend, WakeBridge, WakeCallback,
 };
 use nativeview_interop::traits::reactive::{
-    dispatch_window_inset_events, provide_root_trait_store_in_scope, ReactiveTraitStore,
+    dispatch_window_events, provide_root_trait_store_in_scope, ReactiveTraitStore,
 };
 use nativeview_interop::traits::{
-    ContainerSize, HighContrast, KeyboardInsets, SafeAreaInsets, ScaleFactor, TextScale,
-    TraitStore,
+    ContainerSize, HighContrast, HostToolkit, KeyboardInsets, RealizedTables, SafeAreaInsets,
+    ScaleFactor, TextScale, TraitStore, WindowEventSink,
 };
 use nativeview_reactive::{
     in_scope, provide_context_in_scope, HydrationReport, ScopeId, SlabConflictPolicy, SnapshotError,
@@ -72,7 +72,7 @@ impl ReactiveRuntimeApp {
             in_scope(ScopeId::ROOT, || {
                 let props = HostProps::new_reactive(ScopeId::ROOT);
                 let cmds = HostCommands::new_reactive(ScopeId::ROOT);
-                let traits = ReactiveTraitStore::new_root(TraitStore::new());
+                let traits = ReactiveTraitStore::new_root(TraitStore::for_current_host());
                 let direct_host = DirectHostHandle::new_in_scope(ScopeId::ROOT);
                 provide_context_in_scope(ScopeId::ROOT, props.clone());
                 provide_context_in_scope(ScopeId::ROOT, event_emitter.clone());
@@ -266,7 +266,7 @@ impl ReactiveRuntimeApp {
     }
 
     /// Transfers live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, `ColorScheme`,
-    /// `HighContrast`, unset viewport `ContainerSize`/`SizeClass`, bound `NvDirectHostEnv`, and
+    /// `HighContrast`, the host environment (`HostToolkit`, `RealizedTables`), unset viewport `ContainerSize`/`SizeClass`, bound `NvDirectHostEnv`, and
     /// retained `DirectEventBus` snapshots) from `prev` into this freshly built app before mount
     /// so state-restore rebuilds preserve host bindings cleanly without aliasing `NvDirectHostEnv`.
     pub fn inherit_host_state_from(&mut self, prev: &mut Self) {
@@ -278,6 +278,8 @@ impl ReactiveRuntimeApp {
         let valid_vp = |c: ContainerSize| c.width.is_finite() && c.height.is_finite() && c.width > 0.0 && c.height > 0.0;
         let scheme = prev.traits.peek::<ColorScheme>();
         let hc = prev.traits.peek::<HighContrast>();
+        let toolkit = prev.traits.peek::<HostToolkit>();
+        let tables = prev.traits.peek::<RealizedTables>();
         let traits = &self.traits;
         self.surface.run_in_runtime(|| {
             traits.set::<KeyboardInsets>(kb);
@@ -288,20 +290,21 @@ impl ReactiveRuntimeApp {
             }
             traits.set::<ColorScheme>(scheme);
             traits.set::<HighContrast>(hc);
+            traits.set_host_environment(toolkit, tables);
         });
         self.direct_host.take_env_from(&prev.direct_host);
         self.direct_events.copy_retained_from(&prev.direct_events);
     }
 
-    /// Scans `batch` for canonical `SERVICE_WINDOW` inset push records (`KeyboardInsets`,
-    /// `SafeAreaInsets`), updating `self.traits()` and returning `(insets_changed, has_other)`.
-    pub fn dispatch_window_inset_events(&self, batch: &[u8]) -> (bool, bool) {
+    /// Scans `batch` for canonical `SERVICE_WINDOW` push records (insets, host environment),
+    /// updating `self.traits()` and returning `(traits_changed, has_other)`.
+    pub fn dispatch_window_events(&self, batch: &[u8]) -> (bool, bool) {
         if batch.is_empty() {
             return (false, false);
         }
         let traits = &self.traits;
         self.surface.run_in_runtime(|| {
-            match dispatch_window_inset_events(batch, traits) {
+            match dispatch_window_events(batch, traits) {
                 Some(d) => (d.any_trait_changed, d.has_other_records),
                 None => (false, true),
             }

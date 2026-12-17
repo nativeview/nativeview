@@ -90,7 +90,7 @@ impl NetworkLoads {
                     }
                     let guest = prepare_guest(
                         &bundle,
-                        job.primary.surface_id(),
+                        &job.primary,
                         job.limits,
                         job.allow_local_dev,
                         job.permissions,

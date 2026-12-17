@@ -94,6 +94,83 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS: u32 = 1 << 1;
     /// `KeyboardInsets` flag: OS already shrinks the window above the keyboard (`adjustResize`).
     pub const NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE: u32 = 1 << 2;
+    /// `NV_SERVICE_WINDOW` push event describing what the host renders with: an
+    /// `NV_HOST_ENVIRONMENT_HEADER_BYTES` little-endian header (`host_toolkit: u32` =
+    /// `NV_HOST_TOOLKIT_*`, `table_count: u32`) followed by `table_count` little-endian `u64` keys
+    /// (`NV_TABLE_*_KEY`) of the node tables the host realizes. The runtime keeps the latest one and
+    /// replays it to every app that attaches.
+    pub const NV_EVENT_WINDOW_HOST_ENVIRONMENT: u32 = 3;
+    /// Byte length of the `NV_EVENT_WINDOW_HOST_ENVIRONMENT` header (`u32 + u32`).
+    pub const NV_HOST_ENVIRONMENT_HEADER_BYTES: u32 = 8;
+    /// Most table keys one `NV_EVENT_WINDOW_HOST_ENVIRONMENT` payload may carry.
+    pub const NV_HOST_ENVIRONMENT_MAX_TABLES: u32 = 128;
+    /// Host toolkit: NV's GPU Skia renderer.
+    pub const NV_HOST_TOOLKIT_SKIA: u32 = 0;
+    /// Host toolkit: macOS AppKit.
+    pub const NV_HOST_TOOLKIT_APPKIT: u32 = 1;
+    /// Host toolkit: iOS / iPadOS / tvOS UIKit.
+    pub const NV_HOST_TOOLKIT_UIKIT: u32 = 2;
+    /// Host toolkit: Windows Win32.
+    pub const NV_HOST_TOOLKIT_WIN32: u32 = 3;
+    /// Host toolkit: Windows WinUI / Fabric.
+    pub const NV_HOST_TOOLKIT_WINUI_FABRIC: u32 = 4;
+    /// Host toolkit: Android Jetpack Compose.
+    pub const NV_HOST_TOOLKIT_ANDROID_COMPOSE: u32 = 5;
+    /// Host toolkit: Android classic View system.
+    pub const NV_HOST_TOOLKIT_ANDROID_VIEWS: u32 = 6;
+    /// Host toolkit: Qt.
+    pub const NV_HOST_TOOLKIT_QT: u32 = 7;
+    /// Host toolkit: GTK4.
+    pub const NV_HOST_TOOLKIT_GTK: u32 = 8;
+    /// Host toolkit: Apple SwiftUI.
+    pub const NV_HOST_TOOLKIT_SWIFTUI: u32 = 9;
+    /// Host toolkit: Flutter.
+    pub const NV_HOST_TOOLKIT_FLUTTER: u32 = 10;
+    /// Host toolkit: browser DOM.
+    pub const NV_HOST_TOOLKIT_WEB_DOM: u32 = 11;
+    /// Host toolkit: headless / offscreen (also the value before any host reported one).
+    pub const NV_HOST_TOOLKIT_HEADLESS: u32 = 12;
+}
+
+/// Encodes an `NV_EVENT_WINDOW_HOST_ENVIRONMENT` payload into `out` (cleared first). Keys past
+/// `NV_HOST_ENVIRONMENT_MAX_TABLES` are dropped.
+pub fn encode_host_environment(host_toolkit: u32, table_keys: &[u64], out: &mut Vec<u8>) {
+    let keys = &table_keys[..table_keys.len().min(NV_HOST_ENVIRONMENT_MAX_TABLES as usize)];
+    out.clear();
+    out.reserve(NV_HOST_ENVIRONMENT_HEADER_BYTES as usize + keys.len() * 8);
+    out.extend_from_slice(&host_toolkit.to_le_bytes());
+    out.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+    for key in keys {
+        out.extend_from_slice(&key.to_le_bytes());
+    }
+}
+
+/// A validated `NV_EVENT_WINDOW_HOST_ENVIRONMENT` payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostEnvironmentRef<'a> {
+    /// `NV_HOST_TOOLKIT_*` value as sent (unknown values are the reader's to reject).
+    pub host_toolkit: u32,
+    keys: &'a [u8],
+}
+
+impl<'a> HostEnvironmentRef<'a> {
+    /// Validates `payload`: exact length for its `table_count`, at most
+    /// `NV_HOST_ENVIRONMENT_MAX_TABLES` keys.
+    pub fn parse(payload: &'a [u8]) -> Option<Self> {
+        let header = NV_HOST_ENVIRONMENT_HEADER_BYTES as usize;
+        let head = payload.get(..header)?;
+        let host_toolkit = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+        let count = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+        if count > NV_HOST_ENVIRONMENT_MAX_TABLES || payload.len() != header + count as usize * 8 {
+            return None;
+        }
+        Some(Self { host_toolkit, keys: &payload[header..] })
+    }
+
+    /// The realized table keys in payload order.
+    pub fn table_keys(&self) -> impl ExactSizeIterator<Item = u64> + 'a {
+        self.keys.chunks_exact(8).map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+    }
 }
 
 /// Core runtime control service ID for the `NvChannelBus` pub/sub channel service (`0x0001`).

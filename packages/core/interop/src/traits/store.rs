@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey, BUILTIN_TRAIT_COUNT};
 use super::environment::{TraitEnvironment, TraitOverrides};
-use super::types::{ContainerSize, SizeClass, VerticalSizeClass, ViewportOrientation};
+use super::types::{ContainerSize, HostToolkit, SizeClass, VerticalSizeClass, ViewportOrientation};
 
 /// Summary of which discrete viewport traits changed during [`TraitStore::update_viewport`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,6 +61,13 @@ impl TraitStore {
     /// Creates a [`TraitStore`] seeded with default [`TraitEnvironment`] values.
     pub fn new() -> Self {
         Self::from_environment(TraitEnvironment::default())
+    }
+
+    /// The root store of a running surface: [`PlatformOs::runtime`] (the target OS, or the OS a
+    /// guest's host reported) with its input defaults, and an unknown toolkit until the host
+    /// reports its environment (`NV_EVENT_WINDOW_HOST_ENVIRONMENT`).
+    pub fn for_current_host() -> Self {
+        Self::from_builtins(BuiltinTraits::for_current_host(HostToolkit::Headless))
     }
 
     /// Creates a [`TraitStore`] seeded with `builtins`.

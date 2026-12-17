@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native controls follow the host (host environment)
+
+- Before this, no host told the runtime what it was: every surface started with `PlatformOs::Unknown` / `HostToolkit::Headless`, so `PresentationPolicy::ADAPTIVE` drew every control itself on every host (the docs site's language menu and settings controls on macOS included).
+- `NV_EVENT_WINDOW_HOST_ENVIRONMENT` (`NV_SERVICE_WINDOW`): the host's toolkit (`NV_HOST_TOOLKIT_*`) and the node tables it realizes. The runtime keeps the latest report next to the window insets and replays it to every app it attaches, before the first render; `SurfaceRuntimeRef::window_state_events` hands it to a Companion guest before its first frame is primed off the UI thread.
+- Root trait stores start from the runtime's OS (`TraitStore::for_current_host`); the report sets `HostToolkit` and the new `RealizedTables` trait in one batch, and rebuilt apps inherit both.
+- Controls with an OS-native leaf (`Select`, `SegmentedControl`, `Switch`, `Checkbox`, `Slider`, `Stepper`, `Button`, `DatePicker`, `TimePicker`, `ContextMenu`) resolve through `use_leaf_presentation_mode::<Table>`: native only for a table the host declared; no report draws them (fail closed).
+- Apple (AppKit / UIKit) reports its toolkit and plugin tables at session start and after every plugin registration (`nv/host/host_environment.hpp` is the shared C++ encoder). Verified headless on AppKit: the docs language menu is an `NSPopUpButton`.
+- Tests: runtime latch (dedup, invalid payloads, replay order, guest snapshot), docs site through `SurfaceRuntime` (before / after attach, re-attach, Skia, missing leaf, no report), the primed docs guest (fails without the pre-prime delivery), `nativeview-ui` presentation with a real `ReactiveRuntimeApp`. The `nativeview-ui` `suite` test target compiles again (stale `try_row::<*Value>` and `TypedStyle` field reads).
+
 ## Content transitions: rolling digits (`TransitionText`)
 
 - `nativeview_motion::content`: `ContentTransition` (`numeric()` rolls changed digits up or down, `interpolate()` fades changed characters in place, `opacity()` cross-fades the whole text, `identity()`), with spring or curve timing, a stagger from the right (35 ms) and `NumericDirection::{Auto, Up, Down}`; `Auto` compares the values passed with `.value(..)`, else the digits (`counts_up`).

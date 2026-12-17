@@ -8,7 +8,7 @@ use nativeview_abi::{
 };
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::{AppFrame, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge};
-use nativeview_interop::traits::reactive::dispatch_window_inset_events;
+use nativeview_interop::traits::reactive::dispatch_window_events;
 use nativeview_reactive::{in_scope, ScopeId};
 use nativeview_store::NodeStore;
 
@@ -195,7 +195,7 @@ impl RuntimeApp for ReactiveRuntimeApp {
         }
         let traits = &self.traits;
         self.surface.run_in_runtime(|| {
-            dispatch_window_inset_events(batch, traits).is_some_and(|d| d.any_trait_changed)
+            dispatch_window_events(batch, traits).is_some_and(|d| d.any_trait_changed)
         })
     }
 

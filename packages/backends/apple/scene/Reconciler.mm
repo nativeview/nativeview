@@ -146,6 +146,7 @@ using host::SceneTables;
 - (void)notifyMemoryPressure:(NvMemoryPressureLevel)level { _adapter.prealloc.drain(_adapter.views, true); _adapter.plugins.notify_memory_pressure(level); }
 - (void)forceResync { _tree.force_resync(); }
 - (void)registerTablePlugin:(std::shared_ptr<ComponentPlugin>)plugin { _adapter.register_plugin(std::move(plugin)); }
+- (std::vector<uint64_t>)registeredTableKeys { return _adapter.registered_table_keys(); }
 - (void)registerLazyTablePlugin:(apple::LazyPluginDescriptor)descriptor { _adapter.register_lazy_plugin(descriptor); }
 - (NSUInteger)registeredPluginCount { return _adapter.plugins.registered_count(); }
 - (NSUInteger)materializedPluginCount { return _adapter.plugins.materialized_count(); }

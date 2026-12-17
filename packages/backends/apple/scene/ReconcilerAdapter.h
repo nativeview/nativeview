@@ -143,6 +143,7 @@ struct NvAppleAdapter {
   void register_lazy_plugin(apple::LazyPluginDescriptor desc) {
     if (plugins.add_lazy(desc) && tree != nullptr) tree->force_resync();
   }
+  [[nodiscard]] std::vector<uint64_t> registered_table_keys() const { return plugins.table_keys(); }
 
   void begin_sync(const SceneReader &s, bool incremental) {
     ensure_containers();

@@ -570,13 +570,13 @@ fn KeyboardAvoidingApp() -> impl View {
 /// window-environment source included) uses: encode, then dispatch into the trait store.
 fn push_keyboard_insets(h: &mut UiHarness, store: &ReactiveTraitStore, kb: KeyboardInsets) {
     use nativeview_abi::{encode_single_push_into, NV_EVENT_WINDOW_KEYBOARD_INSETS, SERVICE_WINDOW};
-    use nativeview_interop::traits::dispatch_window_inset_records;
+    use nativeview_interop::traits::dispatch_window_records;
 
     let mut buf = [0u8; 64];
     let batch = encode_single_push_into(&mut buf, SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &kb.to_le_bytes())
         .expect("keyboard batch fits");
     h.surface.in_root_scope(|| {
-        let out = dispatch_window_inset_records(batch, store).expect("canonical batch");
+        let out = dispatch_window_records(batch, store).expect("canonical batch");
         assert!(out.any_trait_changed && !out.has_other_records);
     });
     h.render();

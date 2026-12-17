@@ -58,5 +58,5 @@ fn theme_context_bridge_toast_queue_and_typed_style_invariants() {
     assert_eq!(st.style().border_color, ColorRgba::TRANSPARENT);
     assert_eq!(st.style().border_radius, 8.0);
     assert_eq!(st.style().opacity, 1.0);
-    assert_eq!(st.box_shadows.as_deref(), Some(&[][..]));
+    assert_eq!(st.extra().and_then(|e| e.box_shadows.as_deref()), Some(&[][..]));
 }

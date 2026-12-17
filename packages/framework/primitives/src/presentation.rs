@@ -7,7 +7,8 @@
 //! like CSS media queries), with zero heap allocations.
 
 use nativeview_interop::traits::{
-    use_trait, DeviceFormFactor, HostToolkit, PlatformOs, PointerKind, SizeClass, TraitEnvironment,
+    use_trait, DeviceFormFactor, HostToolkit, PlatformOs, PointerKind, RealizedTables, SizeClass,
+    TraitEnvironment,
 };
 use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
 use nativeview_view::{component, AnyView, Prop, View};
@@ -487,6 +488,28 @@ pub fn use_presentation_mode(
 ) -> PresentationMode {
     let policy = override_policy.unwrap_or_else(use_presentation_policy);
     policy.resolve_live().with_capabilities(caps)
+}
+
+/// [`use_presentation_mode`] for a control whose OS-native leaf is the node table `T`.
+///
+/// The leaf is offered only when the host declared `T` in its `NV_EVENT_WINDOW_HOST_ENVIRONMENT`
+/// ([`RealizedTables`]): a host without the leaf, or one that reported nothing (headless, SSR,
+/// not yet attached), gets the control's own drawing (or its native popup) instead of a node
+/// nothing renders.
+#[inline]
+pub fn use_leaf_presentation_mode<T: nativeview_store::NvTable>(
+    override_policy: Option<PresentationPolicy>,
+) -> PresentationMode {
+    let native_leaf = use_trait::<RealizedTables>()
+        .realizes(T::DESC.key.0)
+        .unwrap_or(false);
+    use_presentation_mode(
+        override_policy,
+        PresentationCaps {
+            native_leaf,
+            native_popup: true,
+        },
+    )
 }
 
 #[cfg(test)]

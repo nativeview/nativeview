@@ -565,7 +565,7 @@ impl NvApp for StudioWorkspaceModule {
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
         if !batch.is_empty() {
-            let (insets_changed, has_other) = self.app.dispatch_window_inset_events(batch);
+            let (insets_changed, has_other) = self.app.dispatch_window_events(batch);
             if !has_other {
                 return insets_changed;
             }

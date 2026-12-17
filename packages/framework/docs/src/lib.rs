@@ -172,7 +172,7 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
     if let Some(store) = use_trait_store() {
         let _ = store.set::<TextScale>(initial_scale);
     } else {
-        let mut ts = TraitStore::new();
+        let mut ts = TraitStore::for_current_host();
         let _ = ts.set::<TextScale>(initial_scale);
         provide_root_trait_store(ReactiveTraitStore::new(ts));
     }

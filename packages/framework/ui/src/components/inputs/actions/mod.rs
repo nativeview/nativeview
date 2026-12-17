@@ -20,9 +20,7 @@ use nativeview_view::{AnyView, Show};
 use nativeview_view::{component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View};
 
 #[cfg(feature = "button")]
-use crate::presentation::{
-    use_presentation_mode, PresentationCaps, PresentationMode, PresentationPolicy,
-};
+use crate::presentation::PresentationPolicy;
 #[cfg(feature = "button")]
 use crate::components::interactive::with_pressable_states;
 #[cfg(feature = "button")]
@@ -101,8 +99,8 @@ pub fn Button(
     let label_copy = label.into_copy();
     let has_label = untrack(|| label_copy.get().is_some());
     if has_label
-        && untrack(|| use_presentation_mode(presentation.get(), PresentationCaps::ALL))
-            == PresentationMode::Native
+        && untrack(|| crate::presentation::use_leaf_presentation_mode::<nativeview_button::Button>(presentation.get()))
+            == crate::presentation::PresentationMode::Native
     {
         let native_label = TextProp::Derived(Box::new(move || {
             label_copy.get().unwrap_or(std::borrow::Cow::Borrowed(""))

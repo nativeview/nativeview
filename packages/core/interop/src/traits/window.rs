@@ -1,14 +1,16 @@
-//! Zero-allocation decoding and dispatch helpers for canonical `SERVICE_WINDOW` inset push
-//! events (`KeyboardInsets`, `SafeAreaInsets`).
+//! Decoding and dispatch of canonical `SERVICE_WINDOW` push events: insets (`KeyboardInsets`,
+//! `SafeAreaInsets`, zero allocations) and the host environment (`HostToolkit`,
+//! `RealizedTables`).
 
 use nativeview_abi::codec::{ByteReader, NvDecode};
 use nativeview_abi::{
-    finite_non_neg_f32, NvHostEventBatchRef, NvHostEventKind, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+    finite_non_neg_f32, HostEnvironmentRef, NvHostEventBatchRef, NvHostEventKind,
+    NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
     NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_WINDOW_KEYBOARD_INSETS_BYTES,
     NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
-use super::{KeyboardInsets, SafeAreaInsets};
+use super::{HostToolkit, KeyboardInsets, RealizedTables, SafeAreaInsets};
 
 /// Decodes an 8-byte little-endian `NV_EVENT_WINDOW_KEYBOARD_INSETS` payload into a sanitized
 /// [`KeyboardInsets`] value (`None` when `payload.len() != 8`).
@@ -41,28 +43,38 @@ pub fn decode_safe_area_insets_payload(payload: &[u8]) -> Option<SafeAreaInsets>
     Some(SafeAreaInsets::new(top, right, bottom, left))
 }
 
-/// Summary of scanning one canonical `NvHostEventBatch` for window-inset trait records.
+/// Decodes an `NV_EVENT_WINDOW_HOST_ENVIRONMENT` payload (`None` when malformed or the toolkit
+/// is unknown).
+pub fn decode_host_environment_payload(payload: &[u8]) -> Option<(HostToolkit, RealizedTables)> {
+    let env = HostEnvironmentRef::parse(payload)?;
+    let toolkit = HostToolkit::from_raw(env.host_toolkit)?;
+    Some((toolkit, RealizedTables::from_keys(env.table_keys())))
+}
+
+/// Summary of scanning one canonical `NvHostEventBatch` for window trait records.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WindowTraitDispatch {
-    /// `true` iff at least one window-inset trait value changed in the target trait store.
+    /// `true` iff at least one window trait value changed in the target trait store.
     pub any_trait_changed: bool,
-    /// `true` iff the batch contained any non-window-inset record requiring host-services routing.
+    /// `true` iff the batch contained any non-window record requiring host-services routing.
     pub has_other_records: bool,
 }
 
-/// Target store receiving decoded `SERVICE_WINDOW` inset updates (`KeyboardInsets`, `SafeAreaInsets`).
-pub trait WindowInsetSink {
+/// Target store receiving decoded `SERVICE_WINDOW` updates.
+pub trait WindowEventSink {
     /// Applies updated [`KeyboardInsets`], returning `true` if the stored value changed.
     fn set_keyboard_insets(&self, insets: KeyboardInsets) -> bool;
     /// Applies updated [`SafeAreaInsets`], returning `true` if the stored value changed.
     fn set_safe_area_insets(&self, insets: SafeAreaInsets) -> bool;
+    /// Applies the host's toolkit and realized tables together, returning `true` if either changed.
+    fn set_host_environment(&self, toolkit: HostToolkit, tables: RealizedTables) -> bool;
 }
 
-/// Scans `batch` with zero heap allocations, forwarding canonical `SERVICE_WINDOW` inset push
-/// records (`KeyboardInsets`, `SafeAreaInsets`) into `sink`.
-pub fn dispatch_window_inset_records(
+/// Scans `batch`, forwarding canonical `SERVICE_WINDOW` push records into `sink` (zero heap
+/// allocations except the realized-table set of a host-environment record).
+pub fn dispatch_window_records(
     batch: &[u8],
-    sink: &impl WindowInsetSink,
+    sink: &impl WindowEventSink,
 ) -> Option<WindowTraitDispatch> {
     let parsed = NvHostEventBatchRef::parse(batch).ok()?;
     let mut out = WindowTraitDispatch::default();
@@ -78,6 +90,12 @@ pub fn dispatch_window_inset_records(
                 NV_EVENT_WINDOW_SAFE_AREA_INSETS => {
                     if let Some(sa) = decode_safe_area_insets_payload(rec.payload) {
                         out.any_trait_changed |= sink.set_safe_area_insets(sa);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_HOST_ENVIRONMENT => {
+                    if let Some((toolkit, tables)) = decode_host_environment_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_host_environment(toolkit, tables);
                     }
                     continue;
                 }
