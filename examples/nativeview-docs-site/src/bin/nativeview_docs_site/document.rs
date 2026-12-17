@@ -490,6 +490,7 @@ mod tests {
                 br_bytes: Some(72000),
                 integrity: Some("sha384-wasmHash".into()),
             }),
+            wasm_chunks: BTreeMap::new(),
             assets: BTreeMap::new(),
             dictionaries: Vec::new(),
             fonts: Vec::new(),
