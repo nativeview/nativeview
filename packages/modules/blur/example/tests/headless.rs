@@ -15,7 +15,7 @@ use nativeview_blur_showcase::state::{
 };
 use nativeview_blur_web::BlurWebSystem;
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_store::{NodeStore, NvTable};
+use nativeview_store::NvTable;
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_view::ReactiveSurface;

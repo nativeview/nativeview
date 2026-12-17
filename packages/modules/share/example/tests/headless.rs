@@ -12,7 +12,6 @@ use nativeview_engine::{RuntimeApp as _, StoreBackend, Viewport};
 use nativeview_share::{box_share_host_ops, MemoryShare, ShareOutcome, ShareResult};
 use nativeview_share_showcase::create_share_surface;
 use nativeview_share_showcase::desktop::pump_direct_state;
-use nativeview_store::NodeId;
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::text::{subtree_text, TextScope};
 

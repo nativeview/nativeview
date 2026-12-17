@@ -23,7 +23,6 @@ use nativeview_notifications_showcase::desktop::{
     NotificationsDesktopBridge, WINDOW_HEIGHT, WINDOW_WIDTH, global_direct_env,
     run_notifications_smoke,
 };
-use nativeview_store::NodeId;
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::text::{TextScope, subtree_text};
 
